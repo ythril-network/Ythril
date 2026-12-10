@@ -10,10 +10,22 @@
  * exactly the fields it names, and {@link labelReadings} ignores them. So a refusal at a write, a drop at arrival and an ignored field at read
  * are the same set, and none depends on the order keys arrived in: every claimant of a twice-claimed name is named, never "the second".
  *
- * A leaf: pure, imports nothing but types, and reads no library and no instance. A caller resolves a `$ref` before handing a map in; a `$ref`
- * left unresolved declares nothing here. The labels the server writes itself (`reserved`) are the caller's to hand in.
+ * A label hierarchy (`subLabelOf`, `equivalentLabel`, Q-778) is read by the type closure's own graph (`kindGraph` in `type-closure.ts`, over
+ * the label fields), so a ring is ignored and named as a type cycle is and a label reads its sub-labels as a type reads its subtypes
+ * ({@link LabelReadings.readingOf}). Its contradictions are rows of the same table.
+ *
+ * Pure: it imports only the type closure's graph, the fixed RDF labels and types, and reads no library and no instance (a leaf of the
+ * `./closure` entry with them). A caller resolves a `$ref` before handing a map in; a `$ref` left unresolved declares nothing here. The labels
+ * the server writes itself (`reserved`) are the caller's to hand in.
  */
 import type { TypeSchema } from './vocabulary.js';
+import { RDF_FIXED_LABELS } from './rdf-fixed-definitions.js';
+import { q, kindGraph, classOf, ancestorsIn, subsOf, cycleRings, type HierarchyFields, type KindGraph } from './type-closure.js';
+
+export { q };
+
+/** The fields an edge label's hierarchy is read from (Q-778): `rdfs:subPropertyOf` and `owl:equivalentProperty`. */
+export const LABEL_HIERARCHY: HierarchyFields = Object.freeze({ parent: 'subLabelOf', equivalent: 'equivalentLabel' });
 
 /** What one label reads as: the stored label it is, whether it is that label's inverse name, and the stored label's flags. */
 export interface LabelReading {
@@ -35,6 +47,13 @@ export interface LabelReadings {
   inverseNameOf(stored: string): string | undefined;
   /** The labels declared symmetric. */
   symmetricLabels(): readonly string[];
+  /**
+   * Q-778: what asking for `label` selects: the label, its equivalents and every sub-label of either, transitively, in code-point order;
+   * `[label]` for one with none, or one the map does not declare (an inverse name reads only itself here).
+   */
+  readingOf(label: string): readonly string[];
+  /** Q-778: what a statement under `label` also stands under: its ancestors and the equivalents of it and of each, without `label`; `[]` for none. */
+  superOf(label: string): readonly string[];
   /** Each declaration the readings ignore, as `edge:<label>.<field>`: what {@link labelDeclarationIssues} found. */
   readonly ignored: readonly string[];
 }
@@ -42,13 +61,18 @@ export interface LabelReadings {
 /** Why a declaration contradicts. */
 export type LabelDeclarationReason =
   | 'self' | 'names-a-label' | 'reserved' | 'claimed-twice' | 'inverse-and-symmetric' | 'transitive-and-functional' | 'unequal-endpoints'
-  | 'transitive-and-inverse-functional' | 'inverse-functional-and-symmetric' | 'functional-on-inverse-name';
+  | 'transitive-and-inverse-functional' | 'inverse-functional-and-symmetric' | 'functional-on-inverse-name'
+  | 'sub-label-self' | 'sub-label-missing' | 'sub-label-cycle' | 'functional-hierarchy' | 'fixed-in-hierarchy' | 'equivalent-reads-differently'
+  | 'endpoints-outside-parent';
 
 /** One contradicting declaration: the label that makes it, the field to refuse or drop, why, and the sentence a refusal says. */
 export interface LabelDeclarationIssue {
   readonly label: string;
-  /** The field refused or dropped. `functional` is the union's for a row that refuses it (D-80's edge-end row), none yet. */
-  readonly field: 'inverseOf' | 'symmetric' | 'transitive' | 'inverseFunctional' | 'functional';
+  /**
+   * The field refused or dropped. `functional` (or `inverseFunctional`) is a functional label's in a `functional-hierarchy` pair whose other
+   * label declares the link: that other label's hierarchy field is the one an arrival drops.
+   */
+  readonly field: 'inverseOf' | 'symmetric' | 'transitive' | 'inverseFunctional' | 'functional' | 'subLabelOf' | 'equivalentLabel';
   readonly reason: LabelDeclarationReason;
   /** The inverse name the contradiction names, when it names one: a contradiction swapped for another of the same label and field is a new one. */
   readonly name?: string;
@@ -63,13 +87,23 @@ interface Declared {
   readonly functional: boolean;
   readonly inverseFunctional: boolean;
   readonly endpoints: { readonly from?: unknown; readonly to?: unknown } | undefined;
+  /** Q-778: the names `subLabelOf` and `equivalentLabel` list, each once (a value that is no list names none). */
+  readonly subLabelOf: readonly string[];
+  readonly equivalentLabel: readonly string[];
   readonly isRef: boolean;
 }
+
+/** The fields of a label hierarchy (Q-778), as a type declares them. */
+const HIERARCHY_FIELDS = Object.freeze(['subLabelOf', 'equivalentLabel'] as const);
+
+const namesOf = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string'))] : []);
 
 function declaredOf(schema: unknown): Declared {
   const o = (typeof schema === 'object' && schema !== null ? schema : {}) as Record<string, unknown>;
   const ends = o['endpoints'];
   return {
+    subLabelOf: namesOf(o['subLabelOf']),
+    equivalentLabel: namesOf(o['equivalentLabel']),
     inverseOf: typeof o['inverseOf'] === 'string' ? o['inverseOf'] : undefined,
     symmetric: o['symmetric'] === true,
     transitive: o['transitive'] === true,
@@ -81,16 +115,14 @@ function declaredOf(schema: unknown): Declared {
 }
 
 /** Two endpoint lists name the same members; one side absent counts as unequal (a symmetric edge read backwards must still fit). */
+// `entity:Person` and `Person` are one member (the reserved prefix; `endpointAllows` in the server's validator reads it the same way).
+const bare = (v: unknown): unknown => (typeof v === 'string' && v.startsWith('entity:') ? v.slice('entity:'.length) : v);
+
 function sameMembers(a: unknown, b: unknown): boolean {
   if (!Array.isArray(a) || !Array.isArray(b)) return false;
-  // `entity:Person` and `Person` are one member (the reserved prefix; `endpointAllows` in the server's validator reads it the same way).
-  const bare = (v: unknown): unknown => (typeof v === 'string' && v.startsWith('entity:') ? v.slice('entity:'.length) : v);
   const x = new Set(a.map(bare)), y = new Set(b.map(bare));
   return x.size === y.size && [...x].every(v => y.has(v));
 }
-
-/** A name as a refusal quotes it. */
-export const q = (name: string): string => JSON.stringify(name);
 
 /**
  * The contradictions ONE type decides alone, for the strict body (`TypeSchemasZ`) and the library's entry parse: an inverse naming the
@@ -107,6 +139,13 @@ export function typeDeclarationIssues(collection: string, schema: unknown, name?
   if (d.inverseOf !== undefined && name !== undefined && d.inverseOf === name) {
     issues.push({ label, field: 'inverseOf', reason: 'self',
       message: `edge ${shown} declares inverseOf ${shown}, itself: a label that reads the same from both ends is one to declare symmetric: true` });
+  }
+  // Q-778: a label is its own sub-label and its own equivalent already; naming itself declares nothing and is refused as a slip.
+  for (const field of HIERARCHY_FIELDS) {
+    if (name !== undefined && d[field].includes(name)) {
+      issues.push({ label, field, reason: 'sub-label-self', name,
+        message: `edge ${shown} declares ${field} ${shown}, itself: a label already reads as itself, so remove it` });
+    }
   }
   if (d.inverseOf !== undefined && d.symmetric) {
     issues.push({ label, field: 'symmetric', reason: 'inverse-and-symmetric',
@@ -134,11 +173,14 @@ export function typeDeclarationIssues(collection: string, schema: unknown, name?
 
 /**
  * Every contradicting declaration of an edge-type map: each type's own ({@link typeDeclarationIssues}), and those across labels: an inverse
- * name that is already a label of the map, a name two or more labels claim (every claimant), a name the server writes itself (`reserved`).
+ * name that is already a label of the map, a name two or more labels claim (every claimant), a name the server writes itself (`reserved`),
+ * and the label hierarchy's ({@link hierarchyIssues}). `entityAncestorsOf` answers an endpoint type's ancestors (the space's type closure),
+ * so a sub-label's endpoint that is a subtype of its parent's is within it; without it only the parent's own types are.
  * A `$ref` type is not judged: the caller resolves it first, or it declares nothing.
  */
 export function labelDeclarationIssues(
   edgeTypes: Readonly<Record<string, unknown>> | undefined, reserved: ReadonlySet<string> = new Set(),
+  entityAncestorsOf: (type: string) => readonly string[] = () => [],
 ): LabelDeclarationIssue[] {
   if (!edgeTypes) return [];
   const issues: LabelDeclarationIssue[] = [];
@@ -175,6 +217,115 @@ export function labelDeclarationIssues(
         message: `edges ${all} each declare inverseOf ${q(inv)}: an inverse name reads as one label backwards, so only one of them may claim it` });
     }
   }
+  issues.push(...hierarchyIssues(edgeTypes, reserved, entityAncestorsOf));
+  return issues;
+}
+
+const CARDINALITY_FIELDS: ReadonlySet<LabelDeclarationIssue['field']> = new Set(['functional', 'inverseFunctional']);
+const quoteAll = (xs: readonly string[]): string => [...xs].sort(byCodePoint).map(q).join(', ');
+
+/**
+ * Whether a sub-label's endpoints leave its parent's: on each side the parent lists, the sub-label lists types too, each one of the parent's or a
+ * subtype of one (`entityAncestorsOf`). A side the parent leaves open binds nothing; a sub-label that lists none under a parent that lists some leaves it.
+ */
+function endpointsOutside(child: Declared, parent: Declared, entityAncestorsOf: (type: string) => readonly string[]): boolean {
+  const theirs = parent.endpoints;
+  if (theirs === undefined) return false;
+  return (['from', 'to'] as const).some((side) => {
+    const allowed = theirs[side];
+    if (!Array.isArray(allowed)) return false;
+    const within = new Set(allowed.map(bare));
+    const mine = child.endpoints?.[side];
+    if (!Array.isArray(mine)) return true;
+    return mine.some((m) => {
+      const t = bare(m);
+      return typeof t !== 'string' || !(within.has(t) || entityAncestorsOf(t).some(a => within.has(a)));
+    });
+  });
+}
+
+/**
+ * The contradictions of the label hierarchy (Q-778, design c, A6), each at the label that makes it:
+ * - `fixed-in-hierarchy`: a fixed RDF label or one the server writes (`reserved`) is neither end of a hierarchy, by NAME whatever the RDF switch
+ *   says (with RDF off `sameAs` is no key, and would otherwise read as merely missing);
+ * - `sub-label-missing`: a name that is no label key of the map (an inverse name is none: a hierarchy joins stored relationships);
+ * - `sub-label-cycle`: every label on a ring of `subLabelOf` (through equivalents too), read by the type closure's own graph;
+ * - `functional-hierarchy`: a functional or inverse-functional label with a sub-label or an equivalent, named at BOTH labels, each naming the
+ *   other: the declarer at its hierarchy field, the functional label at its cardinality (or, declaring no link, at the link's field);
+ * - `equivalent-reads-differently`: an equivalent that differs in `symmetric` or `transitive`, so one class reads one way;
+ * - `endpoints-outside-parent`: see {@link endpointsOutside}.
+ * A label's naming itself is the type's own (`sub-label-self`, {@link typeDeclarationIssues}).
+ */
+function hierarchyIssues(
+  edgeTypes: Readonly<Record<string, unknown>>, reserved: ReadonlySet<string>, entityAncestorsOf: (type: string) => readonly string[],
+): LabelDeclarationIssue[] {
+  const issues: LabelDeclarationIssue[] = [];
+  const seen = new Set<string>();
+  const add = (issue: LabelDeclarationIssue): void => {
+    const key = `${declarationPlace(issue)}\u0000${issue.reason}\u0000${issue.name ?? ''}`;
+    if (!seen.has(key)) { seen.add(key); issues.push(issue); }
+  };
+  const isFixed = (label: string): boolean => RDF_FIXED_LABELS.includes(label) || reserved.has(label);
+  const declared = new Map<string, Declared>();
+  for (const [label, schema] of Object.entries(edgeTypes)) { const d = declaredOf(schema); if (!d.isRef) declared.set(label, d); }
+  /** The fields the graph does not read: a hierarchy that joins a fixed label. */
+  const unread = new Set<string>();
+  for (const [label, d] of declared) {
+    for (const field of HIERARCHY_FIELDS) {
+      const names = d[field].filter(n => n !== label);
+      if (names.length === 0) continue;
+      const fixed = isFixed(label) ? [label] : names.filter(isFixed);
+      if (fixed.length > 0) {
+        unread.add(declarationPlace({ label, field }));
+        add({ label, field, reason: 'fixed-in-hierarchy', name: isFixed(label) ? [...names].sort(byCodePoint)[0] : [...fixed].sort(byCodePoint)[0],
+          message: `edge ${q(label)} declares ${field} ${quoteAll(names)}, but ${quoteAll(fixed)} ${fixed.length === 1 ? 'is a label' : 'are labels'} the server fixes or writes itself: such a label is neither end of a label hierarchy` });
+        continue;
+      }
+      const missing = names.filter(n => !Object.hasOwn(edgeTypes, n));
+      if (missing.length > 0) {
+        // An inverse name is read backwards from its stored label, so the sentence names that label: the one a hierarchy can join.
+        const inverses = missing.flatMap(n => [...declared].filter(([, o]) => o.inverseOf === n).map(([stored]) => `${q(n)} is the inverse name of ${q(stored)}`));
+        add({ label, field, reason: 'sub-label-missing', name: [...missing].sort(byCodePoint)[0],
+          message: `edge ${q(label)} declares ${field} ${quoteAll(missing)}, which ${missing.length === 1 ? 'is no edge label' : 'are no edge labels'} of this schema${inverses.length > 0 ? ` (${inverses.join('; ')})` : ''}: a hierarchy joins declared labels, so declare ${missing.length === 1 ? 'it' : 'them'} first` });
+      }
+    }
+  }
+  const g = kindGraph(edgeTypes, (label, field) => !unread.has(declarationPlace({ label, field: field as LabelDeclarationIssue['field'] })), LABEL_HIERARCHY);
+  for (const { member, ring } of cycleRings(g)) {
+    add({ label: member, field: 'subLabelOf', reason: 'sub-label-cycle', name: ring[0],
+      message: `edge ${q(member)} is on a subLabelOf cycle with ${quoteAll(ring)}: labels that are each other's sub-labels read as one, so declare equivalentLabel instead` });
+  }
+  const cardinalityOf = (d: Declared): 'functional' | 'inverseFunctional' | undefined => (d.functional ? 'functional' : d.inverseFunctional ? 'inverseFunctional' : undefined);
+  for (const [label, d] of declared) {
+    if (isFixed(label)) continue;
+    const linked = (field: typeof HIERARCHY_FIELDS[number]): Array<[string, Declared]> => d[field]
+      .filter(n => n !== label && !isFixed(n) && declared.has(n)).sort(byCodePoint).map(n => [n, declared.get(n)!]);
+    for (const [parent, p] of linked('subLabelOf')) {
+      const card = cardinalityOf(p);
+      if (card !== undefined) {
+        add({ label, field: 'subLabelOf', reason: 'functional-hierarchy', name: parent,
+          message: `edge ${q(label)} declares subLabelOf ${q(parent)}, which is ${card === 'functional' ? 'functional' : 'inverse-functional'}: a functional label has no sub-label, since each sub-label's edges would count against it; declare ${q(label)} beside it instead` });
+        add({ label: parent, field: card, reason: 'functional-hierarchy', name: label,
+          message: `edge ${q(parent)} is ${card === 'functional' ? 'functional' : 'inverse-functional'} and ${q(label)} declares it as its parent: a functional label has no sub-label, so remove one of the two` });
+      }
+      if (endpointsOutside(d, p, entityAncestorsOf)) {
+        add({ label, field: 'subLabelOf', reason: 'endpoints-outside-parent', name: parent,
+          message: `edge ${q(label)} declares subLabelOf ${q(parent)}, but its endpoints are not among ${q(parent)}'s: every ${q(label)} edge is a ${q(parent)} edge, so declare endpoints whose every type is one of ${q(parent)}'s or a subtype of one` });
+      }
+    }
+    for (const [other, o] of linked('equivalentLabel')) {
+      const mine = cardinalityOf(d), theirs = cardinalityOf(o);
+      if (mine !== undefined || theirs !== undefined) {
+        add({ label, field: 'equivalentLabel', reason: 'functional-hierarchy', name: other,
+          message: `edge ${q(label)} declares equivalentLabel ${q(other)}, and ${q(mine !== undefined ? label : other)} is functional or inverse-functional: a functional label has no equivalent, so declare the two apart` });
+        add({ label: other, field: theirs ?? 'equivalentLabel', reason: 'functional-hierarchy', name: label,
+          message: `edge ${q(other)} is declared equivalent to ${q(label)}, and ${q(mine !== undefined ? label : other)} is functional or inverse-functional: a functional label has no equivalent, so remove one of the two` });
+      } else if (d.symmetric !== o.symmetric || d.transitive !== o.transitive) {
+        add({ label, field: 'equivalentLabel', reason: 'equivalent-reads-differently', name: other,
+          message: `edge ${q(label)} declares equivalentLabel ${q(other)}, but the two differ in symmetric or transitive: equivalent labels read as one, so declare both alike` });
+      }
+    }
+  }
   return issues;
 }
 
@@ -182,14 +333,54 @@ export function labelDeclarationIssues(
 export const declarationPlace = (issue: Pick<LabelDeclarationIssue, 'label' | 'field'>): string => `edge:${issue.label}.${issue.field}`;
 
 /**
+ * The places a tolerant reader drops for `issues`: each issue's place, but never a functional label's cardinality in a `functional-hierarchy`
+ * pair (its partner's hierarchy field goes, which settles both), so a hierarchy that contradicts a cardinality never costs the write guard.
+ */
+export function placesToDrop(issues: readonly LabelDeclarationIssue[]): string[] {
+  return [...new Set(issues.filter(i => !(i.reason === 'functional-hierarchy' && CARDINALITY_FIELDS.has(i.field))).map(declarationPlace))];
+}
+
+/** The label reasons a LAYER cannot judge alone (Q-778, A7): a hierarchy's target may come with another layer or the own definitions. */
+export const NOT_A_LAYERS_LABEL_REASONS: ReadonlySet<LabelDeclarationReason> = new Set<LabelDeclarationReason>(['sub-label-missing']);
+
+/** The hierarchy reasons a held label settles at arrival (Q-778, A7): the part the incoming map introduced goes, the held one stays. */
+export const HIERARCHY_SETTLED_REASONS: ReadonlySet<LabelDeclarationReason> = new Set<LabelDeclarationReason>(
+  ['sub-label-cycle', 'functional-hierarchy', 'equivalent-reads-differently', 'endpoints-outside-parent']);
+
+/**
+ * The places of the label `issue.name` (one the incoming map introduced or changed) that make `issue`, held at a label the reader holds
+ * unchanged (`stays`): for a cycle, every ring field of a label that does not stay; for a pair, the issue at the other label that names the held
+ * one (a functional hierarchy); else what the other label declares that the held one is judged by (an equivalent's differing `symmetric` or
+ * `transitive`, a parent's `endpoints`). The arrival reader (`settledAgainstHeld`, space-meta.ts) drops them, so the held declaration stays.
+ */
+export function introducedHierarchyFields(
+  issue: LabelDeclarationIssue, issues: readonly LabelDeclarationIssue[], edges: Readonly<Record<string, unknown>>, stays: (label: string) => boolean,
+): string[] {
+  if (issue.reason === 'sub-label-cycle') return issues.filter(o => o.reason === issue.reason && !stays(o.label)).map(declarationPlace);
+  const pair = issues.filter(o => o.reason === issue.reason && o.label === issue.name && o.name === issue.label);
+  if (pair.length > 0 || issue.name === undefined) return pair.map(declarationPlace);
+  const other = edges[issue.name];
+  if (typeof other !== 'object' || other === null) return [];
+  const theirs = declaredOf(other), mine = declaredOf(edges[issue.label]);
+  if (issue.reason === 'equivalent-reads-differently') {
+    return (['symmetric', 'transitive'] as const).filter(f => theirs[f] !== mine[f] && Object.hasOwn(other, f)).map(f => `edge:${issue.name!}.${f}`);
+  }
+  return issue.reason === 'endpoints-outside-parent' && Object.hasOwn(other, 'endpoints') ? [`edge:${issue.name}.endpoints`] : [];
+}
+
+/**
  * The readings of an edge-type map. TOLERANT: a declaration {@link labelDeclarationIssues} flags is ignored and named in `ignored`, never
  * thrown, so a contradiction that reaches an effective meta (two network layers that each pass alone, merged) changes no reading.
  */
 export function labelReadings(
   edgeTypes: Readonly<Record<string, TypeSchema | undefined>> | undefined, reserved: ReadonlySet<string> = new Set(),
+  entityAncestorsOf: (type: string) => readonly string[] = () => [],
 ): LabelReadings {
-  const issues = labelDeclarationIssues(edgeTypes, reserved);
-  const dropped = new Set(issues.map(declarationPlace));
+  const issues = labelDeclarationIssues(edgeTypes, reserved, entityAncestorsOf);
+  const dropped = new Set(placesToDrop(issues));
+  // A missing target is not read (the graph reads only keys), and the rest of its field still is: it comes to life when the label arrives (A7).
+  const unread = new Set(placesToDrop(issues.filter(i => i.reason !== 'sub-label-missing')));
+  const hierarchy = labelHierarchyOf(edgeTypes ?? {}, (label, field) => !unread.has(`edge:${label}.${field}`));
   const readings = new Map<string, LabelReading>();
   const inverseOf = new Map<string, string>();
   const symmetric: string[] = [];
@@ -213,7 +404,38 @@ export function labelReadings(
     of: (label) => readings.get(label),
     inverseNameOf: (stored) => inverseOf.get(stored),
     symmetricLabels: () => symmetric,
+    readingOf: hierarchy.readingOf,
+    superOf: hierarchy.superOf,
     ignored,
+  };
+}
+
+const NO_LABELS: readonly string[] = Object.freeze([]);
+
+/** The two answers of a label hierarchy, each made once per label the map declares. */
+function labelHierarchyOf(
+  edgeTypes: Readonly<Record<string, unknown>>, keep: (label: string, field: string) => boolean,
+): Pick<LabelReadings, 'readingOf' | 'superOf'> {
+  let graph: KindGraph | undefined;
+  const g = (): KindGraph => (graph ??= kindGraph(edgeTypes, keep, LABEL_HIERARCHY));
+  const memo = new Map<string, readonly string[]>();
+  const cached = (key: string, make: () => Iterable<string>): readonly string[] => {
+    const held = memo.get(key);
+    if (held) return held;
+    const out = Object.freeze([...new Set(make())].sort(byCodePoint));
+    memo.set(key, out);
+    return out;
+  };
+  // Only a declared label is held, so the memo is bounded by the schema, never by what a caller asks.
+  const declares = (label: string): boolean => Object.hasOwn(edgeTypes, label);
+  return {
+    readingOf: (label) => (!declares(label) ? Object.freeze([label]) : cached(`r\u0000${label}`, () => {
+      const out = new Set(classOf(g(), label));
+      for (const x of [...out]) for (const s of subsOf(g(), x)) out.add(s);
+      return out;
+    })),
+    superOf: (label) => (!declares(label) ? NO_LABELS : cached(`s\u0000${label}`,
+      () => [...ancestorsIn(g(), label), ...classOf(g(), label)].filter(x => x !== label))),
   };
 }
 

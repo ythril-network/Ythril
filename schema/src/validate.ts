@@ -18,7 +18,7 @@ import {
 } from './space-meta.js';
 import { labelDeclarationIssues, typeDeclarationIssues, type LabelDeclarationIssue, type LabelDeclarationReason } from './schema-closure.js';
 import {
-  typeRelationIssues, typeClosure, relationPlace, relationTargetsOf, declaredRelationFields, RELATION_KINDS, type TypeRelationIssue, type TypeRelationReason,
+  typeRelationIssues, typeClosure, relationPlace, relationTargetsOf, declaredRelationFields, RELATION_KINDS, q, type TypeRelationIssue, type TypeRelationReason,
 } from './type-closure.js';
 import { withRdfFixedDefinitions, isFixedDefinition, RDF_FIXED_LABELS, rdfIsOn } from './rdf-fixed-definitions.js';
 import { typeRuleIssues, rulesIn, MAX_APPLICABLE_RULES } from './rules.js';
@@ -144,8 +144,6 @@ export function typeSchemasRefusalBody(refusal: TypeSchemasRefusal): { error: st
   return refusal.code === undefined ? { error: refusal.message } : { error: refusal.message, code: refusal.code, causes: refusal.causes };
 }
 
-const q = (name: string): string => JSON.stringify(name);
-
 type ResolvedMap = Record<string, Record<string, unknown>>;
 
 /** Each kind's map of `typeSchemas` with every `$ref` replaced by its library definition (a `$ref` to no entry declares nothing). */
@@ -252,7 +250,8 @@ export function entryDeclarationRefusal(kind: string, typeName: string, schema: 
 }
 
 /**
- * The label-declaration refusal (Q-765): the edge labels of `after` whose `inverseOf`, `symmetric` or `transitive` contradict, each `$ref`
+ * The label-declaration refusal (Q-765): the edge labels of `after` whose `inverseOf`, `symmetric`, `transitive` or hierarchy (`subLabelOf`,
+ * `equivalentLabel`, Q-778) contradict, each `$ref`
  * judged by its library definition and, with RDF on, the fixed definitions merged in (Q-769: no inverse may name `sameAs`), less any
  * contradiction `before` already held. And, with RDF on after the write, an own definition of a fixed label: both orders (declaring it while
  * on, switching on while it is declared) are this one check on the state the write leaves.
@@ -261,8 +260,13 @@ function labelDeclarationRefusal(
   after: ResolvedMap, before: ResolvedMap | undefined, rdf: RdfSwitch, reserved: ReadonlySet<string>,
 ): { message: string; failed: string[]; labels: LabelDeclarationCause[]; onlyLabels: boolean } | null {
   const key = (i: LabelDeclarationIssue): string => `${i.label}\u0000${i.field}\u0000${i.reason}\u0000${i.name ?? ''}`;
-  const held = new Set(labelDeclarationIssues(readEdges(before, rdf.before), reserved).map(key));
-  const issues = labelDeclarationIssues(readEdges(after, rdf.after), reserved).filter(i => !held.has(key(i)));
+  // Q-778: a sub-label's endpoint is within its parent's when it is a subtype of one, as the space's closure reads its entity types.
+  const entityAncestors = (map: ResolvedMap | undefined, rdfOn: boolean): ((type: string) => readonly string[]) => {
+    const closure = typeClosure(map, rdfOn);
+    return type => closure.ancestorsOf('entity', type);
+  };
+  const held = new Set(labelDeclarationIssues(readEdges(before, rdf.before), reserved, entityAncestors(before, rdf.before)).map(key));
+  const issues = labelDeclarationIssues(readEdges(after, rdf.after), reserved, entityAncestors(after, rdf.after)).filter(i => !held.has(key(i)));
   const messages = issues.map(i => i.message);
   const failed = issues.map(i => `edge:${i.label} — ${i.field}`);
   // The causes are the issues themselves, by id: the sentence above is the server's English, the client words these.

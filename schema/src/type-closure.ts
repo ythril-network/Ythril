@@ -19,7 +19,19 @@
  */
 import { RDF_TYPE_RELATION_FIELDS } from './rdf-fixed-definitions.js';
 import { KNOWLEDGE_TYPES } from './vocabulary.js';
-import { q } from './schema-closure.js';
+
+/** A name as a refusal quotes it: the one quoting of every closure and declaration refusal (`schema-closure.ts` and `validate.ts` read it here). */
+export const q = (name: string): string => JSON.stringify(name);
+
+/**
+ * The two fields one hierarchy is read from: a list of parents and a list of equivalents. The type hierarchy reads `subTypeOf` and
+ * `equivalentTo` ({@link TYPE_HIERARCHY}); an edge label's reads `subLabelOf` and `equivalentLabel` (`schema-closure.ts`, Q-778). One graph
+ * answers both, so a cycle, a class and a reading cannot be read two ways for types and labels.
+ */
+export interface HierarchyFields { readonly parent: string; readonly equivalent: string }
+
+/** The type hierarchy's fields (Q-770). */
+export const TYPE_HIERARCHY: HierarchyFields = Object.freeze({ parent: 'subTypeOf', equivalent: 'equivalentTo' });
 
 /** The kinds whose types may declare a relation: every kind but the edge, whose labels read by their own declarations (`labelReadings`). */
 export const RELATION_KINDS: readonly string[] = Object.freeze(KNOWLEDGE_TYPES.filter(k => k !== 'edge'));
@@ -77,8 +89,8 @@ interface GraphMemo {
   readonly conflicts: Map<string, readonly PropertyConflict[]>;
 }
 
-/** The relations the types of one kind declare (targets that exist and are not the type itself), and every type on a subTypeOf cycle. */
-interface KindGraph {
+/** The relations the names of one map declare (targets that exist and are not the name itself), and every name on a cycle of its parent field. */
+export interface KindGraph {
   readonly map: Defs;
   readonly parents: ReadonlyMap<string, readonly string[]>;
   readonly equivalents: ReadonlyMap<string, ReadonlySet<string>>;
@@ -89,7 +101,8 @@ interface KindGraph {
   readonly memo: GraphMemo;
 }
 
-function kindGraph(map: Defs, keep: (type: string, field: string) => boolean): KindGraph {
+/** The graph of one map's hierarchy, read from `fields`; a field `keep` refuses is read as absent. */
+export function kindGraph(map: Defs, keep: (type: string, field: string) => boolean, fields: HierarchyFields = TYPE_HIERARCHY): KindGraph {
   const parents = new Map<string, string[]>();
   const equivalents = new Map<string, Set<string>>();
   const link = (a: string, b: string): void => {
@@ -98,8 +111,8 @@ function kindGraph(map: Defs, keep: (type: string, field: string) => boolean): K
   };
   for (const [t, s] of Object.entries(map)) {
     const exists = (x: string): boolean => x !== t && Object.hasOwn(map, x);
-    if (keep(t, 'subTypeOf')) parents.set(t, relationOf(s, 'subTypeOf').filter(exists));
-    if (keep(t, 'equivalentTo')) for (const e of relationOf(s, 'equivalentTo').filter(exists)) link(t, e);
+    if (keep(t, fields.parent)) parents.set(t, relationOf(s, fields.parent).filter(exists));
+    if (keep(t, fields.equivalent)) for (const e of relationOf(s, fields.equivalent).filter(exists)) link(t, e);
   }
   // A cycle is a cycle of the equivalence CLASSES: types that are equivalent are one node, so `A below B below C` with `C` equivalent to `A` is
   // a ring of two nodes. A type below its own equivalent is one node with a link to itself, redundant and no cycle, so a link inside a class
@@ -152,7 +165,7 @@ function onOneRing(g: KindGraph, a: string, b: string): boolean {
 }
 
 /** `t` and every type equivalent to it, transitively. */
-function classOf(g: KindGraph, t: string): ReadonlySet<string> {
+export function classOf(g: KindGraph, t: string): ReadonlySet<string> {
   const held = g.memo.classOf.get(t);
   if (held) return held;
   const out = new Set([t]);
@@ -163,7 +176,7 @@ function classOf(g: KindGraph, t: string): ReadonlySet<string> {
 }
 
 /** Every ancestor of `t` (the parents of its class, their classes, and so on), never `t`'s own class; a type on a cycle ends the walk. */
-function ancestorsIn(g: KindGraph, t: string): ReadonlySet<string> {
+export function ancestorsIn(g: KindGraph, t: string): ReadonlySet<string> {
   const held = g.memo.ancestors.get(t);
   if (held) return held;
   const own = classOf(g, t);
@@ -179,6 +192,17 @@ function ancestorsIn(g: KindGraph, t: string): ReadonlySet<string> {
   }
   g.memo.ancestors.set(t, out);
   return out;
+}
+
+/** Every name of the map `t` is an ancestor of (never one of `t`'s own class): what the subtypes, or the sub-labels, of `t` are. */
+export function subsOf(g: KindGraph, t: string): string[] {
+  const own = classOf(g, t);
+  return Object.keys(g.map).filter(x => !own.has(x) && ancestorsIn(g, x).has(t));
+}
+
+/** Every name on a cycle of `g`, sorted, each with the other names of its ring, sorted. */
+export function cycleRings(g: KindGraph): Array<{ readonly member: string; readonly ring: readonly string[] }> {
+  return sorted(g.onCycle).map(member => ({ member, ring: sorted([...g.onCycle].filter(o => o !== member && onOneRing(g, o, member))) }));
 }
 
 const propertyOf = (schema: unknown, p: string): Record<string, unknown> | undefined => {
@@ -305,13 +329,10 @@ function fieldShapeIssues(maps: Record<string, unknown>, rdfEnabled: boolean): T
   return issues;
 }
 
-/** Every type on a subTypeOf cycle of `g`, each named with the ring it is on. */
-function cycleIssues(kind: string, g: KindGraph): TypeRelationIssue[] {
-  return sorted(g.onCycle).map((t): TypeRelationIssue => {
-    const ring = sorted([...g.onCycle].filter(o => o !== t && onOneRing(g, o, t)));
-    return { kind, type: t, field: 'subTypeOf', reason: 'cycle', name: ring[0],
-      message: `${kind} ${q(t)} is on a subTypeOf cycle with ${quoteAll(ring)}: types that are each other's subtypes are one type, so declare equivalentTo instead` };
-  });
+/** Every type on a cycle of `g`'s parent field, each named with the ring it is on. */
+function cycleIssues(kind: string, g: KindGraph, fields: HierarchyFields = TYPE_HIERARCHY): TypeRelationIssue[] {
+  return cycleRings(g).map(({ member: t, ring }): TypeRelationIssue => ({ kind, type: t, field: fields.parent, reason: 'cycle', name: ring[0],
+    message: `${kind} ${q(t)} is on a ${fields.parent} cycle with ${quoteAll(ring)}: types that are each other's subtypes are one type, so declare ${fields.equivalent} instead` }));
 }
 
 /** The disjointness the hierarchy contradicts: with an equivalent, with an ancestor or subtype, or beside a type below both. */
@@ -506,7 +527,7 @@ export function typeClosure(typeSchemas: Readonly<Record<string, unknown>> | und
   };
   const subtypesOf = (kind: string, t: string): readonly string[] => {
     const g = known(kind, t);
-    return g ? cached(`s\u0000${kind}\u0000${t}`, () => Object.keys(g.map).filter(x => !classOf(g, t).has(x) && ancestorsIn(g, x).has(t))) : NONE;
+    return g ? cached(`s\u0000${kind}\u0000${t}`, () => subsOf(g, t)) : NONE;
   };
   const parentsOf = (kind: string, t: string): readonly string[] => {
     const g = known(kind, t);
