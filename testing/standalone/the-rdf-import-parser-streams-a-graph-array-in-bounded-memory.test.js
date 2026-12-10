@@ -26,8 +26,12 @@
  *
  * ## Its time alone
  *
- * Alone it takes 33 s (measured 2026-11-21). In a database job it runs beside the other files of its shard on one Mongo, and a
- * recorded run reads more than that: the time of the crowd, not of this file.
+ * Alone it takes 51 s (measured 2026-12-11). That is in a 4 CPU container on a host that other runs share; the 33 s of 2026-11-21 was a quieter
+ * host, not a faster parser: the commit that wrote it (e5db4ebce) and 9616edf13 were timed alternately in one container, this file reading
+ * 70 s and 71 s on the first against 71 s and 62 s on the second. On a loaded host (20 of 20 CPUs booked) the export's shape case read 56 s
+ * at 80 000 nodes; it reads 40 000 (see `EXPORT_NODES`), in 21 s. The ceiling case needs its 80 000 (the library's heap growth is 10.9 MiB
+ * at that size, ceiling 8 MiB). In a database job it runs beside the other files of its shard on one Mongo, and a recorded run reads more
+ * than that: the time of the crowd, not of this file.
  *
  * Run: node --test testing/standalone/the-rdf-import-parser-streams-a-graph-array-in-bounded-memory.test.js (requires a prior `npm run build:server`)
  */
@@ -46,6 +50,8 @@ const READ_UNDER_BOUND = { bounds: { maxUnparsedChars: BOUND } };
 const BATCH_CHARS = 65_536;
 /** The nodes of a document of about 3.7 MB, nearly thirty times the bound (a node is about 47 characters). */
 const NODES = 80_000;
+/** The nodes of the export's shape case: about 1.9 MB, fourteen times the bound, with the heap ceiling held as before (the reader grew it by 1.5 MiB at 80 000). The ceiling case keeps NODES: it needs the library's growth to pass the ceiling. */
+const EXPORT_NODES = 40_000;
 const PIECE_NODES = 400;
 /** The statements between two forced collections. */
 const SAMPLE_EVERY = 5_000;
@@ -91,9 +97,9 @@ describe('a @graph array many times the bound is read as a stream, in bounded me
   };
 
   it('the export\'s shape (a context, then the array): every node, the first statement early, the heap bounded', async (t) => {
-    const seen = await readSampled(EXPORT_SHAPE, NODES);
+    const seen = await readSampled(EXPORT_SHAPE, EXPORT_NODES);
     t.diagnostic(`the reader: ${seen.fed.n} characters, first statement after ${seen.firstAt}, heap grew by ${(seen.peak / MIB).toFixed(2)} MiB`);
-    readWhole(seen, NODES, 'a root without an @id');
+    readWhole(seen, EXPORT_NODES, 'a root without an @id');
     assert.ok(seen.peak < HEAP_CEILING_BYTES, `the heap grew by ${(seen.peak / MIB).toFixed(1)} MiB (ceiling ${HEAP_CEILING_BYTES / MIB} MiB) while the document was read: the reader's memory follows the document`);
   });
 
