@@ -53,7 +53,7 @@
  *   rows whose two ends are of a kind the caller reads (`drawableLines`), so `cut.edges.total` is the lines of this caller's cloud. A record
  *   deleted between the count and the read is counted as cut once: the next read corrects it.
  * - **A read held up by long texts.** A name is `recordDisplayName`'s, trimmed to {@link GRAPH_CLOUD_NAME_CHARS} code points in the
- *   store's projection, so a 50k-character fact costs the answer 160 code points and the read no more.
+ *   store's projection, so a 50k-character fact costs the answer and the read no more than that.
  * - **A cloud refused, or a cut that says nothing.** Over the ceilings the read cuts instead of refusing and says what it cut (`cut`): the
  *   record quota is decided before a row is read, from a count per kind per member, entities first, then facts, chrono, files, each kind's
  *   quota spread over the members in order. Edges and links are kept only between shown records, edges before links, up to the line ceiling;
