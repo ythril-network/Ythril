@@ -42,6 +42,7 @@ import { warnOnce } from '../util/warn-once.js';
 import { sha256Hex } from '../util/sha256-hex.js';
 import { log, NAME_QUOTED, peerText } from '../util/log.js';
 import { isPlainObject, ownValue } from '../util/plain-object.js';
+import { codePointCount } from '../util/code-points.js';
 
 // The save-time half — the limits, the rule bodies and the checks every schema door runs — is the package's. Re-exported so a module
 // (or a test) that reads it from here reads the one definition.
@@ -140,14 +141,7 @@ export function onRuleEvaluated(observer: DurationObserver): void { durationObse
 
 /** Code points of `s`, counted only as far as `cap` + 1. */
 function overCodePoints(s: string, cap: number): boolean {
-  if (s.length <= cap) return false;
-  let n = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c >= 0xdc00 && c <= 0xdfff && i > 0) { const prev = s.charCodeAt(i - 1); if (prev >= 0xd800 && prev <= 0xdbff) continue; }
-    if (++n > cap) return true;
-  }
-  return false;
+  return s.length > cap && codePointCount(s, cap) > cap;
 }
 
 /** How deep a map a rule reads may nest before it is too large to check. */
