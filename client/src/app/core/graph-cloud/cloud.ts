@@ -160,6 +160,22 @@ function indexes(answer: Record<string, unknown>, field: string, bound: number, 
   return out;
 }
 
+/**
+ * The type table ordered by how many records hold each type, most first (ties keep the answer's order), with `type` re-pointed into it. The
+ * palette colours a type by its index, so the ten commonest types are the coloured ones, as in mockup C; the server sends the types in the
+ * order it met them, which coloured Red-Flag and left Phase grey (bundle-442). The empty type of a memory, chrono entry or file goes last: those
+ * are drawn in their kind's colour, so it must not take a palette slot from an entity type.
+ */
+function typesByCount(types: string[], type: Int32Array): string[] {
+  const held = new Int32Array(types.length);
+  for (let i = 0; i < type.length; i++) held[type[i]]++;
+  const order = types.map((_, t) => t).sort((x, y) => Number(types[x] === '') - Number(types[y] === '') || held[y] - held[x] || x - y);
+  const at = new Int32Array(types.length);
+  order.forEach((t, k) => { at[t] = k; });
+  for (let i = 0; i < type.length; i++) type[i] = at[type[i]];
+  return order.map((t) => types[t]);
+}
+
 function count(answer: Record<string, unknown>, field: string): number {
   const v = answer[field];
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) throw new GraphCloudShapeError(field, 'is not a count');
@@ -195,8 +211,9 @@ export function parseGraphCloud(answer: unknown): GraphCloud {
     at += c;
   }
   if (at !== n) throw new GraphCloudShapeError('memberRecords', `adds up to ${at}, not the ${n} records`);
-  const types = strings(a, 'types');
-  const type = indexes(a, 'type', types.length, n);
+  const answeredTypes = strings(a, 'types');
+  const type = indexes(a, 'type', answeredTypes.length, n);
+  const types = typesByCount(answeredTypes, type);
   const labels = strings(a, 'labels');
   const edgeLabelRaw = list(a, 'edgeLabel');
   const flat = indexes(a, 'edges', n, edgeLabelRaw.length * ENDS);

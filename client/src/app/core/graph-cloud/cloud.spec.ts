@@ -105,6 +105,24 @@ describe('parseGraphCloud on the y-flows export', () => {
     expect([...answered.values()].every((n) => n === 0)).toBe(true);
   });
 
+  // bundle-442, Q-1088: the built tab beside mockup C showed Phase, Convention and Assignment grey. The palette's ten colours go by the type's index,
+  // and the server sends the types in the order it met them; mockup C indexed them by how many records hold each, so the ten commonest are coloured.
+  it('orders the types by how many records hold each, most first, so the commonest take the palette as in mockup C', () => {
+    const held = cloud.types.map((_, t) => cloud.type.filter((x) => x === t).length);
+    for (let t = 1; t < held.length; t++) expect(held[t], `${cloud.types[t]} after ${cloud.types[t - 1]}`).toBeLessThanOrEqual(held[t - 1]);
+    expect(cloud.types.slice(0, 4)).toEqual(['Check-Item', 'Phase', 'Option', 'Gate']);
+  });
+
+  it('puts the empty type of a memory, chrono entry or file last, whatever its count: it is drawn in its kind\'s colour, not a type\'s', () => {
+    const answer = copy(YFLOWS);
+    answer.types = [...answer.types, ''];
+    const blank = answer.types.length - 1;
+    answer.type = answer.type.map((t, i) => (i % 2 === 0 ? blank : t));
+    const parsed = parseGraphCloud(answer);
+    expect(parsed.types[parsed.types.length - 1]).toBe('');
+    for (let i = 0; i < parsed.ids.length; i++) expect(parsed.types[parsed.type[i]]).toBe(answer.types[answer.type[i]]);
+  });
+
   it('gives every record the degree and the neighbours a plain count gives', () => {
     const plain = naive(YFLOWS);
     expect(plain.kept).toBe(YFLOWS_EDGES);
