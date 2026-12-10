@@ -143,6 +143,9 @@ const BOUND_BY = {
   subTypeOf: [/@for \(field of RELATION_FIELDS;/, /\(change\)="onAddRelation\(field, /],
   equivalentTo: [/@for \(field of RELATION_FIELDS;/, /\(change\)="onAddRelation\(field, /],
   disjointWith: [/@for \(field of RELATION_FIELDS;/, /\(change\)="onAddRelation\(field, /],
+  // An edge label's hierarchy: one picker per field in the Label hierarchy group, the same handler as the type relations.
+  subLabelOf: [/@for \(field of LABEL_HIERARCHY_FIELDS;/, /\(change\)="onAddRelation\(field, /],
+  equivalentLabel: [/@for \(field of LABEL_HIERARCHY_FIELDS;/, /\(change\)="onAddRelation\(field, /],
 };
 
 /** The API's fields outside NO_CONTROL that no template binds: `[...]="d().<field>` (a property binding) or the field's BOUND_BY bindings. */
