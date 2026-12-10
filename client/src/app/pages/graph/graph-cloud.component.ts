@@ -274,7 +274,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   readonly shownDots = computed(() => this.visibility()?.dot ?? null);
   protected readonly hasRecords = computed(() => (this.cloudState()?.cloud.ids.length ?? 0) > 0);
   protected readonly typeMenu = computed(() => { const s = this.cloudState(); return s ? typeEntries(s.cloud) : []; });
-  protected readonly labelMenu = labelMenuOf(() => this.cloudState()?.cloud ?? null, this.transloco);
+  protected readonly labelMenu = labelMenuOf(() => this.cloudState()?.cloud ?? null);
   protected readonly kindMenu = computed(() => { const s = this.cloudState(); return s ? kindEntries(s.cloud) : []; });
   /** Direction, Outbound and Inbound, and Labels (bundle-443): a walk change draws the picture again, flying only with a pick; Labels only names. */
   protected readonly walk = new CloudWalk((what) => { if (what === 'labels') this.dirty = true; else this.render(this.viewNow(), this.selected() < 0); });

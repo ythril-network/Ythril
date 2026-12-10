@@ -8,6 +8,7 @@ import { filterCall } from '../../core/filter-call';
 import type { GraphCloud } from '../../core/graph-cloud/cloud';
 import { LatestWins } from '../../core/latest-wins';
 import { loadFailureText } from '../../core/load-failure-text';
+import { pageTranslator } from '../../core/page-translator';
 import { RECORD_KINDS } from '../../core/graph-cloud/record-kinds';
 import { canWriteAnywhere } from '../../core/token-capability';
 import { WAIT_GIVE_UP_MS } from '../../core/wait-give-up';
@@ -167,6 +168,8 @@ type EdgeRead =
 export class GraphEdgePanelComponent {
   private readonly http = inject(HttpClient);
   private readonly transloco = inject(TranslocoService);
+  /** Says a key in the language the page shows, and moves when the words arrive: the line's word is computed, so it must read it. */
+  private readonly say = pageTranslator();
   private readonly slot = new LatestWins(inject(DestroyRef));
 
   readonly cloud = input.required<GraphCloud>();
@@ -181,7 +184,7 @@ export class GraphEdgePanelComponent {
   protected readonly from = computed(() => this.cloud().src[this.edge()] ?? 0);
   protected readonly to = computed(() => this.cloud().dst[this.edge()] ?? 0);
   protected readonly link = computed(() => this.cloud().edgeKind[this.edge()] !== EDGE);
-  protected readonly word = computed(() => lineWord(this.cloud(), this.edge(), (k) => this.transloco.translate(k)));
+  protected readonly word = computed(() => lineWord(this.cloud(), this.edge(), (k) => this.say(k)));
   protected readonly address = computed(() => edgeAddress(this.cloud(), this.edge()));
   protected readonly read = signal<EdgeRead>({ kind: 'loading' });
   protected readonly shown = computed(() => { const r = this.read(); return r.kind === 'shown' ? r.edge : null; });

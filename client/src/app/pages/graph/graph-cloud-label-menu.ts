@@ -13,8 +13,7 @@
  * - A menu that keeps the old language: the entries are read again when the language changes.
  */
 import { computed, type Signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import type { TranslocoService } from '@jsverse/transloco';
+import { pageTranslator } from '../../core/page-translator';
 import type { GraphCloud } from '../../core/graph-cloud/cloud';
 import { labelEntries, type MenuEntry } from '../../core/graph-cloud/filters';
 import { LINK, linkWordKey } from './graph-cloud-lines';
@@ -31,11 +30,11 @@ export function labelMenuEntries(cloud: GraphCloud, translate: (key: string) => 
 }
 
 /** The menu as a signal over the cloud `cloud` reads, read again when the language changes. Call it in an injection context (a field initialiser). */
-export function labelMenu(cloud: () => GraphCloud | null, transloco: TranslocoService): Signal<MenuEntry[]> {
-  const language = toSignal(transloco.langChanges$, { initialValue: transloco.getActiveLang() });
+export function labelMenu(cloud: () => GraphCloud | null): Signal<MenuEntry[]> {
+  // the page's one reader of the language: the words arriving or the language flipping recomputes the menu (`ActiveLanguage`, through the translator)
+  const say = pageTranslator();
   return computed(() => {
-    language();
     const c = cloud();
-    return c ? labelMenuEntries(c, (key) => transloco.translate(key)) : [];
+    return c ? labelMenuEntries(c, say) : [];
   });
 }

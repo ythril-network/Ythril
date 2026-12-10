@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
-import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
+import { TranslocoPipe } from '@jsverse/transloco';
+import { pageTranslator } from '../../core/page-translator';
 import type { CloudCut } from '../../core/graph-cloud/cloud';
 import { PluralText } from '../../core/plural-text.service';
 import { kindWordKey, type RecordKind } from '../../core/graph-cloud/record-kinds';
@@ -52,7 +53,8 @@ import { ALL_MAX_RECORDS } from './graph-cloud-read';
 })
 export class GraphCutNoticeComponent {
   private readonly plural = inject(PluralText);
-  private readonly transloco = inject(TranslocoService);
+  /** Says a key in the language the page shows, and moves when the words arrive: the sentences below are computed, so they must read it. */
+  private readonly say = pageTranslator();
 
   readonly cut = input.required<CloudCut>();
   /** Load all is waiting for its answer. */
@@ -68,6 +70,6 @@ export class GraphCutNoticeComponent {
   /** Each kind of which something was cut, with how many of it were loaded ("Memories: 3 of 5"), in the answer's kinds order. */
   protected readonly kindTexts = computed(() => (this.cut().records.byKind ?? [])
     .filter((s) => s.kind !== undefined && s.shown < s.total)
-    .map((s) => this.plural.text('graph.cloud.cut.kind', s.total, { kind: this.transloco.translate(kindWordKey(s.kind as RecordKind)), shown: s.shown })));
+    .map((s) => this.plural.text('graph.cloud.cut.kind', s.total, { kind: this.say(kindWordKey(s.kind as RecordKind)), shown: s.shown })));
   protected readonly overMax =computed(() => this.cut().records.total > ALL_MAX_RECORDS);
 }
