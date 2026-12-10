@@ -25,7 +25,7 @@ import { globalRateLimit } from '../../rate-limit/middleware.js';
 import { answeredUnknownSpace } from '../write-target-answer.js';
 import { readSpacesOfRequest } from '../../spaces/read-scope.js';
 import { z } from 'zod';
-import { graphCloudRevision, readGraphCloud, readGraphCloudKinds, cutByDeadline, GRAPH_CLOUD_ALL_READ_MS, type GraphCloud } from '../../brain/graph-cloud.js';
+import { graphCloudRevision, readGraphCloud, readGraphCloudKinds, cutByLoad, GRAPH_CLOUD_ALL_READ_MS, type GraphCloud } from '../../brain/graph-cloud.js';
 import { sendReadFailure } from './_read-failure.js';
 import { takeSlot, SLOT_FAMILIES } from '../../util/slots.js';
 import { abortWhenClientGoes, slotCallerKey } from '../../http/read-caller.js';
@@ -106,8 +106,9 @@ graphCloudRouter.get('/spaces/:spaceId/graph-cloud', globalRateLimit, requireSpa
     if (holdsCurrentTag(req, tag)) { sendCachingHeaders(res, tag); res.status(NOT_MODIFIED).end(); return; }
     // The headers go on only once the read has answered: a refusal (over a ceiling) says nothing a client may keep.
     const cloud = await read(revision);
-    // A cut the deadline made depends on the load of this moment: no tag, so the next read asks the store again instead of revalidating to a 304.
-    if (cutByDeadline(cloud)) res.set('Cache-Control', 'no-store');
+    // A cut the load made (a deadline, or a line count the store stopped) depends on this moment: no tag, so the next read asks the store again
+    // instead of revalidating to a 304.
+    if (cutByLoad(cloud)) res.set('Cache-Control', 'no-store');
     else sendCachingHeaders(res, tag);
     res.json(cloud);
   } catch (err) {
