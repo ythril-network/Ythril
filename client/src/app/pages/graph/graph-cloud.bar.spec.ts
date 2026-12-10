@@ -35,15 +35,18 @@ async function kindsPage(): Promise<Page> {
 }
 
 describe('the Graph tab\'s bar order and icon tools (D1)', () => {
-  it('draws the kind pills, then the search, then the tools, in the bar\'s document order', async () => {
+  // Pre-ship lens sweep, I2: the pills are drawn left of the search in the one row (CSS order, not the document's), and follow the search in the
+  // document, so Tab reaches the search first where it is the bar's first row; the tools stay last.
+  it('draws the search, then the kind pills, then the tools, in the bar\'s document order, the pills left of the search by CSS order', async () => {
     const bar = el(await kindsPage()).querySelector('app-view-bar') as HTMLElement;
     const kinds = bar.querySelector('app-graph-kind-pills');
     const search = bar.querySelector('app-view-bar-search');
     const tools = bar.querySelector('[vbTools]');
     expect([kinds, search, tools].map((x) => x !== null), 'the kind pills, the search and the tools are all in the bar').toEqual([true, true, true]);
     const before = (a: Node | null, b: Node | null): boolean => !!a && !!b && !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(before(kinds, search), 'the kind pills come before the search').toBe(true);
-    expect(before(search, tools), 'the search comes before the tools').toBe(true);
+    expect(before(search, kinds), 'the search comes before the kind pills').toBe(true);
+    expect(before(kinds, tools), 'the kind pills come before the tools').toBe(true);
+    expect(declaredText('.cloud-kinds', 'min-width: 1100px'), 'drawn left of the search in the one row').toMatch(/order:\s*-1/);
     expect(tools?.contains(kinds), 'the kind pills are no longer among the tools').toBe(false);
   });
 
@@ -54,7 +57,7 @@ describe('the Graph tab\'s bar order and icon tools (D1)', () => {
       expect(button, `${cls} is drawn`).not.toBeNull();
       expect(button?.getAttribute('aria-label'), `${cls}: its label is its accessible name`).toBe(label);
       expect(button?.getAttribute('title') ?? '', `${cls}: its title says its label`).toContain(label);
-      expect(button?.querySelector('svg')?.getAttribute('aria-hidden'), `${cls}: the icon is hidden from a screen reader`).toBe('true');
+      expect(button?.querySelector('ph-icon .ph-icon-wrap')?.getAttribute('aria-hidden'), `${cls}: the icon is hidden from a screen reader`).toBe('true');
       expect(button?.textContent?.trim(), `${cls}: no visible word`).toBe('');
     }
   });

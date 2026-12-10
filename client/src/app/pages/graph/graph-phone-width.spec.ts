@@ -26,4 +26,12 @@ describe('the phone breakpoint of the Graph tab', () => {
     expect(code('graph-cloud.component.ts')).toContain('GRAPH_PHONE_MAX_WIDTH');
     expect(code('graph-record-panel.component.ts')).toContain('GRAPH_PHONE_MAX_WIDTH');
   });
+
+  // Pre-ship lens sweep, U1: on a phone the keys hint spans the stage 39 px above the foot, where a cut answer's notice (its row and, with Help on,
+  // its paragraph) sits at the foot, so the two were drawn over each other.
+  it('hides the keys hint on a phone while the answer is cut, where the cut notice sits', () => {
+    const phone = GRAPH_CLOUD_STYLES.slice(GRAPH_CLOUD_STYLES.indexOf(`@media (max-width: ${GRAPH_PHONE_MAX_WIDTH}px)`));
+    const rule = /\.cloud-stage\.cut\s+\.cloud-hint\s*\{([^}]*)\}/.exec(phone)?.[1] ?? '';
+    expect(rule, 'a phone rule for the hint of a cut stage').toMatch(/display\s*:\s*none/);
+  });
 });

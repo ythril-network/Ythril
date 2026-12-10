@@ -1,6 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
+import { ActiveLanguage } from '../../core/active-language';
 import { pageTranslator } from '../../core/page-translator';
+import { formatCount } from '../../core/plural-text';
 import type { CloudCut } from '../../core/graph-cloud/cloud';
 import { PluralText } from '../../core/plural-text.service';
 import { kindWordKey, type RecordKind } from '../../core/graph-cloud/record-kinds';
@@ -18,6 +20,8 @@ import { ALL_MAX_RECORDS } from './graph-cloud-read';
  * - A cut that hides which kind it cut: where the answer's `byKind` shows a kind with fewer loaded than it holds, the notice says that kind's
  *   shown of total beside the records' ("Memories: 3 of 5").
  * - A promise Load all cannot keep: past the hard maximum of an `all=1` read (`ALL_MAX_RECORDS`) the notice says Load all cannot show more.
+ * - A button that repeats its own read: once the cloud shown is Load all's answer (`allLoaded`) and is still cut, Load all is gone and the notice
+ *   and its maximum line stay.
  * - Help on the page with the Help setting off: the notice's explanation is drawn only with `help`.
  */
 @Component({
@@ -45,14 +49,17 @@ import { ALL_MAX_RECORDS } from './graph-cloud-read';
     <div class="cut-row" role="status">
       <p class="cut-text">{{ text() }}</p>
       @if (kindTexts().length > 0) { <p class="cut-text cut-kinds">{{ kindTexts().join(' · ') }}</p> }
-      <button type="button" class="cut-load" [disabled]="busy()" [attr.aria-busy]="busy() ? 'true' : null" (click)="loadAll.emit()">{{ 'graph.cloud.cut.loadAll' | transloco }}</button>
+      @if (!allLoaded()) {
+        <button type="button" class="cut-load" [disabled]="busy()" [attr.aria-busy]="busy() ? 'true' : null" (click)="loadAll.emit()">{{ 'graph.cloud.cut.loadAll' | transloco }}</button>
+      }
     </div>
     @if (failed()) { <p class="cut-note cut-failed" role="alert">{{ 'graph.cloud.cut.failed' | transloco }}</p> }
-    @if (overMax()) { <p class="cut-note">{{ 'graph.cloud.cut.max' | transloco: { limit: limit } }}</p> }
+    @if (overMax()) { <p class="cut-note">{{ 'graph.cloud.cut.max' | transloco: { limit: limitText() } }}</p> }
   `,
 })
 export class GraphCutNoticeComponent {
   private readonly plural = inject(PluralText);
+  private readonly active = inject(ActiveLanguage);
   /** Says a key in the language the page shows, and moves when the words arrive: the sentences below are computed, so they must read it. */
   private readonly say = pageTranslator();
 
@@ -63,13 +70,16 @@ export class GraphCutNoticeComponent {
   readonly failed = input(false);
   /** The app's Help setting is on. */
   readonly help = input(false);
+  /** The cloud shown is already Load all's answer: pressing it again would repeat the same read, so the button is gone and the cut is only said. */
+  readonly allLoaded = input(false);
   readonly loadAll = output<void>();
 
-  protected readonly limit = ALL_MAX_RECORDS;
+  /** The hard maximum in the page's number format, as the counts are said. */
+  protected readonly limitText = computed(() => formatCount(this.active.language() || 'en', ALL_MAX_RECORDS));
   protected readonly text = computed(() => this.plural.text('graph.cloud.cut.notice', this.cut().records.total, { shown: this.cut().records.shown }));
   /** Each kind of which something was cut, with how many of it were loaded ("Memories: 3 of 5"), in the answer's kinds order. */
   protected readonly kindTexts = computed(() => (this.cut().records.byKind ?? [])
     .filter((s) => s.kind !== undefined && s.shown < s.total)
     .map((s) => this.plural.text('graph.cloud.cut.kind', s.total, { kind: this.say(kindWordKey(s.kind as RecordKind)), shown: s.shown })));
-  protected readonly overMax =computed(() => this.cut().records.total > ALL_MAX_RECORDS);
+  protected readonly overMax = computed(() => this.cut().records.total > ALL_MAX_RECORDS);
 }

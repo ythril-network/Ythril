@@ -13,6 +13,9 @@ export const RECORD_KINDS = ['entity', 'fact', 'chrono', 'file'] as const;
 
 export type RecordKind = (typeof RECORD_KINDS)[number];
 
+/** The entity's index in `RECORD_KINDS`, which the cloud's per-record `kind` array holds: the one kind a type filter applies to. A spec holds it to the list. */
+export const ENTITY_KIND = 0;
+
 /** Each kind's word, by the key the i18n files hold: an entity is named as the Brain tab names entities, a fact by its own word (Memories). */
 const KIND_WORD_KEY: Readonly<Record<RecordKind, string>> = {
   entity: 'brain.tab.entities',

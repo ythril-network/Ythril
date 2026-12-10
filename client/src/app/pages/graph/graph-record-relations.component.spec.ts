@@ -209,8 +209,8 @@ describe('relations the cloud does not hold (C1)', () => {
     const p = mount();
     const edges = pending(p).map(body).filter((b) => b.collection === 'edges');
     expect(edges).toEqual(expect.arrayContaining([
-      expect.objectContaining({ space: 'y-flows', filter: { from: PHASE, fromKind: { $nin: ['fact', 'chrono', 'file'] } } }),
-      expect.objectContaining({ space: 'y-flows', filter: { to: PHASE, toKind: { $nin: ['fact', 'chrono', 'file'] }, $nor: [{ from: PHASE, fromKind: { $nin: ['fact', 'chrono', 'file'] } }] } }),
+      expect.objectContaining({ space: 'y-flows', filter: { from: PHASE, fromKind: { $in: [null, 'entity'] } } }),
+      expect.objectContaining({ space: 'y-flows', filter: { to: PHASE, toKind: { $in: [null, 'entity'] }, $nor: [{ from: PHASE, fromKind: { $in: [null, 'entity'] } }] } }),
     ]));
     expect(edges).toHaveLength(2);
   });
@@ -323,7 +323,7 @@ describe('a second pick (C1)', () => {
     expect(first.every((r) => r.cancelled)).toBe(true);
     expect(groups(p).map((g) => g.label)).toEqual(['checks']);
     const second = pending(p).map(body).filter((b) => b.collection === 'edges');
-    expect(second).toEqual(expect.arrayContaining([expect.objectContaining({ filter: { from: 'phase-review', fromKind: { $nin: ['fact', 'chrono', 'file'] } } })]));
+    expect(second).toEqual(expect.arrayContaining([expect.objectContaining({ filter: { from: 'phase-review', fromKind: { $in: [null, 'entity'] } } })]));
   });
 });
 

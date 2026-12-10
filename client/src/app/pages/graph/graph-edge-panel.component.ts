@@ -1,15 +1,15 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { AfterViewInit, ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { TimeoutError, catchError, map, of, timeout } from 'rxjs';
 import type { Edge } from '../../core/api.types';
 import { AuthApi } from '../../core/auth-api.service';
 import { filterCall } from '../../core/filter-call';
-import type { GraphCloud } from '../../core/graph-cloud/cloud';
+import { EDGE_LINE, kindAt, type GraphCloud } from '../../core/graph-cloud/cloud';
+import { endKindFilter } from '../../core/graph-cloud/entity-end';
 import { LatestWins } from '../../core/latest-wins';
 import { loadFailureText } from '../../core/load-failure-text';
 import { pageTranslator } from '../../core/page-translator';
-import { RECORD_KINDS } from '../../core/graph-cloud/record-kinds';
 import { canWriteAnywhere } from '../../core/token-capability';
 import { WAIT_GIVE_UP_MS } from '../../core/wait-give-up';
 import { EntryPopupComponent } from '../../shared/entry-popup.component';
@@ -20,16 +20,11 @@ import { PropertiesViewComponent } from '../../shared/properties-view.component'
 import { lineWord } from './graph-cloud-lines';
 import { gaveUpText } from './graph-load-watch';
 
-/** A line's kind in `GraphCloud.edgeKind`: an edge record, read and opened as one; a link is a record's reference, shown from the cloud. */
-const EDGE = 0;
-/** A record's kind index in `GraphCloud.kind` for an entity, which an edge names by leaving its kind out. */
-export const ENTITY = 0;
-
 /** The most edges of one pair and label the panel reads to find the line's place among them; past it the panel says it cannot tell which. */
 export const SAME_PAIR_READ_LIMIT = 1000;
 
-/** The stored `fromKind` or `toKind` of an entity end: absent (the edge names no kind) or `entity`. */
-const ENTITY_END = { $in: ['entity', null] } as const;
+/** More edges join the pair than the panel reads: the line's place among them cannot be told. A class of its own, so the panel says it in the page's words. */
+class TooManyEdgesError extends Error {}
 
 /** Where line `e` of `cloud` is read: its member, its ends with their kinds, its label, and its ordinal among the same (member, ends, label). */
 export interface EdgeAddress {
@@ -46,11 +41,10 @@ export interface EdgeAddress {
  */
 export function edgeAddress(cloud: GraphCloud, e: number): EdgeAddress {
   const a = cloud.src[e] ?? 0, b = cloud.dst[e] ?? 0, label = cloud.label[e] ?? 0;
-  const endKind = (i: number): unknown => ((cloud.kind[i] ?? ENTITY) !== ENTITY ? RECORD_KINDS[cloud.kind[i] ?? ENTITY] ?? 'entity' : ENTITY_END);
-  const filter = { from: cloud.ids[a] ?? '', to: cloud.ids[b] ?? '', label: cloud.labels[label] ?? '', fromKind: endKind(a), toKind: endKind(b) };
+  const filter = { from: cloud.ids[a] ?? '', to: cloud.ids[b] ?? '', label: cloud.labels[label] ?? '', fromKind: endKindFilter(kindAt(cloud, a)), toKind: endKindFilter(kindAt(cloud, b)) };
   let ordinal = 0;
   // the same start and end index is the same member, kind and id: the ordinal counts the edges before it of that pair and label
-  for (let k = 0; k < e; k++) if (cloud.src[k] === a && cloud.dst[k] === b && cloud.label[k] === label && cloud.edgeKind[k] === EDGE) ordinal++;
+  for (let k = 0; k < e; k++) if (cloud.src[k] === a && cloud.dst[k] === b && cloud.label[k] === label && cloud.edgeKind[k] === EDGE_LINE) ordinal++;
   return { space: cloud.members[cloud.member[a] ?? -1] ?? cloud.space, filter, ordinal };
 }
 
@@ -119,7 +113,7 @@ type EdgeRead =
     .edge-acts button { font: inherit; font-size: 12.5px; color: var(--text-primary); background: var(--bg-surface); border: 1px solid var(--border);
       border-radius: var(--radius-md); padding: 3px 10px; cursor: pointer; }
     .edge-acts button:disabled { opacity: 0.55; cursor: default; }
-    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    button:focus-visible, .edge-label:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .edge-dates { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 12px; }
     .edge-k { color: var(--text-muted); margin-right: 6px; }
     .edge-sec { padding: 12px 14px; }
@@ -135,12 +129,14 @@ type EdgeRead =
         </div>
         <h2 class="edge-label" tabindex="-1">{{ word() }}</h2>
         <div class="edge-ends">
-          <button type="button" class="edge-end" (click)="pick.emit(from())"><span class="edge-arrow" aria-hidden="true">●</span><span class="edge-end-name">{{ nameOf(from()) }}</span></button>
-          <button type="button" class="edge-end" (click)="pick.emit(to())"><span class="edge-arrow" aria-hidden="true">→</span><span class="edge-end-name">{{ nameOf(to()) }}</span></button>
+          <button type="button" class="edge-end" [attr.aria-label]="'graph.edge.endFrom' | transloco: { name: nameOf(from()) }" (click)="pick.emit(from())"><span class="edge-arrow" aria-hidden="true">●</span><span class="edge-end-name">{{ nameOf(from()) }}</span></button>
+          <button type="button" class="edge-end" [attr.aria-label]="'graph.edge.endTo' | transloco: { name: nameOf(to()) }" (click)="pick.emit(to())"><span class="edge-arrow" aria-hidden="true">→</span><span class="edge-end-name">{{ nameOf(to()) }}</span></button>
         </div>
-        <div class="edge-acts">
-          <button type="button" class="edge-open" [disabled]="read().kind !== 'shown'" (click)="open()">{{ 'graph.record.openInBrain' | transloco }}</button>
-        </div>
+        @if (!link()) {
+          <div class="edge-acts">
+            <button type="button" class="edge-open" [disabled]="read().kind !== 'shown'" (click)="open()">{{ 'graph.record.openInBrain' | transloco }}</button>
+          </div>
+        }
       </header>
       @if (help()) { <p class="edge-help">{{ 'graph.cloud.help.edge' | transloco }}</p> }
       @switch (read().kind) {
@@ -165,25 +161,28 @@ type EdgeRead =
     }
   `,
 })
-export class GraphEdgePanelComponent {
+export class GraphEdgePanelComponent implements AfterViewInit {
   private readonly http = inject(HttpClient);
   private readonly transloco = inject(TranslocoService);
   /** Says a key in the language the page shows, and moves when the words arrive: the line's word is computed, so it must read it. */
   private readonly say = pageTranslator();
   private readonly slot = new LatestWins(inject(DestroyRef));
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   readonly cloud = input.required<GraphCloud>();
   /** The line's index in the cloud's `src`/`dst`. */
   readonly edge = input.required<number>();
   /** The app's Help setting is on. */
   readonly help = input(false);
+  /** The panel was opened from a list (a relation row's open-edge button): its label takes the focus the row held, which went with the record panel. */
+  readonly takeFocus = input(false);
   /** An end's record, by its index in the cloud, to be picked. */
   readonly pick = output<number>();
   readonly closed = output<void>();
 
   protected readonly from = computed(() => this.cloud().src[this.edge()] ?? 0);
   protected readonly to = computed(() => this.cloud().dst[this.edge()] ?? 0);
-  protected readonly link = computed(() => this.cloud().edgeKind[this.edge()] !== EDGE);
+  protected readonly link = computed(() => this.cloud().edgeKind[this.edge()] !== EDGE_LINE);
   protected readonly word = computed(() => lineWord(this.cloud(), this.edge(), (k) => this.say(k)));
   protected readonly address = computed(() => edgeAddress(this.cloud(), this.edge()));
   protected readonly read = signal<EdgeRead>({ kind: 'loading' });
@@ -201,6 +200,10 @@ export class GraphEdgePanelComponent {
     inject(AuthApi).getMe().pipe(catchError(() => of(null))).subscribe((me) => this.canEdit.set(canWriteAnywhere(me?.rights ?? null)));
   }
 
+  ngAfterViewInit(): void {
+    if (this.takeFocus()) this.host.nativeElement.querySelector<HTMLElement>('.edge-label')?.focus();
+  }
+
   protected nameOf(i: number): string { return this.cloud().names[i] ?? ''; }
 
   /** Read the edge, or for a link line nothing: a link is not an edge record. */
@@ -212,15 +215,22 @@ export class GraphEdgePanelComponent {
       map((r) => {
         const rows = r.results ?? [];
         // a place among edges can only be told from all of them: a wrong edge shown is worse than none
-        if ((r.total ?? rows.length) > rows.length) throw new Error(`${r.total} edges join this pair under this label; the panel reads ${rows.length}`);
+        if ((r.total ?? rows.length) > rows.length) throw new TooManyEdgesError();
         return edgeAtOrdinal(rows, a.ordinal);
       }),
       timeout(WAIT_GIVE_UP_MS),
     );
     this.slot.run(one, {
       next: (e) => this.read.set(e ? { kind: 'shown', edge: e } : { kind: 'gone' }),
-      error: (err) => this.read.set({ kind: 'failed', reason: err instanceof TimeoutError ? gaveUpText(this.transloco) : loadFailureText(this.transloco, err) }),
+      error: (err) => this.read.set({ kind: 'failed', reason: this.reasonOf(err) }),
     });
+  }
+
+  /** What a failed read says, in the page's words: a give-up, too many edges to tell the line's place among, or the load failure's own text. */
+  private reasonOf(err: unknown): string {
+    if (err instanceof TimeoutError) return gaveUpText(this.transloco);
+    if (err instanceof TooManyEdgesError) return this.transloco.translate('graph.edge.tooMany');
+    return loadFailureText(this.transloco, err);
   }
 
   protected open(): void {

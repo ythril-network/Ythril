@@ -5,14 +5,14 @@ import { TimeoutError, catchError, map, of, timeout, type Observable } from 'rxj
 import { AuthApi } from '../../core/auth-api.service';
 import { BrainApi } from '../../core/brain-api.service';
 import { FilesApi } from '../../core/files-api.service';
-import { RECORD_KINDS, type RecordKind } from '../../core/graph-cloud/record-kinds';
+import type { RecordKind } from '../../core/graph-cloud/record-kinds';
 import { LatestWins } from '../../core/latest-wins';
 import { loadFailureText } from '../../core/load-failure-text';
 import { PluralText } from '../../core/plural-text.service';
 import { prefersReducedMotion } from '../../core/prefers-reduced-motion';
 import { canWriteAnywhere } from '../../core/token-capability';
 import { WAIT_GIVE_UP_MS } from '../../core/wait-give-up';
-import type { GraphCloud } from '../../core/graph-cloud/cloud';
+import { kindAt, type GraphCloud } from '../../core/graph-cloud/cloud';
 import { EntryPopupComponent } from '../../shared/entry-popup.component';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { PhIconComponent } from '../../shared/ph-icon.component';
@@ -55,7 +55,7 @@ export interface SavedRecord {
 export function panelRecordOf(cloud: GraphCloud, i: number): PanelRecord {
   return {
     id: cloud.ids[i] ?? '', name: cloud.names[i] ?? '', type: cloud.types[cloud.type[i] ?? -1] ?? '',
-    relations: cloud.degree[i] ?? 0, space: cloud.members[cloud.member[i] ?? -1] ?? cloud.space, kind: RECORD_KINDS[cloud.kind[i] ?? 0] ?? 'entity',
+    relations: cloud.degree[i] ?? 0, space: cloud.members[cloud.member[i] ?? -1] ?? cloud.space, kind: kindAt(cloud, i),
   };
 }
 
@@ -150,7 +150,9 @@ const TABS: readonly Tab[] = ['data', 'relations'];
         <h2 class="rec-name" tabindex="-1">{{ head().name }}</h2>
         <span class="sr-only rec-picked" aria-live="polite">{{ pickedAnnouncement() }}</span>
         <div class="rec-acts">
-          <button type="button" class="rec-open" [disabled]="read().kind !== 'shown' || !editorType()" (click)="open()">{{ 'graph.record.openInBrain' | transloco }}</button>
+          @if (editorType()) {
+            <button type="button" class="rec-open" [disabled]="read().kind !== 'shown'" (click)="open()">{{ 'graph.record.openInBrain' | transloco }}</button>
+          }
           <button type="button" class="rec-copy" (click)="copyName()">{{ copyLabel() | transloco }}</button>
           <span class="sr-only" aria-live="polite">{{ copied() === 'idle' ? '' : (copyLabel() | transloco) }}</span>
         </div>
@@ -166,7 +168,7 @@ const TABS: readonly Tab[] = ['data', 'relations'];
           @case ('loading') { <p class="rec-state" role="status">{{ 'graph.record.loading' | transloco }}</p> }
           @case ('gone') { <p class="rec-state rec-gone" role="status">{{ 'graph.record.gone' | transloco }}</p> }
           @case ('failed') { <app-error-state [message]="'graph.record.readFailed' | transloco" [reason]="failedReason()" (retry)="load(record())" /> }
-          @default { @if (shown(); as e) { <app-graph-record-data [entity]="e" [kind]="kind()" /> } }
+          @default { @if (shown(); as e) { <app-graph-record-data [record]="e" [kind]="kind()" /> } }
         }
       </div>
       <div role="tabpanel" [id]="bodyIds.relations" [attr.aria-labelledby]="tabIds.relations" [hidden]="tab() !== 'relations'">

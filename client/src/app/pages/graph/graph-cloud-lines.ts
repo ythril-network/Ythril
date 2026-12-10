@@ -13,14 +13,12 @@
  *   edge's its own label.
  */
 import type { OrbitCamera } from '../../core/graph-cloud/camera';
-import type { GraphCloud } from '../../core/graph-cloud/cloud';
+import { LINK_LINE, type GraphCloud } from '../../core/graph-cloud/cloud';
 import { PROJECTED, pickLine } from '../../core/graph-cloud/pick';
 import { CLICK_SLOP_PX, NO_EDGE } from '../../core/graph-cloud/selection';
 import type { CloudRenderer } from '../../core/graph-cloud/renderer';
 import { edgeLabelsAt } from './graph-labels';
 
-/** A line's kind in `GraphCloud.edgeKind`: a link record, not an edge. */
-export const LINK = 1;
 /** No pointer position waiting for its line test. */
 const NONE = Number.NaN;
 
@@ -33,7 +31,7 @@ export const linkWordKey = (label: string): string => `graph.edge.link.${label}`
 /** The word a line is shown by: an edge's label, a link's class word through `translate`. */
 export function lineWord(cloud: GraphCloud, e: number, translate: (key: string) => string): string {
   const label = cloud.labels[cloud.label[e] ?? -1] ?? '';
-  return cloud.edgeKind[e] === LINK ? translate(linkWordKey(label)) : label;
+  return cloud.edgeKind[e] === LINK_LINE ? translate(linkWordKey(label)) : label;
 }
 
 export class CloudLines {

@@ -152,6 +152,30 @@ describe('the cloud renderer', () => {
     expect(r.pick(cam, 400, 300), 'a dot drawn at no alpha is not there').toBe(-1);
   });
 
+  // Pre-ship lens sweep, T3: with Direction on, a line fades in from its start at the cue's share of its alpha and is brightest at its end.
+  it('draws a directed line from a*0.12 at its start to min(1, a*1.9+0.04) at its end, and an undirected one at a throughout (r2)', () => {
+    const { rec, gl, c, pos } = made();
+    const r = createCloudRenderer(canvasWith(gl), c, pos);
+    r.resize(800, 600, 1);
+    const dots = new Float32Array(RECORDS).fill(1);
+    const edges = new Float32Array(c.src.length).fill(0);
+    edges[0] = 0.5; edges[1] = 0.9; edges[2] = 0.2;
+    const from = Float32Array.from(edges, (a) => (a > 0 ? a * 0.12 : 0)), to = Float32Array.from(edges, (a) => (a > 0 ? Math.min(1, a * 1.9 + 0.04) : 0));
+    r.setAlpha(dots, edges, { from, to });
+    r.draw(DEFAULT_CAMERA);
+    const colour = rec.attribute(gl.LINES, LINE_ATTRIBUTES.colour);
+    for (let e = 0; e < 3; e++) {
+      expect(colour[e * 8 + 3], `line ${e} starts at a*0.12`).toBeCloseTo(edges[e] * 0.12, 5);
+      expect(colour[e * 8 + 7], `line ${e} ends at min(1, a*1.9+0.04)`).toBeCloseTo(Math.min(1, edges[e] * 1.9 + 0.04), 5);
+    }
+    expect(colour[1 * 8 + 7], 'a bright line is held at 1 at its end').toBe(1);
+    expect(colour[5 * 8 + 3], 'a line of no alpha is no brighter at either end').toBe(0);
+    expect(colour[5 * 8 + 7]).toBe(0);
+    r.setAlpha(dots, edges);
+    const plain = rec.attribute(gl.LINES, LINE_ATTRIBUTES.colour);
+    expect([plain[3], plain[7]], 'with no direction both ends are the line\'s alpha').toEqual([edges[0], edges[0]]);
+  });
+
   it('draws the picked and the hovered dot in the accent colour and larger, and puts them back (mockup C)', () => {
     const { rec, gl, c, pos } = made();
     const r = createCloudRenderer(canvasWith(gl), c, pos);

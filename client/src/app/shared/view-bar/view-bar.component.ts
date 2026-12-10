@@ -9,7 +9,9 @@ export class ViewBarSwitchesSlotDirective {}
 
 /**
  * Marks the content a host puts left of the search (`<span vbKinds>`; bundle-443, D1: the Graph tab's kind pills, as in mockup r2): the frame
- * asks whether it is there, and only then gives the row a column for it. A host fills this or the switches slot, never both.
+ * asks whether it is there, and only then gives the row a column for it. A host fills this or the switches slot, never both. The slot follows the
+ * search in the document, so Tab reaches the search first where it is the bar's first row (under 1100 px); the host draws its pills left of the search
+ * in the one row (CSS `order`).
  */
 @Directive({ selector: '[vbKinds]', standalone: true })
 export class ViewBarKindsSlotDirective {}
@@ -75,8 +77,8 @@ export const VIEW_BAR_MIN_HEIGHT = 44;
   `],
   template: `
     @if (switches()) { <div class="vb-switches"><ng-content select="[vbSwitches]" /></div> }
-    <ng-content select="[vbKinds]" />
     <div class="vb-search"><ng-content select="[vbSearch]" /></div>
+    <ng-content select="[vbKinds]" />
     <div class="vb-tools"><ng-content select="[vbTools]" /></div>
   `,
 })

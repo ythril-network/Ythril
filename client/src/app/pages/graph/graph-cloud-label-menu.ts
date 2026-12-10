@@ -14,14 +14,14 @@
  */
 import { computed, type Signal } from '@angular/core';
 import { pageTranslator } from '../../core/page-translator';
-import type { GraphCloud } from '../../core/graph-cloud/cloud';
+import { LINK_LINE, type GraphCloud } from '../../core/graph-cloud/cloud';
 import { labelEntries, type MenuEntry } from '../../core/graph-cloud/filters';
-import { LINK, linkWordKey } from './graph-cloud-lines';
+import { linkWordKey } from './graph-cloud-lines';
 
 /** The label menu's entries for `cloud`: most first, then by the word shown; a link-only label carries `translate` of its class word. */
 export function labelMenuEntries(cloud: GraphCloud, translate: (key: string) => string): MenuEntry[] {
   const onEdge = new Set<number>();
-  for (let e = 0; e < cloud.label.length; e++) if (cloud.edgeKind[e] !== LINK) onEdge.add(cloud.label[e]);
+  for (let e = 0; e < cloud.label.length; e++) if (cloud.edgeKind[e] !== LINK_LINE) onEdge.add(cloud.label[e]);
   const edgeLabels = new Set<string>();
   for (const l of onEdge) edgeLabels.add(cloud.labels[l]);
   return labelEntries(cloud)

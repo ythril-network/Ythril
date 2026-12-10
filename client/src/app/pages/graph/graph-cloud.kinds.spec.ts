@@ -62,6 +62,7 @@ const WORDS = {
   'graph.cloud.cut.notice.other': 'Loaded {{shown}} of {{count}} records',
   'graph.cloud.cut.kind.one': '{{kind}}: {{shown}} of {{count}}',
   'graph.cloud.cut.kind.other': '{{kind}}: {{shown}} of {{count}}',
+  'graph.cloud.cut.max': 'Load all shows at most {{limit}} records',
   'graph.edge.link.chrono.entityIds': 'Chrono entry names an entity',
   'graph.edge.link.file.entityIds': 'File names an entity',
 };
@@ -150,6 +151,27 @@ describe('the kind pills (C-F1, C-F2, C-F8)', () => {
     const keys = KINDS.map((k) => kindButton(p, k).textContent?.trim() ?? '');
     expect(new Set(keys).size, 'one word per kind').toBe(4);
     for (const key of keys) expect(/\p{L}/u.test(en[key] ?? ''), `${key} is a word of en.json`).toBe(true);
+  });
+
+  // Pre-ship lens sweep, I2: below 1100 px the search is the bar's first row and the kinds its second, and on a phone the kinds fold behind the
+  // View controls button, but the kinds came first in the document: Tab reached them before the search, and the button's aria-controls named only the tools.
+  it('comes after the search in the document, so Tab reaches the search first where it is the bar\'s first row', async () => {
+    const p = await kindsPage();
+    const search = el(p).querySelector('app-view-bar-search') as HTMLElement;
+    const kinds = el(p).querySelector('.cloud-kinds') as HTMLElement;
+    expect(search, 'the search').not.toBeNull();
+    expect(kinds, 'the kind pills').not.toBeNull();
+    expect(search.compareDocumentPosition(kinds) & Node.DOCUMENT_POSITION_FOLLOWING, 'the kinds follow the search').toBeTruthy();
+  });
+
+  it('is named by the View controls button, with the tools, since the button reveals both', async () => {
+    const p = await kindsPage();
+    const toggle = el(p).querySelector('button.cloud-tools-toggle') as HTMLElement;
+    const ids = (toggle.getAttribute('aria-controls') ?? '').split(/\s+/).filter(Boolean);
+    expect(ids.length, 'the tools and the kinds').toBe(2);
+    for (const id of ids) expect(el(p).querySelector(`[id="${id}"]`), `${id} is on the page`).not.toBeNull();
+    expect(ids.some((id) => el(p).querySelector(`[id="${id}"]`)?.classList.contains('cloud-kinds')), 'one of them is the kind pills').toBe(true);
+    expect(ids.some((id) => el(p).querySelector(`[id="${id}"]`)?.classList.contains('cloud-tools')), 'one of them is the tools').toBe(true);
   });
 
   it('each kind pill carries a colour swatch of its own colour, so a kind is told by colour and word', async () => {
@@ -261,6 +283,19 @@ describe('Direction and Labels (C-F3, C-F4)', () => {
     }
     expect(pillButton(p, 'cloud-direction').textContent?.trim()).toBe('graph.cloud.direction');
     expect(pillButton(p, 'cloud-labels-all').textContent?.trim()).toBe('graph.cloud.labelsToggle');
+  });
+
+  // Pre-ship lens sweep, T3: the tab hands the renderer the directed alphas only while Direction is on.
+  it('draws each line fainter at its start than at its end while Direction is on, and at one alpha along its length while it is off', async () => {
+    const p = await onAlpha();
+    const ends = (): Array<[number, number]> => {
+      const colour = p.rec.attribute(p.gl.LINES, LINE_ATTRIBUTES.colour);
+      return Array.from({ length: colour.length / 8 }, (_, e): [number, number] => [colour[e * 8 + 3], colour[e * 8 + 7]]);
+    };
+    setPill(p, pillButton(p, 'cloud-direction'), false);
+    for (const [start, end] of ends()) expect(start, 'off: one alpha along the line').toBeCloseTo(end, 5);
+    setPill(p, pillButton(p, 'cloud-direction'), true);
+    for (const [start, end] of ends()) expect(start, 'on: the start is fainter than the end').toBeLessThan(end);
   });
 
   it('Outbound and Inbound show only with a pick and Direction on, in a labelled group', async () => {
@@ -379,9 +414,15 @@ describe('a cut cloud and Load all (C-F6, A-F2)', () => {
 
   it('above the hard maximum the notice says Load all cannot show more; below it, it does not', async () => {
     const over = await cutPage({ records: { shown: 50_000, total: 1_200_345 }, edges: { shown: 1, total: 2 } });
-    expect(el(over).textContent, 'over a million records').toContain('graph.cloud.cut.max');
+    expect(el(over).textContent, 'over a million records').toContain('Load all shows at most');
     const under = await cutPage();
-    expect(el(under).textContent, 'Load all can show 12').not.toContain('graph.cloud.cut.max');
+    expect(el(under).textContent, 'Load all can show 12').not.toContain('Load all shows at most');
+  });
+
+  // Pre-ship lens sweep, I5: the maximum is a number said to the reader in the page's number format, as the counts are.
+  it('says the hard maximum in the page\'s number format, not as a bare 1000000', async () => {
+    const p = await cutPage({ records: { shown: 50_000, total: 1_200_345 }, edges: { shown: 1, total: 2 } });
+    expect(el(p).textContent).toContain('Load all shows at most 1,000,000 records');
   });
 
   it('Load all asks again with all=1 and kinds=all, and is disabled and aria-busy while it waits', async () => {
@@ -392,6 +433,41 @@ describe('a cut cloud and Load all (C-F6, A-F2)', () => {
     p.http.expectOne(isLoadAll('work'));
     expect(loadAllButton(p).disabled, 'a second press asks nothing').toBe(true);
     expect(loadAllButton(p).getAttribute('aria-busy')).toBe('true');
+  });
+
+  // Pre-ship lens sweep, T1: Load all on one space, then another space before the answer: the old space's answer must never be laid out under the new one.
+  it('a space switch while Load all waits drops its read, and the new space draws its own cloud with Load all free', async () => {
+    const p = await cutPage();
+    loadAllButton(p).click();
+    p.fixture.detectChanges();
+    const old = p.http.expectOne(isLoadAll('work'));
+    p.fixture.componentRef.setInput('embeddedSpaceId', 'other');
+    p.fixture.detectChanges();
+    expect(old.cancelled, 'the old space\'s Load all read is dropped').toBe(true);
+    const next = build({ space: 'other', cut: CUT });
+    p.http.expectOne(isRead('other')).flush(next.body);
+    await settle();
+    p.frames.run(frameAt++);
+    p.fixture.detectChanges();
+    expect(noticeOf(p), 'the other space is cut too, and says so').toBeDefined();
+    expect(loadAllButton(p).disabled, 'its Load all is not left waiting for the old read').toBe(false);
+    expect(loadAllButton(p).getAttribute('aria-busy'), 'nor busy').toBeNull();
+    expect(el(p).textContent, 'no failure left over from the old read').not.toContain('graph.cloud.cut.failed');
+  });
+
+  // Pre-ship lens sweep, U2: an all=1 answer that is still cut (over the hard maximum) is the most Load all can show; the button would repeat the 60 s read.
+  it('an all=1 answer that is still cut drops the Load all button and keeps the notice and its maximum line', async () => {
+    const p = await cutPage();
+    loadAllButton(p).click();
+    p.fixture.detectChanges();
+    const over = build({ cut: { records: { shown: 5, total: 1_200_345 }, edges: { shown: 4, total: 9 } } });
+    p.http.expectOne(isLoadAll('work')).flush(over.body);
+    await settle();
+    p.frames.run(frameAt++);
+    p.fixture.detectChanges();
+    expect(noticeOf(p), 'the cut is still said').toBeDefined();
+    expect(loadAllButton(p), 'a Load all that would repeat the read').toBeUndefined();
+    expect(el(p).textContent, 'the maximum line stays').toContain('Load all shows at most');
   });
 
   it('the answer to Load all, with no cut, takes the notice away and draws every record', async () => {
