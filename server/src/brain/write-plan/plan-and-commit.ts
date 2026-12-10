@@ -17,8 +17,8 @@
  */
 import { ReadSet, ReadSetMiss, tripletKey, type ReadWant } from './read-set.js';
 import { commitPlans } from './commit.js';
-import { healStaleMarkers } from './heal-stale-marker.js';
-import { GUARD_FIELDS, guardKeys } from '../guard-names-its-edge.js';
+import { countLostRaces, judgeStaleMarkers } from './heal-stale-marker.js';
+import { GUARD_FIELDS, guardKeys, type RaceCounter } from '../guard-names-its-edge.js';
 import type { EdgeGuards, GuardValue } from '../../sync/local-only-fields.js';
 import { WriteConflict, type CommitOutcome, type WritePlan } from './types.js';
 import { RecordVersionAtCeiling, RECORD_VERSION_AT_CEILING } from '../write-precondition.js';
@@ -70,10 +70,14 @@ export async function planAndCommit<R extends { plan: WritePlan }>(
    * budget of every door is the same: its attempts, plus this one.
    */
   let healed = false;
+  /** The counters a rival's win is owed to, judged at each heal and counted once if the write ends refused (never for one that lands). */
+  const lost = new Set<RaceCounter>();
   for (let attempt = 1; ; attempt++) {
     const view = new ReadSet(spaceId);
     await timePhase('read', () => view.load(want));
     const planned = await timePhase('decide', () => planOne(view)).catch((err: unknown) => {
+      // The re-plan refused the write (or could not be made): it is finally refused, and the race it lost on the way is counted, once.
+      countLostRaces(spaceId, [...lost]);
       // A schema save landed between the want (what to read) and the plan (what to judge): the plan asked for a count the want did not. The
       // write is the stale read's own answer, a 409 that says retry, not a 500; asked again, its want is the new schema's.
       if (err instanceof ReadSetMiss) throw new WriteConflict('edge', tripletKey(err.edge));
@@ -82,12 +86,18 @@ export async function planAndCommit<R extends { plan: WritePlan }>(
     const [outcome] = await commitPlans(spaceId, [planned.plan]);
     if (outcome!.ok || !outcome!.stale) return { planned, outcome: outcome! };
     const guards = guardsOf(planned.plan);
-    if (!healed && Object.keys(guards).length > 0 && (await healStaleMarkers(spaceId, guards, planned.plan.id)) === 'healed') {
-      healed = true;
-      attempt--;
-      continue;
+    if (Object.keys(guards).length > 0) {
+      // Judged here, counted only when the write is finally refused (`heal-stale-marker.ts`): a re-plan that lands lost no race.
+      const judged = await judgeStaleMarkers(spaceId, guards, planned.plan.id);
+      if (judged.verdict === 'healed' && !healed) {
+        healed = true;
+        attempt--;
+        continue;
+      }
+      for (const counter of judged.lost) lost.add(counter);
     }
     if (attempt >= attempts) {
+      countLostRaces(spaceId, [...lost]);
       const conflict = new WriteConflict(planned.plan.kind, planned.plan.id);
       return { planned, outcome: { ok: false, reason: conflict.message, conflict } };
     }

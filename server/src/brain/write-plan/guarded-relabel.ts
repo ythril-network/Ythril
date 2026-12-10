@@ -26,9 +26,10 @@
  *
  * A kind correction or a relabel of an edge that ALREADY breaks a functional rule (a peer's, or one written in warn, stored unguarded) restamps
  * guards that a live rival holds: the heal answers `held`, the re-classify admits the write (a breach the edge already had refuses nothing), and
- * the same write would collide again for ever, a 409 on a write that adds no spouse. So when the heal answered `held`, step 4 writes WITHOUT the
- * guards a live rival holds (each guard asked alone, `healStaleMarker`): the edge lands unguarded in them, as the peer's edge was, and the
- * planner's count still holds the rule. Still one write: the bound is unchanged.
+ * the same write would collide again for ever, a 409 on a write that adds no spouse. So whenever the re-classify admits the write, whatever the
+ * heal answered (a phantom cleared beside a live rival included: the retry then collides again, and a fresh judgement is taken), step 4 writes
+ * WITHOUT the guards a live rival holds (each guard asked alone, `healStaleMarker`): the edge lands unguarded in them, as the peer's edge was, and
+ * the planner's count still holds the rule. Still one write: the bound is unchanged. A 409 on that last write is contention and is not counted.
  *
  * Anything that is not a duplicate key is thrown as it came: a store that is down is the door's 503, not a conflict.
  */
@@ -109,16 +110,17 @@ export async function writeRelabel<T>(
   } catch (err) {
     if (!isDuplicateKey(err)) throw err;
   }
-  const judged = Object.keys(guards).length > 0 ? await judgeStaleMarkers(spaceId, guards, target.id) : { verdict: 'none' as const, lost: [] };
-  const verdict = judged.verdict;
-  if (verdict === 'healed') {
+  let judged = Object.keys(guards).length > 0 ? await judgeStaleMarkers(spaceId, guards, target.id) : { verdict: 'none' as const, lost: [] };
+  if (judged.verdict === 'healed') {
     try {
       return await write(guards);
     } catch (err) {
       if (!isDuplicateKey(err)) throw err;
     }
+    // The heal cleared a phantom and the write collides AGAIN: a live rival holds a guard too. Judged afresh, since a `healed` verdict carries no race.
+    judged = await judgeStaleMarkers(spaceId, guards, target.id);
   }
-  // The race is counted only when the re-classify refuses the write: one it admits beside a live rival lost no race (C1).
+  // The race is counted only when the re-classify refuses the write (`heal-stale-marker.ts`): one it admits beside a live rival lost no race (C1).
   try {
     await reclassify();
   } catch (err) {
@@ -128,8 +130,9 @@ export async function writeRelabel<T>(
   // The relationship under ANY spelling (`findSpelledEdge`): the winner of a race may hold it as its symmetric reverse or under the inverse name.
   const taken = await findSpelledEdge(spaceId, target.readings, target, target.id);
   if (taken) throw new EdgeIdentityTaken(taken._id, target.from, target.to, target.label);
-  // C1: the re-classify admitted a write a live rival's guard refuses, so the edge already broke the rule before this write: it lands without them.
-  const stamped = verdict === 'held' ? await withoutRivalGuards(spaceId, guards, target.id) : guards;
+  // C1: the re-classify admitted a write a live rival's guard refuses (whatever the first verdict was), so the edge already broke the rule before
+  // this write: it lands without the guards a rival holds.
+  const stamped = await withoutRivalGuards(spaceId, guards, target.id);
   try {
     return await write(stamped);
   } catch (err) {
