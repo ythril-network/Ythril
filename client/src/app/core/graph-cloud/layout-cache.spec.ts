@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseGraphCloud, type GraphCloud, type GraphCloudAnswer } from './cloud';
 import { FakeIndexedDb } from './fake-indexeddb.fixture';
 import { cloudOf, kindsCloudOf, SYNTHETIC_SPACE, type Graph, type KindsGraph } from './synthetic-cloud.fixture';
-import { FULL_LAYOUT_TICKS, indexedDbLayoutStore, layoutCloud, layoutWithFallback, MAIN_THREAD_LAYOUT_LIMIT, MAX_STORED_SCOPES, STREAM_EVERY, WORKER_MS_PER_TICK, type CloudLayout, type LayoutCloudOptions, type LayoutRunner, type LayoutStore, type StoredLayout } from './layout-cache';
+import { FULL_LAYOUT_TICKS, indexedDbLayoutStore, layoutCloud, layoutWithFallback, MAIN_THREAD_LAYOUT_LIMIT, MAX_STORED_SCOPES, STREAM_EVERY, WORKER_SILENCE_MS, type CloudLayout, type LayoutCloudOptions, type LayoutRunner, type LayoutStore, type StoredLayout } from './layout-cache';
 import { runLayoutRequest, type LayoutRequest } from './layout.worker';
 
 /** Coordinates per record. */
@@ -513,18 +513,21 @@ describe('a worker that dies without a word', () => {
     postMessage(): void { /* it never answers */ }
     terminate(): void { this.terminated = true; }
   }
-  /** A request small enough to lay out at once, with few ticks so its deadline is short. */
+  /** A request small enough to lay out at once. */
   const TICKS = 30;
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); SilentWorker.last = undefined; });
 
-  it('is ended once the deadline of its ticks has passed, and the request runs on the main thread instead', async () => {
+  it('is ended once it has been silent for the silence limit, and the request runs on the main thread instead', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('Worker', SilentWorker);
     const cloud = cloudOf(syntheticGraph(), 'rev-1');
     const pending = layoutWithFallback({ count: cloud.ids.length, src: cloud.src, dst: cloud.dst, seed: 1, ticks: TICKS, every: STREAM_EVERY });
-    await vi.advanceTimersByTimeAsync(TICKS * WORKER_MS_PER_TICK - 1);
+    await vi.advanceTimersByTimeAsync(WORKER_SILENCE_MS - 1);
     expect(SilentWorker.last?.terminated).toBe(false);
-    await vi.advanceTimersByTimeAsync(WORKER_MS_PER_TICK);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(SilentWorker.last?.terminated).toBe(true);
+    // the main-thread layout that takes over yields between its slices on timers too
+    await vi.advanceTimersByTimeAsync(WORKER_SILENCE_MS);
     const positions = await pending;
     expect(SilentWorker.last?.terminated).toBe(true);
     expect(positions.length).toBe(RECORDS * DIM);
@@ -536,8 +539,44 @@ describe('a worker that dies without a word', () => {
     vi.stubGlobal('Worker', SilentWorker);
     const settled = layoutWithFallback({ count: MAIN_THREAD_LAYOUT_LIMIT + 1, src: new Int32Array(0), dst: new Int32Array(0), seed: 1, ticks: TICKS, every: STREAM_EVERY })
       .then(() => 'laid out', (e: Error) => e.message);
-    await vi.advanceTimersByTimeAsync(TICKS * WORKER_MS_PER_TICK);
+    await vi.advanceTimersByTimeAsync(WORKER_SILENCE_MS);
     expect(await settled).toMatch(/gave no answer within/);
+  });
+});
+
+describe('a worker that keeps answering', () => {
+  /** A worker that streams positions every `gap` ms, `streams` times, then answers done: a big cloud's long layout, alive throughout. */
+  class SlowWorker {
+    static last: SlowWorker | undefined;
+    static gap = 0;
+    static streams = 0;
+    terminated = false;
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    onerror: ((event: unknown) => void) | null = null;
+    constructor() { SlowWorker.last = this; }
+    postMessage(request: { count: number }): void {
+      const positions = new Float32Array(request.count * DIM);
+      for (let k = 1; k <= SlowWorker.streams; k++) {
+        setTimeout(() => { if (!this.terminated) this.onmessage?.({ data: { kind: 'positions', tick: k, positions } }); }, k * SlowWorker.gap);
+      }
+      setTimeout(() => { if (!this.terminated) this.onmessage?.({ data: { kind: 'done', tick: SlowWorker.streams, positions } }); }, (SlowWorker.streams + 1) * SlowWorker.gap);
+    }
+    terminate(): void { this.terminated = true; }
+  }
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); SlowWorker.last = undefined; });
+
+  // bundle-442 bench: a 100 000-record first layout streamed for over five minutes and was ended at 300 ticks x 1 s while it still answered
+  it('is never ended while it answers within the silence limit, however long the whole run takes', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('Worker', SlowWorker);
+    SlowWorker.gap = WORKER_SILENCE_MS - 1;
+    SlowWorker.streams = 40;
+    const count = MAIN_THREAD_LAYOUT_LIMIT + 1;
+    const settled = layoutWithFallback({ count, src: new Int32Array(0), dst: new Int32Array(0), seed: 1, ticks: FULL_LAYOUT_TICKS, every: STREAM_EVERY })
+      .then((p) => p.length, (e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync((SlowWorker.streams + 1) * SlowWorker.gap);
+    expect(await settled).toBe(count * DIM);
+    expect(SlowWorker.last?.terminated).toBe(true);
   });
 });
 

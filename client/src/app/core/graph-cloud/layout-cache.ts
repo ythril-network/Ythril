@@ -403,14 +403,16 @@ export const layoutWithFallback: LayoutRunner = async (request, onPositions, sig
 };
 
 /**
- * How long a worker may take per tick of its request before it counts as dead: a worker that is killed or hangs without an error event would leave
- * the run unsettled for good. Generous on purpose (a tick of a 20 000-record cloud takes tens of milliseconds, so a full run of a few hundred ticks
- * has minutes), so only a worker that has stopped answering is ended; its request then runs on the main thread, or is refused, as a worker that
- * cannot start is ({@link layoutWithFallback}). The deadline is `request.ticks * WORKER_MS_PER_TICK` milliseconds.
+ * How long a worker may stay silent before it counts as dead: a worker that is killed or hangs without an error event would leave the run unsettled
+ * for good. The limit runs from the request and again from each message the worker sends (it sends the starting positions at once, then one every
+ * `every` ticks), so a worker that keeps answering is never ended, however long the whole run takes: a fixed deadline for the whole run (300 ticks x
+ * 1 s) ended a 100 000-record first layout that was still streaming (bundle-442 bench). Generous on purpose (ten ticks of a 100 000-record cloud took
+ * about ten seconds there), so only a worker that has stopped answering is ended; its request then runs on the main thread, or is refused, as a
+ * worker that cannot start is ({@link layoutWithFallback}).
  */
-export const WORKER_MS_PER_TICK = 1000;
+export const WORKER_SILENCE_MS = 60_000;
 
-/** A {@link LayoutRunner} that runs each request in its own module Web Worker, ended when the run ends, when `signal` aborts or when it stops answering ({@link WORKER_MS_PER_TICK}). */
+/** A {@link LayoutRunner} that runs each request in its own module Web Worker, ended when the run ends, when `signal` aborts or when it stops answering ({@link WORKER_SILENCE_MS}). */
 export const layoutInWorker: LayoutRunner = (request, onPositions, signal) => new Promise<Float32Array>((resolve, reject) => {
   if (signal?.aborted) { reject(signal.reason); return; }
   let worker: Worker;
@@ -421,14 +423,16 @@ export const layoutInWorker: LayoutRunner = (request, onPositions, signal) => ne
     reject(new LayoutWorkerError(`layout worker could not be created: ${reason(e)}`));
     return;
   }
+  const silent = (): void => { end(); reject(new LayoutWorkerError(`layout worker gave no answer within ${WORKER_SILENCE_MS} ms`)); };
+  let deadline = setTimeout(silent, WORKER_SILENCE_MS);
   const end = (): void => { clearTimeout(deadline); worker.terminate(); signal?.removeEventListener('abort', onAbort); };
   const onAbort = (): void => { end(); reject(signal?.reason); };
-  const deadlineMs = request.ticks * WORKER_MS_PER_TICK;
-  const deadline = setTimeout(() => { end(); reject(new LayoutWorkerError(`layout worker gave no answer within ${deadlineMs} ms`)); }, deadlineMs);
   signal?.addEventListener('abort', onAbort, { once: true });
   worker.onmessage = (event: MessageEvent<LayoutMessage>) => {
     const m = event.data;
-    if (m.kind === 'positions') onPositions?.(m.positions);
+    // an answer shows the worker alive: the silence limit runs again from here
+    clearTimeout(deadline);
+    if (m.kind === 'positions') { deadline = setTimeout(silent, WORKER_SILENCE_MS); onPositions?.(m.positions); }
     else if (m.kind === 'done') { end(); resolve(m.positions); }
     else { end(); reject(new Error(m.message)); }
   };
