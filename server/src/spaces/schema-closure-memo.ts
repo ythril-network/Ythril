@@ -14,7 +14,8 @@
  * library edit of a referenced edge entry is a new key. A plan schema (`planMetaFor`) carries its own stamp and keys the same way. Readings
  * depend on the schema alone, so two spaces with one schema share an entry. The reserved names (`reservedEdgeNames`) are fixed per build.
  */
-import { labelReadings, entityAncestorsIn, type LabelReadings } from '@ythril-network/schema/internal';import { LruMap } from '../util/lru-map.js';
+import { labelReadings, entityAncestorsIn, type LabelReadings } from '@ythril-network/schema/internal';
+import { LruMap } from '../util/lru-map.js';
 import { reservedEdgeNames } from './reserved-edge-names.js';
 
 /**
