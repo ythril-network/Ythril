@@ -408,8 +408,9 @@ A label can say it is a case of a broader one, or that it means the same as anot
 A sub-label is still a link of its own: saving *Mia relatedTo Fluffy* beside *Mia owns Fluffy* stores a second link,
 and a one-per-subject label counts only its own links. On the Schema tab, under **Label hierarchy**, **Is a sub-label of**
 and **Is equivalent to** each pick from the other edge labels of the space (**Add a label**), and **Also read as** shows
-every label a walk asking this one also follows. A label removed from the space stays in the list, marked, until you
-remove it there. The save refuses a hierarchy that contradicts itself — a label under itself, a ring of sub-labels (make
+every label a walk asking this one also follows. A label you remove in the editor is taken out of every list that names it,
+and the Schema tab says so; a label removed from the space elsewhere (by someone else, or from a peer) stays in the list,
+marked, until you remove it there. The save refuses a hierarchy that contradicts itself — a label under itself, a ring of sub-labels (make
 them equivalent instead), a name that is no label of the space, a one-per-subject or one-per-object label with a sub-label
 or an equivalent, `sameAs` or `differentFrom` in a hierarchy, equivalents that differ in reading both ways or along a
 chain, a sub-label whose ends are not among its parent's — and says why under the control it is about.
@@ -427,8 +428,8 @@ of the space's own types of the same kind:
 Asking the Brain for **Animal** then lists the cats and dogs too, and the filter chip reads *Type: Animal (and its subtypes)*.
 A relation that contradicts itself, a cycle of *subtype of* or a type related to itself, is refused when you save the schema,
 naming the types. On the Schema tab, while RDF names are on, a type's **Type hierarchy** has a picker for each list (**Is a
-kind of**, **Means the same as**, **Can never also be**) offering the other types of its kind; a target since deleted stays in
-its list, marked, until you remove it. Under it, **Inherited** lists, read-only, each property and rule the type takes from
+kind of**, **Means the same as**, **Can never also be**) offering the other types of its kind; a target deleted elsewhere (not by
+removing it in this editor, which takes it out of every list) stays in its list, marked, until you remove it. Under it, **Inherited** lists, read-only, each property and rule the type takes from
 another, grouped by the type it comes from. A contradiction shows at its picker while you edit, and a refused save opens the
 type its cause names. With RDF names off the pane starts at the property schemas. **Renaming a type in the editor** renames it in every list that names it, and **removing a
 type** takes it out of those lists, and the Schema tab says which types it was taken from. Both stay a draft until you save.

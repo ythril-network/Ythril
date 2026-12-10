@@ -72,7 +72,7 @@ changes, and an empty body is `400` (`view_nothing_to_change`). Both also take `
 
 A view may carry `sparql: { "query": "<a SPARQL CONSTRUCT>" }` (`POST /api/views`, `PATCH /api/views/:id`, `view_create`,
 `view_update`). Its CONSTRUCT reads the members' stored statements, as the RDF export writes them: not the readings a plain query
-adds for inverse names, symmetric labels and sub-types ([SPARQL API](04j-sparql-api.md#what-the-schema-adds-to-a-query)), on the
+adds for inverse names, symmetric labels, sub-labels and sub-types ([SPARQL API](04j-sparql-api.md#what-the-schema-adds-to-a-query)), on the
 view's query door and its export alike. The query is checked when it is saved: only a CONSTRUCT is taken (`400 view_sparql_not_construct` for a
 SELECT, ASK, DESCRIBE or an Update), it must parse (`400 view_sparql_invalid`, also for a `sparql` that is no `{ "query": "<text>" }`),
 and it is at most 16 KB (`400 view_sparql_too_large`). `sparql: null` on `PATCH` or `view_update` makes the view a plain one again.

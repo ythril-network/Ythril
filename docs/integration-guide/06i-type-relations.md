@@ -62,7 +62,7 @@ field, or more rules for one record than may apply once the rules the space alre
 `transitive-and-inverse-functional`, `inverse-functional-and-symmetric`, `functional-on-inverse-name`, and for a label hierarchy
 ([Sub-labels and equivalent labels](06h-edge-label-readings.md#sub-labels-and-equivalent-labels)) `sub-label-self`, `sub-label-missing`,
 `sub-label-cycle`, `functional-hierarchy`, `fixed-in-hierarchy`, `equivalent-reads-differently` and `endpoints-outside-parent`. A reason
-this list does not name refuses its field the same way; a client shows the field and the server's text. A save that is refused for labels
+this list does not name refuses its field the same way; the Ythril client shows it at the field in its own generic words, never the server's text. A save that is refused for labels
 and relations together answers `label_declaration_refused` with `causes.relations` beside `causes.labels`; `type_relation_refused` is
 relations alone:
 
