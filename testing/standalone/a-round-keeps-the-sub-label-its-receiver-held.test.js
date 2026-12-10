@@ -63,6 +63,51 @@ describe('a round whose hierarchy contradicts a label its proposer held loses it
     assert.deepEqual(out.contradictory, ['edge:relatedTo.functional'], JSON.stringify(out.contradictory));
   });
 
+  // Q-778 final review R2: a ring of three whose two held members are unchanged: the round's closing member goes, both held ones stay.
+  it('a ring of three the round closes: only the round\'s member goes, both held members stay', () => {
+    const base = { ringA: { subLabelOf: ['ringB'] }, ringB: { subLabelOf: ['ringC'] }, ringC: {} };
+    const out = parseMetaRound(heldMeta(base), round(base, { ringC: { subLabelOf: ['ringA'] } }));
+    assert.equal(out.ok, true, JSON.stringify(out));
+    assert.deepEqual(out.meta.typeSchemas.edge, base, `a held member was dropped: ${JSON.stringify(out.meta.typeSchemas.edge)}`);
+    assert.deepEqual(out.contradictory, ['edge:ringC.subLabelOf'], JSON.stringify(out.contradictory));
+  });
+
+  // R3: a pair declared both ways has its issue at each label, so the pair is no clue to which field the round introduced; the flag is.
+  it('an equivalent pair declared both ways, one flag the round adds: the flag goes, both held equivalents stay', () => {
+    const base = { knows: { equivalentLabel: ['pal'] }, pal: { equivalentLabel: ['knows'] } };
+    const out = parseMetaRound(heldMeta(base), round(base, { knows: { equivalentLabel: ['pal'], symmetric: true } }));
+    assert.equal(out.ok, true, JSON.stringify(out));
+    assert.deepEqual(out.meta.typeSchemas.edge, base, `a held equivalent was dropped: ${JSON.stringify(out.meta.typeSchemas.edge)}`);
+    assert.deepEqual(out.contradictory, ['edge:knows.symmetric'], JSON.stringify(out.contradictory));
+  });
+
+  // T1: the two reasons the fix round found without a row.
+  it('a flag the round adds to a label whose equivalent is held: the round\'s flag goes, the held equivalent stays', () => {
+    const base = { knows: {}, pal: { equivalentLabel: ['knows'] } };
+    const out = parseMetaRound(heldMeta(base), round(base, { knows: { transitive: true } }));
+    assert.equal(out.ok, true, JSON.stringify(out));
+    assert.deepEqual(out.meta.typeSchemas.edge, base, `the held equivalent was dropped: ${JSON.stringify(out.meta.typeSchemas.edge)}`);
+    assert.deepEqual(out.contradictory, ['edge:knows.transitive'], JSON.stringify(out.contradictory));
+  });
+
+  it('endpoints the round gives a held parent outside its held sub-label\'s: the round\'s endpoints go, the held sub-label stays', () => {
+    const base = { locatedIn: {}, livesIn: { subLabelOf: ['locatedIn'] } };
+    const out = parseMetaRound(heldMeta(base), round(base, { locatedIn: { endpoints: { from: ['Person'], to: ['Place'] } } }));
+    assert.equal(out.ok, true, JSON.stringify(out));
+    assert.deepEqual(out.meta.typeSchemas.edge, base, `the held sub-label was dropped: ${JSON.stringify(out.meta.typeSchemas.edge)}`);
+    assert.deepEqual(out.contradictory, ['edge:locatedIn.endpoints'], JSON.stringify(out.contradictory));
+  });
+
+  // T2: the round's own entity closure accepts an end that is a subtype of the parent's.
+  it('a sub-label whose end is a subtype of its parent\'s end is kept, nothing is named', () => {
+    const edge = { locatedIn: { endpoints: { from: ['Animal'], to: ['Place'] } }, livesIn: { subLabelOf: ['locatedIn'], endpoints: { from: ['Dog'], to: ['Place'] } } };
+    const entity = { Animal: {}, Dog: { subTypeOf: ['Animal'] }, Place: {} };
+    const out = parseMetaRound(heldMeta({}), { pendingMeta: { typeSchemas: { entity, edge } }, metaChangedFields: ['typeSchemas'], baseMetaVersion: 3, metaBase: {} });
+    assert.equal(out.ok, true, JSON.stringify(out));
+    assert.deepEqual(out.meta.typeSchemas.edge.livesIn, edge.livesIn, `the sub-label was dropped: ${JSON.stringify(out.meta.typeSchemas.edge)}`);
+    assert.deepEqual(out.contradictory, [], JSON.stringify(out.contradictory));
+  });
+
   it('control: a round that carries both sides of a ring, with nothing held, drops both ring fields', () => {
     const out = parseMetaRound({ version: 3, updatedAt: AT }, { pendingMeta: { typeSchemas: { edge: { ringA: { subLabelOf: ['ringB'] }, ringB: { subLabelOf: ['ringA'] } } } },
       metaChangedFields: ['typeSchemas'], baseMetaVersion: 3, metaBase: {} });

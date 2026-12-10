@@ -40,7 +40,7 @@
  * the stream names it. Quads are written by `serialize.ts`.
  */
 import { KNOWLEDGE_TYPES, isFixedDefinition, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
-import { byCodePoint, isSchemaFingerprint } from '@ythril-network/schema/internal';
+import { byCodePoint, isSchemaFingerprint, LABEL_HIERARCHY_FIELDS } from '@ythril-network/schema/internal';
 import {
   blank, CDT_UCUM, iri, list, literalForBoolean, literalForInteger, literalForValue, plain, QUANTITY_VALUES, quad, RDF_DIR_LANG_STRING, RDF_LANG_STRING, stdIri, xsd,
   type BlankTerm, type DeclaredType, type IriTerm, type LeftOutReason, type LiteralTerm, type Quad, type Term,
@@ -201,7 +201,7 @@ export const TYPE_RELATION_TERMS: Readonly<Record<'subTypeOf' | 'equivalentTo' |
   subTypeOf: RDFS('subClassOf'), equivalentTo: OWL('equivalentClass'), disjointWith: OWL('disjointWith'),
 });
 /** The term each label hierarchy field of an edge label is written as (Q-778, design h), read back by the schema import (`schema-from-rdf-owl.ts`). */
-export const LABEL_HIERARCHY_TERMS: Readonly<Record<'subLabelOf' | 'equivalentLabel', IriTerm>> = Object.freeze({
+export const LABEL_HIERARCHY_TERMS: Readonly<Record<(typeof LABEL_HIERARCHY_FIELDS)[number], IriTerm>> = Object.freeze({
   subLabelOf: RDFS('subPropertyOf'), equivalentLabel: OWL('equivalentProperty'),
 });
 const SH = (local: string): IriTerm => stdIri('sh', local);

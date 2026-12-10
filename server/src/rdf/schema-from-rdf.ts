@@ -51,7 +51,6 @@ import {
 } from './schema-from-rdf-store.js';
 
 export { SHACL_CONSTRAINTS, SCHEMA_RDF_MAX_QUADS };
-
 export type { ConstraintRow, SchemaChange, SchemaMode, SchemaRefusal, SchemaSource, StoredTypeSchemas, TypeSchemasByKind, TakenEntry, NotTakenEntry };
 
 export interface SchemaFromRdfOptions {
@@ -471,6 +470,32 @@ function checkOptions(options: SchemaFromRdfOptions): void {
   if (options.names === undefined || options.names === null) throw new TypeError('names are the space\'s reverse names (addressNames)');
 }
 
+/** A term of an export's vocabulary, by the default spelling (`<base>vocab/<kind>/<name>`): its group is the exporting space's base. */
+const VOCAB_TERM = /^(.+\/)vocab\/(?:entity|fact|chrono|edge)\//;
+
+/**
+ * The refusals with the way out added when the file is another space's export read as this space's (Q-778 drive observation O1): none of its
+ * terms reads as one of the space's, so every label came back as a class-and-property contradiction in words that named neither the file's base
+ * nor `sourceBase`. When no source was given, every refusal names statements, and every subject of them is a vocabulary term under one base other
+ * than the space's, each refusal says so and names `sourceBase`. Any other refusal is left as it is.
+ */
+function withSourceBaseHint(refusals: SchemaRefusal[], names: AddressNames): SchemaRefusal[] {
+  const own = names.sides[0];
+  if (own === undefined || refusals.length === 0 || names.sides.some(s => s.of === 'source')) return refusals;
+  const bases = new Set<string>();
+  for (const refusal of refusals) {
+    if (refusal.statements.length === 0) return refusals;
+    for (const { subject } of refusal.statements) {
+      const base = VOCAB_TERM.exec(subject)?.[1];
+      if (base === undefined) return refusals;
+      bases.add(base);
+    }
+  }
+  const [base] = bases;
+  if (bases.size !== 1 || base === undefined || base === own.base) return refusals;
+  return refusals.map(r => ({ ...r, message: `${r.message} (every term of the file sits under ${base}, which is not this space's base ${own.base}: if the file is another space's export, read it with sourceBase ${base})` }));
+}
+
 /**
  * The type schemas the classes, properties and shapes of `quads` give, and what became of each statement. Never throws for what a file says:
  * a contradiction, a collision, a stored schema `generate` may not build into and a file over {@link SCHEMA_RDF_MAX_QUADS} are `refusals`.
@@ -518,7 +543,7 @@ export function schemaFromRdf(quads: Iterable<Quad>, options: SchemaFromRdfOptio
   else result = meetStored(options.mode, built, options.stored, ledger);
   const entries = ledger.entries();
   return {
-    typeSchemas: result.typeSchemas, taken: entries.taken, notTaken: entries.notTaken, changes: result.changes, refusals: ctx.refusals, counts: entries.counts,
+    typeSchemas: result.typeSchemas, taken: entries.taken, notTaken: entries.notTaken, changes: result.changes, refusals: withSourceBaseHint(ctx.refusals, options.names), counts: entries.counts,
     ...(ctx.probeLabels.size > 0 ? { probeLabels: [...ctx.probeLabels].sort(byName) } : {}),
   };
 }

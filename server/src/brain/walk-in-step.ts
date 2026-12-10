@@ -122,9 +122,10 @@ async function answerEdges(asks: EdgeAsk[]): Promise<void> {
     leastTimeLeft(asks.map(a => a.timeLeft)));
   const whole = rows.length <= bound;
   // Every share sorted before any is handed out: handing out drops the read-order key another share's sort still needs.
-  const shares = asks.map((a): RankedEdge[] | null => {
+  const frontiers = asks.map(a => new Set(a.frontier));
+  const shares = asks.map((a, i): RankedEdge[] | null => {
     if (!whole) return null;
-    const frontier = new Set(a.frontier);
+    const frontier = frontiers[i]!;
     const share = rows.filter(e => edgeTouchesFrontier(e, frontier, resolved));
     // Past its own limit, which documents this row's capped read keeps is the index's choice for ITS frontier.
     return share.length > a.limit ? null : share.sort(edgeReadOrder(frontier, resolved));
@@ -139,7 +140,7 @@ async function answerEdges(asks: EdgeAsk[]): Promise<void> {
     const share = shares[i];
     if (share === null || share === undefined) return readAlone(a);
     // Owned first, answered after: an answered copy shares the stored row's nested values, so the row it copies must be this ask's own.
-    const frontier = new Set(a.frontier);
+    const frontier = frontiers[i]!;
     a.resolve(share.map(e => answeredEdge(own(e), resolved, frontier)));
     return undefined;
   }));

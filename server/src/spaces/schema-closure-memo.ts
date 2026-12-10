@@ -28,15 +28,18 @@ export interface ReadingsSource {
   readonly stamp: { readonly fp: string };
 }
 
-/** What the readings read of a meta: its edge types, and (Q-778) its whole type map and RDF switch for the entity closure. */
+/** What the readings read of a meta: its edge types, and (Q-778) its whole type map for the entity closure. The RDF switch is not read. */
 export interface TypesOwner {
   readonly typeSchemas?: { readonly edge?: Parameters<typeof labelReadings>[0] } | undefined;
-  readonly rdf?: { readonly enabled?: boolean } | undefined;
 }
 
-/** The entity ancestors of `owner`'s types (a sub-label's endpoint within its parent's, Q-778), by the schema package's one getter; without an owner, none. */
+/**
+ * The entity ancestors of `owner`'s types (a sub-label's endpoint within its parent's, Q-778), by the schema package's one getter; without an owner,
+ * none. Read as RDF on reads them, whatever the owner's switch says: a label hierarchy is no RDF read, so the readings, which the memo keys by the
+ * schema alone, never depend on the switch (Q-778 final review R1).
+ */
 const entityAncestorsOf = (owner: TypesOwner | undefined): ((type: string) => readonly string[]) =>
-  entityAncestorsIn(owner?.typeSchemas as Readonly<Record<string, unknown>> | undefined, owner?.rdf?.enabled === true);
+  entityAncestorsIn(owner?.typeSchemas as Readonly<Record<string, unknown>> | undefined, true);
 
 /** Schema versions whose readings are kept, least recently read dropped first: the bound the space-shape cache keeps (`space-shape.ts`). */
 const LABEL_READINGS_VERSIONS = 256;

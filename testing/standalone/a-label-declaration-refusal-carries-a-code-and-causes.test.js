@@ -64,6 +64,14 @@ describe('the refusal of label declarations carries the code and the causes', ()
     });
   }
 
+  it('fixed-in-hierarchy through the labels the server writes: a door that hands the package\'s reserved set refuses a sub-label of `supersedes`, at the sub-label', () => {
+    const edge = { follows: { subLabelOf: ['supersedes'] }, supersedes: {} };
+    assert.equal(schema.typeSchemasRefusal({ edge }, { library: [], rdf: OFF }), null, 'the control: with no reserved set the hierarchy is no contradiction');
+    const refusal = schema.typeSchemasRefusal({ edge }, { library: [], rdf: OFF, reserved: schema.RESERVED_EDGE_LABELS });
+    assert.equal(refusal?.code, CODE, `no label code: ${refusal?.message}`);
+    assert.ok(refusal.causes.labels.some(c => c.label === 'follows' && c.field === 'subLabelOf' && c.reason === 'fixed-in-hierarchy' && c.other === 'supersedes'), JSON.stringify(refusal.causes.labels));
+  });
+
   it('a hierarchy cause names its field and the label it names as `other`', () => {
     const refusal = schema.typeSchemasRefusal({ edge: { orphan: { equivalentLabel: ['nowhere'] } } }, { library: [], rdf: OFF });
     assert.equal(refusal?.code, CODE, `no label code: ${refusal?.message}`);

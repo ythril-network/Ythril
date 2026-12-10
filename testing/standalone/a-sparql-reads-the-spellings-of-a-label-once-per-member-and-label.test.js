@@ -6,20 +6,21 @@
  *
  * `server/src/rdf/entailing-quad-source.ts` maps every stored edge row of a label with other spellings to each spelling it entails (`entailedBy`).
  * `spellingsOf` (`server/src/brain/write-plan/edge-declared-form.ts`) builds triplets and keys, so a call per row makes a read of a hundred
- * thousand edges a hundred thousand rewrites of the same answer. The member's reading keeps the spellings per label with the two ends as
- * placeholders (`spellingsOfLabel`), and a row only puts its own ends in.
+ * thousand edges a hundred thousand rewrites of the same answer. The member's reading keeps what a row under a label states (`statedByLabel`) and
+ * the rows that state it (`rowsStatingLabel`) per label with the two ends as placeholders, and a row only puts its own ends in.
  *
  * ## What it checks
  *
  * One member with `owns` (inverse name `ownedBy`), and a source that holds many rows of each of the two labels. `spellingsOf` asks the label
  * readings for the inverse name of the declared label, once per call, so the calls of `inverseNameOf` on the member's own readings (the object
- * the memo of the readings gives for the member's edge types) count the calls of `spellingsOf`. A read of every row with the predicate unbound,
- * and repeated reads of each label by name, ask it at most once per label of the member plus the one the member's table of spelled labels asks,
- * whatever the number of rows or reads.
+ * the memo of the readings gives for the member's edge types and the member's meta as its owner, as the source asks it) count the calls of
+ * `spellingsOf`. A read of every row with the predicate unbound, and repeated reads of each label by name, ask it at most once per label of the
+ * member plus the one the member's table of entailed labels asks, whatever the number of rows or reads.
  *
  * ## Seen red
  *
- * Expected with the per-label memo undone (`spellingsOfLabel` calling `spellingsOf` on each ask): one call per row, many times the bound.
+ * Expected with the per-label memo undone (`byLabel` in `entailing-quad-source.ts` making its answer on each ask): one call per row, many
+ * times the bound. Since 87080f2ef the source reads its member's readings with the member's meta as owner, and this case spies on that object.
  *
  * Run: node --test testing/standalone/a-sparql-reads-the-spellings-of-a-label-once-per-member-and-label.test.js   (after the schema and server builds)
  */
@@ -32,7 +33,7 @@ import { tempInstanceDir, removeInstanceDir } from './_vote-round-instance.mjs';
 const dir = tempInstanceDir('ythril-spellings-memo-');
 const BASE = 'https://rdf.example.org/ld/spellings/';
 const ROWS_PER_LABEL = 200;
-/** The labels of the member that state a relationship: each is asked once, and the table of spelled labels asks the declared one once more. */
+/** The labels of the member that state a relationship: each is asked once, and the table of entailed labels asks the declared one once more. */
 const MOST_ASKS = 2 + 1;
 const META = Object.freeze({
   suppressEmbeddings: true, validationMode: 'warn',
@@ -47,8 +48,8 @@ describe('the entailing source asks spellingsOf once per member and label', () =
   before(async () => {
     ({ entailingQuadSource } = await import('../../server/dist/rdf/entailing-quad-source.js'));
     const { labelReadingsOfEdgeTypes } = await import('../../server/dist/spaces/schema-closure-memo.js');
-    // The member's readings are the memo's answer for its edge-type map: the very object the member's reading is built on, so a count on it counts the asks.
-    const readings = labelReadingsOfEdgeTypes(META.typeSchemas.edge);
+    // The member's readings are the memo's answer for its edge-type map owned by its meta: the very object the member's reading is built on, so a count on it counts the asks.
+    const readings = labelReadingsOfEdgeTypes(META.typeSchemas.edge, META);
     const original = readings.inverseNameOf;
     readings.inverseNameOf = (stored) => { calls.inverseNameOf++; return original(stored); };
   });

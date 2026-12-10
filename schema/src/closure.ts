@@ -8,7 +8,7 @@
  * vocabulary, no package, held by `the-closure-entry-stays-a-leaf.test.js`. The main and internal entries re-export the same names.
  */
 export {
-  labelReadings, typeDeclarationIssues, labelDeclarationIssues, declarationPlace,
+  labelReadings, typeDeclarationIssues, labelDeclarationIssues, declarationPlace, RESERVED_EDGE_LABELS,
   type LabelReadings, type LabelReading, type LabelDeclarationIssue, type LabelDeclarationReason,
 } from './schema-closure.js';
 export {

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { voteOnSchemaEditIfNetworked, unitStampsOfOwnTypeEdit, type WriteCaller } from '../spaces/meta-update.js';
 import { unitStampPrice, type UnitStampPlan } from '../spaces/schema-convert-acts.js';
 import { countUnitStamps, unitStampAnswer } from '../spaces/unit-stamp-count.js';
-import { commitOwnMetaEdit, withType, withoutType } from '../spaces/effective-meta.js';
+import { commitOwnMetaEdit, withType, withoutType, layerEdgeTypesOf } from '../spaces/effective-meta.js';
 import { recordRenames, rdfIsOn } from '@ythril-network/schema/internal';
 import { restartSchemaConvertInTurn, useSchemaConvertRuns } from '../sync/governance.js';
 import { schemaConvertCallerOf } from '../spaces/schema-convert-terms.js';
@@ -428,7 +428,7 @@ spacesRouter.put('/:id/schema', globalRateLimit, requireSpaceAuthMfaScoped('id')
   // Validate any $ref values against the instance schema library: an entry that does not exist, or one filed under ANOTHER kind
   // (`Q-215`), whose fields would never apply; and the edge-label declarations of the map it stores (Q-765). The package's one refusal.
   const refRefusal = typeSchemasRefusal(parsed.data.typeSchemas as z.infer<typeof TypeSchemasZ>,
-    { reserved: reservedEdgeNames(), before: space.meta?.typeSchemas, rdf: { before: rdfIsOn(space.meta), after: rdfIsOn(space.meta) } });
+    { reserved: reservedEdgeNames(), before: space.meta?.typeSchemas, rdf: { before: rdfIsOn(space.meta), after: rdfIsOn(space.meta) }, layerEdges: layerEdgeTypesOf(id) });
   if (refRefusal) {
     res.status(422).json(typeSchemasRefusalBody(refRefusal));
     return;
