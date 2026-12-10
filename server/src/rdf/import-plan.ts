@@ -132,11 +132,16 @@ export function opItem(spaceId: string, op: RecordOp, planMeta: object): DryItem
         ...(f.type !== undefined ? { type: f.type } : {}), ...(f.weight !== undefined ? { weight: f.weight } : {}),
         ...(f.description !== undefined ? { description: f.description } : {}),
         // A statement at a stored edge's address names that edge: one relationship stored as two rows is told apart by it (M12-1).
-        ...(op.op === 'converge' ? { edgeId: op.id } : {}),
+        ...namedEdge(op),
       };
       return { kind: 'edge', input, want: edgeWant(spaceId, input, undefined, trust), plan: view => planEdge(spaceId, input, view, trust) };
     }
   }
+}
+
+/** The stored edge a converge is a statement of (`EdgeInput.edgeId`), or nothing: an insert names no stored row. One spelling for the planned write and the judged one, so both read the same row. */
+function namedEdge(op: RecordOp): { edgeId?: string } {
+  return op.op === 'converge' ? { edgeId: op.id } : {};
 }
 
 /** The records an operation names as an end or a link, by kind. */
@@ -243,7 +248,7 @@ async function convergesBefore(view: ReadSet, ops: readonly RecordOp[], items: r
       const f = op.fields;
       const sent = { from: f.from, to: f.to, label: f.label, opts: { fromKind: f.fromKind, toKind: f.toKind } };
       // A statement at a stored edge's address is that edge, before any lookup by triplet (M12-1): the planner judges its plan against it.
-      const named = edgeNamedBy(view, { ...sent, ...(op.op === 'converge' ? { edgeId: op.id } : {}) });
+      const named = edgeNamedBy(view, { ...sent, ...namedEdge(op) });
       if (named !== null) return { doc: named as unknown as Readonly<Record<string, unknown>> };
       const { input } = declaredEdge(readings, sent);
       for (const t of tripletsToRead(readings, input)) {

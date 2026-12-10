@@ -135,7 +135,7 @@ export interface RestatedOverBound { readonly index: number; readonly count: num
  *
  * A folded statement is no write of its own: its `unchanged` entry is set. A stored edge's plan something was folded into is judged again once all the
  * statements are in ({@link changesNothing}, against the stored record): statements that together leave what the store holds (2001, then 1999 where 1999 is
- * stored) are no write, at every import of the file (R12-1; 06f: a record that already says everything the file states is not written at all).
+ * stored) are no write, at every import of the file while they fall in one window (R12-1; 06f: a record that already says everything the file states is not written at all).
  * `plans` and `unchanged` are edited in place; nothing else is.
  *
  * @param statedOf the edge fields the statement at an index states (`STATED_FIELDS.edge` names), which a fold onto an insert lays over it.
