@@ -2,7 +2,7 @@
  * The cloud's layout off the main thread (Q-1072): a Web Worker that runs the 3D force layout and streams positions while it settles.
  *
  * A request names the records and edges (the cloud's `src`/`dst`), the seed, the ticks and how often to stream; optional start positions and pinned
- * records make it a local placement (the cache's few new records). The worker answers `positions` every `every` ticks, each a copy in its own buffer
+ * records make it a local placement (the cache's few new records). The worker answers `positions` with the starting positions before the first tick, then every `every` ticks, each a copy in its own buffer
  * that it hands over (transferable, so posting costs no copy on the receiving side), then one `done` with the final positions in the layout's own
  * buffer; a request the layout refuses answers one `failed` naming the reason, and no positions.
  *
@@ -54,10 +54,17 @@ export function startLayoutRequest(request: LayoutRequest, post: PostLayoutMessa
     post({ kind: 'failed', message: e instanceof Error ? e.message : String(e) }, []);
     return { advance: () => true };
   }
-  let ended = false;
+  let ended = false, started = false;
   return {
     advance(ticks) {
       if (ended) return true;
+      // the starting positions go first, before any tick: the tab draws them at once instead of waiting `every` ticks, which at 20k
+      // records took 1.6 s (bundle-442 bench); the run then moves them as usual
+      if (!started && !layout.done()) {
+        const copy = layout.positions.slice();
+        post({ kind: 'positions', tick: layout.ticks, positions: copy }, [copy.buffer]);
+      }
+      started = true;
       for (let k = 0; k < ticks && !layout.done(); k++) {
         layout.tick();
         if (layout.ticks % request.every === 0 && !layout.done()) {
