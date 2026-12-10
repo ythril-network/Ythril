@@ -24,6 +24,12 @@
  *    naming the `@graph` array and what to do, over the unparsed-text bound (a lower one, which a caller passes, so that the case takes seconds),
  *    not as the unparsed-text bound itself.
  *
+ * ## Its time
+ *
+ * The list case once had 100 000 short items (200 000 statements) and took 51 s (4 CPUs, 2026-12-11, at the commit that wrote the first
+ * time of this family of files and at 9616edf13 alike: the parser is not slower, the host was), and 92 s on a loaded host. Its 25 000 items of
+ * about 100 characters are as far over the bound (2 097 152) with a quarter of the statements and take 37 s on the same container.
+ *
  * Run: node --test testing/standalone/the-rdf-import-parser-streams-lists-and-graphs.test.js (requires a prior `npm run build:server`)
  */
 import { describe, it } from 'node:test';
@@ -32,7 +38,10 @@ import { parseModule, parseRdf, refusalOf, lazyDocument } from './_rdf-parse-doo
 
 const RDF_FIRST = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#first';
 
-const list = (n, fed) => lazyDocument('{"@context":{"p":{"@id":"http://a/p","@container":"@list"}},"@id":"http://a/s","p":[', n, (k) => `"value ${k} of a list"`, ']}', fed);
+/** The characters of one list item's padding: the case needs a document over the bound, and the reader's time is by the statement (two for an item), so long items hold the characters with fewer statements. */
+const PADDING = 'x'.repeat(76);
+const LIST_ITEMS = 25_000;
+const list = (n, fed) => lazyDocument('{"@context":{"p":{"@id":"http://a/p","@container":"@list"}},"@id":"http://a/s","p":[', n, (k) => `"value ${k} of a list ${PADDING}"`, ']}', fed);
 const node = (k) => `{"@id":"http://a/s${k}","p":"value ${k}"}`;
 const graph = (n, fed, head = '{"@context":{"p":"http://a/p"},"@graph":[', group = 1) => lazyDocument(head, n, node, ']}', fed, group);
 
@@ -41,12 +50,12 @@ describe('a long @list is streamed, and what cannot be streamed is refused by na
     const fed = { n: 0 };
     let firstAt = -1;
     let firsts = 0;
-    for await (const quad of parseRdf(list(100_000, fed), 'jsonld')) {
+    for await (const quad of parseRdf(list(LIST_ITEMS, fed), 'jsonld')) {
       if (firstAt < 0) firstAt = fed.n;
       if (quad.predicate.value === RDF_FIRST) firsts += 1;
     }
     assert.ok(fed.n > parseModule.RDF_MAX_UNPARSED_CHARS, `the list (${fed.n} characters) must be over the unparsed-text bound`);
-    assert.equal(firsts, 100_000, `${firsts} of the list's items were read`);
+    assert.equal(firsts, LIST_ITEMS, `${firsts} of the list's items were read`);
     assert.ok(firstAt < fed.n / 100, `the first statement came after ${firstAt} of ${fed.n} characters: the list is held whole`);
   });
 
