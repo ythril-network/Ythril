@@ -23,6 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'url';
 import { INSTANCES, delWithBody } from '../sync/helpers.js';
 import * as probe from '../_shared/graph-cloud-probe.mjs';
+import { seedSyntheticGraph } from '../_shared/synthetic-graph-seed.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIGS = path.join(__dirname, '..', 'sync', 'configs');
@@ -36,9 +37,6 @@ const BIG_RECORDS = 20_000;
 const BIG_EDGES_PER_RECORD = 1.6;
 /** The mean name length of the y-flows export the budget was set on (31.8 characters). */
 const YFLOWS_MEAN_NAME = 31.8;
-/** What one bulk array takes (`BULK_MAX_PER_TYPE`): the records of a call. */
-const BULK_BATCH = 500;
-
 /** Bulk calls in flight at once: the writes are independent, and one after another they were most of the file's time. */
 const IN_FLIGHT = 8;
 
@@ -62,38 +60,11 @@ after(async () => {
 describe('the size budget', () => {
   it(`a ${BIG_RECORDS}-record space answers at most ${SIZE_BUDGET_BYTES} bytes raw`, async () => {
     await probe.makeSpace(token, created, BIG);
-    const typeNames = ['Phase', 'Gate', 'Work-Item', 'Check-Item', 'Jev-Decision', 'Question', 'Convention', 'Assignment', 'Flow', 'Pitfall'];
-    const labels = ['contains', 'follows', 'checks', 'refers-to', 'watch-for', 'calls', 'measured-by', 'resolves'];
-    let seed = 20261204;
-    const next = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return Math.floor((seed / 4294967296) * n); };
+    // the graph the bench measures too (synthetic-graph-seed.mjs): the y-flows mix, 1.6 edges per record, written with their records
     const edgeCount = Math.round(BIG_RECORDS * BIG_EDGES_PER_RECORD);
-    // One bulk path: a record is written with the edges that leave it (an item's own `edges`, which the server plans in about a third of the time
-    // of an edge item of its own, and no second pass over the ids), to records written by an earlier group of calls: an edge names a record that
-    // exists, and the ids the server gave are in hand once a group has answered. The calls of a group are independent and in flight together.
-    // The first group has no earlier record to join, so the records of the later groups carry all the edges: 2 each at 20k records and 1.6 per record.
-    const calls = Math.ceil(BIG_RECORDS / BULK_BATCH);
-    const first = Math.min(IN_FLIGHT, calls) * BULK_BATCH;
-    const carriers = BIG_RECORDS - first;
-    const ids = new Array(BIG_RECORDS);
-    let edgesDrawn = 0;
-    for (let g = 0; g * IN_FLIGHT < calls; g++) {
-      const group = Array.from({ length: Math.min(IN_FLIGHT, calls - g * IN_FLIGHT) }, (_, k) => g * IN_FLIGHT + k);
-      // drawn in one order before the group's calls are made, so a run draws the same graph whatever the order the calls land in
-      const bodies = group.map((c) => Array.from({ length: Math.min(BULK_BATCH, BIG_RECORDS - c * BULK_BATCH) }, (_, k) => {
-        const i = c * BULK_BATCH + k, type = typeNames[i % typeNames.length];
-        const edges = [];
-        if (i >= first) {
-          const j = i - first, owed = Math.round(((j + 1) * edgeCount) / carriers) - Math.round((j * edgeCount) / carriers);
-          for (let e = 0; e < owed; e++) edges.push({ to: ids[next(g * IN_FLIGHT * BULK_BATCH)], label: labels[edgesDrawn++ % labels.length], suppressEmbeddings: true });
-        }
-        return { $ref: `r${i}`, name: `synthetic ${type.toLowerCase()} record ${String(i).padStart(6, '0')}`, type, edges, suppressEmbeddings: true };
-      }));
-      await Promise.all(bodies.map(async (entities) => {
-        const answer = await probe.bulk(token, BIG, { entities });
-        for (const item of entities) ids[Number(item.$ref.slice(1))] = answer.refs[item.$ref].id;
-      }));
-    }
-    assert.equal(edgesDrawn, edgeCount, 'the calls carry the 1.6 edges per record the budget was set on');
+    const seeded = await seedSyntheticGraph((entities) => probe.bulk(token, BIG, { entities }),
+      { records: BIG_RECORDS, edgesPerRecord: BIG_EDGES_PER_RECORD, inFlight: IN_FLIGHT });
+    assert.equal(seeded.edgeCount, edgeCount, 'the calls carry the 1.6 edges per record the budget was set on');
     const r = await probe.cloud(token, BIG);
     assert.equal(r.status, 200, r.text.slice(0, 500));
     assert.equal(r.body.ids.length, BIG_RECORDS);

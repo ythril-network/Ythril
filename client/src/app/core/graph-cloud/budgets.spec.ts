@@ -11,7 +11,8 @@
  * - a filter applied through the whole `applyView` pipeline the tab runs (visibility, the hide, the matches, the walk, the alphas);
  * - a depth-3 walk over a filter's edges from the busiest record, reaching more than a fifth of the cloud;
  * - a pick among every dot.
- * E1 adds parse and layout to this file.
+ * DEC-F48-2's other two CI ceilings sit beside the module each one measures: the parse of a 100k cloud (300 ms) in cloud.spec.ts and a
+ * 2k layout (5 s) in layout.worker.spec.ts. The browser numbers (first picture, orbit, click to panel) are testing/graph-cloud-bench.mjs's.
  */
 import { describe, expect, it } from 'vitest';
 import { leastThreadCpuMs } from '../../testing/thread-cpu-time';
