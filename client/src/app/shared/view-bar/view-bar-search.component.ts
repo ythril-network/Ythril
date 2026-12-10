@@ -48,7 +48,7 @@ let searchSeq = 0;
       [value]="value()" [attr.aria-describedby]="count() ? countId : null" (input)="valueChange.emit(field.value)" (keydown)="onKey($event)" />
     <ng-content select="[vbSearchMode]" />
     @if (count(); as c) { <span class="vb-count" [id]="countId">{{ c }}</span> }
-    @if (note(); as n) { <span class="vb-note">{{ n }}</span> }
+    @if (note(); as n) { <span class="vb-note" role="status">{{ n }}</span> }
   `,
 })
 export class ViewBarSearchComponent {
@@ -58,7 +58,7 @@ export class ViewBarSearchComponent {
   readonly value = input<string>('');
   /** The count, already worded ("12 matches"); null shows none. */
   readonly count = input<string | null>(null);
-  /** A short note beside the field (431: an invalid pattern); null shows none. */
+  /** A short note beside the field (431: why a pattern is refused), said as a status; null shows none. */
   readonly note = input<string | null>(null);
   readonly maxLength = input<number>(SEARCH_MAX_CHARS);
   /** The up and down arrows step through the host's matches (`step`); off, they keep their own meaning in the field (review-b 9). */

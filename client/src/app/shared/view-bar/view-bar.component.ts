@@ -2,7 +2,8 @@ import { ChangeDetectionStrategy, Component, Directive, contentChild } from '@an
 
 /**
  * Marks the content a host puts in the bar's left slot (`<span vbSwitches>`): the frame asks whether it is there, and only then centres the
- * search between the two sides (vet g1; Q-1056's centring on the Data model tab).
+ * search between the two sides (vet g1; Q-1056's centring on the Data model tab). The slot follows the search in the document and is drawn
+ * left of it by grid placement from 1100 px, so Tab reaches the search, then the switches, at every width (bundle-431, design 9.1).
  */
 @Directive({ selector: '[vbSwitches]', standalone: true })
 export class ViewBarSwitchesSlotDirective {}
@@ -54,6 +55,16 @@ export const VIEW_BAR_MIN_HEIGHT = 44;
     }
     :host(.vb-centred) { grid-template-columns: minmax(0, 1fr) minmax(180px, 320px) minmax(0, 1fr); }
     /*
+     * the switches follow the search in the document, so Tab reaches the search first at every width (bundle-431, design 9.1); in the one row they
+     * are drawn left of it by placement, as the kind pills are by order
+     */
+    @media (min-width: 1100px) {
+      :host(.vb-centred) .vb-switches { grid-row: 1; grid-column: 1; }
+      :host(.vb-centred) .vb-search { grid-row: 1; grid-column: 2; }
+      :host(.vb-centred) .vb-tools { grid-row: 1; grid-column: 3; }
+    }
+    .vb-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+    /*
      * the kind pills left of the search (bundle-443, D1; mockup r2): one row when it fits. A flex row, so the search gives up width (down to 100 px)
      * before the tools drop to a second line; the tools take the width they need, the search at most 240 px of what is left.
      */
@@ -76,8 +87,8 @@ export const VIEW_BAR_MIN_HEIGHT = 44;
     }
   `],
   template: `
-    @if (switches()) { <div class="vb-switches"><ng-content select="[vbSwitches]" /></div> }
     <div class="vb-search"><ng-content select="[vbSearch]" /></div>
+    @if (switches()) { <div class="vb-switches"><ng-content select="[vbSwitches]" /></div> }
     <ng-content select="[vbKinds]" />
     <div class="vb-tools"><ng-content select="[vbTools]" /></div>
   `,
