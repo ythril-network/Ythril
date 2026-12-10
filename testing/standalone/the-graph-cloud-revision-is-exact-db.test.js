@@ -30,6 +30,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openViewDoors } from './_view-doors.mjs';
+import { serverDriver } from './_quad-source-faults.mjs';
 import { waitFor } from '../_shared/wait-for.mjs';
 import { elapse } from '../_shared/sleep.mjs';
 
@@ -643,6 +644,109 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
       assert.ok(forced.length > 0 && forced.every((ms) => typeof ms === 'number'), `the reads carry a deadline: ${forced}`);
       assert.ok(Math.min(...forced) > PLAIN_READ_MS, `an all=1 read takes the longer deadline of ${mods.cloud.GRAPH_CLOUD_ALL_READ_MS} ms, not the plain one: ${forced}`);
       assert.ok(Math.max(...forced) <= mods.cloud.GRAPH_CLOUD_ALL_READ_MS);
+    });
+
+    // Drive 3 (fix round 6, V2): 260,100 records on a one-CPU database ran the plain read's 10 s out while it read rows, and the answer was
+    // a 503 with no cloud. The design says a cloud over its limits is cut and says so, so a read the deadline stops answers what it read.
+    describe('a read the deadline stops while it reads answers a cut, never a 503 (fix round 6, V2)', () => {
+      /** The deadline lowered for the case: well past the counts, which take milliseconds, and well under the delay of the page that follows. */
+      const LOWERED_MS = 1500;
+      const SLOW_PAGE_MS = 2500;
+      /** The store's own answer when a deadline passed: code 50, `MaxTimeMSExpired`. */
+      const expired = () => new (serverDriver().MongoServerError)({ message: 'operation exceeded time limit', code: 50, codeName: 'MaxTimeMSExpired' });
+      const proto = () => Object.getPrototypeOf(d.col(d.spaceCollection(CUT_C, 'entities')));
+      /**
+       * The first page of the first member's facts is delivered `delayMs` late (the store answered within its deadline and the answer took long to
+       * arrive), or fails with the store's deadline when `fails` is set. The cursors of every other collection are the driver's own.
+       */
+      function slowFirstFacts({ delayMs = 0, fails = false } = {}) {
+        const real = { find: proto().find };
+        let hit = false;
+        proto().find = function observed(...args) {
+          const cursor = real.find.apply(this, args);
+          // the read's pages sort by id; the revision's read of the top position does not
+          if (this.collectionName !== `${CUT_C}_facts` || args[1]?.sort?._id !== 1 || hit) return cursor;
+          hit = true;
+          const toArray = cursor.toArray;
+          cursor.toArray = async function late(...rest) {
+            if (fails) throw expired();
+            await elapse(delayMs, 'simulated latency: the first page of facts arrives after the read\'s deadline');
+            return toArray.apply(this, rest);
+          };
+          return cursor;
+        };
+        return { restore() { proto().find = real.find; } };
+      }
+      /** Every count of a collection of the cut view whose name ends in `suffix` fails with the store's deadline. */
+      function failingCounts(suffix) {
+        const real = { countDocuments: proto().countDocuments };
+        proto().countDocuments = function observed(...args) {
+          if (/^gcrev-cut-[cd]_/.test(this.collectionName) && this.collectionName.endsWith(suffix)) return Promise.reject(expired());
+          return real.countDocuments.apply(this, args);
+        };
+        return { restore() { proto().countDocuments = real.countDocuments; } };
+      }
+      const NO_KINDS_PAST_ENTITIES = [{ shown: 5, total: 5 }, { shown: 0, total: 5 }, { shown: 0, total: 3 }, { shown: 0, total: 1 }];
+      const ENTITIES_AND_FIRST_FACTS = [{ shown: 5, total: 5 }, { shown: 2, total: 5 }, { shown: 0, total: 3 }, { shown: 0, total: 1 }];
+
+      it('a plain read whose deadline passes during the rows answers 200 with a cut: the rows it read, the totals it counted', async () => {
+        assert.equal(typeof mods.cloud.setGraphCloudDeadlinesForTest, 'function', 'brain/graph-cloud.ts has no setGraphCloudDeadlinesForTest seam');
+        mods.cloud.setGraphCloudDeadlinesForTest({ readMs: LOWERED_MS });
+        const slow = slowFirstFacts({ delayMs: SLOW_PAGE_MS });
+        try {
+          const r = await readView('kinds=all');
+          assert.equal(r.status, 200, `a cut answer, not a refusal: ${r.status} ${r.text.slice(0, 300)}`);
+          assert.deepEqual(r.body.ids, ['c-e1', 'c-e2', 'c-e3', 'c-f1', 'c-f2', 'd-e1', 'd-e2'], 'the rows read: every entity and the first member\'s facts');
+          assert.deepEqual(r.body.memberKindRecords, [3, 2, 0, 0, 2, 0, 0, 0], 'the second member\'s facts were never reached');
+          assert.deepEqual(r.body.cut.records, { shown: 7, total: 14, byKind: ENTITIES_AND_FIRST_FACTS });
+          assert.deepEqual(r.body.cut.edges, { shown: 0, total: 8 }, 'no line was read past the deadline: all eight are counted as the cut\'s');
+        } finally { slow.restore(); mods.cloud.setGraphCloudDeadlinesForTest(undefined); }
+      });
+
+      it('an all=1 read keeps the same rule under its own deadline', async () => {
+        assert.equal(typeof mods.cloud.setGraphCloudDeadlinesForTest, 'function', 'brain/graph-cloud.ts has no setGraphCloudDeadlinesForTest seam');
+        mods.cloud.setGraphCloudDeadlinesForTest({ allReadMs: LOWERED_MS });
+        const slow = slowFirstFacts({ delayMs: SLOW_PAGE_MS });
+        try {
+          const r = await readView('kinds=all&all=1');
+          assert.equal(r.status, 200, `a cut answer, not a refusal: ${r.status} ${r.text.slice(0, 300)}`);
+          assert.deepEqual(r.body.cut.records, { shown: 7, total: 14, byKind: ENTITIES_AND_FIRST_FACTS });
+          assert.deepEqual(r.body.cut.edges, { shown: 0, total: 8 });
+        } finally { slow.restore(); mods.cloud.setGraphCloudDeadlinesForTest(undefined); }
+      });
+
+      it('a page the store itself stops with its deadline is a cut too: what the pages before it read is shown', async () => {
+        const slow = slowFirstFacts({ fails: true });
+        try {
+          const r = await readView('kinds=all');
+          assert.equal(r.status, 200, `a cut answer, not a 503: ${r.status} ${r.text.slice(0, 300)}`);
+          assert.deepEqual(r.body.memberKindRecords, [3, 0, 0, 0, 2, 0, 0, 0], 'the entities of both members; the page of facts that expired is lost');
+          assert.deepEqual(r.body.cut.records, { shown: 5, total: 14, byKind: NO_KINDS_PAST_ENTITIES });
+          assert.deepEqual(r.body.cut.edges, { shown: 0, total: 8 });
+        } finally { slow.restore(); }
+      });
+
+      it('when the count of the lines the read did not reach expires as well, the answer is still the cut: with the lines it did count', async () => {
+        const slow = slowFirstFacts({ fails: true });
+        const counts = failingCounts('_edges');
+        try {
+          // The read itself, not the route: the route's revision counts the edges too, and a revision that cannot be taken is refused.
+          const answer = await mods.cloud.readGraphCloudKinds(VIEW, [CUT_C, CUT_D], '', { caller: { instanceAdmin: true }, all: false, startedAt: Date.now() });
+          assert.deepEqual(answer.cut.records, { shown: 5, total: 14, byKind: NO_KINDS_PAST_ENTITIES });
+          assert.deepEqual(answer.cut.edges, { shown: 0, total: 0 }, 'no line was counted, and none is claimed');
+        } finally { counts.restore(); slow.restore(); }
+      });
+
+      // GUARD: passes on the base by design. A deadline that passes during the counts leaves no totals to say what a cut left out, so it is refused.
+      it('GUARD: a deadline that passes during the counts, before any total is known, is still refused', async () => {
+        const counts = failingCounts('_facts');
+        try {
+          await assert.rejects(
+            mods.cloud.readGraphCloudKinds(VIEW, [CUT_C, CUT_D], '', { caller: { instanceAdmin: true }, all: false, startedAt: Date.now() }),
+            (err) => err?.code === 50,
+          );
+        } finally { counts.restore(); }
+      });
     });
   });
 
