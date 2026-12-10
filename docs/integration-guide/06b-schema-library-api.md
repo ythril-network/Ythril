@@ -22,7 +22,7 @@ type in one space, not to a shape any number of spaces reference — and nothing
 is read, so a window stored here would never fire. The refusal says so rather than accepting and ignoring it.
 
 **An entry's `schema` is read out of the inline type body, so it takes every other field an inline type takes** —
-`description`, `whenDuePasses`, `suppressEmbeddings`, `endpoints`, `functional`, `inverseOf`, `symmetric`, `transitive` (the last four edge-only; see
+`description`, `whenDuePasses`, `suppressEmbeddings`, `endpoints`, `functional`, `inverseOf`, `symmetric`, `transitive`, `subLabelOf`, `equivalentLabel` (the last six edge-only; see
 [Edge Labels Read From Both Ends](06h-edge-label-readings.md)), `propertySchemas`, `namingPattern`
 and [`rules`](06a-schema-api.md#rules) — and meets every refusal an inline type meets: the ReDoS and length checks on a
 pattern, the limits and the save-time check on a rule. **It is checked against the collection it is filed under**
@@ -181,7 +181,7 @@ restating `tier`, `owner`, the `namingPattern`, the description or the type name
 |---|---|
 | `schema.propertySchemas` | **merged per key.** A named property is REPLACED as a whole definition — naming it is how you change it, and deep-merging into it would make removing a constraint impossible |
 | `schema.namingPattern` | replaced when present, preserved when absent. One value and one whole list; merging a list would leave no way to remove a single tag |
-| every other `schema` key (`description`, `suppressEmbeddings`, `whenDuePasses`, `endpoints`, `functional`, `inverseOf`, `symmetric`, `transitive` (edge only, [06h](06h-edge-label-readings.md)), `rules`) | replaced as a whole when present, preserved when absent. The merge reads the keys the body accepts, so a key the body takes is never accepted and then dropped (`suppressEmbeddings`, `endpoints` and `functional` were) |
+| every other `schema` key (`description`, `suppressEmbeddings`, `whenDuePasses`, `endpoints`, `functional`, `inverseOf`, `symmetric`, `transitive`, `subLabelOf`, `equivalentLabel` (edge only, [06h](06h-edge-label-readings.md)), `rules`) | replaced as a whole when present, preserved when absent. The merge reads the keys the body accepts, so a key the body takes is never accepted and then dropped (`suppressEmbeddings`, `endpoints` and `functional` were) |
 | `knowledgeType`, `typeName`, `published` | replaced when present |
 | `description`, `schemaGroup`, `sourceUrl`, `sourceCatalog` | `null` clears, a value sets, absent preserves — the same three-way contract `PUT` honours |
 | `deleteFields` | dot paths to remove, any path inside the entry's `schema`: `propertySchemas.<key>`, `propertySchemas`, `namingPattern`, `rules.<name>`, `rules`, `endpoints.from`, `functional`, … Applied **after** the merge, so one request can replace one property and drop another |
@@ -197,7 +197,8 @@ restating `tier`, `owner`, the `namingPattern`, the description or the type name
 - `400` when the result — what the entry becomes — breaks a rule an inline type would break. A patch that changes
   neither the schema nor the kind is not answerable for what the entry already holds (one stored before a rule
   existed).
-- `422` `label_declaration_refused` when the result is an edge label that contradicts itself (an inverse name beside `symmetric`); a patch that is
+- `422` `label_declaration_refused` when the result is an edge label that contradicts itself (an inverse name beside `symmetric`; a sub-label or an equivalent of itself is judged where the entry is
+  referenced under its key, and the rest of a label hierarchy where a group is applied beside the labels it names); a patch that is
   also malformed is the `400` above.
 - `409` when the patch changes `knowledgeType` while a space references the entry as a type of its own kind.
 

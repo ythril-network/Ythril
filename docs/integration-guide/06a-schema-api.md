@@ -628,6 +628,9 @@ interface TypeSchema {
                                                   //   An imported owl:inverseOf pair is one label: the stored declaration's, else the side with stored edges, else the file's subject (06f).
   symmetric?: boolean;                            // EDGE only — reads the same from both ends; not with `inverseOf`, and `endpoints.from` equals `.to`. Exports as `owl:SymmetricProperty`.
   transitive?: boolean;                           // EDGE only — a chain of this label implies the label end to end; not with `functional`. Exports as `owl:TransitiveProperty`.
+  subLabelOf?: string[];                          // EDGE only — the edge labels of the schema this one is a sub-label of: a walk or SPARQL pattern of a parent reads its edges too (06h).
+                                                  //   Not under a functional label, not a fixed label; endpoints within the parent's. At most 32. Exports as `rdfs:subPropertyOf`.
+  equivalentLabel?: string[];                     // EDGE only — the edge labels of the schema this one reads as one with, both ways; alike in `symmetric` and `transitive`. Exports as `owl:equivalentProperty`.
   subTypeOf?: string[];                           // ENTITY, FACT, CHRONO only, RDF on — the type keys it is a subtype of (06i). Exports as `rdfs:subClassOf`.
                                                   //   Each relation list is non-empty, names each type once, at most 32 (`TYPE_RELATION_TARGETS_MAX`).
   equivalentTo?: string[];                        // ENTITY, FACT, CHRONO only, RDF on — the type keys it is equivalent to, read both ways. Exports as `owl:equivalentClass`.

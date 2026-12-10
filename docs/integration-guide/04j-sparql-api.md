@@ -75,15 +75,21 @@ A query reads the records as the space's schema reads them, as [graph traversal 
   fixed `sameAs` and `differentFrom`) is read from both ends: one stored edge answers `<a> :marriedTo <b>` and `<b> :marriedTo <a>`.
   A transitive label is not followed in a chain, and `owl:sameAs` is read symmetric and not transitive: write a property path
   (`:ancestorOf+`) for the chain.
+- **An edge pattern reads its label's sub-labels and equivalents.** Where `owns` declares `subLabelOf: ["relatedTo"]` and `relatedTo`
+  declares `equivalentLabel: ["linkedTo"]` ([Sub-labels and equivalent labels](06h-edge-label-readings.md#sub-labels-and-equivalent-labels)),
+  `?x :relatedTo ?y` matches the `owns`, `linkedTo` and `relatedTo` statements, each once, and a stored `owns` edge also answers
+  `<a> :relatedTo <b>`. A parent's inverse name reads its sub-labels turned, and a symmetric parent reads them from both ends.
 - **A type pattern matches the type's sub-types.** `?x a :Pet` finds the records of `Pet`, of its sub-types and of its equivalent types
   ([Type Relations](06i-type-relations.md)), and `<x> a ?c` answers the record's type, its ancestors and their equivalents: at most one
   row per type in that closure.
 - **Every pattern.** An unbound predicate too: `?s ?p ?o FILTER(?p = :ownedBy)` answers as `?s :ownedBy ?o` does, and `<x> ?p ?o` also
-  answers the edges that end at `x` under their inverse names (one more read of the edges that end at it), however many labels have one.
+  answers the edges that end at `x` under their inverse names (one more read of the edges that end at it, naming only the labels read
+  from their other end, so a plain sub-label's edges that end at `x` are not read twice), however many labels have one.
   A statement found through two spellings is answered once. Every record the readings read counts toward `sparql.maxRecordsRead`, as any
   record a query reads, and a query that stops early (`LIMIT`) reads no more than it takes.
-  A type pattern that reads more than 64 types or spellings once the sub-types, equivalents and inverse names are read
-  (`ENTAILED_PATTERNS_MAX`) is refused `413 sparql_too_much_read`, naming the type, and nothing is answered: name a narrower type.
+  A pattern that reads more than 64 types or spellings once the sub-types, sub-labels, equivalents and inverse names are read
+  (`ENTAILED_PATTERNS_MAX`; a label's sub-labels and equivalents read from one end count once) is refused `413 sparql_too_much_read`,
+  naming the type or the predicate, and nothing is answered: name a narrower type or label.
   The ancestors and equivalents a `<x> a ?c` answer adds are the type's own closure, so their number is bounded by the schema.
 - **A query, not a store.** CONSTRUCT and DESCRIBE over a plain query return the statements the readings add, so their answer is no export.
   The [RDF export](06f-exports.md), the `/ld/` pages, a [SPARQL view](#a-sparql-view) (its query and its export) and an Update's `WHERE`
@@ -91,8 +97,8 @@ A query reads the records as the space's schema reads them, as [graph traversal 
 - **Who sees the readings.** A caller with `knowledge: read` and no `schema: read` is answered the inverse names and super-types the schema
   declares: graph traversal and `filter` give the same readings to the same callers, so the query door shows nothing they could not ask there.
 
-The readings follow the OWL 2 RL rules for inverse and symmetric properties and for sub- and equivalent classes (`prp-inv1`, `prp-inv2`,
-`prp-symp`, `cax-sco`, `cax-eqc`). No transitive closure and no `owl:sameAs` substitution is made, and no `sd:entailmentRegime` is
+The readings follow the OWL 2 RL rules for inverse and symmetric properties, for sub- and equivalent properties and for sub- and equivalent
+classes (`prp-inv1`, `prp-inv2`, `prp-symp`, `prp-spo1`, `prp-eqp1`, `prp-eqp2`, `cax-sco`, `cax-eqc`). No transitive closure and no `owl:sameAs` substitution is made, and no `sd:entailmentRegime` is
 advertised.
 
 ### A SPARQL view

@@ -456,6 +456,11 @@ the inverse name, in any `validationMode`. The rules are those of the declared e
 `Mia owns Fluffy` (a `Person` to a `Pet`), and a `functional` label counts an inverse write against the declared
 subject, so under a functional `keeps` with `inverseOf: "keptBy"`, `Rex keptBy Mia` is a second edge kept by Mia.
 
+A sub-label or an equivalent label (`subLabelOf`, `equivalentLabel`, [06h](06h-edge-label-readings.md#sub-labels-and-equivalent-labels))
+is a relationship of its own, unlike an inverse name: where `owns` declares `subLabelOf: ["relatedTo"]`, a write of `Mia relatedTo Fluffy`
+beside a stored `Mia owns Fluffy` stores a second edge, and `functional` and `inverseFunctional` count each label's own edges. Only reads
+widen: a walk or a SPARQL pattern of `relatedTo` finds the `owns` edge too.
+
 The answer says what it did, with the label and ends as you sent them:
 
 ```json

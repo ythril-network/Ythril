@@ -73,6 +73,19 @@ with RDF on ([Type Relations](06i-type-relations.md), [RDF names](06f-exports.md
 
 A 7.0.0 network admits no older peer, so these cells arise only on a single instance rolled back, or from a backup restored.
 
+**After upgrading, an edge label can declare `subLabelOf` and `equivalentLabel`, and nothing changes until a schema declares
+one.** Once `owns` declares `subLabelOf: ["relatedTo"]` ([Sub-labels and equivalent labels](06h-edge-label-readings.md#sub-labels-and-equivalent-labels)),
+a traversal, a recall expansion and a SPARQL pattern asking `relatedTo` read the `owns` edges too, each answered under its own stored
+label; writes are unchanged, and a write of `relatedTo` beside a stored `owns` edge is a second edge. A schema diff names a change to
+either field as structural.
+
+| Change | An older peer receiving it | An older peer sending it |
+|---|---|---|
+| A label declaring `subLabelOf` or `equivalentLabel` | Keeps the space and drops the two keys, so it reads each label alone | Sends no hierarchy |
+| A rollback to a build without the label hierarchy | Keeps the space and drops the keys; a schema saved on it loses them | Not applicable |
+
+A 7.0.0 network admits no older peer, so these cells arise only on a single instance rolled back, or from a backup restored.
+
 **After upgrading, a review act asks the write right of what it changes, and some review answers change.** Resolving a
 contradiction and merging a duplicate need `knowledge: write`, resolving a file conflict (one or in bulk, every action)
 `files: write`, in the record's space, beside `dataQuality: write`; dismissing or reopening a contradiction an unfinished

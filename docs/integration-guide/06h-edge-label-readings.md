@@ -43,3 +43,36 @@ What the declarations change, on REST and MCP alike:
   and is judged as the declared edge: the dry run ([Validate Schema](06a-schema-api.md#validate-schema-dry-run)) and what arrivals record
   read its ends from the other side and count `functional` at the declared subject. An edit that does not change its
   label is not refused for a break it already had.
+
+## Sub-labels and equivalent labels
+
+An edge label can also say which broader labels it is a case of, and which labels mean the same:
+
+- **`subLabelOf: ["relatedTo"]`** on `owns` makes every `owns` edge also a `relatedTo` edge when `relatedTo` is asked
+  (`rdfs:subPropertyOf`). A chain reads through: `holds` under `owns` under `relatedTo` is read when `relatedTo` is asked.
+- **`equivalentLabel: ["linkedTo"]`** on `relatedTo` reads `linkedTo` edges wherever `relatedTo` is asked, and the other way
+  round (`owl:equivalentProperty`).
+
+Each is a list of at most 32 edge labels of the schema, each named once, stored in code-unit order. A sub-label stays a relationship
+of its own: writing `Mia relatedTo Fluffy` beside a stored `Mia owns Fluffy` stores a second edge, and `functional` and
+`inverseFunctional` count each label's own edges. What changes is reading:
+
+- **Traversal and recall.** Asking `relatedTo` follows `owns`, `holds` and `linkedTo` edges too, in the same finds as before.
+  Each edge answers under its own stored label. A symmetric parent reads its sub-labels from both ends; asking the parent's
+  inverse name reads its sub-labels backwards; a transitive parent walks through its sub-labels.
+- **SPARQL.** A pattern under `relatedTo` matches the `owns`, `holds` and `linkedTo` statements once each, and a statement
+  under `owns` also answers as `relatedTo` ([SPARQL API](04j-sparql-api.md#what-the-schema-adds-to-a-query)).
+- **OWL.** The schema export writes `rdfs:subPropertyOf` and `owl:equivalentProperty` between the labels' properties, and the
+  schema-from-RDF import takes them back between labels the file or the space declares; any other such statement is named and
+  not taken ([OWL Round Trip](06k-owl.md)).
+
+A hierarchy that contradicts itself is refused when the schema is saved: a label under itself or equivalent to itself
+(`sub-label-self`), a name that is no edge label of the schema (`sub-label-missing`, an inverse name included; judged against the
+space's own definitions and its networks' layers together), a ring (`sub-label-cycle`: declare `equivalentLabel` instead), a functional
+or inverse-functional label with a sub-label or an equivalent (`functional-hierarchy`, named at both labels), `sameAs`, `differentFrom`
+or a server-written label at either end (`fixed-in-hierarchy`), equivalents that differ in `symmetric` or `transitive`
+(`equivalent-reads-differently`), and a sub-label whose endpoints are not among its parent's types or their subtypes
+(`endpoints-outside-parent`; a sub-label with no endpoints under a parent that declares them is refused too). When one arrives from a
+peer, the contradicting field is dropped and named as above; where the receiver already held one side unchanged, the field the
+arrival introduced goes, and a functional label keeps its cardinality while its partner's hierarchy field goes. A layer whose
+label names a label it does not carry is kept: until that label arrives, the reading leaves the name out.
