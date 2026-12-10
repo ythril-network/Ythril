@@ -18,8 +18,8 @@
 import { ReadSet, ReadSetMiss, tripletKey, type ReadWant } from './read-set.js';
 import { commitPlans } from './commit.js';
 import { healStaleMarkers } from './heal-stale-marker.js';
-import { GUARD_FIELDS } from '../guard-names-its-edge.js';
-import type { EdgeGuards } from '../../sync/local-only-fields.js';
+import { GUARD_FIELDS, guardKeys } from '../guard-names-its-edge.js';
+import type { EdgeGuards, GuardValue } from '../../sync/local-only-fields.js';
 import { WriteConflict, type CommitOutcome, type WritePlan } from './types.js';
 import { RecordVersionAtCeiling, RECORD_VERSION_AT_CEILING } from '../write-precondition.js';
 import { EndpointRemoved, RequestRefusal } from '../../util/errors.js';
@@ -36,13 +36,16 @@ export function refuseOversizeRecord(item: PlannedInput): void {
   if (why) throw new RequestRefusal(why);
 }
 
-/** The write guards an INSERT plan carries (`guardsIn`: a functional label in a space that refuses, a symmetric label), by field; none for any other plan. */
+/**
+ * The write guards an INSERT plan carries (`guardsIn`), by field, each as its value (a string, or the both-ends guard's array of keys: a value
+ * holding no key, `guardKeys`, is none); none for any other plan. An array dropped here was never healed and its lost race never counted.
+ */
 function guardsOf(plan: WritePlan): EdgeGuards {
   if (plan.kind !== 'edge' || plan.op !== 'insert' || plan.doc === undefined) return {};
   const out: EdgeGuards = {};
   for (const field of GUARD_FIELDS) {
     const guard = plan.doc[field];
-    if (typeof guard === 'string') out[field] = guard;
+    if (guardKeys(guard).length > 0) out[field] = guard as GuardValue;
   }
   return out;
 }

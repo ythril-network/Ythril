@@ -283,12 +283,16 @@ async function stageOutcomes(
  * healed since it was read, nothing matches and nothing is written. No seq: the guard is local to this instance, hashed and
  * replicated nowhere, so clearing it changes nothing a peer or a seq-paged reader could see.
  *
+ * `guard` is ONE key, or the exact value stored. A guard whose value holds several keys (the both-ends guard's array, Q-1067) is matched by any
+ * one of them, since the filter `{ [field]: key }` matches a stored array by element, and the `$unset` then takes the whole stale value; the
+ * identity clause still pins the holder that was read. A value that holds no key (a hand edit, `guardKeys`) is matched by itself, exactly.
+ *
  * @returns whether THIS call cleared it.
  */
 export async function clearStaleWriteGuard(
   spaceId: string,
   holder: { _id: string; from: string; to: string; label: string; fromKind?: unknown; toKind?: unknown },
-  field: GuardField, guard: string,
+  field: GuardField, guard: unknown,
 ): Promise<boolean> {
   // A space whose edges an act is removing has no stale marker worth clearing: not cleared, never a failure of the caller's
   // own work (an index build at boot meets one too).

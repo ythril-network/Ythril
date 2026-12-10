@@ -25,7 +25,7 @@ import { planEdge, edgeWant, resolveEdgeEndsForWrite, type EdgeInput } from './w
 import { writeRelabel, declareRelabel } from './write-plan/guarded-relabel.js';
 import { declaredRelabel, foldDeclaredEnds, withDeclaredEnds, type NormalisedFrom } from './write-plan/edge-declared-form.js';
 import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
-import { UNSET_GUARD } from '../sync/local-only-fields.js';
+import { UNSET_GUARD, type EdgeGuards } from '../sync/local-only-fields.js';
 import { planAndCommitOne, refuseOversizeRecord } from './write-plan/plan-and-commit.js';
 import { refuseEdgeToGoneEntity } from './gone-entity-references.js';
 import { atReadSeq } from '../db/at-read-seq.js';
@@ -308,12 +308,12 @@ export async function updateEdgeById(
     // Under the horizon hold, bounded, and read back inside the hold when the commit's answer is lost
     // (`brain/held-transaction.ts`): the moved edge under its new id at the seq the re-key gave it IS the commit.
     // A duplicate key on the guard (or on the identity it moves onto) is answered by `writeRelabel`, never raised raw.
-    const moved: EdgeRekey | null = await writeRelabel(spaceId, relabelTarget, guards, () => inHeldTransaction(spaceId, 'edge.relabel',
+    const moved: EdgeRekey | null = await writeRelabel(spaceId, relabelTarget, guards, (stamped) => inHeldTransaction(spaceId, 'edge.relabel',
       async (session) => {
         // The schema stamp rides the re-key: the moved row is `existing` with this patch, exactly what the last classification judged.
         const relabelStamp = stampOp(write, check);
         const rekeyed = await rekeyEdge(spaceId, existing, { from: relabel.from, to: relabel.to, label: newLabel, ...(relabel.swapped ? { kinds: relabel } : {}) }, { ...carried, ...stampSetOf(relabelStamp) },
-          [...Object.keys($unset), ...Object.keys(stampUnsetOf(relabelStamp))], session, guards, { atReadVersion: ifMatchSeq !== undefined, convertedFrom: write });
+          [...Object.keys($unset), ...Object.keys(stampUnsetOf(relabelStamp))], session, stamped, { atReadVersion: ifMatchSeq !== undefined, convertedFrom: write });
         // The subject's forks follow it onto the new id by a re-mint, in this transaction; their own label is authored body and stays (Q-624 §7).
         if (rekeyed) await remintForks(spaceId, 'edge', [{ oldSubject: existing._id, newSubject: rekeyed.edge._id }], { session, now });
         return rekeyed;
@@ -352,15 +352,14 @@ export async function updateEdgeById(
   // A relabel that stayed in place (a peer-authored edge): the guard follows the label in the same write — set for the new subject,
   // or dropped when the label no longer carries one (`_functionalGuard` is `WRITE_GUARD_FIELDS`' field).
   // The same for the symmetric pair's (`_symmetricGuard`): both guards are dropped, then each the new edge carries is set. A kind correction
-  // alone restamps (`restamp`): the pair key is a function of the kinds.
-  if (restamp) {
-    Object.assign($unset, UNSET_GUARD);
-    for (const field of Object.keys(guards)) delete $unset[field];
-    Object.assign($set, guards);
-  }
+  // alone restamps (`restamp`): the pair key is a function of the kinds. Each attempt stamps the guards it is handed (`writeRelabel` may hand it
+  // fewer: the ones no live rival holds, Q-1067 C1) and unsets every other guard in the same write.
+  const guardOpsOf = (stamped: EdgeGuards): { set: Record<string, unknown>; unset: Record<string, ''> } => (restamp
+    ? { set: { ...stamped }, unset: Object.fromEntries(Object.keys(UNSET_GUARD).filter(f => !(f in stamped)).map(f => [f, ''])) as Record<string, ''> }
+    : { set: {}, unset: {} });
   let seq = 0;
   // Admitted and counted from its own check (`admitSpaceWrite`), each time it is attempted; a relabel that moved the edge was counted by `rekeyEdges`.
-  const writeInPlace = () => admitSpaceWrite(spaceId, 'edges', () => writeAtReadVersion<EdgeDoc>(spaceId, 'edges', id, ifMatchSeq, async (at) => {
+  const writeInPlace = (stamped: EdgeGuards = guards) => admitSpaceWrite(spaceId, 'edges', () => writeAtReadVersion<EdgeDoc>(spaceId, 'edges', id, ifMatchSeq, async (at) => {
     seq = at.version;
     // The schema stamp rides `$set`/`$unset`, so the answer below carries it; only when the row it lands on is the one validated (DI-4).
     const stamp = stampOpIfUnmoved(at, existing.seq ?? null, write, check);
@@ -370,8 +369,10 @@ export async function updateEdgeById(
     if (!await foldConvertedAtLanding(spaceId, at, existing, write, 'edge',
       () => collection.findOne(asFilter<EdgeDoc>(writeFilterFor(id, { readSeq: at.readSeq })), { projection: CONVERTED_READ }), $set, $unset,
       landedEraOf(spaceId, write, 'edge'))) return null;
-    const updateOp: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
-    if (Object.keys($unset).length > 0) updateOp['$unset'] = $unset;
+    const guardOps = guardOpsOf(stamped);
+    const updateOp: Record<string, unknown> = { $set: { ...$set, ...guardOps.set, ...at.patch } };
+    const unset = { ...$unset, ...guardOps.unset };
+    if (Object.keys(unset).length > 0) updateOp['$unset'] = unset;
     return collection.findOneAndUpdate(
       asFilter<EdgeDoc>(writeFilterFor(id, { readSeq: at.readSeq, ifMatchSeq })),
       asUpdate<EdgeDoc>(updateOp),

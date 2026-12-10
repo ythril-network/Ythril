@@ -26,11 +26,24 @@ export const SYMMETRIC_GUARD = '_symmetricGuard' as const;
  */
 export const INVERSE_FUNCTIONAL_GUARD = '_inverseFunctionalGuard' as const;
 
+/**
+ * The write guard of a label both SYMMETRIC and FUNCTIONAL (Q-1067): the sorted, de-duplicated array of both ends' functional keys,
+ * `[functionalSubjectKey(from, label), functionalSubjectKey(to, label)]`, so the unique partial index on it (multikey over an array) refuses the
+ * second of two local writers racing `Ann marriedTo Bob` and `Bob marriedTo Cid`: their functional guards name different subjects and their
+ * symmetric guards different pairs, and only a value holding both ends' keys meets at Bob. A field of its own, so `_functionalGuard` stays a pure
+ * function of `(from, label)` (decision 07). Local, as the others. Classified in {@link WRITE_GUARD_FIELDS}; what it is a function of is a row of
+ * `brain/guard-names-its-edge.ts`.
+ */
+export const BOTH_ENDS_GUARD = '_bothEndsGuard' as const;
+
 /** A write guard's field. */
-export type GuardField = typeof FUNCTIONAL_GUARD | typeof SYMMETRIC_GUARD | typeof INVERSE_FUNCTIONAL_GUARD;
+export type GuardField = typeof FUNCTIONAL_GUARD | typeof SYMMETRIC_GUARD | typeof INVERSE_FUNCTIONAL_GUARD | typeof BOTH_ENDS_GUARD;
+
+/** What a write guard holds: one key, or the sorted keys of both ends (the both-ends guard). */
+export type GuardValue = string | readonly string[];
 
 /** The write guards an edge row carries, by field. */
-export type EdgeGuards = Partial<Record<GuardField, string>>;
+export type EdgeGuards = Partial<Record<GuardField, GuardValue>>;
 
 /**
  * The name of the bit that says THIS instance wrote a record (`sync/written-here.ts`'s predicate stamps it): spelled once, as the guard is,
@@ -145,6 +158,8 @@ export const LOCAL_ONLY_FIELDS: ReadonlySet<string> = new Set([
   SYMMETRIC_GUARD,
   // The write guard of an inverse-functional label (Q-773): the object's key, the value the third index refuses a second writer on.
   INVERSE_FUNCTIONAL_GUARD,
+  // The write guard of a symmetric functional label (Q-1067): both ends' keys, the value its own index refuses a writer at either end on.
+  BOTH_ENDS_GUARD,
   // The position (`pos`) this instance took the record at when it landed, and the version that position was taken for (`posAtSeq`):
   // where the record sits in THIS instance's stream, which no peer can know (`POSITION_FIELDS`, bundle-81).
   'pos', 'posAtSeq',
@@ -179,7 +194,7 @@ export const LOCAL_ONLY_FIELDS: ReadonlySet<string> = new Set([
  * A writer that changes `from` or `label` — or replaces the whole document — must say what it does with it (drop, restamp,
  * carry only while both are unchanged): `every-edge-writer-says-what-it-does-with-the-functional-guard` holds each one to it.
  */
-export const WRITE_GUARD_FIELDS: ReadonlySet<string> = new Set([FUNCTIONAL_GUARD, SYMMETRIC_GUARD, INVERSE_FUNCTIONAL_GUARD]);
+export const WRITE_GUARD_FIELDS: ReadonlySet<string> = new Set([FUNCTIONAL_GUARD, SYMMETRIC_GUARD, INVERSE_FUNCTIONAL_GUARD, BOTH_ENDS_GUARD]);
 
 /**
  * The local-only fields that are the RECORD's own state on this instance rather than something this instance
