@@ -185,13 +185,25 @@ function addSpellings(reading: MemberReading, subs: SubPatterns, label: string, 
  * A5; the object is bound, so every pattern of the plan is a narrowed read). True when `o` is a type the closure relates to another.
  */
 function addMatchedTypes(reading: MemberReading, subs: SubPatterns, s: PatternSlot, o: PatternSlot): boolean {
-  if (!named(o)) return false;
-  let related = false;
+  const related = relatedTypes(reading, o);
+  for (const { kind, matched } of related) {
+    for (const t of matched) subs.add(s, DataFactory.namedNode(RDF_TYPE), DataFactory.namedNode(reading.classIri(kind, t)));
+  }
+  return related.length > 0;
+}
+
+/**
+ * The own types a bound object names that the closure relates to another (a sub-type below it, an equivalent), each with the types `?x a <o>` matches
+ * ({@link TypeClosure.readingOf}). THE rule of what a type pattern entails: the batched read of the matched types ({@link addMatchedTypes}) and the
+ * decision whether a type read entails anything ({@link typeEntails}) both ask it, so the plan's `batched` and `entails` cannot drift. None for an
+ * object that is no address, or a type related to none.
+ */
+function relatedTypes(reading: MemberReading, o: PatternSlot): Array<{ kind: string; matched: readonly string[] }> {
+  if (!named(o)) return [];
+  const related: Array<{ kind: string; matched: readonly string[] }> = [];
   for (const { kind, type } of reading.classes.get(o.value) ?? []) {
     const matched = reading.closure.readingOf(kind, type);
-    if (matched.length <= 1) continue;
-    related = true;
-    for (const t of matched) subs.add(s, DataFactory.namedNode(RDF_TYPE), DataFactory.namedNode(reading.classIri(kind, t)));
+    if (matched.length > 1) related.push({ kind, matched });
   }
   return related;
 }
@@ -199,15 +211,18 @@ function addMatchedTypes(reading: MemberReading, subs: SubPatterns, s: PatternSl
 /** Does a read of `rdf:type` statements entail anything: the matched types of a bound object (one the closure relates to another), or the ancestors of each type statement read for an unbound one. */
 function typeEntails(reading: MemberReading, o: PatternSlot): boolean {
   if (reading.classes.size === 0) return false;
-  if (!isBound(o)) return true;
-  return named(o) && (reading.classes.get(o.value) ?? []).some(({ kind, type }) => reading.closure.readingOf(kind, type).length > 1);
+  return !isBound(o) || relatedTypes(reading, o).length > 0;
 }
 
 /**
  * Whether the pattern `(s, p, o)` entails anything in `member`'s schema: an edge label with other spellings (a symmetric label, an inverse name) read by
  * its label or by an unbound predicate, or a type read (`rdf:type`, bound or unbound) in a schema where a type is related to another. THE one decision:
  * the plan of a pattern asks it, and so does any other door that reads a member's statements and must not answer a pattern that entails nothing differently
- * (the engine's path), so the two cannot drift. It builds no sub-pattern and refuses nothing (the too-large refusal is the plan's).
+ * (the engine's path: the SPARQL engine's own session, q961, which rebases over this bundle and asks whether a pattern entails anything without building
+ * its sub-patterns), so the two cannot drift. It builds no sub-pattern and refuses nothing (the too-large refusal is the plan's).
+ *
+ * `s` is part of the shape because a caller asks with the whole pattern it was handed and the signature must not change the day a rule reads the subject;
+ * no rule does today (a bound subject narrows what a read finds, it never makes a pattern entail anything), so it is not read.
  */
 export function patternEntails(member: RdfMember, _s: PatternSlot, p: PatternSlot, o: PatternSlot): boolean {
   const reading = readingOf(member.meta);
