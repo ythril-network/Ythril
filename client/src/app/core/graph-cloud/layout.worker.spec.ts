@@ -64,15 +64,17 @@ describe('the layout worker on the y-flows export', () => {
     expect(ms).toBeLessThan(LAYOUT_BUDGET_MS);
   });
 
-  it('streams positions every few ticks, each in a buffer it hands over, and ends with one final message', () => {
+  // the stream opens with the starting positions, before the first tick: at 20k records ten ticks took 1.6 s, and the first open showed
+  // nothing until them (bundle-442 bench, 3.4 s to the first picture against the 1 s budget)
+  it('streams the starting positions first, then positions every few ticks, each in a buffer it hands over, and ends with one final message', () => {
     const kinds = first.map((p) => p.message.kind);
     expect(kinds.filter((k) => k === 'done')).toEqual(['done']);
     expect(kinds[kinds.length - 1]).toBe('done');
     const stream = first.filter((p) => p.message.kind === 'positions');
-    expect(stream.length).toBe(TICKS / EVERY - 1);
+    expect(stream.length).toBe(TICKS / EVERY);
     stream.forEach((p, k) => {
       if (p.message.kind !== 'positions') return;
-      expect(p.message.tick).toBe((k + 1) * EVERY);
+      expect(p.message.tick).toBe(k * EVERY);
       expect(p.message.positions.length).toBe(cloud.ids.length * DIM);
       expect(p.transfer).toEqual([p.message.positions.buffer]);
     });
@@ -125,6 +127,9 @@ describe('the layout worker run a few ticks at a time', () => {
     const posted: Posted[] = [];
     const started = startLayoutRequest(ring, (message, transfer) => posted.push({ message, transfer }));
     expect(posted.length).toBe(0);
+    // the first call, before any tick runs, already hands over the starting positions
+    started.advance(0);
+    expect(posted.map((p) => (p.message.kind === 'positions' ? p.message.tick : p.message.kind))).toEqual([0]);
     let ticksAllowed = 0;
     while (!started.advance(CHUNK)) {
       ticksAllowed += CHUNK;
