@@ -23,11 +23,12 @@
  * `graph-cloud:layout-settled` when the final positions are shown, each once per load. A mark's `startTime` is milliseconds from the page's
  * navigation, so a load of `/brain?space=<id>&tab=graph` times the whole open. testing/standalone/the-graph-cloud-bench-reads-the-marks-the-tab-
  * writes.test.js holds the names below equal to the tab's.
+ * Each timed row is the median of several samples (CACHED_SAMPLES, FIRST_OPEN_SAMPLES, CLICK_SAMPLES), and the row says how many.
  * - Cached first picture: the space is opened once and its layout left to settle (the tab stores it), then opened again in the same profile.
- * - First open: a fresh browser profile, so no layout is stored.
+ * - First open: a fresh browser profile for each sample, so no layout is stored.
  * - Orbit: the pointer drags across the canvas for 5 s while the page counts animation frames; the median of the 1 s windows.
  * - Click to panel: a click near the canvas centre of the whole 100k cloud, timed in the page from the pointer press to the record panel's
- *   header (`h2.rec-name`) in the document; an empty spot is retried on a spiral, and only the click that opens a panel is timed.
+ *   header (`h2.rec-name`) in the document; an empty spot is retried on a spiral, and only a click that opens a panel is timed.
  * - Heap: `performance.memory.usedJSHeapSize` after the cached open.
  *
  * ## Running it
@@ -75,6 +76,18 @@ const SETTLE_LIMIT_MS = Number(process.env.BENCH_SETTLE_LIMIT_MS ?? 20 * 60_000)
 const PICTURE_LIMIT_MS = 120_000;
 const ORBIT_MS = 5_000;
 const CLICK_TRIES = 40;
+/**
+ * Samples behind each timed row, whose median is the row's value: one sample flipped a verdict between two runs of the same build
+ * (bundle-442: the cached 100k picture read 1414 ms, then 1635 ms; the first click of a page pays for compiling the click path).
+ */
+const CACHED_SAMPLES = 5, FIRST_OPEN_SAMPLES = 3, CLICK_SAMPLES = 5;
+
+/** The median of `values` (the mean of the two middle ones for an even count); a row is never built on no sample. */
+function median(values) {
+  if (values.length === 0) throw new Unmeasured('a median of no samples');
+  const s = [...values].sort((a, b) => a - b), mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
 
 /** A measurement that could not be taken: exit 2, never a pass. */
 class Unmeasured extends Error {}
@@ -223,11 +236,12 @@ async function orbitFps(page) {
   return windows[Math.floor(windows.length / 2)];
 }
 
-/** Milliseconds from a pointer press on a dot to the record panel's header in the document, timed in the page. */
-async function clickToPanel(page) {
+/** Milliseconds from a pointer press on a dot to the record panel's header in the document, timed in the page, for `samples` clicks that open one. */
+async function clicksToPanel(page, samples) {
   const box = await page.locator('canvas').first().boundingBox();
   if (!box) throw new Unmeasured('no canvas to click');
-  for (let k = 0; k < CLICK_TRIES; k++) {
+  const out = [];
+  for (let k = 0; k < CLICK_TRIES && out.length < samples; k++) {
     const r = 4 * k, a = k * 2.4;
     const x = box.x + box.width / 2 + r * Math.cos(a), y = box.y + box.height / 2 + r * Math.sin(a);
     // no panel open before the press, so the header the observer sees is the one this click opened
@@ -245,11 +259,12 @@ async function clickToPanel(page) {
     await page.mouse.click(x, y);
     const got = await page.waitForFunction(() => window.__benchPanel, null, { timeout: 1_000, polling: 'raf' }).then(() => true).catch(() => false);
     const times = await page.evaluate(() => { window.__benchObserver?.disconnect(); return { press: window.__benchPress, panel: window.__benchPanel }; });
-    if (got && times.press !== null && times.panel !== null) return times.panel - times.press;
+    if (got && times.press !== null && times.panel !== null) { out.push(times.panel - times.press); continue; }
     // an empty spot: Escape clears any pick it made, and the next try moves out on the spiral
     await page.keyboard.press('Escape');
   }
-  throw new Unmeasured(`no click near the centre opened a record panel in ${CLICK_TRIES} tries`);
+  if (out.length < samples) throw new Unmeasured(`only ${out.length} of ${samples} clicks near the centre opened a record panel in ${CLICK_TRIES} tries`);
+  return out;
 }
 
 const rows = [];
@@ -269,32 +284,39 @@ async function main() {
   const read = await cloudOf(SPACES.k20);
   row('compact read, 20k', read.bytes, BUDGET.compactReadBytes, 'bytes', read.bytes <= BUDGET.compactReadBytes);
 
-  // first open of a never-seen 20k space: a fresh profile stores no layout
+  // first open of a never-seen 20k space: each sample in a fresh profile, which stores no layout
   {
-    const { context, page } = await browser();
-    try {
-      const t = await open(page, SPACES.k20);
-      row('first open 20k: cloud visible', Math.round(t.picture), BUDGET.firstOpenVisibleMs, 'ms', t.picture <= BUDGET.firstOpenVisibleMs);
-      row('first open 20k: layout settled', Math.round(t.settled), BUDGET.firstOpenSettledMs, 'ms', t.settled <= BUDGET.firstOpenSettledMs);
-    } finally { await context.close(); }
+    const pictures = [], settles = [];
+    for (let s = 0; s < FIRST_OPEN_SAMPLES; s++) {
+      const { context, page } = await browser();
+      try {
+        const t = await open(page, SPACES.k20);
+        pictures.push(t.picture); settles.push(t.settled);
+      } finally { await context.close(); }
+    }
+    const picture = median(pictures), settled = median(settles);
+    row(`first open 20k: cloud visible (median of ${pictures.length})`, Math.round(picture), BUDGET.firstOpenVisibleMs, 'ms', picture <= BUDGET.firstOpenVisibleMs);
+    row(`first open 20k: layout settled (median of ${settles.length})`, Math.round(settled), BUDGET.firstOpenSettledMs, 'ms', settled <= BUDGET.firstOpenSettledMs);
   }
 
-  // cached first picture, heap, orbit and click, each space opened once to store its layout and then again
+  // cached first picture, heap, orbit and click, each space opened once to store its layout and then again for each sample
   const { context, page } = await browser();
   try {
     const cachedBudget = { yflows: null, k20: BUDGET.cachedPicture20kMs, k100: BUDGET.cachedPicture100kMs };
     for (const k of ['yflows', 'k20', 'k100']) {
       await open(page, SPACES[k]);
-      const t = await open(page, SPACES[k]);
-      const budget = cachedBudget[k];
-      row(`first picture, cached layout, ${SPACES[k]}`, Math.round(t.picture), budget, 'ms', budget === null || t.picture <= budget);
+      const pictures = [];
+      for (let s = 0; s < CACHED_SAMPLES; s++) pictures.push((await open(page, SPACES[k])).picture);
+      const picture = median(pictures), budget = cachedBudget[k];
+      row(`first picture, cached layout, ${SPACES[k]} (median of ${pictures.length})`, Math.round(picture), budget, 'ms', budget === null || picture <= budget);
       const heap = await heapBytes(page);
       row(`heap after open, ${SPACES[k]}`, heap === null ? 'n/a' : Math.round(heap / 1e6 * 10) / 10, null, 'MB', true);
     }
     const fps = await orbitFps(page);
     row('orbit median, 100k', fps, BUDGET.orbitFps, 'fps', fps >= BUDGET.orbitFps);
-    const click = await clickToPanel(page);
-    row('click to panel header, 100k', Math.round(click * 10) / 10, BUDGET.clickToPanelMs, 'ms', click <= BUDGET.clickToPanelMs);
+    const clicks = await clicksToPanel(page, CLICK_SAMPLES);
+    const click = median(clicks);
+    row(`click to panel header, 100k (median of ${clicks.length})`, Math.round(click * 10) / 10, BUDGET.clickToPanelMs, 'ms', click <= BUDGET.clickToPanelMs);
   } finally { await context.close(); }
 
   console.log('| measure | value | budget | verdict |');
