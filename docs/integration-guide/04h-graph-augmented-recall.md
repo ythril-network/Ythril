@@ -28,7 +28,9 @@ do. Pass an object instead to walk the graph the way `POST /traverse` always cou
 `symmetric`, the walk reads the meaning, not the stored spelling: `{"depth": 1, "edgeLabels": ["ownedBy"], "direction": "outbound"}`
 on a matched pet reaches its owner where only `owner owns pet` is stored, at no extra read per hop. That edge answers under the name
 you asked: its `direction` in `_graph` is relative to `ownedBy`, and it carries `storedAs: {label, from, to}`, the row as stored. A
-symmetric edge, a walk with no `edgeLabels`, or one asking both names answers as stored. The same reading as `POST /traverse`
+symmetric edge, a walk with no `edgeLabels`, or one asking both names answers as stored. A label with declared sub-labels or
+equivalent labels (`subLabelOf`, `equivalentLabel`) follows their edges too, at no extra read, each answered under its own stored
+label ([Sub-labels and equivalent labels](06h-edge-label-readings.md#sub-labels-and-equivalent-labels)). The same reading as `POST /traverse`
 ([Graph API](04b-graph-api.md)).
 
 **Why this matters more than it sounds.** On any graph where a few nodes hold most of the edges — a person, a

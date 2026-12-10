@@ -18,6 +18,8 @@ Each declaration of a type schema is written as OWL's own term, and the import r
 | `inverseOf` | `owl:inverseOf`, the stored label its subject | one label holding the other as its inverse name ([the direction rule](06f-exports.md#rdf-schema-import)) |
 | `symmetric` | `owl:SymmetricProperty` | as written |
 | `transitive` | `owl:TransitiveProperty` | as written |
+| `subLabelOf` | `rdfs:subPropertyOf`, to each parent label's property | as written, between edge labels the file or the space declares; any other target is named `no-field` |
+| `equivalentLabel` | `owl:equivalentProperty`, to each equivalent label's property | as written, between edge labels the file or the space declares; any other target is named `no-field` |
 | `subTypeOf` | `rdfs:subClassOf` | as written |
 | `equivalentTo` | `owl:equivalentClass` | as written |
 | `disjointWith` | `owl:disjointWith` | as written; an `owl:AllDisjointClasses` node is read as every pair of its classes |

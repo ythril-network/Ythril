@@ -396,6 +396,24 @@ declared its inverse is not rewritten. It is found under both names, and **Valid
 Fluffy*: by `owns`'s rules, its ends read from the other side. Editing it without changing its label is never
 refused for a break it already had.
 
+### An edge label can sit under another label
+
+A label can say it is a case of a broader one, or that it means the same as another:
+
+- **A sub-label.** *"`owns` is a case of `relatedTo`."* Asking for `relatedTo` — in a walk, in the links a search brings
+  along, or in a SPARQL query — finds the `owns` links too, each shown under its own label. A chain reads through:
+  `holds` under `owns` under `relatedTo` is found when you ask for `relatedTo`.
+- **An equivalent.** *"`linkedTo` means the same as `relatedTo`."* Asking for either finds both.
+
+A sub-label is still a link of its own: saving *Mia relatedTo Fluffy* beside *Mia owns Fluffy* stores a second link,
+and a one-per-subject label counts only its own links. On the Schema tab, under **Label hierarchy**, **Is a sub-label of**
+and **Is equivalent to** each pick from the other edge labels of the space (**Add a label**), and **Also read as** shows
+every label a walk asking this one also follows. A label removed from the space stays in the list, marked, until you
+remove it there. The save refuses a hierarchy that contradicts itself — a label under itself, a ring of sub-labels (make
+them equivalent instead), a name that is no label of the space, a one-per-subject or one-per-object label with a sub-label
+or an equivalent, `sameAs` or `differentFrom` in a hierarchy, equivalents that differ in reading both ways or along a
+chain, a sub-label whose ends are not among its parent's — and says why under the control it is about.
+
 ### A type can sit under another type
 
 With **RDF names** on for the space, an entity, fact or chrono type can say where it sits among the others, with three lists
@@ -578,7 +596,9 @@ refused, because there a schema change is the network's vote: the refusal hands 
 Two OWL statements are read with care. An `owl:inverseOf` pair of two properties becomes one edge label with the other as its
 inverse name: a label the space already declares keeps its direction; otherwise the side whose label already has edges stored
 keeps it, and in a space with none the subject of the file's one statement is the stored side (as the export writes it). The other
-side is no label of its own, and its statements are listed as not read (`inverse-name`, or `kept-as-stored` when `expand` keeps a stored label as it is). An `owl:AllDisjointClasses` list makes
+side is no label of its own, and its statements are listed as not read (`inverse-name`, or `kept-as-stored` when `expand` keeps a stored label as it is). An `rdfs:subPropertyOf` or
+`owl:equivalentProperty` between two edge labels the file or the space declares becomes a sub-label or an equivalent; one to
+anything else is listed as not read. An `owl:AllDisjointClasses` list makes
 every pair of its classes disjoint with each other. A list too long, a list that would give one class more disjoint types than a type
 lists (32), a file whose inverse pairs name too many labels to look up, or an address a property of a sub-type states that lies past the
 256 classes the reader walks up the hierarchy (it cannot tell whether the address is an ancestor's, so the `iri` is left out),
