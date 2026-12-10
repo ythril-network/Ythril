@@ -39,6 +39,11 @@
  *    other restart sequence) write nothing after it and end with barrier reads, the read-heavy use the star engine exists for. A restart sequence
  *    also has `catchUp` steps after it: what a refused read does, the follower running to the end before the read asks again. The checker counts
  *    the verdicts after a restart, and how many of them had a row above `appliedPos` (`play`'s `afterRestart`);
+ *  - `standing` (S13h fix 12, the `steady` mix: a restart sequence, not quiet, of one process, three seeds in five of those; after the restart its only writes are
+ *    these): after every step that follows the restart the
+ *    follower catches up (it runs when a write settles) and, when no write of the new process stands landed and unreleased, one is stamped, committed and
+ *    landed and left unreleased above where the follower stands, so a write is in flight at nearly
+ *    every read and none finds the space quiet; the writes the sequence releases are replaced. The checker counts the verdicts with a row that pass (`afterRestart`);
  *  - `loss` (S13h fix 11, review 10 F1): a follower apply whose commit landed and was never noted (`applyInTransaction` throws a failed commit
  *    that may have landed, `bounded-transaction.ts`), then a noted apply: the counter has a gap this process caused. One non-restart seed in
  *    seven has one at a random point, followed by a quiet read; `play`'s `afterLoss` counts its verdicts as `afterRestart` does;
@@ -82,9 +87,17 @@ export const REASONS = {
 const PARTS = ['entities', 'facts', 'links', 'tombstones'];
 const BASE = 1_000_000;
 const BATCHES_PER_RUN = 3;
+/**
+ * The rows of one batch of a `steady` sequence. The server's batch is 500 records (`follow.ts` `BATCH_RECORDS`) and one write stamps a few, so a run that
+ * has the rows to apply applies them all; the other sequences' 2 to 4 rows make a follower that is always several writes behind the one a write is
+ * stamped for every step, which is not the steady load the mix stands for (the follower of that load passes what was stamped within one catch-up).
+ */
+const STEADY_BATCH = 64;
 const BUILD = 'build-a';
 /** The write number of the tail's probe: above every number a sequence names. */
 const PROBE_WRITE = 9_000;
+/** The write number a `standing` step takes, plus its index in the sequence: above every number a sequence names, below the probe's. */
+const STANDING_WRITE = 5_000;
 /** The record the probe writes: free once every write is settled. */
 const PROBE_RECORD = 3;
 
@@ -120,6 +133,8 @@ export function generate(seed) {
   const restartSeed = !mute && seed % 3 === 1;
   const lossSeed = !mute && !restartSeed && seed % 7 === 2;
   const quiet = restartSeed && seed % 2 === 0;
+  // A `steady` sequence (S13h fix 12): a restart one, not quiet, in which a write is left in flight after every step that follows the restart.
+  const steady = restartSeed && !quiet && !twoProc && seed % 5 < 3;
   const restartAt = restartSeed ? 4 + Math.floor(rngOf(seed ^ 0x5bd1e995)() * (length - 8)) : -1;
   const lossAt = lossSeed ? 4 + Math.floor(rngOf(seed ^ 0x2545f491)() * (length - 8)) : -1;
   let restarted = false;
@@ -152,7 +167,8 @@ export function generate(seed) {
       continue;
     }
     const options = [];
-    const free = quiet && restarted ? [] : RECORDS.map((_r, i) => i).filter(i => !heldRecords.has(i));
+    // After a restart a quiet sequence writes nothing and a steady one writes only through `standing` (a write that is committed and landed as it is stamped).
+    const free = (quiet || steady) && restarted ? [] : RECORDS.map((_r, i) => i).filter(i => !heldRecords.has(i));
     const writesAt = (...st) => [...stage].filter(([, s]) => st.includes(s)).map(([w]) => w);
     if (free.length > 0) options.push([11, () => {
       const w = nextWrite++;
@@ -197,13 +213,16 @@ export function generate(seed) {
     const total = options.reduce((s, [wt]) => s + wt, 0);
     let at = rng() * total;
     for (const [wt, make] of options) { at -= wt; if (at <= 0) { steps.push(make()); break; } }
+    // Steady writes: a write committed and landed, not released, stands above where the follower has applied, after each step.
+    // The follower runs when a write settles (`position-clock.ts` `afterSettled`), so it has caught up with what stood before the next write is stamped.
+    if (steady && restarted && steps.length < length) steps.push({ k: 'catchUp' }, { k: 'standing' });
   }
   // A flood is slow (more than APPLIED_KEPT_MAX entries): one sequence in 200 has one.
   if (seed % 200 === 0 && !mute) steps.splice(int(0, steps.length), 0, { k: 'flood' });
   // A quiet sequence ends the way read-heavy use does: the follower catches up and two reads, with no write.
   if (quiet) steps.push({ k: 'catchUp' }, { k: 'bStart' }, { k: 'bEnd' }, { k: 'bStart' }, { k: 'bEnd' });
-  return { seed, batch, ...(twoProc ? { twoProc: true } : {}), ...(mute ? { mute: true } : {}), ...(restartSeed ? { restart: true } : {}),
-    ...(quiet ? { quiet: true } : {}), ...(lossSeed ? { loss: true } : {}), steps };
+  return { seed, batch: steady ? STEADY_BATCH : batch, ...(twoProc ? { twoProc: true } : {}), ...(mute ? { mute: true } : {}), ...(restartSeed ? { restart: true } : {}),
+    ...(quiet ? { quiet: true } : {}), ...(steady ? { steady: true } : {}), ...(lossSeed ? { loss: true } : {}), steps };
 }
 
 /** One step as a line a person reads. */
@@ -227,6 +246,7 @@ export function describeStep(s) {
     case 'catchUp': return 'catchUp: the follower of process 1 runs to the end, as a refused read waits for it';
     case 'catchUpAll': return 'catchUpAll: the follower of process 1 runs until nothing stands above appliedPos';
     case 'loss': return 'loss: an apply commits and is never noted, then a noted apply';
+    case 'standing': return 'standing: when no write of the new process stands landed and unreleased, one is stamped, committed and landed and left so (steady writes)';
     case 'settle': return 'settle: every write is committed, landed and released';
     case 'probe': return 'probe: the read of a write left in flight, which must pass';
     case 'restart': return 'restart: a new server process over the same database (a fresh ledger; the old process\'s writes are committed whole or gone)';
@@ -267,7 +287,11 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
   const tomb = RECORDS.map(() => null);
   const index = RECORDS.map(r => (r.initial ? 0 : -1));
   const writes = new Map();
-  const S = { counter: 10, appliedPos: BASE - 1, nextPos: BASE, nextAt: 1 };
+  // `by`: the process that last applied rows to the index (the state's `by`, `store.ts`): process 1 is the ledger's own (`INDEX_WRITER`), process 2 and the old
+  // process of a restart are others. The index starts as another process's.
+  const ME = ledger.INDEX_WRITER;
+  const WRITER = { 1: ME, 2: 'process-2' };
+  const S = { counter: 10, appliedPos: BASE - 1, nextPos: BASE, nextAt: 1, by: 'process-before' };
   let run = null;
   let apply = null;
   let barrier = null;
@@ -316,8 +340,9 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
     }
     w.committed = w.blocks.every(b => b.items.every(it => it.visible));
   };
-  const commitCounter = (changes, target) => {
+  const commitCounter = (changes, target, by) => {
     S.counter++;
+    S.by = by;
     for (const c of changes) index[c.rec] = Math.max(index[c.rec], c.at);
     S.appliedPos = Math.max(S.appliedPos, target);
   };
@@ -380,21 +405,23 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
     // The follower says the range its batch covers (`follow.ts` `followPositions`): a position of it that no change names (its row was taken
     // by a later write) is a position the batch found no row at. A batch of process 2 is never told to the ledger of process 1.
     const mark = run.proc === 1 ? ledger.applyingPositions(space, changes.map(({ pos, id, part }) => ({ pos, id, part })), { after: run.after, upTo: target }) : null;
-    apply = { mark, changes, target, full, lastPos };
+    apply = { mark, changes, target, full, lastPos, by: WRITER[run.proc] };
   };
   /** The marked apply ends: it commits, wrote nothing, or never ended with its commit unknown (`how`). */
   const endBatch = (how) => {
     const a = apply;
     apply = null;
     if (how === 'commit') {
-      commitCounter(a.changes, a.target);
-      a.mark?.ended({ counter: S.counter, buildId: BUILD }, a.target);
+      // The commit finds the state as it stands and says who wrote it (`store.ts`: the state row read before the apply's update).
+      const before = { by: S.by, counter: S.counter };
+      commitCounter(a.changes, a.target, a.by);
+      a.mark?.ended({ counter: S.counter, buildId: BUILD, before }, a.target);
       if (a.full && run !== null && run.batches < BATCHES_PER_RUN) { run.after = a.lastPos; run.batches++; run.read = new Map(); } else run = null;
     } else if (how === 'nothing') {
       a.mark?.ended(null, a.target);
       run = null;
     } else {
-      if (how === 'lostCommit') commitCounter(a.changes, a.target);
+      if (how === 'lostCommit') commitCounter(a.changes, a.target, a.by);
       run = null;
     }
   };
@@ -414,14 +441,14 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
   /** A barrier command starts: it reads W, `appliedPos` and the positions above it now, and the rows it names when its gate opens. */
   const startRead = () => {
     const snap = {
-      appliedPos: S.appliedPos, counter: S.counter, index: [...index], event,
+      appliedPos: S.appliedPos, counter: S.counter, by: S.by, index: [...index], event,
       acked: new Set([...writes.values()].filter(w => w.released).map(w => w.id)),
       positions: positionsAbove(),
     };
     const gate = deferred();
     const verdict = ledger.judgedAbove(space, async () => {
       await gate.shut;
-      return { appliedPos: snap.appliedPos, writes: snap.counter, buildId: BUILD, positions: snap.positions, rows: rowsAt(snap.positions) };
+      return { appliedPos: snap.appliedPos, writes: snap.counter, buildId: BUILD, by: snap.by, positions: snap.positions, rows: rowsAt(snap.positions) };
     }, r => r);
     return { gate, verdict, snap };
   };
@@ -464,7 +491,8 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
       switch (s.k) {
         case 'stamp': {
           if (writes.has(s.w) || s.recs.some(r => heldRecords().has(r))) break;
-          const hook = s.pre === true ? await openUnhooked() : hooks.opened(space);
+          // The clock's last position before the stamp (`position-clock.ts` `withPositionHeld`): the model's next position is one above it.
+          const hook = s.pre === true ? await openUnhooked() : hooks.opened(space, S.nextPos - 1);
           const w = { id: s.w, hook, blocks: [], committed: false, landed: false, released: false, aborted: false };
           writes.set(s.w, w);
           block(w, s.recs, s.gap, s.noIds ?? false, s.dels ?? []);
@@ -480,6 +508,21 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
           const w = writes.get(s.w);
           if (w === undefined || w.dead || w.committed || w.aborted) break;
           commitRows(w, s.part);
+          break;
+        }
+        case 'standing': {
+          // Steady writes (S13h fix 12): when none stands, a write of the records' next free one (the order turns with the step, so a write does not take the
+          // record of the one before it and move its row) commits and lands and is left in flight.
+          if ([...writes.values()].some(w => !w.dead && !w.aborted && !w.released && w.landed)) break;
+          const turn = [3, 4, 2, 1, 0].map((_r, k, all) => all[(k + i) % all.length]);
+          const rec = turn.find(r => !heldRecords().has(r));
+          if (rec === undefined) break;
+          const id = STANDING_WRITE + i;
+          const w = { id, hook: hooks.opened(space, S.nextPos - 1), blocks: [], committed: false, landed: false, released: false, aborted: false };
+          writes.set(id, w);
+          block(w, [rec], 0, false, []);
+          commitRows(w, undefined);
+          w.landed = true; w.hook.landed();
           break;
         }
         case 'abort': {
@@ -581,6 +624,8 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
           if (barrier !== null) { barrier.gate.open(); await barrier.verdict; barrier = null; }
           run = null; apply = null;
           ledger.forgetInFlightLedger(space);
+          // The new process is another writer than the one that applied last.
+          S.by = 'process-before';
           event = 'restart';
           break;
         }
@@ -588,7 +633,7 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
           ledger.stampedSoFarIsUnknown(space, s.up === 'high' ? S.nextPos - 1 : 0);
           break;
         }
-        case 'bump': S.counter++; break;
+        case 'bump': S.counter++; S.by = WRITER[2]; break;
         case 'raise': {
           S.counter++;
           // The ledger's own call for a commit of this process that raises the counter and applies no row (`setBuiltStatus`); a ledger built before it has none.
@@ -600,8 +645,9 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
           const ghosts = [];
           for (let g = 0; g <= keptMax; g++) ghosts.push({ pos: S.nextPos + g, id: `ghost-${g}`, part: 'ghost' });
           S.nextPos += keptMax + 2;
-          S.counter++;
-          ledger.applyingPositions(space, ghosts).ended({ counter: S.counter, buildId: BUILD }, S.appliedPos);
+          const before = { by: S.by, counter: S.counter };
+          S.counter++; S.by = ME;
+          ledger.applyingPositions(space, ghosts).ended({ counter: S.counter, buildId: BUILD, before }, S.appliedPos);
           break;
         }
         case 'bStart': {

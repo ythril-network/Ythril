@@ -203,7 +203,7 @@ async function barrierRead(spaceId: string, deadline: number): Promise<BarrierRe
   // The rows are named (their `_id` and stated version) only when something stands above: the covered read above stays what a quiet space pays.
   const named = trusted && above && typeof state.buildId === 'string' ? await rowsAt(spaceId, positionsOf, deadline) : null;
   const judged = trusted && typeof state.buildId === 'string' && (!above || named !== null)
-    ? { appliedPos: state.appliedPos, writes: state.writes ?? 0, buildId: state.buildId,
+    ? { appliedPos: state.appliedPos, writes: state.writes ?? 0, buildId: state.buildId, by: state.by,
       positions: positionsOf.flatMap((positions, i) => [...new Set(positions)].map(pos => ({ part: POSITIONED_PARTS[i]!, pos }))), rows: named ?? [] } : null;
   return { state, above, rows: judged, journal: (row['journal'] as unknown[] | undefined ?? []).length > 0 };
 }

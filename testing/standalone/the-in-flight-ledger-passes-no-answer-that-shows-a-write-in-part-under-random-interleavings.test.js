@@ -47,6 +47,8 @@
  *    passes. A ledger that is off for good after an event fails it.
  *  - **(4)** the seeds pass enough verdicts for (3) to mean something.
  *  - **(4b)** per mix after its event (a restart, a lost commit), verdicts that passed, with and without a row above appliedPos, each with a floor.
+ *  - **(4b, steady)** (fix 12) the `steady` mix: a restart sequence with a write left in flight after every step that follows the restart, so no read ever
+ *    finds the space quiet; its verdicts with a row above appliedPos that pass have a floor of their own.
  *  - **(4c)** the tail of (3d) played in every sequence that has a follower.
  *
  * Run: node --test testing/standalone/the-in-flight-ledger-passes-no-answer-that-shows-a-write-in-part-under-random-interleavings.test.js
@@ -64,8 +66,10 @@ const SHRUNK_MAX = 40;
  * The fewest verdicts with a row above appliedPos that pass after the event, per mix (4b), over the first 3 000 seeds. Measured: with the rules of fix 10
  * the restart mix passed 2 and the lost-commit mix 5 (a lost commit turned the range off for good); with fix 11 they pass 4 and 14. A floor between
  * the two fails on the older rules, and on a ledger that refuses every verdict with a row after the event (0).
+ * `steady` (fix 12): on the rules of fix 11 the steady mix passed 1 of 149 verdicts with a row above appliedPos (a write is always in flight, so no read
+ * finds the space quiet and the range of counters never starts).
  */
-const MIN_WITH_ROWS_PASSED = { restart: 3, loss: 10 };
+const MIN_WITH_ROWS_PASSED = { restart: 3, loss: 10, steady: 4 };
 
 describe('the in-flight ledger passes no answer that shows a write in part, under random interleavings', () => {
   const mods = {};
@@ -146,14 +150,15 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
     const space = 'fuzz-cost';
     const writes = 2000;
     const per = 10;
-    // A read that found nothing above appliedPos at counter 10 (a verdict passes only for a counter this ledger knows the index whole at: `noteQuiet`).
-    await mods.ledger.judgedAbove(space, async () => null, () => ({ appliedPos: 4_999_999, writes: 10, buildId: 'build-a', positions: [], rows: [] }));
+    // A read that found nothing above appliedPos at counter 10, of a state another process wrote (a ledger passes only for a state it can account for:
+    // `in-flight.ts` `ownApplyAccountsFor`); the writes below are stamped above where the follower stands, so none is blocked.
+    await mods.ledger.judgedAbove(space, async () => null, () => ({ appliedPos: 4_999_999, writes: 10, buildId: 'build-a', by: 'process-before', positions: [], rows: [] }));
     for (let w = 0; w < writes; w++) {
-      const hook = mods.stream.stamped.opened(space);
+      const hook = mods.stream.stamped.opened(space, 4_999_999);
       const first = 5_000_000 + w * per;
       hook.add(first, per, Array.from({ length: per }, (_, i) => w * per + i + 1), Array.from({ length: per }, (_, i) => `r${w}-${i}`));
     }
-    const read = { appliedPos: 4_999_999, writes: 10, buildId: 'build-a', positions: [], rows: [] };
+    const read = { appliedPos: 4_999_999, writes: 10, buildId: 'build-a', by: 'process-before', positions: [], rows: [] };
     // One row above `appliedPos` so the verdict reaches the writes.
     const row = { part: 'entities', pos: 5_000_000, id: 'r0-0', at: 1 };
     read.positions = [{ part: 'entities', pos: row.pos }];
@@ -172,11 +177,11 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
     // of one position each keep the rest of the verdict small, so the scan is what is timed. CPU time of this process, not the wall clock.
     const space = 'fuzz-cost-rows';
     const writes = 2000;
-    await mods.ledger.judgedAbove(space, async () => null, () => ({ appliedPos: 4_999_999, writes: 10, buildId: 'build-a', positions: [], rows: [] }));
+    await mods.ledger.judgedAbove(space, async () => null, () => ({ appliedPos: 4_999_999, writes: 10, buildId: 'build-a', by: 'process-before', positions: [], rows: [] }));
     const rowOf = (w) => ({ part: 'entities', pos: 5_000_000 + w, id: `r${w}`, at: w + 1 });
-    for (let w = 0; w < writes; w++) mods.stream.stamped.opened(space).add(5_000_000 + w, 1, [w + 1], [`r${w}`]);
+    for (let w = 0; w < writes; w++) mods.stream.stamped.opened(space, 4_999_999).add(5_000_000 + w, 1, [w + 1], [`r${w}`]);
     const verdict = async (rows) => (await mods.ledger.judgedAbove(space, async () => null, () => ({
-      appliedPos: 4_999_999, writes: 10, buildId: 'build-a', positions: rows.map(r => ({ part: r.part, pos: r.pos })), rows,
+      appliedPos: 4_999_999, writes: 10, buildId: 'build-a', by: 'process-before', positions: rows.map(r => ({ part: r.part, pos: r.pos })), rows,
     }))).passed;
     // The last writes: the scan for each of their rows runs through nearly every held write.
     const one = [rowOf(writes - 1)];
@@ -469,14 +474,14 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
     // are counted apart, and each mix that has a write after its event has a floor on them. A ledger that refuses every verdict with rows after the
     // event (a restart, a lost commit) fails it, and so does one that turned the star path off for good.
     const mix = () => ({ sequences: 0, barriers: 0, passed: 0, withRows: 0, withRowsPassed: 0 });
-    const mixes = { quiet: mix(), restart: mix(), loss: mix() };
+    const mixes = { quiet: mix(), restart: mix(), steady: mix(), loss: mix() };
     const plain = { withRows: 0, withRowsPassed: 0 };
     for (let seed = 0; seed < 3000; seed++) {
       const sequence = generate(seed);
       if (sequence.mute === true) continue;
       const played = await play(mods, sequence);
       if (sequence.restart !== true && sequence.loss !== true) { plain.withRows += played.withRows; plain.withRowsPassed += played.withRowsPassed; continue; }
-      const total = mixes[sequence.loss === true ? 'loss' : sequence.quiet === true ? 'quiet' : 'restart'];
+      const total = mixes[sequence.loss === true ? 'loss' : sequence.quiet === true ? 'quiet' : sequence.steady === true ? 'steady' : 'restart'];
       total.sequences++;
       for (const [k, n] of Object.entries(sequence.loss === true ? played.afterLoss : played.afterRestart)) total[k] += n;
     }
@@ -494,7 +499,7 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
     // The quiet mix reads a space nobody writes to: after the follower caught up there is no row above appliedPos, and every such read passes.
     assert.ok(share(mixes.quiet.passed, mixes.quiet.barriers) > 0.5, 'a quiet space after a restart is answered from the index');
     // The mixes with a write after the event: some verdict with a row above appliedPos passed, which only a ledger that is on can do.
-    for (const name of ['restart', 'loss']) {
+    for (const name of ['restart', 'steady', 'loss']) {
       assert.ok(mixes[name].withRowsPassed >= MIN_WITH_ROWS_PASSED[name], `${mixes[name].withRowsPassed} of ${mixes[name].withRows} verdicts with a row above appliedPos passed after the event in the ${name} mix (at least ${MIN_WITH_ROWS_PASSED[name]} must): the star path is off after it`);
     }
   });
