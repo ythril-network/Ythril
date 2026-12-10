@@ -148,7 +148,7 @@ An edge written inline takes `to`, `label`, `toKind`, `weight`, `type`, `descrip
 is not a boolean is a `400`. This is the one list of an inline edge's keys, for a single record and for an item of a
 bulk write alike. Any other key on it is judged as an unknown field of the record: named `edges[0].<key>`, warned
 about in a `warn` space and refused in a `refuse` one. A retired name on it (`entityIds`, `memoryIds`, `chronoIds`,
-`languages`, `targetSpace`) is refused by name in either mode.
+`languages`, and the retired space field [Upgrading](02b-upgrading.md) names) is refused by name in either mode.
 
 ```json
 {
