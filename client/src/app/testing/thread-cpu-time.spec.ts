@@ -30,12 +30,13 @@ describe('leastThreadCpuMs, the least CPU time of several passes', () => {
   const spin = (ms: number): void => { const end = performance.now() + ms; while (performance.now() < end); };
 
   it('answers the cheapest pass, not the first or the dearest, with the last pass\'s result', () => {
-    const spins = [150, 20, 120];
+    // The cheapest pass spins 60 ms: well clear of the bounds below (40 and 120) by more than a coarse 10 ms clock tick, and 90 ms under the next.
+    const spins = [200, 60, 150];
     let n = 0;
     const { result, ms } = leastThreadCpuMs(() => { spin(spins[n]!); return n++; }, spins.length);
     expect(result).toBe(spins.length - 1);
-    expect(ms).toBeGreaterThan(10);
-    expect(ms).toBeLessThan(80);
+    expect(ms).toBeGreaterThan(40);
+    expect(ms).toBeLessThan(120);
   });
 
   it('refuses a count that is not a whole number of passes', () => {

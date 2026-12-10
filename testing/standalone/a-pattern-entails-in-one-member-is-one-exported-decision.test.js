@@ -75,6 +75,9 @@ describe('patternEntails is the one decision of whether a pattern entails anythi
     ['rdf:type of a sub-type no type is below (it matches itself alone)', TYPES_ONLY, [ANY, RDF_TYPE, cls('cat')], false],
     ['rdf:type with an unbound object, in a member with related types', RICH, [rec('a'), RDF_TYPE, ANY], true],
     ['an unbound predicate in a member that has only related types', TYPES_ONLY, [ANY, ANY, ANY], true],
+    // An unbound predicate with a bound object reads the type rule only for an object the closure relates to another.
+    ['an unbound predicate with a related type as its object, in a member that has only related types', TYPES_ONLY, [ANY, ANY, cls('animal')], true],
+    ['an unbound predicate with an unrelated type as its object, in a member that has only related types', TYPES_ONLY, [ANY, ANY, cls('plant')], false],
     ['a plain label (no other spelling)', RICH, [rec('a'), label('likes'), rec('b')], false],
     ['rdf:type of a type related to none', RICH, [ANY, RDF_TYPE, cls('plant')], false],
     ['rdf:type of a type that is no address', RICH, [ANY, RDF_TYPE, literal('animal')], false],
