@@ -17,7 +17,7 @@
 import { focusPlane, rotateToScene, routeFocusPlane, type FocusPlan, type PlaneBox, type RoutePoint } from '../../../core/diagram-layout';
 import { HALF, midpoint, type Vec3 } from './vec3';
 import { BOX_W, LOOK } from './look-defaults';
-import type { KindKey, SceneModel } from './er-scene-model';
+import { kindId, type KindKey, type SceneModel } from './er-scene-model';
 import { NOT_FLOWN, cloudOf, screenOf, shareInDepth, type Camera, type DrawnBox, type Viewport } from './scene-geometry';
 
 /**
@@ -48,15 +48,30 @@ const Z = 2, MIN_ROUTE_POINTS = 2;
 /** The pairs of the scene that are drawn as lines between two boxes (a type joined to itself is a ring, not a line). */
 export const linePairs = (scene: SceneModel): (readonly [string, string])[] => scene.pairs.filter((p) => !p.self).map((p) => [p.a, p.b] as const);
 
+/** The ids of the boxes a selection names: a type's or a kind's box, or a line's two ends. */
+export function coreIdsOf(selection: Selection): readonly string[] {
+  if (selection.kind === 'type') return [selection.id];
+  if (selection.kind === 'record-kind') return [kindId(selection.key)];
+  return [selection.a, selection.b];
+}
+
+/** Two selections are the same box (of the same kind), or the same line, or both none. */
+export function sameSelection(a: Selection | null, b: Selection | null): boolean {
+  if (!a || !b) return !a && !b;
+  if (a.kind === 'type') return b.kind === 'type' && a.id === b.id;
+  if (a.kind === 'record-kind') return b.kind === 'record-kind' && a.key === b.key;
+  return b.kind === 'pair' && a.key === b.key;
+}
+
 /** The focus of a selection, from every box's home. */
 export function focusOf(scene: SceneModel, home: ReadonlyMap<string, Vec3>, selection: Selection, view: Viewport): Focus {
-  const cloud = cloudOf(scene), pairs = linePairs(scene);
+  const cloud = cloudOf(scene), pairs = linePairs(scene), ids = coreIdsOf(selection);
   const plan = focusPlane({
     homes: home, heights: new Map(cloud.map((n) => [n.id, n.height])), pairs, view, cardWidth: BOX_W,
-    selection: selection.kind === 'type' ? { kind: 'type', name: selection.id } : { kind: 'pair', a: selection.a, b: selection.b },
+    selection: selection.kind === 'pair' ? { kind: 'pair', a: selection.a, b: selection.b } : { kind: 'type', name: ids[0]! },
     look: { depth: LOOK.depth, textFloor: LOOK.textFloor, perspective: LOOK.perspective },
   });
-  const core = new Set(selection.kind === 'type' ? [selection.id] : [selection.a, selection.b]);
+  const core = new Set(ids);
   return {
     plan, core, near: new Set([...core, ...plan.neighbours]), routes: routesOf(scene, plan, pairs),
     camera: { turn: plan.camera.turn, tilt: plan.camera.tilt, zoom: plan.zoom, px: 0, py: 0, ...NOT_FLOWN },

@@ -13,14 +13,22 @@
  * - A pattern that hangs the tab: regex mode reaches the compiler only through the guard module, which refuses an unsafe or over-long pattern.
  * - A name missed for how it was typed: text mode folds both sides the one way the app folds names.
  */
-import type { SearchRefusal } from '../../../core/search-regex';
+import { foldName } from '../../../core/graph-cloud/fold-name';
+import { searchRegexOf, type SearchRefusal } from '../../../core/search-regex';
 import type { SceneModel, SceneNode } from './er-scene-model';
+import { cloudOf } from './scene-geometry';
 
 /** The drawn boxes of `shown` whose label matches `query`, in drawn order; or why a regex query was refused. */
 export function findInScene(shown: SceneModel, query: string, mode: 'text' | 'regex', labelOf: (n: SceneNode) => string): { hits: string[] } | { refused: SearchRefusal } {
-  void shown;
-  void query;
-  void mode;
-  void labelOf;
-  throw new Error('not built: findInScene');
+  let test: (label: string) => boolean;
+  if (mode === 'regex') {
+    const r = searchRegexOf(query);
+    if ('refused' in r) return r;
+    test = (label) => r.re.test(label);
+  } else {
+    const wanted = foldName(query.trim());
+    if (!wanted) return { hits: [] };
+    test = (label) => foldName(label).includes(wanted);
+  }
+  return { hits: cloudOf(shown).filter((n) => test(labelOf(n))).map((n) => n.id) };
 }

@@ -97,7 +97,7 @@ import { CloudPull, PULL_STANDS } from './graph-cloud-pull';
 import { shownCountsText } from './graph-cloud-counts';
 import { LabelLayer } from './graph-label-layer';
 import { ToolsFold } from './graph-tools-fold';
-import { SearchWait } from './graph-search-wait';
+import { SearchWait } from '../../core/search-wait';
 import { GraphLoadWatch } from './graph-load-watch';
 import { readinessText, type ReadinessReason } from './graph-readiness';
 import { chooseLabels } from './graph-labels';
