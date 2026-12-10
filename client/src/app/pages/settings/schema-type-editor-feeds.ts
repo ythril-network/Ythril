@@ -5,6 +5,7 @@ import type { SchemaLayersView } from '../../core/schema-api.service';
 import type { LayerMark } from './schema-type-editor.component';
 import type { LayerUnit } from './schema-carries-field.component';
 import { layerUnitsOf } from './schema-layer-units';
+import { layerEdgesOf } from './type-declarations';
 
 /**
  * The properties a network layer supplies, per `kind|type`, and which network applies: derived from the clashes the layers answer lists.
@@ -43,6 +44,8 @@ const NO_UNITS: Record<string, LayerUnit> = {};
 export class TypeEditorFeeds {
   private readonly marks = computed(() => layerMarksOf(this.layers()));
   private readonly units = computed(() => layerUnitsOf(this.layers()));
+  /** The edge labels the layers declare (Q-778): a label an own sub-label may join, judged and offered as the save judges it. One value while the layers are. */
+  readonly layerEdges = computed(() => layerEdgesOf(this.layers()));
   private readonly counters = new Map<string, (property: string) => Observable<number | null>>();
 
   /** `layers` is the Schema tab's one copy of the layers answer; `count` asks for the records of `name` (the tab resolves the space and the stored name). */

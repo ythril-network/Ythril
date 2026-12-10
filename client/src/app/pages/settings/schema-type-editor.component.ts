@@ -64,7 +64,7 @@ import type { Observable } from 'rxjs';
 import type { UnitStampNotice } from '../../core/conversion.types';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { fieldIssueText, markId, marksDescribedBy, paneId, type DeclarationMark } from '../../core/declaration-refusal-words';
-import { typeMarks, type DraftMap } from './type-declarations';
+import { typeMarks, NO_LAYER_EDGES, type DraftMap, type LayerEdges } from './type-declarations';
 import { SchemaTypeDeclarationsComponent } from './schema-type-declarations.component';
 import { SchemaClosureLineComponent } from './schema-closure-line.component';
 
@@ -309,7 +309,7 @@ export interface LayerMark {
                 [attr.aria-invalid]="marksAt('functional').length ? true : null" [attr.aria-describedby]="describedBy('functional')" />
                 <span>{{ 'spaces.schema.ends.functional' | transloco }}</span></label>
               <app-help-toggle label="spaces.schema.ends.functionalAria"><p>{{ 'spaces.schema.ends.functionalHint' | transloco }}</p></app-help-toggle>
-              @for (m of marksAt('functional'); track m.reason) { <div class="sch-msg err" [id]="msgId('functional', $index)" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
+              @for (m of marksAt('functional'); track m.reason + (m.other ?? '')) { <div class="sch-msg err" [id]="msgId('functional', $index)" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
             </div>
           } @else {
             <div class="ctl-line" data-field="inverseFunctional">
@@ -317,7 +317,7 @@ export interface LayerMark {
                 [attr.aria-invalid]="marksAt('inverseFunctional').length ? true : null" [attr.aria-describedby]="describedBy('inverseFunctional')" />
                 <span>{{ 'spaces.schema.ends.inverseFunctional' | transloco }}</span></label>
               <app-help-toggle label="spaces.schema.ends.inverseFunctionalAria"><p>{{ 'spaces.schema.ends.inverseFunctionalHint' | transloco }}</p></app-help-toggle>
-              @for (m of marksAt('inverseFunctional'); track m.reason) { <div class="sch-msg err" [id]="msgId('inverseFunctional', $index)" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
+              @for (m of marksAt('inverseFunctional'); track m.reason + (m.other ?? '')) { <div class="sch-msg err" [id]="msgId('inverseFunctional', $index)" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
             </div>
           }
         </div>
@@ -335,14 +335,13 @@ export interface LayerMark {
       </div>
     }
     <app-schema-closure-line />
-    <app-schema-type-declarations [knowledgeType]="knowledgeType()" [draft]="d()" [typeName]="typeName()" [typeMap]="draftMap()" [rdfOn]="rdfOn()"
+    <app-schema-type-declarations [knowledgeType]="knowledgeType()" [draft]="d()" [typeName]="typeName()" [typeMap]="draftMap()" [rdfOn]="rdfOn()" [layerEdges]="layerEdges()"
       [marks]="marks()" (changed)="declEdited()" />
    </div>
   } @else if (rdfOn()) {
     <!-- The type hierarchy and what it brings in (layout A). With RDF off the pane starts at the property schemas: nothing here. -->
     <app-schema-closure-line />
-    <app-schema-type-declarations [knowledgeType]="knowledgeType()" [draft]="d()" [typeName]="typeName()" [typeMap]="draftMap()" [rdfOn]="rdfOn()"
-      [marks]="marks()" (changed)="declEdited()" />
+    <app-schema-type-declarations [knowledgeType]="knowledgeType()" [draft]="d()" [typeName]="typeName()" [typeMap]="draftMap()" [rdfOn]="rdfOn()" [layerEdges]="layerEdges()" [marks]="marks()" (changed)="declEdited()" />
   }
   <!-- Per-type tag suggestions were retired here. The editor reached nothing: not the Brain
        record forms (they suggest from tags already in use) and not the schema guidance sent to
@@ -690,6 +689,8 @@ export class SchemaTypeEditorComponent {
   readonly rdfOn = input<boolean>(false);
   /** The causes of the last refused save, as marks: those about this type show at their fields beside the draft's own. */
   readonly declarationRefusal = input<readonly DeclarationMark[]>([]);
+  /** The edge labels the space's network layers declare (Q-778): an edge label may be a sub-label of one, judged and offered as the save judges it. */
+  readonly layerEdges = input<LayerEdges>(NO_LAYER_EDGES);
   /** The host's map with this draft in it, so a host that passes no map still has this type judged. */
   protected readonly draftMap = computed<DraftMap>(() => {
     const kt = this.knowledgeType(), map = this.typeMap();
@@ -698,7 +699,7 @@ export class SchemaTypeEditorComponent {
   /** The contradictions at this type's fields: the draft's, judged by the package's tables once loaded, and the last refusal's. */
   protected readonly marks = computed<DeclarationMark[]>(() => {
     this.endsTick();
-    return typeMarks(this.companions.rules(), this.draftMap(), this.rdfOn(), this.knowledgeType(), this.typeName(), this.declarationRefusal(), this.refusalEdited());
+    return typeMarks(this.companions.rules(), this.draftMap(), this.rdfOn(), this.knowledgeType(), this.typeName(), this.declarationRefusal(), this.refusalEdited(), this.layerEdges());
   });
   protected marksAt(field: string): DeclarationMark[] { return this.marks().filter(m => m.field === field); }
   protected issueText(m: DeclarationMark): string { return fieldIssueText((k, p) => this.transloco.translate(k, p), m); }

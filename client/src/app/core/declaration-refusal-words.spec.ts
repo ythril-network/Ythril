@@ -133,12 +133,32 @@ describe('Q-778 A6: a label-hierarchy refusal is worded as a label refusal, at s
     expect(shown).not.toMatch(/MISSING|UNFILLED|\{\{/);
   });
 
+  it.each([...LOCALES])('%s: a functional-hierarchy mark at the partner of a functional label sends the user to the other label\'s check', (lang) => {
+    const { translate, dict } = words(lang);
+    const at = { kind: 'edge', type: 'knows', field: 'equivalentLabel', reason: 'functional-hierarchy', other: 'owns' } as const;
+    const plain = fieldIssueText(translate, at);
+    const partner = fieldIssueText(translate, { ...at, partner: true });
+    expect(plain).toBe(translate('spaces.schema.refusal.label.functional-hierarchy', { label: 'knows', name: 'owns' }));
+    expect(partner).toBe(translate('spaces.schema.refusal.label.functional-hierarchy-partner', { name: 'owns' }));
+    expect(partner, `${lang}: the partner words say what the plain ones do`).not.toBe(plain);
+    expect(partner).toContain('owns');
+    expect(dict['spaces.schema.refusal.label.functional-hierarchy-partner']?.trim()).toBeTruthy();
+    // A reason with no partner words is worded as ever, whatever the mark says.
+    expect(fieldIssueText(translate, { ...at, reason: 'sub-label-cycle', partner: true })).toBe(translate('spaces.schema.refusal.label.sub-label-cycle', { label: 'knows', name: 'owns' }));
+  });
+
   it('a mark at subLabelOf or equivalentLabel of an edge is a label mark; the same field on an entity is a type relation, as before', () => {
     const { translate } = words('en');
     const generic = translate('spaces.schema.refusedUnknownReason');
     for (const field of ['subLabelOf', 'equivalentLabel']) {
       expect(fieldIssueText(translate, { kind: 'edge', type: 'owns', field, reason: 'sub-label-cycle', other: 'x' }), field).not.toBe(generic);
       expect(fieldIssueText(translate, { kind: 'entity', type: 'Cat', field, reason: 'sub-label-cycle' }), `${field} on an entity`).toBe(generic);
+      // A reason both tables word (`self`): at the same field, an entity's mark is worded by the type relation's table, an edge's by the label's.
+      const asRelation = translate('rdf.refusal.typeRelation.self', { type: 'Cat', other: 'x', property: translate('rdf.refusal.typeRelation.word.aProperty') });
+      const asLabel = translate('spaces.schema.refusal.label.self', { label: 'Cat', name: 'x' });
+      expect(asRelation, 'the two tables word `self` alike: this check tells nothing').not.toBe(asLabel);
+      expect(fieldIssueText(translate, { kind: 'entity', type: 'Cat', field, reason: 'self', other: 'x' }), `${field} on an entity`).toBe(asRelation);
+      expect(fieldIssueText(translate, { kind: 'edge', type: 'Cat', field, reason: 'self', other: 'x' }), `${field} on an edge`).toBe(asLabel);
     }
   });
 });

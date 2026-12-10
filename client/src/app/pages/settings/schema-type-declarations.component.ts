@@ -14,6 +14,7 @@
  * host's draft in place and never saves; each edit is told to the editor (`changed`), which judges the draft again. The marks it shows at
  * each field are the editor's: the draft's contradictions by the package's tables, and a refused save's causes.
  */
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, output, signal } from '@angular/core';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import type { KnowledgeType } from '../../core/api.types';
@@ -28,7 +29,7 @@ import type { TypeSchemaState } from './space-settings-state.service';
 import {
   RELATION_FIELDS, addRelation, isStaleRelationTarget, readingOf, relationChoicesFor, removeRelation, setReading, type EdgeReading, type RelationField,
 } from './type-schema-edits';
-import { inheritedGroups, labelAlsoReadAs, type DraftMap, type InheritedGroup } from './type-declarations';
+import { inheritedGroups, labelAlsoReadAs, NO_LAYER_EDGES, type DraftMap, type InheritedGroup, type LayerEdges } from './type-declarations';
 import { LABEL_HIERARCHY_FIELDS, type LabelHierarchyField } from '../../core/type-relations';
 
 /** Each picker's label and the hint under it, every key spelled whole so the unused-key gate reads it. */
@@ -44,16 +45,27 @@ const LABEL_FIELD_KEYS: Readonly<Record<LabelHierarchyField, string>> = {
   equivalentLabel: 'spaces.schema.labelHierarchy.equivalentLabel',
 };
 
+/** The words around a chip picker, which a type's relations and a label's hierarchy draw alike: the one template reads these, never a key built by hand. */
+interface PickerKeys { readonly deleted: string; readonly remove: string; readonly add: string; readonly staleNote: string }
+const TYPE_PICKER_KEYS: PickerKeys = {
+  deleted: 'spaces.schema.hierarchy.deleted', remove: 'spaces.schema.hierarchy.remove', add: 'spaces.schema.hierarchy.add', staleNote: 'spaces.schema.hierarchy.staleNote',
+};
+const LABEL_PICKER_KEYS: PickerKeys = {
+  deleted: 'spaces.schema.labelHierarchy.deleted', remove: 'spaces.schema.labelHierarchy.remove', add: 'spaces.schema.labelHierarchy.add',
+  staleNote: 'spaces.schema.labelHierarchy.staleNote',
+};
+
 @Component({
   selector: 'app-schema-type-declarations',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TranslocoPipe, HelpToggleComponent, PhIconComponent],
+  imports: [NgTemplateOutlet, TranslocoPipe, HelpToggleComponent, PhIconComponent],
   styles: [SCHEMA_MD_STYLES, CHIP_STYLES, PROP_TABLE_STYLES,
     '.ctl-line { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; margin-top:6px; } .ctl-line > .sch-msg { flex-basis:100%; margin:2px 0 0; }'
       + ' .ctl-label { display:block; font-size:12px; color:var(--text-secondary); margin-top:6px; } .ctl-line select { max-width:260px; }'
       + ' .chip.is-stale { border-style:dashed; } .chip.is-stale em { font-style:normal; color:var(--text-secondary); margin-inline-start:4px; }'
       + ' .chip-wrap select { border:none; background:transparent; color:var(--text-primary); min-width:120px; }'
+      + ' .lh-group { margin-top:16px; } .lh-head { margin-top:0; } .lh-head .sch-section-label { margin:0; }'
       + ' .inh-from { font-weight:600; } .inh-rel { color:var(--text-secondary); font-weight:normal; }'],
   template: `
 @if (knowledgeType() === 'edge') {
@@ -95,26 +107,13 @@ const LABEL_FIELD_KEYS: Readonly<Record<LabelHierarchyField, string>> = {
       @for (m of marksAt('transitive'); track m.reason) { <div class="sch-msg err" [id]="msgId('transitive', $index)" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
     </div>
   </div>
-  <div data-testid="label-hierarchy" role="group" [attr.aria-labelledby]="uid + '-lh'">
-    <div class="sch-section-label" [id]="uid + '-lh'">{{ 'spaces.schema.labelHierarchy.title' | transloco }}</div>
+  <div class="lh-group" data-testid="label-hierarchy" role="group" [attr.aria-labelledby]="uid + '-lh'">
+    <div class="ctl-line lh-head">
+      <div class="sch-section-label" [id]="uid + '-lh'">{{ 'spaces.schema.labelHierarchy.title' | transloco }}</div>
+      <app-help-toggle label="spaces.schema.labelHierarchy.helpAria" testId="label-hierarchy-help"><p>{{ 'spaces.schema.labelHierarchy.help' | transloco }}</p></app-help-toggle>
+    </div>
     @for (field of LABEL_HIERARCHY_FIELDS; track field) {
-      <div class="field" [attr.data-field]="field">
-        <label [for]="uid + '-' + field">{{ LABEL_FIELD_KEYS[field] | transloco }}</label>
-        <div class="chip-wrap">
-          @for (n of d()[field] ?? []; track n) {
-            <span class="chip" [class.is-stale]="isStale(n)" [attr.data-name]="n">{{ n }}@if (isStale(n)) { <em>{{ 'spaces.schema.labelHierarchy.deleted' | transloco }}</em> }<button
-              type="button" class="chip-rm" (click)="onRemoveRelation(field, n)"
-              [attr.aria-label]="'spaces.schema.labelHierarchy.remove' | transloco: { name: n, list: (LABEL_FIELD_KEYS[field] | transloco) }"><ph-icon name="x" [size]="12"/></button></span>
-          }
-          <select [id]="uid + '-' + field" [attr.data-testid]="'add-' + field" [attr.aria-describedby]="describedBy([field])"
-            [attr.aria-invalid]="marksAt(field).length ? true : null" (change)="onAddRelation(field, $any($event.target).value); $any($event.target).value = ''">
-            <option value="">{{ 'spaces.schema.labelHierarchy.add' | transloco }}</option>
-            @for (n of choices(field); track n) { <option [value]="n">{{ n }}</option> }
-          </select>
-        </div>
-        @for (n of staleIn(field); track n) { <div class="sch-msg info">{{ 'spaces.schema.labelHierarchy.staleNote' | transloco: { name: n } }}</div> }
-        @for (m of marksAt(field); track m.reason + (m.other ?? '')) { <div class="sch-msg err" [id]="msgId(field, $index)" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
-      </div>
+      <ng-container [ngTemplateOutlet]="picker" [ngTemplateOutletContext]="{ $implicit: field, label: LABEL_FIELD_KEYS[field], hint: null, keys: LABEL_PICKER_KEYS }" />
     }
     @if (alsoReadAs().length) {
       <div class="ctl-line" data-testid="label-also-read-as">
@@ -128,24 +127,7 @@ const LABEL_FIELD_KEYS: Readonly<Record<LabelHierarchyField, string>> = {
     <span class="sch-hint">{{ 'spaces.schema.hierarchy.hint' | transloco }}</span></div>
   <div data-testid="type-hierarchy" role="group" [attr.aria-labelledby]="uid + '-h'" [attr.aria-describedby]="describedBy(['props'])">
     @for (field of RELATION_FIELDS; track field) {
-      <div class="field" [attr.data-field]="field">
-        <label [for]="uid + '-' + field">{{ FIELD_KEYS[field].label | transloco }}</label>
-        <div class="chip-wrap">
-          @for (n of d()[field] ?? []; track n) {
-            <span class="chip" [class.is-stale]="isStale(n)" [attr.data-name]="n">{{ n }}@if (isStale(n)) { <em>{{ 'spaces.schema.hierarchy.deleted' | transloco }}</em> }<button
-              type="button" class="chip-rm" (click)="onRemoveRelation(field, n)"
-              [attr.aria-label]="'spaces.schema.hierarchy.remove' | transloco: { name: n, list: (FIELD_KEYS[field].label | transloco) }"><ph-icon name="x" [size]="12"/></button></span>
-          }
-          <select [id]="uid + '-' + field" [attr.data-testid]="'add-' + field" [attr.aria-describedby]="describedBy([field], uid + '-' + field + '-h')"
-            [attr.aria-invalid]="marksAt(field).length ? true : null" (change)="onAddRelation(field, $any($event.target).value); $any($event.target).value = ''">
-            <option value="">{{ 'spaces.schema.hierarchy.add' | transloco }}</option>
-            @for (n of choices(field); track n) { <option [value]="n">{{ n }}</option> }
-          </select>
-        </div>
-        <div class="sch-hint" [id]="uid + '-' + field + '-h'">{{ FIELD_KEYS[field].hint | transloco }}</div>
-        @for (n of staleIn(field); track n) { <div class="sch-msg info">{{ 'spaces.schema.hierarchy.staleNote' | transloco: { name: n } }}</div> }
-        @for (m of marksAt(field); track m.reason + (m.other ?? '')) { <div class="sch-msg err" [id]="msgId(field, $index)" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
-      </div>
+      <ng-container [ngTemplateOutlet]="picker" [ngTemplateOutletContext]="{ $implicit: field, label: FIELD_KEYS[field].label, hint: FIELD_KEYS[field].hint, keys: TYPE_PICKER_KEYS }" />
     }
     <!-- A property the hierarchy gives two meanings is named at the type (field propertySchemas.<name>): said above what it inherits. -->
     @for (m of propertyMarks(); track m.field + m.reason) { <div class="sch-msg err" [id]="msgId('props', $index)" [attr.data-field]="m.field" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
@@ -174,6 +156,27 @@ const LABEL_FIELD_KEYS: Readonly<Record<LabelHierarchyField, string>> = {
     </div>
   }
 }
+<!-- One chip picker for the type relations and the label hierarchy: the list of a field, its picker, a hint where the kind has one, its stale notes and its marks. -->
+<ng-template #picker let-field let-label="label" let-hint="hint" let-keys="keys">
+  <div class="field" [attr.data-field]="field">
+    <label [for]="uid + '-' + field">{{ label | transloco }}</label>
+    <div class="chip-wrap">
+      @for (n of listOf(field); track n) {
+        <span class="chip" [class.is-stale]="isStale(n)" [attr.data-name]="n">{{ n }}@if (isStale(n)) { <em>{{ keys.deleted | transloco }}</em> }<button
+          type="button" class="chip-rm" (click)="onRemoveRelation(field, n)"
+          [attr.aria-label]="keys.remove | transloco: { name: n, list: (label | transloco) }"><ph-icon name="x" [size]="12"/></button></span>
+      }
+      <select [id]="uid + '-' + field" [attr.data-testid]="'add-' + field" [attr.aria-describedby]="pickerDescribedBy(field, hint !== null)"
+        [attr.aria-invalid]="marksAt(field).length ? true : null" (change)="onAddRelation(field, $any($event.target).value); $any($event.target).value = ''">
+        <option value="">{{ keys.add | transloco }}</option>
+        @for (n of choices(field); track n) { <option [value]="n">{{ n }}</option> }
+      </select>
+    </div>
+    @if (hint !== null) { <div class="sch-hint" [id]="uid + '-' + field + '-h'">{{ hint | transloco }}</div> }
+    @for (n of staleIn(field); track n) { <div class="sch-msg info">{{ keys.staleNote | transloco: { name: n } }}</div> }
+    @for (m of marksAt(field); track m.reason + (m.other ?? '')) { <div class="sch-msg err" [id]="msgId(field, $index)" [attr.data-reason]="m.reason">{{ issueText(m) }}</div> }
+  </div>
+</ng-template>
   `,
 })
 export class SchemaTypeDeclarationsComponent {
@@ -188,6 +191,8 @@ export class SchemaTypeDeclarationsComponent {
   /** Every staged type of every kind, this draft among them. */
   readonly typeMap = input<DraftMap>({});
   readonly rdfOn = input<boolean>(false);
+  /** The edge labels the space's network layers declare (Q-778): an own label may be a sub-label of one, so a picker offers it and it is no deleted label. */
+  readonly layerEdges = input<LayerEdges>(NO_LAYER_EDGES);
   /** The contradictions at this type's fields, as the editor judged them. */
   readonly marks = input<readonly DeclarationMark[]>([]);
   /** Every edit, so the editor judges the draft again. */
@@ -197,6 +202,8 @@ export class SchemaTypeDeclarationsComponent {
   protected readonly FIELD_KEYS = FIELD_KEYS;
   protected readonly LABEL_HIERARCHY_FIELDS = LABEL_HIERARCHY_FIELDS;
   protected readonly LABEL_FIELD_KEYS = LABEL_FIELD_KEYS;
+  protected readonly TYPE_PICKER_KEYS = TYPE_PICKER_KEYS;
+  protected readonly LABEL_PICKER_KEYS = LABEL_PICKER_KEYS;
   protected readonly uid = paneId('sch-decl');
   protected readonly d = this.draft;
   /** The draft is edited in place, so a computed over it is told by this that it changed (the editor's `endsTick`, for the same reason). */
@@ -204,7 +211,10 @@ export class SchemaTypeDeclarationsComponent {
 
   protected readonly reading = computed<EdgeReading>(() => { this.tick(); return readingOf(this.draft()); });
   /** The kind's declared type names: what a picker offers, and what a picked name is stale against. */
-  private readonly sameKind = computed<string[]>(() => Object.keys(this.typeMap()[this.knowledgeType()] ?? {}));
+  private readonly sameKind = computed<string[]>(() => {
+    const own = Object.keys(this.typeMap()[this.knowledgeType()] ?? {});
+    return this.knowledgeType() === 'edge' ? [...new Set([...own, ...Object.keys(this.layerEdges())])] : own;
+  });
   protected readonly inherited = computed<InheritedGroup[]>(() => {
     this.tick(); this.marks();
     const tables = this.companions.rules();
@@ -214,12 +224,18 @@ export class SchemaTypeDeclarationsComponent {
   protected readonly alsoReadAs = computed<readonly string[]>(() => {
     this.tick(); this.marks();
     const tables = this.companions.rules();
-    return tables && this.knowledgeType() === 'edge' ? labelAlsoReadAs(tables, this.typeMap(), this.rdfOn(), this.typeName()) : [];
+    return tables && this.knowledgeType() === 'edge' ? labelAlsoReadAs(tables, this.typeMap(), this.rdfOn(), this.typeName(), this.layerEdges()) : [];
   });
 
   /** The marks at a field; `props` is every property the hierarchy gives two meanings, said at the type. */
   protected marksAt(field: string): readonly DeclarationMark[] { return field === 'props' ? this.propertyMarks() : this.marks().filter(m => m.field === field); }
   protected propertyMarks(): readonly DeclarationMark[] { return this.marks().filter(m => m.field.startsWith('propertySchemas.')); }
+  /** The names a picker's field holds (the template's `field` is untyped, so the one typed read is here). */
+  protected listOf(field: RelationField | LabelHierarchyField): readonly string[] { return this.draft()[field] ?? []; }
+  /** A picker is described by its hint (where its kind has one) and then its marks. */
+  protected pickerDescribedBy(field: RelationField | LabelHierarchyField, hasHint: boolean): string | null {
+    return hasHint ? this.describedBy([field], `${this.uid}-${field}-h`) : this.describedBy([field]);
+  }
   protected msgId(field: string, n: number): string { return markId(this.uid, field, n); }
   protected describedBy(fields: readonly string[], ...ids: string[]): string | null { return marksDescribedBy(this.uid, f => this.marksAt(f), fields, ...ids); }
   protected issueText(m: DeclarationMark): string { return fieldIssueText((k, p) => this.transloco.translate(k, p), m); }
