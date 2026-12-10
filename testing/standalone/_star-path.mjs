@@ -291,15 +291,13 @@ export function sampleOf(text, name, labels = {}) {
   return null;
 }
 
-/** The most rows one follower batch reads per part (`follow.ts` `BATCH_RECORDS`): the read {@link pauseFollower} holds is the one with it. */
-const FOLLOWER_BATCH = 500;
-
 /**
- * Hold `space`'s follower at its next positioned read (S13h1): the `find` it reads the rows above `appliedPos` with (sorted by `pos`, limited
- * to a batch), so a write whose settled hook runs it stays committed and unacknowledged until `open()`. With `fail`, that read throws
- * instead, as a store failing under the follower does, and every later one too until `open()`. `reached` resolves at the first such read.
- * The patch is process-wide (the doors run in this process): always `open()` in a `finally`. What it prevents: a spec that "pauses" the
- * follower by holding its lease, which ends the run at once and lets the write answer, so the case under test never stands.
+ * Hold `space`'s follower at its next read of the forms of the records its commit range names (S15, `follow.ts` `formsAt`: a read of the records by
+ * `_id` inside a snapshot session), so a write the stream showed stays committed and unapplied until `open()`. With `fail`, that read throws instead, as
+ * a store failing under the follower does, and every later one too until `open()`. `reached` resolves at the first such read. The patch is process-wide (the
+ * doors run in this process): always `open()` in a `finally`. What it prevents: a spec that "pauses" the follower by holding its lease, which ends the run at
+ * once and lets the barrier take the records path whatever the follower's state, so the case under test never stands. A write's acknowledgement does not wait
+ * for the follower (owner decision on Q-961): the write answers first and the follower stops after it.
  */
 export async function pauseFollower(space, { fail = false } = {}) {
   const { Collection } = await import('mongodb');
@@ -310,14 +308,17 @@ export async function pauseFollower(space, { fail = false } = {}) {
   const reached = new Promise((resolve) => { reach = resolve; });
   Collection.prototype.find = function find(filter, options, ...rest) {
     const cursor = original.call(this, filter, options, ...rest);
-    const followerRead = this.collectionName.startsWith(`${space}_`) && options?.sort?.pos === 1 && options?.limit === FOLLOWER_BATCH
-      && filter?.pos?.$gt !== undefined;
+    // The follower's session is a snapshot session whose time it set (`formsAt`): a write's own read of records by id (a held transaction's) is not held.
+    const session = options?.session;
+    const followerRead = this.collectionName.startsWith(`${space}_`) && session !== undefined && filter?._id?.$in !== undefined
+      && (session.snapshotEnabled === true || session.snapshotTime !== undefined);
     if (!followerRead) return cursor;
+    const toArray = cursor.toArray.bind(cursor);
     cursor.toArray = async () => {
       reach();
       if (fail) throw new Error('the store failed under the follower (S13h1 spec)');
       await gate;
-      return original.call(this, filter, options, ...rest).toArray();
+      return toArray();
     };
     return cursor;
   };

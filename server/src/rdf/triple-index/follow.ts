@@ -19,8 +19,8 @@
  * and the upkeep rebuilds it. Every one of those records is read at a snapshot of `S` (one snapshot session for the batch), and applied in chunks of
  * {@link BATCH_RECORDS} records, each held to a stored applied time in `[A, S)`, the last writing `appliedTs = S` (`store.ts` `CommitRange`).
  *
- *  - **R3: one form per index.** Each batch computes its forms with the space's resolved meta and hands its key to the apply, which marks an index of
- *    another form `stale` and applies nothing.
+ *  - **R3: one form per index.** Each run marks an index of another form than the space's now `stale` and applies nothing, and each batch computes its forms
+ *    with the space's resolved meta and hands its key to the apply, which marks one `stale` that changed form since the run began.
  *  - **A transaction whole.** `S` is one tick below the stream's position, never the last event read, so every event of a commit time in the batch is in
  *    it (`commit-feed.ts`); the forms are read at `S` itself, so a commit after `S` is in none of them.
  *  - **`appliedPos` for the drift verify.** A run for "now" reads the records stream's settled cap before the time it waits for, so every position below
@@ -152,6 +152,10 @@ async function followOnce(spaceId: string, settledCap: () => Promise<number>, go
     const state = await readTripleIndexState(spaceId);
     if (state === null || typeof state.buildId !== 'string' || state.status === 'stale') return;
     if (state.appliedTs === undefined) { await markTripleIndexStale(spaceId); return; }
+    // R3 on every run, not only on one that applies a commit: an index of another form than the space's now is marked stale (the apply says so for a batch of
+    // changes; a form change with no commit after it reached no apply, and the index stayed `ready` under a key no reader takes).
+    const form = formMetaOf(spaceId);
+    if (form !== null && state.formKey !== formKeyOf(form)) { await markTripleIndexStale(spaceId); return; }
     // The cap first, then the time: every position below the cap committed before the time is read.
     const cap = goal === 'now' ? await settledCap() : null;
     const target = goal === 'now' ? await clusterTimeNow() : null;

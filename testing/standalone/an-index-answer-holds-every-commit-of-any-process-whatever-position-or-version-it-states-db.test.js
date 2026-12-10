@@ -162,7 +162,7 @@ describe('an index answer holds every commit of any process, whatever position o
       }
     })();
     try {
-      await elapse(500, 'the other space is being written before the idle space is asked');
+      await elapse(500, 'pacing: the other space is being written before the idle space is asked');
       // The first ask may load or wait; within the bound the star path serves the idle space from its index, and the write is in its answer.
       const started = Date.now();
       let served = null;
@@ -171,7 +171,7 @@ describe('an index answer holds every commit of any process, whatever position o
         last = await answer('c7-idle');
         assert.deepEqual(idsOf(last), ['c7-idle'], `the idle space's last write is answered (${last.headers['server-timing']})`);
         if (answeredByStar(last)) { served = Date.now() - started; break; }
-        await elapse(100, 'polling: the next ask of the idle space');
+        await elapse(100, 'pacing: the next ask of the idle space');
       }
       assert.ok(served !== null && served <= IDLE_PASS_MS, `the star path served the idle space within ${IDLE_PASS_MS} ms (served after ${served} ms; last ${last?.headers['server-timing']})`);
     } finally {

@@ -25,6 +25,10 @@
  * space, while the door, the follower and a rebuild key the form by the member's meta, `formMetaOf`): the door reads the loaded space as
  * another form, answers from its records (none), and every question, a single pattern too, gets no rows.
  *
+ * On 91b9b324f (S15, the barrier passes on a commit time): the loader wrote `appliedPos: 0` and no `appliedTs`; the barrier reads an index whose state
+ * names no applied time as lagging (`read.ts` `verdictNow`), so the door answered from the records, which are empty, and every question, a single
+ * pattern too, got no rows. The loader now writes the cluster time it ends at.
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/an-index-written-from-a-file-answers-a-join-as-a-rebuilt-one-does-db.test.js
  */
@@ -107,6 +111,7 @@ describe('an index written from a file answers a join as a rebuilt one does', { 
     const meta = formMetaOf(LOADED);
     assert.notEqual(meta, null, 'the loaded space has an RDF form');
     assert.equal(state?.formKey, formKeyOf(meta), 'the loader keys its state by the form the door, the follower and a rebuild key it by');
+    assert.ok(state?.appliedTs && typeof state.appliedTs === 'object', 'the loader names the commit time its index holds the records of: the barrier reads an index with none as lagging, and the follower marks it stale (S15)');
   });
 
   for (const [what, query, rows] of QUESTIONS) {

@@ -55,7 +55,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason, openFixtureMongo } from './_mongo-harness.mjs';
 import { openSparqlDoors, rdfMeta, baseOf } from './_sparql-doors.mjs';
-import { landAll, followUntilReady, bendState, holdLease, restore, entityDoc, edgeDoc } from './_triple-index-read.mjs';
+import { landAll, followUntilReady, bendToLagging, holdLease, restore, entityDoc, edgeDoc } from './_triple-index-read.mjs';
 import { rebuildModule } from './_triple-index-rebuild.mjs';
 
 const skip = await mongoSkipReason();
@@ -364,7 +364,7 @@ describe('a SPARQL query answers alike from its triple index and its records', {
   });
 
   it('a lagging member answers alike', async () => {
-    const was = await bendState(d, B, { appliedPos: 0 });
+    const was = await bendToLagging(d, B);
     await holdLease(d, B);
     try {
       const paths = await alike('a lagging member', ['second member', 'fixed 7b both members by label']);

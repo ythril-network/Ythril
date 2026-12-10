@@ -15,6 +15,11 @@
  *    index: its stamp settles before its commit, so the follower alone would pass its position before the record is visible.
  * 4. **A filter that cannot be reduced to ids** marks the index not ready (journal key `*`), and so does a dropped or renamed record collection.
  *
+ * A write's acknowledgement does not wait for its index apply (S15: the index follows the store's change stream), so a case that reads the index
+ * for the state a write left runs the follower first (`followed`). The two cases that read it right after the landing, the chrono redaction and
+ * the wipe, read `null` there (`Cannot read properties of null`) at 91b9b324f: their "the landed record is in the index" check guards that the
+ * later "it left the index" check is not vacuous, and still does.
+ *
  * ## Seen red
  *
  * On 3d51a40fa (S1 only): see the slice's return for each first failing line.
@@ -77,6 +82,7 @@ describe('an unpositioned record write reaches the triple index', { skip }, () =
   it('chrono redaction (brain/chrono-redaction.ts): the redacted description leaves the index', async () => {
     const { redactLapsedChronoContent } = await import('../../server/dist/brain/chrono-redaction.js');
     await landed(S, 'chrono', { ...common(S, 'c1'), title: 'Meeting', type: 'event', startsAt: STAMP, description: 'a secret detail', _contentExpireAt: new Date(0) });
+    await followed(S);
     assert.ok((await indexedStatements(d, S, 'chrono', 'c1')).some(s => s.includes('a secret detail')), 'the landed chrono states its description');
     assert.equal(await redactLapsedChronoContent(S, new Date()), 1, 'the sweep redacted the chrono');
     await followed(S);
@@ -133,6 +139,7 @@ describe('an unpositioned record write reaches the triple index', { skip }, () =
   it('the wipe (spaces/lifecycle.ts): the wiped records leave the index', async () => {
     const lifecycle = await import('../../server/dist/spaces/lifecycle.js');
     await landed(W, 'entities', { ...common(W, 'w1'), name: 'Wiped', type: 'thing' });
+    await followed(W);
     assert.ok((await indexedStatements(d, W, 'entity', 'w1')).length > 0, 'the landed entity is in the index');
     await lifecycle.wipeSpace(W, ['entities']);
     assert.equal(await col(W, 'entities').countDocuments({}), 0, 'the wipe removed the entity');

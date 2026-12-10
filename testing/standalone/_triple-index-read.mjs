@@ -81,6 +81,18 @@ export async function bendState(d, space, fields) {
   return was;
 }
 
+/**
+ * Set `space`'s index state to a lagging one (answers the row as it was): its applied time stands before everything this process's change stream
+ * holds, as a restart or another process leaves it, so the barrier cannot find the stream's feed whole after it (`read.ts` `verdictNow`, `CommitFeed.quietBetween`)
+ * and reads the member as `lagging`. With {@link holdLease} no follower of this process brings it up, so the query reads the records. The barrier reads the
+ * applied TIME, never `appliedPos` (S15: `appliedPos` only serves the drift verify), so bending `appliedPos` states no lag; what it prevents is a spec that
+ * "lags" the index by a field the barrier does not read and then finds the member read from its index.
+ */
+export async function bendToLagging(d, space) {
+  const { timestampOf } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+  return bendState(d, space, { appliedTs: timestampOf(1n << 32n) });
+}
+
 /** Hold `space`'s follower lease for another owner, so no follower of this process can apply anything. */
 export async function holdLease(d, space) {
   await d.col(`${space}_rdf_state`).updateOne({ _id: 'lease' }, { $set: { owner: 'another-process', until: Date.now() + 3_600_000 } }, { upsert: true });
