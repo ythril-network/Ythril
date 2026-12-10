@@ -231,21 +231,21 @@ describe('a star query under steady writes passes the index barrier, and a write
 
   it('(5) a write in a floor that journals: the query falls back as index:journal, as before, and holds the write', async () => {
     const { inHeldTransaction } = await import('../../server/dist/brain/held-transaction.js');
-    const paused = await pauseFollower(S);
-    let floor;
+    // No follower of this process clears the row (another process holds the lease): since the S15 fix round the journal part writes no form, so pausing the
+    // apply no longer keeps the row, and the follower clears it as soon as it runs.
+    await holdLease(sp.d, S);
     try {
       const prior = await counts('index:journal');
-      floor = inHeldTransaction(S, 'q961.s13h1', (session) => sp.d.col(sp.d.spaceCollection(S, 'entities'))
+      await inHeldTransaction(S, 'q961.s13h1', (session) => sp.d.col(sp.d.spaceCollection(S, 'entities'))
         .updateOne({ _id: 'prod-5' }, { $set: { name: 'S13h1 floor name' } }, { session }));
-      await paused.reached;
       assert.equal(await sp.d.col(`${S}_rdf_dirty`).countDocuments({}), 1, 'the committed write left its journal row');
       const r = await answered(sp.d, sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "S13h1 floor name" }`);
       assert.equal(answeredByStar(r), false, 'the existing engine answers');
       assert.deepEqual(idsOf(r), ['prod-5'], 'the answer holds the write');
       assert.equal((await counts('index:journal')).fallbacks, prior.fallbacks + 1, 'one fallback, as index:journal');
       assert.equal(verdictsRead(r), 1, `the fallback read the verdict once: ${r.headers['server-timing']}`);
-    } finally { paused.open(); }
-    await floor;
+    } finally { await sp.d.col(`${S}_rdf_state`).deleteOne({ _id: 'lease' }); }
+    await followUntilReady(sp.d, S);
   });
 
   it(`(6) K + 1 (${K + 1}) rows of one held write above appliedPos in one part: index:lagging, and the answer holds all of them`, async () => {
@@ -550,7 +550,8 @@ describe('a star query under steady writes passes the index barrier, and a write
     try {
       await inserted;
       const { on, off } = await onAndOff(byTag('nine-a'));
-      assert.ok(answeredByStar(on), `the star path answers while the bulk write is held: ${on.headers['server-timing']}`);
+      // A write of several rows that has not ended holds the index's applied time below it (S15 fix round, F9), so the query is answered from the records,
+      // which hide the rows of a held write: whichever path answers, it answers none or all of the write.
       const starIds = idsOf(on);
       assert.ok(starIds.length === 0 || starIds.length === N, `the star path answers none or all ${N} of the held write, not ${starIds.length}`);
       if (starIds.length === N) assert.deepEqual(starIds, allOf('nine-a', N), 'the star path answers the held write\'s records');
@@ -579,7 +580,9 @@ describe('a star query under steady writes passes the index barrier, and a write
         const tick = setInterval(() => { if (paused !== null) { clearInterval(tick); paused.reached.then(resolve, reject); } }, 10);
       });
       const applied = await sp.d.col(`${S}_rdf_records`).countDocuments({ _id: { $regex: '^entity:s13h1-nine-b-' } });
-      assert.ok(applied > 0 && applied < N, `the index holds part of the write (${applied} of ${N})`);
+      // The follower run inside the write ended below the write (an open-write marker, `open-writes.ts`): the index holds none of a write that has not ended
+      // (before the S15 fix round it held the half the run saw, and the barrier passed it).
+      assert.equal(applied, 0, `the index holds none of a write that has not ended (${applied} of ${N})`);
       const { on, off } = await onAndOff(byTag('nine-b'));
       for (const [door, r] of [['the star path', on], ['the existing engine', off]]) {
         const ids = idsOf(r);

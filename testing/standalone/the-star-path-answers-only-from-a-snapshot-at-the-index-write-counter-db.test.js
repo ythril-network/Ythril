@@ -13,7 +13,9 @@
  * 3. **Rights (row 3).** A caller without the files right reads the K layer only on the star path: a predicate only file records state
  *    answers no row to it, and the rows the existing engine answers to a caller with the right.
  * 4. **What drops the snapshot (row 2).** A stale mark, a rebuild's swap and a change of the space's form each drop the held snapshot at
- *    once, before any query asks; the next query is answered by the existing engine.
+ *    once, before any query asks; the next query is answered by the existing engine. A change of form is met by the follower, which a write's
+ *    acknowledgement no longer waits for (S15): the case runs it after the write. Rules 2 and 4 read the counter and the snapshot after a follower run
+ *    for the same reason. Their snapshot checks are booleans: a failed `assert.equal` on the snapshot prints its typed arrays and the file died with no report.
  *
  * ## Seen red
  *
@@ -113,6 +115,9 @@ describe('the star path answers only from a snapshot at the index write counter'
     const { heldStarSnapshot, starOverlayAnswers } = await starEngine();
     const held = await untilSnapshotCurrent(sp.d, S, ask);
     await write('entities', { name: 'behind one', type: 'thing' });
+    // A write's acknowledgement does not wait for its index apply (S15: the index follows the change stream), so the counter is raised by the follower, run here
+    // as the stream's wake would run it; the read below meets a snapshot behind that counter, as the rule says.
+    await followUntilReady(sp.d, S);
     assert.ok(await writesOf(sp.d, S) > held.seq, 'the write raised the counter past the snapshot\'s');
     const before = starOverlayAnswers();
     const r = await answered(sp.d, sp.readKey, S, labelled('behind one'));
@@ -323,10 +328,12 @@ describe('the star path answers only from a snapshot at the index write counter'
   it('a stale mark, a swap and a change of form each drop the snapshot at once', async () => {
     const { heldStarSnapshot } = await starEngine();
     const { markTripleIndexStale } = await import('../../server/dist/rdf/triple-index/stale-mark.js');
+    const { followTripleIndexNow } = await import('../../server/dist/rdf/triple-index/follow.js');
 
     await untilSnapshotCurrent(sp.d, S, ask);
     await markTripleIndexStale(S);
-    assert.equal(heldStarSnapshot(S), undefined, 'a stale mark drops the snapshot');
+    // Asserted as a boolean: a failed `assert.equal` on the snapshot itself prints it (typed arrays of millions of entries) and the file dies with no report.
+    assert.equal(heldStarSnapshot(S) === undefined, true, 'a stale mark drops the snapshot');
     const stale = await answered(sp.d, sp.readKey, S, labelled('behind one'));
     assert.equal(answeredByStar(stale), false, 'a stale index is answered by the existing engine');
     assert.equal(rowsOf(stale).length, 1);
@@ -335,9 +342,9 @@ describe('the star path answers only from a snapshot at the index write counter'
     await followUntilReady(sp.d, S);
     await untilSnapshotCurrent(sp.d, S, ask);
     const next = await rebuild();
-    assert.notEqual(heldStarSnapshot(S), undefined, 'a build that has not swapped leaves the snapshot');
+    assert.equal(heldStarSnapshot(S) !== undefined, true, 'a build that has not swapped leaves the snapshot');
     await next.swap();
-    assert.equal(heldStarSnapshot(S), undefined, 'a swap drops the snapshot');
+    assert.equal(heldStarSnapshot(S) === undefined, true, 'a swap drops the snapshot');
     await followUntilReady(sp.d, S);
 
     await untilSnapshotCurrent(sp.d, S, ask);
@@ -346,7 +353,10 @@ describe('the star path answers only from a snapshot at the index write counter'
       space.meta = { ...space.meta, typeSchemas: { entity: { person: { propertySchemas: { nick: { type: 'string' } } } } } };
     });
     await write('entities', { name: 'after the form', type: 'thing' });
-    assert.equal(heldStarSnapshot(S), undefined, 'a change of form drops the snapshot');
+    // The write's acknowledgement does not wait for its index apply (S15), so the follower that finds the index of another form (and marks it stale, dropping
+    // the snapshot) is run here, as the stream's wake runs it: before S15 the write ran it and this line read the snapshot right after the answer.
+    await followTripleIndexNow(S);
+    assert.equal(heldStarSnapshot(S) === undefined, true, 'a change of form drops the snapshot');
     const formed = await answered(sp.d, sp.readKey, S, labelled('after the form'));
     assert.equal(answeredByStar(formed), false, 'an index of another form is answered by the existing engine');
     assert.equal(rowsOf(formed).length, 1);

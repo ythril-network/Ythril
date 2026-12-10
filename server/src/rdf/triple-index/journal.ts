@@ -33,8 +33,6 @@ import { randomUUID } from 'node:crypto';
 import { col, asFilter, asUpdate } from '../../db/mongo.js';
 import { parseSpaceCollection, spaceCollection, SPACE_COLLECTIONS } from '../../db/space-collection.js';
 import { setRecordWriteJournal, type JournalTicket, type RecordWriteJournal } from '../../db/record-write-observer.js';
-import { holdDeadlineMs, writeTimeoutMs } from '../../db/write-bound.js';
-import { getConfig } from '../../config/loader.js';
 import { inChunks } from '../../util/chunks.js';
 import { inOneCommandChunks } from '../../db/one-command.js';
 import { log, peerText } from '../../util/log.js';
@@ -44,6 +42,7 @@ import { recordPositions } from '../../sync/record-position-stream.js';
 import { RDF_READ_FIELDS, type RdfRecordKind } from '../record-triples.js';
 import { RDF_KIND_COLLECTIONS } from '../rdf-members.js';
 import { markTripleIndexStale, recordKeyOf } from './store.js';
+import { abandonedWriteMs, rdfOn } from './open-writes.js';
 
 /** The key of a row that names no record: the whole space may have changed, so its index needs a rebuild. */
 export const EVERY_RECORD = '*';
@@ -61,11 +60,8 @@ const journalOf = (spaceId: string) => col<JournalRow>(spaceCollection(spaceId, 
  * the longest a write or a held transaction may run, so a write still in flight is never taken for a dead one.
  */
 export function journalRowAbandonedMs(): number {
-  return ABANDONED_AFTER_BOUNDS * Math.max(writeTimeoutMs(), holdDeadlineMs());
+  return abandonedWriteMs();
 }
-
-/** How many of the longest write bounds a row that is not done must outlive before it is taken as abandoned. */
-const ABANDONED_AFTER_BOUNDS = 2;
 
 /** The record kind of each record collection suffix. */
 const KIND_OF_SUFFIX: ReadonlyMap<string, RdfRecordKind> = new Map(RDF_KIND_COLLECTIONS.map(c => [SPACE_COLLECTIONS[c.collection], c.kind] as const));
@@ -75,14 +71,6 @@ function recordCollectionOf(name: string): { spaceId: string; kind: RdfRecordKin
   const parsed = parseSpaceCollection(name);
   const kind = parsed ? KIND_OF_SUFFIX.get(parsed.suffix) : undefined;
   return parsed && kind ? { spaceId: parsed.spaceId, kind } : null;
-}
-
-/** Whether `spaceId` has RDF on, so an index. A configuration not loaded yet (a boot step) is answered yes: a row too many is cleared. */
-function rdfOn(spaceId: string): boolean {
-  let spaces;
-  try { spaces = getConfig().spaces; } catch { return true; }
-  const rdf = spaces.find(s => s.id === spaceId)?.meta?.rdf;
-  return rdf?.enabled === true && Boolean(rdf.base);
 }
 
 const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)

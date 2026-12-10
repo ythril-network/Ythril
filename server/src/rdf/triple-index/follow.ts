@@ -23,6 +23,12 @@
  *    with the space's resolved meta and hands its key to the apply, which marks one `stale` that changed form since the run began.
  *  - **A transaction whole.** `S` is one tick below the stream's position, never the last event read, so every event of a commit time in the batch is in
  *    it (`commit-feed.ts`); the forms are read at `S` itself, so a commit after `S` is in none of them.
+ *  - **A write of several commits whole (S15 fix round, F9).** A write outside a transaction commits once per row, so `S` inside it leaves the index holding it
+ *    in part. A write of two or more rows writes an open-write marker for its span (`open-writes.ts`), and `S` is cut back to a time no marker is open at;
+ *    the run for the write's commits runs when its marker is removed (the stream wakes the follower).
+ *  - **An apply in chunks, held.** A chunk but the last leaves the index `catching-up` and `appliedTs` where it was; a swap between the run's read and any
+ *    chunk's apply is another build, which no chunk lands on (`TripleIndexBatch.buildId`).
+ *  - **No form read after the applied time.** The journal part of a run clears rows and writes no form (`followJournal`).
  *  - **`appliedPos` for the drift verify.** A run for "now" reads the records stream's settled cap before the time it waits for, so every position below
  *    the cap committed at or before `S`, and moves `appliedPos` to one below it.
  *
@@ -43,7 +49,7 @@ import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
 import { inChunks } from '../../util/chunks.js';
 import { RDF_READ_FIELDS, recordTriples, type RdfRecordKind } from '../record-triples.js';
 import { rdfEraReader, type RecordEra } from '../record-era.js';
-import { RDF_KIND_COLLECTIONS, rdfKindCollection } from '../rdf-members.js';
+import { rdfKindCollection } from '../rdf-members.js';
 import { rdfSpaceState } from '../rdf-space-state.js';
 import { settledPositionCap } from '../../util/position-clock.js';
 import { recordPositions } from '../../sync/record-position-stream.js';
@@ -53,6 +59,7 @@ import {
   type BatchOutcome, type RecordChange, type StatementKeys,
 } from './store.js';
 import { clearableJournalRows, journalAsksForRebuild, journalRecordWrites } from './journal.js';
+import { timeWithNoWriteOpen, untilWritesEnded } from './open-writes.js';
 import { catchUpTripleIndexWith } from './read.js';
 import { clusterTimeNow, commitStream, commitStreamHooks, forgetCommitFeedOf, replayChanges, timeOf, timestampOf, type CommitStream } from './commit-stream.js';
 
@@ -64,6 +71,9 @@ export const BATCHES_PER_RUN = 8;
 const LEASE_MS = 60_000;
 /** How long a run for "now" waits for the stream to read past the time it read. */
 const CERTIFY_MS = 5_000;
+/** How long a run for a time read now waits for the writes in flight at that time to end, and how many such waits one run makes. */
+const WRITE_WAIT_MS = 1_500;
+const MAX_WRITE_WAITS = 20;
 /** How often a run tries again when another apply or a swap moved the stored applied time between its read and its apply. */
 const ATTEMPTS = 4;
 /** This process's name as a lease owner. */
@@ -144,18 +154,23 @@ function indexReplacedUnderIt(spaceId: string): void {
 async function followOnce(spaceId: string, settledCap: () => Promise<number>, goal: RunGoal): Promise<void> {
   // A space with no RDF form has no index to follow: its events are no work and are not kept (a later index starts at its own build time).
   if (formMetaOf(spaceId) === null) { forgetCommitFeedOf(spaceId); return; }
-  if (typeof (await readTripleIndexState(spaceId))?.buildId !== 'string') return;
+  const first = await readTripleIndexState(spaceId);
   const stream = await commitStream();
   if (stream === null) return;
+  // A run that returns early applies nothing, so the events the feed holds of the space would stay (every record event of every space enters it): it
+  // forgets what nothing will use. An index no rebuild wrote, a stale one or one of another form is rebuilt, and a rebuild replays from the store's history
+  // what came after its own start, so the events up to now are no use. What the stored applied time already holds is dropped whoever applied it.
+  if (typeof first?.buildId !== 'string') { stream.feed.forgetUpTo(spaceId, stream.certified); return; }
+  if (first.appliedTs !== undefined) stream.feed.applied(spaceId, timeOf(first.appliedTs));
   if (!(await takeTripleIndexLease(spaceId, OWNER, LEASE_MS))) return;
   try {
     const state = await readTripleIndexState(spaceId);
-    if (state === null || typeof state.buildId !== 'string' || state.status === 'stale') return;
-    if (state.appliedTs === undefined) { await markTripleIndexStale(spaceId); return; }
+    if (state === null || typeof state.buildId !== 'string' || state.status === 'stale') { stream.feed.forgetUpTo(spaceId, stream.certified); return; }
+    if (state.appliedTs === undefined) { await markTripleIndexStale(spaceId); stream.feed.forgetUpTo(spaceId, stream.certified); return; }
     // R3 on every run, not only on one that applies a commit: an index of another form than the space's now is marked stale (the apply says so for a batch of
     // changes; a form change with no commit after it reached no apply, and the index stayed `ready` under a key no reader takes).
     const form = formMetaOf(spaceId);
-    if (form !== null && state.formKey !== formKeyOf(form)) { await markTripleIndexStale(spaceId); return; }
+    if (form !== null && state.formKey !== formKeyOf(form)) { await markTripleIndexStale(spaceId); stream.feed.forgetUpTo(spaceId, stream.certified); return; }
     // The cap first, then the time: every position below the cap committed before the time is read.
     const cap = goal === 'now' ? await settledCap() : null;
     const target = goal === 'now' ? await clusterTimeNow() : null;
@@ -179,17 +194,45 @@ const replayRefused = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
  * (the index went stale, the lease was lost, the space lost its form, the stream stopped).
  */
 async function followCommits(spaceId: string, stream: CommitStream, target: bigint | null, cap: number | null): Promise<boolean> {
+  let wanted = target;
+  let waits = 0;
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-    if (target !== null && !(await stream.untilCertified(target, Date.now() + CERTIFY_MS, spaceId))) return false;
-    const upTo = stream.certified;
+    if (wanted !== null && !(await stream.untilCertified(wanted, Date.now() + CERTIFY_MS))) return false;
+    const certified = stream.certified;
     const state = await readTripleIndexState(spaceId);
     if (state === null || state.status === 'stale' || state.appliedTs === undefined) return false;
     const from = timeOf(state.appliedTs);
+    // The end of the run is a time no write of several commits is half done at (`open-writes.ts`): a write outside a transaction commits once per row, and an
+    // index that stands inside it shows it in part. A write still open holds the run at the time it began; it runs again when the write ends.
+    let upTo: bigint;
+    let cutBy: string[];
+    try {
+      ({ at: upTo, cutBy } = await timeWithNoWriteOpen(spaceId, certified, from));
+    } catch (err) {
+      if (isSnapshotUnserved(err)) continue;
+      throw err;
+    }
+    // A run for a time read now (a query's catch-up) that an open write cuts below that time waits for the write, which takes milliseconds, and reaches a time
+    // after it ended: the query is then answered by the index, not sent to the records for the write's sake. A run for what the stream has read (`wanted` null)
+    // does not wait: the end of the write wakes it.
+    if (wanted !== null && upTo < wanted && cutBy.length > 0 && waits < MAX_WRITE_WAITS) {
+      waits++;
+      if (await untilWritesEnded(spaceId, cutBy, Date.now() + WRITE_WAIT_MS)) {
+        wanted = await clusterTimeNow();
+        attempt--;
+        continue;
+      }
+      // The write did not end in time: what stands below it is applied all the same (the query reads the records for the write's sake, and the next run
+      // starts from there), and the run waits for no other.
+      waits = MAX_WRITE_WAITS;
+    }
     // A swapped-in build turns `ready` only by an apply that ends at or after the time its fill ended by (`TripleIndexState.readyAfterTs`): the fill read each
     // record at its own time, and only the keys changed in (appliedTs, a time after every read] re-read at one snapshot make the index whole at that time.
     const readyAfter = state.status === 'catching-up' && state.readyAfterTs !== undefined ? timeOf(state.readyAfterTs) : null;
     if (readyAfter !== null && upTo < readyAfter) {
-      if (!(await stream.untilCertified(readyAfter, Date.now() + CERTIFY_MS, spaceId))) return false;
+      if (!(await stream.untilCertified(readyAfter, Date.now() + CERTIFY_MS))) return false;
+      // Cut back by a write still open: the run has nothing to end at until that write does (its end wakes the follower).
+      if (certified >= readyAfter) return true;
       continue;
     }
     if (from >= upTo && readyAfter === null) { stream.feed.applied(spaceId, from); return true; }
@@ -218,15 +261,20 @@ async function followCommits(spaceId: string, stream: CommitStream, target: bigi
       if (isSnapshotUnserved(err)) continue;
       throw err;
     }
-    const outcome = await applyInChunks(spaceId, meta, changes, state.appliedTs, timestampOf(upTo), target !== null && cap !== null && upTo >= target ? cap - 1 : 0);
+    const outcome = await applyInChunks(spaceId, meta, state.buildId, changes, state.appliedTs, timestampOf(upTo), target !== null && cap !== null && upTo >= target ? cap - 1 : 0);
     if (outcome === 'applied') { stream.feed.applied(spaceId, upTo); return true; }
     if (outcome !== 'moved') return false;
   }
   return true;
 }
 
-/** `changes` applied in chunks of {@link BATCH_RECORDS}, each held to the commit range `[from, to)`, the last moving `appliedTs` to `to`. */
-async function applyInChunks(spaceId: string, meta: SpaceMeta, changes: readonly RecordChange[], from: Timestamp, to: Timestamp, appliedPos: number): Promise<BatchOutcome> {
+/**
+ * `changes` applied in chunks of {@link BATCH_RECORDS}, each held to the commit range `[from, to)` and to the build `buildId` the run read (a swap that came
+ * between its read and its apply is another index: the apply does not land, `store.ts`), the last moving `appliedTs` to `to`. A chunk but the last leaves the
+ * index `catching-up`: it holds the first chunk's records and not the next's, and a verdict that re-reads the state under an earlier read time (the second look
+ * after a catch-up, `read.ts`) must not take it.
+ */
+async function applyInChunks(spaceId: string, meta: SpaceMeta, buildId: string | undefined, changes: readonly RecordChange[], from: Timestamp, to: Timestamp, appliedPos: number): Promise<BatchOutcome> {
   // A range with no change still applies once: a swapped-in build (`catching-up`) turns `ready` and `appliedTs` moves only through an apply. `inChunks` of an
   // empty list is no chunk at all, which left every freshly built index `catching-up` for ever (the first run of the set: 40 specs "not ready after 40 follower runs").
   const chunks: Array<readonly RecordChange[]> = changes.length === 0 ? [[]] : inChunks([...changes], BATCH_RECORDS);
@@ -234,7 +282,8 @@ async function applyInChunks(spaceId: string, meta: SpaceMeta, changes: readonly
   for (const [i, chunk] of chunks.entries()) {
     const last = i === chunks.length - 1;
     outcome = await applyTripleIndexBatch(spaceId, {
-      formKey: formKeyOf(meta), owner: OWNER, changes: chunk, commits: { from, to, move: last }, appliedPos: last ? appliedPos : 0, ...(last ? { status: 'ready' as const } : {}),
+      formKey: formKeyOf(meta), owner: OWNER, changes: chunk, commits: { from, to, move: last }, appliedPos: last ? appliedPos : 0,
+      status: last ? 'ready' : 'catching-up', ...(buildId !== undefined ? { buildId } : {}),
     });
     if (outcome !== 'applied') return outcome;
     if (!last && !(await takeTripleIndexLease(spaceId, OWNER, LEASE_MS))) return 'lease-lost';
@@ -243,10 +292,11 @@ async function applyInChunks(spaceId: string, meta: SpaceMeta, changes: readonly
 }
 
 /**
- * The journal's part of a run (`journal.ts`): a row `*` marks the index stale; otherwise the rows that may be cleared (done, or abandoned) are read
- * FIRST, then the records they name, and each batch applies those records' current forms and deletes exactly those rows in one transaction. A row
- * read as not done stays for a later run, so a write still in flight is never passed. The stream applies the same commits in its own order; this
- * part only clears the rows the barrier still reads (round 2 of the design removes it).
+ * The journal's part of a run (`journal.ts`): a row `*` marks the index stale; otherwise the rows that may be cleared (done, or abandoned) are deleted,
+ * each batch in one transaction. A row read as not done stays for a later run, so a write still in flight is never passed. The change stream shows the
+ * same writes to the follower, which applies them at their commit time (`followCommits`), so this part writes no form: a form read now, newer than the applied
+ * time, left the index holding a later commit in part (one record of a transaction, not the other; S15 fix round, review "unproven" item 3). It only clears
+ * the rows the barrier still reads (round 2 of the design removes it): a write whose event is not yet applied is found by the barrier in the feed.
  */
 async function followJournal(spaceId: string): Promise<void> {
   for (let batch = 1; batch <= BATCHES_PER_RUN; batch++) {
@@ -255,12 +305,8 @@ async function followJournal(spaceId: string): Promise<void> {
     if (rows.length === 0) return;
     const meta = formMetaOf(spaceId);
     if (meta === null) return;
-    const keys = rows.map(r => r.key).filter((key) => {
-      const cut = key.indexOf(':');
-      return cut > 0 && RDF_KIND_COLLECTIONS.some(c => c.kind === key.slice(0, cut));
-    });
     const outcome = await applyTripleIndexBatch(spaceId, {
-      formKey: formKeyOf(meta), owner: OWNER, changes: await formsAt(spaceId, meta, keys, null), appliedPos: 0, clearJournal: rows.map(r => r._id),
+      formKey: formKeyOf(meta), owner: OWNER, changes: [], appliedPos: 0, clearJournal: rows.map(r => r._id),
     });
     if (outcome !== 'applied' || rows.length < BATCH_RECORDS) return;
     if (!(await takeTripleIndexLease(spaceId, OWNER, LEASE_MS))) return;
@@ -271,10 +317,10 @@ async function followJournal(spaceId: string): Promise<void> {
 export const projectionOf = (kind: RdfRecordKind): Record<string, 1> => Object.fromEntries([...RDF_READ_FIELDS[kind], 'pos'].map(f => [f, 1 as const]));
 
 /**
- * The statements of each record `keys` names (`<kind>:<id>`), read at a snapshot of the commit time `at` (one snapshot session for all of them), or now
- * when `at` is `null` (the journal's part). A record absent there states nothing, so its statements are dropped.
+ * The statements of each record `keys` names (`<kind>:<id>`), read at a snapshot of the commit time `at` (one snapshot session for all of them). A record
+ * absent there states nothing, so its statements are dropped.
  */
-async function formsAt(spaceId: string, meta: SpaceMeta, keys: readonly string[], at: bigint | null): Promise<RecordChange[]> {
+async function formsAt(spaceId: string, meta: SpaceMeta, keys: readonly string[], at: bigint): Promise<RecordChange[]> {
   const byKind = new Map<RdfRecordKind, string[]>();
   for (const key of keys) {
     const cut = key.indexOf(':');
@@ -282,15 +328,14 @@ async function formsAt(spaceId: string, meta: SpaceMeta, keys: readonly string[]
     const ids = byKind.get(kind);
     if (ids) ids.push(key.slice(cut + 1)); else byKind.set(kind, [key.slice(cut + 1)]);
   }
-  const session = at === null ? null : getMongo().startSession({ snapshot: true });
+  const session = getMongo().startSession({ snapshot: true });
   // The driver reads at `snapshotTime` when it is set before the session's first read (`atClusterTime`), and sets it from the first answer otherwise.
-  if (session !== null && at !== null) (session as unknown as { snapshotTime?: Timestamp }).snapshotTime = timestampOf(at);
+  (session as unknown as { snapshotTime?: Timestamp }).snapshotTime = timestampOf(at);
   try {
     const eras = rdfEraReader(spaceId, meta);
     const changes: RecordChange[] = [];
     for (const [kind, ids] of byKind) {
-      const docs = await readStoredById<Record<string, unknown>>(spaceCollection(spaceId, rdfKindCollection(kind)), ids, projectionOf(kind),
-        session !== null ? { session } : {});
+      const docs = await readStoredById<Record<string, unknown>>(spaceCollection(spaceId, rdfKindCollection(kind)), ids, projectionOf(kind), { session });
       const eraOf = await eras.eraOf(kind, [...docs.values()]);
       for (const id of ids) {
         const doc = docs.get(id) ?? null;
@@ -299,7 +344,7 @@ async function formsAt(spaceId: string, meta: SpaceMeta, keys: readonly string[]
     }
     return changes;
   } finally {
-    await session?.endSession();
+    await session.endSession();
   }
 }
 

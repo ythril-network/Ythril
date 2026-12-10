@@ -39,6 +39,17 @@
  *    only a link clears its tombstone in the session that re-creates it, and a sync arrival clears it after its landing. Characterises the
  *    kinds the other cases' precondition is reachable for; it fails when edges start to clear it.
  *
+ * Case 3 since S15 (the follower of the commit stream): the follower reads every record of a batch at one snapshot time, so W2, committed after it, is in
+ * none of the batch's forms, and is applied whole when the stream shows its commit. The case's old line "the index holds nothing of Y: it was not yet in
+ * the batch" stated the two-reads follower, which applied W2's X and not its Y; it now states what the old line guarded, that the index never holds W2 in
+ * part: W2's X and Y both or neither. What breaks it is the follower reading the forms at the present, not at the snapshot time (`formsAt` with the snapshot
+ * time dropped): X then carries W2's tag while Y is not yet in the index. Seen with that mutation (a scratch build, run alone): cases 1, 4 and 5 go red, which
+ * keeps the snapshot read in this file; case 3 stays green, because a run that starts after W2 applies it whole before this case reads the index, so the
+ * partial state is not left to read. The checker's `formsNow` control holds the same property under random interleavings. Case 3 keeps what it holds
+ * on its own: the record re-created above its tombstone is in the index, and the index and both doors show W2 whole or not at all.
+ * Case 1 since S15: its line "the index holds nothing of Y: it was not yet in the batch" stated the same two-reads follower, passed or failed by whether a
+ * wake's run applied the held write first (green in three runs, red in the fourth), and is now "Y only with its X", Y read before X.
+ *
  * ## Seen red
  *
  * Case 1 on c9fde35a4 (the re-read enters the record at the tombstone's position); case 2 under the swap of the part names; cases 3 to 5 on
@@ -52,6 +63,7 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openStarSpace } from './_star-evaluator.mjs';
 import { entityDoc, followUntilReady, holdLease } from './_triple-index-read.mjs';
+import { indexedStatements } from './_triple-index.mjs';
 import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, landHeld, metricsText, sampleOf, rawCollection, startHeldRows,
   duringReread } from './_star-path.mjs';
 
@@ -167,8 +179,14 @@ describe('a tombstone the follower applies passes by its own part, and its recor
       try { await followTripleIndexNow(S); } finally { Collection.prototype.find = find; }
       assert.ok(reread, 'the follower re-read the record the tombstone names');
       const indexed = (id) => sp.d.col(`${S}_rdf_records`).findOne({ _id: `entity:${id}` });
-      assert.ok(await indexed(X), 'the index holds the new X, read again after the tombstone: part of the held write is in the index');
-      assert.equal(await indexed(Y), null, 'the index holds nothing of Y: it was not yet in the batch');
+      // The two lines this replaces stated the two-reads follower: "the index holds the new X, read again after the tombstone: part of the held write is in
+      // the index" and "the index holds nothing of Y: it was not yet in the batch". The change-stream follower reads the batch at one snapshot time and applies the
+      // held write whole when the stream shows its commit (a run that starts after it may have applied it before these reads, so Y may be in the index, and X
+      // out of it while the tombstone's removal is applied and the write is not). What the lines guarded stands: the index never holds the write in part, here Y
+      // (of the write) without its X, read in that order so a whole apply between the reads is no false alarm. The doors' answers below are asserted as before.
+      const yRow = await indexed(Y);
+      const xRow = await indexed(X);
+      assert.ok(yRow === null || xRow !== null, 'the index holds Y of the held write only with its X (the tombstone of X does not bury the X the write re-created)');
       for (const door of ['on', 'off']) {
         setStarPath(sp.d, door);
         const lagging = await laggingFallbacks();
@@ -239,8 +257,16 @@ describe('a tombstone the follower applies passes by its own part, and its recor
         await w2.rowsIn;
       }, () => followTripleIndexNow(S));
       assert.ok(met, 'the follower re-read the record the tombstone names');
-      assert.ok(await indexed('entity', X), 'the index holds X as the re-read found it: part of the held write is in the index');
-      assert.equal(await indexed('entity', Y), null, 'the index holds nothing of Y: it was not yet in the batch');
+      // The change-stream follower reads every record of a batch at one snapshot time (`follow.ts` `formsAt`), so W2, committed after that time, is in none of
+      // the batch's forms; the stream then shows W2's commit whole and the follower applies it whole. The index holds W2's X and Y both or neither, never X with
+      // the tag and no Y (the old follower re-read X by id at the present and entered it at W2's position: the index then held part of W2 and the ledger knew it).
+      const tagged = async (id) => (await indexedStatements(sp.d, S, 'entity', id) ?? []).some((st) => { const o = JSON.parse(st)[2]; return o[0] === 'L' && JSON.parse(o.slice(1))[0] === TAG; });
+      assert.ok(await indexed('entity', X), 'the index holds X: a record re-created above its tombstone is not buried by it');
+      // The follower may apply W2 whole between two of these reads (its wake), so X is read before and after Y: an index that holds W2's X without its Y
+      // (x1 and not y), or its Y without its X (y and not x2), holds the write in part; an apply between the reads shows as none, then both.
+      const x1 = await tagged(X);
+      const y = await tagged(Y);
+      const x2 = await tagged(X);      assert.ok(!(x1 && !y) && !(y && !x2), `the index holds the held write's X and Y both or neither, never one (X ${x1}, Y ${y}, X ${x2})`);
       await assertWholeOrNone(TAG, [X, Y], 'a record updated by a held write after it was re-created above its tombstone');
     } finally {
       setStarPath(sp.d, 'on');
@@ -272,8 +298,10 @@ describe('a tombstone the follower applies passes by its own part, and its recor
         await w3.rowsIn;
       }, () => followTripleIndexNow(S));
       assert.ok(met, 'the follower re-read the record the tombstone names');
-      assert.equal(await indexed('entity', X), null, 'the index lost X: the re-read found it gone');
-      assert.ok(await indexed('entity', Y), 'the index still holds Y: it was not in the batch');
+      // Since S15 (case 3's note): "the index lost X, and still holds Y" is the state before the follower applies W3, and an apply of W3 by a run that starts after it
+      // leaves neither, so the pair is timing. What it guarded stands: W3's removal is never in the index in part, Y gone with X still there (Y read first).
+      const yRow = await indexed('entity', Y);
+      assert.ok(yRow !== null || await indexed('entity', X) === null, 'the index lost Y of the held removal and kept X: W3 is applied in part');
       await assertWholeOrNone(TAG, [X, Y], 'a write that removed X again and Y, applied in part');
     } finally {
       setStarPath(sp.d, 'on');
@@ -311,8 +339,9 @@ describe('a tombstone the follower applies passes by its own part, and its recor
       }, () => followTripleIndexNow(S));
       assert.ok(met, 'the journal follower re-read the record its row names');
       assert.equal(await sp.d.col(`${S}_rdf_dirty`).countDocuments({}), 0, 'the follower cleared the journal row');
-      assert.equal(await indexed('entity', X), null, 'the index lost X: the re-read found it gone');
-      assert.ok(await indexed('entity', Y), 'the index still holds Y: its row was not in the journal');
+      // As case 4: the pair "X lost, Y still held" is the state before the follower applies W3, and a later run leaves neither; W3 is never in the index in part.
+      const yRow = await indexed('entity', Y);
+      assert.ok(yRow !== null || await indexed('entity', X) === null, 'the index lost Y of the held removal and kept X: W3 is applied in part');
       await assertWholeOrNone(TAG, [X, Y], 'a write that removed X and Y, applied in part by the journal');
     } finally {
       setStarPath(sp.d, 'on');

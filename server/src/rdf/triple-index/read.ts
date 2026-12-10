@@ -303,7 +303,7 @@ async function verdictNow(spaceId: string, meta: SpaceMeta, deadline: number, re
   // An index whose state names no applied time (written before S15): the follower marks it stale when it runs.
   const applied = state.appliedTs instanceof Timestamp ? timeOf(state.appliedTs) : null;
   const quiet = applied !== null
-    && await stream.untilCertified(read.readAt, Math.min(deadline, Date.now() + CERTIFY_WAIT_MS), spaceId)
+    && await stream.untilCertified(read.readAt, Math.min(deadline, Date.now() + CERTIFY_WAIT_MS))
     && stream.feed.quietBetween(spaceId, applied, read.readAt, stream.certified);
   if (!quiet) return { verdict: { read: 'records', why: 'lagging' }, lag: 1, readAt: read.readAt };
   return { verdict: { read: 'index', buildId: state.buildId, writes: state.writes ?? 0 }, lag: 0, readAt: read.readAt };

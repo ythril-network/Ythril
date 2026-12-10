@@ -384,6 +384,19 @@ export async function holdBarrier(space, { failAt = [] } = {}) {
   return { reached, commands: () => commands, release: () => { holding = false; release(); }, stop };
 }
 
+/**
+ * Wait until a star read of `space` waits on its overlay for an event: the read asked for a counter past the overlay's head, which stamps `aheadFor`
+ * (`star/overlay.ts` `viewAt`) in the same turn that starts its wait. Answers the overlay. What it prevents: a spec that makes a read "meet a late event" by
+ * a delay after the commit. Since S15 the read's verdict first waits for the commit stream to read past the barrier's read time (`read.ts` `verdictNow`:
+ * a tick after 20 ms on an idle store, the stream's own getMore up to 100 ms), so an event 60 ms late was announced before the read reached the overlay,
+ * the read never waited, and the case counted no wait (`/metrics sends the served series ...`). Hold the event with `commitWithLateEvent(..., { held: true })`,
+ * ask, wait here, then announce.
+ */
+export async function untilWaitingOnAhead(space) {
+  const { heldStarOverlay } = await starEngine();
+  return waitForValue(() => (heldStarOverlay(space)?.aheadFor(Date.now() + 1) > 0 ? heldStarOverlay(space) : undefined), 10_000, 5, () => `no read waits on the overlay of ${space}`);
+}
+
 /** How many statements {@link commitWithLateEvent} has added: each call states a label of the next product's on the next subject. */
 let lateCommits = 0;
 

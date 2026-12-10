@@ -9,7 +9,8 @@
  * first, for the overlay to reach W, and answers at W; past the wait it falls back as before (`ahead`). Either way its answer holds the
  * write (the owner's rule: every acknowledged write is in every answer).
  *
- * 1. **A short delay.** An event 60 ms late: the star path answers (its `star` phase), the answer holds the write, no `ahead` fallback is
+ * 1. **A short delay.** An event 60 ms after the read began to wait for it (the event is held until the read waits, `untilWaitingOnAhead`; timed from the
+ *    commit it was announced before the read reached the overlay, as the verdict now waits for the commit stream first): the star path answers (its `star` phase), the answer holds the write, no `ahead` fallback is
  *    counted and one wait is counted `served`.
  * 2. **A long delay.** An event 1 s late (past the wait, inside the 2 s after which the overlay is closed as silent): the existing engine
  *    answers, the answer holds the write, one `ahead` fallback and one `timeout` wait are counted; after the event the star path answers.
@@ -29,7 +30,7 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
 import { elapse } from '../_shared/sleep.mjs';
-import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, metricsText, sampleOf, commitWithLateEvent, holdBarrier } from './_star-path.mjs';
+import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, metricsText, sampleOf, commitWithLateEvent, holdBarrier, untilWaitingOnAhead } from './_star-path.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-late-event';
@@ -65,8 +66,14 @@ describe('the star path answers a read whose commit event is late', { skip }, ()
   it('an event 60 ms late: the star path waits for it and answers with the write, no ahead fallback', async () => {
     await untilSnapshotCurrent(sp.d, S, ask);
     const was = await counts();
-    const late = await commitWithLateEvent(sp, S, 60);
-    const r = await answered(sp.d, sp.readKey, S, labelled(late.text));
+    // The event is held until the read waits for it, and sent 60 ms after the wait began: the verdict's wait for the commit stream (a tick after 20 ms,
+    // the stream's getMore up to 100 ms) comes before the wait for the event, so an event 60 ms after the commit was announced before the read reached
+    // the overlay, the read never waited, and no wait was counted (`/metrics sends the served series of the ahead wait`).
+    const late = await commitWithLateEvent(sp, S, 0, { held: true });
+    const asking = answered(sp.d, sp.readKey, S, labelled(late.text));
+    asking.catch(() => undefined);
+    await untilWaitingOnAhead(S);
+    const [r] = await Promise.all([asking, elapse(60, 'simulated latency: the commit\'s event is announced this long after the read began to wait for it').then(() => late.announce())]);
     await late.announced;
     assert.equal(answeredByStar(r), true, 'an event 60 ms late: the star path answers');
     assert.deepEqual(subjectsOf(r), [...late.subjects].sort(), 'the answer holds the write');

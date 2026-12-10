@@ -34,9 +34,10 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
-import { bendState, holdLease, restore } from './_triple-index-read.mjs';
+import { bendToLagging, holdLease, restore } from './_triple-index-read.mjs';
 import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, starEngine, rewriteRecord, recordStatements,
-  metricsText, sampleOf, commitWithLateEvent, applyFoldingBatch } from './_star-path.mjs';
+  metricsText, sampleOf, commitWithLateEvent, applyFoldingBatch, untilWaitingOnAhead } from './_star-path.mjs';
+import { elapse } from '../_shared/sleep.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-star-metrics';
@@ -121,7 +122,7 @@ describe('the star path counts its overlay, folds, loads and fallbacks on /metri
     await untilSnapshotCurrent(sp.d, S, ask);
     // A short deadline keeps each catch-up wait (a quarter of the time left) near a second.
     setSparql(sp.d, { timeoutMs: 4_000 });
-    const was = await bendState(sp.d, S, { appliedPos: 0 });
+    const was = await bendToLagging(sp.d, S);
     await holdLease(sp.d, S);
     try {
       const prior = await metricsText();
@@ -148,8 +149,13 @@ describe('the star path counts its overlay, folds, loads and fallbacks on /metri
     const ahead = async (delayMs, opts) => {
       await untilSnapshotCurrent(sp.d, S, ask);
       const was = await read();
-      const late = await commitWithLateEvent(sp, S, delayMs, opts);
-      await answered(sp.d, sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> ${JSON.stringify(late.text)} }`);
+      // The event is held until the read waits for it, and sent `delayMs` after the wait began (`untilWaitingOnAhead`: the verdict's wait for the commit
+      // stream comes before the wait for the event, so an event timed from the commit was announced before the read reached the overlay).
+      const late = await commitWithLateEvent(sp, S, 0, { ...opts, held: true });
+      const asking = answered(sp.d, sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> ${JSON.stringify(late.text)} }`);
+      asking.catch(() => undefined);
+      await untilWaitingOnAhead(S);
+      await Promise.all([asking, elapse(delayMs, 'simulated latency: the commit\'s event is announced this long after the read began to wait for it').then(() => late.announce())]);
       await late.announced;
       const now = await read();
       return Object.fromEntries(Object.keys(now).map(k => [k, now[k] - was[k]]));

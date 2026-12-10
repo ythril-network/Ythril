@@ -27,6 +27,15 @@
  *    status fix: `TripleIndexState.readyAfterTs`).
  *  - **(5)** each mix passes a share of its verdicts at least its floor, set below what {@link SEEDS} = 40 000 measured, so a barrier that refuses more
  *    than it must fails.
+ *  - **(6)** a split write (an unordered `bulkWrite` or an `insertMany`: several commits, outside a transaction) that has committed its first part and not
+ *    ended: the follower, read at the time it stands, applies none of it (a marker is open: `open-writes.ts`), and the verdict over it passes only with none.
+ *    Under `noMarkers` the first part is applied alone and the oracle says so.
+ *
+ * ## What the S15 fix round added (the review's F1 to F9)
+ *
+ * The model gained what the review found it lacked: the build check of the apply (F2, F8), the apply in chunks (F8), the journal part of a run, the run that
+ * finds no change (F1), the tick the stream certifies (F5) and the split write with its marker (F9), each with its negative control: the code of the round
+ * before, which the checker must catch (`noBuildCheck`, `chunkReady`, `journalNow`, `emptyKeepsA`, `eventCertifies`, `noMarkers`).
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -35,12 +44,16 @@ import { MIXES, STEPS, newWorld, play, sequenceOf } from './_ledger-model.mjs';
 /** How many sequences each mix plays: seeds 0 to SEEDS - 1 (a fixed list, so a run is the same everywhere). */
 const SEEDS = Number(process.env['FUZZ_SEEDS'] ?? 4000);
 /** The negative controls: each must be caught. */
-const CONTROLS = ['cutInside', 'formsNow', 'earlyReadTime', 'swapReady', 'earlyApply'];
+const CONTROLS = ['cutInside', 'formsNow', 'earlyReadTime', 'swapReady', 'earlyApply', 'noMarkers', 'noBuildCheck', 'chunkReady', 'journalNow', 'emptyKeepsA', 'eventCertifies'];
+/** The controls whose fault is a barrier that never passes again, not an answer in part: the checker catches them by a tail whose verdict is refused. */
+const CAUGHT_BY_THE_TAIL = new Set(['emptyKeepsA']);
+/** Whether `w` shows control `control`'s fault. */
+const caughtIn = (control, w) => (CAUGHT_BY_THE_TAIL.has(control) ? !w.live : w.violations.length > 0);
 /**
  * The least share of verdicts each mix passes, per mix: set below the shares 40 000 seeds measured (printed by case 5 as `share`), with a margin for the
  * fewer seeds of a default run.
  */
-const FLOORS = { one: 0.2, restart: 0.15, two: 0.15, swap: 0.15, loss: 0.12 };
+const FLOORS = { one: 0.2, restart: 0.15, two: 0.15, swap: 0.15, loss: 0.12, split: 0.12 };
 
 const run = (w, names, rnd = () => 0.5) => { for (const n of names) STEPS[n](w, rnd); return w; };
 
@@ -74,6 +87,27 @@ describe('the change-stream follower passes no answer that shows a commit in par
     }
   });
 
+  it('(6) a split write that has committed its first part and not ended is applied in none of its parts, and the verdict over it passes only with none', () => {
+    for (const variant of [{}, { noMarkers: true }]) {
+      const w = newWorld({ variant });
+      // Two records written one commit each (the generator picks two parts, r0 and r2, and no delete).
+      const picks = [0, 0, 0.5, 0.9];
+      STEPS.splitStart(w, () => picks.shift() ?? 0.5);
+      STEPS.splitPart(w);
+      STEPS.noise(w);
+      const p = w.procs[0];
+      while (p.cursor < w.oplog.length) STEPS.deliver(w, () => 0.99);
+      STEPS.prepare(w);
+      STEPS.commit(w);
+      STEPS.read(w, () => 0);
+      STEPS.noise(w);
+      while (p.cursor < w.oplog.length) STEPS.deliver(w, () => 0.99);
+      STEPS.verdict(w, () => 0);
+      if (variant.noMarkers) assert.ok(w.violations.length > 0, 'a split write applied in part, and the oracle says so');
+      else assert.deepEqual(w.violations, [], 'no verdict shows the split write in part');
+    }
+  });
+
   const replay = process.env['FUZZ_SEED'];
   for (const mix of Object.keys(MIXES)) {
     it(`(3) ${mix}: no verdict passed shows a commit in part or lacks an acknowledged write, and the tail passes (${SEEDS} seeds)`, () => {
@@ -98,7 +132,7 @@ describe('the change-stream follower passes no answer that shows a commit in par
       for (const mix of Object.keys(MIXES)) {
         for (let seed = 0; seed < SEEDS; seed++) {
           const w = play(sequenceOf(seed, mix), { [control]: true });
-          if (w.violations.length > 0) { caught++; first ??= `${mix} seed ${seed}`; }
+          if (caughtIn(control, w)) { caught++; first ??= `${mix} seed ${seed}`; }
         }
       }
       console.log(`# S15 checker: control ${control} caught in ${caught} of ${SEEDS * Object.keys(MIXES).length} sequences (first ${first})`);
