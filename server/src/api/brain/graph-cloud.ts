@@ -13,8 +13,9 @@
  *   Caching headers go on a success only; a refusal carries none.
  * - **What it asks for** (bundle-443): `kinds=all` is answered by `readGraphCloudKinds` (every record kind, links, a cut over the ceilings,
  *   its revision over every record collection), any other request by `readGraphCloud`, unchanged. `all=1` with it takes a slot of the
- *   `graph_cloud_all` family first (one per caller, two on the instance; otherwise `503` with `Retry-After`), held until the answer ends,
- *   the client goes or the read fails; a client that goes stops the read.
+ *   `graph_cloud_all` family first (one per caller, two on the instance; otherwise `503` with `Retry-After`), held until the read has ended:
+ *   answered, failed, or stopped at its next abort check once its client has gone (a client that goes stops the read, and its slot is free only
+ *   then, so a client that closes and resends never has more store work running than the budget allows).
  *
  * REST only for now: a row in `REST_ONLY_CAPABILITIES` (`mcp/parity.ts`) says why.
  */
@@ -71,7 +72,9 @@ graphCloudRouter.get('/spaces/:spaceId/graph-cloud', globalRateLimit, requireSpa
   const members = readSpacesOfRequest(req, spaceId);
   // A read whose client has gone stops at its next page and answers nothing.
   const signal = kinds ? abortWhenClientGoes(res) : undefined;
-  // The forced read runs in a slot: one per caller, two on the instance. Released on every ending (answered, closed, failed, past its deadline).
+  // The forced read runs in a slot: one per caller, two on the instance. The slot bounds the store's work, so it is released only in the
+  // `finally`, once the read has ended (answered, failed, past its deadline, or stopped at its next abort check after its client went): a
+  // client that closes and resends cannot start store work beyond the budget while the first read's calls still run.
   const slot = all ? takeSlot('graph_cloud_all', slotCallerKey(req)) : null;
   if (all && !slot) {
     const { retryAfterSeconds, instance, perCaller } = SLOT_FAMILIES.graph_cloud_all;
@@ -83,7 +86,6 @@ graphCloudRouter.get('/spaces/:spaceId/graph-cloud', globalRateLimit, requireSpa
     return;
   }
   try {
-    if (slot) res.once('close', () => slot.release());
     // One clock for the whole request: the revision's counts and every read of the cloud take what is left of it.
     const startedAt = Date.now();
     const caller = (req.authToken as { rights?: TokenRights | null } | undefined)?.rights;
