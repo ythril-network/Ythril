@@ -41,3 +41,14 @@ export const VIEW_BAR_TOKENS = `
     .vb-pill:focus-visible { outline-color: Highlight; }
   }
 `;
+
+/** A `var(--token)` colour, its token's name captured. */
+const TOKEN_OF_VAR = /^var\(--([a-z0-9-]+)\)$/;
+
+/**
+ * The name of the theme token a `var(--token)` colour reads (`kind-facts`); null for any other colour. The bar's switch takes a token's name,
+ * never a colour, so a host that holds the palette as CSS variables turns them into names here.
+ */
+export function tokenNameOf(colour: string | null): string | null {
+  return TOKEN_OF_VAR.exec(colour ?? '')?.[1] ?? null;
+}

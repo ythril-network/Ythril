@@ -16,18 +16,42 @@
  * An item of a switched-off category drawn, framed by Zoom to fit, found by the search, listed, or brought forward as a selection's neighbour:
  * every reader of the scene reads the model this returns, so none of them can forget the switches.
  */
-import type { RecordKind } from '../../../core/graph-cloud/record-kinds';
-import type { SceneModel, SceneNode } from './er-scene-model';
+import { KIND_TOKEN } from '../../../core/graph-cloud/kind-palette';
+import { RECORD_KINDS, kindWordKey, type RecordKind } from '../../../core/graph-cloud/record-kinds';
+import { tokenNameOf } from '../../../shared/view-bar/view-bar.styles';
+import type { KindKey, SceneModel, SceneNode } from './er-scene-model';
+
+/** The kind of record each kind box stands for. */
+const KIND_OF_BOX: Readonly<Record<KindKey, RecordKind>> = { facts: 'fact', chrono: 'chrono', files: 'file' };
+
+/** The kind of record a kind box stands for. */
+export const recordKindOfBox = (key: KindKey): RecordKind => KIND_OF_BOX[key];
+
+/** The i18n key of a kind's switch: the entity kind is worded "Types" here (design 8.2), every other kind by its own word. */
+export function switchWordKey(kind: RecordKind): string {
+  return kind === 'entity' ? 'brain.dataModel.category.types' : kindWordKey(kind);
+}
+
+/**
+ * The name of the colour token a kind's switch is drawn in (design 8.2): a kind's own token of the palette (`kind-facts`), and the accent for
+ * the entity kind, which the palette gives no token.
+ */
+export function switchColourOf(kind: RecordKind): string {
+  return tokenNameOf(KIND_TOKEN[RECORD_KINDS.indexOf(kind)] ?? null) ?? 'accent';
+}
 
 /** The kind of record a scene node stands for. */
 export function recordKindOf(node: SceneNode): RecordKind {
-  void node;
-  throw new Error('not built: recordKindOf');
+  return node.kind === 'kind' && node.kindKey ? KIND_OF_BOX[node.kindKey] : 'entity';
 }
 
 /** The scene model without the nodes of the hidden kinds, the pairs touching them and their shelf entries. */
 export function shownScene(scene: SceneModel, hidden: ReadonlySet<RecordKind>): SceneModel {
-  void scene;
-  void hidden;
-  throw new Error('not built: shownScene');
+  if (!hidden.size) return scene;
+  const gone = new Set(scene.nodes.filter((n) => hidden.has(recordKindOf(n))).map((n) => n.id));
+  return {
+    nodes: scene.nodes.filter((n) => !gone.has(n.id)),
+    pairs: scene.pairs.filter((p) => !gone.has(p.a) && !gone.has(p.b)),
+    shelf: scene.shelf.filter((id) => !gone.has(id)),
+  };
 }

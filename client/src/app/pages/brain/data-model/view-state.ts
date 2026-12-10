@@ -18,6 +18,8 @@
  */
 import type { RecordKind } from '../../../core/graph-cloud/record-kinds';
 import type { Selection } from './selection';
+import { recordKindOfBox } from './categories';
+import { KIND_KEYS, kindId } from './er-scene-model';
 
 export interface ViewState {
   readonly hidden: ReadonlySet<RecordKind>;
@@ -51,10 +53,65 @@ export interface ViewCtx {
   readonly kindOfId: (id: string) => RecordKind | null;
 }
 
+/** The opening state as a fresh object, so no caller shares the opening state's set. */
+const opening = (): ViewState => ({ ...INITIAL_VIEW, hidden: new Set<RecordKind>() });
+
+/** The kinds of record a selection's core stands for: a type is an entity, a kind box its kind, a line each of its two ends. */
+function kindsOf(selection: Selection, ctx: ViewCtx): (RecordKind | null)[] {
+  if (selection.kind === 'type') return ['entity'];
+  if (selection.kind === 'record-kind') return [recordKindOfBox(selection.key)];
+  return [ctx.kindOfId(selection.a), ctx.kindOfId(selection.b)];
+}
+
+/**
+ * Whether the shown scene draws what `selection` names: a type drawn as a type, a kind box drawn, or a line between two different drawn boxes.
+ * The B1 guard: everything else (the shelf, a switched-off kind, an unknown id, a line from a box to itself) is never selected.
+ */
+function isDrawn(selection: Selection, ctx: ViewCtx): boolean {
+  if (selection.kind === 'type') return ctx.drawable.has(selection.id) && ctx.kindOfId(selection.id) === 'entity';
+  if (selection.kind === 'record-kind') return ctx.drawable.has(kindId(selection.key));
+  return selection.a !== selection.b && ctx.drawable.has(selection.a) && ctx.drawable.has(selection.b);
+}
+
+/** A hit's id as a selection: a kind box by its key, anything else as a type. */
+function selectionOfHit(id: string, ctx: ViewCtx): Selection {
+  const kind = ctx.kindOfId(id), key = KIND_KEYS.find((k) => recordKindOfBox(k) === kind);
+  return kind !== 'entity' && key && kindId(key) === id ? { kind: 'record-kind', key } : { kind: 'type', id };
+}
+
+/** `selection` if it is still drawn under `hidden`; null when a switched-off kind holds its core. */
+function keptUnder(selection: Selection | null, hidden: ReadonlySet<RecordKind>, ctx: ViewCtx): Selection | null {
+  return selection && kindsOf(selection, ctx).some((k) => k !== null && hidden.has(k)) ? null : selection;
+}
+
 /** The state after `event`. */
 export function viewStep(state: ViewState, event: ViewEvent, ctx: ViewCtx): ViewState {
-  void state;
-  void event;
-  void ctx;
-  throw new Error('not built: viewStep');
+  switch (event.type) {
+    case 'toggle': {
+      const hidden = new Set(state.hidden);
+      if (!hidden.delete(event.kind)) hidden.add(event.kind);
+      return { ...state, hidden, hit: 0, selection: keptUnder(state.selection, hidden, ctx) };
+    }
+    case 'query':
+      return { ...state, query: event.text, hit: 0 };
+    case 'mode':
+      return { ...state, mode: event.mode, hit: 0 };
+    case 'step': {
+      const n = ctx.hits.length;
+      return n ? { ...state, hit: (((state.hit + event.by) % n) + n) % n } : { ...state, hit: 0 };
+    }
+    case 'enter': {
+      const id = ctx.hits[state.hit];
+      return id === undefined ? state : viewStep(state, { type: 'pick', selection: selectionOfHit(id, ctx) }, ctx);
+    }
+    case 'pick':
+      if (event.selection === null) return { ...state, selection: null };
+      return isDrawn(event.selection, ctx) ? { ...state, selection: event.selection } : state;
+    case 'escape':
+      return { ...state, selection: null };
+    case 'reset':
+      return opening();
+    case 'loaded':
+      return event.sameSpace ? { ...state, hit: 0, selection: null } : opening();
+  }
 }
