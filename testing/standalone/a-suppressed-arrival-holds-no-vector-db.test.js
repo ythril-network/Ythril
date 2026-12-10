@@ -89,6 +89,8 @@ const LOCAL_VALUES = {
 const heldBy = (fam, field) => !(field in WRITE_GUARDS) || fam.collection === 'edges';
 /** The table's guards (read from the module in `before`), and each one's value on one stored edge: the key of its own ends. */
 let WRITE_GUARDS = {};
+/** Whether two guard values are one guard (`sameGuard`, read from the module in `before`): a value may be a string or an array of strings. */
+let sameGuard;
 const guardsOf = (doc) => Object.fromEntries(Object.entries(WRITE_GUARDS).map(([f, g]) => [f, g.keyOf(doc)]).filter(([, v]) => v !== undefined));
 /** What a stored copy holds of one local-only field, the guards included. */
 const localValueOf = (stored, f) => (f in WRITE_GUARDS ? stored[f] : LOCAL_VALUES[f]);
@@ -169,7 +171,7 @@ describe('a suppressed arrival holds no vector (Q-230)', { skip }, () => {
     LANDED = localOnly.isLandingStamped;
     CONVERTED = localOnly.CONVERTED_FIELDS;
     GUARD_FIELDS = localOnly.WRITE_GUARD_FIELDS;
-    ({ WRITE_GUARDS } = await import('../../server/dist/brain/guard-names-its-edge.js'));
+    ({ WRITE_GUARDS, sameGuard } = await import('../../server/dist/brain/guard-names-its-edge.js'));
   });
   after(async () => { await door?.close(); });
 
@@ -178,6 +180,7 @@ describe('a suppressed arrival holds no vector (Q-230)', { skip }, () => {
     assert.ok(embeddable().some(f => f.recordType === 'file'), 'file metadata is not among the embeddable families');
     assert.deepEqual([...LOCAL_ONLY].filter(f => !(f in LOCAL_VALUES) && !(f in (WRITE_GUARDS ?? {}))), [], 'a local-only field with no fixture goes unchecked');
     assert.deepEqual(Object.keys(WRITE_GUARDS ?? {}).sort(), [...GUARD_FIELDS].sort(), 'the guard table is not the guard class: a guard would be seeded by nothing');
+    assert.equal(typeof sameGuard, 'function', 'guard-names-its-edge exports no sameGuard: an array guard (Q-1067) would be compared with !==, and two reads of one array differ');
     assert.ok(DERIVED.every(f => LOCAL_ONLY.has(f)), 'the derived embed fields are no longer local-only');
   });
 
@@ -204,7 +207,10 @@ describe('a suppressed arrival holds no vector (Q-230)', { skip }, () => {
             if (heldBy(fam, guard)) {
               const expected = via === 'import' ? undefined : stored[guard];
               if (via !== 'import' && expected === undefined) wrong.push(`${fam.key}: fixture check — the stored edge was seeded without ${guard}`);
-              if (after[guard] !== expected) wrong.push(`${fam.key}: the write guard ${guard} is ${JSON.stringify(after[guard])}, expected ${JSON.stringify(expected)}`);
+              // Through the table's `sameGuard`, never `!==`: a guard value may be an array (the both-ends guard, Q-1067), and two reads of one
+              // stored array are two objects.
+              const held = expected === undefined ? !(guard in after) : sameGuard(after[guard], expected);
+              if (!held) wrong.push(`${fam.key}: the write guard ${guard} is ${JSON.stringify(after[guard])}, expected ${JSON.stringify(expected)}`);
             } else if (guard in after) wrong.push(`${fam.key}: carries the write guard ${guard}, which only an edge has`);
           }
           if (fam.key === 'filemeta') {
