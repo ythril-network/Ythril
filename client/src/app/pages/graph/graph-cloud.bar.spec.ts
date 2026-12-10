@@ -13,6 +13,7 @@ import { TestBed } from '@angular/core/testing';
 import { TranslocoService } from '@jsverse/transloco';
 import { el, mount, reducedMotion, settle, urlOf, type Page } from './graph-cloud.harness.fixture';
 import { kindsAnswer, type KindRow } from './graph-cloud-kinds.fixture';
+import { declaredText } from './declared-style.fixture';
 
 const ROWS: readonly KindRow[] = [
   { id: 'hub', name: 'Hub', kind: 'entity', type: 'person', at: [0, 0, 0] },
@@ -56,6 +57,21 @@ describe('the Graph tab\'s bar order and icon tools (D1)', () => {
       expect(button?.querySelector('svg')?.getAttribute('aria-hidden'), `${cls}: the icon is hidden from a screen reader`).toBe('true');
       expect(button?.textContent?.trim(), `${cls}: no visible word`).toBe('');
     }
+  });
+
+  it('folds the kind pills behind the tools button on a phone with the other controls, and a press in them closes the fold', async () => {
+    const p = await kindsPage();
+    const kinds = el(p).querySelector('.cloud-kinds') as HTMLElement;
+    const toggle = el(p).querySelector('button.cloud-tools-toggle') as HTMLButtonElement;
+    expect(kinds.classList.contains('open'), 'closed with the fold').toBe(false);
+    expect(declaredText('.cloud-kinds', 'max-width: 700px'), 'hidden on a phone').toMatch(/display:\s*none/);
+    expect(declaredText('.cloud-kinds.open', 'max-width: 700px'), 'shown there when the fold is open').toMatch(/display:\s*flex/);
+    toggle.click();
+    p.fixture.detectChanges();
+    expect(kinds.classList.contains('open'), 'opens with the fold').toBe(true);
+    (kinds.querySelector('button') as HTMLButtonElement).click();
+    p.fixture.detectChanges();
+    expect(kinds.classList.contains('open'), 'a kind pressed closes the fold, as any control of it does').toBe(false);
   });
 
   it('keeps the other pills as words', async () => {

@@ -50,8 +50,8 @@ const MIN_TAB_HEIGHT = 320;
       <span vbTools class="dm-tools-row">
         @if (hasBoxes()) {
           <span class="dm-tools">
-            <app-view-bar-pill class="dm-reset" [label]="'viewBar.resetView' | transloco" [hint]="'brain.dataModel.resetViewHint' | transloco" (press)="scene()?.resetView()" />
-            <app-view-bar-pill class="dm-fit" [label]="'viewBar.zoomToFit' | transloco" [hint]="'brain.dataModel.zoomToFitHint' | transloco" (press)="scene()?.zoomToFit()" />
+            <app-view-bar-pill class="dm-reset" icon="reset" [label]="'viewBar.resetView' | transloco" [hint]="'brain.dataModel.resetViewHint' | transloco" (press)="scene()?.resetView()" />
+            <app-view-bar-pill class="dm-fit" icon="fit" [label]="'viewBar.zoomToFit' | transloco" [hint]="'brain.dataModel.zoomToFitHint' | transloco" (press)="scene()?.zoomToFit()" />
           </span>
         }
         <app-help-toggle label="brain.dataModel.helpToggle">

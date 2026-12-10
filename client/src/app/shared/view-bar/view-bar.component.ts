@@ -7,13 +7,21 @@ import { ChangeDetectionStrategy, Component, Directive, contentChild } from '@an
 @Directive({ selector: '[vbSwitches]', standalone: true })
 export class ViewBarSwitchesSlotDirective {}
 
+/**
+ * Marks the content a host puts left of the search (`<span vbKinds>`; bundle-443, D1: the Graph tab's kind pills, as in mockup r2): the frame
+ * asks whether it is there, and only then gives the row a column for it. A host fills this or the switches slot, never both.
+ */
+@Directive({ selector: '[vbKinds]', standalone: true })
+export class ViewBarKindsSlotDirective {}
+
 /** The least height of the bar, in px: one row of 24 px pills with its padding. A host that lays a stage out under the bar reads this. */
 export const VIEW_BAR_MIN_HEIGHT = 44;
 
 /**
  * The shared view bar's frame (bundle-441, design 4.1; r2's `.bar#sq-bar`): the bar over the Graph tab's cloud and the Data model tab's scene.
  * It owns the layout only, in three slots filled by content projection: `[vbSwitches]` at the left, `[vbSearch]` and `[vbTools]` at the
- * right, where the help "?" ends the row.
+ * right, where the help "?" ends the row. The Graph tab's kind pills fill a fourth, `[vbKinds]`, left of the search (a projected node that is its own
+ * grid cell, so a host may hide it whole; it never shares the bar with the switches slot).
  *
  * - With its switches slot filled the grid is `1fr | search | 1fr`, so the search sits in the middle (vet g1, challenge F5); with it empty
  *   (the Graph tab) the search sits left in a column of at most 240 px and the tools keep every other pixel of the row (`minmax(0, 1fr)`), wrapping
@@ -27,7 +35,7 @@ export const VIEW_BAR_MIN_HEIGHT = 44;
   selector: 'app-view-bar',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '[class.vb-centred]': '!!switches()' },
+  host: { '[class.vb-centred]': '!!switches()', '[class.vb-has-kinds]': '!!kinds()' },
   styles: [`
     :host {
       position: relative;
@@ -43,12 +51,22 @@ export const VIEW_BAR_MIN_HEIGHT = 44;
       border-bottom: 1px solid var(--border-muted);
     }
     :host(.vb-centred) { grid-template-columns: minmax(0, 1fr) minmax(180px, 320px) minmax(0, 1fr); }
+    /*
+     * the kind pills left of the search (bundle-443, D1; mockup r2): one row when it fits. A flex row, so the search gives up width (down to 100 px)
+     * before the tools drop to a second line; the tools take the width they need, the search at most 240 px of what is left.
+     */
+    @media (min-width: 1100px) {
+      :host(.vb-has-kinds) { display: flex; flex-wrap: wrap; }
+      :host(.vb-has-kinds) { column-gap: 8px; }
+      :host(.vb-has-kinds) .vb-search { flex: 1 1 100px; max-width: 240px; }
+      :host(.vb-has-kinds) .vb-tools { flex: 1 1 auto; }
+    }
     .vb-switches, .vb-search, .vb-tools { min-width: 0; }
     .vb-tools { display: flex; justify-content: flex-end; }
     .vb-search:empty { display: none; }
     :host(:not(.vb-centred)) .vb-search:empty + .vb-tools { grid-column: 1 / -1; }
     @media (max-width: 1099px) {
-      :host, :host(.vb-centred) { grid-template-columns: minmax(0, 1fr); }
+      :host, :host(.vb-centred), :host(.vb-has-kinds) { grid-template-columns: minmax(0, 1fr); }
       .vb-search { grid-row: 1; justify-self: center; width: min(360px, 100%); }
       .vb-switches { grid-row: 2; justify-self: center; }
       .vb-tools { grid-row: 3; justify-content: center; }
@@ -57,10 +75,12 @@ export const VIEW_BAR_MIN_HEIGHT = 44;
   `],
   template: `
     @if (switches()) { <div class="vb-switches"><ng-content select="[vbSwitches]" /></div> }
+    <ng-content select="[vbKinds]" />
     <div class="vb-search"><ng-content select="[vbSearch]" /></div>
     <div class="vb-tools"><ng-content select="[vbTools]" /></div>
   `,
 })
 export class ViewBarComponent {
   protected readonly switches = contentChild(ViewBarSwitchesSlotDirective);
+  protected readonly kinds = contentChild(ViewBarKindsSlotDirective);
 }
