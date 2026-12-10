@@ -106,7 +106,7 @@ export function writeBodyOfToolCall(args: Readonly<Record<string, unknown>>, ope
 }
 
 /** One memoised derivation: the set, its sorted spelling and the sentence that says it, so none of them is rebuilt per request. */
-interface Accepted { keys: ReadonlySet<string>; sorted: readonly string[]; sentence: string }
+export interface Accepted { keys: ReadonlySet<string>; sorted: readonly string[]; sentence: string }
 const derived = new Map<string, Accepted>();
 
 /**
@@ -173,6 +173,36 @@ function derive(operation: string, collection: string | undefined): Accepted {
   return { keys, sorted, sentence: acceptedKeysSentence(sorted) };
 }
 
+const derivedNested = new Map<string, Accepted | null>();
+
+/**
+ * What an EDGE NESTED in a bulk item's `edges[]` takes: the properties of `edges.items` in the item schema `save_bulk` publishes for
+ * `collection` (that schema is built from `edgeInputSchema`, the same list a single-record tool publishes), or `null` when this
+ * collection's items carry no `edges` at all (a top-level edge is an item of its own, judged by its own collection's keys). Derived from
+ * the schema, never written again here, so the keys REST judges and the keys the tool publishes are one list. **Throws** for a collection
+ * `save_bulk` does not take and for a nested-edge schema that declares nothing: an empty set judges every key unknown.
+ */
+function deriveNestedEdgeKeys(collection: string): Accepted | null {
+  const tool = judgedTool(toolOfJudgedOperation('bulk.write')!);
+  if (!tool) throw new Error(`operation 'bulk.write' is paired to a tool that is not registered`);
+  const known = bulkCollections(tool);
+  if (!known.includes(collection)) throw new Error(`bulk.write is judged per item: name one of its collections (${known.join(', ')})`);
+  const props = tool.inputSchema({} as ToolSchemas).properties as Record<string, { items: { properties: Record<string, { items?: { properties?: Record<string, unknown> } }> } }>;
+  const nested = props[collection]!.items.properties['edges']?.items?.properties;
+  if (nested === undefined) return null;
+  const names = Object.keys(nested);
+  if (names.length === 0) throw new Error(`save_bulk declares an empty edge on ${collection}: nested edges would be judged against nothing`);
+  const sorted = [...names].sort();
+  return { keys: new Set(names), sorted, sentence: acceptedKeysSentence(sorted) };
+}
+
+/** See {@link deriveNestedEdgeKeys}; memoised, and forced once at boot by {@link warmAcceptedWriteKeys}. */
+export function acceptedNestedEdgeKeys(collection: string): Accepted | null {
+  let hit = derivedNested.get(collection);
+  if (hit === undefined) { hit = deriveNestedEdgeKeys(collection); derivedNested.set(collection, hit); }
+  return hit;
+}
+
 function acceptedOf(operation: string, collection?: string): Accepted {
   const id = collection === undefined ? operation : `${operation}\u0000${collection}`;
   let hit = derived.get(id);
@@ -202,7 +232,7 @@ export function warmAcceptedWriteKeys(): void {
       if (!tool) throw new Error(`operation '${operation}' is paired to a tool that is not registered`);
       const collections = bulkCollections(tool);
       if (collections.length === 0) throw new Error('save_bulk declares no collection of items: bulk items would be judged against nothing');
-      for (const collection of collections) acceptedOf(operation, collection);
+      for (const collection of collections) { acceptedOf(operation, collection); acceptedNestedEdgeKeys(collection); }
     } else {
       acceptedOf(operation);
     }
