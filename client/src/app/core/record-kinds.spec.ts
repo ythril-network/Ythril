@@ -9,7 +9,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { RECORD_KINDS, kindWordKey } from './record-kinds';
+import { RECORD_KINDS, kindWordKey } from './graph-cloud/record-kinds';
 import { relationEndKind } from './record-relations';
 
 /** The i18n files, flat `key: text` objects, read relative to the working directory `client/` as `graph-cloud-palette.spec.ts` reads `styles.scss`. */
