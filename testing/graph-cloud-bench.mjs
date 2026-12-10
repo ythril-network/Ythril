@@ -141,14 +141,22 @@ async function ensureSpace(space, count, seed) {
   }
   const made = await api('POST', '/api/spaces', { id: space, label: space });
   if (made.status !== 201) throw new Unmeasured(`creating ${space}: ${made.status} ${made.text.slice(0, 300)}`);
-  // The space embeds nothing. An edge written in its record's own `edges` takes no suppressEmbeddings of its own, so without this the first
-  // run queued 192,000 edge embeddings, and the embedding worker loaded the instance through every measurement after the seed.
-  const quiet = await api('PATCH', `/api/spaces/${encodeURIComponent(space)}`, { meta: { suppressEmbeddings: true } });
-  if (quiet.status !== 200) throw new Unmeasured(`suppressing embeddings on ${space}: ${quiet.status} ${quiet.text.slice(0, 300)}`);
-  console.error(`bench: seeding ${space} with ${count} records`);
-  await seed();
-  const n = (await cloudOf(space)).body?.ids?.length;
-  if (n !== count) throw new Unmeasured(`${space} holds ${n} records after seeding, not ${count}`);
+  try {
+    // The space embeds nothing. An edge written in its record's own `edges` takes no suppressEmbeddings of its own, so without this the first
+    // run queued 192,000 edge embeddings, and the embedding worker loaded the instance through every measurement after the seed.
+    const quiet = await api('PATCH', `/api/spaces/${encodeURIComponent(space)}`, { meta: { suppressEmbeddings: true } });
+    if (quiet.status !== 200) throw new Unmeasured(`suppressing embeddings on ${space}: ${quiet.status} ${quiet.text.slice(0, 300)}`);
+    console.error(`bench: seeding ${space} with ${count} records`);
+    await seed();
+    const n = (await cloudOf(space)).body?.ids?.length;
+    if (n !== count) throw new Unmeasured(`${space} holds ${n} records after seeding, not ${count}`);
+  } catch (err) {
+    // A space this run made and could not fill is removed: left behind, it refuses every later run "exists with 0 records" (bundle-452,
+    // when the fixture was not beside the bench). Only a space made here is removed, and only on the scratch base checked above.
+    const gone = await api('DELETE', `/api/spaces/${encodeURIComponent(space)}`, { confirm: true });
+    if (gone.status !== 204) console.error(`bench: could not remove the half-seeded ${space} (${gone.status}): remove it by hand`);
+    throw err;
+  }
 }
 
 /** The y-flows export the cloud specs use: every record, then every edge between them. */
