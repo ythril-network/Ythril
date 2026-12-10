@@ -8,7 +8,7 @@ import type { SpaceMeta } from '../config/types.js';
 import type { SchemaViolation } from './schema-validation.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { edgeCardinalityOf, endCountsOf, type SubjectEdge } from '../brain/functional-subject.js';
-import { GUARD_FIELDS, guardFieldNamesItsEdge, type GuardField } from '../brain/guard-names-its-edge.js';
+import { GUARD_FIELDS, guardFieldNamesItsEdge, guardKeys, type GuardField } from '../brain/guard-names-its-edge.js';
 import { identityOfPage } from '../brain/write-plan/identity-checks.js';
 
 /** One stored edge, as much of it as validation reads. */
@@ -57,14 +57,15 @@ export const STORED_EDGE_PROJECTION: Readonly<Record<string, 1>> = {
 };
 
 /**
- * Does this edge hold a write guard it should not? Each guard is the function of its row its table row says, or absent, so one that holds any
- * value (a string, the both-ends guard's array, Q-1067, or a hand edit) and is anything else is a PHANTOM: it holds a unique slot for a
+ * Does this edge hold a write guard it should not? Each guard is the function of its row its table row says, or absent, so one that holds a key
+ * (`guardKeys`: a string, or the both-ends guard's array of strings, Q-1067) and is anything else is a PHANTOM: it holds a unique slot for a
  * relationship that is not there. Every guard is judged (an inverse-functional phantom as a functional one); the edge is listed once. Reported
  * as its own list and never as a schema violation — the schema did not break, an index entry outlived its edge — so `violations` means what it
- * meant before the guards existed. A cleared guard (absent, or a stored `null`) holds nothing and is not judged.
+ * meant before the guards existed. A value that holds no key (absent, a stored `null`, `[]`, an array of a non-string) holds no slot of the
+ * index (its partial filter) and nothing clears it, so it is not listed.
  */
 function staleGuardOf(e: StoredEdge): StaleGuard | null {
-  const phantom = GUARD_FIELDS.some(f => e[f] !== undefined && e[f] !== null && !guardFieldNamesItsEdge(f, e));
+  const phantom = GUARD_FIELDS.some(f => guardKeys(e[f]).length > 0 && !guardFieldNamesItsEdge(f, e));
   return phantom ? { _id: String(e._id), label: typeof e.label === 'string' ? e.label : '' } : null;
 }
 
