@@ -77,8 +77,11 @@ const SUBJECT_MAX_CHARS = 39;
  * archives every 6.x section and brings it back to 140 000.
  * Raised again, from 156 000, by the owner on 2026-12-04 ("raise until 7.0 cut"): main stood 2 bytes under it. The same cut
  * brings it back to 140 000.
+ * Raised again, from 162 000, under the same "raise until 7.0 cut" (2026-12-10): main stood 5 bytes under it, so each
+ * bundle with a line had to shorten older lines it did not write, and twice that day the shortening lost their meaning.
+ * The same cut brings it back to 140 000.
  */
-const FILE_MAX_BYTES = 162000;
+const FILE_MAX_BYTES = 168000;
 
 /** The table a release's breaking changes go in. */
 const TABLE_HEADER = '| Changes on upgrade | Action |';
