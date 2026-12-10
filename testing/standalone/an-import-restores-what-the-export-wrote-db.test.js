@@ -112,6 +112,7 @@ const SEED_BY_TYPE = {
   true: () => true,
   'number[]': () => [0.25, 0.5],
   'string[]': () => ['seeded-tag'],
+  'readonly string[]': () => ['seeded-key'],
   'string | null': (c, f) => `${c}.${f} seeded`,
   Date: () => new Date('2028-02-02T00:00:00.000Z'),
   AuthorRef: () => ({ ...author }),
