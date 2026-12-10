@@ -304,7 +304,7 @@ const V4B = '8f14e45f-ceea-467f-a0e6-1e6f3c2b1a77';
 const REACH = ['b128-a', 'b128-b'];
 const WHEN = '2026-01-01T00:00:00.000Z';
 /**
- * The smallest valid arguments of each paired write tool, and one nested value that must stay refused. A fixture table is a fixture:
+ * The smallest valid arguments of each paired write tool, and one nested value with an unknown key per closed nested argument. A fixture table is a fixture:
  * the SUBJECTS are derived, and a subject with no row here FAILS (it does not skip), so a tool paired next month is asked the day it is.
  * `nested` is keyed by the top-level argument that holds a closed nested object; the gate derives which arguments those are.
  */
@@ -391,7 +391,12 @@ describe('the tolerant argument validator and the sentence every paired write to
     assert.deepEqual(refused, [], 'the tolerant variant refused a top-level unknown argument');
   });
 
-  it('the tolerant variant still refuses a nested unknown key, on every closed nested argument of every subject', () => {
+  // b451 (6dba82a19) opened the objects of `edges` in the tolerant variant: the judge answers an inline edge's unknown key as it answers
+  // the record's own, warned about in a warn space and refused in a refuse one, as REST does. Every other closed nested argument stays
+  // refused, and an edge's declared keys stay type-checked.
+  const OPENED_BY_THE_JUDGE = new Set(['edges']);
+
+  it('the tolerant variant still refuses a nested unknown key on every closed nested argument the judge does not answer, and lets an inline edge\'s through to it', () => {
     const v = va.validatorFor(REACH);
     const problems = [];
     for (const n of subjects.filter(n => FIXTURES[n])) {
@@ -400,11 +405,24 @@ describe('the tolerant argument validator and the sentence every paired write to
       const given = Object.keys(FIXTURES[n].nested).sort();
       if (JSON.stringify(derived) !== JSON.stringify(given)) problems.push(`${n}: the schema closes ${JSON.stringify(derived)} and the fixture covers ${JSON.stringify(given)}`);
       for (const [arg, value] of Object.entries(FIXTURES[n].nested)) {
+        const args = { ...minimal(n), zz: 1, [arg]: value };
+        const strict = String(v.validate(tool(n), args));
+        if (!strict.includes(`/${arg}`) || !strict.includes("unexpected property 'zz'")) {
+          problems.push(`${n}.${arg}: the strict validator no longer refuses the NESTED zz (the advertised contract changed), got ${JSON.stringify(strict)}`);
+        }
+        const answer = v.validate(tool(n), args, { tolerateTopLevel: true });
+        if (OPENED_BY_THE_JUDGE.has(arg)) {
+          if (answer !== null) problems.push(`${n}.${arg}: expected the tolerant variant to pass the nested zz to the judge, got ${JSON.stringify(answer)}`);
+          const mistyped = [{ ...value[0], label: 5 }];
+          const typed = String(v.validate(tool(n), { ...minimal(n), [arg]: mistyped }, { tolerateTopLevel: true }));
+          if (!typed.includes(`/${arg}`)) problems.push(`${n}.${arg}: a declared key of the wrong type passes the tolerant variant, got ${JSON.stringify(typed)}`);
+          continue;
+        }
         // A top-level zz beside the nested one: only the nested one may be refused, so the answer is about the nested key and the
-        // tolerant variant is in force. (The strict validator would name BOTH.)
-        const answer = String(v.validate(tool(n), { ...minimal(n), zz: 1, [arg]: value }, { tolerateTopLevel: true }));
-        if (!answer.includes(`/${arg}`) || !answer.includes("unexpected property 'zz'") || answer.includes("(arguments): unexpected property 'zz'")) {
-          problems.push(`${n}.${arg}: expected a refusal of the NESTED zz alone, got ${JSON.stringify(answer)}`);
+        // tolerant variant is in force. (The strict validator names BOTH.)
+        const said = String(answer);
+        if (!said.includes(`/${arg}`) || !said.includes("unexpected property 'zz'") || said.includes("(arguments): unexpected property 'zz'")) {
+          problems.push(`${n}.${arg}: expected a refusal of the NESTED zz alone, got ${JSON.stringify(said)}`);
         }
       }
     }
