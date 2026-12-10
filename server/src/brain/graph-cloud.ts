@@ -62,7 +62,9 @@
  *   (260,100 records on a one-CPU database) answers what was read, as a cut: the pages that came back are shown, the page the store stopped
  *   (`MaxTimeMSExpired`) or the clock cut off is not, the lines are not read, and the totals are the counts taken before the first row.
  *   The lines the stopped read did not reach are counted under a short grace of their own ({@link STOPPED_COUNT_MS}); a count that runs
- *   out too leaves them out of the total. A deadline that passes during the counts leaves no total to say what was cut, so it is still
+ *   out too leaves them out of the total, and so does the count of a read the line ceiling stopped late in its deadline: both answer the cut,
+ *   never a refusal, and a read the deadline stopped is a cut even when its figures show none, and is kept under no revision
+ *   ({@link cutByDeadline}). A deadline that passes during the counts leaves no total to say what was cut, so it is still
  *   refused (the store's `MaxTimeMSExpired`, `503`).
  * - **A forced read that takes the instance down.** `all=1` raises the ceilings to {@link GRAPH_CLOUD_ALL_MAX_RECORDS} and
  *   {@link GRAPH_CLOUD_ALL_MAX_EDGES} under a longer deadline, bounds the names together ({@link GRAPH_CLOUD_ALL_MAX_NAME_CHARS}), and runs
@@ -450,7 +452,7 @@ export async function readGraphCloudKinds(space: string, members: readonly strin
   const laid = layOutRecords(members, buckets);
   const ends = endResolver(read, buckets, laid.indexOf);
   const lines = await readLines(read, ends, maxLines);
-  const linesUnread = lines.stoppedEarly ? await countUnreadLines(read, lines.readDrawable) : 0;
+  const { unread: linesUnread, counted } = lines.stoppedEarly ? await countUnreadLines(read, lines.readDrawable) : { unread: 0, counted: true };
   const answer: GraphCloud = {
     space, revision, members: [...members], memberRecords: laid.memberRecords,
     ids: laid.ids, names: laid.names, types: laid.types, type: laid.type, labels: lines.labels, edges: lines.edges, edgeLabel: lines.edgeLabel,
@@ -460,8 +462,10 @@ export async function readGraphCloudKinds(space: string, members: readonly strin
   const records = { shown: laid.ids.length, total: byKind.reduce((n, b) => n + b.total, 0), byKind };
   const shownLines = lines.edgeLabel.length + lines.linkLabel.length;
   const linesFigures = { shown: shownLines, total: shownLines + lines.cut + linesUnread };
-  const cutSomething = records.shown < records.total || linesFigures.shown < linesFigures.total;
+  // A read the deadline stopped, or whose unread lines could not be counted, is a cut even when no figure shows one: it never reads as the whole space.
+  const cutSomething = records.shown < records.total || linesFigures.shown < linesFigures.total || read.deadlinePassed || !counted;
   if (cutSomething) answer.cut = { records, edges: linesFigures };
+  if (read.deadlinePassed) stoppedByDeadline.add(answer);
   if (cutSomething || all) {
     // One line per cut or forced read, for the operator: counts and time, never a name.
     log.info(`graph cloud: ${peerText(space)} ${all ? 'all=1 ' : ''}records ${records.shown} of ${records.total}, lines ${linesFigures.shown} of ${linesFigures.total}, ${Date.now() - startedAt} ms`);
@@ -670,23 +674,37 @@ async function readLines(read: KindsRead, ends: EndResolver, maxLines: number): 
  * are of a kind this caller reads are counted (a link from a file the caller may not read is no line of this cloud), as the rows read are
  * (`readDrawable` of them were).
  *
- * A read the deadline stopped has spent its deadline, so it counts under {@link STOPPED_COUNT_MS} from now; a count the store stops then
- * leaves the lines it did not reach out of the total (0 here), and the answer is still the cut, never a refusal.
+ * A read that stopped early has little or none of its deadline left, so its count runs under what is left of it or {@link STOPPED_COUNT_MS}
+ * from now, whichever is more. A count the store stops anyway leaves the lines it did not reach out of the total (`unread` 0, `counted`
+ * false) and the answer is still the cut, never a refusal: the read has all it could read, and a count that cannot be taken is no reason to
+ * hold it back. `counted` says the figure is not known, so the answer says it is a cut even when no figure shows one.
  */
-async function countUnreadLines(read: KindsRead, readDrawable: number): Promise<number> {
+async function countUnreadLines(read: KindsRead, readDrawable: number): Promise<{ unread: number; counted: boolean }> {
   // a client that has gone has the counts of every member and part not asked
   read.signal?.throwIfAborted();
-  const [startedAt, budgetMs] = read.deadlinePassed ? [Date.now(), STOPPED_COUNT_MS] : [read.startedAt, read.budgetMs];
+  const left = read.deadlinePassed ? 0 : read.budgetMs - (Date.now() - read.startedAt);
+  const [startedAt, budgetMs] = left >= STOPPED_COUNT_MS ? [read.startedAt, read.budgetMs] : [Date.now(), STOPPED_COUNT_MS];
   try {
     const held = await Promise.all(read.members.flatMap((member) => (['edges', 'links'] as const).map(async (part) => {
       const drawable = drawableLines(part, REF_KINDS.filter((kind) => read.reads(member, kind)));
       return drawable === null ? 0 : await countRows(spaceCollection(member, part), part, member, startedAt, budgetMs, drawable);
     })));
-    return Math.max(0, held.reduce((a, b) => a + b, 0) - readDrawable);
+    return { unread: Math.max(0, held.reduce((a, b) => a + b, 0) - readDrawable), counted: true };
   } catch (err) {
-    if (read.deadlinePassed && isMaxTimeExpired(err)) return 0;
+    if (isMaxTimeExpired(err)) return { unread: 0, counted: false };
     throw err;
   }
+}
+
+/** The answers a read's deadline stopped, which the route reads (`cutByDeadline`) and the wire does not carry. */
+const stoppedByDeadline = new WeakSet<GraphCloud>();
+
+/**
+ * Whether the deadline stopped the read that gave `cloud`: what it shows is what that moment's load let the store give, so the route keeps it
+ * under no revision (a revision would have the next read of the same space answered `304` with this partial cloud until a write).
+ */
+export function cutByDeadline(cloud: GraphCloud): boolean {
+  return stoppedByDeadline.has(cloud);
 }
 
 /** How many records of each kind are shown and how many there are, over the members. */

@@ -743,6 +743,9 @@ at a time and the instance two: another is answered `503` with `Retry-After` (se
 A read stopped by its deadline (10 seconds, 60 with `all=1`) while it reads records or lines answers what it read, as a cut: `cut` holds the totals counted before
 the first record was read, and the lines it did not reach are counted in `cut.edges` when the store can count them in a few seconds more. A deadline that passes
 while the records are still being counted leaves no total to say what was cut, so that read is answered `503` as any read the store cannot finish.
+A read the deadline stopped always carries `cut`, even when the count of the lines it did not reach could not finish (those lines are then left out of `cut.edges.total`),
+and is answered `Cache-Control: no-store` with no revision `ETag`: what it shows depends on the load of that moment, so it is never kept under a revision. The same count
+of a read the line ceiling stopped, when it cannot finish, leaves its lines out of `cut.edges.total` and is answered `200` with `cut`, never `503`.
 
 ---
 
