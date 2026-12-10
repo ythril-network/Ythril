@@ -58,6 +58,12 @@
  *   record quota is decided before a row is read, from a count per kind per member, entities first, then facts, chrono, files, each kind's
  *   quota spread over the members in order. Edges and links are kept only between shown records, edges before links, up to the line ceiling;
  *   the rest are counted in `cut.edges`. `edgesLeftOut` keeps its meaning: an end the cloud never draws (no such record, or a kind not read).
+ * - **A read the deadline stops, answered as a refusal.** A space big enough for a slow store to run the deadline out while the rows are read
+ *   (260,100 records on a one-CPU database) answers what was read, as a cut: the pages that came back are shown, the page the store stopped
+ *   (`MaxTimeMSExpired`) or the clock cut off is not, the lines are not read, and the totals are the counts taken before the first row.
+ *   The lines the stopped read did not reach are counted under a short grace of their own ({@link STOPPED_COUNT_MS}); a count that runs
+ *   out too leaves them out of the total. A deadline that passes during the counts leaves no total to say what was cut, so it is still
+ *   refused (the store's `MaxTimeMSExpired`, `503`).
  * - **A forced read that takes the instance down.** `all=1` raises the ceilings to {@link GRAPH_CLOUD_ALL_MAX_RECORDS} and
  *   {@link GRAPH_CLOUD_ALL_MAX_EDGES} under a longer deadline, bounds the names together ({@link GRAPH_CLOUD_ALL_MAX_NAME_CHARS}), and runs
  *   in the `graph_cloud_all` slot family (`util/slots.ts`), which the route takes; a read stops at its next page once its client has gone.
@@ -70,7 +76,8 @@ import { lowestOpenPosition } from '../util/position-clock.js';
 import { recordPositions } from '../sync/record-position-stream.js';
 import { remainingMs } from './query.js';
 import { codePointCount } from '../util/code-points.js';
-import { idKeysetPage } from '../db/id-keyset-page.js';
+import { idKeysetPage, type IdPage } from '../db/id-keyset-page.js';
+import { isMaxTimeExpired } from '../db/max-time.js';
 import { edgeEndpointKind, collectionForRefKind, collectionForStoredKind, type RefKind } from './entity-refs.js';
 import { resolvePredicate } from './list-decorations.js';
 import { asFilter } from '../db/mongo.js';
@@ -101,6 +108,8 @@ export const GRAPH_CLOUD_ALL_MAX_RECORDS = 1_000_000;
 export const GRAPH_CLOUD_ALL_MAX_EDGES = 2_000_000;
 export const GRAPH_CLOUD_ALL_READ_MS = 60_000;
 export const GRAPH_CLOUD_ALL_MAX_NAME_CHARS = 48_000_000;
+/** What a `kinds=all` read stopped by its deadline is given, in addition, to count the lines it did not reach: the totals of its cut. */
+const STOPPED_COUNT_MS = 5_000;
 /** `all=1` reads at once on the instance: the slot family's budget, one per caller (`util/slots.ts`). */
 export const GRAPH_CLOUD_ALL_CONCURRENT = SLOT_FAMILIES.graph_cloud_all.instance;
 /**
@@ -133,6 +142,12 @@ export function setGraphCloudCeilingsForTest(
     allEdges: lowered?.allEdges ?? GRAPH_CLOUD_ALL_MAX_EDGES,
     allNameChars: lowered?.allNameChars ?? GRAPH_CLOUD_ALL_MAX_NAME_CHARS,
   };
+}
+
+/** The deadlines a read holds: the plain one's and `all=1`'s; a test lowers them (`setGraphCloudDeadlinesForTest`) so a read the deadline stops needs no big space. */
+let deadlines = { readMs: READ_MS, allReadMs: GRAPH_CLOUD_ALL_READ_MS };
+export function setGraphCloudDeadlinesForTest(lowered: { readMs?: number; allReadMs?: number } | undefined): void {
+  deadlines = { readMs: lowered?.readMs ?? READ_MS, allReadMs: lowered?.allReadMs ?? GRAPH_CLOUD_ALL_READ_MS };
 }
 
 /** What a cut shows of a total. */
@@ -211,7 +226,7 @@ const FILES_NOT_READ = '-';
  */
 export async function graphCloudRevision(members: readonly string[], startedAt: number = Date.now(), options: RevisionOptions = {}): Promise<string | null> {
   const partsRead = options.kinds ? KINDS_REVISION_PARTS : PLAIN_REVISION_PARTS;
-  const budgetMs = options.budgetMs ?? READ_MS;
+  const budgetMs = options.budgetMs ?? deadlines.readMs;
   const { signal } = options;
   const parts = await Promise.all(members.map(async (member) => {
     const each = await Promise.all(partsRead.map(async (part) => {
@@ -252,18 +267,30 @@ function rowPredicate(part: SpacePart, member: string): Record<string, unknown> 
  * (`idKeysetPage`: the sort, the cursor and the end on a short page), over the predicate the filter door reads `kind` with for an empty
  * filter, at most `limit` of them, every page under what is left of one deadline from `startedAt`. The caller takes a row at a time, so
  * no more than a page of documents is held beside the tables it builds.
+ *
+ * Where the deadline passes the read throws the store's `MaxTimeMSExpired`, unless the caller gave `onDeadline`: then the rows of the pages
+ * already read stay the caller's, the read ends at the page the clock or the store stopped (that page is lost whole: the store answers no
+ * partial page past its deadline), and `onDeadline` is told once.
  */
 async function* readRows(
   stored: string, kind: SpacePart, member: string, projection: Readonly<Record<string, 1 | object>>, limit: number, startedAt: number,
-  how: { budgetMs?: number; signal?: AbortSignal | undefined } = {},
+  how: { budgetMs?: number; signal?: AbortSignal | undefined; onDeadline?: () => void } = {},
 ): AsyncGenerator<PagedRow> {
   const filter = rowPredicate(kind, member);
+  const budgetMs = how.budgetMs ?? deadlines.readMs;
   let after: string | undefined;
   for (let left = limit; left > 0;) {
     // A read whose client has gone asks the store nothing more.
     how.signal?.throwIfAborted();
+    if (how.onDeadline && Date.now() - startedAt >= budgetMs) { how.onDeadline(); return; }
     const size = Math.min(PAGE_ROWS, left);
-    const page = await idKeysetPage<PagedRow>({ collection: stored, filter, projection, size, maxTimeMS: remainingMs(startedAt, how.budgetMs ?? READ_MS) }, after);
+    let page: IdPage<PagedRow>;
+    try {
+      page = await idKeysetPage<PagedRow>({ collection: stored, filter, projection, size, maxTimeMS: remainingMs(startedAt, budgetMs) }, after);
+    } catch (err) {
+      if (how.onDeadline && isMaxTimeExpired(err)) { how.onDeadline(); return; }
+      throw err;
+    }
     for (const row of page.rows) yield row;
     if (page.end) return;
     left -= page.rows.length;
@@ -410,7 +437,8 @@ export async function readGraphCloudKinds(space: string, members: readonly strin
   const { caller, all, startedAt, signal } = options;
   const read: KindsRead = {
     members, startedAt, signal,
-    budgetMs: all ? GRAPH_CLOUD_ALL_READ_MS : READ_MS,
+    budgetMs: all ? deadlines.allReadMs : deadlines.readMs,
+    deadlinePassed: false,
     // The files kind is read for a member only where the caller may read its files: the guard is here, so no door can drop it.
     reads: (member, kind) => kind !== 'file' || mayReadArea(caller, member, 'files'),
   };
@@ -423,7 +451,6 @@ export async function readGraphCloudKinds(space: string, members: readonly strin
   const ends = endResolver(read, buckets, laid.indexOf);
   const lines = await readLines(read, ends, maxLines);
   const linesUnread = lines.stoppedEarly ? await countUnreadLines(read, lines.readDrawable) : 0;
-
   const answer: GraphCloud = {
     space, revision, members: [...members], memberRecords: laid.memberRecords,
     ids: laid.ids, names: laid.names, types: laid.types, type: laid.type, labels: lines.labels, edges: lines.edges, edgeLabel: lines.edgeLabel,
@@ -448,6 +475,8 @@ interface KindsRead {
   readonly startedAt: number;
   readonly budgetMs: number;
   readonly signal: AbortSignal | undefined;
+  /** Set when the deadline stopped a read of rows: the records and lines read so far are the answer, and no row is read after. */
+  deadlinePassed: boolean;
   /** Whether the kind is read for the member. */
   reads(member: string, kind: RefKind): boolean;
 }
@@ -483,8 +512,11 @@ async function readRecordBuckets(read: KindsRead, totals: readonly (readonly num
       const bucket = buckets[k]![m]!;
       const quota = Math.min(bucket.total, left);
       left -= quota;
-      if (quota === 0 || namesFull) continue;
-      const rows = readRows(spaceCollection(member, collectionForRefKind(kind)), collectionForRefKind(kind), member, kindProjection(kind), quota, read.startedAt, { budgetMs: read.budgetMs, signal: read.signal });
+      // A deadline that passed while the rows were read ends them: what was read is the answer, and the totals are the counts.
+      if (quota === 0 || namesFull || read.deadlinePassed) continue;
+      const rows = readRows(spaceCollection(member, collectionForRefKind(kind)), collectionForRefKind(kind), member, kindProjection(kind), quota, read.startedAt, {
+        budgetMs: read.budgetMs, signal: read.signal, onDeadline: () => { read.deadlinePassed = true; },
+      });
       for await (const row of rows) {
         const name = nameOfRow(kind, row);
         const size = codePointCount(name);
@@ -601,7 +633,8 @@ interface Lines {
 async function readLines(read: KindsRead, ends: EndResolver, maxLines: number): Promise<Lines> {
   const edges: number[] = [], edgeLabel: number[] = [], links: number[] = [], linkLabel: number[] = [];
   const labels = table();
-  let leftOut = 0, cut = 0, linesRead = 0, readDrawable = 0, stoppedEarly = false;
+  // A read the deadline stopped among the records reads no line: all of them are the unread ones the count takes.
+  let leftOut = 0, cut = 0, linesRead = 0, readDrawable = 0, stoppedEarly = read.deadlinePassed;
   const readCap = maxLines * LINE_READS_PER_SHOWN;
   const shownLines = (): number => edgeLabel.length + linkLabel.length;
   for (const [part, out, outLabel] of [['edges', edges, edgeLabel], ['links', links, linkLabel]] as const) {
@@ -610,7 +643,9 @@ async function readLines(read: KindsRead, ends: EndResolver, maxLines: number): 
       const projection: Record<string, 1> = part === 'edges'
         ? { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 }
         : { _id: 1, from: 1, to: 1, fromKind: 1, toKind: 1 };
-      const rows = readRows(spaceCollection(member, part), part, member, projection, readCap - linesRead, read.startedAt, { budgetMs: read.budgetMs, signal: read.signal });
+      const rows = readRows(spaceCollection(member, part), part, member, projection, readCap - linesRead, read.startedAt, {
+        budgetMs: read.budgetMs, signal: read.signal, onDeadline: () => { read.deadlinePassed = true; },
+      });
       for await (const row of rows) {
         linesRead++;
         const label = part === 'edges' ? edgeLabelOf(row) : linkLabelOfRow(row);
@@ -624,6 +659,7 @@ async function readLines(read: KindsRead, ends: EndResolver, maxLines: number): 
         else { out.push(from, to); outLabel.push(labels.indexOf(label)); }
         if (shownLines() >= maxLines || linesRead >= readCap) { stoppedEarly = true; break; }
       }
+      if (read.deadlinePassed) stoppedEarly = true;
     }
   }
   return { edges, edgeLabel, links, linkLabel, labels: labels.values, leftOut, cut, readDrawable, stoppedEarly };
@@ -633,15 +669,24 @@ async function readLines(read: KindsRead, ends: EndResolver, maxLines: number): 
  * Lines the read did not reach are counted, never read: each is in the total, as a line the ceiling cut. Only the rows whose two ends
  * are of a kind this caller reads are counted (a link from a file the caller may not read is no line of this cloud), as the rows read are
  * (`readDrawable` of them were).
+ *
+ * A read the deadline stopped has spent its deadline, so it counts under {@link STOPPED_COUNT_MS} from now; a count the store stops then
+ * leaves the lines it did not reach out of the total (0 here), and the answer is still the cut, never a refusal.
  */
 async function countUnreadLines(read: KindsRead, readDrawable: number): Promise<number> {
   // a client that has gone has the counts of every member and part not asked
   read.signal?.throwIfAborted();
-  const held = await Promise.all(read.members.flatMap((member) => (['edges', 'links'] as const).map(async (part) => {
-    const drawable = drawableLines(part, REF_KINDS.filter((kind) => read.reads(member, kind)));
-    return drawable === null ? 0 : await countRows(spaceCollection(member, part), part, member, read.startedAt, read.budgetMs, drawable);
-  })));
-  return Math.max(0, held.reduce((a, b) => a + b, 0) - readDrawable);
+  const [startedAt, budgetMs] = read.deadlinePassed ? [Date.now(), STOPPED_COUNT_MS] : [read.startedAt, read.budgetMs];
+  try {
+    const held = await Promise.all(read.members.flatMap((member) => (['edges', 'links'] as const).map(async (part) => {
+      const drawable = drawableLines(part, REF_KINDS.filter((kind) => read.reads(member, kind)));
+      return drawable === null ? 0 : await countRows(spaceCollection(member, part), part, member, startedAt, budgetMs, drawable);
+    })));
+    return Math.max(0, held.reduce((a, b) => a + b, 0) - readDrawable);
+  } catch (err) {
+    if (read.deadlinePassed && isMaxTimeExpired(err)) return 0;
+    throw err;
+  }
 }
 
 /** How many records of each kind are shown and how many there are, over the members. */

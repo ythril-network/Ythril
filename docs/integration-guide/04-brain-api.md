@@ -740,6 +740,10 @@ the rest are counted in `cut.edges`. Ask again with `all=1` (only with `kinds=al
 with a deadline of 60 seconds and at most 48 000 000 characters of names together; past them the answer is cut again. A token runs one `all=1` read
 at a time and the instance two: another is answered `503` with `Retry-After` (seconds). A read whose client disconnects stops.
 
+A read stopped by its deadline (10 seconds, 60 with `all=1`) while it reads records or lines answers what it read, as a cut: `cut` holds the totals counted before
+the first record was read, and the lines it did not reach are counted in `cut.edges` when the store can count them in a few seconds more. A deadline that passes
+while the records are still being counted leaves no total to say what was cut, so that read is answered `503` as any read the store cannot finish.
+
 ---
 
 ### Import RDF
