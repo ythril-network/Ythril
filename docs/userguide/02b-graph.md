@@ -44,8 +44,10 @@ screen, the stage says so with a **Retry** button that draws it again. Without W
 missing: search, the filters, the side panel's lists, the counts and the record panel all still work, and a
 **View in graph** link still opens its record.
 
-**The bar's controls.** They are the same controls, with the same words and in the same places, as the bar of
-the Data model tab.
+**The bar's controls.** The bar of the Data model tab puts its controls in the same places: its kinds of record
+sit left of the search, and **Reset view** and **Zoom to fit** at the right. There the kinds are switches and the
+first is called **Types** (here they are pills, and the first is **Entities**), and only its search has a
+regular-expression mode.
 
 | Control | What it does |
 |---------|-------------|
