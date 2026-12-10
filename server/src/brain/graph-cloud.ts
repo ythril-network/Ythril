@@ -267,8 +267,9 @@ function rowPredicate(part: SpacePart, member: string): Record<string, unknown> 
 /**
  * The rows of the stored collection `stored` (`kind` of `member`), a page of {@link PAGE_ROWS} at a time through the one `_id` pager
  * (`idKeysetPage`: the sort, the cursor and the end on a short page), over the predicate the filter door reads `kind` with for an empty
- * filter, at most `limit` of them, every page under what is left of one deadline from `startedAt`. The caller takes a row at a time, so
- * no more than a page of documents is held beside the tables it builds.
+ * filter, at most `limit` of them, every page under what is left of one deadline from `startedAt`. The caller takes a page at a time, so
+ * no more than a page of documents is held beside the tables it builds, and its `for await` makes one async step per page: one per row
+ * cost a 20k read about a third of its time (Q-1105; an-async-generator-hands-out-a-page-it-holds-whole.test.js holds it).
  *
  * Where the deadline passes the read throws the store's `MaxTimeMSExpired`, unless the caller gave `onDeadline`: then the rows of the pages
  * already read stay the caller's, the read ends at the page the clock or the store stopped (that page is lost whole: the store answers no
@@ -277,7 +278,7 @@ function rowPredicate(part: SpacePart, member: string): Record<string, unknown> 
 async function* readRows(
   stored: string, kind: SpacePart, member: string, projection: Readonly<Record<string, 1 | object>>, limit: number, startedAt: number,
   how: { budgetMs?: number; signal?: AbortSignal | undefined; onDeadline?: () => void } = {},
-): AsyncGenerator<PagedRow> {
+): AsyncGenerator<readonly PagedRow[]> {
   const filter = rowPredicate(kind, member);
   const budgetMs = how.budgetMs ?? deadlines.readMs;
   let after: string | undefined;
@@ -293,7 +294,7 @@ async function* readRows(
       if (how.onDeadline && isMaxTimeExpired(err)) { how.onDeadline(); return; }
       throw err;
     }
-    for (const row of page.rows) yield row;
+    yield page.rows;
     if (page.end) return;
     left -= page.rows.length;
     after = page.last;
@@ -337,9 +338,9 @@ export async function readGraphCloud(space: string, members: readonly string[], 
   const memberIndex: Map<string, number>[] = [];
   for (const member of members) {
     const own = new Map<string, number>();
-    const rows = readRows(spaceCollection(member, 'entities'), 'entities', member, { _id: 1, name: 1, type: 1 }, ceilings.records - ids.length + 1, startedAt);
+    const pages = readRows(spaceCollection(member, 'entities'), 'entities', member, { _id: 1, name: 1, type: 1 }, ceilings.records - ids.length + 1, startedAt);
     let given = 0;
-    for await (const row of rows) {
+    for await (const page of pages) for (const row of page) {
       if (ids.length >= ceilings.records) {
         throw new RequestRefusal(`${space} holds more than ${ceilings.records} entities; the graph cloud reads at most that many`);
       }
@@ -357,8 +358,8 @@ export async function readGraphCloud(space: string, members: readonly string[], 
   let edgesRead = 0, edgesLeftOut = 0;
   for (const [k, member] of members.entries()) {
     const own = memberIndex[k] ?? new Map<string, number>();
-    const rows = readRows(spaceCollection(member, 'edges'), 'edges', member, { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 }, ceilings.edges - edgesRead + 1, startedAt);
-    for await (const row of rows) {
+    const pages = readRows(spaceCollection(member, 'edges'), 'edges', member, { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 }, ceilings.edges - edgesRead + 1, startedAt);
+    for await (const page of pages) for (const row of page) {
       if (++edgesRead > ceilings.edges) {
         throw new RequestRefusal(`${space} holds more than ${ceilings.edges} edges; the graph cloud reads at most that many`);
       }
@@ -530,14 +531,15 @@ async function readRecordBuckets(read: KindsRead, totals: readonly (readonly num
       left -= quota;
       // A deadline that passed while the rows were read ends them: what was read is the answer, and the totals are the counts.
       if (quota === 0 || namesFull || read.deadlinePassed) continue;
-      const rows = readRows(spaceCollection(member, kindCollection(kind)), kindCollection(kind), member, kindProjection(kind), quota, read.startedAt, {
+      const pages = readRows(spaceCollection(member, kindCollection(kind)), kindCollection(kind), member, kindProjection(kind), quota, read.startedAt, {
         budgetMs: read.budgetMs, signal: read.signal, onDeadline: () => { read.deadlinePassed = true; },
       });
-      for await (const row of rows) {
+      // The label ends the read, not only the page: past the names' bound no further page is asked for.
+      rows: for await (const page of pages) for (const row of page) {
         const name = nameOfRow(kind, row);
         const size = codePointCount(name);
         // Past the names' bound the records are cut as past the record ceiling: in the cut's own order, and none after.
-        if (nameChars + size > maxNameChars) { namesFull = true; break; }
+        if (nameChars + size > maxNameChars) { namesFull = true; break rows; }
         nameChars += size;
         const id = String(row['_id']);
         bucket.ids.push(id);
@@ -659,10 +661,11 @@ async function readLines(read: KindsRead, ends: EndResolver, maxLines: number): 
       const projection: Record<string, 1> = part === 'edges'
         ? { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 }
         : { _id: 1, from: 1, to: 1, fromKind: 1, toKind: 1 };
-      const rows = readRows(spaceCollection(member, part), part, member, projection, readCap - linesRead, read.startedAt, {
+      const pages = readRows(spaceCollection(member, part), part, member, projection, readCap - linesRead, read.startedAt, {
         budgetMs: read.budgetMs, signal: read.signal, onDeadline: () => { read.deadlinePassed = true; },
       });
-      for await (const row of rows) {
+      // The label ends the read, not only the page: past the line ceiling no further page is asked for.
+      rows: for await (const page of pages) for (const row of page) {
         linesRead++;
         const label = part === 'edges' ? edgeLabelOf(row) : linkLabelOfRow(row);
         if (label === null) { leftOut++; continue; }
@@ -673,7 +676,7 @@ async function readLines(read: KindsRead, ends: EndResolver, maxLines: number): 
         if (from === 'out' || to === 'out') leftOut++;
         else if (from === 'cut' || to === 'cut' || shownLines() >= maxLines) cut++;
         else { out.push(from, to); outLabel.push(labels.indexOf(label)); }
-        if (shownLines() >= maxLines || linesRead >= readCap) { stoppedEarly = true; break; }
+        if (shownLines() >= maxLines || linesRead >= readCap) { stoppedEarly = true; break rows; }
       }
       if (read.deadlinePassed) stoppedEarly = true;
     }
