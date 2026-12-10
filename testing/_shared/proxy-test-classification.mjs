@@ -206,4 +206,8 @@ export const PROXY_TEST_CLASSIFICATION = Object.freeze([
     why: 'names proxyFor as the key the 6.0 migration reads when it explains the rollback; a historical note, not a use' },
   { file: 'testing/standalone/a-deleted-space-leaves-no-token-naming-it-db.test.js', verdict: 'unaffected',
     why: 'a Q-121 test: writes a 5.x proxyFor into a config so the proxy migration takes the proxy id out of tokens through the one walk' },
+  { file: 'testing/standalone/a-bulk-items-nested-edge-key-is-answered-alike-on-both-doors-db.test.js', verdict: 'unaffected',
+    why: 'a b451 test: spells targetSpace on an edge nested in a bulk item only to see it refused by name; it calls no proxy helper' },
+  { file: 'testing/standalone/an-inline-edge-key-is-answered-alike-on-every-single-record-door-db.test.js', verdict: 'unaffected',
+    why: 'a b451 test: spells targetSpace on an edge written inline with a single record only to see it refused by name; it calls no proxy helper' },
 ]);
