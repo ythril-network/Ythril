@@ -18,7 +18,23 @@ export type TypeRelationField = (typeof TYPE_RELATION_FIELDS)[number];
 export type RelationLists = { [F in TypeRelationField]?: string[] };
 
 /**
- * Follows a type's rename or removal into the relations of every type of its kind: `from` becomes `to` in each list that names it, or is
+ * The two lists an edge label declares to place itself in the label hierarchy (`subLabelOf`, `equivalentLabel`, Q-778), each a list of the
+ * space's other edge labels. A label hierarchy is no type hierarchy: an edge label holds none of the three type lists, and no type these two.
+ */
+export const LABEL_HIERARCHY_FIELDS = ['subLabelOf', 'equivalentLabel'] as const;
+export type LabelHierarchyField = (typeof LABEL_HIERARCHY_FIELDS)[number];
+
+/** What an edge label's editable state holds of the two lists. */
+export type LabelHierarchyLists = { [F in LabelHierarchyField]?: string[] };
+
+/** The lists that name other types of `kind`: the label hierarchy's for an edge label, the type hierarchy's for every other kind. */
+export function relationFieldsOf(kind: string): readonly (TypeRelationField | LabelHierarchyField)[] {
+  return kind === 'edge' ? LABEL_HIERARCHY_FIELDS : TYPE_RELATION_FIELDS;
+}
+
+/**
+ * Follows a type's rename or removal into the relations of every type of its kind (the lists {@link relationFieldsOf} names for `kind`, so
+ * an edge label's rename reaches `subLabelOf` and `equivalentLabel` and never a type's lists): `from` becomes `to` in each list that names it, or is
  * dropped from it when `to` is null (a list left empty goes with it, as a save sends no empty list). Edits the states in place, as the editor
  * does, and answers the types it changed, in the map's order.
  *
@@ -27,11 +43,13 @@ export type RelationLists = { [F in TypeRelationField]?: string[] };
  * A dangling target. The server refuses a relation naming a type the space lacks, and while RDF is off the editor shows no control for the
  * three lists, so a rename or removal that left them alone would make the next Save refuse with nothing the user could do about it.
  */
-export function followRelations(types: Readonly<Record<string, RelationLists>>, from: string, to: string | null): string[] {
+export function followRelations(
+  kind: string, types: Readonly<Record<string, RelationLists & LabelHierarchyLists>>, from: string, to: string | null,
+): string[] {
   const touched: string[] = [];
   for (const [name, state] of Object.entries(types)) {
     let changed = false;
-    for (const field of TYPE_RELATION_FIELDS) {
+    for (const field of relationFieldsOf(kind)) {
       const list = state[field];
       if (!list?.includes(from)) continue;
       const next = [...new Set(to === null ? list.filter(n => n !== from) : list.map(n => (n === from ? to : n)))];

@@ -37,7 +37,7 @@ const PROPERTY_FACETS: ReadonlySet<string> = new Set(['description', 'type', 'en
 const TYPE_PLACES: ReadonlySet<string> = new Set([
   'description', 'namingPattern', 'retention', 'retention.days', 'retention.contentDays', 'suppressEmbeddings', 'whenDuePasses',
   'endpoints', 'endpoints.from', 'endpoints.to', 'functional', 'inverseFunctional', 'inverseOf', 'symmetric', 'transitive', 'iri', 'renamedFrom',
-  'subTypeOf', 'equivalentTo', 'disjointWith',
+  'subTypeOf', 'equivalentTo', 'disjointWith', 'subLabelOf', 'equivalentLabel',
 ]);
 /** A type's rule is a place of its own per name: `rules.<name>`, and its `rule` or `message` (a name is `[a-z][a-zA-Z0-9_-]*`, never a dot). */
 const RULE_PLACE = /^rules\.([^.]+)(?:\.(rule|message))?$/;
