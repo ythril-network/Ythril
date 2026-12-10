@@ -8,6 +8,8 @@
  * What it prevents: a bench that guesses a first picture from screenshots or a fixed wait, and a mark written twice in one load, which would
  * time the second picture as the first.
  */
+import type { CloudRenderer } from '../../core/graph-cloud/renderer';
+
 export const GRAPH_CLOUD_MARKS = {
   /** The first draw after the renderer is made, once per load. */
   firstPicture: 'graph-cloud:first-picture',
@@ -20,6 +22,23 @@ type CloudMark = (typeof GRAPH_CLOUD_MARKS)[keyof typeof GRAPH_CLOUD_MARKS];
 /** Write one mark. A browser without the User Timing API (jsdom, an old engine) is skipped: a mark is never worth a broken tab. */
 export function markCloud(name: CloudMark): void {
   if (typeof performance?.mark === 'function') performance.mark(name);
+}
+
+/**
+ * `renderer` with its first draw marked as the load's first picture. A load makes a new renderer, so each load marks once; kept here, beside
+ * the marks, so the tab, held at its size limit, carries no bookkeeping of its own for the bench.
+ */
+export function markingFirstDraw(renderer: CloudRenderer): CloudRenderer {
+  let marked = false;
+  return {
+    ...renderer,
+    draw(camera) {
+      renderer.draw(camera);
+      if (marked) return;
+      marked = true;
+      markCloud(GRAPH_CLOUD_MARKS.firstPicture);
+    },
+  };
 }
 
 /** Clear both marks as a load starts, so each load's marks are its own and none is read twice. */
