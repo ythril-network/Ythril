@@ -37,7 +37,7 @@ import { trustedPlan, type PlanTrust } from '../brain/write-plan/trust.js';
 import { planEntity, entityWant, type EntityInput } from '../brain/write-plan/plan-entity.js';
 import { planFact, factWant, type FactInput } from '../brain/write-plan/plan-fact.js';
 import { planChrono, chronoWant, type ChronoInput } from '../brain/write-plan/plan-chrono.js';
-import { planEdge, edgeWant, type EdgeInput } from '../brain/write-plan/plan-edge.js';
+import { planEdge, edgeWant, edgeNamedBy, type EdgeInput } from '../brain/write-plan/plan-edge.js';
 import { declaredEdge, tripletsToRead } from '../brain/write-plan/edge-declared-form.js';
 import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
 import { readMetaForWrite, type MetaForWrite } from '../spaces/schema-stamp.js';
@@ -131,6 +131,8 @@ export function opItem(spaceId: string, op: RecordOp, planMeta: object): DryItem
         from: f.from, to: f.to, label: f.label, tags: f.tags, properties: f.properties, opts: { fromKind: f.fromKind, toKind: f.toKind },
         ...(f.type !== undefined ? { type: f.type } : {}), ...(f.weight !== undefined ? { weight: f.weight } : {}),
         ...(f.description !== undefined ? { description: f.description } : {}),
+        // A statement at a stored edge's address names that edge: one relationship stored as two rows is told apart by it (M12-1).
+        ...(op.op === 'converge' ? { edgeId: op.id } : {}),
       };
       return { kind: 'edge', input, want: edgeWant(spaceId, input, undefined, trust), plan: view => planEdge(spaceId, input, view, trust) };
     }
@@ -239,7 +241,11 @@ async function convergesBefore(view: ReadSet, ops: readonly RecordOp[], items: r
   return ops.map((op): ConvergeBefore | null => {
     if (op.kind === 'edge') {
       const f = op.fields;
-      const { input } = declaredEdge(readings, { from: f.from, to: f.to, label: f.label, opts: { fromKind: f.fromKind, toKind: f.toKind } });
+      const sent = { from: f.from, to: f.to, label: f.label, opts: { fromKind: f.fromKind, toKind: f.toKind } };
+      // A statement at a stored edge's address is that edge, before any lookup by triplet (M12-1): the planner judges its plan against it.
+      const named = edgeNamedBy(view, { ...sent, ...(op.op === 'converge' ? { edgeId: op.id } : {}) });
+      if (named !== null) return { doc: named as unknown as Readonly<Record<string, unknown>> };
+      const { input } = declaredEdge(readings, sent);
       for (const t of tripletsToRead(readings, input)) {
         const doc = view.triplet(t);
         if (doc !== null) return { doc: doc as unknown as Readonly<Record<string, unknown>> };
@@ -330,17 +336,17 @@ async function planWindow(
   // it left (the order of the window's operations is the order of the plans: a plan is made after the plans before it). A later statement is no write of
   // its own: each goes, in turn, into the first plan that writes the edge, and the edge is written once with what all the statements say (H1, F2, H11-1, M11-2).
   // The statements' source addresses together may pass what one record keeps: the statement that passes it is refused by name, nothing is trimmed (L4-1).
-  for (const { index, count } of foldRestatedEdges(plans, unchanged, i => statedEdgeFields(ops[i]!))) overBound.push(overBoundRefusal(index, count));
+  for (const { index, count } of foldRestatedEdges(plans, unchanged, i => statedEdgeFields(ops[i]!), before)) overBound.push(overBoundRefusal(index, count));
   return { ...planned, plans, items, unchanged, addressesNotKept, refusals: [...planned.refusals, ...overBound].sort((a, b) => a.index - b.index) };
 }
 
-/** The code of every answer about source addresses past the bound: the translator's (one statement names too many), and this module's two (an edge this import states twice, a stored edge's further address). */
+/** The code of every answer about source addresses past the bound: the translator's (one statement names too many), and this module's two (an edge this import states more than once, a stored edge's further address). */
 const SOURCE_ADDRESSES_OVER_BOUND = 'source-addresses-over-bound' satisfies ImportReasonCode;
 
 /** The refusal of operation `index`, an edge whose statements in this import together name `count` source addresses, more than one record keeps: every mode, nothing trimmed. */
 const overBoundRefusal = (index: number, count: number): DryRefusal => ({
   index, kind: 'edge', code: SOURCE_ADDRESSES_OVER_BOUND,
-  reason: `The edge is stated twice in this file and the two statements together name ${count} source addresses (owl:sameAs and the reifiers' own addresses), more than the ${MAX_SOURCE_ADDRESSES} one record keeps; the import is refused in every mode and nothing is trimmed: state fewer of them.`,
+  reason: `The edge is stated more than once in this file and its statements together name ${count} source addresses (owl:sameAs and the reifiers' own addresses), more than the ${MAX_SOURCE_ADDRESSES} one record keeps; the import is refused in every mode and nothing is trimmed: state fewer of them.`,
 });
 
 /** What the report records of a stored edge, which the store keeps with `held` source addresses (the stored count, not the running union of the window's statements), when the file's statement of it names `further` more than there is room for. */

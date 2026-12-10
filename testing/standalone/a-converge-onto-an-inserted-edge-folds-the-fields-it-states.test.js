@@ -12,10 +12,18 @@
  *   (the stamp, the converted quantities, the job owed) is the converge's, a stamp it unsets is gone (R3-F3); the insert keeps its time of
  *   making, and the source addresses are the union of the two statements'.
  *
+ * - `foldRestatedEdges` folds every later statement of one edge, in the order of the plans, into the first plan that writes it: an insert, or a stored
+ *   edge's first converge that changes something. The statements of two edges may interleave. The plan something was folded into is judged again against
+ *   the stored record once all the statements are in, so statements that together leave what is stored are no write at all (R12-1, 06f).
+ *
  * ## Seen red
  *
  * Expected on b9c14016e: neither function is exported (the module answered the question with the id alone, and a converge with other details counted
  * unchanged).
+ *
+ * Expected on e6e8ab54b (R12-1): the plan folded into stays marked a write when the statements together leave the stored value (the unit specs that
+ * hand the stored record: `unchanged` is `[false, true, true]` where `[true, true, true]` is wanted). The interleaving spec (W12-3) is green there; it
+ * pins what the fold already did.
  *
  * Run: node --test testing/standalone/a-converge-onto-an-inserted-edge-folds-the-fields-it-states.test.js (after the server build)
  */
@@ -127,12 +135,14 @@ describe('foldRestatedEdges', () => {
   const full = (op, id, result, extra = {}) => ({ kind: 'edge', op, id, result: { tags: [], properties: {}, ...result }, ...extra });
   const insert = (result) => full('insert', 'e1', result, { doc: { tags: [], properties: {}, ...result } });
   const converge = (result) => full('converge', 'e1', result, { set: { ...result }, unset: {} });
+  /** The stored edge a converge is planned onto, as the import read it before planning: its weight, and no tags or properties. */
+  const held = (weight) => ({ doc: { tags: [], properties: {}, weight } });
   const A = (tag, n = 1) => Array.from({ length: n }, (_, i) => `https://${tag}.example/${i}`);
 
   it('three statements of an inserted edge fold one after another: all three addresses and each statement\'s own field are kept', () => {
     const plans = [insert({ weight: 1, sourceAddresses: A('a') }), converge({ weight: 1, tags: ['t'], sourceAddresses: A('b') }), converge({ weight: 7, tags: ['t'], sourceAddresses: A('c') })];
     const unchanged = [false, false, false];
-    const refused = fn('foldRestatedEdges')(plans, unchanged, (i) => (i === 1 ? ['tags'] : ['weight']));
+    const refused = fn('foldRestatedEdges')(plans, unchanged, (i) => (i === 1 ? ['tags'] : ['weight']), [null, null, null]);
     assert.deepEqual(refused, []);
     assert.deepEqual(plans[0].result.sourceAddresses, [...A('a'), ...A('b'), ...A('c')], 'the second statement\'s address was lost');
     assert.equal(plans[0].result.weight, 7, 'the field only the third statement states was reset');
@@ -143,7 +153,7 @@ describe('foldRestatedEdges', () => {
   it('the bound is judged on the running union: the statement that takes it past what a record keeps is refused with the count, and left out', () => {
     const plans = [insert({ sourceAddresses: A('a', 3) }), converge({ sourceAddresses: A('b', 3) }), converge({ sourceAddresses: A('c', 3) })];
     const unchanged = [false, false, false];
-    const refused = fn('foldRestatedEdges')(plans, unchanged, () => []);
+    const refused = fn('foldRestatedEdges')(plans, unchanged, () => [], [null, null, null]);
     assert.deepEqual(refused, [{ index: 2, count: 9 }]);
     assert.equal(plans[2], null);
     assert.deepEqual(plans[0].result.sourceAddresses, [...A('a', 3), ...A('b', 3)]);
@@ -155,23 +165,51 @@ describe('foldRestatedEdges', () => {
     const plans = [first, converge({ weight: 1 }), converge({ weight: 1 })];
     // The statements after the first change nothing against the stored record (its weight is 1).
     const unchanged = [false, true, true];
-    fn('foldRestatedEdges')(plans, unchanged, () => ['weight']);
+    fn('foldRestatedEdges')(plans, unchanged, () => ['weight'], [held(1), held(1), held(1)]);
     assert.equal(plans[0].result.weight, 1, 'the earlier statement\'s value stayed over the later one\'s');
     assert.equal(plans[0].set.weight, 1);
     assert.notEqual(plans[0], first);
-    assert.deepEqual(unchanged, [false, true, true]);
+    // R12-1: the statements together leave the stored weight, so the plan they were folded into is no write either (06f: a record that already says
+    // everything the file states is not written at all; it was marked a write, and the edge got a new position at every import of the file).
+    assert.deepEqual(unchanged, [true, true, true]);
     const second = converge({ weight: 2 });
     const same = [second, converge({ weight: 2 })];
-    fn('foldRestatedEdges')(same, [false, true], () => ['weight']);
+    fn('foldRestatedEdges')(same, [false, true], () => ['weight'], [held(1), held(2)]);
     assert.equal(same[0], second, 'a statement that leaves what the plan holds was folded');
   });
 
   it('a first statement that changes nothing is no write: the first that changes something is, and the later ones fold into it', () => {
     const plans = [converge({ weight: 1 }), converge({ weight: 3 }), converge({ weight: 1 })];
     const unchanged = [true, false, true];
-    fn('foldRestatedEdges')(plans, unchanged, () => ['weight']);
+    // The store holds 5: the statements together leave 1, a change, so the plan they were folded into is written.
+    fn('foldRestatedEdges')(plans, unchanged, () => ['weight'], [held(5), held(5), held(5)]);
     assert.equal(plans[1].result.weight, 1);
     assert.deepEqual(unchanged, [true, false, true]);
+  });
+
+  // R12-1 (round 12): the same statements against a store that holds 1: together they leave what is stored, and the plan folded into is no write.
+  it('statements that together leave the stored record leave no write, however many of them there are', () => {
+    const plans = [converge({ weight: 1 }), converge({ weight: 3 }), converge({ weight: 1 })];
+    const unchanged = [true, false, true];
+    fn('foldRestatedEdges')(plans, unchanged, () => ['weight'], [held(1), held(1), held(1)]);
+    assert.equal(plans[1].result.weight, 1);
+    assert.deepEqual(unchanged, [true, true, true]);
+  });
+
+  // W12-3 (round 12): the statements of two edges interleave in the window (the order of the plans follows the addresses of the statements' subjects).
+  it('the statements of two edges that interleave fold each into its own edge\'s first plan, an insert or a stored edge\'s converge alike', () => {
+    const of = (id, plan) => ({ ...plan, id });
+    const inserts = [of('e1', insert({ weight: 1, tags: ['a'] })), of('e2', insert({ weight: 2 })), of('e1', converge({ weight: 1, tags: ['a', 'b'] })), of('e2', converge({ weight: 9 }))];
+    const insertedUnchanged = [false, false, false, false];
+    assert.deepEqual(fn('foldRestatedEdges')(inserts, insertedUnchanged, (i) => (i === 2 ? ['tags'] : ['weight']), [null, null, null, null]), []);
+    assert.deepEqual([inserts[0].result.tags, inserts[0].result.weight, inserts[1].result.weight], [['a', 'b'], 1, 9], 'a statement was folded into the other edge');
+    assert.deepEqual(insertedUnchanged, [false, false, true, true]);
+    const stored = [of('e1', converge({ weight: 2 })), of('e2', converge({ weight: 3 })), of('e1', converge({ weight: 1 })), of('e2', converge({ weight: 4 }))];
+    const storedUnchanged = [false, false, true, false];
+    fn('foldRestatedEdges')(stored, storedUnchanged, () => ['weight'], [held(1), held(7), held(1), held(7)]);
+    // e1's statements net to its stored weight (no write); e2's leave 4 over the stored 7 (one write, the later statement's value).
+    assert.deepEqual([stored[0].result.weight, stored[1].result.weight], [1, 4]);
+    assert.deepEqual(storedUnchanged, [true, false, true, true]);
   });
 
   it('plans of other edges, other kinds and refused ones are left as they are', () => {
@@ -179,7 +217,7 @@ describe('foldRestatedEdges', () => {
     const fact = { ...converge({ weight: 5 }), kind: 'fact' };
     const plans = [insert({ weight: 1 }), null, other, fact];
     const unchanged = [false, false, false, false];
-    assert.deepEqual(fn('foldRestatedEdges')(plans, unchanged, () => ['weight']), []);
+    assert.deepEqual(fn('foldRestatedEdges')(plans, unchanged, () => ['weight'], [null, null, null, null]), []);
     assert.deepEqual(unchanged, [false, false, false, false]);
     assert.equal(plans[2], other);
     assert.equal(plans[3], fact);

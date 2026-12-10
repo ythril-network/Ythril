@@ -9,12 +9,14 @@
  *   import of a file whose reifier states `b knows a` of the edge stored as `a knows b` (`contradicting-kind`, D3 of the final review).
  * - **A guess between two edges.** Only the stored edge's own spellings agree: an address held by an edge of other ends or another label still contradicts.
  * - **The other row of one relationship written.** A relationship can be stored as two rows (06h); a statement at one row's address in the other spelling is
- *   turned into that row's own ends and label ({@link endsOfStoredEdge}), so the planner, which finds an edge by its triplet, does not find the other row.
+ *   turned into that row's own ends and label ({@link endsOfStoredEdge}) and carries the row's id (`import-plan.ts`: `edgeId`), so the planner, which finds an
+ *   edge by its triplet, finds that row and not the other row of the relationship, whatever the label's declared form (M12-1).
  */
 import type { SpaceMeta } from '@ythril-network/schema';
 import { tripletsToRead } from '../brain/write-plan/edge-declared-form.js';
 import { labelReadingsOfEdgeTypes } from '../spaces/schema-closure-memo.js';
 import { isRefKind, type RefKind } from '../config/types-knowledge.js';
+import { edgeEndpointKind } from '../brain/entity-refs.js';
 
 /** The ends and label of an edge: as stored, or as a statement names them (a stored edge also holds the kinds of its ends, none for an entity). */
 export interface EdgeEndsAndLabel { from?: unknown; to?: unknown; label?: unknown; fromKind?: unknown; toKind?: unknown }
@@ -32,6 +34,6 @@ export function statesStoredEdge(meta: SpaceMeta, stored: EdgeEndsAndLabel, stat
  * no kind for an entity end.
  */
 export function endsOfStoredEdge(stored: EdgeEndsAndLabel): { from: string; fromKind: RefKind; to: string; toKind: RefKind; label: string } {
-  const kind = (k: unknown): RefKind => (isRefKind(k) ? k : 'entity');
+  const kind = (k: unknown): RefKind => edgeEndpointKind(isRefKind(k) ? k : undefined);
   return { from: String(stored.from), fromKind: kind(stored.fromKind), to: String(stored.to), toKind: kind(stored.toKind), label: String(stored.label) };
 }

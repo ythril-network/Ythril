@@ -30,14 +30,21 @@
  * - a stored edge the file's statements restate under the addresses the edge already keeps (a file of such statements imported a second time) answers
  *   unchanged and writes nothing, never "contradicting-kind" (D3, round 10); a stored edge restated under a reifier of an address it lacks, with no other
  *   detail, keeps the address and is counted converged, for an entity too (D4, round 10);
- * - an edge stated THREE times in one window is folded statement by statement, in file order: a new one keeps the addresses of all three and the field
+ * - an edge stated THREE times in one window is folded statement by statement, in plan order (the order of the statements' subjects' addresses, not the file's): a new one keeps the addresses of all three and the field
  *   only the third states, and the bound is judged on the running union (9 addresses are refused in every mode, naming 9); a stored one is written once
  *   with the union (H11-1);
  * - a later statement that restates the stored value overrides an earlier one that changed it, as 06f says the second statement's value wins (M11-2);
  * - a statement at a row's address in the reverse spelling, where one relationship is stored as two rows, converges onto the addressed row and leaves the
- *   other row as it is (M11-1).
+ *   other row as it is (M11-1); so is a statement at the address of a row stored under an inverse name (`owns` declares `inverseOf: ownedBy`, the row is
+ *   `Bea1 ownedBy Ada1` and the declared row `Ada1 owns Bea1`), in either spelling: the addressed row takes it, and what the row already holds is judged
+ *   against that row, not the other (M12-1);
+ * - a file whose statements of a stored edge net to the stored value (2001, then 1999, where 1999 is stored) writes nothing, at every import of it (R12-1).
  *
  * ## Seen red
+ *
+ * Expected on e6e8ab54b (M12-1 and R12-1): the statement at the inverse-named row's address is written onto the declared row (the addressed row takes
+ * nothing: `undefined !== 0.3`; its restated weight rewrites the declared row, seq 3); the edge of the 2001/1999 file gets a new seq and modified time at
+ * the first import, and the counts name one statement unchanged, not both.
  *
  * Expected on 5f81a80a5 (the H11-1, M11-1, M11-2 and L11-1 specs): the second statement's address of a new edge stated three times is lost and the 9
  * addresses are not refused; the first statement's value stays over the second's; the reverse-spelled statement at one row's address converges onto the
@@ -74,6 +81,7 @@ const T = {
   againWarn: 'restate-again-warn', againStrict: 'restate-again-strict', newAddrWarn: 'restate-newaddr-warn', newAddrStrict: 'restate-newaddr-strict',
   threeNew: 'restate-three-new', threeOverWarn: 'restate-three-over-warn', threeOverStrict: 'restate-three-over-strict', threeHeld: 'restate-three-held',
   lastWins: 'restate-last-wins', rows: 'restate-rows', countWarn: 'restate-count-warn',
+  netsOut: 'restate-nets-out', ownsOwn: 'restate-owns-own', ownsDeclared: 'restate-owns-declared', ownsAgain: 'restate-owns-again',
 };
 const YTHRIL = 'https://w3id.org/ythril/ns#';
 const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
@@ -87,7 +95,7 @@ const meta = (id) => rdfMeta(id, {
   validationMode: id === T.heldStrict || id === T.twoOverStrict || id === T.againStrict || id === T.newAddrStrict || id === T.threeOverStrict ? 'strict' : 'warn',
   typeSchemas: {
     entity: { Person: {} },
-    edge: { knows: { symmetric: true, propertySchemas: { since: { type: 'number', maximum: 2020 }, dist: { type: 'number', carries: { kind: 'quantity', unit: 'm' } } } } },
+    edge: { knows: { symmetric: true, propertySchemas: { since: { type: 'number', maximum: 2020 }, dist: { type: 'number', carries: { kind: 'quantity', unit: 'm' } } } }, owns: { inverseOf: 'ownedBy' } },
   },
 });
 const src = (id) => recordAddress(SRC, 'entity', id);
@@ -251,7 +259,7 @@ describe('one relationship a file states twice is finished from what both statem
 
   // R6-1 (G6-1): the edge is STORED with as many source addresses as a record keeps, and a later file states it once under a reifier of its own. The file cannot
   // fix what the store holds: in warn and off the further address is not kept and the reason is recorded, in strict the import is refused, and what else the
-  // statement says (its detail) converges either way. The refusal "stated twice in this file" is for an edge the file states twice and for no other.
+  // statement says (its detail) converges either way. The refusal "stated more than once in this file" is for an edge the file states more than once and for no other.
   const heldLines = (space, at, reifier, addresses, detail) => {
     const plain = [`<${at('a1')}> <${vocab('edge/knows')}> <${at('b1')}> .`, `<${at('b1')}> <${vocab('edge/knows')}> <${at('a1')}> .`];
     const reified = `<${reifier}> a <${vocab('edge/knows')}> ; <${RDF}reifies> <<( <${at('a1')}> <${vocab('edge/knows')}> <${at('b1')}> )>> ; ${[
@@ -271,7 +279,7 @@ describe('one relationship a file states twice is finished from what both statem
       const reasons = r.body?.report?.reasons ?? r.body?.reasons ?? [];
       const over = reasons.find(x => x.code === 'source-addresses-over-bound');
       assert.ok(over !== undefined, `no source-addresses-over-bound: ${fmt(r)}`);
-      assert.doesNotMatch(over.message, /stated twice/, `an edge stated once is said to be stated twice: ${over.message}`);
+      assert.doesNotMatch(over.message, /stated more than once/, `an edge stated once is said to be stated more than once: ${over.message}`);
       assert.match(over.message, new RegExp(`already keeps ${MAX_SOURCE_ADDRESSES}\\b`), `the stored count is not named: ${over.message}`);
       const [after] = await d.records(space, 'edges');
       assert.deepEqual([...(after.sourceAddresses ?? [])].sort(), [...before.sourceAddresses].sort(), 'the stored addresses were changed');
@@ -430,12 +438,12 @@ describe('one relationship a file states twice is finished from what both statem
     assert.ok(over !== undefined, `no source-addresses-over-bound: ${fmt(r)}`);
     assert.equal(r.status, 409, fmt(r));
     assert.equal(over.outcome, 'refused', fmt(r));
-    assert.match(over.message, /stated twice/, `the case is not named: ${over.message}`);
+    assert.match(over.message, /stated more than once/, `the case is not named: ${over.message}`);
     assert.equal((await d.records(T.winOver, 'edges')).length, 0, 'an edge of a refused import was written');
   });
 
   // H11-1 (round 11): an edge the file states THREE times in one window. The later statements plan as converges onto the insert (and onto one another), each
-  // with the list of its own addresses and the fields it states: every one of them folds, in file order, into the one insert. The first fold used to take the
+  // with the list of its own addresses and the fields it states: every one of them folds, in plan order, into the one insert. The first fold used to take the
   // third statement's result whole, so the second statement's address was lost and the bound counted fewer than the file names.
   /** `reifier` states `a knows b` (`from` `to` of the pair 1) with `parts`; `own` addresses are its sameAs (the reifier's own address is one more). */
   const statement = (reifier, from, to, parts, at = src) =>
@@ -505,7 +513,9 @@ describe('one relationship a file states twice is finished from what both statem
     assert.equal(after.properties?.since, 1999, 'the first statement\'s value stayed over the second\'s');
     assert.deepEqual([...(after.sourceAddresses ?? [])].sort(), [R(1), R(2)]);
     const body = report.report ?? report;
-    assert.deepEqual({ ...body.kinds?.edge, unchanged: body.unchanged?.edge }, { inserted: 0, converged: 2, unchanged: 1 }, `counts: ${JSON.stringify(body.kinds)} ${JSON.stringify(body.unchanged)}`);
+    // R12-1 (06f:128, a record that already says everything the file states is not written at all): the two statements net to the stored 1999, so BOTH are
+    // unchanged (it was 1: the plan the second was folded into stayed a write). The value assertion above is what holds the fold itself.
+    assert.deepEqual({ ...body.kinds?.edge, unchanged: body.unchanged?.edge }, { inserted: 0, converged: 2, unchanged: 2 }, `counts: ${JSON.stringify(body.kinds)} ${JSON.stringify(body.unchanged)}`);
   });
 
   // M11-1 (round 11): one relationship stored as TWO rows (06h, "Rows stored before the declaration": `a knows b` and `b knows a` after the label was made
@@ -526,5 +536,66 @@ describe('one relationship a file states twice is finished from what both statem
     assert.equal(stored.get('row-e').properties?.since, 1999, 'the addressed row did not take the statement');
     assert.deepEqual([stored.get('row-e2').properties, stored.get('row-e2').seq], [{}, 1], 'the other row of the relationship was converged');
     assert.deepEqual((r.report ?? r).reasons?.map(x => x.code) ?? [], [], 'the statement was answered with a reason');
+  });
+
+  // M12-1 (round 12): the same two rows under an INVERSE name. `owns` declares `inverseOf: ownedBy`; the relationship is stored as `Ada1 owns Bea1` (E) and, from
+  // before the declaration, `Bea1 ownedBy Ada1` (E2, 06h). A statement at E2's own address, in either spelling, states E2 (its ends and label are E2's own after
+  // the translation); the planner turned that back to the declared form and found E, so E took the statement and E2 was never written.
+  const WEIGHT = (w) => `<${YTHRIL}weight> "${w}"^^<${DECIMAL}>`;
+  const ownsRows = async (space, e2) => {
+    await importDone(space, [person('a1', 'Ada1'), person('b1', 'Bea1')]);
+    const ids = new Map((await d.records(space, 'entities')).map(e => [e.name, e._id]));
+    const STAMP = '2026-03-04T05:06:07.000Z';
+    const row = (id, from, to, label, more = {}) => ({ _id: id, spaceId: space, from: ids.get(from), to: ids.get(to), label, tags: [], properties: {}, seq: 1, createdAt: STAMP, updatedAt: STAMP, ...more });
+    await d.seed(space, 'edge', [row('own-e', 'Ada1', 'Bea1', 'owns'), row('own-e2', 'Bea1', 'Ada1', 'ownedBy', e2)]);
+    return { at: await storedOf(space), reifier: recordAddress(space, 'edge', 'own-e2') };
+  };
+  /** The statement of `a1 owns b1`, spelled as the declared label or as E2's inverse name, at E2's address. */
+  const ownsLines = ({ at, reifier }, spelling, weight) => {
+    const [s, label, o] = spelling === 'declared' ? ['a1', 'owns', 'b1'] : ['b1', 'ownedBy', 'a1'];
+    return [`<${at(s)}> <${vocab(`edge/${label}`)}> <${at(o)}> .`,
+      `<${reifier}> a <${vocab(`edge/${label}`)}> ; <${RDF}reifies> <<( <${at(s)}> <${vocab(`edge/${label}`)}> <${at(o)}> )>> ; ${WEIGHT(weight)} .`];
+  };
+  const byId = async (space) => new Map((await d.records(space, 'edges')).map(e => [e._id, e]));
+  for (const [spelling, space] of [['its own (the inverse name)', T.ownsOwn], ['the declared one', T.ownsDeclared]]) {
+    it(`a statement at the address of a row stored under the inverse name, in ${spelling} spelling, is written onto that row and leaves the declared row unchanged`, async () => {
+      const rows = await ownsRows(space);
+      const r = await importDone(space, ownsLines(rows, spelling === 'the declared one' ? 'declared' : 'inverse', 0.3));
+      const stored = await byId(space);
+      assert.equal(stored.size, 2, `edges: ${[...stored.keys()]}`);
+      assert.equal(stored.get('own-e2').weight, 0.3, 'the addressed row did not take the statement');
+      assert.deepEqual([stored.get('own-e').weight, stored.get('own-e').seq], [undefined, 1], 'the other row of the relationship was written');
+      assert.deepEqual((r.report ?? r).reasons?.map(x => x.code) ?? [], [], 'the statement was answered with a reason');
+    });
+  }
+  // The second door, the judge of what changed: a statement at that row's address that restates what the row holds is judged against THAT row, so the
+  // import writes nothing (judged against the other row it read as a change, and the row was rewritten at every import).
+  it('a statement at the address of a row stored under the inverse name that restates what the row holds writes nothing', async () => {
+    const space = T.ownsAgain;
+    const rows = await ownsRows(space, { weight: 0.3 });
+    const r = await importDone(space, ownsLines(rows, 'inverse', 0.3));
+    const stored = await byId(space);
+    assert.deepEqual([stored.get('own-e2').weight, stored.get('own-e2').seq, stored.get('own-e').weight, stored.get('own-e').seq], [0.3, 1, undefined, 1], 'a row was written');
+    const body = r.report ?? r;
+    assert.deepEqual({ ...body.kinds?.edge, unchanged: body.unchanged?.edge }, { inserted: 0, converged: 1, unchanged: 1 }, `counts: ${JSON.stringify(body.kinds)} ${JSON.stringify(body.unchanged)}`);
+  });
+
+  // R12-1 (round 12): a stored edge holds since 1999; the file states 2001 and then 1999. The statements net to the stored value, so the file writes nothing,
+  // at every import of it (06f: a record that already says everything the file states is not written at all). The fold left the first statement's plan
+  // marked as a write, so the edge got a new position and modified time at every import.
+  it('a file whose statements of a stored edge net to the stored value writes nothing, at every import of it', async () => {
+    const space = T.netsOut;
+    await importDone(space, [person('a1', 'Ada1'), person('b1', 'Bea1'), ...plainOne(),
+      statement(R(1), 'a1', 'b1', [`<${vocab('edge/knows#since')}> "1999"^^<${DECIMAL}>`]), statement(R(2), 'a1', 'b1', [`<${vocab('edge/knows#since')}> "1999"^^<${DECIMAL}>`])]);
+    const at = await storedOf(space);
+    const file = [...plainOne(at), statement(R(1), 'a1', 'b1', [`<${vocab('edge/knows#since')}> "2001"^^<${DECIMAL}>`], at), statement(R(2), 'a1', 'b1', [`<${vocab('edge/knows#since')}> "1999"^^<${DECIMAL}>`], at)];
+    const [before] = await d.records(space, 'edges');
+    for (const again of [1, 2]) {
+      const report = await importDone(space, file);
+      const [after] = await d.records(space, 'edges');
+      assert.deepEqual([after.properties?.since, after.seq, after.updatedAt], [1999, before.seq, before.updatedAt], `import ${again} wrote the edge`);
+      const body = report.report ?? report;
+      assert.deepEqual({ ...body.kinds?.edge, unchanged: body.unchanged?.edge }, { inserted: 0, converged: 2, unchanged: 2 }, `import ${again} counts: ${JSON.stringify(body.kinds)} ${JSON.stringify(body.unchanged)}`);
+    }
   });
 });
