@@ -68,7 +68,7 @@ import { mostConnected, recordsInView, recordsInViewCount } from '../../core/gra
 import { isSearching } from '../../core/graph-cloud/search';
 import { NO_LAYOUT_STORE, layoutCloud } from '../../core/graph-cloud/layout-cache';
 import {
-  MAX_DEPTH, MIN_DEPTH, PULL_MEMBER_CAP, directedEdgeAlphas, focusedLines, pullForwardLayout, pulledPositions, sameEdgesAmong, type CloudAlpha, type Neighbourhood, type PullForward,
+  MAX_DEPTH, MIN_DEPTH, directedEdgeAlphas, focusedLines, type CloudAlpha, type Neighbourhood,
 } from '../../core/graph-cloud/neighbourhood';
 import { ENTITY_KIND } from '../../core/graph-cloud/record-kinds';
 import { NO_EDGE, NO_PICK, NO_SELECTION, selectionStep, type Selection, type SelectionEvent } from '../../core/graph-cloud/selection';
@@ -92,7 +92,9 @@ import { GraphEdgePanelComponent } from './graph-edge-panel.component';
 import { labelMenu as labelMenuOf } from './graph-cloud-label-menu';
 import { GraphKindPillsComponent } from './graph-kind-pills.component';
 import { GraphWalkGroupComponent } from './graph-walk-group.component';
-import { CloudMotion, sameMembers } from './graph-cloud-motion';
+import { CloudMotion } from './graph-cloud-motion';
+import { CloudPull, PULL_STANDS } from './graph-cloud-pull';
+import { shownCountsText } from './graph-cloud-counts';
 import { LabelLayer } from './graph-label-layer';
 import { ToolsFold } from './graph-tools-fold';
 import { SearchWait } from './graph-search-wait';
@@ -167,7 +169,7 @@ let clouds = 0;
               </div>
               @if (walk.on()) { <app-graph-walk-group [walk]="walk" /> }
             }
-            <app-view-bar-pill class="cloud-pull" [pressed]="pulled()" [label]="'graph.cloud.pull' | transloco" [hint]="'graph.cloud.pullTitle' | transloco" (press)="togglePull()" />
+            <app-view-bar-pill class="cloud-pull" [pressed]="pull.on()" [label]="'graph.cloud.pull' | transloco" [hint]="'graph.cloud.pullTitle' | transloco" (press)="togglePull()" />
             <app-view-bar-pill class="cloud-direction" [pressed]="walk.on()" [label]="'graph.cloud.direction' | transloco" [hint]="'graph.cloud.directionHint' | transloco" (press)="walk.toggleOn()" />
             <app-view-bar-pill class="cloud-labels-all" [pressed]="walk.labelsAll()" [label]="'graph.cloud.labelsToggle' | transloco" [hint]="'graph.cloud.labelsToggleHint' | transloco" (press)="walk.toggleLabels()" />
             @if (drawn() || filterSet()) {
@@ -179,7 +181,7 @@ let clouds = 0;
           </div>
         }
         @if (focusNote(); as note) { <span class="cloud-note" role="status">{{ note | transloco }}</span> }
-        @if (pullCapped()) { <span class="cloud-note cloud-pull-capped" role="status">{{ 'graph.cloud.pullCapped' | transloco: { limit: pullLimit } }}</span> }
+        @if (pull.capped()) { <span class="cloud-note cloud-pull-capped" role="status">{{ 'graph.cloud.pullCapped' | transloco: { limit: pull.limit } }}</span> }
       </span>
     </app-view-bar>
     <div class="cloud-main" [class.record-open]="picked() !== null || selection().edge >= 0">
@@ -297,13 +299,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
    * The counts as shown of total ("4 of 6 records · 1 of 4 edges"), in the stage's readout, with no WebGL too. A cut answer counts against the
    * totals it names, not against the records it carries, so a cut cloud never reads "250,000 of 250,000" (drive 3, V1).
    */
-  protected readonly shownText = computed(() => {
-    const v = this.visibility();
-    if (!v) return null;
-    const cut = this.cloudState()?.cloud.cut;
-    const records = cut?.records.total ?? v.totalRecords, edges = cut?.edges.total ?? v.totalEdges;
-    return `${this.plural.text('graph.cloud.shownRecords', records, { shown: v.shownRecords })} · ${this.plural.text('graph.cloud.shownEdges', edges, { shown: v.shownEdges })}`;
-  });
+  protected readonly shownText = computed(() => shownCountsText(this.plural, this.visibility(), this.cloudState()?.cloud.cut));
   /** The text in the search field, as typed (`text`); the selection's search follows it after the wait. */
   protected readonly searchWait = new SearchWait((text) => { this.dispatch({ kind: 'search', text }); });
   /** The shown records the applied search matches, most connected first: the whole-space panel's Matches list. */
@@ -345,10 +341,6 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   /** The picked record's index in the cloud, or `NO_PICK`. */
   protected readonly selected = computed(() => this.selection().picked);
   protected readonly depth = signal(MIN_DEPTH);
-  protected readonly pulled = signal(false);
-  /** Pull forward is on but the neighbourhood is past `PULL_MEMBER_CAP`: it is faded and flown to instead, and the bar says so. */
-  protected readonly pullCapped = signal(false);
-  protected readonly pullLimit = PULL_MEMBER_CAP;
   /** The picked record as the record panel's header shows it; null with no pick. */
   protected readonly picked = signal<PanelRecord | null>(null);
   protected readonly toolsId = `graph-cloud-tools-${++clouds}`;
@@ -372,11 +364,10 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   /** The applied search's matches, most connected first, and the same as the labels take them. */
   private matches: Int32Array = NO_MATCHES;
   private matchList: number[] = [];
-  private pull: PullForward | null = null;
-  /** What `pull` was laid out for: a restyle with the same members over the same visible edges keeps it (vet g2 P2). */
-  private pullFor: { members: Int32Array; edge: Uint8Array } | null = null;
   /** The camera, its flight and the pull's progress (`CloudMotion`). */
   private readonly motion = new CloudMotion();
+  /** Pull forward: the pill's state, the layout and the positions it gives (`CloudPull`). */
+  protected readonly pull = new CloudPull(this.motion);
   private hover = -1;
   private dirty = false;
   /** The pointer, wheel and keyboard on the canvas: the pointers held down and the pinch are its state, the acts are this tab's. */
@@ -466,7 +457,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   }
 
   protected togglePull(): void {
-    this.pulled.set(!this.pulled());
+    this.pull.toggle();
     if (this.selected() >= 0) this.render(this.viewNow());
   }
 
@@ -536,7 +527,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
       this.drawn.set(true);
       this.loadWatch.end();
     } else {
-      this.renderer.setPositions(this.pull ? pulledPositions(positions, this.pull, this.motion.pullT) : positions);
+      this.renderer.setPositions(this.pull.positions(positions));
     }
     if (this.selected() < 0) this.motion.frameWhole(positions, this.size());
     if (final) this.applyFocus();
@@ -565,7 +556,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     // the pick and its panel went with the picture: Escape and the panel's close would focus a hidden canvas
     this.dispatch({ kind: 'reload' });
     // and with the pick the note that Pull forward was capped for it
-    this.pullCapped.set(false);
+    this.pull.capped.set(false);
     this.contextLost.set(true);
     this.drawn.set(false);
   }
@@ -763,22 +754,12 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     this.dirty = true;
     if (restyleOnly) return;
     const hood = view.hood;
-    // the force layout of a pull runs on this thread: a neighbourhood past the cap is faded and flown to instead, and the bar says so
-    const tooMany = !!hood && this.pulled() && hood.members.length > PULL_MEMBER_CAP;
-    this.pullCapped.set(tooMany);
-    if (hood && this.pulled() && !tooMany) {
-      // the same members over the same visible edges, pulled or being pulled: the layout and the camera stay (vet g2 P2)
-      const same = !!this.pull && this.motion.pulledOrPulling && !!this.pullFor && sameMembers(this.pullFor.members, hood.members)
-        && sameEdgesAmong(cloud, hood.members, this.pullFor.edge, view.visibility.edge);
-      if (same) return;
-      this.pull = pullForwardLayout(cloud, base, hood, view.visibility.edge);
-      this.pullFor = { members: hood.members, edge: view.visibility.edge };
-      this.motion.startPull(1);
-      this.flyToFit(this.pull.local, null);
+    // a pull laid out anew is flown to; one that stands keeps the camera too
+    const pulled = this.pull.apply(cloud, base, hood, view.visibility.edge);
+    if (pulled) {
+      if (pulled !== PULL_STANDS) this.flyToFit(pulled, null);
       return;
     }
-    this.pullFor = null;
-    if (this.pull) this.motion.startPull(0);
     if (hood) this.flyToFit(base, hood.members);
     else if (view.matches.length > 0) this.flyToFit(base, view.matches);
     else this.motion.forgetFraming();
@@ -813,9 +794,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     if (!r || !base) return;
     const moved = this.motion.step(now);
     if (moved.pull) {
-      const t = this.motion.pullT;
-      if (this.pull && t > 0) r.setPositions(pulledPositions(base, this.pull, t));
-      else { r.setPositions(base); if (!this.motion.pullMoving) this.pull = null; }
+      r.setPositions(this.pull.settle(base));
     }
     // the line under the pointer is tested here, at most once a frame, from the projection the last frame kept (B-F2)
     this.lines.frame(this.canvas().nativeElement, this.cloud, this.alpha?.edges ?? null);
@@ -857,7 +836,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     this.renderer?.destroy();
     this.renderer = null;
     this.cloudState.set(null);
-    this.base = null; this.hood = null; this.alpha = null; this.pull = null; this.pullFor = null;
+    this.base = null; this.hood = null; this.alpha = null; this.pull.clear();
     this.matches = NO_MATCHES; this.matchList = [];
     this.matchesShown.set(NO_MATCHES);
     this.inView.set(NO_MATCHES);
@@ -870,7 +849,6 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     this.dispatch({ kind: 'reload' });
     // a search still waiting is not run on the cloud going away: its text is the selection's at once, and the next cloud is drawn with it
     this.searchWait.flush();
-    this.pullCapped.set(false);
     this.labels.hide(); this.lineLabels.hide(); this.lines.reset(); this.loadAll.cancel();
   }
 

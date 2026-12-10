@@ -20,6 +20,7 @@ const words: Record<(typeof LANGS)[number], Words> = {
 /** The files whose words the tab shows (paths from the client root, where the suite runs). */
 const SOURCES = [
   'src/app/pages/graph/graph-cloud.component.ts',
+  'src/app/pages/graph/graph-cloud-counts.ts',
   'src/app/pages/graph/graph-whole-panel.component.ts',
   'src/app/pages/graph/graph-cloud-sr-list.component.ts',
   'src/app/pages/graph/graph-record-panel.component.ts',
