@@ -150,4 +150,12 @@ describe('a picked file (D-F6)', () => {
     expect(text).toContain('owner');
     expect(text).toContain('ops');
   });
+
+  // Pre-ship lens sweep, U3: the record editor does not open a file, so a button that stays disabled for good, with no reason, is not drawn.
+  it('has no Open in Brain button, since the record editor does not open a file', () => {
+    const p = mount(asRecord('file', PATH, 'loop.md'));
+    serve(p, { _id: PATH, spaceId: 'work', path: PATH, tags: [], sizeBytes: 10, ...STAMPS });
+    expect(el(p).querySelector('button.rec-open'), 'an Open in Brain that can never open').toBeNull();
+    expect(el(p).querySelector('button.rec-copy'), 'the rest of the actions stay').not.toBeNull();
+  });
 });

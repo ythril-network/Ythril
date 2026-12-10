@@ -32,8 +32,8 @@ function onlyFilter(ctl: HttpTestingController): TestRequest {
   return reqs[0]!;
 }
 
-/** The kinds an entity's end is never: an entity end is stored with no kind at all (or, from an older writer, `entity`). */
-const NOT_ENTITY = ['fact', 'chrono', 'file'];
+/** An entity end is stored with no kind at all (or, from an older writer, `entity`): the server's `$in` form with null, which the index serves. */
+const ENTITY_END = { $in: [null, 'entity'] };
 
 const answer = (req: TestRequest, results: unknown[], total: number) => req.flush({ ok: true, data: { results, total } });
 
@@ -49,7 +49,7 @@ describe('relationsPage', () => {
     const { http, ctl } = setUp();
     const page = firstValueFrom(relationsPage(http, 'work', 'e1', 'out', 0, 'entity'));
     const req = onlyFilter(ctl);
-    expect(req.request.body).toEqual({ space: 'work', collection: 'edges', filter: { from: 'e1', fromKind: { $nin: NOT_ENTITY } }, limit: 10 });
+    expect(req.request.body).toEqual({ space: 'work', collection: 'edges', filter: { from: 'e1', fromKind: ENTITY_END }, limit: 10 });
     answer(req, [anEdge({ _id: 'x1', from: 'e1', to: 'e2', toName: 'Acme Corp', label: 'works_at' }), anEdge({ _id: 'x2', from: 'e1', to: 'f9', label: 'cites', toKind: 'fact' } as never)], 2);
     const got: RelationsPage = await page;
     expect(got.total).toBe(2);
@@ -64,7 +64,7 @@ describe('relationsPage', () => {
     const { http, ctl } = setUp();
     const page = firstValueFrom(relationsPage(http, '@lens', 'e1', 'in', 10, 'entity'));
     const req = onlyFilter(ctl);
-    expect(req.request.body).toEqual({ space: '@lens', collection: 'edges', filter: { to: 'e1', toKind: { $nin: NOT_ENTITY }, $nor: [{ from: 'e1', fromKind: { $nin: NOT_ENTITY } }] }, limit: 10, skip: 10 });
+    expect(req.request.body).toEqual({ space: '@lens', collection: 'edges', filter: { to: 'e1', toKind: ENTITY_END, $nor: [{ from: 'e1', fromKind: ENTITY_END }] }, limit: 10, skip: 10 });
     answer(req, [anEdge({ _id: 'x7', from: 'c3', fromName: 'Clara Jung', fromKind: 'chrono', to: 'e1', label: 'knows' } as never)], 11);
     const got = await page;
     expect(got.total).toBe(11);
@@ -89,7 +89,7 @@ describe('relationsPage', () => {
   it('an entity\'s relations never ask for an edge whose end is a fact, chrono entry or file, so a fact that shares its id is never listed as its own', () => {
     const { http, ctl } = setUp();
     void firstValueFrom(relationsPage(http, 'work', 'same-id', 'out', 0, 'entity'));
-    expect(onlyFilter(ctl).request.body.filter).toEqual({ from: 'same-id', fromKind: { $nin: NOT_ENTITY } });
+    expect(onlyFilter(ctl).request.body.filter).toEqual({ from: 'same-id', fromKind: ENTITY_END });
   });
 });
 
@@ -109,7 +109,7 @@ describe('RelationGroup', () => {
 
     group.more();
     req = onlyFilter(ctl);
-    expect(req.request.body).toEqual({ space: 'work', collection: 'edges', filter: { to: 'acme', toKind: { $nin: NOT_ENTITY }, $nor: [{ from: 'acme', fromKind: { $nin: NOT_ENTITY } }] }, limit: 10, skip: 10 });
+    expect(req.request.body).toEqual({ space: 'work', collection: 'edges', filter: { to: 'acme', toKind: ENTITY_END, $nor: [{ from: 'acme', fromKind: ENTITY_END }] }, limit: 10, skip: 10 });
     answer(req, edgesInto('acme', 10, 10), 33);
     expect(group.relations().map(r => r.edge._id)).toEqual([...edgesInto('acme', 10), ...edgesInto('acme', 10, 10)].map(e => e._id));
     expect(group.notShown()).toBe(13);
@@ -123,7 +123,7 @@ describe('RelationGroup', () => {
     group.load('work', 'second', 'entity');
     expect(stale.cancelled, 'the first record\'s read is still running').toBe(true);
     const fresh = onlyFilter(ctl);
-    expect(fresh.request.body.filter).toEqual({ from: 'second', fromKind: { $nin: NOT_ENTITY } });
+    expect(fresh.request.body.filter).toEqual({ from: 'second', fromKind: ENTITY_END });
     answer(fresh, [anEdge({ _id: 'x2', from: 'second', to: 'z', toName: 'Zed' })], 1);
     expect(group.relations().map(r => r.otherName)).toEqual(['Zed']);
   });

@@ -64,26 +64,26 @@ export interface ShownRecord {
   `],
   template: `
     <div class="data-dates">
-      <span class="data-date data-created"><span class="data-k">{{ 'graph.data.created' | transloco }}</span><app-instant [value]="entity().createdAt" /></span>
-      <span class="data-date data-updated"><span class="data-k">{{ 'graph.data.updated' | transloco }}</span><app-instant [value]="entity().updatedAt" /></span>
+      <span class="data-date data-created"><span class="data-k">{{ 'graph.data.created' | transloco }}</span><app-instant [value]="record().createdAt" /></span>
+      <span class="data-date data-updated"><span class="data-k">{{ 'graph.data.updated' | transloco }}</span><app-instant [value]="record().updatedAt" /></span>
       @if (kind() === 'chrono') {
-        @if (entity().startsAt; as s) { <span class="data-date"><span class="data-k">{{ 'graph.data.starts' | transloco }}</span><app-instant [value]="s" /></span> }
-        @if (entity().endsAt; as s) { <span class="data-date"><span class="data-k">{{ 'graph.data.ends' | transloco }}</span><app-instant [value]="s" /></span> }
+        @if (record().startsAt; as s) { <span class="data-date"><span class="data-k">{{ 'graph.data.starts' | transloco }}</span><app-instant [value]="s" /></span> }
+        @if (record().endsAt; as s) { <span class="data-date"><span class="data-k">{{ 'graph.data.ends' | transloco }}</span><app-instant [value]="s" /></span> }
       }
     </div>
-    @if (kind() === 'fact' && entity().fact; as f) {
+    @if (kind() === 'fact' && record().fact; as f) {
       <section class="data-sec"><h3>{{ 'graph.data.statement' | transloco }}</h3><p class="data-desc">{{ f }}</p></section>
     }
-    @if (kind() === 'file' && entity().path; as path) {
+    @if (kind() === 'file' && record().path; as path) {
       <section class="data-sec"><h3>{{ 'graph.data.path' | transloco }}</h3><p class="data-desc">{{ path }}</p></section>
     }
     @if (kind() === 'chrono') {
       <section class="data-sec data-chrono">
-        @if (entity().type; as t) { <span class="data-date"><span class="data-k">{{ 'graph.data.chronoType' | transloco }}</span>{{ t }}</span> }
-        @if (entity().status; as s) { <span class="data-date"><span class="data-k">{{ 'graph.data.status' | transloco }}</span>{{ s }}</span> }
+        @if (record().type; as t) { <span class="data-date"><span class="data-k">{{ 'graph.data.chronoType' | transloco }}</span>{{ t }}</span> }
+        @if (record().status; as s) { <span class="data-date"><span class="data-k">{{ 'graph.data.status' | transloco }}</span>{{ s }}</span> }
       </section>
     }
-    @if (entity().description; as d) {
+    @if (record().description; as d) {
       <section class="data-sec">
         <h3>{{ 'common.form.description' | transloco }}</h3>
         <p class="data-desc" [class.clamp]="long() && !expanded()">{{ d }}</p>
@@ -97,26 +97,26 @@ export interface ShownRecord {
     @if (hasProperties()) {
       <section class="data-sec">
         <h3>{{ 'common.form.properties' | transloco }}</h3>
-        <app-properties-view [properties]="entity().properties" />
+        <app-properties-view [properties]="record().properties" />
       </section>
     }
-    @if (entity().tags?.length) {
+    @if (record().tags?.length) {
       <section class="data-sec">
         <h3>{{ 'common.form.tags' | transloco }}</h3>
         <div class="data-tags">
-          @for (t of entity().tags; track $index) { <span class="data-tag">{{ t }}</span> }
+          @for (t of record().tags; track $index) { <span class="data-tag">{{ t }}</span> }
         </div>
       </section>
     }
   `,
 })
 export class GraphRecordDataComponent {
-  /** The record as its read answered it (named `entity` since the tab showed entities alone). */
-  readonly entity = input.required<ShownRecord>();
+  /** The record of any kind, as its read answered it. */
+  readonly record = input.required<ShownRecord>();
   /** Which kind of record it is: the fields shown beside the shared ones follow it. */
   readonly kind = input<RecordKind>('entity');
 
   protected readonly expanded = signal(false);
-  protected readonly long = computed(() => isLongProse(this.entity().description ?? ''));
-  protected readonly hasProperties = computed(() => Object.keys(this.entity().properties ?? {}).length > 0);
+  protected readonly long = computed(() => isLongProse(this.record().description ?? ''));
+  protected readonly hasProperties = computed(() => Object.keys(this.record().properties ?? {}).length > 0);
 }

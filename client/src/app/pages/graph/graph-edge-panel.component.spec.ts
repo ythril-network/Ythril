@@ -32,7 +32,11 @@ type Row = KindRow & { member: string };
 
 const HELP_PREFERENCE = 'ythril.help';
 const LINK_LABEL = 'chrono.entityIds';
-const WORDS = { [`graph.edge.link.${LINK_LABEL}`]: 'Chrono entry names an entity' };
+const WORDS = {
+  [`graph.edge.link.${LINK_LABEL}`]: 'Chrono entry names an entity',
+  'graph.edge.endFrom': 'Line starts at {{name}}',
+  'graph.edge.endTo': 'Line ends at {{name}}',
+};
 
 const WORK: Row[] = [
   { member: 'work', id: 'hub', name: 'Hub', kind: 'entity', at: [0, 0, 0] },
@@ -120,7 +124,7 @@ describe('a click on a line opens the edge panel (Q-1091)', () => {
     expect(reads, 'one read of the edge').toHaveLength(1);
     expect(bodyOf(reads[0])).toMatchObject({ space: 'work', collection: 'edges', filter: { from: 'hub', to: 'a', label: 'knows' } });
     expect(bodyOf(reads[0]).filter, 'an entity end names its kind too: absent or entity (review of 2026-12-09, S1)').toMatchObject({
-      fromKind: { $in: ['entity', null] }, toKind: { $in: ['entity', null] },
+      fromKind: { $in: [null, 'entity'] }, toKind: { $in: [null, 'entity'] },
     });
   });
 
@@ -162,7 +166,7 @@ describe('a click on a line opens the edge panel (Q-1091)', () => {
     const reads = edgeReads(p);
     expect(reads).toHaveLength(1);
     expect(bodyOf(reads[0])).toMatchObject({ collection: 'edges', filter: { from: 'hub', to: 'f1', label: 'cites', toKind: 'fact' } });
-    expect(bodyOf(reads[0]).filter['fromKind'], 'the entity end is absent or entity').toEqual({ $in: ['entity', null] });
+    expect(bodyOf(reads[0]).filter['fromKind'], 'the entity end is absent or entity').toEqual({ $in: [null, 'entity'] });
   });
 
   it('on a personal view reads the edge from the member that holds its start record, not from the view', async () => {
@@ -238,6 +242,36 @@ describe('what the edge panel shows (Q-1091)', () => {
     const popup = p.fixture.debugElement.query(By.directive(EntryPopupComponent));
     expect(popup, 'the record editor').not.toBeNull();
     expect((popup.componentInstance as EntryPopupComponent).recordType).toBe('edge');
+  });
+
+  // Pre-ship lens sweep, I3: the two end buttons were named by the record alone, with the direction mark hidden, so a reader could not tell the start from the end.
+  it('names each end button by its direction as well as its record', async () => {
+    const { p, built } = await loadedEdges();
+    clickLine(p, built, 'hub', 'a');
+    const ends = Array.from(edgePanel(p)?.querySelectorAll<HTMLButtonElement>('.edge-end') ?? []);
+    expect(ends.map((b) => b.getAttribute('aria-label'))).toEqual(['Line starts at Hub', 'Line ends at Alpha']);
+  });
+
+  // Pre-ship lens sweep, I4: a pair joined by more edges than the panel reads said so in English whatever the page's language.
+  it('says in the page\'s words, not an English sentence, that too many edges join the pair to tell which one the line is', async () => {
+    const { p, built } = await loadedEdges();
+    clickLine(p, built, 'hub', 'a');
+    theRead(p).flush({ ok: true, data: { results: [EDGE_DOC], total: 1500, limit: 1000, skip: 0, truncated: true } });
+    p.fixture.detectChanges();
+    const text = norm(edgePanel(p));
+    expect(text, 'the translated reason').toContain('graph.edge.tooMany');
+    expect(text, 'no English sentence of the code\'s own').not.toContain('edges join this pair');
+  });
+
+  // Pre-ship lens sweep, U3: a link is not an edge record, so Open in Brain has nothing to open: it is not drawn, rather than disabled for good.
+  it('a link line has no Open in Brain button, and an edge line keeps its own', async () => {
+    const { p, built } = await loadedEdges();
+    clickLine(p, built, 'c1', 'hub');
+    expect(inPanel(p, 'graph.record.openInBrain'), 'a button that can never open').toBeUndefined();
+    TestBed.resetTestingModule();
+    const edge = await loadedEdges();
+    clickLine(edge.p, edge.built, 'hub', 'a');
+    expect(inPanel(edge.p, 'graph.record.openInBrain'), 'an edge opens').toBeDefined();
   });
 
   it('a link line shows its class as a translated word and never the frozen label', async () => {

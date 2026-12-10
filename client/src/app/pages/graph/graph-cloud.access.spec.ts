@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fitCamera } from '../../core/graph-cloud/camera';
 import {
   COUNT_SETTLE_MS, FINAL, H, IDS, SEARCH_WAIT_MS, TIMER_SLACK_MS, W, answer, button, camera, canvas, dotPositions, el, key, keyOnSearch, loaded,
-  mount, openName, panelOf, pickDotOf, priv, reducedMotion, searchField, settle, startCamera, typeInto, typeSearch, urlOf, wait, withoutWebGl,
+  mount, openName, openRelations, panelOf, pickDotOf, priv, reducedMotion, searchField, settle, startCamera, typeInto, typeSearch, urlOf, wait, withoutWebGl,
   type Page,
 } from './graph-cloud.harness.fixture';
 
@@ -339,6 +339,30 @@ describe('the focus after a pick and after a filter closes the record (F8)', () 
     p.fixture.detectChanges();
     expect(openName(p)).toBe('Alpha');
     expect(document.activeElement?.closest('app-graph-record-panel'), 'the focus is on the record panel, not lost to the page').not.toBeNull();
+    el(p).remove();
+  });
+
+  // Pre-ship lens sweep, I1: the open-edge button of a relation row unmounted the record panel and the edge panel took no focus, so a keyboard
+  // user (Enter on that button) was dropped to the page; and an end button of the edge panel picked a record the same way.
+  it('Enter on a relation row\'s open-edge button moves the focus to the edge panel\'s label, and an end button of that panel moves it to the record panel\'s heading', async () => {
+    const p = await attached();
+    pickDotOf(p, at('hub'));
+    const rows = openRelations(p)?.querySelectorAll<HTMLButtonElement>('button.rel-edge') ?? [];
+    expect(rows.length, 'hub has relation rows with an open-edge button').toBeGreaterThan(0);
+    rows[0].focus();
+    rows[0].click();
+    p.fixture.detectChanges();
+    p.frames.run(2);
+    p.fixture.detectChanges();
+    const edgePanel = el(p).querySelector('app-graph-edge-panel');
+    expect(edgePanel, 'the edge panel opened').not.toBeNull();
+    expect(document.activeElement, 'the focus is on the edge panel\'s label, not lost to the page').toBe(edgePanel?.querySelector('.edge-label'));
+    edgePanel?.querySelectorAll<HTMLButtonElement>('.edge-end')[1].click();
+    p.fixture.detectChanges();
+    p.frames.run(3);
+    p.fixture.detectChanges();
+    expect(openName(p), 'the end record opened').not.toBe('');
+    expect(document.activeElement, 'the focus is on the record panel\'s heading').toBe(panelOf(p)?.querySelector('.rec-name'));
     el(p).remove();
   });
 

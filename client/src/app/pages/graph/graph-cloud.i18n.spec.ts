@@ -197,4 +197,11 @@ describe('the words bundle-443 adds (en, de, pl)', () => {
     expect(sources, 'the Graph tab says Outbound with the recall form\'s key').toContain('brain.query.direction.outbound');
     expect(sources, 'and Inbound').toContain('brain.query.direction.inbound');
   });
+
+  // Pre-ship lens sweep, I6: the help named Outbound and Inbound where the buttons say Outbound only and Inbound only (and Nur ausgehend, Tylko wychodzące).
+  it('the walk help names the Outbound and Inbound pills by the words they carry, in each language', () => {
+    for (const lang of LANGS) for (const k of ['brain.query.direction.outbound', 'brain.query.direction.inbound']) {
+      expect(words[lang]['graph.cloud.help.walk'], `${lang}: the help says "${words[lang][k]}"`).toContain(words[lang][k]);
+    }
+  });
 });

@@ -69,7 +69,7 @@ describe('the Graph tab and the Data model tab share one bar (R21, R22)', () => 
       // D1: both tabs draw the two as icons, so the controls fit each other across Ythril and the Graph bar keeps one row
       for (const [what, pill] of [['Reset view', b.reset], ['Zoom to fit', b.fit]] as const) {
         const button = pill?.querySelector('button');
-        expect(button?.querySelector('svg[aria-hidden="true"]'), `${name}: ${what} is an icon`).not.toBeNull();
+        expect(button?.querySelector('ph-icon svg path'), `${name}: ${what} is an icon`).not.toBeNull();
         expect(button?.textContent?.trim(), `${name}: ${what} shows no word`).toBe('');
       }
     }

@@ -32,7 +32,7 @@ afterEach(() => TestBed.resetTestingModule());
 function mount(e: Entity): ComponentFixture<GraphRecordDataComponent> {
   TestBed.configureTestingModule({ imports: [GraphRecordDataComponent, getTranslocoModule()] });
   const fixture = TestBed.createComponent(GraphRecordDataComponent);
-  fixture.componentRef.setInput('entity', e);
+  fixture.componentRef.setInput('record', e);
   fixture.detectChanges();
   return fixture;
 }

@@ -33,6 +33,8 @@ export class LoadAll {
   readonly busy = signal(false);
   /** The last read was refused, failed or gave up: the notice says so, and the cloud drawn stays. */
   readonly failed = signal(false);
+  /** The cloud drawn is this read's answer: a cut it still carries is the most Load all can show, so asking again would repeat the read. */
+  readonly done = signal(false);
   private read: Subscription | null = null;
 
   /**
@@ -49,6 +51,8 @@ export class LoadAll {
         let parsed: T;
         try { parsed = parse(body); } catch { this.failed.set(true); return; }
         answered(parsed);
+        // after `answered`: it loads the answer as the cloud, and loading another cloud cancels this
+        this.done.set(true);
       },
       error: () => { this.end(); this.failed.set(true); },
     });
@@ -59,6 +63,7 @@ export class LoadAll {
     this.read?.unsubscribe();
     this.end();
     this.failed.set(false);
+    this.done.set(false);
   }
 
   private end(): void {

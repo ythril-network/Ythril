@@ -4,7 +4,8 @@ import { map, type Observable } from 'rxjs';
 import type { Edge } from './api.types';
 import { filterCall } from './filter-call';
 import { LatestWins } from './latest-wins';
-import { RECORD_KINDS, isRecordKind, type RecordKind } from './graph-cloud/record-kinds';
+import { endKindFilter } from './graph-cloud/entity-end';
+import { isRecordKind, type RecordKind } from './graph-cloud/record-kinds';
 
 /**
  * The relations of one record, one page at a time (Q-949): the edges that start at it and the edges that end at it.
@@ -75,15 +76,13 @@ function relationOf(row: EdgeRow, direction: RelationDirection): Relation {
   return { edge: row, otherId, otherName: name || otherId, otherKind: relationEndKind(direction === 'out' ? row.toKind : row.fromKind) };
 }
 
-/** The kinds an edge end stored with no kind (or, from an older writer, `entity`) is never. */
-const NOT_ENTITY: readonly RecordKind[] = RECORD_KINDS.filter(k => k !== 'entity');
-
 /**
  * The filter for "this edge end is record `id` of `kind`". An end is a pair, an id and a kind (`fromKind`/`toKind`, absent for an entity), so
- * a fact that shares an entity's id is another record: the entity's end is the one whose kind is none of the other kinds, a fact's the one that says `fact`.
+ * a fact that shares an entity's id is another record: the entity's end is the one whose kind is absent or `entity` (`endKindFilter`), a fact's
+ * the one that says `fact`.
  */
 function endIs(side: 'from' | 'to', id: string, kind: RecordKind): Record<string, unknown> {
-  return { [side]: id, [`${side}Kind`]: kind === 'entity' ? { $nin: NOT_ENTITY } : kind };
+  return { [side]: id, [`${side}Kind`]: endKindFilter(kind) };
 }
 
 /**

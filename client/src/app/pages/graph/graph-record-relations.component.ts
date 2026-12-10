@@ -5,7 +5,7 @@ import {
 import { HttpClient } from '@angular/common/http';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { TimeoutError, catchError, map, of, switchMap, timeout, type Observable } from 'rxjs';
-import type { GraphCloud } from '../../core/graph-cloud/cloud';
+import { LINK_LINE, kindAt, type GraphCloud } from '../../core/graph-cloud/cloud';
 import { LatestWins } from '../../core/latest-wins';
 import { loadFailureText } from '../../core/load-failure-text';
 import { RELATIONS_PAGE_SIZE, relationsPage, type Relation, type RelationDirection } from '../../core/record-relations';
@@ -14,7 +14,6 @@ import { ErrorStateComponent } from '../../shared/error-state.component';
 import { gaveUpText } from './graph-load-watch';
 import { linkedChronoPage, linkedFactsPage, type LinkedPage } from './graph-linked-fetch';
 import { linkWordKey } from './graph-cloud-lines';
-import { RECORD_KINDS } from '../../core/graph-cloud/record-kinds';
 
 /**
  * One label's relations of a record to other records of the cloud, in one direction: the far records by index, in the cloud's edge order, and
@@ -28,11 +27,8 @@ export interface LabelGroup {
   readonly lines: readonly number[];
 }
 
-/** A line's kind in `GraphCloud.edgeKind`: a link record. */
-const LINK = 1;
-
-/** The key a record of the cloud is known by outside it: its kind and its id, so a fact with an entity's id is not that entity (D-F2). */
-const kindKeyOf = (kind: string, id: string): string => `${kind}\u0000${id}`;
+/** The key a record of the cloud is known by outside it: its scope (a kind, or a space and a kind) and its id, so a fact with an entity's id is not that entity (D-F2). */
+const kindKeyOf = (scope: string, id: string): string => `${scope}\u0000${id}`;
 
 /**
  * What the cloud shows under its filters, for the Relations tab's mark (bundle-441, the owner's Relations decision of 2026-12-09): the Graph
@@ -61,7 +57,7 @@ export function cloudRelationGroups(cloud: GraphCloud, i: number): LabelGroup[] 
   const groups = new Map<string, { out: boolean; label: string; link: boolean; records: number[]; lines: number[] }>();
   for (let k = cloud.neighbourStart[i] ?? 0, end = cloud.neighbourStart[i + 1] ?? 0; k < end; k++) {
     const e = cloud.neighbourEdge[k] ?? 0;
-    const out = cloud.src[e] === i, label = cloud.labels[cloud.label[e] ?? -1] ?? '', link = cloud.edgeKind[e] === LINK;
+    const out = cloud.src[e] === i, label = cloud.labels[cloud.label[e] ?? -1] ?? '', link = cloud.edgeKind[e] === LINK_LINE;
     const key = `${out ? 'o' : 'i'}\u0000${link ? 'l' : 'e'}\u0000${label}`;
     let g = groups.get(key);
     if (!g) { g = { out, label, link, records: [], lines: [] }; groups.set(key, g); }
@@ -289,7 +285,7 @@ export class GraphRecordRelationsComponent {
       const cloud = this.cloud(), i = this.index(), space = this.space();
       untracked(() => {
         // a record is its kind and id: picking the fact that shares the open entity's id reads the fact's relations anew
-        const key = kindKeyOf(`${space}\u0000${RECORD_KINDS[cloud.kind[i] ?? 0] ?? 'entity'}`, cloud.ids[i] ?? '');
+        const key = kindKeyOf(`${space}\u0000${kindAt(cloud, i)}`, cloud.ids[i] ?? '');
         if (key === this.shownKey) return;
         this.shownKey = key;
         this.revealed.set(new Map());
@@ -421,14 +417,14 @@ export class GraphRecordRelationsComponent {
       if ((direction === 'out') !== (cloud.src[e] === i)) continue;
       held++;
       const v = cloud.neighbours[k] ?? 0;
-      near.add(kindKeyOf(RECORD_KINDS[cloud.kind[v] ?? 0] ?? 'entity', cloud.ids[v] ?? ''));
+      near.add(kindKeyOf(kindAt(cloud, v), cloud.ids[v] ?? ''));
     }
     const base = from?.rows.length ?? 0;
     // the cloud holds a far record of every kind: it is in the cloud when its kind and id are, never by its id alone (D-F2)
-    const self = kindKeyOf(RECORD_KINDS[cloud.kind[i] ?? 0] ?? 'entity', id);
+    const self = kindKeyOf(kindAt(cloud, i), id);
     const outside = (r: Relation): boolean => { const key = kindKeyOf(r.otherKind, r.otherId); return key === self || !near.has(key); };
     const step = (skip: number, rows: readonly Row[], pages: number): Observable<PartState> =>
-      relationsPage(this.http, space, id, direction, skip, RECORD_KINDS[cloud.kind[i] ?? 0] ?? 'entity').pipe(switchMap((page) => {
+      relationsPage(this.http, space, id, direction, skip, kindAt(cloud, i)).pipe(switchMap((page) => {
         const sent = skip + page.relations.length;
         // a relation written between two page reads shifts the order, so a later page can repeat an edge already listed: it is listed once
         const kept = [...rows], listed = new Set(rows.map((r) => r.id));

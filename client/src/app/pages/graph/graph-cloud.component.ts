@@ -70,7 +70,8 @@ import { NO_LAYOUT_STORE, layoutCloud } from '../../core/graph-cloud/layout-cach
 import {
   MAX_DEPTH, MIN_DEPTH, PULL_MEMBER_CAP, directedEdgeAlphas, focusedLines, pullForwardLayout, pulledPositions, sameEdgesAmong, type CloudAlpha, type Neighbourhood, type PullForward,
 } from '../../core/graph-cloud/neighbourhood';
-import { NO_PICK, NO_SELECTION, selectionStep, type Selection, type SelectionEvent } from '../../core/graph-cloud/selection';
+import { ENTITY_KIND } from '../../core/graph-cloud/record-kinds';
+import { NO_EDGE, NO_PICK, NO_SELECTION, selectionStep, type Selection, type SelectionEvent } from '../../core/graph-cloud/selection';
 import { LiveAnnouncement } from '../../core/live-announcement';
 import { WebGl2UnavailableError, createCloudRenderer, type CloudRenderer } from '../../core/graph-cloud/renderer';
 import { GRAPH_CLOUD_LAYOUT_RUNNER, GraphCloudLayouts } from '../../core/graph-cloud-layouts.service';
@@ -87,7 +88,7 @@ import { CloudLines } from './graph-cloud-lines';
 import { LoadAll, cloudRead } from './graph-cloud-read';
 import { CloudWalk } from './graph-cloud-walk';
 import { GraphCutNoticeComponent } from './graph-cut-notice.component';
-import { ENTITY, GraphEdgePanelComponent } from './graph-edge-panel.component';
+import { GraphEdgePanelComponent } from './graph-edge-panel.component';
 import { labelMenu as labelMenuOf } from './graph-cloud-label-menu';
 import { GraphKindPillsComponent } from './graph-kind-pills.component';
 import { GraphWalkGroupComponent } from './graph-walk-group.component';
@@ -135,22 +136,23 @@ let clouds = 0;
   styles: [VIEW_BAR_TOKENS, GRAPH_CLOUD_STYLES],
   template: `
     <app-view-bar class="cloud-bar">
-      <!-- the kind pills sit left of the search (mockup r2); on a phone they fold behind the tools button with the other controls (Q-1080) -->
-      @if (hasRecords() && kindMenu().length > 1) {
-        <span vbKinds class="cloud-kinds" [class.open]="fold.open()" (click)="fold.onClick($event)" (keydown)="fold.onKey($event)">
-          <app-graph-kind-pills [entries]="kindMenu()" [hidden]="filter().hiddenKinds" (hiddenChange)="setFilter({ ...filter(), hiddenKinds: $event })" />
-        </span>
-      }
       <!-- search stays mounted while a space is set, so a reload keeps its text and its focus (vet g2 R3); it is never folded -->
       @if (space()) {
         <app-view-bar-search vbSearch [label]="'graph.cloud.search.label' | transloco" [value]="searchWait.text()" [count]="matchCountText()"
           (valueChange)="setSearch($event)" (enter)="openFirstMatch()" (keydown)="onSearchKey($event)" />
       }
+      <!-- the kind pills sit left of the search (mockup r2, by CSS order) and follow it in the document, so Tab reaches the search first where it is the bar's
+        first row; on a phone they fold behind the tools button with the other controls (Q-1080), which names both in aria-controls -->
+      @if (hasRecords() && kindMenu().length > 1) {
+        <span vbKinds class="cloud-kinds" [id]="kindsId" [class.open]="fold.open()" (click)="fold.onClick($event)" (keydown)="fold.onKey($event)">
+          <app-graph-kind-pills [entries]="kindMenu()" [hidden]="filter().hiddenKinds" (hiddenChange)="setFilter({ ...filter(), hiddenKinds: $event })" />
+        </span>
+      }
       <span vbTools class="cloud-tools-row">
         @if (hasRecords()) {
           <!-- on a phone the bar's controls fold behind this one button (Q-1080); a control added to the bar later goes inside .cloud-tools -->
           <button #toolsToggle type="button" class="btn btn-secondary btn-sm cloud-tools-toggle" [attr.title]="'graph.cloud.toolsHint' | transloco"
-            [attr.aria-expanded]="fold.open()" [attr.aria-controls]="toolsId" (click)="fold.toggle()" (keydown)="fold.onKey($event)">{{ 'graph.cloud.tools' | transloco }}</button>
+            [attr.aria-expanded]="fold.open()" [attr.aria-controls]="kindMenu().length > 1 ? kindsId + ' ' + toolsId : toolsId" (click)="fold.toggle()" (keydown)="fold.onKey($event)">{{ 'graph.cloud.tools' | transloco }}</button>
           <div class="cloud-tools" [id]="toolsId" [class.open]="fold.open()" (click)="fold.onClick($event)" (keydown)="fold.onKey($event)">
             <app-view-bar-menu [label]="'graph.cloud.filter.types' | transloco" [hint]="'graph.cloud.filter.typesHint' | transloco" [entries]="typeMenu()"
               [hidden]="filter().hiddenTypes" (hiddenChange)="setHiddenTypes($event)" />
@@ -222,15 +224,15 @@ let clouds = 0;
       <!-- help follows the app's Help switch, as mockup C r2 places it: one short keys line at the stage's foot, the rest in the whole-space panel -->
       @if (helpShown() && drawn()) { <p class="cloud-hint">{{ 'graph.cloud.help.keys' | transloco }}</p> }
       @if (shownText(); as shown) { <p class="cloud-counts">{{ shown }}</p> }
-      @if (cloud?.cut; as cut) { <app-graph-cut-notice [cut]="cut" [busy]="loadAll.busy()" [failed]="loadAll.failed()" [help]="helpShown()" (loadAll)="loadAllRecords()" /> }
+      @if (cloud?.cut; as cut) { <app-graph-cut-notice [cut]="cut" [busy]="loadAll.busy()" [failed]="loadAll.failed()" [allLoaded]="loadAll.done()" [help]="helpShown()" (loadAll)="loadAllRecords()" /> }
     </div>
     @if (picked(); as p) {
       @if (cloud; as c) {
         <app-graph-record-panel class="cloud-panel" [record]="p" [cloud]="c" [index]="selected()" [members]="inView()" [memberCount]="inViewCount()" [takeFocus]="panelTakesFocus()"
-          (pick)="select($event)" (pickEdge)="dispatch({ kind: 'pickEdge', index: $event })" (closed)="closePanel()" (saved)="onSaved($event)" />
+          (pick)="select($event)" (pickEdge)="pickEdgeFromList($event)" (closed)="closePanel()" (saved)="onSaved($event)" />
       }
     } @else if (cloud && selection().edge >= 0) {
-      <app-graph-edge-panel class="cloud-panel" [cloud]="cloud!" [edge]="selection().edge" [help]="helpShown()" (pick)="select($event)" (closed)="closePanel()" />
+      <app-graph-edge-panel class="cloud-panel" [cloud]="cloud!" [edge]="selection().edge" [help]="helpShown()" [takeFocus]="edgeTakesFocus()" (pick)="pickFromList($event)" (closed)="closePanel()" />
     } @else if (hasRecords()) {
       @if (cloud; as c) {
         <app-graph-whole-panel class="cloud-panel cloud-whole-panel" [cloud]="c" [matches]="matchesShown()" [mostConnected]="mostConnectedShown()"
@@ -315,6 +317,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   protected readonly inViewCount = signal(0);
   /** The record panel is opened from a side list: its heading takes the focus (challenge F8). Set by the pick that opens it. */
   protected readonly panelTakesFocus = signal(false);
+  /** The edge panel is opened from a list (a relation row's open-edge button): its label takes the focus the row held. Set by the pick that opens it. */
+  protected readonly edgeTakesFocus = signal(false);
   /** The next pick comes from a side list. */
   private listPick = false;
   /** The polite region that says the counts, once the typing stops (G6); `announce` is its one caller. */
@@ -341,6 +345,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   /** The picked record as the record panel's header shows it; null with no pick. */
   protected readonly picked = signal<PanelRecord | null>(null);
   protected readonly toolsId = `graph-cloud-tools-${++clouds}`;
+  /** The kind pills, which the fold's button reveals with the tools. */
+  protected readonly kindsId = `${this.toolsId}-kinds`;
   /** The app's Help switch (`HelpModeService`): the tab's help shows while it is on, where mockup C r2 places it (Q-1084). */
   protected readonly helpShown = inject(HelpModeService).openByDefault;
   /** Shown once a cloud with records is parsed (vet g1), so it is not always there. */
@@ -537,7 +543,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     this.pendingFocus = null;
     // an id held by two member spaces of a view cannot be told apart from the id alone: neither is picked, and the tab says so
     // a table names an entity: a fact, a chrono entry or a file that has the same id is not the record it sent
-    const held = cloud.ids.flatMap((recordId, k) => (recordId === id && cloud.kind[k] === ENTITY ? [k] : []));
+    const held = cloud.ids.flatMap((recordId, k) => (recordId === id && cloud.kind[k] === ENTITY_KIND ? [k] : []));
     if (held.length === 1) {
       this.depth.set(FOCUS_DEPTH);
       this.select(held[0]);
@@ -574,6 +580,7 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
       this.panelTakesFocus.set(fromList && next.picked !== NO_PICK);
       this.picked.set(this.cloud && next.picked !== NO_PICK ? panelRecordOf(this.cloud, next.picked) : null);
     }
+    if (next.edge !== before.edge) this.edgeTakesFocus.set(fromList && next.edge !== NO_EDGE);
     const moved = next.picked !== before.picked || next.edge !== before.edge || next.search !== before.search;
     if (moved) this.render(view && view.picked === next.picked && view.edge === next.edge ? view : this.viewNow());
     return true;
@@ -670,6 +677,12 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
   protected pickFromList(i: number): void {
     this.listPick = true;
     this.select(i);
+  }
+
+  /** A line opened from a relation row of the record panel: the button that held the focus goes with that panel, so the edge panel's label takes it (I1). */
+  protected pickEdgeFromList(e: number): void {
+    this.listPick = true;
+    this.dispatch({ kind: 'pickEdge', index: e });
   }
 
   /** "Only" in the whole-space panel: that type alone shown, through the filter's pipeline like a menu choice. */

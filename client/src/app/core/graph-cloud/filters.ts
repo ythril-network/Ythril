@@ -18,7 +18,7 @@
  * - An empty "only this" menu entry: a type retyped away from by every record is not offered.
  */
 import type { GraphCloud } from './cloud';
-import { RECORD_KINDS, type RecordKind } from './record-kinds';
+import { ENTITY_KIND, RECORD_KINDS, type RecordKind } from './record-kinds';
 
 /** The names a filter hides. Keyed by name, so it holds across an edit or a reload. */
 export interface CloudFilter {
@@ -32,8 +32,6 @@ export interface CloudFilter {
 /** Nothing hidden. */
 export const NO_FILTER: CloudFilter = Object.freeze({ hiddenTypes: new Set<string>(), hiddenLabels: new Set<string>(), hiddenKinds: new Set<RecordKind>() });
 
-/** The entity's index in `RECORD_KINDS`: the one kind a type filter applies to. */
-const ENTITY = 0;
 
 /** What a filter shows of one cloud. */
 export interface CloudVisibility {
@@ -73,7 +71,7 @@ export function cloudVisibility(cloud: GraphCloud, filter: CloudFilter): CloudVi
   let shownRecords = 0, shownEdges = 0;
   for (let i = 0; i < n; i++) {
     const k = kind[i];
-    if (kindHidden[k] || (k === ENTITY && typeHidden[cloud.type[i]])) continue;
+    if (kindHidden[k] || (k === ENTITY_KIND && typeHidden[cloud.type[i]])) continue;
     dot[i] = 1;
     shownRecords++;
   }
@@ -98,7 +96,7 @@ function entries(table: readonly string[], counts: Int32Array): MenuEntry[] {
 export function typeEntries(cloud: GraphCloud): MenuEntry[] {
   const counts = new Int32Array(cloud.types.length);
   const kind = cloud.kind;
-  for (let i = 0; i < cloud.type.length; i++) if (kind[i] === ENTITY) counts[cloud.type[i]]++;
+  for (let i = 0; i < cloud.type.length; i++) if (kind[i] === ENTITY_KIND) counts[cloud.type[i]]++;
   return entries(cloud.types, counts);
 }
 

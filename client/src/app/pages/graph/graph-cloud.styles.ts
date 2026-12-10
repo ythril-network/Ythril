@@ -58,6 +58,8 @@ export const GRAPH_CLOUD_STYLES = `
   /* the kind pills, left of the search (mockup r2): the bar gives them a column as wide as they are; stacked under 1100 px they sit centred between the search and the tools */
   .cloud-kinds { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
   @media (max-width: 1099px) { .cloud-kinds { justify-content: center; } }
+  /* the pills follow the search in the document, so Tab reaches the search first where it is the bar's first row (under 1100 px); in the one row they are drawn left of it */
+  @media (min-width: 1100px) { .cloud-kinds { order: -1; } }
 
   /* the counts at the stage's foot (r2 .stats-ov), shown of total */
   .cloud-counts {
@@ -107,6 +109,8 @@ export const GRAPH_CLOUD_STYLES = `
     /* too narrow to sit beside the counts: the keys line spans the stage just above them */
     .cloud-hint { left: 6px; right: 6px; bottom: ${PHONE_COUNTS.bottom + PHONE_COUNTS_HEIGHT + PHONE_HINT_GAP}px; max-width: none; font-size: 10.5px; }
     .cloud-stage.record-open .cloud-hint { bottom: 16px; }
+    /* a cut answer's notice sits at the stage's foot, where the keys line spans the stage: the notice's own words win the place */
+    .cloud-stage.cut .cloud-hint { display: none; }
     /* the sheet's top edge is laid over the stage's foot: the counts move to its top-right, where the sheet does not reach */
     .cloud-stage.record-open .cloud-counts { bottom: auto; top: 6px; }
     .cloud-main { flex: none; position: relative; }

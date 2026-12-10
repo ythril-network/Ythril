@@ -4,7 +4,7 @@
  * What search needs is built here too, at load: every name folded and the degree order, so no keystroke pays for them.
  */
 import { foldName } from './fold-name';
-import { RECORD_KINDS, type RecordKind } from './record-kinds';
+import { ENTITY_KIND, RECORD_KINDS, type RecordKind } from './record-kinds';
 
 /** The wire answer, field by field. The server's own is `server/src/brain/graph-cloud.ts` (`GraphCloud`); the doc of each field is there. */
 export interface GraphCloudAnswer {
@@ -224,7 +224,7 @@ export function parseGraphCloud(answer: unknown): GraphCloud {
   for (let e = 0; e < linkLabel.length; e++) {
     const from = linkFlat[e * ENDS], to = linkFlat[e * ENDS + 1];
     if (from === to) continue;
-    src[k] = from; dst[k] = to; label[k] = linkLabel[e]; edgeKind[k] = LINK;
+    src[k] = from; dst[k] = to; label[k] = linkLabel[e]; edgeKind[k] = LINK_LINE;
     degree[from]++; degree[to]++;
     k++;
   }
@@ -244,8 +244,15 @@ export function parseGraphCloud(answer: unknown): GraphCloud {
   };
 }
 
-/** A line's `edgeKind` when it is a link record. */
-const LINK = 1;
+/** A line's `edgeKind` when it is an edge record: read and opened as one. */
+export const EDGE_LINE = 0;
+/** A line's `edgeKind` when it is a link record: a record's reference, shown from the cloud and never read as an edge. */
+export const LINK_LINE = 1;
+
+/** The kind of record `i` of `cloud`: its word in `RECORD_KINDS`, an entity for a record the kind table does not reach. */
+export function kindAt(cloud: Pick<GraphCloud, 'kind'>, i: number): RecordKind {
+  return RECORD_KINDS[cloud.kind[i] ?? ENTITY_KIND] ?? 'entity';
+}
 const EMPTY = new Int32Array(0);
 
 /**
