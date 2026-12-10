@@ -13,16 +13,31 @@
  * drawn, with no window resize), and then has the scene frame its boxes in the size it got.
  *
  * A slow answer for the space the reader just left landing under the space they switched to: each read is cancelled when the space changes.
+ *
+ * The bar's search and four category switches (bundle-431, Q-1056) step one view state through `viewStep` (view-state.ts): the switches hide a
+ * kind's boxes from the scene, the search marks the drawn boxes whose name matches, and the selection crosses to the scene and back. The rules
+ * (what a switch does to the selection, which pick is refused, what Reset view and a new space clear) live in the reducer, not here.
  */
-import { ChangeDetectionStrategy, Component, ElementRef, HostListener, computed, effect, inject, input, output, signal, viewChild, type AfterViewInit, type OnDestroy } from '@angular/core';
+import {
+  ChangeDetectionStrategy, Component, ElementRef, HostListener, computed, effect, inject, input, output, signal, untracked, viewChild, type AfterViewInit, type OnDestroy,
+} from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { BrainApi } from '../../core/brain-api.service';
+import { pageTranslator } from '../../core/page-translator';
 import { httpErrorReason } from '../../core/http-error';
 import type { ErModel } from '../../core/er-model.types';
+import { isSearching } from '../../core/graph-cloud/search';
+import { RECORD_KINDS, kindWordKey } from '../../core/graph-cloud/record-kinds';
+import { PluralText } from '../../core/plural-text.service';
+import { SearchWait } from '../../core/search-wait';
+import { isFindKey, isSearchKey } from '../../core/text-field';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
-import { VIEW_BAR } from '../../shared/view-bar';
-import { sceneModelOf } from './data-model/er-scene-model';
+import { VIEW_BAR, ViewBarSearchComponent } from '../../shared/view-bar';
+import { recordKindOf, recordKindOfBox, shownScene, switchColourOf, switchWordKey } from './data-model/categories';
+import { sceneModelOf, type SceneNode } from './data-model/er-scene-model';
+import { findInScene } from './data-model/scene-search';
+import { INITIAL_VIEW, viewStep, type ViewCtx, type ViewEvent, type ViewState } from './data-model/view-state';
 import { Scene3dComponent } from './data-model/scene-3d.component';
 import { watchPlace } from './data-model/layout-watch';
 import { oncePerFrame } from './data-model/per-frame';
@@ -41,17 +56,38 @@ const MIN_TAB_HEIGHT = 320;
     .dm-bar { flex: none; }
     .dm-tools-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
     .dm-tools { display: flex; gap: 6px; flex: none; }
+    .dm-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
     .dm-help { font-size: 12.5px; color: var(--text-secondary); }
     .dm-help p { margin: 0 0 4px; }
     .dm-state { padding: 24px 4px; color: var(--text-secondary); font-size: 13px; }
   `],
   template: `
     <app-view-bar class="dm-bar">
+      @if (hasScene()) {
+        <app-view-bar-search vbSearch [label]="'brain.dataModel.search.label' | transloco" [value]="searchWait.text()" [stepping]="true"
+          [count]="countText()" [note]="refusal() ? (refusal()! | transloco) : null"
+          (valueChange)="searchWait.type($event)" (enter)="enterHit()" (step)="step({ type: 'step', by: $event })">
+          <span vbSearchMode>
+            <app-view-bar-pill icon="regex" [label]="'brain.dataModel.search.regex' | transloco" [hint]="'brain.dataModel.search.regexHint' | transloco"
+              [pressed]="state().mode === 'regex'" (press)="step({ type: 'mode', mode: state().mode === 'regex' ? 'text' : 'regex' })" />
+          </span>
+        </app-view-bar-search>
+      }
+      <!-- one root element per @if: a block with two is projected into no slot -->
+      @if (hasScene()) {
+        <span vbSwitches class="dm-switches" role="group" [attr.aria-label]="'brain.dataModel.category.group' | transloco">
+          @for (k of kinds; track k) {
+            <app-view-bar-switch [label]="switchWordKey(k) | transloco" [colour]="switchColourOf(k)" [checked]="!state().hidden.has(k)" (checkedChange)="step({ type: 'toggle', kind: k })" />
+          }
+        </span>
+      }
       <span vbTools class="dm-tools-row">
-        @if (hasBoxes()) {
+        @if (canReset()) {
           <span class="dm-tools">
-            <app-view-bar-pill class="dm-reset" icon="reset" [label]="'viewBar.resetView' | transloco" [hint]="'brain.dataModel.resetViewHint' | transloco" (press)="scene()?.resetView()" />
-            <app-view-bar-pill class="dm-fit" icon="fit" [label]="'viewBar.zoomToFit' | transloco" [hint]="'brain.dataModel.zoomToFitHint' | transloco" (press)="scene()?.zoomToFit()" />
+            <app-view-bar-pill class="dm-reset" icon="reset" [label]="'viewBar.resetView' | transloco" [hint]="'brain.dataModel.resetViewHint' | transloco" (press)="resetView()" />
+            @if (canFit()) {
+              <app-view-bar-pill class="dm-fit" icon="fit" [label]="'viewBar.zoomToFit' | transloco" [hint]="'brain.dataModel.zoomToFitHint' | transloco" (press)="scene()?.zoomToFit()" />
+            }
           </span>
         }
         <app-help-toggle label="brain.dataModel.helpToggle">
@@ -66,7 +102,8 @@ const MIN_TAB_HEIGHT = 320;
       <app-error-state [message]="'brain.dataModel.loadFailed' | transloco" [reason]="f.reason" (retry)="retry()" />
     } @else if (model(); as m) {
       @if (m.entityTypes.length) {
-        <app-scene-3d [model]="m" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)" />
+        <app-scene-3d [model]="m" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
+          [hidden]="state().hidden" [marked]="marked()" [current]="currentHit()" [selection]="state().selection" (selectionChange)="step({ type: 'pick', selection: $event })" />
       } @else {
         <p class="dm-state">{{ 'brain.dataModel.empty' | transloco }}</p>
       }
@@ -92,16 +129,54 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   protected readonly failed = signal<{ reason: string } | null>(null);
   /** Counts the Retry presses: each one reads the model again. */
   private readonly attempt = signal(0);
+  /** The template's own condition for mounting the scene: a model with types (whatever its relationships). */
+  protected readonly hasScene = computed(() => (this.model()?.entityTypes.length ?? 0) > 0);
+  private readonly whole = computed(() => { const m = this.model(); return m && m.entityTypes.length ? sceneModelOf(m) : null; });
+
+  /** The switches, the search and the selection, stepped only by `viewStep` (design 8.1). */
+  protected readonly state = signal<ViewState>(INITIAL_VIEW);
+  /** The scene without the switched-off kinds: what is drawn, searched and selectable. */
+  private readonly shown = computed(() => { const s = this.whole(); return s ? shownScene(s, this.state().hidden) : null; });
+  private readonly found = computed(() => {
+    const s = this.shown(), { query, mode } = this.state();
+    return s ? findInScene(s, query, mode, (n) => this.labelOf(n)) : { hits: [] };
+  });
+  protected readonly hits = computed(() => { const f = this.found(); return 'hits' in f ? f.hits : []; });
+  protected readonly marked = computed(() => new Set(this.hits()));
+  protected readonly currentHit = computed(() => this.hits()[this.state().hit] ?? null);
+  /** The key of the words that say why a regex is refused; null when nothing is refused (an empty field says nothing). */
+  protected readonly refusal = computed(() => { const f = this.found(); return 'refused' in f && f.refused !== 'empty' ? `brain.dataModel.search.refused.${f.refused}` : null; });
+  /** "2 of 7" while there are hits, "nothing found" for a searching text with none, nothing otherwise. */
+  protected readonly countText = computed(() => {
+    const n = this.hits().length, { query } = this.state();
+    if (n) return this.plural.text('brain.dataModel.search.count', n, { n: this.state().hit + 1 });
+    return isSearching(query) && !this.refusal() ? this.say('brain.dataModel.search.none') : null;
+  });
+
   /**
-   * Whether the scene is mounted and draws a box: with no scene (a model with no types, whatever its relationships) or none drawn (every type on the
-   * shelf) there is nothing for Reset view or Zoom to fit to frame. The first half is the template's own condition for mounting the scene.
+   * Reset view is offered while the whole model draws a box, Zoom to fit while the shown one does (design 8.5, M7): with every kind switched off
+   * Reset view still brings them back, and there is nothing for Zoom to fit to frame. With no scene there is neither.
    */
-  protected readonly hasBoxes = computed(() => { const m = this.model(); return !!m && m.entityTypes.length > 0 && cloudOf(sceneModelOf(m)).length > 0; });
+  protected readonly canReset = computed(() => { const s = this.whole(); return !!s && cloudOf(s).length > 0; });
+  protected readonly canFit = computed(() => { const s = this.shown(); return this.canReset() && !!s && cloudOf(s).length > 0; });
+
+  protected readonly kinds = RECORD_KINDS;
+  protected readonly switchWordKey = switchWordKey;
+  protected readonly switchColourOf = switchColourOf;
+  /** The query runs `SEARCH_WAIT_MS` after the last keystroke, as on the Graph tab (design 10.2). */
+  protected readonly searchWait = new SearchWait((text) => this.step({ type: 'query', text }));
+  private readonly searchBox = viewChild(ViewBarSearchComponent);
+  /** Words in the reader's language, followed by every computed that says them. */
+  private readonly say = pageTranslator();
+  private readonly plural = inject(PluralText);
+  /** The space the last model was read for: a read of the same space again (Retry) keeps the switches and the search. */
+  private readSpace: string | null = null;
 
   constructor() {
     effect((onCleanup) => {
       const id = this.spaceId();
       this.attempt();
+      untracked(() => this.loaded(id));
       this.model.set(null);
       this.failed.set(null);
       // the read is cancelled when the space changes (or the tab goes): its answer can no longer land under another space
@@ -128,9 +203,61 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   ngOnDestroy(): void {
     this.unwatch?.();
     this.fitFrame.cancel();
+    this.searchWait.cancel();
   }
 
   protected retry(): void { this.attempt.update((n) => n + 1); }
+
+  /** One event through the view state's reducer, with what the shown scene draws and the current hits. */
+  protected step(event: ViewEvent): void {
+    const shown = this.shown(), whole = this.whole();
+    const byId = new Map((whole?.nodes ?? []).map((n) => [n.id, n] as const));
+    const ctx: ViewCtx = {
+      drawable: new Set(shown ? cloudOf(shown).map((n) => n.id) : []),
+      hits: this.hits(),
+      kindOfId: (id) => { const n = byId.get(id); return n ? recordKindOf(n) : null; },
+    };
+    this.state.update((s) => viewStep(s, event, ctx));
+  }
+
+  /** A model is read: no selection and the first hit; a new space also clears the switches and the search. */
+  private loaded(spaceId: string): void {
+    const sameSpace = spaceId === this.readSpace;
+    this.readSpace = spaceId;
+    if (!sameSpace) this.searchWait.clear();
+    this.step({ type: 'loaded', sameSpace });
+  }
+
+  /** Enter in the search: a text still waiting runs first, then the current hit is selected. */
+  protected enterHit(): void {
+    this.searchWait.flush();
+    this.step({ type: 'enter' });
+  }
+
+  /** Reset view: every kind back on, the search cleared, no selection, then the camera back to the opening view. */
+  protected resetView(): void {
+    this.searchWait.clear();
+    this.step({ type: 'reset' });
+    this.scene()?.resetView();
+  }
+
+  /** Ctrl+F (Cmd+F) and "/" put the focus in the search while there is one; the browser's own find is then not opened. */
+  @HostListener('keydown', ['$event'])
+  onKeydown(e: KeyboardEvent): void {
+    const box = this.searchBox();
+    if (!box) return;
+    const target = e.target as HTMLElement | null;
+    const keys = { key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, target };
+    if (!isFindKey(keys) && !isSearchKey(keys)) return;
+    e.preventDefault();
+    box.focus();
+  }
+
+  /** A box's name as the search reads it: a type by its name, a kind by its word in the reader's language. */
+  private labelOf(n: SceneNode): string {
+    if (!n.kindKey) return n.id;
+    return this.say(kindWordKey(recordKindOfBox(n.kindKey)));
+  }
 
   /** The window changed: the height again, and the scene frames itself in it at the next frame, once however many resize events came. */
   @HostListener('window:resize')

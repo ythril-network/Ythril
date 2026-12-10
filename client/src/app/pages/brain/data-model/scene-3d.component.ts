@@ -10,7 +10,8 @@
  * those numbers as data attributes (screen centre, drawn size, depth, scale, opacity; a line's two ends), which is what the specs read.
  */
 import {
-  ChangeDetectionStrategy, Component, ElementRef, HostListener, afterRenderEffect, computed, inject, input, output, signal, viewChild, type AfterViewInit, type OnDestroy,
+  ChangeDetectionStrategy, Component, ElementRef, HostListener, afterRenderEffect, computed, effect, inject, input, model, output, signal, untracked, viewChild,
+  type AfterViewInit, type OnDestroy,
 } from '@angular/core';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { HALF, lerp3, midpoint, type Vec3 } from './vec3';
@@ -18,12 +19,14 @@ import { ActiveLanguage } from '../../../core/active-language';
 import type { ErModel } from '../../../core/er-model.types';
 import { PluralPipe } from '../../../core/plural.pipe';
 import { PhIconComponent } from '../../../shared/ph-icon.component';
-import { sceneModelOf } from './er-scene-model';
+import { sceneModelOf, type KindKey, type SceneModel, type SceneNode } from './er-scene-model';
+import { recordKindOfBox, shownScene } from './categories';
+import type { RecordKind } from '../../../core/graph-cloud/record-kinds';
 import {
   DIST, cloudOf, drawScene, labelScaleAt, openingView, perspectiveScale, placeScene, ribbonFrame, type Camera, type DrawnBox, type DrawnLine, type FaceName, type Viewport,
 } from './scene-geometry';
 import { between, eased, fitCamera, keyed, limited, orbited, panned, towards, wheeled } from './camera';
-import { drawRoute, focusOf, routeMiddle, type Focus, type Selection } from './selection';
+import { coreIdsOf, drawRoute, focusOf, routeMiddle, sameSelection, type Focus, type Selection } from './selection';
 import {
   BOX_W, DRAG_THRESHOLD, FIT_MS, FOCUS_MS, HOME_MS, KIND_COLOUR, LOOK, OPEN_MS, OTHER_LINE_SHARE, OUTSIDE_BOX_SHARE, ZOOM_MIN,
 } from './look-defaults';
@@ -115,9 +118,9 @@ interface BoxMove { readonly from: ReadonlyMap<string, Vec3>; readonly to: Reado
       <div class="world" [style.transform]="worldTransform()" [attr.data-turn]="cam().turn" [attr.data-tilt]="cam().tilt" [attr.data-zoom]="scaleText(cam().zoom)"
            [attr.data-px]="fineText(cam().px)" [attr.data-py]="fineText(cam().py)" [attr.data-fly]="fineText(cam().fly)" [attr.data-fx]="fineText(cam().fx)" [attr.data-fy]="fineText(cam().fy)"
            [style.--d.px]="depth" [style.--sheen]="sheen" [style.--lw.px]="lineWidth">
-        @for (b of drawn().boxes; track b.node.id) {
+        @for (b of drawn().boxes; track b.node.kind + ':' + b.node.id) {
           <div class="card" [class.kindbox]="b.node.kind === 'kind'" [class.endpoint]="b.node.kind === 'endpoint'" [class.undeclared]="b.node.kind === 'type' && !b.node.declared"
-               [class.sel]="isCore(b.node.id)" [class.end]="isHoverEnd(b.node.id)"
+               [class.sel]="isCore(b.node.id)" [class.end]="isHoverEnd(b.node.id)" [class.hit]="marked().has(b.node.id)" [class.hit-current]="current() === b.node.id"
                [attr.data-node]="b.node.id" [attr.data-type]="b.node.kind === 'type' ? b.node.id : null" [attr.data-kind]="b.node.kindKey ?? null"
                [attr.data-sx]="fineText(b.sx)" [attr.data-sy]="fineText(b.sy)" [attr.data-w]="fineText(b.w)" [attr.data-h]="fineText(b.h)"
                [attr.data-depth]="fineText(b.z)" [attr.data-s]="perspectiveText(b.s)" [attr.data-op]="scaleText(b.op)" [attr.data-comp]="scaleText(b.comp)"
@@ -125,7 +128,7 @@ interface BoxMove { readonly from: ReadonlyMap<string, Vec3>; readonly to: Reado
                [style.visibility]="b.op < invisible ? 'hidden' : null" [style.transform]="cardTransform(b)" [style.--kc]="b.node.kindKey ? kindColour[b.node.kindKey] : null"
                tabindex="0" role="group" [attr.aria-current]="isCore(b.node.id) ? 'true' : null"
                [attr.aria-label]="b.node.count | plural:'brain.dataModel.records':{ name: labelOf(b.node.id, b.node.kindKey) }"
-               (click)="onBoxClick(b.node.id, $event)" (keydown.enter)="onBoxKey(b.node.id, $event)" (keydown.space)="onBoxKey(b.node.id, $event)">
+               (click)="onBoxClick(b.node, $event)" (keydown.enter)="onBoxKey(b.node, $event)" (keydown.space)="onBoxKey(b.node, $event)">
             <div class="fc" data-face="front" aria-hidden="true" [style.--fc]="b.faces.front" [style.opacity]="opOf(b)"></div>
             @for (f of sideFaces; track f) {
               <div class="fc" [attr.data-face]="f" aria-hidden="true" [style.--fc]="b.faces[f]" [style.display]="b.faces[f] ? null : 'none'" [style.opacity]="opOf(b)"></div>
@@ -205,6 +208,16 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
    * as well as in the scene. Alone, the scene answers to its own element and to the page's body.
    */
   readonly keyRoot = input<HTMLElement | null>(null);
+  /** The kinds of record switched off in the bar (bundle-431, Q-1056): their boxes and lines are not drawn, framed or brought forward. */
+  readonly hidden = input<ReadonlySet<RecordKind>>(new Set());
+  /** The search's hits, drawn with an outline, and the current one, drawn stronger. */
+  readonly marked = input<ReadonlySet<string>>(new Set());
+  readonly current = input<string | null>(null);
+  /**
+   * The selection, two-way (design 8.3): a click, a key, Escape or a click beside the boxes writes it, and the tab may write it. A selection of
+   * anything the shown scene does not draw is written back as null, so neither side can leave one standing on a box that is gone.
+   */
+  readonly selection = model<Selection | null>(null);
 
   private readonly sceneEl = viewChild.required<ElementRef<HTMLElement>>('scene');
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -231,21 +244,26 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private readonly scene = computed(() => sceneModelOf(this.model()));
   private readonly home = computed(() => placeScene(this.scene()));
   private readonly open = computed(() => openingView(this.scene(), this.home(), this.size()));
+  /** The scene without the switched-off kinds: what is drawn, framed, focused and kept on the shelf. `home` and `open` stay on the whole model. */
+  private readonly shown = computed(() => shownScene(this.scene(), this.hidden()));
   /** The camera the reader moved to; null while it is the opening view, which then follows the scene's size. */
   private readonly userCam = signal<Camera | null>(null);
   protected readonly cam = computed(() => this.userCam() ?? this.open());
   /** Where the boxes stand while they are not at home (a selection, or a move back). */
   private readonly moved = signal<ReadonlyMap<string, Vec3> | null>(null);
   private readonly positions = computed(() => this.moved() ?? this.home());
-  private readonly selection = signal<Selection | null>(null);
+  /** The selection the boxes and camera were last moved for; the model may run ahead of it until the effect below catches up. */
+  private applied: Selection | null = null;
+  /** The shown scene the selection was last brought forward in. */
+  private appliedShown: SceneModel | null = null;
   private readonly focus = signal<Focus | null>(null);
   /** The selection's routes are drawn once its boxes have arrived; while they move the lines are straight. */
   private readonly routesOn = signal(false);
   protected readonly hoverPair = signal<string | null>(null);
 
-  protected readonly drawn = computed(() => drawScene(this.scene(), this.positions(), this.cam(), this.size()));
+  protected readonly drawn = computed(() => drawScene(this.shown(), this.positions(), this.cam(), this.size()));
   protected readonly lineViews = computed(() => this.viewLines());
-  protected readonly shelf = computed(() => this.scene().shelf);
+  protected readonly shelf = computed(() => this.shown().shelf);
   protected readonly origin = computed(() => `${posText(this.size().width * HALF + this.cam().px)}px ${posText(this.size().height * HALF + this.cam().py)}px`);
   protected readonly worldTransform = computed(() => cameraTransform(this.cam(), this.size()));
 
@@ -273,6 +291,15 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.drawn();
     const card = (document.activeElement as HTMLElement | null)?.closest?.<HTMLElement>('.card');
     if (card && this.host.nativeElement.contains(card) && card.style.visibility === 'hidden') this.sceneEl().nativeElement.focus({ preventScroll: true });
+  });
+
+  /**
+   * The selection written from outside, or the switches changed under it: a selection the shown scene does not draw is written back as null;
+   * a new one moves the boxes and camera as a click would; one still shown under changed switches is brought forward again (its neighbours changed).
+   */
+  protected readonly follow = effect(() => {
+    const sel = this.selection(), shown = this.shown();
+    untracked(() => this.followSelection(sel, shown));
   });
 
   ngAfterViewInit(): void {
@@ -316,9 +343,9 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.animateTo(this.open(), HOME_MS, true);
   }
 
-  /** Zoom to fit: from where the camera is turned, every drawn box framed with the fit margin. */
+  /** Zoom to fit: from where the camera is turned, every drawn box framed with the fit margin (a switched-off kind's boxes are not drawn). */
   zoomToFit(): void {
-    const pos = this.positions(), boxes = cloudOf(this.scene()).map((n) => ({ p: pos.get(n.id)!, h: n.height }));
+    const pos = this.positions(), boxes = cloudOf(this.shown()).map((n) => ({ p: pos.get(n.id)!, h: n.height }));
     const fit = fitCamera(this.cam(), boxes, this.size());
     this.fitZoom = fit.zoom;
     this.animateTo(fit, FIT_MS);
@@ -379,10 +406,37 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
 
   // ---- the selection
 
+  /** Whether the shown scene draws every box a selection names, and a line's two ends are two boxes (the second guard, design 8.3). */
+  private isDrawn(sel: Selection, shown: SceneModel): boolean {
+    const cloud = cloudOf(shown), ids = coreIdsOf(sel);
+    if (sel.kind === 'pair' && sel.a === sel.b) return false;
+    const has = (id: string): boolean => cloud.some((n) => n.id === id && (sel.kind === 'pair' || (sel.kind === 'record-kind') === (n.kind === 'kind')));
+    return ids.every(has);
+  }
+
+  /** A selection made in the scene (a click, a key, Escape, Reset view): written to the model and applied at once. */
   private select(sel: Selection | null): void {
-    const prev = this.selection();
-    if (sameSelection(prev, sel)) return;
+    if (sel && !this.isDrawn(sel, this.shown())) return;
     this.selection.set(sel);
+    this.apply(sel);
+  }
+
+  private followSelection(sel: Selection | null, shown: SceneModel): void {
+    const shownChanged = shown !== this.appliedShown;
+    this.appliedShown = shown;
+    if (sel && !this.isDrawn(sel, shown)) {
+      this.selection.set(null);
+      sel = null;
+    }
+    if (!sameSelection(this.applied, sel)) this.apply(sel);
+    else if (sel && shownChanged) this.refocus();
+  }
+
+  /** Move the boxes and camera for a selection: its neighbourhood forward, or every box back home. */
+  private apply(sel: Selection | null): void {
+    const prev = this.applied;
+    if (sameSelection(prev, sel)) return;
+    this.applied = sel;
     this.routesOn.set(false);
     if (sel) {
       if (!prev) this.preZoom = this.cam().zoom;
@@ -398,7 +452,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
 
   /** The selection's neighbourhood on the focus plane for the scene's size: its boxes move there, and the camera faces it when `face` says so. */
   private bringForward(sel: Selection, face: boolean): void {
-    const f = focusOf(this.scene(), this.home(), sel, this.size());
+    const f = focusOf(this.shown(), this.home(), sel, this.size());
     this.focus.set(f);
     this.routesOn.set(false);
     this.moveBoxes(f.plan.positions, FOCUS_MS);
@@ -410,7 +464,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
    * still faces the plane; a reader who turned away keeps their view.
    */
   private refocus(): void {
-    const sel = this.selection(), was = this.focus();
+    const sel = this.applied, was = this.focus();
     if (!sel || !was) return;
     const c = this.cam(), m = this.camMove;
     const faces = (at: Camera): boolean => sameAngle(at.turn, was.camera.turn) && sameAngle(at.tilt, was.camera.tilt);
@@ -426,8 +480,12 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   });
   protected isHoverEnd(id: string): boolean { return this.hoverEnds().has(id); }
   protected isFocusedLine(l: DrawnLine): boolean {
-    const s = this.selection();
-    return !!s && (s.kind === 'pair' ? s.key === l.key : l.a === s.id || l.b === s.id);
+    const s = this.applied;
+    this.focus();
+    if (!s) return false;
+    if (s.kind === 'pair') return s.key === l.key;
+    const id = coreIdsOf(s)[0];
+    return l.a === id || l.b === id;
   }
   /** A box's opacity: its depth fade, less outside a selection's neighbourhood. */
   protected opOf(b: DrawnBox): number {
@@ -435,22 +493,22 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     return f && !f.near.has(b.node.id) ? b.op * OUTSIDE_BOX_SHARE : b.op;
   }
 
-  protected onBoxClick(id: string, e: Event): void {
+  protected onBoxClick(node: SceneNode, e: Event): void {
     if (this.dragged || (e.target as Element | null)?.closest?.('.pen')) return;
-    this.select({ kind: 'type', id });
+    this.select(selectionOfBox(node));
   }
 
   /** Enter or Space on a focused box selects it (not on a button inside it, which has its own Enter). */
-  protected onBoxKey(id: string, e: Event): void {
+  protected onBoxKey(node: SceneNode, e: Event): void {
     if (e.target !== e.currentTarget) return;
     e.preventDefault();
-    this.select({ kind: 'type', id });
+    this.select(selectionOfBox(node));
   }
 
   protected onLineClick(l: DrawnLine, e: Event): void {
     e.stopPropagation();
     if (this.dragged) return;
-    const s = this.selection();
+    const s = this.applied;
     this.select(s?.kind === 'pair' && s.key === l.key ? null : { kind: 'pair', key: l.key, a: l.a, b: l.b });
   }
 
@@ -517,7 +575,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   onKey(e: KeyboardEvent): void {
     const a = document.activeElement as HTMLElement | null;
     if (a && a !== document.body && !(this.keyRoot() ?? this.host.nativeElement).contains(a)) return;
-    if (isTextField(a)) return;
+    // a key a field took (the search's Escape that emptied it) or one sent to a field is the field's, wherever the focus stands
+    if (isTextField(a) || e.defaultPrevented || (e.target instanceof HTMLElement && isTextField(e.target))) return;
     if (e.key === 'Escape') { if (this.selection() || this.hoverPair()) { this.hoverPair.set(null); this.select(null); e.preventDefault(); } return; }
     if (e.key === 'Home') { e.preventDefault(); this.animateTo(this.open(), HOME_MS, true); return; }
     const next = keyed(this.cam(), e.key, e.shiftKey);
@@ -573,12 +632,11 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private readonly transloco = inject(TranslocoService);
   private readonly active = inject(ActiveLanguage);
   /** A type's name as stored; a kind's name in the reader's language (reading the language's signals redraws it when the language changes). */
-  protected labelOf(id: string, kind?: string): string {
+  protected labelOf(id: string, kind?: KindKey): string {
     if (!kind) return id;
     this.active.revision();
     // the kind's word from the one kinds module (record-kinds.ts), which the Graph tab's cloud names the kinds by too
-    const key = kindWordKey(kind === 'facts' ? 'fact' : kind === 'chrono' ? 'chrono' : 'file');
-    return this.transloco.translate(key, {}, this.active.language());
+    return this.transloco.translate(kindWordKey(recordKindOfBox(kind)), {}, this.active.language());
   }
   protected shelfLabel(id: string): string {
     const node = this.scene().nodes.find((n) => n.id === id);
@@ -586,8 +644,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   }
 }
 
-/** Two selections are the same box, or the same line, or both none. */
-function sameSelection(a: Selection | null, b: Selection | null): boolean {
-  if (!a || !b) return !a && !b;
-  return a.kind === 'type' ? b.kind === 'type' && a.id === b.id : b.kind === 'pair' && a.key === b.key;
+/** A box as a selection: a kind box by its key (`record-kind`), any other box as a type by its id (design 10.6). */
+function selectionOfBox(node: SceneNode): Selection {
+  return node.kind === 'kind' && node.kindKey ? { kind: 'record-kind', key: node.kindKey } : { kind: 'type', id: node.id };
 }
