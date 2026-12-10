@@ -25,7 +25,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { trackedSources, isTestFile, REPO_ROOT } from './_sources.mjs';
+import { trackedSources, isTestFile, REPO_ROOT, SERVER_CODE_ROOTS } from './_sources.mjs';
 import { blankComments } from './_strip-comments.mjs';
 
 const HOME = 'schema/src/schema-closure.ts';
@@ -34,7 +34,7 @@ const CLIENT_MIRROR = 'client/src/app/core/type-relations.ts';
 const NAMES = ['subLabelOf', 'equivalentLabel'];
 const EMBARGO = 'server/src/rdf/star/';
 
-const sources = () => trackedSources(['schema/src', 'server/src', 'client/src'], { ext: ['.ts'], floor: 300 })
+const sources = () => trackedSources([...SERVER_CODE_ROOTS, 'client/src'], { ext: ['.ts'], floor: 300 })
   .filter(f => !isTestFile(f) && !f.startsWith('client/src/app/testing/') && !f.startsWith(EMBARGO))
   .map(file => ({ file, text: readFileSync(join(REPO_ROOT, file), 'utf8') }));
 
