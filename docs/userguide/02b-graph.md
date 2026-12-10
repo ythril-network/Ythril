@@ -51,18 +51,20 @@ the Data model tab.
 |---------|-------------|
 | **Entities**, **Memories**, **Chrono**, **Files** | One pill per kind of record the cloud holds, each with its kind's colour. Press one off to hide that kind's dots and every line at them; press it again to bring them back |
 | **Search** | Lights the shown records whose names hold what you type, dims the rest, frames the matches and lists them in the side panel (see *Searching*). The field takes up to 200 characters, and shows how many records match |
-| **Entity types** | A checkbox per record type, each with how many records carry it, and **All** and **None**. A type you switch off is hidden (see *Showing only some types or labels*). The button is marked while any type is off |
-| **Edge labels** | The same for the labels of the edges: a label you switch off hides its lines, and a pick's neighbourhood no longer walks along them |
+| **Types** | A checkbox per entity type, each with how many records carry it, and **All** and **None**. A type you switch off is hidden (see *Showing only some types or labels*). The button is marked while any type is off |
+| **Edges** | The same for the labels of the edges: a label you switch off hides its lines, and a pick's neighbourhood no longer walks along them |
 | **Depth** 1, 2, 3 | Shown while a record is picked. How many steps out from the picked record stay lit: 1 is the record and its direct neighbours, 2 adds theirs, 3 one more step. Every record beyond is faded, not removed, so you never lose where you are in the cloud |
-| **Pull forward** | Lays the picked record's neighbourhood out in front of the cloud, on its own, instead of flying the camera to it; press it again to put it back. A neighbourhood of more than 1,200 records is too large to lay out on the page, so there the bar says so and shows it the usual way: the rest faded, the camera flown to it |
+| **Pull** | Lays the picked record's neighbourhood out in front of the cloud, on its own, instead of flying the camera to it; press it again to put it back. A neighbourhood of more than 1,200 records is too large to lay out on the page, so there the bar says so and shows it the usual way: the rest faded, the camera flown to it |
 | **Direction** | Draws each line from its start, faint, to its end, bright. While a record is picked it also offers **Outbound only** and **Inbound only**: Outbound walks the neighbourhood only along lines that leave a record, Inbound only along lines that come in, both pressed walk both ways. One of the two always stays pressed; switch Direction off to walk both ways again |
 | **Labels** | Names every drawn record, the most connected first, up to 45 names, whatever their size on screen, and the lines of a picked neighbourhood. A pick or a search keeps its own names |
-| **Reset view** | Shows every kind, type and label again, clears the search and the pick, and frames the whole cloud. Offered while the cloud is drawn, and whenever a filter is set |
-| **Zoom to fit** | Frames the picked neighbourhood, else the matches, else the whole cloud, as the **0** key does |
+| **Reset view** (an icon: a circular arrow) | Shows every kind, type and label again, clears the search and the pick, and frames the whole cloud. Offered while the cloud is drawn, and whenever a filter is set |
+| **Zoom to fit** (an icon: four corner marks) | Frames the picked neighbourhood, else the matches, else the whole cloud, as the **0** key does |
+
+The two icons carry no word on the bar: hover one for its name and what it does, and a screen reader reads the name. They are the same icons on the Data model tab.
 
 While explanations start open (**Help explanations** in **Settings → Preferences**, or the embedding page asking for them),
 the whole-space panel says under its title what the dots mean, how to move the camera and clear a pick, how to search,
-what **Pull forward** does, what the kind pills hide and how **Direction** and **Labels** work, one short line of keys is
+what **Pull** does, what the kind pills hide and how **Direction** and **Labels** work, one short line of keys is
 written at the foot of the stage, and the edge panel and the cut notice say what they show; while they start closed the tab
 shows none of it.
 
@@ -74,7 +76,7 @@ and a read that fails or takes longer than a minute and a half says so and keeps
 
 **Clicking a line.** A click on a line where no dot is opens the **edge panel** in the record panel's place: the edge's
 label (a link shows what kind of link it is, for example *Chrono entry names an entity*), both ends as buttons that open
-their record, and once the edge is read its properties and dates, with **Open in Brain**. A click on the same line again,
+their record, and once the edge is read its properties and dates, with **Open in Brain** (a link is a record's reference, not an edge, so a link line has no such button). A click on the same line again,
 on empty space, or Escape closes it.
 
 **Whole cloud**, in the top-left corner of the stage, clears the pick and the search and flies the camera back to
@@ -97,9 +99,9 @@ rest dim, and the camera frames the matches. Case does not count, and a gap betw
 first of them. Typing a search clears a pick, so the matches are what you see. A record a filter hides is never
 a match.
 
-**Showing only some types or labels.** Switch a type off in **Entity types** and its records are not drawn, not
+**Showing only some types or labels.** Switch a type off in **Types** and its records are not drawn, not
 searched and not walked by **Depth**, and neither is any line that ends at one of them; switch a label off in
-**Edge labels** and its lines go the same way. The counts at the foot of the stage then read shown of total.
+**Edges** and its lines go the same way. The counts at the foot of the stage then read shown of total.
 A filter that hides the record you have open closes it. **Only** beside a type in the whole-space panel switches
 every other type off at once; **Reset view**, or **All** in the menu, brings them back.
 
@@ -138,15 +140,15 @@ Right arrow keys on the tab strip to switch:
 
 - **Data** shows the record: its description (long text is cut to four lines, with **Show all**), when it was
   created and last updated, its properties as a table or as JSON, and its tags. A memory shows its whole statement,
-  a chrono entry its type, status, start and end, and a file its path; a file is not opened in Brain's editor.
+  a chrono entry its type, status, start and end, and a file its path; a file is not opened in Brain's editor, so its panel has no **Open in Brain**.
 - **Relations** lists the record's relations by label, **outgoing** first, then **incoming**, six per label with
   **Show all** for the rest. Each entry is a button that picks the record at the other end, exactly as a click
   on its dot does, and the panel and the neighbourhood become that record's; the arrow button beside it opens the
   line itself in the edge panel, so every line is reachable from the keyboard. Relations to records that are not
-  in the cloud (one the cloud left out, or a kind you switched off) are listed in their own groups, and so are
-  the facts and chrono entries that **mention** the record, each with its count. Relations ignore the filters:
-  a related record whose type or label is switched off is still listed, marked *hidden by a filter*, and it
-  still opens; it is drawn while it is open.
+  in the cloud (one a cut cloud left out) are listed in their own groups, and so are the facts and chrono entries
+  that **mention** the record, each with its count. Relations ignore the filters: a related record whose kind,
+  type or label is switched off is still in the cloud, so it is listed with the others, marked *hidden by a
+  filter*, and it still opens; it is drawn while it is open.
 
 Below the tabs, **Neighbourhood** lists up to 200 of the records the pick lights at the chosen depth, the picked
 record first, each a button that opens it; its heading counts them all, and a longer neighbourhood says how many
@@ -155,8 +157,8 @@ reachable from the keyboard too.
 
 **On a phone** (a window narrower than 700 px) **Search** stays in the bar, and the other controls fold behind
 one **View controls** button, so the stage keeps the screen. Press it to open them; choosing a control closes
-the fold again and the focus goes back to the **View controls** button, but ticking entries in **Entity types**
-or **Edge labels** keeps it open until you are done. Escape closes an open fold without clearing the pick. With
+the fold again and the focus goes back to the **View controls** button, but ticking entries in **Types**
+or **Edges** keeps it open until you are done. Escape closes an open fold without clearing the pick. With
 nothing picked, the whole-space panel sits below the stage. The record panel
 is a **bottom sheet**: the cloud keeps the upper part of the screen and the sheet fills the rest, and the cloud
 is framed for the part you can see, so the record you picked is never hidden under the sheet. The sheet's grip
