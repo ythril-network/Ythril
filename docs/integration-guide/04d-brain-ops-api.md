@@ -626,7 +626,7 @@ item, then `(+N more)`. Across the batch at most **50** unknown-field rows are l
 and the accepted list appears once. On a space set to `refuse` the item is not written: it is rejected as the other
 item errors are, dependants that reference it (and its own edges) are told why and not written, the other items proceed, and the answer is `207`. An item
 refused for another reason keeps its unknown-field rows. An edge nested in an item's `edges` takes the keys an edge written inline takes
-([Brain API](04-brain-api.md#a-create-tells-you-which-fields-it-did-not-understand) lists them once); any other key on it is
+([Brain API](04-brain-api.md#a-record-and-its-relationships-in-one-call) lists them once); any other key on it is
 judged the same way and named `edges[0].<key>`, and a retired name on it is refused by name in both modes, as on the item. The top level is refused in both modes, as above. See
 [Brain API](04-brain-api.md#a-create-tells-you-which-fields-it-did-not-understand).
 
