@@ -259,7 +259,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Brain:** a tab whose page is already loaded (Graph, Files, Chrono, Data model, Query, Review, and the space settings' tabs) opens at once; it no longer shows a spinner for 200 ms first.
 - **Graph:** laying out a space's records in 3D takes about a quarter less time, with the same positions.
 - **Translations:** German says "Bezeichnung" (a space or token), "Label" (an edge), "Tags" and "Speicher", no longer "Etikett", "Schlagworte" or "Lagerung"; Polish says "tag" and "Pamięć", no longer "etykietka", "Składowanie" or "Magazyn", and its Refresh buttons say "Odśwież".
 - **About:** the Components card checks the contradiction judge (NLI) by asking its endpoint for its models, cached 10 s and bounded at 3 s, instead of showing a configured judge as unknown, and amber, for ever; a judge with a URL but no model now reads as not configured.
@@ -273,7 +272,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Tokens:** a peer token whose handshake expired unfinished is revoked at start and at the peer's next handshake, as 5.6.1 said.
 - **Recall:** finds a record you just saved at once, without `waitForEmbedding`; a failed or empty recall stops its text search, which ends at `maxTimeMS`.
 - **Audit:** a request to a brain route of a space called `files`, `facts`, `entities`, `edges` or `chrono` was recorded under another route's operation.
-- **Brain:** a `$ref:` key in a bulk item's link field is refused saying a key is resolved only at an edge's `from` or `to`: save the record first and pass its id, or connect by an edge. The guides no longer say a link field takes a key.
+- **Brain:** a `$ref:` key in a bulk item's link field is refused saying a key is resolved only at an edge's `from` or `to`: save the record first and pass its id, or connect by an edge. The guides now agree.
+- **Brain:** a loaded tab opens at once, with no 200 ms spinner.
 - **RDF:** `PUT /api/spaces/:id/meta/typeSchemas/:knowledgeType/:typeName` and `PUT /api/spaces/:id/schema` refuse a type that would give two terms of the space one RDF address (`422 rdf_term_clash`), as `PATCH /api/spaces/:id` and `schema_update` do.
 - **RDF:** the RDF import lands typed entities and chrono entries without `rdfs:label`, named by their address's local name; a refused record names its cause (`missing-required-field`, `end-refused`, `stored-link-dangling`, `address-gives-no-name`).
 - **RDF:** a peer can no longer push a space's base epoch to the maximum: an epoch above half of it is refused as an offer, as a shared space's first enable (no base adopted) and as a `space_rebase` round's epoch.
