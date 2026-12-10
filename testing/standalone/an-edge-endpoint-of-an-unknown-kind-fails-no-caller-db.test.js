@@ -18,7 +18,8 @@
  * - the strict-linkage check: a violation `references non-existent zzz '<id>'` (nothing can hold it), and the rest of the batch is
  *   checked as before.
  *
- * Plus a source gate (comments stripped): outside the validated write door, no file calls `collectionForRefKind(`.
+ * The source gate that keeps every caller on that lookup reads only the tracked tree, so it lives in its own pure file, which the
+ * local preflight runs: a-stored-kind-is-looked-up-through-the-guarded-function.test.js.
  *
  * Run: node --test testing/standalone/an-edge-endpoint-of-an-unknown-kind-fails-no-caller-db.test.js
  */
@@ -29,8 +30,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
-import { trackedSources, SERVER_CODE_ROOTS } from './_sources.mjs';
-import { stripComments } from './_strip-comments.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -116,24 +115,5 @@ describe('an edge endpoint of an unknown kind fails no caller (real MongoDB)', {
     assert.deepEqual(bads.map(v => `${v.field}: ${v.reason}`), [`from: from references non-existent zzz '${UNKNOWN_ID}'`]);
     assert.deepEqual((await c('link_violations').find({ docId: dangling }).toArray()).map(v => v.field), ['to'],
       'the check of one bad edge dropped the rest of its batch');
-  });
-});
-
-/** The one door whose kind is validated before it is stored, so the typed lookup is right for it. */
-const VALIDATED = new Set(['server/src/brain/entity-refs.ts', 'server/src/brain/write-connections.ts']);
-const CALLS_TYPED_LOOKUP = /\bcollectionForRefKind\s*\(/;
-
-describe('a kind read from a stored record is looked up through one guarded function', () => {
-  it('the detector flags the typed lookup and leaves the guarded one alone', () => {
-    assert.ok(CALLS_TYPED_LOOKUP.test(stripComments('const p = collectionForRefKind(kind);')));
-    assert.ok(!CALLS_TYPED_LOOKUP.test(stripComments('const p = collectionForStoredKind(kind);')));
-    assert.ok(!CALLS_TYPED_LOOKUP.test(stripComments('// collectionForRefKind(kind)\nconst p = 1;')));
-  });
-
-  it('no file outside the validated write door calls collectionForRefKind', async () => {
-    const { readFileSync } = await import('node:fs');
-    const callers = trackedSources(SERVER_CODE_ROOTS, { floor: 200 })
-      .filter(f => !VALIDATED.has(f) && CALLS_TYPED_LOOKUP.test(stripComments(readFileSync(f, 'utf8'))));
-    assert.deepEqual(callers, [], 'a caller names a collection from a stored kind with the lookup that throws on an unknown one');
   });
 });

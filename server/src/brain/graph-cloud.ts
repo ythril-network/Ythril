@@ -80,7 +80,7 @@ import { remainingMs } from './query.js';
 import { codePointCount } from '../util/code-points.js';
 import { idKeysetPage, type IdPage } from '../db/id-keyset-page.js';
 import { isMaxTimeExpired } from '../db/max-time.js';
-import { edgeEndpointKind, collectionForRefKind, collectionForStoredKind, type RefKind } from './entity-refs.js';
+import { edgeEndpointKind, collectionForStoredKind, type RefKind } from './entity-refs.js';
 import { resolvePredicate } from './list-decorations.js';
 import { asFilter } from '../db/mongo.js';
 import { andPredicates } from '../db/and-predicates.js';
@@ -487,6 +487,17 @@ interface KindsRead {
 }
 
 /**
+ * The collection of a kind the read walks from `REF_KINDS`. It asks the guarded lookup, as every caller outside the validated write door
+ * does, and throws where that lookup finds none: a kind in `REF_KINDS` with no collection is a defect in the kind table, never a record
+ * to skip.
+ */
+function kindCollection(kind: RefKind): SpacePart {
+  const part = collectionForStoredKind(kind);
+  if (part === null) throw new Error(`graph cloud: the kind table names no collection for '${kind}'`);
+  return part;
+}
+
+/**
  * The totals, before a row is read: the quota of each kind and member is decided from them, entities first. A member at a time, the
  * kinds of one together, so a client that has gone costs the counts of one member more and not every member's. `totals[k][m]` is the
  * count of kind `k` (in `REF_KINDS` order) of member `m`.
@@ -497,7 +508,7 @@ async function countKinds(read: KindsRead): Promise<number[][]> {
     read.signal?.throwIfAborted();
     const counts = await Promise.all(REF_KINDS.map(async (kind) => (
       read.reads(member, kind)
-        ? await countRows(spaceCollection(member, collectionForRefKind(kind)), collectionForRefKind(kind), member, read.startedAt, read.budgetMs)
+        ? await countRows(spaceCollection(member, kindCollection(kind)), kindCollection(kind), member, read.startedAt, read.budgetMs)
         : 0)));
     counts.forEach((n, k) => totals[k]!.push(n));
   }
@@ -519,7 +530,7 @@ async function readRecordBuckets(read: KindsRead, totals: readonly (readonly num
       left -= quota;
       // A deadline that passed while the rows were read ends them: what was read is the answer, and the totals are the counts.
       if (quota === 0 || namesFull || read.deadlinePassed) continue;
-      const rows = readRows(spaceCollection(member, collectionForRefKind(kind)), collectionForRefKind(kind), member, kindProjection(kind), quota, read.startedAt, {
+      const rows = readRows(spaceCollection(member, kindCollection(kind)), kindCollection(kind), member, kindProjection(kind), quota, read.startedAt, {
         budgetMs: read.budgetMs, signal: read.signal, onDeadline: () => { read.deadlinePassed = true; },
       });
       for await (const row of rows) {
