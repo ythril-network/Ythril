@@ -37,7 +37,8 @@ async function graphTab(): Promise<HTMLElement> {
 function bar(tab: HTMLElement): { frame: Element | null; reset: HTMLElement | undefined; fit: HTMLElement | undefined; buttons: HTMLButtonElement[] } {
   const frame = tab.querySelector('app-view-bar');
   const pills = Array.from(frame?.querySelectorAll<HTMLElement>('app-view-bar-pill') ?? []);
-  const said = (p: HTMLElement): string => p.querySelector('button')?.textContent?.trim() ?? '';
+  // an icon pill (D1) says its label as its accessible name, a word pill as its text
+  const said = (p: HTMLElement): string => p.querySelector('button')?.getAttribute('aria-label') ?? p.querySelector('button')?.textContent?.trim() ?? '';
   return {
     frame,
     reset: pills.find((p) => said(p) === 'viewBar.resetView'),
@@ -65,6 +66,12 @@ describe('the Graph tab and the Data model tab share one bar (R21, R22)', () => 
       if (hasHelp) expect(helpAt - fitAt, `${name}: then "?"`).toBe(1);
       else expect([helpAt, b.buttons.length - 1 - fitAt], `${name}: no "?", and Zoom to fit is the last button`).toEqual([-1, 0]);
       expect(b.reset?.closest('[vbTools]'), `${name}: in the tools slot`).not.toBeNull();
+      // D1: both tabs draw the two as icons, so the controls fit each other across Ythril and the Graph bar keeps one row
+      for (const [what, pill] of [['Reset view', b.reset], ['Zoom to fit', b.fit]] as const) {
+        const button = pill?.querySelector('button');
+        expect(button?.querySelector('svg[aria-hidden="true"]'), `${name}: ${what} is an icon`).not.toBeNull();
+        expect(button?.textContent?.trim(), `${name}: ${what} shows no word`).toBe('');
+      }
     }
   });
 

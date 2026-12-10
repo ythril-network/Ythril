@@ -13,7 +13,7 @@ export const VIEW_BAR_TOKENS = `
     box-sizing: border-box;
     min-height: 24px;
     height: 24px;
-    padding: 0 9px;
+    padding: 0 7px;
     font: inherit;
     font-size: 11.5px;
     line-height: 1;

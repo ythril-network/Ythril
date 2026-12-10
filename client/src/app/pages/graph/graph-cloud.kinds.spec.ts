@@ -3,7 +3,7 @@
  *
  * Mounted with the Graph specs' harness. The cloud answers `kinds=all`: one member, five records (two entities, a fact, a chrono entry, a file)
  * in member order, kind by kind, joined by two edges and two link lines. Each case is a clause of the contract's "Client UI":
- * - the tab asks for the kinds, and one pill per kind present sits in the tools row, pressed, the entity pill saying the Entities word; a pill
+ * - the tab asks for the kinds, and one pill per kind present sits left of the search (D1), pressed, the entity pill saying the Entities word; a pill
  *   pressed off hides that kind's dots and its lines, and Reset view presses every kind (C-F1, C-F2, C-F8);
  * - the Entity types menu counts entities only;
  * - Direction and Labels are pills beside Pull forward; Outbound and Inbound show only with a pick and Direction on, in a labelled group; the last
@@ -138,12 +138,13 @@ describe('the tab asks for the kinds (contract, client UI)', () => {
 });
 
 describe('the kind pills (C-F1, C-F2, C-F8)', () => {
-  it('shows one pressed pill per kind the cloud holds, in the tools row, the entity pill saying the Entities word', async () => {
+  it('shows one pressed pill per kind the cloud holds, left of the search, the entity pill saying the Entities word', async () => {
     const p = await kindsPage();
     expect(kindsPresent(p)).toEqual(['entity', 'fact', 'chrono', 'file']);
     for (const k of KINDS) expect(pressed(kindButton(p, k)), `${k} starts shown`).toBe('true');
     expect(kindButton(p, 'entity').textContent?.trim(), 'the entity pill says the Entities word, not "Types"').toBe('brain.tab.entities');
-    expect(kindHost(p, 'entity')?.closest('.cloud-tools'), 'in the tools row, not the bar\'s centring switch slot').not.toBeNull();
+    expect(kindHost(p, 'entity')?.closest('[vbKinds]'), 'in the bar\'s kinds slot left of the search, not its centring switch slot').not.toBeNull();
+    expect(kindHost(p, 'entity')?.closest('.cloud-tools'), 'no longer among the tools').toBeNull();
     // the other three say the kind's one word, a key of the shared kind module that the three languages hold
     const en = JSON.parse(readFileSync('public/assets/i18n/en.json', 'utf8')) as Record<string, string>;
     const keys = KINDS.map((k) => kindButton(p, k).textContent?.trim() ?? '');

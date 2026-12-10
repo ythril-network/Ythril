@@ -31,7 +31,7 @@ export const GRAPH_CLOUD_STYLES = `
 
   /* the shared view bar lays the bar out (app-view-bar); its tools slot is this row, wrapping, the help "?" at its end */
   .cloud-bar { flex: none; }
-  .cloud-tools-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 8px; min-width: 0; }
+  .cloud-tools-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
   .cloud-note { color: var(--text-muted); font-size: 12px; }
   .cloud-depth-label { color: var(--text-muted); font-size: 11.5px; }
   /* the depth group in the pills' look (r2's .ctl in tokens): one pill, its buttons the segments */
@@ -52,8 +52,12 @@ export const GRAPH_CLOUD_STYLES = `
   .cloud-depth button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
   /* the controls the bar folds behind one button on a phone; in the tools row elsewhere, where the button is not drawn */
-  .cloud-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+  .cloud-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .cloud-tools-toggle { display: none; }
+
+  /* the kind pills, left of the search (mockup r2): the bar gives them a column as wide as they are; stacked under 1100 px they sit centred between the search and the tools */
+  .cloud-kinds { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+  @media (max-width: 1099px) { .cloud-kinds { justify-content: center; } }
 
   /* the counts at the stage's foot (r2 .stats-ov), shown of total */
   .cloud-counts {
@@ -97,6 +101,8 @@ export const GRAPH_CLOUD_STYLES = `
     .cloud-tools-toggle { display: inline-flex; align-items: center; gap: 4px; }
     .cloud-tools { display: none; }
     .cloud-tools.open { display: flex; flex-basis: 100%; justify-content: center; }
+    .cloud-kinds { display: none; }
+    .cloud-kinds.open { display: flex; }
     .cloud-counts { font-size: 10.5px; line-height: ${PHONE_COUNTS.line}px; padding: ${PHONE_COUNTS.pad}px 8px; bottom: ${PHONE_COUNTS.bottom}px; right: 6px; }
     /* too narrow to sit beside the counts: the keys line spans the stage just above them */
     .cloud-hint { left: 6px; right: 6px; bottom: ${PHONE_COUNTS.bottom + PHONE_COUNTS_HEIGHT + PHONE_HINT_GAP}px; max-width: none; font-size: 10.5px; }

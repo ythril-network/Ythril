@@ -135,6 +135,12 @@ let clouds = 0;
   styles: [VIEW_BAR_TOKENS, GRAPH_CLOUD_STYLES],
   template: `
     <app-view-bar class="cloud-bar">
+      <!-- the kind pills sit left of the search (mockup r2); on a phone they fold behind the tools button with the other controls (Q-1080) -->
+      @if (hasRecords() && kindMenu().length > 1) {
+        <span vbKinds class="cloud-kinds" [class.open]="fold.open()" (click)="fold.onClick($event)" (keydown)="fold.onKey($event)">
+          <app-graph-kind-pills [entries]="kindMenu()" [hidden]="filter().hiddenKinds" (hiddenChange)="setFilter({ ...filter(), hiddenKinds: $event })" />
+        </span>
+      }
       <!-- search stays mounted while a space is set, so a reload keeps its text and its focus (vet g2 R3); it is never folded -->
       @if (space()) {
         <app-view-bar-search vbSearch [label]="'graph.cloud.search.label' | transloco" [value]="searchWait.text()" [count]="matchCountText()"
@@ -146,7 +152,6 @@ let clouds = 0;
           <button #toolsToggle type="button" class="btn btn-secondary btn-sm cloud-tools-toggle" [attr.title]="'graph.cloud.toolsHint' | transloco"
             [attr.aria-expanded]="fold.open()" [attr.aria-controls]="toolsId" (click)="fold.toggle()" (keydown)="fold.onKey($event)">{{ 'graph.cloud.tools' | transloco }}</button>
           <div class="cloud-tools" [id]="toolsId" [class.open]="fold.open()" (click)="fold.onClick($event)" (keydown)="fold.onKey($event)">
-            <app-graph-kind-pills [entries]="kindMenu()" [hidden]="filter().hiddenKinds" (hiddenChange)="setFilter({ ...filter(), hiddenKinds: $event })" />
             <app-view-bar-menu [label]="'graph.cloud.filter.types' | transloco" [hint]="'graph.cloud.filter.typesHint' | transloco" [entries]="typeMenu()"
               [hidden]="filter().hiddenTypes" (hiddenChange)="setHiddenTypes($event)" />
             <app-view-bar-menu [label]="'graph.cloud.filter.labels' | transloco" [hint]="'graph.cloud.filter.labelsHint' | transloco" [entries]="labelMenu()"
@@ -164,10 +169,10 @@ let clouds = 0;
             <app-view-bar-pill class="cloud-direction" [pressed]="walk.on()" [label]="'graph.cloud.direction' | transloco" [hint]="'graph.cloud.directionHint' | transloco" (press)="walk.toggleOn()" />
             <app-view-bar-pill class="cloud-labels-all" [pressed]="walk.labelsAll()" [label]="'graph.cloud.labelsToggle' | transloco" [hint]="'graph.cloud.labelsToggleHint' | transloco" (press)="walk.toggleLabels()" />
             @if (drawn() || filterSet()) {
-              <app-view-bar-pill class="cloud-reset" [label]="'viewBar.resetView' | transloco" [hint]="'graph.cloud.resetViewHint' | transloco" (press)="resetView()" />
+              <app-view-bar-pill class="cloud-reset" icon="reset" [label]="'viewBar.resetView' | transloco" [hint]="'graph.cloud.resetViewHint' | transloco" (press)="resetView()" />
             }
             @if (drawn()) {
-              <app-view-bar-pill class="cloud-fit" [label]="'viewBar.zoomToFit' | transloco" [hint]="'graph.cloud.zoomToFitHint' | transloco" (press)="zoomToFit()" />
+              <app-view-bar-pill class="cloud-fit" icon="fit" [label]="'viewBar.zoomToFit' | transloco" [hint]="'graph.cloud.zoomToFitHint' | transloco" (press)="zoomToFit()" />
             }
           </div>
         }
