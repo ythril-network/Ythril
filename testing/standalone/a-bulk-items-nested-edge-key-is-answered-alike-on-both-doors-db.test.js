@@ -29,6 +29,9 @@ import {
 
 /** A key no edge takes, far from every accepted key so it earns no near-miss hint. */
 const NESTED_UNKNOWN = 'zzNotAnEdgeKey';
+const retiredWriteFieldHint = skip ? () => null : (await import('../../server/dist/brain/retired-write-fields.js')).retiredWriteFieldHint;
+/** The record's own schema stamp: the one field a read reports that a write echoing it back must not be refused for. */
+let STAMP = '';
 
 const bulkOn = (which, space, body) => which === 'rest'
   ? ask('rest', { rest: { method: 'POST', url: `/api/brain/spaces/${space}/bulk`, body: JSON.stringify(body) } })
@@ -36,7 +39,11 @@ const bulkOn = (which, space, body) => which === 'rest'
 const rowsOf = (a) => (a.data?.errors ?? []).filter(e => String(e.reason).startsWith('unknown_field'));
 
 describe('a key on an edge nested in a bulk item is answered alike on every door (b451)', { skip }, () => {
-  before(() => openUnknownFieldDoors('b451-nested-edge-key'));
+  before(async () => {
+    await openUnknownFieldDoors('b451-nested-edge-key');
+    // After the doors open: this module reads the config path the harness sets when they do.
+    STAMP = (await import('../../server/dist/spaces/schema-stamp.js')).SCHEMA_FINGERPRINT_FIELD;
+  });
   beforeEach(cleanSpace);
   after(closeUnknownFieldDoors);
 
@@ -94,6 +101,44 @@ describe('a key on an edge nested in a bulk item is answered alike on every door
       if (a.refused || rowsOf(a).length > 0) failures.push(`${which}: a well-formed nested edge drew ${fmt(a.data?.errors)} (${a.status})`);
     }
     assert.deepEqual(failures, []);
+  });
+
+  for (const mode of ['absent', 'refuse']) {
+    for (const name of ['languages', 'entityIds', 'targetSpace']) {
+      it(`${mode}: a retired name (${name}) on a nested edge is refused by its own sentence, as the same name on the item is, and nothing is written, on every door`, async () => {
+        setMode(S, mode);
+        const sentence = retiredWriteFieldHint(name);
+        assert.ok(sentence, `${name} is no longer a retired name: re-anchor the names of this case`);
+        const failures = [];
+        try {
+          for (const which of DOORS) {
+            const label = uniq('about').replace(/\s+/g, '_');
+            const reference = await bulkOn(which, S, { facts: [{ fact: uniq('top'), [name]: ['x'] }] });
+            const nested = await bulkOn(which, S, await bodyOf(label, { [name]: ['x'] }));
+            if (!reference.refused || !reference.error.includes(sentence.slice(0, 40))) failures.push(`${which}: the reference (the name on the item) was not refused by its sentence: ${reference.status} ${reference.text.slice(0, 160)}`);
+            if (!nested.refused || !nested.error.includes(sentence.slice(0, 40))) failures.push(`${which}: the name on a nested edge was not refused by its sentence: ${nested.status} ${nested.text.slice(0, 200)}`);
+            if (nested.status !== reference.status) failures.push(`${which}: the nested answer is ${nested.status}, the item's is ${reference.status}`);
+            if (await door.mongo.col(`${S}_edges`).findOne({ label })) failures.push(`${which}: the edge of a refused batch was written`);
+            if (nested.data?.inserted?.facts) failures.push(`${which}: the refused batch wrote its fact: ${fmt(nested.data?.inserted)}`);
+          }
+        } finally { setMode(S, 'absent'); }
+        assert.deepEqual(failures, [], 'a retired name is refused by name on a nested edge, not dropped');
+      });
+    }
+  }
+
+  it('the schema stamp on a nested edge is not a key: no row, no refusal, the edge written without it, on every door', async () => {
+    setMode(S, 'absent');
+    const failures = [];
+    for (const which of DOORS) {
+      const label = uniq('about').replace(/\s+/g, '_');
+      const a = await bulkOn(which, S, await bodyOf(label, { [STAMP]: 'sha256:echoed' }));
+      if (a.refused || rowsOf(a).length > 0) { failures.push(`${which}: the stamp drew ${fmt(a.data?.errors)} (${a.status})`); continue; }
+      const stored = await door.mongo.col(`${S}_edges`).findOne({ label });
+      if (!stored) failures.push(`${which}: the nested edge was not written`);
+      else if (stored[STAMP] === 'sha256:echoed') failures.push(`${which}: the echoed stamp was stored`);
+    }
+    assert.deepEqual(failures, [], 'an echoed read is answered like the record\'s own echoed stamp, on every door');
   });
 
   it('suppressEmbeddings on a nested edge is accepted and honoured: no row, the flag stored, no vector and no embed job for it, on every door', async () => {
