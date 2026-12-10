@@ -18,6 +18,8 @@ import { ALL_MAX_RECORDS } from './graph-cloud-read';
  *   (a laptop's stage foot is under the page's fold, so a notice drawn there was not seen: drive 3, V1).
  * - A press that asks twice, or a wait that says nothing: Load all is disabled and aria-busy while its read is in flight, and a refusal or a
  *   give-up is said in words beside it.
+ * - A cut of the lines alone that reads as whole: where every record was loaded and only lines were cut, the notice says the lines' shown of
+ *   total ("Loaded 4 of 9 lines"), not "Loaded 5 of 5 records" beside Load all.
  * - A cut that hides which kind it cut: where the answer's `byKind` shows a kind with fewer loaded than it holds, the notice says that kind's
  *   shown of total beside the records' ("Memories: 3 of 5").
  * - A promise Load all cannot keep: past the hard maximum of an `all=1` read (`ALL_MAX_RECORDS`) the notice says Load all cannot show more.
@@ -77,7 +79,13 @@ export class GraphCutNoticeComponent {
 
   /** The hard maximum in the page's number format, as the counts are said. */
   protected readonly limitText = computed(() => formatCount(this.active.language() || 'en', ALL_MAX_RECORDS));
-  protected readonly text = computed(() => this.plural.text('graph.cloud.cut.notice', this.cut().records.total, { shown: this.cut().records.shown }));
+  /** The records' shown of total; when every record was loaded and only lines were cut, the lines' ("Loaded 4 of 9 lines"), so the notice always names what was cut. */
+  protected readonly text = computed(() => {
+    const { records, edges } = this.cut();
+    return records.shown < records.total
+      ? this.plural.text('graph.cloud.cut.notice', records.total, { shown: records.shown })
+      : this.plural.text('graph.cloud.cut.lines', edges.total, { shown: edges.shown });
+  });
   /** Each kind of which something was cut, with how many of it were loaded ("Memories: 3 of 5"), in the answer's kinds order. */
   protected readonly kindTexts = computed(() => (this.cut().records.byKind ?? [])
     .filter((s) => s.kind !== undefined && s.shown < s.total)

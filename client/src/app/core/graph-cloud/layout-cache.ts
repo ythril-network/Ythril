@@ -30,6 +30,7 @@
  *   position that is not a finite number makes a stored layout unusable.
  */
 import type { GraphCloud } from './cloud';
+import { ENTITY_KIND } from './record-kinds';
 import { startLayoutRequest, type LayoutMessage, type LayoutRequest } from './layout.worker';
 import { FORCE_LAYOUT_DEFAULTS } from '../diagram-layout/force-layout-3d';
 import { AXIS_Y as Y, AXIS_Z as Z, DIM } from '../diagram-layout/placement-3d';
@@ -176,7 +177,7 @@ function newSalt(): string {
  */
 function recordDigests(cloud: GraphCloud, salt: string): string[] {
   const kind = cloud.kind;
-  return cloud.ids.map((id, i) => digestOf(kind[i] === 0 ? `${salt}\n${cloud.members[cloud.member[i]]}\n${id}` : `${salt}\n#${kind[i]}\n${cloud.members[cloud.member[i]]}\n${id}`));
+  return cloud.ids.map((id, i) => digestOf(kind[i] === ENTITY_KIND ? `${salt}\n${cloud.members[cloud.member[i]]}\n${id}` : `${salt}\n#${kind[i]}\n${cloud.members[cloud.member[i]]}\n${id}`));
 }
 
 function reason(e: unknown): string {
