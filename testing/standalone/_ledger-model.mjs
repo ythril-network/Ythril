@@ -28,6 +28,12 @@
  *  - `unknown` (`stampedSoFarIsUnknown`), `bump` (the counter rises by a commit the ledger never heard of: another process's), `raise` (the
  *    counter rises by this process's own commit that applies no rows, `setBuiltStatus`, which tells the ledger), `flood` (more than
  *    `APPLIED_KEPT_MAX` positions applied at once: the ledger forgets them all);
+ *  - `restart` (S13h fix 10): this server process ends and a new one starts over the same database, index and stored counter. The new ledger has
+ *    heard of no apply, no write and no counter; the old process's writes are either committed whole (their rows stand, never acknowledged) or
+ *    no write any more (the oracle skips one it left in part). The `restart` sequences (one seed in three, not `mute`) have one at a random point; the `quiet` ones (every
+ *    other restart sequence) write nothing after it and end with barrier reads, the read-heavy use the star engine exists for. A restart sequence
+ *    also has `catchUp` steps after it: what a refused read does, the follower running to the end before the read asks again. The checker counts
+ *    the verdicts after a restart, and how many of them had a row above `appliedPos` (`play`'s `afterRestart`);
  *  - a space whose follower never applies (the `mute` sequences: RDF off, no build yet, a stale index): no run of process 1 happens, and
  *    once every write is released and no command is open, the ledger keeps none of the released ones (`REASONS.leak`);
  *  - a barrier read: `bStart` (the command reads W, the state's `appliedPos` and the positions standing above it) and `bEnd` (the rows are named, the
@@ -71,7 +77,9 @@ export function rngOf(seed) {
  * The steps of one sequence of `seed`: 20 to 60 of them, every one data (a write is named by its number, a record by its index), so a sequence
  * with steps dropped still plays (a step whose subject is gone does nothing). The generator tracks only the stage of each write, the
  * records the uncommitted writes hold and whether an apply is marked or a barrier command is open, to pick steps that can happen.
- * One seed in four is a `twoProc` sequence (a second process follows too), one in five of the rest a `mute` one (no follower applies).
+ * One seed in four is a `twoProc` sequence (a second process follows too), one in five of the rest a `mute` one (no follower applies), one in
+ * three of the rest of those a `restart` one, half of which are `quiet`. The restart point has a generator of its own, so a sequence is what it
+ * was up to the restart.
  */
 export function generate(seed) {
   const rng = rngOf(seed);
@@ -82,6 +90,10 @@ export function generate(seed) {
   const batch = int(2, 4);
   const twoProc = seed % 4 === 3;
   const mute = !twoProc && seed % 5 === 4;
+  const restartSeed = !mute && seed % 3 === 1;
+  const quiet = restartSeed && seed % 2 === 0;
+  const restartAt = restartSeed ? 4 + Math.floor(rngOf(seed ^ 0x5bd1e995)() * (length - 8)) : -1;
+  let restarted = false;
   const steps = [];
   const stage = new Map();
   const heldRecords = new Set();
@@ -91,8 +103,15 @@ export function generate(seed) {
   let barrier = false;
   const proc = () => (twoProc && rng() < 0.4 ? 2 : 1);
   while (steps.length < length) {
+    if (steps.length === restartAt) {
+      // The old process's writes are settled by `play` (committed whole or gone) and none is named again; its run, apply and barrier command are over.
+      steps.push({ k: 'restart' });
+      stage.clear(); heldRecords.clear(); recordsOf.clear();
+      marked = false; barrier = false; restarted = true;
+      continue;
+    }
     const options = [];
-    const free = RECORDS.map((_r, i) => i).filter(i => !heldRecords.has(i));
+    const free = quiet && restarted ? [] : RECORDS.map((_r, i) => i).filter(i => !heldRecords.has(i));
     const writesAt = (...st) => [...stage].filter(([, s]) => st.includes(s)).map(([w]) => w);
     if (free.length > 0) options.push([11, () => {
       const w = nextWrite++;
@@ -119,6 +138,8 @@ export function generate(seed) {
     }
     if (writesAt('committed').length > 0) options.push([9, () => { const w = pick(writesAt('committed')); stage.set(w, 'landed'); return { k: 'land', w }; }]);
     if (writesAt('landed', 'aborted').length > 0) options.push([8, () => { const w = pick(writesAt('landed', 'aborted')); stage.set(w, 'released'); return { k: 'release', w }; }]);
+    // After a restart a refused read catches the follower up and asks again, as the server does (`read.ts`): a step of its own, in restart sequences only.
+    if (restarted) options.push([7, () => ({ k: 'catchUp' })]);
     options.push([4, () => ({ k: 'run', p: proc() })]);
     options.push([9, () => ({ k: 'readPart', part: pick(PARTS), p: proc() })]);
     if (!marked) options.push([9, () => { marked = true; return { k: 'mark', p: proc(), ...(rng() < 0.25 ? { extra: int(0, RECORDS.length - 1) } : {}) }; }]);
@@ -133,7 +154,9 @@ export function generate(seed) {
   }
   // A flood is slow (more than APPLIED_KEPT_MAX entries): one sequence in 200 has one.
   if (seed % 200 === 0 && !mute) steps.splice(int(0, steps.length), 0, { k: 'flood' });
-  return { seed, batch, ...(twoProc ? { twoProc: true } : {}), ...(mute ? { mute: true } : {}), steps };
+  // A quiet sequence ends the way read-heavy use does: the follower catches up and two reads, with no write.
+  if (quiet) steps.push({ k: 'catchUp' }, { k: 'bStart' }, { k: 'bEnd' }, { k: 'bStart' }, { k: 'bEnd' });
+  return { seed, batch, ...(twoProc ? { twoProc: true } : {}), ...(mute ? { mute: true } : {}), ...(restartSeed ? { restart: true } : {}), ...(quiet ? { quiet: true } : {}), steps };
 }
 
 /** One step as a line a person reads. */
@@ -153,6 +176,8 @@ export function describeStep(s) {
     case 'unknown': return `stampedSoFarIsUnknown(${s.up === 'high' ? 'highest stamped' : '0'})`;
     case 'bump': return 'bump: another process raised the counter';
     case 'raise': return 'raise: this process raised the counter, no rows';
+    case 'catchUp': return 'catchUp: the follower of process 1 runs to the end, as a refused read waits for it';
+    case 'restart': return 'restart: a new server process over the same database (a fresh ledger; the old process\'s writes are committed whole or gone)';
     default: return s.k;
   }
 }
@@ -175,7 +200,10 @@ export async function play(mods, sequence, { trace = false, only = null } = {}) 
   const space = `fuzz-${++spaces}`;
   const hooks = stream.stamped;
   const mute = sequence.mute === true;
-  const out = { failure: null, barriers: 0, passed: 0, trace: [] };
+  // `afterRestart`: the verdicts read after a restart step, and the part of them that had a row above `appliedPos` (a verdict with none passes at
+  // once, whatever the ledger knows, so only the second measures what the ledger lets through).
+  const out = { failure: null, barriers: 0, passed: 0, withRows: 0, withRowsPassed: 0, afterRestart: { barriers: 0, passed: 0, withRows: 0, withRowsPassed: 0 }, trace: [] };
+  let restarted = false;
   const store = RECORDS.map((r, i) => (r.initial ? { pos: BASE - 10 + i, at: 0, w: 0 } : null));
   const index = RECORDS.map(r => (r.initial ? 0 : -1));
   const writes = new Map();
@@ -206,6 +234,12 @@ export async function play(mods, sequence, { trace = false, only = null } = {}) 
   /** The check: what a passed verdict says, against the model's index at the barrier's counter. */
   const check = (snap, passed) => {
     out.barriers++;
+    if (snap.positions.length > 0) { out.withRows++; if (passed) out.withRowsPassed++; }
+    if (snap.restarted) {
+      const a = out.afterRestart;
+      a.barriers++; if (passed) a.passed++;
+      if (snap.positions.length > 0) { a.withRows++; if (passed) a.withRowsPassed++; }
+    }
     if (!passed) return;
     out.passed++;
     for (const w of writes.values()) {
@@ -225,6 +259,68 @@ export async function play(mods, sequence, { trace = false, only = null } = {}) 
     }
   };
 
+  /** The batch the open `run` assembles: every collection read above its `after` (the ones not read yet now), the first `batch` rows of them, and the marked apply. */
+  const markBatch = (extra) => {
+    for (const p of PARTS) if (!run.read.has(p)) run.read.set(p, inStore(p, run.after, sequence.batch));
+    const read = [...run.read.values()].flat().sort((a, b) => a.pos - b.pos).slice(0, sequence.batch);
+    const full = read.length === sequence.batch;
+    const lastPos = read.length > 0 ? read[read.length - 1].pos : run.after;
+    const changes = read.map(r => ({ rec: r.rec, pos: r.pos, at: r.at, id: RECORDS[r.rec].id, part: RECORDS[r.rec].part }));
+    const again = extra === undefined ? null : store[extra];
+    if (again !== null && again !== undefined && !changes.some(c => c.rec === extra)) {
+      changes.push({ rec: extra, pos: again.pos, at: again.at, id: RECORDS[extra].id, part: RECORDS[extra].part });
+    }
+    const target = full ? Math.min(lastPos, run.cap - 1) : run.cap - 1;
+    // The follower says the range its batch covers (`follow.ts` `followPositions`): a position of it that no change names (its row was taken
+    // by a later write) is a position the batch found no row at. A batch of process 2 is never told to the ledger of process 1.
+    const mark = run.proc === 1 ? ledger.applyingPositions(space, changes.map(({ pos, id, part }) => ({ pos, id, part })), { after: run.after, upTo: target }) : null;
+    apply = { mark, changes, target, full, lastPos };
+  };
+  /** The marked apply ends: it commits, wrote nothing, or never ended with its commit unknown (`how`). */
+  const endBatch = (how) => {
+    const a = apply;
+    apply = null;
+    if (how === 'commit') {
+      commitCounter(a.changes, a.target);
+      a.mark?.ended({ counter: S.counter, buildId: BUILD }, a.target);
+      if (a.full && run !== null && run.batches < BATCHES_PER_RUN) { run.after = a.lastPos; run.batches++; run.read = new Map(); } else run = null;
+    } else if (how === 'nothing') {
+      a.mark?.ended(null, a.target);
+      run = null;
+    } else {
+      if (how === 'lostCommit') commitCounter(a.changes, a.target);
+      run = null;
+    }
+  };
+
+  /**
+   * What a read does when the verdict is refused (`read.ts` `indexVerdict`): the follower of process 1 runs to the end, nothing else between its
+   * steps. A run of this process that is open, or an apply marked, is not interrupted (the caller checks).
+   */
+  const catchUpNow = () => {
+    run = openRun(1);
+    for (let batches = 0; run !== null && batches < BATCHES_PER_RUN; batches++) {
+      markBatch(undefined);
+      endBatch('commit');
+    }
+    run = null;
+  };
+  /** A barrier command starts: it reads W, `appliedPos` and the positions above it now, and the rows it names when its gate opens. */
+  const startRead = () => {
+    const snap = {
+      appliedPos: S.appliedPos, counter: S.counter, index: [...index], restarted,
+      acked: new Set([...writes.values()].filter(w => w.released).map(w => w.id)),
+      positions: store.map((row, rec) => (row !== null && row.pos > S.appliedPos ? { part: RECORDS[rec].part, pos: row.pos } : null)).filter(p => p !== null),
+    };
+    const gate = deferred();
+    const verdict = ledger.judgedAbove(space, async () => {
+      await gate.shut;
+      const rows = snap.positions.flatMap(p => store.map((row, rec) => (row !== null && RECORDS[rec].part === p.part && row.pos === p.pos ? { part: p.part, pos: p.pos, id: RECORDS[rec].id, at: row.at } : null)).filter(r => r !== null));
+      return { appliedPos: snap.appliedPos, writes: snap.counter, buildId: BUILD, positions: snap.positions, rows };
+    }, r => r);
+    return { gate, verdict, snap };
+  };
+
   const steps = sequence.steps;
   for (let i = 0; i < steps.length && out.failure === null; i++) {
     const s = steps[i];
@@ -239,13 +335,13 @@ export async function play(mods, sequence, { trace = false, only = null } = {}) 
         }
         case 'stampMore': {
           const w = writes.get(s.w);
-          if (w === undefined || w.committed || w.aborted || s.recs.some(r => heldRecords().has(r))) break;
+          if (w === undefined || w.dead || w.committed || w.aborted || s.recs.some(r => heldRecords().has(r))) break;
           block(w, s.recs, s.gap, s.noIds === true);
           break;
         }
         case 'commit': {
           const w = writes.get(s.w);
-          if (w === undefined || w.committed || w.aborted) break;
+          if (w === undefined || w.dead || w.committed || w.aborted) break;
           // The rows of one collection stand (`part`), or every row not standing yet; the write is committed when its last row stands.
           for (const b of w.blocks) {
             for (const it of b.items) {
@@ -259,19 +355,19 @@ export async function play(mods, sequence, { trace = false, only = null } = {}) 
         }
         case 'abort': {
           const w = writes.get(s.w);
-          if (w === undefined || w.committed || w.aborted || w.blocks.some(b => b.items.some(it => it.visible))) break;
+          if (w === undefined || w.dead || w.committed || w.aborted || w.blocks.some(b => b.items.some(it => it.visible))) break;
           w.aborted = true;
           break;
         }
         case 'land': {
           const w = writes.get(s.w);
-          if (w === undefined || !w.committed || w.landed) break;
+          if (w === undefined || w.dead || !w.committed || w.landed) break;
           w.landed = true; w.hook.landed();
           break;
         }
         case 'release': {
           const w = writes.get(s.w);
-          if (w === undefined || w.released || !(w.landed || w.aborted)) break;
+          if (w === undefined || w.dead || w.released || !(w.landed || w.aborted)) break;
           w.released = true; w.hook.release();
           break;
         }
@@ -289,37 +385,33 @@ export async function play(mods, sequence, { trace = false, only = null } = {}) 
         case 'mark': {
           if (apply !== null || mute) break;
           run ??= openRun(s.p ?? 1);
-          for (const p of PARTS) if (!run.read.has(p)) run.read.set(p, inStore(p, run.after, sequence.batch));
-          const read = [...run.read.values()].flat().sort((a, b) => a.pos - b.pos).slice(0, sequence.batch);
-          const full = read.length === sequence.batch;
-          const lastPos = read.length > 0 ? read[read.length - 1].pos : run.after;
-          const changes = read.map(r => ({ rec: r.rec, pos: r.pos, at: r.at, id: RECORDS[r.rec].id, part: RECORDS[r.rec].part }));
-          const again = s.extra === undefined ? null : store[s.extra];
-          if (again !== null && again !== undefined && !changes.some(c => c.rec === s.extra)) {
-            changes.push({ rec: s.extra, pos: again.pos, at: again.at, id: RECORDS[s.extra].id, part: RECORDS[s.extra].part });
-          }
-          const target = full ? Math.min(lastPos, run.cap - 1) : run.cap - 1;
-          // The follower says the range its batch covers (`follow.ts` `followPositions`): a position of it that no change names (its row was taken
-          // by a later write) is a position the batch found no row at. A batch of process 2 is never told to the ledger of process 1.
-          const mark = run.proc === 1 ? ledger.applyingPositions(space, changes.map(({ pos, id, part }) => ({ pos, id, part })), { after: run.after, upTo: target }) : null;
-          apply = { mark, changes, target, full, lastPos };
+          markBatch(s.extra);
           break;
         }
         case 'end': {
           if (apply === null) break;
-          const a = apply;
-          apply = null;
-          if (s.how === 'commit') {
-            commitCounter(a.changes, a.target);
-            a.mark?.ended({ counter: S.counter, buildId: BUILD }, a.target);
-            if (a.full && run !== null && run.batches < BATCHES_PER_RUN) { run.after = a.lastPos; run.batches++; run.read = new Map(); } else run = null;
-          } else if (s.how === 'nothing') {
-            a.mark?.ended(null, a.target);
-            run = null;
-          } else {
-            if (s.how === 'lostCommit') commitCounter(a.changes, a.target);
-            run = null;
+          endBatch(s.how);
+          break;
+        }
+        case 'catchUp': {
+          if (run !== null || apply !== null || mute) break;
+          catchUpNow();
+          break;
+        }
+        case 'restart': {
+          if (mute) break;
+          // The old process is gone: a write of it that never answered stands whole (it had written every collection) or is no write any more (the
+          // oracle skips it: a write it left standing in part is in part in the records too, and no row of it ever appears later).
+          for (const w of writes.values()) {
+            if (w.released || w.aborted || w.dead) continue;
+            if (!w.committed) w.aborted = true;
+            w.dead = true;
           }
+          // Its query is gone with it (the command it had open is read, its verdict not judged), and so are its run and its marked apply.
+          if (barrier !== null) { barrier.gate.open(); await barrier.verdict; barrier = null; }
+          run = null; apply = null;
+          ledger.forgetInFlightLedger(space);
+          restarted = true;
           break;
         }
         case 'unknown': {
@@ -344,18 +436,7 @@ export async function play(mods, sequence, { trace = false, only = null } = {}) 
         }
         case 'bStart': {
           if (barrier !== null) break;
-          const snap = {
-            appliedPos: S.appliedPos, counter: S.counter, index: [...index],
-            acked: new Set([...writes.values()].filter(w => w.released).map(w => w.id)),
-            positions: store.map((row, rec) => (row !== null && row.pos > S.appliedPos ? { part: RECORDS[rec].part, pos: row.pos } : null)).filter(p => p !== null),
-          };
-          const gate = deferred();
-          const verdict = ledger.judgedAbove(space, async () => {
-            await gate.shut;
-            const rows = snap.positions.flatMap(p => store.map((row, rec) => (row !== null && RECORDS[rec].part === p.part && row.pos === p.pos ? { part: p.part, pos: p.pos, id: RECORDS[rec].id, at: row.at } : null)).filter(r => r !== null));
-            return { appliedPos: snap.appliedPos, writes: snap.counter, buildId: BUILD, positions: snap.positions, rows };
-          }, r => r);
-          barrier = { gate, verdict, snap };
+          barrier = startRead();
           break;
         }
         case 'bEnd': {
@@ -365,6 +446,14 @@ export async function play(mods, sequence, { trace = false, only = null } = {}) 
           b.gate.open();
           const { passed } = await b.verdict;
           check(b.snap, passed);
+          // The server's way after a refused read (`read.ts` `indexVerdict`): the follower catches up and the read asks again, at once. Only in a
+          // restart sequence (the others are what they were before fix 10), and only when no run or apply of the model is open to interrupt.
+          if (sequence.restart === true && restarted && !passed && b.snap.positions.length > 0 && out.failure === null && !mute && run === null && apply === null && barrier === null) {
+            catchUpNow();
+            const again = startRead();
+            again.gate.open();
+            check(again.snap, (await again.verdict).passed);
+          }
           break;
         }
         default: throw new Error(`unknown step ${s.k}`);
