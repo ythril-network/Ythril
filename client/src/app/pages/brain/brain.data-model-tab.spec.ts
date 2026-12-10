@@ -146,6 +146,26 @@ describe('the Data model tab (C1)', () => {
     expect([...help()!.querySelectorAll('p')].map((p) => p.textContent?.trim())).toEqual(['brain.dataModel.help', 'brain.dataModel.cameraHelp']);
   });
 
+  it('its bar holds the search and the four category switches in one labelled group, and "/" from a box goes to the search (Q-1056)', async () => {
+    const m = mount({ tab: 'data-model' });
+    await untilTabDrawn(m);
+    const { fixture, el } = m;
+    const bar = el.querySelector<HTMLElement>('app-data-model-tab .dm-bar')!;
+    const search = bar.querySelector<HTMLInputElement>('app-view-bar-search input[type="search"]');
+    expect(search, 'the bar has no search').not.toBeNull();
+    const group = bar.querySelector<HTMLElement>('[role="group"]');
+    expect(group, 'the switches are in no group').not.toBeNull();
+    expect(group!.getAttribute('aria-label') ?? '', 'the group has no name').not.toBe('');
+    expect(group!.querySelectorAll('button[role="switch"]'), 'four switches in the group').toHaveLength(4);
+    const box = el.querySelector<HTMLElement>('app-data-model-tab .world .card[data-node="Phase"]')!;
+    box.focus();
+    const e = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true });
+    box.dispatchEvent(e);
+    fixture.detectChanges();
+    expect(document.activeElement, 'the focus did not move to the search').toBe(search);
+    expect(e.defaultPrevented).toBe(true);
+  });
+
   it('a personal view has no Data model tab, as it has no Review: the tab reads a space, and a view is none', async () => {
     const { el } = await mountOnView();
     expect(el.querySelector('.tabs button[role="tab"]'), 'the strip is not drawn').not.toBeNull();

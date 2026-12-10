@@ -14,6 +14,7 @@ import { getTranslocoModule } from '../../testing/transloco-testing';
 import { DataModelTabComponent } from '../../pages/brain/data-model-tab.component';
 import { yflowsErModel } from '../../pages/brain/data-model/er-model.fixture';
 import { el, loaded } from '../../pages/graph/graph-cloud.harness.fixture';
+import { kindsAnswer } from '../../pages/graph/graph-cloud-kinds.fixture';
 
 function dataModelTab(): HTMLElement {
   TestBed.resetTestingModule();
@@ -72,6 +73,39 @@ describe('the Graph tab and the Data model tab share one bar (R21, R22)', () => 
         expect(button?.querySelector('ph-icon svg path'), `${name}: ${what} is an icon`).not.toBeNull();
         expect(button?.textContent?.trim(), `${name}: ${what} shows no word`).toBe('');
       }
+    }
+  });
+
+  /**
+   * bundle-431 (design 9.1): Tab follows the page order search, the kind switches (the Graph tab's kind pills), Reset view, Zoom to fit, then the
+   * "?" where the tab has one, on both tabs and whatever the width draws first: the slot of the switches follows the search in the document.
+   */
+  it('Tab reaches the search, then the switches, then Reset view, Zoom to fit and the "?", on both tabs', async () => {
+    // the Graph tab draws its kind pills only for a cloud of more than one kind: one record of each
+    const kinds = kindsAnswer({
+      space: 'work', edges: [], links: [],
+      rows: [
+        { id: 'e1', name: 'Entity one', kind: 'entity', at: [0, 0, 0] }, { id: 'f1', name: 'Fact one', kind: 'fact', at: [300, 0, 0] },
+        { id: 'c1', name: 'Chrono one', kind: 'chrono', at: [0, 300, 0] }, { id: 'd1', name: 'a.md', kind: 'file', at: [-300, 0, 0] },
+      ],
+    });
+    const graph = el(await loaded('work', undefined, undefined, kinds.runner, kinds.body));
+    for (const [name, tab, hasHelp] of [['Graph', graph, false], ['Data model', dataModelTab(), true]] as const) {
+      const frame = tab.querySelector('app-view-bar');
+      const focusable = Array.from(frame?.querySelectorAll<HTMLElement>('input, button, summary, select, [tabindex]') ?? [])
+        .filter((e) => e.getAttribute('tabindex') !== '-1' && !(e as HTMLButtonElement).disabled);
+      expect(focusable.filter((e) => Number(e.getAttribute('tabindex')) > 0), `${name}: a positive tabindex reorders the bar`).toEqual([]);
+      const at = (e: Element | null | undefined): number => (e ? focusable.indexOf(e as HTMLElement) : -1);
+      const search = at(frame?.querySelector('app-view-bar-search input[type="search"]'));
+      const toggles = Array.from(frame?.querySelectorAll<HTMLElement>(name === 'Graph' ? '[vbKinds] button' : 'app-view-bar-switch button[role="switch"]') ?? []).map(at);
+      const b = bar(tab);
+      const reset = at(b.reset?.querySelector('button')), fit = at(b.fit?.querySelector('button')), help = focusable.findIndex((x) => x.classList.contains('area-info'));
+      expect(search, `${name}: no search in the bar`).toBeGreaterThanOrEqual(0);
+      expect(toggles.length, `${name}: no switches in the bar`).toBeGreaterThan(0);
+      expect(Math.min(...toggles), `${name}: a switch before the search`).toBeGreaterThan(search);
+      expect(reset, `${name}: Reset view before a switch`).toBeGreaterThan(Math.max(...toggles));
+      expect(fit, `${name}: Zoom to fit before Reset view`).toBeGreaterThan(reset);
+      if (hasHelp) expect(help, `${name}: the "?" before Zoom to fit`).toBeGreaterThan(fit);
     }
   });
 

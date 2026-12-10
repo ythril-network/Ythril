@@ -17,11 +17,17 @@
 import { focusPlane, rotateToScene, routeFocusPlane, type FocusPlan, type PlaneBox, type RoutePoint } from '../../../core/diagram-layout';
 import { HALF, midpoint, type Vec3 } from './vec3';
 import { BOX_W, LOOK } from './look-defaults';
-import type { SceneModel } from './er-scene-model';
+import type { KindKey, SceneModel } from './er-scene-model';
 import { NOT_FLOWN, cloudOf, screenOf, shareInDepth, type Camera, type DrawnBox, type Viewport } from './scene-geometry';
 
-/** A selection: a box, or a line between two boxes. */
-export type Selection = { readonly kind: 'type'; readonly id: string } | { readonly kind: 'pair'; readonly key: string; readonly a: string; readonly b: string };
+/**
+ * A selection: a type's box, a kind's box, or a line between two boxes. A kind box is a `record-kind` by its key, never a `type` by its id, so a
+ * type named like a kind box's id (`kind:facts`) is a box of its own (bundle-431, design 10.6).
+ */
+export type Selection =
+  | { readonly kind: 'type'; readonly id: string }
+  | { readonly kind: 'record-kind'; readonly key: KindKey }
+  | { readonly kind: 'pair'; readonly key: string; readonly a: string; readonly b: string };
 
 /** A routed line: its two ends' boxes, the first point at `a`, and its points in the volume. */
 export interface Route { readonly a: string; readonly b: string; readonly pts: readonly Vec3[] }
