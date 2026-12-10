@@ -613,6 +613,39 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
     });
   });
 
+  // Pre-ship lens sweep (fix round 5, T2): the forced read's deadline is its own, the plain one's is shorter.
+  describe('the read\'s deadline', () => {
+    /** The plain read's own deadline in ms (`READ_MS` of the read), which a forced read must be given more than. */
+    const PLAIN_READ_MS = 10_000;
+    /** The `maxTimeMS` of every count and find the read asks of the cut view's collections, in the order asked. */
+    function watchDeadlines() {
+      const proto = Object.getPrototypeOf(d.col(d.spaceCollection(CUT_C, 'entities')));
+      const real = { find: proto.find, countDocuments: proto.countDocuments };
+      const seen = [];
+      const note = (name, options) => { if (/^gcrev-cut-[cd]_/.test(name)) seen.push(options?.maxTimeMS); };
+      proto.countDocuments = function observed(filter, options, ...rest) { note(this.collectionName, options); return real.countDocuments.call(this, filter, options, ...rest); };
+      proto.find = function observed(filter, options, ...rest) { note(this.collectionName, options); return real.find.call(this, filter, options, ...rest); };
+      return { seen, restore() { proto.find = real.find; proto.countDocuments = real.countDocuments; } };
+    }
+    const readWith = async (all) => {
+      const watch = watchDeadlines();
+      try {
+        await mods.cloud.readGraphCloudKinds(VIEW, [CUT_C, CUT_D], '', { caller: { instanceAdmin: true }, all, startedAt: Date.now() });
+      } finally { watch.restore(); }
+      return watch.seen;
+    };
+
+    it('a read without all=1 is given the plain deadline for every count and read, and one with it the longer one', async () => {
+      const plain = await readWith(false);
+      assert.ok(plain.length > 0 && plain.every((ms) => typeof ms === 'number'), `the reads carry a deadline: ${plain}`);
+      assert.ok(Math.max(...plain) <= PLAIN_READ_MS, `a plain read's deadlines are at most ${PLAIN_READ_MS} ms: ${plain}`);
+      const forced = await readWith(true);
+      assert.ok(forced.length > 0 && forced.every((ms) => typeof ms === 'number'), `the reads carry a deadline: ${forced}`);
+      assert.ok(Math.min(...forced) > PLAIN_READ_MS, `an all=1 read takes the longer deadline of ${mods.cloud.GRAPH_CLOUD_ALL_READ_MS} ms, not the plain one: ${forced}`);
+      assert.ok(Math.max(...forced) <= mods.cloud.GRAPH_CLOUD_ALL_READ_MS);
+    });
+  });
+
   describe('one all=1 read at a time', () => {
     /**
      * Holds the first read of `collectionName` by a cursor: its rows are not given until `release()`. The driver's own `find` and
@@ -690,6 +723,26 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
         const next = await readView('kinds=all&all=1');
         assert.equal(next.status, 200, 'the place the gone client held is free');
       } finally { hold.release(); hold.restore(); }
+    });
+
+    // Pre-ship lens sweep (fix round 5, R1): the slot bounds the store work, so it is freed when the read has stopped and not when the client went.
+    it('a client that has gone cannot take a second all=1 slot until its first read has stopped; the slot is free once it has', async () => {
+      mods.cloud.setGraphCloudCeilingsForTest({ allRecords: 20, allEdges: 20 });
+      const hold = holdFirstRead(`${CUT_C}_entities`);
+      const gone = new AbortController();
+      try {
+        const first = fetch(cloudUrl(VIEW, 'kinds=all&all=1'), { headers: { Authorization: `Bearer ${admin.key}` }, signal: gone.signal }).catch(() => null);
+        await waitFor(() => hold.isHeld(), HOLD_OPENS_MS, HOLD_POLL_MS, undefined, { what: 'the first all=1 read to reach its entities' });
+        gone.abort();
+        await first;
+        // The read is still in the store's hands (its first read is held), which is what the slot bounds: the server has seen the close by now.
+        await elapse(GONE_WINDOW_MS, 'absence window: the first read has not stopped, so no slot may be free for the same caller');
+        const second = await readView('kinds=all&all=1');
+        assert.equal(second.status, 503, `a second all=1 read while the first read, whose client left, still runs: ${second.status} ${second.text.slice(0, 200)}`);
+        hold.release();
+        // The read stops at its next abort check and frees its slot then.
+        await waitFor(async () => (await readView('kinds=all&all=1')).status === 200, HOLD_OPENS_MS, HOLD_POLL_MS, undefined, { what: 'the stopped read to free its all=1 slot' });
+      } finally { hold.release(); hold.restore(); mods.cloud.setGraphCloudCeilingsForTest(undefined); }
     });
 
     // Peer review (KNOWL 2026-12-09): one all=1 per caller, and at most two on the instance, whoever asks.
