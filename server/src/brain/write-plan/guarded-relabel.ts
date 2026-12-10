@@ -21,6 +21,14 @@
  *  4. **one more write**, and a duplicate key on THAT is `WriteConflict` (409): something is changing this subject faster than a
  *     write can be answered, which is what 409 says.
  *
+ * ## An edge that already broke the rule (Q-1067 C1)
+ *
+ * A kind correction or a relabel of an edge that ALREADY breaks a functional rule (a peer's, or one written in warn, stored unguarded) restamps
+ * guards that a live rival holds: the heal answers `held`, the re-classify admits the write (a breach the edge already had refuses nothing), and
+ * the same write would collide again for ever, a 409 on a write that adds no spouse. So when the heal answered `held`, step 4 writes WITHOUT the
+ * guards a live rival holds (each guard asked alone, `healStaleMarker`): the edge lands unguarded in them, as the peer's edge was, and the
+ * planner's count still holds the rule. Still one write: the bound is unchanged.
+ *
  * Anything that is not a duplicate key is thrown as it came: a store that is down is the door's 503, not a conflict.
  */
 import { findSpelledEdge } from '../edge-lookup.js';
@@ -28,7 +36,8 @@ import type { LabelReadings } from '@ythril-network/schema/internal';
 import { EdgeIdentityTaken } from '../edge-rekey.js';
 import { isDuplicateKey } from '../../db/write-errors.js';
 import type { RefKind } from '../../config/types-knowledge.js';
-import { healStaleMarkers } from './heal-stale-marker.js';
+import { healStaleMarker, healStaleMarkers } from './heal-stale-marker.js';
+import { GUARD_FIELDS } from '../guard-names-its-edge.js';
 import { guardsIn } from './plan-edge.js';
 import { spellingsOf } from './edge-declared-form.js';
 import type { EdgeGuards } from '../../sync/local-only-fields.js';
@@ -70,25 +79,39 @@ export async function declareRelabel(
   return { target, guards };
 }
 
+/** `guards` without each guard a live rival of edge `ownId` holds (asked per guard, `healStaleMarker`, which never throws). */
+async function withoutRivalGuards(spaceId: string, guards: EdgeGuards, ownId: string): Promise<EdgeGuards> {
+  const out: EdgeGuards = {};
+  for (const field of GUARD_FIELDS) {
+    const guard = guards[field];
+    if (guard === undefined) continue;
+    if ((await healStaleMarker(spaceId, field, guard, ownId)).verdict !== 'held') out[field] = guard;
+  }
+  return out;
+}
+
 /**
- * Run `write` (a relabel's one write: the held re-key transaction, or the in-place update) and answer a duplicate key on it.
+ * Run `write` (a relabel's one write: the held re-key transaction, or the in-place update, stamping the guards it is handed) and answer a
+ * duplicate key on it.
  *
- * @param guards     the guards the relabelled edge is stamped with (the functional and the symmetric one); none for a relabel that leaves it unguarded.
+ * @param guards     the guards the relabelled edge is stamped with (`guardsIn`); none for a relabel that leaves it unguarded.
+ * @param write      writes the relabel stamped with the guards it is called with, and drops every other guard in the same write.
  * @param reclassify resolves the ends again and THROWS the refusal when the write is now refused — the same classification
  *                   the relabel ran before it wrote.
  */
 export async function writeRelabel<T>(
   spaceId: string, target: RelabelTarget, guards: EdgeGuards,
-  write: () => Promise<T>, reclassify: () => Promise<void>,
+  write: (stamped: EdgeGuards) => Promise<T>, reclassify: () => Promise<void>,
 ): Promise<T> {
   try {
-    return await write();
+    return await write(guards);
   } catch (err) {
     if (!isDuplicateKey(err)) throw err;
   }
-  if (Object.keys(guards).length > 0 && (await healStaleMarkers(spaceId, guards, target.id)) === 'healed') {
+  const verdict = Object.keys(guards).length > 0 ? await healStaleMarkers(spaceId, guards, target.id) : 'none';
+  if (verdict === 'healed') {
     try {
-      return await write();
+      return await write(guards);
     } catch (err) {
       if (!isDuplicateKey(err)) throw err;
     }
@@ -97,8 +120,10 @@ export async function writeRelabel<T>(
   // The relationship under ANY spelling (`findSpelledEdge`): the winner of a race may hold it as its symmetric reverse or under the inverse name.
   const taken = await findSpelledEdge(spaceId, target.readings, target, target.id);
   if (taken) throw new EdgeIdentityTaken(taken._id, target.from, target.to, target.label);
+  // C1: the re-classify admitted a write a live rival's guard refuses, so the edge already broke the rule before this write: it lands without them.
+  const stamped = verdict === 'held' ? await withoutRivalGuards(spaceId, guards, target.id) : guards;
   try {
-    return await write();
+    return await write(stamped);
   } catch (err) {
     if (!isDuplicateKey(err)) throw err;
   }

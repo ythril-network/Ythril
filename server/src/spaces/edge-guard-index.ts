@@ -40,7 +40,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { isDuplicateKeyOnly } from '../db/write-errors.js';
 import { declareStep } from '../util/housekeeping-signals.js';
 import { reportSpaceFailure } from '../util/space-failure.js';
-import { guardFieldNamesItsEdge, GUARD_FIELDS, type GuardField, type GuardedRow } from '../brain/guard-names-its-edge.js';
+import { guardFieldNamesItsEdge, guardKeys, GUARD_FIELDS, type GuardField, type GuardedRow } from '../brain/guard-names-its-edge.js';
 import { clearStaleWriteGuard } from '../brain/write-plan/commit.js';
 import type { EdgeDoc } from '../config/types.js';
 
@@ -71,13 +71,17 @@ export const EDGE_GUARD_INDEXES: readonly EdgeIndexDeclaration[] = GUARD_FIELDS.
 /**
  * Clear the markers of one guard `field` a unique index could not be built over, and say how many were cleared.
  *
- * A marker is kept when it names its own edge (`guardFieldNamesItsEdge`: the `(from, label)` for the functional guard, the pair of ends and kinds for
- * the symmetric one) AND no edge of a lower `_id` holds it, so the keeper is the same on every run and on every instance. The read is a projected,
- * `_id`-ordered pass over the edges MARKED with that guard only, and each clear is a compare-and-swap (`clearStaleWriteGuard`): an edge relabelled,
- * deleted or already cleared since it was read is left alone. Each index is thinned by its own field: duplicates of one guard say nothing of the other.
+ * A marker is kept when it names its own edge (`guardFieldNamesItsEdge`: its row of the guard table) AND none of the keys it holds (`guardKeys`: one
+ * for a string guard, both ends' for the both-ends guard, Q-1067) is held already by an edge of a lower `_id`, so the keeper is the same on every
+ * run and on every instance. The index refuses a second row sharing ANY key, so a row whose second key collides is cleared even when its first is
+ * free. The read is a projected, `_id`-ordered pass over the edges MARKED with that guard only, and each clear is a compare-and-swap
+ * (`clearStaleWriteGuard`): an edge relabelled, deleted or already cleared since it was read is left alone. A value that holds no key (a hand
+ * edit: an array holding a non-string) names no edge and is cleared by its exact stored value, never skipped, or the retried build would meet
+ * it again and fail for ever. Each index is thinned by its own field: duplicates of one guard say nothing of the other.
  */
 async function thinGuards(spaceId: string, field: GuardField): Promise<number> {
   const marked = col<EdgeDoc>(spaceCollection(spaceId, 'edges')).aggregate<Pick<EdgeDoc, '_id' | 'from' | 'to' | 'label' | 'fromKind' | 'toKind'> & GuardedRow>([
+    // `$type: 'string'` is the index's own partial filter: it matches a string and an array holding one, the rows the index holds.
     { $match: asFilter<EdgeDoc>({ [field]: { $type: 'string' } }) },
     { $sort: { _id: 1 } },
     { $project: { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, [field]: 1 } },
@@ -86,8 +90,11 @@ async function thinGuards(spaceId: string, field: GuardField): Promise<number> {
   let cleared = 0;
   for await (const row of marked) {
     const guard = row[field];
-    if (typeof guard !== 'string') continue;
-    if (guardFieldNamesItsEdge(field, row) && !kept.has(guard)) { kept.add(guard); continue; }
+    const keys = guardKeys(guard);
+    if (keys.length > 0 && guardFieldNamesItsEdge(field, row) && !keys.some(k => kept.has(k))) {
+      for (const k of keys) kept.add(k);
+      continue;
+    }
     if (await clearStaleWriteGuard(spaceId, row, field, guard)) cleared++;
   }
   return cleared;

@@ -28,11 +28,24 @@
  * It never throws: it runs on the failure path of a write, where a second failure would replace the one being answered. A
  * store that does not answer is said through the same reporter, and the caller's next read raises it.
  *
- * The same three answers hold for the symmetric pair's guard (`_symmetricGuard`, `symmetricPairKey`): a phantom there (a kind correction an older
+ * The same three answers hold for every other guard of the table (`WRITE_GUARDS`): a phantom symmetric pair's guard (a kind correction an older
  * build did not restamp) refuses every later write of its pair. Each guard is judged and cleared alone (`guardFieldNamesItsEdge`): healing a
  * phantom functional guard leaves the same row's live symmetric guard on it.
  *
- * The holder is read with an EXPLICIT projection that names the guard: the marker is withheld from every answer
+ * ## A guard that holds several keys (Q-1067)
+ *
+ * The both-ends guard holds an array of keys, and the index refuses a second row sharing ANY one of them, so the holder is asked per KEY of the
+ * write's value (`guardKeys`): each key may be held by a different row, a live rival or a phantom. A phantom is cleared through the one key it was
+ * found by (the swap's filter matches the stored array by element, so the whole stale value goes).
+ *
+ * ## The lost race, counted once per refused write
+ *
+ * A write refused on two guards at once (the functional guard and the both-ends guard of one subject) lost ONE race, so the count is taken in
+ * {@link healStaleMarkers}, once per counter for the whole write, never once per guard. A holder that is the SAME relationship as the write
+ * (it holds the write's own value of a guard that is a function of both ends: the two directions of one marriage) is no rival: the write
+ * converges on the re-plan, and nothing is counted for it.
+ *
+ * The holder is read with an EXPLICIT projection that names the guards: the marker is withheld from every answer
  * (`NEVER_RETURNED_FIELDS`), so a read that wanted it has to say so, and this is one of the two readers that do.
  */
 import { col, asFilter } from '../../db/mongo.js';
@@ -40,8 +53,10 @@ import { spaceCollection } from '../../db/space-collection.js';
 import { declareStep } from '../../util/housekeeping-signals.js';
 import { reportSpaceFailure } from '../../util/space-failure.js';
 import { functionalRaceLostTotal, inverseFunctionalRaceLostTotal } from '../../metrics/registry.js';
-import { guardFieldNamesItsEdge, GUARD_FIELDS, WRITE_GUARDS, type GuardField, type GuardedRow, type RaceCounter } from '../guard-names-its-edge.js';
-import type { EdgeGuards } from '../../sync/local-only-fields.js';
+import {
+  guardFieldNamesItsEdge, guardKeys, sameGuard, GUARD_FIELDS, WRITE_GUARDS, type GuardField, type GuardedRow, type RaceCounter,
+} from '../guard-names-its-edge.js';
+import type { EdgeGuards, GuardValue } from '../../sync/local-only-fields.js';
 
 /** The counters a guard's row names (`WRITE_GUARDS[field].raceLost`). */
 const RACE_LOST = { 'functional': functionalRaceLostTotal, 'inverse-functional': inverseFunctionalRaceLostTotal } as const satisfies Record<RaceCounter, unknown>;
@@ -53,44 +68,80 @@ const STEP = declareStep('Functional guard heal');
 
 export type GuardVerdict = 'healed' | 'held' | 'none';
 
+/** A stored edge that holds a guard key, as the heal reads it: its identity and every guard it carries. */
+export type GuardHolder = Pick<EdgeDoc, '_id' | 'from' | 'to' | 'label' | 'fromKind' | 'toKind'> & GuardedRow;
+
+/** What {@link healStaleMarker} found: its verdict, and for `held` the live rival that holds the guard. */
+export interface GuardAnswer { readonly verdict: GuardVerdict; readonly holder?: GuardHolder }
+
+/** The holder's projection: its identity and EVERY guard (the heal judges the one it was found by, and the count asks the rest). */
+const HOLDER_PROJECTION = { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, ...Object.fromEntries(GUARD_FIELDS.map(f => [f, 1])) };
+
 /**
- * Who holds `guard` (the value of `field`) in `spaceId`'s edges, and is it a phantom? `ownId` is the id of the edge being written, when the
- * caller has one: a holder with that id is the same edge, not a rival. Only the holder's `field` is judged and cleared: its other guard is its own.
+ * Who holds `guard` (the value of `field`: one key, or several) in `spaceId`'s edges, and is it a phantom? Asked per KEY the value holds
+ * (`guardKeys`): `healed` when a phantom holding any key was cleared, else `held` (with the holder) when a live rival holds one, else `none`.
+ * `ownId` is the id of the edge being written, when the caller has one: a holder with that id is the same edge, not a rival. Only the holder's
+ * `field` is judged and cleared: its other guards are its own. Counts nothing: {@link healStaleMarkers} counts once per write. Never throws.
  */
-export async function healStaleMarker(spaceId: string, field: GuardField, guard: string, ownId?: string): Promise<GuardVerdict> {
+export async function healStaleMarker(spaceId: string, field: GuardField, guard: GuardValue, ownId?: string): Promise<GuardAnswer> {
   try {
-    // The explicit projection names the guard: it is withheld from every answer, so a read that wants it says so.
-    const holder = await col<EdgeDoc>(spaceCollection(spaceId, 'edges'))
-      .findOne(asFilter<EdgeDoc>({ [field]: guard }), { projection: { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, [field]: 1 } }) as
-        (Pick<EdgeDoc, '_id' | 'from' | 'to' | 'label' | 'fromKind' | 'toKind'> & GuardedRow) | null;
-    if (!holder || holder._id === ownId) return 'none';
-    if (guardFieldNamesItsEdge(field, holder)) {
-      // The guard's own counter, when its row of the table counts lost races (the functional and the inverse-functional one).
-      const counted = WRITE_GUARDS[field].raceLost;
-      if (counted !== undefined) RACE_LOST[counted].labels({ space: spaceId }).inc();
-      return 'held';
+    let healed = false;
+    let rival: GuardHolder | undefined;
+    for (const key of guardKeys(guard)) {
+      // The explicit projection names the guards: they are withheld from every answer, so a read that wants them says so. A key matches a
+      // stored string equal to it and a stored array holding it.
+      const holder = await col<EdgeDoc>(spaceCollection(spaceId, 'edges'))
+        .findOne(asFilter<EdgeDoc>({ [field]: key }), { projection: HOLDER_PROJECTION }) as GuardHolder | null;
+      if (!holder || holder._id === ownId) continue;
+      if (guardFieldNamesItsEdge(field, holder)) { rival ??= holder; continue; }
+      if (!(await clearStaleWriteGuard(spaceId, holder, field, key))) continue;
+      reportSpaceFailure(STEP, spaceId,
+        new Error('an edge held a write guard that does not name the edge it is on; the guard was cleared'),
+        { unit: holder._id, when: 'at once' });
+      healed = true;
     }
-    if (!(await clearStaleWriteGuard(spaceId, holder, field, guard))) return 'none';
-    reportSpaceFailure(STEP, spaceId,
-      new Error('an edge held a write guard that does not name the edge it is on; the guard was cleared'),
-      { unit: holder._id, when: 'at once' });
-    return 'healed';
+    if (healed) return { verdict: 'healed' };
+    return rival ? { verdict: 'held', holder: rival } : { verdict: 'none' };
   } catch (err) {
     reportSpaceFailure(STEP, spaceId, err, { when: 'next write' });
-    return 'none';
+    return { verdict: 'none' };
   }
 }
 
 /**
- * {@link healStaleMarker} for every guard a write carries (`guards`: the functional one, the symmetric one): the store refuses a duplicate key without
- * saying which index refused, so each guard the write holds is asked. `healed` when any was a phantom and was cleared (the write may be tried again at
- * once), else `held` when any belongs to a live rival (the write lost a race), else `none`.
+ * Is `holder` the SAME relationship as the write carrying `guards`: does it hold the write's own value of a guard that is a function of both ends
+ * (its row's `subjectFields` name `from` and `to`)? Then the write converges on its re-plan, and lost no race to it.
+ */
+function sameRelationship(holder: GuardHolder, guards: EdgeGuards): boolean {
+  return GUARD_FIELDS.some(f => {
+    const subject = WRITE_GUARDS[f].subjectFields;
+    return subject.includes('from') && subject.includes('to') && guards[f] !== undefined && sameGuard(holder[f], guards[f]);
+  });
+}
+
+/**
+ * {@link healStaleMarker} for every guard a write carries (`guards`): the store refuses a duplicate key without saying which index refused, so each
+ * guard the write holds is asked. `healed` when any was a phantom and was cleared (the write may be tried again at once), else `held` when any belongs
+ * to a live rival (the write lost a race), else `none`.
+ *
+ * A `held` write is counted here, ONCE: each counter a lost guard's row names (`WRITE_GUARDS[field].raceLost`) at most once for the whole write,
+ * and none for a rival that is the same relationship as the write. Counting per guard would charge one race twice to a write refused on the
+ * functional and the both-ends guard together. Never throws: each guard's heal does not, and the count is a metric.
  */
 export async function healStaleMarkers(spaceId: string, guards: EdgeGuards, ownId?: string): Promise<GuardVerdict> {
-  const verdicts: GuardVerdict[] = [];
+  const answers: { field: GuardField; answer: GuardAnswer }[] = [];
   for (const field of GUARD_FIELDS) {
     const guard = guards[field];
-    if (guard !== undefined) verdicts.push(await healStaleMarker(spaceId, field, guard, ownId));
+    if (guard !== undefined) answers.push({ field, answer: await healStaleMarker(spaceId, field, guard, ownId) });
   }
-  return verdicts.includes('healed') ? 'healed' : verdicts.includes('held') ? 'held' : 'none';
+  if (answers.some(a => a.answer.verdict === 'healed')) return 'healed';
+  const held = answers.filter(a => a.answer.verdict === 'held');
+  if (held.length === 0) return 'none';
+  const counters = new Set<RaceCounter>();
+  for (const { field, answer } of held) {
+    const counted = WRITE_GUARDS[field].raceLost;
+    if (counted !== undefined && answer.holder !== undefined && !sameRelationship(answer.holder, guards)) counters.add(counted);
+  }
+  for (const counted of counters) RACE_LOST[counted].labels({ space: spaceId }).inc();
+  return 'held';
 }

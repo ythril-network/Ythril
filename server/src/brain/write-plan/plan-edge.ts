@@ -24,7 +24,8 @@ import { derivedFieldsForWrite } from '../derived-text-on-write.js';
 import { stampExpiryOnCreate, applyExpiryToUpdate } from '../ttl.js';
 import { getSpaceMeta, applyPropertyDefaults, validationRefuses, type ResolvedEdgeEnds } from '../../spaces/schema-validation.js';
 import { functionalSubjectKey, inverseFunctionalObjectKey, edgeCardinalityOf, type CardinalityRules } from '../functional-subject.js';
-import { FUNCTIONAL_GUARD, SYMMETRIC_GUARD, INVERSE_FUNCTIONAL_GUARD, type EdgeGuards } from '../../sync/local-only-fields.js';
+import { FUNCTIONAL_GUARD, SYMMETRIC_GUARD, INVERSE_FUNCTIONAL_GUARD, BOTH_ENDS_GUARD, type EdgeGuards, type GuardField } from '../../sync/local-only-fields.js';
+import { WRITE_GUARDS } from '../guard-names-its-edge.js';
 import { symmetricGuardOf, type PairEdge } from '../symmetric-pair.js';
 import { isStrictLinkage } from '../../spaces/space-lookup.js';
 import {
@@ -268,18 +269,24 @@ export function guardIn(meta: SpaceMeta | undefined, from: string, label: string
 
 /**
  * Every write guard an edge is stored with, decided in ONE place: the functional guard (`guardIn`: a functional label in a space that refuses)
- * and the symmetric one (`symmetricGuardOf`: a symmetric label, in every mode). An insert stamps the result, a relabel restamps it in the same
- * write, and a writer that keeps one of the two and forgets the other is the defect `every-edge-writer-says-what-it-does-with-the-functional-guard` holds.
+ * the symmetric one (`symmetricGuardOf`: a symmetric label, in every mode), the inverse-functional one (Q-773) and the both-ends one (Q-1067: a
+ * label both symmetric and functional, in a space that refuses). An insert stamps the result, a relabel restamps it in the same write, and a
+ * writer that keeps one guard and forgets another is the defect `every-edge-writer-says-what-it-does-with-the-functional-guard` holds.
  */
 export function guardsIn(meta: SpaceMeta | undefined, readings: LabelReadings, e: PairEdge): EdgeGuards {
   const functional = guardIn(meta, e.from, e.label);
   const symmetric = symmetricGuardOf(readings, e);
   // Q-773: the object's key, by the functional guard's rule (an inverse-functional label in a space that refuses), in a field of its own.
-  const inverse = cardinalityIn(meta, readings, e.label).inverseFunctional && validationRefuses(meta) ? inverseFunctionalObjectKey(e.to, e.label) : undefined;
+  const rules = cardinalityIn(meta, readings, e.label);
+  const inverse = rules.inverseFunctional && validationRefuses(meta) ? inverseFunctionalObjectKey(e.to, e.label) : undefined;
+  // Q-1067: a label both symmetric and functional holds one edge per END, so the guard holds both ends' keys and a writer at either end meets it:
+  // by the functional guard's rule (a space that refuses) plus `symmetric`. Its value is the table's row, never spelled a second time here.
+  const bothEnds = rules.functional && rules.symmetric && validationRefuses(meta) ? WRITE_GUARDS[BOTH_ENDS_GUARD].keyOf({ from: e.from, to: e.to, label: e.label }) : undefined;
   return {
     ...(functional !== undefined ? { [FUNCTIONAL_GUARD]: functional } : {}),
     ...(symmetric !== undefined ? { [SYMMETRIC_GUARD]: symmetric } : {}),
     ...(inverse !== undefined ? { [INVERSE_FUNCTIONAL_GUARD]: inverse } : {}),
+    ...(bothEnds !== undefined ? { [BOTH_ENDS_GUARD]: bothEnds } : {}),
   };
 }
 
@@ -717,8 +724,8 @@ export async function planEdge(spaceId: string, sent: EdgeInput, view: ReadSet, 
     ...(effectiveProps !== undefined ? { properties: effectiveProps } : {}),
     author: authorRef(),
     createdAt: now, updatedAt: now, seq: 0, ...sourceAddressesOnInsert(trusted),
-    // `_functionalGuard` and `_symmetricGuard`, whichever the label and the space ask for (`guardsIn`).
-    ...guards,
+    // Every write guard the label and the space ask for (`guardsIn`), each of the shape its row of the guard table keys it as.
+    ...(guards as Partial<Pick<EdgeDoc, GuardField>>),
     ...derived.set,
   };
   // `doc.label`, NOT `doc.type` — an edge has both, and the schema is keyed by label.

@@ -8,10 +8,14 @@
  * ## What it prevents
  *
  * Each guard is a pure function of the row it sits on: `_functionalGuard` of `(from, label)`, `_symmetricGuard` of the unordered pair of ends
- * with their kinds and the label, `_inverseFunctionalGuard` of `(to, label)` (Q-773). A marker that is not that function of its row is a
+ * with their kinds and the label, `_inverseFunctionalGuard` of `(to, label)` (Q-773), `_bothEndsGuard` of `(from, to, label)`: the sorted,
+ * de-duplicated array of both ends' functional keys (Q-1067). A marker that is not that function of its row is a
  * phantom: it holds a unique slot for a relationship that is not there. These consumers were hand lists of the guards they knew, and probe-c1
- * showed a third guard in the classification missed by every one of them (B-773-1): the heal would never clear its phantom, the arrival would
+ * showed a guard in the classification missed by every one of them (B-773-1): the heal would never clear its phantom, the arrival would
  * carry it on `from` and `label` while `to` moved, the dry run would never see it. One table, so a guard is one row.
+ *
+ * A guard's VALUE is a string or an array of strings ({@link GuardValue}): {@link guardKeys} says which keys a value holds (the unique index
+ * refuses a second row sharing any one of them) and {@link sameGuard} when two values are one guard, so no consumer compares a guard with `!==`.
  *
  * ## The forgettable part, kept inside
  *
@@ -19,12 +23,15 @@
  *   so a guard can be added to neither alone (`every-write-guard-is-a-row-of-the-one-table` holds it too).
  * - A marker, an end or a label that is not a string names nothing (`keyOf` answers `undefined`, `guardFieldNamesItsEdge` answers `false`),
  *   never a throw: a stored edge's fields may be anything, and this runs on failure paths. An edge with NO marker is not asked about here.
+ *   `guardKeys` and `sameGuard` are total for the same reason: an array holding a non-string holds no key and is no guard.
  */
-import { FUNCTIONAL_GUARD, SYMMETRIC_GUARD, INVERSE_FUNCTIONAL_GUARD, WRITE_GUARD_FIELDS, type GuardField } from '../sync/local-only-fields.js';
+import {
+  FUNCTIONAL_GUARD, SYMMETRIC_GUARD, INVERSE_FUNCTIONAL_GUARD, BOTH_ENDS_GUARD, WRITE_GUARD_FIELDS, type GuardField, type GuardValue,
+} from '../sync/local-only-fields.js';
 import { functionalSubjectKey } from './functional-subject.js';
 import { symmetricPairKey } from './symmetric-pair.js';
 
-export type { GuardField };
+export type { GuardField, GuardValue };
 
 /** A stored edge as a guard is judged against it: every field as stored, so possibly not a string. */
 export interface GuardedRow { from?: unknown; to?: unknown; label?: unknown; fromKind?: unknown; toKind?: unknown; [field: string]: unknown }
@@ -35,12 +42,30 @@ export type RaceCounter = 'functional' | 'inverse-functional';
 /** One write guard: the row fields its value is a function of, that value, and the counter of the races lost on it (none for a guard not counted). */
 export interface WriteGuard {
   readonly subjectFields: readonly ('from' | 'to' | 'label' | 'fromKind' | 'toKind')[];
-  keyOf(row: GuardedRow): string | undefined;
+  keyOf(row: GuardedRow): GuardValue | undefined;
   readonly raceLost?: RaceCounter;
 }
 
 const text = (v: unknown): v is string => typeof v === 'string';
 const kindOf = (kind: unknown): string | undefined => (text(kind) ? kind : undefined);
+
+/**
+ * The keys a guard value holds: `[value]` for a string, the array for an array of strings, `[]` for anything else (an array holding a
+ * non-string included). Total: a hand-edited stored value holds no key, so it names no edge and meets no other.
+ */
+export function guardKeys(value: unknown): string[] {
+  if (text(value)) return [value];
+  if (Array.isArray(value) && value.every(text)) return [...value as string[]];
+  return [];
+}
+
+/** Are `a` and `b` one guard: equal strings, or arrays of strings equal element by element in order? False for anything else. Total. */
+export function sameGuard(a: unknown, b: unknown): boolean {
+  if (text(a) || text(b)) return a === b;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  if (!a.every(text) || !b.every(text)) return false;
+  return a.every((k, i) => k === b[i]);
+}
 
 export const WRITE_GUARDS: Readonly<Record<GuardField, WriteGuard>> = {
   [FUNCTIONAL_GUARD]: {
@@ -58,6 +83,13 @@ export const WRITE_GUARDS: Readonly<Record<GuardField, WriteGuard>> = {
     keyOf: (row) => (text(row.to) && text(row.label) ? functionalSubjectKey(row.to, row.label) : undefined),
     raceLost: 'inverse-functional',
   },
+  [BOTH_ENDS_GUARD]: {
+    subjectFields: ['from', 'to', 'label'],
+    // Sorted, so both directions of one pair hold one value; de-duplicated, so a self-loop holds its one end's key once.
+    keyOf: (row) => (text(row.from) && text(row.to) && text(row.label)
+      ? [...new Set([functionalSubjectKey(row.from, row.label), functionalSubjectKey(row.to, row.label)])].sort() : undefined),
+    raceLost: 'functional',
+  },
 };
 
 /** The write guard fields, in the order a heal asks them: the table's. */
@@ -71,6 +103,5 @@ export const GUARD_FIELDS: readonly GuardField[] = Object.keys(WRITE_GUARDS) as 
 
 /** Does the guard `field` of `row` name `row`'s own relationship? */
 export function guardFieldNamesItsEdge(field: GuardField, row: GuardedRow): boolean {
-  const guard = row[field];
-  return text(guard) && WRITE_GUARDS[field].keyOf(row) === guard;
+  return sameGuard(row[field], WRITE_GUARDS[field].keyOf(row));
 }

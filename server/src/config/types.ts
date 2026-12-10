@@ -1402,9 +1402,11 @@ export interface EdgeDoc extends StampSkewable, SchemaStamped, ForkMarked {
    * is a function of is unchanged. Local to this instance: never hashed, sent, exported or taken from an arrival.
    * - `_functionalGuard`: a functional label in a strict space (`Q-439`), `functionalSubjectKey(from, label)`;
    * - `_symmetricGuard`: a symmetric label, `symmetricPairKey` of the ends, kinds and label (the same for both directions);
-   * - `_inverseFunctionalGuard`: an inverse-functional label in a strict space (Q-773), `functionalSubjectKey(to, label)`.
+   * - `_inverseFunctionalGuard`: an inverse-functional label in a strict space (Q-773), `functionalSubjectKey(to, label)`;
+   * - `_bothEndsGuard`: a label both symmetric and functional in a strict space (Q-1067), the sorted, de-duplicated array of both ends'
+   *   `functionalSubjectKey`s, so a writer at either end meets it.
    */
-  _functionalGuard?: string; _symmetricGuard?: string; _inverseFunctionalGuard?: string;
+  _functionalGuard?: string; _symmetricGuard?: string; _inverseFunctionalGuard?: string; _bothEndsGuard?: readonly string[];
 }
 
 /**
