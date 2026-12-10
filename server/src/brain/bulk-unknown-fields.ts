@@ -28,7 +28,8 @@
  *   count, not 500, and a key a caller chose is never a label.
  */
 import {
-  acceptedNestedEdgeKeys, acceptedWriteKeys, countJudgedCall, unknownFieldRowsOf, unknownKeysOf, type Accepted, type WriteDoor,
+  acceptedNestedEdgeKeys, acceptedWriteKeys, countJudgedCall, nestedEdgeUnknownRows, unknownFieldRowsOf, unknownKeysOf, unknownNestedEdgeKeys,
+  type NestedEdgeKey, type WriteDoor,
 } from '../contract/write-accepts.js';
 import {
   acceptedKeysSentence, unknownFieldOutcomeWords, unknownFieldText, UNKNOWN_FIELD_CODE, type UnknownFieldOutcome,
@@ -57,24 +58,9 @@ interface Flagged {
   /** Every unknown name the item carries, in the order it carries them. */
   names: string[];
   /** Every unknown key an edge nested in the item's `edges[]` carries, with the index of that edge, in the order the item carries them. */
-  nested: { edge: number; key: string }[];
+  nested: NestedEdgeKey[];
   /** Whether a row for it has been said (or its absence accounted for) already. */
   said: boolean;
-}
-
-/**
- * The keys an item's nested edges carry that a nested edge does not take, each with the index of its edge. An entry that is not an
- * object is skipped: the shape check of the item's connections refuses it by its own words.
- */
-function unknownNestedEdgeKeys(item: Record<string, unknown>, accepted: Accepted): { edge: number; key: string }[] {
-  const edges = item['edges'];
-  if (!Array.isArray(edges)) return [];
-  const out: { edge: number; key: string }[] = [];
-  for (const [edge, e] of edges.entries()) {
-    if (e === null || typeof e !== 'object' || Array.isArray(e)) continue;
-    for (const key of unknownKeysOf(e as Record<string, unknown>, accepted.keys)) out.push({ edge, key });
-  }
-  return out;
 }
 
 /**
@@ -195,18 +181,13 @@ export class BulkUnknownFields {
   }
 
   /**
-   * The row texts for an item's nested-edge keys, each named `edges[<i>].<key>` after the same cut, near miss and `…(+N more)` as any other
-   * name (`unknownFieldRowsOf`, asked of the bare keys against the nested edge's own accepted keys; the first rows are the first keys, so
-   * each is renamed by its position). The nested accepted list is said once per batch, in its own words, beside the item's.
+   * The row texts for an item's nested-edge keys, each named `edges[<i>].<key>`: the rows are the single record's (`nestedEdgeUnknownRows`).
+   * The nested accepted list is said once per batch, in its own words, beside the item's.
    */
   private nestedRows(flagged: Flagged, outcome: UnknownFieldOutcome): string[] {
-    const nested = acceptedNestedEdgeKeys(flagged.collection)!;
-    const sentence = `An edge nested in an item accepts: ${nested.sorted.join(', ')}`;
-    const { cut, rows } = unknownFieldRowsOf(
-      flagged.nested.map(n => n.key), outcome, nested.sorted, this.nestedAcceptedSaid ? {} : { sentence },
-    );
+    const rows = nestedEdgeUnknownRows(flagged.nested, outcome, acceptedNestedEdgeKeys(flagged.collection)!, { withSentence: !this.nestedAcceptedSaid });
     this.nestedAcceptedSaid = true;
-    return rows.map((row, i) => unknownFieldText(i < cut.length ? { ...row, field: `edges[${flagged.nested[i]!.edge}].${cut[i]!}` } : row));
+    return rows.map(unknownFieldText);
   }
 
   /**

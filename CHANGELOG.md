@@ -72,13 +72,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Schema:** metrics `ythril_schema_convert_records_total` and `ythril_schema_convert_runs_in_progress`; audit events `schema.convert.start`, `schema.convert.run`, `unconverted.list`, `unconverted.dismiss` and `unconverted.dismiss_shown`.
 - **Schema:** a save that renames a type, edge label or property keeps the old names in the schema (`renamedFrom`, answered as `renamed`); version comparisons list `renames`; the Convert act takes them as steps after yours (`stepsFromVersion`).
 - **Schema:** `carries` marks a property multilingual or a UCUM quantity; a bad companion key is refused in any mode, tags keep canonical case, quantities merge in the usual unit, `deleteFields` takes `properties.label@de`.
-- **Schema:** the schema package now exports the check of a record's language and unit keys, the sentence for a unit that is none and a unit's description; the web app uses them before Save.
+- **Schema:** the schema package exports the check of a record's language and unit keys, the sentence for a unit that is none and a unit's description; the web app uses them before Save.
 - **Schema:** a quantity's usual unit can change: values stored without a unit keep their old unit (step `stampUnit`), the answer counts them, a unit of another kind is refused, and a second change waits (`409 schema_convert_running`) for the first one's conversion.
 - **Schema:** a quantity filter compares in the usual unit (`$unit` names it); `filter` sorts by one (`properties.<q>`), missing last, if its types share a unit; owed restamps answer `503` + `Retry-After`.
 - **Schema:** RDF export and SPARQL write a literal per language and a quantity's usual-unit decimal plus `cdt:ucum`; import reads both back. Older servers refuse or keep them as text; a strict import's tag on an unmarked property is now `property-not-marked-for-languages`.
 - **Schema:** with RDF on, a space has `sameAs` and `differentFrom` edges without declaring them; its own `sameAs` is refused. Switching RDF off keeps type relations and such edges as plain data, with a warning; switching on warns and points to the dry run. A space that stays off is unchanged.
 - **Schema:** with RDF on, an entity, fact or chrono type can declare `subTypeOf`, `equivalentTo` and `disjointWith`; a cycle or contradiction is refused at save naming both types, and a library group applied without the group supplying its parent names that group.
-- **Schema:** a refused type relation answers `422 type_relation_refused` with `causes.relations` (`kind`, `type`, `field`, `reason`, `other`) on every save door, worded in your language in the settings dialog. A refusal for an inherited requirement says "Required by" the ancestor in its text.
+- **Schema:** a refused type relation answers `422 type_relation_refused` with `causes.relations` (`kind`, `type`, `field`, `reason`, `other`) on every save door, worded in your language in the settings dialog. An inherited requirement's refusal says "Required by" the ancestor.
 - **Schema:** a record of a subtype is held to its ancestors' and equivalents' properties, defaults, rules and naming pattern on every write door; a `required` row it inherits names the ancestor (`inheritedFrom`). An `endpoints` type admits its subtypes. Nothing stored is rewritten.
 - **Schema:** `filter`'s `type` answers the type's subtypes and equivalents too, each space by its own schema (`exactType: true` for the type alone); `space_meta` answers `typeHierarchy`. A `deriveStatus` read through a view reads each member's due-date rule.
 - **Schema:** `GET /api/spaces/:id/meta` and `space_meta` answer `rdfBaseConflict`: the RDF base a network offers that this space did not take, for callers who may read the network.
@@ -164,7 +164,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MCP:** the duplicate queue is on MCP: `list_duplicates`, `merge_duplicate`, `dismiss_duplicate` and `reopen_duplicate`, answering as their routes do; the scan stays on REST for now.
 - **MCP:** the contradiction queue is on MCP: `list_contradictions`, `scan_contradictions`, `resolve_contradiction`, `dismiss_contradiction` and `reopen_contradiction`, answering as their routes do.
 - **MCP:** `list_conflicts`, `list_link_violations` and the failures of `bulk_resolve_conflicts` hold to the 25 000-character answer budget: whole rows, `truncated`; a bulk answer says `failedTotal` and `failedTruncated`.
-- **Server:** a path under `/ld/` that is no address answers `404` with a problem body naming the export, instead of the web app.
+- **Server:** a path under `/ld/` that is no address answers `404` with a problem body naming the export, not the web app.
 - **Testing:** `node scripts/test-failure-rates.mjs` prints each test's failures over the runs that ran it from the recorded runs, and exits 1 naming each test that failed on a commit that also passed; 2 when the records hold no result per test.
 - **Testing:** `node scripts/test-failure-rates.mjs --list never-failed,together` also prints the slowest tenth of the test files with no recorded failure and the tests that only ever failed together; 2 when the per-file times cannot be read.
 - **Data model:** the client carries the layout engine of the coming Data model tab (3D placement, focus plane, right-angled router); nothing draws with it yet and users see no change.
@@ -221,27 +221,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Testing:** the schema-layers panel no longer throws NG0950 when an effects pass runs before its `spaceId` is bound, which failed the client suite at random under load.
 - **Testing:** the local preflight starts the pure test files that took 15 s or more in recent CI runs first, each alone (times in `test-results/file-times.json`), and runs every pure test that reads the repository's files beside those a change reaches.
 - **Testing:** every local preflight run records a `Preflight-Run` with each stage's time and outcome; `node scripts/test-times.mjs --preflight-trend` prints the stage times over runs.
-- **Testing:** the CI-run recorder lists main's runs without GitHub's `status=completed` filter and keeps the completed ones itself; a run that filter still lacked is now found.
+- **Testing:** the CI-run recorder lists main's runs without GitHub's `status=completed` filter and keeps the completed ones itself; a run that filter still lacked is found.
 - **Testing:** the local preflight runs only the test files a branch's changes reach (pure, client and, against a database of its own, at most 10 recorded minutes of database files), and every file when a change touches the dependencies, the test harness or a file it cannot place.
-- **Testing:** `--preflight-costs` also writes `test-results/file-times-all.json`, the per-file times of every CI test job on main (a rerun counts once), only when every job has times.
+- **Testing:** `--preflight-costs` writes `test-results/file-times-all.json`, the per-file times of every CI test job on main (a rerun counts once), only when every job has times.
 - **Testing:** CI runs the pure standalone files as three jobs (`test:standalone:pure -- --shard=<k>/3`) and database files as six.
 - **Testing:** `--record-ci` records every attempt of a run and reads a run's artifact listing to its end; a record cut for size keeps every failed test's name and every file name, and says what it left out.
-- **Testing:** `--record-ci` also records pull request runs of this repository's branches and Full runs, each record saying its kind (`runKind`); a fork's pull request is refused. Recorded times count only green full runs of pushes to main.
-- **Testing:** a local preflight also records the tests it ran, every failed test by name, as `Test-Run` records of kind `preflight` (only results that run wrote), kept and sent like its stage times; a recording problem never changes its verdict.
+- **Testing:** `--record-ci` records pull request runs of this repository's branches and Full runs, each record saying its kind (`runKind`); a fork's pull request is refused. Recorded times count only green full runs of pushes to main.
+- **Testing:** a local preflight records the tests it ran, every failed test by name, as `Test-Run` records of kind `preflight` (only results that run wrote), kept and sent like its stage times; a recording problem never changes its verdict.
 - **Testing:** every `node --test` the standalone runner starts is time-bounded: a test or hook pending past 15 minutes fails, and a batch that never exits is ended and named.
 - **Testing:** the standalone harness no longer changes `setTimeout` after a close; it worked around the search-index check fixed below.
 - **Testing:** a test that waits on the media worker and times out says what the worker logged during the wait, and whether the queue was still checking the job's space or had set it aside.
-- **Testing:** the database-backed test files can run sharded from inside a container, on shard databases its host started. A run that cannot reach Docker and has no shard count stops and says so, instead of running every file on one database.
+- **Testing:** the database-backed test files can run sharded from inside a container, on shard databases its host started. A run that cannot reach Docker and has no shard count stops and says so, not running every file on one database.
 - **Testing:** tests that could only restate a constant's value are removed or rewritten to drive the behaviour the value controls, and a gate refuses new ones.
-- **Testing:** a preflight writes, clears and reads its timing results only in the checkout it runs in, and the CI recorder leaves a stray `preflight-*` result out of a run's record, saying so, instead of failing it.
+- **Testing:** a preflight writes, clears and reads its timing results only in the checkout it runs in, and the CI recorder leaves a stray `preflight-*` result out of a run's record, saying so, not failing it.
 - **Testing:** the local preflight runs the standalone tests that read only tracked text before it builds anything, found from each test's imports; CI runs them first in its pure job, before the install, and each file still runs once.
 - **Testing:** the deleter audit gate builds its call-graph edges once (91 s down to 2 s), and the entry-module load gate runs as shard files and ends a module that never settles.
 - **Testing:** CI pulls the BuildKit image, the test database image and the test image's build, and every `npm ci`, through `scripts/retry-on-registry-failure.mjs`: a call the registry did not answer is run again, at most twice.
-- **Testing:** the stalled-read fixture reads again, up to four times, when a busy database answers its deadline-bound read with an interrupt or only after the stall.
-- **Testing:** the export round trip now covers fork marks on facts, entities, edges and chrono entries and a file row's expiry and sync base, and a gate fails when a record interface leaves out a field the store keeps.
-- **Testing:** two flow-check probes (`tools/flow-checks`) answer whether an operator can export their data and whether each documented error message still exists in the source, instead of "cannot answer".
-- **Testing:** 17 more flow-check probes (`tools/flow-checks`) decide the docs, security, deployment, interface, architecture and licence lens checks from the code, instead of "cannot answer".
-- **Testing:** a flow-check probe can run against its own booked scratch stack (`tools/flow-checks/_stack.mjs`, never the owner's instance); the readiness check is the first, and nine deep checks now decide from the code.
+- **Testing:** the stalled-read fixture reads again, up to four times, when a busy database answers its deadline-bound read with an interrupt or after the stall.
+- **Testing:** the export round trip covers fork marks on facts, entities, edges and chrono entries and a file row's expiry and sync base, and a gate fails when a record interface leaves out a field the store keeps.
+- **Testing:** two flow-check probes (`tools/flow-checks`) answer whether an operator can export their data and whether each documented error message still exists in the source, not "cannot answer".
+- **Testing:** 17 more flow-check probes decide the docs, security, deployment, interface, architecture and licence lens checks from the code, not "cannot answer".
+- **Testing:** a flow-check probe can run against its own booked scratch stack (`tools/flow-checks/_stack.mjs`, never the owner's instance); the readiness check is the first, and nine deep checks decide from the code.
 - **Testing:** a standalone test fails a tracked .js, .mjs or .ts file with two blank lines in a row outside a template literal; `node scripts/collapse-blank-lines.mjs` removes them.
 - **Testing:** `npm run test:down` leaves a test-stack container another session holds (hold files in `YTHRIL_TEST_STACK_HOLDS_DIR`), `test:up` refuses to start beside one, `test:down:all` ignores holds; `test:down:clean` drops `--rmi local`.
 - **Testing:** `node testing/_init/db-shard-stack.mjs own-up <label>` starts one test database of your own and prints its name and port; `own-list` lists them and `own-down <name>` removes one; a start refuses when 8 exist.
@@ -252,23 +252,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Docs:** added: the integration guide's Converting Records page and the upgrading note for members below 6.6.0; fixed: its examples of the storage-limit and incomplete space-delete errors quote the messages the server sends.
 - **Docs:** fixed: the guides name the space dialog's Danger Zone tab and its Do not embed records in this space switch as the app does, and the upgrading guide gains the 5.6.2 note.
 - **Docs:** fixed: the sync guide says the backfill after upgrading may take several calls, which seq the tombstone door refuses, what a refused document counts in, and which record kinds carry the suppression mark.
-- **Build:** the build stops with one line naming the package and `run npm ci` when the install differs from package-lock.json or lacks a package the build needs, instead of failing with misleading type errors.
+- **Build:** the build stops with one line naming the package and `run npm ci` when the install differs from package-lock.json or lacks a package the build needs, not failing with misleading type errors.
 - **Repository:** the contributor licence agreement, its signing workflow and the pull-request template are removed, and a standalone test fails if a guide, agreement or template for outside code returns.
-- **Media:** `ffmpeg` uses at most the container's CPUs (16 threads) and decodes audio once; a file it cannot decode fails its attempt instead of completing as one guessed segment.
+- **Media:** `ffmpeg` uses at most the container's CPUs (16 threads) and decodes audio once; a file it cannot decode fails its attempt, not completing as one guessed segment.
 - **Image:** the image no longer carries `onnxruntime-web`, the browser build of the ONNX runtime the server never loaded: `docker image inspect` reports 959.6 MB before and 939.1 MB after, and `/app/node_modules` falls from 658 MiB to 567 MiB. Embedding and media are unchanged.
 
 ### Fixed
 
 - **Graph:** a large cloud loads a third faster; its 3D layout takes a quarter less time, same positions.
 - **Translations:** German says "Bezeichnung" (a space or token), "Label" (an edge), "Tags" and "Speicher", no longer "Etikett", "Schlagworte" or "Lagerung"; Polish says "tag" and "Pamięć", no longer "etykietka", "Składowanie" or "Magazyn", and its Refresh buttons say "Odśwież".
-- **About:** the Components card checks the contradiction judge (NLI) by asking its endpoint for its models, cached 10 s and bounded at 3 s, instead of showing a configured judge as unknown, and amber, for ever; a judge with a URL but no model now reads as not configured.
-- **Writes:** when the database fails part-way through a large write that the server sends in parts, the failure it records now says which parts had already landed, instead of reading as if nothing had.
+- **About:** the Components card checks the contradiction judge (NLI) by asking its endpoint for its models, cached 10 s and bounded at 3 s, not showing a configured judge as unknown, and amber, for ever; a judge with a URL but no model reads as not configured.
+- **Writes:** when the database fails part-way through a large write that the server sends in parts, the failure it records says which parts had already landed, instead of reading as if nothing had; the answer a caller gets is unchanged.
 - **Shutdown and webhooks:** a stop waits up to 3 s (inside its drain budget) for work begun behind an answer and logs each job left; `ythril_background_work_in_flight` counts it by kind. A delivery, peer, OIDC or model request whose DNS lookup hangs fails at its 10 s timeout and is retried.
 - **Schema conversion:** a running conversion's status (REST and MCP) adds up at every read: done plus `left` is the type's record count, `left` being the records after the run's cursor. It includes a record already on the target fingerprint until the run passes it.
 - **Accessibility:** every icon-only button has a name a screen reader says, a list button names its item ("Remove tag urgent"), the chip removers work from the keyboard and pass the focus on, and the entity search and tag input results are options the arrow keys and Enter take.
 - **Embedding:** `?embedded=1` on a link that first lands on the sign-in page is kept through the sign-in, as the integration guide said; it was read only after the redirect had dropped it.
 - **Start-up:** the web app starts when the browser blocks site storage; reading the saved language threw before the first page.
-- **Data model:** an edge to a fact, chrono entry or file that exists no longer counts as dangling. The new `danglingByKind` splits the count by the kind of record that is gone, and the panel names that kind.
+- **Data model:** an edge to a fact, chrono entry or file that exists no longer counts as dangling. The new `danglingByKind` splits the count by the kind of record that is gone, and the panel names it.
 - **Tokens:** a peer token whose handshake expired unfinished is revoked at start and at the peer's next handshake, as 5.6.1 said.
 - **Recall:** finds a record you just saved at once, without `waitForEmbedding`; a failed or empty recall stops its text search, which ends at `maxTimeMS`.
 - **Audit:** a request to a brain route of a space called `files`, `facts`, `entities`, `edges` or `chrono` was recorded under another route's operation.
@@ -278,42 +278,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **RDF:** the RDF import lands typed entities and chrono entries without `rdfs:label`, named by their address's local name; a refused record names its cause (`missing-required-field`, `end-refused`, `stored-link-dangling`, `address-gives-no-name`).
 - **RDF:** a peer can no longer push a space's base epoch to the maximum: an epoch above half of it is refused as an offer, as a shared space's first enable (no base adopted) and as a `space_rebase` round's epoch.
 - **RDF:** an RDF import no longer logs a query index rebuild each minute; the index rebuilds once it ends.
-- **Schema library:** a group named like a built-in object member (for example `constructor` or `__proto__`) behaves as any other, and a group's namespace goes with its last entry instead of staying hidden and holding its prefix.
+- **Schema library:** a group named like a built-in object member (for example `constructor` or `__proto__`) behaves as any other, and a group's namespace goes with its last entry, not staying hidden and holding its prefix.
 - **Web:** the Brain Overview's pencil on a type opens the space's settings on that type for a token with the schema right; it was never drawn, and neither was the Usage panel's "Reset usage", which shows to the same tokens now.
 - **Web:** a property is "Eigenschaft" in German and "właściwość" in Polish in the schema tab, not "Eigentum" and "nieruchomość"; Polish words written without accents are corrected.
 - **Web:** a document-processing setting an environment variable pins is shown locked on the Media processing page, and a save no longer sends it; one pinned setting used to fail every save silently.
 - **Web:** a screen reader reads the token hint on the login page, and the password hint and mismatch message on the setup page, with their fields.
-- **Records:** `entityName`, `fromName` and `toName` on `POST /api/filter` and MCP `filter` narrow the caller's `filter` instead of replacing its `_id`, `$or`, `from` or `to`; the web fact list by ids and a name answers their intersection.
-- **Records:** a bulk item's nested edge takes `suppressEmbeddings`; any other key on it is judged as an unknown item key, on both doors.
+- **Records:** `entityName`, `fromName` and `toName` on `POST /api/filter` and MCP `filter` narrow the caller's `filter`, not replace its `_id`, `$or`, `from` or `to`; the web fact list by ids and a name answers their intersection.
+- **Records:** an edge written inline with a record, or nested in a bulk item, takes `suppressEmbeddings` (a non-boolean is now a `400`); any other key on it is warned about or, in a `refuse` space, refused; a retired name is refused by name; REST and MCP alike.
 - **Records:** an edge update that changes its label no longer deletes a write that landed after the edge was read: it answers `412`, as a moved version does elsewhere. Before, the newer write was lost with a `200`.
-- **Spaces:** a search-index readiness check stops within a second when its database connection closes, instead of asking the closed connection for up to a minute.
+- **Spaces:** a search-index readiness check stops within a second when its database connection closes, not asking the closed connection for up to a minute.
 - **Spaces:** MCP `space_stats` answers `embedQueue` (`pending`, `processing`, `failed`: records not searchable yet) as REST stats does; the doors that count a space's records read one function and answer one number.
 - **Spaces:** `update_space` refused for a face width the space's stored descriptors rule out answers 409 and `Error: <sentence>` on MCP and `POST /api/update_space`, as `PATCH /api/spaces/:id` does.
 - **Spaces:** a refused rename leaves the space whole; of a create and a rename to one id, the second gets `409`.
 - **Spaces:** the spaces list no longer answers 200 over a failed store once its usage cache is stale; it walks the files alone.
 - **Data quality:** the link-violation list pages across spaces without dropping or repeating a row, and a contradiction dismissed in a space where its id is resolved reaches the space where it is open.
-- **Housekeeping:** a space set aside after a slow answer is checked again after its pause, even while it builds its positions; before, nothing checked it until a restart.
+- **Housekeeping:** a space set aside after a slow answer is checked again after its pause, even while it builds its positions; before, nothing did until a restart.
 - **Media:** a file whose run met an unavailable embedder waits without spending an attempt, and no file starts until a probe finds it back; counted by `ythril_media_jobs_handed_back_total` and `ythril_media_embedder_probes_total`.
-- **Media:** a file whose analysis becomes due at the moment the queue is looking is picked up at once, not after up to 30 seconds; an embedding job too.
+- **Media:** a file whose analysis becomes due at the moment the queue is looking is picked up at once. Before, a replaced or retried file and an embedding job could wait up to 30 seconds for the queue's next full look.
 - **Media:** an image's caption written as a file's description is findable by meaning without a reindex.
 - **Embeddings:** an embed job whose call could not reach its HTTP endpoint keeps its attempts and waits with back-off, and the worker pauses until the embedder answers; `ythril_embed_jobs_handed_back_total` counts each hand-back.
 - **Embeddings:** an embed job's fate is decided by the failure's class and its HTTP status, not by words in an embedder's error body; statuses 408, 429, 502 to 504, 520 to 524, 529 and 530 wait.
 - **Embeddings:** a reindex whose embed fails keeps a record's stored vector while its job is tried again and the text is unchanged, and drops it on the last try, a 413 or a changed text.
 - **Embeddings:** a reindex under a wrong key or model name no longer empties a space's search by meaning: a vector made under the embedding settings in force (model, width, prefix scheme) is kept through its job's last try. Vectors stored before this release are dropped there, as before.
-- **Startup:** a `config.json` that is there but empty, null, not JSON or unreadable stops the start, naming the file, instead of opening first-run setup; the status door reports the boot's answer.
-- **Startup:** an unreadable `secrets.json`, `schema-library.json` or `schema-catalogs.json` stops the start by name instead of loading empty; the at-rest migration refuses an unreadable state file.
+- **Startup:** a `config.json` that is there but empty, null, not JSON or unreadable stops the start, naming the file, not opening first-run setup; the status door reports the boot's answer.
+- **Startup:** an unreadable `secrets.json`, `schema-library.json` or `schema-catalogs.json` stops the start by name, not loading empty; the at-rest migration refuses an unreadable state file.
 - **Config:** a hand edit to `config.json` that meets a server write is merged into it and reloaded, no longer lost; a value both changed keeps the server's, with a warning. A half-saved file is kept as `config.json.unmerged-<time>`.
-- **Backups:** backups, offsite copy, restore and `backup.json` no longer read an unreadable path as absent: the offsite copy no longer skips users' files, and a restore no longer rejects a backup as holding no file.
-- **Files:** the Files listing (`GET /api/files/:spaceId`) adds `metadataIncomplete` (`store-unavailable`, `store-fault` or `unknown`) when a space's file records could not be read, and the Files tab says so, instead of listing the files bare.
+- **Backups:** backups, offsite copy, restore and `backup.json` no longer read an unreadable path as absent: the offsite copy no longer skips users' files and a restore no longer rejects a backup as holding no file.
+- **Files:** the Files listing (`GET /api/files/:spaceId`) adds `metadataIncomplete` (`store-unavailable`, `store-fault` or `unknown`) when a space's file records could not be read, and the Files tab says so, not listing the files bare.
 - **Files:** the restore check no longer reports a file record as having no bytes when its list of unreadable paths was cut at its limit; such a record is left out of the report.
 - **Files:** a folder delete or move over an unreadable subtree answers `500 file_system_fault` and changes nothing.
 - **Files:** a resumed import whose spool cannot be read is retried, not failed and deleted; the at-rest file pass names an unreadable folder and goes on.
 - **Files:** a delete, move or space wipe that waits for a media job's write waits half a second longer than that write may take; before, it could fail with a store timeout while the write was finishing.
-- **Database:** a transaction the write bound ends after it retried a write conflict always keeps that conflict as the timeout's cause.
+- **Database:** a transaction the write bound ends after it retried a write conflict always keeps it as the timeout's cause.
 - **Database:** a transaction the database ends at the write bound's deadline, or a moment before Ythril's clock reads it (a write or a single-document read), answers the bound's timeout, not the database's raw time-limit error.
 - **Workstation:** `npm run local-connector:dev` builds the schema package it imports first and starts the local connector from a fresh clone, as the guide says.
 - **Sync:** a member that joins a club, closed or democratic network holds each joined space with the network's types and validation mode as its layer; one without them, or with only a vote's changed fields, takes them from its admitter next cycle.
-- **Sync:** an unreadable file or folder is named in the sync manifest (`unreadable`) instead of looking absent to peers, the hash cache and the restore check; a push over it answers `409 path_unreadable`, and the sender offers it again an hour later.
+- **Sync:** an unreadable file or folder is named in the sync manifest (`unreadable`), not looking absent to peers, the hash cache and the restore check; a push over it answers `409 path_unreadable`, and the sender offers it again an hour later.
 - **Sync:** a sync run queued behind a running one for a network that is deleted before it starts ends with one info line.
 - **Sync:** a peer's upload over a file that changed here lands beside it as a conflict copy, not over it.
 - **Import/export:** a client still sending an upload the server refused early reads the refusal, not a cut after five seconds.
@@ -325,7 +325,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **Compose:** ollama and whisper run as a non-root user on a read-only root, read their models read-only, and sit on the internal `ythril-models` network with no internet; `docker compose up` builds the whisper image `ythril-whisper:0.1.0`. unstructured states its non-root user.
-- **Compose:** a model missing from the bundled ollama or whisper now names `OLLAMA_PULL_MODELS`/`WHISPER_PULL_MODELS` and the `docker compose up` that fetches it, in the error and in the pipeline status.
+- **Compose:** a model missing from the bundled ollama or whisper now names `OLLAMA_PULL_MODELS`/`WHISPER_PULL_MODELS` and the `docker compose up` that fetches it, in the error and the pipeline status.
 - **Checks:** the container check reads `00` and `0:0` as root and a compose `user:` over a Dockerfile `USER`; the image pin check resolves every Dockerfile base image.
 - **Sync:** a peer token reaches only the sync doors; every other route and MCP answer `403 peer_door`. The file door also needs a network carrying the space and, to upload, push rights here.
 - **Sync:** each sync read asks the area of its rows, `knowledge` or `files` (`merkle` both): `403 <area>_rung`.
