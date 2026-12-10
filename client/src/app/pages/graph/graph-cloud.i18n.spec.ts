@@ -29,6 +29,7 @@ const SOURCES = [
   'src/app/shared/view-bar/view-bar-search.component.ts',
   'src/app/shared/view-bar/view-bar-pill.component.ts',
   'src/app/shared/view-bar/view-bar-menu.component.ts',
+  'src/app/shared/view-bar/view-bar-switch.component.ts',
 ];
 /** Plain keys and plural bases design 8.2 and the amendments add. */
 const DESIGNED = [
