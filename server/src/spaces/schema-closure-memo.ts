@@ -14,7 +14,7 @@
  * library edit of a referenced edge entry is a new key. A plan schema (`planMetaFor`) carries its own stamp and keys the same way. Readings
  * depend on the schema alone, so two spaces with one schema share an entry. The reserved names (`reservedEdgeNames`) are fixed per build.
  */
-import { labelReadings, typeClosure, type LabelReadings } from '@ythril-network/schema/internal';import { LruMap } from '../util/lru-map.js';
+import { labelReadings, entityAncestorsIn, type LabelReadings } from '@ythril-network/schema/internal';import { LruMap } from '../util/lru-map.js';
 import { reservedEdgeNames } from './reserved-edge-names.js';
 
 /**
@@ -33,16 +33,9 @@ export interface TypesOwner {
   readonly rdf?: { readonly enabled?: boolean } | undefined;
 }
 
-/**
- * The entity ancestors of `owner`'s types, made on the first ask (only a sub-label under a parent with endpoints asks): a sub-label's endpoint
- * that is a subtype of its parent's is within it (Q-778, `endpoints-outside-parent`), as the save doors judge it. Without an owner, none.
- */
-function entityAncestorsIn(owner: TypesOwner | undefined): (type: string) => readonly string[] {
-  const typeSchemas = owner?.typeSchemas as Readonly<Record<string, unknown>> | undefined;
-  if (typeSchemas === undefined) return () => [];
-  let closure: ReturnType<typeof typeClosure> | undefined;
-  return (type) => (closure ??= typeClosure(typeSchemas, owner?.rdf?.enabled === true)).ancestorsOf('entity', type);
-}
+/** The entity ancestors of `owner`'s types (a sub-label's endpoint within its parent's, Q-778), by the schema package's one getter; without an owner, none. */
+const entityAncestorsOf = (owner: TypesOwner | undefined): ((type: string) => readonly string[]) =>
+  entityAncestorsIn(owner?.typeSchemas as Readonly<Record<string, unknown>> | undefined, owner?.rdf?.enabled === true);
 
 /** Schema versions whose readings are kept, least recently read dropped first: the bound the space-shape cache keeps (`space-shape.ts`). */
 const LABEL_READINGS_VERSIONS = 256;
@@ -55,7 +48,7 @@ export function labelReadingsFor(write: ReadingsSource): LabelReadings {
   const held = memo.get(key);
   if (held) return held;
   builds++;
-  const readings = labelReadings(write.meta?.typeSchemas?.edge, reservedEdgeNames(), entityAncestorsIn(write.meta));
+  const readings = labelReadings(write.meta?.typeSchemas?.edge, reservedEdgeNames(), entityAncestorsOf(write.meta));
   memo.set(key, readings);
   return readings;
 }
@@ -79,7 +72,7 @@ export function labelReadingsOfEdgeTypes(edgeTypes: Parameters<typeof labelReadi
   const held = memoOf.get(keyOf);
   if (held) return held;
   builds++;
-  const readings = labelReadings(edgeTypes, reservedEdgeNames(), entityAncestorsIn(owner));
+  const readings = labelReadings(edgeTypes, reservedEdgeNames(), entityAncestorsOf(owner));
   memoOf.set(keyOf, readings);
   return readings;
 }

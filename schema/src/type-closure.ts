@@ -62,7 +62,8 @@ export const relationPlace = (issue: Pick<TypeRelationIssue, 'kind' | 'type' | '
 
 type Defs = Readonly<Record<string, unknown>>;
 const objectOf = (v: unknown): Record<string, unknown> => (typeof v === 'object' && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : {});
-const namesIn = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string'))] : []);
+/** The distinct strings a list holds, in order (a value that is no list names none): how every closure reads a declared list of names. */
+export const namesIn = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string'))] : []);
 const relationOf = (schema: unknown, field: string): string[] => namesIn(objectOf(schema)[field]);
 const sorted = (xs: Iterable<string>): string[] => [...xs].sort();
 /**
@@ -70,7 +71,19 @@ const sorted = (xs: Iterable<string>): string[] => [...xs].sort();
  * `undefined` when the type declares no such list at all (a field that is not a list is not a relation here).
  */
 export const relationTargetsOf = (schema: unknown, field: string): string[] | undefined => (Array.isArray(objectOf(schema)[field]) ? sorted(relationOf(schema, field)) : undefined);
-const quoteAll = (xs: Iterable<string>): string => sorted(xs).map(q).join(', ');
+/** Order two texts by their code points (never UTF-16 units, where an astral character sorts before U+FF5E). */
+export function byCodePoint(a: string, b: string): number {
+  const x = Array.from(a);
+  const y = Array.from(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = x[i]!.codePointAt(0)! - y[i]!.codePointAt(0)!;
+    if (d !== 0) return d;
+  }
+  return x.length - y.length;
+}
+
+/** Names as a refusal quotes them, in code-point order (the order the readings list them in): the one quoting of a list in every sentence. */
+export const quoteAll = (xs: Iterable<string>): string => [...xs].sort(byCodePoint).map(q).join(', ');
 
 /**
  * The relation fields (of `among`: all three by default) a type schema declares, each a non-empty list. THE one reading of "does this type
@@ -560,6 +573,18 @@ export function typeClosure(typeSchemas: Readonly<Record<string, unknown>> | und
   return {
     ancestorsOf, subtypesOf, parentsOf, childrenOf, equivalentsOf, readingOf, disjoint, disjointsOf, ignored: Object.freeze(kept.dropped), memoSize: () => memo.size,
   };
+}
+
+/**
+ * The entity ancestors of a type of `typeSchemas` (the space's type closure, RDF `rdfEnabled`): what a sub-label's endpoint is read against its
+ * parent's endpoints (`endpoints-outside-parent`, Q-778). The closure is made on the first ask, since only a sub-label under a parent with
+ * endpoints asks; without type schemas there is none to make and every type has no ancestors. THE one getter: the save doors, the readings
+ * memo and the RDF reader each ask it, so none can read a type's ancestors from another closure.
+ */
+export function entityAncestorsIn(typeSchemas: Readonly<Record<string, unknown>> | undefined, rdfEnabled: boolean): (type: string) => readonly string[] {
+  if (typeSchemas === undefined) return () => NONE;
+  let closure: TypeClosure | undefined;
+  return (type) => (closure ??= typeClosure(typeSchemas, rdfEnabled)).ancestorsOf('entity', type);
 }
 
 // ── The effective schema of a type (Q-772): its own definition and every ancestor's and equivalent's, as a conjunction ────────────────────

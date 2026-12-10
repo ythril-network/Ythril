@@ -20,7 +20,7 @@
  */
 import type { TypeSchema } from './vocabulary.js';
 import { RDF_FIXED_LABELS } from './rdf-fixed-definitions.js';
-import { q, kindGraph, classOf, ancestorsIn, subsOf, cycleRings, type HierarchyFields, type KindGraph } from './type-closure.js';
+import { q, quoteAll, byCodePoint, namesIn, kindGraph, classOf, ancestorsIn, subsOf, cycleRings, type HierarchyFields, type KindGraph } from './type-closure.js';
 
 export { q };
 
@@ -93,17 +93,18 @@ interface Declared {
   readonly isRef: boolean;
 }
 
-/** The fields of a label hierarchy (Q-778), as a type declares them. */
-const HIERARCHY_FIELDS = Object.freeze(['subLabelOf', 'equivalentLabel'] as const);
-
-const namesOf = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string'))] : []);
+/**
+ * The fields of a label hierarchy (Q-778), as a type declares them. THE one list: the closure, the meta scope table, the RDF reader and the
+ * client's mirror of it read these two names from here (`the-label-hierarchy-fields-have-one-home.test.js`).
+ */
+export const LABEL_HIERARCHY_FIELDS = Object.freeze(['subLabelOf', 'equivalentLabel'] as const);
 
 function declaredOf(schema: unknown): Declared {
   const o = (typeof schema === 'object' && schema !== null ? schema : {}) as Record<string, unknown>;
   const ends = o['endpoints'];
   return {
-    subLabelOf: namesOf(o['subLabelOf']),
-    equivalentLabel: namesOf(o['equivalentLabel']),
+    subLabelOf: namesIn(o['subLabelOf']),
+    equivalentLabel: namesIn(o['equivalentLabel']),
     inverseOf: typeof o['inverseOf'] === 'string' ? o['inverseOf'] : undefined,
     symmetric: o['symmetric'] === true,
     transitive: o['transitive'] === true,
@@ -114,13 +115,20 @@ function declaredOf(schema: unknown): Declared {
   };
 }
 
-/** Two endpoint lists name the same members; one side absent counts as unequal (a symmetric edge read backwards must still fit). */
-// `entity:Person` and `Person` are one member (the reserved prefix; `endpointAllows` in the server's validator reads it the same way).
-const bare = (v: unknown): unknown => (typeof v === 'string' && v.startsWith('entity:') ? v.slice('entity:'.length) : v);
+/**
+ * An endpoint member without the reserved `entity:` prefix (`entity:Person` and `Person` are one member); anything that is no such string stays as
+ * it is. THE one place the prefix is stripped: the label table here and `endpointAllows` in the server's validator both read it.
+ */
+export function withoutEntityPrefix(v: string): string;
+export function withoutEntityPrefix(v: unknown): unknown;
+export function withoutEntityPrefix(v: unknown): unknown {
+  return typeof v === 'string' && v.startsWith('entity:') ? v.slice('entity:'.length) : v;
+}
 
+/** Two endpoint lists name the same members; one side absent counts as unequal (a symmetric edge read backwards must still fit). */
 function sameMembers(a: unknown, b: unknown): boolean {
   if (!Array.isArray(a) || !Array.isArray(b)) return false;
-  const x = new Set(a.map(bare)), y = new Set(b.map(bare));
+  const x = new Set(a.map(m => withoutEntityPrefix(m))), y = new Set(b.map(m => withoutEntityPrefix(m)));
   return x.size === y.size && [...x].every(v => y.has(v));
 }
 
@@ -141,7 +149,7 @@ export function typeDeclarationIssues(collection: string, schema: unknown, name?
       message: `edge ${shown} declares inverseOf ${shown}, itself: a label that reads the same from both ends is one to declare symmetric: true` });
   }
   // Q-778: a label is its own sub-label and its own equivalent already; naming itself declares nothing and is refused as a slip.
-  for (const field of HIERARCHY_FIELDS) {
+  for (const field of LABEL_HIERARCHY_FIELDS) {
     if (name !== undefined && d[field].includes(name)) {
       issues.push({ label, field, reason: 'sub-label-self', name,
         message: `edge ${shown} declares ${field} ${shown}, itself: a label already reads as itself, so remove it` });
@@ -222,7 +230,6 @@ export function labelDeclarationIssues(
 }
 
 const CARDINALITY_FIELDS: ReadonlySet<LabelDeclarationIssue['field']> = new Set(['functional', 'inverseFunctional']);
-const quoteAll = (xs: readonly string[]): string => [...xs].sort(byCodePoint).map(q).join(', ');
 
 /**
  * Whether a sub-label's endpoints leave its parent's: on each side the parent lists, the sub-label lists types too, each one of the parent's or a
@@ -234,11 +241,11 @@ function endpointsOutside(child: Declared, parent: Declared, entityAncestorsOf: 
   return (['from', 'to'] as const).some((side) => {
     const allowed = theirs[side];
     if (!Array.isArray(allowed)) return false;
-    const within = new Set(allowed.map(bare));
+    const within = new Set(allowed.map(m => withoutEntityPrefix(m)));
     const mine = child.endpoints?.[side];
     if (!Array.isArray(mine)) return true;
     return mine.some((m) => {
-      const t = bare(m);
+      const t = withoutEntityPrefix(m);
       return typeof t !== 'string' || !(within.has(t) || entityAncestorsOf(t).some(a => within.has(a)));
     });
   });
@@ -271,7 +278,7 @@ function hierarchyIssues(
   /** The fields the graph does not read: a hierarchy that joins a fixed label. */
   const unread = new Set<string>();
   for (const [label, d] of declared) {
-    for (const field of HIERARCHY_FIELDS) {
+    for (const field of LABEL_HIERARCHY_FIELDS) {
       const names = d[field].filter(n => n !== label);
       if (names.length === 0) continue;
       const fixed = isFixed(label) ? [label] : names.filter(isFixed);
@@ -298,7 +305,7 @@ function hierarchyIssues(
   const cardinalityOf = (d: Declared): 'functional' | 'inverseFunctional' | undefined => (d.functional ? 'functional' : d.inverseFunctional ? 'inverseFunctional' : undefined);
   for (const [label, d] of declared) {
     if (isFixed(label)) continue;
-    const linked = (field: typeof HIERARCHY_FIELDS[number]): Array<[string, Declared]> => d[field]
+    const linked = (field: typeof LABEL_HIERARCHY_FIELDS[number]): Array<[string, Declared]> => d[field]
       .filter(n => n !== label && !isFixed(n) && declared.has(n)).sort(byCodePoint).map(n => [n, declared.get(n)!]);
     for (const [parent, p] of linked('subLabelOf')) {
       const card = cardinalityOf(p);
@@ -463,17 +470,6 @@ export function declaredLabelOf(reading: Pick<LabelReading, 'stored' | 'flipped'
 
 /** One property of an `owl:inverseOf` pair, as the direction rule reads it: its address and the label it is read to. */
 export interface InverseSide { readonly iri: string; readonly label: string }
-
-/** Order two texts by their code points (never UTF-16 units, where an astral character sorts before U+FF5E). */
-export function byCodePoint(a: string, b: string): number {
-  const x = Array.from(a);
-  const y = Array.from(b);
-  for (let i = 0; i < Math.min(x.length, y.length); i++) {
-    const d = x[i]!.codePointAt(0)! - y[i]!.codePointAt(0)!;
-    if (d !== 0) return d;
-  }
-  return x.length - y.length;
-}
 
 /**
  * Which property of an `owl:inverseOf` pair is the stored label, the other being its inverse name (Q-776, design 3B, F9, amendments A6, A13).

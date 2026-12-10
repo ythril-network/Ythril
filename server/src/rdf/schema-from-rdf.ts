@@ -32,6 +32,8 @@
  * type schemas, and nothing else.
  */
 import { IriZ, KNOWLEDGE_TYPES, TypeSchemaZ, refusalOfParse, RDF_TYPE_RELATION_FIELDS, type KnowledgeType } from '@ythril-network/schema';
+// Q-778: the label hierarchy fields an edge label is built with, each claimed per target as a type relation is (`LABEL_HIERARCHY_TERMS`).
+import { LABEL_HIERARCHY_FIELDS } from '@ythril-network/schema/internal';
 import type { Quad } from './literals.js';
 import type { AddressNames } from './term-reverse.js';
 import { SHACL_CONSTRAINTS, leftoverWhy, type ConstraintRow } from './schema-from-rdf-constraints.js';
@@ -50,8 +52,6 @@ import {
 
 export { SHACL_CONSTRAINTS, SCHEMA_RDF_MAX_QUADS };
 
-/** The label hierarchy fields an edge label is built with, each claimed per target as a type relation is (Q-778, `LABEL_HIERARCHY_TERMS`). */
-const LABEL_HIERARCHY_FIELDS = ['subLabelOf', 'equivalentLabel'] as const;
 export type { ConstraintRow, SchemaChange, SchemaMode, SchemaRefusal, SchemaSource, StoredTypeSchemas, TypeSchemasByKind, TakenEntry, NotTakenEntry };
 
 export interface SchemaFromRdfOptions {
