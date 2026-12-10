@@ -140,17 +140,17 @@ const planKey = (blocks: readonly ConvertBlockPlan[]): string => JSON.stringify(
               @defer (on immediate) {
                 <app-space-schema-layers [spaceId]="state.settingsSpace()!.id" />
                 <app-space-schema-tab [convertNotice]="savedNotice()" />
-              } @loading (minimum 200ms) { <span class="spinner"></span> }
+              } @loading (after 100ms; minimum 200ms) { <span class="spinner"></span> }
             }
 
             <!-- DUPLICATES TAB -->
             @if (state.settingsTab() === 'duplicates') {
-              @defer (on immediate) { <app-space-duplicates-tab /> } @loading (minimum 200ms) { <span class="spinner"></span> }
+              @defer (on immediate) { <app-space-duplicates-tab /> } @loading (after 100ms; minimum 200ms) { <span class="spinner"></span> }
             }
 
             <!-- DANGER ZONE TAB -->
             @if (state.settingsTab() === 'danger') {
-              @defer (on immediate) { <app-space-danger-tab /> } @loading (minimum 200ms) { <span class="spinner"></span> }
+              @defer (on immediate) { <app-space-danger-tab /> } @loading (after 100ms; minimum 200ms) { <span class="spinner"></span> }
             }
           </div><!-- sp-body -->
 

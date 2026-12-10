@@ -312,7 +312,7 @@ interface SpaceView {
       @if (spaceSettings.settingsSpace()) {
         @defer (on immediate) {
           <app-space-settings-popup (saved)="onSpaceSaved($event)" />
-        } @loading (minimum 200ms) {
+        } @loading (after 100ms; minimum 200ms) {
           <div class="loading-overlay loading-overlay--float" data-tab-defer="space-settings"><span class="spinner"></span></div>
         }
       }
@@ -338,7 +338,7 @@ interface SpaceView {
         @if (activeTab() === 'graph') {
           @defer (on immediate) {
             <app-graph-view [embeddedSpaceId]="activeSpaceId()" [focusEntityId]="graphFocusId() ?? undefined" />
-          } @loading (minimum 200ms) {
+          } @loading (after 100ms; minimum 200ms) {
             <div class="loading-overlay loading-overlay--float" data-tab-defer="graph"><span class="spinner"></span></div>
           }
         }
@@ -347,7 +347,7 @@ interface SpaceView {
         @if (activeTab() === 'files') {
           @defer (on immediate) {
             <app-file-manager [embeddedSpaceId]="activeSpaceId()" (filesChanged)="loadStats(activeSpaceId())" />
-          } @loading (minimum 200ms) {
+          } @loading (after 100ms; minimum 200ms) {
             <div class="loading-overlay loading-overlay--float" data-tab-defer="files"><span class="spinner"></span></div>
           }
         }
@@ -362,9 +362,9 @@ interface SpaceView {
         @if (activeTab() === 'edges') { <app-edges-tab [spaceId]="activeSpaceId()" (mutated)="loadStats(activeSpaceId())" (viewInGraph)="viewInGraph($event)" /> }
 
         <!-- Chrono: deferred like Query and Review, not the landing tab (bundle-285: this chunk was 230 kB against its 215 kB budget). -->
-        @if (activeTab() === 'chrono') { @defer (on immediate) { <app-chrono-tab [spaceId]="activeSpaceId()" /> } @loading (minimum 200ms) { <div class="loading-overlay loading-overlay--float" data-tab-defer="chrono"><span class="spinner"></span></div> } }
+        @if (activeTab() === 'chrono') { @defer (on immediate) { <app-chrono-tab [spaceId]="activeSpaceId()" /> } @loading (after 100ms; minimum 200ms) { <div class="loading-overlay loading-overlay--float" data-tab-defer="chrono"><span class="spinner"></span></div> } }
 
-        @if (activeTab() === 'data-model' && activeSpace(); as sp) { @defer (on immediate) { <app-data-model-tab [spaceId]="sp.id" [canEditSchema]="links.canEditSchema()" (editSchemaType)="links.editType(sp, $event)" /> } @loading (minimum 200ms) { <div class="loading-overlay loading-overlay--float" data-tab-defer="data-model"><span class="spinner"></span></div> } }
+        @if (activeTab() === 'data-model' && activeSpace(); as sp) { @defer (on immediate) { <app-data-model-tab [spaceId]="sp.id" [canEditSchema]="links.canEditSchema()" (editSchemaType)="links.editType(sp, $event)" /> } @loading (after 100ms; minimum 200ms) { <div class="loading-overlay loading-overlay--float" data-tab-defer="data-model"><span class="spinner"></span></div> } }
         @if (activeTab() === 'overview') {
           @if (isView()) {
             <app-view-overview [stats]="activeStats()" [viewId]="activeSpaceId()" [spaces]="spaces()" (openRdfNames)="links.openRdfNames($event)" />
@@ -385,7 +385,7 @@ interface SpaceView {
         @if (activeTab() === 'query') {
           @defer (on immediate) {
             <app-query-tab [spaceId]="activeSpaceId()" (viewInGraph)="viewInGraph($event)" />
-          } @loading (minimum 200ms) {
+          } @loading (after 100ms; minimum 200ms) {
             <div class="loading-overlay loading-overlay--float" data-tab-defer="query"><span class="spinner"></span></div>
           }
         }
@@ -395,7 +395,7 @@ interface SpaceView {
         @if (activeTab() === 'review') {
           @defer (on immediate) {
             <app-review-tab [spaceId]="activeSpaceId()" [isView]="isView()" (openTab)="setTab($event)" (unconvertedOpen)="links.seen($event)" />
-          } @loading (minimum 200ms) {
+          } @loading (after 100ms; minimum 200ms) {
             <div class="loading-overlay loading-overlay--float" data-tab-defer="review"><span class="spinner"></span></div>
           }
         }
