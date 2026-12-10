@@ -62,7 +62,7 @@ import {
   stripServerOwnedMeta, stripServerOwnedSpace,
 } from './body-schemas.js';
 import { actsLocallyOn } from '../networks/network-role.js';
-import { commitOwnMetaEdit, rdfRunsWhenOwnSwitchIs } from './effective-meta.js';
+import { commitOwnMetaEdit, rdfRunsWhenOwnSwitchIs, layerEdgeTypesOf } from './effective-meta.js';
 import type { TypeSchemasZ, ParsedSpaceMeta } from './body-schemas.js';
 import { metaFieldKind } from './meta-fields.js';
 import type { z } from 'zod';
@@ -749,7 +749,7 @@ export function planSpaceMetaUpdate(input: {
     const switchesOff = rdfSwitch.before && !rdfSwitch.after;
     const after = mergeSpaceMeta(switchesOff ? space.meta ?? {} : base, named, mode).typeSchemas;
     const refRefusal = typeSchemasRefusal(named.typeSchemas as z.infer<typeof TypeSchemasZ> | undefined,
-      { reserved: reservedEdgeNames(), after, before: switchesOff ? space.meta?.typeSchemas : base.typeSchemas, rdf: rdfSwitch });
+      { reserved: reservedEdgeNames(), after, before: switchesOff ? space.meta?.typeSchemas : base.typeSchemas, rdf: rdfSwitch, layerEdges: named.typeSchemas?.edge ? layerEdgeTypesOf(space.id) : undefined });
     if (refRefusal) {
       return { ok: false, refusal: { status: 422, body: typeSchemasRefusalBody(refRefusal) } };
     }

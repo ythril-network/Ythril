@@ -70,6 +70,12 @@ export interface TypeSchemasRefusalOptions {
   /** The map before the write: a contradiction it already held is not this write's (a library edit or two merged layers made it, U8). */
   before?: TypeSchemaMap;
   /**
+   * The edge types the space's network layers declare, for a door that judges the own definitions alone (`after` is the own map): laid under
+   * the own edge types in the label judgement, so an own sub-label of a label only a layer declares is no `sub-label-missing` (Q-778 A7).
+   * Absent for a door whose `after` already is the map the space runs.
+   */
+  layerEdges?: Readonly<Record<string, unknown>> | undefined;
+  /**
    * REQUIRED, so every door says it (Q-769/Q-770): a NEW or CHANGED type relation is refused while RDF is off, an own `sameAs` while it is
    * on, and `before` is judged under the switch BEFORE the write. A relation a switch-off keeps unchanged is plain data while RDF is off
    * (Q-1069), not this write's to refuse.
@@ -224,8 +230,8 @@ export function ownFixedLabelsOf(typeSchemas: TypeSchemaMap): string[] {
 }
 
 /** The edge map of a resolved map as the space reads it: with the fixed definitions while RDF is on (Q-769). */
-const readEdges = (map: ResolvedMap | undefined, rdfOn: boolean): Record<string, unknown> | undefined =>
-  withRdfFixedDefinitions({ rdf: { enabled: rdfOn }, typeSchemas: { edge: (map?.['edge'] ?? {}) as Record<string, TypeSchema> } }).typeSchemas?.edge;
+const readEdges = (map: ResolvedMap | undefined, rdfOn: boolean, layers?: Record<string, unknown>): Record<string, unknown> | undefined =>
+  withRdfFixedDefinitions({ rdf: { enabled: rdfOn }, typeSchemas: { edge: { ...layers, ...map?.['edge'] } as Record<string, TypeSchema> } }).typeSchemas?.edge;
 
 /** One issue as the wire says it (the label that makes it, the field, why, and the name it names): the one place an issue becomes a cause. */
 const labelCauseOf = (i: LabelDeclarationIssue, label: string = i.label): LabelDeclarationCause =>
@@ -257,12 +263,13 @@ export function entryDeclarationRefusal(kind: string, typeName: string, schema: 
  * on, switching on while it is declared) are this one check on the state the write leaves.
  */
 function labelDeclarationRefusal(
-  after: ResolvedMap, before: ResolvedMap | undefined, rdf: RdfSwitch, reserved: ReadonlySet<string>,
+  after: ResolvedMap, before: ResolvedMap | undefined, rdf: RdfSwitch, reserved: ReadonlySet<string>, layers?: Record<string, unknown>,
 ): { message: string; failed: string[]; labels: LabelDeclarationCause[]; onlyLabels: boolean } | null {
   const key = (i: LabelDeclarationIssue): string => `${i.label}\u0000${i.field}\u0000${i.reason}\u0000${i.name ?? ''}`;
-  // Q-778: a sub-label's endpoint is within its parent's when it is a subtype of one, as the space's closure reads its entity types.
-  const held = new Set(labelDeclarationIssues(readEdges(before, rdf.before), reserved, entityAncestorsIn(before, rdf.before)).map(key));
-  const issues = labelDeclarationIssues(readEdges(after, rdf.after), reserved, entityAncestorsIn(after, rdf.after)).filter(i => !held.has(key(i)));
+  // Q-778: a sub-label's endpoint is within its parent's when it is a subtype of one, as the space's closure reads its entity types. Read as RDF
+  // on reads them whatever the switch says: a label hierarchy is no RDF read, so a switch-off never refuses one (Q-1069) and arrival judges it alike.
+  const held = new Set(labelDeclarationIssues(readEdges(before, rdf.before, layers), reserved, entityAncestorsIn(before, true)).map(key));
+  const issues = labelDeclarationIssues(readEdges(after, rdf.after, layers), reserved, entityAncestorsIn(after, true)).filter(i => !held.has(key(i)));
   const messages = issues.map(i => i.message);
   const failed = issues.map(i => `edge:${i.label} — ${i.field}`);
   // The causes are the issues themselves, by id: the sentence above is the server's English, the client words these.
@@ -378,7 +385,8 @@ export function typeSchemasRefusal(written: TypeSchemaMap, options: TypeSchemasR
   const after = resolvedMap(named, library) ?? {};
   const before = resolvedMap(options.before, library);
   const { rdf } = options;
-  const labels = labelDeclarationRefusal(after, before, rdf, options.reserved ?? new Set());
+  const layers = options.layerEdges === undefined ? undefined : resolvedMap({ edge: options.layerEdges }, library)?.['edge'];
+  const labels = labelDeclarationRefusal(after, before, rdf, options.reserved ?? new Set(), layers);
   const relations = typeRelationRefusal(after, before, rdf, named, library);
   const parts = [labels, relations].filter((p): p is NonNullable<typeof p> => p !== null);
   if (parts.length === 0) return null;

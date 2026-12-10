@@ -62,6 +62,9 @@ const SAMPLES = {
   subTypeOf: { kind: 'entity', value: ['Parent'] },
   equivalentTo: { kind: 'entity', value: ['Twin'] },
   disjointWith: { kind: 'entity', value: ['Other'] },
+  // Q-778: added with the keys (TypeSchema.subLabelOf, .equivalentLabel); a library entry is saved without judging its targets, as a type's relations are.
+  subLabelOf: { kind: 'edge', value: ['relatedTo'] },
+  equivalentLabel: { kind: 'edge', value: ['relatedTo'] },
   // F-46: added with the key (TypeSchema.rules); a rule that reads no property, so the sample needs no propertySchemas beside it.
   rules: { kind: 'entity', value: { titled: { rule: "self.title != ''", message: 'needs a title' } } },
   // Q-748: added with the key (TypeSchema.iri).

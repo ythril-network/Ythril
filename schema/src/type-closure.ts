@@ -343,9 +343,9 @@ function fieldShapeIssues(maps: Record<string, unknown>, rdfEnabled: boolean): T
 }
 
 /** Every type on a cycle of `g`'s parent field, each named with the ring it is on. */
-function cycleIssues(kind: string, g: KindGraph, fields: HierarchyFields = TYPE_HIERARCHY): TypeRelationIssue[] {
-  return cycleRings(g).map(({ member: t, ring }): TypeRelationIssue => ({ kind, type: t, field: fields.parent, reason: 'cycle', name: ring[0],
-    message: `${kind} ${q(t)} is on a ${fields.parent} cycle with ${quoteAll(ring)}: types that are each other's subtypes are one type, so declare ${fields.equivalent} instead` }));
+function cycleIssues(kind: string, g: KindGraph): TypeRelationIssue[] {
+  return cycleRings(g).map(({ member: t, ring }): TypeRelationIssue => ({ kind, type: t, field: TYPE_HIERARCHY.parent, reason: 'cycle', name: ring[0],
+    message: `${kind} ${q(t)} is on a ${TYPE_HIERARCHY.parent} cycle with ${quoteAll(ring)}: types that are each other's subtypes are one type, so declare ${TYPE_HIERARCHY.equivalent} instead` }));
 }
 
 /** The disjointness the hierarchy contradicts: with an equivalent, with an ancestor or subtype, or beside a type below both. */

@@ -12,8 +12,12 @@
  *
  * - Scope from git: every tracked `.ts` file under `schema/src`, `server/src` and `client/src`, test files and the client's test harness left
  *   out, `server/src/rdf/star/` never read, comments blanked with line numbers kept.
- * - An array literal that holds both names as string literals of its own (a nested array's are its own) is a copy. The one module that may
- *   hold it is `schema/src/schema-closure.ts`, which must hold it (a lint that reads nothing passes nothing).
+ * - An array literal that holds both names as string literals of its own (a nested array's are its own) is a copy, and so is a union of string
+ *   literals that names both (`'subLabelOf' | 'equivalentLabel'`, also as the keys of a `Record<...>`): a fifth field would be missed by the type
+ *   the way it is missed by the list. The one module that may hold either is `schema/src/schema-closure.ts`, which must hold the list (a lint that
+ *   reads nothing passes nothing). A site that needs the names as a type writes `(typeof LABEL_HIERARCHY_FIELDS)[number]`.
+ * - An object literal keyed by both names (a table of a value per field) is not flagged: its values differ per field and the schema's own shape
+ *   (`space-meta.ts`) must spell the keys.
  * - The client reads the package only through the lazy `core/companion-rules.ts` (`only-companion-rules-imports-the-schema-entries`), so it
  *   cannot take the list by value at load. Its one mirror, `LABEL_HIERARCHY_FIELDS` in `core/type-relations.ts`, is the single exception and is
  *   held equal to the package's list by a second assertion here, so it cannot drift.
@@ -53,10 +57,16 @@ function ownText(src, open) {
 
 const quoted = (text, name) => new RegExp(String.raw`(['"\x60])${name}\1`).test(text);
 
-/** Each `file:line` where a source holds an array literal naming both fields. */
+/** A union of string literals: `'a' | 'b' | 'c'`. */
+const UNION = /(['"\x60])\w+\1(?:\s*\|\s*(['"\x60])\w+\2)+/g;
+
+/** Each `file:line` where a source holds an array literal or a union type naming both fields. */
 export function copiesIn({ file, text }) {
   const src = blankComments(text);
   const hits = [];
+  for (const m of src.matchAll(UNION)) {
+    if (NAMES.every(n => quoted(m[0], n))) hits.push(`${file}:${src.slice(0, m.index).split('\n').length}`);
+  }
   for (let i = src.indexOf('['); i !== -1; i = src.indexOf('[', i + 1)) {
     const span = ownText(src, i);
     if (span && NAMES.every(n => quoted(span.own, n))) hits.push(`${file}:${src.slice(0, i).split('\n').length}`);
@@ -82,6 +92,8 @@ describe('the label hierarchy fields have one home', () => {
       "const A = new Set(['inverseOf', 'subLabelOf',\n  'equivalentLabel']);",
       "const A = [...['x'], 'equivalentLabel', 'subLabelOf'];",
       "...['subLabelOf', 'equivalentLabel'].map(path => path),",
+      "type F = 'subLabelOf' | 'equivalentLabel';",
+      "const T: Readonly<Record<'equivalentLabel' | 'x' | 'subLabelOf', number>> = {};",
     ]) assert.equal(copiesIn({ file: 'planted.ts', text }).length, 1, text);
     for (const text of [
       "const A = ['subLabelOf'];",
@@ -89,6 +101,9 @@ describe('the label hierarchy fields have one home', () => {
       "// ['subLabelOf', 'equivalentLabel']\nconst A = 1;",
       "const A = [['subLabelOf'], ['equivalentLabel']];",
       "const A = o['subLabelOf'] ?? o['equivalentLabel'];",
+      "type F = 'subLabelOf' | 'x'; type G = 'equivalentLabel' | 'y';",
+      "type F = (typeof LABEL_HIERARCHY_FIELDS)[number];",
+      "const A = { subLabelOf: 1, equivalentLabel: 2 };",
     ]) assert.deepEqual(copiesIn({ file: 'planted.ts', text }), [], text);
   });
 

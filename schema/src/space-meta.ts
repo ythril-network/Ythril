@@ -30,7 +30,7 @@ import {
   labelDeclarationIssues, declarationPlace, placesToDrop, introducedHierarchyFields, HIERARCHY_SETTLED_REASONS, NOT_A_LAYERS_LABEL_REASONS, LABEL_HIERARCHY_FIELDS,
   type LabelDeclarationIssue,
 } from './schema-closure.js';
-import { typeRelationIssues, withoutContradictoryRelations, typeClosure, RELATION_KINDS } from './type-closure.js';
+import { typeRelationIssues, withoutContradictoryRelations, entityAncestorsIn, RELATION_KINDS } from './type-closure.js';
 import { RDF_TYPE_RELATION_FIELDS } from './rdf-fixed-definitions.js';
 import { NAME_QUOTED, peerText, refusalOfParse, type ParseIssueLike, type ParseRefusal } from './text.js';
 import { META_FIELD_KINDS, MAX_UNKNOWN_NAMES, PER_TYPE_META_FIELD, boundedNames } from './meta-fields.js';
@@ -982,9 +982,9 @@ function withoutContradictoryLabelDeclarations(incoming: unknown, reserved: Read
   const types = incoming[PER_TYPE_META_FIELD];
   const edges = isPlainObject(types) ? types['edge'] : undefined;
   if (!isPlainObject(edges)) return { meta: incoming, dropped: [] };
-  // Q-778 (A7): a sub-label's endpoints are judged against the layer's own entity closure, read with RDF on as the relations are.
-  const closure = typeClosure(types as Obj, true);
-  const judged = (map: Obj): LabelDeclarationIssue[] => labelDeclarationIssues(map, reserved, t => closure.ancestorsOf('entity', t))
+  // Q-778 (A7): a sub-label's endpoints are judged against the layer's own entity closure, read with RDF on as the relations are, made on the
+  // first ask (only a sub-label under a parent with endpoints asks).
+  const judged = (map: Obj): LabelDeclarationIssue[] => labelDeclarationIssues(map, reserved, entityAncestorsIn(types as Obj, true))
     .filter(i => !NOT_A_LAYERS_LABEL_REASONS.has(i.reason));
   const first = judged(edges);
   if (first.length === 0) return { meta: incoming, dropped: [] };
@@ -1031,7 +1031,9 @@ function settledAgainstHeld(edges: Obj, issues: readonly LabelDeclarationIssue[]
   for (const issue of issues) {
     if (issue.name === undefined || !stays(issue.label)) continue;
     if (HIERARCHY_SETTLED_REASONS.has(issue.reason)) {
-      if (!stays(issue.name) && Object.hasOwn(edges, issue.name)) for (const place of introducedHierarchyFields(issue, issues, edges, stays)) leftOutFields.add(place);
+      // A ring names one other member, but any member the incoming map introduced makes it: `introducedHierarchyFields` reads them all (Q-778 R2).
+      const introduces = issue.reason === 'sub-label-cycle' || (!stays(issue.name) && Object.hasOwn(edges, issue.name));
+      if (introduces) for (const place of introducedHierarchyFields(issue, issues, edges, stays)) leftOutFields.add(place);
     } else if (issue.reason === 'names-a-label' || issue.reason === 'functional-on-inverse-name') {
       if (!stays(issue.name) && Object.hasOwn(edges, issue.name)) leftOutLabels.add(issue.name);
     } else if (issue.reason === 'claimed-twice') {

@@ -24,8 +24,38 @@ import { q, quoteAll, byCodePoint, namesIn, kindGraph, classOf, ancestorsIn, sub
 
 export { q };
 
-/** The fields an edge label's hierarchy is read from (Q-778): `rdfs:subPropertyOf` and `owl:equivalentProperty`. */
-export const LABEL_HIERARCHY: HierarchyFields = Object.freeze({ parent: 'subLabelOf', equivalent: 'equivalentLabel' });
+/**
+ * The fields of a label hierarchy (Q-778), as a type declares them. THE one list: the closure, the meta scope table, the RDF reader and the
+ * client's mirror of it read these two names from here (`the-label-hierarchy-fields-have-one-home.test.js`).
+ */
+export const LABEL_HIERARCHY_FIELDS = Object.freeze(['subLabelOf', 'equivalentLabel'] as const);
+
+/** The fields an edge label's hierarchy is read from (Q-778): `rdfs:subPropertyOf` and `owl:equivalentProperty`, the two names of {@link LABEL_HIERARCHY_FIELDS}. */
+export const LABEL_HIERARCHY: HierarchyFields = Object.freeze({ parent: LABEL_HIERARCHY_FIELDS[0], equivalent: LABEL_HIERARCHY_FIELDS[1] });
+
+/**
+ * The edge labels the SERVER writes itself (the contradiction-resolution path draws `supersedes`), which an allowlist permits without naming them.
+ * Declared here, in the leaf both the server and the editor read, so a label that cannot join a hierarchy or be an inverse name is judged by one list.
+ */
+export const SERVER_WRITTEN_EDGE_LABELS: ReadonlySet<string> = new Set([
+  // Written by the contradiction-resolution path when a reviewer picks a winner (`api/contradictions.ts`).
+  'supersedes',
+]);
+
+/**
+ * The synthetic labels a traversal reads for a link (`<from kind>.<stored field of the target kind>`, the six of `brain/link-labels.ts`, which a
+ * test holds equal to its table). A frozen token, as the link ids derived from them are.
+ */
+export const LINK_EDGE_LABELS: readonly string[] = Object.freeze([
+  'chrono.entityIds', 'chrono.memoryIds', 'fact.entityIds', 'file.entityIds', 'file.memoryIds', 'file.chronoIds',
+]);
+
+/**
+ * The edge labels no declared inverse name may take and that are neither end of a label hierarchy: the server-written labels and the link labels.
+ * The server hands this set to every save door, both arrival doors and the readings memo; the editor passes it to the same table, so what it
+ * marks while the operator types is what the save refuses (Q-778 final review C1).
+ */
+export const RESERVED_EDGE_LABELS: ReadonlySet<string> = new Set([...SERVER_WRITTEN_EDGE_LABELS, ...LINK_EDGE_LABELS]);
 
 /** What one label reads as: the stored label it is, whether it is that label's inverse name, and the stored label's flags. */
 export interface LabelReading {
@@ -54,6 +84,12 @@ export interface LabelReadings {
   readingOf(label: string): readonly string[];
   /** Q-778: what a statement under `label` also stands under: its ancestors and the equivalents of it and of each, without `label`; `[]` for none. */
   superOf(label: string): readonly string[];
+  /**
+   * Q-778 (A2): whether `member` of `reading` (one `readingOf` answer) is also read from its other end: it, or a label above it within the
+   * reading, is symmetric (OWL entails `relatedTo(b, a)` from `owns(a, b)` when `owns` is below a symmetric `relatedTo`). THE one place that rule is
+   * written: the walk and the SPARQL door ask it, so neither reads a member from one end where the other reads it from both.
+   */
+  readFromBothEnds(member: string, reading: readonly string[]): boolean;
   /** Each declaration the readings ignore, as `edge:<label>.<field>`: what {@link labelDeclarationIssues} found. */
   readonly ignored: readonly string[];
 }
@@ -92,12 +128,6 @@ interface Declared {
   readonly equivalentLabel: readonly string[];
   readonly isRef: boolean;
 }
-
-/**
- * The fields of a label hierarchy (Q-778), as a type declares them. THE one list: the closure, the meta scope table, the RDF reader and the
- * client's mirror of it read these two names from here (`the-label-hierarchy-fields-have-one-home.test.js`).
- */
-export const LABEL_HIERARCHY_FIELDS = Object.freeze(['subLabelOf', 'equivalentLabel'] as const);
 
 function declaredOf(schema: unknown): Declared {
   const o = (typeof schema === 'object' && schema !== null ? schema : {}) as Record<string, unknown>;
@@ -342,6 +372,8 @@ export const declarationPlace = (issue: Pick<LabelDeclarationIssue, 'label' | 'f
 /**
  * The places a tolerant reader drops for `issues`: each issue's place, but never a functional label's cardinality in a `functional-hierarchy`
  * pair (its partner's hierarchy field goes, which settles both), so a hierarchy that contradicts a cardinality never costs the write guard.
+ * One exception, by A7: where the receiver HOLDS the hierarchy and the incoming map introduces the cardinality (`functional: true` on a held
+ * parent), `settledAgainstHeld` (space-meta.ts) has already taken the introduced cardinality out, so the held hierarchy stays.
  */
 export function placesToDrop(issues: readonly LabelDeclarationIssue[]): string[] {
   return [...new Set(issues.filter(i => !(i.reason === 'functional-hierarchy' && CARDINALITY_FIELDS.has(i.field))).map(declarationPlace))];
@@ -364,15 +396,18 @@ export function introducedHierarchyFields(
   issue: LabelDeclarationIssue, issues: readonly LabelDeclarationIssue[], edges: Readonly<Record<string, unknown>>, stays: (label: string) => boolean,
 ): string[] {
   if (issue.reason === 'sub-label-cycle') return issues.filter(o => o.reason === issue.reason && !stays(o.label)).map(declarationPlace);
-  const pair = issues.filter(o => o.reason === issue.reason && o.label === issue.name && o.name === issue.label);
-  if (pair.length > 0 || issue.name === undefined) return pair.map(declarationPlace);
+  if (issue.name === undefined) return [];
   const other = edges[issue.name];
-  if (typeof other !== 'object' || other === null) return [];
-  const theirs = declaredOf(other), mine = declaredOf(edges[issue.label]);
-  if (issue.reason === 'equivalent-reads-differently') {
-    return (['symmetric', 'transitive'] as const).filter(f => theirs[f] !== mine[f] && Object.hasOwn(other, f)).map(f => `edge:${issue.name!}.${f}`);
+  // A differing flag is what the incoming map introduced, also when the pair is declared both ways (the issue is then named at each label, and the
+  // pair says nothing of which field is new): the flag goes, the held equivalents stay (Q-778 R3).
+  if (issue.reason === 'equivalent-reads-differently' && typeof other === 'object' && other !== null) {
+    const theirs = declaredOf(other), mine = declaredOf(edges[issue.label]);
+    const flags = (['symmetric', 'transitive'] as const).filter(f => theirs[f] !== mine[f] && Object.hasOwn(other, f)).map(f => `edge:${issue.name!}.${f}`);
+    if (flags.length > 0) return flags;
   }
-  return issue.reason === 'endpoints-outside-parent' && Object.hasOwn(other, 'endpoints') ? [`edge:${issue.name}.endpoints`] : [];
+  const pair = issues.filter(o => o.reason === issue.reason && o.label === issue.name && o.name === issue.label);
+  if (pair.length > 0) return pair.map(declarationPlace);
+  return issue.reason === 'endpoints-outside-parent' && typeof other === 'object' && other !== null && Object.hasOwn(other, 'endpoints') ? [`edge:${issue.name}.endpoints`] : [];
 }
 
 /**
@@ -413,6 +448,7 @@ export function labelReadings(
     symmetricLabels: () => symmetric,
     readingOf: hierarchy.readingOf,
     superOf: hierarchy.superOf,
+    readFromBothEnds: (member, reading) => [member, ...hierarchy.superOf(member)].some(x => reading.includes(x) && readings.get(x)?.symmetric === true),
     ignored,
   };
 }

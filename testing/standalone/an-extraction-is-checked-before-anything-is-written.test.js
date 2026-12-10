@@ -326,7 +326,7 @@ describe('the second copy of the supersedes label is compared, not trusted', () 
      * somewhere would pass with them spelled differently, which is exactly the state that produces an edge
      * the server refuses, on whichever request reaches it.
      */
-    const src = readFileSync('server/src/spaces/reserved-edge-names.ts', 'utf8');
+    const src = readFileSync('schema/src/schema-closure.ts', 'utf8');
     const block = /SERVER_WRITTEN_EDGE_LABELS[^=]*=\s*new Set\(\[([\s\S]*?)\]\)/.exec(src);
     assert.ok(block, 'SERVER_WRITTEN_EDGE_LABELS is gone from the server, so this gate compares nothing');
     const labels = [...block[1].matchAll(/'([^']+)'/g)].map(m => m[1]);

@@ -61,7 +61,7 @@ import type { RdfMember } from './rdf-members.js';
 
 /**
  * The most patterns one pattern is rewritten into in one member: for `?x a C` the types it matches (C, its sub-types and equivalents), for an
- * edge label one per orientation its rows are read from, for an unbound predicate the pattern itself and the turned read of its spelled labels. Past it the query is refused
+ * edge label one per orientation its rows are read from, for an unbound predicate the pattern itself and the turned read of its entailed labels. Past it the query is refused
  * too-large (A23): bind the pattern to a narrower type.
  */
 export const ENTAILED_PATTERNS_MAX = 64;
@@ -82,9 +82,6 @@ function distinctTriplets(lists: Iterable<readonly Triplet[]>): Triplet[] {
   return out;
 }
 
-/** The declared form of `t`: under an inverse name, the stored label with the ends swapped (`declaredRow`, the one turning); otherwise `t`. */
-const declaredTriplet = (readings: LabelReadings, t: Triplet): Triplet => declaredRow(readings, t);
-
 /**
  * The statements a stored row `t` states at the query door (Q-778, design f, A4; OWL 2 RL prp-spo1, prp-eqp1/2 over prp-inv1/2 and prp-symp): every
  * spelling of its own relationship (`spellingsOf`), and every spelling of the same ends under each label above its declared label
@@ -94,7 +91,7 @@ const declaredTriplet = (readings: LabelReadings, t: Triplet): Triplet => declar
  * SPARQL Update), so a sub-label never becomes a spelling of its parent there (design g).
  */
 export function statementsStatedBy(readings: LabelReadings, t: Triplet): Triplet[] {
-  const declared = declaredTriplet(readings, t);
+  const declared = declaredRow(readings, t);
   return distinctTriplets([
     spellingsOf(readings, t),
     ...readings.superOf(declared.label).map(up => spellingsOf(readings, { from: declared.from, to: declared.to, label: up })),
@@ -108,13 +105,11 @@ export function statementsStatedBy(readings: LabelReadings, t: Triplet): Triplet
  * {@link statementsStatedBy}: a row this reads states `t`.
  */
 export function rowsStating(readings: LabelReadings, t: Triplet): Triplet[] {
-  const declared = declaredTriplet(readings, t);
+  const declared = declaredRow(readings, t);
   const reading = readings.readingOf(declared.label);
-  const symmetricWithin = (m: string): boolean =>
-    readings.superOf(m).some(x => reading.includes(x) && readings.of(x)?.symmetric === true);
   return distinctTriplets([[t], ...reading.flatMap(m => [
     spellingsOf(readings, { from: declared.from, to: declared.to, label: m }),
-    ...(symmetricWithin(m) ? [spellingsOf(readings, { from: declared.to, to: declared.from, label: m })] : []),
+    ...(readings.readFromBothEnds(m, reading) ? [spellingsOf(readings, { from: declared.to, to: declared.from, label: m })] : []),
   ])]);
 }
 
@@ -127,9 +122,9 @@ interface MemberReading {
    * By address: the edge labels a pattern entails something of: a label with more than one spelling (a symmetric label, a label with an inverse
    * name, an inverse name), and a label of a hierarchy (one with a sub-label, an equivalent or a label above it, Q-778).
    */
-  readonly spelled: ReadonlyMap<string, string>;
+  readonly entailed: ReadonlyMap<string, string>;
   /**
-   * The labels of `spelled` a row states something under from its other end (its own symmetric or inverse name, or one through a label above it),
+   * The labels of `entailed` a row states something under from its other end (its own symmetric or inverse name, or one through a label above it),
    * as one predicate slot, or null for none: the turned read of an unbound predicate names only these, so a hub's plain edges stay unread (A5).
    */
   readonly turnedLabels: PatternTerm | null;
@@ -169,15 +164,15 @@ function readingOf(meta: SpaceMeta): MemberReading {
   };
   const statedByLabel = byLabel(t => statementsStatedBy(readings, t));
   const rowsStatingLabel = byLabel(t => rowsStating(readings, t));
-  const spelled = new Map<string, string>();
+  const entailed = new Map<string, string>();
   const turned = new Map<string, string>();
   // Each declared label that entails anything, and the labels its statements and its rows are under (an inverse name is no key of the schema).
   for (const declared of Object.keys(meta.typeSchemas?.edge ?? {})) {
     const stated = statedByLabel(declared), stating = rowsStatingLabel(declared);
     if (stated.length <= 1 && stating.length <= 1) continue;
-    for (const t of [...stated, ...stating]) spelled.set(labelIri(t.label), t.label);
+    for (const t of [...stated, ...stating]) entailed.set(labelIri(t.label), t.label);
   }
-  for (const [iri, label] of spelled) if (statedByLabel(label).some(t => t.from === OBJECT_END)) turned.set(iri, label);
+  for (const [iri, label] of entailed) if (statedByLabel(label).some(t => t.from === OBJECT_END)) turned.set(iri, label);
   const classes = new Map<string, Array<{ kind: string; type: string }>>();
   for (const kind of RELATION_KINDS) {
     const map = (meta.typeSchemas as unknown as Record<string, Record<string, unknown> | undefined> | undefined)?.[kind] ?? {};
@@ -188,7 +183,7 @@ function readingOf(meta: SpaceMeta): MemberReading {
     }
   }
   const made: MemberReading = {
-    readings, closure, names: addressNames(meta), spelled, turnedLabels: turned.size > 0 ? anyLabelOf(turned) : null, classes, statedByLabel, rowsStatingLabel, labelIri,
+    readings, closure, names: addressNames(meta), entailed, turnedLabels: turned.size > 0 ? anyLabelOf(turned) : null, classes, statedByLabel, rowsStatingLabel, labelIri,
     classIri: (kind, type) => resolveTermIri(meta, kind as TermKind, type),
   };
   READINGS.set(meta, made);
@@ -313,9 +308,9 @@ function typeEntails(reading: MemberReading, o: PatternSlot): boolean {
  */
 export function patternEntails(member: RdfMember, _s: PatternSlot, p: PatternSlot, o: PatternSlot): boolean {
   const reading = readingOf(member.meta);
-  if (!isBound(p)) return reading.spelled.size > 0 || typeEntails(reading, o);
+  if (!isBound(p)) return reading.entailed.size > 0 || typeEntails(reading, o);
   if (!named(p)) return false;
-  return reading.spelled.has(p.value) || (p.value === RDF_TYPE && typeEntails(reading, o));
+  return reading.entailed.has(p.value) || (p.value === RDF_TYPE && typeEntails(reading, o));
 }
 
 /** The matched types of a read of `rdf:type` statements, as sub-patterns: true when they are read in one batch call (a bound object the closure relates). */
@@ -328,13 +323,13 @@ function typeRead(reading: MemberReading, subs: SubPatterns, s: PatternSlot, o: 
  * `ownedBy` too, whatever the labels. The one other read is the pattern with its ends swapped, so the number of labels never multiplies it.
  */
 function unboundPredicate(reading: MemberReading, subs: SubPatterns, s: PatternSlot, o: PatternSlot): boolean {
-  if (reading.spelled.size > 0) addTurnedEnds(reading, subs, s, o);
+  if (reading.entailed.size > 0) addTurnedEnds(reading, subs, s, o);
   return typeRead(reading, subs, s, o);
 }
 
 /** A predicate that names a label with other spellings reads each of them; `rdf:type` reads the type rule; any other predicate reads as it is. */
 function boundPredicate(reading: MemberReading, subs: SubPatterns, p: PatternTerm, s: PatternSlot, o: PatternSlot): boolean {
-  const label = reading.spelled.get(p.value);
+  const label = reading.entailed.get(p.value);
   if (label !== undefined) {
     addRowsStating(reading, subs, label, s, o);
     return false;
@@ -364,7 +359,7 @@ function planOf(member: RdfMember, graph: N3.NamedNode, s: PatternSlot, p: Patte
 function entailedBy(reading: MemberReading, quad: N3.Quad): N3.Quad[] | null {
   const { subject, predicate, object, graph } = quad;
   if (predicate.termType !== 'NamedNode' || object.termType !== 'NamedNode') return null;
-  const label = reading.spelled.get(predicate.value);
+  const label = reading.entailed.get(predicate.value);
   if (label !== undefined && subject.termType === 'NamedNode') {
     const end = recordOfAddress(object.value, reading.names);
     if (end.answer !== 'record' || end.kind === 'edge') return null;

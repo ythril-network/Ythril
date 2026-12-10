@@ -141,7 +141,7 @@ export function resolveNarrowing(spaceId: string, narrowing: TraverseNarrowing |
   const readMembers = (side: 'from' | 'to', reading: readonly string[]): void => {
     for (const m of reading) {
       add(side, m);
-      if ([m, ...readings.superOf(m)].some(x => reading.includes(x) && readings.of(x)?.symmetric === true)) add(other(side), m);
+      if (readings.readFromBothEnds(m, reading)) add(other(side), m);
       const inverse = readings.of(m)?.flipped === false ? readings.inverseNameOf(m) : undefined;
       if (inverse !== undefined) { add(other(side), inverse); turn(other(side), inverse, m); }
     }

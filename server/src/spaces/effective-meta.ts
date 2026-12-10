@@ -37,6 +37,16 @@ import { heldRebaseEpochs, layerRdfConflict, recordRdfOffers } from './rdf-settl
 export { layersFor };
 
 /**
+ * The edge types the network layers of `spaceId` declare, laid by precedence, and none for a space with no layer: what a door that judges the
+ * own definitions alone hands the schema refusal (`layerEdges`), so an own sub-label of a label only a layer declares is not `sub-label-missing`
+ * (Q-778 A7).
+ */
+export function layerEdgeTypesOf(spaceId: string): Readonly<Record<string, unknown>> | undefined {
+  const layers = layersFor(getConfig(), spaceId);
+  return layers.length === 0 ? undefined : effectiveMeta(undefined, layers).typeSchemas?.edge;
+}
+
+/**
  * Whether `spaceId` runs RDF once its own definitions say `enabled` (SU2): a network's layer takes the switch at once and outranks the own
  * definitions, so what a door sends is the own value, and the space runs what the layers leave of it. A space that holds no layer runs what is sent.
  */
