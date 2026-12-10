@@ -25,7 +25,7 @@ import { ownValue } from '../util/plain-object.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
 import { schemaViolation, refusedInEveryMode, neverRefuses, type SchemaViolation } from './schema-violation-codes.js';
 import { companionOf, companionsOf, companionViolations, withRdfFixedDefinitions, isFixedDefinition, rdfIsOn, type CompanionViolation } from '@ythril-network/schema';
-import { effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf, typeClosure, declaredRelationFields, relationDeclarationsOf, endTypesAsDeclared, declaredLabelOf, type TypeClosure } from '@ythril-network/schema/internal';
+import { effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf, typeClosure, declaredRelationFields, relationDeclarationsOf, endTypesAsDeclared, declaredLabelOf, withoutEntityPrefix, type TypeClosure } from '@ythril-network/schema/internal';
 import { quantitiesInUsualUnit } from './quantities-in-usual-unit.js';
 import { judgesKeys, validationRefuses } from './validation-mode.js';
 import { SERVER_WRITTEN_EDGE_LABELS } from './reserved-edge-names.js';
@@ -430,13 +430,12 @@ const UNTYPED = 'UNTYPED';
  */
 export function endpointAllows(allowed: readonly string[], type: string | null, closure: () => TypeClosure): boolean {
   const wanted = type ?? UNTYPED;
-  const bare = (a: string): string => (a.startsWith('entity:') ? a.slice('entity:'.length) : a);
-  if (allowed.some(a => bare(a) === wanted)) return true;
+  if (allowed.some(a => withoutEntityPrefix(a) === wanted)) return true;
   if (type === null) return false;
   // A member of another kind (`edge:owns`, D-80) keeps its prefix, so it is never the name of an entity type and never matches an ancestor.
   const c = closure();
   const wider = new Set([...c.ancestorsOf('entity', type), ...c.equivalentsOf('entity', type)]);
-  return allowed.some(a => wider.has(bare(a)));
+  return allowed.some(a => wider.has(withoutEntityPrefix(a)));
 }
 
 export function validateEdge(

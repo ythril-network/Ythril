@@ -1,6 +1,7 @@
 import { isPlainObject } from './plain-object';
 import type { LabelDeclarationReason, TypeRelationReason } from './companion-rules';
 import { answerCode, refusalCauses, type RefusalTranslator } from './refusal-text';
+import { LABEL_HIERARCHY_FIELDS } from './type-relations';
 
 type Translate = (key: string, params?: Record<string, unknown>) => string;
 
@@ -70,7 +71,7 @@ export interface DeclarationMark {
 }
 
 /** The fields an edge-label declaration is made in (`LabelDeclarationIssue['field']`); a relation on an edge type (`edge-scoped`) is none. */
-const LABEL_FIELDS: ReadonlySet<string> = new Set(['inverseOf', 'symmetric', 'transitive', 'inverseFunctional', 'functional', 'subLabelOf', 'equivalentLabel']);
+const LABEL_FIELDS: ReadonlySet<string> = new Set(['inverseOf', 'symmetric', 'transitive', 'inverseFunctional', 'functional', ...LABEL_HIERARCHY_FIELDS]);
 /** Whether a mark is an edge label's declaration (worded by its label reason), not a type relation (an edge type's included). */
 const isLabelMark = (m: DeclarationMark): boolean => m.kind === 'edge' && LABEL_FIELDS.has(m.field);
 

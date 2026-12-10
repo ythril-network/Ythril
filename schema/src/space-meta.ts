@@ -27,7 +27,8 @@ import { SPACE_PURPOSE_MAX, SCHEMA_DESCRIPTION_MAX, PROPERTY_DESCRIPTION_MAX } f
 import { hasReDoSRisk, REDOS_REFUSAL } from './redos.js';
 import { isObjectInternalKey } from './object-internal-keys.js';
 import {
-  labelDeclarationIssues, declarationPlace, placesToDrop, introducedHierarchyFields, HIERARCHY_SETTLED_REASONS, NOT_A_LAYERS_LABEL_REASONS, type LabelDeclarationIssue,
+  labelDeclarationIssues, declarationPlace, placesToDrop, introducedHierarchyFields, HIERARCHY_SETTLED_REASONS, NOT_A_LAYERS_LABEL_REASONS, LABEL_HIERARCHY_FIELDS,
+  type LabelDeclarationIssue,
 } from './schema-closure.js';
 import { typeRelationIssues, withoutContradictoryRelations, typeClosure, RELATION_KINDS } from './type-closure.js';
 import { RDF_TYPE_RELATION_FIELDS } from './rdf-fixed-definitions.js';
@@ -397,7 +398,7 @@ const COLLECTION_SCOPED_FIELDS: ReadonlyArray<{
     why: 'it says a chain of one relationship implies it end to end, and only an edge links one record to another',
   },
   // Q-778: an edge label's hierarchy; a record type's is subTypeOf and equivalentTo.
-  ...['subLabelOf', 'equivalentLabel'].map(path => ({
+  ...LABEL_HIERARCHY_FIELDS.map(path => ({
     path, only: 'edge' as const, why: 'it places an edge label in the label hierarchy, and only an edge has a label',
   })),
   // Q-770: the type hierarchy is a record type's; an edge label's hierarchy is not declared by these fields.

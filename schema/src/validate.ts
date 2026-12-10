@@ -18,7 +18,7 @@ import {
 } from './space-meta.js';
 import { labelDeclarationIssues, typeDeclarationIssues, type LabelDeclarationIssue, type LabelDeclarationReason } from './schema-closure.js';
 import {
-  typeRelationIssues, typeClosure, relationPlace, relationTargetsOf, declaredRelationFields, RELATION_KINDS, q, type TypeRelationIssue, type TypeRelationReason,
+  typeRelationIssues, typeClosure, entityAncestorsIn, relationPlace, relationTargetsOf, declaredRelationFields, RELATION_KINDS, q, type TypeRelationIssue, type TypeRelationReason,
 } from './type-closure.js';
 import { withRdfFixedDefinitions, isFixedDefinition, RDF_FIXED_LABELS, rdfIsOn } from './rdf-fixed-definitions.js';
 import { typeRuleIssues, rulesIn, MAX_APPLICABLE_RULES } from './rules.js';
@@ -261,12 +261,8 @@ function labelDeclarationRefusal(
 ): { message: string; failed: string[]; labels: LabelDeclarationCause[]; onlyLabels: boolean } | null {
   const key = (i: LabelDeclarationIssue): string => `${i.label}\u0000${i.field}\u0000${i.reason}\u0000${i.name ?? ''}`;
   // Q-778: a sub-label's endpoint is within its parent's when it is a subtype of one, as the space's closure reads its entity types.
-  const entityAncestors = (map: ResolvedMap | undefined, rdfOn: boolean): ((type: string) => readonly string[]) => {
-    const closure = typeClosure(map, rdfOn);
-    return type => closure.ancestorsOf('entity', type);
-  };
-  const held = new Set(labelDeclarationIssues(readEdges(before, rdf.before), reserved, entityAncestors(before, rdf.before)).map(key));
-  const issues = labelDeclarationIssues(readEdges(after, rdf.after), reserved, entityAncestors(after, rdf.after)).filter(i => !held.has(key(i)));
+  const held = new Set(labelDeclarationIssues(readEdges(before, rdf.before), reserved, entityAncestorsIn(before, rdf.before)).map(key));
+  const issues = labelDeclarationIssues(readEdges(after, rdf.after), reserved, entityAncestorsIn(after, rdf.after)).filter(i => !held.has(key(i)));
   const messages = issues.map(i => i.message);
   const failed = issues.map(i => `edge:${i.label} — ${i.field}`);
   // The causes are the issues themselves, by id: the sentence above is the server's English, the client words these.

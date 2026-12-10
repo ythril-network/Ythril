@@ -20,6 +20,10 @@ export type RelationLists = { [F in TypeRelationField]?: string[] };
 /**
  * The two lists an edge label declares to place itself in the label hierarchy (`subLabelOf`, `equivalentLabel`, Q-778), each a list of the
  * space's other edge labels. A label hierarchy is no type hierarchy: an edge label holds none of the three type lists, and no type these two.
+ *
+ * The one client mirror of the package's `LABEL_HIERARCHY_FIELDS` (`schema/src/schema-closure.ts`): only the lazy `companion-rules.ts` may import
+ * the package, and this list is needed at load (a template loop, a rename). `the-label-hierarchy-fields-have-one-home.test.js` holds it equal
+ * to the package's, and every other client site takes it from here.
  */
 export const LABEL_HIERARCHY_FIELDS = ['subLabelOf', 'equivalentLabel'] as const;
 export type LabelHierarchyField = (typeof LABEL_HIERARCHY_FIELDS)[number];

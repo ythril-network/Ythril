@@ -13,6 +13,7 @@
  * object stays whole, because words for half of it would hide the rest.
  */
 import { isPlainObject } from './plain-object';
+import { LABEL_HIERARCHY_FIELDS } from './type-relations';
 
 /** A translator: a key and its parameters to the text. */
 export type Say = (key: string, params?: Record<string, string>) => string;
@@ -37,7 +38,7 @@ const PROPERTY_FACETS: ReadonlySet<string> = new Set(['description', 'type', 'en
 const TYPE_PLACES: ReadonlySet<string> = new Set([
   'description', 'namingPattern', 'retention', 'retention.days', 'retention.contentDays', 'suppressEmbeddings', 'whenDuePasses',
   'endpoints', 'endpoints.from', 'endpoints.to', 'functional', 'inverseFunctional', 'inverseOf', 'symmetric', 'transitive', 'iri', 'renamedFrom',
-  'subTypeOf', 'equivalentTo', 'disjointWith', 'subLabelOf', 'equivalentLabel',
+  'subTypeOf', 'equivalentTo', 'disjointWith', ...LABEL_HIERARCHY_FIELDS,
 ]);
 /** A type's rule is a place of its own per name: `rules.<name>`, and its `rule` or `message` (a name is `[a-z][a-zA-Z0-9_-]*`, never a dot). */
 const RULE_PLACE = /^rules\.([^.]+)(?:\.(rule|message))?$/;

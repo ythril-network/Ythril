@@ -23,12 +23,13 @@ export {
   rdfSwitchWarning, RDF_SWITCHED_OFF, RDF_SWITCHED_ON, type RdfSwitchUse, type RdfSwitchWarning, type RdfSwitchDryRun,
 } from './rdf-switch-warning.js';
 export {
-  labelReadings, typeDeclarationIssues, labelDeclarationIssues, declarationPlace, storedSideOfInversePair, byCodePoint, endTypesAsDeclared, declaredLabelOf,
+  labelReadings, typeDeclarationIssues, labelDeclarationIssues, declarationPlace, storedSideOfInversePair, endTypesAsDeclared, declaredLabelOf,
+  LABEL_HIERARCHY_FIELDS, withoutEntityPrefix,
   type LabelReadings, type LabelReading, type LabelDeclarationIssue, type LabelDeclarationReason, type InverseSide,
 } from './schema-closure.js';
 export {
   typeRelationIssues, typeClosure, relationPlace, withoutContradictoryRelations, RELATION_KINDS, effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf,
-  declaredRelationFields, inheritanceOrder, type TypeRelationIssue, type TypeRelationReason, type TypeClosure,
+  declaredRelationFields, inheritanceOrder, byCodePoint, entityAncestorsIn, type TypeRelationIssue, type TypeRelationReason, type TypeClosure,
 } from './type-closure.js';
 export { mergeMetaFields, mergeTypeDefinition, eachTypeDefinition, boundedNames } from './meta-fields.js';
 export { recordRenames, recordedRenameSteps, sameStepSource, RENAMED_FROM_MAX, type RecordedRename, type RenameMeta } from './renamed-from.js';
