@@ -122,7 +122,7 @@ describe('the one table', () => {
     const marriage = { from: 'Ann', to: 'Bob', label: 'marriedTo' };
     assert.deepEqual(both.keyOf(marriage), pair);
     assert.deepEqual(both.keyOf({ from: 'Bob', to: 'Ann', label: 'marriedTo' }), pair, 'the two directions of one pair key differently');
-    assert.deepEqual(both.keyOf({ from: 'Ann', to: 'Ann', label: 'marriedTo' }), [ann], 'a self-loop keeps its one end\'s key twice');
+    assert.deepEqual(both.keyOf({ from: 'Ann', to: 'Ann', label: 'marriedTo' }), [ann], 'a self-loop holds its one end\'s key once');
     assert.equal(both.keyOf({ from: 'Ann', to: 7, label: 'marriedTo' }), undefined, 'an end that is not a string has a key');
     assert.equal(table.guardFieldNamesItsEdge('_bothEndsGuard', { ...marriage, _bothEndsGuard: pair }), true, 'a live array does not name its edge');
     assert.equal(table.guardFieldNamesItsEdge('_bothEndsGuard', { ...marriage, to: 'Cid', _bothEndsGuard: pair }), false,
