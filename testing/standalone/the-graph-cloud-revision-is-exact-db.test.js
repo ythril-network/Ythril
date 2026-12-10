@@ -395,7 +395,7 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
     const r = await fetch(cloudUrl(VIEW, query), { headers: { Authorization: `Bearer ${admin.key}` }, signal: AbortSignal.timeout(60_000) });
     const text = await r.text();
     let body = null; try { body = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
-    return { status: r.status, body, text, retryAfter: r.headers.get('retry-after') };
+    return { status: r.status, body, text, retryAfter: r.headers.get('retry-after'), headers: r.headers };
   };
   const lines = (body, pairs, labels) => Array.from({ length: (pairs ?? []).length / 2 }, (_, e) => `${body.ids[pairs[2 * e]]}>${body.ids[pairs[2 * e + 1]]}:${body.labels[labels[e]]}`);
 
@@ -686,6 +686,44 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
         };
         return { restore() { proto().countDocuments = real.countDocuments; } };
       }
+      /**
+       * The first page of the edges of `member` is delivered `delayMs` late (fix round 9, H2: the deadline passes while the lines are read, not
+       * the records). The default member is the first, whose three edges are shown: the page arrives late, its rows are the read's, and the
+       * next page asked (the second member's) is the one the deadline stops.
+       */
+      function slowFirstEdges({ member = CUT_C, delayMs }) {
+        const real = { find: proto().find };
+        let hit = false;
+        proto().find = function observed(...args) {
+          const cursor = real.find.apply(this, args);
+          if (this.collectionName !== `${member}_edges` || args[1]?.sort?._id !== 1 || hit) return cursor;
+          hit = true;
+          const toArray = cursor.toArray;
+          cursor.toArray = async function late(...rest) {
+            await elapse(delayMs, 'simulated latency: the first page of edges arrives after the read\'s deadline');
+            return toArray.apply(this, rest);
+          };
+          return cursor;
+        };
+        return { restore() { proto().find = real.find; } };
+      }
+      /**
+       * Every count of the cut view's edges and links fails with the store's deadline once the read has begun its lines (the revision's counts,
+       * which come before the first page of edges, are the store's own): the count of the lines the read did not reach is the one that fails.
+       */
+      function failingLineCountsOnceLinesAreRead() {
+        const real = { find: proto().find, countDocuments: proto().countDocuments };
+        let armed = false;
+        proto().find = function observed(...args) {
+          if (/^gcrev-cut-[cd]_edges$/.test(this.collectionName) && args[1]?.sort?._id === 1) armed = true;
+          return real.find.apply(this, args);
+        };
+        proto().countDocuments = function observed(...args) {
+          if (armed && /^gcrev-cut-[cd]_(edges|links)$/.test(this.collectionName)) return Promise.reject(expired());
+          return real.countDocuments.apply(this, args);
+        };
+        return { restore() { proto().find = real.find; proto().countDocuments = real.countDocuments; } };
+      }
       const NO_KINDS_PAST_ENTITIES = [{ shown: 5, total: 5 }, { shown: 0, total: 5 }, { shown: 0, total: 3 }, { shown: 0, total: 1 }];
       const ENTITIES_AND_FIRST_FACTS = [{ shown: 5, total: 5 }, { shown: 2, total: 5 }, { shown: 0, total: 3 }, { shown: 0, total: 1 }];
 
@@ -735,6 +773,63 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
           assert.deepEqual(answer.cut.records, { shown: 5, total: 14, byKind: NO_KINDS_PAST_ENTITIES });
           assert.deepEqual(answer.cut.edges, { shown: 0, total: 0 }, 'no line was counted, and none is claimed');
         } finally { counts.restore(); slow.restore(); }
+      });
+
+      const ALL_RECORDS = { shown: 14, total: 14, byKind: [{ shown: 5, total: 5 }, { shown: 5, total: 5 }, { shown: 3, total: 3 }, { shown: 1, total: 1 }] };
+
+      // Fix round 9, N1: a read the line ceiling stopped, its final count stopped by the store, was a 503 and no cloud.
+      it('a read the line ceiling stopped whose count of the lines left expires answers 200 with a cut, never a 503', async () => {
+        mods.cloud.setGraphCloudCeilingsForTest({ edges: 2 });
+        const counts = failingLineCountsOnceLinesAreRead();
+        try {
+          const r = await readView('kinds=all');
+          assert.equal(r.status, 200, `a cut answer, not a refusal: ${r.status} ${r.text.slice(0, 300)}`);
+          assert.deepEqual(r.body.cut.records, ALL_RECORDS, 'every record was read');
+          assert.equal(r.body.cut.edges.shown, 2, 'the lines the ceiling allowed');
+        } finally { counts.restore(); mods.cloud.setGraphCloudCeilingsForTest(undefined); }
+      });
+
+      // Fix round 9, H2: the deadline passes while the lines are read: what the pages before read is shown, the rest is the cut's.
+      it('a deadline that passes while the edges are read answers 200 with a cut: the lines it read, the lines it did not reach counted', async () => {
+        mods.cloud.setGraphCloudDeadlinesForTest({ readMs: LOWERED_MS });
+        const slow = slowFirstEdges({ delayMs: SLOW_PAGE_MS });
+        try {
+          const r = await readView('kinds=all');
+          assert.equal(r.status, 200, `a cut answer, not a refusal: ${r.status} ${r.text.slice(0, 300)}`);
+          assert.deepEqual(r.body.cut?.records, ALL_RECORDS, 'every record was read: the cut is the lines\'');
+          assert.deepEqual(r.body.cut?.edges, { shown: 3, total: 8 }, 'the first member\'s three edges are shown; the other five lines are counted');
+        } finally { slow.restore(); mods.cloud.setGraphCloudDeadlinesForTest(undefined); }
+      });
+
+      // Fix round 9, N2: a read its deadline stopped read as the whole space when its counts could not say how much it left.
+      it('a read the deadline stopped answers a cut even when the count of the lines it did not reach expires, and the records are whole', async () => {
+        mods.cloud.setGraphCloudDeadlinesForTest({ readMs: LOWERED_MS });
+        const slow = slowFirstEdges({ delayMs: SLOW_PAGE_MS });
+        const counts = failingLineCountsOnceLinesAreRead();
+        try {
+          const r = await readView('kinds=all');
+          assert.equal(r.status, 200, `a cut answer, not a refusal: ${r.status} ${r.text.slice(0, 300)}`);
+          assert.ok(r.body.cut, 'a read the deadline stopped says it is a cut');
+          assert.deepEqual(r.body.cut.records, ALL_RECORDS);
+          assert.equal(r.body.cut.edges.shown, 3);
+        } finally { counts.restore(); slow.restore(); mods.cloud.setGraphCloudDeadlinesForTest(undefined); }
+      });
+
+      // Fix round 9, N3: a cut the load made was cached under the revision, and every reload kept it until a write.
+      it('a read the deadline stopped is answered no-store and with no revision tag; a read it did not stop keeps its tag', async () => {
+        mods.cloud.setGraphCloudDeadlinesForTest({ readMs: LOWERED_MS });
+        const slow = slowFirstEdges({ delayMs: SLOW_PAGE_MS });
+        try {
+          const r = await readView('kinds=all');
+          assert.equal(r.status, 200);
+          assert.equal(r.headers.get('cache-control'), 'no-store', 'a load-dependent cut is kept by no cache');
+          // the framework's own weak tag of the body, if any, is no revision: the revision's is quoted and strong
+          assert.ok(!/^"/.test(r.headers.get('etag') ?? ''), `and has no revision tag to revalidate against: ${r.headers.get('etag')}`);
+        } finally { slow.restore(); mods.cloud.setGraphCloudDeadlinesForTest(undefined); }
+        const whole = await readView('kinds=all');
+        assert.equal(whole.status, 200);
+        assert.equal(whole.headers.get('cache-control'), 'private, no-cache', 'a read the deadline did not stop is answered as it was');
+        assert.match(whole.headers.get('etag') ?? '', /^"/, 'with its revision tag');
       });
 
       // GUARD: passes on the base by design. A deadline that passes during the counts leaves no totals to say what a cut left out, so it is refused.
