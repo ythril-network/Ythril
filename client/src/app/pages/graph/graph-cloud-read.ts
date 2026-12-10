@@ -7,7 +7,10 @@
  * - An answer read in the old shape: every read opts in with `kinds=all`, so the server sends the records of every kind with their kind counts
  *   and a cut where it left some out; only that opt-in makes the server cut instead of refusing over its ceiling.
  * - Load all given up on before the server is done: it waits `ALL_WAIT_MS`, its own bound above the server's 60 s deadline for an `all=1`
- *   read, never the 30 s every other read gives up at (`WAIT_GIVE_UP_MS`).
+ *   read, never the 30 s every other read gives up at (`WAIT_GIVE_UP_MS`). The sums, held by
+ *   testing/standalone/a-client-wait-covers-the-graph-cloud-read.test.js: a read its deadline stops counts what it did not reach for up to
+ *   5 s more (`STOPPED_COUNT_MS`), so an `all=1` answer can take 60 + 5 = 65 s (Load all waits 90 s) and the default `kinds=all` read
+ *   10 + 5 = 15 s (the 30 s give-up).
  * - Two Load all reads at once, or a cloud lost to a failed one: a press while one waits asks nothing, and a refusal or a give-up says so in the
  *   notice (`failed`) and leaves the cloud that is drawn as it is.
  */
