@@ -394,6 +394,20 @@ describe('a cut cloud and Load all (C-F6, A-F2)', () => {
     expect(loadAllButton(whole), 'no Load all without a cut').toBeUndefined();
   });
 
+  // Drive 3 of bundle-443, V1: a cut cloud's counts chip read "250,000 of 250,000 records", the loaded records of the loaded records, so a laptop user
+  // saw nothing of the cut. The chip counts against the answer's totals, records and lines alike.
+  it('counts the shown records and lines of the cut\'s totals, not of the ones loaded', async () => {
+    const p = await cutPage();
+    const chip = (): string => el(p).querySelector('.cloud-counts')?.textContent?.trim() ?? '';
+    expect(chip(), 'the five loaded of the twelve records, the four loaded of the nine lines').toBe('5 of 12 records · 4 of 9 edges');
+    // a hidden kind is still counted against the total, not against what was loaded
+    setPill(p, kindButton(p, 'fact'), false);
+    expect(chip(), 'with the facts hidden: four of twelve, and their one line gone').toBe('4 of 12 records · 3 of 9 edges');
+    // and an uncut answer still counts of what it holds
+    const whole = await kindsPage();
+    expect(el(whole).querySelector('.cloud-counts')?.textContent?.trim()).toBe('5 of 5 records · 4 of 4 edges');
+  });
+
   // Review of 2026-12-09, M5 (Q-1101 doneWhen): where a kind was cut, the notice says that kind's shown and total, in the counts' wording.
   it('names each kind that was cut with how many of it were loaded, and leaves out a kind nothing of which was cut', async () => {
     const byKind = [{ shown: 2, total: 3 }, { shown: 1, total: 5 }, { shown: 1, total: 1 }, { shown: 1, total: 3 }];
