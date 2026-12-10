@@ -86,11 +86,17 @@ const profileRoot = process.env.BENCH_PROFILE_ROOT ?? os.tmpdir();
 let token = '';
 
 async function api(method, route, body) {
-  const r = await fetch(`${base}${route}`, {
-    method,
-    headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let r;
+  try {
+    r = await fetch(`${base}${route}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (e) {
+    // a bare "fetch failed" names no request: say which call found no instance
+    throw new Unmeasured(`${method} ${route}: no answer from ${base} (${e.cause?.message ?? e.message})`);
+  }
   const text = await r.text();
   let json = null;
   try { json = JSON.parse(text); } catch { /* a body that is not JSON is read as text */ }
@@ -130,7 +136,8 @@ async function ensureSpace(space, count, seed) {
 
 /** The y-flows export the cloud specs use: every record, then every edge between them. */
 async function seedYflows() {
-  const fixture = JSON.parse(readFileSync('client/src/app/core/graph-cloud/yflows-cloud.fixture.json', 'utf8'));
+  // beside the client specs that use it, found from this file and not from the working folder, so the bench runs from anywhere
+  const fixture = JSON.parse(readFileSync(new URL('../client/src/app/core/graph-cloud/yflows-cloud.fixture.json', import.meta.url), 'utf8'));
   const ids = new Array(fixture.ids.length);
   for (let start = 0; start < fixture.ids.length; start += BULK_BATCH) {
     const entities = fixture.names.slice(start, start + BULK_BATCH).map((name, k) => ({
