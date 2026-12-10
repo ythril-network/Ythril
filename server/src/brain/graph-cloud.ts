@@ -63,8 +63,8 @@
  *   (`MaxTimeMSExpired`) or the clock cut off is not, the lines are not read, and the totals are the counts taken before the first row.
  *   The lines the stopped read did not reach are counted under a short grace of their own ({@link STOPPED_COUNT_MS}); a count that runs
  *   out too leaves them out of the total, and so does the count of a read the line ceiling stopped late in its deadline: both answer the cut,
- *   never a refusal, and a read the deadline stopped is a cut even when its figures show none, and is kept under no revision
- *   ({@link cutByDeadline}). A deadline that passes during the counts leaves no total to say what was cut, so it is still
+ *   never a refusal, and a read the deadline stopped is a cut even when its figures show none; a cut the load decided either way is kept
+ *   under no revision ({@link cutByLoad}). A deadline that passes during the counts leaves no total to say what was cut, so it is still
  *   refused (the store's `MaxTimeMSExpired`, `503`).
  * - **A forced read that takes the instance down.** `all=1` raises the ceilings to {@link GRAPH_CLOUD_ALL_MAX_RECORDS} and
  *   {@link GRAPH_CLOUD_ALL_MAX_EDGES} under a longer deadline, bounds the names together ({@link GRAPH_CLOUD_ALL_MAX_NAME_CHARS}), and runs
@@ -465,7 +465,8 @@ export async function readGraphCloudKinds(space: string, members: readonly strin
   // A read the deadline stopped, or whose unread lines could not be counted, is a cut even when no figure shows one: it never reads as the whole space.
   const cutSomething = records.shown < records.total || linesFigures.shown < linesFigures.total || read.deadlinePassed || !counted;
   if (cutSomething) answer.cut = { records, edges: linesFigures };
-  if (read.deadlinePassed) stoppedByDeadline.add(answer);
+  // What the load decided (a deadline, or a count of the lines left that the store stopped) is kept by no cache (re-sweep C, F1).
+  if (read.deadlinePassed || !counted) madeByLoad.add(answer);
   if (cutSomething || all) {
     // One line per cut or forced read, for the operator: counts and time, never a name.
     log.info(`graph cloud: ${peerText(space)} ${all ? 'all=1 ' : ''}records ${records.shown} of ${records.total}, lines ${linesFigures.shown} of ${linesFigures.total}, ${Date.now() - startedAt} ms`);
@@ -696,15 +697,16 @@ async function countUnreadLines(read: KindsRead, readDrawable: number): Promise<
   }
 }
 
-/** The answers a read's deadline stopped, which the route reads (`cutByDeadline`) and the wire does not carry. */
-const stoppedByDeadline = new WeakSet<GraphCloud>();
+/** The answers whose cut the load decided, which the route reads (`cutByLoad`) and the wire does not carry. */
+const madeByLoad = new WeakSet<GraphCloud>();
 
 /**
- * Whether the deadline stopped the read that gave `cloud`: what it shows is what that moment's load let the store give, so the route keeps it
- * under no revision (a revision would have the next read of the same space answered `304` with this partial cloud until a write).
+ * Whether the load decided the cut of `cloud` (the deadline stopped the read, or the store stopped the count of the lines it did not reach): what it
+ * shows is what that moment's load let the store give, so the route keeps it under no revision (a revision would have the next read of the same
+ * space answered `304` with this partial cloud until a write).
  */
-export function cutByDeadline(cloud: GraphCloud): boolean {
-  return stoppedByDeadline.has(cloud);
+export function cutByLoad(cloud: GraphCloud): boolean {
+  return madeByLoad.has(cloud);
 }
 
 /** How many records of each kind are shown and how many there are, over the members. */

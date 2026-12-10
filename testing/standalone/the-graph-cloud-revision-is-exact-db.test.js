@@ -786,6 +786,10 @@ describe('the graph cloud revision is exact (Q-1070)', { skip }, () => {
           assert.equal(r.status, 200, `a cut answer, not a refusal: ${r.status} ${r.text.slice(0, 300)}`);
           assert.deepEqual(r.body.cut.records, ALL_RECORDS, 'every record was read');
           assert.equal(r.body.cut.edges.shown, 2, 'the lines the ceiling allowed');
+          // Re-sweep C, F1: the count the store stopped made this cut, so no cache keeps it as the space's revision.
+          assert.equal(r.headers.get('cache-control'), 'no-store', 'a cut the load made is kept by no cache');
+          // the framework's own weak tag of the body, if any, is no revision: the revision's is quoted and strong
+          assert.ok(!/^"/.test(r.headers.get('etag') ?? ''), `a cut the load made carries no revision tag: ${r.headers.get('etag')}`);
         } finally { counts.restore(); mods.cloud.setGraphCloudCeilingsForTest(undefined); }
       });
 
