@@ -35,7 +35,7 @@ export type { UcumTable };
  */
 export {
   labelDeclarationIssues, labelReadings, typeRelationIssues, typeClosure, effectiveTypeSchemas, inheritedFromOf, withRdfFixedDefinitions,
-  RDF_FIXED_LABELS,
+  RDF_FIXED_LABELS, RESERVED_EDGE_LABELS,
 } from '@ythril-network/schema/closure';
 export type { LabelDeclarationReason, TypeRelationReason } from '@ythril-network/schema/closure';
 

@@ -23,7 +23,11 @@ import { SpacesApi } from '../../core/spaces-api.service';
 import { SpaceSettingsState, emptyTypeSchemaState, typeSchemaFromState, typeStateFromSchema, type TypeSchemaState } from './space-settings-state.service';
 
 type DraftMap = Partial<Record<KnowledgeType, Record<string, TypeSchemaState>>>;
-interface Mount { kt: KnowledgeType; name: string; map: DraftMap; rdfOn?: boolean; lang?: Locale; refusal?: unknown[]; beforeTables?: (el: HTMLElement) => void }
+interface Mount {
+  kt: KnowledgeType; name: string; map: DraftMap; rdfOn?: boolean; lang?: Locale; refusal?: unknown[]; beforeTables?: (el: HTMLElement) => void;
+  /** The edge types the space's network layers declare. */
+  layerEdges?: Record<string, unknown>;
+}
 
 async function mount(o: Mount) {
   TestBed.resetTestingModule();
@@ -37,6 +41,7 @@ async function mount(o: Mount) {
   f.componentRef.setInput('typeMap', o.map);
   f.componentRef.setInput('rdfOn', o.rdfOn ?? false);
   f.componentRef.setInput('declarationRefusal', o.refusal ?? []);
+  if (o.layerEdges) f.componentRef.setInput('layerEdges', o.layerEdges);
   f.detectChanges();
   o.beforeTables?.(f.nativeElement as HTMLElement);
   // The tables load lazily; the editor asks for them itself, and waiting on the same single load lets the spec see them arrive.
@@ -102,8 +107,10 @@ describe('the edge pane: checks at the ends, one reading dropdown, a chain check
     const pane = m.q<HTMLElement>('[data-testid="edge-pane"]')!;
     expect(pane).toBeTruthy();
     const buttons = [...pane.querySelectorAll<HTMLButtonElement>('app-help-toggle button')];
-    expect(buttons.length).toBe(5);
-    expect(new Set(buttons.map(b => b.getAttribute('aria-label'))).size).toBe(5);
+    // Each explainer of the pane, the label hierarchy group's among them (S2).
+    expect(buttons.length).toBe(6);
+    expect(new Set(buttons.map(b => b.getAttribute('aria-label'))).size).toBe(6);
+    expect(pane.querySelectorAll('[data-testid="label-hierarchy"] app-help-toggle button').length, 'the label hierarchy group has one help toggle').toBe(1);
     for (const b of buttons) {
       const box = document.getElementById(b.getAttribute('aria-controls') ?? '');
       expect(b.getAttribute('aria-expanded')).toBe('false');
@@ -404,13 +411,24 @@ describe('the label hierarchy group of an edge label (Q-778)', () => {
   });
 
   it('"Also read as" names no other label for a label that reads only itself, or sits in a ring of the draft', async () => {
+    // The line is drawn only for a label that reads another, so each case is held against one that does (the same mount, the same tables): an
+    // absent line must mean "nothing to say", never "the tables did not load".
+    const lineOf = (m: { q: <T extends Element>(sel: string) => T | null }) => m.q<HTMLElement>('[data-testid="label-also-read-as"]');
+    const reads = await mount({ kt: 'edge', name: 'relatedTo', map: labelMap({ knows: { subLabelOf: ['relatedTo'] } }) });
+    groupOf(reads);
+    expect(lineOf(reads), 'the control: a label with a sub-label has the line').not.toBeNull();
+    expect(lineOf(reads)!.textContent).toContain('knows');
     const alone = await mount({ kt: 'edge', name: 'relatedTo', map: labelMap() });
     groupOf(alone);
-    const aloneText = alone.q<HTMLElement>('[data-testid="label-also-read-as"]')?.textContent ?? '';
-    for (const n of ['owns', 'holds', 'knows']) expect(aloneText, n).not.toContain(n);
+    expect(lineOf(alone), 'a label that reads only itself has no line').toBeNull();
     const ring = await mount({ kt: 'edge', name: 'owns', map: labelMap({ owns: { subLabelOf: ['holds'] }, holds: { subLabelOf: ['owns'] } }) });
     groupOf(ring);
-    expect(ring.q<HTMLElement>('[data-testid="label-also-read-as"]')?.textContent ?? '', 'a ring reads each label as itself').not.toContain('holds');
+    expect(lineOf(ring), 'a ring reads each label as itself: no line').toBeNull();
+    const beside = await mount({ kt: 'edge', name: 'relatedTo', map: labelMap({ knows: { subLabelOf: ['relatedTo'] }, owns: { subLabelOf: ['holds'] }, holds: { subLabelOf: ['owns'] } }) });
+    groupOf(beside);
+    const text = lineOf(beside)?.textContent ?? '';
+    expect(text, 'a ring beside the label does not hide what it reads').toContain('knows');
+    for (const n of ['owns', 'holds']) expect(text, `${n} sits in a ring and is read as itself only`).not.toContain(n);
   });
 
   it.each([...LOCALES])('%s: the group\'s words are its own keys, never the type hierarchy\'s, and are translated', async (lang) => {
@@ -433,6 +451,86 @@ describe('the label hierarchy group of an edge label (Q-778)', () => {
     expect(en['spaces.schema.labelHierarchy.subLabelOf']).toMatch(/sub-label of/i);
     expect(en['spaces.schema.labelHierarchy.equivalentLabel']).toMatch(/equivalent to/i);
     expect(en['spaces.schema.labelHierarchy.alsoReadAs']).toMatch(/also read as/i);
+  });
+});
+
+/**
+ * Q-778 (final review C1-C4, T2): the editor judges a label hierarchy as the save does, so a mark shown is a mark the save would give and a label
+ * the save accepts is none.
+ *
+ * ## What it prevents
+ *
+ * - C1: a server-written label (`supersedes`) offered as a parent and shown with no mark, then refused by the save.
+ * - C2: an own sub-label of a label only a network layer holds shown as a deleted label with a missing-label mark, though the save accepts it;
+ *   the "Also read as" line leaving the layer's label out.
+ * - C3: the words at the partner of a functional label telling the user to untick a box that label does not have.
+ * - C4: two marks at one field with the same reason (one per sub-label) keyed alike, so one is dropped or the list warns.
+ * - T2: a sub-label whose end is a subtype of the parent's end marked outside it, because the editor read the entity hierarchy only with RDF on.
+ */
+describe('the label hierarchy is judged as the save judges it (Q-778 final review)', () => {
+  const edgeMap = (labels: Record<string, Partial<TypeSchemaState>>, entity: Record<string, Partial<TypeSchemaState>> = {}): DraftMap => ({
+    entity: Object.fromEntries(Object.entries({ Person: {}, Place: {}, ...entity }).map(([k, v]) => [k, emptyTypeSchemaState(v)])),
+    edge: Object.fromEntries(Object.entries(labels).map(([k, v]) => [k, emptyTypeSchemaState(v)])),
+  });
+  const reasonsAt = (m: { el: HTMLElement }, field: string) => [...m.el.querySelectorAll(`[data-field="${field}"] .sch-msg[data-reason]`)].map(e => e.getAttribute('data-reason'));
+
+  it('C1: a server-written label is no part of a hierarchy: the draft is marked at the field, and it reads no sub-label', async () => {
+    const m = await mount({ kt: 'edge', name: 'owns', map: edgeMap({ supersedes: {}, owns: { subLabelOf: ['supersedes'] } }) });
+    expect(reasonsAt(m, 'subLabelOf')).toContain('fixed-in-hierarchy');
+    const parent = await mount({ kt: 'edge', name: 'supersedes', map: edgeMap({ supersedes: {}, owns: { subLabelOf: ['supersedes'] } }) });
+    expect(parent.q('[data-testid="label-also-read-as"]'), 'a server-written label is read as itself only').toBeNull();
+  });
+
+  it('C2: an own sub-label of a label only a layer holds is no deleted label and has no missing-label mark; the layer label is offered and read', async () => {
+    const map = edgeMap({ owns: { subLabelOf: ['remoteLabel'], equivalentLabel: ['otherRemote'] } });
+    const alone = await mount({ kt: 'edge', name: 'owns', map });
+    expect(alone.q('[data-field="subLabelOf"] .chip.is-stale'), 'the control: with no layer the label is a deleted one').not.toBeNull();
+    expect(reasonsAt(alone, 'subLabelOf'), 'the control: with no layer the label is missing').toContain('sub-label-missing');
+    const layered = await mount({ kt: 'edge', name: 'owns', map, layerEdges: { remoteLabel: {}, otherRemote: {}, spareRemote: {} } });
+    expect(layered.q('.chip.is-stale')).toBeNull();
+    expect(reasonsAt(layered, 'subLabelOf')).not.toContain('sub-label-missing');
+    const offered = [...layered.el.querySelectorAll<HTMLOptionElement>('[data-testid="add-subLabelOf"] option')].map(o => o.value).filter(Boolean);
+    expect(offered, 'a label only a layer holds is offered').toContain('spareRemote');
+    expect(layered.q<HTMLElement>('[data-testid="label-also-read-as"]')?.textContent ?? '', 'the layer\'s equivalent is read with this label').toContain('otherRemote');
+  });
+
+  it('C2: a label of the draft outranks the layer\'s of the same name', async () => {
+    const m = await mount({ kt: 'edge', name: 'owns', map: edgeMap({ owns: { subLabelOf: ['remoteLabel'] }, remoteLabel: { functional: true } }),
+      layerEdges: { remoteLabel: {} } });
+    expect(reasonsAt(m, 'subLabelOf'), 'the draft\'s own definition (functional) is the one judged').toContain('functional-hierarchy');
+  });
+
+  it.each([...LOCALES])('%s, C3: at the partner of a functional label the words name the other label\'s check, and the functional label shows its own', async (lang) => {
+    const dict = dictionary(lang);
+    const map = edgeMap({ knows: { equivalentLabel: ['owns'] }, owns: { functional: true } });
+    const partner = await mount({ kt: 'edge', name: 'knows', map, lang });
+    const msg = partner.q<HTMLElement>('[data-field="equivalentLabel"] .sch-msg[data-reason="functional-hierarchy"]');
+    expect(msg, 'no mark at the partner').not.toBeNull();
+    expect(msg!.textContent!.trim()).toBe(fill(dict['spaces.schema.refusal.label.functional-hierarchy-partner']!, { name: 'owns' }));
+    const functional = await mount({ kt: 'edge', name: 'owns', map, lang });
+    expect(reasonsAt(functional, 'functional'), 'the functional label shows the mark at its own check').toContain('functional-hierarchy');
+    expect(functional.q('[data-field="equivalentLabel"] .sch-msg[data-reason="functional-hierarchy"]'), 'no partner words where the box is').toBeNull();
+  });
+
+  it('C4: two sub-labels of one functional label give two marks at its check, both shown, with no duplicate-key warning', async () => {
+    const seen: string[] = [];
+    const spies = (['warn', 'error'] as const).map(k => { const orig = console[k]; console[k] = (...a: unknown[]) => { seen.push(a.map(String).join(' ')); }; return () => { console[k] = orig; }; });
+    try {
+      const m = await mount({ kt: 'edge', name: 'owns', map: edgeMap({ owns: { functional: true }, a: { subLabelOf: ['owns'] }, b: { subLabelOf: ['owns'] } }) });
+      const shown = [...m.el.querySelectorAll('[data-field="functional"] .sch-msg[data-reason="functional-hierarchy"]')].map(e => e.textContent!.trim());
+      expect(shown.length, 'one mark per sub-label').toBe(2);
+      expect(new Set(shown).size, 'each names its own sub-label').toBe(2);
+    } finally { spies.forEach(restore => restore()); }
+    expect(seen.filter(s => /NG0955|duplicate/i.test(s)), 'a duplicate track key').toEqual([]);
+  });
+
+  it('T2: an end that is a subtype of the parent\'s end is no mark, with RDF off; an end that is no subtype is one', async () => {
+    const entity = { Animal: {}, Cat: { subTypeOf: ['Animal'] }, Rock: {} };
+    const label = (from: string) => ({ relatedTo: { endpoints: { from: ['Animal'], to: ['Person'] } }, owns: { subLabelOf: ['relatedTo'], endpoints: { from: [from], to: ['Person'] } } });
+    const subtype = await mount({ kt: 'edge', name: 'owns', map: edgeMap(label('Cat'), entity), rdfOn: false });
+    expect(reasonsAt(subtype, 'subLabelOf'), 'a subtype of the parent\'s end').not.toContain('endpoints-outside-parent');
+    const outside = await mount({ kt: 'edge', name: 'owns', map: edgeMap(label('Rock'), entity), rdfOn: false });
+    expect(reasonsAt(outside, 'subLabelOf'), 'the control: an end outside the parent\'s').toContain('endpoints-outside-parent');
   });
 });
 

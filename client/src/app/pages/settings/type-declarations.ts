@@ -11,11 +11,34 @@
 import type { KnowledgeType, PropertySchema } from '../../core/api.types';
 import type { CompanionRules } from '../../core/companion-rules.service';
 import type { DeclarationMark } from '../../core/declaration-refusal-words';
+import type { SchemaLayersView } from '../../core/schema-api.service';
 import { typeSchemaFromState, type TypeSchemaState } from './space-settings-state.service';
 
 /** The tables the editor judges a draft by: the lazy module's declaration half. */
 export type DeclarationTables = Pick<CompanionRules,
-  'labelDeclarationIssues' | 'labelReadings' | 'typeRelationIssues' | 'typeClosure' | 'effectiveTypeSchemas' | 'inheritedFromOf' | 'withRdfFixedDefinitions'>;
+  'labelDeclarationIssues' | 'labelReadings' | 'typeRelationIssues' | 'typeClosure' | 'effectiveTypeSchemas' | 'inheritedFromOf' | 'withRdfFixedDefinitions'
+  | 'RESERVED_EDGE_LABELS'>;
+
+/** The edge types the space's network layers declare, by label (Q-778): what a draft's sub-labels may join besides the draft's own labels. */
+export type LayerEdges = Readonly<Record<string, unknown>>;
+
+/** No layer's labels: the editor of a space in no network. */
+export const NO_LAYER_EDGES: LayerEdges = Object.freeze({});
+
+/**
+ * The edge types the layers of `view` declare, laid as the server lays them (`layerEdgeTypesOf`): the lowest precedence first, so the layer first in
+ * `view.layers` wins a label two layers declare. A label of the draft outranks these in the judgement (the save judges the own map over them).
+ */
+export function layerEdgesOf(view: SchemaLayersView | null): LayerEdges {
+  if (!view || view.layers.length === 0) return NO_LAYER_EDGES;
+  const out = new Map<string, unknown>();
+  for (const layer of [...view.layers].reverse()) {
+    const typeSchemas = layer.meta?.['typeSchemas'];
+    const edge = typeof typeSchemas === 'object' && typeSchemas !== null ? (typeSchemas as Record<string, unknown>)['edge'] : undefined;
+    if (typeof edge === 'object' && edge !== null) for (const [label, def] of Object.entries(edge)) out.set(label, def);
+  }
+  return Object.fromEntries(out);
+}
 
 /** The staged type definitions of every kind, as the settings state holds them. */
 export type DraftMap = Partial<Record<KnowledgeType, Record<string, TypeSchemaState>>>;
@@ -40,11 +63,11 @@ function wireOf(map: DraftMap): WireMap {
  * fixed labels, as the save does); for any other kind, its relations judged over every kind. Empty while RDF is off for a non-edge type:
  * the relations mean nothing then, and the pane shows none of them.
  */
-export function draftMarks(t: DeclarationTables, map: DraftMap, rdfOn: boolean, kt: KnowledgeType, name: string): DeclarationMark[] {
+export function draftMarks(t: DeclarationTables, map: DraftMap, rdfOn: boolean, kt: KnowledgeType, name: string, layerEdges: LayerEdges = NO_LAYER_EDGES): DeclarationMark[] {
   const wire = wireOf(map);
   if (kt === 'edge') {
-    const { edges, entityAncestorsOf } = labelsAsSaved(t, wire, rdfOn);
-    return t.labelDeclarationIssues(edges, new Set(), entityAncestorsOf)
+    const { edges, entityAncestorsOf } = labelsAsSaved(t, wire, rdfOn, layerEdges);
+    return t.labelDeclarationIssues(edges, t.RESERVED_EDGE_LABELS, entityAncestorsOf)
       .filter(i => i.label === name)
       .map(i => ({ kind: 'edge', type: i.label, field: i.field, reason: i.reason, ...(i.name ? { other: i.name } : {}) }));
   }
@@ -59,18 +82,21 @@ export function draftMarks(t: DeclarationTables, map: DraftMap, rdfOn: boolean, 
  * as the save folds them, without `label` itself, in its order. Empty for a label that reads only itself; a contradicting declaration (a ring)
  * is ignored there, as at every read, so the line never names what the server would not read.
  */
-export function labelAlsoReadAs(t: DeclarationTables, map: DraftMap, rdfOn: boolean, label: string): readonly string[] {
-  const { edges, entityAncestorsOf } = labelsAsSaved(t, wireOf(map), rdfOn);
-  return t.labelReadings(edges, new Set(), entityAncestorsOf).readingOf(label).filter(n => n !== label);
+export function labelAlsoReadAs(t: DeclarationTables, map: DraftMap, rdfOn: boolean, label: string, layerEdges: LayerEdges = NO_LAYER_EDGES): readonly string[] {
+  const { edges, entityAncestorsOf } = labelsAsSaved(t, wireOf(map), rdfOn, layerEdges);
+  return t.labelReadings(edges, t.RESERVED_EDGE_LABELS, entityAncestorsOf).readingOf(label).filter(n => n !== label);
 }
 
 /**
- * The draft's edge labels as a save judges them: RDF on adds the fixed labels, and a sub-label's end types are judged with the entity
- * types' own hierarchy (`endpoints-outside-parent` accepts a subtype of a parent's end type), so the editor marks no end the save keeps.
+ * The draft's edge labels as a save judges them: the network layers' labels under the draft's own (a sub-label of a label only a layer declares
+ * is no missing label, Q-778 A7), RDF on adds the fixed labels, and a sub-label's end types are judged with the entity types' own hierarchy, read
+ * as RDF on reads it whatever the switch says (`endpoints-outside-parent` accepts a subtype of a parent's end type), so the editor marks no end the
+ * save keeps. The reserved labels are the package's own list, which the save hands the same table.
  */
-function labelsAsSaved(t: DeclarationTables, wire: WireMap, rdfOn: boolean) {
-  const meta = t.withRdfFixedDefinitions({ rdf: { enabled: rdfOn }, typeSchemas: wire as FixedDefinitionsIn['typeSchemas'] });
-  const closure = t.typeClosure(meta.typeSchemas as Readonly<Record<string, unknown>> | undefined, rdfOn);
+function labelsAsSaved(t: DeclarationTables, wire: WireMap, rdfOn: boolean, layerEdges: LayerEdges) {
+  const laid = { ...wire, edge: { ...layerEdges, ...wire['edge'] } } as WireMap;
+  const meta = t.withRdfFixedDefinitions({ rdf: { enabled: rdfOn }, typeSchemas: laid as FixedDefinitionsIn['typeSchemas'] });
+  const closure = t.typeClosure(meta.typeSchemas as Readonly<Record<string, unknown>> | undefined, true);
   return { edges: meta.typeSchemas?.edge, entityAncestorsOf: (type: string) => closure.ancestorsOf('entity', type) };
 }
 
@@ -80,11 +106,15 @@ function labelsAsSaved(t: DeclarationTables, wire: WireMap, rdfOn: boolean) {
  * review F4). Each field, reason and other type once.
  */
 export function typeMarks(t: DeclarationTables | null | undefined, map: DraftMap, rdfOn: boolean, kt: KnowledgeType, name: string,
-  refusal: readonly DeclarationMark[], editedAfter: readonly DeclarationMark[] | null): DeclarationMark[] {
-  const live = t ? draftMarks(t, map, rdfOn, kt, name) : [];
+  refusal: readonly DeclarationMark[], editedAfter: readonly DeclarationMark[] | null, layerEdges: LayerEdges = NO_LAYER_EDGES): DeclarationMark[] {
+  const live = t ? draftMarks(t, map, rdfOn, kt, name, layerEdges) : [];
   const refused = refusal === editedAfter ? [] : refusal.filter(m => m.kind === kt && m.type === name);
   const seen = new Set<string>();
-  return [...live, ...refused].filter(m => { const k = `${m.field}\u0000${m.reason}\u0000${m.other ?? ''}`; return !seen.has(k) && !!seen.add(k); });
+  const own = kt === 'edge' ? map.edge?.[name] : undefined;
+  const hasEndCheck = own?.functional === true || own?.inverseFunctional === true;
+  return [...live, ...refused].filter(m => { const k = `${m.field}\u0000${m.reason}\u0000${m.other ?? ''}`; return !seen.has(k) && !!seen.add(k); })
+    // An equivalent partner of a functional label has no "at most one" box to untick: its words send the user to the other label's (C3).
+    .map((m): DeclarationMark => (m.kind === 'edge' && m.field === 'equivalentLabel' && m.reason === 'functional-hierarchy' && !hasEndCheck ? { ...m, partner: true } : m));
 }
 
 /** One source a type inherits from, and what it gives: the properties it holds that the type does not declare, and its rules. */

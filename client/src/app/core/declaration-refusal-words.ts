@@ -68,7 +68,12 @@ export interface DeclarationMark {
   readonly field: string;
   readonly reason: string;
   readonly other?: string;
+  /** The mark is at the partner of a functional label, an `equivalentLabel` field of a label that has no such check of its own: its words name the other label's. */
+  readonly partner?: true;
 }
+
+/** The words of a `functional-hierarchy` mark at an `equivalentLabel` field of a label that is not itself functional: the check to untick is the other label's. */
+const FUNCTIONAL_PARTNER_KEY = 'spaces.schema.refusal.label.functional-hierarchy-partner';
 
 /** The fields an edge-label declaration is made in (`LabelDeclarationIssue['field']`); a relation on an edge type (`edge-scoped`) is none. */
 const LABEL_FIELDS: ReadonlySet<string> = new Set(['inverseOf', 'symmetric', 'transitive', 'inverseFunctional', 'functional', ...LABEL_HIERARCHY_FIELDS]);
@@ -106,7 +111,7 @@ export function declarationMarksOf(causes: unknown): DeclarationMark[] {
 export function fieldIssueText(translate: Translate, m: DeclarationMark): string {
   if (isLabelMark(m)) {
     return hasKey(LABEL_REASON_KEYS, m.reason)
-      ? translate(LABEL_REASON_KEYS[m.reason], { label: m.type, name: m.other || translate('rdf.refusal.typeRelation.word.anotherType') })
+      ? translate(m.partner && m.reason === 'functional-hierarchy' ? FUNCTIONAL_PARTNER_KEY : LABEL_REASON_KEYS[m.reason], { label: m.type, name: m.other || translate('rdf.refusal.typeRelation.word.anotherType') })
       : translate('spaces.schema.refusedUnknownReason');
   }
   if (!hasKey(REASON_KEYS, m.reason)) return translate('spaces.schema.refusedUnknownReason');
