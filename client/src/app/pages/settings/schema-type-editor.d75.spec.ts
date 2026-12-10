@@ -295,3 +295,156 @@ describe('load, work every control, save: every D-75 field is kept', () => {
     expect(typeSchemaFromState('entity', map.entity!['Cat']!)).toEqual(wire);
   });
 });
+
+/**
+ * Q-778 (design i, A10): the edge label's declarations gain a group "Label hierarchy" after the reading group, with two chip pickers
+ * (`subLabelOf`: sub-label of, `equivalentLabel`: equivalent to) offering the OTHER edge labels, and a read-only "Also read as" line from the
+ * hierarchy's reading. Its words are keys of its own (`spaces.schema.labelHierarchy.*`), never the type hierarchy's.
+ *
+ * ## What it prevents
+ *
+ * - A label hierarchy declarable only through the API (the editor had no control for it).
+ * - A picker offering the label itself, a name already picked, or a type of another kind; a stale target dropped rather than kept and marked.
+ * - The type hierarchy's words ("Type hierarchy", "Is a kind of") shown over a label picker, in any locale.
+ * - A removed chip that leaves the keyboard on the page (lens L4.2), as the type pickers hand the focus back.
+ */
+describe('the label hierarchy group of an edge label (Q-778)', () => {
+  const FIELDS = ['subLabelOf', 'equivalentLabel'] as const;
+  const labelMap = (over: Record<string, Partial<TypeSchemaState>> = {}): DraftMap => edges({
+    relatedTo: {}, owns: {}, holds: {}, knows: {}, ...over,
+  });
+  const groupOf = (m: { q: <T extends Element>(sel: string) => T | null }) => {
+    const group = m.q<HTMLElement>('[data-testid="label-hierarchy"]');
+    expect(group, 'no group named for the label hierarchy').not.toBeNull();
+    return group!;
+  };
+
+  it('shows the group after the reading group, with both pickers, on an edge label and on no other kind', async () => {
+    const m = await mount({ kt: 'edge', name: 'owns', map: labelMap() });
+    const group = groupOf(m);
+    for (const f of FIELDS) expect(group.querySelector(`[data-field="${f}"] [data-testid="add-${f}"]`), f).not.toBeNull();
+    const reading = m.q<HTMLElement>('[data-testid="edge-reading"]')!;
+    expect(reading.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING, 'the group comes after the reading group').toBeTruthy();
+    const ent = await mount({ kt: 'entity', name: 'Person', map: labelMap(), rdfOn: true });
+    expect(ent.q('[data-testid="label-hierarchy"]')).toBeNull();
+    for (const f of FIELDS) expect(ent.q(`[data-field="${f}"]`), f).toBeNull();
+  });
+
+  it('the group is shown with RDF off too: a label hierarchy acts at traversal, which is no RDF read', async () => {
+    const m = await mount({ kt: 'edge', name: 'owns', map: labelMap(), rdfOn: false });
+    groupOf(m);
+  });
+
+  it('each picker offers the other edge labels only, sorted, never the label itself, one already picked, or an entity type', async () => {
+    const map = labelMap({ owns: { subLabelOf: ['relatedTo'], equivalentLabel: ['holds'] } });
+    const m = await mount({ kt: 'edge', name: 'owns', map });
+    const offered = (f: string) => [...m.el.querySelectorAll<HTMLOptionElement>(`[data-testid="add-${f}"] option`)].map(o => o.value).filter(Boolean);
+    expect(offered('subLabelOf')).toEqual(['holds', 'knows']);
+    expect(offered('equivalentLabel')).toEqual(['knows', 'relatedTo']);
+    for (const f of FIELDS) expect(offered(f), `${f} offers an entity type`).not.toContain('Person');
+  });
+
+  it('choosing a label writes subLabelOf, and equivalentLabel, into the edited schema, once each; removing a chip takes it out', async () => {
+    const map = labelMap();
+    const m = await mount({ kt: 'edge', name: 'owns', map });
+    m.change('[data-testid="add-subLabelOf"]', 'relatedTo');
+    m.change('[data-testid="add-equivalentLabel"]', 'holds');
+    m.change('[data-testid="add-subLabelOf"]', 'knows');
+    const st = map.edge!['owns'] as unknown as { subLabelOf?: string[]; equivalentLabel?: string[] };
+    expect(st.subLabelOf).toEqual(['relatedTo', 'knows']);
+    expect(st.equivalentLabel).toEqual(['holds']);
+    expect(typeSchemaFromState('edge', map.edge!['owns']!)).toEqual({ subLabelOf: ['relatedTo', 'knows'], equivalentLabel: ['holds'] });
+    m.q<HTMLButtonElement>('[data-field="subLabelOf"] .chip[data-name="relatedTo"] .chip-rm')!.click();
+    m.f.detectChanges();
+    expect(st.subLabelOf).toEqual(['knows']);
+    m.q<HTMLButtonElement>('[data-field="subLabelOf"] .chip[data-name="knows"] .chip-rm')!.click();
+    m.f.detectChanges();
+    expect(typeSchemaFromState('edge', map.edge!['owns']!), 'an emptied list is not sent').toEqual({ equivalentLabel: ['holds'] });
+  });
+
+  it('a target the space no longer declares stays in its list, marked as stale, and is not offered', async () => {
+    const m = await mount({ kt: 'edge', name: 'owns', map: labelMap({ owns: { subLabelOf: ['gone'] } }) });
+    expect(m.q('[data-field="subLabelOf"] .chip.is-stale')?.textContent).toContain('gone');
+    const offered = [...m.el.querySelectorAll<HTMLOptionElement>('[data-testid="add-subLabelOf"] option')].map(o => o.value);
+    expect(offered).not.toContain('gone');
+  });
+
+  it('a removed chip hands the focus to its picker, in both fields (lens L4.2)', async () => {
+    for (const f of FIELDS) {
+      const m = await mount({ kt: 'edge', name: 'owns', map: labelMap({ owns: { [f]: ['holds'] } }) });
+      m.q<HTMLButtonElement>(`[data-field="${f}"] .chip[data-name="holds"] .chip-rm`)!.click();
+      m.f.detectChanges();
+      expect(document.activeElement?.getAttribute('data-testid'), f).toBe(`add-${f}`);
+      document.body.innerHTML = '';
+    }
+  });
+
+  it('a refused mark at either field shows there, tied to its picker by aria-describedby', async () => {
+    const at = (field: string, reason: string, other: string) => ({ kind: 'edge', type: 'owns', field, reason, other });
+    const m = await mount({ kt: 'edge', name: 'owns', map: labelMap({ owns: { subLabelOf: ['relatedTo'], equivalentLabel: ['holds'] } }),
+      refusal: [at('subLabelOf', 'sub-label-cycle', 'relatedTo'), at('equivalentLabel', 'equivalent-reads-differently', 'holds')] });
+    for (const [f, reason] of [['subLabelOf', 'sub-label-cycle'], ['equivalentLabel', 'equivalent-reads-differently']]) {
+      const msg = m.q<HTMLElement>(`[data-field="${f}"] .sch-msg[data-reason="${reason}"]`);
+      expect(msg, `${f} ${reason}`).not.toBeNull();
+      expect(msg!.id).toBeTruthy();
+      expect(m.q(`[aria-describedby~="${msg!.id}"]`), `no control names the mark at ${f}`).not.toBeNull();
+    }
+  });
+
+  it('"Also read as" lists the labels the hierarchy reads with this one, without the label itself, and is read-only', async () => {
+    const map = labelMap({ owns: { subLabelOf: ['relatedTo'] }, holds: { subLabelOf: ['owns'] }, knows: { equivalentLabel: ['relatedTo'] } });
+    const m = await mount({ kt: 'edge', name: 'relatedTo', map });
+    groupOf(m);
+    const line = m.q<HTMLElement>('[data-testid="label-also-read-as"]');
+    expect(line, 'no line for a label with sub-labels and an equivalent').not.toBeNull();
+    const text = line!.textContent!;
+    for (const n of ['holds', 'knows', 'owns']) expect(text, n).toContain(n);
+    expect(text, 'the label itself is not "also" read').not.toContain('relatedTo');
+    expect(line!.querySelectorAll('input, select, textarea, button').length).toBe(0);
+  });
+
+  it('"Also read as" names no other label for a label that reads only itself, or sits in a ring of the draft', async () => {
+    const alone = await mount({ kt: 'edge', name: 'relatedTo', map: labelMap() });
+    groupOf(alone);
+    const aloneText = alone.q<HTMLElement>('[data-testid="label-also-read-as"]')?.textContent ?? '';
+    for (const n of ['owns', 'holds', 'knows']) expect(aloneText, n).not.toContain(n);
+    const ring = await mount({ kt: 'edge', name: 'owns', map: labelMap({ owns: { subLabelOf: ['holds'] }, holds: { subLabelOf: ['owns'] } }) });
+    groupOf(ring);
+    expect(ring.q<HTMLElement>('[data-testid="label-also-read-as"]')?.textContent ?? '', 'a ring reads each label as itself').not.toContain('holds');
+  });
+
+  it.each([...LOCALES])('%s: the group\'s words are its own keys, never the type hierarchy\'s, and are translated', async (lang) => {
+    const dict = dictionary(lang);
+    const own = Object.keys(dictionary('en')).filter(k => k.startsWith('spaces.schema.labelHierarchy.'));
+    expect(own.length, 'no keys of the group\'s own').toBeGreaterThanOrEqual(4);
+    for (const k of own) expect(dict[k]?.trim(), `${lang} ${k}`).toBeTruthy();
+    const m = await mount({ kt: 'edge', name: 'owns', map: labelMap({ owns: { subLabelOf: ['relatedTo'] } }), lang });
+    const text = groupOf(m).textContent!;
+    for (const k of ['spaces.schema.hierarchy.title', 'spaces.schema.hierarchy.subTypeOf', 'spaces.schema.hierarchy.equivalentTo', 'spaces.schema.hierarchy.disjointWith', 'spaces.schema.hierarchy.add']) {
+      expect(text, `${lang}: the type hierarchy's ${k} shown in the label group`).not.toContain(dict[k]!);
+    }
+    expect(text).toContain(dict['spaces.schema.labelHierarchy.title']!);
+    expect(text).not.toMatch(/\bRDF\b/);
+  });
+
+  it('en: the group is titled "Label hierarchy" and its pickers say "sub-label of" and "equivalent to"', () => {
+    const en = dictionary('en');
+    expect(en['spaces.schema.labelHierarchy.title']).toBe('Label hierarchy');
+    expect(en['spaces.schema.labelHierarchy.subLabelOf']).toMatch(/sub-label of/i);
+    expect(en['spaces.schema.labelHierarchy.equivalentLabel']).toMatch(/equivalent to/i);
+    expect(en['spaces.schema.labelHierarchy.alsoReadAs']).toMatch(/also read as/i);
+  });
+});
+
+describe('load, work the label hierarchy pickers, save: both fields are kept (Q-778)', () => {
+  it('an edge label with a sub-label parent and an equivalent', async () => {
+    const wire = { subLabelOf: ['relatedTo'], equivalentLabel: ['holds'], inverseOf: 'ownedBy' };
+    const map: DraftMap = { entity: { Person: emptyTypeSchemaState() },
+      edge: { owns: typeStateFromSchema(wire), relatedTo: emptyTypeSchemaState(), holds: emptyTypeSchemaState(), knows: emptyTypeSchemaState() } };
+    const m = await mount({ kt: 'edge', name: 'owns', map });
+    m.change('[data-testid="add-subLabelOf"]', 'knows');
+    m.q<HTMLButtonElement>('[data-field="subLabelOf"] .chip[data-name="knows"] .chip-rm')!.click();
+    m.f.detectChanges();
+    expect(typeSchemaFromState('edge', map.edge!['owns']!)).toEqual(wire);
+  });
+});

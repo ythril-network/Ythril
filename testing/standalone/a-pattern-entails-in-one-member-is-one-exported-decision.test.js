@@ -18,11 +18,14 @@
  * - an unbound predicate entails (the spelled labels are read from the other end), and so does one in a member whose schema has no spelling but a related type;
  * - `rdf:type` of a related type entails, of an unrelated one it does not, and with an unbound object it does (the ancestors of each type statement);
  * - a plain label, an unrelated type and a predicate that is no address entail nothing, and so does an unbound predicate in a member with nothing to entail;
- * - a pattern a member entails nothing of is read as it is: the source hands the inner source's own rows (the plan's `entails`, which is this decision).
+ * - a pattern a member entails nothing of is read as it is: the source hands the inner source's own rows (the plan's `entails`, which is this decision);
+ * - a label with a sub-label, a parent (`subLabelOf`) or an equivalent (`equivalentLabel`) entails, by any member of the relation, and so does an
+ *   unbound predicate in a member that declares one (Q-778; ENGINE's contract: the star path asks this and never computes a label closure).
  *
  * ## Seen red
  *
  * Expected on 72eba4bc0: `patternEntails` is not exported.
+ * Expected on 3794ee33b (the hierarchy rows): no code reads `subLabelOf` or `equivalentLabel`, so each label of a hierarchy entails nothing.
  *
  * Run: node --test testing/standalone/a-pattern-entails-in-one-member-is-one-exported-decision.test.js   (after the schema and server builds)
  */
@@ -48,6 +51,17 @@ const RICH = metaOf({
 const PLAIN = metaOf({ edge: { likes: {} }, entity: { animal: {}, plant: {} } });
 /** A schema with a related type and no spelled label. */
 const TYPES_ONLY = metaOf({ entity: { animal: {}, cat: { subTypeOf: ['animal'] } } });
+/**
+ * A label hierarchy (Q-778, design f; ENGINE's contract: the star path asks `patternEntails` per pattern and never computes a label closure):
+ * `relatedTo` has the sub-label `owns` (which has the sub-label `holds`), `knows` the equivalent `acquaintedWith`, and `likes` is related to none.
+ */
+const HIERARCHY = metaOf({
+  edge: {
+    relatedTo: {}, owns: { subLabelOf: ['relatedTo'] }, holds: { subLabelOf: ['owns'] },
+    knows: {}, acquaintedWith: { equivalentLabel: ['knows'] }, likes: {},
+  },
+  entity: { animal: {} },
+});
 const member = (meta) => ({ space: 'entails', meta, fingerprint: 'fp', files: false });
 const label = (l) => namedNode(`${BASE}vocab/edge/${l}`);
 const cls = (t) => namedNode(`${BASE}vocab/entity/${t}`);
@@ -82,6 +96,15 @@ describe('patternEntails is the one decision of whether a pattern entails anythi
     ['rdf:type of a type related to none', RICH, [ANY, RDF_TYPE, cls('plant')], false],
     ['rdf:type of a type that is no address', RICH, [ANY, RDF_TYPE, literal('animal')], false],
     ['a predicate that is no address', RICH, [rec('a'), literal('p'), rec('b')], false],
+    // Q-778: the label hierarchy. Every label of a declared relation entails, by whichever end of the relation it is asked (the parent, the
+    // middle, the sub-label, either equivalent), whatever the ends; a label of none does not.
+    ['a label with a sub-label (the parent reads the sub-label\'s rows)', HIERARCHY, [rec('a'), label('relatedTo'), rec('b')], true],
+    ['a label with a sub-label and a parent (the middle of a chain)', HIERARCHY, [ANY, label('owns'), ANY], true],
+    ['a label with a parent (the sub-label states its parent\'s statement too: superOf)', HIERARCHY, [rec('a'), label('holds'), ANY], true],
+    ['a label with an equivalent, by the label', HIERARCHY, [ANY, label('knows'), rec('b')], true],
+    ['a label with an equivalent, by the equivalent', HIERARCHY, [rec('a'), label('acquaintedWith'), ANY], true],
+    ['a label related to none, in a member whose other labels have a hierarchy', HIERARCHY, [rec('a'), label('likes'), rec('b')], false],
+    ['an unbound predicate in a member whose labels have a hierarchy', HIERARCHY, [rec('a'), ANY, ANY], true],
     ['an unbound predicate in a member with nothing to entail', PLAIN, [rec('a'), ANY, ANY], false],
     ['rdf:type with an unbound object, in a member with no related type', PLAIN, [rec('a'), RDF_TYPE, ANY], false],
   ];

@@ -119,6 +119,14 @@ describe('the class table is total over the zod shapes a version text holds', ()
     }
   });
 
+  // Q-778 (design i): a label hierarchy moves what a traversal and a SPARQL pattern under the label read, so both fields are classed structural
+  // by their own row, never by the fallback for a key the table does not know.
+  it('subLabelOf and equivalentLabel have their own row, structural', () => {
+    const table = need(diff, 'SCHEMA_DIFF_CLASSES');
+    assert.equal(table.type.subLabelOf, 'structural', 'subLabelOf has no structural row of its own');
+    assert.equal(table.type.equivalentLabel, 'structural', 'equivalentLabel has no structural row of its own');
+  });
+
   it('a key a table does not know is structural, so a key added without a class is shown, never hidden', () => {
     const keyClass = need(diff, 'keyClass');
     assert.equal(keyClass('type.propertySchemas.*', 'aKeyNoReleaseHasYet'), 'structural');
@@ -141,6 +149,22 @@ describe('the per-type diff', () => {
     assert.equal(d.types.find(t => t.type === 'B'), undefined, 'B did not change and is listed');
     const s = typesDifferingUnder(from, to, 'structural');
     assert.ok(differs(s, 'entity', 'A') && !differs(s, 'entity', 'B'));
+  });
+
+  it('a label hierarchy added to an edge label changes that label structurally, at the field\'s place, and leaves the others out', () => {
+    const typesDifferingUnder = need(diff, 'typesDifferingUnder');
+    const schemaVersionDiff = need(diff, 'schemaVersionDiff');
+    for (const field of ['subLabelOf', 'equivalentLabel']) {
+      const edges = (def) => ({ typeSchemas: { edge: { relatedTo: {}, owns: def } } });
+      const from = textOf(edges({})), to = textOf(edges({ [field]: ['relatedTo'] }));
+      const d = schemaVersionDiff(from, to);
+      const row = d.types.find(t => t.kind === 'edge' && t.type === 'owns');
+      assert.ok(row?.changes.some(c => c.class === 'structural' && String(c.place).includes(field)), `${field}: no structural change at its place: ${JSON.stringify(d)}`);
+      assert.equal(d.types.find(t => t.type === 'relatedTo'), undefined, `${field}: relatedTo did not change and is listed`);
+      assert.deepEqual(d.unread, [], `${field}: the field was not read: ${JSON.stringify(d.unread)}`);
+      const s = typesDifferingUnder(from, to, 'structural');
+      assert.ok(differs(s, 'edge', 'owns') && !differs(s, 'edge', 'relatedTo'), `${field}: ${JSON.stringify([...s.kinds])}`);
+    }
   });
 
   it('a description, a rule message, a merge function and a retention change are not structural; each is in `any`', () => {

@@ -63,6 +63,9 @@ const TYPE_FIELDS = {
   subTypeOf: { class: 'reported', sample: ['Parent'] },
   equivalentTo: { class: 'reported', sample: ['Twin'] },
   disjointWith: { class: 'reported', sample: ['Other'] },
+  // Q-778: an edge label's place in the label hierarchy. No property of a record either: reported, as the type hierarchy is.
+  subLabelOf: { class: 'reported', sample: ['relatedTo'], kind: 'edge' },
+  equivalentLabel: { class: 'reported', sample: ['knows'], kind: 'edge' },
 };
 
 /** A property's fields, each with the property it sits on. All are translated: as the member type, or as documentation. */

@@ -20,7 +20,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { read, Q, N, I, LIST, INT, ex } from './_schema-from-rdf-doors.mjs';
+import { read, Q, N, I, LIST, INT, ex, VOCAB } from './_schema-from-rdf-doors.mjs';
 
 const A = ex('Person');
 const B = ex('Agent');
@@ -34,8 +34,10 @@ const TERMS = [
   ['owl:AsymmetricProperty', [Q(ex('knows'), 'rdf:type', 'owl:AsymmetricProperty')]],
   ['owl:ReflexiveProperty', [Q(ex('knows'), 'rdf:type', 'owl:ReflexiveProperty')]],
   ['owl:IrreflexiveProperty', [Q(ex('knows'), 'rdf:type', 'owl:IrreflexiveProperty')]],
-  ['rdfs:subPropertyOf', [Q(ex('knows'), 'rdfs:subPropertyOf', ex('likes'))]],
-  ['owl:equivalentProperty', [Q(ex('knows'), 'owl:equivalentProperty', ex('likes'))]],
+  // Q-778 (design h, A8): between two edge labels the file or the space declares, these two are taken (below); to a target that is no edge
+  // label (an undeclared address, a datatype property) they stay outside the mapping, named by the label reader.
+  ['rdfs:subPropertyOf', [Q(ex('knows'), 'rdfs:subPropertyOf', ex('related'))]],
+  ['owl:equivalentProperty', [Q(ex('name'), 'rdf:type', 'owl:DatatypeProperty'), Q(ex('knows'), 'owl:equivalentProperty', ex('name'))]],
   ['owl:propertyDisjointWith', [Q(ex('knows'), 'owl:propertyDisjointWith', ex('likes'))]],
   ['owl:propertyChainAxiom', [Q(ex('knows'), 'owl:propertyChainAxiom', LIST(I(ex('likes')), I(ex('likes'))))]],
   ['owl:hasKey', [Q(A, 'owl:hasKey', LIST(I(ex('knows'))))]],
@@ -77,6 +79,40 @@ describe('an OWL or RDFS term outside the D-75 term set', () => {
       assert.ok(answer.typeSchemas.edge?.knows, `${term}: knows was not taken`);
     }
   });
+
+  // Q-778 (design h, A8): rdfs:subPropertyOf and owl:equivalentProperty are in the mapping now, but only between edge labels: one between two
+  // labels the file declares, or to a label the space already holds, is taken as the label's field; the not-taken rows above stay named.
+  const HIERARCHY = [
+    ['rdfs:subPropertyOf', 'subLabelOf'],
+    ['owl:equivalentProperty', 'equivalentLabel'],
+  ];
+  for (const [term, field] of HIERARCHY) {
+    it(`${term} between two labels the file declares is taken as ${field}, and nothing is left unnamed`, () => {
+      const answer = read([...base, Q(ex('knows'), term, ex('likes'))], { from: ['declared'] });
+      assert.deepEqual(answer.refusals, []);
+      assert.deepEqual(answer.typeSchemas.edge?.knows?.[field], ['likes'], `knows.${field}: ${JSON.stringify(answer.typeSchemas.edge)}`);
+      assert.ok(answer.taken.some(t => t.constraint === term && t.field === field), `${term} is not listed as taken`);
+      assert.deepEqual(answer.notTaken.filter(n => n.constraint === term), [], `${term} between two declared labels is still named not taken`);
+      assert.equal(answer.counts.outside, 0);
+    });
+
+    it(`${term} to a label the space holds is taken as ${field} (expand)`, () => {
+      // The space's own vocabulary addresses, so the stored label is found by its address with no `iri` of its own.
+      const own = (name) => `${VOCAB}edge/${name}`;
+      const file = [Q(own('knows'), 'rdf:type', 'owl:ObjectProperty'), Q(own('knows'), term, own('likes'))];
+      const stored = { edge: { likes: {} } };
+      const answer = read(file, { from: ['declared'], mode: 'expand', stored });
+      assert.deepEqual(answer.refusals, []);
+      assert.deepEqual(answer.typeSchemas.edge?.knows?.[field], ['likes'], `knows.${field}: ${JSON.stringify(answer.typeSchemas.edge)}`);
+    });
+
+    it(`${term} to an address that is no edge label of the file or the space is named, not taken`, () => {
+      const answer = read([...base, Q(ex('knows'), term, ex('nowhere'))], { from: ['declared'] });
+      assert.deepEqual(answer.refusals, []);
+      assert.equal(answer.typeSchemas.edge?.knows?.[field], undefined, `a target that is no label was taken as ${field}`);
+      assert.ok(answer.notTaken.some(n => n.constraint === term), `${term} to no label is not named`);
+    });
+  }
 
   // R3 (fix round 1): the sweep names a term OUTSIDE b1. A statement of a b1 predicate (rdfs:label, rdfs:comment, owl:sameAs, ...) about no
   // class or property the reader takes (an individual's, as a data file carries them) is no term outside b1: it is not named with that text.

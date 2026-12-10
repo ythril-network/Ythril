@@ -39,6 +39,15 @@ const MAPS = [
   ['a name two labels claim', { parentOf: { inverseOf: 'childOf' }, fatherOf: { inverseOf: 'childOf' } }, ['claimed-twice', 'claimed-twice']],
   ['a cardinality on an inverse name', { owns: { inverseOf: 'ownedBy' }, ownedBy: { functional: true } }, ['functional-on-inverse-name']],
   ['an inverse that is symmetric too', { knows: { inverseOf: 'known', symmetric: true } }, ['inverse-and-symmetric']],
+  // Q-778 (A6): each reason of a label hierarchy is a cause by its id, as every other label reason is.
+  ['a sub-label of itself', { selfish: { subLabelOf: ['selfish'] } }, ['sub-label-self']],
+  ['a sub-label of no label', { orphan: { subLabelOf: ['nowhere'] } }, ['sub-label-missing']],
+  ['a ring of sub-labels', { ringA: { subLabelOf: ['ringB'] }, ringB: { subLabelOf: ['ringA'] } }, ['sub-label-cycle', 'sub-label-cycle']],
+  ['a sub-label of a functional label', { spouseOf: { functional: true }, partner: { subLabelOf: ['spouseOf'] } }, ['functional-hierarchy', 'functional-hierarchy']],
+  ['an equivalent of sameAs', { mirrors: { equivalentLabel: ['sameAs'] } }, ['fixed-in-hierarchy']],
+  ['an equivalent that reads differently', { knows: { transitive: true }, within: { equivalentLabel: ['knows'] } }, ['equivalent-reads-differently']],
+  ['a sub-label with an endpoint outside the parent\'s', { locatedIn: { endpoints: { from: ['Person'], to: ['Place'] } },
+    livesIn: { subLabelOf: ['locatedIn'], endpoints: { from: ['Pet'], to: ['Place'] } } }, ['endpoints-outside-parent']],
 ];
 
 describe('the refusal of label declarations carries the code and the causes', () => {
@@ -54,6 +63,12 @@ describe('the refusal of label declarations carries the code and the causes', ()
       assert.equal('issues' in refusal, false, 'a schema refusal carries `issues`, which the client reads as zod issues');
     });
   }
+
+  it('a hierarchy cause names its field and the label it names as `other`', () => {
+    const refusal = schema.typeSchemasRefusal({ edge: { orphan: { equivalentLabel: ['nowhere'] } } }, { library: [], rdf: OFF });
+    assert.equal(refusal?.code, CODE, `no label code: ${refusal?.message}`);
+    assert.deepEqual(refusal.causes.labels, [{ label: 'orphan', field: 'equivalentLabel', reason: 'sub-label-missing', other: 'nowhere' }]);
+  });
 
   it('the name a cause names is `other`, and the sentence stays the server\'s', () => {
     const refusal = schema.typeSchemasRefusal({ edge: MAPS[0][1] }, { library: [], rdf: OFF });

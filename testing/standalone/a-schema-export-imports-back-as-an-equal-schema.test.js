@@ -56,6 +56,11 @@ const FULL = (() => {
     part_of: { inverseOf: 'has_part', transitive: true },
     friend_of: { symmetric: true, endpoints: { from: ['person'], to: ['person'] } },
   });
+  // Q-778: an edge label's hierarchy, both fields: a sub-label of a plain label, and an equivalent of that sub-label.
+  Object.assign(meta.typeSchemas.edge, {
+    holds: { subLabelOf: ['owns'] },
+    keeps: { equivalentLabel: ['holds'] },
+  });
   // Q-770: a record type's relations, all three, one with two targets (written back in code-unit order).
   meta.typeSchemas.entity.robot.subTypeOf = ['gadget'];
   meta.typeSchemas.entity.individual = { equivalentTo: ['person'] };
@@ -67,7 +72,9 @@ const FULL = (() => {
  * The fields OWL states and no shape does: an edge label's reading (Q-765: `owl:inverseOf`, `owl:SymmetricProperty`, `owl:TransitiveProperty`)
  * and a record type's relations (Q-770: `rdfs:subClassOf`, `owl:equivalentClass`, `owl:disjointWith`).
  */
-const OWL_ONLY_LABEL_FIELDS = ['inverseOf', 'symmetric', 'transitive', 'inverseFunctional', 'subTypeOf', 'equivalentTo', 'disjointWith'];
+const OWL_ONLY_LABEL_FIELDS = ['inverseOf', 'symmetric', 'transitive', 'inverseFunctional', 'subTypeOf', 'equivalentTo', 'disjointWith',
+  // Q-778: an edge label's hierarchy (`rdfs:subPropertyOf`, `owl:equivalentProperty`).
+  'subLabelOf', 'equivalentLabel'];
 /** The schema a read from the shapes alone gives: `types` without what only the OWL axioms carry. */
 const withoutOwlOnly = (types) => Object.fromEntries(Object.entries(types).map(([name, def]) => [name, Object.fromEntries(Object.entries(def).filter(([field]) => !OWL_ONLY_LABEL_FIELDS.includes(field)))]));
 const shapesOnly = (typeSchemas) => Object.fromEntries(Object.entries(typeSchemas).map(([kind, types]) => [kind, withoutOwlOnly(types)]));
@@ -99,9 +106,9 @@ describe('a schema this product exports reads back as an equal schema', () => {
   it('an edge label\'s inverse name, symmetric and transitive come back from the OWL axioms alone, and from no shape', () => {
     const fromAxioms = read(exported(FULL), { from: ['declared'] });
     assert.deepEqual(fromAxioms.refusals, []);
-    for (const label of ['owns', 'manages', 'part_of', 'friend_of']) {
+    for (const label of ['owns', 'manages', 'part_of', 'friend_of', 'holds', 'keeps']) {
       for (const field of OWL_ONLY_LABEL_FIELDS) {
-        assert.equal(fromAxioms.typeSchemas.edge[label]?.[field], FULL.typeSchemas.edge[label][field], `${label}.${field} from the OWL axioms`);
+        assert.deepEqual(fromAxioms.typeSchemas.edge[label]?.[field], FULL.typeSchemas.edge[label][field], `${label}.${field} from the OWL axioms`);
       }
     }
     const fromShapes = read(exported(FULL), { from: ['shacl'] });
@@ -252,6 +259,9 @@ describe('OWL alone reads back what OWL carries', () => {
         manages: { inverseOf: 'managedBy', inverseFunctional: true },
         part_of: { inverseOf: 'has_part', transitive: true },
         friend_of: { symmetric: true },
+        // Q-778: the hierarchy is OWL's own terms, so OWL alone carries it.
+        holds: { subLabelOf: ['owns'] },
+        keeps: { equivalentLabel: ['holds'] },
       },
     });
   });

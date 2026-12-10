@@ -29,6 +29,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { VOCAB, read, Q } from './_schema-from-rdf-doors.mjs';
+import { labelDeclarationReasons } from './_label-declaration-reasons.mjs';
 
 const internal = await import('../../schema/dist/internal.js');
 
@@ -37,6 +38,8 @@ const label = (name) => `${VOCAB}edge/${name}`;
 /** Statements declaring `name` an object property with the given kinds (`owl:SymmetricProperty`, ...). */
 const property = (name, ...kinds) => [Q(label(name), 'rdf:type', 'owl:ObjectProperty'), ...kinds.map(k => Q(label(name), 'rdf:type', `owl:${k}`))];
 const inverse = (name, other) => Q(label(name), 'owl:inverseOf', label(other));
+const subProperty = (name, parent) => Q(label(name), 'rdfs:subPropertyOf', label(parent));
+const equivalent = (name, other) => Q(label(name), 'owl:equivalentProperty', label(other));
 
 /**
  * `statements`: the file. `raw`: the edge map the statements state taken one for one (what the table is asked of). `reasons`: what the table finds in it.
@@ -94,11 +97,59 @@ const ROWS = [
     statements: [...property('owns'), inverse('owns', 'ownedBy'), ...property('ownedBy', 'InverseFunctionalProperty')],
     raw: { owns: { inverseOf: 'ownedBy' }, ownedBy: { inverseFunctional: true } },
     edge: { owns: { inverseOf: 'ownedBy' } }, named: [['rdf:type', 'owl:InverseFunctionalProperty', 'inverse-name']] },
+  // Q-778 (design h, A7): the hierarchy statements, between two labels the file declares, in every pairing the table refuses. A `why` of null
+  // is any reason; `edge: undefined` with `namedOneOf` is a row whose plan settles that the import is not refused and leaves no issue, but
+  // not which of the two statements goes: one of them is named.
+  { name: 'a sub-property of itself', reasons: ['sub-label-self'],
+    statements: [...property('selfish'), subProperty('selfish', 'selfish')],
+    raw: { selfish: { subLabelOf: ['selfish'] } },
+    edge: { selfish: {} }, named: [['rdfs:subPropertyOf', undefined, null]] },
+  { name: 'a ring of sub-properties', reasons: ['sub-label-cycle', 'sub-label-cycle'],
+    statements: [...property('ringA'), ...property('ringB'), subProperty('ringA', 'ringB'), subProperty('ringB', 'ringA')],
+    raw: { ringA: { subLabelOf: ['ringB'] }, ringB: { subLabelOf: ['ringA'] } },
+    edge: { ringA: {}, ringB: {} }, named: [['rdfs:subPropertyOf', undefined, null]] },
+  { name: 'a sub-property of a functional property', reasons: ['functional-hierarchy', 'functional-hierarchy'],
+    statements: [...property('spouseOf', 'FunctionalProperty'), ...property('partner'), subProperty('partner', 'spouseOf')],
+    raw: { spouseOf: { functional: true }, partner: { subLabelOf: ['spouseOf'] } },
+    edge: undefined, namedOneOf: [['rdfs:subPropertyOf', undefined], ['rdf:type', 'owl:FunctionalProperty']] },
+  { name: 'an equivalent of an inverse-functional property', reasons: ['functional-hierarchy', 'functional-hierarchy'],
+    statements: [...property('employerOf', 'InverseFunctionalProperty'), ...property('hires'), equivalent('hires', 'employerOf')],
+    raw: { employerOf: { inverseFunctional: true }, hires: { equivalentLabel: ['employerOf'] } },
+    edge: undefined, namedOneOf: [['owl:equivalentProperty', undefined], ['rdf:type', 'owl:InverseFunctionalProperty']] },
+  { name: 'a sub-property of owl:sameAs', reasons: ['fixed-in-hierarchy'],
+    statements: [...property('mirrors'), Q(label('mirrors'), 'rdfs:subPropertyOf', 'owl:sameAs')],
+    raw: { mirrors: { subLabelOf: ['sameAs'] } },
+    edge: { mirrors: {} }, named: [['rdfs:subPropertyOf', undefined, null]] },
+  { name: 'an equivalent of a symmetric property that is not', reasons: ['equivalent-reads-differently'],
+    statements: [...property('knows', 'SymmetricProperty'), ...property('pal'), equivalent('pal', 'knows')],
+    raw: { knows: { symmetric: true }, pal: { equivalentLabel: ['knows'] } },
+    edge: undefined, namedOneOf: [['owl:equivalentProperty', undefined], ['rdf:type', 'owl:SymmetricProperty']] },
+  { name: 'an equivalent of a transitive property that is not', reasons: ['equivalent-reads-differently'],
+    statements: [...property('partOf', 'TransitiveProperty'), ...property('within'), equivalent('within', 'partOf')],
+    raw: { partOf: { transitive: true }, within: { equivalentLabel: ['partOf'] } },
+    edge: undefined, namedOneOf: [['owl:equivalentProperty', undefined], ['rdf:type', 'owl:TransitiveProperty']] },
 ];
+
+/**
+ * The reasons no OWL file can state, each with why (Q-778): every other member of `LabelDeclarationReason` has a row above, read from the
+ * package's own union, so a reason added with neither fails the gate below.
+ */
+const NOT_STATABLE = {
+  'unequal-endpoints': 'the endpoints come from shapes only, never from OWL statements',
+  'endpoints-outside-parent': 'the endpoints come from shapes only, never from OWL statements',
+  'sub-label-missing': 'A7: the pairing pass skips it; a target that is no edge label of the file or the space is named by the label reader itself (an-owl-term-outside-the-mapping-is-named-not-taken)',
+};
 
 const reasonsOf = (edge) => internal.labelDeclarationIssues(edge, RESERVED).map(i => i.reason).sort();
 
 describe('every pairing the label table refuses that an OWL file can state is imported', () => {
+  it('every LabelDeclarationReason has a row here or is named as one no OWL file can state, and every row\'s reason is one', () => {
+    const declared = labelDeclarationReasons();
+    const given = new Set(ROWS.flatMap(r => r.reasons));
+    assert.deepEqual(declared.filter(r => !given.has(r) && !Object.hasOwn(NOT_STATABLE, r)), [], 'a reason has neither a pairing row nor a why');
+    assert.deepEqual([...given, ...Object.keys(NOT_STATABLE)].filter(r => !declared.includes(r)).sort(), [], 'a row or a why names a reason LabelDeclarationReason does not declare');
+  });
+
   it('the rows are refusing shapes: the table finds exactly each row\'s reasons in the unmapped schema', () => {
     for (const row of ROWS) assert.deepEqual(reasonsOf(row.raw), [...row.reasons].sort(), `${row.name}: the row is no refusing shape`);
   });
@@ -107,11 +158,15 @@ describe('every pairing the label table refuses that an OWL file can state is im
     it(`${row.name}: no refusal, the row's edge map, no issue left, and what was dropped is named`, () => {
       const answer = read(row.statements, { from: ['declared'] });
       assert.deepEqual(answer.refusals, [], `${row.name}: the import is refused`);
-      assert.deepEqual(answer.typeSchemas.edge, row.edge);
+      if (row.edge !== undefined) assert.deepEqual(answer.typeSchemas.edge, row.edge);
       assert.deepEqual(reasonsOf(answer.typeSchemas.edge), [], `${row.name}: the import hands on a schema the save door refuses`);
-      for (const [constraint, object, why = 'no-field'] of row.named) {
-        assert.ok(answer.notTaken.some(n => n.constraint === constraint && (object === undefined || n.object === object) && n.why === why),
+      for (const [constraint, object, why = 'no-field'] of row.named ?? []) {
+        assert.ok(answer.notTaken.some(n => n.constraint === constraint && (object === undefined || n.object === object) && (why === null || n.why === why)),
           `${row.name}: no statement ${constraint}${object ? ` ${object}` : ''} is named not taken`);
+      }
+      if (row.namedOneOf) {
+        assert.ok(row.namedOneOf.some(([constraint, object]) => answer.notTaken.some(n => n.constraint === constraint && (object === undefined || n.object === object))),
+          `${row.name}: neither statement of the pairing is named not taken`);
       }
       assert.equal(answer.counts.statements, answer.counts.taken + answer.counts.notTaken + answer.counts.outside, `${row.name}: a statement is neither taken nor named`);
     });

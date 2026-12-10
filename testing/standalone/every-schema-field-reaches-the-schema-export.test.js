@@ -96,6 +96,9 @@ const TYPE_SAMPLES = {
   subTypeOf: { value: ['parent'], kinds: ['entity', 'fact', 'chrono'] },
   equivalentTo: { value: ['twin'], kinds: ['entity', 'fact', 'chrono'] },
   disjointWith: { value: ['other'], kinds: ['entity', 'fact', 'chrono'] },
+  // Q-778 (design h): an edge label's hierarchy, `rdfs:subPropertyOf` and `owl:equivalentProperty` to the other label's property.
+  subLabelOf: { value: ['parent'], kinds: ['edge'] },
+  equivalentLabel: { value: ['twin'], kinds: ['edge'] },
   rules: { value: { named: { rule: 'true', message: 'always' } }, kinds: KINDS },
   iri: { value: 'http://schema.org/Thing', kinds: KINDS },
   renamedFrom: { value: ['oldName'], kinds: KINDS },
@@ -242,6 +245,7 @@ describe('a mapped type field reaches the terms its row names', () => {
     if (key === 'iri') continue;
     it(`type ${key}`, () => {
       const row = map().type[key];
+      assert.ok(row, `type.${key} has no row in SCHEMA_FIELD_EXPORT: the field does not reach the export`);
       const terms = namedTerms(row).filter(t => PREFIXED.test(t));
       assert.ok(terms.length > 0, `type.${key} names a term this test can count`);
       for (const term of terms) {
@@ -257,6 +261,16 @@ describe('a mapped type field reaches the terms its row names', () => {
     const edge = graphOf(metaOf('edge', { iri: 'http://schema.org/knows' })).quads;
     assert.ok(edge.some(q => q.predicate.value === termIri('sh:targetSubjectsOf') && q.object.value === 'http://schema.org/knows'));
     assert.ok(![...entity, ...edge].some(q => q.subject.kind === 'iri' && q.subject.value.startsWith('http://schema.org/')), 'an outside term is never the subject of a statement');
+  });
+
+  // Q-778 (design h): the hierarchy fields name exactly the OWL terms, written from the label's property to the other label's.
+  it('subLabelOf and equivalentLabel are written as rdfs:subPropertyOf and owl:equivalentProperty between the two labels\' properties', () => {
+    for (const [field, term] of [['subLabelOf', 'rdfs:subPropertyOf'], ['equivalentLabel', 'owl:equivalentProperty']]) {
+      assert.deepEqual(map().type[field]?.owl, [term], `SCHEMA_FIELD_EXPORT.type.${field}`);
+      const meta = { rdf: { enabled: true, base: BASE, vocab: VOCAB, baseEpoch: 0 }, typeSchemas: { edge: { child: { [field]: ['other'] }, other: {} } } };
+      const stated = graphOf(meta).quads.filter(q => q.predicate.value === termIri(term)).map(q => `${q.subject.value} ${q.object.value}`);
+      assert.deepEqual(stated, [`${VOCAB}edge/child ${VOCAB}edge/other`], `${field}: ${term} is not written between the two labels`);
+    }
   });
 
   it('every type field of the schema has a fixture here', () => {
