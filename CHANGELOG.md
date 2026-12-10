@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | A token with four admin data rungs and no space administration, minted since 5.0, stays without it after a restart; one already promoted keeps what it has | Remove `spaceAdmin` from a token that should not have it |
 | A sync read needs `knowledge` or `files` read (`merkle` both) | Grant them to hand-made sync tokens |
 | Compose: ollama and whisper start after one-shot `ollama-models`/`whisper-models` fetched their models; the first `up` waits for the download | List other models in `OLLAMA_PULL_MODELS`/`WHISPER_PULL_MODELS`, then `docker compose up ollama-models` |
-| Compose: whisper now uses the `ythril-whisper-models` volume; its first start copies the models of `ythril-whisper-cache` | None; remove `ythril-whisper-cache` after the upgrade if you like |
+| Compose: whisper uses the `ythril-whisper-models` volume; its first start copies the models of `ythril-whisper-cache` | None; remove `ythril-whisper-cache` after the upgrade if you like |
 | Webhooks with empty `events` get sync, member and vote events: `network`, no `spaceId`; a create or update naming an unknown space or network id, or one twice, is refused `400` (spaces were stored) | Read `group` first; send known ids |
 
 ### Added
@@ -188,7 +188,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Schema:** `older` is faster on a space with many stamped records, and for peer-bound tokens it and `sameAs` see only versions they may have; a pass past its deadline answers `503 schema_versions_busy`.
 - **Schema:** a record whose type field holds an array is matched by no type in `schemaVersion` filters and the History dialog; it is counted as unclassified.
 
-- **Schema:** the per-type files `schemas/<space>_<kind>_<type>.json` are no longer written; the housekeeping cycle removes the ones this instance wrote, locally and without a tombstone.
+- **Schema:** the per-type files `schemas/<space>_<kind>_<type>.json` are no longer written; housekeeping removes those this instance wrote, locally and without a tombstone.
 - **Schema:** after the upgrade, what schema-version reads need is prepared in the background; until a space has it, such a read answers `503 schema_index_building`.
 - **Schema:** `schema_update` and `PATCH` say a named type is replaced whole: send the complete type as `space_meta` returned it. The MCP door has no `If-Match`; read `space_meta` after the write.
 - **Schema:** the bulk dismissal (`POST /api/spaces/:id/schema-convert/items/dismiss`, MCP `dismiss_unconverted_shown`) answers `400 unconverted_bad_status` to a `status` other than `open`: it dismisses open items only.
@@ -202,7 +202,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Embeddings:** the embed sweep and the suppression sweep read the three suppression tiers through one classification; no answer changes.
 - **Recall:** on a collection of 1 000 records or more, a query word held by 1 000 or more of them no longer ranks the text search; a recall there answers in milliseconds, not seconds; a query of only such words ranks by meaning alone, and only its first 16 distinct words count.
 - **Recall:** the collection, projection and parent-file steps of a recall result live in their own module; no answer changes.
-- **API:** a store failure on `POST /api/<tool>` and on MCP now reads `Error: ` before its sentence, as every other tool error does; the structured body's `error` and other routes' sentences are unchanged.
+- **API:** a store failure on `POST /api/<tool>` and on MCP reads `Error: ` before its sentence, as every other tool error does; the structured body's `error` and other routes' sentences are unchanged.
 - **Ingest:** `ingest` (REST and MCP) limits each `extraction` list (sessions 1000, entities 5000, existing entities 5000, dated events 5000, claims 20000, edges 20000); past one is a 400 naming the list and limit, writing nothing.
 - **Metrics:** the sync tombstone metrics are declared in a module of their own; their names, labels and help texts are unchanged.
 - **Metrics:** the help text of `ythril_embedding_queue_depth` says it counts embedding calls in flight, not a backlog of jobs; its name and value are unchanged.
@@ -223,10 +223,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Testing:** every local preflight run records a `Preflight-Run` with each stage's time and outcome; `node scripts/test-times.mjs --preflight-trend` prints the stage times over runs.
 - **Testing:** the CI-run recorder lists main's runs without GitHub's `status=completed` filter and keeps the completed ones itself; a run that filter still lacked is found.
 - **Testing:** the local preflight runs only the test files a branch's changes reach (pure, client and, against a database of its own, at most 10 recorded minutes of database files), and every file when a change touches the dependencies, the test harness or a file it cannot place.
-- **Testing:** `--preflight-costs` writes `test-results/file-times-all.json`, the per-file times of every CI test job on main (a rerun counts once), only when every job has times.
+- **Testing:** `--preflight-costs` also writes `test-results/file-times-all.json`, the per-file times of every CI test job on main (a rerun counts once), only when every job has times.
 - **Testing:** CI runs the pure standalone files as three jobs (`test:standalone:pure -- --shard=<k>/3`) and database files as six.
 - **Testing:** `--record-ci` records every attempt of a run and reads a run's artifact listing to its end; a record cut for size keeps every failed test's name and every file name, and says what it left out.
-- **Testing:** `--record-ci` records pull request runs of this repository's branches and Full runs, each record saying its kind (`runKind`); a fork's pull request is refused. Recorded times count only green full runs of pushes to main.
+- **Testing:** `--record-ci` also records pull request runs of this repository's branches and Full runs, each record saying its kind (`runKind`); a fork's pull request is refused. Recorded times count only green full runs of pushes to main.
 - **Testing:** a local preflight records the tests it ran, every failed test by name, as `Test-Run` records of kind `preflight` (only results that run wrote), kept and sent like its stage times; a recording problem never changes its verdict.
 - **Testing:** every `node --test` the standalone runner starts is time-bounded: a test or hook pending past 15 minutes fails, and a batch that never exits is ended and named.
 - **Testing:** the standalone harness no longer changes `setTimeout` after a close; it worked around the search-index check fixed below.
@@ -237,7 +237,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Testing:** the local preflight runs the standalone tests that read only tracked text before it builds anything, found from each test's imports; CI runs them first in its pure job, before the install, and each file still runs once.
 - **Testing:** the deleter audit gate builds its call-graph edges once (91 s down to 2 s), and the entry-module load gate runs as shard files and ends a module that never settles.
 - **Testing:** CI pulls the BuildKit image, the test database image and the test image's build, and every `npm ci`, through `scripts/retry-on-registry-failure.mjs`: a call the registry did not answer is run again, at most twice.
-- **Testing:** the stalled-read fixture reads again, up to four times, when a busy database answers its deadline-bound read with an interrupt or after the stall.
+- **Testing:** the stalled-read fixture reads again, up to four times, when a busy database answers its deadline-bound read with an interrupt or only after the stall.
 - **Testing:** the export round trip covers fork marks on facts, entities, edges and chrono entries and a file row's expiry and sync base, and a gate fails when a record interface leaves out a field the store keeps.
 - **Testing:** two flow-check probes (`tools/flow-checks`) answer whether an operator can export their data and whether each documented error message still exists in the source, not "cannot answer".
 - **Testing:** 17 more flow-check probes decide the docs, security, deployment, interface, architecture and licence lens checks from the code, not "cannot answer".
@@ -252,7 +252,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Docs:** added: the integration guide's Converting Records page and the upgrading note for members below 6.6.0; fixed: its examples of the storage-limit and incomplete space-delete errors quote the messages the server sends.
 - **Docs:** fixed: the guides name the space dialog's Danger Zone tab and its Do not embed records in this space switch as the app does, and the upgrading guide gains the 5.6.2 note.
 - **Docs:** fixed: the sync guide says the backfill after upgrading may take several calls, which seq the tombstone door refuses, what a refused document counts in, and which record kinds carry the suppression mark.
-- **Build:** the build stops with one line naming the package and `run npm ci` when the install differs from package-lock.json or lacks a package the build needs, not failing with misleading type errors.
+- **Build:** the build stops with one line naming the package and `run npm ci` when the install differs from package-lock.json or lacks a package the build needs, instead of failing with misleading type errors.
 - **Repository:** the contributor licence agreement, its signing workflow and the pull-request template are removed, and a standalone test fails if a guide, agreement or template for outside code returns.
 - **Media:** `ffmpeg` uses at most the container's CPUs (16 threads) and decodes audio once; a file it cannot decode fails its attempt, not completing as one guessed segment.
 - **Image:** the image no longer carries `onnxruntime-web`, the browser build of the ONNX runtime the server never loaded: `docker image inspect` reports 959.6 MB before and 939.1 MB after, and `/app/node_modules` falls from 658 MiB to 567 MiB. Embedding and media are unchanged.
@@ -268,7 +268,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Accessibility:** every icon-only button has a name a screen reader says, a list button names its item ("Remove tag urgent"), the chip removers work from the keyboard and pass the focus on, and the entity search and tag input results are options the arrow keys and Enter take.
 - **Embedding:** `?embedded=1` on a link that first lands on the sign-in page is kept through the sign-in, as the integration guide said; it was read only after the redirect had dropped it.
 - **Start-up:** the web app starts when the browser blocks site storage; reading the saved language threw before the first page.
-- **Data model:** an edge to a fact, chrono entry or file that exists no longer counts as dangling. The new `danglingByKind` splits the count by the kind of record that is gone, and the panel names it.
+- **Data model:** an edge to a fact, chrono entry or file that exists no longer counts as dangling. The new `danglingByKind` splits the count by the kind of record that is gone, and the panel names that kind.
 - **Tokens:** a peer token whose handshake expired unfinished is revoked at start and at the peer's next handshake, as 5.6.1 said.
 - **Recall:** finds a record you just saved at once, without `waitForEmbedding`; a failed or empty recall stops its text search, which ends at `maxTimeMS`.
 - **Audit:** a request to a brain route of a space called `files`, `facts`, `entities`, `edges` or `chrono` was recorded under another route's operation.
@@ -325,7 +325,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **Compose:** ollama and whisper run as a non-root user on a read-only root, read their models read-only, and sit on the internal `ythril-models` network with no internet; `docker compose up` builds the whisper image `ythril-whisper:0.1.0`. unstructured states its non-root user.
-- **Compose:** a model missing from the bundled ollama or whisper now names `OLLAMA_PULL_MODELS`/`WHISPER_PULL_MODELS` and the `docker compose up` that fetches it, in the error and the pipeline status.
+- **Compose:** a model missing from the bundled ollama or whisper names `OLLAMA_PULL_MODELS`/`WHISPER_PULL_MODELS` and the `docker compose up` that fetches it, in the error and the pipeline status.
 - **Checks:** the container check reads `00` and `0:0` as root and a compose `user:` over a Dockerfile `USER`; the image pin check resolves every Dockerfile base image.
 - **Sync:** a peer token reaches only the sync doors; every other route and MCP answer `403 peer_door`. The file door also needs a network carrying the space and, to upload, push rights here.
 - **Sync:** each sync read asks the area of its rows, `knowledge` or `files` (`merkle` both): `403 <area>_rung`.
