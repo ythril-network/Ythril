@@ -407,7 +407,7 @@ describe('the index barrier holds every acknowledged write in its answer and see
     ledger.applyingPositions(L, [{ pos: P, id: 'X', part: 'entities' }]).ended({ counter: 5, buildId: 'b' }, 0);
     const read = (part) => async () => ({ appliedPos: 0, writes: 5, buildId: 'b', positions: [{ part, pos: P }], rows: [{ part, pos: P, id: 'X', at: null }] });
     const tomb = await ledger.judgedAbove(L, read('tombstones'), r => r);
-    assert.equal(tomb.passed, false, 'the tombstone of X is no record row of X: nothing applied it, so the index at 6 still holds X and the answer would hold a deleted record');
+    assert.equal(tomb.passed, false, 'the tombstone of X is no record row of X: nothing applied it, so the index at 5 still holds X and the answer would hold a deleted record');
     const own = await ledger.judgedAbove(L, read('entities'), r => r);
     assert.equal(own.passed, true, 'the record row of X at P is the one this process applied at counter 5, at most W: it passes');
   });
