@@ -43,20 +43,32 @@ let mongo, lex, C;
 /**
  * Every profiled operation on `coll` while `fn` runs: `{ op, docsExamined, isCount }`. The profiler writes an operation's entry as the
  * operation ends, so the read waits until `settled(ops)` says the search's last operation is in.
+ *
+ * A profile that never settles is measured again, up to `tries` times, each try with its own `since` and its own `ops`, so no answer mixes
+ * two runs' operations: main run 48497440770 held two of a search's three word counts after 5 s, while the search sends all three
+ * (`lexical-search.ts`, `Promise.all`) and keeps no cache, so an entry the profiler did not write cost the run, not the search (cause
+ * unproven). `fn` is a read, so a second measurement is the same measurement; a search that really sends fewer operations fails every try,
+ * and the last try's message names what its profile held.
  */
-async function profiledDuring(coll, fn, settled) {
-  const since = new Date();
-  const value = await fn();
-  let ops = [];
-  await waitFor(async () => {
-    ops = (await mongo.getDb().collection('system.profile')
-      .find({ ns: `${mongo.getDb().databaseName}.${coll}`, ts: { $gte: since } }).toArray())
-      .map(o => ({ op: o.op, docsExamined: o.docsExamined ?? 0,
-        // A frequency probe is a counting command that carries a `$text` query; `estimatedDocumentCount` reads metadata and is none.
-        isCount: o.op === 'command' && JSON.stringify(o.command ?? {}).includes('"$text"') }));
-    return settled(ops);
-  }, 5_000, 20, () => `the profile of ${coll} holds ${JSON.stringify(ops)}, not the search's last operation`);
-  return { value, ops };
+async function profiledDuring(coll, fn, settled, tries = 3) {
+  for (let attempt = 1; ; attempt++) {
+    const since = new Date();
+    const value = await fn();
+    let ops = [];
+    try {
+      await waitFor(async () => {
+        ops = (await mongo.getDb().collection('system.profile')
+          .find({ ns: `${mongo.getDb().databaseName}.${coll}`, ts: { $gte: since } }).toArray())
+          .map(o => ({ op: o.op, docsExamined: o.docsExamined ?? 0,
+            // A frequency probe is a counting command that carries a `$text` query; `estimatedDocumentCount` reads metadata and is none.
+            isCount: o.op === 'command' && JSON.stringify(o.command ?? {}).includes('"$text"') }));
+        return settled(ops);
+      }, 5_000, 20, () => `the profile of ${coll} holds ${JSON.stringify(ops)}, not the search's last operation (try ${attempt} of ${tries})`);
+      return { value, ops };
+    } catch (err) {
+      if (attempt >= tries) throw err;
+    }
+  }
 }
 /** The search sent its `$text` find. */
 const findIn = (ops) => ops.some(o => o.op === 'query');
