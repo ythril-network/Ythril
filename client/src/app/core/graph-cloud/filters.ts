@@ -32,7 +32,6 @@ export interface CloudFilter {
 /** Nothing hidden. */
 export const NO_FILTER: CloudFilter = Object.freeze({ hiddenTypes: new Set<string>(), hiddenLabels: new Set<string>(), hiddenKinds: new Set<RecordKind>() });
 
-
 /** What a filter shows of one cloud. */
 export interface CloudVisibility {
   /** One per record: 1 shown, 0 hidden. */

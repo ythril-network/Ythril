@@ -4,8 +4,8 @@
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { EDGE_LINE, LINK_LINE, kindAt } from './cloud';
-import { ENTITY_KIND, RECORD_KINDS } from './record-kinds';
+import { EDGE_LINE, LINK_LINE, kindAt } from './graph-cloud/cloud';
+import { ENTITY_KIND, RECORD_KINDS } from './graph-cloud/record-kinds';
 
 describe('the kind of a record and a line of the cloud', () => {
   it('names the entity index of the kind list, and an edge line 0 and a link line 1, as the cloud stores them', () => {

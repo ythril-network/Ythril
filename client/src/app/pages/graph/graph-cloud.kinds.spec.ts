@@ -62,6 +62,8 @@ const WORDS = {
   'graph.cloud.cut.notice.other': 'Loaded {{shown}} of {{count}} records',
   'graph.cloud.cut.lines.one': 'Loaded {{shown}} of {{count}} line',
   'graph.cloud.cut.lines.other': 'Loaded {{shown}} of {{count}} lines',
+  'graph.cloud.cut.linesStopped.one': 'Loaded {{count}} line; the read stopped before it could count the rest',
+  'graph.cloud.cut.linesStopped.other': 'Loaded {{count}} lines; the read stopped before it could count the rest',
   'graph.cloud.cut.kind.one': '{{kind}}: {{shown}} of {{count}}',
   'graph.cloud.cut.kind.other': '{{kind}}: {{shown}} of {{count}}',
   'graph.cloud.cut.max': 'Load all shows at most {{limit}} records',
@@ -428,6 +430,16 @@ describe('a cut cloud and Load all (C-F6, A-F2)', () => {
     const text = noticeOf(p)?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
     expect(text, 'the cut lines, said').toContain('Loaded 4 of 9 lines');
     expect(text, 'not the whole records as if they were the cut').not.toContain('5 of 5 records');
+    expect(loadAllButton(p), 'Load all is still offered').toBeDefined();
+  });
+
+  // Fix round 10: a read its deadline stopped before it could count the lines it did not reach answers a total no larger than what it shows;
+  // "Loaded 3 of 3 lines" beside Load all read as whole.
+  it('says the read stopped, not "3 of 3 lines", when every record was loaded and the unread lines could not be counted', async () => {
+    const p = await cutPage({ records: { shown: 5, total: 5 }, edges: { shown: 3, total: 3 } });
+    const text = noticeOf(p)?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+    expect(text, 'the stop, said').toContain('Loaded 3 lines; the read stopped before it could count the rest');
+    expect(text, 'never a whole count').not.toContain('3 of 3');
     expect(loadAllButton(p), 'Load all is still offered').toBeDefined();
   });
 

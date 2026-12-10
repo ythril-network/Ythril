@@ -79,12 +79,17 @@ export class GraphCutNoticeComponent {
 
   /** The hard maximum in the page's number format, as the counts are said. */
   protected readonly limitText = computed(() => formatCount(this.active.language() || 'en', ALL_MAX_RECORDS));
-  /** The records' shown of total; when every record was loaded and only lines were cut, the lines' ("Loaded 4 of 9 lines"), so the notice always names what was cut. */
+  /**
+   * The records' shown of total; when every record was loaded and only lines were cut, the lines' ("Loaded 4 of 9 lines"), so the notice always
+   * names what was cut. A read its deadline stopped before it could count the lines it did not reach answers a total no larger than what it
+   * shows; "Loaded 3 of 3 lines" would read as whole, so that cut says the read stopped instead.
+   */
   protected readonly text = computed(() => {
     const { records, edges } = this.cut();
-    return records.shown < records.total
-      ? this.plural.text('graph.cloud.cut.notice', records.total, { shown: records.shown })
-      : this.plural.text('graph.cloud.cut.lines', edges.total, { shown: edges.shown });
+    if (records.shown < records.total) return this.plural.text('graph.cloud.cut.notice', records.total, { shown: records.shown });
+    return edges.shown < edges.total
+      ? this.plural.text('graph.cloud.cut.lines', edges.total, { shown: edges.shown })
+      : this.plural.text('graph.cloud.cut.linesStopped', edges.shown);
   });
   /** Each kind of which something was cut, with how many of it were loaded ("Memories: 3 of 5"), in the answer's kinds order. */
   protected readonly kindTexts = computed(() => (this.cut().records.byKind ?? [])

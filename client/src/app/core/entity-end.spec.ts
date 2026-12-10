@@ -4,8 +4,8 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { ENTITY_END, endKindFilter } from './entity-end';
-import { RECORD_KINDS } from './record-kinds';
+import { ENTITY_END, endKindFilter } from './graph-cloud/entity-end';
+import { RECORD_KINDS } from './graph-cloud/record-kinds';
 
 describe('the kind filter of an edge end', () => {
   it('is the server\'s $in form with null for an entity, and the kind\'s own word for every other kind', () => {
