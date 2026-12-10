@@ -6,7 +6,7 @@
  * jsdom lays nothing out, so the window size, the tab's top, the page's height and the scene's size are stubbed as a browser would report them.
  */
 import { TestBed, ComponentFixture } from '@angular/core/testing';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Subject, of, type Observable } from 'rxjs';
 import { BrainApi } from '../../core/brain-api.service';
 import type { ErModel } from '../../core/er-model.types';
@@ -16,6 +16,8 @@ import { yflowsErModel } from './data-model/er-model.fixture';
 import { FIT_MARGIN, OPEN_ZOOM_MAX } from './data-model/look-defaults';
 import { stubFrames } from './data-model/scene-test-harness';
 import { VIEW_BAR_MIN_HEIGHT } from '../../shared/view-bar';
+import { kindWordKey } from '../../core/graph-cloud/record-kinds';
+import { kindId } from './data-model/er-scene-model';
 
 /** Where the tab starts on the page (the app's header, the Brain's space chips and tab strip), and what the page puts below it, px. */
 const TAB_TOP = 150, BELOW = 16;
@@ -59,10 +61,10 @@ function installLayout(): void {
   stub(HTMLElement.prototype, 'clientHeight', function (this: HTMLElement) { return this.classList?.contains('scene') ? Math.max(0, tabHeight() - bar()) : 0; } as never);
 }
 
-function mount(): ComponentFixture<DataModelTabComponent> {
+function mount(model: ErModel = yflowsErModel()): ComponentFixture<DataModelTabComponent> {
   TestBed.configureTestingModule({
     imports: [DataModelTabComponent, getTranslocoModule()],
-    providers: [{ provide: BrainApi, useValue: { getErModel: () => of(yflowsErModel()) } }],
+    providers: [{ provide: BrainApi, useValue: { getErModel: () => of(model) } }],
   });
   const fixture = TestBed.createComponent(DataModelTabComponent);
   fixture.componentRef.setInput('spaceId', 'y-flows');
@@ -410,5 +412,199 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
     reset.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true }));
     fixture.detectChanges();
     expect(turn(), 'the key did nothing with focus on Reset view').not.toBe(before);
+  });
+});
+
+/**
+ * The bar's category switches and search (bundle-431, Q-1056; design 1, 8.1, 8.4, 8.5, 10.1, 10.2), driven through the tab on the y-flows model:
+ * Memories link to Phase and Gate, Files to Flow, Chrono to nothing (its box is on the shelf); "item" names Work-Item, Check-Item and Plan-Item.
+ *
+ * Each case is a clause of the design:
+ * - a switch hides its kind's boxes and lines, leaves every other box where it was, and leaves a selection it hides;
+ * - Ctrl+F (Cmd+F) and "/" put the focus in the search;
+ * - the arrows step through the hits and wrap, Enter selects the current one, Escape in the search clears it and keeps the selection;
+ * - a regex the guard refuses is said under the field;
+ * - Reset view switches every kind back on, clears the search and leaves the selection;
+ * - Reset view is offered while the whole model draws a box, Zoom to fit while the shown model does;
+ * - the query runs 120 ms after the last keystroke.
+ *
+ * The hits are drawn as `.card.hit`, the current one also `.card.hit-current`; the selection as `.card.sel`.
+ */
+describe('the Data model bar\'s switches and search (Q-1056)', () => {
+  /** The search runs this long after the last keystroke (design 10.2). */
+  const QUERY_WAIT_MS = 120;
+  const ITEMS = ['Work-Item', 'Check-Item', 'Plan-Item'];
+  const FILES = kindId('files');
+  /** Each switch's word, in RECORD_KINDS order: Types for the entity kind (design 8.2), the kind's own word for the others. */
+  const WORDS = { entity: 'brain.dataModel.category.types', fact: kindWordKey('fact'), chrono: kindWordKey('chrono'), file: kindWordKey('file') } as const;
+
+  beforeEach(() => {
+    TestBed.resetTestingModule(); installLayout();
+    const w = window as unknown as Record<string, unknown>, before = w['matchMedia'];
+    w['matchMedia'] = (q: string) => ({ matches: q.includes('reduce'), media: q, addEventListener: () => undefined, removeEventListener: () => undefined });
+    undo.push(() => { if (before === undefined) delete w['matchMedia']; else w['matchMedia'] = before; });
+    windowOf(...WIDE);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    undo.push(() => vi.useRealTimers());
+  });
+  afterEach(() => { while (undo.length) undo.pop()!(); tabEl?.parentElement?.remove(); tabEl = null; });
+
+  const switches = (el: HTMLElement): HTMLButtonElement[] => [...el.querySelectorAll<HTMLButtonElement>('.dm-bar app-view-bar-switch button[role="switch"]')];
+  const switchOf = (el: HTMLElement, word: string): HTMLButtonElement => {
+    const s = switches(el).find((b) => b.textContent?.trim() === word);
+    expect(s, `no switch worded ${word}`).toBeDefined();
+    return s!;
+  };
+  const field = (el: HTMLElement): HTMLInputElement => {
+    const f = el.querySelector<HTMLInputElement>('.dm-bar app-view-bar-search input[type="search"]');
+    expect(f, 'the bar has no search field').not.toBeNull();
+    return f!;
+  };
+  const ids = (el: HTMLElement, sel: string): string[] => [...el.querySelectorAll<HTMLElement>(`.world .card${sel}`)].map((c) => c.dataset['node'] ?? '').sort();
+  const lineEnds = (el: HTMLElement): string[] => [...el.querySelectorAll<HTMLElement>('.world .trace[data-pair]:not(.self)')].flatMap((t) => [t.dataset['a'] ?? '', t.dataset['b'] ?? '']);
+  const centres = (el: HTMLElement): Map<string, string> => new Map([...el.querySelectorAll<HTMLElement>('.world .card')].map((c) => [c.dataset['node'] ?? '', `${c.dataset['sx']},${c.dataset['sy']}`]));
+  const cardOf = (el: HTMLElement, id: string): HTMLElement => el.querySelector<HTMLElement>(`.world .card[data-node="${id}"]`)!;
+
+  function typeQuery(fixture: ComponentFixture<DataModelTabComponent>, el: HTMLElement, text: string, wait = QUERY_WAIT_MS): void {
+    const f = field(el);
+    f.value = text;
+    f.dispatchEvent(new Event('input', { bubbles: true }));
+    vi.advanceTimersByTime(wait);
+    fixture.detectChanges();
+  }
+  function keyOn(fixture: ComponentFixture<DataModelTabComponent>, target: Element, init: KeyboardEventInit): KeyboardEvent {
+    const e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(e);
+    fixture.detectChanges();
+    return e;
+  }
+  function click(fixture: ComponentFixture<DataModelTabComponent>, target: HTMLElement): void {
+    target.click();
+    fixture.detectChanges();
+  }
+
+  it('draws four switches in the order of the kinds, every one on', () => {
+    const el = mount().nativeElement as HTMLElement;
+    expect(switches(el).map((s) => s.textContent?.trim())).toEqual([WORDS.entity, WORDS.fact, WORDS.chrono, WORDS.file]);
+    expect(switches(el).map((s) => s.getAttribute('aria-checked'))).toEqual(['true', 'true', 'true', 'true']);
+  });
+
+  it('a switch hides its kind\'s boxes and lines and leaves every other box where it was', () => {
+    const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+    expect(ids(el, ''), 'premise: the Files box is drawn').toContain(FILES);
+    expect(lineEnds(el), 'premise: a line runs to the Files box').toContain(FILES);
+    const before = centres(el);
+    click(fixture, switchOf(el, WORDS.file));
+    expect(switchOf(el, WORDS.file).getAttribute('aria-checked')).toBe('false');
+    expect(ids(el, ''), 'the Files box is drawn').not.toContain(FILES);
+    expect(lineEnds(el), 'a line runs to the Files box').not.toContain(FILES);
+    const after = centres(el);
+    expect(after.size).toBe(before.size - 1);
+    for (const [id, at] of after) expect(at, `${id} moved`).toBe(before.get(id));
+    click(fixture, switchOf(el, WORDS.entity));
+    expect(ids(el, ''), 'with Types off only the Memories box is left').toEqual([kindId('facts')]);
+    expect(lineEnds(el), 'with Types off no line is left').toEqual([]);
+  });
+
+  it('a switch that hides the selection leaves it, and one that hides something else keeps it', () => {
+    const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+    click(fixture, cardOf(el, 'Phase'));
+    expect(ids(el, '.sel')).toEqual(['Phase']);
+    click(fixture, switchOf(el, WORDS.file));
+    expect(ids(el, '.sel'), 'Files off took the selection of Phase').toEqual(['Phase']);
+    click(fixture, switchOf(el, WORDS.file));
+    click(fixture, cardOf(el, FILES));
+    expect(ids(el, '.sel')).toEqual([FILES]);
+    click(fixture, switchOf(el, WORDS.file));
+    expect(ids(el, '.sel'), 'the hidden Files box is still selected').toEqual([]);
+  });
+
+  it('Ctrl+F, Cmd+F and "/" put the focus in the search, from a box of the scene', () => {
+    for (const init of [{ key: 'f', ctrlKey: true }, { key: 'f', metaKey: true }, { key: '/' }]) {
+      TestBed.resetTestingModule();
+      tabEl?.parentElement?.remove();
+      const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+      const box = cardOf(el, 'Phase');
+      box.focus();
+      const e = keyOn(fixture, box, init);
+      expect(document.activeElement, `${JSON.stringify(init)}: the focus`).toBe(field(el));
+      expect(e.defaultPrevented, `${JSON.stringify(init)}: the browser's own find or quick find ran too`).toBe(true);
+    }
+  });
+
+  it('the arrows step through the hits in drawn order and wrap; Enter selects the current hit; Escape in the search clears it and keeps the selection', () => {
+    const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+    typeQuery(fixture, el, 'item');
+    expect(ids(el, '.hit')).toEqual([...ITEMS].sort());
+    const current = (): string[] => ids(el, '.hit-current');
+    expect(current(), 'the first hit is current').toEqual(['Work-Item']);
+    const f = field(el);
+    keyOn(fixture, f, { key: 'ArrowDown' });
+    expect(current()).toEqual(['Check-Item']);
+    keyOn(fixture, f, { key: 'ArrowDown' });
+    keyOn(fixture, f, { key: 'ArrowDown' });
+    expect(current(), 'down from the last wraps to the first').toEqual(['Work-Item']);
+    keyOn(fixture, f, { key: 'ArrowUp' });
+    expect(current(), 'up from the first wraps to the last').toEqual(['Plan-Item']);
+    keyOn(fixture, f, { key: 'Enter' });
+    expect(ids(el, '.sel'), 'Enter did not select the current hit').toEqual(['Plan-Item']);
+    const esc = keyOn(fixture, f, { key: 'Escape' });
+    vi.advanceTimersByTime(QUERY_WAIT_MS);
+    fixture.detectChanges();
+    expect(esc.defaultPrevented).toBe(true);
+    expect(f.value).toBe('');
+    expect(ids(el, '.hit'), 'the hits stay marked').toEqual([]);
+    expect(ids(el, '.sel'), 'Escape in the search took the selection').toEqual(['Plan-Item']);
+  });
+
+  it('a regex the guard refuses is said under the field and finds nothing; a safe one finds and says nothing', () => {
+    const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+    const pill = el.querySelector<HTMLButtonElement>('.dm-bar [vbSearchMode] button[aria-pressed]');
+    expect(pill, 'no regex toggle in the search').not.toBeNull();
+    click(fixture, pill!);
+    expect(pill!.getAttribute('aria-pressed')).toBe('true');
+    const note = (): string => el.querySelector('.dm-bar app-view-bar-search .vb-note')?.textContent?.trim() ?? '';
+    for (const refused of ['(a+)+$', '[']) {
+      typeQuery(fixture, el, refused);
+      expect(note(), `${refused}: no note`).not.toBe('');
+      expect(ids(el, '.hit'), `${refused}: hits`).toEqual([]);
+    }
+    typeQuery(fixture, el, '^plan');
+    expect(note(), 'a note under a safe pattern').toBe('');
+    expect(ids(el, '.hit')).toEqual(['Plan', 'Plan-Item']);
+  });
+
+  it('Reset view switches every kind back on, clears the search and leaves the selection', () => {
+    const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+    click(fixture, switchOf(el, WORDS.file));
+    typeQuery(fixture, el, 'item');
+    click(fixture, cardOf(el, 'Phase'));
+    expect([ids(el, '.hit').length, ids(el, '.sel').length], 'premise: hits and a selection').toEqual([ITEMS.length, 1]);
+    click(fixture, el.querySelector<HTMLButtonElement>('.dm-bar .dm-reset button')!);
+    expect(switches(el).map((s) => s.getAttribute('aria-checked'))).toEqual(['true', 'true', 'true', 'true']);
+    expect(ids(el, ''), 'the Files box is back').toContain(FILES);
+    expect(field(el).value).toBe('');
+    expect(ids(el, '.hit')).toEqual([]);
+    expect(ids(el, '.sel')).toEqual([]);
+  });
+
+  it('offers Reset view while the whole model draws a box, and Zoom to fit only while the shown model does', () => {
+    const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+    for (const word of [WORDS.entity, WORDS.fact, WORDS.file]) click(fixture, switchOf(el, word));
+    expect(ids(el, ''), 'premise: nothing is drawn (Chrono links to nothing)').toEqual([]);
+    expect(el.querySelector('.dm-bar .dm-reset button'), 'Reset view is not offered').not.toBeNull();
+    expect(el.querySelector('.dm-bar .dm-fit button'), 'Zoom to fit is offered with nothing to frame').toBeNull();
+    click(fixture, switchOf(el, WORDS.file));
+    expect(el.querySelector('.dm-bar .dm-fit button'), 'Zoom to fit is not offered back').not.toBeNull();
+  });
+
+  it('runs the query 120 ms after the last keystroke, not on each one', () => {
+    const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+    typeQuery(fixture, el, 'ite', QUERY_WAIT_MS - 20);
+    typeQuery(fixture, el, 'item', QUERY_WAIT_MS - 1);
+    expect(ids(el, '.hit'), 'the query ran before the wait after the last keystroke').toEqual([]);
+    vi.advanceTimersByTime(1);
+    fixture.detectChanges();
+    expect(ids(el, '.hit')).toEqual([...ITEMS].sort());
   });
 });
