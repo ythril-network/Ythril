@@ -9,7 +9,14 @@
  * labels. A hub record with more edges than `sparql.maxRecordsRead` (the records path) or `sparql.maxIndexRowsRead` (the index path) answers
  * `<hub> ?p ?o`, `DESCRIBE <hub>` and, mirrored, `?s ?p <far>`, as main answered them (200), and the inverse-name rows are still there.
  *
+ * A label hierarchy does not widen that read (Q-778, amendment A5): the turned read names only the labels that read from their other end
+ * (their own or through a label above them), never a plain sub-label. `likes` below `relatedTo` is plain, so a hub with 1,200 incoming `likes`
+ * edges still answers `<hub> ?p ?o` and DESCRIBE <hub> (200), and the rows the hierarchy entails from the hub's own edges are there:
+ * `hub owns fido` states `hub relatedTo fido`.
+ *
  * ## Seen red
+ *
+ * Expected on 3794ee33b (the hierarchy rows): nothing reads `subLabelOf`, so `<hub> ?p ?o` does not state `hub relatedTo fido`.
  *
  * Expected on d7d008652: the turned read of `<hub> ?p ?o` is `(?, ?, hub)` with no label, so it reads every incoming edge and link of the hub and the
  * query is refused 413 sparql_too_much_read, on both paths; `?s ?p <far>` reads every outgoing edge of `far` the same way.
@@ -26,7 +33,9 @@ import { holdToRecords, buildIndex } from './_source-address-fixture.mjs';
 const skip = await mongoSkipReason();
 const S = 'q1099-hub';
 const STAMP = '2026-03-04T05:06:07.000Z';
-const SCHEMAS = { entity: { person: {}, pet: {} }, edge: { owns: { inverseOf: 'ownedBy' }, likes: {} } };
+// A label hierarchy (Q-778, A5): `owns` and `likes` are sub-labels of `relatedTo`. `likes` is a PLAIN sub-label (no inverse name, not symmetric), and
+// the hub's 1,200 incoming `likes` edges must stay unread by the turned read of `<hub> ?p ?o`.
+const SCHEMAS = { entity: { person: {}, pet: {} }, edge: { relatedTo: {}, owns: { inverseOf: 'ownedBy', subLabelOf: ['relatedTo'] }, likes: { subLabelOf: ['relatedTo'] } } };
 /** More edges than the limits set below, and each limit is one the config accepts. */
 const EDGES = 1_200;
 const LIMIT = 1_000;
@@ -74,6 +83,29 @@ describe('a bound end of an unbound predicate reads the spelled labels\' edges o
         const described = await d.sparqlPost(admin.key, S, `DESCRIBE <${at('hub')}>`, { headers: { Accept: 'application/n-quads' } });
         if (described.status !== 200) wrong.push(`${path} path: DESCRIBE <hub> over ${EDGES} incoming edges: ${described.status} ${described.text.slice(0, 200)}`);
         else if (!described.text.includes(`<${at('hub')}> <${label('ownedBy')}> <${at('pal')}>`)) wrong.push(`${path} path: DESCRIBE <hub> lacks the inverse name of the edge that ends at hub: ${described.text.slice(0, 300)}`);
+        assert.deepEqual(wrong, [], wrong.join('\n'));
+      } finally { await setLimits(undefined); }
+    });
+  }
+
+  for (const path of ['records', 'index']) {
+    it(`${path} path: a hub whose incoming edges are all under a plain sub-label answers <hub> ?p ?o and DESCRIBE <hub>, stating the label above each edge it owns (A5)`, async () => {
+      if (path === 'records') await holdToRecords(d, S); else await buildIndex(S);
+      await setLimits({ maxRecordsRead: LIMIT, maxIndexRowsRead: LIMIT });
+      try {
+        const wrong = [];
+        const above = `o=uri:${at('fido')} p=uri:${label('relatedTo')} s=uri:${at('hub')}`;
+        const bySubject = await d.sparqlPost(admin.key, S, `SELECT ?s ?p ?o WHERE { BIND(<${at('hub')}> AS ?s) ?s ?p ?o }`);
+        if (bySubject.status !== 200) wrong.push(`${path} path: <hub> ?p ?o over ${EDGES} incoming edges under a plain sub-label: ${bySubject.status} ${bySubject.text.slice(0, 200)}`);
+        else {
+          const got = rowTexts(bySubject.body);
+          if (!got.includes(above)) wrong.push(`${path} path: <hub> ?p ?o lacks the label above hub's own edge (${above}): ${JSON.stringify(got.slice(0, 8))}`);
+          const fans = got.filter(t => t.includes(label('likes')) || t.includes(label('relatedTo'))).filter(t => t !== above);
+          if (fans.length > 0) wrong.push(`${path} path: <hub> ?p ?o states a row of an incoming plain edge: ${JSON.stringify(fans.slice(0, 3))}`);
+        }
+        const described = await d.sparqlPost(admin.key, S, `DESCRIBE <${at('hub')}>`, { headers: { Accept: 'application/n-quads' } });
+        if (described.status !== 200) wrong.push(`${path} path: DESCRIBE <hub> over ${EDGES} incoming edges under a plain sub-label: ${described.status} ${described.text.slice(0, 200)}`);
+        else if (!described.text.includes(`<${at('hub')}> <${label('relatedTo')}> <${at('fido')}>`)) wrong.push(`${path} path: DESCRIBE <hub> lacks the label above hub's own edge: ${described.text.slice(0, 300)}`);
         assert.deepEqual(wrong, [], wrong.join('\n'));
       } finally { await setLimits(undefined); }
     });

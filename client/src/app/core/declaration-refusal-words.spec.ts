@@ -10,6 +10,8 @@
  * - A label refusal shown in the server's English on a screen in German or Polish: the shipped client words only the relation refusal.
  */
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { dictionary, LOCALES } from '../testing/i18n-dictionary';
 import type { LabelDeclarationReason, TypeRelationReason } from './companion-rules';
 import { LABEL_REASON_KEYS, REASON_KEYS, labelRefusalText, isLabelRefusal, fieldIssueText } from './declaration-refusal-words';
@@ -22,6 +24,23 @@ const relationTable: Readonly<Record<TypeRelationReason, string>> = REASON_KEYS;
 const LABEL_REASONS = [
   'self', 'names-a-label', 'reserved', 'claimed-twice', 'inverse-and-symmetric', 'transitive-and-functional', 'unequal-endpoints',
   'transitive-and-inverse-functional', 'inverse-functional-and-symmetric', 'functional-on-inverse-name',
+  // Q-778 A6: the label hierarchy's reasons, each its own name, none borrowing the type hierarchy's `self`, `missing` or `cycle`.
+  'sub-label-self', 'sub-label-missing', 'sub-label-cycle', 'functional-hierarchy', 'fixed-in-hierarchy', 'equivalent-reads-differently', 'endpoints-outside-parent',
+];
+/** The reasons Q-778 adds, and the field each is shown at (A6: `subLabelOf` or `equivalentLabel`; `functional-hierarchy` is named at both labels). */
+const HIERARCHY_REASONS: readonly { reason: string; field: 'subLabelOf' | 'equivalentLabel' }[] = [
+  { reason: 'sub-label-self', field: 'subLabelOf' },
+  { reason: 'sub-label-missing', field: 'subLabelOf' },
+  { reason: 'sub-label-cycle', field: 'subLabelOf' },
+  { reason: 'functional-hierarchy', field: 'subLabelOf' },
+  { reason: 'fixed-in-hierarchy', field: 'subLabelOf' },
+  { reason: 'equivalent-reads-differently', field: 'equivalentLabel' },
+  { reason: 'endpoints-outside-parent', field: 'subLabelOf' },
+  { reason: 'sub-label-self', field: 'equivalentLabel' },
+  { reason: 'sub-label-missing', field: 'equivalentLabel' },
+  { reason: 'sub-label-cycle', field: 'equivalentLabel' },
+  { reason: 'functional-hierarchy', field: 'equivalentLabel' },
+  { reason: 'fixed-in-hierarchy', field: 'equivalentLabel' },
 ];
 
 const words = (lang: string) => {
@@ -43,6 +62,25 @@ describe('every declaration reason has words in every locale (O-3 (c))', () => {
     const { dict } = words(lang);
     const missing = [...Object.values(labelTable), ...Object.values(relationTable)].filter(k => typeof dict[k] !== 'string' || !dict[k]!.trim());
     expect(missing).toEqual([]);
+  });
+
+  it('the label table holds a key for every reason the schema package declares in its own union (read from its source, so a reason added there without words fails here)', () => {
+    const src = readFileSync(join(__dirname, '../../../../schema/src/schema-closure.ts'), 'utf8');
+    const union = /export type LabelDeclarationReason =([^;]+);/.exec(src)?.[1];
+    expect(union, 'the union was not found in schema/src/schema-closure.ts').toBeTruthy();
+    const declared = [...union!.matchAll(/'([a-z-]+)'/g)].map(m => m[1]!);
+    expect(declared.length).toBeGreaterThanOrEqual(10);
+    expect(declared.filter(r => !Object.hasOwn(labelTable, r))).toEqual([]);
+  });
+
+  it.each([...LOCALES])('%s: each reason Q-778 adds has its own key and words, and no two reasons share a sentence', (lang) => {
+    const { dict } = words(lang);
+    const added = HIERARCHY_REASONS.map(h => h.reason);
+    const keys = added.map(r => (labelTable as Readonly<Record<string, string>>)[r]);
+    expect(keys.filter(k => typeof k !== 'string'), `${lang}: a reason without a key`).toEqual([]);
+    expect(keys.filter(k => typeof dict[k!] !== 'string' || !dict[k!]!.trim()), `${lang}: a key without words`).toEqual([]);
+    const distinctKeys = [...new Set(keys)];
+    expect(new Set(distinctKeys.map(k => dict[k!])).size, `${lang}: two reasons say the same sentence`).toBe(distinctKeys.length);
   });
 });
 
@@ -69,6 +107,39 @@ describe('a refusal of label declarations is worded from its causes (label_decla
     const text = fieldIssueText(translate, { kind: 'edge', type: 'owns', field: 'inverseOf', reason: 'names-a-label', other: 'holds' });
     expect(text).toBe(translate('spaces.schema.refusal.label.names-a-label', { label: 'owns', name: 'holds' }));
     expect(text).toContain('holds');
+  });
+});
+
+describe('Q-778 A6: a label-hierarchy refusal is worded as a label refusal, at subLabelOf and equivalentLabel, in every locale', () => {
+  it.each([...LOCALES])('%s: at its field, each new reason is its own words with the label and the name filled in, never the generic sentence', (lang) => {
+    const { translate } = words(lang);
+    const generic = translate('spaces.schema.refusedUnknownReason');
+    for (const h of HIERARCHY_REASONS) {
+      const mark = { kind: 'edge', type: 'owns', field: h.field, reason: h.reason, other: 'relatedTo' };
+      const text = fieldIssueText(translate, mark);
+      expect(text, `${lang} ${h.reason} at ${h.field}`).not.toBe(generic);
+      expect(text, `${lang} ${h.reason} at ${h.field}`).toBe(translate(`spaces.schema.refusal.label.${h.reason}`, { label: 'owns', name: 'relatedTo' }));
+      expect(text, `${lang} ${h.reason}`).not.toMatch(/MISSING|UNFILLED|\{\{/);
+    }
+  });
+
+  it.each([...LOCALES])('%s: a refused save names each new cause with its label and the other label, no server prose', (lang) => {
+    const { translate, dict } = words(lang);
+    const causes = HIERARCHY_REASONS.map((h, i) => ({ label: `lab${i}`, field: h.field, reason: h.reason, other: `par${i}` }));
+    const shown = labelRefusalText({ translate }, refused(causes));
+    expect(shown).toContain(dict['spaces.schema.refusal.label.headline']);
+    causes.forEach(c => { expect(shown, `${lang}: ${c.label}`).toContain(c.label); expect(shown, `${lang}: ${c.other}`).toContain(c.other); });
+    expect(shown).not.toContain('declares both');
+    expect(shown).not.toMatch(/MISSING|UNFILLED|\{\{/);
+  });
+
+  it('a mark at subLabelOf or equivalentLabel of an edge is a label mark; the same field on an entity is a type relation, as before', () => {
+    const { translate } = words('en');
+    const generic = translate('spaces.schema.refusedUnknownReason');
+    for (const field of ['subLabelOf', 'equivalentLabel']) {
+      expect(fieldIssueText(translate, { kind: 'edge', type: 'owns', field, reason: 'sub-label-cycle', other: 'x' }), field).not.toBe(generic);
+      expect(fieldIssueText(translate, { kind: 'entity', type: 'Cat', field, reason: 'sub-label-cycle' }), `${field} on an entity`).toBe(generic);
+    }
   });
 });
 
