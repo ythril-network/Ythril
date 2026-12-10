@@ -148,7 +148,10 @@ describe('the groups fixed here stay fixed', () => {
     const pills = [...page.matchAll(/<app-view-bar-pill\b[^>]*>/g)].map(m => m[0]);
     const pull = pills.filter(t => /cloud-pull/.test(t));
     assert.equal(pull.length, 1, 'Pull forward is one pill — re-anchor this gate');
-    assert.match(pull[0], /\[pressed\]="pulled\(\)"/, 'Pull forward must report whether it is on');
+    // bundle-443 fix round 7: the Pull state moved into CloudPull (graph-cloud-pull.ts), whose `on` signal is what the pill shows
+    assert.match(pull[0], /\[pressed\]="pull\.on\(\)"/, 'Pull forward must report whether it is on');
+    const pullModule = readFileSync(join('client', 'src', 'app', 'pages', 'graph', 'graph-cloud-pull.ts'), 'utf8');
+    assert.match(pullModule, /readonly on = signal\(/, 'CloudPull.on is the state Pull forward shows — re-anchor this gate');
     const pill = readFileSync(join('client', 'src', 'app', 'shared', 'view-bar', 'view-bar-pill.component.ts'), 'utf8');
     assert.match(pill, /\[attr\.aria-pressed\]="pressed\(\)"/, 'the pill must render aria-pressed from its pressed input');
   });
