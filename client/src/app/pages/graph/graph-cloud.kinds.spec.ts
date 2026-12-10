@@ -60,6 +60,8 @@ const isLoadAll = (space: string) => (r: HttpRequest<unknown>): boolean => r.url
 const WORDS = {
   'graph.cloud.cut.notice.one': 'Loaded {{shown}} of {{count}} record',
   'graph.cloud.cut.notice.other': 'Loaded {{shown}} of {{count}} records',
+  'graph.cloud.cut.lines.one': 'Loaded {{shown}} of {{count}} line',
+  'graph.cloud.cut.lines.other': 'Loaded {{shown}} of {{count}} lines',
   'graph.cloud.cut.kind.one': '{{kind}}: {{shown}} of {{count}}',
   'graph.cloud.cut.kind.other': '{{kind}}: {{shown}} of {{count}}',
   'graph.cloud.cut.max': 'Load all shows at most {{limit}} records',
@@ -418,6 +420,15 @@ describe('a cut cloud and Load all (C-F6, A-F2)', () => {
     expect(text, 'facts: 1 of 5').toContain('brain.dataModel.kind.facts: 1 of 5');
     expect(text, 'files: 1 of 3').toContain('brain.tab.files: 1 of 3');
     expect(text, 'the chrono entries were all loaded: nothing to say of them').not.toContain('brain.tab.chrono');
+  });
+
+  // Fix round 9, N4: a cut of the lines alone read "Loaded 5 of 5 records" beside Load all, and named no cut.
+  it('says the lines\' shown of total when every record was loaded and only lines were cut', async () => {
+    const p = await cutPage({ records: { shown: 5, total: 5 }, edges: { shown: 4, total: 9 } });
+    const text = noticeOf(p)?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+    expect(text, 'the cut lines, said').toContain('Loaded 4 of 9 lines');
+    expect(text, 'not the whole records as if they were the cut').not.toContain('5 of 5 records');
+    expect(loadAllButton(p), 'Load all is still offered').toBeDefined();
   });
 
   it('writes the numbers for the language: 50,000 of 1,200,345', async () => {
