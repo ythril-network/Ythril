@@ -29,9 +29,11 @@ describe('the phone breakpoint of the Graph tab', () => {
 
   // Pre-ship lens sweep, U1: on a phone the keys hint spans the stage 39 px above the foot, where a cut answer's notice (its row and, with Help on,
   // its paragraph) sits at the foot, so the two were drawn over each other.
-  it('hides the keys hint on a phone while the answer is cut, where the cut notice sits', () => {
+  // Drive 3, V1: the cut notice moved from the stage's foot to its top, so it no longer shares the foot with the hint: the hint stays on a cut stage.
+  it('keeps the keys hint on a phone while the answer is cut, the cut notice sitting at the stage\'s top and not at its foot', () => {
     const phone = GRAPH_CLOUD_STYLES.slice(GRAPH_CLOUD_STYLES.indexOf(`@media (max-width: ${GRAPH_PHONE_MAX_WIDTH}px)`));
-    const rule = /\.cloud-stage\.cut\s+\.cloud-hint\s*\{([^}]*)\}/.exec(phone)?.[1] ?? '';
-    expect(rule, 'a phone rule for the hint of a cut stage').toMatch(/display\s*:\s*none/);
+    expect(/\.cloud-stage\.cut\s+\.cloud-hint\s*\{/.test(phone), 'no rule hides the hint of a cut stage').toBe(false);
+    const readout = /\.cloud-stage\.cut\s+\.cloud-readout\s*\{([^}]*)\}/.exec(GRAPH_CLOUD_STYLES)?.[1] ?? '';
+    expect(readout, 'a cut stage\'s readout leaves the foot').toMatch(/bottom\s*:\s*auto/);
   });
 });
