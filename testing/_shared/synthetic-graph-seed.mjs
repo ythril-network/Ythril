@@ -11,6 +11,10 @@
  * The first group has no earlier record to join, so the records of the later groups carry all the edges. The draw is seeded, so a run draws
  * the same graph whatever the order the calls land in.
  *
+ * Each record is written with `suppressEmbeddings`. An edge in a record's own `edges` takes no such flag (the door ignores the key), so a caller
+ * that wants no embedding at all sets the space's own `meta.suppressEmbeddings` before seeding, as the bench does: its first run queued 192,000
+ * edge embeddings that loaded the instance through every measurement.
+ *
  * What it prevents: two seeders that drift apart, so a bench and a test measure different graphs under one name.
  */
 
@@ -46,7 +50,7 @@ export async function seedSyntheticGraph(bulk, { records, edgesPerRecord = 1.6, 
       const edges = [];
       if (i >= first) {
         const j = i - first, owed = Math.round(((j + 1) * edgeCount) / carriers) - Math.round((j * edgeCount) / carriers);
-        for (let e = 0; e < owed; e++) edges.push({ to: ids[next(g * inFlight * BULK_BATCH)], label: SYNTHETIC_LABELS[edgesDrawn++ % SYNTHETIC_LABELS.length], suppressEmbeddings: true });
+        for (let e = 0; e < owed; e++) edges.push({ to: ids[next(g * inFlight * BULK_BATCH)], label: SYNTHETIC_LABELS[edgesDrawn++ % SYNTHETIC_LABELS.length] });
       }
       return { $ref: `r${i}`, name: syntheticName(i, type), type, edges, suppressEmbeddings: true };
     }));

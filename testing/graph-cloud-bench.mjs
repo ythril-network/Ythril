@@ -128,6 +128,10 @@ async function ensureSpace(space, count, seed) {
   }
   const made = await api('POST', '/api/spaces', { id: space, label: space });
   if (made.status !== 201) throw new Unmeasured(`creating ${space}: ${made.status} ${made.text.slice(0, 300)}`);
+  // The space embeds nothing. An edge written in its record's own `edges` takes no suppressEmbeddings of its own, so without this the first
+  // run queued 192,000 edge embeddings, and the embedding worker loaded the instance through every measurement after the seed.
+  const quiet = await api('PATCH', `/api/spaces/${encodeURIComponent(space)}`, { meta: { suppressEmbeddings: true } });
+  if (quiet.status !== 200) throw new Unmeasured(`suppressing embeddings on ${space}: ${quiet.status} ${quiet.text.slice(0, 300)}`);
   console.error(`bench: seeding ${space} with ${count} records`);
   await seed();
   const n = (await cloudOf(space)).body?.ids?.length;
@@ -173,7 +177,11 @@ async function markTime(page, name, limit) {
     const handle = await page.waitForFunction((n) => performance.getEntriesByName(n)[0]?.startTime ?? null, name, { timeout: limit, polling: 50 });
     return Number(await handle.jsonValue());
   } catch {
-    throw new Unmeasured(`the mark ${name} never came within ${limit} ms`);
+    // what the tab showed instead: its state line and a picture, so a timeout names its cause and is not read as a slow machine
+    const shown = await page.locator('.cloud-state, .cloud-note, app-error-state').allInnerTexts().catch(() => []);
+    const shot = path.join(profileRoot, `graph-cloud-bench-${name.replace(/\W+/g, '-')}-${Date.now()}.png`);
+    await page.screenshot({ path: shot }).catch(() => {});
+    throw new Unmeasured(`the mark ${name} never came within ${limit} ms; the tab showed: ${shown.join(' | ') || 'no state line'}; picture: ${shot}`);
   }
 }
 
