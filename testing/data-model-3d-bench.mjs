@@ -136,6 +136,8 @@ async function seedYflows() {
 /** Edge on a fresh profile with a touch screen, so the one-finger row can dispatch touch pointers. */
 const browser = () => openBrowser({ base, token, profileRoot, prefix: 'data-model-bench-', viewport: VIEW, hasTouch: true });
 
+// waits-differently: a browser page's own animation (the opening move, a box's travel, a wheel notch's zoom) runs for a fixed time the scene
+// sets, and the bench measures what the page shows after it; the measured moments themselves are read from the scene's User Timing mark.
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Open the Data model tab on `space`; resolves once the boxes are drawn and the opening move has ended. */

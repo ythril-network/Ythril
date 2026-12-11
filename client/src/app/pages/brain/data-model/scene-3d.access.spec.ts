@@ -164,6 +164,14 @@ describe('the scene from the keyboard', () => {
       expect(help, `${lang}: the camera help does not name Space`).toMatch(/Spacebar|Leertaste|odstępu/);
     }
   });
+
+  it('the help names + and - as the zoom keys, in every language', () => {
+    for (const lang of ['en', 'de', 'pl']) {
+      const help = words(lang)['brain.dataModel.cameraHelp']!;
+      expect(help, `${lang}: the camera help does not name the + key`).toMatch(/\+/);
+      expect(help, `${lang}: the camera help does not name the - key with a hyphen (the key camera.ts reads, not U+2212)`).toMatch(/(^|[\s(])-([\s),.]|$)/);
+    }
+  });
 });
 
 describe('the scene speaks the reader\'s language', () => {
