@@ -91,7 +91,8 @@ describe('the one table', () => {
     const row = { from: 'Bob', to: 'Fluffy', label: 'owns' };
     const ifRow = table.WRITE_GUARDS?.['_inverseFunctionalGuard'];
     assert.ok(ifRow, 'the table has no inverse-functional row');
-    assert.deepEqual([...ifRow.subjectFields].sort(), ['label', 'to']);
+    // Q-879: and of the period's end: a cardinality guard sits on an open-ended edge only.
+    assert.deepEqual([...ifRow.subjectFields].sort(), ['label', 'to', 'validUntil']);
     assert.equal(ifRow.keyOf(row), functionalSubjectKey('Fluffy', 'owns'));
     assert.equal(table.WRITE_GUARDS['_functionalGuard'].keyOf(row), functionalSubjectKey('Bob', 'owns'));
     for (const [field, guard] of Object.entries(table.WRITE_GUARDS)) {
@@ -113,7 +114,7 @@ describe('the one table', () => {
   it('the both-ends guard keys (from, to, label) as the sorted pair of the ends\' keys; a live array names its edge, a moved end\'s or a lone string does not', () => {
     const both = table.WRITE_GUARDS?.['_bothEndsGuard'];
     assert.ok(both, 'the table has no both-ends row: two writers at different ends of a symmetric functional label meet in no guard');
-    assert.deepEqual([...both.subjectFields].sort(), ['from', 'label', 'to']);
+    assert.deepEqual([...both.subjectFields].sort(), ['from', 'label', 'to', 'validUntil']);
     assert.equal(both.raceLost, 'functional', 'a race lost on the both-ends guard is the functional rule\'s race');
     const ann = functionalSubjectKey('Ann', 'marriedTo');
     const bob = functionalSubjectKey('Bob', 'marriedTo');
@@ -131,6 +132,27 @@ describe('the one table', () => {
     assert.equal(table.guardFieldNamesItsEdge('_bothEndsGuard', { ...marriage, _bothEndsGuard: ann }), false, 'a lone string names a both-ends edge');
     assert.equal(table.guardFieldNamesItsEdge('_bothEndsGuard', { ...marriage, _bothEndsGuard: [...pair].reverse() }), false, 'an unsorted array names it');
     assert.equal(table.guardFieldNamesItsEdge('_functionalGuard', { ...marriage, _functionalGuard: [ann] }), false, 'an array names a string guard\'s edge');
+  });
+
+  /*
+   * Q-879: a functional label holds "at most one at a time", so its race guard sits on an open-ended edge only: a closed period is held by the count
+   * of overlapping periods, and a cardinality guard found on one is a phantom the heal clears. The symmetric guard keys the start, as the edge's id does.
+   */
+  it('the cardinality guards key nothing on a closed period, and the symmetric guard keys the start of the period when set', () => {
+    const open = { from: 'Ada', to: 'Acme', label: 'works_at', validFrom: '2024-01-01T00:00:00.000Z' };
+    const closed = { ...open, validUntil: '2026-01-01T00:00:00.000Z' };
+    for (const field of ['_functionalGuard', '_inverseFunctionalGuard', '_bothEndsGuard']) {
+      const guard = table.WRITE_GUARDS[field];
+      assert.ok(table.guardKeys(guard.keyOf(open)).length > 0, `${field}: no key on an open-ended edge`);
+      assert.equal(guard.keyOf(closed), undefined, `${field}: a key on a closed period, so a second job after it ended would be refused`);
+      assert.equal(table.guardFieldNamesItsEdge(field, { ...closed, [field]: guard.keyOf(open) }), false, `${field}: a guard on a closed period names its edge`);
+    }
+    const sym = table.WRITE_GUARDS['_symmetricGuard'];
+    const { validFrom, ...noStart } = open;
+    assert.ok(validFrom);
+    assert.notEqual(sym.keyOf(open), sym.keyOf({ ...open, validFrom: '2020-01-01T00:00:00.000Z' }), 'two starts of one pair share a symmetric guard');
+    assert.notEqual(sym.keyOf(open), sym.keyOf(noStart), 'a start and none share a symmetric guard');
+    assert.equal(sym.keyOf({ from: 'Acme', to: 'Ada', label: 'works_at', validFrom: open.validFrom }), sym.keyOf(open), 'the two directions of one period key apart');
   });
 
   it('guardKeys and sameGuard are total: a string or an array of strings holds keys, anything else none, and two values are one guard only when equal in order', () => {
