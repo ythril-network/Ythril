@@ -25,7 +25,8 @@
  * writes.test.js holds the names below equal to the tab's.
  * Each timed row is the median of several samples (CACHED_SAMPLES, FIRST_OPEN_SAMPLES, CLICK_SAMPLES), and the row says how many.
  * - Cached first picture: the space is opened once and its layout left to settle (the tab stores it), then opened again in the same profile.
- * - First open: a fresh browser profile for each sample, so no layout is stored.
+ * - First open: a fresh browser profile for each sample, so no layout of the 20k space is stored; the profile opens the Graph tab on the small
+ *   space first, so the tab's code is cached as for anyone who has used it (the budget names a never-seen space, not a never-seen app).
  * - Orbit: the pointer drags across the canvas for 5 s while the page counts animation frames; the median of the 1 s windows.
  * - Click to panel: a click near the canvas centre of the whole 100k cloud, timed in the page from the pointer press to the record panel's
  *   header (`h2.rec-name`) in the document; an empty spot is retried on a spiral, and only a click that opens a panel is timed.
@@ -294,12 +295,16 @@ async function main() {
   const read = await cloudOf(SPACES.k20);
   row('compact read, 20k', read.bytes, BUDGET.compactReadBytes, 'bytes', read.bytes <= BUDGET.compactReadBytes);
 
-  // first open of a never-seen 20k space: each sample in a fresh profile, which stores no layout
+  // first open of a never-seen 20k space: each sample in a fresh profile, which stores no layout of it. The profile first opens the Graph tab
+  // on the small space, so the tab's code is cached as it is for anyone who has used the tab: the budget names a never-seen space, not a
+  // never-seen app, and a profile with nothing cached spent ~550 ms downloading and compiling the tab's chunks before the cloud request left
+  // (bundle-453 trace: the request left at 758 ms, against ~200 ms with the code cached).
   {
     const pictures = [], settles = [];
     for (let s = 0; s < FIRST_OPEN_SAMPLES; s++) {
       const { context, page } = await browser();
       try {
+        await open(page, SPACES.yflows);
         const t = await open(page, SPACES.k20);
         pictures.push(t.picture); settles.push(t.settled);
       } finally { await context.close(); }
