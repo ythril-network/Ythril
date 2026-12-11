@@ -431,6 +431,33 @@ vector **and the lexical text of its previous content** until that job has run, 
 re-embed it). That is the window an update and a peer's arrival already have, a few seconds on a live worker. A record whose job could
 not be queued is found by [`POST /api/spaces/:id/reembed`](06-spaces-api.md#re-embed-backfill), which queues an updated record as well as one with no vector.
 
+### The period an edge holds for
+
+An edge can say when the relationship holds: `validFrom` and `validUntil`, on `POST` and `PATCH /api/brain/spaces/:spaceId/edges`, MCP
+`save_edge` and `update_edge`, `save_bulk` (top-level edges and edges inside an item) and the `edges` written with a record. Both are optional;
+an absent bound is open, so an edge with neither holds always, as every edge did before.
+
+**The forms.** A year (`2021`), a month (`2021-03`), a day (`2021-03-15`), or a date-time with its offset (`2021-03-15T09:30:00+01:00`,
+seconds and fraction optional), years 0000 to 9999. A date-time without an offset is refused: it is local time somewhere. Each bound is stored as
+one UTC instant in the fixed-width form `YYYY-MM-DDTHH:mm:ss.sssZ`, and the precision you sent is not kept (`2021-03` reads back as
+`2021-03-01T00:00:00.000Z`).
+
+**Half-open.** The period is `[validFrom, validUntil)`: it holds from `validFrom`, inclusive, up to `validUntil`, exclusive. A date without a time
+names the whole of that year, month or day, so a date-only `validUntil` is stored as the first instant **after** it: `validUntil: "2023"` holds
+through 31 December 2023 and is stored as `2024-01-01T00:00:00.000Z`. `validFrom: "2020", validUntil: "2023"` is the four years 2020 to 2023.
+
+**Refusals.** A bound that is not one of the forms is refused (`400`, the sentence names the field; MCP an error with the same sentence). A
+period that holds for no instant, `validFrom` at or after `validUntil`, is refused naming both, also when one of the two is the stored edge's: a
+`PATCH` or a converging `save_edge` that sets `validUntil` before the stored `validFrom` writes nothing. In `save_bulk` the item is refused with that
+reason and the rest of the batch is written.
+
+**Changing and clearing.** A bound you send replaces the stored one; a bound you omit is kept. `deleteFields: ["validUntil"]` (or `validFrom`)
+removes it, which opens the period on that side.
+
+**Not retention.** `ttlDays` and the retention windows decide how long the RECORD is kept; the period says when the RELATIONSHIP was true. An
+edge whose period ended is a true record about the past (where Ada worked in 2021) and stays until its retention says otherwise. The period is
+replicated and counted in the space hash like any other field you write ([Sync API](09-sync-api.md)).
+
 ### An edge written under an inverse name is stored as the declared edge
 
 One relationship is one stored edge. When an edge label declares `inverseOf` (`owns` declares `inverseOf: "ownedBy"`), an

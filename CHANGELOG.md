@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | Compose: ollama and whisper start after one-shot `ollama-models`/`whisper-models` fetched their models; the first `up` waits for the download | List other models in `OLLAMA_PULL_MODELS`/`WHISPER_PULL_MODELS`, then `docker compose up ollama-models` |
 | Compose: whisper uses the `ythril-whisper-models` volume; its first start copies the models of `ythril-whisper-cache` | None; remove `ythril-whisper-cache` after the upgrade if you like |
 | Webhooks with empty `events` get sync, member and vote events: `network`, no `spaceId`; a create or update naming an unknown space or network id, or one twice, is refused `400` (spaces were stored) | Read `group` first; send known ids |
+| A member on an older release drops an edge's `validFrom`/`validUntil` on arrival, and a `merkle: true` network then reports divergence | Upgrade every member together |
 
 ### Added
 
@@ -169,6 +170,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Server:** a path under `/ld/` that is no address answers `404` with a problem body naming the export, not the web app.
 - **Testing:** `node scripts/test-failure-rates.mjs` prints each test's failures over the runs that ran it from the recorded runs, and exits 1 naming each test that failed on a commit that also passed; 2 when the records hold no result per test.
 - **Testing:** `node scripts/test-failure-rates.mjs --list never-failed,together` also prints the slowest tenth of the test files with no recorded failure and the tests that only ever failed together; 2 when the per-file times cannot be read.
+- **Graph:** an edge can say the period it holds for: `validFrom` and `validUntil` on `save_edge`, `update_edge`, `POST`/`PATCH /api/brain/spaces/:spaceId/edges`, `save_bulk` and edges written with a record, as a year, month, day or date-time with offset, stored as one UTC instant; the period runs up to, not including, `validUntil`, so `"2023"` holds through 2023. A period that ends before it starts is refused naming both; `deleteFields` clears either. The period replicates and counts in the space hash.
 - **Data model:** `GET /api/spaces/:id/entity-types/:type/stats` and MCP `entity_type_stats` count one entity type's entities, each field's fill and its newest and last changed entity, naming any bound that bit in `truncated`; a knowledge read.
 
 ### Changed
