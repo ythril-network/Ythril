@@ -153,6 +153,24 @@ has bitten this codebase twice, both times invisibly.
 
 ---
 
+## `<app-pick-row>` — one item in a list you pick from
+
+A button that picks one item: a swatch in a theme colour, the item's name as text, a short note, and its count. The Graph
+tab's side lists and the Data model tab's list draw it; a new list of pickable names starts here instead of a bespoke button.
+
+```html
+<app-pick-row [label]="name" colour="kind-facts" [count]="17" [current]="isOpen" (press)="open()" />
+```
+
+- `colour` is a theme token's **name** (`kind-facts`, `graph-type-3`), drawn as `var(--kind-facts)`; anything that is not
+  a token name draws no swatch. `null` draws none.
+- `countWords` says the count in words for a screen reader ("3 relations") and hides the bare number from it.
+- `current` sets `aria-current` on the open or selected item; `note` adds a short note ("no schema declared").
+- `roving` puts the row in a roving-tabindex group: `true` on the one row that takes Tab, `false` on the rest.
+- Anything projected into it is said after the count.
+
+---
+
 ## `plural` pipe and `PluralText` — a count beside a word
 
 A number next to a word ("3 edges", "2 Kanten", "5 rekordów") is one sentence, in the plural form the reader's
