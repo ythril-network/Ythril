@@ -8,7 +8,9 @@
  * mirrored about the selection (`focusPlane`), or for a phone one-sided, the selection left and its neighbours in one column right of it
  * (`columnPlane`, Q-1060); and on either plane a right-angled route for every line, each end on a face of its own box, the ports of a side in the
  * order of their targets (`routeFocusPlane`, layout B's router in typed form). For the Graph tab's whole-space cloud (D-97), a
- * seeded Barnes-Hut force layout of thousands of records (`createForceLayout3d`), whose seed is its only randomness.
+ * seeded Barnes-Hut force layout of thousands of records (`createForceLayout3d`), whose seed is its only randomness. The long runs leave the
+ * page's thread: the focus plane's lines in steps from a module Web Worker (`routeInSteps`, Q-1114), and both it and the cloud's layout through
+ * one worker host that ends its worker on every way a run ends (`runInWorker`, with `runSliced` as the same-thread fallback).
  *
  * ## What it prevents
  *
@@ -22,3 +24,6 @@ export * from './column-plane';
 export * from './orthogonal-router';
 export * from './focus-plane-routes';
 export * from './force-layout-3d';
+export * from './worker-stream';
+export * from './route.worker';
+export * from './route-steps';
