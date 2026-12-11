@@ -200,7 +200,6 @@
   "nav.help": "Hilfe",
   "help.link.label": "Hilfe",
   "help.link.title": "Handbuch zu dieser Seite öffnen",
-  "help.link.aria": "Dokumentationsabschnitt zu dieser Seite öffnen",
   "help.indexAria": "Handbücher",
   "help.loadError": "Dieses Handbuch konnte nicht geladen werden.",
   "help.shippedNote": "Diese Handbücher sind Teil deiner Instanz — diese Seite braucht keine Internetverbindung.",

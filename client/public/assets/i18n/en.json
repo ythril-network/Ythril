@@ -200,7 +200,6 @@
   "nav.help": "Help",
   "help.link.label": "Help",
   "help.link.title": "Open the guide for this page",
-  "help.link.aria": "Open the documentation section for this page",
   "help.indexAria": "Guides",
   "help.loadError": "This guide could not be loaded.",
   "help.shippedNote": "These guides ship with your instance — this page needs no internet connection.",
