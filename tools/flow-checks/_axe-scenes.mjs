@@ -23,9 +23,49 @@ async function openGraphRecord(page, { origin, timeoutMs }) {
   await page.locator('app-graph-record-panel .rec-name').waitFor({ state: 'visible', timeout: timeoutMs });
 }
 
+/** The widths the Data model bar is measured at: the one-row bar, and the narrowest width below its breakpoint (bundle-431, design 10.10). */
+const BAR_WIDTHS = Object.freeze([1280, 1099]);
+/** The window's height while the bar is measured, px. */
+const BAR_HEIGHT = 800;
+/** How far the search's centre may stand from the bar's, px. */
+const CENTRE_TOLERANCE_PX = 2;
+
+/**
+ * The Data model bar's geometry (bundle-431, design 9.1, 10.10): at each of `BAR_WIDTHS` the search stands in the middle of the bar, within
+ * `CENTRE_TOLERANCE_PX`. It throws when it does not, so the scene answers "cannot answer" with the widths and centres in its reason.
+ */
+async function searchIsCentred(page, timeoutMs) {
+  const bar = page.locator('app-data-model-tab .dm-bar').first();
+  const search = bar.locator('.vb-search').first();
+  for (const width of BAR_WIDTHS) {
+    await page.setViewportSize({ width, height: BAR_HEIGHT });
+    await search.waitFor({ state: 'visible', timeout: timeoutMs });
+    const [b, s] = [await bar.boundingBox(), await search.boundingBox()];
+    if (!b || !s) throw new Error(`the Data model bar or its search has no box at ${width} px`);
+    const off = Math.abs((s.x + s.width / 2) - (b.x + b.width / 2));
+    if (off > CENTRE_TOLERANCE_PX) throw new Error(`the Data model search stands ${off.toFixed(1)} px off the bar's centre at ${width} px (at most ${CENTRE_TOLERANCE_PX})`);
+  }
+  await page.setViewportSize({ width: BAR_WIDTHS[0], height: BAR_HEIGHT });
+}
+
+/**
+ * The Data model tab with a type selected, so both side panels and the list are drawn: the bar's geometry is measured first, then the first type
+ * is picked from the keyboard through the list (Tab's route to selection), not the 3D scene.
+ */
+async function selectDataModelType(page, { origin, timeoutMs }) {
+  await page.goto(`${origin}/brain?tab=data-model`, { waitUntil: 'load', timeout: timeoutMs });
+  await searchIsCentred(page, timeoutMs);
+  const first = page.locator('app-data-model-sr-list li button').first();
+  await first.waitFor({ state: 'attached', timeout: timeoutMs });
+  await first.focus();
+  await page.keyboard.press('Enter');
+  await page.locator('app-data-model-tab .dm-right app-details-panel').waitFor({ state: 'visible', timeout: timeoutMs });
+}
+
 /** Each scene: the route it starts from, its name, and the steps that bring its markup up. */
 export const SCENES = Object.freeze([
   Object.freeze({ route: 'brain', name: 'graph, record open', prepare: openGraphRecord }),
+  Object.freeze({ route: 'brain', name: 'data model, type selected', prepare: selectDataModelType }),
 ]);
 
 /** How a scene's scan is reported: its route and its name, so a violation line says which state of the page it was found in. */
