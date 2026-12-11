@@ -212,6 +212,68 @@ describe('the Data model phone view (Q-1060)', () => {
     expect(el.querySelector('polyline.pv-line[data-link="facts"]')).toBeTruthy();
   });
 
+  it('"Choose a type" picked while a type is selected leaves the selection, once; with nothing selected it asks nothing (review 1060 #1)', () => {
+    const chosen = mount(yflows(), { kind: 'type', id: 'Phase' });
+    const select = chosen.el.querySelector<HTMLSelectElement>('select.pv-select')!;
+    select.value = ''; select.dispatchEvent(new Event('change'));
+    expect(chosen.leaves, 'the none option left the selection standing while the picker says none').toHaveLength(1);
+    expect(chosen.picks).toEqual([]);
+    TestBed.resetTestingModule(); document.body.innerHTML = '';
+    const none = mount(yflows());
+    const empty = none.el.querySelector<HTMLSelectElement>('select.pv-select')!;
+    empty.value = ''; empty.dispatchEvent(new Event('change'));
+    expect(none.leaves).toEqual([]);
+  });
+
+  it('each card\'s words stand in a nested svg the size of the card less its inset, with no id, so no glyph width draws past the card (review 1060 #2)', () => {
+    const wide = '東京数据模型東京数据模型東京数据模型', quoted = 'a"b]';
+    const scene = sceneModelOf(er([t(wide, 3), t(quoted, 1)], [[wide, quoted]]));
+    const { el } = mount(scene, { kind: 'type', id: wide });
+    for (const g of boxes(el)) {
+      const rect = g.querySelector('rect.pv-rect')!, clip = g.querySelector('svg.pv-clip');
+      expect(clip, `${nameOf(g)}: its words are not clipped to the card`).not.toBeNull();
+      expect(clip!.querySelector('text.pv-name'), `${nameOf(g)}: the name stands outside the clip`).not.toBeNull();
+      expect(clip!.querySelector('text.pv-count'), `${nameOf(g)}: the count stands outside the clip`).not.toBeNull();
+      const n = (e: Element, a: string): number => Number(e.getAttribute(a));
+      expect(n(clip!, 'x')).toBeGreaterThanOrEqual(n(rect, 'x'));
+      expect(n(clip!, 'x') + n(clip!, 'width')).toBeLessThanOrEqual(n(rect, 'x') + n(rect, 'width'));
+      expect(n(clip!, 'y')).toBeGreaterThanOrEqual(n(rect, 'y'));
+      expect(n(clip!, 'y') + n(clip!, 'height')).toBeLessThanOrEqual(n(rect, 'y') + n(rect, 'height'));
+    }
+    expect([...el.querySelectorAll('[id], [clip-path]')], 'a clip built an id or a url(#…)').toEqual([]);
+    // a wide glyph counts twice: eighteen CJK characters are cut where eighteen Latin ones would not be
+    const shown = boxes(el).find((g) => nameOf(g) === wide)!.querySelector('text.pv-name')!.textContent!;
+    expect(shown.endsWith('…')).toBe(true);
+    expect(Array.from(shown).length, 'a wide name is cut by the Latin budget').toBeLessThanOrEqual(9);
+  });
+
+  it('Enter on a neighbour: once the parent selects it, the focus is on its box, now first in the column, not on the body (review 1060, unproven)', () => {
+    const { fixture, el, picks } = mount(yflows(), { kind: 'type', id: 'Phase' });
+    const nb = boxes(el)[1]!, name = nameOf(nb);
+    nb.focus();
+    key(nb, 'Enter');
+    fixture.componentRef.setInput('selection', picks.at(-1)!);
+    fixture.detectChanges();
+    expect(nameOf(boxes(el)[0]!)).toBe(name);
+    expect(document.activeElement, 'the focus fell off the drawing when the picked box moved').toBe(boxes(el)[0]);
+  });
+
+  it('every line\'s count stands inside the viewBox, so a label on the right-most piece is not cut (review 1060, unproven)', () => {
+    /** 11 px monospace: a digit is about 0.6 em wide; half a line of 11 px above and below the middle. */
+    const DIGIT = 11 * 0.6, HALF_LINE = 11 / 2;
+    const scene = yflows();
+    for (const n of listOrderOf(scene).filter((x) => x.kind === 'type')) {
+      const { el } = mount(scene, { kind: 'type', id: n.id });
+      const [x, y, w, h] = el.querySelector('svg.pv-drawing')!.getAttribute('viewBox')!.split(' ').map(Number) as [number, number, number, number];
+      for (const l of el.querySelectorAll('text.pv-lbl')) {
+        const lx = Number(l.getAttribute('x')), ly = Number(l.getAttribute('y')), half = (Array.from(l.textContent!).length * DIGIT) / 2;
+        expect(lx - half >= x && lx + half <= x + w, `${n.id}: the count ${l.textContent} at x ${lx} runs past the drawing [${x}, ${x + w}]`).toBe(true);
+        expect(ly - HALF_LINE >= y && ly + HALF_LINE <= y + h, `${n.id}: the count ${l.textContent} at y ${ly} runs past the drawing`).toBe(true);
+      }
+      TestBed.resetTestingModule(); document.body.innerHTML = '';
+    }
+  });
+
   it('joins past the router\'s cap are said under the drawing, and the shelf is counted', () => {
     const names = ['Hub', ...Array.from({ length: 30 }, (_, i) => `T${i}`)];
     const rel: [string, string][] = [];

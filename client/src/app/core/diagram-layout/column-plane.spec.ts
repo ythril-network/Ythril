@@ -121,5 +121,9 @@ describe('columnPlane on a dense plane (Q-1060, vet B4, A10, A11)', () => {
     expect(result.unrouted).toEqual([]);
     expect(result.edges).toHaveLength(60);
     expect(ms).toBeLessThanOrEqual(DENSE_BOUND_MS);
+    // a hub's spokes only join it: the drawing stays two columns wide however tall, so its text is drawn as large as on y-flows (review 1060 #5)
+    const hubPlane = columnPlane({ selected: 'Hub', neighbours: hub.slice(1), heights: heightsOf(hub), ...lookOf });
+    const width = drawingBounds(hubPlane, result.paths.values(), 0).width;
+    expect(width, `the 60-spoke drawing is ${width} px wide; 12 px text would draw at ${((374 / width) * 12).toFixed(1)} px`).toBeLessThanOrEqual(WIDEST_YFLOWS);
   });
 });
