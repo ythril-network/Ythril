@@ -26,6 +26,10 @@ const DOM_DELTA_LINE = 1, DOM_DELTA_PAGE = 2;
 /** The easing's turning point and its cubic shape, as the mockup eases. */
 const EASE_CUBE = 4, EASE_SPAN = 2, EASE_POWER = 3;
 
+/** One press of a zoom key multiplies the zoom by this, or divides it (the green-lit mockup's step). */
+const KEY_ZOOM_STEP = 1.15;
+const ZOOM_KEYS: Readonly<Record<string, number>> = { '+': KEY_ZOOM_STEP, '=': KEY_ZOOM_STEP, '-': 1 / KEY_ZOOM_STEP, _: 1 / KEY_ZOOM_STEP };
+
 const flyForward = (): number => Math.min(DIST, FLY_FORWARD_CAP) + FLY_FORWARD_EXTRA;
 
 /** The camera with its zoom, pan and flight inside their bounds; the zoom's floor may be lowered (a selection whose plane needs less). */
@@ -62,8 +66,14 @@ export function wheeled(c: Camera, e: { deltaY: number; deltaMode: number; ctrlK
   return flown(c, (-dy / WHEEL_NOTCH) * WHEEL_STEP, floor);
 }
 
-/** The camera a key moves it to: `]` and `[` turn, PageUp and PageDown tilt, Shift and an arrow turn or tilt, each by the key step; null for any other key. */
-export function keyed(c: Camera, key: string, shift: boolean): Camera | null {
+/**
+ * The camera a key moves it to: `]` and `[` turn, PageUp and PageDown tilt, Shift and an arrow turn or tilt, each by the key step; `+` (or `=`,
+ * the same key unshifted) zooms in by the key zoom step and `-` (or `_`) out by it, within the zoom bounds and the lowered floor as the wheel
+ * zooms (Q-1109, the mockup's keys); null for any other key.
+ */
+export function keyed(c: Camera, key: string, shift: boolean, floor?: number): Camera | null {
+  const zoomBy = ZOOM_KEYS[key];
+  if (zoomBy !== undefined) return limited({ ...c, zoom: c.zoom * zoomBy }, floor);
   const s = KEY_STEP_DEGREES;
   const steps: Record<string, [number, number]> = { ']': [s, 0], '[': [-s, 0], PageUp: [0, s], PageDown: [0, -s] };
   const arrows: Record<string, [number, number]> = { ArrowRight: [s, 0], ArrowLeft: [-s, 0], ArrowDown: [0, s], ArrowUp: [0, -s] };

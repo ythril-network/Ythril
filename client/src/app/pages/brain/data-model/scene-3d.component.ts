@@ -615,7 +615,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     // the camera keys stay with a part of the page that scrolls by them (a side panel, design 8.5 m8): PageUp, PageDown and Home scroll it
     if (a?.closest(KEEPS_KEYS)) return;
     if (e.key === 'Home') { e.preventDefault(); this.animateTo(this.open(), HOME_MS, true); return; }
-    const next = keyed(this.cam(), e.key, e.shiftKey);
+    // a key with Ctrl or Cmd is a browser shortcut (Ctrl and + zooms the page): never the camera's
+    const next = e.ctrlKey || e.metaKey ? null : keyed(this.cam(), e.key, e.shiftKey, this.zoomFloor());
     if (!next) return;
     e.preventDefault();
     this.setCam(next);

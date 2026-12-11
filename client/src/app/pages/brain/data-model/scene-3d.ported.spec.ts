@@ -2,7 +2,7 @@
  * Checks of the green-lit mockup that a client spec can hold, ported to the shipped scene (bundle-432, Q-1109): the count of a routed line stands at
  * the middle of its longest drawn piece (spec-3d6:70), and each box's pencil is named for what it opens, "Edit the schema for X" on a declared
  * type and "Declare a schema for X" on an undeclared one (check.mjs:648,650). The mockup's browser-only checks are cases of
- * testing/data-model-3d.spec.mjs.
+ * testing/data-model-3d-bench.mjs.
  */
 import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
