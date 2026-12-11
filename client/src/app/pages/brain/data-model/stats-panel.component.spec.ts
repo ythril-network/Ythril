@@ -271,8 +271,8 @@ describe('the statistics panel (Q-1057)', () => {
   describe('a failed read offers Retry', () => {
     const retryButton = (el: HTMLElement): HTMLButtonElement | null => el.querySelector<HTMLButtonElement>('button.sp-retry');
 
-    it('on every failure, and not in any other state; pressing it asks for the selected type again', () => {
-      for (const reason of ['timeout', 'error', 'forbidden'] as const) {
+    it('on a failure that asking again can cure, and not in any other state; pressing it asks for the selected type again', () => {
+      for (const reason of ['timeout', 'error'] as const) {
         const el = mount(typeA, { status: 'failed', type: 'A', reason });
         const retries: number[] = [];
         fixture.componentInstance.retry.subscribe(() => retries.push(1));
@@ -284,6 +284,12 @@ describe('the statistics panel (Q-1057)', () => {
       for (const stats of [{ status: 'idle' }, { status: 'loading', type: 'A' }, { status: 'busy', type: 'A', retryIn: 2 }, { status: 'ready', type: 'A', answer: READY_A }] as StatsState[]) {
         expect(retryButton(mount(typeA, stats)), `${stats.status}: Retry offered`).toBeNull();
       }
+    });
+
+    it('not after a refusal for the reader\'s rights, which asking again cannot change (drive finding 7)', () => {
+      const el = mount(typeA, { status: 'failed', type: 'A', reason: 'forbidden' });
+      expect(retryButton(el), 'forbidden: Retry offered').toBeNull();
+      expect(text(el.querySelector('.sp-status')), 'the refusal is still said').toContain('stats.forbidden');
     });
   });
 

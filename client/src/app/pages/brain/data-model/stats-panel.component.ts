@@ -350,8 +350,11 @@ export class StatsPanelComponent {
       }
     }
   });
-  /** A failed read of the selected type can be asked again. */
-  protected readonly canRetry = computed(() => { const s = this.stats(), sel = this.selection(); return s.status === 'failed' && sel?.kind === 'type' && s.type === sel.id; });
+  /** A failed read of the selected type can be asked again, unless it was refused for the reader's rights: asking again cannot cure that. */
+  protected readonly canRetry = computed(() => {
+    const s = this.stats(), sel = this.selection();
+    return s.status === 'failed' && s.reason !== 'forbidden' && sel?.kind === 'type' && s.type === sel.id;
+  });
 
   /** The facts, chrono and files linking to the selected type, a switched-off kind left out. */
   protected readonly linked = computed(() => {
