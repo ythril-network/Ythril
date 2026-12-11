@@ -11,6 +11,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { getTranslocoModule } from '../../../testing/transloco-testing';
 import { Scene3dComponent } from './scene-3d.component';
 import { yflowsErModel, LONELY_TYPE } from './er-model.fixture';
+import { kindId } from './er-scene-model';
 import { YFLOWS_MODEL } from '../../../core/diagram-layout/yflows-model.fixture';
 import { rotateToView } from '../../../core/diagram-layout';
 
@@ -94,7 +95,8 @@ describe('the 3D scene (C2)', () => {
     for (const name of selfJoined) expect(cardOf(el, name).querySelector('.trace.self'), `${name} has no ring for its self-join`).not.toBeNull();
     const EPS = 0.6;
     for (const t of traces) {
-      const label = el.querySelector<HTMLElement>(`.lbl[data-pair="${t.dataset['pair']}"]`)!;
+      // by dataset, not a selector: a kind box's id holds a NUL, which a CSS attribute selector turns into another character
+      const label = [...el.querySelectorAll<HTMLElement>('.lbl')].find((l) => l.dataset['pair'] === t.dataset['pair'])!;
       expect(label.textContent?.trim()).toBe(t.dataset['count']);
       expect(num(label, 'mx')).toBeCloseTo((num(t, 'x1') + num(t, 'x2')) / 2, 1);
       expect(num(label, 'my')).toBeCloseTo((num(t, 'y1') + num(t, 'y2')) / 2, 1);
@@ -121,7 +123,7 @@ describe('the 3D scene (C2)', () => {
     fixture.detectChanges();
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     const chips = [...el.querySelectorAll<HTMLElement>('.shelf .shelf-chip')].map((c) => c.dataset['node']);
-    expect(chips.sort()).toEqual(['kind:chrono', LONELY_TYPE].sort());
+    expect(chips.sort()).toEqual([kindId('chrono'), LONELY_TYPE].sort());
   });
 
   it('draws the lines in depth order with the boxes: a line whose ends are both farther than a box is drawn below that box', () => {

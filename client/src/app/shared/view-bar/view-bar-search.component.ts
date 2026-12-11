@@ -18,7 +18,8 @@ let searchSeq = 0;
  *   emits '' and is marked handled (default prevented), so a document listener that checks `defaultPrevented` leaves it alone. With an empty
  *   field Escape is left to the page, which may move the focus on.
  * - A description pointing at nothing: `aria-describedby` is set only while a count is shown.
- * - A count or a note a screen reader never hears change: both are said as a status (bundle-431, design 9.3), on both tabs.
+ * - A count or a note a screen reader never hears change: both are said by one status element that is there from the start, so a first count
+ *   or note is said as a change of its text and not lost as an element created with its text in it (bundle-431, design 9.3), on both tabs.
  */
 @Component({
   selector: 'app-view-bar-search',
@@ -41,15 +42,20 @@ let searchSeq = 0;
     }
     .vb-field::placeholder { color: var(--text-muted); }
     .vb-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-    .vb-count, .vb-note { flex: none; font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .vb-status { flex: none; font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    /* said nothing: it takes no room, not even the host's gap before it */
+    .vb-status-empty { margin-left: -6px; }
     @media (forced-colors: active) { .vb-field { border-color: FieldText; } .vb-field:focus-visible { outline-color: Highlight; } }
   `],
   template: `
     <input #field type="search" class="vb-field" [attr.aria-label]="label()" [attr.placeholder]="label()" [attr.maxlength]="maxLength()"
       [value]="value()" [attr.aria-describedby]="count() ? countId : null" (input)="valueChange.emit(field.value)" (keydown)="onKey($event)" />
     <ng-content select="[vbSearchMode]" />
-    @if (count(); as c) { <span class="vb-count" role="status" [id]="countId">{{ c }}</span> }
-    @if (note(); as n) { <span class="vb-note" role="status">{{ n }}</span> }
+    <!-- one status from the start: a status that is created with its text in it is not said, one whose text changes is -->
+    <span class="vb-status" role="status" [id]="countId" [class.vb-status-empty]="!count() && !note()">
+      @if (count(); as c) { <span class="vb-count">{{ c }}</span> }
+      @if (note(); as n) { <span class="vb-note">{{ n }}</span> }
+    </span>
   `,
 })
 export class ViewBarSearchComponent {

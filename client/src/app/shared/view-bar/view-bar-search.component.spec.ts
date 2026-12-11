@@ -71,6 +71,24 @@ describe('the shared search field', () => {
     expect((m.fixture.nativeElement as HTMLElement).textContent).not.toContain('4 matches');
   });
 
+  it('holds one status element from the start, whose text changes: a count or a note that arrives is said, not a new element created with its text in it', () => {
+    const m = mount(), root = m.fixture.nativeElement as HTMLElement;
+    const statuses = (): HTMLElement[] => [...root.querySelectorAll<HTMLElement>('[role="status"]')];
+    expect(statuses(), 'no status before the first query').toHaveLength(1);
+    const status = statuses()[0]!;
+    expect(status.textContent?.trim(), 'it says nothing yet').toBe('');
+    m.fixture.componentRef.setInput('count', '4 matches');
+    m.fixture.detectChanges();
+    expect(statuses(), 'the count is in the one status').toEqual([status]);
+    expect(status.textContent?.trim()).toBe('4 matches');
+    m.fixture.componentRef.setInput('count', null);
+    m.fixture.componentRef.setInput('note', 'refused');
+    m.fixture.detectChanges();
+    expect(statuses(), 'the note is in the one status').toEqual([status]);
+    expect(status.textContent?.trim()).toBe('refused');
+    expect(m.field.hasAttribute('aria-describedby'), 'a note is no count: the field is described by none').toBe(false);
+  });
+
   it('shows the value it is given, and emits what is typed', () => {
     const m = mount({ value: 'alp' });
     expect(m.field.value).toBe('alp');

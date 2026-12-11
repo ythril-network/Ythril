@@ -481,7 +481,8 @@ describe('the Data model bar\'s switches and search (Q-1056)', () => {
   const ids = (el: HTMLElement, sel: string): string[] => [...el.querySelectorAll<HTMLElement>(`.world .card${sel}`)].map((c) => c.dataset['node'] ?? '').sort();
   const lineEnds = (el: HTMLElement): string[] => [...el.querySelectorAll<HTMLElement>('.world .trace[data-pair]:not(.self)')].flatMap((t) => [t.dataset['a'] ?? '', t.dataset['b'] ?? '']);
   const centres = (el: HTMLElement): Map<string, string> => new Map([...el.querySelectorAll<HTMLElement>('.world .card')].map((c) => [c.dataset['node'] ?? '', `${c.dataset['sx']},${c.dataset['sy']}`]));
-  const cardOf = (el: HTMLElement, id: string): HTMLElement => el.querySelector<HTMLElement>(`.world .card[data-node="${id}"]`)!;
+  /** A box by its id, read from its dataset: a kind box's id holds a NUL, which a CSS attribute selector turns into another character. */
+  const cardOf = (el: HTMLElement, id: string): HTMLElement => [...el.querySelectorAll<HTMLElement>('.world .card')].find((c) => c.dataset['node'] === id)!;
 
   function typeQuery(fixture: ComponentFixture<DataModelTabComponent>, el: HTMLElement, text: string, wait = QUERY_WAIT_MS): void {
     const f = field(el);
@@ -535,6 +536,20 @@ describe('the Data model bar\'s switches and search (Q-1056)', () => {
     expect(ids(el, '.sel')).toEqual([FILES]);
     click(fixture, switchOf(el, WORDS.file));
     expect(ids(el, '.sel'), 'the hidden Files box is still selected').toEqual([]);
+  });
+
+  it('a type named `kind:facts` is a box of its own: the Memories switch leaves it drawn, and picking it selects the type, not the Memories box', () => {
+    const m = yflowsErModel();
+    m.entityTypes.push({ type: 'kind:facts', count: 4, declared: true, properties: [], linkedFrom: { facts: 0, chrono: 0, files: 0 } });
+    m.relationships.push({ from: 'kind:facts', to: 'Phase', label: 'joins', count: 1 });
+    const fixture = mount(m), el = fixture.nativeElement as HTMLElement;
+    expect(ids(el, ''), 'premise: the type and the Memories box are both drawn').toEqual(expect.arrayContaining(['kind:facts', kindId('facts')]));
+    click(fixture, switchOf(el, WORDS.fact));
+    expect(ids(el, ''), 'Memories off took the type named like its box').toContain('kind:facts');
+    expect(ids(el, ''), 'Memories off left its own box').not.toContain(kindId('facts'));
+    click(fixture, cardOf(el, 'kind:facts'));
+    expect(ids(el, '.sel')).toEqual(['kind:facts']);
+    expect(el.querySelector('app-details-panel .dp-count'), 'the details panel is not the type\'s').not.toBeNull();
   });
 
   it('Ctrl+F, Cmd+F and "/" put the focus in the search, from a box of the scene', () => {

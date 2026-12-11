@@ -15,11 +15,13 @@ import { describe, expect, it } from 'vitest';
 import { RECORD_KINDS, type RecordKind } from '../../../core/graph-cloud/record-kinds';
 import { INITIAL_VIEW, viewStep, type ViewCtx, type ViewEvent, type ViewState } from './view-state';
 import type { Selection } from './selection';
+import { kindId } from './er-scene-model';
 
 /** What the shown scene draws: three types and two kind boxes (Chrono switched off). `Lonely` sits on the shelf; `Nowhere` is no id of the model. */
-const DRAWN = ['Phase', 'Gate', 'Flow', 'kind:facts', 'kind:files'] as const;
-const KINDS: Readonly<Record<string, RecordKind>> = { 'kind:facts': 'fact', 'kind:chrono': 'chrono', 'kind:files': 'file' };
-const SHELF = 'Lonely', UNKNOWN = 'Nowhere', CHRONO = 'kind:chrono';
+const FACTS_ID = kindId('facts'), FILES_ID = kindId('files'), CHRONO = kindId('chrono');
+const DRAWN = ['Phase', 'Gate', 'Flow', FACTS_ID, FILES_ID] as const;
+const KINDS: Readonly<Record<string, RecordKind>> = { [FACTS_ID]: 'fact', [CHRONO]: 'chrono', [FILES_ID]: 'file' };
+const SHELF = 'Lonely', UNKNOWN = 'Nowhere';
 
 function ctx(over: Partial<ViewCtx> = {}): ViewCtx {
   return {
@@ -55,7 +57,7 @@ describe('a switch (toggle)', () => {
       ['entity', PHASE],
       ['fact', FACTS_BOX],
       ['entity', PHASE_GATE],
-      ['fact', { kind: 'pair', key: 'Phase|kind:facts', a: 'Phase', b: 'kind:facts' }],
+      ['fact', { kind: 'pair', key: `Phase|${FACTS_ID}`, a: 'Phase', b: FACTS_ID }],
     ];
     for (const [kind, selection] of cases) {
       expect(step(busy({ hidden: new Set(), selection }), { type: 'toggle', kind }).selection, `${kind} hides ${JSON.stringify(selection)}`).toBeNull();
@@ -141,8 +143,8 @@ describe('Enter and a pick', () => {
 });
 
 describe('a kind box and a type named like it (10.6)', () => {
-  /** A model with a type named `kind:facts` beside the Memories box: both drawn, the id names the type. */
-  const CLASH = ctx({ drawable: new Set<string>([...DRAWN]), kindOfId: (id) => (id === 'kind:files' ? 'file' : 'entity') });
+  /** A model with a type named `kind:facts` beside the Memories box: both drawn, each under its own id. */
+  const CLASH = ctx({ drawable: new Set<string>([...DRAWN, 'kind:facts']) });
 
   it('a pick of the kind box selects the kind, not the type named like its id', () => {
     const picked = step(busy({ selection: null }), { type: 'pick', selection: FACTS_BOX }, CLASH).selection;

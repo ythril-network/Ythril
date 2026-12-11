@@ -22,7 +22,13 @@ export type SceneNodeKind = 'type' | 'kind' | 'endpoint';
 
 /** The kinds of record that link to entity types, in the order their boxes are placed. */
 export const KIND_KEYS: readonly KindKey[] = ['facts', 'chrono', 'files'];
-export const kindId = (k: KindKey): string => `kind:${k}`;
+/**
+ * A kind box's id: led by a NUL, which a type name cannot hold (a type name is a key of the space's schema maps, and the store takes no NUL in a
+ * key), so no type or endpoint of the model can be named like a kind box and share its id with it, as a type named `kind:facts` once did.
+ */
+export const kindId = (k: KindKey): string => `\u0000kind:${k}`;
+/** The kind a box id stands for, or null for the box of a type or an endpoint. */
+export const kindOfId = (id: string): KindKey | null => KIND_KEYS.find((k) => kindId(k) === id) ?? null;
 
 export interface SceneNode {
   readonly id: string;
