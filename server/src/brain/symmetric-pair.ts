@@ -20,6 +20,7 @@ import type { LabelReadings } from '@ythril-network/schema/internal';
 import type { RefKind } from '../config/types-knowledge.js';
 import { idPart } from '../util/derived-id.js';
 import { storedEdgeKind } from './entity-refs.js';
+import { periodOf } from './edge-validity.js';
 
 /**
  * An edge as this key reads it. The kinds are absent for an entity end; the period's bounds are absent when open (Q-879). The start is part of the
@@ -41,7 +42,8 @@ export function symmetricPairKey(e: PairEdge): string {
   }
   const end = (id: string, kind: PairEdge['fromKind']): string => `${storedEdgeKind(kind as RefKind | undefined) ?? 'entity'}\u0001${id}`;
   const [a, b] = [end(e.from, e.fromKind), end(e.to, e.toKind)].sort();
-  const start = typeof e.validFrom === 'string' ? idPart(e.validFrom) : '';
+  const { validFrom } = periodOf(e);
+  const start = validFrom !== undefined ? idPart(validFrom) : '';
   return `${idPart(e.label)}${idPart(a!)}${idPart(b!)}${start}`;
 }
 

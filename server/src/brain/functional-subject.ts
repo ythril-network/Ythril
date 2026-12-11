@@ -31,7 +31,7 @@
  */
 import { idPart } from '../util/derived-id.js';
 import { edgeIdFor } from './edge-id.js';
-import { periodsOverlap, type EdgePeriod } from './edge-validity.js';
+import { periodsOverlap, periodOf } from './edge-validity.js';
 
 /**
  * An edge as this question reads it: the subject, the identity and the period. The kinds are absent for an entity end; a bound of the period is
@@ -41,12 +41,6 @@ export interface SubjectEdge {
   from: string; label: string; to: string; fromKind?: string | undefined; toKind?: string | undefined;
   validFrom?: string | undefined; validUntil?: string | undefined;
 }
-
-/** The period of `e` as `periodsOverlap` reads it: a bound that is not a string is open. */
-const periodOf = (e: SubjectEdge): EdgePeriod => ({
-  ...(typeof e.validFrom === 'string' ? { validFrom: e.validFrom } : {}),
-  ...(typeof e.validUntil === 'string' ? { validUntil: e.validUntil } : {}),
-});
 
 function assertStrings(what: string, ...parts: unknown[]): void {
   for (const p of parts) {
@@ -63,7 +57,7 @@ export function functionalSubjectKey(from: string, label: string): string {
 /** The identity of an edge among the edges at ONE subject — the same identity the store's unique index holds. */
 function identityOf(e: SubjectEdge): string {
   assertStrings('an edge at a functional subject', e.from, e.label, e.to);
-  return edgeIdFor(e.from, e.to, e.label, e.fromKind, e.toKind, typeof e.validFrom === 'string' ? e.validFrom : undefined);
+  return edgeIdFor(e.from, e.to, e.label, e.fromKind, e.toKind, periodOf(e).validFrom);
 }
 
 /** The edges held, grouped by subject and counted once each by identity. */

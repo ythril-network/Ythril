@@ -14,6 +14,7 @@ import { answerUnknownWriteFields, atLeastOneFieldRefusal, carriesAnyAcceptedFie
 import { globalRateLimit } from '../../rate-limit/middleware.js';
 import { deleteEdge, upsertEdge, getEdgeById, updateEdgeById } from '../../brain/edges.js';
 import { edgeIdentityTakenAnswer } from '../../brain/edge-rekey.js';
+import { periodOf } from '../../brain/edge-validity.js';
 import { relabelSentAs, type NormalisedFrom } from '../../brain/write-plan/edge-declared-form.js';
 import { readMetaForWrite } from '../../spaces/schema-stamp.js';
 import { labelReadingsFor } from '../../spaces/schema-closure-memo.js';
@@ -149,8 +150,7 @@ edgesRouter.post('/spaces/:spaceId/edges', globalRateLimit, requireSpaceAuth, de
         ...(fromKind !== undefined ? { fromKind: fromKind as RefKind } : {}),
         ...(toKind !== undefined ? { toKind: toKind as RefKind } : {}),
         // Q-877: as sent (the shape table above refused a bound that is no instant); the planner stores the normalised form.
-        ...(validFrom !== undefined ? { validFrom: validFrom as string } : {}),
-        ...(validUntil !== undefined ? { validUntil: validUntil as string } : {}),
+        ...periodOf({ validFrom, validUntil }),
         onValidation: c => { check = c; },
         onNormalised: n => { normalisedFrom = n; },
       },
@@ -206,8 +206,7 @@ edgesRouter.patch('/spaces/:spaceId/edges/:id', globalRateLimit, requireSpaceAut
   const dfPaths: string[] | undefined = Array.isArray(deleteFields) && deleteFields.length > 0 ? deleteFields : undefined;
   const updates: Parameters<typeof updateEdgeById>[2] = {};
   // Q-877: as sent (the shape table above refused a bound that is no instant); the writer normalises it and judges it against the stored period.
-  if (validFrom !== undefined) updates.validFrom = validFrom as string;
-  if (validUntil !== undefined) updates.validUntil = validUntil as string;
+  Object.assign(updates, periodOf({ validFrom, validUntil }));
   if (label !== undefined) {
     if (typeof label !== 'string' || !label.trim()) { res.status(400).json({ error: '`label` must be a non-empty string' }); return; }
     updates.label = label.trim();

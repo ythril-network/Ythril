@@ -3,7 +3,7 @@ import { shapeError } from '../../brain/write-shape.js';
 import { TTL_DAYS_SCHEMA, SUPPRESS_EMBEDDINGS_SCHEMA, SUPERSEDED_SCHEMA, ttlDaysFromArgs, unitScoreSchema, waitForEmbeddingSchema, DELETION_REACH, FORKS_GO_WITH_THEIR_SUBJECT, FORK_ROWS_ARE_READ_ONLY } from './shared.js';
 import { validateDeleteFields } from '../../brain/delete-fields.js';
 import { deleteEdge, getEdgeById, updateEdgeById, upsertEdge } from '../../brain/edges.js';
-import { EDGE_PERIOD_SCHEMAS, WALK_VALIDITY_SCHEMAS, momentRead, walkValidity } from '../../brain/edge-validity.js';
+import { EDGE_PERIOD_SCHEMAS, WALK_VALIDITY_SCHEMAS, momentRead, periodOf, walkValidity } from '../../brain/edge-validity.js';
 import { traverseGraph } from '../../brain/traverse-graph.js';
 import { transitiveWalk } from '../../brain/frontier-query.js';
 import { readMetaForWrite } from '../../spaces/schema-stamp.js';
@@ -160,8 +160,7 @@ export const save_edgeTool: ToolHandler = {
         ...(a['fromKind'] !== undefined ? { fromKind } : {}),
         ...(a['toKind'] !== undefined ? { toKind } : {}),
         // Q-877: as sent (`shapeError` above refused a bound that is no instant); the planner stores the normalised form.
-        ...(typeof a['validFrom'] === 'string' ? { validFrom: a['validFrom'] } : {}),
-        ...(typeof a['validUntil'] === 'string' ? { validUntil: a['validUntil'] } : {}),
+        ...periodOf({ validFrom: a['validFrom'], validUntil: a['validUntil'] }),
         onValidation: c => { edgeCheck = c; },
         onNormalised: n => { normalisedFrom = n; },
       });
@@ -296,8 +295,7 @@ export const update_edgeTool: ToolHandler = {
     const dfPaths: string[] | undefined = Array.isArray(a['deleteFields']) && (a['deleteFields'] as string[]).length > 0 ? a['deleteFields'] as string[] : undefined;
     const updates: Parameters<typeof updateEdgeById>[2] = {};
     // Q-877: as sent (`shapeError` above refused a bound that is no instant); the writer normalises it and judges it against the stored period.
-    if (typeof a['validFrom'] === 'string') updates.validFrom = a['validFrom'];
-    if (typeof a['validUntil'] === 'string') updates.validUntil = a['validUntil'];
+    Object.assign(updates, periodOf({ validFrom: a['validFrom'], validUntil: a['validUntil'] }));
     const sup = parseRecordSuppression(a);
     if (!sup.ok) throw new Error(sup.error);
     if (sup.value !== undefined) updates.suppressEmbeddings = sup.value;

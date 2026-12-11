@@ -66,7 +66,7 @@ import { ConnectionsNotWritten, writtenRecord } from './connections-not-written.
 import { retiredWriteFieldError } from './retired-write-fields.js';
 import { parseRecordFlag, RECORD_SUPPRESS_FIELD } from './record-flag.js';
 import { SUPPRESS_EMBEDDINGS_SCHEMA } from './suppress-embeddings.js';
-import { EDGE_PERIOD_SCHEMAS, periodBodyError } from './edge-validity.js';
+import { EDGE_PERIOD_SCHEMAS, periodBodyError, periodOf } from './edge-validity.js';
 import type { AuthorRef } from '../config/types.js';
 import type { WebhookActor } from '../webhooks/webhook-actor.js';
 import type { EdgeInput as EdgeWriteInput } from './write-plan/plan-edge.js';
@@ -638,7 +638,7 @@ export async function applyConnections(
         spaceId, e.from, e.to, e.label, e.weight, e.type, e.description, e.properties, e.tags,
         // The period (Q-877) rides the options, as `upsertEdge` takes it: the positional fields above have no place for it, and dropping it here
         // stored an inline edge with no period while the refusal had judged it with one.
-        actor, undefined, { ...e.opts, ...(e.validFrom !== undefined ? { validFrom: e.validFrom } : {}), ...(e.validUntil !== undefined ? { validUntil: e.validUntil } : {}),
+        actor, undefined, { ...e.opts, ...periodOf(e),
           onValidation: check => { warnings.push(...inlineEdgeWarnings(i, check)); },
           onNormalised: normalisedFrom => { normalised.push({ edge: i, normalisedFrom }); } },
       );
@@ -681,7 +681,7 @@ export function connectionsOf(body: unknown, from: string, fromKind: RefKind): {
     edges: (edgeInputsFrom(body) ?? []).map(e => ({
       from, to: e.to, label: e.label, weight: e.weight, type: e.type, description: e.description,
       properties: e.properties, tags: e.tags,
-      ...(e.validFrom !== undefined ? { validFrom: e.validFrom } : {}), ...(e.validUntil !== undefined ? { validUntil: e.validUntil } : {}),
+      ...periodOf(e),
       // An omitted `toKind` is an entity, and is left unstated so the stored edge carries none. An unstated `suppressEmbeddings` falls through
       // to the schema and space tiers (`false` is stated, and does not override them: `record-flag.ts`).
       opts: { fromKind, ...(e.toKind ? { toKind: e.toKind } : {}), ...(e.suppressEmbeddings !== undefined ? { suppressEmbeddings: e.suppressEmbeddings } : {}) },
