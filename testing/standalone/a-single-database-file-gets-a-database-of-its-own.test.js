@@ -281,6 +281,52 @@ describe('starting an own database', () => {
     assert.equal(started.project, ownProject(`q-${HEX}`));
   });
 
+  /** A stopped own database as `docker ps -a` lists it: no port, and Docker's own status text for the state. */
+  const stoppedLine = (name, state) => psLine({ project: ownProject(name), state, status: state === 'dead' ? 'Dead' : 'Exited (137) 3 hours ago', port: null });
+
+  it('a stopped own database (exited or dead) is removed with its volumes before the `up`, and is not counted', async () => {
+    const running = Array.from({ length: stack.DB_OWN_MAX - 1 }, (_, i) => ownName(i));
+    const leftovers = ['k1-0000000a', 'k2-0000000b'];
+    const docker = fakeDocker({ list: `${listingOf(running)}\n${stoppedLine(leftovers[0], 'exited')}\n${stoppedLine(leftovers[1], 'dead')}` });
+    const started = await start(docker);
+    assert.equal(started.project, ownProject(`q-${HEX}`));
+    const downs = docker.of('down');
+    assert.deepEqual(downs.map(c => c.project).sort(), leftovers.map(ownProject).sort(), 'the start did not take down exactly the stopped own databases');
+    for (const c of downs) {
+      assert.ok(c.argv.includes('--volumes'), `the leftover ${c.project} was taken down without its volumes`);
+      assert.equal(typeof c.env?.[PORT_VARIABLE], 'string', `the take-down of ${c.project} lacks ${PORT_VARIABLE}, which compose needs for \`down\``);
+    }
+    assert.ok(docker.events.lastIndexOf('down') < docker.events.indexOf('up'), `a leftover was removed after the \`up\`: ${docker.events.join(', ')}`);
+  });
+
+  it('with the most own databases there are, all stopped, the start removes every one and goes on', async () => {
+    const leftovers = Array.from({ length: stack.DB_OWN_MAX }, (_, i) => ownName(i));
+    const docker = fakeDocker({ list: leftovers.map(n => stoppedLine(n, 'exited')).join('\n') });
+    const started = await start(docker);
+    assert.equal(started.project, ownProject(`q-${HEX}`));
+    assert.deepEqual(docker.of('down').map(c => c.project).sort(), leftovers.map(ownProject).sort());
+  });
+
+  it('an own database that is being made, restarting or paused is left alone and counted', async () => {
+    const busy = [['b1-0000000c', 'created'], ['b2-0000000d', 'restarting'], ['b3-0000000e', 'paused']];
+    const running = Array.from({ length: stack.DB_OWN_MAX - busy.length }, (_, i) => ownName(i));
+    const docker = fakeDocker({ list: `${listingOf(running)}\n${busy.map(([n, state]) => psLine({ project: ownProject(n), state, status: state })).join('\n')}` });
+    await assert.rejects(start(docker), /own-list/);
+    assert.deepEqual(docker.composeCalls(), [], `the start called compose with ${stack.DB_OWN_MAX} live own databases listed`);
+  });
+
+  it('a leftover whose removal fails is named with the hand command and still counted', async () => {
+    const running = Array.from({ length: stack.DB_OWN_MAX - 1 }, (_, i) => ownName(i));
+    const leftover = 'k1-0000000a';
+    const docker = fakeDocker({ list: `${listingOf(running)}\n${stoppedLine(leftover, 'exited')}`, down: new Error('Error response from daemon: device busy') });
+    const l = lines();
+    await assert.rejects(start(docker, 'q', { printError: l.printError }), /own-list/);
+    assert.deepEqual(docker.of('up'), [], 'the start went on although the failed removal left the limit full');
+    const said = l.err.join('\n');
+    assert.match(said, new RegExp(`${leftover}[\\s\\S]*device busy`), `the failed removal was not reported: ${said}`);
+    assert.ok(said.includes(`own-down ${leftover}`), `the report does not name the hand command: ${said}`);
+  });
+
   it('a listing that fails calls no `up`', async () => {
     const docker = fakeDocker({ list: new Error('Cannot connect to the Docker daemon') });
     await assert.rejects(start(docker), /Cannot connect to the Docker daemon/);
