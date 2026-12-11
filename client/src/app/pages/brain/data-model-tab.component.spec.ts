@@ -885,8 +885,8 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
 });
 
 /**
- * The tab from the keyboard and a screen reader (bundle-431, Q-1059; design 4, 8.7, 9.1-9.3): a polite live region says each selection and each
- * step through the search's hits, and Tab walks the page in one order: the search (with its regex pill), the switches, Reset view, Zoom to fit,
+ * The tab from the keyboard and a screen reader (bundle-431, Q-1059; design 4, 8.7, 9.1-9.3): a polite live region says each selection, the
+ * search's status says each step through its hits once, and Tab walks the page in one order: the search (with its regex pill), the switches, Reset view, Zoom to fit,
  * the "?", the left panel, the scene's one stop, the list, the right panel. The words are the spec's own, so the cases pin the key and its
  * parameters, not the shipped sentence.
  */
@@ -943,7 +943,11 @@ describe('the Data model tab from the keyboard and a screen reader (Q-1059)', ()
     }
   });
 
-  it('a polite live region says each step through the search\'s hits: "hit 2 of 3"', () => {
+  /**
+   * Each step through the search's hits is said ONCE: by the search's count, a status on both tabs. The live region repeating it made a
+   * screen reader say every step twice (bundle-431 lead review), so the region stays on the selection.
+   */
+  it('each step through the search\'s hits is said once, by the search\'s status: "hit 2 of 3"', () => {
     const fixture = mount(yflowsErModel(), {}, undefined, WORDS), el = fixture.nativeElement as HTMLElement;
     const f = el.querySelector<HTMLInputElement>('.dm-bar app-view-bar-search input[type="search"]')!;
     f.value = 'item';
@@ -954,7 +958,10 @@ describe('the Data model tab from the keyboard and a screen reader (Q-1059)', ()
     for (const n of [2, 3]) {
       f.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
       fixture.detectChanges();
-      expect(said(el)).toContain(`hit ${n} of 3`);
+      const speaking = [...el.querySelectorAll<HTMLElement>('[role="status"], [aria-live]')]
+        .filter((r) => (r.textContent ?? '').includes(`hit ${n} of 3`));
+      expect(speaking.map((r) => r.className), `step ${n} is said by more or fewer than one region`).toHaveLength(1);
+      expect(speaking[0]!.getAttribute('role'), 'the step is not said by the search\'s status').toBe('status');
     }
   });
 

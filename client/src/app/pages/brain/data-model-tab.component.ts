@@ -303,10 +303,11 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
-   * What the live region says after a step (design 9.3): a new selection by its name and its relationships, a step through the search's hits by
-   * "hit n of m". Nothing else changes it, so it is empty until the first selection or step.
+   * What the live region says after a step (design 9.3): a new selection by its name and its relationships. Nothing else changes it, so it is
+   * empty until the first selection. A step through the search's hits is NOT said here: the search's count is a status on both tabs and says
+   * "hit n of m" itself, and saying it here too made a screen reader say every step twice.
    */
-  private speak(event: ViewEvent, before: Selection | null, after: Selection | null): void {
+  private speak(_event: ViewEvent, before: Selection | null, after: Selection | null): void {
     const m = this.model();
     if (after && m && !sameSelection(before, after)) {
       this.live.set(selectionSentence(after, m, (key, params) => {
@@ -314,7 +315,6 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
         return typeof count === 'number' ? this.livePlural(key, count, p) : this.say(key, p);
       }));
     }
-    if (event.type === 'step') this.live.set(this.countText() ?? '');
   }
 
   /**
