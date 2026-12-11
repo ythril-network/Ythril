@@ -243,8 +243,11 @@ describe('a webhook subscription filters by network beside its spaces', { skip }
       const { worker, fire } = armedRetryWorker(dispatcher, deps, state);
       worker.job.start();
       await fire();
-      await waitFor(async () => (await mongo.col('_webhook_retry_queue').countDocuments({})) === 0 && delivered.length >= 4, 15_000, 20,
-        () => `delivered ${JSON.stringify(delivered)}`, { what: 'the retries' });
+      // The wait includes the drop count: a refused retry's row can be gone before its drop is counted, so an empty queue
+      // alone let the count be read one short (Full run 48731299433: 1 !== 2, with both drops logged).
+      await waitFor(async () => (await mongo.col('_webhook_retry_queue').countDocuments({})) === 0 && delivered.length >= 4
+        && dispatcher.webhookRetriesDroppedCounts().filtered - before >= 2, 15_000, 20,
+        () => `delivered ${JSON.stringify(delivered)}, dropped by the filter ${dispatcher.webhookRetriesDroppedCounts().filtered - before}`, { what: 'the retries' });
       assert.deepEqual(delivered.sort(), ['conflictKept:conflict', 'kept:conflict', 'kept:cycle', 'narrowed:conflict'],
         'which retries were delivered: one the subscription\'s narrowed filter refuses was sent, or one it still takes was not');
       assert.equal(dispatcher.webhookRetriesDroppedCounts().filtered - before, 2, 'the two refused retries were not counted as dropped by the filter');
