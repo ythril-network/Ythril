@@ -31,10 +31,14 @@ const BENCH_STEP_CALLS = 500_000;
 /** A 120-type plane takes seconds per routing in jsdom. */
 const SLOW = 600_000;
 
-// The router's steps as the spec sees them: the generator and the counter did not exist before Q-1113, so they are read off the module.
-type StepsFn = (plan: FocusPlan, pairs: DiagramModelFixture['pairs'], opts?: { stepCalls?: number }) => Generator<RoutedPlane, RoutedPlane>;
+// The router's steps as the spec sees them: the generator and the work count did not exist before Q-1113, so they are read off the module.
+// The count belongs to one run: the caller hands the run a `work` object, and the run sets it to 0 when it starts and keeps it at the pair costs
+// weighed (`pairCost`) and the most one choice of route for one join weighed (`chooseOptMost`) as of each state it hands over.
+interface Work { pairCost: number; chooseOptMost: number }
+type StepsFn = (plan: Pick<FocusPlan, 'plane'>, pairs: DiagramModelFixture['pairs'], opts?: { stepCalls?: unknown; work?: Work }) => Generator<RoutedPlane, RoutedPlane>;
 const routeFocusPlaneSteps = (): StepsFn => (router as unknown as { routeFocusPlaneSteps: StepsFn }).routeFocusPlaneSteps;
-const counter = (): { pairCost: number; chooseOptMost: number } => (router as unknown as { routerWorkCounter: { pairCost: number; chooseOptMost: number } }).routerWorkCounter;
+/** A work object's value before a run: no run weighs this many pair costs, so a count that still reads it was never set by the run. */
+const STALE = 987_654_321_000;
 
 /** The first 16 hex digits of the sha-256 (the platform's Web Crypto: the folder imports no node module) of a plane's boxes, edges, unrouted joins and paths. */
 async function digestOf(r: RoutedPlane): Promise<string> {
@@ -70,21 +74,47 @@ function onFace(p: RoutePoint, b: RouteBox): boolean {
   return (inY && (Math.abs(p.x - b.x) <= EPS || Math.abs(p.x - (b.x + b.w)) <= EPS)) || (inX && (Math.abs(p.y - b.y) <= EPS || Math.abs(p.y - (b.y + b.h)) <= EPS));
 }
 
+/**
+ * The joins a plane lists, from the type pairs and the plane's boxes alone, never from the router's output: each pair of two different types that
+ * both stand on the plane, keyed `a|b` (`a` the lesser name), once, the selection's first and then by key, the first MAX_ROUTED_EDGES of them.
+ */
+function joinsOf(p: Plane): string[] {
+  const on = new Set([...(p.plan.plane.selected ? [p.plan.plane.selected] : []), ...p.plan.plane.boxes].map((b) => b.name)), selected = p.plan.plane.selected?.name;
+  const keys = new Map<string, boolean>();
+  for (const [x, y] of p.pairs) {
+    if (x === y || !on.has(x) || !on.has(y)) continue;
+    const [a, b] = x < y ? [x, y] : [y, x];
+    keys.set(`${a}|${b}`, a === selected || b === selected);
+  }
+  return [...keys].sort(([k, ks], [l, ls]) => Number(ls) - Number(ks) || (k < l ? -1 : k > l ? 1 : 0)).map(([k]) => k).slice(0, router.MAX_ROUTED_EDGES);
+}
+/** What is wrong with a state of a plane, or '': it routes other joins than the plane lists, a join has no path, a segment is slanted, an end is off its box. */
+function flawOf(p: Plane, s: RoutedPlane, joins: readonly string[]): string {
+  const keys = s.edges.map((e) => e.key), drawn = drawnBoxes(p.plan);
+  if (keys.join() !== joins.join()) return `routes ${keys.length} joins, the plane lists ${joins.length}`;
+  for (const e of s.edges) {
+    const pts = s.paths.get(e.key);
+    if (!pts || pts.length < 2) return `${e.key} has no path`;
+    if (!onFace(pts[0], drawn.get(e.a)!) || !onFace(pts[pts.length - 1], drawn.get(e.b)!)) return `${e.key} ends off its boxes`;
+    for (let k = 0; k + 1 < pts.length; k++) if (Math.abs(pts[k].x - pts[k + 1].x) > EPS && Math.abs(pts[k].y - pts[k + 1].y) > EPS) return `${e.key} segment ${k} is slanted`;
+  }
+  return '';
+}
+
 /** One run of the steps: every state yielded, the pair costs counted when it was yielded, the return value, and the time to the first state. */
 interface Run { states: RoutedPlane[]; callsAt: number[]; last: RoutedPlane; firstMs: number; chooseOptMost: number }
 function runSteps(p: Plane, stepCalls?: number): Run {
   expect(typeof routeFocusPlaneSteps(), 'the router exports no routeFocusPlaneSteps generator').toBe('function');
-  expect(typeof counter()?.pairCost, 'the router exports no routerWorkCounter counting pair costs').toBe('number');
-  const c = counter();
-  c.pairCost = 0; c.chooseOptMost = 0;
-  const t0 = threadCpuMs(), gen = routeFocusPlaneSteps()(p.plan, p.pairs, stepCalls === undefined ? {} : { stepCalls });
+  // a work object left over from another run: the run must start it again at 0
+  const work: Work = { pairCost: STALE, chooseOptMost: STALE };
+  const t0 = threadCpuMs(), gen = routeFocusPlaneSteps()(p.plan, p.pairs, { ...(stepCalls === undefined ? {} : { stepCalls }), work });
   const states: RoutedPlane[] = [], callsAt: number[] = [];
   let firstMs = 0;
   for (;;) {
     const r = gen.next();
-    if (r.done) return { states, callsAt, last: r.value, firstMs, chooseOptMost: c.chooseOptMost };
+    if (r.done) return { states, callsAt, last: r.value, firstMs, chooseOptMost: work.chooseOptMost };
     if (!states.length) firstMs = threadCpuMs() - t0;
-    states.push(r.value); callsAt.push(c.pairCost);
+    states.push(r.value); callsAt.push(work.pairCost);
   }
 }
 // the y-flows planes with the default bound, and with a bound of one pair cost (a drawing at every check the router makes); the 120-type planes once
@@ -256,23 +286,62 @@ describe('the stepped router (Q-1113)', () => {
   it('every state yielded is a complete drawing: every routed join has a path, every segment is horizontal or vertical, both ends on their boxes (case c)', () => {
     let states = 0, who = '';
     for (const p of PLANES) {
-      const drawn = drawnBoxes(p.plan);
-      for (const run of [runOf(p), everyOf(p)]) {
-        const keys = run.last.edges.map((e) => e.key).join();
-        run.states.forEach((s, i) => {
-          states++;
-          if (s.edges.map((e) => e.key).join() !== keys) { who ||= `${p.key} state ${i}: routes ${s.edges.length} joins, the last state ${run.last.edges.length}`; return; }
-          for (const e of s.edges) {
-            const pts = s.paths.get(e.key);
-            if (!pts || pts.length < 2) { who ||= `${p.key} state ${i}: ${e.key} has no path`; continue; }
-            if (!onFace(pts[0], drawn.get(e.a)!) || !onFace(pts[pts.length - 1], drawn.get(e.b)!)) who ||= `${p.key} state ${i}: ${e.key} ends off its boxes`;
-            for (let k = 0; k + 1 < pts.length; k++) if (Math.abs(pts[k].x - pts[k + 1].x) > EPS && Math.abs(pts[k].y - pts[k + 1].y) > EPS) who ||= `${p.key} state ${i}: ${e.key} segment ${k} is slanted`;
-          }
-        });
-      }
+      const joins = joinsOf(p);
+      for (const run of [runOf(p), everyOf(p)]) run.states.forEach((s, i) => { states++; who ||= flawOf(p, s, joins) && `${p.key} state ${i}: ${flawOf(p, s, joins)}`; });
     }
     expect(states).toBeGreaterThan(2 * PLANES.length);
     expect(who).toBe('');
+  }, SLOW);
+
+  it('the check of case c fails a state that has lost a join or a path: a join dropped with its path, a join listed without its path, a slanted segment (case c)', () => {
+    const p = PLANES.find((q) => runOf(q).last.edges.length >= 2)!, joins = joinsOf(p), last = runOf(p).last, first = last.edges[0].key;
+    expect(flawOf(p, last, joins), 'the check fails the router\'s own last state').toBe('');
+    // the state of a router that dropped one join: its path gone, and the join gone from the edges as the plane filters them
+    const dropped: RoutedPlane = { ...last, edges: last.edges.filter((e) => e.key !== first), paths: new Map([...last.paths].filter(([k]) => k !== first)) };
+    expect(flawOf(p, dropped, joins)).toContain('routes');
+    // a router that drops the join in every state, the last included: a comparison with the run's own last state cannot see it, the plane's joins do
+    const lostEverywhere = [dropped, dropped], lostKeys = dropped.edges.map((e) => e.key).join();
+    expect(lostEverywhere.every((s) => s.edges.map((e) => e.key).join() === lostKeys), 'the double is not consistent with its own last state').toBe(true);
+    expect(lostEverywhere.map((s) => flawOf(p, s, joins))).toEqual([expect.stringContaining('routes'), expect.stringContaining('routes')]);
+    // a join listed, its path gone
+    const pathless: RoutedPlane = { ...last, paths: new Map([...last.paths].filter(([k]) => k !== first)) };
+    expect(flawOf(p, pathless, joins)).toContain(`${first} has no path`);
+    // a segment off the grid
+    const pts = last.paths.get(first)!, slanted: RoutedPlane = { ...last, paths: new Map([...last.paths, [first, [pts[0], { x: pts[0].x + 5, y: pts[0].y + 5 }, ...pts.slice(1)]]]) };
+    expect(flawOf(p, slanted, joins)).not.toBe('');
+  }, SLOW);
+
+  it('the router exports no work counter, and the count a run gives belongs to that run: two runs in a row each start at 0 (case g)', () => {
+    expect('routerWorkCounter' in router, 'a work counter in the public barrel, written by every run').toBe(false);
+    const p = PLANES.find((q) => !q.bench && runOf(q).last.edges.length >= 2)!, work: Work = { pairCost: STALE, chooseOptMost: STALE }, ends: number[] = [];
+    for (let run = 0; run < 2; run++) {
+      const gen = routeFocusPlaneSteps()(p.plan, p.pairs, { work });
+      gen.next();
+      expect(work.pairCost, `run ${run}: the first state comes before any pair cost, whatever the object held before`).toBe(0);
+      let r = gen.next();
+      while (!r.done) r = gen.next();
+      ends.push(work.pairCost);
+      expect(work.chooseOptMost, `run ${run}: the most one choice of route weighed was never set`).toBeLessThan(STALE);
+    }
+    expect(ends[0], 'the run weighed no pair cost').toBeGreaterThan(0);
+    expect(ends[1], 'the second run counts what it weighed alone, not on top of the first').toBe(ends[0]);
+  }, SLOW);
+
+  it('a step bound that is not a finite whole number above zero is refused with an error, by both generators, and 1 and the default are taken (case h)', () => {
+    const p = PLANES.find((q) => !q.bench)!, empty = { plane: { selected: undefined, boxes: [] } } as unknown as FocusPlan;
+    const boxes = new Map<string, RouteBox>([['a', { x: 16, y: 24, w: 208, h: 64 }], ['b', { x: 400, y: 24, w: 208, h: 64 }]]);
+    const edges = [{ key: 'a|b', src: 'a', tgt: 'b' }], sideOf = (n: string, o: string): 'L' | 'R' => (o > n ? 'R' : 'L');
+    const orthogonal = (stepCalls: unknown, from = boxes) => (router as unknown as { routeOrthogonalSteps: (...a: unknown[]) => Generator<unknown, unknown> }).routeOrthogonalSteps(from, edges, sideOf, 640, 120, undefined, { stepCalls });
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, 0, -1, 1.5]) {
+      expect(() => routeFocusPlaneSteps()(p.plan, p.pairs, { stepCalls: bad }).next(), `routeFocusPlaneSteps with ${bad}`).toThrow(/stepCalls/);
+      expect(() => routeFocusPlaneSteps()(empty, p.pairs, { stepCalls: bad }).next(), `routeFocusPlaneSteps of a plane of no box with ${bad}`).toThrow(/stepCalls/);
+      expect(() => orthogonal(bad).next(), `routeOrthogonalSteps with ${bad}`).toThrow(/stepCalls/);
+      expect(() => orthogonal(bad, new Map()).next(), `routeOrthogonalSteps of no box with ${bad}`).toThrow(/stepCalls/);
+    }
+    for (const good of [1, undefined]) {
+      expect(() => routeFocusPlaneSteps()(p.plan, p.pairs, good === undefined ? {} : { stepCalls: good }).next(), `routeFocusPlaneSteps with ${good}`).not.toThrow();
+      expect(() => orthogonal(good).next(), `routeOrthogonalSteps with ${good}`).not.toThrow();
+    }
   }, SLOW);
 
   it('the first state comes before any pair of routes is weighed, and the counter counts the weighing that follows (case d)', () => {
