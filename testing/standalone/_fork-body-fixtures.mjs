@@ -47,6 +47,8 @@ export const ALTERNATE = Object.freeze({
   edges: {
     suppressEmbeddings: true, superseded: true, from: 'a2', to: 'b2', fromKind: 'fact', toKind: 'fact', label: 'knows-of', type: 'social', weight: 2,
     tags: ['b'], description: 'other', properties: { since: 2021 }, sourceAddresses: SOURCES,
+    // The period (Q-877), in the stored form an arrival must carry.
+    validFrom: '2021-01-01T00:00:00.000Z', validUntil: '2024-01-01T00:00:00.000Z',
   },
   chrono: {
     suppressEmbeddings: true, superseded: true, title: 'Landing', description: 'other', type: 'deadline', startsAt: T1, endsAt: T1, status: 'active',

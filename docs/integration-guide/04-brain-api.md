@@ -143,9 +143,10 @@ derivable, and optionally `weight`, `type`, `description`, `tags` and `propertie
 `addressed_to` from the same record to two parties are two different facts, and no array of bare ids can say
 which is which.
 
-An edge written inline takes `to`, `label`, `toKind`, `weight`, `type`, `description`, `tags`, `properties` and
-`suppressEmbeddings`. `suppressEmbeddings: true` stores the edge without a vector, as on `POST …/edges`; a value that
-is not a boolean is a `400`. This is the one list of an inline edge's keys, for a single record and for an item of a
+An edge written inline takes `to`, `label`, `toKind`, `weight`, `type`, `description`, `tags`, `properties`,
+`suppressEmbeddings`, `validFrom` and `validUntil`. `suppressEmbeddings: true` stores the edge without a vector, as on `POST …/edges`; a value that
+is not a boolean is a `400`. `validFrom` / `validUntil` are the period the edge holds for, read and refused as on `save_edge`
+([the period an edge holds for](04f-write-semantics.md#the-period-an-edge-holds-for)). This is the one list of an inline edge's keys, for a single record and for an item of a
 bulk write alike. Any other key on it is judged as an unknown field of the record: named `edges[0].<key>`, warned
 about in a `warn` space and refused in a `refuse` one. A retired name on it (`entityIds`, `memoryIds`, `chronoIds`,
 `languages`, and the retired space field [Upgrading](02b-upgrading.md) names) is refused by name in either mode.
