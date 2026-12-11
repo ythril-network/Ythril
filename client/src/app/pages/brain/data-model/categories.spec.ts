@@ -9,8 +9,11 @@
  *   neighbour of a selected Phase, and every other box is drawn where it was.
  */
 import { describe, expect, it } from 'vitest';
-import { RECORD_KINDS, type RecordKind } from '../../../core/graph-cloud/record-kinds';
-import { recordKindOf, shownScene } from './categories';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { CLIENT_ROOT, trackedAppSources } from '../../../testing/tracked-sources';
+import { RECORD_KINDS, kindWordKey, type RecordKind } from '../../../core/graph-cloud/record-kinds';
+import { boxLabelOf, recordKindOf, recordKindOfBox, shownScene } from './categories';
 import { LONELY_TYPE, yflowsErModel } from './er-model.fixture';
 import { kindId, sceneModelOf, type SceneModel } from './er-scene-model';
 import { cloudOf, drawScene, openingView, placeScene } from './scene-geometry';
@@ -39,6 +42,33 @@ describe('recordKindOf', () => {
       const want = n.kind === 'kind' ? KIND_OF_BOX[n.kindKey!] : 'entity';
       expect(recordKindOf(n), n.id).toBe(want);
     }
+  });
+});
+
+describe('boxLabelOf', () => {
+  it('names a type by its name as stored and never asks the translator, and a kind box by its word, for every node of the model', () => {
+    const scene = fullScene(), asked: string[] = [];
+    const say = (key: string): string => { asked.push(key); return `<${key}>`; };
+    expect(scene.nodes.some((n) => n.kind === 'kind'), 'the model holds a kind box').toBe(true);
+    for (const n of scene.nodes) {
+      asked.length = 0;
+      if (n.kindKey) {
+        const key = kindWordKey(recordKindOfBox(n.kindKey));
+        expect(boxLabelOf(n, say), n.id).toBe(`<${key}>`);
+        expect(asked, n.id).toEqual([key]);
+      } else {
+        expect(boxLabelOf(n, say), n.id).toBe(n.id);
+        expect(asked, `${n.id}: a type's name was sent to the translator`).toEqual([]);
+      }
+    }
+  });
+
+  it('is the one place that names a box: no other client source returns a type\'s id when a node has no kind key and a kind word otherwise', () => {
+    const own = 'src/app/pages/brain/data-model/categories.ts';
+    // the shape of the three copies it replaced: `if (!node.kindKey) return node.id;`, `if (!kind) return id;`
+    const copy = /if\s*\(\s*!\s*(?:\w+\.)?kind(?:Key)?\s*\)\s*return\s+(?:\w+\.)?id\b/;
+    const copies = trackedAppSources().filter((p) => p !== own && copy.test(readFileSync(resolve(CLIENT_ROOT, p), 'utf8')));
+    expect(copies, 'a box is named by boxLabelOf; a copy of its lines drifts from the others').toEqual([]);
   });
 });
 

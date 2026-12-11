@@ -127,6 +127,18 @@ describe('the side panel shell (Q-1058)', () => {
     expect(block, 'the open body keeps a fixed share of a height the page does not give it').toMatch(/\.side-body[^{]*\{[^}]*flex:\s*none/);
   });
 
+  /**
+   * Drive finding DR1: with a type picked at 390 px both panels were 0 high at the same y, and the Details bar covered the Statistics bar, so a
+   * tap on Statistics hit Details. The panel's host is a column flex box the page gives no height, and its `aside` took `flex: 1 1 0` of it:
+   * a zero basis, so the host collapsed to nothing and its heading bar spilled over the next panel. jsdom lays nothing out, so the phone
+   * block's rule is read: the aside takes the height its content has.
+   */
+  it('below 600 px the aside takes its content\'s height, so the two panels stack and neither bar covers the other (DR1)', () => {
+    const block = phoneBlock();
+    expect(block, `the styles hold no @media ${PHONE_QUERY} block`).not.toBe('');
+    expect(block, 'the aside keeps a zero flex basis in a host that has no height: the host collapses and the bars overlap').toMatch(/(^|[\s,}])aside[^{]*\{[^}]*flex:\s*none/);
+  });
+
   it('the chevron keeps one label while it toggles aria-expanded', () => {
     const label = chevron().getAttribute('aria-label');
     expect(label, 'the chevron has no label').toBeTruthy();

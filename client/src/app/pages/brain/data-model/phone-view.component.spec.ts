@@ -287,3 +287,91 @@ describe('the Data model phone view (Q-1060)', () => {
     expect(scene.shelf).toContain(kindId('chrono'));
   });
 });
+
+/** One CSS rule of the component's styles: a selector list, its declarations, and whether it sits in the `forced-colors` block. */
+interface Rule { readonly selectors: readonly string[]; readonly decls: ReadonlyMap<string, string>; readonly forced: boolean; readonly order: number }
+
+/** The component's styles as rules in source order (comments gone; `@media (forced-colors: active)` flagged, no other block is nested). */
+function styleRules(): Rule[] {
+  // the compiled styles carry the component's encapsulation attributes, `[_ngcontent-%COMP%]`: they are the same on every rule
+  const css = (PhoneViewComponent as unknown as { ɵcmp: { styles: string[] } }).ɵcmp.styles.join('\n').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\[_ng(?:content|host)-%COMP%\]/g, '');
+  const out: Rule[] = [];
+  const walk = (text: string, forced: boolean): void => {
+    let i = 0;
+    while (i < text.length) {
+      const open = text.indexOf('{', i);
+      if (open < 0) break;
+      let depth = 1, j = open + 1;
+      for (; j < text.length && depth; j++) depth += text[j] === '{' ? 1 : text[j] === '}' ? -1 : 0;
+      const head = text.slice(i, open).trim(), body = text.slice(open + 1, j - 1);
+      if (head.startsWith('@media')) walk(body, forced || /forced-colors\s*:\s*active/.test(head));
+      else {
+        const decls = new Map(body.split(';').map((d) => d.split(/:(.*)/s)).filter((p) => p[1] !== undefined).map((p) => [p[0]!.trim(), p[1]!.trim()] as const));
+        out.push({ selectors: head.split(',').map((s) => s.trim()), decls, forced, order: out.length });
+      }
+      i = j;
+    }
+  };
+  walk(css, false);
+  return out;
+}
+
+/** A selector's specificity as one number: ids, then classes, attributes and pseudo-classes, then element names. */
+function specificity(selector: string): number {
+  const ids = (selector.match(/#[\w-]+/g) ?? []).length;
+  const classes = (selector.match(/\.[\w-]+|\[[^\]]*\]|:(?!:)[\w-]+(?:\([^)]*\))?/g) ?? []).length;
+  const types = (selector.replace(/#[\w-]+|\.[\w-]+|\[[^\]]*\]|:{1,2}[\w-]+(?:\([^)]*\))?/g, ' ').match(/[a-zA-Z][\w-]*/g) ?? []).length;
+  return ids * 1_000_000 + classes * 1_000 + types;
+}
+
+/**
+ * The declaration that wins `prop` on the `.pv-rect` of a box with `classes`, focus-visible or not, by specificity and then by source order:
+ * jsdom applies no cascade, so the winner is worked out from the component's own rules. `:focus-visible` is matched as a class on the box.
+ */
+function winning(rules: readonly Rule[], classes: readonly string[], focused: boolean, prop: string, forcedColors: boolean): { selector: string; value: string } | null {
+  const g = document.createElement('g');
+  g.className = ['pv-box', ...classes, ...(focused ? ['is-focused'] : [])].join(' ');
+  const rect = document.createElement('rect');
+  rect.className = 'pv-rect';
+  g.appendChild(rect);
+  let best: { selector: string; value: string; rank: number } | null = null;
+  for (const r of rules) {
+    if (r.forced && !forcedColors) continue;
+    const value = r.decls.get(prop);
+    if (value === undefined) continue;
+    for (const selector of r.selectors) {
+      let hit = false;
+      try { hit = rect.matches(selector.replace(/:focus-visible/g, '.is-focused')); } catch { /* :host and the like match no box */ }
+      const rank = specificity(selector) * 10_000 + r.order;
+      if (hit && (!best || rank > best.rank)) best = { selector, value, rank };
+    }
+  }
+  return best && { selector: best.selector, value: best.value };
+}
+
+describe('the focus ring of a box shows in every state (Q-1060, lens B1)', () => {
+  const STATES: readonly (readonly string[])[] = [[], ['sel'], ['end'], ['sel', 'end'], ['undeclared'], ['endpoint'], ['kindbox'], ['sel', 'kindbox']];
+  const width = (w: { value: string } | null): number => Number.parseFloat(w?.value ?? 'NaN');
+
+  it('the :focus-visible rule wins stroke, stroke-width and the dashes over the selected, end, undeclared and kind box rules, with forced colours on and off', () => {
+    const rules = styleRules();
+    expect(rules.some((r) => r.forced), 'the styles hold no forced-colors block').toBe(true);
+    for (const forced of [false, true]) {
+      for (const state of STATES) {
+        const name = `${state.join('+') || 'plain'}${forced ? ', forced colours' : ''}`;
+        for (const prop of ['stroke', 'stroke-width', 'stroke-dasharray']) {
+          const w = winning(rules, state, true, prop, forced);
+          expect(w?.selector, `${name}: ${prop} is not decided by the focus rule`).toContain(':focus-visible');
+        }
+      }
+    }
+  });
+
+  it('a box is drawn thicker focused than unfocused, whatever else it is', () => {
+    const rules = styleRules();
+    for (const state of STATES) {
+      const before = width(winning(rules, state, false, 'stroke-width', false)), after = width(winning(rules, state, true, 'stroke-width', false));
+      expect(after, `${state.join('+') || 'plain'}: focused ${after}, unfocused ${before}`).toBeGreaterThan(before);
+    }
+  });
+});
