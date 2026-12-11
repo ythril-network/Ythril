@@ -28,23 +28,33 @@ import type { EdgeDoc } from '../../config/types.js';
 import type { RefKind } from '../../config/types-knowledge.js';
 import { edgeEndpointKind, foldEdgeKinds, storedEdgeKind } from '../entity-refs.js';
 import { edgeIdFor } from '../edge-id.js';
+import { identityStart, identityEnd } from '../edge-validity.js';
 
 /*
  * The read set is named by the two lookups this module asks of it, never imported: `read-set.ts` sits in the server's largest import cycle,
  * and a leaf the planner imports must stay outside it (check-i-architecture-dependency-direction).
  */
-/** An edge identity as the read set keys it (`read-set.ts`'s `Triplet`, structurally). */
-export interface Triplet { from: string; to: string; label: string; fromKind?: RefKind | undefined; toKind?: RefKind | undefined }
+/**
+ * An edge identity as the read set keys it (`read-set.ts`'s `Triplet`, structurally): the start of the period is part of it (Q-879), the end rides
+ * along for the functional count.
+ */
+export interface Triplet {
+  from: string; to: string; label: string; fromKind?: RefKind | undefined; toKind?: RefKind | undefined;
+  validFrom?: string | undefined; validUntil?: string | undefined;
+}
 /** What this module asks of a read set: the stored edge of an identity, and the one this batch deleted under it. */
 interface StoredEdges { triplet(t: Triplet): EdgeDoc | null; deletedTriplet(t: Triplet): EdgeDoc | null }
 /** A triplet's key: the edge's own id, as `read-set.ts`'s `tripletKey` derives it. */
-const tripletKey = (t: Triplet): string => edgeIdFor(t.from, t.to, t.label, t.fromKind, t.toKind);
+const tripletKey = (t: Triplet): string => edgeIdFor(t.from, t.to, t.label, t.fromKind, t.toKind, t.validFrom);
 
 /** The label and ends an edge write was SENT with, when it was stored in another form: what an answer says it normalised. */
 export interface NormalisedFrom { readonly label: string; readonly from: string; readonly to: string }
 
-/** The part of an edge write this module reads and rewrites; the rest of the write rides along unchanged. */
-export interface EdgeEnds { from: string; to: string; label: string; opts?: { fromKind?: RefKind; toKind?: RefKind } }
+/**
+ * The part of an edge write this module reads and rewrites; the rest of the write rides along unchanged. The period (Q-877) is read, never rewritten:
+ * its start is part of the identity (Q-879), and a write turned round keeps it.
+ */
+export interface EdgeEnds { from: string; to: string; label: string; opts?: { fromKind?: RefKind; toKind?: RefKind }; validFrom?: string | undefined; validUntil?: string | undefined }
 
 /** An edge write in its declared form, and what it was sent as when that differs. */
 export interface Declared<I extends EdgeEnds> { input: I; normalisedFrom?: NormalisedFrom }
@@ -75,13 +85,25 @@ export function declaredRow<E extends Pick<EdgeDoc, 'from' | 'to' | 'label' | 'f
   return reading?.flipped ? turnedRound(row, reading.stored) : row;
 }
 
-/** The triplet an edge write names, as the read set keys it. */
-export const tripletOf = (input: EdgeEnds): Triplet =>
-  ({ from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind });
+/**
+ * The triplet an edge write names, as the read set keys it: with the start of its period in the stored form (Q-879, `identityStart`), so a batch's
+ * want, read before the planner normalises the period, and the planner's own question key one edge alike. The end likewise, for the count.
+ */
+export const tripletOf = (input: EdgeEnds): Triplet => {
+  const validFrom = identityStart(input.validFrom);
+  const validUntil = identityEnd(input.validUntil);
+  return {
+    from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind,
+    ...(validFrom !== undefined ? { validFrom } : {}), ...(validUntil !== undefined ? { validUntil } : {}),
+  };
+};
 
-/** A triplet read from its other end. */
+/** A triplet read from its other end: the ends and their kinds swapped, the period as it is. */
 export function reverseTriplet(t: Triplet): Triplet {
-  return { from: t.to, to: t.from, label: t.label, ...(t.toKind !== undefined ? { fromKind: t.toKind } : {}), ...(t.fromKind !== undefined ? { toKind: t.fromKind } : {}) };
+  return {
+    from: t.to, to: t.from, label: t.label, ...(t.toKind !== undefined ? { fromKind: t.toKind } : {}), ...(t.fromKind !== undefined ? { toKind: t.fromKind } : {}),
+    ...(t.validFrom !== undefined ? { validFrom: t.validFrom } : {}), ...(t.validUntil !== undefined ? { validUntil: t.validUntil } : {}),
+  };
 }
 
 /**

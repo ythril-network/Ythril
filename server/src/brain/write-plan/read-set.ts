@@ -49,8 +49,11 @@ export type StoredRecord = Record<string, unknown> & { _id: string; seq?: number
 /** The kinds a read set loads records of: every planned kind, plus files (an edge or link end can be one). */
 export type ReadKind = PlanKind | RefKind;
 
-/** An edge's identity, as the unique index holds it. */
-export interface Triplet { from: string; to: string; label: string; fromKind?: RefKind; toKind?: RefKind }
+/**
+ * An edge's identity, as the unique index holds it: the triplet, the end kinds and the start of the period (Q-879, in the stored form; absent for an
+ * edge with none). `validUntil` is no part of the identity: it rides along for the functional count, which counts only overlapping periods.
+ */
+export interface Triplet { from: string; to: string; label: string; fromKind?: RefKind; toKind?: RefKind; validFrom?: string | undefined; validUntil?: string | undefined }
 
 /** Everything a batch will ask about, named up front. */
 export interface ReadWant {
@@ -88,8 +91,14 @@ const CHUNK = 500;
 /** The link rows one owner may hold, as every link writer holds it: the per-class cap in each class. */
 const LINK_ROWS_PER_OWNER = MAX_LINKS_PER_KIND * REF_KINDS.length;
 
+/**
+ * What a functional or inverse-functional count reads of each stored edge: its identity and its PERIOD (Q-879). The count is of the stored periods,
+ * never of the incoming one alone: an edge read without its bounds holds for ever, and every second job would overlap it.
+ */
+const COUNTED_EDGE_PROJECTION = { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, validFrom: 1, validUntil: 1 } as const;
+
 /** A triplet's key is the edge's own id — an end stated as `entity` and one left unstated are one key. */
-export const tripletKey = (t: Triplet) => edgeIdFor(t.from, t.to, t.label, t.fromKind, t.toKind);
+export const tripletKey = (t: Triplet) => edgeIdFor(t.from, t.to, t.label, t.fromKind, t.toKind, t.validFrom);
 const nameTypeKey = (name: string, type: string) => `${name}\u0000${type}`;
 const linkOwnerKey = (fromKind: RefKind, id: string) => `${fromKind}\u0000${id}`;
 /**
@@ -135,12 +144,13 @@ export type ForkRows = 'refuse' | 'unresolved';
  * subject's count and of the object's (asked with every edge mirrored).
  */
 function countHeld(held: SubjectEdges, deletedBy: ReadonlyMap<string, Set<string>>, edge: SubjectEdge, sameBody: readonly SubjectEdge[]): number {
-  const others = held.others(edge, sameBody);
+  // The identities counted (overlapping periods only, Q-879), so a deleted edge is taken away only where it was counted.
+  const others = held.otherIdentities(edge, sameBody);
   const deleted = deletedBy.get(functionalSubjectKey(edge.from, edge.label));
-  if (!deleted) return others;
-  const own = edgeIdFor(edge.from, edge.to, edge.label, edge.fromKind, edge.toKind);
-  const again = new Set(sameBody.map(e => edgeIdFor(e.from, e.to, e.label, e.fromKind, e.toKind)));
-  return others - [...deleted].filter(identity => identity !== own && !again.has(identity)).length;
+  if (!deleted) return others.size;
+  const again = new Set(sameBody.map(e => edgeIdFor(e.from, e.to, e.label, e.fromKind, e.toKind, e.validFrom)));
+  for (const identity of deleted) if (!again.has(identity)) others.delete(identity);
+  return others.size;
 }
 
 // A count or an identity walk asked of the read set that its load was never asked for (a schema save between the want and the plan): `read-set-miss.ts`.
@@ -182,6 +192,8 @@ export class ReadSet {
   private readonly overLinked = new Set<string>();
   /** Q-774: the identity edges walked for `ReadWant.identity`, with this batch's planned ones (`noteWritten`, `noteDeleted`). */
   private readonly identityHeld = new IdentityHeld();
+  /** The stored edges this write replaces (`noteReplaced`): never held at a subject or an object, so they count against nothing. */
+  private readonly replaced = new Set<string>();
 
   constructor(readonly spaceId: string, private readonly read: RecordsById = readRecordsById) {}
 
@@ -234,12 +246,13 @@ export class ReadSet {
       const found = await edges().find(asFilter<EdgeDoc>({
         $or: chunk.flatMap(s => [{ from: s.from, label: s.label }, ...(s.alsoUnder !== undefined ? [{ to: s.from, label: s.alsoUnder }] : [])]),
         ...CHOSEN_VERSION_ROWS,
-      } as never), { projection: { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 } }).toArray() as EdgeDoc[];
+      } as never), { projection: COUNTED_EDGE_PROJECTION }).toArray() as EdgeDoc[];
       for (const s of chunk) {
         this.loadedSubjects.add(functionalSubjectKey(s.from, s.label));
         if (s.alsoUnder !== undefined) this.declaredOfInverse.set(s.alsoUnder, s.label);
       }
       for (const e of found) {
+        if (this.replaced.has(String(e._id))) continue;
         const declared = this.declaredForm(e);
         this.subjectEdges.add(declared);
         // A delete planned before this subject was loaded (`noteDeleted` could not yet tell the row was stored under the inverse name): it frees the declared subject.
@@ -259,9 +272,10 @@ export class ReadSet {
       const found = await edges().find(asFilter<EdgeDoc>({
         $or: chunk.flatMap(o => [{ to: o.to, label: o.label }, ...(o.alsoUnder !== undefined ? [{ from: o.to, label: o.alsoUnder }] : [])]),
         ...CHOSEN_VERSION_ROWS,
-      } as never), { projection: { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 } }).toArray() as EdgeDoc[];
+      } as never), { projection: COUNTED_EDGE_PROJECTION }).toArray() as EdgeDoc[];
       for (const o of chunk) this.loadedObjects.add(inverseFunctionalObjectKey(o.to, o.label));
       for (const e of found) {
+        if (this.replaced.has(String(e._id))) continue;
         const declared = this.declaredForm(e);
         this.objectEdges.add(mirroredEdge(declared));
         // A delete planned before this object was loaded (its label not yet held at objects): it frees the object.
@@ -548,9 +562,12 @@ export class ReadSet {
   /**
    * This write REPLACES the stored edge `edgeId` (a patch that relabels it): it is no evidence for any identity judgement of the write, so a
    * `sameAs` relabelled to `differentFrom` is not refused by the `sameAs` it is leaving. Said before the load: the walk then never holds it.
+   * Nor is it another edge at its own subject or object (Q-879): a patch that moves the start of a functional edge's period changes its identity,
+   * and the row it leaves must not count against the row it becomes.
    */
   noteReplaced(edgeId: string): void {
     this.identityHeld.remove(edgeId);
+    this.replaced.add(edgeId);
   }
 
   /** How many entities named `name` with `type` exist — stored, plus this batch's earlier inserts. */

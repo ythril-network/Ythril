@@ -19,6 +19,9 @@ export interface StoredEdge {
   to?: string;
   fromKind?: string;
   toKind?: string;
+  /** The period (Q-877): a functional label counts only the edges whose periods overlap (Q-879). */
+  validFrom?: string;
+  validUntil?: string;
   description?: string;
   tags?: string[];
   properties?: Record<string, unknown>;
@@ -52,7 +55,7 @@ export interface StoredEdgeFindings {
  * reads them (F-46) and a view built from a projection that left them out would make every such rule silently judge an empty field.
  */
 export const STORED_EDGE_PROJECTION: Readonly<Record<string, 1>> = {
-  _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, description: 1, tags: 1, properties: 1, forkOf: 1,
+  _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, validFrom: 1, validUntil: 1, description: 1, tags: 1, properties: 1, forkOf: 1,
   ...Object.fromEntries(GUARD_FIELDS.map((f: GuardField) => [f, 1])),
 };
 
@@ -161,7 +164,7 @@ function judgeEdgeGroup(meta: SpaceMeta, docs: readonly StoredEdge[], typeOf: Re
   const subjectOf = (e: StoredEdge & { from: string; label: string; to: string }): SubjectEdge => {
     const kinds = { ...(e.fromKind ? { fromKind: e.fromKind as RefKind } : {}), ...(e.toKind ? { toKind: e.toKind as RefKind } : {}) };
     const { input } = declaredEdge(readings, { from: e.from, to: e.to, label: e.label, opts: kinds });
-    return { from: input.from, label: input.label, to: input.to, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind };
+    return { from: input.from, label: input.label, to: input.to, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind, validFrom: e.validFrom, validUntil: e.validUntil };
   };
   const named = (e: StoredEdge): e is StoredEdge & { from: string; label: string; to: string } => !!e.from && !!e.label && typeof e.to === 'string';
   // Q-773: at the subject and at the object, and both ends for a symmetric functional label (`edgeCardinalityOf`); each excludes the edge itself.

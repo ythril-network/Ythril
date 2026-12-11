@@ -66,12 +66,15 @@ let door, mod, space, rereads, register;
 
 const edge = (id, seq, description, extra = {}) => build.edge(S, id, seq, { ...END, description, author: { ...PEER_AUTHOR }, ...extra });
 const fiveKey = (ix) => IDENTITY.every(k => k in ix.key) && Object.keys(ix.key).length === IDENTITY.length;
+/** Q-879: the partial index is over the five fields AND the start of the period (`validFrom`); the full index of 5.6 stays five fields. */
+const PARTIAL_IDENTITY = [...IDENTITY, 'validFrom'];
+const partialKey = (ix) => PARTIAL_IDENTITY.every(k => k in ix.key) && Object.keys(ix.key).length === PARTIAL_IDENTITY.length;
 
 /** The 5.6 state of the edges collection, built by hand: the full unique index, no partial one, no `{ from: 1 }`. */
 async function to56State() {
   const c = door.coll(S, 'edges');
   for (const ix of await c.indexes()) {
-    if (ix.name !== '_id_' && (fiveKey(ix) || JSON.stringify(ix.key) === JSON.stringify({ from: 1 }))) await c.dropIndex(ix.name);
+    if (ix.name !== '_id_' && (fiveKey(ix) || partialKey(ix) || JSON.stringify(ix.key) === JSON.stringify({ from: 1 }))) await c.dropIndex(ix.name);
   }
   await c.createIndex(Object.fromEntries(IDENTITY.map(k => [k, 1])), { unique: true });
 }
@@ -179,8 +182,8 @@ describe('the edge identity index is swapped without a gap (Q-624)', { skip }, (
     await steps.build(S);
     {
       const ix = await indexesNow();
-      const partial = ix.filter(i => fiveKey(i) && i.unique && JSON.stringify(i.partialFilterExpression) === JSON.stringify({ forkOf: null }));
-      if (partial.length !== 1) note('after build', `expected the partial index beside the full one: ${JSON.stringify(ix.filter(fiveKey))}`);
+      const partial = ix.filter(i => partialKey(i) && i.unique && JSON.stringify(i.partialFilterExpression) === JSON.stringify({ forkOf: null }));
+      if (partial.length !== 1) note('after build', `expected the partial index beside the full one: ${JSON.stringify(ix.filter(i => fiveKey(i) || partialKey(i)))}`);
       if (!ix.some(i => fiveKey(i) && i.unique && i.partialFilterExpression === undefined)) note('after build', 'the full index is gone before the partial one was confirmed');
     }
     await whileFullStands('after build');
@@ -209,7 +212,7 @@ describe('the edge identity index is swapped without a gap (Q-624)', { skip }, (
     {
       const ix = await indexesNow();
       if (ix.some(i => fiveKey(i) && i.unique && i.partialFilterExpression === undefined)) note('after drop', 'the full unique index still stands');
-      if (!ix.some(i => fiveKey(i) && i.unique && JSON.stringify(i.partialFilterExpression) === JSON.stringify({ forkOf: null }))) note('after drop', 'the partial index is gone');
+      if (!ix.some(i => partialKey(i) && i.unique && JSON.stringify(i.partialFilterExpression) === JSON.stringify({ forkOf: null }))) note('after drop', 'the partial index is gone');
     }
     // uniqueness after the swap: a second non-fork holder is refused, a fork beside the subject is not
     await assert.rejects(door.coll(S, 'edges').insertOne(edge('dup-final', 6, 'another holder')), (e) => e?.code === 11000).catch(() => note('after drop', 'a second non-fork holder was stored'));

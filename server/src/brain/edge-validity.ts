@@ -187,6 +187,35 @@ export function holdsAt(edge: EdgePeriod, at: ValidityAt): boolean {
   return (edge.validFrom === undefined || edge.validFrom < until) && (edge.validUntil === undefined || edge.validUntil > from);
 }
 
+/**
+ * Whether two periods share an instant (Q-879): `[a.validFrom, a.validUntil)` and `[b.validFrom, b.validUntil)`, an absent bound open. A period that
+ * ends the instant another starts does not overlap it (half-open). The question a functional label asks of two edges at one subject: "at most one
+ * at a time" counts only the other edges whose period overlaps (`functional-subject.ts`). In memory, by the comparisons {@link holdsAt} makes.
+ */
+export function periodsOverlap(a: EdgePeriod, b: EdgePeriod): boolean {
+  return (a.validFrom === undefined || b.validUntil === undefined || a.validFrom < b.validUntil)
+    && (b.validFrom === undefined || a.validUntil === undefined || b.validFrom < a.validUntil);
+}
+
+/** Whether a period has no end: the edge holds from its start on. A functional label's race guard sits only on such an edge (Q-879). */
+export const isOpenEnded = (p: EdgePeriod): boolean => p.validUntil === undefined;
+
+/**
+ * The start of a period as an edge's identity holds it (Q-879, `edgeIdFor`): the stored form of a start a caller wrote in any accepted form, the
+ * value itself when it is no instant (the write is refused for it by the planner, which normalises first), `undefined` when none is stated.
+ * For the reads made BEFORE the planner normalises (a batch's want), so the triplet read and the triplet asked key alike. Never throws.
+ */
+export function identityStart(validFrom: unknown): string | undefined {
+  if (validFrom === undefined || validFrom === null) return undefined;
+  return isoInstant(validFrom, READING.validFrom) ?? String(validFrom);
+}
+
+/** The end of a period as {@link identityStart} reads a start: no part of the identity, read for the functional count's overlap. Never throws. */
+export function identityEnd(validUntil: unknown): string | undefined {
+  if (validUntil === undefined || validUntil === null) return undefined;
+  return isoInstant(validUntil, READING.validUntil) ?? String(validUntil);
+}
+
 /** A window is its two bounds, `[from, until]`: the length `validBetween` must have, on the schema and in the reader alike. */
 const WINDOW_BOUNDS = 2;
 

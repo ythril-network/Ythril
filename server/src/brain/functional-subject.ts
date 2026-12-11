@@ -17,7 +17,9 @@
  *   share one, and free of a NUL (which makes git treat a source file as binary). It is the value `_functionalGuard` holds.
  * - `SubjectEdges` / `otherEdgesAtSubject` — how many of the edges held at an edge's subject differ from it IN IDENTITY
  *   (`to`, `fromKind`, `toKind`; an end stated `entity` and one left unstated are one identity, as `edgeIdFor` has them).
- *   The edge itself, however many times it is held, is not its own duplicate.
+ *   The edge itself, however many times it is held, is not its own duplicate. Only an edge whose PERIOD overlaps counts (Q-879, D-84): a
+ *   functional label says "at most one at a time", so Ada's job that ended in 2022 is no second edge beside the one she began in 2024, and the
+ *   start of a period is part of the identity (`edgeIdFor`), so two periods of one relationship are two edges here as in the store.
  *
  * ## The forgettable part, kept inside
  *
@@ -29,9 +31,22 @@
  */
 import { idPart } from '../util/derived-id.js';
 import { edgeIdFor } from './edge-id.js';
+import { periodsOverlap, type EdgePeriod } from './edge-validity.js';
 
-/** An edge as this question reads it: the subject and the identity. The kinds are absent for an entity end. */
-export interface SubjectEdge { from: string; label: string; to: string; fromKind?: string | undefined; toKind?: string | undefined }
+/**
+ * An edge as this question reads it: the subject, the identity and the period. The kinds are absent for an entity end; a bound of the period is
+ * absent when open (Q-879: the start is part of the identity, and only edges whose periods overlap count against each other).
+ */
+export interface SubjectEdge {
+  from: string; label: string; to: string; fromKind?: string | undefined; toKind?: string | undefined;
+  validFrom?: string | undefined; validUntil?: string | undefined;
+}
+
+/** The period of `e` as `periodsOverlap` reads it: a bound that is not a string is open. */
+const periodOf = (e: SubjectEdge): EdgePeriod => ({
+  ...(typeof e.validFrom === 'string' ? { validFrom: e.validFrom } : {}),
+  ...(typeof e.validUntil === 'string' ? { validUntil: e.validUntil } : {}),
+});
 
 function assertStrings(what: string, ...parts: unknown[]): void {
   for (const p of parts) {
@@ -48,7 +63,7 @@ export function functionalSubjectKey(from: string, label: string): string {
 /** The identity of an edge among the edges at ONE subject — the same identity the store's unique index holds. */
 function identityOf(e: SubjectEdge): string {
   assertStrings('an edge at a functional subject', e.from, e.label, e.to);
-  return edgeIdFor(e.from, e.to, e.label, e.fromKind, e.toKind);
+  return edgeIdFor(e.from, e.to, e.label, e.fromKind, e.toKind, typeof e.validFrom === 'string' ? e.validFrom : undefined);
 }
 
 /** The edges held, grouped by subject and counted once each by identity. */
@@ -68,18 +83,28 @@ export class SubjectEdges {
   }
 
   /**
-   * How many of the edges held at `edge`'s subject differ from it in identity; `alsoHeld` are counted as held too,
+   * How many of the edges held at `edge`'s subject differ from it in identity and overlap it in time; `alsoHeld` are counted as held too,
    * without being kept (an edge of the same write that already passed).
    */
   others(edge: SubjectEdge, alsoHeld: Iterable<SubjectEdge> = []): number {
+    return this.otherIdentities(edge, alsoHeld).size;
+  }
+
+  /**
+   * The identities {@link others} counts: the edges at `edge`'s subject other than `edge`, whose period overlaps `edge`'s (Q-879: a second job
+   * after the first ended is no second edge at a time). The period of each is the one held LAST for its identity, so a planned edge closing a
+   * stored period is read as planned.
+   */
+  otherIdentities(edge: SubjectEdge, alsoHeld: Iterable<SubjectEdge> = []): Set<string> {
     const own = identityOf(edge);
     const key = functionalSubjectKey(edge.from, edge.label);
-    const identities = new Set(this.bySubject.get(key)?.keys());
+    const period = periodOf(edge);
+    const at = new Map(this.bySubject.get(key) ?? []);
     for (const e of alsoHeld) {
-      if (functionalSubjectKey(e.from, e.label) === key) identities.add(identityOf(e));
+      if (functionalSubjectKey(e.from, e.label) === key) at.set(identityOf(e), e);
     }
-    identities.delete(own);
-    return identities.size;
+    at.delete(own);
+    return new Set([...at].filter(([, e]) => periodsOverlap(period, periodOf(e))).map(([identity]) => identity));
   }
 }
 
@@ -90,7 +115,7 @@ export function otherEdgesAtSubject(stored: Iterable<SubjectEdge>, edge: Subject
 
 /** `e` read from its other end: ends and end kinds swapped. The object of `e` is the subject of its mirror. */
 export function mirroredEdge(e: SubjectEdge): SubjectEdge {
-  return { from: e.to, to: e.from, label: e.label, fromKind: e.toKind, toKind: e.fromKind };
+  return { from: e.to, to: e.from, label: e.label, fromKind: e.toKind, toKind: e.fromKind, ...periodOf(e) };
 }
 
 /** The key of the object `(to, label)` an inverse-functional label counts at, and `_inverseFunctionalGuard` holds: the subject key of the mirror. */

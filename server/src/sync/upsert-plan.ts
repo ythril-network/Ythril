@@ -185,6 +185,8 @@ export interface ArrivalDoc extends Replicable {
   label?: string;
   fromKind?: string;
   toKind?: string;
+  /** An edge's start of its period (Q-877): part of its identity when set (Q-879), so of the unique key two copies collide on. */
+  validFrom?: string;
   author?: { instanceId?: string };
 }
 
@@ -551,7 +553,8 @@ export function forkRowVerdict(
 function uniqueKey(kind: PlannedFamily, d: ArrivalDoc): string | undefined {
   // A fork edge shares its subject's five identity fields and stays outside the identity slot (the partial index), so it holds no key.
   if (kind === 'edges' && d.forkOf) return undefined;
-  if (kind === 'edges') return edgeIdFor(String(d.from ?? ''), String(d.to ?? ''), String(d.label ?? ''), d.fromKind, d.toKind);
+  // The start of the period is part of the identity when set (Q-879), as the store's identity index holds it.
+  if (kind === 'edges') return edgeIdFor(String(d.from ?? ''), String(d.to ?? ''), String(d.label ?? ''), d.fromKind, d.toKind, d.validFrom);
   if (kind === 'links') {
     return linkIdFor(String(d.from ?? ''), d.fromKind as RefKind, String(d.to ?? ''), d.toKind as RefKind);
   }

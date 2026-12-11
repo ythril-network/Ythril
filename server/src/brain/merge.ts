@@ -372,7 +372,7 @@ async function meantSidesOf(
  * What the PLAN reads of an edge: its identity and its properties (the endpoint rules read them). Never the
  * vector — a hub's edges carry one each, and a plan computed over them read tens of megabytes it never looked at.
  */
-const PLAN_EDGE_PROJECTION = { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, properties: 1 } as const;
+const PLAN_EDGE_PROJECTION = { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, validFrom: 1, validUntil: 1, properties: 1 } as const;
 
 /**
  * Which relinked edges will break their label's endpoint or cardinality rule.
@@ -418,7 +418,8 @@ async function detectEndpointRuleBreaks(
     .toArray() as EdgeDoc[]).map(e => declaredRow(readings, e));
   // The edge as it will be AFTER the relink, counted by identity (`SubjectEdges`, `functional-subject.ts`): two rows that
   // relink onto the same (from, to, label) are one edge afterwards, which is what `duplicateEdgeWarnings` is separately about.
-  const afterRelink = (e: EdgeDoc) => ({ ...relinkedEnds(e, absorbedId, survivor._id, 'entity'), label: e.label, fromKind: e.fromKind, toKind: e.toKind });
+  // The period too (Q-879): two periods are two edges, and only overlapping ones count against each other.
+  const afterRelink = (e: EdgeDoc) => ({ ...relinkedEnds(e, absorbedId, survivor._id, 'entity'), label: e.label, fromKind: e.fromKind, toKind: e.toKind, validFrom: e.validFrom, validUntil: e.validUntil });
   // Q-773: at the object too (`inverseFunctional`), and both ends for a symmetric functional label (`edgeCardinalityOf`).
   const counts = endCountsOf([...survivorEdges, ...moving].map(afterRelink));
   // Q-774: a merge says the two records are one, so each identity edge it relinks is judged with that held (field `identity`).
@@ -477,7 +478,8 @@ async function detectDuplicateEdges(
   for (const e of survivorEdges) {
     // Keyed on the derivation, for the reason spelled out at the relink: a joined string collides two
     // distinct relationships the moment a label contains the separator, and reports them as duplicates.
-    survivorTriplets.set(edgeIdFor(e.from, e.to, e.label, e.fromKind, e.toKind), e._id);
+    // The start of the period too (Q-879): two periods of one relationship are two edges, never duplicates.
+    survivorTriplets.set(edgeIdFor(e.from, e.to, e.label, e.fromKind, e.toKind, e.validFrom), e._id);
   }
 
   // For each absorbed edge, compute what its triplet would be after relinking
@@ -486,8 +488,8 @@ async function detectDuplicateEdges(
     // Relinking substitutes one ENTITY id for another, so the kinds are unchanged by it and travel with the
     // edge. Dropping them would report two edges that differ only in endpoint kind as duplicates of each other.
     // Under any spelling of the relationship (`spellingsOf`): the survivor may hold it as the symmetric reverse or under the inverse name.
-    const survivorEdgeId = spellingsOf(readings, { from: newFrom, to: newTo, label: e.label, fromKind: e.fromKind, toKind: e.toKind })
-      .map(s => survivorTriplets.get(edgeIdFor(s.from, s.to, s.label, s.fromKind, s.toKind))).find(id => id !== undefined);
+    const survivorEdgeId = spellingsOf(readings, { from: newFrom, to: newTo, label: e.label, fromKind: e.fromKind, toKind: e.toKind, validFrom: e.validFrom })
+      .map(s => survivorTriplets.get(edgeIdFor(s.from, s.to, s.label, s.fromKind, s.toKind, s.validFrom))).find(id => id !== undefined);
     if (survivorEdgeId) {
       warnings.push({
         survivorEdgeId,

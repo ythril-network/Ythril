@@ -20,6 +20,13 @@
  *     while `{ from: 1 }` is not in the list: the full index served every `from`-prefixed read through its prefix, and the partial one serves only a read
  *     that names `forkOf: null`, so dropping before `{ from: 1 }` stands would leave the entity delete guard, the relink and the Brain lists scanning.
  *
+ * ## The start of the period joined the identity (Q-879)
+ *
+ * Two periods of one relationship are two edges (owner decision D-84), so the identity is six fields now: the five and `validFrom`, which an edge
+ * with no period indexes as null. The partial index over six fields has its own name (`edge_identity_period`) and replaces the five-field one
+ * (`edge_identity`) by the same three steps: built beside it (it cannot fail on data: six fields are finer than five), confirmed, and the periodless
+ * index dropped in step 3 with the full one. Until the owed job has swapped a space, a second period of one triplet is refused there as a duplicate.
+ *
  * ## Readiness is read, never remembered
  *
  * {@link edgeIdentityAdmitsForks} is true only when `listIndexes` shows the partial index and no full unique one, and false on anything else, an error from
@@ -37,13 +44,26 @@ import { col } from '../db/mongo.js';
 import { isNamespaceNotFound } from '../db/namespace-answers.js';
 import { spaceCollection } from '../db/space-collection.js';
 
-/** The five fields an edge's identity is made of, in the order the index and `edgeIdFor` read them. */
-export const EDGE_IDENTITY_KEYS = Object.freeze({ from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 } as const);
+/**
+ * The fields an edge's identity is made of, in the order the index and `edgeIdFor` read them: the triplet, the end kinds and the start of its period
+ * (Q-879, owner decision D-84: two periods of one relationship are two edges). An edge with no start indexes `validFrom` as null, as an entity end
+ * indexes its kind, so every edge stored before the start joined the identity keeps exactly the uniqueness it had.
+ */
+export const EDGE_IDENTITY_KEYS = Object.freeze({ from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, validFrom: 1 } as const);
 
-/** The partial identity index: unique over the five fields, over the rows whose `forkOf` is null or absent. */
+/**
+ * The fields of the identity before the start joined it (Q-624 to Q-878): the full index and the first partial one (`edge_identity`) are over these.
+ * A space that still holds either is swapped onto {@link EDGE_IDENTITY_INDEX} by the owed job; until then a second period of one triplet is refused.
+ */
+const PERIODLESS_IDENTITY_KEYS = Object.freeze({ from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 } as const);
+
+/**
+ * The partial identity index: unique over the identity fields, over the rows whose `forkOf` is null or absent. Its own name, never the periodless
+ * one's (`edge_identity`): the swap builds it BESIDE that index, and the store refuses two indexes under one name.
+ */
 export const EDGE_IDENTITY_INDEX = Object.freeze({
   keys: EDGE_IDENTITY_KEYS,
-  options: Object.freeze({ name: 'edge_identity', unique: true, partialFilterExpression: Object.freeze({ forkOf: null }) }),
+  options: Object.freeze({ name: 'edge_identity_period', unique: true, partialFilterExpression: Object.freeze({ forkOf: null }) }),
 });
 
 /** The plain `{ from: 1 }` index the swap waits for (see the module header, step 3). */
@@ -63,18 +83,27 @@ async function listedIndexes(spaceId: string): Promise<ListedIndex[]> {
   }
 }
 
-/** Is `ix` a five-key index over exactly the identity fields (any order, any options)? */
-const overIdentityFields = (ix: ListedIndex): boolean => {
-  const keys = Object.keys(ix.key ?? {});
-  return keys.length === Object.keys(EDGE_IDENTITY_KEYS).length && keys.every(k => k in EDGE_IDENTITY_KEYS);
+/** Is `ix` an index over exactly the fields of `keys` (any order, any options)? */
+const overFields = (ix: ListedIndex, keys: Readonly<Record<string, 1>>): boolean => {
+  const listed = Object.keys(ix.key ?? {});
+  return listed.length === Object.keys(keys).length && listed.every(k => k in keys);
 };
 
-/** Is `ix` the partial identity index (five fields, unique, `{ forkOf: null }`)? Matched by shape; the rollback tool drops it by this question. */
-export const isPartialIdentity = (ix: ListedIndex): boolean =>
-  overIdentityFields(ix) && ix.unique === true && JSON.stringify(ix.partialFilterExpression) === JSON.stringify(EDGE_IDENTITY_INDEX.options.partialFilterExpression);
+/** Is `ix` unique and partial on `{ forkOf: null }`? */
+const partialOnForks = (ix: ListedIndex): boolean =>
+  ix.unique === true && JSON.stringify(ix.partialFilterExpression) === JSON.stringify(EDGE_IDENTITY_INDEX.options.partialFilterExpression);
+
+/** Is `ix` the partial identity index (the identity fields with the start, unique, `{ forkOf: null }`)? Matched by shape; the rollback tool drops it by this question. */
+export const isPartialIdentity = (ix: ListedIndex): boolean => overFields(ix, EDGE_IDENTITY_KEYS) && partialOnForks(ix);
+
+/**
+ * Is `ix` the partial identity index of before the start joined it (five fields, unique, `{ forkOf: null }`: `edge_identity`, Q-624)? It refuses a
+ * second period of one triplet, so the swap drops it once the index with the start is confirmed; the rollback tool drops it by this question.
+ */
+export const isPeriodlessPartialIdentity = (ix: ListedIndex): boolean => overFields(ix, PERIODLESS_IDENTITY_KEYS) && partialOnForks(ix);
 
 /** The full unique identity index: five fields, unique, and no partial filter. Matched by shape, never by name. */
-const isFullIdentity = (ix: ListedIndex): boolean => overIdentityFields(ix) && ix.unique === true && ix.partialFilterExpression === undefined;
+const isFullIdentity = (ix: ListedIndex): boolean => overFields(ix, PERIODLESS_IDENTITY_KEYS) && ix.unique === true && ix.partialFilterExpression === undefined;
 
 /** Is `ix` the plain `{ from: 1 }` index? The rollback tool drops it by this question. */
 export const isFromIndex = (ix: ListedIndex): boolean => {
@@ -83,19 +112,28 @@ export const isFromIndex = (ix: ListedIndex): boolean => {
 };
 
 /** What the edges collection's indexes say about its identity. Throws what the store throws; {@link edgeIdentityAdmitsForks} is the one that fails closed. */
-export async function edgeIdentityState(spaceId: string): Promise<{ partial: boolean; full: boolean; from: boolean }> {
+export async function edgeIdentityState(spaceId: string): Promise<{ partial: boolean; periodless: boolean; full: boolean; from: boolean }> {
   const indexes = await listedIndexes(spaceId);
-  return { partial: indexes.some(isPartialIdentity), full: indexes.some(isFullIdentity), from: indexes.some(isFromIndex) };
+  return {
+    partial: indexes.some(isPartialIdentity), periodless: indexes.some(isPeriodlessPartialIdentity),
+    full: indexes.some(isFullIdentity), from: indexes.some(isFromIndex),
+  };
 }
 
 /**
- * May this space store a fork edge: the partial identity index stands and no full unique one does. Read from `listIndexes` on every ask and false on
- * any failure to read (fails closed). One `listIndexes` per call, under the caller's bound.
+ * Is the swap owed on this space: anything but the partial index with the start alone (the full index, or the periodless partial one, still
+ * standing, or no partial index at all). What the owed job asks of every space every tick (`edge-identity-owed.ts`).
+ */
+export const edgeIdentitySwapOwed = (s: { partial: boolean; periodless: boolean; full: boolean }): boolean => !s.partial || s.full || s.periodless;
+
+/**
+ * May this space store a fork edge: a partial identity index stands (with the start, or the periodless one: a fork row is outside both) and no
+ * full unique one does. Read from `listIndexes` on every ask and false on any failure to read (fails closed). One `listIndexes` per call, under the caller's bound.
  */
 export async function edgeIdentityAdmitsForks(spaceId: string): Promise<boolean> {
   try {
     const s = await edgeIdentityState(spaceId);
-    return s.partial && !s.full;
+    return (s.partial || s.periodless) && !s.full;
   } catch {
     return false;
   }
@@ -113,16 +151,18 @@ export async function confirmPartialEdgeIdentity(spaceId: string): Promise<void>
 }
 
 /**
- * Step 3: drop the full unique identity index. Refuses (throws, drops nothing) until the partial index is confirmed AND `{ from: 1 }` stands. Nothing to
- * drop is a done step: the swap of a collection that never had the full index (one built by this release) ends here.
+ * Step 3: drop the identity indexes the partial one with the start replaces: the full unique index and the periodless partial one (Q-879). Refuses
+ * (throws, drops nothing) until the partial index is confirmed, and drops the full one only once `{ from: 1 }` stands (the periodless partial index
+ * served no read the new one does not). Nothing to drop is a done step: the swap of a collection that never had either ends here.
  */
 export async function dropFullEdgeIdentity(spaceId: string): Promise<void> {
   const indexes = await listedIndexes(spaceId);
   const full = indexes.filter(isFullIdentity);
-  if (full.length === 0) return;
-  if (!indexes.some(isPartialIdentity)) throw new Error(`the full edge identity index of ${edgesOf(spaceId)} is kept: the partial one (${EDGE_IDENTITY_INDEX.options.name}) is not confirmed`);
-  if (!indexes.some(isFromIndex)) throw new Error(`the full edge identity index of ${edgesOf(spaceId)} is kept: { from: 1 } does not stand, and every read by 'from' would scan once the full index is gone`);
-  for (const ix of full) await col(edgesOf(spaceId)).dropIndex(String(ix.name));
+  const periodless = indexes.filter(isPeriodlessPartialIdentity);
+  if (full.length === 0 && periodless.length === 0) return;
+  if (!indexes.some(isPartialIdentity)) throw new Error(`the earlier edge identity index of ${edgesOf(spaceId)} is kept: the partial one (${EDGE_IDENTITY_INDEX.options.name}) is not confirmed`);
+  if (full.length > 0 && !indexes.some(isFromIndex)) throw new Error(`the full edge identity index of ${edgesOf(spaceId)} is kept: { from: 1 } does not stand, and every read by 'from' would scan once the full index is gone`);
+  for (const ix of [...full, ...periodless]) await col(edgesOf(spaceId)).dropIndex(String(ix.name));
 }
 
 /** The swap: build beside, confirm, drop the full one. Each step is idempotent, so a swap that stopped anywhere is finished by running it again. */
@@ -137,8 +177,8 @@ export async function edgesHoldNoRow(spaceId: string): Promise<boolean> {
   return (await col(edgesOf(spaceId)).findOne({}, { projection: { _id: 1 } })) === null;
 }
 
-/** Does a unique five-field identity index of either kind stand (the full one, or the partial one)? Throws what the store throws. */
+/** Does a unique identity index of any kind stand (the full one, the periodless partial one, or the partial one with the start)? Throws what the store throws. */
 export async function someEdgeIdentityStands(spaceId: string): Promise<boolean> {
   const s = await edgeIdentityState(spaceId);
-  return s.partial || s.full;
+  return s.partial || s.periodless || s.full;
 }

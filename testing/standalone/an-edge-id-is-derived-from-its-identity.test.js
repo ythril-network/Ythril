@@ -145,8 +145,9 @@ describe('the creation path uses it', () => {
     // clause: no FULL unique edge index may stay declared beside it, or a fork row (which shares the five fields) would collide with its own subject.
     const { requireSpaceIndexDeclaration } = await import('./_space-index-declaration.mjs');
     const uniqueEdgeIndexes = (await requireSpaceIndexDeclaration(assert)).filter(e => e.part === 'edges' && e.spec.unique);
-    const identity = uniqueEdgeIndexes.filter(e => e.spec.name === 'edge_identity');
-    assert.equal(identity.length, 1, `the unique index named edge_identity on the edges collection is declared ${identity.length} times (declared unique edge indexes: ${uniqueEdgeIndexes.map(e => e.id).join(', ')}) — re-anchor this gate`);
+    // Re-anchored for Q-879: the start of the period joined both sides, the index under its own name `edge_identity_period` (built beside the five-field one).
+    const identity = uniqueEdgeIndexes.filter(e => e.spec.name === 'edge_identity_period');
+    assert.equal(identity.length, 1, `the unique index named edge_identity_period on the edges collection is declared ${identity.length} times (declared unique edge indexes: ${uniqueEdgeIndexes.map(e => e.id).join(', ')}) — re-anchor this gate`);
     assert.deepEqual(identity[0].spec.partialFilterExpression, { forkOf: null }, 'the edge identity index is not partial on forkOf: null, so a fork row collides with its subject');
     assert.deepEqual(uniqueEdgeIndexes.filter(e => e.spec.partialFilterExpression === null).map(e => e.id), [],
       'a FULL unique index over edge fields is still declared beside the partial one: a fork row shares its subject\'s identity and would be refused by it');
