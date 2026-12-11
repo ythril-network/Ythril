@@ -25,14 +25,12 @@ import { pageTranslator } from '../../../core/page-translator';
 import { isRecordKind, kindWordKey, type RecordKind } from '../../../core/graph-cloud/record-kinds';
 import { recordKindOf, recordKindOfBox } from './categories';
 import { KIND_KEYS, kindId, pairKeyOf, sceneModelOf, type KindKey, type SceneModel } from './er-scene-model';
-import type { Selection } from './selection';
+import { selectionName, type Selection } from './selection';
 import type { StatsState } from './type-stats-queue';
 
 /** How many of the busiest types the panel lists with nothing selected. */
 const BUSIEST = 5;
 const PERCENT = 100;
-/** The panel's heading ids, one per panel on the page. */
-let nextId = 0;
 
 /** A type in a list: its name, its records and their share of the records read. */
 interface TypeRow { name: string; count: number; share: number }
@@ -47,8 +45,8 @@ interface FieldRow { name: string; declared: boolean | undefined; filled: number
   imports: [TranslocoPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [`
-    :host { display: flex; flex-direction: column; flex: 0 0 264px; width: 264px; min-height: 0; border-right: 1px solid var(--border); background: var(--bg-secondary); }
-    aside { flex: 1 1 0; min-height: 0; overflow-y: auto; font-size: 12.5px; color: var(--text-primary); }
+    /* the panel stands in the tab's side panel shell (Q-1058), which gives it its width, its scroll and its aside */
+    :host { display: block; font-size: 12.5px; color: var(--text-primary); }
     h2 { position: sticky; top: 0; z-index: 1; margin: 0; padding: 10px 12px 8px; font-size: 13px; font-weight: 600; background: var(--bg-secondary);
       border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
     section { padding: 8px 12px; border-bottom: 1px solid var(--border); }
@@ -74,8 +72,8 @@ interface FieldRow { name: string; declared: boolean | undefined; filled: number
     @media (forced-colors: active) { .sp-bar > span { background: CanvasText; } .sp-bar { border: 1px solid CanvasText; } }
   `],
   template: `
-    <aside [attr.aria-labelledby]="headingId">
-      <h2 [id]="headingId">{{ heading() }}</h2>
+    <div class="sp-root">
+      <h2>{{ heading() }}</h2>
       @switch (view()) {
         @case ('space') {
           @if (model().truncated; as t) {
@@ -240,7 +238,7 @@ interface FieldRow { name: string; declared: boolean | undefined; filled: number
           </section>
         }
       }
-    </aside>
+    </div>
   `,
 })
 export class StatsPanelComponent {
@@ -254,7 +252,6 @@ export class StatsPanelComponent {
   private readonly dates = inject(DateFormatService);
   /** Words in the reader's language, followed by every computed that says them. */
   private readonly say = pageTranslator();
-  protected readonly headingId = `sp-heading-${++nextId}`;
 
   /** The ids the shown scene draws or shelves: a name outside it is of a switched-off kind. */
   private readonly shownIds = computed(() => new Set(this.shown().nodes.map((n) => n.id)));
@@ -282,10 +279,7 @@ export class StatsPanelComponent {
 
   protected readonly heading = computed(() => {
     const s = this.selection();
-    if (!s) return this.dataTitle();
-    if (s.kind === 'type') return s.id;
-    if (s.kind === 'record-kind') return this.word(kindWordKey(recordKindOfBox(s.key)));
-    return `${this.nameOf(s.a)} – ${this.nameOf(s.b)}`;
+    return s ? selectionName(s, this.say) : this.say('brain.dataModel.stats.title');
   });
 
   // ---- nothing selected
@@ -405,12 +399,4 @@ export class StatsPanelComponent {
     }).filter((e) => ids.has(e.other));
   }
 
-  /** A scene id as a reader names it: a kind box by its word, a type by its name. */
-  private nameOf(id: string): string {
-    const k = KIND_KEYS.find((x) => kindId(x) === id);
-    return k ? this.word(kindWordKey(recordKindOfBox(k))) : id;
-  }
-
-  private word(key: string): string { return this.say(key); }
-  private dataTitle(): string { return this.say('brain.dataModel.stats.title'); }
 }

@@ -132,10 +132,10 @@ describe('the Data model tab (C1)', () => {
     await untilTabDrawn(m);
     const { fixture, el } = m;
     const tab = el.querySelector<HTMLElement>('app-data-model-tab')!;
-    // the statistics panel's own headings (Q-1057) name the panel and its lists, not the tab: a title line is a heading outside it
-    const titles = [...tab.querySelectorAll('h1, h2, h3, h4')].filter((h) => !h.closest('app-stats-panel'));
+    // the side panels' own headings (Q-1057, Q-1058) name each panel and its lists, not the tab: a title line is a heading outside them
+    const titles = [...tab.querySelectorAll('h1, h2, h3, h4')].filter((h) => !h.closest('app-side-panel'));
     expect(titles, 'the tab has a title line').toEqual([]);
-    expect(tab.querySelector('app-stats-panel'), 'premise: the panel is drawn, so its headings were excluded above, not absent').not.toBeNull();
+    expect(tab.querySelector('app-side-panel h2'), 'premise: a panel is drawn, so its headings were excluded above, not absent').not.toBeNull();
     const toggle = tab.querySelector<HTMLButtonElement>('.dm-bar button[aria-expanded]');
     expect(toggle, 'no help toggle in the bar').not.toBeNull();
     expect(toggle!.textContent?.trim()).toBe('?');
