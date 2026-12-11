@@ -87,7 +87,7 @@ interface FieldRow { name: string; declared: boolean | undefined; filled: number
       <!-- one status from the start, in every view: a status created with its text in it is not said, one whose text changes is (loading to ready) -->
       <div class="sp-live" role="status">
         @if (status(); as st) {
-          <p class="sp-status" [class.sr-only]="st.silent">{{ st.text }}@if (st.reason; as m) { <span class="sp-reason">{{ m }}</span> }</p>
+          <p class="sp-status" [class.sr-only]="st.silent">{{ st.text }}@if (st.reason; as m) {&ngsp;<span class="sp-reason">{{ m }}</span> }</p>
         }
       </div>
       @switch (view()) {

@@ -224,6 +224,10 @@ describe('the statistics panel (Q-1057)', () => {
       ['timeout', typeA, { status: 'failed', type: 'A', reason: 'timeout' }, 'brain.dataModel.stats.timeout'],
       ['unavailable for (untyped)', { kind: 'type', id: '(untyped)' }, { status: 'unavailable', type: '(untyped)', why: 'untyped' }, 'brain.dataModel.stats.unavailable'],
     ];
+    it('a failure the server explained keeps a space between the sentence and the server\'s words', () => {
+      const el = mount(typeA, { status: 'failed', type: 'A', reason: 'error', message: 'boom' });
+      expect(el.querySelector('.sp-status')?.textContent, 'the sentence and the server\'s words are glued').toMatch(/brain\.dataModel\.stats\.failed\s+boom/);
+    });
     for (const [name, selection, stats, sentence] of cases) {
       it(name, () => {
         const el = mount(selection, stats);
