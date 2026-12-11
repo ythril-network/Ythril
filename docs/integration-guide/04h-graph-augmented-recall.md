@@ -66,13 +66,16 @@ and no links at all, leave the three `include*` flags off; they are off by defau
 bounded per match by the instance and the answer by the byte budget, and a `traverse.limit` would let one parameter overrule the budget
 governing the rest of the answer. An unknown field inside the object is a `400`, not an ignored key.
 
-**The response echoes what was applied** as `traverse`: the object, so a narrowing you sent is one you can confirm took
-effect, and the moment the expansion read. `traverse.asOf` is the instant the walk read: the one you sent, or, when you
+**The response echoes what was applied** as `traverse` — a number when nothing was narrowed, so an existing
+caller's assertion still holds, and the object when it was, so a narrowing you sent is one you can confirm took
+effect.
+
+**The moment the expansion read** is answered beside it, in `traverseAsOf`: the instant, the one you sent or, when you
 sent none (a bare number too), **now**, the moment of the call. A page you ask for later (`skip`) is another call, so
-send the echoed `asOf` back as `traverse.asOf` and every page reads the same edges; without it the next page reads at a
-later now and can skip or repeat a node with nothing to say so. A `validBetween` you sent is echoed in its stored form
-(its end read as an end), and `validity: "any"` reads no moment and echoes none. `traverse: 0` walks nothing, so its answer
-carries no `traverse` key. `similar` echoes `traverse` the same way.
+send it back as `traverse.asOf` and every page reads the same edges; without it the next page reads at a later now and
+can skip or repeat a node with nothing to say so. A `validBetween` you sent is answered as `traverseValidBetween`, in
+its stored form (its end read as an end), and `validity: "any"` reads no moment and answers neither. `traverse: 0`
+walks nothing, so it answers neither. `similar` answers `traverseAsOf` and `traverseValidBetween` the same way.
 
 **Same parameter, same parser, both doors, and on `similar` too.** Until 3.5 the expansion reachable from a
 search could not narrow while the standalone tool could — one rule with two implementations, and the one people
@@ -130,7 +133,7 @@ actually reached was the weaker.
   ],
   "count": 1,
   "traverseDepth": 2,
-  "traverse": { "depth": 2, "asOf": "2026-12-11T09:30:00.000Z" },
+  "traverseAsOf": "2026-12-11T09:30:00.000Z",
   "graphNodes": 2
 }
 ```

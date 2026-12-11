@@ -324,43 +324,52 @@ describe('a walk, recall\'s expansion and filter read the edges valid at their m
     }
 
     for (const [which, recall] of Object.entries(RECALL_DOORS)) {
-      it(`recall's traverse echoes the instant it read, on the number and the object form, and sent back it expands the same set (${which})`, async () => {
+      it(`recall's traverse keeps its echo (a number for a bare depth) and the instant it read is traverseAsOf, which sent back expands the same set (${which})`, async () => {
         for (const traverse of [1, { depth: 1 }]) {
           const before = Date.now();
           const now = answered(await recall(recallArgs(traverse)));
           const after = Date.now();
           assert.equal(now.failed, false, now.error);
-          readNow(now.body.traverse?.asOf, before, after, `traverse ${JSON.stringify(traverse)}, ${which}`);
-          assert.equal(now.body.traverse.depth, 1, `the echo lost the depth: ${JSON.stringify(now.body.traverse)}`);
-          const again = answered(await recall(recallArgs({ depth: 1, asOf: now.body.traverse.asOf })));
+          assert.strictEqual(now.body.traverse, 1, `traverse ${JSON.stringify(traverse)} must echo the number it always did, not ${JSON.stringify(now.body.traverse)}`);
+          readNow(now.body.traverseAsOf, before, after, `traverse ${JSON.stringify(traverse)}, ${which}`);
+          assert.equal(now.body.traverseValidBetween, undefined);
+          const again = answered(await recall(recallArgs({ depth: 1, asOf: now.body.traverseAsOf })));
           assert.equal(again.failed, false, again.error);
           assert.deepEqual(expanded(again.body), expanded(now.body), 'the echoed instant, sent back, expanded another set');
-          assert.equal(again.body.traverse.asOf, now.body.traverse.asOf);
+          assert.equal(again.body.traverseAsOf, now.body.traverseAsOf);
         }
         const named = answered(await recall(recallArgs({ depth: 1, asOf: '2021' })));
-        assert.equal(named.body.traverse.asOf, '2021-01-01T00:00:00.000Z');
+        assert.equal(named.body.traverseAsOf, '2021-01-01T00:00:00.000Z');
+        assert.deepEqual(named.body.traverse, { depth: 1, asOf: '2021-01-01T00:00:00.000Z' }, 'a moment asked is a narrowing and echoes as the object, as before');
         const window = answered(await recall(recallArgs({ depth: 1, validBetween: ['2024', '2025'] })));
-        assert.deepEqual(window.body.traverse.validBetween, ['2024-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z']);
-        assert.equal(window.body.traverse.asOf, undefined);
+        assert.deepEqual(window.body.traverseValidBetween, ['2024-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z']);
+        assert.equal(window.body.traverseAsOf, undefined);
         const any = answered(await recall(recallArgs({ depth: 1, validity: 'any' })));
-        assert.equal(any.body.traverse.asOf, undefined, "validity 'any' reads no moment and claims none");
-        assert.equal(any.body.traverse.validity, 'any');
+        assert.equal(any.body.traverseAsOf, undefined, "validity 'any' reads no moment and claims none");
+        assert.equal(any.body.traverseValidBetween, undefined);
+        assert.deepEqual(any.body.traverse, { depth: 1, validity: 'any' });
+        const none = answered(await recall(recallArgs(0)));
+        assert.equal(none.body.traverseAsOf, undefined, 'a walk of nothing read no moment');
       });
     }
 
     for (const [which, similar] of Object.entries(SIMILAR_DOORS)) {
-      it(`similar's traverse echoes the instant it read, as recall's does (${which})`, async () => {
+      it(`similar answers the instant it read as traverseAsOf, as recall does, and adds no traverse key (${which})`, async () => {
         const before = Date.now();
         const now = answered(await similar(similarArgs(1)));
         const after = Date.now();
         assert.equal(now.failed, false, now.error);
-        readNow(now.body.traverse?.asOf, before, after, `similar ${which}`);
+        readNow(now.body.traverseAsOf, before, after, `similar ${which}`);
+        assert.equal(now.body.traverse, undefined, 'similar never echoed traverse; the moment is the only addition');
         const named = answered(await similar(similarArgs({ depth: 1, asOf: '2021' })));
         assert.equal(named.failed, false, named.error);
-        assert.equal(named.body.traverse.asOf, '2021-01-01T00:00:00.000Z');
+        assert.equal(named.body.traverseAsOf, '2021-01-01T00:00:00.000Z');
+        const window = answered(await similar(similarArgs({ depth: 1, validBetween: ['2024', '2025'] })));
+        assert.deepEqual(window.body.traverseValidBetween, ['2024-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z']);
+        assert.equal(window.body.traverseAsOf, undefined);
         const plain = answered(await similar(similarArgs(0)));
         assert.equal(plain.failed, false, plain.error);
-        assert.equal(plain.body.traverse, undefined, 'a call that walks nothing read no moment and says none');
+        assert.equal(plain.body.traverseAsOf, undefined, 'a call that walks nothing read no moment and says none');
       });
     }
   });
