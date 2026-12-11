@@ -19,7 +19,7 @@
  * (what a switch does to the selection, which pick is refused, what Reset view and a new space clear) live in the reducer, not here.
  */
 import {
-  ChangeDetectionStrategy, Component, ElementRef, HostListener, computed, effect, inject, input, output, signal, untracked, viewChild, type AfterViewInit, type OnDestroy,
+  ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, HostListener, computed, effect, inject, input, output, signal, untracked, viewChild, type AfterViewInit, type OnDestroy,
 } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { BrainApi } from '../../core/brain-api.service';
@@ -40,6 +40,10 @@ import { findInScene } from './data-model/scene-search';
 import { INITIAL_VIEW, viewStep, type ViewCtx, type ViewEvent, type ViewState } from './data-model/view-state';
 import { Scene3dComponent } from './data-model/scene-3d.component';
 import { StatsPanelComponent } from './data-model/stats-panel.component';
+import { DetailsPanelComponent } from './data-model/details-panel.component';
+import { SidePanelComponent } from './data-model/side-panel.component';
+import { coreIdsOf, type Selection } from './data-model/selection';
+import { BrainStore } from './brain-store.service';
 import { TypeStatsQueue } from './data-model/type-stats-queue';
 import { watchPlace } from './data-model/layout-watch';
 import { oncePerFrame } from './data-model/per-frame';
@@ -47,11 +51,16 @@ import { cloudOf } from './data-model/scene-geometry';
 
 /** The tab is never shorter than this, px: on a window too small for it the page scrolls rather than squashing the scene to nothing. */
 const MIN_TAB_HEIGHT = 320;
+/** The side panels' open widths, px (design 9.5; the tab's styles set them), and the window width from which the left panel starts open. */
+const LEFT_W = 264, RIGHT_W = 330, LEFT_OPEN_FROM = 1500;
+/** Both panels open leave the scene at least half the window's width from this width on. */
+const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
+const tooNarrowForBoth = (): boolean => window.innerWidth < BOTH_PANELS_FROM;
 
 @Component({
   selector: 'app-data-model-tab',
   standalone: true,
-  imports: [TranslocoPipe, Scene3dComponent, StatsPanelComponent, HelpToggleComponent, ErrorStateComponent, VIEW_BAR],
+  imports: [TranslocoPipe, Scene3dComponent, StatsPanelComponent, DetailsPanelComponent, SidePanelComponent, HelpToggleComponent, ErrorStateComponent, VIEW_BAR],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [`
     :host { display: flex; flex-direction: column; min-height: 0; }
@@ -62,9 +71,19 @@ const MIN_TAB_HEIGHT = 320;
     .dm-help { font-size: 12.5px; color: var(--text-secondary); }
     .dm-help p { margin: 0 0 4px; }
     .dm-state { padding: 24px 4px; color: var(--text-secondary); font-size: 13px; }
-    /* the statistics panel at the left of the scene; the scene takes the rest of the width */
-    .dm-body { display: flex; flex: 1 1 0; }
-    .dm-body > app-scene-3d { min-width: 0; }
+    /*
+     * the statistics panel at the left of the scene, the details panel at its right while something is selected (Q-1058, design 9.5): each in
+     * the side panel shell, 264 px and 330 px open, a 38 px rail collapsed (the shell's own width); the scene takes the rest of the width.
+     * No width transition: the scene measures the width it is left at once (design 10.3).
+     */
+    .dm-body { position: relative; display: flex; flex: 1 1 0; min-height: 0; }
+    .dm-body > app-scene-3d { flex: 1 1 0; min-width: 0; }
+    .dm-left:not(.collapsed) { flex: 0 0 264px; width: 264px; }
+    .dm-right:not(.collapsed) { flex: 0 0 330px; width: 330px; }
+    /* at 999 px and below the right panel is drawn over the scene, so the scene keeps its width */
+    @media (max-width: 999px) {
+      .dm-right { position: absolute; top: 0; right: 0; bottom: 0; z-index: 2; box-shadow: -4px 0 12px rgb(0 0 0 / 0.25); }
+    }
   `],
   template: `
     <app-view-bar class="dm-bar">
@@ -108,9 +127,17 @@ const MIN_TAB_HEIGHT = 320;
     } @else if (model(); as m) {
       @if (shown(); as sh) {
         <div class="dm-body">
-          <app-stats-panel [model]="m" [shown]="sh" [selection]="state().selection" [stats]="stats()" (pick)="step({ type: 'pick', selection: $event })" />
+          <app-side-panel class="dm-left" side="left" [heading]="'brain.dataModel.panel.statistics' | transloco" [collapsed]="leftCollapsed()" (collapsedChange)="setCollapsed('left', $event)">
+            <app-stats-panel [model]="m" [shown]="sh" [selection]="state().selection" [stats]="stats()" (pick)="step({ type: 'pick', selection: $event })" />
+          </app-side-panel>
           <app-scene-3d [model]="m" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
             [hidden]="state().hidden" [marked]="marked()" [current]="currentHit()" [selection]="state().selection" (selectionChange)="step({ type: 'pick', selection: $event })" />
+          @if (state().selection; as sel) {
+            <app-side-panel class="dm-right" side="right" [heading]="'brain.dataModel.panel.details' | transloco" [collapsed]="rightCollapsed()" (collapsedChange)="setCollapsed('right', $event)">
+              <app-details-panel [model]="m" [meta]="meta()" [selection]="sel" [spaceId]="spaceId()" [canEdit]="canEditSchema()" [shown]="sh"
+                (editType)="editSchemaType.emit($event)" (pick)="step({ type: 'pick', selection: $event })" />
+            </app-side-panel>
+          }
         </div>
       } @else {
         <p class="dm-state">{{ 'brain.dataModel.empty' | transloco }}</p>
@@ -191,6 +218,18 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   /** The selected type's name, or null: a change of anything else in the view state (the search, a switch) asks nothing. */
   private readonly selectedType = computed(() => { const s = this.state().selection; return s?.kind === 'type' ? s.id : null; });
 
+  /**
+   * The space's meta as the Brain page read it (`BrainStore.spaceMeta`, design 10.8), only while it is this space's: the tab sends no meta
+   * request of its own. Mounted outside the Brain page (the shared bar's spec) there is no store, and the details panel says the schema is
+   * unavailable, as it does when the page's read failed.
+   */
+  private readonly store = inject(BrainStore, { optional: true });
+  protected readonly meta = computed(() => { const m = this.store?.spaceMeta() ?? null; return m && m.spaceId === this.spaceId() ? m : null; });
+  /** The left panel starts as a rail on a window too narrow for it beside a roomy scene (design 9.5); the reader opens it with its chevron. */
+  protected readonly leftCollapsed = signal(window.innerWidth < LEFT_OPEN_FROM);
+  protected readonly rightCollapsed = signal(false);
+  private readonly cdr = inject(ChangeDetectorRef);
+
   constructor() {
     // the queue follows the selection only, never hover; a selection in a new space tears down the old space's request and retry
     effect(() => {
@@ -233,9 +272,13 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
 
   protected retry(): void { this.attempt.update((n) => n + 1); }
 
-  /** One event through the view state's reducer, with what the shown scene draws and the current hits. */
+  /**
+   * One event through the view state's reducer, with what the shown scene draws and the current hits. A selection that ends closes the right
+   * panel: a focus inside it moves first to the box that was selected, or the scene (design 8.5, M8). A selection that begins opens it, and on
+   * a window too narrow for both panels beside half the width for the scene, the left one becomes a rail (design 9.5).
+   */
   protected step(event: ViewEvent): void {
-    const shown = this.shown(), whole = this.whole();
+    const shown = this.shown(), whole = this.whole(), before = this.state().selection;
     const byId = new Map((whole?.nodes ?? []).map((n) => [n.id, n] as const));
     const ctx: ViewCtx = {
       drawable: new Set(shown ? cloudOf(shown).map((n) => n.id) : []),
@@ -243,6 +286,26 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
       kindOfId: (id) => { const n = byId.get(id); return n ? recordKindOf(n) : null; },
     };
     this.state.update((s) => viewStep(s, event, ctx));
+    const after = this.state().selection;
+    if (before && !after) this.leaveRightPanel(before);
+    if (!before && after && !this.rightCollapsed() && tooNarrowForBoth()) this.leftCollapsed.set(true);
+  }
+
+  /** A panel's chevron: opening one on a window too narrow for both panels makes the other a rail (design 9.5). */
+  protected setCollapsed(side: 'left' | 'right', collapsed: boolean): void {
+    (side === 'left' ? this.leftCollapsed : this.rightCollapsed).set(collapsed);
+    if (collapsed || !tooNarrowForBoth()) return;
+    if (side === 'left' && this.state().selection) this.rightCollapsed.set(true);
+    if (side === 'right') this.leftCollapsed.set(true);
+  }
+
+  /** The right panel is about to close: a focus inside it goes to the box that was selected, or to the scene, never to the page's body. */
+  private leaveRightPanel(was: Selection): void {
+    const right = this.hostEl.querySelector('.dm-right'), active = document.activeElement;
+    if (!right || !active || !right.contains(active)) return;
+    const id = was.kind === 'pair' ? null : coreIdsOf(was)[0] ?? null;
+    const box = id === null ? undefined : [...this.hostEl.querySelectorAll<HTMLElement>('.world .card')].find((c) => c.dataset['node'] === id);
+    (box ?? this.hostEl.querySelector<HTMLElement>('.scene'))?.focus({ preventScroll: true });
   }
 
   /** A model is read: no selection and the first hit; a new space also clears the switches and the search. */
@@ -259,10 +322,14 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     this.step({ type: 'enter' });
   }
 
-  /** Reset view: every kind back on, the search cleared, no selection, then the camera back to the opening view. */
+  /**
+   * Reset view: every kind back on, the search cleared, no selection, then the camera back to the opening view. The right panel leaves the page
+   * first (a change detection run now), so the scene measures the width it has without it before the camera moves (design 10.3).
+   */
   protected resetView(): void {
     this.searchWait.clear();
     this.step({ type: 'reset' });
+    this.cdr.detectChanges();
     this.scene()?.resetView();
   }
 

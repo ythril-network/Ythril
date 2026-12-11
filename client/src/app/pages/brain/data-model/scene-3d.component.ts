@@ -39,6 +39,11 @@ import { kindWordKey } from '../../../core/graph-cloud/record-kinds';
 const UNMEASURED: Viewport = { width: 960, height: 600 };
 /** Below this a measured side is no size to frame in, px. */
 const MIN_SIDE = 40;
+/**
+ * A part of the page that keeps the camera keys while focus is in it (the Data model tab's side panels mark themselves so): its PageUp,
+ * PageDown, Home and arrows scroll it, never the camera. Escape still leaves the selection there.
+ */
+const KEEPS_KEYS = '[data-keeps-keys]';
 /** The sheen on the front pane grows with the light, up to this strength. */
 const SHEEN_BASE = 0.04, SHEEN_PER_LIGHT = 0.08, SHEEN_LIGHT_MAX = 1.5;
 /** A line is never drawn thinner than this, px. */
@@ -584,6 +589,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     // a key a field took (the search's Escape that emptied it) or one sent to a field is the field's, wherever the focus stands
     if (isTextField(a) || e.defaultPrevented || (e.target instanceof HTMLElement && isTextField(e.target))) return;
     if (e.key === 'Escape') { if (this.selection() || this.hoverPair()) { this.hoverPair.set(null); this.select(null); e.preventDefault(); } return; }
+    // the camera keys stay with a part of the page that scrolls by them (a side panel, design 8.5 m8): PageUp, PageDown and Home scroll it
+    if (a?.closest(KEEPS_KEYS)) return;
     if (e.key === 'Home') { e.preventDefault(); this.animateTo(this.open(), HOME_MS, true); return; }
     const next = keyed(this.cam(), e.key, e.shiftKey);
     if (!next) return;

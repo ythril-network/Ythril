@@ -17,7 +17,9 @@
 import { focusPlane, rotateToScene, routeFocusPlane, type FocusPlan, type PlaneBox, type RoutePoint } from '../../../core/diagram-layout';
 import { HALF, midpoint, type Vec3 } from './vec3';
 import { BOX_W, LOOK } from './look-defaults';
-import { kindId, type KindKey, type SceneModel } from './er-scene-model';
+import { KIND_KEYS, kindId, type KindKey, type SceneModel } from './er-scene-model';
+import { kindWordKey } from '../../../core/graph-cloud/record-kinds';
+import { recordKindOfBox } from './categories';
 import { NOT_FLOWN, cloudOf, screenOf, shareInDepth, type Camera, type DrawnBox, type Viewport } from './scene-geometry';
 
 /**
@@ -53,6 +55,20 @@ export function coreIdsOf(selection: Selection): readonly string[] {
   if (selection.kind === 'type') return [selection.id];
   if (selection.kind === 'record-kind') return [kindId(selection.key)];
   return [selection.a, selection.b];
+}
+
+/**
+ * A selection as a reader names it: a type by its name, a kind by its word in the reader's language, a line by its two ends (a kind end by its
+ * word). The one naming both side panels' headings use (bundle-431, Q-1058), so the two never name one selection differently.
+ */
+export function selectionName(selection: Selection, say: (key: string) => string): string {
+  const nameOf = (id: string): string => {
+    const k = KIND_KEYS.find((x) => kindId(x) === id);
+    return k ? say(kindWordKey(recordKindOfBox(k))) : id;
+  };
+  if (selection.kind === 'type') return selection.id;
+  if (selection.kind === 'record-kind') return say(kindWordKey(recordKindOfBox(selection.key)));
+  return `${nameOf(selection.a)} – ${nameOf(selection.b)}`;
 }
 
 /** Two selections are the same box (of the same kind), or the same line, or both none. */
