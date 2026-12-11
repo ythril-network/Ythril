@@ -261,7 +261,7 @@ export const LITERAL_VALIDITY_SCHEMAS = Object.freeze({
     type: 'array', minItems: WINDOW_BOUNDS, maxItems: WINDOW_BOUNDS, items: { type: 'string' },
     description: 'EDGES ONLY. Only the edges whose period overlaps the window [from, until): two instants, each in the forms `asOf` takes; '
       + 'the end reads as an edge\'s own end does, so `["2024", "2025"]` is the whole of 2024 and 2025. Refused on any other collection, '
-      + 'when the start is not before the end, and beside `asOf`.',
+      + 'when the window holds no instant (the end read as the first instant after it), and beside `asOf`.',
   },
 });
 
@@ -276,7 +276,7 @@ export const WALK_VALIDITY_SCHEMAS = Object.freeze({
   validBetween: {
     type: 'array', minItems: WINDOW_BOUNDS, maxItems: WINDOW_BOUNDS, items: { type: 'string' },
     description: 'Walk only the edges whose period overlaps the window [from, until): two instants in the forms `asOf` takes; the end reads as '
-      + 'an edge\'s own end does, so `["2024", "2025"]` is the whole of 2024 and 2025. Refused beside `asOf`, or when the start is not before the end.',
+      + 'an edge\'s own end does, so `["2024", "2025"]` is the whole of 2024 and 2025. Refused beside `asOf`, or when the window holds no instant (the end read as the first instant after it).',
   },
   validity: {
     type: 'string', enum: ['any'],
