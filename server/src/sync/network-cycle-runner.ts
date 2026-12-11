@@ -8,6 +8,7 @@
  */
 import { createCoalescingRunner } from './coalescing-runner.js';
 import { backgroundSettledWithin, backgroundWorkInFlight, trackInBackground, type BackgroundVerdict } from '../util/background-work.js';
+import { detachedFromWriteRequest } from '../util/write-request-scope.js';
 import { log, peerText } from '../util/log.js';
 import type { MemberResult, SyncVerdict } from './cycle-outcome.js';
 
@@ -59,7 +60,7 @@ export function isNetworkSyncing(networkId: string): boolean {
 // waits for (bounded) before it closes the database (`runShutdown`, bundle-39 D5). Held as background work of kind `sync-cycle`, for the instance.
 export function syncCyclesInFlight(): number { return backgroundWorkInFlight({ kind: 'sync-cycle' }).length; }
 export function syncCyclesSettled(ms: number): Promise<BackgroundVerdict> { return backgroundSettledWithin({ kind: 'sync-cycle' }, ms); }
-export const inCycle = <T>(run: () => Promise<T>): Promise<T> => trackInBackground('sync-cycle', null, run());
+export const inCycle = <T>(run: () => Promise<T>): Promise<T> => trackInBackground('sync-cycle', null, detachedFromWriteRequest(() => run()));
 
 /**
  * The job the runner runs for a network: one cycle, counted, handed the progress holder of its run. Shared by `runNetworkCycle` and `joinNetworkCycle`.

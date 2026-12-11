@@ -24,6 +24,7 @@ import { markUnitStampsOwed, clearOwedUnitStamps } from './owed-unit-stamps.js';
 import { startSchemaConvertInTurn } from '../sync/governance.js';
 import { log, peerText } from '../util/log.js';
 import { holdInBackground } from '../util/background-work.js';
+import { detachedFromWriteRequest } from '../util/write-request-scope.js';
 
 /**
  * A failure as these warn lines say it: its code when it has one, then its text, both through the bounded renderer. The code names the failure a message
@@ -53,7 +54,7 @@ export function startUnitStampsOfChange(spaceId: string, before: SpaceMeta | und
   const types = [...new Map(stamps.flatMap(s => (s.op === 'stampUnit' ? [[`${s.kind}\u0000${s.type}`, { kind: s.kind, type: s.type }] as const] : []))).values()];
   // Begun here, in the writer's turn (the owed mark is asked for before the writer goes on), and held as the space's background work until the
   // run it starts is written, so a wait for the space's conversion work covers the start too (`util/background-work.ts`).
-  holdInBackground('unit-stamp', spaceId, startMarkedOwed(spaceId, types, steps, was));
+  holdInBackground('unit-stamp', spaceId, detachedFromWriteRequest(() => startMarkedOwed(spaceId, types, steps, was)));
   return steps.length;
 }
 

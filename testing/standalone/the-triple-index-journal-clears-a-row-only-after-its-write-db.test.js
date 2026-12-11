@@ -24,6 +24,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 import { openSparqlDoors, rdfMeta } from './_sparql-doors.mjs';
 import { buildIndexes, followUntilReady } from './_triple-index-read.mjs';
 import { assertIndexedAsStored, indexedStatements, indexState } from './_triple-index.mjs';
@@ -42,9 +43,9 @@ const dirty = (space) => raw.collection(`${space}_rdf_dirty`);
 const common = (space, id) => ({ _id: id, spaceId: space, seq: 1, tags: [], createdAt: STAMP, updatedAt: STAMP });
 
 async function landed(space, part, doc) {
-  await stream.withLandingStamp(space, [stream.localRow(1)], async ([patch]) => {
+  await inOwnRequest(() => stream.withLandingStamp(space, [stream.localRow(1)], async ([patch]) => {
     await col(space, part).replaceOne({ _id: doc._id }, { ...doc, ...patch }, { upsert: true });
-  }, 'test.landing');
+  }, 'test.landing'));
   // S15: the acknowledgement does not wait for the index; the follower applies the write from the change stream (`follow.ts`), so a case that reads the
   // index after a landing lets it run first.
   await followUntilReady(d, space);
@@ -116,7 +117,7 @@ describe('the triple index journal clears a row only after its write', { skip },
     await landed(R6, 'entities', { ...common(R6, 'other'), name: 'Other', type: 'thing' });
     await landed(R6, 'edges', { ...common(R6, 'rt-edge'), from: 'rt', fromKind: 'entity', to: 'other', toKind: 'entity', label: 'knows', [SCHEMA_FINGERPRINT_FIELD]: 'fp-before' });
     assert.ok((await indexedStatements(d, R6, 'edge', 'rt-edge')).some(s => s.includes('conformsTo')), 'the stamped edge states its form');
-    assert.equal(await unstampEdgesOfRetypedEntity(R6, 'rt'), 1, 'the unstamp reached the edge');
+    assert.equal(await inOwnRequest(() => unstampEdgesOfRetypedEntity(R6, 'rt')), 1, 'the unstamp reached the edge');
     await followed(R6);
     await assertIndexedAsStored(assert, d, R6, 'edge', 'edges', 'rt-edge');
     assert.equal((await indexState(d, R6)).status, 'ready', 'the index stays ready');
@@ -127,7 +128,7 @@ describe('the triple index journal clears a row only after its write', { skip },
     const { removeFileLinkRowsLocally } = await import('../../server/dist/brain/links.js');
     await landed(R6, 'links', { _id: 'lnk-file', spaceId: R6, from: 'notes/linked.md', fromKind: 'file', to: 'other', toKind: 'entity', seq: 1 });
     assert.ok((await indexedStatements(d, R6, 'link', 'lnk-file'))?.length > 0, 'the landed link is in the index');
-    await removeFileLinkRowsLocally(R6, ['notes/linked.md']);
+    await inOwnRequest(() => removeFileLinkRowsLocally(R6, ['notes/linked.md']));
     assert.equal(await col(R6, 'links').countDocuments({ _id: 'lnk-file' }), 0, 'the link row is gone');
     await followed(R6);
     assert.equal(await indexedStatements(d, R6, 'link', 'lnk-file'), null, 'the removed link states nothing');

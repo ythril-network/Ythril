@@ -62,11 +62,12 @@ export function leaveRequestOpen(): void {
 async function endRequest(request: WriteRequestState, failure: { err: unknown } | null): Promise<void> {
   request.live = false;
   const leaveOpen = request.leaveOpen || (failure !== null && mayStillLand(failure.err));
-  for (const opened of request.markers.values()) {
+  // Together: each end is bounded by the write bound, and a request that wrote to several spaces answered after the sum of their waits when they ended one by one.
+  await Promise.all([...request.markers.values()].map(async (opened) => {
     const marker = await opened.catch(() => null);
-    if (marker === null) continue;
+    if (marker === null) return;
     if (leaveOpen) abandonMarker(marker); else await endMarker(marker);
-  }
+  }));
   request.markers.clear();
   request.ready.clear();
 }

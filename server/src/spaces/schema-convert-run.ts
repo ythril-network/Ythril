@@ -53,6 +53,7 @@ import {
 } from '../brain/schema-convert-items.js';
 import { schemaConvertRunsInProgress } from '../metrics/schema-convert-metrics.js';
 import { createCoalescingRunner } from '../sync/coalescing-runner.js';
+import { withWriteRequest } from '../rdf/triple-index/write-request.js';
 import { outsideWriteBound, withinHousekeepingBound } from '../db/write-bound.js';
 import { eachSpace, type WalkResult } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
@@ -712,7 +713,7 @@ async function pass(spaceId: string, held: SchemaConvertRunDoc, deps: SchemaConv
       };
       let outcomes: SchemaConvertOutcome[];
       try {
-        outcomes = page.rows.length > 0 ? await convertRecordsPage(spaceId, run, target.kind, page.rows, { ...(deps.onRewrite ? { onRewrite: deps.onRewrite } : {}), onLanded }) : [];
+        outcomes = page.rows.length > 0 ? await withWriteRequest(() => convertRecordsPage(spaceId, run, target.kind, page.rows, { ...(deps.onRewrite ? { onRewrite: deps.onRewrite } : {}), onLanded }), { own: true }) : [];
       } catch (err) {
         if (!(err instanceof SchemaConvertTargetMoved)) throw err;
         continue;   // the next turn sees the moved fingerprint and restarts the run

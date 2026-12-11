@@ -58,6 +58,7 @@ import { log, peerText } from '../../util/log.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
 import { errorChain } from '../../db/error-chain.js';
 import { intervalJob } from '../../util/interval-job.js';
+import { inChunks } from '../../util/chunks.js';
 import { timeOf } from './cluster-time.js';
 
 /** The `_id` prefix of a marker in `rdf_state` (the follower's own rows are `state`, `lease`, `build`, `verify`). */
@@ -90,8 +91,14 @@ const markers = (spaceId: string) => col<Document>(spaceCollection(spaceId, 'rdf
 
 const markerFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
 
-/** The most markers one read takes: more than this are open or unswept at once only when the follower stood still, and the run then applies nothing (it sweeps, and the next run reads fewer). */
-export const MARKERS_MAX = 1_000;
+/** The markers one read of the store takes: a space's markers are read a page at a time. */
+export const MARKER_PAGE = 1_000;
+
+/**
+ * The most markers one run reads in all: more than this are open or unswept at once only when the follower stood still for as long as writers overlapped at
+ * hundreds a second, and the run then applies nothing (it sweeps what is old enough, and the next run reads fewer).
+ */
+export const MARKERS_MAX = 100_000;
 
 /** A marker this process wrote and has not ended. */
 export interface OpenMarker { readonly spaceId: string; readonly id: string }
@@ -103,13 +110,37 @@ const RENEWALS_PER_BOUND = 4;
 /** The shortest pause between two renewals. */
 const HEARTBEAT_MIN_MS = 100;
 
-/** The markers this process wrote and neither ended nor abandoned: the ones its heartbeat renews. */
-const running = new Map<string, OpenMarker>();
+/** The markers this process wrote and neither ended nor abandoned: the ones its heartbeat renews, and when each was written (epoch ms of this process). */
+const running = new Map<string, { readonly marker: OpenMarker; readonly since: number }>();
 
-/** Renew every running marker: `renewed` is a cluster time, and a marker is aged by its last renewal ({@link aged}). A marker already ended is left as it is. */
+/**
+ * How long a request's marker is renewed: a request that has not answered after this long is taken as hung (a handler that never reaches `res.end` keeps its
+ * marker alive for as long as the process lives, and its space's index stands still for as long). The marker is then no longer renewed, ages out as abandoned
+ * ({@link abandonedWriteMs}) and is removed; the request itself is not touched. An hour: far past any import or bulk write the server accepts.
+ */
+const RENEWAL_CAP_MS = 60 * 60_000;
+let renewalCapForTest: number | null = null;
+
+/** Set the renewal cap to `ms` for a spec (`null`: the real one). */
+export function setRenewalCapForTest(ms: number | null): void {
+  renewalCapForTest = ms;
+}
+
+const renewalCapMs = (): number => renewalCapForTest ?? RENEWAL_CAP_MS;
+
+/** Renew every running marker: `renewed` is a cluster time, and a marker is aged by its last renewal ({@link aged}). A marker already ended is left as it is; one past {@link RENEWAL_CAP_MS} is no longer renewed. */
 async function renewRunningMarkers(): Promise<void> {
   const bySpace = new Map<string, string[]>();
-  for (const m of running.values()) bySpace.set(m.spaceId, [...bySpace.get(m.spaceId) ?? [], m.id]);
+  const now = Date.now();
+  for (const [id, { marker: m, since }] of [...running]) {
+    if (now - since > renewalCapMs()) {
+      running.delete(id);
+      markerFailed(`hung ${m.spaceId}`, () => log.warn(`Triple index of space '${peerText(m.spaceId)}': a write request has run for more than ${Math.round(renewalCapMs() / 60_000)} min without answering; its open-write marker is no longer renewed and ages out`));
+      continue;
+    }
+    bySpace.set(m.spaceId, [...bySpace.get(m.spaceId) ?? [], m.id]);
+  }
+  if (running.size === 0) heartbeat.stop();
   for (const [spaceId, ids] of bySpace) {
     await markers(spaceId).updateMany(asFilter<Document>({ _id: { $in: ids }, ended: { $exists: false } }), [{ $set: { renewed: '$$CLUSTER_TIME' } }]).then(() => undefined, (err: unknown) => markerFailed(`renew ${spaceId}`,
       () => log.warn(`Triple index of space '${peerText(spaceId)}': the open-write markers of its running requests could not be renewed; they are taken as abandoned once old: ${peerText(String(err))}`)));
@@ -153,7 +184,7 @@ export async function openMarker(spaceId: string): Promise<OpenMarker | null> {
   const marker = { spaceId, id };
   // A request may run past the abandonment bound (an import, a SPARQL Update, a large save_bulk): its marker is renewed for as long as it runs, so it is aged by
   // the last renewal and a writer that died, which renews nothing, still is (R2).
-  running.set(id, marker);
+  running.set(id, { marker, since: Date.now() });
   heartbeat.start();
   return marker;
 }
@@ -171,11 +202,31 @@ export async function endMarker(marker: OpenMarker): Promise<void> {
 /** A marker as read: its id, the time it was written at, the time its request last renewed it at, and the time the request ended at (`null`: open). */
 interface Marker { id: string; ts: bigint | null; renewed: bigint | null; ended: bigint | null }
 
-/** Up to {@link MARKERS_MAX} + 1 markers of `spaceId`. */
-async function readMarkers(spaceId: string): Promise<Marker[]> {
-  const rows = await markers(spaceId).find(asFilter<Document>({ _id: { $gte: OPEN_WRITE_PREFIX, $lt: `${OPEN_WRITE_PREFIX.slice(0, -1)};` } }), { limit: MARKERS_MAX + 1 }).toArray();
+/** What {@link readMarkers} read: the markers, and whether they are all of the space's (`false`: {@link MARKERS_MAX} were read and more stand). */
+interface MarkersRead { rows: Marker[]; complete: boolean }
+
+/**
+ * The markers of `spaceId`, a page of {@link MARKER_PAGE} at a time by `_id`, up to {@link MARKERS_MAX}. A page is one small read, and the markers of a
+ * space that was written at 50 requests a second for a minute (3 000, none removable while the writes overlap) are read whole: a read that stopped at one
+ * page answered the applied time, and nothing removed those markers either, so the space's index stood still until they were old enough to be abandoned.
+ */
+async function readMarkers(spaceId: string): Promise<MarkersRead> {
   const time = (v: unknown): bigint | null => (v !== undefined && v !== null ? timeOf(v as Parameters<typeof timeOf>[0]) : null);
-  return rows.map(r => ({ id: String(r['_id']), ts: time(r['ts']), renewed: time(r['renewed']), ended: time(r['ended']) }));
+  const upper = `${OPEN_WRITE_PREFIX.slice(0, -1)};`;
+  const out: Marker[] = [];
+  let lower: Document = { $gte: OPEN_WRITE_PREFIX };
+  for (;;) {
+    const page = await markers(spaceId).find(asFilter<Document>({ _id: { ...lower, $lt: upper } }), { sort: { _id: 1 }, limit: MARKER_PAGE, projection: { ts: 1, renewed: 1, ended: 1 } }).toArray();
+    for (const r of page) out.push({ id: String(r['_id']), ts: time(r['ts']), renewed: time(r['renewed']), ended: time(r['ended']) });
+    if (page.length < MARKER_PAGE) return { rows: out, complete: true };
+    if (out.length >= MARKERS_MAX) return { rows: out, complete: false };
+    lower = { $gt: String(page[page.length - 1]!['_id']) };
+  }
+}
+
+/** Remove the markers `ids` of `spaceId`, a page of {@link MARKER_PAGE} at a time. A failure is the next run's: the markers are removed again then. */
+async function removeMarkers(spaceId: string, ids: readonly string[]): Promise<void> {
+  for (const chunk of inChunks(ids, MARKER_PAGE)) await markers(spaceId).deleteMany(asFilter<Document>({ _id: { $in: chunk } })).catch(() => undefined);
 }
 
 /** The whole seconds of a cluster time (its high half). */
@@ -202,12 +253,10 @@ function aged(m: Marker, now: bigint): boolean {
  * hit {@link MARKERS_MAX} answers `floor`: it cannot know the markers it did not read.
  */
 export async function timeWithNoWriteOpen(spaceId: string, upTo: bigint, floor: bigint): Promise<{ at: bigint; cutBy: string[] }> {
-  const read = await readMarkers(spaceId);
+  const { rows: read, complete } = await readMarkers(spaceId);
   const gone = read.filter(m => (m.ended !== null && m.ended <= floor) || aged(m, upTo));
-  if (gone.length > 0) {
-    await markers(spaceId).deleteMany(asFilter<Document>({ _id: { $in: gone.map(m => m.id) } })).catch(() => undefined);
-  }
-  if (read.length > MARKERS_MAX) return { at: floor, cutBy: [] };
+  if (gone.length > 0) await removeMarkers(spaceId, gone.map(m => m.id));
+  if (!complete) return { at: floor, cutBy: [] };
   const goneIds = new Set(gone.map(m => m.id));
   const live = read.filter(m => !goneIds.has(m.id));
   const cutBy = new Set<string>();
@@ -227,13 +276,13 @@ export async function timeWithNoWriteOpen(spaceId: string, upTo: bigint, floor: 
  * the store's cluster time now (`now`, asked only when a marker is not already gone by the floor): any index built after this stands at a time past it.
  */
 export async function sweepMarkers(spaceId: string, floor: bigint | null, now: () => Promise<bigint>): Promise<void> {
-  const read = await readMarkers(spaceId);
+  const { rows: read } = await readMarkers(spaceId);
   if (read.length === 0) return;
   const byFloor = (m: Marker): boolean => floor !== null && m.ended !== null && m.ended <= floor;
   const rest = read.filter(m => !byFloor(m));
   const at = rest.length > 0 ? await now() : 0n;
   const gone = read.filter(m => byFloor(m) || aged(m, at));
-  if (gone.length > 0) await markers(spaceId).deleteMany(asFilter<Document>({ _id: { $in: gone.map(m => m.id) } })).catch(() => undefined);
+  if (gone.length > 0) await removeMarkers(spaceId, gone.map(m => m.id));
 }
 
 /** Whether `err`, or an error it wraps, says its write may still land after the answer (`db/write-timeout.ts` `StoreTimeout.mayStillLand`). */

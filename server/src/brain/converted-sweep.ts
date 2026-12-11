@@ -34,6 +34,8 @@
 import { loadedUcumTable } from '@ythril-network/schema';
 import { keyedLock } from '../util/keyed-lock.js';
 import { holdInBackground, trackInBackground } from '../util/background-work.js';
+import { detachedFromWriteRequest } from '../util/write-request-scope.js';
+import { withWriteRequest } from '../rdf/triple-index/write-request.js';
 import { nextUnheldPosition } from '../util/position-clock.js';
 import { recordPositions } from '../sync/record-position-stream.js';
 import type { KnowledgeType, SpaceConfig, SpaceMeta } from '../config/types.js';
@@ -85,7 +87,12 @@ function sameConverted(a: unknown, b: Record<string, number> | undefined): boole
  * Write the converted value of each of `rows` (as they were READ, with their `seq`) where it differs from what the row holds: `_converted`
  * alone, filtered by `_id` and the `seq` read, so a row that moved since is left to the writer that moved it. Returns how many rows changed.
  */
-export async function restampReadRows(spaceId: string, kind: KnowledgeType, rows: readonly Row[], meta: SpaceMeta | undefined): Promise<number> {
+export function restampReadRows(spaceId: string, kind: KnowledgeType, rows: readonly Row[], meta: SpaceMeta | undefined): Promise<number> {
+  // A page is a write request of its own: the pass runs behind whatever started it, and its writes are seen whole by the triple index (`rdf/triple-index/write-request.ts`).
+  return withWriteRequest(() => restampRowsOnce(spaceId, kind, rows, meta), { own: true });
+}
+
+async function restampRowsOnce(spaceId: string, kind: KnowledgeType, rows: readonly Row[], meta: SpaceMeta | undefined): Promise<number> {
   const ops: object[] = [];
   // Q-1002: a row whose stamp is older than the usual unit holds its unit-less values in its era's unit, read once per page.
   const eraOf = await eraResolverUnder(spaceId, meta, kind, rows);
@@ -271,11 +278,11 @@ export function restampConvertedIfStale(spaceId: string): Promise<SpaceBackfillR
   if (running && running.key === owed.key) return running.pass;
   // Held as the space's background work of kind `converted-restamp` (`util/background-work.ts`) whoever asked for it, so a test and the shutdown
   // wait for the pass itself; its result stays the caller's.
-  const pass: Promise<SpaceBackfillResult> = trackInBackground('converted-restamp', spaceId, backfillSpaceOnce({ step: STEP, spaceId, ...owed.plan })
+  const pass: Promise<SpaceBackfillResult> = trackInBackground('converted-restamp', spaceId, detachedFromWriteRequest(() => backfillSpaceOnce({ step: STEP, spaceId, ...owed.plan })
     .then((result) => {
       if (result.finished) forgetRetry(spaceId); else scheduleRetry(spaceId);
       return result;
-    }))
+    })))
     .finally(() => {
       if (inFlight.get(spaceId)?.pass === pass) inFlight.delete(spaceId);
     });
@@ -317,7 +324,7 @@ function restampOwedInTurn(spaceIds: readonly string[]): Promise<void> {
   // The first pass is begun here, not a microtask later, so a reader asking right after this returns finds it running (`convertedStateOf`).
   let turn: Promise<unknown> | undefined;
   for (const spaceId of owing) {
-    const pass = turn === undefined ? restampConvertedIfStale(spaceId) : turn.then(() => restampConvertedIfStale(spaceId));
+    const pass = detachedFromWriteRequest(() => (turn === undefined ? restampConvertedIfStale(spaceId) : turn.then(() => restampConvertedIfStale(spaceId))));
     turn = trackInBackground('converted-restamp', spaceId, pass);
   }
   return (turn ?? Promise.resolve()).then(() => undefined);
@@ -333,7 +340,7 @@ export function forgetConvertedKeys(spaceIds: readonly string[]): void {
     delete entry.convertedKey;
     return true;
   });
-  holdInBackground('converted-restamp', null, restampOwedInTurn(spaceIds));
+  holdInBackground('converted-restamp', null, detachedFromWriteRequest(() => restampOwedInTurn(spaceIds)));
 }
 
 /**
@@ -341,7 +348,7 @@ export function forgetConvertedKeys(spaceIds: readonly string[]): void {
  * asks right after the write finds it running (`convertedStateOf`), and held as the space's background work until it ended. Never rejects.
  */
 export function restampConvertedBehind(spaceId: string): void {
-  holdInBackground('converted-restamp', spaceId, restampConvertedIfStale(spaceId));
+  holdInBackground('converted-restamp', spaceId, detachedFromWriteRequest(() => restampConvertedIfStale(spaceId)));
 }
 
 /**

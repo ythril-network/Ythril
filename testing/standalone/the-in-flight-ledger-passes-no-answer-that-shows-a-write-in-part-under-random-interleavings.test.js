@@ -71,7 +71,7 @@ const CAUGHT_BY_THE_TAIL = new Set(['emptyKeepsA']);
  * The sequences that found a control's fault on the code before its fix, beyond the default {@link SEEDS}: each is played with the seeds, so the control is
  * caught in a default run too. `two` 25351: the 40 000-seed run of the S15 fix round (a run cut between its chunks, then an apply that ends below it).
  */
-const FOUND_BY = { chunkForgets: [['two', 25351]] };
+const FOUND_BY = { chunkForgets: [['two', 25351]], noBuildCheck: [['request', 24955]] };
 /** Whether `w` shows control `control`'s fault. */
 const caughtIn = (control, w) => (CAUGHT_BY_THE_TAIL.has(control) ? !w.live : w.violations.length > 0);
 /**
@@ -183,7 +183,9 @@ const SCRIPTED = {
  * term of the filter that also holds the stored applied time to the batch's range and a `catching-up` index to its `readyAfterTs` (402-405): a stale chunk that
  * passes the lease and the range lands only keys read at its own end time over rows whose every later change is in the range, which the next apply repairs.
  */
-const REDUNDANT_IN_THE_MODEL = new Set(['noBuildCheck']);
+// S15 fix round 5: the 40 000-seed run caught `noBuildCheck` in `request` seed 24955 (1 of 280 000 sequences), so the model does reach it now and the entry goes, as the
+// case said it would; the sequence is in FOUND_BY, so a default run catches the control too. The paragraph above says why the control was long caught in none.
+const REDUNDANT_IN_THE_MODEL = new Set();
 
 describe('the change-stream follower passes no answer that shows a commit in part, under random interleavings', () => {
   it('(1) a write applied whole and read after its commit passes, the index whole', () => {

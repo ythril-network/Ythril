@@ -34,6 +34,7 @@ import path from 'node:path';
 import { mongoSkipReason, testMongoUri } from './_mongo-harness.mjs';
 import { openSparqlDoors, rdfMeta } from './_sparql-doors.mjs';
 import { buildIndexes } from './_triple-index-read.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 import { assertIndexedAsStored, indexedStatements, indexState } from './_triple-index.mjs';
 
 const skip = await mongoSkipReason();
@@ -55,9 +56,9 @@ const common = (space, id) => ({ _id: id, spaceId: space, seq: 1, tags: [], crea
 
 /** Write `doc` into `part` of `space` the positioned way, as every write door does. */
 async function landed(space, part, doc) {
-  await stream.withLandingStamp(space, [stream.localRow(1)], async ([patch]) => {
+  await inOwnRequest(() => stream.withLandingStamp(space, [stream.localRow(1)], async ([patch]) => {
     await col(space, part).replaceOne({ _id: doc._id }, { ...doc, ...patch }, { upsert: true });
-  }, 'test.landing');
+  }, 'test.landing'));
 }
 
 /** Run the space's follower to the end of a run that starts now. */
@@ -84,7 +85,7 @@ describe('an unpositioned record write reaches the triple index', { skip }, () =
     await landed(S, 'chrono', { ...common(S, 'c1'), title: 'Meeting', type: 'event', startsAt: STAMP, description: 'a secret detail', _contentExpireAt: new Date(0) });
     await followed(S);
     assert.ok((await indexedStatements(d, S, 'chrono', 'c1')).some(s => s.includes('a secret detail')), 'the landed chrono states its description');
-    assert.equal(await redactLapsedChronoContent(S, new Date()), 1, 'the sweep redacted the chrono');
+    assert.equal(await inOwnRequest(() => redactLapsedChronoContent(S, new Date())), 1, 'the sweep redacted the chrono');
     await followed(S);
     await assertIndexedAsStored(assert, d, S, 'chrono', 'chrono', 'c1');
   });
@@ -95,7 +96,7 @@ describe('an unpositioned record write reaches the triple index', { skip }, () =
     await landed(S, 'entities', { ...common(S, 'e-conv'), name: 'Converted', type: 'thing' });
     const record = await col(S, 'entities').findOne({ _id: 'e-conv' });
     const run = { toFp: readMetaForWrite(S).stamp.fp, steps: [], splitDeclared: {} };
-    await convertOneRecord(S, run, 'entity', record);
+    await inOwnRequest(() => convertOneRecord(S, run, 'entity', record));
     const stored = await col(S, 'entities').findOne({ _id: 'e-conv' });
     assert.ok(Object.keys(stored).some(k => k !== 'pos' && !(k in record)), `the conversion stamped the record: ${JSON.stringify(stored)}`);
     await followed(S);
@@ -107,7 +108,7 @@ describe('an unpositioned record write reaches the triple index', { skip }, () =
     const id = 'notes/converged.md';
     await landed(S, 'files', { ...common(S, id), path: id, sizeBytes: 3, sha256: 'a'.repeat(64), author: { instanceId: 'peer-a' } });
     const NEW = '2026-05-06T07:08:09.000Z';
-    const done = await convergeFileStamps(S, [{ _id: id, seq: 1, author: { instanceId: 'peer-a' }, updatedAt: NEW }], new Map([[id, STAMP]]));
+    const done = await inOwnRequest(() => convergeFileStamps(S, [{ _id: id, seq: 1, author: { instanceId: 'peer-a' }, updatedAt: NEW }], new Map([[id, STAMP]])));
     assert.deepEqual(done, [id], 'the file converged');
     await followed(S);
     await assertIndexedAsStored(assert, d, S, 'file', 'files', id);
@@ -127,7 +128,7 @@ describe('an unpositioned record write reaches the triple index', { skip }, () =
     await landed(S, 'facts', { ...common(S, 'f-mem'), fact: 'Remembered', type: 'note' });
     await landed(S, 'entities', { ...common(S, 'e-mem'), name: 'Rememberer', type: 'thing' });
     await landed(S, 'edges', { ...common(S, 'ed-mem-old'), from: 'f-mem', fromKind: 'memory', to: 'e-mem', toKind: 'entity', label: 'mentions' });
-    const out = await rekeyMemoryKindToFact();
+    const out = await inOwnRequest(() => rekeyMemoryKindToFact());
     const moved = await col(S, 'edges').find({ from: 'f-mem' }).toArray();
     assert.equal(moved.length, 1, `one edge from the fact remains: ${JSON.stringify(out)}`);
     assert.notEqual(moved[0]._id, 'ed-mem-old', 'the edge moved to its derived id');
@@ -141,7 +142,7 @@ describe('an unpositioned record write reaches the triple index', { skip }, () =
     await landed(W, 'entities', { ...common(W, 'w1'), name: 'Wiped', type: 'thing' });
     await followed(W);
     assert.ok((await indexedStatements(d, W, 'entity', 'w1')).length > 0, 'the landed entity is in the index');
-    await lifecycle.wipeSpace(W, ['entities']);
+    await inOwnRequest(() => lifecycle.wipeSpace(W, ['entities']));
     assert.equal(await col(W, 'entities').countDocuments({}), 0, 'the wipe removed the entity');
     await followed(W);
     assert.equal(await indexedStatements(d, W, 'entity', 'w1'), null, 'the wiped entity states nothing');
@@ -162,7 +163,7 @@ describe('an unpositioned record write reaches the triple index', { skip }, () =
     await landed(RS, 'entities', { ...common(RS, 'rs1'), name: 'Restored', type: 'thing' });
     const dest = path.join(tmpDir, 'dump');
     await dump.dumpDatabase(testMongoUri(`ythril_harness_${SUITE}`), dest);
-    await col(RS, 'entities').updateOne({ _id: 'rs1' }, { $set: { name: 'Changed after the backup' } });
+    await inOwnRequest(() => col(RS, 'entities').updateOne({ _id: 'rs1' }, { $set: { name: 'Changed after the backup' } }));
     await restore.restoreDatabase(testMongoUri(`ythril_harness_${SUITE}`), dest);
     assert.notEqual((await indexState(d, RS))?.status, 'ready', 'a restore leaves no ready index');
     // The restore dropped every space's index of this database: the rebuilds the upkeep would run.
@@ -174,11 +175,11 @@ describe('an unpositioned record write reaches the triple index', { skip }, () =
   it('a positioned write in a transaction that holds no floor is in the index once it committed', async () => {
     const { inBoundedTransaction } = await import('../../server/dist/db/bounded-transaction.js');
     await landed(S, 'entities', { ...common(S, 'e-before'), name: 'Before', type: 'thing' });
-    await inBoundedTransaction(async (session) => {
+    await inOwnRequest(() => inBoundedTransaction(async (session) => {
       await stream.withLandingStamp(S, [stream.localRow(1)], async ([patch]) => {
         await col(S, 'entities').replaceOne({ _id: 'e-txn' }, { ...common(S, 'e-txn'), name: 'In a transaction', type: 'thing', ...patch }, { upsert: true, session });
       }, 'test.landing');
-    });
+    }));
     await followed(S);
     await assertIndexedAsStored(assert, d, S, 'entity', 'entities', 'e-txn');
   });
@@ -186,7 +187,7 @@ describe('an unpositioned record write reaches the triple index', { skip }, () =
   it('a write whose filter cannot be reduced to ids marks the index not ready', async () => {
     await landed(STAR, 'entities', { ...common(STAR, 's1'), name: 'One', type: 'thing' });
     assert.equal((await indexState(d, STAR)).status, 'ready', 'the index starts ready');
-    await col(STAR, 'entities').updateMany({ type: 'thing' }, { $set: { name: 'Renamed by type' } });
+    await inOwnRequest(() => col(STAR, 'entities').updateMany({ type: 'thing' }, { $set: { name: 'Renamed by type' } }));
     await followed(STAR);
     assert.notEqual((await indexState(d, STAR)).status, 'ready', 'a write the journal cannot name record by record leaves the index needing a rebuild');
   });

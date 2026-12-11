@@ -65,6 +65,8 @@ import { backoffDelayMs } from '../util/backoff.js';
 import { withinTimeBound, withinFsBound, isTimeBoundEnded } from '../util/time-bound.js';
 import { eachSpace } from '../util/housekeeping-walk.js';
 import { startInBackground, trackInBackground } from '../util/background-work.js';
+import { detachedFromWriteRequest } from '../util/write-request-scope.js';
+import { withWriteRequest } from '../rdf/triple-index/write-request.js';
 import { holdBootResume } from './boot-resume-holds.js';
 import { log, peerText } from '../util/log.js';
 import { logInternalAudit, logAuditEntryInBackground, internalAuditInput } from '../audit/audit.js';
@@ -589,13 +591,13 @@ export function runSpaceAct(entryId: string, opts: { waiter?: boolean; via?: str
   const via = opts.via ?? 'door';
   // Every run, whoever started it (a door, the resume after a start, the tick), is background work of its space: a shutdown and a test
   // wait for it there. `jobs` stays the runner's own answer to "is this entry's run going", which a second start joins.
-  const job = trackInBackground('space-act', entry.localId, new Promise<SpaceRoundSettled>(resolve => {
+  const job = trackInBackground('space-act', entry.localId, detachedFromWriteRequest(() => new Promise<SpaceRoundSettled>(resolve => {
     const item: Queued = {
       start: () => runJob(entryId, via).then(resolve),
       abandon: () => resolve(interrupted(entry, entryId)),
     };
     if (spaceOrder.submit(entry.localId, item) === 'refused') resolve(interrupted(entry, entryId));
-  }));
+  })));
   jobs.set(entryId, job);
   void job.finally(() => { if (jobs.get(entryId) === job) jobs.delete(entryId); });
   return job;
@@ -631,7 +633,8 @@ async function runJob(id: string, via: string): Promise<SpaceRoundSettled> {
     return failed(id, entry, err, via);
   }
   const kind = entry.kind;
-  return inLane(laneOf(kind), () => runBody(id, via), () => interrupted(readEntry(id), id));
+  // The body of an act is a write request of its own (it runs behind the door or the round that started it, in a queue's turn): its writes are seen whole by the triple index.
+  return inLane(laneOf(kind), () => withWriteRequest(() => runBody(id, via), { own: true }), () => interrupted(readEntry(id), id));
 }
 
 async function runBody(id: string, via: string): Promise<SpaceRoundSettled> {

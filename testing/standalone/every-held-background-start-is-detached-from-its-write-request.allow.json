@@ -1,0 +1,267 @@
+{
+  "excluded": [
+    {
+      "path": "server/src/rdf/star/",
+      "reason": "Embargoed: the folder is not read by this bundle's authors or by its gates until the embargo lifts; its starts are judged then."
+    }
+  ],
+  "entries": [
+    {
+      "file": "server/src/api/notify.ts",
+      "within": "<anonymous>",
+      "call": "holdInBackground:sync-trigger",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:sync-trigger).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/api/webhooks.ts",
+      "within": "<anonymous>",
+      "call": "holdInBackground:webhook-test-delivery",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:webhook-test-delivery).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/audit/audit.ts",
+      "within": "logAuditEntry",
+      "call": "trackInBackground:audit-row",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (trackInBackground:audit-row).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/auth/tokens.ts",
+      "within": "revokePeerCredentialsBehind",
+      "call": "holdInBackground:peer-credential-revoke",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:peer-credential-revoke).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/auth/tokens.ts",
+      "within": "revokePeerCredentialsAfterTick",
+      "call": "holdInBackground:peer-credential-revoke",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:peer-credential-revoke).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/bootstrap.ts",
+      "within": "startConfiguredInstanceServices",
+      "call": "holdInBackground:chunk-cleanup",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:chunk-cleanup).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/config/loader.ts",
+      "within": "runConfigReload",
+      "call": "trackInBackground:config-reload",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (trackInBackground:config-reload).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/config/loader.ts",
+      "within": "startConfigWatcher",
+      "call": "holdInBackground:config-reload",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:config-reload).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/config/loader.ts",
+      "within": "saveConfigSoon",
+      "call": "holdInBackground:config-flush",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:config-flush).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/db/restore-act.ts",
+      "within": "onRestoreEnd",
+      "call": "holdInBackground:boot-sweep",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:boot-sweep).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/files/at-rest-migration.ts",
+      "within": "startAtRestMigration",
+      "call": "holdInBackground:at-rest-migration",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:at-rest-migration).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/networks/network-acts.ts",
+      "within": "addNetworkSpaceAct",
+      "call": "holdInBackground:network-note",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:network-note).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/networks/propose-round.ts",
+      "within": "proposeRound",
+      "call": "holdInBackground:network-note",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:network-note).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/networks/round-expiry.ts",
+      "within": "runRoundExpiryTick",
+      "call": "holdInBackground:space-act",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:space-act).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/rdf/triple-index/follow.ts",
+      "within": "wakeFollower",
+      "call": "holdInBackground:triple-index-follow",
+      "class": "reviewed",
+      "reason": "The follower and the rebuild write the index own collections and read records; they write no record collection, so a write request is none of their business. They wait on the work they hold.",
+      "reviewBy": "2027-06-08"
+    },
+    {
+      "file": "server/src/rdf/triple-index/follow.ts",
+      "within": "indexReplacedUnderIt",
+      "call": "holdInBackground:triple-index-follow",
+      "class": "reviewed",
+      "reason": "The follower and the rebuild write the index own collections and read records; they write no record collection, so a write request is none of their business. They wait on the work they hold.",
+      "reviewBy": "2027-06-08"
+    },
+    {
+      "file": "server/src/rdf/triple-index/read.ts",
+      "within": "followInBackground",
+      "call": "holdInBackground:triple-index-follow",
+      "class": "reviewed",
+      "reason": "The follower and the rebuild write the index own collections and read records; they write no record collection, so a write request is none of their business. They wait on the work they hold.",
+      "reviewBy": "2027-06-08"
+    },
+    {
+      "file": "server/src/rdf/triple-index/rebuild.ts",
+      "within": "launchTripleIndexRebuild",
+      "call": "holdInBackground:triple-index-follow",
+      "class": "reviewed",
+      "reason": "The follower and the rebuild write the index own collections and read records; they write no record collection, so a write request is none of their business. They wait on the work they hold.",
+      "reviewBy": "2027-06-08"
+    },
+    {
+      "file": "server/src/spaces/boot-resume-holds.ts",
+      "within": "holdBootResume",
+      "call": "holdInBackground:boot-resume",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:boot-resume).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/spaces/index-confirmation.ts",
+      "within": "confirmIndexesBehind",
+      "call": "holdInBackground:index-confirm",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:index-confirm).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/spaces/rdf-import-files.ts",
+      "within": "sweepReportsInBackground",
+      "call": "holdInBackground:rdf-import-sweep",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:rdf-import-sweep).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/spaces/rdf-import-files.ts",
+      "within": "sweepRdfImportOrphansInBackground",
+      "call": "holdInBackground:rdf-import-sweep",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:rdf-import-sweep).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/spaces/search-index-drops-in-flight.ts",
+      "within": "trackSearchIndexDrop",
+      "call": "trackInBackground:search-index-drop",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (trackInBackground:search-index-drop).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/spaces/search-index-presence.ts",
+      "within": "schedule",
+      "call": "trackInBackground:search-presence",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (trackInBackground:search-presence).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/spaces/search-index-presence.ts",
+      "within": "scheduleBehind",
+      "call": "holdInBackground:search-presence",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:search-presence).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/spaces/search-readiness.ts",
+      "within": "createSearchReadiness",
+      "call": "holdInBackground:search-readiness",
+      "count": 2,
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:search-readiness).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/spaces/spaces.ts",
+      "within": "updateSpace",
+      "call": "holdInBackground:search-presence",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:search-presence).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/sync/coalescing-runner.ts",
+      "within": "createCoalescingRunner",
+      "call": "holdInBackground:<kind>",
+      "class": "reviewed",
+      "reason": "A queued rerun is begun by the runner's own start, which runs the job inside detachedFromWriteRequest, so the work is detached; the registration only holds it, and the caller can wait for it.",
+      "reviewBy": "2027-06-08"
+    },
+    {
+      "file": "server/src/sync/governance.ts",
+      "within": "apply",
+      "call": "holdInBackground:network-note",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:network-note).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/sync/governance.ts",
+      "within": "sendMemberRemovedNotify",
+      "call": "holdInBackground:member-notice",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:member-notice).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/util/drained-queue.ts",
+      "within": "drainedQueue",
+      "call": "holdInBackground:<kind>",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:<kind>).",
+      "reviewBy": "2027-02-28"
+    },
+    {
+      "file": "server/src/webhooks/dispatcher.ts",
+      "within": "attemptDelivery",
+      "call": "holdInBackground:webhook-delivery-record",
+      "class": "unreviewed",
+      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:webhook-delivery-record).",
+      "reviewBy": "2027-02-28"
+    }
+  ]
+}

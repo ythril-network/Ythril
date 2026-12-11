@@ -413,8 +413,9 @@ type ImportPages = AsyncIterable<readonly [BrainCollection, readonly unknown[]]>
 /** The import's driver: every page through {@link importPage}, then the one summary of the whole import. */
 async function importInto(spaceId: string, pages: ImportPages, opts: ImportOptions): Promise<ImportResult> {
   const acc = newImportAccumulator(spaceId);
-  // Each page is a write request of the triple index (`rdf/triple-index/write-request.ts`): the import route's when it has one, its own otherwise.
-  for await (const [family, docs] of pages) await withWriteRequest(() => importPage(family, docs, acc, opts));
+  // Each page is a write request of the triple index (`rdf/triple-index/write-request.ts`) of its own, never the import route's: a route that answers 202 while a
+  // page is still writing ends its request, and the rest of a page that joined it went on with no marker.
+  for await (const [family, docs] of pages) await withWriteRequest(() => importPage(family, docs, acc, opts), { own: true });
   const results = acc.results;
 
   // Said once for the restore, names and counts only. Never throws, so it cannot turn a restore that landed into one that failed.

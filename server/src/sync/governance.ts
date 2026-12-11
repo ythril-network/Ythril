@@ -33,6 +33,7 @@ import type { RdfBaseConflict } from '@ythril-network/schema';
 import { recordRdfConflict } from '../spaces/rdf-settle.js';
 import { keyedLock } from '../util/keyed-lock.js';
 import { holdInBackground, trackInBackground } from '../util/background-work.js';
+import { detachedFromWriteRequest } from '../util/write-request-scope.js';
 import { settleSpaceAct } from '../spaces/apply-wipe-round.js';
 import { reportSpaceFailure } from '../util/space-failure.js';
 import { declareStep } from '../util/housekeeping-signals.js';
@@ -611,7 +612,7 @@ export async function restartSchemaConvertInTurn(spaceIds: readonly string[]): P
  */
 export function restartSchemaConvertBehind(spaceIds: readonly string[]): void {
   for (const spaceId of new Set(spaceIds)) {
-    holdInBackground('schema-convert', spaceId, restartSchemaConvertInTurn([spaceId]));
+    holdInBackground('schema-convert', spaceId, detachedFromWriteRequest(() => restartSchemaConvertInTurn([spaceId])));
   }
 }
 
@@ -653,7 +654,7 @@ function startRoundConversion(net: NetworkConfig, round: VoteRound, plan: Extrac
   round.convertOwed = true;
   startingRounds.add(roundId);
   // Held as the space's background work until the run is started and the round marked, so a wait for the space covers the whole chain.
-  const started = trackInBackground('schema-convert', spaceId, convertTurns.run(spaceId, async (): Promise<SchemaConvertStarted> => {
+  const started = trackInBackground('schema-convert', spaceId, detachedFromWriteRequest(() => convertTurns.run(spaceId, async (): Promise<SchemaConvertStarted> => {
     try {
       const runs = runsOrThrow();
       // Started already (a crash after the run document and before the round was marked): settle the round, start nothing more.
@@ -678,7 +679,7 @@ function startRoundConversion(net: NetworkConfig, round: VoteRound, plan: Extrac
       }
     } else convertRuns?.wake();
     return out;
-  }).finally(() => { startingRounds.delete(roundId); roundConvertStarts.delete(roundId); }));
+  }).finally(() => { startingRounds.delete(roundId); roundConvertStarts.delete(roundId); })));
   roundConvertStarts.set(roundId, started);
 }
 

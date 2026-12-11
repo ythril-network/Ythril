@@ -29,6 +29,7 @@ import { openStarSpace } from './_star-evaluator.mjs';
 import { followUntilReady, readsOn } from './_triple-index-read.mjs';
 import { rawCollection } from './_star-path.mjs';
 import { elapse } from '../_shared/sleep.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-r3-markers';
@@ -49,12 +50,12 @@ async function heldWrite(d, space, prefix, holdMs, started = () => undefined) {
   const stream = await import('../../server/dist/sync/record-position-stream.js');
   const ids = [`${prefix}-a`, `${prefix}-b`];
   const facts = rawCollection(d, d.spaceCollection(space, 'facts'));
-  await stream.withLandingStamp(space, ids.map(id => stream.localRow(1, id, null)), async (patches) => {
+  await inOwnRequest(() => stream.withLandingStamp(space, ids.map(id => stream.localRow(1, id, null)), async (patches) => {
     await facts.insertOne({ ...factDoc(ids[0]), spaceId: space, ...patches[0] });
     started();
     await elapse(holdMs, 'simulated latency: the write stays in flight this long');
     await facts.insertOne({ ...factDoc(ids[1]), spaceId: space, ...patches[1] });
-  }, 'q961.r3');
+  }, 'q961.r3'));
 }
 
 const markerIds = (d, space) => d.col(`${space}_rdf_state`).find({ _id: { $regex: '^open:' } }, { projection: { _id: 1 } }).toArray().then(rows => rows.map(r => r._id));

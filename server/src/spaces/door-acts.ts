@@ -15,6 +15,7 @@
 import type { Config, NetworkConfig, SpaceActEntry } from '../config/types.js';
 import { settledWithin } from '../util/time-bound.js';
 import { holdInBackground } from '../util/background-work.js';
+import { detachedFromWriteRequest } from '../util/write-request-scope.js';
 import { runSpaceAct, releaseSpaceActWaiter, spaceActAnswerMs, spaceActDueAt, SpaceActsClosedError } from './space-act-runner.js';
 import { settleRounds, type SettledSpaceRound } from '../networks/round-conclusion.js';
 import { roundAnswer, type RoundAnswer } from '../networks/vote-acts.js';
@@ -133,5 +134,5 @@ export async function awaitDoorActs<T>(acts: readonly string[], settled: readonl
  * run; this start is held as the instance's.
  */
 export function startSpaceAct(entryId: string): void {
-  holdInBackground('space-act', null, runSpaceAct(entryId, { via: 'door' }));
+  holdInBackground('space-act', null, detachedFromWriteRequest(() => runSpaceAct(entryId, { via: 'door' })));
 }

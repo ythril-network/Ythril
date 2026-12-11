@@ -25,6 +25,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mongoSkipReason, testMongoUri } from './_mongo-harness.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 import { openSparqlDoors, rdfMeta } from './_sparql-doors.mjs';
 import { indexCollections, indexedStatements } from './_triple-index.mjs';
 import { buildIndexes, followUntilReady } from './_triple-index-read.mjs';
@@ -45,10 +46,10 @@ let d, stream, lifecycle, rename, dump, restore;
 let tmpDir;
 
 async function landed(space, id) {
-  await stream.withLandingStamp(space, [stream.localRow(1)], async ([patch]) => {
+  await inOwnRequest(() => stream.withLandingStamp(space, [stream.localRow(1)], async ([patch]) => {
     await d.col(d.spaceCollection(space, 'entities')).replaceOne({ _id: id },
       { _id: id, spaceId: space, name: id, type: 'thing', seq: 1, tags: [], createdAt: STAMP, updatedAt: STAMP, ...patch }, { upsert: true });
-  }, 'test.landing');
+  }, 'test.landing'));
   // S15: the acknowledgement does not wait for the index; the follower applies the write from the change stream (`follow.ts`), so a case that reads the
   // index lets it run first. A space with RDF off has no index to wait for.
   if (space !== OFF) await followUntilReady(d, space);

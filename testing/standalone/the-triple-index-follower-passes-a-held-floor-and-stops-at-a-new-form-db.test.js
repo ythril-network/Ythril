@@ -22,6 +22,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 import { openSparqlDoors, rdfMeta } from './_sparql-doors.mjs';
 import { buildIndexes, followUntilReady } from './_triple-index-read.mjs';
 import { assertIndexedAsStored, indexedStatements, indexState } from './_triple-index.mjs';
@@ -40,9 +41,9 @@ const entity = (space, id, name) => ({ _id: id, spaceId: space, name, type: 'thi
  * write from the change stream (`follow.ts`), so "in the index when it returns" is now "in the index once the follower ran, the floor held or not".
  */
 async function landed(space, doc, { follow = true } = {}) {
-  await stream.withLandingStamp(space, [stream.localRow(1)], async ([patch]) => {
+  await inOwnRequest(() => stream.withLandingStamp(space, [stream.localRow(1)], async ([patch]) => {
     await col(space, 'entities').replaceOne({ _id: doc._id }, { ...doc, ...patch }, { upsert: true });
-  }, 'test.landing');
+  }, 'test.landing'));
   if (follow) await followUntilReady(d, space);
 }
 
