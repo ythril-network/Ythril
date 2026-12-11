@@ -29,7 +29,7 @@ const TOKEN_NAME = /^[a-z][a-z0-9-]*$/;
     .pr-row:hover { border-color: var(--border); }
     .pr-row[aria-current='true'] { border-color: var(--accent); }
     .pr-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-    .pr-swatch { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--pr-sw); }
+    .pr-swatch { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--pr-sw, transparent); }
     .pr-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
     .pr-note { flex: none; color: var(--text-muted); font-size: 11.5px; }
     .pr-count { flex: none; color: var(--text-muted); font-variant-numeric: tabular-nums; }
