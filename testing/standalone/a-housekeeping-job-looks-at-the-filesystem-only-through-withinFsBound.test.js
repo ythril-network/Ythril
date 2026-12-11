@@ -197,7 +197,13 @@ function isBounded(node, boundNames, bounded) {
  * config file through `getEmbeddingConfig`; before that wrapper the job called the reader itself, and its two baseline rows were found at one
  * import. Named, so a wrapper added later is a one-line decision and not a silent loss of a row (Q-941 review F4).
  */
-export const WRAPPERS = new Map([['server/src/brain/embedding.ts', new Set(['configurationInForce'])]]);
+export const WRAPPERS = new Map([
+  ['server/src/brain/embedding.ts', new Set(['configurationInForce'])],
+  // The boot fold of the conflict records (`sync/conflict-fold.ts`, a job module) evicts the copies past a record's bound through `evictCopies`, which
+  // deletes bytes through two more helpers. Before the fold moved out of `file-agreement.ts` the three looks were hits of that module itself; after it
+  // they sat two imports from the job and the check saw none (bundle-423 preflight).
+  ['server/src/sync/file-agreement.ts', new Set(['evictCopies'])],
+]);
 
 /** The `server/src` helpers a source imports, by the name it calls them under: `helpers` (named) and `namespaces` (`import * as x`). */
 function outwardImports(file, imports, exists) {
