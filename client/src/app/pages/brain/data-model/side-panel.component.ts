@@ -5,25 +5,85 @@
  * - The chevron is the APG disclosure: `aria-expanded` says whether the body is open, `aria-controls` names the body; its label stays one
  *   label while it toggles.
  * - Collapsed, the body is gone and the rail shows the heading written vertically beside the chevron.
+ * - Open, the body scrolls alone under a sticky heading (design 9.8); the panel's width is the tab's to set (264 px left, 330 px right).
  *
  * ## What it prevents
  *
  * Two panels that collapse differently, and a collapse that changes what is selected: the shell knows nothing of the selection, its only
- * output is `collapsed`.
+ * output is `collapsedChange` (the `collapsed` input and it make the two-way `[(collapsed)]`).
  */
-import { ChangeDetectionStrategy, Component, input, model } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, linkedSignal, output } from '@angular/core';
+import { TranslocoPipe } from '@jsverse/transloco';
+
+/** The ids of each shell's heading and body, one pair per panel on the page. */
+let nextId = 0;
 
 @Component({
   selector: 'app-side-panel',
   standalone: true,
+  imports: [TranslocoPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: ``,
+  // data-keeps-keys: the scene's camera keys do not act while focus is in a panel (the scene's KEEPS_KEYS, design 8.5 m8)
+  host: { '[class.collapsed]': 'isCollapsed()', '[attr.data-side]': 'side()', 'data-keeps-keys': '' },
+  styles: [`
+    :host { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg-secondary); }
+    :host([data-side='left']) { border-right: 1px solid var(--border); }
+    :host([data-side='right']) { border-left: 1px solid var(--border); }
+    :host(.collapsed) { flex: 0 0 38px; width: 38px; }
+    aside { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; font-size: 12.5px; color: var(--text-primary); }
+    .side-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: flex-start; gap: 6px; padding: 8px 8px 8px 12px;
+      background: var(--bg-secondary); border-bottom: 1px solid var(--border); }
+    h2 { flex: 1 1 auto; min-width: 0; margin: 2px 0 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+    .side-chevron { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
+      border: 1px solid var(--border); border-radius: 4px; background: var(--bg-elevated, var(--bg-secondary)); color: var(--text-secondary); cursor: pointer;
+      font-size: 13px; line-height: 1; }
+    .side-chevron:hover { color: var(--text-primary); }
+    .side-chevron:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .side-body { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+    /* the rail: the chevron at the top, the heading under it written vertically */
+    :host(.collapsed) .side-head { flex-direction: column-reverse; justify-content: flex-end; align-items: center; padding: 8px 0; border-bottom: none; height: 100%; }
+    .side-rail-heading { writing-mode: vertical-rl; margin: 8px 0 0; font-size: 12.5px; font-weight: 600; color: var(--text-secondary);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: calc(100% - 40px); }
+    :host([data-side='left']) .side-rail-heading { transform: rotate(180deg); }
+    @media (forced-colors: active) { .side-chevron { border-color: ButtonText; } }
+  `],
+  template: `
+    <aside [attr.aria-labelledby]="headingId">
+      <!-- one chevron element in both states, so a keyboard press keeps the focus on it; the rail puts it above the heading by CSS -->
+      <div class="side-head">
+        <h2 [id]="headingId" [class.side-rail-heading]="isCollapsed()">{{ heading() }}</h2>
+        <button type="button" class="side-chevron" [attr.aria-expanded]="!isCollapsed()" [attr.aria-controls]="bodyId"
+          [attr.aria-label]="toggleLabel() | transloco" (click)="toggle(!isCollapsed())">
+          <span aria-hidden="true">{{ glyph() }}</span>
+        </button>
+      </div>
+      @if (!isCollapsed()) {
+        <div class="side-body" [id]="bodyId"><ng-content /></div>
+      }
+    </aside>
+  `,
 })
 export class SidePanelComponent {
   /** Which side of the scene the panel stands on: the chevron points away from the scene when open. */
   readonly side = input.required<'left' | 'right'>();
   /** The panel's subject: its heading open, the rail's vertical words collapsed, and the `aside`'s name. */
   readonly heading = input.required<string>();
-  /** Whether the panel is a rail. */
-  readonly collapsed = model<boolean>(false);
+  /** Whether the panel is a rail, as the page holds it (`[(collapsed)]`). */
+  readonly collapsed = input<boolean>(false);
+  /** The chevron was pressed: whether the panel is now a rail. The shell's one output. */
+  readonly collapsedChange = output<boolean>();
+  /** Whether the panel is a rail now: the page's value, until the chevron changes it. */
+  protected readonly isCollapsed = linkedSignal(() => this.collapsed());
+
+  protected readonly headingId = `side-heading-${++nextId}`;
+  protected readonly bodyId = `side-body-${nextId}`;
+  protected toggle(collapsed: boolean): void {
+    this.isCollapsed.set(collapsed);
+    this.collapsedChange.emit(collapsed);
+  }
+
+  /** Open, the chevron points to the panel's own edge (it folds that way); collapsed, toward the scene (it opens that way). */
+  protected readonly glyph = computed(() => ((this.side() === 'left') !== this.isCollapsed() ? '‹' : '›'));
+  /** The chevron's one label, the panel's name; `aria-expanded` says whether it is open (design 9.10). */
+  protected readonly toggleLabel = computed(() => (this.side() === 'left' ? 'brain.dataModel.panel.statistics' : 'brain.dataModel.panel.details'));
 }
