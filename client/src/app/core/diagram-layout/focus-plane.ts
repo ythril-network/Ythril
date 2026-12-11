@@ -1,6 +1,7 @@
 /**
  * Where every box goes while a type or a pair is selected: the focus plane of the Data model tab. A port of the green-lit mockup's `focusPlan`
- * (D-96, Q-1047), shared by the desktop focus and the phone view.
+ * (D-96, Q-1047), drawn by the desktop focus. The phone view stands its boxes on the one-sided plane instead (`columnPlane`, Q-1060) and shares
+ * only the router with it.
  *
  * ## What it answers
  *
@@ -14,7 +15,7 @@
  * ## What it prevents
  *
  * A focus that depends on the page: the geometry is a pure function of the homes, the pairs, the card sizes, the view size and the look, so
- * the desktop view and the phone view draw the same plane and a spec can prove it.
+ * the desktop view draws the plane a spec proves.
  */
 import { AXIS_X, AXIS_Y, AXIS_Z, DEFAULT_CARD_WIDTH, rotateToScene, rotateToView, type Vec3 } from './placement-3d';
 
