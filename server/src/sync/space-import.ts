@@ -84,7 +84,7 @@ import { deletedHereSince } from '../files/tombstones.js';
 import { restartLeakedRowScans } from '../files/leaked-rows-repair.js';
 import { restartAbsentBytesSweeps } from '../files/absent-bytes-sweep.js';
 import { resetStampHealLatch } from '../brain/retention-stamp-heal.js';
-import { edgeIdentityAdmitsForks } from '../spaces/edge-identity-index.js';
+import { edgeIdentityAdmitsForks, edgeIdentityAdmitsPeriods } from '../spaces/edge-identity-index.js';
 import { EdgeIdentityBuilding } from '../util/errors.js';
 import { readStoredById } from '../db/read-by-id.js';
 import { spaceCollection } from '../db/space-collection.js';
@@ -343,6 +343,8 @@ export async function importPage(family: BrainCollection, docs: readonly unknown
   // A fork edge shares its subject's five identity fields: a space whose identity index is still the full one cannot hold it. The import answers the push
   // doors' `503 edge_identity_building` (design 5.4) and the families before it stay, because a restore is idempotent and a re-run lands the rest.
   if (family === 'edges' && [...winners.values()].some(d => typeof d['forkOf'] === 'string') && !(await edgeIdentityAdmitsForks(spaceId))) throw new EdgeIdentityBuilding(spaceId);
+  // An edge with a start (Q-879) is held likewise while the space lacks the index that holds it: its second period would land as a "duplicate".
+  if (family === 'edges' && [...winners.values()].some(d => d['validFrom'] != null) && !(await edgeIdentityAdmitsPeriods(spaceId))) throw new EdgeIdentityBuilding(spaceId);
   const watch = await watchArrivals(spaceId, family, [...winners.values()], 'import');
 
   let out: ArrivalOutcome;

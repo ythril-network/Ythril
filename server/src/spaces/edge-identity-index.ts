@@ -13,19 +13,21 @@
  * A space built before this change holds the FULL index. Swapping one for the other must never leave a moment with no unique identity, so it is three steps,
  * each exported and each idempotent, and {@link ensurePartialEdgeIdentity} runs them in order:
  *
- *  1. {@link buildPartialEdgeIdentity}: build `edge_identity` BESIDE the full index (the store allows two under different names). It cannot fail on data: the
- *     partial index covers a subset of rows the full one already holds unique.
+ *  1. {@link buildPartialEdgeIdentity}: build the partial index (`edge_identity_period`) BESIDE the earlier ones (the store allows two under different names). It
+ *     cannot fail on data: the partial index covers a subset of rows the full one already holds unique, and is finer than the periodless one.
  *  2. {@link confirmPartialEdgeIdentity}: look. Only a `listIndexes` that shows it counts; a build that returned is not evidence.
- *  3. {@link dropFullEdgeIdentity}: drop the full index, matched by KEY SHAPE and the absence of `partialFilterExpression`, never by name. It refuses
- *     while `{ from: 1 }` is not in the list: the full index served every `from`-prefixed read through its prefix, and the partial one serves only a read
- *     that names `forkOf: null`, so dropping before `{ from: 1 }` stands would leave the entity delete guard, the relink and the Brain lists scanning.
+ *  3. {@link dropFullEdgeIdentity}: drop the earlier unique identity indexes the partial one replaces: the full index (matched by KEY SHAPE and the absence
+ *     of `partialFilterExpression`, never by name) and, since Q-879, the periodless partial one (below). It refuses while `{ from: 1 }` is not in the list:
+ *     the full index served every `from`-prefixed read through its prefix, and the partial one serves only a read that names `forkOf: null`, so dropping
+ *     before `{ from: 1 }` stands would leave the entity delete guard, the relink and the Brain lists scanning.
  *
  * ## The start of the period joined the identity (Q-879)
  *
  * Two periods of one relationship are two edges (owner decision D-84), so the identity is six fields now: the five and `validFrom`, which an edge
  * with no period indexes as null. The partial index over six fields has its own name (`edge_identity_period`) and replaces the five-field one
  * (`edge_identity`) by the same three steps: built beside it (it cannot fail on data: six fields are finer than five), confirmed, and the periodless
- * index dropped in step 3 with the full one. Until the owed job has swapped a space, a second period of one triplet is refused there as a duplicate.
+ * index dropped in step 3 with the full one. Until the owed job has swapped a space, a second period of one triplet is refused there as a duplicate, so a
+ * write or an arriving page that carries a start waits for it ({@link edgeIdentityAdmitsPeriods}: `EdgeIdentityBuilding`).
  *
  * ## Readiness is read, never remembered
  *
@@ -134,6 +136,20 @@ export async function edgeIdentityAdmitsForks(spaceId: string): Promise<boolean>
   try {
     const s = await edgeIdentityState(spaceId);
     return (s.partial || s.periodless) && !s.full;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * May this space store an edge that carries a start (Q-879): the partial index WITH the start stands, and no earlier unique identity index (the
+ * full one, the periodless partial one) is left to refuse a second period of one triplet as a duplicate. Read from `listIndexes` on every ask and false
+ * on any failure to read, as {@link edgeIdentityAdmitsForks} is: the swap is {@link edgeIdentitySwapOwed}'s question answered the other way. A write or
+ * an arriving page that carries a start waits for it (`EdgeIdentityBuilding`), since the store's duplicate key would be answered as a lost race.
+ */
+export async function edgeIdentityAdmitsPeriods(spaceId: string): Promise<boolean> {
+  try {
+    return !edgeIdentitySwapOwed(await edgeIdentityState(spaceId));
   } catch {
     return false;
   }
