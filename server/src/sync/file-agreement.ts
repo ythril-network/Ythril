@@ -25,6 +25,7 @@ import { deleteStoredIfPresent } from '../files/stored-bytes.js';
 import { fileConflictIdFor, carryingNetworks, conflictNetworkFor } from './metadata-conflict.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { log, peerText } from '../util/log.js';
+import { withinFsBound } from '../util/time-bound.js';
 import { toDocId } from '../util/paths.js';
 import { assertSpaceTakesWrites, isActRefusal } from '../spaces/space-write-gate.js';
 import { decideFilePull, type FilePullAction } from './file-conflict.js';
@@ -74,6 +75,13 @@ export async function decidePeerCopy(
  * bytes for one file would otherwise grow one record without end, and the page shows every copy a record names.
  */
 export const MAX_OLDER_COPIES = 50;
+
+/**
+ * The longest the file-system look of one eviction (resolving the copy's path and deleting its bytes) is waited for. The boot fold evicts
+ * inside a single-flight boot step: on a mount that stopped answering the look never returns and would stall every step after it. A look the
+ * bound ends leaves the copy on disk and is said as a copy that could not be deleted; it never fails the door or the fold that evicted.
+ */
+const EVICT_LOOK_BOUND_MS = 10_000;
 
 /** What a door knows of the copy it stored, beside its path: the network it came through (the sender's word), and its plaintext size and sha256. */
 export interface ConflictCopyFacts { networkId?: string; size?: number; sha256?: string }
@@ -145,7 +153,10 @@ export async function evictCopies(spaceId: string, originalPath: string, peerLab
       continue;
     }
     try {
-      await deleteStoredIfPresent(await resolveSafePathChecked(spaceId, copy.path), { skipDirectory: true });
+      await withinFsBound(
+        async () => deleteStoredIfPresent(await resolveSafePathChecked(spaceId, copy.path), { skipDirectory: true }),
+        EVICT_LOOK_BOUND_MS, `the eviction of a conflict copy in space ${spaceId}`,
+      );
       log.warn(`FILE_CONFLICT_EVICTED: ${said} left the conflict record past its ${MAX_OLDER_COPIES} older copies; deleted, as a kept copy holds the same bytes.`);
     } catch (err) {
       log.warn(`FILE_CONFLICT_EVICTED: ${said} left the conflict record and could not be deleted (kept on disk): ${peerText(err)}`);
