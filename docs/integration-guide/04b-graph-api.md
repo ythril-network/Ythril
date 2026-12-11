@@ -870,6 +870,8 @@ a schema edit shows at once. A read is therefore cheap however large the space i
 }
 ```
 
+`totals` and the per-type `count`s leave out fork rows (the unchosen versions of a record), so each record counts once; `stats` in `space_meta` counts every stored row, fork rows included, so its `entities` can be larger than `totals.entities`.
+
 **Both sources, because they disagree and the disagreement is the point.** Three cases, and a caller should
 handle all three:
 
