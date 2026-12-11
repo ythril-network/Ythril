@@ -120,6 +120,12 @@ export interface AcceptOptions {
   /** Who sent it, for the log lines (a member's label); `deliveredBy` when absent. */
   from?: string;
   /**
+   * The network the page came over: the pull's cycle, or the network a push names (the sender's word, checked against this instance's
+   * config by `conflictNetworkFor`). Recorded on a metadata conflict the page leaves (Q-84). Required, so no door forgets to say it;
+   * `undefined` for a door that knows none.
+   */
+  networkId: string | undefined;
+  /**
    * Collects the edges and links that land, for the door to check once its transfer is whole (`sync/linkage-check.ts`).
    * Required, so no door can accept a page without deciding when its references are checked.
    */
@@ -287,7 +293,7 @@ export async function acceptArrivingPage(
         }
         // The file rows that win an equal-seq tie (Q-426): the metadata each displaces is kept as a conflict, then the row is replaced at its own seq.
         await landFileSwaps(spaceId, key, plan.fileSwaps.map(s => ({ index: items[s.index]!.index, doc: s.doc, stored: s.stored })),
-          results, landed, { peer, deliveredBy });
+          results, landed, { peer, deliveredBy, networkId: opts.networkId });
         if (tombType !== undefined) {
           for (const [id, c] of plan.tombstoneCleanups) if (!c.onLanding) cleanups.push({ id, below: c.below });
           await deleteSupersededTombstones(spaceId, tombType, cleanups);
@@ -302,7 +308,7 @@ export async function acceptArrivingPage(
           const again = await forkDiverged(spaceId, key, diverged, res, { door, deliveredBy });
           forks.push(...again.forks);
           swaps.push(...again.swaps);
-          await landFileSwaps(spaceId, key, again.fileSwaps, results, landed, { peer, deliveredBy });
+          await landFileSwaps(spaceId, key, again.fileSwaps, results, landed, { peer, deliveredBy, networkId: opts.networkId });
         }
       }
     } catch (err) {
@@ -531,13 +537,14 @@ interface FileSwap { index: number; doc: Arrived; stored: Readonly<Record<string
  */
 async function landFileSwaps(
   spaceId: string, key: PayloadKey, swaps: readonly FileSwap[], results: Record<PayloadKey, AcceptedFamily>,
-  landed: Array<{ key: PayloadKey; index: number; doc: Arrived }>, { peer, deliveredBy }: { peer: string; deliveredBy: string | undefined },
+  landed: Array<{ key: PayloadKey; index: number; doc: Arrived }>,
+  { peer, deliveredBy, networkId }: { peer: string; deliveredBy: string | undefined; networkId: string | undefined },
 ): Promise<void> {
   if (swaps.length === 0) return;
   const { collection } = familyOf(key);
   const idOf = (s: FileSwap): string => metadataConflictIdFor(spaceId, s.doc._id, s.doc.seq, s.stored);
   const written = new Set(await recordMetadataConflicts(spaceId,
-    swaps.map(s => ({ fileId: s.doc._id, seq: s.doc.seq, row: s.stored, by: s.doc as unknown as Record<string, unknown> })), { instanceId: deliveredBy ?? '', label: peerLabelFor(deliveredBy, peer) }));
+    swaps.map(s => ({ fileId: s.doc._id, seq: s.doc.seq, row: s.stored, by: s.doc as unknown as Record<string, unknown> })), { instanceId: deliveredBy ?? '', label: peerLabelFor(deliveredBy, peer) }, networkId));
   const guards = new Map(swaps.map(s => [s.doc._id, equalSeqSwapGuard(collection, s.doc._id, s.doc.seq, s.stored)]));
   const out = await writeArrivals(spaceId, collection, RECORD_TYPE_OF[collection], swaps.map(s => s.doc), { from: peer, deliveredBy, swapGuards: guards });
   const done = new Set([...out.inserted, ...out.updated]);

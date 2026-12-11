@@ -469,7 +469,9 @@ export async function syncFiles(
             pulledBytes += staged.size;
             pulledFiles++;
             // The conflict record the UI surfaces, written by the one recorder the push door uses too (`file-agreement.ts`).
-            await recordFileConflict(spaceId, key, conflictRelPath, { instanceId: member.instanceId, label: member.label });
+            // With the network of this cycle and the copy's own size and hash, so the record names where it came from and what it holds.
+            await recordFileConflict(spaceId, key, conflictRelPath, { instanceId: member.instanceId, label: member.label },
+              { networkId, size: staged.size, sha256: staged.sha256 });
           }
         } finally {
           await staged.discard();   // every exit: shadowed, committed (nothing left), refused, failed
@@ -512,7 +514,8 @@ export async function syncFiles(
         // What goes in it (one streamed body, or ranges under the peer's limit) is `pushStoredFile`'s to decide.
         const send: SendUpload = async ({ headers: extra, body }) => {
           const pushResp = await peerSafeFetch(
-            `${member.url}/api/files/${encodeURIComponent(fileSpaceId)}?path=${encodeURIComponent(localPath)}`,
+            // The network this push goes over, so a copy the peer keeps beside its own file names it (Q-84); the peer checks it against its own config.
+            `${member.url}/api/files/${encodeURIComponent(fileSpaceId)}?path=${encodeURIComponent(localPath)}&networkId=${encodeURIComponent(networkId)}`,
             {
               method: 'POST',
               headers: { Authorization: headers['Authorization'], 'Content-Type': 'application/octet-stream', ...extra },

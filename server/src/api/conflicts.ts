@@ -7,9 +7,11 @@ import { spacesWhereTokenMay } from '../auth/reachable-spaces.js';
 import { Router } from 'express';
 import { requireAuth, requireAdmin, denyReadOnly } from '../auth/middleware.js';
 import { globalRateLimit } from '../rate-limit/middleware.js';
-import { col, asDoc } from '../db/mongo.js';
-import type { ConflictDoc } from '../config/types.js';
-import { spaceCollection } from '../db/space-collection.js';
+import { z } from 'zod';
+import { recordFileConflict } from '../sync/file-agreement.js';
+import { fileConflictIdFor } from '../sync/metadata-conflict.js';
+import { MAX_PEER_PATH_LENGTH } from '../util/request-bounds.js';
+import { MAX_REVIEW_ID_LENGTH } from '../review/review-answer.js';
 import { sendCaughtFailure } from './send-failure.js';
 import { reviewCallerOf, sendReviewAnswer, queryString } from './review-door.js';
 import {
@@ -18,6 +20,15 @@ import {
 } from '../review/conflict-acts.js';
 
 export const conflictsRouter = Router();
+
+/** `POST /api/conflicts/seed`'s body: the copy's space, paths and peer. A sent `_id` or `detectedAt` is read past (the writer decides both). */
+const SeedConflictBody = z.object({
+  spaceId: z.string().min(1).max(MAX_REVIEW_ID_LENGTH),
+  originalPath: z.string().min(1).max(MAX_PEER_PATH_LENGTH),
+  conflictPath: z.string().min(1).max(MAX_PEER_PATH_LENGTH),
+  peerInstanceId: z.string().max(MAX_REVIEW_ID_LENGTH).optional(),
+  peerInstanceLabel: z.string().max(MAX_REVIEW_ID_LENGTH).optional(),
+});
 
 /** A query string's whole number as a number, so the act's schema reads it; anything else stays as sent, for the schema to refuse. */
 const asNumber = (raw: unknown): unknown => (typeof raw === 'string' && /^\s*\d+\s*$/.test(raw) ? Number(raw) : raw === '' ? undefined : raw);
@@ -96,27 +107,22 @@ conflictsRouter.post('/bulk-resolve', globalRateLimit, requireAuth, denyReadOnly
 // `peerInstanceLabel`) into any space it could read.
 conflictsRouter.post('/seed', globalRateLimit, requireAdmin, denyReadOnly, async (req, res) => {
   try {
-    const { _id, spaceId, originalPath, conflictPath, peerInstanceId, peerInstanceLabel, detectedAt } = req.body ?? {};
-    if (!_id || !spaceId || !originalPath || !conflictPath) {
-      res.status(400).json({ error: 'Missing required fields: _id, spaceId, originalPath, conflictPath' });
+    const parsed = SeedConflictBody.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Missing required fields: spaceId, originalPath, conflictPath (strings)' });
       return;
     }
+    const { spaceId, originalPath, conflictPath } = parsed.data;
     const spaces = spacesWhereTokenMay(req.authToken?.rights, 'dataQuality', 'write');
     if (!spaces.includes(spaceId)) {
       res.status(403).json({ error: 'Token does not have access to this space' });
       return;
     }
-    const doc: ConflictDoc = {
-      _id,
-      spaceId,
-      originalPath,
-      conflictPath,
-      peerInstanceId: peerInstanceId || 'unknown',
-      peerInstanceLabel: peerInstanceLabel || 'Unknown',
-      detectedAt: detectedAt || new Date().toISOString(),
-    };
-    await col<ConflictDoc>(spaceCollection(spaceId, 'conflicts')).insertOne(asDoc<ConflictDoc>(doc));
-    res.status(201).json({ id: _id });
+    // Through the writer every byte door uses (bundle-423): a seeded copy lands in the record of its (path, peer) as a real one does, under
+    // the derived id the answer names. A sent `_id` or `detectedAt` is not kept: the writer decides both.
+    const peer = { instanceId: parsed.data.peerInstanceId || 'unknown', label: parsed.data.peerInstanceLabel || 'Unknown' };
+    await recordFileConflict(spaceId, originalPath, conflictPath, peer);
+    res.status(201).json({ id: fileConflictIdFor(spaceId, originalPath, peer.instanceId) });
   } catch (err) {
     sendCaughtFailure(res, `POST /api/conflicts/seed`, err);
   }

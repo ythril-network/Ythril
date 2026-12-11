@@ -95,7 +95,7 @@ export async function pullFamily(o: {
       let written: AcceptedFamily;
       try {
         written = (await acceptArrivingPage(spaceId, { [key]: docs },
-          { door: 'pull', deliveredBy: member.instanceId, from: peerLabel, linkage: o.linkage }))[key];
+          { door: 'pull', deliveredBy: member.instanceId, from: peerLabel, linkage: o.linkage, networkId }))[key];
       } catch (err) {
         // A space that owes its positions is held, not failed: the engine reads this instance's own readiness before the turn, and this
         // is the backstop for one that began to owe in between (the throw ends the turn as a hold).

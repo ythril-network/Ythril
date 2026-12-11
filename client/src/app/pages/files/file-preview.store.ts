@@ -47,7 +47,8 @@ hljs.registerLanguage('plaintext', plaintext);
 const XLSX_MAX_ROWS = 200;
 const XLSX_MAX_COLS = 40;
 
-const TEXT_EXTS = new Set([
+/** The extensions read as text: the one list, exported so the conflict pane's diff decides "text" by it and never by a copy (Ar2). */
+export const TEXT_EXTS = new Set([
   '.txt', '.json', '.yaml', '.yml', '.ts', '.js', '.py', '.sh',
   '.csv', '.xml', '.html', '.css', '.log', '.env', '.toml',
 ]);

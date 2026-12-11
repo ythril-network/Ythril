@@ -9,11 +9,17 @@
  */
 import path from 'path';
 import { z } from 'zod';
+import { sha256OfStream } from '../util/sha256-tap.js';
+import { visibleNetworks } from '../auth/network-rights.js';
+import { getConfig } from '../config/loader.js';
+import type { ConflictCopy } from '../config/types-conflicts.js';
+import { copiesOf } from '../sync/file-agreement.js';
+import { handleOlderCopies, closeHandledCopies, type OlderCopyFailure } from './older-conflict-copies.js';
 import { spacesWhereTokenMay, holdsRungOnEvery, mayReadArea } from '../auth/reachable-spaces.js';
 import { findWhereTokenMay, findWhereTokenMayActOn, spacesWhereTokenMayActOn, findInSpaces } from '../auth/find-where-token-may.js';
 import { col, asFilter } from '../db/mongo.js';
 import { fileKeyOf, resolveSafePathChecked } from '../files/sandbox.js';
-import { deleteStoredIfPresent, lstatIfPresent, moveStored } from '../files/stored-bytes.js';
+import { deleteStoredIfPresent, lstatIfPresent, moveStored, openStoredRead } from '../files/stored-bytes.js';
 import { placeIfFree } from '../files/files.js';
 import { admitSpaceWrite } from '../spaces/space-write-gate.js';
 import { assertDestinationReachable, assertNothingStandsAt, fsRefusalOf } from '../files/destination.js';
@@ -28,7 +34,7 @@ import { readStoredById } from '../db/read-by-id.js';
 import { NOT_A_FLAGGED_ROW } from '../files/live-file-row.js';
 import type { TokenRights } from '../config/rights-shape.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { MAX_CONFLICT_IDS, MAX_PEER_PATH_LENGTH, tooManyError } from '../util/request-bounds.js';
+import { MAX_CONFLICT_IDS, MAX_CONFLICT_COPIES_PER_CALL, MAX_PEER_PATH_LENGTH, tooManyError } from '../util/request-bounds.js';
 import { parseStrictLimit } from '../util/strict-limit.js';
 import { RequestRefusal } from '../util/errors.js';
 import { peerText, NAME_QUOTED, refusalOfParse } from '../util/log.js';
@@ -137,6 +143,63 @@ async function resolveMetadataConflict(doc: MetadataConflictDoc, spaceId: string
   return 'resolved';
 }
 
+/** How many copies a row stands for: its newest and its older ones. A metadata conflict, and a record written before copies were kept together, is one. */
+const copyCountOf = (doc: AnyConflictDoc): number => (doc.kind === 'metadata' ? 1 : 1 + (doc.olderCopies ?? []).length);
+
+/**
+ * The network a conflict names, as the caller may see it (Q-84): the id and label of a configured network the token may see
+ * (`visibleNetworks`: `networks: read` on every space it carries, or the instance admin, read from the token's rights), else both `null`.
+ * A network the token cannot see stays hidden, and one that is no longer configured has no label to give.
+ */
+function conflictNetworkView(rights: TokenRights | undefined): (networkId: string | undefined) => { networkId: string | null; networkLabel: string | null } {
+  const visible = new Map(visibleNetworks({ rights }, getConfig().networks).map(n => [n.id, n.label]));
+  return (networkId) => (networkId !== undefined && visible.has(networkId)
+    ? { networkId, networkLabel: visible.get(networkId)! } : { networkId: null, networkLabel: null });
+}
+
+/** What a reader is told of one file of a conflict: whether it is there, and its plaintext size, sha256 and last change when known. */
+interface FileFact { exists: boolean; size: number | null; sha256: string | null; modifiedAt: string | null }
+
+/** The disk's answer for `relPath` in `spaceId`: its stat, or null when it is gone or its path leaves the space (which is no file of the space). */
+async function lookAt(spaceId: string, relPath: string): Promise<{ abs: string; mtime: Date } | null> {
+  try {
+    const abs = await resolveSafePathChecked(spaceId, relPath);
+    const stat = await lstatIfPresent(abs);
+    return stat && stat.isFile() ? { abs, mtime: stat.mtime } : null;
+  } catch (err) {
+    if (err instanceof RequestRefusal) return null;
+    throw err;
+  }
+}
+
+/** The plaintext size and sha256 of the stored file at `abs`, read once in one stream: the work is bounded by the file's own size. */
+const hashStored = async (abs: string): Promise<{ size: number; sha256: string }> => sha256OfStream(await openStoredRead(abs));
+
+/**
+ * The two files of a copy conflict as `get` answers them (Q-85): `original` from its files row (its size and sha256) and a look at the
+ * disk (`exists`, `modifiedAt`); `incoming` from what the writer recorded of the newest copy, and a look at the disk. A record written
+ * before copies carried their facts is hashed once here and the facts written back, so the next read costs no hashing.
+ */
+async function copyFileFacts(spaceId: string, doc: ConflictDoc): Promise<{ original: FileFact; incoming: FileFact }> {
+  const row = (await readStoredById<{ sizeBytes?: number; sha256?: string }>(spaceCollection(spaceId, 'files'), [doc.originalPath], { sizeBytes: 1, sha256: 1 }, { filter: NOT_A_FLAGGED_ROW })).get(doc.originalPath);
+  const [onDisk, copy] = await Promise.all([lookAt(spaceId, doc.originalPath), lookAt(spaceId, doc.conflictPath)]);
+  let incomingFacts = doc.size !== undefined && doc.sha256 !== undefined ? { size: doc.size, sha256: doc.sha256 } : undefined;
+  if (!incomingFacts && copy) {
+    incomingFacts = await hashStored(copy.abs).catch(() => undefined);
+    if (incomingFacts) {
+      await col<ConflictDoc>(spaceCollection(spaceId, 'conflicts')).updateOne(asFilter<ConflictDoc>({ _id: doc._id, conflictPath: doc.conflictPath }),
+        { $set: { size: incomingFacts.size, sha256: incomingFacts.sha256 } }).catch(() => undefined);
+    }
+  }
+  return {
+    original: {
+      exists: onDisk !== null, size: onDisk && typeof row?.sizeBytes === 'number' ? row.sizeBytes : null,
+      sha256: onDisk && typeof row?.sha256 === 'string' ? row.sha256 : null, modifiedAt: onDisk ? onDisk.mtime.toISOString() : null,
+    },
+    incoming: { exists: copy !== null, size: incomingFacts?.size ?? null, sha256: incomingFacts?.sha256 ?? null, modifiedAt: copy ? copy.mtime.toISOString() : null },
+  };
+}
+
 /**
  * What conflicts are listed and read as: each kind's own fields, and the `kind` both carry. A METADATA conflict also carries `current`, the authored metadata
  * of the row that stands now (read once for the page, from the file rows by id), because what it asks of a reader is a choice between two versions and a reader
@@ -144,23 +207,59 @@ async function resolveMetadataConflict(doc: MetadataConflictDoc, spaceId: string
  * metadata, another area's content, and the queue is read at `dataQuality`. The same holds for `losing`, the metadata the file lost: it is the
  * file's description, tags and properties.
  */
-async function conflictViews(rights: TokenRights | undefined, spaceId: string, docs: readonly AnyConflictDoc[]): Promise<Array<Record<string, unknown>>> {
+async function conflictViews(
+  rights: TokenRights | undefined, spaceId: string, docs: readonly AnyConflictDoc[], { detail }: { detail: boolean },
+): Promise<Array<Record<string, unknown>>> {
   const showCurrent = mayReadArea(rights, spaceId, 'files');
   const ids = showCurrent ? docs.filter((c): c is MetadataConflictDoc => c.kind === 'metadata').map(c => c.originalPath) : [];
   const rows = ids.length === 0 ? new Map<string, Record<string, unknown>>()
     : await readStoredById<Record<string, unknown>>(spaceCollection(spaceId, 'files'), ids, { description: 1, descriptionSource: 1, tags: 1, properties: 1, suppressEmbeddings: 1 }, { filter: NOT_A_FLAGGED_ROW });
-  return docs.map((c) => {
-    const common = { id: c._id, spaceId: c.spaceId, originalPath: c.originalPath, peerInstanceId: c.peerInstanceId, peerInstanceLabel: c.peerInstanceLabel, detectedAt: c.detectedAt };
-    if (c.kind !== 'metadata') return { ...common, kind: 'copy', conflictPath: c.conflictPath };
+  const networkOf = conflictNetworkView(rights);
+  return Promise.all(docs.map(async (c) => {
+    const common = {
+      id: c._id, spaceId: c.spaceId, originalPath: c.originalPath, peerInstanceId: c.peerInstanceId, peerInstanceLabel: c.peerInstanceLabel, detectedAt: c.detectedAt,
+      ...networkOf(c.networkId),
+    };
+    if (c.kind !== 'metadata') {
+      const row = { ...common, kind: 'copy', conflictPath: c.conflictPath, copies: copyCountOf(c) };
+      // A copy's older copies are named on `get` only, so the list stays one small row per conflict (P3); their sizes and hashes, and the
+      // two files' facts, are file content, answered only where the token may read the space's files (S1).
+      if (!detail) return row;
+      const olderCopies = (c.olderCopies ?? []).map(o => (showCurrent ? o : { path: o.path, detectedAt: o.detectedAt }));
+      return { ...row, olderCopies, ...(showCurrent ? await copyFileFacts(spaceId, c) : {}) };
+    }
     const { _id: _omit, ...current } = rows.get(c.originalPath) ?? {};
     return { ...common, kind: 'metadata', ...(showCurrent ? { losing: c.losing } : {}), seq: c.seq, ...(rows.has(c.originalPath) ? { current } : {}) };
-  });
+  }));
 }
 
 /**
- * Perform the file operations for a given resolve action, then delete the conflict record.
+ * Move the copy at `srcAbs` over the original (`keep-incoming`): the one placement that REPLACES, which is its purpose. A write of the tree
+ * like the placings, so it is one counted unit from its own check (`admitSpaceWrite`). `nothing-to-place` when the copy is gone or IS the original.
+ */
+async function moveOverOriginal(srcAbs: string, spaceId: string, originalPath: string): Promise<Resolution> {
+  return admitSpaceWrite(spaceId, 'files', async () => {
+    const dstAbs = await resolveSafePathChecked(spaceId, originalPath);
+    if (dstAbs === srcAbs || await lstatIfPresent(srcAbs) === null) return 'nothing-to-place' as const;
+    await mkdirPrivate(path.dirname(dstAbs)).catch((err: unknown) => { throw fsRefusalOf(err, [originalPath], 'move'); });
+    // A move, under both paths' locks: the stored bytes (ciphertext or not) are valid wherever they land (F-43).
+    await moveStored(srcAbs, dstAbs).catch((err: unknown) => { throw fsRefusalOf(err, [originalPath], 'move'); });
+    return 'resolved' as const;
+  });
+}
+
+/** What a resolution did: its outcome, and the older copies it could not handle (left open in the row). */
+interface ResolveOutcome { outcome: Resolution; olderFailed: OlderCopyFailure[] }
+
+/**
+ * Perform the file operations for a given resolve action on every copy the row holds, then close what was handled (`closeHandledCopies`).
  *
- * Every path of the conflict (the copy's and the original's) and every destination goes through the sandbox's CHECKED resolve before it
+ * The action runs on the NEWEST copy, as it always did, and a failure there is the resolution's (nothing else is touched). Each older copy
+ * is then handled on its own (`handleOlderCopies`): deleted for keep-local and keep-incoming, kept at its own path for keep-both, moved under
+ * its own name for save-to-space. A rename applies to the newest copy only. keep-incoming whose newest copy is gone takes the newest older
+ * copy that is there, on a first attempt only: a copy a failed deletion left (`deleteOnlyPaths`) is only ever deleted.
+ *
+ * Every path of the conflict (the copies' and the original's) and every destination goes through the sandbox's CHECKED resolve before it
  * is touched, whichever action runs: a conflict record's paths come from a peer, and a link on the way out of the space must not be
  * followed by a delete or a move. `keep-incoming` is the one action that REPLACES (the local file, which is its purpose); every other
  * placement refuses an occupied destination.
@@ -171,52 +270,73 @@ async function executeResolve(
   action: ResolveAction,
   rename?: string,
   targetSpaceId?: string,
-): Promise<Resolution> {
-  if (doc.kind === 'metadata') return resolveMetadataConflict(doc, spaceId, action);
-  const srcAbs = await resolveSafePathChecked(spaceId, doc.conflictPath);
+): Promise<ResolveOutcome> {
+  if (doc.kind === 'metadata') return { outcome: await resolveMetadataConflict(doc, spaceId, action), olderFailed: [] };
+  const [newest, ...older] = copiesOf(doc);
+  const deleteOnly = new Set(doc.deleteOnlyPaths ?? []);
+  const firstAttempt = deleteOnly.size === 0;
+  const deleteCopy = async (copy: ConflictCopy): Promise<void> => { await deleteStoredIfPresent(await resolveSafePathChecked(spaceId, copy.path)); };
+  const srcAbs = await resolveSafePathChecked(spaceId, newest!.path);
+  const handled = [newest!.path];
   let outcome: Resolution = 'resolved';
-  switch (action) {
-    case 'keep-local': {
-      // Delete the conflict copy, keep the original
-      // Already gone is fine.
-      await deleteStoredIfPresent(srcAbs);
-      break;
-    }
-    case 'keep-incoming': {
-      // Replace the original with the conflict copy, then delete the conflict copy
-      // A write of the tree like the placings below, so it is one counted unit from its own check (`admitSpaceWrite`).
-      outcome = await admitSpaceWrite(spaceId, 'files', async () => {
-        const dstAbs = await resolveSafePathChecked(spaceId, doc.originalPath);
-        if (dstAbs === srcAbs || await lstatIfPresent(srcAbs) === null) return 'nothing-to-place' as const;
-        await mkdirPrivate(path.dirname(dstAbs)).catch((err: unknown) => { throw fsRefusalOf(err, [doc.originalPath], 'move'); });
-        // A move, under both paths' locks: the stored bytes (ciphertext or not) are valid wherever they land (F-43).
-        await moveStored(srcAbs, dstAbs).catch((err: unknown) => { throw fsRefusalOf(err, [doc.originalPath], 'move'); });
-        return 'resolved' as const;
-      });
-      break;
-    }
-    case 'keep-both': {
-      // Keep both files. If rename is provided, rename the conflict copy.
-      // Without rename, both files stay as-is — nothing to do.
-      if (rename) outcome = await placeIncomingCopy(srcAbs, spaceId, spaceId, rename, { callerChose: true });
-      break;
-    }
-    case 'save-to-space': {
-      // The move IS the save: the copy leaves this space for the target, then the conflict record is deleted.
-      outcome = await placeIncomingCopy(srcAbs, spaceId, targetSpaceId!, rename || doc.conflictPath, { callerChose: !!rename });
-      break;
+  if (deleteOnly.has(newest!.path)) {
+    await deleteStoredIfPresent(srcAbs);
+  } else {
+    switch (action) {
+      case 'keep-local': {
+        // Delete the conflict copy, keep the original. Already gone is fine.
+        await deleteStoredIfPresent(srcAbs);
+        break;
+      }
+      case 'keep-incoming': {
+        outcome = await moveOverOriginal(srcAbs, spaceId, doc.originalPath);
+        // The newest copy is gone: the newest older one that is there is the incoming version (finding 2), and it is handled with it.
+        if (firstAttempt && outcome === 'nothing-to-place') {
+          for (const copy of older) {
+            const abs = await resolveSafePathChecked(spaceId, copy.path);
+            if (await lstatIfPresent(abs) === null) continue;
+            outcome = await moveOverOriginal(abs, spaceId, doc.originalPath);
+            handled.push(copy.path);
+            break;
+          }
+        }
+        break;
+      }
+      case 'keep-both': {
+        // Keep both files. If rename is provided, rename the conflict copy. Without rename, both files stay as-is — nothing to do.
+        if (rename) outcome = await placeIncomingCopy(srcAbs, spaceId, spaceId, rename, { callerChose: true });
+        break;
+      }
+      case 'save-to-space': {
+        // The move IS the save: the copy leaves this space for the target, then the conflict record is closed.
+        outcome = await placeIncomingCopy(srcAbs, spaceId, targetSpaceId!, rename || newest!.path, { callerChose: !!rename });
+        break;
+      }
     }
   }
-
-  // Remove the conflict record
-  await col<ConflictDoc>(spaceCollection(spaceId, 'conflicts'))
-    .deleteOne(asFilter<ConflictDoc>({ _id: doc._id }));
-  return outcome;
+  const rest = await handleOlderCopies(older.filter(c => !handled.includes(c.path)), deleteOnly, action === 'keep-local' || action === 'keep-incoming', {
+    deleteCopy,
+    keepCopy: async (copy) => {
+      if (action !== 'save-to-space') return;
+      await placeIncomingCopy(await resolveSafePathChecked(spaceId, copy.path), spaceId, targetSpaceId!, copy.path, { callerChose: false });
+    },
+  });
+  await closeHandledCopies(spaceId, doc, [...handled, ...rest.handled], rest.failed.filter(f => f.deleting).map(f => f.path), rest.failed.length > 0);
+  return { outcome, olderFailed: rest.failed };
 }
 
-/** The body a resolution answers `200` with: `resolved` is present only when there was nothing to place. */
-const resolvedBody = (outcome: Resolution): { status: 'resolved'; resolved?: 'nothing-to-place' } =>
-  outcome === 'nothing-to-place' ? { status: 'resolved', resolved: 'nothing-to-place' } : { status: 'resolved' };
+/** An older copy's failure as an answer names it: its path, and our sentence for what went wrong (never `err.message`, which names a data path). */
+const olderFailedOf = (id: string, failures: readonly OlderCopyFailure[]): Array<Omit<FailedResolution, 'id'> & { path: string }> =>
+  failures.map(f => { const { id: _omit, ...entry } = failedResolution(id, f.err, RESOLVE_WHERE); return { ...entry, path: f.path }; });
+
+/**
+ * The body a resolution answers `200` with: `resolved` is present only when there was nothing to place; `partial` with `olderFailed` when an
+ * older copy could not be handled, which stays open in the row.
+ */
+const resolvedBody = (id: string, { outcome, olderFailed }: ResolveOutcome): Record<string, unknown> => {
+  if (olderFailed.length > 0) return { status: 'partial', olderFailed: olderFailedOf(id, olderFailed) };
+  return outcome === 'nothing-to-place' ? { status: 'resolved', resolved: 'nothing-to-place' } : { status: 'resolved' };
+};
 
 const ACTION_SENTENCE = `action must be one of: ${VALID_ACTIONS.join(', ')}`;
 /** A string a caller chooses a destination by: `null` and absent are no value, an empty rename is no rename (as it always was). */
@@ -241,6 +361,8 @@ const ResolutionBody = z.object(RESOLUTION).superRefine(saveNeedsTarget);
 
 /** Where a bulk item's failure is logged from: the route both doors' bulk act answers for. */
 const BULK_WHERE = 'POST /api/conflicts/bulk-resolve';
+/** Where a single resolution's older-copy failure is logged from. */
+const RESOLVE_WHERE = 'POST /api/conflicts/:id/resolve';
 
 /** `POST /api/conflicts/:id/resolve`'s parameters: what both doors validate by, and what the bounds gate reads. */
 export const ResolveConflictParams = z.object({
@@ -371,7 +493,7 @@ export async function listConflictsAct(caller: ReviewCaller, params: ListConflic
   const bySpace = new Map<string, AnyConflictDoc[]>();
   for (const c of results) (bySpace.get(c.spaceId) ?? bySpace.set(c.spaceId, []).get(c.spaceId)!).push(c);
   const viewOf = new Map<string, Record<string, unknown>>();
-  for (const [spaceId, docs] of bySpace) for (const v of await conflictViews(caller.rights, spaceId, docs)) viewOf.set(String(v['id']), v);
+  for (const [spaceId, docs] of bySpace) for (const v of await conflictViews(caller.rights, spaceId, docs, { detail: false })) viewOf.set(String(v['id']), v);
   return { status: HTTP.OK, body: { conflicts: results.map(c => viewOf.get(c._id)!), returned: results.length, truncated, total } };
 }
 
@@ -384,7 +506,7 @@ export async function getConflictAct(caller: ReviewCaller, params: z.input<typeo
   if (!parsed.success) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
   const found = await findWhereTokenMay<AnyConflictDoc>(caller.rights, 'dataQuality', 'read', 'conflicts', parsed.data.id);
   if (!found) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
-  return { status: HTTP.OK, body: (await conflictViews(caller.rights, found.spaceId, [found.doc]))[0] };
+  return { status: HTTP.OK, body: (await conflictViews(caller.rights, found.spaceId, [found.doc], { detail: true }))[0] };
 }
 
 /** A refusal of the request's own (a path outside the space, a metadata conflict asked for a copy's action): `400`, with its code. */
@@ -412,7 +534,7 @@ export async function resolveConflictAct(caller: ReviewCaller, params: z.input<t
   }
   if (!found) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
   try {
-    return { status: HTTP.OK, body: resolvedBody(await executeResolve(found.doc, found.spaceId, action, rename, targetSpaceId)) };
+    return { status: HTTP.OK, body: resolvedBody(id, await executeResolve(found.doc, found.spaceId, action, rename, targetSpaceId)) };
   } catch (err) {
     // A path outside the space (or through a link out of it) is the request's: 400, as the file doors answer it. Anything else is thrown.
     if (err instanceof RequestRefusal) return refusalAnswer(err);
@@ -438,11 +560,26 @@ export async function bulkResolveConflictsAct(caller: ReviewCaller, params: z.in
   const spaces = spacesWhereTokenMayActOn(caller.rights, 'dataQuality', 'write', 'files', 'write');
   let resolved = 0;
   const failed: FailedResolution[] = [];
+  // Every id is looked up before any file is touched, so the bound on copies (a row stands for each copy one peer sent of one file) refuses
+  // the whole request rather than a part of it (R1).
+  const found: Array<{ id: string; at?: { doc: AnyConflictDoc; spaceId: string }; err?: unknown }> = [];
   for (const id of ids) {
     try {
-      const found = await findInSpaces<AnyConflictDoc>(spaces, 'conflicts', id);
-      if (!found) { failed.push({ id, error: NOT_FOUND, status: HTTP.NOT_FOUND }); continue; }
-      await executeResolve(found.doc, found.spaceId, action, rename, targetSpaceId);
+      const at = await findInSpaces<AnyConflictDoc>(spaces, 'conflicts', id);
+      found.push(at ? { id, at } : { id });
+    } catch (err: unknown) { found.push({ id, err }); }
+  }
+  const copies = found.reduce((n, f) => n + (f.at ? copyCountOf(f.at.doc) : 0), 0);
+  if (copies > MAX_CONFLICT_COPIES_PER_CALL) {
+    return { status: HTTP.BAD_REQUEST, body: { error: `${tooManyError('copies', copies, MAX_CONFLICT_COPIES_PER_CALL)}: the conflicts named hold more copies than one call resolves; name fewer ids` } };
+  }
+  for (const { id, at, err: lookupFailed } of found) {
+    if (lookupFailed !== undefined) { failed.push(failedResolution(id, lookupFailed, BULK_WHERE)); continue; }
+    if (!at) { failed.push({ id, error: NOT_FOUND, status: HTTP.NOT_FOUND }); continue; }
+    try {
+      const { olderFailed } = await executeResolve(at.doc, at.spaceId, action, rename, targetSpaceId);
+      // A copy left open is this id's failure, by its path: the id is not resolved while its row still holds a copy (T3).
+      if (olderFailed.length > 0) { for (const f of olderFailed) failed.push({ ...failedResolution(id, f.err, BULK_WHERE), path: f.path }); continue; }
       resolved++;
     } catch (err: unknown) {
       failed.push(failedResolution(id, err, BULK_WHERE));

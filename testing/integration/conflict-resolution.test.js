@@ -92,7 +92,10 @@ async function seedConflict(spaceId, originalPath, conflictPath) {
   // non-201 is a regression in the seed endpoint — not a reason for every test below to skip itself
   // and leave CI green.
   assert.equal(r.status, 201, `seedConflict(${spaceId}, ${originalPath}) failed: ${r.status} ${JSON.stringify(r.body)}`);
-  return id;
+  // The seed records the copy through the conflict writer (bundle-423), so the row's id is derived from its key and named in the answer;
+  // the `_id` sent is not kept.
+  assert.equal(typeof r.body.id, 'string', `seedConflict(${spaceId}, ${originalPath}) named no row: ${JSON.stringify(r.body)}`);
+  return r.body.id;
 }
 
 // ── Tests ────────────────────────────────────────────────────────────

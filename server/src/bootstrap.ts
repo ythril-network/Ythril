@@ -134,6 +134,16 @@ export async function startConfiguredInstanceServices(): Promise<void> {
     log.error(`Instance DB initialisation failed (background services will still start): ${err}`);
   }
 
+  // A peer's conflict copies of one file are one record (bundle-423): the records a build before that wrote, one per copy, are folded
+  // into one per (path, peer), before the sync scheduler starts so no pull writes beside a record still to fold. Its own try: a fold that
+  // fails leaves the records as they were, readable one per copy, and the next boot folds them. A fresh install has nothing to fold.
+  try {
+    const { foldFileConflicts } = await import('./sync/file-agreement.js');
+    await foldFileConflicts();
+  } catch (err) {
+    log.error(`Folding the conflict copies of one file and peer into one record failed (retried at the next boot): ${err}`);
+  }
+
   // ── Phase 2: start background services (always) ───────────────────────────
   // Synchronous, non-throwing loop/timer starters that tolerate a not-yet-ready DB,
   // so they must start regardless of any phase-1 hiccup above.

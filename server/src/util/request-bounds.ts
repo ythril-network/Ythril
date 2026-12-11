@@ -57,6 +57,12 @@ export const MAX_CREATE_FOLDERS = 100;
 /** Ids in one `POST /api/conflicts/bulk-resolve`: the most the conflict listing shows, which is what a caller selects from. */
 export const MAX_CONFLICT_IDS = 2_000;
 
+/**
+ * Copies one bulk resolution may handle over all its ids (bundle-423, R1): a row stands for every copy one peer sent of one file, so
+ * `MAX_CONFLICT_IDS` rows could be many times as many file acts. The same number, counted in files touched rather than rows.
+ */
+export const MAX_CONFLICT_COPIES_PER_CALL = MAX_CONFLICT_IDS;
+
 /** Bytes of one notify event's `data`, serialised. Every sender in this codebase sends a space id and a label. */
 export const NOTIFY_DATA_MAX_BYTES = 8 * 1024;
 

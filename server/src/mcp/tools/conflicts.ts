@@ -30,7 +30,7 @@ import {
 } from '../../review/conflict-acts.js';
 import { HTTP, type ReviewAnswer } from '../../review/review-answer.js';
 import { peerText, NAME_QUOTED } from '../../util/log.js';
-import { MAX_CONFLICT_IDS } from '../../util/request-bounds.js';
+import { MAX_CONFLICT_IDS, MAX_CONFLICT_COPIES_PER_CALL } from '../../util/request-bounds.js';
 import { callerOfToolCall, reviewResultOf, parameterOf, spaceParameterOf, budgetedRows } from './review-tool.js';
 import type { ToolContext, ToolHandler, ToolResult, ToolSchemas } from './types.js';
 
@@ -59,8 +59,10 @@ export const list_conflictsTool: ToolHandler = {
   name: 'list_conflicts',
   description: 'List the unresolved sync conflicts of every space you may read the data-quality queue of (`dataQuality: read`), newest first, or of the one space you name. '
     + 'A conflict is a file two instances changed at once, kept as a copy beside the original (`kind: \'copy\'`, with `conflictPath`), or a change to a file\'s '
-    + 'metadata that lost (`kind: \'metadata\'`, with `losing` and, where you may read the files, the `current` row). Each row is `{ id, spaceId, kind, originalPath, '
-    + 'peerInstanceId, peerInstanceLabel, detectedAt, ... }`. The answer is `{ conflicts, returned, truncated, total }`: `total` counts every conflict of the spaces read, '
+    + 'metadata that lost (`kind: \'metadata\'`, with `losing` and, where you may read the files, the `current` row). One row stands for every copy one peer sent of one file: '
+    + '`conflictPath` is the newest, and `copies` counts them all (`get_conflict` names the older ones). Each row is `{ id, spaceId, kind, originalPath, '
+    + 'peerInstanceId, peerInstanceLabel, detectedAt, networkId, networkLabel, ... }`; the network the copy came through is named only where you may see that network '
+    + '(`networks: read` on every space it carries), else both are null. The answer is `{ conflicts, returned, truncated, total }`: `total` counts every row of the spaces read, '
     + '`truncated` says the page does not hold them all (narrow with `space`, or size the page with `limit`; 0 answers the total alone). Same answer as `GET /api/conflicts`. '
     + 'The page holds as many whole rows as fit the answer budget (`truncated` says when it holds fewer than `total`; narrow with `space`). The text names the first rows; `structuredContent` carries the page.',
   mutating: false,
@@ -91,6 +93,8 @@ export const list_conflictsTool: ToolHandler = {
 export const get_conflictTool: ToolHandler = {
   name: 'get_conflict',
   description: 'Read one sync conflict by its id (`id` of a `list_conflicts` row), where you may read the data-quality queue of its space. A conflict you may not read, and one that does not exist, are both 404. '
+    + 'A copy conflict also names its `olderCopies` (`{ path, detectedAt }`, newest first) and, only where you may read the space\'s files (`files: read`), the two files\' facts: '
+    + '`original` and `incoming`, each `{ exists, size, sha256, modifiedAt }`, and each older copy\'s `size` and `sha256`. Without that right neither key is answered. '
     + 'Same answer as `GET /api/conflicts/:id`.',
   mutating: false,
   inputSchema: (_s: ToolSchemas) => ({
@@ -107,6 +111,9 @@ export const get_conflictTool: ToolHandler = {
 export const resolve_conflictTool: ToolHandler = {
   name: 'resolve_conflict',
   description: 'Resolve one sync conflict with `action`, which deletes, moves or places the files it names (or re-applies the lost metadata) and closes the record. '
+    + 'The action runs on the newest copy (a rename applies to it alone); each older copy is deleted (keep-local, keep-incoming), kept (keep-both) or saved under its own name (save-to-space). '
+    + 'A copy that arrives while it runs stays open. An older copy that cannot be handled stays open too: the answer is then `{ status: \'partial\', olderFailed: [{ path, error }] }`, '
+    + 'and the next resolution of the row only deletes what a failed deletion left. '
     + `${RESOLVE_RIGHTS} Refused: an action that is none of ${ACTION_TEXT} (400), a save without \`targetSpaceId\` (400), a metadata conflict asked for a copy's action (400, coded as not a file copy), a path outside the space (400). `
     + 'Same as `POST /api/conflicts/:id/resolve`.',
   mutating: true,
@@ -124,7 +131,12 @@ export const resolve_conflictTool: ToolHandler = {
   async handle(ctx: ToolContext): Promise<ToolResult> {
     const { id, action, rename, targetSpaceId } = ctx.args;
     return reviewResultOf(await resolveConflictAct(callerOfToolCall(ctx), { id, action, rename, targetSpaceId } as z.input<typeof ResolveConflictParams>),
-      (body) => `Resolved conflict '${said(id)}' with ${said(action)}${body['resolved'] === 'nothing-to-place' ? ' (there was nothing to place)' : ''}.`);
+      (body) => {
+        if (body['status'] !== 'partial') return `Resolved conflict '${said(id)}' with ${said(action)}${body['resolved'] === 'nothing-to-place' ? ' (there was nothing to place)' : ''}.`;
+        const left = body['olderFailed'] as { path: string; error: string }[];
+        return [`Resolved conflict '${said(id)}' with ${said(action)} in part: ${left.length} older cop${left.length === 1 ? 'y stays' : 'ies stay'} open.`,
+          ...left.slice(0, TEXT_ROWS).map(f => `- ${said(f.path)}: ${said(f.error)}`)].join('\n');
+      });
   },
 };
 
@@ -132,7 +144,8 @@ export const bulk_resolve_conflictsTool: ToolHandler = {
   name: 'bulk_resolve_conflicts',
   description: `Resolve up to ${MAX_CONFLICT_IDS} sync conflicts with one \`action\` (the same choices as \`resolve_conflict\`). ${RESOLVE_RIGHTS} `
     + 'Each id is resolved on its own: a conflict that cannot be resolved (unknown, not yours to change, a refused path) is its own entry in `failed`, '
-    + '`{ id, error, code?, status?, path? }`, and the others are resolved. The answer is `{ resolved, failed }`. A save\'s target is refused before any id, as one request (403). '
+    + '`{ id, error, code?, status?, path? }`, and the others are resolved. An older copy that cannot be handled is an entry with its `path`, and its id is not counted resolved. '
+    + `The answer is \`{ resolved, failed }\`. A save's target is refused before any id, as one request (403), and so is a call whose conflicts hold more than ${MAX_CONFLICT_COPIES_PER_CALL} copies in all (400). `
     + `The text names the counts and the first ${TEXT_ROWS} failures; \`structuredContent\` carries as many entries as fit the answer budget (\`failedTotal\` counts every failure and \`failedTruncated\` says some are not listed). Same as \`POST /api/conflicts/bulk-resolve\`.`,
   mutating: true,
   inputSchema: (_s: ToolSchemas) => ({
