@@ -19,7 +19,8 @@
  * (what a switch does to the selection, which pick is refused, what Reset view and a new space clear) live in the reducer, not here.
  */
 import {
-  ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, HostListener, computed, effect, inject, input, output, signal, untracked, viewChild, type AfterViewInit, type OnDestroy,
+  ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, HostListener, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild,
+  type AfterViewInit, type OnDestroy,
 } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { BrainApi } from '../../core/brain-api.service';
@@ -132,7 +133,7 @@ const tooNarrowForBoth = (): boolean => window.innerWidth < BOTH_PANELS_FROM;
       @if (shown(); as sh) {
         <div class="dm-body">
           <app-side-panel class="dm-left" side="left" [heading]="'brain.dataModel.panel.statistics' | transloco" [collapsed]="leftCollapsed()" (collapsedChange)="setCollapsed('left', $event)">
-            <app-stats-panel [model]="m" [shown]="sh" [selection]="state().selection" [stats]="stats()" (pick)="step({ type: 'pick', selection: $event })" (retry)="retryStats()" />
+            <app-stats-panel [model]="m" [shown]="sh" [selection]="state().selection" [stats]="stats()" (pick)="panelPick('left', $event)" (retry)="retryStats()" />
           </app-side-panel>
           <div class="dm-stage">
             <app-scene-3d [model]="m" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
@@ -142,7 +143,7 @@ const tooNarrowForBoth = (): boolean => window.innerWidth < BOTH_PANELS_FROM;
           @if (state().selection; as sel) {
             <app-side-panel class="dm-right" side="right" [heading]="'brain.dataModel.panel.details' | transloco" [collapsed]="rightCollapsed()" (collapsedChange)="setCollapsed('right', $event)">
               <app-details-panel [model]="m" [meta]="meta()" [selection]="sel" [spaceId]="spaceId()" [canEdit]="canEditSchema()" [shown]="sh"
-                (editType)="editSchemaType.emit($event)" (pick)="step({ type: 'pick', selection: $event })" />
+                (editType)="editSchemaType.emit($event)" (pick)="panelPick('right', $event)" />
             </app-side-panel>
           }
         </div>
@@ -239,6 +240,7 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   protected readonly leftCollapsed = signal(window.innerWidth < LEFT_OPEN_FROM);
   protected readonly rightCollapsed = signal(false);
   private readonly cdr = inject(ChangeDetectorRef);
+  private readonly injector = inject(Injector);
 
   constructor() {
     // the queue follows the selection only, never hover; a selection in a new space tears down the old space's request and retry
@@ -345,9 +347,33 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   private leaveRightPanel(was: Selection): void {
     const right = this.hostEl.querySelector('.dm-right'), active = document.activeElement;
     if (!right || !active || !right.contains(active)) return;
-    const id = was.kind === 'pair' ? null : coreIdsOf(was)[0] ?? null;
+    this.focusBoxOf(was);
+  }
+
+  /** The box `sel` names, or the scene when it names none (a line), takes the focus. */
+  private focusBoxOf(sel: Selection): void {
+    const id = sel.kind === 'pair' ? null : coreIdsOf(sel)[0] ?? null;
     const box = id === null ? undefined : Array.from(this.hostEl.querySelectorAll<HTMLElement>('.world .card')).find((c) => c.dataset['node'] === id);
     (box ?? this.hostEl.querySelector<HTMLElement>('.scene'))?.focus({ preventScroll: true });
+  }
+
+  /**
+   * A name was picked inside a side panel. The pick re-renders that panel, and the button that had the focus may go with it (the list of busiest
+   * types becomes the picked type's statistics, a line's relationships become a type's), which would leave the focus on the page's body. Once the
+   * panel is drawn again, a focus that is gone moves to the panel's heading, or, when the pick folded the panel to a rail, to the new selection's box.
+   */
+  protected panelPick(side: 'left' | 'right', selection: Selection): void {
+    const had = document.activeElement;
+    const inside = !!had && !!this.hostEl.querySelector(`.dm-${side}`)?.contains(had);
+    this.step({ type: 'pick', selection });
+    if (!inside || !(had instanceof HTMLElement)) return;
+    afterNextRender(() => {
+      if (had.isConnected) return;
+      const panel = this.hostEl.querySelector(`.dm-${side}`);
+      const heading = panel && !panel.classList.contains('collapsed') ? panel.querySelector<HTMLElement>('h2') : null;
+      if (heading) heading.focus({ preventScroll: true });
+      else this.focusBoxOf(this.state().selection ?? selection);
+    }, { injector: this.injector });
   }
 
   /** A model is read: no selection and the first hit; a new space also clears the switches and the search. */

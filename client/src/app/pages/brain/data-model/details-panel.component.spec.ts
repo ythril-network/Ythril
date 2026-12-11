@@ -198,6 +198,15 @@ describe('the details panel (Q-1058)', () => {
     expect(edits).toEqual(['Phase']);
   });
 
+  it('the pencil is the scene\'s: for a type of the model only, never for an endpoint that is no entity type', () => {
+    mount({ kind: 'type', id: 'edge:has-child-with' }, { canEdit: true });
+    expect(text(el.querySelector('.dp-subject')), 'premise: the endpoint is the subject').toBe('edge:has-child-with');
+    expect(el.querySelector('button.dp-edit'), 'a pencil for an endpoint').toBeNull();
+    el.remove();
+    mount({ kind: 'type', id: 'Gate' }, { canEdit: true });
+    expect(el.querySelector('button.dp-edit'), 'no pencil for a type of the model').not.toBeNull();
+  });
+
   it('a line: its relationships both ways, each with its description', () => {
     mount({ kind: 'pair', key: pairKeyOf('Gate', 'Phase'), a: 'Gate', b: 'Phase' });
     const rows = [...el.querySelectorAll<HTMLElement>('.dp-pair li')];

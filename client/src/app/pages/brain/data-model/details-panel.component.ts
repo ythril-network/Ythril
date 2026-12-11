@@ -95,7 +95,7 @@ interface PairRow { from: string; fromKind: KindKey | null; label: string | null
       <div class="dp-head">
         <h3 class="dp-subject">{{ subject() }}</h3>
         @if (typeView(); as t) {
-          @if (canEdit()) {
+          @if (canEdit() && t.inModel) {
             <button type="button" class="dp-edit" [attr.aria-label]="((t.declared ? 'brain.dataModel.editSchema' : 'brain.dataModel.declareSchema') | transloco) + ' ' + t.name"
               [attr.title]="((t.declared ? 'brain.dataModel.editSchema' : 'brain.dataModel.declareSchema') | transloco) + ' ' + t.name" (click)="editType.emit(t.name)">
               <ph-icon [name]="t.declared ? 'pencil-simple' : 'plus'" [size]="12" />
@@ -196,7 +196,7 @@ export class DetailsPanelComponent {
   readonly meta = input.required<SpaceMetaResponse | null>();
   readonly selection = input.required<Selection | null>();
   readonly spaceId = input.required<string>();
-  /** Whether the token holds the schema right on the space: the panel's heading then carries the pencil. */
+  /** Whether the token holds the schema right on the space: the panel's heading then carries the pencil, for a type of the model as the scene's box does. */
   readonly canEdit = input(false);
   /** The scene as drawn, a switched-off kind left out; null lists every type and kind the model holds. */
   readonly shown = input<SceneModel | null>(null);
@@ -240,7 +240,7 @@ export class DetailsPanelComponent {
       .map((r) => ({ from: r.from, to: r.to, label: r.label, count: r.count, pickFrom: r.from !== name, pickTo: r.to !== name || r.from === name }));
     const count = t?.count ?? 0;
     return {
-      name, declared: t?.declared ?? false, description: own?.description, fields, rules, relationships,
+      name, declared: t?.declared ?? false, inModel: !!t, description: own?.description, fields, rules, relationships,
       link: typeRecordsLink(this.spaceId(), name), countText: this.plural.text('brain.dataModel.details.records', count),
     };
   });
