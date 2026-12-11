@@ -81,6 +81,19 @@ describe('the scene from the keyboard', () => {
     expect(loose, 'a box cannot be focused at all').toEqual([]);
   });
 
+  it('an admin\'s boxes are still one Tab stop: the pencils inside the boxes take no Tab, the details panel\'s pencil is the keyboard way in (drive finding 2)', () => {
+    const { fixture, el } = mountScene();
+    fixture.componentRef.setInput('canEdit', true);
+    fixture.detectChanges();
+    const pencils = [...el.querySelectorAll<HTMLElement>('.world .pen')];
+    expect(pencils.length, 'premise: an admin\'s boxes carry pencils').toBeGreaterThan(1);
+    for (const p of pencils) expect(p.getAttribute('tabindex'), `${p.getAttribute('aria-label')}: the pencil is a Tab stop`).toBe('-1');
+    // everything inside the world that Tab reaches: a native control or a tabindex that is not -1
+    const reached = [...el.querySelectorAll<HTMLElement>('.world button, .world a[href], .world input, .world select, .world textarea, .world [tabindex]')]
+      .filter((n) => n.getAttribute('tabindex') !== '-1');
+    expect(reached.map((n) => n.dataset['node'] ?? n.className), 'more or fewer than one stop among the boxes').toEqual([listOrder(el)[0]]);
+  });
+
   it('Tab enters at the selected box', () => {
     const { fixture, el } = mountScene();
     const pick = listOrder(el)[2]!;
