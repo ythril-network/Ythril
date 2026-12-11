@@ -11,6 +11,7 @@
  */
 import type { EdgeDoc } from '../config/types.js';
 import { CHOSEN_VERSION_ROWS } from './chosen-versions.js';
+import type { ValidityAt } from './edge-validity.js';
 
 /**
  * The Mongo predicate for edges touching `frontier` on EITHER side under one label set (`null`: every label), a fork row excluded: the shape
@@ -53,6 +54,8 @@ export interface ResolvedNarrowing {
   readonly spaceId: string;
   readonly clauses: readonly EdgeClause[];
   readonly answerAs: ReadonlyMap<string, AnswerSides>;
+  /** The moment or window whose edges the walk follows (Q-878), or `null` for every period. Part of `key`: two walks at two moments share no read. */
+  readonly at: ValidityAt | null;
   readonly key: string;
 }
 

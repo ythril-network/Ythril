@@ -19,6 +19,7 @@ import { subgraphEdges, type TraverseEdge } from './traverse-subgraph.js';
 import { syntheticEdgeId } from './edge-id.js';
 import type { EdgeDoc, FileMetaDoc } from '../config/types.js';
 import type { RefKind } from '../config/types-knowledge.js';
+import type { ValidityAt } from './edge-validity.js';
 
 export interface TraverseNode {
   _id: string;
@@ -141,6 +142,8 @@ export async function traverseGraph(
    * about what is visited.
    */
   includeEdges = true,
+  /** The moment or window whose edges are followed, `null` for every period (Q-878). Absent: now (D-85); the tool reads it once per call. */
+  at?: ValidityAt | null,
 ): Promise<TraverseResult> {
   // Set by a link scan that stopped reading rather than running out of matches. It cannot be answered on the
   // spot: the hop's records are already read and belong in the result, so the walk finishes and reports here.
@@ -197,7 +200,7 @@ export async function traverseGraph(
   if (started && resultNodes.push(started) >= limit) return answer(true);
 
   // The asked labels resolved PER MEMBER, once, before the hop loop (Q-766): each member reads them by its own declarations, from the memo.
-  const memberReads = memberIds.map(mid => ({ mid, resolved: resolveNarrowing(mid, { edgeLabels, direction }) }));
+  const memberReads = memberIds.map(mid => ({ mid, resolved: resolveNarrowing(mid, { edgeLabels, direction, at }) }));
 
   while (frontier.length > 0 && currentDepth < maxDepth) {
     // Batch-fetch all edges for the current frontier across all member spaces

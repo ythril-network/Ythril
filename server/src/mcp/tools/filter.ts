@@ -45,6 +45,7 @@ import { readQuantityOperands, quantityPredicatesFor, quantitySortables, typesNa
 import { LANG_SCHEMA, langOf, projectionForLanguageRead } from '../../brain/language-read.js';
 import { kindOfCollection } from '../../brain/converted-values.js';
 import { getSpaceMeta } from '../../spaces/schema-validation.js';
+import { LITERAL_VALIDITY_SCHEMAS, literalValidity, validityPredicate } from '../../brain/edge-validity.js';
 
 export const queryTool: ToolHandler = {
   name: 'filter',
@@ -124,6 +125,8 @@ export const queryTool: ToolHandler = {
               type: 'string',
               description: 'Only edges whose TO end is an entity whose name contains this. For `edges` only.',
             },
+            // An edge's period asked (Q-878), declared beside the module that reads it: `brain/edge-validity.ts`.
+            ...LITERAL_VALIDITY_SCHEMAS,
             // From the one schema every budgeted tool takes (Q-161). `skip` stays its own: it pages rows with `limit`.
             ...budgetSizeSchema('row'),
             maxTimeMS: { type: 'number', minimum: 1, maximum: 10000, default: 5000, description: 'Server-side query timeout in ms. Default 5000, hard-capped at 10000.' },
@@ -258,6 +261,9 @@ export const queryTool: ToolHandler = {
       throw new Error(`${fromName ? 'fromName' : 'toName'} applies to edges only, not '${coll}'. `
         + `For facts and chrono use entityName.`);
     }
+    // An edge's period (Q-878): only what the caller names, since this is the literal read (D-85), and refused on any other collection.
+    const period = literalValidity(a, coll);
+    if ('error' in period) throw new Error(period.error);
 
     // The schema version asked for (Q-741), refused by name on a collection with no stamp, a malformed fingerprint, or `schemaChanged`
     // without `older`; resolved per member, once per call, by the module (`brain/schema-version-filter.ts`).
@@ -289,6 +295,7 @@ export const queryTool: ToolHandler = {
       if (fromName) clauses.push({ from: { $in: await resolveEntityIdsByName(mid, fromName) } });
       if (toName) clauses.push({ to: { $in: await resolveEntityIdsByName(mid, toName) } });
       if (versionOf) clauses.push((await versionOf(mid)).clause);
+      if (period.at !== null) clauses.push(validityPredicate(period.at));
       return andPredicates(quantityOf.get(mid) ?? predicateOf.get(mid) ?? {}, ...clauses) ?? {};
     };
 

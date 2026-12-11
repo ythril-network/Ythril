@@ -30,6 +30,7 @@
  */
 
 import { MAX_EDGE_LABELS } from '../util/request-bounds.js';
+import { WALK_VALIDITY_SCHEMAS, walkDefaultMoment, walkValidity, type ValidityAt } from './edge-validity.js';
 
 export interface TraverseOption {
   depth: number;
@@ -75,11 +76,22 @@ export interface TraverseOption {
   includeMemories?: boolean | undefined;
   /** Follow `file.entityIds`, reaching file META — never chunk text. */
   includeFiles?: boolean | undefined;
+  /** The moment asked (Q-878), in the stored form: follow only the edges whose period holds then. */
+  asOf?: string | undefined;
+  /** The window asked (Q-878), in the stored form: follow only the edges whose period overlaps `[from, until)`. */
+  validBetween?: [string, string] | undefined;
+  /** `'any'`: follow every edge whatever its period (Q-878). */
+  validity?: 'any' | undefined;
+  /**
+   * What the expansion reads at, read once for the call by `walkValidity`: the asked moment or window, `null` for every period, now when none is
+   * asked (D-85). Not an argument (no caller sends it) and never echoed.
+   */
+  at?: ValidityAt | null | undefined;
 }
 
 /** Every key the object form accepts. Exported so both doors refuse the same set rather than each their own. */
 export const TRAVERSE_OPTION_FIELDS =
-  ['depth', 'edgeLabels', 'direction', 'includeChrono', 'includeMemories', 'includeFiles'] as const;
+  ['depth', 'edgeLabels', 'direction', 'includeChrono', 'includeMemories', 'includeFiles', 'asOf', 'validBetween', 'validity'] as const;
 
 /**
  * The three link flags, and why every one of them defaults to **off** here.
@@ -124,7 +136,8 @@ export function parseTraverseOption(raw: unknown, maxDepth: number): TraversePar
     if (!Number.isInteger(raw) || raw < 0 || raw > maxDepth) {
       return { ok: false, error: `traverse must be an integer between 0 and ${maxDepth}, or an object` };
     }
-    return { ok: true, value: { depth: raw } };
+    // A number names no moment: the expansion reads as of now (D-85), read here once for the call.
+    return { ok: true, value: { depth: raw, at: walkDefaultMoment() } };
   }
 
   if (typeof raw !== 'object' || Array.isArray(raw)) {
@@ -177,6 +190,14 @@ export function parseTraverseOption(raw: unknown, maxDepth: number): TraversePar
     value[flag] = raw;
   }
 
+  // The moment (Q-878): the same reader `graph_traverse` uses, so the refusals are its words; now when none is named (D-85).
+  const period = walkValidity(obj, 'traverse.');
+  if ('error' in period) return { ok: false, error: period.error };
+  value.at = period.at;
+  if (period.at !== null && 'asOf' in period.at && obj['asOf'] !== undefined) value.asOf = period.at.asOf;
+  if (period.at !== null && 'between' in period.at) value.validBetween = [period.at.between[0], period.at.between[1]];
+  if (period.at === null) value.validity = 'any';
+
   return { ok: true, value };
 }
 
@@ -192,7 +213,10 @@ export function echoTraverse(opt: TraverseOption): number | TraverseOption {
   // `edgeLabels` and `direction` would have echoed `traverse: 2` for a call that also asked for chrono —
   // reporting a walk the server did not do, which is the one thing this echo exists to prevent.
   const narrowed = TRAVERSE_OPTION_FIELDS.some(k => k !== 'depth' && opt[k] !== undefined);
-  return narrowed ? opt : opt.depth;
+  // `at` is what the server read (the asked fields say it); the default moment is not echoed, so `traverse: 2` still echoes as 2.
+  const asked: TraverseOption = { ...opt };
+  delete asked.at;
+  return narrowed ? asked : opt.depth;
 }
 
 /**
@@ -243,6 +267,8 @@ export function traverseOptionSchema(maxDepth: number): Record<string, unknown> 
           includeChrono: { type: 'boolean' },
           includeMemories: { type: 'boolean' },
           includeFiles: { type: 'boolean' },
+          // The moment the expansion reads at (Q-878): the same three arguments `graph_traverse` takes, from the module that reads them.
+          ...WALK_VALIDITY_SCHEMAS,
         },
         required: ['depth'],
         additionalProperties: false,

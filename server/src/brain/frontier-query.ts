@@ -32,6 +32,7 @@ import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
 import type { EdgeDoc } from '../config/types.js';
 import type { RefKind } from '../config/types-knowledge.js';
 import { eitherSideEdgeQuery, type AnswerSides, type EdgeClause, type ResolvedNarrowing } from './resolved-narrowing.js';
+import { validityPredicate, walkDefaultMoment, type ValidityAt } from './edge-validity.js';
 
 // The pure half lives in a leaf the edge readers import without reaching the schema (see `resolved-narrowing.ts`); named here too.
 export { answeredEdge, clauseOf } from './resolved-narrowing.js';
@@ -50,6 +51,11 @@ export interface TraverseNarrowing extends LinkInclusion {
   edgeLabels?: string[] | undefined;
   /** Which way to walk. Defaults to `both`, which is what recall's expansion always did. */
   direction?: 'outbound' | 'inbound' | 'both' | undefined;
+  /**
+   * The moment or window whose edges are followed (Q-878), `null` for every period. Absent: now, read at resolution (owner decision D-85). A
+   * door reads it once per call (`walkValidity`), so every member space of one call walks the same instant.
+   */
+  at?: ValidityAt | null | undefined;
 }
 
 /**
@@ -75,16 +81,20 @@ export function frontierEdgeQuery(
   if (resolved.spaceId !== spaceId) {
     throw new Error(`frontierEdgeQuery: the narrowing was resolved for space '${resolved.spaceId}', not for space '${spaceId}'`);
   }
+  // The period (Q-878) is a residual filter on the same index-led read: ANDed here, so no walk can read an edge outside its moment and none
+  // pays a second find for it. `walk-reads.ts` `edgeTouchesFrontier` is the same rule in memory (`holdsAt`).
+  const period = resolved.at === null ? {} : validityPredicate(resolved.at);
   const labelOf = (c: EdgeClause) => (c.labels === null ? {} : { label: { $in: [...c.labels] } });
   const [first, second] = resolved.clauses;
   if (first === undefined) throw new Error('frontierEdgeQuery: a resolved narrowing holds no clause');
-  if (second === undefined) return { spaceId, [first.side]: { $in: frontier }, ...labelOf(first), ...CHOSEN_VERSION_ROWS };
+  if (second === undefined) return { spaceId, [first.side]: { $in: frontier }, ...labelOf(first), ...CHOSEN_VERSION_ROWS, ...period };
   // One label set on both sides is today's shape exactly, the label beside the `$or`; two sets put each inside its branch.
-  if (sameLabels(first.labels, second.labels)) return eitherSideEdgeQuery(spaceId, frontier, first.labels);
+  if (sameLabels(first.labels, second.labels)) return { ...eitherSideEdgeQuery(spaceId, frontier, first.labels), ...period };
   return {
     spaceId,
     $or: [{ [first.side]: { $in: frontier }, ...labelOf(first) }, { [second.side]: { $in: frontier }, ...labelOf(second) }],
     ...CHOSEN_VERSION_ROWS,
+    ...period,
   };
 }
 
@@ -177,8 +187,10 @@ export function resolveNarrowing(spaceId: string, narrowing: TraverseNarrowing |
   const clauses: EdgeClause[] = (['from', 'to'] as const)
     .filter(s => bySide.has(s))
     .map(s => { const held = bySide.get(s); return { side: s, labels: held ? [...held] : null }; });
-  const key = JSON.stringify([clauses, [...answerAs]]);
-  const resolved: ResolvedNarrowing = Object.freeze({ spaceId, clauses: Object.freeze(clauses), answerAs, key });
+  // Absent: now (D-85). A door names it once per call, so this default is only an in-process caller's.
+  const at: ValidityAt | null = narrowing?.at === undefined ? walkDefaultMoment() : narrowing.at;
+  const key = JSON.stringify([clauses, [...answerAs], at]);
+  const resolved: ResolvedNarrowing = Object.freeze({ spaceId, clauses: Object.freeze(clauses), answerAs, at, key });
   made.add(resolved);
   return resolved;
 }
