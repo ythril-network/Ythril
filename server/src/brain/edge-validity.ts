@@ -67,6 +67,41 @@ export function normalisedPeriod<T extends { validFrom?: unknown; validUntil?: u
   return out as T;
 }
 
+/** A period's two bounds, each in the stored form or absent. */
+export interface EdgePeriod { validFrom?: string; validUntil?: string }
+
+/** The bounds `from` states, as written, with no key for one it does not: how a door's options hand the period to the planner input. */
+export function periodOf(from: { validFrom?: string; validUntil?: string } | undefined): EdgePeriod {
+  return {
+    ...(from?.validFrom !== undefined ? { validFrom: from.validFrom } : {}),
+    ...(from?.validUntil !== undefined ? { validUntil: from.validUntil } : {}),
+  };
+}
+
+/**
+ * The period a PATCH of a stored edge (`updateEdgeById`) leaves, written into the patch's `$set`: each bound the patch states, normalised, over the
+ * stored one; a bound the patch removes (in `$unset`, put there by `deleteFields`) is absent and never set. The period left is refused naming both
+ * when it holds for no instant, so a `validUntil` before the stored `validFrom` writes nothing. Returns the bounds the patch stated and kept, in the
+ * stored form: what the answer carries over the stored edge. Throws a {@link RequestRefusal} as {@link normalisedPeriod} does.
+ *
+ * Here rather than in the patch writer so the stated-over-stored rule, the removal and the order check cannot be taken apart there.
+ */
+export function patchPeriod(
+  stored: EdgePeriod, stated: { validFrom?: unknown; validUntil?: unknown }, $set: Record<string, unknown>, $unset: Record<string, unknown>,
+): EdgePeriod {
+  const said = normalisedPeriod({ validFrom: stated.validFrom, validUntil: stated.validUntil }) as EdgePeriod;
+  const left: EdgePeriod = {};
+  const kept: EdgePeriod = {};
+  for (const field of EDGE_PERIOD_FIELDS) {
+    if (field in $unset) { delete $set[field]; continue; }
+    const value = said[field] ?? stored[field];
+    if (value !== undefined) left[field] = value;
+    if (said[field] !== undefined) { $set[field] = said[field]; kept[field] = said[field]; }
+  }
+  refusePeriodOutOfOrder(left.validFrom, left.validUntil);
+  return kept;
+}
+
 /**
  * The refusal a body's period earns on its own (each stated bound an instant, the two in order), or `null`: what the shape table asks of every
  * door's body, before anything is read. A bound the stored edge holds is judged by the writer ({@link refusePeriodOutOfOrder}).

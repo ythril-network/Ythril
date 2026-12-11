@@ -12,7 +12,7 @@ import { requireSpaceAuth, denyReadOnly } from '../../auth/middleware.js';
 import { applyJudgment } from './_judged-write.js';
 import { answerUnknownWriteFields, atLeastOneFieldRefusal, carriesAnyAcceptedField } from '../../contract/write-accepts.js';
 import { globalRateLimit } from '../../rate-limit/middleware.js';
-import { deleteEdge, upsertEdge, getEdgeById, updateEdgeById, type EdgeUpdates } from '../../brain/edges.js';
+import { deleteEdge, upsertEdge, getEdgeById, updateEdgeById } from '../../brain/edges.js';
 import { edgeIdentityTakenAnswer } from '../../brain/edge-rekey.js';
 import { relabelSentAs, type NormalisedFrom } from '../../brain/write-plan/edge-declared-form.js';
 import { readMetaForWrite } from '../../spaces/schema-stamp.js';
@@ -204,7 +204,7 @@ edgesRouter.patch('/spaces/:spaceId/edges/:id', globalRateLimit, requireSpaceAut
   const shapeErr = shapeError('edge', req.body);
   if (shapeErr) { res.status(400).json({ error: shapeErr }); return; }
   const dfPaths: string[] | undefined = Array.isArray(deleteFields) && deleteFields.length > 0 ? deleteFields : undefined;
-  const updates: EdgeUpdates = {};
+  const updates: Parameters<typeof updateEdgeById>[2] = {};
   // Q-877: as sent (the shape table above refused a bound that is no instant); the writer normalises it and judges it against the stored period.
   if (validFrom !== undefined) updates.validFrom = validFrom as string;
   if (validUntil !== undefined) updates.validUntil = validUntil as string;
