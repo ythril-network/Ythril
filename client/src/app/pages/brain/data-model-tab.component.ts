@@ -234,9 +234,9 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
    */
   private readonly store = inject(BrainStore, { optional: true });
   protected readonly meta = computed(() => { const m = this.store?.spaceMeta() ?? null; return m && m.spaceId === this.spaceId() ? m : null; });
-  /** The left panel starts as a rail on a window too narrow for it beside a roomy scene (design 9.5); the reader opens it with its chevron. */
-  /** The polite live region's sentence: the last selection or step through the hits (design 9.3). */
+  /** The polite live region's sentence: the selection now (design 9.3), emptied when the selection ends so the same one chosen again is said again. */
   protected readonly live = signal('');
+  /** The left panel starts as a rail on a window too narrow for it beside a roomy scene (design 9.5); the reader opens it with its chevron. */
   protected readonly leftCollapsed = signal(window.innerWidth < LEFT_OPEN_FROM);
   protected readonly rightCollapsed = signal(false);
   private readonly cdr = inject(ChangeDetectorRef);
@@ -302,19 +302,21 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     };
     this.state.update((s) => viewStep(s, event, ctx));
     const after = this.state().selection;
-    this.speak(event, before, after);
+    this.speak(before, after);
     if (before && !after) this.leaveRightPanel(before);
     if (!before && after && !this.rightCollapsed() && tooNarrowForBoth()) this.leftCollapsed.set(true);
   }
 
   /**
-   * What the live region says after a step (design 9.3): a new selection by its name and its relationships. Nothing else changes it, so it is
+   * What the live region says after a step (design 9.3): a new selection by its name and its relationships, and nothing once the selection ends
+   * (a region that kept the sentence would not change when the same item is chosen again, and a screen reader says only a change). It is
    * empty until the first selection. A step through the search's hits is NOT said here: the search's count is a status on both tabs and says
    * "hit n of m" itself, and saying it here too made a screen reader say every step twice.
    */
-  private speak(_event: ViewEvent, before: Selection | null, after: Selection | null): void {
+  private speak(before: Selection | null, after: Selection | null): void {
     const m = this.model();
-    if (after && m && !sameSelection(before, after)) {
+    if (!after) this.live.set('');
+    else if (m && !sameSelection(before, after)) {
       this.live.set(selectionSentence(after, m, (key, params) => {
         const p = (params ?? {}) as Record<string, unknown>, count = p['count'];
         return typeof count === 'number' ? this.livePlural(key, count, p) : this.say(key, p);

@@ -1045,6 +1045,20 @@ describe('the Data model tab from the keyboard and a screen reader (Q-1059)', ()
     }
   });
 
+  it('selecting the same item again after leaving it is said again: the region is emptied when the selection ends', () => {
+    const fixture = mount(yflowsErModel(), {}, undefined, WORDS), el = fixture.nativeElement as HTMLElement;
+    const first = (): string => { pick(fixture, el, 'Phase'); return said(el); };
+    const sentence = first();
+    expect(sentence, 'premise: the first selection is said').toContain('Phase selected');
+    const box = cardOf(el, 'Phase');
+    box.focus();
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    fixture.detectChanges();
+    expect(el.querySelector('app-details-panel'), 'premise: Escape ended the selection').toBeNull();
+    expect(said(el), 'the region still holds the sentence of a selection that ended').toBe('');
+    expect(first(), 'the second selection of the same box is not said').toBe(sentence);
+  });
+
   /**
    * Each step through the search's hits is said ONCE: by the search's count, a status on both tabs. The live region repeating it made a
    * screen reader say every step twice (bundle-431 lead review), so the region stays on the selection.
