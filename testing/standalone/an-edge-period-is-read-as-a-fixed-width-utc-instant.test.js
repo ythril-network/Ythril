@@ -124,12 +124,15 @@ describe('an edge period is normalised and refused by edge-validity.ts (Q-877)',
   });
 
   it('validFrom at or after validUntil is refused naming both, after both are normalised', () => {
-    for (const [from, until] of [['2024', '2023'], ['2023-06', '2023-06-01'], ['2023-06-01T00:00:00Z', '2023-06-01T02:00:00+02:00']]) {
+    // '2023-06-02' to '2023-06-01': the end read as an end is 2023-06-02, the start, so the period is empty (a date-only end is the day AFTER it).
+    for (const [from, until] of [['2024', '2023'], ['2023-06-02', '2023-06-01'], ['2023-06-01T00:00:00Z', '2023-06-01T02:00:00+02:00']]) {
       assert.throws(() => normalisedPeriod({ validFrom: from, validUntil: until }),
         (err) => err instanceof RequestRefusal && err.message.includes('`validFrom`') && err.message.includes('`validUntil`'),
         `${from} .. ${until} was not refused naming both`);
     }
-    // "2023" to "2023" is the whole of 2023: [2023-01-01, 2024-01-01).
+    // "2023" to "2023" is the whole of 2023: [2023-01-01, 2024-01-01); "2023-06" to "2023-06-01" is the first of June.
+    assert.deepEqual(normalisedPeriod({ validFrom: '2023-06', validUntil: '2023-06-01' }),
+      { validFrom: '2023-06-01T00:00:00.000Z', validUntil: '2023-06-02T00:00:00.000Z' });
     assert.deepEqual(normalisedPeriod({ validFrom: '2023', validUntil: '2023' }),
       { validFrom: '2023-01-01T00:00:00.000Z', validUntil: '2024-01-01T00:00:00.000Z' });
     assert.equal(periodOrderError('2023-01-01T00:00:00.000Z', undefined), null);
