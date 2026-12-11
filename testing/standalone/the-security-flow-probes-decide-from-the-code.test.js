@@ -30,7 +30,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { testChildEnv } from '../_shared/test-child-env.mjs';
 import { REPO_ROOT, SERVER_CODE_ROOTS } from './_sources.mjs';
-import { moduleIndex } from './_call-graph.mjs';
+import { moduleIndex, reachableFrom, toolHandlerRoot } from './_call-graph.mjs';
 import { ITERATES_IN_HANDLER, actPricedTools } from './_act-priced-tools.mjs';
 import { bodyOf } from './_structural-window.mjs';
 import { routesWithChains, guardFacts, limiterNames, chainFacts, serverSources, middlewareText, dispatchesThroughCallTool } from '../../tools/flow-checks/_route-chains.mjs';
@@ -300,10 +300,12 @@ describe('check-i-privacy-no-cross-space-leak', () => {
     assert.ok(t, 'no tool that takes a space is priced by an act alone');
     const { filter, in: file } = ITERATES_IN_HANDLER[t.name];
     assert.ok(actPricedTools(index, { [t.name]: { filter, in: file } }).has(t.name), 'the real act is not reached');
-    // The same tool named against an act its handler does not call (the first other act of the table): the table's word is not enough.
-    // Not `visibleNetworks`: the conflict queue's views name a conflict's network through it (Q-84), so a conflict tool's handler reaches it by design.
-    const other = Object.values(ITERATES_IN_HANDLER).find((a) => a.filter !== filter && a.in !== file && a.filter !== 'visibleNetworks');
-    assert.ok(other, 'the table names one act only');
+    // The same tool named against an act its handler does not call: the table's word is not enough. The act is one the call graph shows
+    // the handler does not reach, never one picked by name: a handler gains calls (the conflict views reach `visibleNetworks`, Q-84), and a
+    // name excluded today is the next one to break this.
+    const reached = reachableFrom(index, [toolHandlerRoot(index, t.name)], { closures: true });
+    const other = Object.values(ITERATES_IN_HANDLER).find((a) => !reached.has(`${a.in}:${a.filter}`));
+    assert.ok(other, `the handler of ${t.name} reaches every act of the table, so none is left to name against it`);
     assert.equal(actPricedTools(index, { [t.name]: other }).size, 0);
   });
 
