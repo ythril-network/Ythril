@@ -72,6 +72,18 @@ export default defineConfig({
      */
     pool: 'threads',
     /**
+     * Node's own web-storage global switched off in the test workers.
+     *
+     * Node 26 defines a global `localStorage`. Without `--localstorage-file` it is unusable (it warns "localStorage is not
+     * available because --localstorage-file was not provided" and reads undefined), and Vitest's jsdom environment does not
+     * overwrite a global that already exists, so it shadowed the test DOM's: on Node 26.15 21 spec files (191 tests) failed
+     * with "Cannot read properties of undefined (reading 'setItem')" and 20 s timeouts. `node --help` names the switch
+     * (`--no-experimental-webstorage`); with it Node defines neither storage and jsdom's are installed. The worker threads
+     * take it through `execArgv`, so the npm script and CI (`npm run test --workspace=client`) get it from this one place.
+     * `src/test-environment.spec.ts` fails if a worker ever sees Node's global again.
+     */
+    poolOptions: { threads: { execArgv: ['--no-experimental-webstorage'] } },
+    /**
      * A ceiling on worker threads, because the default is one per core less one — 15 on a 16-core dev machine.
      *
      * Each thread compiles Angular components and renders them into its own jsdom, and under `npm run preflight`
