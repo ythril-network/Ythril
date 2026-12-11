@@ -262,7 +262,7 @@ know is shown as it is or ignored, never read as a failure.
 When an older copy could not be handled (its deletion or move failed), the answer is still `200`, with a status of its own:
 
 ```json
-{ "status": "partial", "olderFailed": [{ "path": "docs/file.conflict-peer-2026-12-01.md", "error": "...", "code": "file_system_fault", "status": 500 }] }
+{ "status": "partial", "olderFailed": [{ "path": "docs/file.conflict-peer-2026-12-01.md", "error": "...", "status": 500 }] }
 ```
 
 The newest copy and every other older copy were handled; the row stays open with only the copies named in `olderFailed`.

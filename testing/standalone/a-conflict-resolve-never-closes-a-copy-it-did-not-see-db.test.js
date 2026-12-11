@@ -33,6 +33,7 @@ import { createHash } from 'node:crypto';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { openFileActDoors } from './_file-act-doors.mjs';
+import { escapeRegExp } from '../../scripts/_shared/escape-regexp.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 const S = 'resolveseen';
@@ -128,7 +129,7 @@ describe('a conflict resolve never closes a copy it did not see (real MongoDB)',
       assert.deepEqual({ status: answer.status, kind: answer.body?.status, failed: (answer.body?.olderFailed ?? []).map(f => f.path) },
         { status: 200, kind: 'partial', failed: ['doc.conflict-1.txt'] }, `a failed older copy was not answered partial: ${JSON.stringify(answer.body)}`);
       assert.equal(typeof answer.body.olderFailed[0].error, 'string', 'a failed copy carries no sentence');
-      assert.doesNotMatch(answer.body.olderFailed[0].error, new RegExp(acts.rootOf(S).replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')), 'the sentence names the server\'s data path');
+      assert.doesNotMatch(answer.body.olderFailed[0].error, new RegExp(escapeRegExp(acts.rootOf(S))), 'the sentence names the server\'s data path');
       assert.deepEqual({ open: await openPaths(), two: onDisk('doc.conflict-2.txt'), three: onDisk('doc.conflict-3.txt') },
         { open: ['doc.conflict-1.txt'], two: false, three: false }, 'the record does not keep only the failed copy');
     });
