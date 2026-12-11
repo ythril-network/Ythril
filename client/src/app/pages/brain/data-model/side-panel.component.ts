@@ -6,6 +6,7 @@
  *   the body is removed, so it names nothing); its label stays one label while it toggles.
  * - Collapsed, the body is gone and the rail shows the heading written vertically beside the chevron.
  * - Open, the body scrolls alone under a sticky heading (design 9.8); the panel's width is the tab's to set (264 px left, 330 px right).
+ * - Below 600 px (`PHONE_QUERY`, Q-1060) the rail is a full-width bar instead: 44 px high, a 44 px chevron, the heading written across.
  *
  * ## What it prevents
  *
@@ -14,6 +15,7 @@
  */
 import { ChangeDetectionStrategy, Component, computed, input, linkedSignal, output } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
+import { PHONE_QUERY } from './phone';
 
 /** The ids of each shell's heading and body, one pair per panel on the page. */
 let nextId = 0;
@@ -47,6 +49,22 @@ let nextId = 0;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: calc(100% - 40px); }
     :host([data-side='left']) .side-rail-heading { transform: rotate(180deg); }
     @media (forced-colors: active) { .side-chevron { border-color: ButtonText; } }
+    /*
+     * a phone (Q-1060, vet C2): the panel stands full width under the drawing; folded, it is a bar 44 px high with a 44 px chevron and its
+     * heading written across, not a rail; open, its body flows in the page, which scrolls, rather than taking a share of a height it has none of
+     */
+    @media ${PHONE_QUERY} {
+      :host, :host(.collapsed) { flex: none; width: auto; }
+      :host(.collapsed) .side-head { flex-direction: row; justify-content: space-between; align-items: center; height: 44px; padding: 0 0 0 12px;
+        border-bottom: 1px solid var(--border); }
+      .side-rail-heading { writing-mode: horizontal-tb; margin: 0; max-height: none; }
+      :host([data-side='left']) .side-rail-heading { transform: none; }
+      .side-head { align-items: center; padding: 0 0 0 12px; }
+      .side-chevron { width: 44px; height: 44px; border-width: 0 0 0 1px; border-radius: 0; }
+      .side-chevron > span { display: inline-block; transform: rotate(90deg); }
+      :host([data-side='right']) .side-chevron > span { transform: rotate(-90deg); }
+      .side-body { flex: none; overflow: visible; }
+    }
   `],
   template: `
     <aside [attr.aria-labelledby]="headingId">
