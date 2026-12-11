@@ -16,8 +16,13 @@
  *
  * ## How it is observed
  *
- * By the store's own profiler on the harness database: every operation on the collection while one `lexicalSearch` runs, and its
- * `docsExamined`. The bound is written from C and the seed, never read from the code's own plan.
+ * By the driver's own record of what the search sent (`commandStarted`: every command on the collection while one `lexicalSearch`
+ * runs), and the store's `explain` of each of those commands for the documents it examines. The bound is written from C and the seed,
+ * never read from the code's own plan.
+ *
+ * Not the profiler: on CI it wrote no entry for whole windows while the search ran and answered (main run 48497440770 held two of a
+ * search's three word counts after 5 s; full run 48833951906 held none of case 2's in three tries of 5 s, and none of case 5's first
+ * try), so a case failed for what the store did not write down. A command the driver sent is in the record before the search settles.
  *
  * ## Seen red
  *
@@ -30,7 +35,6 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
-import { waitFor } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const SUITE = 'lexical_df';
@@ -40,45 +44,50 @@ const N = 40_000;
 
 let mongo, lex, C;
 
+/** The window `sentDuring` holds open: the collection watched and the commands sent on it; null outside one. */
+let watch = null;
+
+/** Fields the driver adds to a command for its session and routing; `explain` refuses them inside the command it explains. */
+const DRIVER_FIELDS = new Set(['lsid', 'txnNumber', 'readConcern', 'writeConcern', 'apiVersion', 'apiStrict', 'apiDeprecationErrors']);
+
+/** The documents the store examines for `command`, from its own `explain`; throws when the plan names none, never answers 0. */
+async function docsExaminedBy(command) {
+  const inner = Object.fromEntries(Object.entries(command).filter(([k]) => !k.startsWith('$') && !DRIVER_FIELDS.has(k)));
+  const plan = await mongo.getDb().command({ explain: inner, verbosity: 'executionStats' });
+  // A pipeline the store runs whole carries its stats at the top; one it splits carries them on its first stage's cursor.
+  const stats = plan.executionStats ?? plan.stages?.[0]?.$cursor?.executionStats;
+  if (!Number.isInteger(stats?.totalDocsExamined)) throw new Error(`the explain of ${JSON.stringify(inner)} names no totalDocsExamined`);
+  return stats.totalDocsExamined;
+}
+
 /**
- * Every profiled operation on `coll` while `fn` runs: `{ op, docsExamined, isCount }`. The profiler writes an operation's entry as the
- * operation ends, so the read waits until `settled(ops)` says the search's last operation is in.
- *
- * A profile that never settles is measured again, up to `tries` times, each try with its own `since` and its own `ops`, so no answer mixes
- * two runs' operations: main run 48497440770 held two of a search's three word counts after 5 s, while the search sends all three
- * (`lexical-search.ts`, `Promise.all`) and keeps no cache, so an entry the profiler did not write cost the run, not the search (cause
- * unproven). `fn` is a read, so a second measurement is the same measurement; a search that really sends fewer operations fails every try,
- * and the last try's message names what its profile held.
+ * Every command `fn` sends on `coll`, in the order sent: `{ command, docsExamined, isCount }`. A frequency probe is a counting command
+ * that carries a `$text` query; `estimatedDocumentCount` reads metadata, is none, and examines no document.
  */
-async function profiledDuring(coll, fn, settled, tries = 3) {
-  for (let attempt = 1; ; attempt++) {
-    const since = new Date();
-    const value = await fn();
-    let ops = [];
-    try {
-      await waitFor(async () => {
-        ops = (await mongo.getDb().collection('system.profile')
-          .find({ ns: `${mongo.getDb().databaseName}.${coll}`, ts: { $gte: since } }).toArray())
-          .map(o => ({ op: o.op, docsExamined: o.docsExamined ?? 0,
-            // A frequency probe is a counting command that carries a `$text` query; `estimatedDocumentCount` reads metadata and is none.
-            isCount: o.op === 'command' && JSON.stringify(o.command ?? {}).includes('"$text"') }));
-        return settled(ops);
-      }, 5_000, 20, () => `the profile of ${coll} holds ${JSON.stringify(ops)}, not the search's last operation (try ${attempt} of ${tries})`);
-      return { value, ops };
-    } catch (err) {
-      if (attempt >= tries) throw err;
-    }
+async function sentDuring(coll, fn) {
+  const commands = [];
+  watch = { coll, commands };
+  let value;
+  try { value = await fn(); } finally { watch = null; }
+  const ops = [];
+  for (const { name, command } of commands) {
+    const carriesText = JSON.stringify(command).includes('"$text"');
+    ops.push({ command: name, isCount: name !== 'find' && carriesText, docsExamined: carriesText ? await docsExaminedBy(command) : 0 });
   }
+  return { value, ops };
 }
 /** The search sent its `$text` find. */
-const findIn = (ops) => ops.some(o => o.op === 'query');
-/** The search counted `n` words. */
-const countsIn = (n) => (ops) => ops.filter(o => o.isCount).length >= n;
+const findIn = (ops) => ops.some(o => o.command === 'find');
 
 describe('a common token does not cost the space', { skip }, () => {
   before(async () => {
-    mongo = await openTestMongo(SUITE);
-    lex = await import('../../server/dist/brain/lexical-search.js');
+    mongo = await openTestMongo(SUITE, { query: '&monitorCommands=true' });
+    mongo.getMongo().on('commandStarted', (ev) => {
+      if (watch && ev.databaseName === mongo.getDb().databaseName && ev.command?.[ev.commandName] === watch.coll) {
+        watch.commands.push({ name: ev.commandName, command: ev.command });
+      }
+    });
+    lex =await import('../../server/dist/brain/lexical-search.js');
     C = lex.LEXICAL_TERM_DF_CEILING;
     const big = mongo.col(`${BIG}_entities`);
     // "keptword" sits in C - 1 records and "droppedword" in C (read from the module, so the threshold is the shipped one; until it
@@ -96,11 +105,9 @@ describe('a common token does not cost the space', { skip }, () => {
     const small = mongo.col(`${SMALL}_entities`);
     await small.insertMany(Array.from({ length: 30 }, (_, n) => ({ _id: `s${n}`, spaceId: SMALL, matchedText: `small record ${n} widget` })));
     await small.createIndex({ matchedText: 'text' }, { name: 'lexical_text' });
-    await mongo.getDb().command({ profile: 2 });
   });
 
   after(async () => {
-    try { await mongo?.getDb().command({ profile: 0 }); } catch { /* the database goes with the harness */ }
     await closeTestMongo();
   });
 
@@ -109,7 +116,8 @@ describe('a common token does not cost the space', { skip }, () => {
   });
 
   it('a rare identifier beside common words: same top hit, at most C per word plus the kept matches examined', async () => {
-    const { value, ops } = await profiledDuring(`${BIG}_entities`, () => lex.lexicalSearch(BIG, 'entity', 'NMK-1234 widget', 20), findIn);
+    const { value, ops } = await sentDuring(`${BIG}_entities`, () => lex.lexicalSearch(BIG, 'entity', 'NMK-1234 widget', 20));
+    assert.ok(findIn(ops), `the search sent no $text find: ${JSON.stringify(ops)}`);
     assert.equal(value[0]?._id, 'e001234', `the top hit is ${value[0]?._id}: dropping the common words lost the record the identifier names`);
     const examined = ops.reduce((n, o) => n + o.docsExamined, 0);
     const words = 3; // nmk, 1234, widget
@@ -126,14 +134,16 @@ describe('a common token does not cost the space', { skip }, () => {
   });
 
   it('a query of only common words answers [] (the vector order stands), never an error', async () => {
-    const { value, ops } = await profiledDuring(`${BIG}_entities`, () => lex.lexicalSearch(BIG, 'entity', 'catalogue widget part', 20), countsIn(3));
+    const { value, ops } = await sentDuring(`${BIG}_entities`, () => lex.lexicalSearch(BIG, 'entity', 'catalogue widget part', 20));
+    assert.equal(ops.filter(o => o.isCount).length, 3, `the search counted ${JSON.stringify(ops)}, not each of its three words`);
     assert.deepEqual(value, [], 'a query of common words ranked records by words every record holds');
     const examined = ops.reduce((n, o) => n + o.docsExamined, 0);
     assert.ok(examined <= (Number.isInteger(C) ? C : 0) * 3, `${examined} documents examined to learn every word is common`);
   });
 
   it('a collection under the ceiling is searched as before, with no count sent first', async () => {
-    const { value, ops } = await profiledDuring(`${SMALL}_entities`, () => lex.lexicalSearch(SMALL, 'entity', 'widget record 7', 20), findIn);
+    const { value, ops } = await sentDuring(`${SMALL}_entities`, () => lex.lexicalSearch(SMALL, 'entity', 'widget record 7', 20));
+    assert.ok(findIn(ops), `the search sent no $text find: ${JSON.stringify(ops)}`);
     assert.equal(value[0]?._id, 's7');
     assert.deepEqual(ops.filter(o => o.isCount), [], 'a small collection paid for a frequency probe');
   });
