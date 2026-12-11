@@ -222,12 +222,18 @@ const recordedRows = (r: AcceptedFamily): SchemaViolation[] => boundedRows(r.rec
  * answered — a document its wire schema refuses is a `400` in the route's own words (`Invalid <kind> document`), as
  * it always was, and the schema is the shared step's (`sync/arrival-shape.ts`), not a parse of the route's own.
  */
+/** The network a push names (`?networkId=`), as `pushAllowed` admitted the request over it; checked against this instance's config where it is recorded. */
+const networkOf = (req: Request): string | undefined => {
+  const named = (req.query as Record<string, unknown>)['networkId'];
+  return typeof named === 'string' && named !== '' ? named : undefined;
+};
+
 async function acceptOne(req: Request, res: Response, key: PushKey, kind: string): Promise<{ r: AcceptedFamily; doc: Record<string, unknown> } | null> {
   const { spaceId } = req.query as Record<string, string>;
   // Its references are checked once it has landed (bundle-30 I8), with every family the sender pushes after this one
   // still to come — and the answer does not wait for the check (bundle-30 I13, `LinkageCheck.start`).
   const linkage = new LinkageCheck(spaceId, pusherOf(req) ?? 'unknown');
-  const r = (await acceptArrivingPage(spaceId, { [key]: [req.body] }, { door: 'push', deliveredBy: pusherOf(req), linkage }))[key];
+  const r = (await acceptArrivingPage(spaceId, { [key]: [req.body] }, { door: 'push', deliveredBy: pusherOf(req), linkage, networkId: networkOf(req) }))[key];
   linkage.start({ stillToCome: familiesAfter([key]) });
   if (r.invalid[0]) { res.status(400).json({ error: `Invalid ${kind} document` }); return null; }
   return { r, doc: r.docs[0] ?? {} };
@@ -387,7 +393,7 @@ syncDocsRouter.post('/batch-upsert', syncRateLimit, requireAuth, denyReadOnly, a
     // family per request, so a target in a family it pushes AFTER this request's is still to come (bundle-30 I13). The
     // answer does not wait for the check: this door's bound promises a stalled push a 503 before the sender gives up.
     const linkage = new LinkageCheck(spaceId, pusherOf(req) ?? 'unknown');
-    const out = await acceptArrivingPage(spaceId, page, { door: 'push', deliveredBy: pusherOf(req), linkage });
+    const out = await acceptArrivingPage(spaceId, page, { door: 'push', deliveredBy: pusherOf(req), linkage, networkId: networkOf(req) });
     // The target families the sender says stopped early earlier in its cycle (bundle-39 D4, Q-334): still to come too. An untrusted peer's field, read by
     // the one parser, which drops anything that is not a target family's key; this request's check is all it can leave unjudged.
     const incomplete = parseIncompleteFamilies((req.body as { incomplete?: unknown } | undefined)?.incomplete);

@@ -108,7 +108,7 @@ const OVER_QUOTA_STATUS = 507;
  */
 async function answeredPeerCopy(
   res: Response, spaceId: string, filePath: string, sha256: string, from: { instanceId: string; instanceLabel: string },
-  writeCopy: (copy: string, abs: string) => Promise<void>,
+  writeCopy: (copy: string, abs: string) => Promise<void>, bytes: { size: number; networkId: string | undefined },
 ): Promise<boolean> {
   const { key } = fileKeyOf(spaceId, filePath);
   const { action, sameBytes } = await decidePeerCopy(spaceId, key, sha256, from.instanceId);
@@ -120,10 +120,15 @@ async function answeredPeerCopy(
   }
   const copy = conflictCopyPath(key, from.instanceLabel, new Date());
   await writeCopy(copy, await resolveSafePathChecked(spaceId, copy));
-  await recordFileConflict(spaceId, key, copy, { instanceId: from.instanceId, label: from.instanceLabel });
+  // The network is the sender's word: the writer records it only where this instance's config says it carries the space with the sender (Q-84).
+  await recordFileConflict(spaceId, key, copy, { instanceId: from.instanceId, label: from.instanceLabel }, { networkId: bytes.networkId, size: bytes.size, sha256 });
   res.status(PEER_COPY_DECIDED_STATUS).json({ path: filePath, sha256, conflict: { path: copy } });
   return true;
 }
+
+/** The network a pushing peer says its upload goes over (`?networkId=`), or undefined: a claim, which the conflict writer checks. */
+const senderNetworkOf = (req: Request): string | undefined =>
+  (typeof req.query?.['networkId'] === 'string' && req.query['networkId'] !== '' ? req.query['networkId'] : undefined);
 
 /**
  * Attach the upload route to the file-store router.
@@ -282,7 +287,7 @@ export function registerUploadRoute(router: Router): void {
               const answered = await answeredPeerCopy(res, targetSpace, filePath, incoming, arrivedFrom, async (copy, abs) => {
                 await assertDestinationReachable(targetSpace, copy);
                 await assembleChunks(targetSpace, filePath, range.total, abs, expectedSha256);
-              });
+              }, { size: range.total, networkId: senderNetworkOf(req) });
               if (answered) { await discardStagedChunks(targetSpace, filePath, range.total).catch(() => undefined); return; }
             }
             // With a promised hash the assembly is verified BEFORE anything is staged (`stageAssembledChunks`): bytes that are not the file
@@ -399,7 +404,7 @@ export function registerUploadRoute(router: Router): void {
             await assertDestinationReachable(targetSpace, copy);
             await checkQuota('files', decoded!.length);
             await admitSpaceWrite(targetSpace, 'files', () => writeStored(abs, decoded!));
-          })) return;
+          }, { size: decoded!.length, networkId: senderNetworkOf(req) })) return;
         // Quota, bytes, metadata, the processing queue and the webhook — one sequence for every door
         // (files/store-file.ts). A metadata write that fails is no longer swallowed into a 2xx.
         let stored;

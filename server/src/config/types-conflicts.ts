@@ -8,16 +8,42 @@
  */
 import type { AuthorRef } from './types.js';
 
+/** One copy a peer sent of a file, older than the record's newest: its path, when it arrived, and its bytes' size and hash when known. */
+export interface ConflictCopy {
+  path: string;
+  detectedAt: string;     // ISO8601
+  /** Absent on a copy recorded before copies carried their facts (read once and written back on `get`). */
+  size?: number;
+  sha256?: string;
+}
+
+/**
+ * A peer's copies of ONE file (bundle-423, Q-83): one record per (space, original path, peer), under `fileConflictIdFor`
+ * (`sync/metadata-conflict.ts`). The top-level copy fields are the NEWEST copy; `olderCopies` holds the ones it replaced, newest first,
+ * bounded at `MAX_OLDER_COPIES`. The number of copies is `1 + olderCopies.length`, derived on read, never stored.
+ */
 export interface ConflictDoc {
   _id: string;
   spaceId: string;
   /** Absent on every row written before metadata conflicts existed: a conflict is a COPY of a file unless it says `'metadata'` (`MetadataConflictDoc`). */
   kind?: 'copy';
   originalPath: string;   // relative path of the local file (version kept)
-  conflictPath: string;   // relative path of the conflict copy (incoming version renamed)
+  conflictPath: string;   // relative path of the newest conflict copy (incoming version renamed)
   peerInstanceId: string;
   peerInstanceLabel: string;
-  detectedAt: string;     // ISO8601
+  detectedAt: string;     // ISO8601, of the newest copy
+  /** The newest copy's plaintext size and sha256, as the door that stored it knew them. Absent on a record written before (Q-85). */
+  size?: number;
+  sha256?: string;
+  /** The copies the newest replaced, newest first. Absent on a record written before (read as none). */
+  olderCopies?: ConflictCopy[];
+  /** The configured network the newest copy came through (Q-84). Local state: never replicated, so neither the wire schema nor the hash sees it. */
+  networkId?: string;
+  /**
+   * Copies a resolution already tried to delete and could not (a partial answer): the next resolution only deletes them, whatever its
+   * action, so a retry never places a copy the user already chose to drop.
+   */
+  deleteOnlyPaths?: string[];
 }
 
 /**
@@ -52,6 +78,8 @@ export interface MetadataConflictDoc {
   peerInstanceId: string;
   peerInstanceLabel: string;
   detectedAt: string;     // ISO8601
+  /** The configured network that FIRST delivered this loss (Q-84): a re-delivery writes nothing. Local state, never replicated. */
+  networkId?: string;
 }
 
 /** Any record of a space's `conflicts` collection. */

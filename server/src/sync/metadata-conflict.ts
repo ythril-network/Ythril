@@ -24,6 +24,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { derivedV4Id } from '../util/derived-id.js';
 import { fileContentHash, FILE_HASH_PROJECTION } from '../brain/merkle.js';
 import type { LosingFileMetadata, MetadataConflictDoc } from '../config/types.js';
+import { carriedLocalId, localToRemote } from './space-map.js';
 
 /**
  * The fields of a metadata conflict a user can SEE and `keep-local` can APPLY: the ones the Conflicts page's table compares (its `METADATA_FIELDS`, which a test
@@ -57,6 +58,37 @@ export function metadataConflictIdFor(spaceId: string, fileId: string, seq: numb
   return derivedV4Id('ythril.meta-conflict', spaceId, fileId, String(seq), fileContentHash(row as Record<string, unknown>));
 }
 
+/**
+ * The id of the record of `peerInstanceId`'s copies of the file at `originalPath` (bundle-423, Q-83): one per (space, path, peer), so a later copy
+ * lands in the same record however often the peer sends one, and racing writers meet on one key instead of each inserting a row.
+ */
+export function fileConflictIdFor(spaceId: string, originalPath: string, peerInstanceId: string): string {
+  return derivedV4Id('ythril.file-conflict', spaceId, originalPath, peerInstanceId);
+}
+
+/** The configured networks that carry `spaceId` with the member `peerInstanceId`: the networks a conflict with that peer can be about. */
+export function carryingNetworks(spaceId: string, peerInstanceId: string): { id: string; label: string }[] {
+  return getConfig().networks
+    .filter(n => n.members.some(m => m.instanceId === peerInstanceId) && carriedLocalId(n, localToRemote(n, spaceId)) === spaceId)
+    .map(n => ({ id: n.id, label: n.label }));
+}
+
+/**
+ * The network a conflict records it came through (Q-84): `named` only when it is a configured network that carries the space with this
+ * peer, else the single network that does, else none.
+ *
+ * ## What it prevents
+ *
+ * The push door's `networkId` is the SENDER's word: recorded as sent, a peer could name a network it shares no space with, or one that does
+ * not exist, and the page would show it. A door that knows no network (or was told one that does not hold) answers what this instance's own
+ * configuration says, and two carrying networks are ambiguous, so none is named rather than one guessed.
+ */
+export function conflictNetworkFor(spaceId: string, peerInstanceId: string, named: string | undefined): string | undefined {
+  const carrying = carryingNetworks(spaceId, peerInstanceId);
+  if (named !== undefined && carrying.some(n => n.id === named)) return named;
+  return carrying.length === 1 ? carrying[0]!.id : undefined;
+}
+
 /** One displaced row: the file it was the row of, the version, what it said, and the row that displaces it (`by`). */
 export interface DisplacedMetadata {
   fileId: string;
@@ -71,15 +103,17 @@ export interface DisplacedMetadata {
  * that does not happen can take back exactly those. Throws when the store cannot take them: the replace is then not made (the caller does not reach it).
  */
 export async function recordMetadataConflicts(
-  spaceId: string, displaced: readonly DisplacedMetadata[], peer: { instanceId: string; label: string },
+  spaceId: string, displaced: readonly DisplacedMetadata[], peer: { instanceId: string; label: string }, networkId: string | undefined,
 ): Promise<string[]> {
   const worth = displaced.filter(d => differsInWhatIsShown(d.row, d.by));
   if (worth.length === 0) return [];
   const at = new Date().toISOString();
+  // The network that first delivered the loss: `$setOnInsert` below, so a re-delivery through another network changes nothing (D5).
+  const network = conflictNetworkFor(spaceId, peer.instanceId, networkId);
   const docs = worth.map((d): MetadataConflictDoc => ({
     _id: metadataConflictIdFor(spaceId, d.fileId, d.seq, d.row),
     spaceId, kind: 'metadata', originalPath: d.fileId, losing: losingMetadataOf(d.row), seq: d.seq,
-    peerInstanceId: peer.instanceId, peerInstanceLabel: peer.label, detectedAt: at,
+    peerInstanceId: peer.instanceId, peerInstanceLabel: peer.label, detectedAt: at, ...(network !== undefined ? { networkId: network } : {}),
   }));
   const written: string[] = [];
   // 1000 rows at a time: the rows of one accepted page, each a bounded description, tags and properties beside an id (`a-bounded-bulk-write-is-one-command`).
