@@ -68,7 +68,8 @@ interface Item { readonly id: string; readonly pick: Selection; readonly name: s
       background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm);
       box-shadow: 0 4px 12px rgb(0 0 0 / 0.25);
     }
-    .dl-words { flex: 2; min-width: 0; color: var(--text-secondary); font-size: 11.5px; }
+    /* a button keeps its text on one line by its own sheet, so the words say they wrap: an item's relationships end inside the overlay, not past it */
+    .dl-words { flex: 2; min-width: 0; color: var(--text-secondary); font-size: 11.5px; white-space: normal; overflow-wrap: anywhere; }
     @media (forced-colors: active) { .sr-only.sr-overlay { border-color: CanvasText; } }
   `],
   template: `
