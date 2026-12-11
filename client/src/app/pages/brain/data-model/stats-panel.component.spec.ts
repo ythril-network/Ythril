@@ -172,6 +172,16 @@ describe('the statistics panel (Q-1057)', () => {
       expect(text(last?.querySelector('.sp-date') ?? null)).toMatch(/^2026-12-0[89]$/);
     });
 
+    it('keeps a space between a label and its value, in the text a reader and a screen reader get (drive finding 4)', () => {
+      const el = mount(typeA, { status: 'ready', type: 'A', answer: READY_A });
+      for (const [cls, label, record] of [['sp-newest', 'newest', 'billing-api'], ['sp-last-changed', 'lastChanged', 'search-gateway']]) {
+        const line = el.querySelector<HTMLElement>(`.${cls}`)?.textContent ?? '';
+        expect(line, `${cls}: the label, the record and its date are glued`).toMatch(new RegExp(`stats\\.${label}\\s+${record}\\s+2026-`));
+      }
+      const repo = rows(el, 'sp-fields').find((r) => text(r).startsWith('repo'));
+      expect(repo?.querySelector('span')?.textContent, 'a field and its "not in the schema" mark are glued').toMatch(/^repo\s+\S/);
+    });
+
     it('lists the facts, chrono and files linking to it; each kind is a button that picks its box', () => {
       const el = mount(typeA, { status: 'ready', type: 'A', answer: READY_A });
       const fact = kindWordKey('fact'), chrono = kindWordKey('chrono'), file = kindWordKey('file');

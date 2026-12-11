@@ -165,7 +165,7 @@ interface FieldRow { name: string; declared: boolean | undefined; filled: number
                 <ul class="sp-fields">
                   @for (f of fields(); track f.name) {
                     <li>
-                      <span>{{ f.name }}@if (f.declared === false) { <span class="sp-mark">{{ 'brain.dataModel.notDeclared' | transloco }}</span> }</span>
+                      <span>{{ f.name }}@if (f.declared === false) { &ngsp;<span class="sp-mark">{{ 'brain.dataModel.notDeclared' | transloco }}</span> }</span>
                       &ngsp;<span class="sp-nums sp-fill">{{ num(f.filled) }} / {{ num(f.of) }}</span>
                       <span class="sp-bar" aria-hidden="true"><span [style.width.%]="f.of ? (f.filled / f.of) * 100 : 0"></span></span>
                     </li>
@@ -180,12 +180,12 @@ interface FieldRow { name: string; declared: boolean | undefined; filled: number
               @if (m.truncated?.fields; as cap) {
                 <p class="sp-fill-truncated">{{ 'brain.dataModel.stats.fieldsTruncated' | transloco: { fields: num(cap) } }}</p>
               }
-              <p class="sp-newest"><span class="sp-note">{{ 'brain.dataModel.stats.newest' | transloco }}</span>
-                @if (m.newest; as e) { <span class="sp-record">{{ e.name ?? e.id }}</span>@if (e.at) {<span class="sp-date">{{ dateOf(e.at) }}</span>} }
+              <p class="sp-newest"><span class="sp-note">{{ 'brain.dataModel.stats.newest' | transloco }}</span>&ngsp;
+                @if (m.newest; as e) { <span class="sp-record">{{ e.name ?? e.id }}</span>@if (e.at) {&ngsp;<span class="sp-date">{{ dateOf(e.at) }}</span>} }
                 @else { <span class="sp-record">{{ 'brain.dataModel.stats.none' | transloco }}</span> }
               </p>
-              <p class="sp-last-changed"><span class="sp-note">{{ 'brain.dataModel.stats.lastChanged' | transloco }}</span>
-                @if (m.lastChanged; as e) { <span class="sp-record">{{ e.name ?? e.id }}</span>@if (e.at) {<span class="sp-date">{{ dateOf(e.at) }}</span>} }
+              <p class="sp-last-changed"><span class="sp-note">{{ 'brain.dataModel.stats.lastChanged' | transloco }}</span>&ngsp;
+                @if (m.lastChanged; as e) { <span class="sp-record">{{ e.name ?? e.id }}</span>@if (e.at) {&ngsp;<span class="sp-date">{{ dateOf(e.at) }}</span>} }
                 @else { <span class="sp-record">{{ 'brain.dataModel.stats.none' | transloco }}</span> }
               </p>
             }
