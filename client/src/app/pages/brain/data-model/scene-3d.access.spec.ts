@@ -125,6 +125,19 @@ describe('the scene from the keyboard', () => {
     at(0, 'Shift+ArrowRight');
   });
 
+  it('Alt with a camera key is the browser\'s, as it is on a focused box: Alt and + zoom nothing, plain + does (Q-1109 review B2)', () => {
+    const { fixture, el } = mountScene();
+    const press = (init: KeyboardEventInit): void => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true, cancelable: true, ...init }));
+      fixture.detectChanges();
+    };
+    const zoom0 = camOf(el).zoom;
+    press({ altKey: true });
+    expect(camOf(el).zoom, 'Alt and + zoomed the camera').toBe(zoom0);
+    press({});
+    expect(camOf(el).zoom, 'premise: plain + zooms').toBeGreaterThan(zoom0);
+  });
+
   it('Enter or Space on a focused box selects it, Escape leaves it', () => {
     const { fixture, el } = mountScene();
     key(cardOf(el, PICK), 'Enter');

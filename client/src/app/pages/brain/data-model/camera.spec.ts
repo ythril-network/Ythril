@@ -263,6 +263,12 @@ describe('the camera stays inside its bounds', () => {
     expect({ ...inOut, zoom: STILL.zoom }, 'a zoom key moved more than the zoom').toEqual(STILL);
   });
 
+  it('a key that is only an inherited property of the zoom table zooms nothing: constructor, toString, __proto__ and hasOwnProperty are no zoom keys (Q-1109 review C4)', () => {
+    for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf']) {
+      expect(keyed(STILL, name, false), `${name} moved the camera`).toBeNull();
+    }
+  });
+
   it('Home takes the short way round: from anywhere, the target is reached in at most half a turn on each axis (check.mjs:593, Q-1109)', () => {
     const open: Camera = { ...STILL, turn: 30, tilt: 20 };
     for (const turn of [-1080, -725, -170, 0, 211, 400, 720, 1234]) {
