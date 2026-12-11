@@ -23,15 +23,17 @@
  * edge set grouped by `(fromType, label, toType)`, which needs every edge's endpoints resolved to their
  * types.
  *
- * Done with two COVERED index scans and an in-memory join, rather than a `$lookup` per edge:
+ * Done with two projected scans and an in-memory join, rather than a `$lookup` per edge:
  *
- *   - entities are read through `{ name: 1, type: 1 }`, which carries `_id` as every index does, so the
- *     id→type map comes off the index without touching a document;
- *   - edges are read through the unique identity index `{ from, to, label, fromKind, toKind }`
- *     (`spaces/edge-identity-index.ts`), which holds the three fields the grouping needs and the two kinds
- *     that say which collection each end lives in.
+ *   - entities are read as `{ type }` (with `_id`, which every row carries), so the id→type map is built from
+ *     two small fields and no document body is returned;
+ *   - edges are read as `{ from, to, label, fromKind, toKind }`, the fields of the unique identity index
+ *     (`spaces/edge-identity-index.ts`): the three the grouping needs and the two kinds that say which
+ *     collection each end lives in.
  *
- * Neither scan fetches a document body, and a `$lookup` per edge is avoided entirely. That matters
+ * Both scans keep the chosen rows only (`forkOf: null`, see `readErShape`), and `forkOf` is in neither index, so
+ * a scan is not served by the index alone: each row is read to apply that filter, and only the projected fields
+ * leave the server. A `$lookup` per edge is avoided entirely. That matters
  * because this feeds a page an operator is WAITING on: the trade documented in `perf-vs-accuracy` says
  * performance wins when someone is watching, and the honesty below is how the accuracy half is paid.
  *

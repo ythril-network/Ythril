@@ -505,6 +505,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   protected isHoverEnd(id: string): boolean { return this.hoverEnds().has(id); }
   protected isFocusedLine(l: DrawnLine): boolean {
     const s = this.applied;
+    // `applied` is no signal: reading `focus()` (which follows the selection) makes the template's call re-run when the selection changes
     this.focus();
     if (!s) return false;
     if (s.kind === 'pair') return s.key === l.key;

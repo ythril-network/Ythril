@@ -180,7 +180,9 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   /** The switches, the search and the selection, stepped only by `viewStep` (design 8.1). */
   protected readonly state = signal<ViewState>(INITIAL_VIEW);
   /** The scene without the switched-off kinds: what is drawn, searched and selectable. */
-  protected readonly shown = computed(() => { const s = this.whole(); return s ? shownScene(s, this.state().hidden) : null; });
+  protected readonly shown = computed(() => { const s = this.whole(); return s ? shownScene(s, this.hidden()) : null; });
+  /** The switched-off kinds alone: a query, a step or a pick makes a new view state but not a new set, so the shown scene is not rebuilt for them. */
+  private readonly hidden = computed(() => this.state().hidden);
   private readonly found = computed(() => {
     const s = this.shown(), { query, mode } = this.state();
     return s ? findInScene(s, query, mode, (n) => this.labelOf(n)) : { hits: [] };

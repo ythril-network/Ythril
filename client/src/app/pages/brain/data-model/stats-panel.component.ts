@@ -26,6 +26,8 @@ import { pageTranslator } from '../../../core/page-translator';
 import { isRecordKind, kindWordKey, type RecordKind } from '../../../core/graph-cloud/record-kinds';
 import { recordKindOf, recordKindOfBox } from './categories';
 import { KIND_KEYS, kindId, pairKeyOf, sceneModelOf, type KindKey, type SceneModel } from './er-scene-model';
+import { kindRowsOf, pairLinesOf } from './pair-rows';
+import { byCountThenName } from './scene-geometry';
 import { selectionName, type Selection } from './selection';
 import type { StatsState } from './type-stats-queue';
 
@@ -295,7 +297,7 @@ export class StatsPanelComponent {
   // ---- nothing selected
 
   protected readonly busiest = computed<TypeRow[]>(() => this.shownTypes().filter((t) => t.count > 0)
-    .sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).slice(0, BUSIEST));
+    .sort(byCountThenName((t) => t.name)).slice(0, BUSIEST));
   protected readonly empty = computed(() => this.shownTypes().filter((t) => t.count === 0).map((t) => t.name));
   protected readonly undeclared = computed<TypeRow[]>(() => this.shownTypes().filter((t) => !t.declared));
   /** The dangling edges by the kind of their missing end, a switched-off kind left out. */
@@ -368,24 +370,14 @@ export class StatsPanelComponent {
   /** The selected pair's relationships both ways, or for a kind's line its one link. */
   protected readonly pairRows = computed(() => {
     const s = this.selection();
-    if (s?.kind !== 'pair') return [];
-    const kindEnd = KIND_KEYS.find((k) => kindId(k) === s.a || kindId(k) === s.b);
-    if (kindEnd) {
-      const type = s.a === kindId(kindEnd) ? s.b : s.a;
-      const p = this.shown().pairs.find((x) => x.key === s.key);
-      return p ? [{ from: kindWordKey(recordKindOfBox(kindEnd)), fromKind: kindEnd as KindKey | null, label: null as string | null, to: type, count: p.count }] : [];
-    }
-    return this.model().relationships
-      .filter((r) => (r.from === s.a && r.to === s.b) || (r.from === s.b && r.to === s.a))
-      .map((r) => ({ from: r.from, fromKind: null as KindKey | null, label: r.label as string | null, to: r.to, count: r.count }));
+    return s?.kind === 'pair' ? pairLinesOf(this.model(), s) : [];
   });
 
   protected readonly kindRows = computed(() => {
     const s = this.selection();
     if (s?.kind !== 'record-kind') return [];
     const ids = this.shownIds();
-    return this.model().entityTypes.filter((t) => t.linkedFrom[s.key] > 0 && ids.has(t.type))
-      .map((t) => ({ name: t.type, count: t.linkedFrom[s.key] }));
+    return kindRowsOf(this.model(), s.key, (type) => ids.has(type));
   });
 
   // ---- helpers

@@ -28,6 +28,24 @@ import type { Selection } from './selection';
 /** A phrase and the other ends it counts: "7 relationships: Gate 4, Flow 2". */
 const withEnds = (phrase: string, ends: readonly string[]): string => (ends.length ? `${phrase}: ${ends.join(', ')}` : phrase);
 
+/**
+ * Each box's relationships by the other end: for every type or endpoint, the other end's name and the sum of their counts. A relationship of a
+ * box to itself is one entry, its own name. Built once per model, so an item reads its box's ends instead of scanning every relationship.
+ */
+function relationshipEndsOf(model: ErModel): Map<string, Map<string, number>> {
+  const ends = new Map<string, Map<string, number>>();
+  const add = (box: string, other: string, count: number): void => {
+    const byEnd = ends.get(box) ?? new Map<string, number>();
+    byEnd.set(other, (byEnd.get(other) ?? 0) + count);
+    ends.set(box, byEnd);
+  };
+  for (const r of model.relationships) {
+    add(r.from, r.to, r.count);
+    if (r.to !== r.from) add(r.to, r.from, r.count);
+  }
+  return ends;
+}
+
 /** One item: its box, the selection it picks, its name and what is said after it. */
 interface Item { readonly id: string; readonly pick: Selection; readonly name: string; readonly note: string | null; readonly words: string }
 
@@ -84,7 +102,10 @@ export class DataModelSrListComponent {
   /** The item the arrow keys moved the Tab stop to; null until they do, and again when the selection changes. */
   private readonly rover = signal<string | null>(null);
 
-  protected readonly items = computed<Item[]>(() => listOrderOf(this.shown()).map((n) => this.itemOf(n)));
+  protected readonly items = computed<Item[]>(() => {
+    const shown = this.shown(), drawn = new Set(cloudOf(shown).map((x) => x.id)), ends = relationshipEndsOf(this.model());
+    return listOrderOf(shown).map((n) => this.itemOf(n, drawn, ends));
+  });
   /** The one item that takes Tab: the one the arrows moved to, else the selected one, else the first. */
   protected readonly stopId = computed(() => {
     const ids = this.items().map((it) => it.id), r = this.rover(), s = this.selection();
@@ -131,20 +152,15 @@ export class DataModelSrListComponent {
   private kindWord(k: KindKey): string { return this.say(kindWordKey(recordKindOfBox(k))); }
 
   /** A box's item: a type with its count, its relationships by the other end and the drawn kinds linking to it; a kind with the types it links to. */
-  private itemOf(n: SceneNode): Item {
-    const model = this.model(), shown = this.shown(), drawn = new Set(cloudOf(shown).map((x) => x.id));
+  private itemOf(n: SceneNode, drawn: ReadonlySet<string>, endsOf: ReadonlyMap<string, ReadonlyMap<string, number>>): Item {
+    const model = this.model();
     if (n.kind === 'kind' && n.kindKey) {
       const key = n.kindKey;
       const types = model.entityTypes.filter((t) => t.linkedFrom[key] > 0 && drawn.has(t.type)).map((t) => `${t.type} ${this.num(t.linkedFrom[key])}`);
       const words = withEnds(this.plural.text('brain.dataModel.list.links', n.count), types);
       return { id: n.id, pick: { kind: 'record-kind', key }, name: this.kindWord(key), note: null, words };
     }
-    const byEnd = new Map<string, number>();
-    for (const r of model.relationships) {
-      if (r.from !== n.id && r.to !== n.id) continue;
-      const other = r.from === n.id ? r.to : r.from;
-      byEnd.set(other, (byEnd.get(other) ?? 0) + r.count);
-    }
+    const byEnd = endsOf.get(n.id) ?? new Map<string, number>();
     const total = [...byEnd.values()].reduce((s, c) => s + c, 0);
     const ends = [...byEnd].map(([other, c]) => `${other} ${this.num(c)}`);
     const type = model.entityTypes.find((t) => t.type === n.id);

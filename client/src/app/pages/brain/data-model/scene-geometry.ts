@@ -57,6 +57,12 @@ const textFloorScale = (zoom: number, s: number): number => clamp((LOOK.textFloo
 /** The nodes drawn in the cloud: everything not on the shelf. */
 export const cloudOf = (scene: SceneModel): SceneNode[] => scene.nodes.filter((n) => !scene.shelf.includes(n.id));
 
+/** The order of the hidden list and of the busiest types: by count, most first, then by name (`nameOf` reads it from an item). */
+export const byCountThenName = <T extends { count: number }>(nameOf: (item: T) => string) => (a: T, b: T): number => {
+  const an = nameOf(a), bn = nameOf(b);
+  return b.count - a.count || (an < bn ? -1 : an > bn ? 1 : 0);
+};
+
 /**
  * The drawn boxes in reading order (bundle-431, design 9.2, 9.10): every box that is not a kind's, by its count, most first, then by its name;
  * then the drawn kind boxes in their placing order. The one order the hidden list draws and the scene's arrow keys walk, so the two never
@@ -64,7 +70,7 @@ export const cloudOf = (scene: SceneModel): SceneNode[] => scene.nodes.filter((n
  */
 export function listOrderOf(shown: SceneModel): SceneNode[] {
   const drawn = cloudOf(shown);
-  const types = drawn.filter((n) => n.kind !== 'kind').sort((a, b) => b.count - a.count || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const types = drawn.filter((n) => n.kind !== 'kind').sort(byCountThenName((n) => n.id));
   const kinds = KIND_KEYS.map((k) => drawn.find((n) => n.kind === 'kind' && n.kindKey === k)).filter((n): n is SceneNode => !!n);
   return [...types, ...kinds];
 }
