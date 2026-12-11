@@ -3118,7 +3118,7 @@
   "viewBar.menu.notListed.few": "{{count}} more not listed here; All and None act on them too",
   "viewBar.menu.notListed.many": "{{count}} more not listed here; All and None act on them too",
   "viewBar.menu.notListed.other": "{{count}} more not listed here; All and None act on them too",
-  "brain.dataModel.cameraHelp": "Drag to turn the view as far as you like; right-drag or Shift-drag to pan; the wheel flies in and out, Ctrl and the wheel zoom. Keys: [ and ] turn, Page Up and Page Down tilt, Shift and the arrows turn and tilt, Home goes back to the first view. Click a box or a line to bring its neighbours forward, or Tab to a box and press Enter or the Spacebar; Escape or a click beside the boxes leaves it.",
+  "brain.dataModel.cameraHelp": "Drag to turn the view as far as you like; right-drag or Shift-drag to pan; the wheel flies in and out; Ctrl and the wheel, or + and -, zoom. Keys: [ and ] turn, Page Up and Page Down tilt, Shift and the arrows turn and tilt, Home goes back to the first view. Click a box or a line to bring its neighbours forward, or Tab to a box and press Enter or the Spacebar; Escape or a click beside the boxes leaves it.",
   "brain.dataModel.kind.facts": "Memories",
   "brain.dataModel.linkedRecords": "Records linking here",
   "brain.dataModel.noProps": "no properties declared",
