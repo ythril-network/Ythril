@@ -163,6 +163,10 @@ page, so it stays right when the list is truncated. `limit` sizes the page, from
 
 **Every conflict has a `kind`.** `"copy"` is the one the list always held: a peer's copy of a file kept beside yours, with `conflictPath`. `"metadata"` (new) is a file's **metadata** that lost an equal-version tie to the copy a peer delivered ([sync protocol](../sync-protocol.md#files-at-an-equal-seq-q-426)): there is no copy of the file, so it has no `conflictPath`. It carries `losing`, the authored metadata this instance had and the peer's copy displaced (`description`, `descriptionSource`, `tags`, `properties`, `suppressEmbeddings`, `author`, `createdAt`, `updatedAt`, each only if it had one); `seq`, the version both copies shared; and `current`, the `description`, `descriptionSource`, `tags`, `properties` and `suppressEmbeddings` that stand on the file now (absent when the file is gone). A client written before `kind` existed reads a metadata conflict as a copy with no `conflictPath`: read `kind` first. Both kinds are one capability on this one route, under the same token rights.
 
+**A `copy` row stands for every copy one peer sent of one file.** However many times a peer sends new bytes for a file you changed, the queue holds one row for that file and peer: `conflictPath` is the newest copy, `detectedAt` when it arrived, and `copies` how many copies the row stands for (1 when there is only the one). `total` counts rows. A row keeps at most 50 copies besides its newest; past that the oldest leaves the row, and its bytes are deleted only when a copy the row keeps holds the same bytes (otherwise they stay on disk and the server logs `FILE_CONFLICT_EVICTED`).
+
+**Every row names the network the copy came through**, as `networkId` and `networkLabel`, when the token may see that network (`networks: read` on every space it carries, or the instance admin). Otherwise both are `null`, as they are when the server could not tell which network it was: a push that named no network, or one that does not carry the space with that peer, records the single network that does, and none when several do. A `metadata` conflict names the network that first delivered it.
+
 ---
 
 ### Get Conflict
@@ -170,6 +174,16 @@ page, so it stays right when the list is truncated. `limit` sizes the page, from
 ```http
 GET /api/conflicts/:id
 ```
+
+Answers the row as the list does. A `copy` conflict also has:
+
+| Field | Description |
+|-------|-------------|
+| `olderCopies` | The copies the newest replaced, newest first: `{ path, detectedAt }`, with `size` and `sha256` where known and the token may read the space's files |
+| `original` | Your file: `{ exists, size, sha256, modifiedAt }`. A file that is gone is `exists: false`, never left out |
+| `incoming` | The newest copy, in the same shape |
+
+`original` and `incoming` are file content (a size and a hash), so they are answered only to a token holding `files: read` in the conflict's space; without it neither key is present. `size` and `sha256` are `null` when the server does not know them.
 
 ---
 
@@ -195,10 +209,12 @@ POST /api/conflicts/:id/resolve
 
 | Action | Result |
 |--------|--------|
-| `keep-local` | Deletes the conflict copy, keeps your file |
-| `keep-incoming` | Replaces your file with the conflict copy. The one action that replaces a file: your local one |
-| `keep-both` | Keeps both files; with `rename`, moves the conflict copy to that path |
-| `save-to-space` | **Moves** the conflict copy to another space (it leaves this one), removes the conflict |
+| `keep-local` | Deletes every copy of the row, keeps your file |
+| `keep-incoming` | Replaces your file with the newest copy, and deletes the older ones. The one action that replaces a file: your local one. When the newest copy is gone, the newest older copy that is there takes its place |
+| `keep-both` | Keeps your file and every copy; with `rename`, moves the newest copy to that path (the older ones stay where they are) |
+| `save-to-space` | **Moves** every copy to another space (they leave this one): the newest to `rename` or its own path, each older one to its own path; removes the conflict |
+
+A `rename` applies to the newest copy only. A copy that arrives while a resolution runs is never closed by it: the row stays open with that copy, and the copies the resolution handled leave the row.
 
 **A `metadata` conflict takes two of the four.** `keep-local` applies the displaced metadata (`losing`) again as an ordinary local edit of the file's metadata on THIS instance, so it takes a new version here, which other instances then receive as they receive any edit (nothing reaches into another instance's copy). It puts back every field the conflict's table shows: `description`, `descriptionSource`, `tags`, `properties` and `suppressEmbeddings`; a key the displaced metadata lacks is removed from the row, and the conflict closes only once the edit is made. When the file no longer has a metadata record it is `400` and the conflict stays (use `keep-incoming` to dismiss it); so is a row holding a property whose name contains a dot that the displaced metadata lacks, which cannot be removed (the answer names it), and a field that cannot be applied is never a silent `200`. A pair whose displaced and standing rows differ only in `author`, `createdAt` or `updatedAt` records no conflict at all, because its table would be empty. `keep-incoming` accepts the row that stands: the conflict closes and no row is touched. `keep-both` and `save-to-space` are `400` with `code: "not_a_file_copy"`, on the single route and as a bulk item's `code`, because there is no copy of the file to place. On the single route the answer depends on the conflict's kind and not on the target named: a `save-to-space` of a metadata conflict is `400 not_a_file_copy` before any check of the target space's rights.
 
@@ -237,11 +253,22 @@ When there is nothing to place, the answer says so and still closes the record:
 { "status": "resolved", "resolved": "nothing-to-place" }
 ```
 
-That is: the conflict copy is already gone (an earlier resolution placed it and failed to close the record), `save-to-space`
+That is: no copy of the row is there any more (an earlier resolution placed it and failed to close the record), `save-to-space`
 into the conflict's own space at the same path, or a `keep-both` `rename` equal to the conflict path. Nothing was placed or
 replaced, and a client must not report that something was. `resolved` is a word this answer may gain values for, so a client
 must **treat any other `resolved` value as resolved**: the record is closed whatever the word says, and a word it does not
 know is shown as it is or ignored, never read as a failure.
+
+When an older copy could not be handled (its deletion or move failed), the answer is still `200`, with a status of its own:
+
+```json
+{ "status": "partial", "olderFailed": [{ "path": "docs/file.conflict-peer-2026-12-01.md", "error": "...", "code": "file_system_fault", "status": 500 }] }
+```
+
+The newest copy and every other older copy were handled; the row stays open with only the copies named in `olderFailed`.
+Each entry has the shape of a bulk `failed[]` element without the `id`, and `error` is a sentence of the server's. A copy whose
+deletion failed is only ever deleted by the next resolution of the row, whatever its action, so a retry with `keep-incoming` never
+places a copy you chose to drop. A client must treat `partial` as "not closed": keep the row and show each path.
 
 A stored conflict record whose path leads out of the space (an original or conflict path that goes through a link pointing
 elsewhere) is `400` for every action, `keep-local` included, and no route clears such a record. That is cosmetic: nothing
@@ -270,7 +297,11 @@ lacks `dataQuality:write` or `files:write` is that conflict's `{ id, error, stat
 
 `ids` holds at most **2 000** — the most the conflict list returns — and every entry must be a non-empty string.
 More, or anything else, is a `400` naming `ids`: each id is looked up across every space where the token holds both
-`dataQuality: write` and `files: write`, one at a time, so the count is the cost.
+`dataQuality: write` and `files: write`, one at a time, so the count is the cost. The rows named may hold at most **2 000**
+copies in all (a row's `copies`); more is a `400` naming `copies`, answered after the lookups and before any file is touched.
+
+An older copy that could not be handled is a `failed[]` element of its own, with the row's `id` and the copy's `path`, and that
+row is not counted in `resolved`: it stays open with the copies that failed, as the single route's `partial` answer leaves it.
 
 **Response** `200`:
 
@@ -388,24 +419,26 @@ POST /api/conflicts/seed
 Authorization: Bearer <admin-token>
 ```
 
-Creates a synthetic conflict record for test scenarios. **Admin only** (`requireAdmin`) — a non-admin token, even one with access to the space, gets `403 "Admin token required"`.
+Records a synthetic conflict copy for test scenarios, through the same writer a peer's copy goes through: a second seed of the same
+`originalPath` and peer is a second copy in the same row. **Admin only** (`requireAdmin`) — a non-admin token, even one with access to the space, gets `403 "Admin token required"`.
 
 ```json
 {
-  "_id": "conflict-id",
   "spaceId": "general",
   "originalPath": "docs/file.md",
   "conflictPath": "docs/file.conflict.md",
   "peerInstanceId": "peer-uuid",
-  "peerInstanceLabel": "Peer Brain",
-  "detectedAt": "2026-04-15T10:00:00.000Z"
+  "peerInstanceLabel": "Peer Brain"
 }
 ```
 
-**Response** `201`:
+`spaceId`, `originalPath` and `conflictPath` are required strings. An `_id` or `detectedAt` in the body is ignored: the row's id
+is derived from the space, the path and the peer, and the copy is stamped when it is recorded.
+
+**Response** `201`, naming the row the copy is in:
 
 ```json
-{ "id": "conflict-id" }
+{ "id": "1f0c9a52-6d1e-4b7a-9c3e-2a8d5e4f6b71" }
 ```
 
 If the authenticated token has no access to `spaceId`, response is `403`.

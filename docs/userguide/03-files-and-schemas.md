@@ -250,10 +250,20 @@ Open **Conflicts** from the sidebar to see them. For each conflict choose what t
 
 | Option | Result |
 |--------|--------|
-| **Keep local** | Your version wins, the incoming version is discarded |
-| **Keep incoming** | The incoming version replaces yours. This is the only option that replaces a file, and the file it replaces is the one in the conflict |
-| **Keep both** | Both versions are kept; the page leaves the incoming copy under its conflict-copy name, and only the API can place it under another (`rename`) |
-| **Move to space** | The incoming version is moved to a different space (it leaves this one), then the conflict is removed |
+| **Keep local** | Your version wins, every incoming copy is discarded |
+| **Keep incoming** | The newest incoming version replaces yours and the older copies are discarded. This is the only option that replaces a file, and the file it replaces is the one in the conflict |
+| **Keep both** | Your file and every copy are kept; the page leaves each copy under its conflict-copy name, and only the API can place the newest under another (`rename`) |
+| **Move to space** | Every incoming copy is moved to a different space (they leave this one), then the conflict is removed |
+
+**One row for every copy one brain sent of one file.** If a connected brain sends new versions of a file you changed again and again
+before you decide, the page still shows one row for that file and that brain, saying how many copies it stands for. Your choice applies to
+all of them: the newest is the incoming version, and the older ones go the same way (discarded, kept, or moved with it). A row keeps up to
+50 older copies; past that the oldest leaves the row, and its file is removed only when a copy the row keeps has the same content. A copy
+that arrives while you resolve a row is not closed with it: the row stays, showing that copy. If an older copy cannot be removed or moved,
+the row stays with just that copy, the page names it and why, and the next choice on that row only removes it.
+
+**Where a copy came from, and what the two files are.** A row names the network the copy came through when you may see that network
+(otherwise it says the network is unknown), and, if you may read the space's files, the size, content hash and last change of your file and of the incoming copy.
 
 **A conflict about a file's description, tags or properties.** When two connected brains hold the same file with different descriptions, tags or properties at the same version, they settle it by one rule that both apply (the lower hash of the metadata becomes the file's metadata on both), so they agree without anyone choosing. The metadata that **your** brain had and gave up is not thrown away: it appears in Conflicts as a **Metadata differs** row, where a table shows each field that differs, yours and the one now on the file. There are only two options, because there is no second copy of the file to keep or move:
 

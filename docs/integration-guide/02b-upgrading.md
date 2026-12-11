@@ -667,6 +667,12 @@ per-type files under `schemas/` again on the next schema save. The records keep 
 hashes it into the space's Merkle root where 6.6 leaves it out: on a network with `merkle: true`, a member below 6.6 (or one
 rolled back to 6.5) reports divergence against the 6.6 members. Upgrade or roll back every member of such a network together.
 
+**Rolling back to a build before conflict rows held every copy shows one copy per row, and leaves the older copies' files unnamed.**
+The first start of this release folds each peer's conflict copies of one file into one row, newest first, and deletes the rows it folded
+(earlier conflict ids are gone). An older build reads such a row as its newest copy alone: resolving it handles that copy, and the older
+copies' files stay on disk with no row naming them until a newer build runs again, whose row still names them. The conflicts collection is
+this instance's own state, so no peer is affected either way.
+
 **A SPARQL Update is an ordinary write to the members, and its config key must go before a rollback to a build without it.** What an
 Update ([SPARQL Update](04j-sparql-api.md#sparql-update)) lands replicates as the record writes and tombstones any write door makes, so a
 member of any version takes it; a member below 6.6.0 has no Update door and answers its address `404`. A webhook consumer meets
