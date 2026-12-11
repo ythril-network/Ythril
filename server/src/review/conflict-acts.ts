@@ -176,6 +176,15 @@ async function lookAt(spaceId: string, relPath: string): Promise<{ abs: string; 
 const hashStored = async (abs: string): Promise<{ size: number; sha256: string }> => sha256OfStream(await openStoredRead(abs));
 
 /**
+ * Write a legacy record's newest copy's facts back onto the CONFLICT record (never a file row), where it still names that copy. Best-effort:
+ * a failed write only means the next read hashes again.
+ */
+async function keepCopyFacts(spaceId: string, doc: ConflictDoc, facts: { size: number; sha256: string }): Promise<void> {
+  await col<ConflictDoc>(spaceCollection(spaceId, 'conflicts')).updateOne(asFilter<ConflictDoc>({ _id: doc._id, conflictPath: doc.conflictPath }),
+    { $set: { size: facts.size, sha256: facts.sha256 } }).catch(() => undefined);
+}
+
+/**
  * The two files of a copy conflict as `get` answers them (Q-85): `original` from its files row (its size and sha256) and a look at the
  * disk (`exists`, `modifiedAt`); `incoming` from what the writer recorded of the newest copy, and a look at the disk. A record written
  * before copies carried their facts is hashed once here and the facts written back, so the next read costs no hashing.
@@ -186,10 +195,7 @@ async function copyFileFacts(spaceId: string, doc: ConflictDoc): Promise<{ origi
   let incomingFacts = doc.size !== undefined && doc.sha256 !== undefined ? { size: doc.size, sha256: doc.sha256 } : undefined;
   if (!incomingFacts && copy) {
     incomingFacts = await hashStored(copy.abs).catch(() => undefined);
-    if (incomingFacts) {
-      await col<ConflictDoc>(spaceCollection(spaceId, 'conflicts')).updateOne(asFilter<ConflictDoc>({ _id: doc._id, conflictPath: doc.conflictPath }),
-        { $set: { size: incomingFacts.size, sha256: incomingFacts.sha256 } }).catch(() => undefined);
-    }
+    if (incomingFacts) await keepCopyFacts(spaceId, doc, incomingFacts);
   }
   return {
     original: {
@@ -234,18 +240,16 @@ async function conflictViews(
 }
 
 /**
- * Move the copy at `srcAbs` over the original (`keep-incoming`): the one placement that REPLACES, which is its purpose. A write of the tree
- * like the placings, so it is one counted unit from its own check (`admitSpaceWrite`). `nothing-to-place` when the copy is gone or IS the original.
+ * The copy keep-incoming places: the newest when it is there, else the newest older copy that is (with its `path`, so it is handled with
+ * the newest), else the newest, which then has nothing to place. Only looks: the placing asks again under its own check.
  */
-async function moveOverOriginal(srcAbs: string, spaceId: string, originalPath: string): Promise<Resolution> {
-  return admitSpaceWrite(spaceId, 'files', async () => {
-    const dstAbs = await resolveSafePathChecked(spaceId, originalPath);
-    if (dstAbs === srcAbs || await lstatIfPresent(srcAbs) === null) return 'nothing-to-place' as const;
-    await mkdirPrivate(path.dirname(dstAbs)).catch((err: unknown) => { throw fsRefusalOf(err, [originalPath], 'move'); });
-    // A move, under both paths' locks: the stored bytes (ciphertext or not) are valid wherever they land (F-43).
-    await moveStored(srcAbs, dstAbs).catch((err: unknown) => { throw fsRefusalOf(err, [originalPath], 'move'); });
-    return 'resolved' as const;
-  });
+async function incomingSource(spaceId: string, newestAbs: string, older: readonly ConflictCopy[]): Promise<{ abs: string; path?: string }> {
+  if (await lstatIfPresent(newestAbs) !== null) return { abs: newestAbs };
+  for (const copy of older) {
+    const abs = await resolveSafePathChecked(spaceId, copy.path);
+    if (await lstatIfPresent(abs) !== null) return { abs, path: copy.path };
+  }
+  return { abs: newestAbs };
 }
 
 /** What a resolution did: its outcome, and the older copies it could not handle (left open in the row). */
@@ -289,17 +293,19 @@ async function executeResolve(
         break;
       }
       case 'keep-incoming': {
-        outcome = await moveOverOriginal(srcAbs, spaceId, doc.originalPath);
         // The newest copy is gone: the newest older one that is there is the incoming version (finding 2), and it is handled with it.
-        if (firstAttempt && outcome === 'nothing-to-place') {
-          for (const copy of older) {
-            const abs = await resolveSafePathChecked(spaceId, copy.path);
-            if (await lstatIfPresent(abs) === null) continue;
-            outcome = await moveOverOriginal(abs, spaceId, doc.originalPath);
-            handled.push(copy.path);
-            break;
-          }
-        }
+        const source = firstAttempt ? await incomingSource(spaceId, srcAbs, older) : { abs: srcAbs };
+        if (source.path !== undefined) handled.push(source.path);
+        // Replace the original with the copy: the one placement that REPLACES, which is its purpose. A write of the tree like the
+        // placings, so it is one counted unit from its own check (`admitSpaceWrite`).
+        outcome = await admitSpaceWrite(spaceId, 'files', async () => {
+          const dstAbs = await resolveSafePathChecked(spaceId, doc.originalPath);
+          if (dstAbs === source.abs || await lstatIfPresent(source.abs) === null) return 'nothing-to-place' as const;
+          await mkdirPrivate(path.dirname(dstAbs)).catch((err: unknown) => { throw fsRefusalOf(err, [doc.originalPath], 'move'); });
+          // A move, under both paths' locks: the stored bytes (ciphertext or not) are valid wherever they land (F-43).
+          await moveStored(source.abs, dstAbs).catch((err: unknown) => { throw fsRefusalOf(err, [doc.originalPath], 'move'); });
+          return 'resolved' as const;
+        });
         break;
       }
       case 'keep-both': {
