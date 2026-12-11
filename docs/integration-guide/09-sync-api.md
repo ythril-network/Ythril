@@ -387,8 +387,9 @@ Every family that forks (facts, entities, edges and chrono entries) carries `for
 are replicated and hashed like the edge's other fields, so two members holding one edge with one period agree in the space hash. On the wire each is
 the fixed-width UTC instant `YYYY-MM-DDTHH:mm:ss.sssZ` every writer stores; an edge carrying another spelling (`"2021"`, an offset, no milliseconds),
 or a `validFrom` at or after its `validUntil`, is declined, never normalised: it is counted in `edges.rejected`, the reason names the field in the
-receiver's log, and the single route answers `400`. Normalising it would store a body the sender's hash does not describe. A member on a release
-without these fields drops them on arrival.
+receiver's log, and the single route answers `400`. Normalising it would store a body the sender's hash does not describe. 7.0.0 is the first
+release with these fields, and a 7.0.0 member refuses 6.x peers, so no member of a network it syncs with drops them on arrival: upgrade every
+member of a network together.
 
 **`skipped` is benign and `forkDepthRefused` is not — read the second one.** They were one counter until now,
 which is the whole reason this paragraph exists.
