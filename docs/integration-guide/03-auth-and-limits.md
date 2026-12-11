@@ -288,6 +288,7 @@ naming the field and the bound**, never served smaller. The wording is the same 
 | an array of a fixed set (`types`, `kinds`, webhook `events`) | the size of the set | a value may not repeat past it |
 | `folders` on a space create | 100 | `POST /api/spaces`, `save_space` |
 | `ids` in a conflict bulk-resolve | 2 000 — the most the conflict list shows | `POST /api/conflicts/bulk-resolve` |
+| copies the named conflicts hold, in one bulk-resolve | the same as `ids` (a row stands for every copy one peer sent of one file); more is a `400` before any file is touched — name fewer ids | `POST /api/conflicts/bulk-resolve`, `bulk_resolve_conflicts` |
 | a notify event's `data` | 8 KiB serialised | `POST /api/notify` |
 | `sessions` / turns in one `ingest` | 1 000 sessions, 20 000 turns between them | both doors of `ingest` |
 | `ingest` runs in progress at once | 4, instance-wide | a fifth start is a `429` until one finishes |
