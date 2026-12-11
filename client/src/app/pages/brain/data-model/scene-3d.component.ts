@@ -34,6 +34,11 @@ import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { oncePerFrame } from './per-frame';
 import { isTextField } from '../../../core/text-field';
 import { kindWordKey } from '../../../core/graph-cloud/record-kinds';
+import { rovingIndex } from '../../../shared/roving-focus';
+import { listOrderOf } from './sr-list.component';
+
+/** The arrows that move between the boxes, by the axis `rovingIndex` reads them on: Right and Down to the next box, Left and Up to the previous. */
+const BOX_ARROWS: Readonly<Record<string, 'horizontal' | 'vertical'>> = { ArrowRight: 'horizontal', ArrowLeft: 'horizontal', ArrowDown: 'vertical', ArrowUp: 'vertical' };
 
 /** The size the scene assumes while it has none of its own (not laid out yet, or a test without layout), px. */
 const UNMEASURED: Viewport = { width: 960, height: 600 };
@@ -131,7 +136,7 @@ interface BoxMove { readonly from: ReadonlyMap<string, Vec3>; readonly to: Reado
                [attr.data-depth]="fineText(b.z)" [attr.data-s]="perspectiveText(b.s)" [attr.data-op]="scaleText(b.op)" [attr.data-comp]="scaleText(b.comp)"
                [style.width.px]="boxW" [style.height.px]="b.node.height" [style.left.px]="-boxW / 2" [style.top.px]="-b.node.height / 2"
                [style.visibility]="b.op < invisible ? 'hidden' : null" [style.transform]="cardTransform(b)" [style.--kc]="b.node.kindKey ? kindColour[b.node.kindKey] : null"
-               tabindex="0" role="group" [attr.aria-current]="isCore(b.node.id) ? 'true' : null"
+               [attr.tabindex]="b.node.id === stopId() ? 0 : -1" (focus)="rover.set(b.node.id)" role="group" [attr.aria-current]="isCore(b.node.id) ? 'true' : null"
                [attr.aria-label]="b.node.count | plural:'brain.dataModel.records':{ name: labelOf(b.node.id, b.node.kindKey) }"
                (click)="onBoxClick(b.node, $event)" (keydown.enter)="onBoxKey(b.node, $event)" (keydown.space)="onBoxKey(b.node, $event)">
             <div class="fc" data-face="front" aria-hidden="true" [style.--fc]="b.faces.front" [style.opacity]="opOf(b)"></div>
@@ -267,6 +272,13 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   /** The selection's routes are drawn once its boxes have arrived; while they move the lines are straight. */
   private readonly routesOn = signal(false);
   protected readonly hoverPair = signal<string | null>(null);
+
+  /** The drawn boxes in the tab's list order (design 9.2): the plain arrow keys move between them in this order. */
+  private readonly order = computed(() => listOrderOf(this.shown()).map((n) => n.id));
+  /** The box the boxes' one Tab stop was last moved to (a focus, an arrow, a selection); null until then. */
+  protected readonly rover = signal<string | null>(null);
+  /** The one box that takes Tab: the last one moved to while it is drawn, else the first in list order. */
+  protected readonly stopId = computed(() => { const ids = this.order(), r = this.rover(); return r !== null && ids.includes(r) ? r : ids[0] ?? null; });
 
   protected readonly drawn = computed(() => drawScene(this.shown(), this.positions(), this.cam(), this.size()));
   protected readonly lineViews = computed(() => this.viewLines());
@@ -449,6 +461,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     if (sameSelection(prev, sel)) return;
     this.applied = sel;
     this.routesOn.set(false);
+    // Tab enters the boxes at the selected one (design 9.2)
+    if (sel && sel.kind !== 'pair') this.rover.set(coreIdsOf(sel)[0] ?? null);
     if (sel) {
       if (!prev) this.preZoom = this.cam().zoom;
       this.bringForward(sel, true);
@@ -589,6 +603,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     // a key a field took (the search's Escape that emptied it) or one sent to a field is the field's, wherever the focus stands
     if (isTextField(a) || e.defaultPrevented || (e.target instanceof HTMLElement && isTextField(e.target))) return;
     if (e.key === 'Escape') { if (this.selection() || this.hoverPair()) { this.hoverPair.set(null); this.select(null); e.preventDefault(); } return; }
+    if (a?.classList.contains('card') && this.stepBox(a, e)) return;
     // the camera keys stay with a part of the page that scrolls by them (a side panel, design 8.5 m8): PageUp, PageDown and Home scroll it
     if (a?.closest(KEEPS_KEYS)) return;
     if (e.key === 'Home') { e.preventDefault(); this.animateTo(this.open(), HOME_MS, true); return; }
@@ -596,6 +611,21 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     if (!next) return;
     e.preventDefault();
     this.setCam(next);
+  }
+
+  /**
+   * A plain arrow on a focused box moves the focus and the Tab stop to the next drawn box in list order (Right and Down) or the previous one
+   * (Left and Up), and leaves the camera; with Shift (or another modifier) the arrow is the camera's. True when the key was taken.
+   */
+  private stepBox(card: HTMLElement, e: KeyboardEvent): boolean {
+    const axis = BOX_ARROWS[e.key];
+    if (!axis || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return false;
+    const ids = this.order(), to = ids[rovingIndex(e.key, ids.indexOf(card.dataset['node'] ?? ''), ids.length, { axis, wrap: false })];
+    if (to === undefined) return false;
+    e.preventDefault();
+    this.rover.set(to);
+    Array.from(this.host.nativeElement.querySelectorAll<HTMLElement>('.world .card')).find((c) => c.dataset['node'] === to)?.focus({ preventScroll: true });
+    return true;
   }
 
   // ---- drawing
