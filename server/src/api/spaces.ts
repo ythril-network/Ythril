@@ -41,8 +41,8 @@ import { renameSpaceAct } from '../spaces/rename.js';
 import { reorderSpaces, unknownWriteFieldsToReport, spaceActPendingField } from '../spaces/spaces.js';
 import { checkMetaPrecondition, preconditionErrorBody } from '../spaces/meta-precondition.js';
 import { gatherCompletenessFacts, scoreCompleteness } from '../spaces/completeness.js';
-import { measureUsage, usageIsComplete } from '../quota/quota.js';
-import { measureSpaceUsage } from '../spaces/space-usage.js';
+import { usageIsComplete } from '../quota/quota.js';
+import { measureListingUsage } from '../spaces/space-usage.js';
 import { countRecordsOfSpaces } from '../spaces/space-counts.js';
 import { readSpacesOfRequest } from '../spaces/read-scope.js';
 import { spaceMetaAnswer, META_RESOLVE_DEFAULT } from '../spaces/space-meta-answer.js';
@@ -184,8 +184,14 @@ spacesRouter.get('/', globalRateLimit, requireAuth, async (req, res) => {
    * directory the process cannot list showed 0 GiB used, which is also what an empty space shows. The Brain
    * overview's usage bar then read 0% against a quota that was being approached. `incomplete` is what separates
    * a total from a floor.
+   *
+   * With storage limits set the instance figure comes from the same measurement (Q-1039): read apart, it was measured with no age after
+   * the per-space walk, so every overview load walked every space's files twice. Resolved, not raw: `getStorageConfig()` applies the
+   * env pins, and `lockedByInfra` is what lets the Settings page render a host-imposed limit read-only.
    */
-  const usageBySpaceId = await measureSpaceUsage(visibleSpaces.map(sp => sp.id));
+  const resolvedStorage = getStorageConfig();
+  const listingUsage = await measureListingUsage(visibleSpaces.map(sp => sp.id), { instance: !!resolvedStorage });
+  const usageBySpaceId = listingUsage.bySpace;
 
   // Optional per-space entity/fact/edge/chrono counts (?counts=true)
   const includeCounts = req.query['counts'] === 'true';
@@ -238,30 +244,23 @@ spacesRouter.get('/', globalRateLimit, requireAuth, async (req, res) => {
     ...(counted?.countsBySpaceId[id] ? { counts: counted.countsBySpaceId[id] } : {}),
     };
   });
-  // Include storage usage summary when quota is configured
-  // Resolved, not raw: `getStorageConfig()` applies the env pins, and `lockedByInfra` is what lets the
-  // Settings page render a host-imposed limit read-only instead of as something the tenant may edit.
-  const resolvedStorage = getStorageConfig();
-  let storage: {
+  // Include storage usage summary when quota is configured, from the measurement the per-space figures were read from; omitted when
+  // that measurement threw (non-fatal, as before).
+  const usage = listingUsage.instance;
+  const storage: {
     usageGiB?: { files: number; brain: number; total: number };
     limits?: ReturnType<typeof getStorageConfig>;
     usageIncomplete?: { files: string[]; brain: string[] };
-  } | undefined;
-  if (resolvedStorage) {
-    try {
-      const usage = await measureUsage();
-      storage = {
-        usageGiB: usage,
-        limits: resolvedStorage,
-        // The instance-wide figure carries the same distinction as the per-space one: a refused `dbStats` or an
-        // unlistable directory makes these totals a floor, and a hard limit compared against a floor can only
-        // under-report. Absent when the measurement was whole.
-        ...(usageIsComplete(usage) ? {} : { usageIncomplete: usage.incomplete }),
-      };
-    } catch {
-      // Non-fatal: storage summary omitted on measurement error
+  } | undefined = resolvedStorage && usage
+    ? {
+      usageGiB: usage,
+      limits: resolvedStorage,
+      // The instance-wide figure carries the same distinction as the per-space one: a refused `dbStats` or an
+      // unlistable directory makes these totals a floor, and a hard limit compared against a floor can only
+      // under-report. Absent when the measurement was whole.
+      ...(usageIsComplete(usage) ? {} : { usageIncomplete: usage.incomplete }),
     }
-  }
+    : undefined;
   // The instance document-extraction ceiling — the most any space may do. The client uses it to offer
   // only the extraction modes a space could actually reach, so the per-space dropdown can't propose a
   // level the runtime would silently cap. 'auto' means the instance imposes no policy limit.
