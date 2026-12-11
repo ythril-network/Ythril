@@ -51,7 +51,7 @@ function run(signal?: AbortSignal, streamed: number[] = []): Promise<string> {
   }).then((v) => v, (e: Error) => `rejected: ${e.message}`);
 }
 
-afterEach(() => { vi.useRealTimers(); ScriptedWorker.script = []; ScriptedWorker.last = undefined; });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); ScriptedWorker.script = []; ScriptedWorker.last = undefined; });
 
 describe('the silence limit', () => {
   it('ends a worker that stops answering, once it has been silent for the limit and not before', async () => {
@@ -140,6 +140,70 @@ describe('every way a run ends terminates its worker, once', () => {
   });
 });
 
+describe('a request that cannot be sent', () => {
+  it('rejects with the error at once: the worker terminated, the abort listener removed, no silence timer left', async () => {
+    vi.useFakeTimers();
+    class Uncloneable extends ScriptedWorker { override postMessage(): void { throw new DOMException('the request could not be cloned', 'DataCloneError'); } }
+    const controller = new AbortController();
+    const removed = vi.spyOn(controller.signal, 'removeEventListener');
+    const e = await stream().runInWorker({ label: 'test worker', create: () => new Uncloneable() as unknown as Worker, request: {}, signal: controller.signal, silenceMs: SILENCE_MS, onStream: () => undefined, onDone: () => 0 })
+      .then(() => null, (x: unknown) => x);
+    expect((e as Error).name).toBe('DataCloneError');
+    expect(ScriptedWorker.last?.terminated).toBe(1);
+    expect(removed).toHaveBeenCalledWith('abort', expect.any(Function));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('a worker that keeps calling the handler it was given after the run ended', () => {
+  /** A browser's worker can deliver a message already in flight to the handler it kept, whatever `onmessage` was set to since. */
+  class KeepsHandler {
+    static last: KeepsHandler | undefined;
+    kept: ((event: { data: Msg }) => void) | null = null;
+    terminated = 0;
+    onerror: unknown = null;
+    constructor() { KeepsHandler.last = this; }
+    set onmessage(handler: ((event: { data: Msg }) => void) | null) { if (handler) this.kept = handler; }
+    postMessage(): void { queueMicrotask(() => this.kept?.({ data: { kind: 'tick', n: 0 } })); }
+    terminate(): void { this.terminated++; }
+  }
+  const start = (signal?: AbortSignal) => {
+    const callbacks = { stream: vi.fn(), done: vi.fn((m: Msg) => `done ${m.n}`) };
+    const settled = stream().runInWorker<Msg, string>({ label: 'test worker', create: () => new KeepsHandler() as unknown as Worker, request: {}, signal, silenceMs: SILENCE_MS, onStream: callbacks.stream, onDone: callbacks.done })
+      .then((v) => v, (e: Error) => `rejected: ${e.message}`);
+    return { callbacks, settled };
+  };
+  /** Every kind of message, sent to the kept handler after the run ended: no callback runs for any of them, and the settled value stands. */
+  function late(callbacks: ReturnType<typeof start>['callbacks']): void {
+    const kept = KeepsHandler.last?.kept;
+    expect(kept, 'the worker kept no handler').toBeTruthy();
+    const before = { stream: callbacks.stream.mock.calls.length, done: callbacks.done.mock.calls.length };
+    kept?.({ data: { kind: 'tick', n: 8 } });
+    kept?.({ data: { kind: 'done', n: 9 } });
+    kept?.({ data: { kind: 'failed', message: 'late failure' } });
+    expect({ stream: callbacks.stream.mock.calls.length, done: callbacks.done.mock.calls.length }).toEqual(before);
+  }
+
+  it('after done: no stream, no done and no failure reaches the caller', async () => {
+    const { callbacks, settled } = start();
+    await new Promise((r) => setTimeout(r, 0));
+    KeepsHandler.last?.kept?.({ data: { kind: 'done', n: 1 } });
+    expect(await settled).toBe('done 1');
+    late(callbacks);
+    expect(callbacks.done).toHaveBeenCalledTimes(1);
+  });
+
+  it('after abort: no stream, no done and no failure reaches the caller', async () => {
+    const controller = new AbortController();
+    const { callbacks, settled } = start(controller.signal);
+    await new Promise((r) => setTimeout(r, 0));
+    controller.abort(new Error('a newer pick'));
+    expect(await settled).toBe('rejected: a newer pick');
+    late(callbacks);
+    expect(callbacks.done).not.toHaveBeenCalled();
+  });
+});
+
 describe('the same-thread fallback\'s loop', () => {
   it('yields a turn of the page between two slices, and ends at the first boundary after an abort with its reason', async () => {
     const controller = new AbortController();
@@ -149,6 +213,14 @@ describe('the same-thread fallback\'s loop', () => {
     const done = stream().runSliced(() => { seen.push(turned); if (++slices === 3) controller.abort(new Error('stop')); return false; }, controller.signal);
     await expect(done).rejects.toThrow('stop');
     expect(seen).toEqual([false, true, true]);
+  });
+
+  it('yields through a message-channel turn, not a timer: a timer nested past a few turns is held back to 4 ms, so there is no setTimeout call per slice', async () => {
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    let slices = 0;
+    await stream().runSliced(() => ++slices === 5);
+    expect(slices).toBe(5);
+    expect(timers).not.toHaveBeenCalled();
   });
 
   it('ends when the slice says it is done', async () => {
