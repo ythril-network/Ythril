@@ -49,13 +49,13 @@
  * Exit 0: every budget met. 1: a budget missed, named in the table. 2: a measurement could not be taken (a mark that never came, a refused
  * seed, an unsafe base), named on stderr; never a pass.
  */
-import { chromium } from 'playwright';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BULK_BATCH, seedSyntheticGraph } from './_shared/synthetic-graph-seed.mjs';
 import { unsafeBase } from './_shared/scratch-base.mjs';
+import { Unmeasured, benchApi, browser as openBrowser, median, orbitFps as sharedOrbitFps } from './_shared/bench-browser.mjs';
 
 /** The marks the tab writes, spelled as graph-cloud-marks.ts spells them. */
 const MARKS = { firstPicture: 'graph-cloud:first-picture', layoutSettled: 'graph-cloud:layout-settled' };
@@ -85,81 +85,17 @@ const CLICK_TRIES = 40;
  */
 const CACHED_SAMPLES = 5, FIRST_OPEN_SAMPLES = 3, CLICK_SAMPLES = 5;
 
-/** The median of `values` (the mean of the two middle ones for an even count); a row is never built on no sample. */
-function median(values) {
-  if (values.length === 0) throw new Unmeasured('a median of no samples');
-  const s = [...values].sort((a, b) => a - b), mid = Math.floor(s.length / 2);
-  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
-}
-
-/** A measurement that could not be taken: exit 2, never a pass. */
-class Unmeasured extends Error {}
-
 const base = (process.env.BENCH_BASE ?? 'http://127.0.0.1:3270').replace(/\/$/, '');
 const tokenFile = process.env.BENCH_TOKEN_FILE;
 const profileRoot = process.env.BENCH_PROFILE_ROOT ?? os.tmpdir();
 
 let token = '';
-
-async function api(method, route, body) {
-  let r;
-  try {
-    r = await fetch(`${base}${route}`, {
-      method,
-      headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch (e) {
-    // a bare "fetch failed" names no request: say which call found no instance
-    throw new Unmeasured(`${method} ${route}: no answer from ${base} (${e.cause?.message ?? e.message})`);
-  }
-  const text = await r.text();
-  let json = null;
-  try { json = JSON.parse(text); } catch { /* a body that is not JSON is read as text */ }
-  return { status: r.status, text, json };
-}
-
-/** One bulk call that must land whole. */
-async function bulk(space, payload) {
-  const r = await api('POST', `/api/brain/spaces/${encodeURIComponent(space)}/bulk`, payload);
-  if (![200, 201, 207].includes(r.status) || (r.json?.errors?.length ?? 0) > 0) {
-    throw new Unmeasured(`seeding ${space}: ${r.status} ${r.text.slice(0, 300)}`);
-  }
-  return r.json;
-}
+const { api, bulk, ensureSpace } = benchApi(base, () => token);
 
 /** The space's cloud as the route answers it, and its raw size. */
 async function cloudOf(space) {
   const r = await api('GET', `/api/brain/spaces/${encodeURIComponent(space)}/graph-cloud`);
   return { status: r.status, bytes: Buffer.byteLength(r.text, 'utf8'), body: r.json };
-}
-
-/** A space holding `count` records: reused when it holds them, made and seeded when absent, refused when it holds another count. */
-async function ensureSpace(space, count, seed) {
-  const have = await cloudOf(space);
-  if (have.status === 200) {
-    const n = have.body?.ids?.length ?? -1;
-    if (n === count) return;
-    throw new Unmeasured(`${space} exists with ${n} records, not ${count}: remove it or use another instance`);
-  }
-  const made = await api('POST', '/api/spaces', { id: space, label: space });
-  if (made.status !== 201) throw new Unmeasured(`creating ${space}: ${made.status} ${made.text.slice(0, 300)}`);
-  try {
-    // The space embeds nothing. An edge written in its record's own `edges` takes no suppressEmbeddings of its own, so without this the first
-    // run queued 192,000 edge embeddings, and the embedding worker loaded the instance through every measurement after the seed.
-    const quiet = await api('PATCH', `/api/spaces/${encodeURIComponent(space)}`, { meta: { suppressEmbeddings: true } });
-    if (quiet.status !== 200) throw new Unmeasured(`suppressing embeddings on ${space}: ${quiet.status} ${quiet.text.slice(0, 300)}`);
-    console.error(`bench: seeding ${space} with ${count} records`);
-    await seed();
-    const n = (await cloudOf(space)).body?.ids?.length;
-    if (n !== count) throw new Unmeasured(`${space} holds ${n} records after seeding, not ${count}`);
-  } catch (err) {
-    // A space this run made and could not fill is removed: left behind, it refuses every later run "exists with 0 records" (bundle-452,
-    // when the fixture was not beside the bench). Only a space made here is removed, and only on the scratch base checked above.
-    const gone = await api('DELETE', `/api/spaces/${encodeURIComponent(space)}`, { confirm: true });
-    if (gone.status !== 204) console.error(`bench: could not remove the half-seeded ${space} (${gone.status}): remove it by hand`);
-    throw err;
-  }
 }
 
 /** The y-flows export the cloud specs use: every record, then every edge between them. */
@@ -183,17 +119,7 @@ async function seedYflows() {
 }
 
 /** A browser profile of its own: the layout store is IndexedDB, so a fresh profile is a never-seen space. */
-async function browser() {
-  const dir = mkdtempSync(path.join(profileRoot, 'graph-cloud-bench-'));
-  const context = await chromium.launchPersistentContext(dir, { channel: 'msedge', viewport: { width: 1280, height: 900 } });
-  const page = context.pages()[0] ?? await context.newPage();
-  await page.goto(`${base}/login`);
-  await page.waitForSelector('#token', { timeout: 30_000 });
-  await page.fill('#token', token);
-  await page.click('button[type=submit]');
-  await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30_000 });
-  return { context, page };
-}
+const browser = () => openBrowser({ base, token, profileRoot, prefix: 'graph-cloud-bench-', viewport: { width: 1280, height: 900 } });
 
 /** The time of a mark on this load, waiting up to `limit` ms for it. */
 async function markTime(page, name, limit) {
@@ -222,30 +148,7 @@ async function heapBytes(page) {
 }
 
 /** Median frames a second while the pointer drags the cloud round. */
-async function orbitFps(page) {
-  const box = await page.locator('canvas').first().boundingBox();
-  if (!box) throw new Unmeasured('no canvas to orbit');
-  await page.evaluate(() => {
-    const w = window;
-    w.__benchFrames = [];
-    const tick = (t) => { w.__benchFrames.push(t); if (w.__benchFrames.length < 100_000) w.__benchRaf = requestAnimationFrame(tick); };
-    w.__benchRaf = requestAnimationFrame(tick);
-  });
-  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
-  await page.mouse.move(cx, cy);
-  await page.mouse.down();
-  const started = Date.now();
-  for (let k = 0; Date.now() - started < ORBIT_MS; k++) {
-    await page.mouse.move(cx + Math.sin(k / 10) * box.width * 0.3, cy + Math.cos(k / 13) * box.height * 0.1);
-  }
-  await page.mouse.up();
-  const frames = await page.evaluate(() => { cancelAnimationFrame(window.__benchRaf); return window.__benchFrames; });
-  const windows = [];
-  for (let t0 = frames[0]; t0 + 1000 <= frames[frames.length - 1]; t0 += 1000) windows.push(frames.filter((t) => t >= t0 && t < t0 + 1000).length);
-  if (windows.length === 0) throw new Unmeasured('the orbit counted no whole second of frames');
-  windows.sort((a, b) => a - b);
-  return windows[Math.floor(windows.length / 2)];
-}
+const orbitFps = (page) => sharedOrbitFps(page, { target: 'canvas', ms: ORBIT_MS });
 
 /** Milliseconds from a pointer press on a dot to the record panel's header in the document, timed in the page, for `samples` clicks that open one. */
 async function clicksToPanel(page, samples) {
@@ -287,9 +190,9 @@ async function main() {
   if (!tokenFile) throw new Unmeasured('BENCH_TOKEN_FILE names no file: put an admin token of the scratch instance in a file outside the checkout');
   token = readFileSync(tokenFile, 'utf8').trim();
 
-  await ensureSpace(SPACES.yflows, 1946, seedYflows);
+  await ensureSpace(SPACES.yflows, [1946], seedYflows);
   for (const k of ['k20', 'k100']) {
-    await ensureSpace(SPACES[k], RECORDS[k], () => seedSyntheticGraph((entities) => bulk(SPACES[k], { entities }), { records: RECORDS[k] }));
+    await ensureSpace(SPACES[k], [RECORDS[k]], () => seedSyntheticGraph((entities) => bulk(SPACES[k], { entities }), { records: RECORDS[k] }));
   }
 
   const read = await cloudOf(SPACES.k20);
