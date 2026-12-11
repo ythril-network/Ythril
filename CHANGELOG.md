@@ -261,7 +261,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Spaces:** with storage limits set, `GET /api/spaces` (each overview load) no longer reads every file twice; the storage total and the per-space figures come from one reading, kept 30 s.
 - **Graph:** a large cloud loads a third faster; its 3D layout takes a quarter less time, same positions.
 - **Translations:** German says "Bezeichnung" (a space or token), "Label" (an edge), "Tags" and "Speicher", no longer "Etikett", "Schlagworte" or "Lagerung"; Polish says "tag" and "Pamięć", no longer "etykietka", "Składowanie" or "Magazyn", and its Refresh buttons say "Odśwież".
 - **About:** the Components card checks the contradiction judge (NLI) by asking its endpoint for its models, cached 10 s and bounded at 3 s, not showing a configured judge as unknown, and amber, for ever; a judge with a URL but no model reads as not configured.
@@ -294,6 +293,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Spaces:** `update_space` refused for a face width the space's stored descriptors rule out answers 409 and `Error: <sentence>` on MCP and `POST /api/update_space`, as `PATCH /api/spaces/:id` does.
 - **Spaces:** a refused rename leaves the space whole; of a create and a rename to one id, the second gets `409`.
 - **Spaces:** the spaces list no longer answers 200 over a failed store once its usage cache is stale; it walks the files alone.
+- **Spaces:** with storage limits set, `GET /api/spaces` (each overview load) no longer reads every file twice; the storage total and the per-space figures come from one reading, kept 30 s.
 - **Data quality:** the link-violation list pages across spaces without dropping or repeating a row, and a contradiction dismissed in a space where its id is resolved reaches the space where it is open.
 - **Housekeeping:** a space set aside after a slow answer is checked again after its pause, even while it builds its positions; before, nothing did until a restart.
 - **Media:** a file whose run met an unavailable embedder waits without spending an attempt, and no file starts until a probe finds it back; counted by `ythril_media_jobs_handed_back_total` and `ythril_media_embedder_probes_total`.
