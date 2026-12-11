@@ -153,6 +153,9 @@ export function holdsAt(edge: EdgePeriod, at: ValidityAt): boolean {
   return (edge.validFrom === undefined || edge.validFrom < until) && (edge.validUntil === undefined || edge.validUntil > from);
 }
 
+/** A window is its two bounds, `[from, until]`: the length `validBetween` must have, on the schema and in the reader alike. */
+const WINDOW_BOUNDS = 2;
+
 /** What a read asked of the period: a moment or a window, or `null` for every period. */
 export type ValidityAsk = { at: ValidityAt | null } | { error: string };
 
@@ -173,7 +176,7 @@ function namedMoment(args: Readonly<Record<string, unknown>>, prefix: string): V
   }
   if (between === undefined) return undefined;
   const shape = `\`${prefix}validBetween\` must be a window of two instants [from, until], each ${PERIOD_FORMS_TEXT}`;
-  if (!Array.isArray(between) || between.length !== 2) return { error: shape };
+  if (!Array.isArray(between) || between.length !== WINDOW_BOUNDS) return { error: shape };
   const from = isoInstant(between[0], 'start');
   const until = isoInstant(between[1], 'after');
   if (from === null || until === null) return { error: shape };
@@ -227,7 +230,7 @@ export const LITERAL_VALIDITY_SCHEMAS = Object.freeze({
       + 'this is the literal read. Refused on any other collection, and beside `validBetween`.',
   },
   validBetween: {
-    type: 'array', minItems: 2, maxItems: 2, items: { type: 'string' },
+    type: 'array', minItems: WINDOW_BOUNDS, maxItems: WINDOW_BOUNDS, items: { type: 'string' },
     description: 'EDGES ONLY. Only the edges whose period overlaps the window [from, until): two instants, each in the forms `asOf` takes; '
       + 'the end reads as an edge\'s own end does, so `["2024", "2025"]` is the whole of 2024 and 2025. Refused on any other collection, '
       + 'when the start is not before the end, and beside `asOf`.',
@@ -243,7 +246,7 @@ export const WALK_VALIDITY_SCHEMAS = Object.freeze({
       + 'followed, so a past employer is not answered as a current one. Send `validity: "any"` to follow every period.',
   },
   validBetween: {
-    type: 'array', minItems: 2, maxItems: 2, items: { type: 'string' },
+    type: 'array', minItems: WINDOW_BOUNDS, maxItems: WINDOW_BOUNDS, items: { type: 'string' },
     description: 'Walk only the edges whose period overlaps the window [from, until): two instants in the forms `asOf` takes; the end reads as '
       + 'an edge\'s own end does, so `["2024", "2025"]` is the whole of 2024 and 2025. Refused beside `asOf`, or when the start is not before the end.',
   },
