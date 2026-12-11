@@ -57,6 +57,7 @@ import { mongoSkipReason, openFixtureMongo } from './_mongo-harness.mjs';
 import { openSparqlDoors, rdfMeta, baseOf } from './_sparql-doors.mjs';
 import { landAll, followUntilReady, bendToLagging, holdLease, restore, entityDoc, edgeDoc } from './_triple-index-read.mjs';
 import { rebuildModule } from './_triple-index-rebuild.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 
 const skip = await mongoSkipReason();
 const A = 'tixe-a';
@@ -267,13 +268,13 @@ describe('a SPARQL query answers alike from its triple index and its records', {
     let inside;
     const landed = new Promise(r => { inside = r; });
     // One write of two records. The follower applies the first while the write is held, so the index holds part of it.
-    const held = stream.withLandingStamp(A, [stream.localRow(1), stream.localRow(1)], async ([first, second]) => {
+    const held = inOwnRequest(() => stream.withLandingStamp(A, [stream.localRow(1), stream.localRow(1)], async ([first, second]) => {
       await entities.insertOne({ ...entityDoc(A, 'held1', 'Held One', 'Person', { age: 51 }), ...first });
       await followTripleIndexNow(A);
       await entities.insertOne({ ...entityDoc(A, 'held2', 'Held Two', 'Person', { age: 52 }), ...second });
       inside();
       await gate;
-    }, 'test.held');
+    }, 'test.held'));
     await landed;
     try { await wholeOrNot('a write held open', names, without); } finally { release(); await held; }
     await followUntilReady(d, A);
@@ -301,7 +302,7 @@ describe('a SPARQL query answers alike from its triple index and its records', {
     const landedSecond = new Promise(r => { secondLanded = r; });
     // Two writes of two records each, both to the record `overlap`. The first's update of it is applied by the follower while the first is
     // held; the second then updates it again. Each write's other record is its own companion.
-    const first = stream.withLandingStamp(A, [stream.localRow(1), stream.localRow(1)], async ([update, companion]) => {
+    const first = inOwnRequest(() => stream.withLandingStamp(A, [stream.localRow(1), stream.localRow(1)], async ([update, companion]) => {
       await entities.updateOne({ _id: 'overlap' }, { $set: { 'properties.age': 21, 'properties.nick': 'o1', ...update } });
       await followTripleIndexNow(A);
       firstUpdated();
@@ -309,14 +310,14 @@ describe('a SPARQL query answers alike from its triple index and its records', {
       await entities.insertOne({ ...entityDoc(A, 'overlap-c1', 'Companion One', 'Person', { age: 1 }), ...companion });
       firstIn();
       await gate;
-    }, 'test.overlap1');
+    }, 'test.overlap1'));
     await updatedFirst;
-    const second = stream.withLandingStamp(A, [stream.localRow(1), stream.localRow(1)], async ([update, companion]) => {
+    const second = inOwnRequest(() => stream.withLandingStamp(A, [stream.localRow(1), stream.localRow(1)], async ([update, companion]) => {
       await entities.updateOne({ _id: 'overlap' }, { $set: { 'properties.age': 22, 'properties.nick': 'o2', ...update } });
       await entities.insertOne({ ...entityDoc(A, 'overlap-c2', 'Companion Two', 'Person', { age: 2 }), ...companion });
       secondLanded();
       await gate;
-    }, 'test.overlap2');
+    }, 'test.overlap2'));
     await Promise.all([secondIn, landedSecond]);
     try { await wholeOrNot('two overlapping writes', names, without); } finally { release(); await Promise.all([first, second]); }
     await followUntilReady(d, A);

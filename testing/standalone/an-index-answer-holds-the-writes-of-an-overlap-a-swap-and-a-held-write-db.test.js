@@ -49,6 +49,7 @@ import { elapse } from '../_shared/sleep.mjs';
 import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
 import { entityDoc, followUntilReady } from './_triple-index-read.mjs';
 import { setStarPath, setSparql, untilSnapshotCurrent, answered, answeredByStar, rowsOf, landHeld, startHeldRows, rawCollection, pauseFollower } from './_star-path.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-s15-overlap';
@@ -159,11 +160,11 @@ describe('an index answer keeps the writes another process acknowledged, through
     const stampedHeld = new Promise((resolve) => { stamped = resolve; });
     let first = 0;
     // Wx of this process keeps two positions and has written no row.
-    const wx = stream.withLandingStamp(S, [stream.localRow(1, 'o4-x0', null), stream.localRow(1, 'o4-x1', null)], async (patches) => {
+    const wx = inOwnRequest(() => stream.withLandingStamp(S, [stream.localRow(1, 'o4-x0', null), stream.localRow(1, 'o4-x1', null)], async (patches) => {
       first = patches[0].pos;
       stamped();
       await shut;
-    }, 'q961.s15.overlap');
+    }, 'q961.s15.overlap'));
     let w1;
     try {
       await stampedHeld;

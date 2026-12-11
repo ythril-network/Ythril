@@ -62,9 +62,17 @@
  *  - `noBuildCheck` now drops the build check alone, and `noReadyAfterGuard` the `readyAfter` guard alone: a fill that ended before its swap (`buildEnd`) is the
  *    history only the build check refuses (F6's family: the build check has a control of its own).
  *
- * The model has no markers that die: a writer that dies leaves a marker no model write waits for, and a dead writer's partial write is partial in the store
- * itself, so no oracle could hold it whole. The abandonment bound is covered by `wallClockExpiry` (a live marker is never judged dead) and by the specs of
- * `open-writes.ts`.
+ * The S15 fix round 4 (third review) gave the `request` mix markers that age (`ageBound`: a marker is abandoned once older than the bound at its last renewal or its
+ * end), a request that outlives the bound (`pause`), a client that disconnects (`disconnect`) and a write that may still land after its request failed
+ * (`failRequest`, then `landLate`: the request is never acknowledged, its marker stays open and is no longer renewed):
+ *
+ *  - `noHeartbeat`: a marker is aged by the time it was written at, never renewed, so a request that runs past the bound loses its marker mid-write (R2).
+ *  - `endOnClose`: the client's disconnect ends the request's marker, and the handler's later writes are outside every marker (R1).
+ *  - `endsOnFailure`: a request whose write may still land ends its marker with the request, and the write commits after it (R3).
+ *
+ * A writer that dies is a request that failed and never lands: no model write waits for its marker, which ages out, and a dead writer's partial write is partial in
+ * the store itself, so no oracle could hold it whole. A live marker is never judged dead (`wallClockExpiry`, `noHeartbeat`), and the specs of `open-writes.ts` hold
+ * the abandonment of a marker whose writer died.
  */
 import { CommitFeed, certifiedBelow } from '../../server/dist/rdf/triple-index/commit-feed.js';
 
@@ -113,7 +121,7 @@ function append(w, entry) { w.oplog.push(entry); }
 
 /** A marker of split write `id`, written at `time`; `skewed`: its writer's wall clock stands behind the follower's by more than the abandonment bound. */
 function newMarker(w, id, time) {
-  return { id, ts: time, insertTime: time, closedAt: null, skewed: w.config.skewed > 0 && w.aux() < w.config.skewed };
+  return { id, ts: time, insertTime: time, closedAt: null, renewed: time, skewed: w.config.skewed > 0 && w.aux() < w.config.skewed };
 }
 
 /** The marker of split `s` that is open now (`splitPart` under `stageMarkers` closes it and writes another). */
@@ -134,7 +142,9 @@ function insideSplit(w, u) {
 function cleanBelow(w, s, markers = w.markers) {
   // `wallClockExpiry`: a live marker whose writer's wall clock stands behind the follower's by more than the abandonment bound is taken as abandoned (the code
   // before the round compared two hosts' clocks); the code now ages a marker by the store's cluster time, which a live write in the model never outlasts.
-  const live = w.variant.wallClockExpiry ? markers.filter(m => !m.skewed) : markers;
+  const unskewed = w.variant.wallClockExpiry ? markers.filter(m => !m.skewed) : markers;
+  const upTo = s;
+  const live = unskewed.filter(m => !agedAt(w, m, upTo));
   for (let i = 0; i < 16; i++) {
     const open = live.filter(m => m.insertTime <= s && (m.closedAt === null || m.closedAt > s));
     if (open.length === 0) return s;
@@ -143,8 +153,21 @@ function cleanBelow(w, s, markers = w.markers) {
   return 0n;
 }
 
-/** A commit's acknowledgement: a commit of a split write is acknowledged with its whole write, after the write ended. */
-function ackable(w, c) { return !c.acked && (c.split === undefined || w.splits[c.split].ended); }
+/**
+ * Whether marker `m` is taken as abandoned at the stream's certified time `s` (`open-writes.ts` `aged`): older than the bound at its last renewal, or at its end.
+ * The marker of a request that runs is renewed all along by its heartbeat (`open-writes.ts`), so a live request's marker never ages; `noHeartbeat` is the code before
+ * the round, which aged a marker by the time it was written at. The marker of a request that failed with a write that may still land is no longer renewed.
+ */
+function agedAt(w, m, s) {
+  const bound = w.config.ageBound ?? 0n;
+  if (bound === 0n) return false;
+  const running = m.closedAt === null && !w.splits[m.id]?.failed;
+  if (running && !w.variant.noHeartbeat) return false;
+  return s - (m.closedAt ?? m.renewed) > bound;
+}
+
+/** A commit's acknowledgement: a commit of a split write is acknowledged with its whole write, after the write ended; a write of a request that failed is never acknowledged. */
+function ackable(w, c) { return !c.acked && (c.split === undefined || (w.splits[c.split].ended && !w.splits[c.split].failed)); }
 
 /** The steps a sequence is made of, each `(w, rnd) => void`. */
 export const STEPS = {
@@ -178,7 +201,7 @@ export const STEPS = {
   },
   /** The next part of the open split write commits (one record, its own commit time). */
   splitPart(w) {
-    const s = w.splits.find(x => !x.ended);
+    const s = w.splits.find(x => !x.ended && !x.failed);
     if (s === undefined || s.done >= s.keys.length) return;
     if (w.variant.stageMarkers && !s.unmarked && s.stages.has(s.done)) {
       // `stageMarkers`: the code before the round gave each stage its own marker, ended with the stage and written again for the next, a gap between them.
@@ -197,7 +220,7 @@ export const STEPS = {
   },
   /** The open split write ends once every part committed: its marker is removed. */
   splitEnd(w) {
-    const s = w.splits.find(x => !x.ended);
+    const s = w.splits.find(x => !x.ended && !x.failed);
     if (s === undefined || s.done < s.keys.length) return;
     s.ended = true;
     const time = ++w.t;
@@ -205,6 +228,62 @@ export const STEPS = {
     // The marker may be gone already (swept once its end stood below the applied time), or never written (an unmarked request).
     const open = w.markers.find(m => m.id === s.id && m.closedAt === null);
     if (open !== undefined) open.closedAt = time;
+  },
+  /**
+   * Time passes while the open split request runs (a long import, a request past the abandonment bound): the store's cluster time moves by two bounds and a tick
+   * reaches the streams. The request's marker is renewed by its heartbeat all along (`agedAt`). Never while a failed request's write may still land: the model
+   * holds that such a write ends within the bound (the write bound's backstop ends the server operation within 400 ms, `db/write-bound.ts`).
+   */
+  pause(w) {
+    const bound = w.config.ageBound ?? 0n;
+    if (bound === 0n || w.splits.some(s => s.failed && !s.ended)) return;
+    w.t += 2n * bound;
+    append(w, { time: ++w.t, events: [], tick: true });
+  },
+  /**
+   * The client of the open split request disconnects. The request goes on until its handler answers (`write-request.ts`): nothing changes. `endOnClose` is the code
+   * before the round, which ended the request's marker at the close, so the parts the handler committed after it were outside every marker (R1).
+   */
+  disconnect(w) {
+    const s = w.splits.find(x => !x.ended && !x.failed);
+    if (s === undefined || !w.variant.endOnClose) return;
+    const open = openMarkerOf(w, s);
+    if (open === undefined) return;
+    const time = ++w.t;
+    append(w, { time, events: [] });
+    open.closedAt = time;
+  },
+  /**
+   * The next write of the open split request fails with an outcome the server cannot know (`StoreTimeout` with `mayStillLand`): the request is over and answers an
+   * error (never acknowledged), and the write may commit later (`landLate`). Its marker stays open, no longer renewed, and is abandoned once old. `endsOnFailure` is
+   * the code before the round, which ended the marker with the request (R3).
+   */
+  failRequest(w) {
+    const s = w.splits.find(x => !x.ended && !x.failed);
+    if (s === undefined || s.done >= s.keys.length) return;
+    s.failed = true;
+    const open = openMarkerOf(w, s);
+    if (open === undefined) return;
+    open.renewed = w.t;
+    if (!w.variant.endsOnFailure) return;
+    const time = ++w.t;
+    append(w, { time, events: [] });
+    open.closedAt = time;
+  },
+  /** The write that may still land commits (one part of the failed request, its own commit time). */
+  landLate(w) {
+    const s = w.splits.find(x => x.failed && !x.ended);
+    if (s === undefined) return;
+    if (s.done < s.keys.length) {
+      const time = ++w.t;
+      const k = s.keys[s.done++];
+      w.history.get(k).push({ time, value: s.del ? null : `v${++w.values}` });
+      append(w, { time, events: [{ key: k }] });
+      w.commits.push({ time, keys: [k], acked: false, split: s.id });
+      s.first ??= time;
+      s.last = time;
+    }
+    if (s.done >= s.keys.length) s.ended = true;
   },
   ack(w, rnd) {
     const open = w.commits.filter(c => ackable(w, c));
@@ -344,13 +423,19 @@ export const STEPS = {
    * went, neither check is reachable (each is the second guard behind the lease).
    */
   staleCommit(w) {
-    if (!(w.variant.noBuildCheck || w.variant.noReadyAfterGuard) || w.stale === undefined) return;
+    if (w.stale === undefined) return;
+    // A run that applied a chunk and lost its lease takes it again between its chunks (`follow.ts` `applyInChunks`: `takeTripleIndexLease` after every chunk but the
+    // last), so its next chunk reaches the store's guards: a step the real store takes, in every run. A run whose lease is lost before its first chunk, or that lands
+    // its last chunk without retaking it, is refused by the lease check of every batch (`store.ts` `applyInTransaction`); only the controls that drop a guard land it.
+    const retaken = w.stale.pending.next > 0;
+    if (!retaken && !(w.variant.noBuildCheck || w.variant.noReadyAfterGuard)) return;
     const { p, pending } = w.stale;
     const saved = p.pending;
     p.pending = pending;
     STEPS.commit(w, null, p);
     w.stale = p.pending === null ? undefined : { p, pending: p.pending };
     p.pending = saved;
+    if (retaken) w.lease = p.id;
   },
   buildStart(w) { if (w.build === null) w.build = { start: w.t, rows: new Map(), read: new Set() }; },
   buildFill(w, rnd) {
@@ -429,9 +514,11 @@ export const MIXES = {
   split: { processes: 2, steps: { write: 3, splitStart: 2, splitPart: 5, splitEnd: 2, ack: 4, noise: 1, tick: 2, deliver: 7, prepare: 4, commit: 4, read: 3, verdict: 3, journal: 1, handoff: 1, restart: 1, buildStart: 1, buildFill: 2, buildSwap: 1 } },
   // The write request of the S15 fix round 3: a request of several stages under one marker, a marker that cannot be written (the request is refused), a marker
   // whose writer's clock is skewed, the feed's forget, the markers read live, the follower's sweep of them, and a fill that ended before its swap.
-  request: { processes: 2, config: { failMarkers: 0.25, skewed: 0.3, stages: true }, steps: {
+  // The S15 fix round 4 added the markers that age (`ageBound`), a request that runs past the bound (`pause`), a client that disconnects (`disconnect`) and a write
+  // that may still land after its request failed (`failRequest`, `landLate`).
+  request: { processes: 2, config: { failMarkers: 0.25, skewed: 0.3, stages: true, ageBound: 6n }, steps: {
     write: 3, splitStart: 3, splitPart: 9, splitEnd: 2, ack: 4, noise: 1, tick: 2, deliver: 7, prepare: 4, commit: 4, read: 3, verdict: 3, forget: 2, snapshotMarkers: 5,
-    sweep: 4, handoff: 2, restart: 1, staleCommit: 3, buildStart: 2, buildFill: 2, buildEnd: 2, buildSwap: 2 } },
+    sweep: 4, handoff: 2, restart: 1, staleCommit: 3, buildStart: 2, buildFill: 2, buildEnd: 2, buildSwap: 2, pause: 2, disconnect: 2, failRequest: 1, landLate: 3 } },
 };
 
 /** The random sequence of `seed` in `mix`: 20 to 60 step names. */
@@ -459,9 +546,12 @@ export function play(sequence, variant = {}) {
   for (const name of sequence.steps) STEPS[name](w, rnd);
   // The tail.
   for (let s = w.splits.find(x => !x.ended); s !== undefined; s = w.splits.find(x => !x.ended)) {
+    if (s.failed) { while (!s.ended) STEPS.landLate(w); continue; }
     while (s.done < s.keys.length) STEPS.splitPart(w);
     STEPS.splitEnd(w);
   }
+  // The marker of a failed request is abandoned once old: time passes past the bound (the tail's verdicts must pass).
+  if ((w.config.ageBound ?? 0n) > 0n) { w.t += 3n * w.config.ageBound; append(w, { time: ++w.t, events: [], tick: true }); }
   for (const c of w.commits) c.acked = true;
   w.build = null;
   STEPS.rebuild(w);

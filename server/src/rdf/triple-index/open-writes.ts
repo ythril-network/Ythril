@@ -32,9 +32,13 @@
  * ## What it prevents
  *
  * - **A write shown in part.** See above.
- * - **A marker that outlives its writer.** A process that dies between the marker and its end leaves it open; one older than {@link abandonedWriteMs}
+ * - **A marker that outlives its writer.** A process that dies between the marker and its end leaves it open; one not renewed for {@link abandonedWriteMs}
  *   (twice the longest a write or a held transaction may run, as the journal's rows, `journal.ts`) is taken as abandoned: ignored by the follower, and
  *   removed. Age is the store's cluster time, never a host's wall clock: the writer's and the follower's clocks are never compared.
+ * - **A live request taken as dead.** One marker spans a whole request, which may run far past that bound (an RDF import, a SPARQL Update, a large save_bulk): the
+ *   process renews the markers of its running requests (`renewed`, a cluster time, by a heartbeat several times within the bound), and a marker is aged by its last
+ *   renewal, so a request that runs is never abandoned and a writer that died, which renews nothing, still is (R2). A marker left open on purpose (a write that
+ *   may still land, {@link abandonMarker}) is not renewed.
  * - **A marker that leaks.** Markers are removed by a follower run whatever state the space's index is in ({@link sweepMarkers}: no index, a stale one, RDF
  *   off), and one read takes at most {@link MARKERS_MAX}.
  * - **A request that goes on unmarked.** A marker that cannot be written refuses the request (the write is not made), as a journal row that cannot be written
@@ -53,6 +57,7 @@ import { holdDeadlineMs, writeTimeoutMs } from '../../db/write-bound.js';
 import { log, peerText } from '../../util/log.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
 import { errorChain } from '../../db/error-chain.js';
+import { intervalJob } from '../../util/interval-job.js';
 import { timeOf } from './cluster-time.js';
 
 /** The `_id` prefix of a marker in `rdf_state` (the follower's own rows are `state`, `lease`, `build`, `verify`). */
@@ -91,6 +96,42 @@ export const MARKERS_MAX = 1_000;
 /** A marker this process wrote and has not ended. */
 export interface OpenMarker { readonly spaceId: string; readonly id: string }
 
+/** The label of the heartbeat that renews the markers of the requests this process runs. */
+const HEARTBEAT_JOB = 'Open-write marker heartbeat';
+/** How many times the heartbeat renews a marker within one abandonment bound: a renewal that is late or lost still leaves three before the marker is abandoned. */
+const RENEWALS_PER_BOUND = 4;
+/** The shortest pause between two renewals. */
+const HEARTBEAT_MIN_MS = 100;
+
+/** The markers this process wrote and neither ended nor abandoned: the ones its heartbeat renews. */
+const running = new Map<string, OpenMarker>();
+
+/** Renew every running marker: `renewed` is a cluster time, and a marker is aged by its last renewal ({@link aged}). A marker already ended is left as it is. */
+async function renewRunningMarkers(): Promise<void> {
+  const bySpace = new Map<string, string[]>();
+  for (const m of running.values()) bySpace.set(m.spaceId, [...bySpace.get(m.spaceId) ?? [], m.id]);
+  for (const [spaceId, ids] of bySpace) {
+    await markers(spaceId).updateMany(asFilter<Document>({ _id: { $in: ids }, ended: { $exists: false } }), [{ $set: { renewed: '$$CLUSTER_TIME' } }]).then(() => undefined, (err: unknown) => markerFailed(`renew ${spaceId}`,
+      () => log.warn(`Triple index of space '${peerText(spaceId)}': the open-write markers of its running requests could not be renewed; they are taken as abandoned once old: ${peerText(String(err))}`)));
+  }
+}
+
+const heartbeat = intervalJob(HEARTBEAT_JOB, () => Math.max(HEARTBEAT_MIN_MS, Math.floor(abandonedWriteMs() / RENEWALS_PER_BOUND)), renewRunningMarkers);
+
+/** Stop renewing `marker`: it ended, or its request failed with a write that may still land and its marker is left to age. */
+function stopRenewing(marker: OpenMarker): void {
+  running.delete(marker.id);
+  if (running.size === 0) heartbeat.stop();
+}
+
+/**
+ * Leave `marker` open and renew it no more: its request failed with a write that may still land (`mayStillLand`), so the write is still to be seen whole, and the
+ * marker is abandoned once it has not been renewed for the bound ({@link abandonedWriteMs}).
+ */
+export function abandonMarker(marker: OpenMarker): void {
+  stopRenewing(marker);
+}
+
 /**
  * Write the open-write marker of a write request of `spaceId`: `{ _id: 'open:<uuid>', ts }`, `ts` the store's cluster time at or before the marker's own commit,
  * so before every commit of the request. `null` for a space with RDF off (no index to hold whole). A marker that cannot be written REJECTS: the request is
@@ -101,7 +142,12 @@ export async function openMarker(spaceId: string): Promise<OpenMarker | null> {
   if (!rdfOn(spaceId)) return null;
   const id = `${OPEN_WRITE_PREFIX}${randomUUID()}`;
   await markers(spaceId).updateOne(asFilter<Document>({ _id: id }), [{ $set: { ts: '$$CLUSTER_TIME' } }], { upsert: true });
-  return { spaceId, id };
+  const marker = { spaceId, id };
+  // A request may run past the abandonment bound (an import, a SPARQL Update, a large save_bulk): its marker is renewed for as long as it runs, so it is aged by
+  // the last renewal and a writer that died, which renews nothing, still is (R2).
+  running.set(id, marker);
+  heartbeat.start();
+  return marker;
 }
 
 /**
@@ -109,18 +155,19 @@ export async function openMarker(spaceId: string): Promise<OpenMarker | null> {
  * abandoned once old ({@link abandonedWriteMs}), which holds the follower back until then and shows no write in part.
  */
 export async function endMarker(marker: OpenMarker): Promise<void> {
+  stopRenewing(marker);
   await markers(marker.spaceId).updateOne(asFilter<Document>({ _id: marker.id }), [{ $set: { ended: '$$CLUSTER_TIME' } }]).then(() => undefined, (err: unknown) => markerFailed(marker.spaceId,
     () => log.warn(`Triple index of space '${peerText(marker.spaceId)}': a write's open-write marker could not be ended; it is taken as abandoned once old: ${peerText(String(err))}`)));
 }
 
-/** A marker as read: its id, the time it was written at, and the time its request ended at (`null`: open). */
-interface Marker { id: string; ts: bigint | null; ended: bigint | null }
+/** A marker as read: its id, the time it was written at, the time its request last renewed it at, and the time the request ended at (`null`: open). */
+interface Marker { id: string; ts: bigint | null; renewed: bigint | null; ended: bigint | null }
 
 /** Up to {@link MARKERS_MAX} + 1 markers of `spaceId`. */
 async function readMarkers(spaceId: string): Promise<Marker[]> {
   const rows = await markers(spaceId).find(asFilter<Document>({ _id: { $gte: OPEN_WRITE_PREFIX, $lt: `${OPEN_WRITE_PREFIX.slice(0, -1)};` } }), { limit: MARKERS_MAX + 1 }).toArray();
   const time = (v: unknown): bigint | null => (v !== undefined && v !== null ? timeOf(v as Parameters<typeof timeOf>[0]) : null);
-  return rows.map(r => ({ id: String(r['_id']), ts: time(r['ts']), ended: time(r['ended']) }));
+  return rows.map(r => ({ id: String(r['_id']), ts: time(r['ts']), renewed: time(r['renewed']), ended: time(r['ended']) }));
 }
 
 /** The whole seconds of a cluster time (its high half). */
@@ -130,12 +177,12 @@ const secondsOf = (t: bigint): bigint => t >> 32n;
 const MS_PER_SECOND = 1000;
 
 /**
- * Whether a marker is taken as abandoned at cluster time `now`: it began (or, ended, ended) more than {@link abandonedWriteMs} before. The two times are the
+ * Whether a marker is taken as abandoned at cluster time `now`: it was last renewed (or, ended, ended; or, never renewed, began) more than {@link abandonedWriteMs} before. The two times are the
  * store's own, never a host's wall clock: a writer's clock that stands behind the follower's cannot drop a live marker. A marker with no time was never
  * written whole and is abandoned.
  */
 function aged(m: Marker, now: bigint): boolean {
-  const at = m.ended ?? m.ts;
+  const at = m.ended ?? m.renewed ?? m.ts;
   return at === null || secondsOf(now) - secondsOf(at) > BigInt(Math.ceil(abandonedWriteMs() / MS_PER_SECOND));
 }
 

@@ -30,6 +30,7 @@ import { collectingSearchDegraded } from './conversation/shortlist.js';
 import type { DegradedReason } from '../brain/degraded-reasons.js';
 import { log, peerText } from '../util/log.js';
 import { holdInBackground } from '../util/background-work.js';
+import { detachedFromWriteRequest } from '../util/write-request-scope.js';
 import { unknownBodyFields } from '../brain/query.js';
 import { extractionCountError } from '../util/request-bounds.js';
 
@@ -220,6 +221,7 @@ export function startIngest(spaceId: string, request: IngestRequest, ctx: Ingest
   const run = ingestRuns.create(spaceId);
   run.conversationId = request.conversationId;
   // Started in this turn, so the run's first phase is set before the caller answers; never rejects (a failure is the run's `failed` phase).
-  holdInBackground('ingest', spaceId, runIngest(run, spaceId, request, ctx, deps, grants));
+  // Outside the write request of the door that answers 202: the run writes after that answer, each write in a request of its own (`write-extraction.ts`).
+  holdInBackground('ingest', spaceId, detachedFromWriteRequest(() => runIngest(run, spaceId, request, ctx, deps, grants)));
   return run;
 }

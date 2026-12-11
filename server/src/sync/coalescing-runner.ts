@@ -31,6 +31,7 @@
 
 import { isShuttingDown } from '../lifecycle.js';
 import { holdInBackground, trackInBackground, type BackgroundKind } from '../util/background-work.js';
+import { detachedFromWriteRequest } from '../util/write-request-scope.js';
 
 /** Optional hooks, used by the sync engine for its debug logging. */
 export interface CoalescingRunnerHooks {
@@ -100,7 +101,8 @@ export function createCoalescingRunner<T, P extends object = object>(hooks: Coal
     // A holder of this run's own: a rerun starts with nothing finished, and a reader of the run that ended keeps reading that run's.
     const progress = {} as P;
     let started: Promise<T>;
-    try { started = job(progress); } catch (err) { started = Promise.reject(err); }
+    // Outside the write request of the caller that started the pass: a pass is the runner's own work, not part of that request.
+    try { started = detachedFromWriteRequest(() => job(progress)); } catch (err) { started = Promise.reject(err); }
     if (hooks.kind !== undefined && !asRerun) started = trackInBackground(hooks.kind, key, started);
     const promise = started.finally(() => {
       // Release FIRST, so the rerun below sees a free key rather than joining the job that is ending.

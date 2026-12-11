@@ -31,6 +31,8 @@ const skip = await mongoSkipReason();
 const S = 'q961-r3-guard';
 let sp;
 let writeKey;
+/** The mode the runner set (the -db runner sets strict mode), put back after the case. */
+let was;
 
 const doc = (id) => ({ _id: id, spaceId: S, seq: 1, fact: `R3 guard ${id}`, tags: [], entityIds: [], createdAt: '2026-03-04T05:06:07.000Z', updatedAt: '2026-03-04T05:06:07.000Z',
   author: { instanceId: 'tix-author', instanceLabel: 'Tix' } });
@@ -63,10 +65,11 @@ describe('no write to a record collection skips the write request\'s marker', { 
     // The space is seeded as the specs seed every space, outside a request; the guard is set after.
     sp = await openStarSpace('q961-r3-guard', S);
     writeKey = (await sp.d.mint('q961-r3-guard-writer', { [S]: sp.d.row({ knowledge: 'write' }) })).key;
+    was = process.env['YTHRIL_WRITE_REQUEST_STRICT'];
     process.env['YTHRIL_WRITE_REQUEST_STRICT'] = '1';
   });
   after(async () => {
-    delete process.env['YTHRIL_WRITE_REQUEST_STRICT'];
+    if (was === undefined) delete process.env['YTHRIL_WRITE_REQUEST_STRICT']; else process.env['YTHRIL_WRITE_REQUEST_STRICT'] = was;
     await sp?.d.close();
   });
 

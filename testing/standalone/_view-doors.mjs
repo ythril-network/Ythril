@@ -37,7 +37,19 @@ export async function openViewDoors({ suite, spaces, openDoor }) {
   const loader = await import('../../server/dist/config/loader.js');
   const tokens = await import('../../server/dist/auth/tokens.js');
   const { SPACE_AREAS } = await import('../../server/dist/config/rights-shape.js');
-  const { col } = await import('../../server/dist/db/mongo.js');
+  const { col: observedCol } = await import('../../server/dist/db/mongo.js');
+  const { withWriteRequest } = await import('../../server/dist/rdf/triple-index/write-request.js');
+  const { COLLECTION_METHOD_EFFECT } = await import('../../server/dist/db/record-write-observer.js');
+  // A spec's own write to a collection (its setup, a state it bends) is a door of its own: the -db runner sets strict write-request mode, which refuses a write
+  // no request holds, so each write method of `col` runs as a write request of its own. A spec that tests the guard itself imports `col` from the server.
+  const writing = new Set(Object.entries(COLLECTION_METHOD_EFFECT).filter(([, e]) => e !== 'read' && !e.forget).map(([m]) => m));
+  const col = (name) => new Proxy(observedCol(name), {
+    get: (target, prop) => {
+      const v = Reflect.get(target, prop);
+      if (typeof v !== 'function') return v;
+      return writing.has(prop) ? (...args) => withWriteRequest(async () => v.apply(target, args), { own: true }) : v.bind(target);
+    },
+  });
   const { spaceCollection } = await import('../../server/dist/db/space-collection.js');
   const server = await listenApp();
 

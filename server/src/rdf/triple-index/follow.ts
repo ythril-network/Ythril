@@ -245,7 +245,7 @@ async function followCommits(spaceId: string, stream: CommitStream, target: bigi
       if (certified >= readyAfter) return true;
       continue;
     }
-    if (from >= upTo && readyAfter === null) { stream.feed.applied(spaceId, from); return true; }
+    if (from >= upTo && readyAfter === null) { await markPositionReached(spaceId, state, target, cap, from); stream.feed.applied(spaceId, from); return true; }
     let keys = stream.feed.changedBetween(spaceId, from, upTo);
     const replayed = keys === null;
     if (keys === null) {
@@ -261,7 +261,7 @@ async function followCommits(spaceId: string, stream: CommitStream, target: bigi
     // swapped-in build (`catching-up`) is applied anyway, with no change, so its status turns `ready` at a time the index holds whole. So is a range this
     // feed did not hold (a restart, a forgotten space): the applied time moves to `upTo`, or the barrier would never find the feed knowing every event after it
     // and an idle space would read the records for ever after a restart.
-    if (keys.length === 0 && state.status === 'ready' && !replayed) return true;
+    if (keys.length === 0 && state.status === 'ready' && !replayed) { await markPositionReached(spaceId, state, target, cap, upTo); return true; }
     const meta = formMetaOf(spaceId);
     if (meta === null) return false;
     let changes: RecordChange[];
@@ -276,6 +276,18 @@ async function followCommits(spaceId: string, stream: CommitStream, target: bigi
     if (outcome !== 'moved') return false;
   }
   return true;
+}
+
+/**
+ * A run for "now" that finds the index holding everything up to `covered`, at or after the time it read after `cap`, and nothing to apply: the stream's own wake
+ * applied the writes first, and `appliedPos` stood where an earlier run left it, so the drift verify read an idle space as behind for ever (R6). Every position
+ * below `cap` committed before `target`, which the index holds, so `appliedPos` moves to one below it, with no change and no commit range.
+ */
+async function markPositionReached(spaceId: string, state: { status: string; appliedPos: number; buildId?: string | undefined }, target: bigint | null, cap: number | null, covered: bigint): Promise<void> {
+  if (target === null || cap === null || covered < target || state.status !== 'ready' || cap - 1 <= state.appliedPos) return;
+  const meta = formMetaOf(spaceId);
+  if (meta === null) return;
+  await applyTripleIndexBatch(spaceId, { formKey: formKeyOf(meta), owner: OWNER, changes: [], appliedPos: cap - 1, ...(typeof state.buildId === 'string' ? { buildId: state.buildId } : {}) });
 }
 
 /**

@@ -70,6 +70,7 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { elapse, raceDeadline } from '../_shared/sleep.mjs';
 import { openStarSpace, RDFS_LABEL, bsbmTemplates, bsbmFacts, bsbmDraw, seeded, sameAnswer, unsliced } from './_star-evaluator.mjs';
 import { bendState, holdLease, restore, entityDoc, followUntilReady } from './_triple-index-read.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, metricsText, sampleOf, pauseFollower, landHeld,
   verdictsRead, rawCollection } from './_star-path.mjs';
 
@@ -575,13 +576,13 @@ describe('a star query under steady writes passes the index barrier, and a write
     const docs = tagged('nine-b', N);
     const entities = sp.d.col(sp.d.spaceCollection(S, 'entities'));
     let paused = null;
-    const y = stream.withLandingStamp(S, docs.map(([, doc]) => stream.localRow(1, doc._id, null)), async (patches) => {
+    const y = inOwnRequest(() => stream.withLandingStamp(S, docs.map(([, doc]) => stream.localRow(1, doc._id, null)), async (patches) => {
       const rows = docs.map(([, doc], i) => ({ ...doc, ...patches[i] }));
       await entities.insertMany(rows.slice(0, N / 2));
       await followTripleIndexNow(S);
       await entities.insertMany(rows.slice(N / 2));
       paused = await pauseFollower(S);
-    }, 'q961.s13h1');
+    }, 'q961.s13h1'));
     try {
       await new Promise((resolve, reject) => {
         const tick = setInterval(() => { if (paused !== null) { clearInterval(tick); paused.reached.then(resolve, reject); } }, 10);
