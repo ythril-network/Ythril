@@ -17,7 +17,7 @@
 import { focusPlane, rotateToScene, routeFocusPlane, type FocusPlan, type PlaneBox, type RoutePoint } from '../../../core/diagram-layout';
 import { HALF, midpoint, type Vec3 } from './vec3';
 import { BOX_W, LOOK } from './look-defaults';
-import { kindId, kindOfId, type KindKey, type SceneModel } from './er-scene-model';
+import { kindId, kindOfId, type KindKey, type SceneModel, type SceneNode } from './er-scene-model';
 import { kindWordKey } from '../../../core/graph-cloud/record-kinds';
 import { recordKindOfBox } from './categories';
 import { NOT_FLOWN, cloudOf, screenOf, shareInDepth, type Camera, type DrawnBox, type Viewport } from './scene-geometry';
@@ -49,6 +49,14 @@ const Z = 2, MIN_ROUTE_POINTS = 2;
 
 /** The pairs of the scene that are drawn as lines between two boxes (a type joined to itself is a ring, not a line). */
 export const linePairs = (scene: SceneModel): (readonly [string, string])[] => scene.pairs.filter((p) => !p.self).map((p) => [p.a, p.b] as const);
+
+/**
+ * A box as a selection: a kind box by its key (`record-kind`), any other box as a type by its id (design 10.6). Shared by the 3D scene and the
+ * phone view, so a pick on either selects the same thing; it prevents a second copy that reads a kind box as a type.
+ */
+export function selectionOfBox(node: SceneNode): Selection {
+  return node.kind === 'kind' && node.kindKey ? { kind: 'record-kind', key: node.kindKey } : { kind: 'type', id: node.id };
+}
 
 /** The ids of the boxes a selection names: a type's or a kind's box, or a line's two ends. */
 export function coreIdsOf(selection: Selection): readonly string[] {

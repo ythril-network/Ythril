@@ -26,7 +26,7 @@ import {
   DIST, cloudOf, drawScene, labelScaleAt, listOrderOf, openingViewCache, perspectiveScale, placeScene, ribbonFrame, type Camera, type DrawnBox, type DrawnLine, type FaceName, type Viewport,
 } from './scene-geometry';
 import { between, eased, fitCamera, keyed, limited, orbited, panned, towards, wheeled } from './camera';
-import { coreIdsOf, drawRoute, focusOf, routeMiddle, sameSelection, type Focus, type Selection } from './selection';
+import { coreIdsOf, drawRoute, focusOf, routeMiddle, sameSelection, selectionOfBox, type Focus, type Selection } from './selection';
 import {
   BOX_W, DRAG_THRESHOLD, FIT_MS, FOCUS_MS, HOME_MS, KIND_COLOUR, LOOK, OPEN_MS, OTHER_LINE_SHARE, OUTSIDE_BOX_SHARE, ZOOM_MIN,
 } from './look-defaults';
@@ -688,7 +688,3 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   }
 }
 
-/** A box as a selection: a kind box by its key (`record-kind`), any other box as a type by its id (design 10.6). */
-function selectionOfBox(node: SceneNode): Selection {
-  return node.kind === 'kind' && node.kindKey ? { kind: 'record-kind', key: node.kindKey } : { kind: 'type', id: node.id };
-}
