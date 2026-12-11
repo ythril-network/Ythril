@@ -10,8 +10,9 @@
  *
  * ## What it asserts, at 390x844, 360x780 and 320x640
  *
- * - The shell's `.main` (the page's scroller, not documentElement: see testing/responsive-sweep.mjs) has a scrollWidth at most its clientWidth,
- *   and the drawing's right edge is at most the viewport's width.
+ * - The shell's `.main` (the page's scroller, not documentElement: see testing/responsive-sweep.mjs) has a scrollWidth at most its clientWidth.
+ * - The names are drawn at `TEXT_FLOOR_PX` or more (`textScale`), and each name's drawn length fits the clip of its card (`namesPastTheirCard`);
+ *   the standalone gate below exercises both rows' rules.
  * - Every line's two ends lie on a face of a drawn box (within a pixel, in the drawing's own coordinates).
  * - Both panel headings can be scrolled into the viewport.
  * - It reports the time from a pick in the picker to the redrawn view (no budget: reported).
@@ -30,7 +31,8 @@
  * Exit 0: every assertion held at every size. 1: one failed, named in the table. 2: a measurement could not be taken; never a pass.
  */
 import { readFileSync } from 'node:fs';
-import { chromium } from 'playwright';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const SIZES = [[390, 844], [360, 780], [320, 640]];
 /** The page's parts the check reads. The `pv-` ones are the phone view's own classes. */
@@ -41,12 +43,43 @@ const SEL = {
   drawing: 'svg.pv-drawing',
   box: 'g.pv-box',
   boxRect: 'g.pv-box rect.pv-rect',
+  clip: 'svg.pv-clip',
+  name: 'text.pv-name',
   line: 'polyline.pv-line',
   leftHeading: '.dm-left h2',
   rightHeading: '.dm-right h2',
 };
 /** A line end this close to a face is on it, in the drawing's units. */
 const ON_FACE = 1;
+/** The size the phone view draws a box's name at in its own units, px (phone-view.component.ts, `.pv-name`). */
+export const NAME_PX = 12;
+/** The least size a name may be drawn at on the page, px: the floor the design accepts at 320 px (vet C10, 9.4 px there). */
+export const TEXT_FLOOR_PX = 9;
+/** Half a pixel of rounding in a measured text length. */
+const LENGTH_SLACK = 0.5;
+
+/**
+ * The size a name is drawn at: the drawing's laid-out width over its viewBox width, times the name's own size. It fails below the floor, and
+ * for a drawing with no width or no viewBox, which is not measured. (The row it replaces, "the drawing ends inside the viewport", could not
+ * fail: the drawing is 100% wide and its viewBox scales to fit, so a plane three times too wide only drew smaller.)
+ */
+export function textScale({ drawnWidth, viewBoxWidth }) {
+  const px = (drawnWidth / viewBoxWidth) * NAME_PX;
+  return { px, ok: Number.isFinite(px) && drawnWidth > 0 && viewBoxWidth > 0 && px >= TEXT_FLOOR_PX };
+}
+
+/** The names whose drawn length passes the room their card's clip leaves, and any whose length was not measured. */
+export function namesPastTheirCard(cards) {
+  return cards.filter((c) => !(c.length <= c.room + LENGTH_SLACK)).map((c) => c.name);
+}
+
+/** In the page: each box's name as drawn, its measured length, and the width of the clip it stands in. */
+function nameLengths({ sel }) {
+  return [...document.querySelectorAll(sel.box)].map((g) => {
+    const text = g.querySelector(sel.name), clip = g.querySelector(sel.clip);
+    return { name: text?.textContent ?? '', length: text ? text.getComputedTextLength() : Number.NaN, room: clip ? +clip.getAttribute('width') : Number.NaN };
+  });
+}
 const LOAD_MS = 30_000;
 
 class Unmeasured extends Error {}
@@ -99,11 +132,18 @@ async function checkSize(browser, token, [w, h]) {
     row('pick to redrawn view, ms', true, Date.now() - t0);
     const fit = await page.evaluate((sel) => {
       const main = document.querySelector(sel.main), svg = document.querySelector(sel.drawing);
-      return { main: main ? [main.scrollWidth, main.clientWidth] : null, right: svg ? svg.getBoundingClientRect().right : null, vw: window.innerWidth };
+      return {
+        main: main ? [main.scrollWidth, main.clientWidth] : null,
+        drawnWidth: svg ? svg.getBoundingClientRect().width : null,
+        viewBoxWidth: svg ? Number((svg.getAttribute('viewBox') ?? '').split(/\s+/)[2]) : null,
+      };
     }, SEL);
-    if (!fit.main || fit.right === null) throw new Unmeasured(`${w}x${h}: no ${SEL.main} or no ${SEL.drawing}`);
+    if (!fit.main || fit.drawnWidth === null) throw new Unmeasured(`${w}x${h}: no ${SEL.main} or no ${SEL.drawing}`);
     row('.main does not scroll sideways', fit.main[0] <= fit.main[1], `scrollWidth ${fit.main[0]}, clientWidth ${fit.main[1]}`);
-    row('the drawing ends inside the viewport', fit.right <= fit.vw + 0.5, `right ${fit.right.toFixed(1)}, viewport ${fit.vw}`);
+    const scale = textScale(fit);
+    row(`names drawn at ${TEXT_FLOOR_PX} px or more`, scale.ok, `${scale.px.toFixed(1)} px (drawn ${fit.drawnWidth.toFixed(1)} px wide, viewBox ${fit.viewBoxWidth})`);
+    const past = namesPastTheirCard(await page.evaluate(nameLengths, { sel: SEL }));
+    row('every name fits its card', past.length === 0, past.length ? `past their card: ${past.join(', ')}` : '');
     const ends = await page.evaluate(offFaceEnds, { sel: SEL, on: ON_FACE });
     row('every line end is on a box face', ends.lines > 0 && ends.off.length === 0, `${ends.lines} lines, ${ends.boxes} boxes, off: ${ends.off.join(' ') || 'none'}`);
     for (const [name, s] of [['statistics heading reachable', SEL.leftHeading], ['details heading reachable', SEL.rightHeading]]) {
@@ -123,6 +163,8 @@ async function main() {
   safeBase(base);
   if (!tokenFile || !space) throw new Unmeasured('PHONE_TOKEN_FILE and PHONE_SPACE are needed');
   const token = readFileSync(tokenFile, 'utf8').trim();
+  // loaded here, not at the top: the standalone gate imports this file's pure rows with no browser installed
+  const { chromium } = await import('playwright');
   const browser = await chromium.launch({ channel: process.env.PW_CHANNEL ?? 'msedge' });
   const rows = [];
   try {
@@ -135,7 +177,9 @@ async function main() {
   return rows.every((r) => r.ok) ? 0 : 1;
 }
 
-main().then((code) => process.exit(code), (e) => {
-  console.error(e instanceof Unmeasured ? `not measured: ${e.message}` : e);
-  process.exit(2);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main().then((code) => process.exit(code), (e) => {
+    console.error(e instanceof Unmeasured ? `not measured: ${e.message}` : e);
+    process.exit(2);
+  });
+}
