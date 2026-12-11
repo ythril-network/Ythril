@@ -8,6 +8,8 @@
  *   this peer. A sender that names none, or one that does not carry the space with it (an unknown id, another network's id), is a door
  *   that knows none: it records the single network carrying the space with the peer (the fallback the webhook shares), never the name
  *   it was sent.
+ * - The push engine names the network it pushes over in each upload (`networkId`), and a metadata conflict keeps the network that first
+ *   delivered the loss when another network's member delivers it again.
  * - On read, `networkId` and `networkLabel` are the network's only for a caller that may see it (`visibleNetworks`: `networks: read` on
  *   every space it carries, or the instance admin). For any other caller both read `null`, so a network it cannot see stays hidden. The
  *   REST list and get and the MCP `list_conflicts` and `get_conflict` answer alike.
@@ -26,7 +28,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
-import { openPullDoor, PEER, PEER_LABEL } from './_pull-door.mjs';
+import { openPullDoor, PEER, PEER_LABEL, LATERAL, LATERAL_LABEL } from './_pull-door.mjs';
 import { listenApp } from '../_shared/in-process-app.mjs';
 import { fakeRes } from './_vote-round-instance.mjs';
 
@@ -129,6 +131,34 @@ describe('a conflict names its network only to who may see it (real MongoDB)', {
       assert.deepEqual(recorded.map(c => c.networkId), [NET], `a push that ${what} did not record the carrying network`);
     });
   }
+
+  it('the push engine names the network it pushes over in every upload it sends', async () => {
+    door.writeLocalFile(S, 'engine-push.txt', 'only on this instance');
+    await door.sync();
+    const sent = door.state.fileUploads.filter(u => u.path === 'engine-push.txt');
+    assert.deepEqual(sent.map(u => u.networkId), [NET], `the engine's upload did not carry the network: ${JSON.stringify(sent)}`);
+  });
+
+  it('a metadata conflict keeps the network that first delivered the loss, whoever delivers it again', async () => {
+    const { recordMetadataConflicts } = await import('../../server/dist/sync/metadata-conflict.js');
+    const displaced = [{ fileId: 'meta.txt', seq: 3, row: { _id: 'meta.txt', description: 'what this instance said', tags: [] }, by: { _id: 'meta.txt', description: 'what the peer said', tags: [] } }];
+    await recordMetadataConflicts(S, displaced, { instanceId: PEER, label: PEER_LABEL }, NET);
+    // The same loss again, delivered by the member of the other network that carries the space: a record that took the newer word would name that network.
+    await recordMetadataConflicts(S, displaced, { instanceId: LATERAL, label: LATERAL_LABEL }, `${SUITE}-lateral-net`);
+    const rows = (await conflicts()).filter(c => c.kind === 'metadata');
+    assert.deepEqual(rows.map(c => ({ networkId: c.networkId, peer: c.peerInstanceId })), [{ networkId: NET, peer: PEER }], 'the metadata conflict was not kept as the first delivery made it');
+  });
+
+  it('a configuration that cannot be read names no network, and never fails the metadata conflict that asked', async () => {
+    const { recordMetadataConflicts } = await import('../../server/dist/sync/metadata-conflict.js');
+    const displaced = [{ fileId: 'meta-cfg.txt', seq: 4, row: { _id: 'meta-cfg.txt', description: 'mine', tags: [] }, by: { _id: 'meta-cfg.txt', description: 'theirs', tags: [] } }];
+    const cfg = door.config();
+    const own = Object.getOwnPropertyDescriptor(cfg, 'networks');
+    Object.defineProperty(cfg, 'networks', { configurable: true, get() { throw new Error('configuration unreadable (injected)'); } });
+    try { await recordMetadataConflicts(S, displaced, { instanceId: PEER, label: PEER_LABEL }, NET); } finally { Object.defineProperty(cfg, 'networks', own); }
+    const rows = (await conflicts()).filter(c => c.originalPath === 'meta-cfg.txt');
+    assert.deepEqual(rows.map(c => ({ kind: c.kind, networkId: c.networkId })), [{ kind: 'metadata', networkId: undefined }], 'the conflict was not kept without a network');
+  });
 
   describe('who sees the network', () => {
     beforeEach(async () => {
