@@ -40,7 +40,7 @@ import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
 import { insideFloorOf } from '../../util/position-clock.js';
 import { recordPositions } from '../../sync/record-position-stream.js';
 import { RDF_READ_FIELDS, type RdfRecordKind } from '../record-triples.js';
-import { RDF_KIND_COLLECTIONS } from '../rdf-members.js';
+import { RDF_KIND_COLLECTIONS } from '../rdf-kind-collections.js';
 import { markTripleIndexStale, recordKeyOf } from './store.js';
 import { abandonedWriteMs, rdfOn } from './open-writes.js';
 import { joinForWrite } from './write-request.js';

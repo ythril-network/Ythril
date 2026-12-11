@@ -61,7 +61,7 @@ export async function followUntilReady(d, space, tries = 40) {
 
 /** The names of `space`'s record collections (the six kinds) and of its index collections. */
 export async function collectionsOf(d, space) {
-  const { RDF_KIND_COLLECTIONS } = await import('../../server/dist/rdf/rdf-members.js');
+  const { RDF_KIND_COLLECTIONS } = await import('../../server/dist/rdf/rdf-kind-collections.js');
   return {
     records: RDF_KIND_COLLECTIONS.map(k => d.spaceCollection(space, k.collection)),
     quads: d.spaceCollection(space, 'rdfQuads'),

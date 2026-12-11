@@ -57,7 +57,8 @@ import { RDF_READ_FIELDS, recordTriples, type RdfRecordKind } from './record-tri
 import { rdfEraReader } from './record-era.js';
 import { recordIri, graphIri } from './term-iri.js';
 import { languageKeyOf, RDF_LANG_STRING, xsd } from './literals.js';
-import { rdfKindCollection, rdfMembersReusing, rdfRowFilter, type RdfMember, type RdfMemberLeftOut } from './rdf-members.js';
+import { rdfMembersReusing, rdfRowFilter, type RdfMember, type RdfMemberLeftOut } from './rdf-members.js';
+import { rdfKindCollection } from './rdf-kind-collections.js';
 import { timePhase } from '../http/phase-timer.js';
 import { ANY_LABEL, isBound, mergedFinds, quadCandidates, type CandidateFind, type PatternSlot, type PatternTerm, type QuadPattern } from './quad-candidates.js';
 import { toRdfJs } from './rdf-js-terms.js';

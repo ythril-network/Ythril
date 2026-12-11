@@ -38,7 +38,7 @@ describe('the triple index states the rows the records path reads', () => {
 
   it('V5: the six record collections and the tombstones each have a (pos, _id) index', async () => {
     const { SPACE_INDEXES } = await import('../../server/dist/spaces/space-indexes.js');
-    const { RDF_KIND_COLLECTIONS } = await import('../../server/dist/rdf/rdf-members.js');
+    const { RDF_KIND_COLLECTIONS } = await import('../../server/dist/rdf/rdf-kind-collections.js');
     const parts = [...RDF_KIND_COLLECTIONS.map(k => k.collection), 'tombstones'];
     assert.equal(new Set(parts).size, 7, `six record collections and the tombstones: ${parts.join(', ')}`);
     for (const part of parts) {

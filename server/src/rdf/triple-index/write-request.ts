@@ -147,6 +147,9 @@ export function joinForWrite(spaceId: string, method: string): Promise<{ end: ()
   return openMarker(spaceId).then(marker => (marker === null ? null : { end: () => endMarker(marker) }));
 }
 
+/** The fewest rows a stamp outside a request and outside a transaction writes as several commits, so as a request of its own. */
+const SEVERAL_ROWS = 2;
+
 /** The write methods that commit one document at a time: one command, several commits. */
 const MANY_COMMITS: ReadonlySet<string> = new Set(['updateMany', 'deleteMany', 'insertMany', 'bulkWrite']);
 
@@ -158,5 +161,5 @@ export async function inRequestOf<T>(spaceId: string, rowCount: number, insideTr
   const joined = joinWriteRequest(spaceId);
   if (joined !== null) { await joined; return run(); }
   if (strictWriteRequests() && rdfOn(spaceId)) throw outsideRequest(spaceId, `a stamped write of ${rowCount} row(s)`);
-  return rowCount >= 2 && !insideTransaction ? withWriteRequest(async () => { await joinWriteRequest(spaceId); return run(); }, { own: true }) : run();
+  return rowCount >= SEVERAL_ROWS && !insideTransaction ? withWriteRequest(async () => { await joinWriteRequest(spaceId); return run(); }, { own: true }) : run();
 }

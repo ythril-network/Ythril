@@ -126,6 +126,9 @@ async function readMarkers(spaceId: string): Promise<Marker[]> {
 /** The whole seconds of a cluster time (its high half). */
 const secondsOf = (t: bigint): bigint => t >> 32n;
 
+/** Milliseconds in a second: the abandonment age is set in milliseconds and a cluster time counts seconds. */
+const MS_PER_SECOND = 1000;
+
 /**
  * Whether a marker is taken as abandoned at cluster time `now`: it began (or, ended, ended) more than {@link abandonedWriteMs} before. The two times are the
  * store's own, never a host's wall clock: a writer's clock that stands behind the follower's cannot drop a live marker. A marker with no time was never
@@ -133,7 +136,7 @@ const secondsOf = (t: bigint): bigint => t >> 32n;
  */
 function aged(m: Marker, now: bigint): boolean {
   const at = m.ended ?? m.ts;
-  return at === null || secondsOf(now) - secondsOf(at) > BigInt(Math.ceil(abandonedWriteMs() / 1000));
+  return at === null || secondsOf(now) - secondsOf(at) > BigInt(Math.ceil(abandonedWriteMs() / MS_PER_SECOND));
 }
 
 /**
@@ -186,6 +189,8 @@ export function mayStillLand(err: unknown): boolean {
 /** The first poll waits this long; each later one twice as long, up to {@link WRITE_POLL_MAX_MS}. */
 const WRITE_POLL_MS = 5;
 const WRITE_POLL_MAX_MS = 100;
+/** How much longer each poll waits than the one before. */
+const WRITE_POLL_BACKOFF = 2;
 
 /**
  * Resolve `'ended'` once none of the markers `ids` of `spaceId` is open any more (their requests ended, or the markers were removed), `'timeout'` at `until`
@@ -205,6 +210,6 @@ export async function untilWritesEnded(spaceId: string, ids: readonly string[], 
       renewedAt = Date.now();
     }
     await new Promise(resolve => setTimeout(resolve, pause));
-    pause = Math.min(pause * 2, WRITE_POLL_MAX_MS);
+    pause = Math.min(pause * WRITE_POLL_BACKOFF, WRITE_POLL_MAX_MS);
   }
 }

@@ -42,7 +42,7 @@ import { eachSpace } from '../../util/housekeeping-walk.js';
 import { declareStep } from '../../util/housekeeping-signals.js';
 import { intervalJob } from '../../util/interval-job.js';
 import { configuredSpaces } from '../../spaces/space-lookup.js';
-import { RDF_KIND_COLLECTIONS, rdfKindCollection } from '../rdf-members.js';
+import { RDF_KIND_COLLECTIONS, rdfKindCollection } from '../rdf-kind-collections.js';
 import type { RdfRecordKind } from '../record-triples.js';
 import { idsOfStoredKeys, storedKeyOf, type TermRow } from './terms.js';
 import { formKeyOf, liveCollections, packStatement, readTripleIndexState, recordKeyOf, STATEMENT_BYTES } from './store.js';

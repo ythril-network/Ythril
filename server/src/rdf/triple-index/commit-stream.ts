@@ -44,7 +44,7 @@ import { OPEN_WRITE_PREFIX, rdfOn } from './open-writes.js';
 import { log, peerText } from '../../util/log.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
 import { isShuttingDown } from '../../lifecycle.js';
-import { RDF_KIND_COLLECTIONS } from '../rdf-members.js';
+import { RDF_KIND_COLLECTIONS } from '../rdf-kind-collections.js';
 import type { RdfRecordKind } from '../record-triples.js';
 import { CommitFeed, certifiedBelow } from './commit-feed.js';
 
@@ -68,11 +68,16 @@ export const TICK_COLLECTION = 'ythril_commit_ticks';
 
 export { timeOf, timestampOf };
 
+/** Where a resume token's cluster time ends in its `_data` hex: the type byte's two characters, then the time's 8 bytes as sixteen. */
+const TOKEN_TIME_HEX_END = 18;
+/** The type byte of a resume token's first component, a timestamp, in hex. */
+const TOKEN_TIME_TYPE_HEX = '82';
+
 /** A resume token's cluster time: the first component of its `_data` key string (the type byte 0x82, then 8 bytes big-endian); `null` when unreadable. */
 export function tokenTime(token: unknown): bigint | null {
   const hex = (token as { _data?: unknown } | null)?._data;
-  if (typeof hex !== 'string' || hex.length < 18 || !hex.startsWith('82')) return null;
-  return BigInt(`0x${hex.slice(2, 18)}`);
+  if (typeof hex !== 'string' || hex.length < TOKEN_TIME_HEX_END || !hex.startsWith(TOKEN_TIME_TYPE_HEX)) return null;
+  return BigInt(`0x${hex.slice(TOKEN_TIME_TYPE_HEX.length, TOKEN_TIME_HEX_END)}`);
 }
 
 /** A space's `rdf_state` collection, where its open-write markers are. */
@@ -375,8 +380,11 @@ export async function replayChanges(spaceId: string, after: bigint, upTo: bigint
   }
 }
 
-/** The store's answer that a stream cannot start where it was asked: the oplog no longer holds that time (ChangeStreamHistoryLost, 286). */
+/** The store's error code for a change stream whose resume point the oplog no longer holds (`ChangeStreamHistoryLost`). */
+const CHANGE_STREAM_HISTORY_LOST = 286;
+
+/** The store's answer that a stream cannot start where it was asked: the oplog no longer holds that time (ChangeStreamHistoryLost). */
 function isHistoryLost(err: unknown): boolean {
   const e = err as { code?: unknown; codeName?: unknown; message?: unknown } | null;
-  return e?.code === 286 || e?.codeName === 'ChangeStreamHistoryLost' || (typeof e?.message === 'string' && /resume point may no longer be in the oplog|ChangeStreamHistoryLost/i.test(e.message));
+  return e?.code === CHANGE_STREAM_HISTORY_LOST || e?.codeName === 'ChangeStreamHistoryLost' || (typeof e?.message === 'string' && /resume point may no longer be in the oplog|ChangeStreamHistoryLost/i.test(e.message));
 }
