@@ -26,7 +26,7 @@ interface StaleMarkRow { _id: 'state'; status: string; writes?: number; buildId?
  * (a journal row `*`, a record collection dropped or renamed, a writer around the db door). Never creates a state row: a space whose index
  * has none is not ready already, and a row written under a name a rename is about to move into would stop the rename. Raises the index's
  * write counter in the same write (`store.ts`: a stale mark is a change of the index). `onlyBuild`: a run that decided on the build it read marks only that
- * build: a swap that came meanwhile put another one in, which the decision says nothing of (S15 fix round 3, review F6).
+ * build: a swap that came meanwhile put another one in, which the decision says nothing of.
  */
 export async function markTripleIndexStale(spaceId: string, onlyBuild?: string): Promise<void> {
   const marked = await col<StaleMarkRow>(spaceCollection(spaceId, 'rdfState')).updateOne(

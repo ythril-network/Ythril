@@ -14,19 +14,13 @@
  * Only this process hears it. A copy held by another process, or a change made around these writers (a raw state write), is caught by the
  * reader's own check: a copy is read only while the index's write counter equals the one it was loaded at.
  */
+import { createListenerRegistry } from '../../util/listener-registry.js';
 
-type Listener = (spaceId: string) => void;
-const listeners = new Set<Listener>();
+/** A listener's failure is its own: the write that signalled stands, and the copy a reader keeps is checked against the counter when it is read. */
+const listeners = createListenerRegistry<string>(() => undefined);
 
 /** Call `fn` with the space id whenever an index is replaced in this process; answers the function that stops it. */
-export function onTripleIndexReplaced(fn: Listener): () => void {
-  listeners.add(fn);
-  return () => { listeners.delete(fn); };
-}
+export const onTripleIndexReplaced = listeners.on;
 
 /** Say that `spaceId`'s index was replaced as a whole (marked stale, swapped, or found of another form). */
-export function tripleIndexReplaced(spaceId: string): void {
-  for (const fn of listeners) {
-    try { fn(spaceId); } catch { /* a listener's failure is its own; the write that signalled stands */ }
-  }
-}
+export const tripleIndexReplaced = listeners.announce;

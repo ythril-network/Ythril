@@ -174,8 +174,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **RDF:** a SPARQL or Linked Data answer holds every write acknowledged before the query began, and a write request (one save, one bulk write, one import page) is in it whole or not at all, never in part; `ythril_rdf_index_catch_up_waits_total{outcome}` counts the queries that waited to catch up (`index`: the index then answered, `records`: the records did). The database must be a replica set with an oplog window ([Hosting](docs/integration-guide/02-hosting.md)).
+- **Metrics:** `ythril_rdf_index_markers_total{outcome="abandoned"}` counts writes of a space that never ended and were given up on, each of which held back that space's index until then (and the log says so once), and `ythril_rdf_index_stream_restarts_total` counts the times the process opened its change feed again.
 - **Graph:** "View in graph" from a table opens that record picked at depth 2. Escape, the panel's close or Whole cloud clears a pick, as a click on empty space does; below 700 px the record is a bottom sheet and the controls fold behind View controls.
-- **Runtime:** the server runs on Node 24, not 22: the image is `node:24-slim`, CI builds and tests on 24, and `@ythril-network/schema` needs Node 24 or later. A read costs less event-loop time under concurrent writes.
+- **Runtime:** the server runs on Node 26, not 22: the image is `node:26-slim`, CI builds and tests on 26, and `@ythril-network/schema` needs Node 26 or later. A read costs less event-loop time under concurrent writes.
 - **Tokens:** in Settings → Tokens a click on a token's row, or Enter or Space on it, opens the token editor, where its label, rights, rate limit and second factor are edited; the row's rename and rights pencils are gone.
 - **Encryption at rest:** with `YTHRIL_MASTER_PASSPHRASE` set, saving the config and the other state files no longer stalls the server for a key derivation each time; the key is derived once per process, and files written this way open with every earlier release.
 - **Data quality:** the duplicate and contradiction lists answer `403` for a named `space` the token cannot read; their summaries, a contradiction's `fields` and a metadata conflict's `current` and `losing` show only with read on knowledge or files.

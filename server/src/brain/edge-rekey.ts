@@ -326,7 +326,7 @@ export async function rekeyEdges(
     // The stored document carried forward, not rebuilt: `createdAt`, `author`, `tags`, `description` and
     // `properties` describe the relationship, and the relationship did not change — only which entities it
     // connects, or what it is called. Rebuilding would reset an edge's provenance on every entity merge.
-    return withLandingStamp(spaceId, insertVersions.map(v => localRow(v.version, v.id)), async (patches) => {
+    return withLandingStamp(spaceId, insertVersions.map(v => localRow(v.version)), async (patches) => {
       // Under the position just taken: when the meta the caller's value came from is not the one in force now, every moved row states its value from
       // the one that is (the sweep ended before this landed, and nothing else would heal it).
       const inForce = convertedFrom === undefined ? undefined : convertedInForce(spaceId)(convertedFrom);

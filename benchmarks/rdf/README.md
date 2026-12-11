@@ -24,7 +24,7 @@ Everything the harness fetches, generates or records goes to a work folder **out
 
 ## One command per step
 
-Needs Node 24 and Docker. Every container is started through the machine's docker booking script when one
+Needs Node 26 and Docker. Every container is started through the machine's docker booking script when one
 exists (`DOCKER_BOOKING`, else `~/.claude/hooks/docker-booking.js`).
 
 | Step | Command | Leaves |
@@ -295,7 +295,7 @@ pure standalone part of CI) runs them with the repository's tests, and no workfl
 the host, with `node_modules` of an `npm ci` (for `n3`) at the root of what is mounted:
 
 ```text
-docker run --rm -v <checkout>:/w:ro -w /w node:24 node --test testing/standalone/bsbm-harness-stats.test.js
+docker run --rm -v <checkout>:/w:ro -w /w node:26 node --test testing/standalone/bsbm-harness-stats.test.js
 ```
 
 ## Files

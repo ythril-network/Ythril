@@ -4,7 +4,7 @@ import { getConfig } from '../config/loader.js';
 import type { TombstoneDoc } from '../config/types.js';
 import { spaceCollection, type SpacePart } from '../db/space-collection.js';
 import { andPredicates } from '../db/and-predicates.js';
-import { versionsFor, previousPositions, type VersionAllocation, type VersionReadOptions } from '../util/version-stamp.js';
+import { versionsFor, type VersionAllocation, type VersionReadOptions } from '../util/version-stamp.js';
 import { withLandingStamp, localRow, type LocalLanding } from '../sync/record-position-stream.js';
 import { TOMBSTONE_LOCAL_FIELDS } from '../sync/local-only-fields.js';
 import { readAfterPosition, type PositionStart, type PositionRead } from '../util/position-keyset.js';
@@ -124,10 +124,7 @@ export async function writeTombstones(
   await admitSpaceWrite(spaceId, familiesOf(tombs), async () => {
     const coll = col<TombstoneDoc>(spaceCollection(spaceId, 'tombstones'));
     const deletedAt = new Date().toISOString();
-    // Where the row each tombstone replaces stood is said only by a write in a transaction (`session`): the caller read it inside that transaction, before it deleted the
-    // record, so it is the row this tombstone replaces. Outside one, the versions were read before another process may have replaced the row (review 13 F1: a delete that
-    // removed nothing, its tombstone written over the other process's): no word is better than a stale one, and the ledger blocks until the follower passes the write.
-    await withLandingStamp(spaceId, versions.map(v => localRow(v.version, v.id, session ? v.previous : undefined)), async (patches) => {
+    await withLandingStamp(spaceId, versions.map(v => localRow(v.version)), async (patches) => {
       let next = 0;
       for (const chunk of inChunks(tombs, ROWS_PER_BULK_COMMAND)) {
         await coll.bulkWrite(asBulk<TombstoneDoc>(chunk.map(t => ({
@@ -189,12 +186,8 @@ export async function removeWithTombstones(
       at += chunk.length;
       // The count of the run that committed: a re-run after a transient failure counts again from nothing.
       removed += await inHeldTransaction(spaceId, `${part}.remove`, async (s) => {
-        // Where each row or tombstone stands is read in THIS transaction, before the delete takes the row: the versions were read before it (outside any transaction), and the
-        // other process may have deleted the record since (review 13 F1). A write that conflicts with ours after this read aborts the transaction, so the position is the one replaced.
-        const standing = await previousPositions(spaceId, chunk.map(t => t._id), { parts: familiesOf(chunk), session: s });
-        const fresh = chunkVersions.map(v => ({ ...v, previous: standing.get(v.id) ?? null }));
         const n = await deleteRows(chunk, s);
-        await writeTombstones(spaceId, chunk, fresh, s);
+        await writeTombstones(spaceId, chunk, chunkVersions, s);
         return n;
       }, {
         // A commit whose answer was lost may have landed: it did when none of the chunk's rows is stored any more (under the filter that narrowed the delete).

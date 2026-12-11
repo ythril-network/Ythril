@@ -55,7 +55,8 @@ describe('a hung request\'s marker ages out, and a request ends its markers toge
     const { setWriteBoundForTest } = await import('../../server/dist/db/write-bound.js');
     const { timeWithNoWriteOpen } = await import('../../server/dist/rdf/triple-index/open-writes.js');
     const { withWriteRequest, joinWriteRequest } = await import('../../server/dist/rdf/triple-index/write-request.js');
-    const { clusterTimeNow, timeOf } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+    const { clusterTimeNow } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+    const { timeOf } = await import('../../server/dist/rdf/triple-index/cluster-time.js');
     setWriteBoundForTest({ writeTimeoutMs: 1_000, holdDeadlineMs: 1_000 });
     await capTo(1_000);
     try {

@@ -165,7 +165,8 @@ describe('a write request stays whole when its client leaves, when it runs past 
     const { setWriteBoundForTest } = await import('../../server/dist/db/write-bound.js');
     const { withWriteRequest, joinWriteRequest } = await import('../../server/dist/rdf/triple-index/write-request.js');
     const { timeWithNoWriteOpen } = await import('../../server/dist/rdf/triple-index/open-writes.js');
-    const { clusterTimeNow, timeOf } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+    const { clusterTimeNow } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+    const { timeOf } = await import('../../server/dist/rdf/triple-index/cluster-time.js');
     const markers = rawCollection(sp.d, `${S}_rdf_state`);
     setWriteBoundForTest({ writeTimeoutMs: 1_000, holdDeadlineMs: 1_000 });
     try {
@@ -203,7 +204,8 @@ describe('a write request stays whole when its client leaves, when it runs past 
       assert.equal(request.ended, undefined, 'the request ended with its write possibly still alive, and ended its marker under it');
       assert.ok(await rawCollection(sp.d, `${S}_rdf_dirty`).findOne({ key: 'fact:r4-late-1', done: { $ne: true } }), 'the journal row of that write stays outstanding');
       await late.land();
-      const { clusterTimeNow, timeOf } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+      const { clusterTimeNow } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+      const { timeOf } = await import('../../server/dist/rdf/triple-index/cluster-time.js');
       const { timeWithNoWriteOpen } = await import('../../server/dist/rdf/triple-index/open-writes.js');
       const applied = timeOf((await rawCollection(sp.d, `${S}_rdf_state`).findOne({ _id: 'state' })).appliedTs);
       const cut = await timeWithNoWriteOpen(S, await clusterTimeNow(), applied);
@@ -215,7 +217,7 @@ describe('a write request stays whole when its client leaves, when it runs past 
       const stream = await import('../../server/dist/sync/record-position-stream.js');
       const { StoreTimeout } = await import('../../server/dist/db/write-timeout.js');
       await withWriteRequest(async () => {
-        await stream.withLandingStamp(S, [stream.localRow(1, 'r4-late-s1'), stream.localRow(1, 'r4-late-s2')], async () => { throw new StoreTimeout(undefined, { mayStillLand: true }); }, 'q961.r4')
+        await stream.withLandingStamp(S, [stream.localRow(1), stream.localRow(1)], async () => { throw new StoreTimeout(undefined, { mayStillLand: true }); }, 'q961.r4')
           .then(() => assert.fail('the stamped write failed'), () => undefined);
       });
       const [stamped] = await markersOf();

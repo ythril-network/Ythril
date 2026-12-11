@@ -50,7 +50,7 @@ async function heldWrite(d, space, prefix, holdMs, started = () => undefined) {
   const stream = await import('../../server/dist/sync/record-position-stream.js');
   const ids = [`${prefix}-a`, `${prefix}-b`];
   const facts = rawCollection(d, d.spaceCollection(space, 'facts'));
-  await inOwnRequest(() => stream.withLandingStamp(space, ids.map(id => stream.localRow(1, id, null)), async (patches) => {
+  await inOwnRequest(() => stream.withLandingStamp(space, ids.map(() => stream.localRow(1)), async (patches) => {
     await facts.insertOne({ ...factDoc(ids[0]), spaceId: space, ...patches[0] });
     started();
     await elapse(holdMs, 'simulated latency: the write stays in flight this long');
@@ -90,7 +90,8 @@ describe('the open-write markers wait once, expire by cluster time and are clear
 
   it('(3) clock skew: a live marker whose writer\'s wall clock stands far in the past is not taken as abandoned', async () => {
     const { timeWithNoWriteOpen } = await import('../../server/dist/rdf/triple-index/open-writes.js');
-    const { clusterTimeNow, timeOf } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+    const { clusterTimeNow } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+    const { timeOf } = await import('../../server/dist/rdf/triple-index/cluster-time.js');
     const markers = sp.d.col(`${S}_rdf_state`);
     await markers.updateOne({ _id: 'open:r3-skew' }, [{ $set: { ts: '$$CLUSTER_TIME', at: 1 } }], { upsert: true });
     try {

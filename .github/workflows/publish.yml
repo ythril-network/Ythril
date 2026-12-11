@@ -45,7 +45,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
 
       # ONNXRUNTIME_NODE_INSTALL_CUDA=skip is not an optimisation, it is what makes this step hermetic.
@@ -295,12 +295,12 @@ jobs:
           persist-credentials: false
 
       # No `registry-url` and no `cache`: `registry-url` writes an `.npmrc` that reads NODE_AUTH_TOKEN and exports a placeholder for
-      # it, which the script refuses; a restored cache would be input to the job that holds the token. Node 24 ships npm 11.5.1 or
+      # it, which the script refuses; a restored cache would be input to the job that holds the token. Node 26 ships npm 11.5.1 or
       # later, the first npm that publishes by trusted publishing.
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24
+          node-version: 26
 
       # The schema workspace only, without lifecycle scripts: a dependency's install script would run with the OIDC token in reach.
       # The package's own `prepack` builds `dist` when `npm pack` and `npm publish` run. ONNXRUNTIME_NODE_INSTALL_CUDA=skip is the

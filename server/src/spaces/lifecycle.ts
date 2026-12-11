@@ -797,7 +797,7 @@ function commitSpaceDeletion(spaceId: string, write: (apply: (cfg: Config) => vo
   forgetSpaceShape(spaceId);
   forgetSpaceIndexWarnings(spaceId);
   forgetHeld(spaceId);
-  // The triple index's planner counts and its in-flight ledger, and the RDF schema verdict of the space, kept in this process: a deleted space has no release to clean them.
+  // The triple index's planner counts, change feed and star snapshot, and the RDF schema verdict of the space, kept in this process: a deleted space has no release to clean them.
   forgetTripleIndexOfSpace(spaceId);
   forgetSchemaVerdict(spaceId);
   // What the era read of the space's snapshots (the quantity marks of each held fingerprint): a space created later under the id starts without them.

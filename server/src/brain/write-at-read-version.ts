@@ -21,10 +21,6 @@
  * had not re-read. The ceiling refusal (`RecordVersionAtCeiling`) comes from the stamp, before anything is written, on the first attempt and
  * on every retry. `write` is handed the landing patch (`{ seq, pos, posAtSeq, writtenHere }`) and the version it read, and returns what its
  * write returned or `null` for "matched nothing".
- *
- * **It says where the row it replaces stood** (S13h fix 14, review 13 F3): the landing row carries `at.previous`, read with the version. The write is filtered by the version
- * the stamp read, so it lands only on the row the stamp read, and that row's position is the one it replaces. Without it every update blocked the in-flight ledger's verdicts
- * until the follower passed it (`rdf/triple-index/in-flight.ts`), and the star path was off under steady updates.
  */
 import { versionsFor, type VersionAllocation } from '../util/version-stamp.js';
 import { withLandingStamp, localRow, type LocalLanding } from '../sync/record-position-stream.js';
@@ -61,7 +57,7 @@ export async function writeAtReadVersion<T>(
   for (let attempt = 1; ; attempt++) {
     const [stamp] = await versionsFor(spaceId, [id], { parts: [part], ...(above !== undefined ? { known: new Map([[id, above]]) } : {}) });
     const at = stamp!;
-    const done = await withLandingStamp(spaceId, [localRow(at.version, id, at.previous)], ([patch]) => write({ ...at, patch: patch! }), holder);
+    const done = await withLandingStamp(spaceId, [localRow(at.version)], ([patch]) => write({ ...at, patch: patch! }), holder);
     if (done !== null) return done;
     if (ifMatchSeq !== undefined || !at.exists) return null;
     // The last miss is counted here, as the caller's own count of a missed write did when it was handed `null`: the throw skips that count.

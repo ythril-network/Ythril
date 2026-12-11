@@ -1,5 +1,5 @@
 /**
- * The async context a write request lives in, and the one way out of it (Q-961 S15 fix round 4, the third barrier review's R4; the request itself is
+ * The async context a write request lives in, and the one way out of it (Q-961 S15; the request itself is
  * `rdf/triple-index/write-request.ts`).
  *
  * ## The question it answers

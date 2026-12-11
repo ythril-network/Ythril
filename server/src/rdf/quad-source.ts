@@ -470,10 +470,7 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
       const handed = opts.verdicts?.get(member.space);
       const verdict = mayReadIndex && !toRecords.has(member.space)
         ? (handed !== undefined ? Promise.resolve(handed) : timePhase('verdict', () => indexVerdict(member.space, member.meta, opts.deadline))).then((v) => {
-          // An `inFlight` verdict is for the star snapshot at W alone (design s13h section 1): this source reads the index find by find, as it is
-          // then, and the follower of a write the verdict passed may apply it between two finds, so a query would see the write in part. It reads
-          // the records, which see a write whole or not at all. The one place that decides what a verdict handed here means.
-          if (v.read === 'index' && v.inFlight !== true) { pinned.set(member.space, { buildId: v.buildId, writes: v.writes }); return 'index' as const; }
+          if (v.read === 'index') { pinned.set(member.space, { buildId: v.buildId, writes: v.writes }); return 'index' as const; }
           return 'records' as const;
         })
         : Promise.resolve('records' as const);

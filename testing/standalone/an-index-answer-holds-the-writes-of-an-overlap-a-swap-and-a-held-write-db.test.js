@@ -160,7 +160,7 @@ describe('an index answer keeps the writes another process acknowledged, through
     const stampedHeld = new Promise((resolve) => { stamped = resolve; });
     let first = 0;
     // Wx of this process keeps two positions and has written no row.
-    const wx = inOwnRequest(() => stream.withLandingStamp(S, [stream.localRow(1, 'o4-x0', null), stream.localRow(1, 'o4-x1', null)], async (patches) => {
+    const wx = inOwnRequest(() => stream.withLandingStamp(S, [stream.localRow(1), stream.localRow(1)], async (patches) => {
       first = patches[0].pos;
       stamped();
       await shut;

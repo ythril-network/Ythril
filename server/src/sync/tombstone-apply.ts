@@ -277,7 +277,7 @@ export async function applyPeerTombstones(
         const duplicates: Array<{ t: TombstoneDoc; ground: string }> = [];
         // One block of positions for the page's stored tombstones, held below every position-paged reader until the write has settled. A position
         // taken for a tombstone whose write then finds a newer copy is burnt, a safe gap: nothing is paged by "no gaps".
-        await withLandingStamp(localSpaceId, store.map(({ t }) => arrivalRow(t.seq, t._id)), async (landings) => {
+        await withLandingStamp(localSpaceId, store.map(({ t }) => arrivalRow(t.seq)), async (landings) => {
           const items = store.map((entry, i) => ({ entry, op: guardedUpsertOf(entry, landings[i]!) }));
           // Slice-local operation indexes: the driver reports a failure by its place in the slice it sent, and the slices are written in order.
           const slices: Array<typeof items> = [];

@@ -1,7 +1,7 @@
 /**
  * The index barrier never passes a row it cannot tie to a write it knows, and a query's answer holds every acknowledged write and sees a
  * write whole or not at all (Q-961, fix round of S13h1 and S13h2; findings 1 to 5 of the review; design s13h sections 1, 2 and 7;
- * `server/src/rdf/triple-index/in-flight.ts`, `read.ts`, `quad-source.ts`).
+ * `server/src/rdf/triple-index/follow.ts`, `read.ts`, `quad-source.ts`).
  *
  * ## The rule (ticket Q-961)
  *
@@ -204,7 +204,7 @@ describe('the index barrier holds every acknowledged write in its answer and see
       await raceDeadline(barrier.reached, 30_000, 'race timeout: the query starts a barrier command', () => assert.fail('no barrier command started'));
       // The command has read p1. X is updated now: a new position and version, the same statements. Its row at p1 is gone.
       const was = await entities.findOne({ _id: 's13hfix-six-0' });
-      await inOwnRequest(() => stream.withLandingStamp(S, [stream.localRow(was.seq + 1, was._id)], ([patch]) => entities.updateOne({ _id: 's13hfix-six-0' }, { $set: { ...patch } }), 'q961.s13h.fix'));
+      await inOwnRequest(() => stream.withLandingStamp(S, [stream.localRow(was.seq + 1)], ([patch]) => entities.updateOne({ _id: 's13hfix-six-0' }, { $set: { ...patch } }), 'q961.s13h.fix'));
       barrier.release();
       const r = await query;
       assert.deepEqual(idsOf(r), ['s13hfix-six-0'], `the answer holds the acknowledged X (${r.headers['server-timing']})`);
@@ -338,7 +338,7 @@ describe('the index barrier holds every acknowledged write in its answer and see
       // The command has read both rows at p. X is updated: its row moves to another position before the rows at p are named.
       // The update answers only after its follower ran, and the follower waits for W: its row is moved, its answer is not awaited here.
       const moved = gate();
-      update = inOwnRequest(() => stream.withLandingStamp(S, [stream.localRow(2, 's13hfix-eleven-x')], async ([patch]) => {
+      update = inOwnRequest(() => stream.withLandingStamp(S, [stream.localRow(2)], async ([patch]) => {
         await entities.updateOne({ _id: 's13hfix-eleven-x' }, { $set: { ...patch } });
         moved.open();
       }, 'q961.s13h.fix3'));
@@ -486,7 +486,8 @@ describe('the index barrier holds every acknowledged write in its answer and see
   it('(3) a build another process swapped in that missed a write this process applied: the answer holds the acknowledged write', async () => {
     try {
       // The time the other process's build started at: before B (S15: a swap writes the time its fill started at, `rebuild.ts` `swapTripleIndexBuild`).
-      const { clusterTimeNow, timestampOf } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+      const { clusterTimeNow } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+      const { timestampOf } = await import('../../server/dist/rdf/triple-index/cluster-time.js');
       const buildStart = await clusterTimeNow();
       // B is acknowledged and applied by this process's follower. A write held open in a request would cut the follower back below B, so the state of a build
       // whose fill ended below B is the swap's own: it names `appliedPos` below B, as a fill that read the space before B does.

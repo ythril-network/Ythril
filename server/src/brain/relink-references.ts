@@ -214,7 +214,7 @@ export async function relinkEdgesOfRecord(
     // command each (`db/one-command.ts`), inside the one hold. `ordered: true`: the transaction is aborted at the first error, so going on would only
     // send it into a dead transaction and bury the real failure.
     const versions = await versionsFor(spaceId, inPlace.map(r => r.edge._id), { parts: ['edges'], session });
-    await withLandingStamp(spaceId, versions.map(v => localRow(v.version, v.id)), (patches) => writeInOneCommands(inPlace.map((r, i) => {
+    await withLandingStamp(spaceId, versions.map(v => localRow(v.version)), (patches) => writeInOneCommands(inPlace.map((r, i) => {
       const updates: Record<string, unknown> = { updatedAt: now, ...patches[i]! };
       // The ends the relink moved (`relinkedEnds`), by kind as well as id: `r.from`/`r.to` already hold them.
       updates['from'] = r.from;
@@ -284,7 +284,7 @@ export async function relinkLinksOfRecord(
   if (fresh.length === 0) return;
   // Stamped after the tombstones above, so every new row's version is above every tombstone's (the re-key's order, `edge-rekey.ts`).
   const versions = await versionsFor(spaceId, fresh.map(m => m.newId), { parts: ['links'], session });
-  await withLandingStamp(spaceId, versions.map(v => localRow(v.version, v.id)), (patches) => writeInOneCommands(fresh.map(({ link, from, to, newId }, i) => ({
+  await withLandingStamp(spaceId, versions.map(v => localRow(v.version)), (patches) => writeInOneCommands(fresh.map(({ link, from, to, newId }, i) => ({
     replaceOne: {
       filter: { _id: newId, spaceId },
       // `rekeyedRow`: a link under a NEW id is a record this instance wrote, stamped as nobody's delivery, with none of the old row's position.

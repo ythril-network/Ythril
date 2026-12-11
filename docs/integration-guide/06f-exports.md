@@ -320,7 +320,7 @@ The address resolves by its base, never by the space id in the path: the instanc
 
 Your own [SPARQL view](06d-personal-views.md#a-view-defined-by-a-sparql-construct) has an address: `/ld/@<name>/` answers the statements its CONSTRUCT makes over the members you read, in a query slot under the query bounds and the view's cap of 50 000 statements, audited as `ld.read` with the kind `view`. It is yours alone: another token, and a plain view, get `404 ld_not_found`.
 
-A record's answer is read while the records change: it is not a point-in-time snapshot, so a record written while the read runs may or may not be in it, and a record's own statements and the statements pointing at it, which are two reads, are not one snapshot either.
+A record's answer holds every write acknowledged before the read began, and a write request (one save, one bulk write, one import page) is in it whole or not at all; it is not a point-in-time snapshot beyond that, so a record written while the read runs may be in it, and a record's own statements and the statements pointing at it, which are two reads, are not one snapshot either.
 
 A fragment never travels in a request, so an address with one (`#start`, `#<property>`) is read at its document. The namespaces `<base>vocab/` and `<base>vocab/<kind>/` are no address and answer `404`.
 

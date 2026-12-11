@@ -12,7 +12,7 @@
  *    resume position stands past it, or it delivered a tick at or after it. An idle store is made to move past it by a tick write ({@link TICK_COLLECTION}:
  *    one instance-wide collection, which the stream delivers: the tick is one oplog entry of its own, so the stream has handed over every event before and at
  *    it, and a read time that stands at the tick is certified without a second one). A tick is no write of any space's collection, so what the star path
- *    holds between two queries is kept, and a read-only run on an idle store waits for the stream once, not per query (S15 fix round, F5 and F6).
+ *    holds between two queries is kept, and a read-only run on an idle store waits for the stream once, not per query.
  *  - "Which spaces have commits the follower has not applied?" The stream wakes the follower (`follow.ts`) for every space whose events it read.
  *
  * ## How
@@ -43,6 +43,7 @@ import { timeOf, timestampOf } from './cluster-time.js';
 import { OPEN_WRITE_PREFIX, rdfOn } from './open-writes.js';
 import { log, peerText } from '../../util/log.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
+import { rdfIndexStreamRestartsTotal } from '../../metrics/rdf-index-metrics.js';
 import { isShuttingDown } from '../../lifecycle.js';
 import { RDF_KIND_COLLECTIONS } from '../rdf-kind-collections.js';
 import type { RdfRecordKind } from '../record-triples.js';
@@ -53,7 +54,7 @@ const AWAIT_MS = 100;
 /** How long a wait for a time the stream has not passed lasts before it writes a tick. */
 export const TICK_AFTER_MS = 20;
 /** The most record keys a replay reads before it gives up and the index is rebuilt instead. */
-export const REPLAY_KEYS_MAX = 100_000;
+const REPLAY_KEYS_MAX = 100_000;
 /**
  * The longest a replay reads the store's history: one object, so a spec shortens it (`replayBudget.ms`). A replay that does not reach its end within it gives
  * up as {@link ReplayRefusal} `too-slow`, and the index is rebuilt.
@@ -65,8 +66,6 @@ export const replayBudget = { ms: 30_000 };
  * between two queries (`star/verdict-mirror.ts`) is not dropped by it.
  */
 export const TICK_COLLECTION = 'ythril_commit_ticks';
-
-export { timeOf, timestampOf };
 
 /** Where a resume token's cluster time ends in its `_data` hex: the type byte's two characters, then the time's 8 bytes as sixteen. */
 const TOKEN_TIME_HEX_END = 18;
@@ -116,7 +115,7 @@ export async function clusterTimeNow(): Promise<bigint> {
 const streamFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
 
 /** What the stream does with a space: wake its follower, and mark its index stale (both registered by `follow.ts`, so this module writes no index). */
-export interface CommitStreamHooks { wake: (spaceId: string) => void; replaced: (spaceId: string) => void }
+interface CommitStreamHooks { wake: (spaceId: string) => void; replaced: (spaceId: string) => void }
 
 /** One change stream of this process and what it read (the module docblock). */
 export class CommitStream {
@@ -306,7 +305,9 @@ export async function commitStream(): Promise<CommitStream | null> {
     // A process with no follower registered (a store without the application) still reads the stream when a follower run or a verdict asks: it only
     // wakes no follower and marks nothing stale by itself.
     const hooks = hooksOf ?? { wake: () => undefined, replaced: () => undefined };
-    opening = CommitStream.open(hooks).then((s) => { current = s; return s; }).finally(() => { opening = null; });
+    // A stream that stopped by itself (a failure, a client replaced) is still held here: opening over it is a restart, and a flapping stream is a rate to read.
+    const restarting = current !== null;
+    opening = CommitStream.open(hooks).then((s) => { if (restarting) rdfIndexStreamRestartsTotal.inc(); current = s; return s; }).finally(() => { opening = null; });
   }
   return opening;
 }
@@ -332,7 +333,7 @@ export function forgetCommitFeedOf(spaceId: string): void {
 }
 
 /** Why a replay gave up: its history is gone, a collection of the space was replaced, it named too many records, or it did not reach its end in time. */
-export type ReplayRefusal = 'history-lost' | 'replaced' | 'too-many' | 'too-slow';
+type ReplayRefusal = 'history-lost' | 'replaced' | 'too-many' | 'too-slow';
 
 /**
  * The record keys of `spaceId` that changed in `(after, upTo]`, read from the store's history with a stream of the space's record collections opened at

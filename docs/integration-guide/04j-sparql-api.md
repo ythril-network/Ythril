@@ -158,13 +158,13 @@ never a short `200`.
 | `sparql.heldHoldersBytes` | 268 435 456 (256 MiB) | The most memory `sparql.starPath` may use, over all spaces, to remember which records hold the outside addresses a query names; past it the least recently used are looked up again on the next query. A changed value takes effect on reload. Read only while `sparql.starPath` is not `off`. From 1 MiB to 64 GiB. |
 | `sparql.starPath` | `off` | Reserved; leave it `off`. One of `off`, `shadow`, `on`. |
 
-An answer is read while the records change: it is not a point-in-time snapshot, so a record written while the query runs may or may not be in it.
+An answer holds every write that was acknowledged before the query began. A write not yet acknowledged may be missing from it, and is then missing whole: a write request (one save, one bulk write, one import page) is in an answer entirely or not at all. The answer is not a point-in-time snapshot of the space beyond that, so a record written while a long query runs may be in it.
 
 ### The triple index, and when a query reads the records
 
-Each space with RDF on keeps a triple index: a stored copy of the statements its records make, kept up to date with every write, that
-makes queries faster. A query reads a space from its index when the index is ready and current for the space's schema, and from its
-records otherwise. The answer is the same either way: the same statements, the same rights (without `files: read` no file statement is
+Each space with RDF on keeps a triple index: a stored copy of the statements its records make, that makes queries faster and is brought up
+to date after every write. A query reads a space from its index when the index is ready, current for the space's schema and holds every
+write acknowledged before the query began, and from its records otherwise. The index follows the database's change stream, so the database must be a replica set (see [Hosting](02-hosting.md#mongodb-flexibility)). The answer is the same either way: the same statements, the same rights (without `files: read` no file statement is
 read from either) and the same refusals. Nothing is lost when an index is missing or behind; the space is only read more slowly.
 
 **Rebuilds.** Ythril builds the index itself, in the background, and needs no action: after an upgrade from a release that kept no index,

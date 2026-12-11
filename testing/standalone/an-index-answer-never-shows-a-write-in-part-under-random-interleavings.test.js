@@ -3,8 +3,8 @@
  * random interleavings of commits, stream batches, applies, barrier reads, restarts, two processes, a lease handoff, a swap by another process and a loss of
  * oplog history (Q-961 S15; the barrier design's option C; `server/src/rdf/triple-index/commit-feed.ts`, `commit-stream.ts`).
  *
- * The file keeps its name from the in-flight ledger it checked before S15 (fourteen review rounds, each a write path that reported what the index held
- * wrongly); the ledger is gone, and the same oracle now holds the follower that reads the store's own commit order.
+ * The oracle is the one the follower's predecessor was held to (an in-memory ledger of the writes in flight, each write path reporting what the index held), now held
+ * to the follower that reads the store's own commit order.
  *
  * ## The rule (ticket Q-961)
  *
