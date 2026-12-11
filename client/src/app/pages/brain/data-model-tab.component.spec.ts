@@ -75,10 +75,12 @@ type TabApi = Pick<BrainApi, 'getErModel' | 'getEntityTypeStats'>;
  */
 const PAGE_PROVIDERS = [BrainStore, provideRouter([]), provideHttpClient(), provideHttpClientTesting()];
 
-function mount(model: ErModel = yflowsErModel(), api: Partial<TabApi> = {}, before?: () => void): ComponentFixture<DataModelTabComponent> {
+function mount(
+  model: ErModel = yflowsErModel(), api: Partial<TabApi> = {}, before?: () => void, words: Record<string, string> = {},
+): ComponentFixture<DataModelTabComponent> {
   const useValue: TabApi = { getErModel: () => of(model), getEntityTypeStats: () => NEVER, ...api };
   TestBed.configureTestingModule({
-    imports: [DataModelTabComponent, getTranslocoModule()],
+    imports: [DataModelTabComponent, getTranslocoModule({ translation: { en: words } })],
     providers: [{ provide: BrainApi, useValue }, ...PAGE_PROVIDERS],
   });
   before?.();
@@ -879,5 +881,91 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
     expect((openDetails(el).querySelector('.dp-description')?.textContent ?? '').trim(), 'the panel does not show the store\'s meta').toBe('A step of a flow.');
     const sent = TestBed.inject(HttpTestingController).match(() => true);
     expect(sent.map((r) => r.request.urlWithParams), 'the tab read the meta again').toEqual([]);
+  });
+});
+
+/**
+ * The tab from the keyboard and a screen reader (bundle-431, Q-1059; design 4, 8.7, 9.1-9.3): a polite live region says each selection and each
+ * step through the search's hits, and Tab walks the page in one order: the search (with its regex pill), the switches, Reset view, Zoom to fit,
+ * the "?", the left panel, the scene's one stop, the list, the right panel. The words are the spec's own, so the cases pin the key and its
+ * parameters, not the shipped sentence.
+ */
+describe('the Data model tab from the keyboard and a screen reader (Q-1059)', () => {
+  /** The search runs this long after the last keystroke (design 10.2). */
+  const QUERY_WAIT_MS = 120;
+  const WORDS = {
+    'brain.dataModel.live.type.one': '{{name}} selected: {{count}} relationship',
+    'brain.dataModel.live.type.other': '{{name}} selected: {{count}} relationships',
+    'brain.dataModel.search.count.one': 'hit {{n}} of {{count}}',
+    'brain.dataModel.search.count.other': 'hit {{n}} of {{count}}',
+  };
+  /** Each part of the page, by the element that holds it; the list first, so it is named the list wherever the tab puts it. */
+  const PARTS: readonly (readonly [string, string])[] = [
+    ['app-data-model-sr-list', 'list'], ['app-view-bar-search', 'search'], ['app-view-bar-switch', 'switches'], ['.dm-reset', 'reset'],
+    ['.dm-fit', 'fit'], ['app-help-toggle', 'help'], ['.dm-left', 'left'], ['app-scene-3d', 'scene'], ['.dm-right', 'right'],
+  ];
+
+  beforeEach(() => {
+    TestBed.resetTestingModule(); installLayout();
+    const w = window as unknown as Record<string, unknown>, before = w['matchMedia'];
+    w['matchMedia'] = (q: string) => ({ matches: q.includes('reduce'), media: q, addEventListener: () => undefined, removeEventListener: () => undefined });
+    undo.push(() => { if (before === undefined) delete w['matchMedia']; else w['matchMedia'] = before; });
+    windowOf(...WIDE);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    undo.push(() => vi.useRealTimers());
+  });
+  afterEach(() => { while (undo.length) undo.pop()!(); tabEl?.parentElement?.remove(); tabEl = null; });
+
+  const cardOf = (el: HTMLElement, id: string): HTMLElement => {
+    const c = el.querySelector<HTMLElement>(`.world .card[data-node="${id}"]`);
+    expect(c, `no box of ${id}`).not.toBeNull();
+    return c!;
+  };
+  const pick = (fixture: ComponentFixture<DataModelTabComponent>, el: HTMLElement, id: string): void => { cardOf(el, id).click(); fixture.detectChanges(); };
+  const live = (el: HTMLElement): HTMLElement => {
+    const regions = el.querySelectorAll<HTMLElement>('.dm-live');
+    expect(regions, 'the tab has not exactly one live region').toHaveLength(1);
+    return regions[0]!;
+  };
+  const said = (el: HTMLElement): string => (live(el).textContent ?? '').replace(/\s+/g, ' ').trim();
+  /** A type's relationships in the model, by their count, both ways, a relationship to itself once (as the statistics panel counts them). */
+  const relationshipsOf = (m: ErModel, type: string): number => m.relationships.filter((r) => r.from === type || r.to === type).reduce((s, r) => s + r.count, 0);
+
+  it('a polite live region says each selection: the type\'s name and its relationships', () => {
+    const m = yflowsErModel(), fixture = mount(m, {}, undefined, WORDS), el = fixture.nativeElement as HTMLElement;
+    expect(live(el).getAttribute('aria-live')).toBe('polite');
+    expect(said(el), 'the live region speaks before anything is selected').toBe('');
+    for (const type of ['Phase', 'Gate']) {
+      const n = relationshipsOf(m, type);
+      expect(n, `premise: ${type} has more than one relationship`).toBeGreaterThan(1);
+      pick(fixture, el, type);
+      expect(said(el)).toBe(`${type} selected: ${n} relationships`);
+    }
+  });
+
+  it('a polite live region says each step through the search\'s hits: "hit 2 of 3"', () => {
+    const fixture = mount(yflowsErModel(), {}, undefined, WORDS), el = fixture.nativeElement as HTMLElement;
+    const f = el.querySelector<HTMLInputElement>('.dm-bar app-view-bar-search input[type="search"]')!;
+    f.value = 'item';
+    f.dispatchEvent(new Event('input', { bubbles: true }));
+    vi.advanceTimersByTime(QUERY_WAIT_MS);
+    fixture.detectChanges();
+    expect(el.querySelectorAll('.world .card.hit'), 'premise: three hits').toHaveLength(3);
+    for (const n of [2, 3]) {
+      f.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+      fixture.detectChanges();
+      expect(said(el)).toContain(`hit ${n} of 3`);
+    }
+  });
+
+  it('Tab walks the page in one order: search, switches, Reset view, Zoom to fit, "?", the left panel, the scene, the list, the right panel', () => {
+    const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+    pick(fixture, el, 'Phase');
+    const focusable = [...el.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]')]
+      .filter((e) => e.getAttribute('tabindex') !== '-1' && !e.closest('[hidden], [inert]'));
+    expect(focusable.filter((e) => Number(e.getAttribute('tabindex')) > 0), 'a positive tabindex reorders the page').toEqual([]);
+    const parts = focusable.map((e) => PARTS.find(([sel]) => e.closest(sel))?.[1] ?? `other:${e.tagName.toLowerCase()}.${e.className}`);
+    const walk = parts.filter((p, i) => i === 0 || p !== parts[i - 1]);
+    expect(walk).toEqual(['search', 'switches', 'reset', 'fit', 'help', 'left', 'scene', 'list', 'right']);
   });
 });

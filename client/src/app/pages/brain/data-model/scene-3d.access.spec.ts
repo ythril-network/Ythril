@@ -2,7 +2,9 @@
  * The Data model scene can be used from the keyboard, speaks its words in the reader's language, keeps up with its own size and takes the pointer one
  * camera move per frame (D-96, the Q-1054 and Q-1053 reviews):
  *
- * - the scene and every box take focus; Enter or Space on a box selects it, the help says so, and no picture role holds a button;
+ * - the scene takes focus and the boxes are one Tab stop (bundle-431, Q-1059; design 9.2): Tab enters at the selected box or the first drawn one in
+ *   the list's order, plain arrows move between the drawn boxes in that order and leave the camera, Shift and an arrow still turn it;
+ * - Enter or Space on a box selects it, the help says so, and no picture role holds a button;
  * - the "enum" mark and the required "*" are words in en, de and pl, and the "*" has a name a screen reader reads;
  * - a change of the scene's own size (the help opening, the sidebar collapsing) is measured once per frame, rebuilds a selection's plane, and the
  *   observer is let go when the scene goes;
@@ -19,7 +21,7 @@ import type { ErModel } from '../../../core/er-model.types';
 import { Scene3dComponent } from './scene-3d.component';
 import { yflowsErModel } from './er-model.fixture';
 import { DRAG_DEGREES_PER_PX } from './look-defaults';
-import { sceneModelOf } from './er-scene-model';
+import { KIND_KEYS, kindId, sceneModelOf } from './er-scene-model';
 import { focusOf } from './selection';
 import { placeScene } from './scene-geometry';
 import { VIEW_H, VIEW_W, camOf, cardOf, cards, mountScene, stubFrames, stubMotion } from './scene-test-harness';
@@ -53,16 +55,61 @@ const resized = (): void => observer.callbacks.forEach((cb) => cb());
 
 const key = (target: Element, k: string): void => { target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); };
 const selected = (el: HTMLElement): string[] => cards(el).filter((c) => c.classList.contains('sel')).map((c) => c.dataset['node']!);
+/** The boxes Tab stops on. */
+const stops = (el: HTMLElement): string[] => cards(el).filter((c) => c.getAttribute('tabindex') === '0').map((c) => c.dataset['node']!);
+/**
+ * The drawn boxes in the order of the tab's list (design 9.2, 9.10): types by their count, most first, then by name; then the kind boxes in their
+ * placing order. Read from the fixture's model, not from the scene, so a scene that orders them otherwise fails.
+ */
+function listOrder(el: HTMLElement): string[] {
+  const m = yflowsErModel(), count = new Map(m.entityTypes.map((t) => [t.type, t.count]));
+  const drawn = cards(el).map((c) => c.dataset['node']!);
+  const types = drawn.filter((id) => !KIND_KEYS.some((k) => kindId(k) === id))
+    .sort((a, b) => (count.get(b) ?? 0) - (count.get(a) ?? 0) || (a < b ? -1 : a > b ? 1 : 0));
+  return [...types, ...KIND_KEYS.map(kindId).filter((id) => drawn.includes(id))];
+}
 
 describe('the scene from the keyboard', () => {
   beforeEach(() => { TestBed.resetTestingModule(); size.w = VIEW_W; size.h = VIEW_H; undo.push(stubSize(), stubMotion(true)); });
   afterEach(() => { while (undo.length) undo.pop()!(); });
 
-  it('the scene and every box take focus', () => {
+  it('the boxes are one Tab stop: Tab enters at the first drawn box in list order, every other box takes focus by the arrow keys', () => {
     const { el } = mountScene();
     expect(el.querySelector('.scene')!.getAttribute('tabindex'), 'the scene cannot be focused').toBe('0');
-    const loose = cards(el).filter((c) => c.getAttribute('tabindex') !== '0').map((c) => c.dataset['node']);
-    expect(loose, 'a box cannot be focused').toEqual([]);
+    expect(stops(el), 'more or fewer than one box takes Tab').toEqual([listOrder(el)[0]]);
+    const loose = cards(el).filter((c) => c.getAttribute('tabindex') !== '0' && c.getAttribute('tabindex') !== '-1').map((c) => c.dataset['node']);
+    expect(loose, 'a box cannot be focused at all').toEqual([]);
+  });
+
+  it('Tab enters at the selected box', () => {
+    const { fixture, el } = mountScene();
+    const pick = listOrder(el)[2]!;
+    cardOf(el, pick).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    fixture.detectChanges();
+    expect(selected(el), 'premise: the click selected the box').toEqual([pick]);
+    expect(stops(el), 'the Tab stop is not on the selected box').toEqual([pick]);
+  });
+
+  it('every box takes focus by the arrow keys: plain arrows move between drawn boxes in list order and leave the camera, Shift and an arrow turn it', () => {
+    const { fixture, el } = mountScene();
+    const order = listOrder(el), cam = (): string => JSON.stringify(camOf(el));
+    const at = (i: number, why: string): void => {
+      expect(document.activeElement, `${why}: the focus is not on ${order[i]}`).toBe(cardOf(el, order[i]!));
+      expect(stops(el), `${why}: the Tab stop did not follow the focus`).toEqual([order[i]]);
+    };
+    cardOf(el, order[0]!).focus();
+    const before = cam();
+    for (const [k, i] of [['ArrowRight', 1], ['ArrowDown', 2], ['ArrowLeft', 1], ['ArrowUp', 0]] as const) {
+      key(document.activeElement!, k);
+      fixture.detectChanges();
+      at(i, k);
+    }
+    expect(cam(), 'a plain arrow moved the camera').toBe(before);
+    expect(selected(el), 'a plain arrow selected a box').toEqual([]);
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true }));
+    fixture.detectChanges();
+    expect(camOf(el).turn, 'Shift and an arrow no longer turn the camera').not.toBe(JSON.parse(before).turn);
+    at(0, 'Shift+ArrowRight');
   });
 
   it('Enter or Space on a focused box selects it, Escape leaves it', () => {

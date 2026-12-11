@@ -1,0 +1,194 @@
+/**
+ * The Data model tab's visually hidden list (bundle-431, Q-1059; design 4, 8.7, 9.4, 9.10, 10.9, 10.10).
+ *
+ * Each case is a clause of the design:
+ * - one item per drawn type, ordered by its count and then its name, then one per drawn kind box; each item's text begins with its name;
+ * - a type's item names its count, its relationships (counted by their `count`) and each other end with its count;
+ * - an undeclared type's item says "no schema declared";
+ * - a switched-off kind drops its item, and its name from every type's item;
+ * - `aria-current` marks the selected type or kind;
+ * - the list is one Tab stop: one item's button has tabindex 0, the arrow keys move that stop and the focus;
+ * - Enter or a click on an item emits `pick` with its selection, Enter once (the browser's own click from it is prevented);
+ * - while focus is inside, the list carries the overlay class and is positioned out of the layout; when focus leaves, it is hidden again.
+ *
+ * The model is the spec's own: Phase 17 records (relationships: Gate 4, Flow 2, Raw 1 = 7; Memories link to it 3 times), Flow 5 (Files link 8),
+ * Gate 5, Raw 2 (undeclared), Lonely 0 with no join (on the shelf, not drawn), and Chrono linking nowhere (on the shelf).
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { getTranslocoModule } from '../../../testing/transloco-testing';
+import type { ErModel } from '../../../core/er-model.types';
+import { kindWordKey } from '../../../core/graph-cloud/record-kinds';
+import type { RecordKind } from '../../../core/graph-cloud/record-kinds';
+import { sceneModelOf, type SceneModel } from './er-scene-model';
+import { shownScene } from './categories';
+import type { Selection } from './selection';
+import { DataModelSrListComponent } from './sr-list.component';
+
+const UNDECLARED = 'no schema declared';
+const LABEL = 'Types and kinds in the diagram';
+const WORDS = {
+  'brain.dataModel.list.label': LABEL,
+  'brain.dataModel.list.undeclared': UNDECLARED,
+  [kindWordKey('fact')]: 'Memories',
+  [kindWordKey('chrono')]: 'Chrono',
+  [kindWordKey('file')]: 'Files',
+};
+
+function model(): ErModel {
+  const t = (type: string, count: number, links: Partial<ErModel['entityTypes'][number]['linkedFrom']> = {}, declared = true) =>
+    ({ type, count, declared, properties: [], linkedFrom: { facts: 0, chrono: 0, files: 0, ...links } });
+  return {
+    spaceId: 's', danglingEdges: 0, truncated: null, totals: { entities: 0, edges: 0 },
+    entityTypes: [t('Gate', 5), t('Phase', 17, { facts: 3 }), t('Raw', 2, {}, false), t('Flow', 5, { files: 8 }), t('Lonely', 0)],
+    relationships: [
+      { from: 'Phase', to: 'Gate', label: 'joins', count: 3 },
+      { from: 'Gate', to: 'Phase', label: 'blocks', count: 1 },
+      { from: 'Phase', to: 'Flow', label: 'runs', count: 2 },
+      { from: 'Raw', to: 'Phase', label: 'cites', count: 1 },
+    ],
+  };
+}
+
+/** The names in the order the list must hold them: types by count then name, then the kinds that link somewhere. */
+const ORDER = ['Phase', 'Flow', 'Gate', 'Raw', 'Memories', 'Files'];
+
+function mount(shown?: SceneModel, selection: Selection | null = null): { fixture: ComponentFixture<DataModelSrListComponent>; el: HTMLElement; picks: Selection[] } {
+  TestBed.configureTestingModule({ imports: [DataModelSrListComponent, getTranslocoModule({ translation: { en: WORDS } })] });
+  const fixture = TestBed.createComponent(DataModelSrListComponent);
+  const m = model();
+  fixture.componentRef.setInput('model', m);
+  fixture.componentRef.setInput('shown', shown ?? sceneModelOf(m));
+  fixture.componentRef.setInput('selection', selection);
+  const picks: Selection[] = [];
+  fixture.componentInstance.pick.subscribe((s) => picks.push(s));
+  fixture.detectChanges();
+  return { fixture, el: fixture.nativeElement as HTMLElement, picks };
+}
+
+const hiding = (...kinds: RecordKind[]): SceneModel => shownScene(sceneModelOf(model()), new Set(kinds));
+const list = (el: HTMLElement): HTMLElement => {
+  const ul = el.querySelector<HTMLElement>('ul');
+  expect(ul, 'no list is drawn').not.toBeNull();
+  return ul!;
+};
+const items = (el: HTMLElement): HTMLElement[] => [...el.querySelectorAll<HTMLElement>('ul > li')];
+const texts = (el: HTMLElement): string[] => items(el).map((li) => (li.textContent ?? '').replace(/\s+/g, ' ').trim());
+const itemOf = (el: HTMLElement, name: string): string => {
+  const t = texts(el).find((x) => x.startsWith(name));
+  expect(t, `no item begins with ${name}`).toBeDefined();
+  return t!;
+};
+const buttons = (el: HTMLElement): HTMLButtonElement[] => items(el).map((li) => {
+  const b = li.querySelectorAll<HTMLButtonElement>('button');
+  expect(b, 'an item does not hold exactly one button').toHaveLength(1);
+  return b[0]!;
+});
+const buttonOf = (el: HTMLElement, name: string): HTMLButtonElement => {
+  const b = buttons(el)[texts(el).findIndex((t) => t.startsWith(name))];
+  expect(b, `no item's button begins with ${name}`).toBeDefined();
+  return b!;
+};
+function key(fixture: ComponentFixture<DataModelSrListComponent>, target: Element, k: string): KeyboardEvent {
+  const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+  target.dispatchEvent(e);
+  fixture.detectChanges();
+  return e;
+}
+
+afterEach(() => { TestBed.resetTestingModule(); (document.activeElement as HTMLElement | null)?.blur?.(); });
+
+describe('the Data model list', () => {
+  it('is a visually hidden list with its label: one item per drawn type by count then name, then one per drawn kind', () => {
+    const { el } = mount();
+    expect(list(el).classList.contains('sr-only'), 'the list is not visually hidden').toBe(true);
+    expect(list(el).getAttribute('aria-label')).toBe(LABEL);
+    expect(texts(el).map((t) => ORDER.find((n) => t.startsWith(n)) ?? t)).toEqual(ORDER);
+  });
+
+  it('each type\'s item names its count, its relationships and each other end with its count', () => {
+    const { el } = mount();
+    const phase = itemOf(el, 'Phase');
+    for (const n of ['17', '7', '4', '2', '1', '3']) expect(phase, `Phase's item does not say ${n}`).toMatch(new RegExp(`\\b${n}\\b`));
+    for (const other of ['Gate', 'Flow', 'Raw', 'Memories']) expect(phase, `Phase's item does not name ${other}`).toContain(other);
+    const flow = itemOf(el, 'Flow');
+    for (const n of ['5', '8']) expect(flow, `Flow's item does not say ${n}`).toMatch(new RegExp(`\\b${n}\\b`));
+    expect(flow, 'Flow\'s item does not name the Files linking to it').toContain('Files');
+  });
+
+  it('an undeclared type says "no schema declared", and a declared one does not', () => {
+    const { el } = mount();
+    expect(itemOf(el, 'Raw')).toContain(UNDECLARED);
+    for (const n of ['Phase', 'Flow', 'Gate']) expect(itemOf(el, n), `${n} is declared`).not.toContain(UNDECLARED);
+  });
+
+  it('a switched-off kind drops its item, and its name from the types\' items', () => {
+    const before = mount().el;
+    expect(itemOf(before, 'Flow'), 'premise: Flow\'s item names the Files linking to it').toContain('Files');
+    TestBed.resetTestingModule();
+    const { el } = mount(hiding('file'));
+    expect(texts(el).some((t) => t.startsWith('Files')), 'the Files item is still listed').toBe(false);
+    expect(itemOf(el, 'Flow'), 'Flow\'s item still names the hidden Files').not.toContain('Files');
+    TestBed.resetTestingModule();
+    const types = mount(hiding('entity')).el;
+    expect(texts(types).map((t) => ORDER.find((n) => t.startsWith(n)) ?? t), 'with Types off only the kinds are left').toEqual(['Memories', 'Files']);
+  });
+
+  it('aria-current marks the selected type or kind, and nothing else', () => {
+    const current = (el: HTMLElement): string[] => items(el).filter((li) => li.querySelector('[aria-current="true"]')).map((li) => ORDER.find((n) => (li.textContent ?? '').trim().startsWith(n)) ?? '?');
+    expect(current(mount(undefined, { kind: 'type', id: 'Gate' }).el)).toEqual(['Gate']);
+    TestBed.resetTestingModule();
+    expect(current(mount(undefined, { kind: 'record-kind', key: 'facts' }).el)).toEqual(['Memories']);
+    TestBed.resetTestingModule();
+    expect(current(mount(undefined, null).el)).toEqual([]);
+  });
+
+  it('is one Tab stop: only one item takes Tab, the selected one or else the first, and nothing else in it is focusable', () => {
+    const stops = (el: HTMLElement): HTMLButtonElement[] => buttons(el).filter((b) => b.getAttribute('tabindex') !== '-1');
+    const first = mount().el;
+    expect(stops(first), 'more or fewer than one item takes Tab').toEqual([buttonOf(first, 'Phase')]);
+    expect(first.querySelectorAll('a, input, select, textarea, [tabindex]:not(button)'), 'something other than the items takes focus').toHaveLength(0);
+    TestBed.resetTestingModule();
+    const sel = mount(undefined, { kind: 'type', id: 'Gate' }).el;
+    expect(stops(sel), 'the stop is not on the selected item').toEqual([buttonOf(sel, 'Gate')]);
+  });
+
+  it('the arrow keys move the focus and the one Tab stop through the items in order', () => {
+    const { fixture, el } = mount();
+    const at = (name: string): void => {
+      expect(document.activeElement, `the focus is not on ${name}`).toBe(buttonOf(el, name));
+      expect(buttons(el).filter((b) => b.getAttribute('tabindex') === '0'), `the Tab stop did not follow to ${name}`).toEqual([buttonOf(el, name)]);
+    };
+    buttonOf(el, 'Phase').focus();
+    fixture.detectChanges();
+    key(fixture, buttonOf(el, 'Phase'), 'ArrowDown');
+    at('Flow');
+    key(fixture, buttonOf(el, 'Flow'), 'ArrowDown');
+    at('Gate');
+    key(fixture, buttonOf(el, 'Gate'), 'ArrowUp');
+    at('Flow');
+  });
+
+  it('Enter on an item picks it once, and a click picks it too', () => {
+    const { fixture, el, picks } = mount();
+    const e = key(fixture, buttonOf(el, 'Gate'), 'Enter');
+    expect(picks).toEqual([{ kind: 'type', id: 'Gate' }]);
+    expect(e.defaultPrevented, 'the browser would click the button from Enter too: a second pick').toBe(true);
+    buttonOf(el, 'Memories').click();
+    fixture.detectChanges();
+    expect(picks).toEqual([{ kind: 'type', id: 'Gate' }, { kind: 'record-kind', key: 'facts' }]);
+  });
+
+  it('while focus is inside, the list is an overlay out of the layout; when it leaves, the list is hidden again', () => {
+    const { fixture, el } = mount();
+    expect(list(el).classList.contains('sr-overlay'), 'the list is an overlay before it holds focus').toBe(false);
+    buttonOf(el, 'Phase').focus();
+    fixture.detectChanges();
+    expect(list(el).classList.contains('sr-overlay'), 'the list holding focus is not an overlay').toBe(true);
+    expect(getComputedStyle(list(el)).position, 'the overlay takes layout space').toBe('absolute');
+    buttonOf(el, 'Phase').blur();
+    fixture.detectChanges();
+    expect(list(el).classList.contains('sr-overlay'), 'the list stayed an overlay after focus left').toBe(false);
+    expect(list(el).classList.contains('sr-only')).toBe(true);
+  });
+});
