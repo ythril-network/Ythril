@@ -357,7 +357,7 @@ export async function readErShape(spaceId: string): Promise<ErObserved> {
   const edges = col<EdgeDoc>(spaceCollection(spaceId, 'edges'));
 
   const [totalEntities, totalEdges] = await Promise.all([
-    entities.countDocuments({}),
+    entities.countDocuments(asFilter<EntityDoc>({ ...CHOSEN_VERSION_ROWS })),
     edges.countDocuments(asFilter<EdgeDoc>({ ...CHOSEN_VERSION_ROWS })),
   ]);
 
