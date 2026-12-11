@@ -5,13 +5,21 @@
  * The answers are held by the spec, one subject per read, and answered in the order that goes wrong: the later read first, the earlier one after.
  */
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import { describe, it, expect, beforeEach } from 'vitest';
-import { provideRouter } from '@angular/router';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { provideRouter, Router } from '@angular/router';
 import { Subject, type Observable } from 'rxjs';
 import { BrainApi } from '../../core/brain-api.service';
 import type { ErModel } from '../../core/api.types';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { ErModelPanelComponent } from './er-model-panel.component';
+
+/**
+ * The type's count link comes from the one helper (bundle-431, Q-1058; design 3): the helper is replaced by one that marks its link, so a link
+ * the panel writes by hand shows.
+ */
+vi.mock('../../core/brain-links', () => ({
+  typeRecordsLink: (spaceId: string, type: string) => ({ commands: ['/brain'], queryParams: { space: spaceId, tab: 'entities', type, via: 'typeRecordsLink' } }),
+}));
 
 /** A model of one type named for the space it answers. */
 const modelOf = (spaceId: string, type: string): ErModel => ({
@@ -63,5 +71,17 @@ describe('the Data model panel\'s read of the model (D-96)', () => {
     expect(reads[0]!.answer.observed, 'the read is not pending').toBe(true);
     fixture.destroy();
     expect(reads[0]!.answer.observed, 'the read outlives the panel').toBe(false);
+  });
+
+  it('a type\'s count links to its records through typeRecordsLink, not a link of its own', () => {
+    const { fixture, reads } = mountReading();
+    reads[0]!.answer.next(modelOf('a', 'OnlyA'));
+    fixture.detectChanges();
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const link = [...el.querySelectorAll('a.count-link')].find((a) => (a.getAttribute('aria-label') ?? '').endsWith(' OnlyA'));
+    expect(link, 'premise: the type OnlyA has a count link').toBeDefined();
+    const url = TestBed.inject(Router).parseUrl(link!.getAttribute('href') ?? '');
+    expect(url.queryParams, 'the count link is not the one typeRecordsLink gives').toEqual({ space: 'a', tab: 'entities', type: 'OnlyA', via: 'typeRecordsLink' });
   });
 });
