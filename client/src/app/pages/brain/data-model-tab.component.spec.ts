@@ -18,6 +18,11 @@ import { stubFrames } from './data-model/scene-test-harness';
 import { VIEW_BAR_MIN_HEIGHT } from '../../shared/view-bar';
 import { kindWordKey } from '../../core/graph-cloud/record-kinds';
 import { kindId } from './data-model/er-scene-model';
+import { provideRouter } from '@angular/router';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import type { SpaceMetaResponse } from '../../core/api.types';
+import { BrainStore } from './brain-store.service';
 
 /** Where the tab starts on the page (the app's header, the Brain's space chips and tab strip), and what the page puts below it, px. */
 const TAB_TOP = 150, BELOW = 16;
@@ -64,12 +69,19 @@ function installLayout(): void {
 /** The API the tab reads: the model, and type statistics that never answer unless a case says otherwise. */
 type TabApi = Pick<BrainApi, 'getErModel' | 'getEntityTypeStats'>;
 
-function mount(model: ErModel = yflowsErModel(), api: Partial<TabApi> = {}): ComponentFixture<DataModelTabComponent> {
+/**
+ * What the Brain page gives the tab: the shell's store (its `spaceMeta`, Q-1058), the router (the details panel's count link) and an HTTP backend
+ * the spec holds, so a request the tab sends past the stubbed API shows. `before` runs once the injector stands, before the tab is made.
+ */
+const PAGE_PROVIDERS = [BrainStore, provideRouter([]), provideHttpClient(), provideHttpClientTesting()];
+
+function mount(model: ErModel = yflowsErModel(), api: Partial<TabApi> = {}, before?: () => void): ComponentFixture<DataModelTabComponent> {
   const useValue: TabApi = { getErModel: () => of(model), getEntityTypeStats: () => NEVER, ...api };
   TestBed.configureTestingModule({
     imports: [DataModelTabComponent, getTranslocoModule()],
-    providers: [{ provide: BrainApi, useValue }],
+    providers: [{ provide: BrainApi, useValue }, ...PAGE_PROVIDERS],
   });
+  before?.();
   const fixture = TestBed.createComponent(DataModelTabComponent);
   fixture.componentRef.setInput('spaceId', 'y-flows');
   tabEl = fixture.nativeElement as HTMLElement;
@@ -310,7 +322,7 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
     const reads: { id: string; answer: Subject<ErModel> }[] = [];
     TestBed.configureTestingModule({
       imports: [DataModelTabComponent, getTranslocoModule()],
-      providers: [{ provide: BrainApi, useValue: { getErModel: (id: string): Observable<ErModel> => { const answer = new Subject<ErModel>(); reads.push({ id, answer }); return answer; }, getEntityTypeStats: () => NEVER } }],
+      providers: [{ provide: BrainApi, useValue: { getErModel: (id: string): Observable<ErModel> => { const answer = new Subject<ErModel>(); reads.push({ id, answer }); return answer; }, getEntityTypeStats: () => NEVER } }, ...PAGE_PROVIDERS],
     });
     const fixture = TestBed.createComponent(DataModelTabComponent);
     fixture.componentRef.setInput('spaceId', 'a');
@@ -705,5 +717,167 @@ describe('the Data model tab\'s statistics panel (Q-1057)', () => {
     pickCard(fixture, el, 'Phase');
     wait(fixture, STATS_WAIT_MS);
     expect(asked, 'the type picked after (untyped) was not asked').toEqual([['y-flows', 'Phase']]);
+  });
+});
+
+/**
+ * The right details panel and the shared side panel in the tab, with the real scene (bundle-431, Q-1058; design 3, 8.5, 8.6, 9.3, 9.9, 10.3,
+ * 10.8, 10.10): both panels stand in `app-side-panel`, the right one only while something is selected and after the scene; both pencils reach
+ * `editSchemaType`; closing the right panel with focus inside it puts the focus on the box that was selected, or the scene; PageUp, PageDown
+ * and Home inside a panel stay with the panel; Reset view with the right panel open closes it and measures the scene before the camera moves;
+ * the meta is the shell's (`BrainStore.spaceMeta`), never read again.
+ */
+describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
+  /** The right panel's width, px (design 9.5): the scene stub gives it up while the panel is drawn. */
+  const RIGHT_W = 330;
+  /** A window tall enough that the opening view is framed by the scene's width, so a narrower scene frames it differently. */
+  const TALL: readonly [number, number] = [1100, 1400];
+  /** The shell's meta: Phase's description, which only the meta knows. */
+  const META = {
+    spaceId: 'y-flows', spaceName: 'y-flows', stats: { spaceId: 'y-flows', facts: 0, entities: 0, edges: 0, chrono: 0, files: 0 },
+    typeSchemas: { entity: { Phase: { description: 'A step of a flow.' } } },
+  } as SpaceMetaResponse;
+
+  beforeEach(() => {
+    TestBed.resetTestingModule(); installLayout();
+    const w = window as unknown as Record<string, unknown>, before = w['matchMedia'];
+    w['matchMedia'] = (q: string) => ({ matches: q.includes('reduce'), media: q, addEventListener: () => undefined, removeEventListener: () => undefined });
+    undo.push(() => { if (before === undefined) delete w['matchMedia']; else w['matchMedia'] = before; });
+    windowOf(...WIDE);
+  });
+  afterEach(() => { while (undo.length) undo.pop()!(); tabEl?.parentElement?.remove(); tabEl = null; });
+
+  const cardOf = (el: HTMLElement, id: string): HTMLElement => {
+    const c = el.querySelector<HTMLElement>(`.world .card[data-node="${id}"]`);
+    expect(c, `no box of ${id}`).not.toBeNull();
+    return c!;
+  };
+  const pick = (fixture: ComponentFixture<DataModelTabComponent>, el: HTMLElement, id: string): void => { cardOf(el, id).click(); fixture.detectChanges(); };
+  const details = (el: HTMLElement): HTMLElement | null => el.querySelector<HTMLElement>('app-details-panel');
+  const openDetails = (el: HTMLElement): HTMLElement => {
+    const d = details(el);
+    expect(d, 'no details panel while a type is selected').not.toBeNull();
+    return d!;
+  };
+  const world = (el: HTMLElement): HTMLElement => el.querySelector<HTMLElement>('.world')!;
+  const selected = (el: HTMLElement): string[] => [...el.querySelectorAll<HTMLElement>('.world .card.sel')].map((c) => c.dataset['node'] ?? '');
+  function keyOn(fixture: ComponentFixture<DataModelTabComponent>, target: Element, key: string): KeyboardEvent {
+    const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    target.dispatchEvent(e);
+    fixture.detectChanges();
+    return e;
+  }
+
+  it('both panels stand in the shared side panel, the right one only while something is selected and after the scene; collapsing it keeps the selection', () => {
+    const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+    const shells = (): HTMLElement[] => [...el.querySelectorAll<HTMLElement>('app-side-panel')];
+    expect(details(el), 'the right panel is drawn with nothing selected').toBeNull();
+    expect(shells().length, 'the left panel is not in the shared shell').toBe(1);
+    expect(shells()[0]!.querySelector('app-stats-panel')).not.toBeNull();
+    pick(fixture, el, 'Phase');
+    expect(shells().length, 'the right panel is not in the shared shell').toBe(2);
+    const right = openDetails(el).closest<HTMLElement>('app-side-panel')!;
+    expect(right, 'the details panel is not in a side panel').not.toBeNull();
+    const scene = el.querySelector('app-scene-3d')!;
+    expect(scene.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING, 'the right panel is not after the scene').toBeTruthy();
+    right.querySelector<HTMLButtonElement>('button.side-chevron')!.click();
+    fixture.detectChanges();
+    expect(selected(el), 'collapsing the right panel changed the selection').toEqual(['Phase']);
+  });
+
+  it('both pencils reach editSchemaType: the box\'s and the panel\'s', () => {
+    const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+    fixture.componentRef.setInput('canEditSchema', true);
+    fixture.detectChanges();
+    const edits: string[] = [];
+    fixture.componentInstance.editSchemaType.subscribe((t) => edits.push(t));
+    const boxPen = cardOf(el, 'Phase').querySelector<HTMLButtonElement>('button.pen');
+    expect(boxPen, 'premise: the box carries its pencil').not.toBeNull();
+    boxPen!.click();
+    fixture.detectChanges();
+    expect(edits).toEqual(['Phase']);
+    if (!selected(el).includes('Phase')) pick(fixture, el, 'Phase');
+    const panelPen = openDetails(el).querySelector<HTMLButtonElement>('button.dp-edit');
+    expect(panelPen, 'the details panel has no pencil for a token with the schema right').not.toBeNull();
+    panelPen!.click();
+    fixture.detectChanges();
+    expect(edits, 'the panel\'s pencil did not reach editSchemaType').toEqual(['Phase', 'Phase']);
+  });
+
+  it('closing the right panel with focus inside it moves the focus to the box that was selected, or the scene', () => {
+    const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+    pick(fixture, el, 'Phase');
+    const inside = openDetails(el).querySelector<HTMLElement>('a.dp-count');
+    expect(inside, 'premise: the details panel holds its count link').not.toBeNull();
+    inside!.focus();
+    expect(document.activeElement).toBe(inside);
+    keyOn(fixture, inside!, 'Escape');
+    fixture.detectChanges();
+    expect(details(el), 'Escape did not close the right panel').toBeNull();
+    const landed = document.activeElement;
+    expect([cardOf(el, 'Phase'), el.querySelector('.scene')].includes(landed as HTMLElement), `the focus fell to ${landed?.tagName ?? 'nothing'}`).toBe(true);
+  });
+
+  it('PageUp, PageDown and Home inside a panel do not move the camera, in the left panel and in the right', () => {
+    const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+    const camera = (): string => `${world(el).dataset['turn']} ${world(el).dataset['tilt']} ${world(el).style.transform}`;
+    // the camera turned away from the opening view, so Home would have somewhere to go
+    document.body.focus();
+    for (let i = 0; i < 3; i++) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true }));
+    fixture.detectChanges();
+    const keysStay = (side: string, target: HTMLElement): void => {
+      for (const key of ['PageUp', 'PageDown', 'Home']) {
+        target.focus();
+        expect(document.activeElement, `premise: the focus is in the ${side} panel`).toBe(target);
+        const before = camera();
+        const e = keyOn(fixture, target, key);
+        expect(camera(), `${key} in the ${side} panel moved the camera`).toBe(before);
+        expect(e.defaultPrevented, `${key} in the ${side} panel was taken from the panel`).toBe(false);
+      }
+    };
+    const inLeft = el.querySelector<HTMLElement>('app-stats-panel button.sp-name');
+    expect(inLeft, 'premise: the left panel lists a type').not.toBeNull();
+    keysStay('left', inLeft!);
+    pick(fixture, el, 'Phase');
+    const inRight = openDetails(el).querySelector<HTMLElement>('a.dp-count');
+    expect(inRight, 'premise: the right panel holds its count link').not.toBeNull();
+    keysStay('right', inRight!);
+  });
+
+  it('Reset view with the right panel open closes it and measures the scene before the camera moves', () => {
+    windowOf(...TALL);
+    // the scene is the window's width, less what the right panel takes while it is drawn, and less what a case narrows it by
+    let narrowed = 0;
+    stub(HTMLElement.prototype, 'clientWidth', function (this: HTMLElement) {
+      return this.classList?.contains('scene') ? layout.w - narrowed - (tabEl?.querySelector('app-details-panel') ? RIGHT_W : 0) : 0;
+    } as never);
+    const frames = stubFrames();
+    undo.push(frames.undo);
+    const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+    settleFrames(frames);
+    fixture.detectChanges();
+    const opening = world(el).style.transform;
+    const remeasure = (): void => { window.dispatchEvent(new Event('resize')); settleFrames(frames); fixture.detectChanges(); };
+    narrowed = RIGHT_W;
+    remeasure();
+    expect(world(el).style.transform, 'premise: the opening view does not depend on the scene\'s width').not.toBe(opening);
+    narrowed = 0;
+    remeasure();
+    expect(world(el).style.transform, 'premise: the full width does not frame the opening view again').toBe(opening);
+    pick(fixture, el, 'Phase');
+    openDetails(el);
+    remeasure();
+    el.querySelector<HTMLButtonElement>('.dm-bar .dm-reset button')!.click();
+    fixture.detectChanges();
+    expect(details(el), 'Reset view left the right panel open').toBeNull();
+    expect(world(el).style.transform, 'the camera moved to the opening view of the scene with the panel still in it').toBe(opening);
+  });
+
+  it('reads the meta from the shell\'s store and sends no meta request of its own', () => {
+    const fixture = mount(yflowsErModel(), {}, () => TestBed.inject(BrainStore).spaceMeta.set(META)), el = fixture.nativeElement as HTMLElement;
+    pick(fixture, el, 'Phase');
+    expect((openDetails(el).querySelector('.dp-description')?.textContent ?? '').trim(), 'the panel does not show the store\'s meta').toBe('A step of a flow.');
+    const sent = TestBed.inject(HttpTestingController).match(() => true);
+    expect(sent.map((r) => r.request.urlWithParams), 'the tab read the meta again').toEqual([]);
   });
 });
