@@ -33,15 +33,21 @@ import {
   classifyEntityUpsertAgainst, classifyEdgeUpsertAgainst, classifyFactUpsertAgainst, classifyChronoUpsertAgainst, recordAfterPatch,
   SchemaViolationError, type UpdateValidation,
 } from './write-validation.js';
-import { resolveEdgeEndsForWrite } from './write-plan/plan-edge.js';
-import { WRITE_GUARD_FIELDS } from '../sync/local-only-fields.js';
+import { resolveEdgeEndsForWrite, guardsIn } from './write-plan/plan-edge.js';
+import { isOpenEnded, periodOf, type EdgePeriod } from './edge-validity.js';
+import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
+import { WRITE_GUARD_FIELDS, UNSET_GUARD, type EdgeGuards } from '../sync/local-only-fields.js';
 import type { BrainCollection } from '../config/types.js';
 
 /** A stored row of any forking family, as the keep reads and returns it. */
 type StoredRow = Record<string, unknown>;
 
-/** The fields an edge's identity is made of: equal in a fork and its subject by construction, never written by the keep. */
-export const EDGE_IDENTITY_FIELDS = Object.freeze(['from', 'to', 'fromKind', 'toKind', 'label'] as const);
+/**
+ * The fields an edge's identity is made of: equal in a fork and its subject by construction, never written by the keep. The start of the period
+ * is one of them (Q-879): `edgeIdFor` derives the id from it, so a keep that stored another start would leave the row under the id the old one derives
+ * (or collide with the edge already at the other start); a fork that differs there is refused (`delete it instead`) like one naming other ends.
+ */
+export const EDGE_IDENTITY_FIELDS = Object.freeze(['from', 'to', 'fromKind', 'toKind', 'label', 'validFrom'] as const);
 
 /**
  * What the keep's `$set`/`$unset` leave of `parent`, judged as the family's own update judges its patch, with the pair the keep-writer read
@@ -92,6 +98,14 @@ export async function writeKeptBody(
   }
   // The meta and the schema stamp in ONE read (Q-736): the keep is judged with it and stamped from it.
   const write = readMetaForWrite(spaceId);
+  // Q-879: the end of the period decides whether the edge carries the cardinality guards (an open-ended one does), so a keep that opens or closes
+  // it restamps them in the same write, as a patch does (`updateEdgeById`): the parent's ends and label are the kept side's, its start is too.
+  const restamp: EdgeGuards | undefined = family === 'edges' && isOpenEnded(kept) !== isOpenEnded(parent)
+    ? guardsIn(write.meta, labelReadingsFor(write), {
+      from: parent['from'] as string, to: parent['to'] as string, label: parent['label'] as string, fromKind: parent['fromKind'] as string | undefined,
+      toKind: parent['toKind'] as string | undefined, ...periodOf(kept as EdgePeriod),
+    })
+    : undefined;
   // Q-1002: the unit each unit-less quantity of the stored record was stored in, when its stamp is older than the usual unit.
   // The keep is classified against the parent as it means (Q5): a bound the owed unit exposes is pre-existing, never introduced by the keep.
   const keptKind = kindOfCollection(family);
@@ -112,8 +126,10 @@ export async function writeKeptBody(
     // Stamped only when the parent it lands on is the one judged (DI-4); the kept side's own stamp is never what is written.
     const stamp = stampOpIfUnmoved(at, validatedSeq, write, check);
     foldStampOp(stamp, $set, $unset);
-    const update: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
-    if (Object.keys($unset).length > 0) update['$unset'] = $unset;
+    const update: Record<string, unknown> = { $set: { ...$set, ...at.patch, ...restamp } };
+    // The restamp sets each guard the edge now earns and drops every other one in the same write.
+    const unset = restamp ? { ...$unset, ...Object.fromEntries(Object.keys(UNSET_GUARD).filter(f => !(f in restamp)).map(f => [f, ''])) } : $unset;
+    if (Object.keys(unset).length > 0) update['$unset'] = unset;
     return coll.findOneAndUpdate(asFilter<{ _id: string }>(writeFilterFor(parent._id, { readSeq: at.readSeq, ifMatchSeq })), update as never,
       { returnDocument: 'after', projection: NEVER_RETURNED_PROJECTION }) as Promise<Record<string, unknown> | null>;
   }, 'fork.resolve', aboveVersion));

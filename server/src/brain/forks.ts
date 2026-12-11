@@ -65,6 +65,7 @@ import { MAX_SYNC_SEQ } from '../util/seq-ceiling.js';
 import { edgeIdentityAdmitsForks } from '../spaces/edge-identity-index.js';
 import { ForkRowReadOnly, ForkCapRefusal, EdgeIdentityBuilding } from '../util/errors.js';
 import { SchemaViolationError } from './write-validation.js';
+import { isDuplicateKey } from '../db/write-errors.js';
 import { invalidArgumentsSentence, missingArgumentDetail } from '../mcp/argument-sentence.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
 import type { WebhookActor } from '../webhooks/webhook-actor.js';
@@ -758,14 +759,19 @@ export async function resolveFork(spaceId: string, raw: Readonly<Record<string, 
   // ── 1. The kept body, written FIRST, above both versions ─────────────────────────────────────────────────────────────────────────
   const { writeKeptBody, EDGE_IDENTITY_FIELDS } = await import('./fork-keep.js');
   if (kind === 'edge' && keep === 'fork' && EDGE_IDENTITY_FIELDS.some(f => fork[f] !== parent[f])) {
-    throw new ForkRefusal(409, `Edge fork '${peerText(forkId)}' names other ends or another label than its subject '${peerText(parentId)}'; delete it instead`);
+    throw new ForkRefusal(409, `Edge fork '${peerText(forkId)}' names other ends, another label or another start of its period than its subject '${peerText(parentId)}'; delete it instead`);
   }
   const redacted = kind === 'chrono' && (fork['contentRedacted'] === true || parent['contentRedacted'] === true);
   const blank = redacted ? [...REDACTED_CHRONO_FIELDS, 'contentRedacted', 'contentRedactedAt'] : [];
   const keptBody = keep === 'fork' ? fork : parent;
   // The type's schema refuses what the keep would leave: a 422 in the schema's own sentence, before anything is written (design §9).
   const written = await writeKeptBody(spaceId, family, parent, keptBody, { aboveVersion: Math.max(fork.seq ?? 0, parent.seq ?? 0), ifMatchSeq: ifMatchParentSeq, blank })
-    .catch((err: unknown) => { throw err instanceof SchemaViolationError ? new ForkRefusal(422, err.check.message) : err; });
+    .catch((err: unknown) => {
+      if (err instanceof SchemaViolationError) throw new ForkRefusal(422, err.check.message);
+      // A keep that opens the period stamps the cardinality guards, which another open-ended edge at the subject may hold (Q-879).
+      if (kind === 'edge' && isDuplicateKey(err)) throw new ForkRefusal(409, `Keeping edge fork '${peerText(forkId)}' would open the period of '${peerText(parentId)}' while another open-ended edge holds its subject; delete the fork instead`);
+      throw err;
+    });
   if (!written) throw new ForkRefusal(409, `the parent '${peerText(parentId)}' of ${word.toLowerCase()} fork '${peerText(forkId)}' changed while it was being resolved; list again`);
 
   // ── 2. Siblings of the same body, what named the forks, and the forks behind tombstones issued here ─────────────────────────────────────

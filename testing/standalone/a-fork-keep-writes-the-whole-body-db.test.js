@@ -47,7 +47,10 @@ const SOURCES = {
 };
 /** What no author writes: version metadata, the derived fields a local model fills, retention stamps and the redaction marks. */
 const NOT_AUTHORED = new Set(['_id', 'spaceId', 'seq', 'createdAt', 'updatedAt', 'author', 'forkOf', 'embedding', 'embeddingModel', 'matchedText',
-  '_expireAt', '_contentExpireAt', 'contentRedacted', 'contentRedactedAt', 'from', 'to', 'fromKind', 'toKind', 'label']);
+  '_expireAt', '_contentExpireAt', 'contentRedacted', 'contentRedactedAt', 'from', 'to', 'fromKind', 'toKind', 'label',
+  // An edge's identity (the keep never writes it, `EDGE_IDENTITY_FIELDS`): since Q-879 the start of the period is part of it, so a fork that differs
+  // there is refused (`an-edge-period-change-keeps-its-identity-and-guards-true-db`) and no keep of it is driven here.
+  'validFrom']);
 /** Arguments of an update tool that are not body: the target, the guards, the link sets, the retention. */
 const CONTROL_ARGS = new Set(['space', 'id', 'ifMatchSeq', 'deleteFields', 'ttlDays', 'linkEntities', 'linkFacts', 'edges', 'links', 'targetSpace', 'dryRun']);
 /** Always in the body and refused by the doors' SYSTEM_FIELDS, so the keep is the only writer of them. */
@@ -73,6 +76,7 @@ const SAMPLES = {
   confidence: [0.4, 0.9],
   recurrence: [{ freq: 'daily', interval: 1 }, { freq: 'weekly', interval: 2 }],
   weight: [1, 2],
+  validUntil: ['2026-03-01T00:00:00.000Z', '2026-04-01T00:00:00.000Z'],
 };
 
 describe('a fork keep writes the whole body', { skip }, () => {
