@@ -138,7 +138,7 @@ export async function startConfiguredInstanceServices(): Promise<void> {
   // into one per (path, peer), before the sync scheduler starts so no pull writes beside a record still to fold. Its own try: a fold that
   // fails leaves the records as they were, readable one per copy, and the next boot folds them. A fresh install has nothing to fold.
   try {
-    const { foldFileConflicts } = await import('./sync/file-agreement.js');
+    const { foldFileConflicts } = await import('./sync/conflict-fold.js');
     await foldFileConflicts();
   } catch (err) {
     log.error(`Folding the conflict copies of one file and peer into one record failed (retried at the next boot): ${err}`);
