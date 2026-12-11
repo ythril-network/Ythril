@@ -14,6 +14,7 @@
  *   text on every door;
  * - `refuse`: the write is refused (400) with the row `not accepted`, and nothing is stored;
  * - a retired name on the inline edge is refused by its own sentence in either mode, and nothing is stored;
+ * - a `suppressEmbeddings` that is not a boolean on an inline edge is a 400 in either mode, never coerced, and nothing is stored;
  * - the record's schema stamp on an inline edge (an echoed read) is not a key: no row, no refusal, the edge written without it;
  * - a key an inline edge takes is not unknown (the control, so the answer is not "everything is unknown").
  *
@@ -117,6 +118,26 @@ describe('a key on an edge written inline with a record is answered alike on eve
         assert.deepEqual(failures, [], 'a retired name is refused by name wherever an edge is written inline, not dropped');
       });
     }
+  }
+
+  for (const mode of ['absent', 'refuse']) {
+    it(`${mode}: a non-boolean suppressEmbeddings on an inline edge is a 400 on every door, never coerced, and nothing is stored`, async () => {
+      setMode(S, mode);
+      const failures = [];
+      try {
+        for (const op of OPS) {
+          for (const { which, a, label, was, now } of await onEveryDoor(op, { suppressEmbeddings: 'yes' })) {
+            if (!a.refused || a.status !== 400 || !a.error.includes('suppressEmbeddings') || !/must be (a )?boolean/.test(a.error)) {
+              // REST says "must be a boolean" (the one flag reader); MCP's published schema says "must be boolean".
+              failures.push(`${op} ${which}: expected a 400 saying suppressEmbeddings must be a boolean, got ${a.status}: ${a.text.slice(0, 200)}`);
+            }
+            if (now !== was) failures.push(`${op} ${which}: a refused write changed the store`);
+            if (await edgeOf(label)) failures.push(`${op} ${which}: the edge of a refused write was stored`);
+          }
+        }
+      } finally { setMode(S, 'absent'); }
+      assert.deepEqual(failures, [], 'a flag that is not a boolean is refused on an inline edge as on save_edge, not coerced or dropped');
+    });
   }
 
   it('the schema stamp on an inline edge is not a key: no row, no refusal, the edge written without it, on every door', async () => {

@@ -14,7 +14,8 @@
  * - `refuse`: the item is rejected with that row, and neither the record nor the edge is written;
  * - every door gives the same row text, so the three are held to one reference answer, never to each other alone;
  * - `suppressEmbeddings: true` on a nested edge is accepted (no unknown row), the stored edge carries the flag and NO vector, and no embed job is
- *   queued for it, while a sibling edge without the key is embedded (the control, so "no vector" is not "nothing embeds here").
+ *   queued for it, while a sibling edge without the key is embedded (the control, so "no vector" is not "nothing embeds here");
+ * - a `suppressEmbeddings` that is not a boolean on a nested edge rejects the item in either mode, and nothing is written.
  *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
  *      node --test testing/standalone/a-bulk-items-nested-edge-key-is-answered-alike-on-both-doors-db.test.js
@@ -125,6 +126,24 @@ describe('a key on an edge nested in a bulk item is answered alike on every door
         assert.deepEqual(failures, [], 'a retired name is refused by name on a nested edge, not dropped');
       });
     }
+  }
+
+  for (const mode of ['absent', 'refuse']) {
+    it(`${mode}: a non-boolean suppressEmbeddings on a nested edge rejects the item on every door, never coerced, and nothing is written`, async () => {
+      setMode(S, mode);
+      const failures = [];
+      try {
+        for (const which of DOORS) {
+          const label = uniq('about').replace(/\s+/g, '_');
+          const a = await bulkOn(which, S, await bodyOf(label, { suppressEmbeddings: 'yes' }));
+          const said = JSON.stringify(a.data?.errors ?? a.error ?? '');
+          if (!said.includes('suppressEmbeddings') || !/must be (a )?boolean/.test(said)) failures.push(`${which}: expected the item rejected as suppressEmbeddings must be a boolean, got ${a.status}: ${a.text.slice(0, 200)}`);
+          if (a.data?.inserted?.facts) failures.push(`${which}: the rejected item was written: ${fmt(a.data?.inserted)}`);
+          if (await door.mongo.col(`${S}_edges`).findOne({ label })) failures.push(`${which}: the edge of a rejected item was written`);
+        }
+      } finally { setMode(S, 'absent'); }
+      assert.deepEqual(failures, [], 'a flag that is not a boolean is refused on a nested edge as on save_edge, not coerced or dropped');
+    });
   }
 
   it('the schema stamp on a nested edge is not a key: no row, no refusal, the edge written without it, on every door', async () => {
