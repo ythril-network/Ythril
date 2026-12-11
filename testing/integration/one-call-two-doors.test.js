@@ -176,8 +176,12 @@ describe('a read answers identically on both doors', () => {
     const startId = seed.data?._id;
     assert.ok(startId, `save_entity must report the id it wrote: ${JSON.stringify(seed.data)}`);
 
-    const { rest } = await bothDoors('graph_traverse', { space: SPACE, startId, maxDepth: 2 });
+    // A fixed moment (bundle-325, Q-878): a walk that names none reads as of now and echoes that instant, which differs by the
+    // milliseconds between the two calls. Sent explicitly, both doors read and echo the same one, so the comparison stays exact.
+    const asOf = '2026-01-01T00:00:00.000Z';
+    const { rest } = await bothDoors('graph_traverse', { space: SPACE, startId, maxDepth: 2, asOf });
     assert.equal(rest.status, 200);
+    assert.equal(rest.data?.asOf, asOf, `graph_traverse must echo the moment it read: ${JSON.stringify(rest.data)}`);
     assert.ok(Array.isArray(rest.data?.nodes), `graph_traverse must carry its nodes: ${JSON.stringify(rest.data)}`);
   });
 });

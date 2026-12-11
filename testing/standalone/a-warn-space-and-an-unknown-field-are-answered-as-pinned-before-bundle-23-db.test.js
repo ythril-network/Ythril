@@ -111,8 +111,9 @@ const ACCEPTS = {
     update: 'confidence, deleteFields, description, edges, endsAt, linkEntities, linkFacts, properties, recurrence, startsAt, status, superseded, suppressEmbeddings, tags, title, ttlDays, type',
   },
   edge: {
-    create: 'description, from, fromKind, label, properties, superseded, suppressEmbeddings, tags, to, toKind, ttlDays, type, waitForEmbedding, weight',
-    update: 'deleteFields, description, fromKind, label, properties, superseded, suppressEmbeddings, tags, toKind, ttlDays, type, weight',
+    // validFrom and validUntil since bundle-325 (Q-877): an edge's period, on both edge tools.
+    create: 'description, from, fromKind, label, properties, superseded, suppressEmbeddings, tags, to, toKind, ttlDays, type, validFrom, validUntil, waitForEmbedding, weight',
+    update: 'deleteFields, description, fromKind, label, properties, superseded, suppressEmbeddings, tags, toKind, ttlDays, type, validFrom, validUntil, weight',
   },
 };
 /** What the MCP create tools print under `warn` after the sentence of the write: one line per violation. */
