@@ -13,6 +13,7 @@ import { normaliseProjection, toMongoProjection } from './projection.js';
 import { sanitizeFilter, type CallerCheckedFilter } from './filter-sanitizer.js';
 import { CONVENIENCE_KEYS, EXACT_TYPE_SCHEMA } from './list-conveniences.js';
 import { SCHEMA_VERSION_FILTER_KEYS } from './schema-version-args.js';
+import { LITERAL_VALIDITY_SCHEMAS, WALK_VALIDITY_SCHEMAS } from './edge-validity.js';
 import { UNSUPPORTED_PAGE_PARAMS } from '../util/pagination.js';
 import { skipRefusal } from '../util/strict-limit.js';
 import { LANDING_ORDER } from './list-sort.js';
@@ -62,6 +63,8 @@ export const QUERY_BODY_FIELDS: ReadonlySet<string> = new Set([
    * defect this repo pays most for.
    */
   'entityName', 'fromName', 'toName',
+  // An edge's period asked (Q-878), from the module that reads it, so the tool and this body take the same names.
+  ...Object.keys(LITERAL_VALIDITY_SCHEMAS),
   /*
    * The schema-version arguments (Q-741), spread from the module that resolves them per member, for the same reason as the
    * conveniences below: one list, so the tool and this body cannot take different names.
@@ -120,6 +123,8 @@ export const QUERY_BODY_FIELDS: ReadonlySet<string> = new Set([
 export const TRAVERSE_BODY_FIELDS: ReadonlySet<string> = new Set([
   'startId', 'direction', 'edgeLabels', 'maxDepth', 'limit',
   'includeChrono', 'includeMemories', 'includeFiles', 'includeEdges',
+  // The moment the walk reads at (Q-878), as on the tool (`WALK_VALIDITY_SCHEMAS`, `brain/edge-validity.ts`).
+  ...Object.keys(WALK_VALIDITY_SCHEMAS),
   // `F-32`: the bodies of what the walk reached, projected — the same parameters the MCP tool takes.
   'projection', 'includeDiagnostics',
   // `lang` (Q-998): one language per marked property in each body, as on the tool (`LANG_SCHEMA`, `brain/language-read.ts`).
