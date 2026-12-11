@@ -1206,6 +1206,77 @@ describe('the Data model tab below 600 px: the phone view (Q-1060)', () => {
     expect(document.activeElement, 'the focus is not on the type picker').toBe(el.querySelector('app-data-model-phone-view select.pv-select'));
   });
 
+  describe('a focus inside the tab survives the window crossing 600 px, never on the body (review 1060 #6)', () => {
+    it('going narrow with a box selected and focused: the phone view\'s selected box', () => {
+      const fixture = mount();
+      const el = fixture.nativeElement as HTMLElement;
+      const card = el.querySelector<HTMLElement>('.world .card[data-node="Phase"]')!;
+      card.click(); fixture.detectChanges();
+      el.querySelector<HTMLElement>('.world .card[data-node="Phase"]')!.focus();
+      expect(el.contains(document.activeElement), 'premise: the focus is in the tab').toBe(true);
+      fire(fixture, true);
+      fixture.detectChanges();
+      expect(document.activeElement, 'the focus fell to the body going narrow').toBe(centreOf(el));
+    });
+
+    it('going narrow with nothing selected: the type picker', () => {
+      const fixture = mount();
+      const el = fixture.nativeElement as HTMLElement;
+      el.querySelector<HTMLElement>('.scene')!.focus();
+      expect(el.contains(document.activeElement), 'premise: the focus is in the tab').toBe(true);
+      fire(fixture, true);
+      fixture.detectChanges();
+      expect(document.activeElement).toBe(el.querySelector('app-data-model-phone-view select.pv-select'));
+    });
+
+    it('going wide from the phone view\'s box: the scene\'s selected card', () => {
+      phone.matches = true;
+      const fixture = mount();
+      const el = fixture.nativeElement as HTMLElement;
+      pickInPicker(fixture, el, 'Phase');
+      centreOf(el)!.focus();
+      expect(document.activeElement, 'premise: the focus is on the phone view\'s box').toBe(centreOf(el));
+      fire(fixture, false);
+      fixture.detectChanges();
+      expect(document.activeElement, 'the focus fell to the body going wide').toBe(el.querySelector('.world .card[data-node="Phase"]'));
+    });
+
+    it('a focus outside the tab stays where it is', () => {
+      const outside = document.createElement('button');
+      document.body.appendChild(outside);
+      const fixture = mount();
+      outside.focus();
+      fire(fixture, true);
+      fixture.detectChanges();
+      expect(document.activeElement).toBe(outside);
+      outside.remove();
+    });
+  });
+
+  it('a flip each way asks the API nothing and sends no request: the panels drawn again read what the tab holds (review 1060, unproven)', () => {
+    const calls: string[] = [];
+    const stats = new Subject<never>();
+    vi.useFakeTimers();
+    try {
+      const fixture = mount(yflowsErModel(), {
+        getErModel: () => { calls.push('getErModel'); return of(yflowsErModel()); },
+        getEntityTypeStats: (_s: string, type: string) => { calls.push(`getEntityTypeStats ${type}`); return stats; },
+      });
+      const el = fixture.nativeElement as HTMLElement;
+      const http = TestBed.inject(HttpTestingController);
+      el.querySelector<HTMLElement>('.world .card[data-node="Phase"]')!.click();
+      fixture.detectChanges();
+      vi.advanceTimersByTime(5_000);
+      const before = [...calls];
+      expect(before, 'premise: the selection asked its statistics').toContain('getEntityTypeStats Phase');
+      for (const m of [true, false, true, false]) { fire(fixture, m); vi.advanceTimersByTime(5_000); fixture.detectChanges(); }
+      expect(calls, 'a flip asked the API again').toEqual(before);
+      http.verify();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('the change listener is removed, the same function, when the tab goes', () => {
     const fixture = mount();
     expect(phone.added, 'the tab does not follow the phone query').toHaveLength(1);

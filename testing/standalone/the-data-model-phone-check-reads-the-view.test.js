@@ -14,6 +14,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { namesPastTheirCard, textScale, TEXT_FLOOR_PX } from '../data-model-phone-check.mjs';
 
 const VIEW = 'client/src/app/pages/brain/data-model/phone-view.component.ts';
 const CHECK = 'testing/data-model-phone-check.mjs';
@@ -37,6 +38,33 @@ describe('the Data model phone check reads the view', () => {
   it('the readers find the classes in a selector and in a template, and none in a comment', () => {
     assert.deepEqual(checkClasses(`const S = { box: 'svg g.pv-box', line: "polyline.pv-line" }; // '.pv-gone'\n/* '.pv-old' */`), ['pv-box', 'pv-line']);
     assert.deepEqual(viewClasses(`<g class="pv-box other" [class.pv-sel]="x"><!-- --> /* class="pv-old" */`), ['pv-box', 'pv-sel']);
+  });
+
+  it('a class inside an HTML comment of the template is not counted as written (review 1060 #4)', () => {
+    assert.deepEqual(viewClasses(`<g class="pv-box"></g><!-- <g class="pv-ghost"> was the box --><!--\n<p class="pv-old"></p>\n-->`), ['pv-box']);
+  });
+
+  it('the text-scale row fails a drawing whose name text is drawn below the floor, and holds one at or above it (review 1060 #3)', () => {
+    // y-flows' widest drawing, 376 px, at the three widths the check opens: 12 px names drawn at about 11.9, 11.5 and 10.2 px
+    for (const w of [374, 360, 320]) assert.equal(textScale({ drawnWidth: w, viewBoxWidth: 376 }).ok, true, `${w} px`);
+    // a drawing three times as wide shrinks the names to 4 px: the row the old "ends inside the viewport" never failed
+    const small = textScale({ drawnWidth: 374, viewBoxWidth: 1128 });
+    assert.equal(small.ok, false);
+    assert.ok(small.px < TEXT_FLOOR_PX);
+    for (const bad of [{ drawnWidth: 0, viewBoxWidth: 376 }, { drawnWidth: 374, viewBoxWidth: 0 }, { drawnWidth: Number.NaN, viewBoxWidth: 376 }]) {
+      assert.equal(textScale(bad).ok, false, `an unmeasured drawing ${JSON.stringify(bad)} holds`);
+    }
+  });
+
+  it('the name-length row names each name whose drawn length passes its card\'s room, and an unmeasured one (review 1060 #2)', () => {
+    const cards = [
+      { name: 'Phase', length: 34.2, room: 128 },
+      { name: '東京数据模型東京数据…', length: 131, room: 128 },
+      { name: 'edge', length: 128.4, room: 128 },
+      { name: 'gone', length: Number.NaN, room: 128 },
+    ];
+    assert.deepEqual(namesPastTheirCard(cards), ['東京数据模型東京数据…', 'gone']);
+    assert.deepEqual(namesPastTheirCard([]), []);
   });
 
   it('every pv- class the check names is a class the phone view writes', () => {

@@ -63,6 +63,30 @@ describe('watchMedia (Q-1060)', () => {
     expect(f.removed).toEqual(f.added);
   });
 
+  it('Safari before 14: a list with only addListener is followed through it, and stop() removes the same function through removeListener (review 1060 #8)', () => {
+    const added: unknown[] = [], removed: unknown[] = [];
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addListener: (fn: unknown) => added.push(fn),
+      removeListener: (fn: unknown) => removed.push(fn),
+    }));
+    const seen: boolean[] = [];
+    const w = watchMedia(QUERY, (m) => seen.push(m));
+    expect(added, 'an old list is not followed, so the view never switches').toHaveLength(1);
+    (added[0] as (e: { matches: boolean }) => void)({ matches: true });
+    expect(seen).toEqual([true]);
+    w.stop();
+    expect(removed).toEqual(added);
+  });
+
+  it('a list with both kinds of listener is followed once, through addEventListener', () => {
+    const f = fakeList(false), old: unknown[] = [];
+    vi.stubGlobal('matchMedia', () => ({ ...f.list, addListener: (fn: unknown) => old.push(fn), removeListener: () => undefined }));
+    watchMedia(QUERY, () => undefined).stop();
+    expect(f.added).toHaveLength(1);
+    expect(old).toEqual([]);
+  });
+
   it('with no onChange it adds no listener at all', () => {
     const f = fakeList(false);
     vi.stubGlobal('matchMedia', () => f.list);
