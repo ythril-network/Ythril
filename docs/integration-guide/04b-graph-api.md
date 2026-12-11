@@ -638,7 +638,7 @@ POST /api/brain/spaces/:spaceId/traverse
 | `includeMemories` | — | `false` | Also reach facts LINKED to a traversed node, marked `kind: "fact"`. **Opt-in, unlike `includeChrono`** — see the note below. A non-boolean is a `400`. **This door's `false` is a real default**, so an unsaid flag brings no facts: recall's expansion differs and brings ATTRIBUTED claims when the flag is unsaid, because its caller asked a question rather than asked to explore — see [the recall page](04a-recall-api.md) |
 | `includeFiles` | — | `false` | Also reach files LINKED to a traversed node, marked `kind: "file"` and carrying **file meta only**. Opt-in. A non-boolean is a `400` |
 | `includeEdges` | — | `true` | Whether the response carries the `edges` list. **This does not change the walk** — edges are how the graph is traversed. A non-boolean is a `400` |
-| `asOf` / `validBetween` / `validity` | — | now | **A walk reads as of now**: it follows only the edges whose period holds at `asOf`, or overlaps `validBetween: [from, until]`, and with neither at the moment of the call, so an ended relationship is not walked; `validity: "any"` follows every period. An edge with no period always holds. Forms, window and refusals (each a `400` naming the field): [An edge read at a moment](04f-write-semantics.md#an-edge-read-at-a-moment) |
+| `asOf` / `validBetween` / `validity` | — | now | **A walk reads as of now**: it follows only the edges whose period holds at `asOf`, or overlaps `validBetween: [from, until]`, and with neither at the moment of the call, so an ended relationship is not walked; `validity: "any"` follows every period. **The answer's `asOf` is the instant it read** (yours, or now): send it back as `asOf` when you page with `skip`, so every page reads the same edges and no node is skipped or repeated; a `validBetween` is answered as `validBetween` in its stored form, and `validity: "any"` answers neither. An edge with no period always holds. Forms, window and refusals (each a `400` naming the field): [An edge read at a moment](04f-write-semantics.md#an-edge-read-at-a-moment) |
 | `projection` | — | none | Return each reached record's **body**, projected — see [Bodies in one call](#bodies-in-one-call-projection) below. Omitted, the answer is the lean one, unchanged. A non-object is a `400` |
 | `includeDiagnostics` | — | `false` | With `projection`: add back `matchedText`, `embeddingModel` and `seq` on each body. Never the vector. A non-boolean is a `400` |
 | `lang` | — | none | One BCP 47 tag: each reached node and edge body answers in that language under the plain key of each property marked as text in several languages, and says which in `languages`; the bodies are read even without `projection` ([Reading one language](06g-languages-and-quantities.md#reading-one-language)). A tag the reader cannot use (a list, `*`) is a `400` with `code: "bad_lang"`, answered before the walk |
@@ -701,15 +701,10 @@ disagreeing about one parameter is worse than either reading of it.
     { "_id": "...", "from": "...", "to": "...", "label": "depends_on" },
     { "_id": "...", "from": "...", "to": "...", "label": "chrono.entityIds" }
   ],
-  "truncated": false,
-  "asOf": "2026-12-11T09:30:00.000Z"
+  "truncated": false, "asOf": "2026-12-11T09:30:00.000Z"
 }
 ```
 
-- `asOf` — the instant the walk read: the one you sent, or, when you sent no moment, **now** (the moment of the call). The page you ask
-  for next (`skip`) is another call, so send this back as `asOf` and every page reads the same edges; without it the next page reads
-  at a later now and can skip or repeat a node with nothing to say so. A `validBetween` you sent is answered as `validBetween`, in its
-  stored form (its end read as an end), instead; `validity: "any"` reads no moment and answers neither.
 - `nodes` — `startId` itself at **depth 0**, then every record the walk reached, each with the `depth` it
   was found at. **An empty `nodes` therefore means the id resolved to nothing**, which is a different
   answer from "it has no neighbours" — an isolated record comes back as one node rather than as nothing.
