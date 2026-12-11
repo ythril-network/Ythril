@@ -15,6 +15,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { namesPastTheirCard, textScale, TEXT_FLOOR_PX } from '../data-model-phone-check.mjs';
+import * as phone from '../data-model-phone-check.mjs';
+import { Unmeasured } from '../_shared/bench-browser.mjs';
 
 const VIEW = 'client/src/app/pages/brain/data-model/phone-view.component.ts';
 const CHECK = 'testing/data-model-phone-check.mjs';
@@ -68,6 +70,49 @@ describe('the Data model phone check reads the view', () => {
     ];
     assert.deepEqual(namesPastTheirCard(cards), ['東京数据模型東京数据…', 'gone']);
     assert.deepEqual(namesPastTheirCard([]), []);
+  });
+
+  it('the panel bar row fails a bar another element covers at its centre, one off the screen and one not measured (drive DR1)', () => {
+    const bar = { top: 700, bottom: 744, width: 295, height: 44 };
+    assert.equal(phone.barTappable({ box: bar, viewportHeight: 844, topmostInBar: true }), true);
+    // the trigger: the Details bar drawn over the Statistics bar, so the element at the centre of Statistics was Details'
+    assert.equal(phone.barTappable({ box: bar, viewportHeight: 844, topmostInBar: false }), false, 'a covered bar held');
+    assert.equal(phone.barTappable({ box: bar, viewportHeight: 844, topmostInBar: undefined }), false, 'a bar whose top element was not read held');
+    assert.equal(phone.barTappable({ box: { ...bar, top: 900, bottom: 944 }, viewportHeight: 844, topmostInBar: true }), false, 'a bar below the screen held');
+    assert.equal(phone.barTappable({ box: { ...bar, width: 0 }, viewportHeight: 844, topmostInBar: true }), false, 'a bar with no width held');
+    assert.equal(phone.barTappable({ box: null, viewportHeight: 844, topmostInBar: true }), false, 'a missing bar held');
+  });
+
+  it('the line-end row holds on a type with no joins, and fails on lines missing between two boxes or on an end off its box (drive DR2)', () => {
+    assert.equal(phone.lineEndsHold({ lines: 0, boxes: 1, off: [] }), true, 'a single type, no lines, failed');
+    assert.equal(phone.lineEndsHold({ lines: 0, boxes: 2, off: [] }), false, 'two boxes drawn with no line between them held');
+    assert.equal(phone.lineEndsHold({ lines: 0, boxes: 0, off: [] }), false, 'a drawing with no box held');
+    assert.equal(phone.lineEndsHold({ lines: 3, boxes: 4, off: [] }), true);
+    assert.equal(phone.lineEndsHold({ lines: 3, boxes: 4, off: ['12,40'] }), false, 'an end off its box held');
+  });
+
+  it('the focus row fails a focused box drawn no thicker than the unfocused one, or not measured (lens B1)', () => {
+    assert.equal(phone.focusRingShows({ before: 1.5, after: 2.5 }), true);
+    // the trigger: the selected rule came after the focus rule, so focusing the selected box changed nothing
+    assert.equal(phone.focusRingShows({ before: 1.5, after: 1.5 }), false, 'a focus that changed nothing held');
+    assert.equal(phone.focusRingShows({ before: 2.5, after: 1.5 }), false);
+    assert.equal(phone.focusRingShows({ before: Number.NaN, after: 2.5 }), false);
+    assert.equal(phone.focusRingShows({ before: 1.5, after: undefined }), false);
+  });
+
+  it('the check refuses a base the owner\'s way: through the shared guard, as a measurement not taken', () => {
+    assert.equal(phone.checkedBase('http://127.0.0.1:3270', ''), 'http://127.0.0.1:3270');
+    for (const bad of ['http://127.0.0.1:3210', 'https://ythril.home.example', '']) {
+      assert.throws(() => phone.checkedBase(bad, ''), Unmeasured, `${bad || 'no base'} was let through`);
+    }
+    assert.equal(phone.checkedBase('http://127.0.0.1:3210', 'http://127.0.0.1:3210'), 'http://127.0.0.1:3210', 'the override naming the base did not admit it');
+  });
+
+  it('the check applies each of those rules in its rows', () => {
+    const src = stripComments(readFileSync(CHECK, 'utf8'));
+    for (const fn of ['barTappable', 'lineEndsHold', 'focusRingShows', 'checkedBase']) {
+      assert.ok(new RegExp(`\\b${fn}\\(`).test(src.replace(new RegExp(`export function ${fn}\\(`), '')), `${CHECK} never calls ${fn}`);
+    }
   });
 
   it('every pv- class the check names is a class the phone view writes', () => {
