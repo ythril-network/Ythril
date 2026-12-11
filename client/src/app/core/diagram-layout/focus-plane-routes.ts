@@ -7,7 +7,7 @@
  * A line that ends off its card: the router's grid box differs from the drawn card by a few px, and every end is docked onto the drawn face.
  */
 import type { FocusPlan } from './focus-plane';
-import { routeOrthogonal, routeOrthogonalSteps, type RouteBox, type RouteEdge, type RoutePoint, type RouteResult, type SideOf } from './orthogonal-router';
+import { routeOrthogonal, routeOrthogonalSteps, stepBoundOf, type RouteBox, type RouteEdge, type RoutePoint, type RouterWork, type RouteResult, type SideOf } from './orthogonal-router';
 
 /** Half a length: the middle of a box. */
 const HALF = 0.5;
@@ -74,9 +74,12 @@ export function routeFocusPlane(plan: { readonly plane: Pick<FocusPlan['plane'],
 /**
  * {@link routeFocusPlane} in steps (Q-1113), through {@link routeOrthogonalSteps}: the lines of the plane at once, each on its shortest route,
  * then better states as the search finds them, the last one, yielded and returned, routeFocusPlane's result. A state the router hands over
- * again is the same RoutedPlane again. `opts.stepCalls` is the pair costs a step weighs at most before it hands over a state.
+ * again is the same RoutedPlane again. A state after the first is one the router accepted, which is not a proof that the lines of all joins
+ * together got shorter or crossed less. `opts.stepCalls` is the pair costs a step weighs at most before it hands over a state: a finite whole
+ * number above zero, else the first pull throws, a plane of no box included. `opts.work` is the router's {@link RouterWork} for this run.
  */
-export function* routeFocusPlaneSteps(plan: { readonly plane: Pick<FocusPlan['plane'], 'selected' | 'boxes'> }, pairs: readonly (readonly [string, string])[], opts: { stepCalls?: number } = {}): Generator<RoutedPlane, RoutedPlane> {
+export function* routeFocusPlaneSteps(plan: { readonly plane: Pick<FocusPlan['plane'], 'selected' | 'boxes'> }, pairs: readonly (readonly [string, string])[], opts: { stepCalls?: number; work?: RouterWork } = {}): Generator<RoutedPlane, RoutedPlane> {
+  stepBoundOf(opts.stepCalls);
   const f = planeFrame(plan, pairs);
   if (!f) { const empty = emptyPlane(); yield empty; return empty; }
   const steps = routeOrthogonalSteps(f.grid, f.edges, f.sideOf, f.width, f.height, PLANE_CELL, opts);

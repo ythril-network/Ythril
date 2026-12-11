@@ -117,10 +117,23 @@ export const MAX_ROUTED_EDGES = 300;
 const STEP_CALLS = 2_000_000;
 
 /**
- * For specs only: the pair costs the router weighed since a spec last set `pairCost` to 0, and the most pair costs one choice of route for one
- * join weighed (`chooseOptMost`). A spec bounds each step's work with them; nothing in the router reads them.
+ * What one run of the search weighed, for a caller that wants to bound the work of each step (a spec does): the run sets it to 0 when it starts,
+ * and as of each state it hands over keeps `pairCost` at the pair costs weighed so far and `chooseOptMost` at the most pair costs one choice of
+ * route for one join weighed. The caller owns the object and the run writes it only at those hand-overs, so one run's count is never another's,
+ * and a run given none counts nothing but its own bound. Nothing in the router reads it.
  */
-export const routerWorkCounter = { pairCost: 0, chooseOptMost: 0 };
+export interface RouterWork { pairCost: number; chooseOptMost: number }
+
+/**
+ * The step bound a caller gave, or {@link STEP_CALLS}. Throws for a value that is not a finite whole number above zero: NaN or Infinity would
+ * never end a step, 0 or a negative number would end every step at once, and a fraction is no count. The one place that judges it, so the
+ * generators that take the bound cannot forget to.
+ */
+export function stepBoundOf(stepCalls: number | undefined): number {
+  if (stepCalls === undefined) return STEP_CALLS;
+  if (!Number.isInteger(stepCalls) || stepCalls < 1) throw new Error(`routeOrthogonalSteps: stepCalls must be a finite whole number above zero, got ${String(stepCalls)}`);
+  return stepCalls;
+}
 
 /** A state of the search, drawn on demand: valid only until the search moves on. */
 type Drawer = () => RouteResult;
@@ -146,12 +159,13 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, allEdges: 
 
 /**
  * {@link routeOrthogonal} in steps: each state yielded is a complete drawing of every join. The first comes before any two routes are weighed
- * against each other (each join on its shortest route); each later one is the best state known, or the one before it again when a step weighed
- * `opts.stepCalls` pair costs (default {@link STEP_CALLS}) and found nothing better; the last one, yielded and returned, is routeOrthogonal's
- * result. A caller stops by not pulling. Drawing a state reads the search's state and writes nothing it reads, so the last state is the same
- * whether the steps are drawn or not.
+ * against each other (each join on its shortest route); each later one is a state the search has just accepted (a move it took because the join
+ * or sides it moved cost less, which is not a proof that the total of all joins fell), or the one before it again when a step weighed
+ * `opts.stepCalls` pair costs (a finite whole number above zero, default {@link STEP_CALLS}; anything else throws on the first pull) and accepted
+ * nothing; the last one, yielded and returned, is routeOrthogonal's result. A caller stops by not pulling. Drawing a state reads the search's
+ * state and writes nothing it reads, so the last state is the same whether the steps are drawn or not. `opts.work` is {@link RouterWork}.
  */
-export function* routeOrthogonalSteps(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell = DEFAULT_CELL, opts: { quick?: boolean; maxEdges?: number; stepCalls?: number } = {}): Generator<RouteResult, RouteResult> {
+export function* routeOrthogonalSteps(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell = DEFAULT_CELL, opts: { quick?: boolean; maxEdges?: number; stepCalls?: number; work?: RouterWork } = {}): Generator<RouteResult, RouteResult> {
   const search = routeSearch(boxes, allEdges, sideOf, width, height, cell, opts);
   let last: RouteResult | undefined;
   for (;;) {
@@ -163,12 +177,14 @@ export function* routeOrthogonalSteps(boxes: ReadonlyMap<string, RouteBox>, allE
 }
 
 /**
- * The search behind both: yields a {@link Drawer} where the state is drawable and the best known, `null` where a step reached its bound with
- * nothing better to show, and returns the final routes.
+ * The search behind both: yields a {@link Drawer} where the state is drawable (the one the search has just accepted: see
+ * {@link routeOrthogonalSteps}), `null` where a step reached its bound with nothing accepted to show, and returns the final routes.
  */
-function* routeSearch(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell: number, opts: { quick?: boolean; maxEdges?: number; stepCalls?: number }): Generator<Drawer | null, RouteResult> {
+function* routeSearch(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell: number, opts: { quick?: boolean; maxEdges?: number; stepCalls?: number; work?: RouterWork }): Generator<Drawer | null, RouteResult> {
+  const stepCalls = stepBoundOf(opts.stepCalls), work = opts.work;
+  if (work) { work.pairCost = 0; work.chooseOptMost = 0; }
   const PICK_NEAR = 3, PICK_EDGE = 2, RUNS = 2, RUNS_REPAIR = 4;
-  const CELL = cell, INF = 1e9, SAME = 1000, SLACK = 3, quick = !!opts.quick, stepCalls = opts.stepCalls ?? STEP_CALLS;
+  const CELL = cell, INF = 1e9, SAME = 1000, SLACK = 3, quick = !!opts.quick;
   const limit = opts.maxEdges ?? MAX_ROUTED_EDGES, edges = allEdges.slice(0, limit), skipped = allEdges.slice(limit).map((e) => e.key);
   const box = (n: string): RouteBox => { const b = boxes.get(n); if (!b) throw new Error(`routeOrthogonal: no box ${n}`); return b; };
   const names = [...boxes.keys()];
@@ -488,9 +504,11 @@ function* routeSearch(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly R
     return (h.y === v.y0 || h.y === v.y1) && !bundle(J, K, h.y) ? INF : 0;
   }
   // the pair costs weighed so far, and when the last state was handed over: a step ends once stepCalls more were weighed
-  let calls = 0, shownAt = 0;
+  let calls = 0, shownAt = 0, chooseMost = 0;
+  // the run's count, handed to the caller's RouterWork as of a hand-over, never per pair cost
+  const countFor = (): void => { if (work) { work.pairCost = calls; work.chooseOptMost = chooseMost; } };
   function pairCost(J: Item, gj: Geom, K: Item, gk: Geom): number {
-    calls++; routerWorkCounter.pairCost++;
+    calls++;
     if (!meet(gj, gk)) return 0;
     let c = 0;
     for (const h of gj.H) {
@@ -528,11 +546,11 @@ function* routeSearch(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly R
     it.geoms.forEach((g, i) => { if (g.len < it.geoms[bi].len) bi = i; });
     it.cur = bi;
   }
-  // Handing over states. show: the state now is the best known, draw it. pace: a step has weighed stepCalls pair costs; hand over the state
-  // now when it is the best known (`drawable`), else the last one shown again. Every pair-costing piece of work is followed by a pace, so no
-  // step weighs more than stepCalls and one such piece.
-  function* show(): Generator<Drawer | null, void> { shownAt = calls; yield draw; }
-  function* pace(drawable: boolean): Generator<Drawer | null, void> { if (calls - shownAt >= stepCalls) { shownAt = calls; yield drawable ? draw : null; } }
+  // Handing over states. show: a move was just accepted, draw the state it made. pace: a step has weighed stepCalls pair costs; hand over the
+  // state now when every state on the way was an accepted one (`drawable`), else the last one shown again. Every pair-costing piece of work is
+  // followed by a pace, so no step weighs more than stepCalls and one such piece. Each hand-over brings the caller's count up to date.
+  function* show(): Generator<Drawer | null, void> { shownAt = calls; countFor(); yield draw; }
+  function* pace(drawable: boolean): Generator<Drawer | null, void> { if (calls - shownAt >= stepCalls) { shownAt = calls; countFor(); yield drawable ? draw : null; } }
   // the first state: each join on its shortest route, no two routes weighed against each other yet
   yield* show();
   const bySpan = [...items].sort((p, q) => q.r.col - q.l.col - (p.r.col - p.l.col) || byKey(p, q));
@@ -558,12 +576,12 @@ function* routeSearch(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly R
       const c = costFrom(g, bc, now);
       if (c < bc && c <= now) { bc = c; best = i; }
     });
-    routerWorkCounter.chooseOptMost = Math.max(routerWorkCounter.chooseOptMost, calls - at);
+    chooseMost = Math.max(chooseMost, calls - at);
     if (best === it.cur) return false;
     it.cur = best; ver++;
     return true;
   }
-  // each join of the list chooses its route, in turn, until none changes; `drawable` when every state on the way is the best known
+  // each join of the list chooses its route, in turn, until none changes; `drawable` when every state on the way is an accepted one
   function* descend(list: Item[], rounds: number, drawable: boolean): Generator<Drawer | null, void> {
     for (let round = 0; round < rounds; round++) {
       let ch = false;
@@ -652,7 +670,7 @@ function* routeSearch(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly R
             if (pat) setPattern(sd, pat);
           }
           it.l.y = it.r.y = y;
-        })) !== null) { improved = true; yield* show(); break; } // a move is taken only when it costs less: the state is the best known
+        })) !== null) { improved = true; yield* show(); break; } // a move is taken only when it costs less to what it moved: the state is an accepted one
       }
     }
     // the sides of the joins that cross next to a side they share, and of the joins those reach
@@ -703,6 +721,7 @@ function* routeSearch(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly R
     chooseOpt(it);
     yield* pace(false);
   }
+  countFor();
   return draw();
 
   // ---- drawing a state: reads the joins' routes and ports, writes only the verticals' x and what it returns (the search reads neither)

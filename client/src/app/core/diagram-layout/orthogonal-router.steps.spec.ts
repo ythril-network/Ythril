@@ -1,6 +1,6 @@
 /**
  * The stepped router (Q-1113): `routeFocusPlaneSteps` hands over the routes of a focus plane in steps, the first before any route is weighed
- * against another, each later one only when it is the best state known, and the last one today's output exactly.
+ * against another, each later one only when it is a state the search has just accepted (not a proven lower total), and the last one today's output exactly.
  *
  * What it prevents: a refinement whose steps change the final routes. Every focus plane in the product would then draw differently, and the
  * exact speed-ups that came with the stepping would go unnoticed if they were not exact. The pinned digests below are of `routeFocusPlane`'s
