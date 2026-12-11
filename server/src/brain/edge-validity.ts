@@ -10,7 +10,11 @@
  *   fields, wherever one of the two is the stored edge's (a converge, a patch).
  * - **Which edges hold at a moment or in a window** ({@link validityPredicate}): the one database predicate naming the two fields. An absent bound
  *   is open; the start is inside the period and the end is not. `edge-validity-is-compared-in-one-module` fails any other source naming either field
- *   in a predicate, so a walk, recall's expansion and `filter` (Q-878) cannot each spell the comparison their own way.
+ *   in a predicate, so a walk, recall's expansion and `filter` (Q-878) cannot each spell the comparison their own way. {@link holdsAt} is the
+ *   same rule in memory, for a reader cutting rows it already holds.
+ * - **What a read asks** (Q-878): a walk ({@link walkValidity}) reads as of NOW when it names no moment (owner decision D-85) and every period
+ *   under `validity: 'any'`; `filter` ({@link literalValidity}) is the literal read, so no moment means every edge, and a moment on another
+ *   collection is refused naming it. Both read `asOf` and `validBetween` here, so the doors refuse alike and in the same words.
  *
  * Retention (`ttlDays`, `_expireAt`) is not a period: it is how long the RECORD is kept, and an edge whose period has ended is still a true record
  * about the past.
@@ -135,6 +139,119 @@ export function validityPredicate(at: ValidityAt): Record<string, unknown> {
     ],
   };
 }
+
+/**
+ * Whether one edge's period holds `at`: {@link validityPredicate} in memory, for a reader that cuts rows it already holds (the batched recall
+ * rows' share, `walk-reads.ts` `edgeTouchesFrontier`). The same comparisons on the same stored-form text, so the two cannot answer apart; the
+ * moment test of Q-878 holds each to the other on one set of rows.
+ */
+export function holdsAt(edge: EdgePeriod, at: ValidityAt): boolean {
+  if ('asOf' in at) {
+    return (edge.validFrom === undefined || edge.validFrom <= at.asOf) && (edge.validUntil === undefined || edge.validUntil > at.asOf);
+  }
+  const [from, until] = at.between;
+  return (edge.validFrom === undefined || edge.validFrom < until) && (edge.validUntil === undefined || edge.validUntil > from);
+}
+
+/** What a read asked of the period: a moment or a window, or `null` for every period. */
+export type ValidityAsk = { at: ValidityAt | null } | { error: string };
+
+/**
+ * The moment or window `args` names (`asOf`, `validBetween`), each refused naming its field (`prefix` before it, e.g. `traverse.`), or
+ * `undefined` when it names neither. A window `[a, b]` reads `a` as a start and `b` as an end, as an edge's own bounds read: `["2024", "2025"]`
+ * is the whole of 2024 and 2025.
+ */
+function namedMoment(args: Readonly<Record<string, unknown>>, prefix: string): ValidityAsk | undefined {
+  const asOf = args['asOf'];
+  const between = args['validBetween'];
+  if (asOf !== undefined && between !== undefined) {
+    return { error: `\`${prefix}asOf\` and \`${prefix}validBetween\` ask two different questions (one moment, or a window); send one of them` };
+  }
+  if (asOf !== undefined) {
+    const t = isoInstant(asOf, 'start');
+    return t === null ? { error: `\`${prefix}asOf\` must be ${PERIOD_FORMS_TEXT}` } : { at: { asOf: t } };
+  }
+  if (between === undefined) return undefined;
+  const shape = `\`${prefix}validBetween\` must be a window of two instants [from, until], each ${PERIOD_FORMS_TEXT}`;
+  if (!Array.isArray(between) || between.length !== 2) return { error: shape };
+  const from = isoInstant(between[0], 'start');
+  const until = isoInstant(between[1], 'after');
+  if (from === null || until === null) return { error: shape };
+  if (from >= until) {
+    return { error: `\`${prefix}validBetween\` holds no instant: its start (${from}) must be before its end (${until}); the window is [from, until)` };
+  }
+  return { at: { between: [from, until] } };
+}
+
+/** The moment a walk reads at when its caller names none: now (owner decision D-85), so an ended relationship is not answered as current. */
+export function walkDefaultMoment(): ValidityAt {
+  return { asOf: new Date().toISOString() };
+}
+
+/**
+ * The period a WALK reads (`graph_traverse`, recall's `traverse`): the moment or window it names, every period under `validity: 'any'`, and
+ * otherwise now ({@link walkDefaultMoment}, D-85), read once here so every member space and every hop of one call reads one instant.
+ * `validity: 'any'` beside a moment is refused naming both.
+ */
+export function walkValidity(args: Readonly<Record<string, unknown>>, prefix = ''): ValidityAsk {
+  const validity = args['validity'];
+  if (validity !== undefined && validity !== 'any') return { error: `\`${prefix}validity\` must be 'any' (every period), or left out` };
+  const named = namedMoment(args, prefix);
+  if (validity === 'any') {
+    if (named === undefined) return { at: null };
+    return { error: `\`${prefix}validity: 'any'\` reads every period, so it takes no \`${prefix}asOf\` or \`${prefix}validBetween\`; send one or the other` };
+  }
+  return named ?? { at: walkDefaultMoment() };
+}
+
+/**
+ * The period `filter` reads on `collection`: only what it names (it is the literal read, so no moment means every edge, D-85), and only on
+ * `edges`; a moment on any other collection is refused naming the field and the collection, never ignored, since only an edge has a period.
+ */
+export function literalValidity(args: Readonly<Record<string, unknown>>, collection: string): ValidityAsk {
+  const sent = ['asOf', 'validBetween'].filter(k => args[k] !== undefined);
+  if (sent.length > 0 && collection !== 'edges') {
+    return { error: `\`${sent.join('` and `')}\` applies to edges only, not '${collection}'. Only an edge holds for a period (validFrom, validUntil).` };
+  }
+  return namedMoment(args, '') ?? { at: null };
+}
+
+const ASK_FORMS = 'A year (2021), a month (2021-03), a day (2021-03-15) or a date-time with its offset';
+
+/** The two moment arguments as `filter` publishes them. */
+export const LITERAL_VALIDITY_SCHEMAS = Object.freeze({
+  asOf: {
+    type: 'string',
+    description: `EDGES ONLY. Only the edges whose period (validFrom, validUntil) holds at this instant: started by it and not yet ended. ${ASK_FORMS}; `
+      + 'a date names its first instant. An edge with no period always holds. Omit it and every edge is answered, whatever its period: '
+      + 'this is the literal read. Refused on any other collection, and beside `validBetween`.',
+  },
+  validBetween: {
+    type: 'array', minItems: 2, maxItems: 2, items: { type: 'string' },
+    description: 'EDGES ONLY. Only the edges whose period overlaps the window [from, until): two instants, each in the forms `asOf` takes; '
+      + 'the end reads as an edge\'s own end does, so `["2024", "2025"]` is the whole of 2024 and 2025. Refused on any other collection, '
+      + 'when the start is not before the end, and beside `asOf`.',
+  },
+});
+
+/** The three walk arguments as `graph_traverse` and recall's `traverse` publish them: the moment arguments, read as of now when both are left out. */
+export const WALK_VALIDITY_SCHEMAS = Object.freeze({
+  asOf: {
+    type: 'string',
+    description: `Walk only the edges whose period (validFrom, validUntil) holds at this instant. ${ASK_FORMS}; a date names its first `
+      + 'instant. An edge with no period always holds. LEFT OUT, THE WALK READS AS OF NOW: a relationship that has ended (or not begun) is not '
+      + 'followed, so a past employer is not answered as a current one. Send `validity: "any"` to follow every period.',
+  },
+  validBetween: {
+    type: 'array', minItems: 2, maxItems: 2, items: { type: 'string' },
+    description: 'Walk only the edges whose period overlaps the window [from, until): two instants in the forms `asOf` takes; the end reads as '
+      + 'an edge\'s own end does, so `["2024", "2025"]` is the whole of 2024 and 2025. Refused beside `asOf`, or when the start is not before the end.',
+  },
+  validity: {
+    type: 'string', enum: ['any'],
+    description: '`any`: follow every edge whatever its period, ended and future ones included. Refused beside `asOf` or `validBetween`.',
+  },
+});
 
 /** The two fields as a tool publishes them: one description per field, so `save_edge`, `update_edge`, inline edges and `save_bulk` say the same. */
 export const EDGE_PERIOD_SCHEMAS = Object.freeze({

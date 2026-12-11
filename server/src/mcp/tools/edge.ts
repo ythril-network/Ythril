@@ -3,7 +3,7 @@ import { shapeError } from '../../brain/write-shape.js';
 import { TTL_DAYS_SCHEMA, SUPPRESS_EMBEDDINGS_SCHEMA, SUPERSEDED_SCHEMA, ttlDaysFromArgs, unitScoreSchema, waitForEmbeddingSchema, DELETION_REACH, FORKS_GO_WITH_THEIR_SUBJECT, FORK_ROWS_ARE_READ_ONLY } from './shared.js';
 import { validateDeleteFields } from '../../brain/delete-fields.js';
 import { deleteEdge, getEdgeById, updateEdgeById, upsertEdge } from '../../brain/edges.js';
-import { EDGE_PERIOD_SCHEMAS } from '../../brain/edge-validity.js';
+import { EDGE_PERIOD_SCHEMAS, WALK_VALIDITY_SCHEMAS, walkValidity } from '../../brain/edge-validity.js';
 import { traverseGraph } from '../../brain/traverse-graph.js';
 import { transitiveWalk } from '../../brain/frontier-query.js';
 import { readMetaForWrite } from '../../spaces/schema-stamp.js';
@@ -362,6 +362,7 @@ export const graph_traverseTool: ToolHandler = {
     + '• This returns a flat node list with a depth on each; `recall` nests its walk under the match that reached it.\n\n'
     + 'It is also blind to meaning, which is the point: a node reached in three hops is reached whether or not it resembles anything, and nothing here is embedded or ranked. A record retired from semantic ranking is reached exactly as any other.\n\n'
     + 'AN EDGE TO A FACT, CHRONO ENTRY OR FILE IS FOLLOWED, and no flag governs it. An edge declares the KIND at each end, so `supersedes` between two facts is a real stored edge — before 5.0 the walk looked every neighbour up among entities and dropped the rest in silence, so such an edge was stored and reached by nothing. The include flags below are about IMPLICIT links (a record naming this one), of which a busy node has thousands; an edge exists only because somebody drew it, so there are exactly as many as were meant. This also means a walk can START from a fact or a chrono entry, not only an entity.\n\n'
+    + 'A WALK READS AS OF NOW. An edge may hold for a period (`validFrom`, `validUntil`); a walk follows only the edges that hold at `asOf`, or overlap `validBetween`, and with neither, at the moment of the call, so an ended relationship (a past employer) is not answered as a current one. `validity: "any"` follows every period. An edge with no period always holds.\n\n'
     + 'THE RESPONSE: `nodes` — each with `id`, `name`, `type`, `kind` ("entity", or the collection it lives in when it is a chrono entry, fact or file — reached either through an explicit edge or through one of the include flags) and the `depth` it was found at, `startId` itself at depth 0. `edges` — EVERY relationship among the records in `nodes`, unless `includeEdges` is false: a self-loop is listed, and a pair joined by two differently-labelled edges is listed twice. Before 5.0 this held one edge per node reached, whichever was read first, so a self-loop never appeared at all and the second edge between a pair vanished with `truncated: false` — which means nothing was cut for size. `truncated` — true when the answer is partial, for either of two reasons reported apart: `limitReached` (the walk hit `limit`; raise it to walk further) or a page cut by the byte budget (`nextSkip` present; send it back as `skip`). Nodes come WHOLE, in hop order, each page carrying the edges from its nodes back to nodes already delivered, so every edge arrives exactly once across the pages. `count` is every node the walk found, `returned` this page\'s. A PARTIAL graph answers a smaller question than it was asked — an impact assessment run on one looks complete and is not — which is why it is worth reading. `transitiveDepth: true` says the walk went past the default depth because every asked label is transitive (see `maxDepth`).',
   spaceRequired: true,
   inputSchema: (s: ToolSchemas) => ({
@@ -385,6 +386,8 @@ export const graph_traverseTool: ToolHandler = {
             maxDepth: { type: 'number', minimum: 1, maximum: MAX_DEPTH, default: DEFAULT_DEPTH, description: `Maximum hops from startId, 1–${MAX_DEPTH}; outside that is refused, never clamped. Default ${DEFAULT_DEPTH}, except when every label in \`edgeLabels\` is declared transitive in the space's schema (\`partOf\`, or its inverse name): the walk then follows the chain to ${MAX_DEPTH} hops, still bounded by \`limit\`, and the answer carries \`transitiveDepth: true\`. A stated maxDepth always wins.` },
             limit: { type: 'number', minimum: 1, maximum: MAX_LIMIT, default: DEFAULT_LIMIT, description: `How many nodes the WALK may visit, 1–${MAX_LIMIT}; outside that is refused, never clamped. Default ${DEFAULT_LIMIT}. A walk that hit it answers \`limitReached: true\` — a partial graph that only a larger \`limit\` reaches. What the walk found then pages under the byte budget (\`skip\`, \`nextSkip\`).` },
             ...pageBudgetSchema('node'),
+            // The moment the walk reads at (Q-878), declared beside the module that reads it: `brain/edge-validity.ts`.
+            ...WALK_VALIDITY_SCHEMAS,
             includeChrono: { type: 'boolean', default: true, description: 'Follow chrono-to-entity links inbound, so chrono entries about a node are reached too. Chrono nodes carry kind:"chrono"; entity nodes are unchanged. Set false for entity-only results.' },
             includeMemories: { type: 'boolean', default: false, description: 'Follow fact-to-entity links inbound, so facts about a node are reached too. Fact nodes carry kind:"fact". Opt-IN rather than on by default, unlike includeChrono: facts are usually the most numerous record type and every node counts against `limit`, so enabling it on a fact-heavy space can truncate away the entities you traversed for. Raise `limit` with it.' },
             includeFiles: { type: 'boolean', default: false, description: 'Follow file-to-entity links inbound, so documents about a node are reached too. File nodes carry kind:"file" and file META ONLY — the path as `name`, plus `description` and `tags`. Never passage text: a file body is its chunks, they are the largest thing stored, and a structural walk must not pay for them. Read a chunk with the file API once you know which document you want. Opt-in, like includeMemories.' },
@@ -423,11 +426,14 @@ export const graph_traverseTool: ToolHandler = {
       : transitiveDepth ? MAX_DEPTH : DEFAULT_DEPTH;
     // One language per marked property (Q-998), read before the walk: a `lang` that cannot be read is refused without reading the space.
     const lang = langOf(a);
+    // The moment the walk reads at (Q-878): named, every period, or now (D-85), read once for every member and every hop.
+    const period = walkValidity(a);
+    if ('error' in period) throw new Error(period.error);
     // Same default and same opt-out as REST — a rule that reaches one door and not the other is the defect
     // four brain-API fixes were about.
     const result = await traverseGraph(memberIds, startId, direction, edgeLabels, maxDepth, limit,
       a['includeChrono'] !== false, a['includeMemories'] === true, a['includeFiles'] === true,
-      a['includeEdges'] !== false);
+      a['includeEdges'] !== false, period.at);
     // The bodies are read and chosen in `lang` even without a projection.
     const bodies = await withTraverseBodies(memberIds, result,
       normaliseProjection(a['projection'] as Record<string, unknown> | undefined), a['includeDiagnostics'] === true, lang);

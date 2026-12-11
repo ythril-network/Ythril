@@ -29,6 +29,7 @@
 import { readRowsById, type TimeLeft } from '../db/read-by-id.js';
 import type { EdgeDoc } from '../config/types.js';
 import { answeredEdge, clauseOf, type AnsweredEdge, type ResolvedNarrowing } from './resolved-narrowing.js';
+import { holdsAt } from './edge-validity.js';
 
 /** Milliseconds a read may still take, from the walk's deadline — the by-id reader's own type, named here too. */
 export type { TimeLeft };
@@ -114,9 +115,13 @@ export function byStoredId(a: { _id: string }, b: { _id: string }): number {
   return keyOrder(a._id, b._id);
 }
 
-/** Whether an edge is one this frontier's edge read returns — the predicate `frontierEdgeQuery` states (`clauseOf`). */
+/**
+ * Whether an edge is one this frontier's edge read returns — the predicate `frontierEdgeQuery` states: its clause (`clauseOf`) and its
+ * period at the walk's moment (`holdsAt`, Q-878). A window's shared read is cut into each row's share by this, so a rule the query applies and
+ * this does not would hand a row an edge its own read never returns.
+ */
 export function edgeTouchesFrontier(edge: EdgeDoc, frontier: ReadonlySet<string>, resolved: ResolvedNarrowing): boolean {
-  return clauseOf(edge, frontier, resolved) >= 0;
+  return clauseOf(edge, frontier, resolved) >= 0 && (resolved.at === null || holdsAt(edge, resolved.at));
 }
 
 /**
