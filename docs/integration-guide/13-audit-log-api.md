@@ -144,7 +144,7 @@ they have expired"*. Without it an absent `changes` would quietly imply nothing 
 |---|---|
 | `fact.update` | `fact`, `description`, `type`, `tags`, `linkEntities` |
 | `entity.update` | `name`, `type`, `description`, `tags` |
-| `edge.update` | `label`, `from`, `to`, `weight`, `type` |
+| `edge.update` | `label`, `from`, `to`, `weight`, `type`, `validFrom`, `validUntil` |
 | `chrono.update` | `title`, `description`, `type`, `status`, `startsAt`, `endsAt`, `tags`, `linkEntities`, `linkFacts` |
 | `file.meta.update` | `description`, `tags`, `linkEntities`, `linkFacts`, `linkChronos` |
 | `entity.merge` | `absorbedName` (recorded as name → `null`) |
