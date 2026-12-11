@@ -596,7 +596,8 @@ async function dispatchTool(req: ToolCallRequest, admitted: (() => void)[], fact
     }
     // Enforce the advertised inputSchema before the handler runs — except partial-success tools
     // (save_bulk), which report per-item errors in the result rather than rejecting the whole call. A judged tool's TOP level is
-    // tolerated (its unknown arguments were answered above); everything nested is still held to the closed schema.
+    // tolerated (its unknown arguments were answered above); everything nested is still held to the closed schema,
+    // except the objects of an `edges` array of a judged record tool (their unknown keys are answered above, as `edges[<i>].<key>`).
     if (!tool.skipSchemaValidation) {
       // The arguments the act judges itself are left out of the check (`argumentsJudgedByTheAct`): the handler hands them to it as sent.
       const judgedByTheAct = tool.argumentsJudgedByTheAct ?? [];
