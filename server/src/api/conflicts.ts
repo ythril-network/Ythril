@@ -22,7 +22,7 @@ import {
 export const conflictsRouter = Router();
 
 /** `POST /api/conflicts/seed`'s body: the copy's space, paths and peer. A sent `_id` or `detectedAt` is read past (the writer decides both). */
-const SeedConflictBody = z.object({
+export const SeedConflictBody = z.object({
   spaceId: z.string().min(1).max(MAX_REVIEW_ID_LENGTH),
   originalPath: z.string().min(1).max(MAX_PEER_PATH_LENGTH),
   conflictPath: z.string().min(1).max(MAX_PEER_PATH_LENGTH),

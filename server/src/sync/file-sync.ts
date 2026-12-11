@@ -513,8 +513,8 @@ export async function syncFiles(
         // and would abort any upload slower than a minute. Same reasoning as the download above — see PEER_TRANSFER_TIMEOUT_MS.
         // What goes in it (one streamed body, or ranges under the peer's limit) is `pushStoredFile`'s to decide.
         const send: SendUpload = async ({ headers: extra, body }) => {
+          // The URL names the network this push goes over, so a copy the peer keeps beside its own file names it (Q-84); the peer checks it against its own config.
           const pushResp = await peerSafeFetch(
-            // The network this push goes over, so a copy the peer keeps beside its own file names it (Q-84); the peer checks it against its own config.
             `${member.url}/api/files/${encodeURIComponent(fileSpaceId)}?path=${encodeURIComponent(localPath)}&networkId=${encodeURIComponent(networkId)}`,
             {
               method: 'POST',
