@@ -120,7 +120,7 @@ export class DataModelSrListComponent {
 
   /** The arrows (and Home, End) move the Tab stop and the focus; Enter picks the focused item, once (the browser's click from it is prevented). */
   protected onKey(e: KeyboardEvent): void {
-    const buttons = [...this.host.nativeElement.querySelectorAll<HTMLButtonElement>('li button')];
+    const buttons = Array.from(this.host.nativeElement.querySelectorAll<HTMLButtonElement>('li button'));
     const at = buttons.findIndex((b) => b === e.target || b.contains(e.target as Node));
     if (at < 0) return;
     if (e.key === 'Enter') {
