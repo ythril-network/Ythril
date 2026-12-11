@@ -275,6 +275,15 @@ describe('the index barrier holds every acknowledged write in its answer and see
     const readsFrom = async (source) => sampleOf(await metricsText(), 'ythril_rdf_index_reads_total', { source }) ?? 0;
     let quadFinds = 0;
     let write;
+    // The write and the follower run in this test's context, not the query's: the hook below runs inside the SPARQL POST's write request (the REST
+    // middleware's), and a write made there joins that request, whose open marker holds the follower below it until the query has answered (S15 fix r3).
+    // A writer is another request; bound here, the write is one.
+    const { AsyncResource } = await import('node:async_hooks');
+    const writeOutsideTheQuery = AsyncResource.bind(async () => {
+      await landHeld(sp.d, S, [['entities', entityDoc(S, 's13hfix-ten-unrelated', 'S13hfix ten unrelated', 'product', { productPropertyTextual1: 'unrelated' })]]);
+      // The write's acknowledgement does not wait for its follower (S15): the apply happens here, during the read, as under steady writes.
+      await followUntilReady(sp.d, S);
+    });
     try {
       // The record that lands states nothing the query asks for: the first run's rows are the answer's rows, whatever the follower does.
       Collection.prototype.find = function find(filter, ...rest) {
@@ -283,10 +292,8 @@ describe('the index barrier holds every acknowledged write in its answer and see
         const next = cursor.next.bind(cursor);
         const toArray = cursor.toArray.bind(cursor);
         const afterWrite = async () => {
-          write ??= landHeld(sp.d, S, [['entities', entityDoc(S, 's13hfix-ten-unrelated', 'S13hfix ten unrelated', 'product', { productPropertyTextual1: 'unrelated' })]]);
+          write ??= writeOutsideTheQuery();
           await write;
-          // The write's acknowledgement does not wait for its follower (S15): the apply happens here, during the read, as under steady writes.
-          await followUntilReady(sp.d, S);
         };
         cursor.next = async () => { await afterWrite(); return next(); };
         cursor.toArray = async () => { await afterWrite(); return toArray(); };
