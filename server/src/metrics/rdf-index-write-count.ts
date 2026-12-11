@@ -12,7 +12,9 @@
  * never loads the registry) is dropped, as no scrape would have read it.
  *
  * - `ythril_rdf_index_markers_total{outcome}`: the open-write markers of a write request that the index follower removed without the request having
- *   ended them (`abandoned`: its writer died, or the request never answered). Each held the space's index back until it was removed.
+ *   ended them (`abandoned`: its writer died, or the request never answered; each held the space's index back until it was removed), and the ones removed
+ *   while their request still ran (`swept-live`: the request's renewals were late for longer than the abandonment bound, so a follower took it as dead; what the
+ *   request writes after that is unmarked, so it is refused its next write in that space).
  * - `ythril_rdf_index_stream_restarts_total`: times the process opened its change stream again after it stopped (a failure, or a client replaced).
  *
  * ## What it prevents
@@ -24,10 +26,10 @@
 import { Counter, type Registry } from 'prom-client';
 import { countSink } from './count-sink.js';
 
-const markers = countSink<[outcome: 'abandoned', removed: number]>();
+const markers = countSink<[outcome: 'abandoned' | 'swept-live', removed: number]>();
 const restarts = countSink<[]>();
 
-/** `ythril_rdf_index_markers_total`, as the follower counts it: `removed` markers that no request had ended, under `outcome`. */
+/** `ythril_rdf_index_markers_total`, as the follower and the heartbeat count it: `removed` markers that no request had ended, under `outcome`. */
 export const rdfIndexMarkersCount = { add: markers.add };
 
 /** `ythril_rdf_index_stream_restarts_total`, as the commit stream counts it: one reopening of a stream that had stopped. */
@@ -37,12 +39,13 @@ export const rdfIndexStreamRestartsCount = { add: restarts.add };
 export function declareRdfIndexWriteMetrics(register: Registry): void {
   const markersTotal = new Counter({
     name: 'ythril_rdf_index_markers_total',
-    help: 'Open-write markers the triple index follower removed that no request had ended, by outcome: abandoned',
+    help: 'Open-write markers the triple index follower removed that no request had ended, by outcome: abandoned, swept-live',
     labelNames: ['outcome'] as const,
     registers: [register],
   });
   // The series is declared at zero, so a rate over it reads the first one.
   markersTotal.inc({ outcome: 'abandoned' }, 0);
+  markersTotal.inc({ outcome: 'swept-live' }, 0);
   const restartsTotal = new Counter({
     name: 'ythril_rdf_index_stream_restarts_total',
     help: 'Times the process opened its change stream again after it stopped',

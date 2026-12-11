@@ -10,113 +10,113 @@
       "file": "server/src/api/notify.ts",
       "within": "<anonymous>",
       "call": "holdInBackground:sync-trigger",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:sync-trigger).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is runSyncForNetwork (api/notify.ts:175, sync/engine.ts:89), which runs its cycle through inCycle (sync/network-cycle-runner.ts:63, used at :76), and inCycle runs the cycle inside detachedFromWriteRequest, so it is detached; the start only holds it.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/api/webhooks.ts",
       "within": "<anonymous>",
       "call": "holdInBackground:webhook-test-delivery",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:webhook-test-delivery).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is deliverToWebhook (webhooks/dispatcher.ts:870) and markWebhookSuccess (webhooks/store.ts:482): an HTTP delivery and a write of the webhook collections _webhooks and _webhook_deliveries only (webhooks/store.ts:21-22), no record collection.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/audit/audit.ts",
       "within": "logAuditEntry",
       "call": "trackInBackground:audit-row",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (trackInBackground:audit-row).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is insertAuditRow (audit/audit.ts:123-124), one insert into the audit_log collection (audit/audit.ts:30) and nothing else, no record collection.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/auth/tokens.ts",
       "within": "revokePeerCredentialsBehind",
       "call": "holdInBackground:peer-credential-revoke",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:peer-credential-revoke).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is revokePeerCredentialsIfOrphaned (auth/tokens.ts:584), which changes only config.json (tokens, views) and secrets.json (peerTokens, auth/tokens.ts:598-600); neither is a record collection.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/auth/tokens.ts",
       "within": "revokePeerCredentialsAfterTick",
       "call": "holdInBackground:peer-credential-revoke",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:peer-credential-revoke).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is revokePeerCredentialsIfOrphaned (auth/tokens.ts:584, via revocationOf at :627), which changes only config.json (tokens, views) and secrets.json (peerTokens, auth/tokens.ts:598-600); neither is a record collection.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/bootstrap.ts",
       "within": "startConfiguredInstanceServices",
       "call": "holdInBackground:chunk-cleanup",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:chunk-cleanup).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "A boot step (bootstrap.ts:206), never inside a request, and its work cleanupStaleChunks (files/chunks.ts:328-348) only reads and removes upload folders on the file system.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/config/loader.ts",
       "within": "runConfigReload",
       "call": "trackInBackground:config-reload",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (trackInBackground:config-reload).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The reload (app.ts:452 applyConfigFromDisk) reloads config.json and secrets.json and runs space lifecycle steps (general space, pending rename or drop, added-space init), which are collection DDL, drop or rename, never a write of a record field the index reads.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/config/loader.ts",
       "within": "startConfigWatcher",
       "call": "holdInBackground:config-reload",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:config-reload).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The watcher (config/loader.ts:854) runs the same reload as the route (app.ts:452 applyConfigFromDisk): config.json, secrets.json and space DDL, drop or rename only, and the file watcher is no request.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/config/loader.ts",
       "within": "saveConfigSoon",
       "call": "holdInBackground:config-flush",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:config-flush).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is writeConfigAsync (config/loader.ts:880 and :892), which writes config.json only, no record collection.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/db/restore-act.ts",
       "within": "onRestoreEnd",
       "call": "holdInBackground:boot-sweep",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:boot-sweep).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is restartAbsentBytesSweeps (files/absent-bytes-sweep.ts:270), whose one record-collection write (:283) unsets bytesAbsentSince, a local-only field (sync/local-only-fields.ts:70) that the triple index never reads (nothing under rdf/ names it).",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/files/at-rest-migration.ts",
       "within": "startAtRestMigration",
       "call": "holdInBackground:at-rest-migration",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:at-rest-migration).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "A boot step (files/at-rest-migration.ts:66) that encrypts stored files in place and seeds the fileHashes cache (files/manifest.ts:290), no record collection.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/networks/network-acts.ts",
       "within": "addNetworkSpaceAct",
       "call": "holdInBackground:network-note",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:network-note).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is queueGeneratedNote (sync/change-notes.ts:198), which inserts into and prunes the _change_notes collection only (sync/change-notes.ts:41, :129, :326), no record collection.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/networks/propose-round.ts",
       "within": "proposeRound",
       "call": "holdInBackground:network-note",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:network-note).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is queueGeneratedNote (sync/change-notes.ts:198), which inserts into and prunes the _change_notes collection only (sync/change-notes.ts:41, :129, :326), no record collection.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/networks/round-expiry.ts",
       "within": "runRoundExpiryTick",
       "call": "holdInBackground:space-act",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:space-act).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "Started only by the Vote round expiry interval job (networks/round-expiry.ts:146, tick at :75), a timer and never inside a request, so nothing it starts joins a request.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/rdf/triple-index/follow.ts",
@@ -154,74 +154,74 @@
       "file": "server/src/spaces/boot-resume-holds.ts",
       "within": "holdBootResume",
       "call": "holdInBackground:boot-resume",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:boot-resume).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The held promise is a bare new Promise that a release call resolves (spaces/boot-resume-holds.ts:30), no work at all, so it writes nothing.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/spaces/index-confirmation.ts",
       "within": "confirmIndexesBehind",
       "call": "holdInBackground:index-confirm",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:index-confirm).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work polls the search-index state and then sets the space indexStatus in config.json (spaces/index-confirmation.ts:82-96, spaces/vector-index.ts:951-975), so it writes no record collection.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/spaces/rdf-import-files.ts",
       "within": "sweepReportsInBackground",
       "call": "holdInBackground:rdf-import-sweep",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:rdf-import-sweep).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is sweepReports (spaces/rdf-import-files.ts:291-295), which lists and removes report files on the file system only.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/spaces/rdf-import-files.ts",
       "within": "sweepRdfImportOrphansInBackground",
       "call": "holdInBackground:rdf-import-sweep",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:rdf-import-sweep).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is sweepRdfImportOrphans (spaces/rdf-import-files.ts:317-328), which lists and removes import folders and report files on the file system only.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/spaces/search-index-drops-in-flight.ts",
       "within": "trackSearchIndexDrop",
       "call": "trackInBackground:search-index-drop",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (trackInBackground:search-index-drop).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The only caller (spaces/lifecycle.ts:557) passes dropCollectionSearchIndexes, a search-index drop (DDL), so the work writes no record.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/spaces/search-index-presence.ts",
       "within": "schedule",
       "call": "trackInBackground:search-presence",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (trackInBackground:search-presence).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is queueReconcile, which reads a collection and creates, updates or drops its search indexes (spaces/search-index-presence.ts:151-159, :195-215), DDL only, no record write.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/spaces/search-index-presence.ts",
       "within": "scheduleBehind",
       "call": "holdInBackground:search-presence",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:search-presence).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is queueReconcile, which reads a collection and creates, updates or drops its search indexes (spaces/search-index-presence.ts:151-159, :195-215), DDL only, no record write.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/spaces/search-readiness.ts",
       "within": "createSearchReadiness",
       "call": "holdInBackground:search-readiness",
       "count": 2,
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:search-readiness).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is the waiters registered with afterSearchUp, only spaces/index-confirmation.ts:51 and spaces/search-index-presence.ts:206, which are search-index DDL and a config.json status write, no record write.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/spaces/spaces.ts",
       "within": "updateSpace",
       "call": "holdInBackground:search-presence",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:search-presence).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is reconcileSpaceSearchIndexes (spaces/spaces.ts:198), which re-shapes the space vector search indexes (DDL) after a schema change, no record write.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/sync/coalescing-runner.ts",
@@ -235,33 +235,33 @@
       "file": "server/src/sync/governance.ts",
       "within": "apply",
       "call": "holdInBackground:network-note",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:network-note).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is queueGeneratedNote (sync/governance.ts:362, sync/change-notes.ts:198), which inserts into and prunes the _change_notes collection only (sync/change-notes.ts:41, :129, :326), no record collection.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/sync/governance.ts",
       "within": "sendMemberRemovedNotify",
       "call": "holdInBackground:member-notice",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:member-notice).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is sendNotice (sync/governance.ts:731), one HTTP call to the departed member through peerSafeFetch (networks/notify-members.ts:80), no write at all.",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/util/drained-queue.ts",
       "within": "drainedQueue",
       "call": "holdInBackground:<kind>",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:<kind>).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The queue runs its two consumers, the webhook emit queue (webhooks/dispatcher.ts:633) and the retry-row flush (webhooks/dispatcher.ts:779), which write only the webhook collections (_webhook_retry_queue, webhooks/dispatcher.ts:49; _webhooks and _webhook_deliveries, webhooks/store.ts:21-22).",
+      "reviewBy": "2027-06-08"
     },
     {
       "file": "server/src/webhooks/dispatcher.ts",
       "within": "attemptDelivery",
       "call": "holdInBackground:webhook-delivery-record",
-      "class": "unreviewed",
-      "reason": "Unreviewed for finding F2 in fix round 6: whether its work writes a field the triple index reads was not read; the site is listed so a new one fails, and the caller can wait for it (holdInBackground:webhook-delivery-record).",
-      "reviewBy": "2027-02-28"
+      "class": "reviewed",
+      "reason": "The work is recordDelivery (webhooks/dispatcher.ts:961, webhooks/store.ts:274-279), one insert into the _webhook_deliveries collection, no record collection.",
+      "reviewBy": "2027-06-08"
     }
   ]
 }

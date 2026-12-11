@@ -27,6 +27,9 @@
  * - **A write path that skips the marker.** The join is at the stamp and at the database door, not at each caller; strict mode refuses the write that
  *   reached neither with a request open.
  * - **A request whose marker could not be written going on unmarked.** The write is refused (`open-writes.ts`).
+ * - **A request whose marker a follower swept going on unmarked.** The request's marker was removed while it ran (renewals late for longer than the abandonment
+ *   bound): the follower may have applied past it, so it is not written again, and the request's next write in that space is refused with a retryable error
+ *   (`open-writes.ts` {@link OpenMarkerLost}; {@link loseMarker}).
  * - **A marker ended under a write that may still land.** An error that says its write may still land (`mayStillLand`, a write the server could not be
  *   made to end) leaves the request's markers open (the request's own error, or the database door and the stamp, which see the write fail: {@link
  *   leaveRequestOpen}); they are abandoned once old.
@@ -35,7 +38,7 @@
  */
 import type { NextFunction, Request, Response } from 'express';
 import { currentWriteRequest, runInWriteRequest, type WriteRequestState } from '../../util/write-request-scope.js';
-import { abandonMarker, endMarker, mayStillLand, openMarker, rdfOn, type OpenMarker } from './open-writes.js';
+import { abandonMarker, endMarker, mayStillLand, openMarker, OpenMarkerLost, rdfOn, type OpenMarker } from './open-writes.js';
 
 const newRequest = (): WriteRequestState => ({ live: true, leaveOpen: false, markers: new Map(), ready: new Set() });
 
@@ -118,6 +121,20 @@ export function writeRequestMiddleware(_req: Request, res: Response, next: NextF
 }
 
 /**
+ * The request's marker in `spaceId` was removed by a follower while the request ran ({@link OpenMarkerLost}): the space is no longer ready, and the request's
+ * marker there is a refusal, so each later write of the request in that space is refused (the stamp's join and the database door's alike) and none writes the
+ * marker again. A request that ended already has nothing to refuse.
+ */
+function loseMarker(request: WriteRequestState, spaceId: string): void {
+  if (!request.live) return;
+  request.ready.delete(spaceId);
+  const refusal = Promise.reject<never>(new OpenMarkerLost(spaceId));
+  // Nobody may have joined the space again when the request ends: the refusal is read there, never left unhandled.
+  refusal.catch(() => undefined);
+  request.markers.set(spaceId, refusal);
+}
+
+/**
  * Join the request's marker for a write to `spaceId`, writing it when this is the request's first write there: resolves once it is written (so before the
  * write's first commit), rejects when it cannot be written (the write is refused). `null`: no live request, or the space has no index to hold whole.
  */
@@ -126,7 +143,7 @@ export function joinWriteRequest(spaceId: string): Promise<void> | null {
   if (request === undefined || !request.live || !rdfOn(spaceId)) return null;
   let opened = request.markers.get(spaceId);
   if (opened === undefined) {
-    const attempt = openMarker(spaceId);
+    const attempt = openMarker(spaceId, () => loseMarker(request, spaceId));
     opened = attempt;
     request.markers.set(spaceId, attempt);
     // A marker that failed is not kept: the next write of the request tries again (and is refused the same way if the store still fails).

@@ -174,8 +174,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **RDF:** a SPARQL or Linked Data answer holds every write acknowledged before the query began, and a write request (one save, one bulk write, one import page) is in it whole or not at all, never in part; `ythril_rdf_index_catch_up_waits_total{outcome}` counts the queries that waited to catch up (`index`: the index then answered, `records`: the records did). The database must be a replica set with an oplog window ([Hosting](docs/integration-guide/02-hosting.md)).
-- **Metrics:** `ythril_rdf_index_markers_total{outcome="abandoned"}` counts writes of a space that never ended and were given up on, each of which held back that space's index until then (and the log says so once), and `ythril_rdf_index_stream_restarts_total` counts the times the process opened its change feed again.
+- **RDF:** a SPARQL or Linked Data answer holds every write acknowledged before the query began, and a write request (one save, one bulk write, one import page) is in it whole or not at all. The database must be a replica set with an oplog window ([Hosting](docs/integration-guide/02-hosting.md)).
+- **Metrics:** `ythril_rdf_index_markers_total{outcome}` counts writes of a space given up on (`abandoned`) or removed while their request still ran (`swept-live`, which refuses that request's next write with a retryable 503); `ythril_rdf_index_stream_restarts_total` counts change feed reopenings.
+- **Metrics:** the sync tombstone metrics are declared in a module of their own, and the help text of `ythril_embedding_queue_depth` says it counts embedding calls in flight, not a backlog of jobs; no name, label or value changes.
 - **Graph:** "View in graph" from a table opens that record picked at depth 2. Escape, the panel's close or Whole cloud clears a pick, as a click on empty space does; below 700 px the record is a bottom sheet and the controls fold behind View controls.
 - **Runtime:** the server runs on Node 26, not 22: the image is `node:26-slim`, CI builds and tests on 26, and `@ythril-network/schema` needs Node 26 or later. A read costs less event-loop time under concurrent writes.
 - **Tokens:** in Settings → Tokens a click on a token's row, or Enter or Space on it, opens the token editor, where its label, rights, rate limit and second factor are edited; the row's rename and rights pencils are gone.
@@ -209,8 +210,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recall:** the collection, projection and parent-file steps of a recall result live in their own module; no answer changes.
 - **API:** a store failure on `POST /api/<tool>` and on MCP reads `Error: ` before its sentence, as every other tool error does; the structured body's `error` and other routes' sentences are unchanged.
 - **Ingest:** `ingest` (REST and MCP) limits each `extraction` list (sessions 1000, entities 5000, existing entities 5000, dated events 5000, claims 20000, edges 20000); past one is a 400 naming the list and limit, writing nothing.
-- **Metrics:** the sync tombstone metrics are declared in a module of their own; their names, labels and help texts are unchanged.
-- **Metrics:** the help text of `ythril_embedding_queue_depth` says it counts embedding calls in flight, not a backlog of jobs; its name and value are unchanged.
 - **Web:** the conflict badge in the top bar no longer asks for its count while the tab is hidden; it asks again at the next minute once it is shown.
 - **Web:** the graph page reads what a tap selects and hides edge labels through its helper modules, and the Files page's processing poll lives in a module of its own; nothing on either page changes.
 - **Deployment:** the app and database containers drop all capabilities, forbid new privileges, run a read-only root and a process ceiling (`YTHRIL_PIDS_LIMIT`, `YTHRIL_MONGO_PIDS_LIMIT`). A model not bundled needs `MODEL_CACHE_DIR` under `/data`.
