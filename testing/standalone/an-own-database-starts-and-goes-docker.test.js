@@ -1,7 +1,7 @@
 /**
  * The own database of a single `-db` file, on real containers: it starts under a name the start makes, Docker picks and reports
  * its port, the port accepts a connection, a second start of the same label is a second database that leaves the first alone,
- * `own-list` shows both, and each `own-down` removes exactly its own.
+ * `own-list` shows both, each `own-down` removes exactly its own, and a stopped one is removed with its volume by the next start.
  *
  * ## What it proves that the offline file cannot
  *
@@ -64,6 +64,9 @@ const containersOf = (project) => docker(['ps', '-a', '--filter', `label=com.doc
 
 /** The networks of one compose project: `down` removes them with the containers, and a project left with one is a leftover. */
 const networksOf = (project) => docker(['network', 'ls', '--filter', `label=com.docker.compose.project=${project}`, '--format', '{{.Name}}']).stdout.split('\n').filter(Boolean);
+
+/** The volumes of one compose project: a leftover's removal takes them with its container. */
+const volumesOf = (project) => docker(['volume', 'ls', '--filter', `label=com.docker.compose.project=${project}`, '--format', '{{.Name}}']).stdout.split('\n').filter(Boolean);
 
 /** Does `port` on loopback accept a connection within `timeoutMs`? */
 const accepts = (port, timeoutMs = 10_000) => new Promise((resolve) => {
@@ -133,6 +136,21 @@ if (process.env[OPT_IN] === '1') {
       }
       const left = (await listOwnDbs()).filter(d => started.some(s => s.name === d.name));
       assert.deepEqual(left, []);
+    });
+
+    it('a stopped own database, as a run killed hard leaves it, is removed with its volume by the next start', { timeout: 900_000 }, async () => {
+      const leftover = await startOwnDb({ label });
+      started.push(leftover);
+      // Asked BEFORE the stop: a lookup that finds no volume of a running database would make "its volume is gone" pass about nothing.
+      assert.ok(volumesOf(leftover.project).length > 0, 'a started database has no volume of its project');
+      for (const c of containersOf(leftover.project)) assert.equal(docker(['stop', c]).status, 0, `docker stop ${c} failed`);
+      assert.equal((await listOwnDbs()).find(d => d.name === leftover.name)?.state, 'exited', 'the stopped database is not listed as exited');
+      const next = await startOwnDb({ label });
+      started.push(next);
+      assert.deepEqual(containersOf(leftover.project), [], 'the stopped database is still there');
+      assert.deepEqual(volumesOf(leftover.project), [], 'the stopped database\'s volume is still there');
+      assert.deepEqual(networksOf(leftover.project), [], 'the stopped database left its network');
+      assert.ok(await accepts(next.port), 'the database the start made does not answer');
     });
   });
 }
