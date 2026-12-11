@@ -25,6 +25,17 @@ export function median(values) {
 }
 
 /**
+ * What to do with a bench space found as `have` ({ records, types } read from its cloud, or null when absent), given the record counts it may
+ * hold and, when `types` is given, the number of types it must hold: 'seed' it (absent), 'reuse' it, 'reseed' it (the records match but the
+ * types do not: a space seeded by another rule), or 'refuse' it (its records do not match: it may be someone's).
+ */
+export function reuseOf(have, { counts, types }) {
+  if (have === null) return 'seed';
+  if (!counts.includes(have.records)) return 'refuse';
+  return types === undefined || have.types === types ? 'reuse' : 'reseed';
+}
+
+/**
  * The instance at `base`, with the token `tokenOf()` answers when a call is made (a bench reads its token file after the module loads).
  * `api` answers status, text and the parsed body; `bulk` is one bulk call that must land whole.
  */
@@ -53,18 +64,25 @@ export function benchApi(base, tokenOf) {
     return r.json;
   }
 
-  /** The records the space's cloud holds, or null when the space is absent. */
-  async function countOf(space) {
+  /** The records the space's cloud holds and the entity types among them (a fact, chrono or file has the empty type), or null when the space is absent. */
+  async function contentsOf(space) {
     const r = await api('GET', `/api/brain/spaces/${encodeURIComponent(space)}/graph-cloud`);
-    return r.status === 200 ? (r.json?.ids?.length ?? -1) : null;
+    if (r.status !== 200) return null;
+    return { records: r.json?.ids?.length ?? -1, types: (r.json?.types ?? []).filter(Boolean).length };
   }
 
-  /** A space reused when its count is one of `counts`, made and seeded when absent, refused otherwise; a space this run made and could not fill is removed. */
-  async function ensureSpace(space, counts, seed) {
-    const have = await countOf(space);
-    if (have !== null) {
-      if (counts.includes(have)) return;
-      throw new Unmeasured(`${space} exists with ${have} records, not ${counts.join(' or ')}: remove it or use another instance`);
+  /**
+   * A space reused, seeded, seeded again or refused as `reuseOf` says for its record `counts` and, when given, its number of `types`; a space
+   * this run made and could not fill is removed.
+   */
+  async function ensureSpace(space, counts, seed, { types } = {}) {
+    const have = await contentsOf(space), verdict = reuseOf(have, { counts, types });
+    if (verdict === 'reuse') return;
+    if (verdict === 'refuse') throw new Unmeasured(`${space} exists with ${have.records} records, not ${counts.join(' or ')}: remove it or use another instance`);
+    if (verdict === 'reseed') {
+      console.error(`bench: ${space} holds ${have.types} types, not ${types}: seeding it again`);
+      const gone = await api('DELETE', `/api/spaces/${encodeURIComponent(space)}`, { confirm: true });
+      if (gone.status !== 204) throw new Unmeasured(`removing ${space} to seed it again: ${gone.status} ${gone.text.slice(0, 300)}`);
     }
     const made = await api('POST', '/api/spaces', { id: space, label: space });
     if (made.status !== 201) throw new Unmeasured(`creating ${space}: ${made.status} ${made.text.slice(0, 300)}`);
@@ -75,8 +93,10 @@ export function benchApi(base, tokenOf) {
       if (quiet.status !== 200) throw new Unmeasured(`suppressing embeddings on ${space}: ${quiet.status} ${quiet.text.slice(0, 300)}`);
       console.error(`bench: seeding ${space}`);
       await seed();
-      const n = await countOf(space);
-      if (!counts.includes(n)) throw new Unmeasured(`${space} holds ${n} records after seeding, not ${counts.join(' or ')}`);
+      const n = await contentsOf(space);
+      if (reuseOf(n, { counts, types }) !== 'reuse') {
+        throw new Unmeasured(`${space} holds ${n?.records} records of ${n?.types} types after seeding, not ${counts.join(' or ')}${types === undefined ? '' : ` of ${types}`}`);
+      }
     } catch (err) {
       // A space this run made and could not fill is removed: left behind, it refuses every later run "exists with 0 records" (bundle-452).
       // Only a space made here is removed, and only on the scratch base the bench checked.
@@ -86,7 +106,7 @@ export function benchApi(base, tokenOf) {
     }
   }
 
-  return { api, bulk, countOf, ensureSpace };
+  return { api, bulk, contentsOf, ensureSpace };
 }
 
 /**
