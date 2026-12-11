@@ -66,7 +66,7 @@ import { keptCountKey, keptCount, keepCount } from './kept-counts.js';
 import { yieldToEventLoop } from '../../util/yield-to-event-loop.js';
 import { languageKeyOf, RDF_LANG_STRING, xsd, type Term } from '../literals.js';
 import { toRdfJsTerm, type RdfJsTerm } from '../rdf-js-terms.js';
-import { RDF_KIND_COLLECTIONS } from '../rdf-members.js';
+import { RDF_KIND_COLLECTIONS } from '../rdf-kind-collections.js';
 import { ANY_LABEL, isBound, type PatternSlot, type PatternTerm } from '../quad-candidates.js';
 import { IDS_PER_FIND, MAX_TERM_ID, idsOfStoredKeys, storedKeyOf, type TermRow } from './terms.js';
 import { formKeyOf, packStatement, readTripleIndexState, type TripleIndexState } from './store.js';
