@@ -46,13 +46,13 @@
  * Exit 0: every budget met and every check held. 1: a budget missed or a check failed, named in the table. 2: a measurement could not be taken
  * (a mark that never came, a refused seed, an unsafe base), named on stderr; never a pass.
  */
-import { chromium } from 'playwright';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BULK_BATCH, SYNTHETIC_LABELS, seedSyntheticGraph, syntheticTypeNames } from './_shared/synthetic-graph-seed.mjs';
 import { unsafeBase } from './_shared/scratch-base.mjs';
+import { Unmeasured, benchApi, browser as openBrowser, median, orbitFps as sharedOrbitFps } from './_shared/bench-browser.mjs';
 
 /** The mark the scene writes, spelled as data-model-marks.ts spells it. */
 const SETTLED_MARK = 'data-model:selection-settled';
@@ -75,71 +75,11 @@ const OPEN_MS = 1200, FOCUS_MS = 700, SETTLE_MARGIN_MS = 300;
 const FIT_SIZES = [[1280, 900], [1600, 1000], [1100, 700]];
 const WHEEL_NOTCH = 100;
 
-/** A measurement that could not be taken: exit 2, never a pass. */
-class Unmeasured extends Error {}
-
-function median(values) {
-  if (values.length === 0) throw new Unmeasured('a median of no samples');
-  const s = [...values].sort((a, b) => a - b), mid = Math.floor(s.length / 2);
-  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
-}
-
 const base = (process.env.BENCH_BASE ?? 'http://127.0.0.1:3270').replace(/\/$/, '');
 const tokenFile = process.env.BENCH_TOKEN_FILE;
 const profileRoot = process.env.BENCH_PROFILE_ROOT ?? os.tmpdir();
 let token = '';
-
-async function api(method, route, body) {
-  let r;
-  try {
-    r = await fetch(`${base}${route}`, {
-      method,
-      headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch (e) {
-    throw new Unmeasured(`${method} ${route}: no answer from ${base} (${e.cause?.message ?? e.message})`);
-  }
-  const text = await r.text();
-  let json = null;
-  try { json = JSON.parse(text); } catch { /* a body that is not JSON is read as text */ }
-  return { status: r.status, text, json };
-}
-
-async function bulk(space, payload) {
-  const r = await api('POST', `/api/brain/spaces/${encodeURIComponent(space)}/bulk`, payload);
-  if (![200, 201, 207].includes(r.status) || (r.json?.errors?.length ?? 0) > 0) throw new Unmeasured(`seeding ${space}: ${r.status} ${r.text.slice(0, 300)}`);
-  return r.json;
-}
-
-/** The records the space's cloud holds, or null when the space is absent. */
-async function countOf(space) {
-  const r = await api('GET', `/api/brain/spaces/${encodeURIComponent(space)}/graph-cloud`);
-  return r.status === 200 ? (r.json?.ids?.length ?? -1) : null;
-}
-
-/** A space reused when its count is one of `counts`, made and seeded when absent, refused otherwise; a space this run made and could not fill is removed. */
-async function ensureSpace(space, counts, seed) {
-  const have = await countOf(space);
-  if (have !== null) {
-    if (counts.includes(have)) return;
-    throw new Unmeasured(`${space} exists with ${have} records, not ${counts.join(' or ')}: remove it or use another instance`);
-  }
-  const made = await api('POST', '/api/spaces', { id: space, label: space });
-  if (made.status !== 201) throw new Unmeasured(`creating ${space}: ${made.status} ${made.text.slice(0, 300)}`);
-  try {
-    const quiet = await api('PATCH', `/api/spaces/${encodeURIComponent(space)}`, { meta: { suppressEmbeddings: true } });
-    if (quiet.status !== 200) throw new Unmeasured(`suppressing embeddings on ${space}: ${quiet.status} ${quiet.text.slice(0, 300)}`);
-    console.error(`bench: seeding ${space}`);
-    await seed();
-    const n = await countOf(space);
-    if (!counts.includes(n)) throw new Unmeasured(`${space} holds ${n} records after seeding, not ${counts.join(' or ')}`);
-  } catch (err) {
-    const gone = await api('DELETE', `/api/spaces/${encodeURIComponent(space)}`, { confirm: true });
-    if (gone.status !== 204) console.error(`bench: could not remove the half-seeded ${space} (${gone.status}): remove it by hand`);
-    throw err;
-  }
-}
+const { bulk, ensureSpace } = benchApi(base, () => token);
 
 /** The y-flows types and joins: PER_TYPE records a type, one edge for each join, and FACTS facts linked to the first types. */
 async function seedYflows() {
@@ -158,20 +98,8 @@ async function seedYflows() {
   return model.names.length * PER_TYPE;
 }
 
-async function browser() {
-  const dir = mkdtempSync(path.join(profileRoot, 'data-model-bench-'));
-  const context = await chromium.launchPersistentContext(dir, { channel: 'msedge', viewport: VIEW, hasTouch: true });
-  const page = context.pages()[0] ?? await context.newPage();
-  const errors = [];
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${base}/login`);
-  await page.waitForSelector('#token', { timeout: 30_000 });
-  await page.fill('#token', token);
-  await page.click('button[type=submit]');
-  await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30_000 });
-  return { context, page, errors };
-}
+/** Edge on a fresh profile with a touch screen, so the one-finger row can dispatch touch pointers. */
+const browser = () => openBrowser({ base, token, profileRoot, prefix: 'data-model-bench-', viewport: VIEW, hasTouch: true });
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -236,28 +164,7 @@ async function picks(page) {
 }
 
 /** Median frames a second while a left drag turns the scene round. */
-async function orbitFps(page, modifiers = {}) {
-  const box = await page.locator('app-scene-3d .scene').boundingBox();
-  if (!box) throw new Unmeasured('no scene to orbit');
-  await page.evaluate(() => {
-    window.__benchFrames = [];
-    const tick = (t) => { window.__benchFrames.push(t); if (window.__benchFrames.length < 100_000) window.__benchRaf = requestAnimationFrame(tick); };
-    window.__benchRaf = requestAnimationFrame(tick);
-  });
-  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
-  await page.mouse.move(cx, cy);
-  if (modifiers.shift) await page.keyboard.down('Shift');
-  await page.mouse.down();
-  const started = Date.now();
-  for (let k = 0; Date.now() - started < ORBIT_MS; k++) await page.mouse.move(cx + Math.sin(k / 10) * box.width * 0.3, cy + Math.cos(k / 13) * box.height * 0.1);
-  await page.mouse.up();
-  if (modifiers.shift) await page.keyboard.up('Shift');
-  const frames = await page.evaluate(() => { cancelAnimationFrame(window.__benchRaf); return window.__benchFrames; });
-  const windows = [];
-  for (let t0 = frames[0]; t0 + 1000 <= frames[frames.length - 1]; t0 += 1000) windows.push(frames.filter((t) => t >= t0 && t < t0 + 1000).length);
-  if (windows.length === 0) throw new Unmeasured('the orbit counted no whole second of frames');
-  return median(windows);
-}
+const orbitFps = (page, modifiers = {}) => sharedOrbitFps(page, { target: 'app-scene-3d .scene', ms: ORBIT_MS, shift: !!modifiers.shift });
 
 /** A drag from (x0, y0) by (dx, dy) in steps, with the given button and Shift. */
 async function drag(page, x0, y0, dx, dy, { button = 'left', shift = false } = {}) {
@@ -357,7 +264,12 @@ async function geometry(page, label) {
         if (r) endOff = Math.max(endOff, offOutline(scene.left + Number(t.dataset[`x${k}`]), scene.top + Number(t.dataset[`y${k}`]), r));
       }
     }
-    const board = document.querySelectorAll('app-scene-3d .board, app-scene-3d .grid, app-scene-3d .footprint').length;
+    // the world holds only what scene-3d.component.ts's template writes in it: its boxes (.card), lines (.trace) and counts (.lbl). The
+    // mockup's board, grid and footprint were classes the shipped scene never writes, so counting them held over nothing: anything else in the
+    // world is such a ground drawn under the boxes. NaN when no box is drawn, so the row cannot hold over an empty world.
+    const world = document.querySelector('app-scene-3d .world');
+    const kids = world ? [...world.children] : [];
+    const board = kids.some((k) => k.classList.contains('card')) ? kids.filter((k) => !['card', 'trace', 'lbl'].some((c) => k.classList.contains(c))).length : Number.NaN;
     return { overlap, endOff, board };
   }).then((g) => {
     checkRow(`${label}: line ends on the drawn face (check:249)`, `${g.endOff.toFixed(2)} px`, '<= 2 px', g.endOff <= 2);
@@ -454,7 +366,7 @@ async function flyThrough(page) {
   await page.keyboard.press('Home'); await settle();
 }
 
-/** Case 12: Shift and the left button pan, and one finger pans. */
+/** Case 12: Shift and the left button pan, and one finger turns, as the left drag it stands for does. */
 async function pointerInputs(page) {
   const box = await page.locator('app-scene-3d .scene').boundingBox();
   const x0 = box.x + 80, y0 = box.y + box.height - 80;
@@ -470,7 +382,8 @@ async function pointerInputs(page) {
     const step = () => { cx += 5; ev('pointermove', 1); if (++n < 12) requestAnimationFrame(step); else { ev('pointerup', 0); requestAnimationFrame(() => res({ dpx: +d().px - b.px, dturn: +d().turn - b.turn })); } };
     requestAnimationFrame(step);
   }), [x0, y0]);
-  checkRow('one finger on a touch screen pans (check:564)', `pan ${t.dpx.toFixed(1)}, turn ${t.dturn.toFixed(2)}`, 'pan > 40, turn 0', t.dpx > 40 && Math.abs(t.dturn) < 0.01);
+  // one finger is a left drag, and a left drag turns (camera.spec "a left drag turns"): the mockup's "one finger pans" was dropped with the design
+  checkRow('one finger on a touch screen turns, as a left drag does (check:564, changed)', `pan ${t.dpx.toFixed(1)}, turn ${t.dturn.toFixed(2)}`, 'turn != 0, pan 0', Math.abs(t.dturn) >= 0.01 && Math.abs(t.dpx) < 0.5);
   await page.keyboard.press('Home'); await settle();
 }
 
@@ -623,7 +536,7 @@ async function main() {
     await openTab(page, SPACES.yflows);
     const opening = await geometry(page, 'opening view');
     checkRow('opening view: worst overlap of two boxes on screen (check:62)', `${Math.round(opening.overlap * 100)} %`, '<= 25 %', opening.overlap <= 0.25);
-    checkRow('no board, grid or footprint (check:95)', opening.board, '0', opening.board === 0);
+    checkRow('no board, grid or footprint: the world holds only boxes, lines and counts (check:95)', opening.board, '0', opening.board === 0);
     await textSize(page);
     await depth(page);
     const box = await page.locator('app-scene-3d .scene').boundingBox();

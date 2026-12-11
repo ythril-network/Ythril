@@ -1,0 +1,135 @@
+/**
+ * What the browser benches share (testing/graph-cloud-bench.mjs, testing/data-model-3d-bench.mjs): the scratch instance's API and its bulk
+ * door, a space made and seeded once and reused, a browser signed in on a profile of its own, the median, the orbit's frame rate, and the
+ * error that means a measurement was not taken.
+ *
+ * ## What it prevents
+ *
+ * Two copies of the same helpers drifting apart, so one bench names the request that found no instance and the other throws a bare "fetch
+ * failed", one removes a half-seeded space and the other leaves it to refuse every later run, or one counts the orbit's median one way and
+ * the other another, while both tables read as the same measurement.
+ *
+ * Every failure to measure throws `Unmeasured` (a bench exits 2 on it, never a pass); `median` throws on no samples, so no row stands on none.
+ */
+import { mkdtempSync } from 'node:fs';
+import path from 'node:path';
+
+/** A measurement that could not be taken: exit 2, never a pass. */
+export class Unmeasured extends Error {}
+
+/** The median of `values` (the mean of the two middle ones for an even count); a row is never built on no sample. */
+export function median(values) {
+  if (values.length === 0) throw new Unmeasured('a median of no samples');
+  const s = [...values].sort((a, b) => a - b), mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+/**
+ * The instance at `base`, with the token `tokenOf()` answers when a call is made (a bench reads its token file after the module loads).
+ * `api` answers status, text and the parsed body; `bulk` is one bulk call that must land whole.
+ */
+export function benchApi(base, tokenOf) {
+  async function api(method, route, body) {
+    let r;
+    try {
+      r = await fetch(`${base}${route}`, {
+        method,
+        headers: { authorization: `Bearer ${tokenOf()}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch (e) {
+      // a bare "fetch failed" names no request: say which call found no instance
+      throw new Unmeasured(`${method} ${route}: no answer from ${base} (${e.cause?.message ?? e.message})`);
+    }
+    const text = await r.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch { /* a body that is not JSON is read as text */ }
+    return { status: r.status, text, json };
+  }
+
+  async function bulk(space, payload) {
+    const r = await api('POST', `/api/brain/spaces/${encodeURIComponent(space)}/bulk`, payload);
+    if (![200, 201, 207].includes(r.status) || (r.json?.errors?.length ?? 0) > 0) throw new Unmeasured(`seeding ${space}: ${r.status} ${r.text.slice(0, 300)}`);
+    return r.json;
+  }
+
+  /** The records the space's cloud holds, or null when the space is absent. */
+  async function countOf(space) {
+    const r = await api('GET', `/api/brain/spaces/${encodeURIComponent(space)}/graph-cloud`);
+    return r.status === 200 ? (r.json?.ids?.length ?? -1) : null;
+  }
+
+  /** A space reused when its count is one of `counts`, made and seeded when absent, refused otherwise; a space this run made and could not fill is removed. */
+  async function ensureSpace(space, counts, seed) {
+    const have = await countOf(space);
+    if (have !== null) {
+      if (counts.includes(have)) return;
+      throw new Unmeasured(`${space} exists with ${have} records, not ${counts.join(' or ')}: remove it or use another instance`);
+    }
+    const made = await api('POST', '/api/spaces', { id: space, label: space });
+    if (made.status !== 201) throw new Unmeasured(`creating ${space}: ${made.status} ${made.text.slice(0, 300)}`);
+    try {
+      // The space embeds nothing. An edge written in its record's own `edges` takes no suppressEmbeddings of its own, so without this the first
+      // graph-cloud run queued 192,000 edge embeddings, and the embedding worker loaded the instance through every measurement after the seed.
+      const quiet = await api('PATCH', `/api/spaces/${encodeURIComponent(space)}`, { meta: { suppressEmbeddings: true } });
+      if (quiet.status !== 200) throw new Unmeasured(`suppressing embeddings on ${space}: ${quiet.status} ${quiet.text.slice(0, 300)}`);
+      console.error(`bench: seeding ${space}`);
+      await seed();
+      const n = await countOf(space);
+      if (!counts.includes(n)) throw new Unmeasured(`${space} holds ${n} records after seeding, not ${counts.join(' or ')}`);
+    } catch (err) {
+      // A space this run made and could not fill is removed: left behind, it refuses every later run "exists with 0 records" (bundle-452).
+      // Only a space made here is removed, and only on the scratch base the bench checked.
+      const gone = await api('DELETE', `/api/spaces/${encodeURIComponent(space)}`, { confirm: true });
+      if (gone.status !== 204) console.error(`bench: could not remove the half-seeded ${space} (${gone.status}): remove it by hand`);
+      throw err;
+    }
+  }
+
+  return { api, bulk, countOf, ensureSpace };
+}
+
+/**
+ * Edge on a profile of its own under `profileRoot` (the stores are IndexedDB, so a fresh profile has seen no space), signed in with `token`.
+ * Answers the context, its page and the console and page errors it collects.
+ */
+export async function browser({ base, token, profileRoot, prefix, viewport, hasTouch = false }) {
+  // loaded here: a module that imports only the pure helpers needs no browser installed
+  const { chromium } = await import('playwright');
+  const dir = mkdtempSync(path.join(profileRoot, prefix));
+  const context = await chromium.launchPersistentContext(dir, { channel: 'msedge', viewport, hasTouch });
+  const page = context.pages()[0] ?? await context.newPage();
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(`${base}/login`);
+  await page.waitForSelector('#token', { timeout: 30_000 });
+  await page.fill('#token', token);
+  await page.click('button[type=submit]');
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30_000 });
+  return { context, page, errors };
+}
+
+/** The median frames a second over the whole 1 s windows while a left drag (with Shift when asked) moves round the element `target` names for `ms`. */
+export async function orbitFps(page, { target, ms, shift = false }) {
+  const box = await page.locator(target).first().boundingBox();
+  if (!box) throw new Unmeasured(`no ${target} to orbit`);
+  await page.evaluate(() => {
+    window.__benchFrames = [];
+    const tick = (t) => { window.__benchFrames.push(t); if (window.__benchFrames.length < 100_000) window.__benchRaf = requestAnimationFrame(tick); };
+    window.__benchRaf = requestAnimationFrame(tick);
+  });
+  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  await page.mouse.move(cx, cy);
+  if (shift) await page.keyboard.down('Shift');
+  await page.mouse.down();
+  const started = Date.now();
+  for (let k = 0; Date.now() - started < ms; k++) await page.mouse.move(cx + Math.sin(k / 10) * box.width * 0.3, cy + Math.cos(k / 13) * box.height * 0.1);
+  await page.mouse.up();
+  if (shift) await page.keyboard.up('Shift');
+  const frames = await page.evaluate(() => { cancelAnimationFrame(window.__benchRaf); return window.__benchFrames; });
+  const windows = [];
+  for (let t0 = frames[0]; t0 + 1000 <= frames[frames.length - 1]; t0 += 1000) windows.push(frames.filter((t) => t >= t0 && t < t0 + 1000).length);
+  if (windows.length === 0) throw new Unmeasured('the orbit counted no whole second of frames');
+  return median(windows);
+}
