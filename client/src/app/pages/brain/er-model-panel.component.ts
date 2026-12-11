@@ -47,6 +47,7 @@ import { httpErrorReason } from '../../core/http-error';
 import type { ErModel, ErEntityType } from '../../core/api.types';
 import { layoutErModel } from './er-layout';
 import { PluralText } from '../../core/plural-text.service';
+import { typeRecordsLink, type BrainLink } from '../../core/brain-links';
 
 @Component({
   selector: 'app-er-model-panel',
@@ -163,8 +164,9 @@ import { PluralText } from '../../core/plural-text.service';
                   <rect class="box-head" [attr.x]="b.x" [attr.y]="b.y + 18" [attr.width]="b.w" height="8" />
                   <text class="box-name" [attr.x]="b.x + 14" [attr.y]="b.y + 18">{{ t.type }}</text>
 
-                  <a class="count-link" [routerLink]="['/brain']"
-                     [queryParams]="{ space: spaceId(), tab: 'entities', type: t.type }"
+                  @let records = recordsLink(t.type);
+                  <a class="count-link" [routerLink]="records.commands"
+                     [queryParams]="records.queryParams"
                      [attr.aria-label]="('brain.overview.er.openRecords' | transloco) + ' ' + t.type">
                     <text class="count" [attr.x]="b.x + b.w - 12" [attr.y]="b.y + 18" text-anchor="end">{{ t.count }}</text>
                   </a>
@@ -317,6 +319,9 @@ export class ErModelPanelComponent {
   tabForKind(kind: 'fact' | 'chrono' | 'file'): 'facts' | 'chrono' | 'files' {
     return kind === 'fact' ? 'facts' : kind === 'file' ? 'files' : 'chrono';
   }
+
+  /** A type's count links to its records through the one helper the Data model tab's details panel uses too (Q-1058). */
+  protected recordsLink(type: string): BrainLink { return typeRecordsLink(this.spaceId(), type); }
 
   typeOf(name: string): ErEntityType | undefined {
     return this.model()?.entityTypes.find(t => t.type === name);

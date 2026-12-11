@@ -82,8 +82,11 @@ function plainWords(v: string | number | boolean, say: Say): string {
   return String(v);
 }
 
-/** One facet of a property definition in words, or null when it is no plain value (the caller then keeps the whole value as JSON). */
-function facetWords(key: string, v: unknown, say: Say): string | null {
+/**
+ * One facet of a property definition in words, or null when it is no plain value (the caller then keeps the whole value as JSON). Exported for
+ * the Data model tab's rule sentences (`schema-rule-words.ts`), so a facet is said in one set of words wherever it is shown.
+ */
+export function facetWords(key: string, v: unknown, say: Say): string | null {
   if (key === 'required' && typeof v === 'boolean') {
     const word = say(`${FACET_KEY}required`);
     return v ? word : say(`${FACET_KEY}not`, { facet: word });

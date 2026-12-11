@@ -15,6 +15,5 @@ export interface BrainLink { commands: unknown[]; queryParams: Record<string, st
 
 /** The Entities tab of `spaceId`, filtered to `type`. */
 export function typeRecordsLink(spaceId: string, type: string): BrainLink {
-  void spaceId; void type;
-  throw new Error('not built: typeRecordsLink');
+  return { commands: ['/brain'], queryParams: { space: spaceId, tab: 'entities', type } };
 }
