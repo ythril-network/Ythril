@@ -457,7 +457,9 @@ Rights: `schema` `read` on both doors, and `admin` on `schema` for a check of ru
 
 **`staleGuards` lists the stored edges that hold a write guard for a subject they are not under**, as
 `[{ _id, label }]` (`[]` when there are none). The write guard is the instance's own lock on a functional label's
-subject: it is never returned by a read, sent to a peer or exported, and it is not part of the schema. An edge holding
+subject: it is never returned by a read, sent to a peer or exported, and it is not part of the schema. It sits only on an
+edge whose period is open-ended (no `validUntil`): a closed period is held by the count of overlapping periods alone, so a
+guard on one is listed here too. An edge holding
 one for another subject does not break any rule, so it is **never a violation** — it is not in `violations`, which means
 what it always did. The list is that of the edges **among the records this call read**, at most `limit`, held to the byte
 budget with the violations; a page that holds `limit` guards ends there, so a guard is named once across the pages. The
@@ -623,6 +625,8 @@ interface TypeSchema {
                                                   //   the CROSS PRODUCT. See below.
   functional?: boolean;                           // EDGE only — at most one edge with this label per subject,
                                                   //   i.e. one edge per `(from, label)`, whatever its `to`. Absent = many.
+                                                  //   AT A TIME: only edges whose periods (validFrom, validUntil) overlap
+                                                  //   count, so a second job after the first ended is accepted (04f).
   inverseFunctional?: boolean;                    // EDGE only — at most one edge with this label per object, one per `(to, label)` (06h); not with `transitive` or `symmetric`. Exports as `owl:InverseFunctionalProperty`.
   inverseOf?: string;                             // EDGE only — the name this label reads as from its other end (`owns`: `ownedBy`); no label of the schema. Exports as `owl:inverseOf`, the label its subject.
                                                   //   An imported owl:inverseOf pair is one label: the stored declaration's, else the side with stored edges, else the file's subject (06f).
