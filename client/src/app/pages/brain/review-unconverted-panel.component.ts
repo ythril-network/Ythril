@@ -6,6 +6,7 @@ import { pageTranslator } from '../../core/page-translator';
 import { formatCount } from '../../core/plural-text';
 import { PluralText } from '../../core/plural-text.service';
 import { ActiveLanguage } from '../../core/active-language';
+import { watchMedia } from '../../core/media-query';
 import type { UnconvertedRow, UnconvertedViolation } from '../../core/conversion.types';
 import { violationWording } from '../../core/violation-wording';
 import { UNCONVERTED_CLASSES, reasonClassOf, type OpenTypeRef, type UnconvertedClass } from '../../core/unconverted-reasons';
@@ -291,12 +292,9 @@ export class ReviewUnconvertedPanelComponent {
   protected readonly phone = signal(false);
 
   constructor() {
-    if (typeof matchMedia !== 'function') return;
-    const query = matchMedia(PHONE_QUERY);
-    this.phone.set(query.matches);
-    const follow = (event: MediaQueryListEvent): void => this.phone.set(event.matches);
-    query.addEventListener?.('change', follow);
-    inject(DestroyRef).onDestroy(() => query.removeEventListener?.('change', follow));
+    const phone = watchMedia(PHONE_QUERY, (matches) => this.phone.set(matches));
+    this.phone.set(phone.matches);
+    inject(DestroyRef).onDestroy(() => phone.stop());
   }
 
   private number(n: number): string { return formatCount(this.active.language() || 'en', n); }
