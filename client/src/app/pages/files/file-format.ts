@@ -18,10 +18,25 @@
  * than an oversight: a figure in gigabytes moves slowly enough that a single decimal looks stuck.
  */
 export function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
+  const { value, unit, fractionDigits } = sizeStep(bytes);
+  return `${value.toFixed(fractionDigits)} ${SIZE_UNIT_SYMBOLS[unit]}`;
+}
+
+/** The units a size is said in, each 1024 of the one before: the names `Intl.NumberFormat` takes, and the symbols `formatSize` prints. */
+export const SIZE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte'] as const;
+const SIZE_UNIT_SYMBOLS = ['B', 'KB', 'MB', 'GB'] as const;
+const BYTES_PER_UNIT = 1024;
+
+/**
+ * The one rule a size is stepped by, for every rendering of it: the unit (the boundary belongs to the larger one) and the decimals that unit shows.
+ * `formatSize` prints it in the file manager's fixed symbols; a page that says sizes in the reader's language formats the same step with
+ * `Intl.NumberFormat`. Two renderings of one step can differ only in their digits and unit words, never in where a unit starts or how precise it is
+ * (bundle-423 found the conflicts pane stepping its own way, one decimal for GB where the file manager shows two).
+ */
+export function sizeStep(bytes: number): { value: number; unit: number; fractionDigits: number } {
+  let unit = 0, value = bytes;
+  while (value >= BYTES_PER_UNIT && unit < SIZE_UNITS.length - 1) { value /= BYTES_PER_UNIT; unit++; }
+  return { value, unit, fractionDigits: unit === 0 ? 0 : unit === SIZE_UNITS.length - 1 ? 2 : 1 };
 }
 
 /**

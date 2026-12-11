@@ -10,7 +10,7 @@
  * functions.
  */
 import { describe, it, expect } from 'vitest';
-import { formatSize, msRange } from './file-format';
+import { SIZE_UNITS, formatSize, msRange, sizeStep } from './file-format';
 
 describe('formatSize', () => {
   it('switches unit at each 1024 boundary, and the boundary belongs to the LARGER unit', () => {
@@ -27,6 +27,23 @@ describe('formatSize', () => {
     expect(formatSize(1536)).toBe('1.5 KB');
     expect(formatSize(1024 * 1024 * 1.5)).toBe('1.5 MB');
     expect(formatSize(1024 * 1024 * 1024 * 2.5)).toBe('2.50 GB');
+  });
+});
+
+describe('sizeStep', () => {
+  // The one stepping rule every size rendering shares: the conflicts pane once stepped its own way and showed
+  // gigabytes with one decimal where the file manager shows two (bundle-423).
+  it('gives the unit and decimals formatSize prints, for every unit and at each boundary', () => {
+    const symbols = ['B', 'KB', 'MB', 'GB'];
+    for (const bytes of [0, 1023, 1024, 1536, 1024 * 1024 - 1, 1024 * 1024, 1024 ** 3 * 2.5, 1024 ** 4 * 3]) {
+      const { value, unit, fractionDigits } = sizeStep(bytes);
+      expect(formatSize(bytes), `${bytes} bytes`).toBe(`${value.toFixed(fractionDigits)} ${symbols[unit]}`);
+    }
+  });
+
+  it('names each unit in the words Intl.NumberFormat takes, so a localized rendering steps the same way', () => {
+    expect(SIZE_UNITS.map(unit => new Intl.NumberFormat('en', { style: 'unit', unit }).resolvedOptions().unit)).toEqual([...SIZE_UNITS]);
+    expect(sizeStep(1024 ** 3 * 2.5)).toEqual({ value: 2.5, unit: 3, fractionDigits: 2 });
   });
 });
 

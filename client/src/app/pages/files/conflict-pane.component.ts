@@ -11,7 +11,7 @@ import { InstantComponent } from '../../shared/instant.component';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { FilePreviewComponent, type PreviewKind } from './file-preview.component';
 import { FilePreviewStore, previewKindOf } from './file-preview.store';
-import { baseName } from './file-format';
+import { SIZE_UNITS, baseName, sizeStep } from './file-format';
 
 /** One older copy a resolution could not handle, in words: its path and the sentence for why. */
 export interface ConflictFailureLine { path: string; sentence: string }
@@ -33,12 +33,6 @@ const SIDE_PREVIEW_KINDS: ReadonlySet<PreviewKind> = new Set<PreviewKind>(['imag
 
 /** Unchanged lines kept around each change in the unified view, as git and GitHub keep them. */
 const DIFF_CONTEXT_LINES = 3;
-
-/** The units a size is said in, each 1024 of the one before, as the file manager counts them. */
-const SIZE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte'] as const;
-const BYTES_PER_UNIT = 1024;
-/** Decimals shown past bytes: one, as the file manager shows them. */
-const SIZE_FRACTION_DIGITS = 1;
 
 /** What the pane shows for the chosen conflict. */
 type PaneView =
@@ -384,13 +378,12 @@ export class ConflictPaneComponent {
     return facts.size === undefined ? '' : this.sizeText(facts.size);
   }
 
-  /** A byte count in the page's language: its digits and decimal mark by `Intl.NumberFormat`, the unit stepped by 1024. */
+  /** A byte count in the page's language: the file manager's unit and decimals (`sizeStep`), its digits, decimal mark and unit word by `Intl.NumberFormat`. */
   protected sizeText(bytes: number): string {
     const language = this.language.language() || 'en';
-    let unit = 0, value = bytes;
-    while (value >= BYTES_PER_UNIT && unit < SIZE_UNITS.length - 1) { value /= BYTES_PER_UNIT; unit++; }
+    const { value, unit, fractionDigits } = sizeStep(bytes);
     const format = cachedIntl<Intl.NumberFormat | null>(`ConflictSize|${language}|${unit}`, () => new Intl.NumberFormat(language, {
-      style: 'unit', unit: SIZE_UNITS[unit], unitDisplay: 'short', maximumFractionDigits: unit === 0 ? 0 : SIZE_FRACTION_DIGITS,
+      style: 'unit', unit: SIZE_UNITS[unit], unitDisplay: 'short', minimumFractionDigits: fractionDigits, maximumFractionDigits: fractionDigits,
     }), () => null);
     return format?.format(value) ?? String(bytes);
   }
