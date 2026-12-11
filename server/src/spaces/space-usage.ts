@@ -19,7 +19,7 @@
  * never held a file uses no files), and anything else that fails is incompleteness with a reason. This carries
  * that through, per space, so both doors report a total or a floor and never one disguised as the other.
  */
-import { measureFilesBySpace, LISTING_USAGE_MAX_AGE_MS } from '../quota/quota.js';
+import { measureFilesBySpace, measureUsageWithSpaces, LISTING_USAGE_MAX_AGE_MS, type FilesBySpace, type UsageGiB } from '../quota/quota.js';
 
 const GiB = 1024 ** 3;
 
@@ -48,14 +48,48 @@ export interface SpaceUsage {
  * what stops it being confused with an empty space.
  */
 export async function measureSpaceUsage(spaceIds: readonly string[]): Promise<Map<string, SpaceUsage>> {
-  const out = new Map<string, SpaceUsage>();
   let measured;
   try {
     measured = await measureFilesBySpace(LISTING_USAGE_MAX_AGE_MS);
   } catch (err) {
-    for (const id of spaceIds) out.set(id, { usageGiB: 0, incomplete: [`measurement failed: ${err instanceof Error ? err.message : String(err)}`] });
-    return out;
+    return failedUsage(spaceIds, err);
   }
+  return spaceUsageOf(measured, spaceIds);
+}
+
+/** What the spaces list shows of usage: each space's figure, and the instance's when storage limits are set. */
+export interface ListingUsage {
+  bySpace: Map<string, SpaceUsage>;
+  /** The instance's usage from the same walk as `bySpace`; absent when not asked for, or when the measurement threw. */
+  instance?: UsageGiB;
+}
+
+/**
+ * The spaces list's usage, read from ONE measurement kept for {@link LISTING_USAGE_MAX_AGE_MS}: each space's figure, and with
+ * `instance` (the route asks when storage limits are set) the instance's figure from the same walk, so the subtotals and the total of
+ * one answer agree and a reload within the age walks nothing (Q-1039). Without `instance` it is {@link measureSpaceUsage}, which never
+ * asks the store. A measurement that throws leaves every space a floor of zero with the reason, and no instance figure.
+ */
+export async function measureListingUsage(spaceIds: readonly string[], { instance }: { instance: boolean }): Promise<ListingUsage> {
+  if (!instance) return { bySpace: await measureSpaceUsage(spaceIds) };
+  let measured;
+  try {
+    measured = await measureUsageWithSpaces(LISTING_USAGE_MAX_AGE_MS);
+  } catch (err) {
+    return { bySpace: failedUsage(spaceIds, err) };
+  }
+  return { bySpace: spaceUsageOf(measured.filesBySpace, spaceIds), instance: measured.usage };
+}
+
+/** Every space a floor of zero, naming why: nothing was read, and zero must not read as an empty space. */
+function failedUsage(spaceIds: readonly string[], err: unknown): Map<string, SpaceUsage> {
+  const reason = `measurement failed: ${err instanceof Error ? err.message : String(err)}`;
+  return new Map(spaceIds.map(id => [id, { usageGiB: 0, incomplete: [reason] }]));
+}
+
+/** Each space's figure from one walk split by space folder. */
+function spaceUsageOf(measured: FilesBySpace, spaceIds: readonly string[]): Map<string, SpaceUsage> {
+  const out = new Map<string, SpaceUsage>();
   for (const id of spaceIds) {
     const own = measured.bySpace.get(id) ?? { bytes: 0, unreadable: [] };
     const unreadable = [...measured.unreadableOutside, ...own.unreadable];

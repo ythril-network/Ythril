@@ -362,6 +362,19 @@ export async function measureUsage(maxAgeMs = 0): Promise<UsageGiB> {
 }
 
 /**
+ * The instance's usage AND the same walk's split by space, from one measurement: the cached one when younger than `maxAgeMs`, else a
+ * fresh one, which refreshes the cache.
+ *
+ * Prevents: a listing that shows the instance figure and the per-space figures from two walks. The spaces list read its per-space
+ * figures through the listing cache and then the instance figure with no age, so with storage limits set every overview load walked
+ * every space's files a second time (Q-1039), and the subtotals in one answer could disagree with the total beside them.
+ */
+export async function measureUsageWithSpaces(maxAgeMs: number): Promise<{ usage: UsageGiB; filesBySpace: FilesBySpace }> {
+  const { usage, filesBySpace } = await measurement(maxAgeMs);
+  return { usage, filesBySpace };
+}
+
+/**
  * Each space's file usage: the newest cached split younger than `maxAgeMs` (the whole measurement's, or this function's own last
  * walk), else one walk of the files tree alone, kept for the next listing. A space with no folder has no entry: it uses no files.
  *
