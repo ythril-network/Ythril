@@ -52,6 +52,8 @@ const moving = (el: HTMLElement): string[] => lines(el).filter((l) => l.dataset[
 const electrons = (el: HTMLElement): string[] => [...el.querySelectorAll<SVGElement>('.pv-electron')].map((e) => e.dataset['pair']!);
 const keysOf = (plane: RoutedPlane): string[] => plane.edges.filter((e) => (plane.paths.get(e.key)?.length ?? 0) >= 2).map((e) => e.key).sort();
 const lastCall = lastCallOf;
+/** Each drawn line's points, by its key. */
+const pointsOf = (el: HTMLElement): Map<string, string> => new Map(lines(el).filter((l) => l.getAttribute('points')).map((l) => [l.dataset['pair']!, l.getAttribute('points')!] as const));
 
 async function tick(fixture: { detectChanges(): void }, ms: number): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms);
@@ -69,7 +71,9 @@ describe('the phone view draws a pick\'s lines while they are routed (Q-1115)', 
     const kMorph = keys.find((k) => (final.paths.get(k)?.length ?? 0) >= 3)!;
     const kNew = keys.find((k) => k !== kMorph)!, kGone = keys.find((k) => k !== kMorph && k !== kNew)!;
     expect(kGone, 'premise: the plane has a line to drop').toBeDefined();
-    expect(drawnKeys(el), 'a line was drawn before any step').toEqual([]);
+    // the page's own first lines (Q-1115, draw then refine): every line of the plane at once, before the router's first state, shot from the pick
+    expect(drawnKeys(el), 'the first lines were not drawn before the router\'s first step').toEqual(keys);
+    expect(moving(el).length, 'the first lines do not shoot').toBeGreaterThan(0);
     call.step(withoutKeys(final, [kNew]));
     await tick(fixture, FRAME_MS * 2);
     expect(moving(el).length, 'the first step\'s lines do not shoot').toBeGreaterThan(0);
@@ -102,15 +106,30 @@ describe('the phone view draws a pick\'s lines while they are routed (Q-1115)', 
     call.step(withoutKeys(final, [kMorph]));
     fixture.detectChanges();
     expect(drawnKeys(el), 'the first step was not drawn at once').toEqual(keys.filter((k) => k !== kMorph));
+    // a step within the frame of the one drawn waits for the next frame (route-pump.ts): the frame is the pacing, the lines still replace at once
     call.step(final);
+    frames.flush();
     fixture.detectChanges();
     const first = lineOf(el, kMorph)!.getAttribute('points');
     call.step(nudged(final, kMorph, 6), true);
+    frames.flush();
     fixture.detectChanges();
     expect(lineOf(el, kMorph)!.getAttribute('points'), 'a changed line did not jump to its new path').not.toBe(first);
     expect(electrons(el), 'an electron under reduced motion').toEqual([]);
     expect(moving(el), 'a line animates under reduced motion').toEqual([]);
     expect(frames.queued(), 'the phone view asked for an animation frame under reduced motion').toBe(0);
+  });
+
+  it('reduced motion: the page\'s own first lines stand at once, before the router\'s first step, which then replaces them', () => {
+    const { fixture, el, held } = mount(true);
+    const call = lastCall(held), final = call.final();
+    expect(drawnKeys(el), 'the first lines were not drawn before the router\'s first step').toEqual(keysOf(final));
+    expect(moving(el), 'a line animates under reduced motion').toEqual([]);
+    const first = pointsOf(el);
+    call.step(final, true);
+    fixture.detectChanges();
+    expect(drawnKeys(el)).toEqual(keysOf(final));
+    expect([...pointsOf(el)].filter(([k, p]) => first.get(k) !== p).length, 'the router\'s first step did not move the first lines onto its routes').toBeGreaterThan(0);
   });
 
   it('a new pick aborts the old routing: a late step of the old pick draws nothing', () => {
@@ -121,10 +140,11 @@ describe('the phone view draws a pick\'s lines while they are routed (Q-1115)', 
     fixture.detectChanges();
     expect(held.calls.length, 'the new pick started no routing').toBe(2);
     expect(old.signal?.aborted, 'the old pick\'s routing was not aborted').toBe(true);
+    const now = lastCall(held), first = pointsOf(el);
+    expect([...first.keys()].sort(), 'premise: the new pick\'s first lines are drawn').toEqual(keysOf(now.final()));
     old.step(old.final(), true);
     fixture.detectChanges();
-    expect(drawnKeys(el), 'a late step of the old pick was drawn on the new pick\'s plane').toEqual([]);
-    const now = lastCall(held);
+    expect(pointsOf(el), 'a late step of the old pick was drawn on the new pick\'s plane').toEqual(first);
     now.step(now.final(), true);
     fixture.detectChanges();
     expect(drawnKeys(el), 'the new pick\'s step was not drawn').toEqual(keysOf(now.final()));
