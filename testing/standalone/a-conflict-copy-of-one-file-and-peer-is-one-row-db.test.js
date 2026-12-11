@@ -17,6 +17,10 @@
  *   distinct bytes stays on disk (it is never deleted unseen);
  * - the boot fold (`foldFileConflicts`) merges the records written before this (uuid ids, no `copies`) into one per key, and a
  *   second run changes nothing, while a legacy record left after a run is folded by the next;
+ * - the fold reads a key in pages and finds the record under the key's id wherever it is, so a key with more legacy records than
+ *   one page is folded to one row in one run; the conflicts collection has the index the fold reads by;
+ * - a copy sent again is named once; a delete of an evicted duplicate that fails never fails the door; an eviction never deletes a
+ *   copy the record still names;
  * - `POST /api/conflicts/seed` writes through the same writer: two seeds of one key are one row.
  *
  * ## Seen red
@@ -25,9 +29,10 @@
  *
  * Run: node --test testing/standalone/a-conflict-copy-of-one-file-and-peer-is-one-row-db.test.js (own database, after `npm run build:server`)
  */
-import { describe, it, before, after, beforeEach } from 'node:test';
+import { describe, it, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { mongoSkipReason } from './_mongo-harness.mjs';
@@ -41,7 +46,7 @@ const PEER_A = { instanceId: 'onerow-peer-a', label: 'Peer A' };
 const PEER_B = { instanceId: 'onerow-peer-b', label: 'Peer B' };
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
-let acts, fa, mc, router, listTool, ADMIN;
+let acts, fa, mc, fold, router, listTool, ADMIN;
 
 /** One route of the conflicts router, through its own last handler, as `rights`. */
 async function rest(method, route, { params = {}, query = {}, body = {} } = {}, rights = ADMIN) {
@@ -73,6 +78,7 @@ describe('a conflict copy of one file and peer is one row (real MongoDB)', { ski
     acts = await openFileActDoors({ suite: 'onerow', space: S });
     fa = await import('../../server/dist/sync/file-agreement.js');
     mc = await import('../../server/dist/sync/metadata-conflict.js');
+    fold = await import('../../server/dist/sync/conflict-fold.js');
     ({ conflictsRouter: router } = await import('../../server/dist/api/conflicts.js'));
     ({ list_conflictsTool: listTool } = await import('../../server/dist/mcp/tools/conflicts.js'));
     const { SPACE_AREAS } = await import('../../server/dist/config/rights-shape.js');
@@ -115,8 +121,7 @@ describe('a conflict copy of one file and peer is one row (real MongoDB)', { ski
     await copy('doc.conflict-2.txt', 'two');
     const second = (await records()).map(r => r._id);
     assert.deepEqual(second, first, 'the same (space, path, peer) was recorded under another id the second time');
-    const idFor = fa.fileConflictIdFor ?? mc.fileConflictIdFor;
-    assert.equal(typeof idFor === 'function' ? idFor(S, 'doc.txt', PEER_A.instanceId) : idFor, first[0], 'the record\'s id is not fileConflictIdFor(space, path, peer)');
+    assert.equal(mc.fileConflictIdFor(S, 'doc.txt', PEER_A.instanceId), first[0], 'the record\'s id is not fileConflictIdFor(space, path, peer)');
   });
 
   it('loses no copy when writers race on one key: one record names every path written', async () => {
@@ -125,12 +130,12 @@ describe('a conflict copy of one file and peer is one row (real MongoDB)', { ski
     await Promise.all(paths.map(p => fa.recordFileConflict(S, 'doc.txt', p, PEER_A, { size: Buffer.byteLength(`race ${p}`), sha256: sha(`race ${p}`) })));
     const all = await records();
     assert.equal(all.length, 1, `racing writers left ${all.length} records for one key`);
-    assert.deepEqual({ named: pathsOf(all[0]).sort(), copies: all[0].copies ?? 1 + (all[0].olderCopies ?? []).length },
+    assert.deepEqual({ named: pathsOf(all[0]).sort(), copies: 1 + (all[0].olderCopies ?? []).length },
       { named: [...paths].sort(), copies: paths.length }, 'a racing write lost a copy');
   });
 
   it('past the bound on older copies, deletes an evicted copy whose bytes a kept copy holds, and keeps one with distinct bytes on disk', async () => {
-    const bound = typeof fa.MAX_OLDER_COPIES === 'number' ? fa.MAX_OLDER_COPIES : 50;
+    const bound = fa.MAX_OLDER_COPIES;
     // The oldest copy holds the bytes a kept copy holds too; the second oldest holds bytes no other copy holds. Two writes past the
     // bound evict exactly those two (the record keeps its newest copy and `bound` older ones).
     const total = bound + 3;
@@ -147,7 +152,7 @@ describe('a conflict copy of one file and peer is one row (real MongoDB)', { ski
   });
 
   it('the boot fold merges legacy uuid records into one per key, newest first, and a rerun folds only what is left', async () => {
-    assert.equal(typeof fa.foldFileConflicts, 'function', 'there is no boot fold (foldFileConflicts in sync/file-agreement.ts): legacy records stay one per copy');
+    assert.equal(typeof fold.foldFileConflicts, 'function', 'there is no boot fold (foldFileConflicts in sync/conflict-fold.ts): legacy records stay one per copy');
     const legacy = (p, at, original = 'doc.txt') => ({ _id: randomUUID(), spaceId: S, originalPath: original, conflictPath: p,
       peerInstanceId: PEER_A.instanceId, peerInstanceLabel: PEER_A.label, detectedAt: at });
     await acts.door.coll(S, 'conflicts').insertMany([
@@ -157,21 +162,83 @@ describe('a conflict copy of one file and peer is one row (real MongoDB)', { ski
     for (const p of ['doc.conflict-1.txt', 'doc.conflict-2.txt', 'doc.conflict-3.txt', 'other.conflict-1.txt']) await acts.files.writeFile(S, p, p);
     const view = async () => (await records()).map(r => ({ originalPath: r.originalPath, newest: r.conflictPath, older: (r.olderCopies ?? []).map(o => o.path) }))
       .sort((a, b) => a.originalPath.localeCompare(b.originalPath));
-    await fa.foldFileConflicts();
+    await fold.foldFileConflicts();
     const folded = await view();
     assert.deepEqual(folded, [
       { originalPath: 'doc.txt', newest: 'doc.conflict-3.txt', older: ['doc.conflict-2.txt', 'doc.conflict-1.txt'] },
       { originalPath: 'other.txt', newest: 'other.conflict-1.txt', older: [] },
     ], 'the fold did not leave one record per key, newest first');
-    const idFor = fa.fileConflictIdFor ?? mc.fileConflictIdFor;
-    assert.deepEqual((await records()).map(r => r._id).sort(), ['doc.txt', 'other.txt'].map(o => idFor(S, o, PEER_A.instanceId)).sort(), 'a folded record is not under its derived id');
-    await fa.foldFileConflicts();
+    assert.deepEqual((await records()).map(r => r._id).sort(), ['doc.txt', 'other.txt'].map(o => mc.fileConflictIdFor(S, o, PEER_A.instanceId)).sort(), 'a folded record is not under its derived id');
+    await fold.foldFileConflicts();
     assert.deepEqual(await view(), folded, 'a second fold changed what the first left');
     await acts.door.coll(S, 'conflicts').insertOne(legacy('doc.conflict-0.txt', '2026-09-01T00:00:00.000Z'));
     await acts.files.writeFile(S, 'doc.conflict-0.txt', 'zero');
-    await fa.foldFileConflicts();
+    await fold.foldFileConflicts();
     assert.deepEqual((await view())[0], { originalPath: 'doc.txt', newest: 'doc.conflict-3.txt', older: ['doc.conflict-2.txt', 'doc.conflict-1.txt', 'doc.conflict-0.txt'] },
       'a legacy record left after a fold was not folded by the next run, in its place by time');
+  });
+
+  it('the boot fold folds a key with more legacy records than one page, whichever page the record under the key\'s id falls in', async () => {
+    // The legacy records are inserted first and the record under the derived id last, so an unsorted read of one page never holds it.
+    const LEGACY = 1600;
+    const at = (i) => new Date(Date.UTC(2020, 0, 1) + i * 1000).toISOString();
+    const name = (i) => `doc.conflict-${String(i).padStart(4, '0')}.txt`;
+    await acts.door.coll(S, 'conflicts').insertMany(Array.from({ length: LEGACY }, (_, i) => ({ _id: randomUUID(), spaceId: S, originalPath: 'doc.txt',
+      conflictPath: name(i), peerInstanceId: PEER_A.instanceId, peerInstanceLabel: PEER_A.label, detectedAt: at(i) })));
+    await copy('doc.conflict-now.txt', 'now');
+    await fold.foldFileConflicts();
+    const all = await records();
+    assert.equal(all.length, 1, `one run of the fold left ${all.length} records for one key`);
+    assert.deepEqual({ id: all[0]._id, newest: all[0].conflictPath, older: all[0].olderCopies.length, firstOlder: all[0].olderCopies[0].path },
+      { id: mc.fileConflictIdFor(S, 'doc.txt', PEER_A.instanceId), newest: 'doc.conflict-now.txt', older: fa.MAX_OLDER_COPIES, firstOlder: name(LEGACY - 1) },
+      'the folded record is not the one under the key\'s id, newest first, at the bound');
+  });
+
+  it('the conflicts collection has an index on the key the boot fold reads by (original path and peer)', async () => {
+    const { SPACE_INDEXES } = await import('../../server/dist/spaces/space-indexes.js');
+    const keys = SPACE_INDEXES.filter(ix => ix.part === 'conflicts').map(ix => JSON.stringify(ix.keys));
+    assert.ok(keys.includes(JSON.stringify({ originalPath: 1, peerInstanceId: 1 })), `no index serves the fold's read of one key: ${keys.join(' ')}`);
+  });
+
+  it('a copy sent again is named once: it is the record\'s newest and is not also one of its older copies', async () => {
+    await copy('doc.conflict-a.txt', 'a bytes');
+    await copy('doc.conflict-b.txt', 'b bytes');
+    await copy('doc.conflict-a.txt', 'a bytes');
+    const all = await records();
+    assert.equal(all.length, 1);
+    assert.deepEqual({ newest: all[0].conflictPath, older: (all[0].olderCopies ?? []).map(o => o.path), a: onDisk('doc.conflict-a.txt'), b: onDisk('doc.conflict-b.txt') },
+      { newest: 'doc.conflict-a.txt', older: ['doc.conflict-b.txt'], a: true, b: true }, 'a re-sent copy is named twice, or a copy the record names was deleted');
+  });
+
+  describe('what leaves the record past the bound', () => {
+    let realUnlink;
+    before(() => { realUnlink = fsp.unlink; });
+    afterEach(() => { fsp.unlink = realUnlink; });
+    const name = (i) => `doc.conflict-${String(i).padStart(3, '0')}.txt`;
+
+    it('a delete of an evicted duplicate that fails never fails the door: the record is written, the bytes stay on disk', async () => {
+      const bound = fa.MAX_OLDER_COPIES;
+      for (let i = 0; i <= bound; i++) await copy(name(i), 'same bytes');
+      fsp.unlink = async function refusing(target, ...rest) {
+        if (typeof target === 'string' && path.basename(target) === name(0)) throw Object.assign(new Error('EACCES: injected'), { code: 'EACCES', errno: -13, syscall: 'unlink', path: target });
+        return realUnlink.call(this, target, ...rest);
+      };
+      await copy(name(bound + 1), 'same bytes');
+      fsp.unlink = realUnlink;
+      const all = await records();
+      assert.deepEqual({ records: all.length, newest: all[0].conflictPath, older: all[0].olderCopies.length, leftOnDisk: onDisk(name(0)), named: pathsOf(all[0]).includes(name(0)) },
+        { records: 1, newest: name(bound + 1), older: bound, leftOnDisk: true, named: false }, 'a failed delete failed the writer, or the record kept past its bound');
+    });
+
+    it('writers racing past the bound with the same bytes leave every path the record names on disk', async () => {
+      const bound = fa.MAX_OLDER_COPIES;
+      const paths = Array.from({ length: bound + 10 }, (_, i) => name(i));
+      for (const p of paths) await acts.files.writeFile(S, p, 'same bytes');
+      await Promise.all(paths.map(p => fa.recordFileConflict(S, 'doc.txt', p, PEER_A, { size: 10, sha256: sha('same bytes') })));
+      const all = await records();
+      assert.equal(all.length, 1);
+      assert.deepEqual({ named: pathsOf(all[0]).length, missing: pathsOf(all[0]).filter(p => !onDisk(p)) }, { named: bound + 1, missing: [] }, 'an eviction deleted a copy the record still names');
+    });
   });
 
   it('POST /api/conflicts/seed writes through the writer: two seeds of one key are one row of two copies', async () => {

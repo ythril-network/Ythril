@@ -304,6 +304,8 @@ export const SPACE_INDEXES: readonly SpaceIndex[] = Object.freeze([
    */
   ...LINK_INDEXES.map(ix => plain('links', ix.keys, declaredOptions(ix))),
   plain('conflicts', { detectedAt: -1 }),
+  // The boot fold's read of one key's records (`sync/conflict-fold.ts`): by original path and peer.
+  plain('conflicts', { originalPath: 1, peerInstanceId: 1 }),
   // The linkage check's adoption read: the violations of the documents of one accepted page, by `docId` (`sync/linkage-check.ts` `oldRecordsOf`, inside the check's write bound).
   plain('linkViolations', { docId: 1 }),
   // The list query: equality on `status`, sorted by score then recency.
