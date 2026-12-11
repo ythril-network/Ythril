@@ -29,11 +29,25 @@ export const BULK_BATCH = 500;
 export const syntheticName = (i, type) => `synthetic ${type.toLowerCase()} record ${String(i).padStart(6, '0')}`;
 
 /**
+ * `n` distinct type names in the y-flows mix: the y-flows types first, then numbered copies of them (`Phase-2`, `Gate-2`, ...). For a graph
+ * of more types than y-flows has, such as the Data model bench's 120-type space.
+ */
+export function syntheticTypeNames(n) {
+  if (!Number.isInteger(n) || n <= 0) throw new Error(`syntheticTypeNames: n must be a positive integer, not ${n}`);
+  return Array.from({ length: n }, (_, i) => {
+    const base = SYNTHETIC_TYPES[i % SYNTHETIC_TYPES.length], round = Math.floor(i / SYNTHETIC_TYPES.length);
+    return round === 0 ? base : `${base}-${round + 1}`;
+  });
+}
+
+/**
  * Write the graph. `bulk(entities)` makes one bulk call and answers the door's body (its `refs`), throwing when any item was refused.
+ * Record `i` is of type `types[i % types.length]`; `types` defaults to the y-flows mix, so a caller that passes none draws the graph it always did.
  * Answers the ids in record order and the number of edges drawn.
  */
-export async function seedSyntheticGraph(bulk, { records, edgesPerRecord = 1.6, inFlight = 8, seed = 20261204 } = {}) {
+export async function seedSyntheticGraph(bulk, { records, edgesPerRecord = 1.6, inFlight = 8, seed = 20261204, types = SYNTHETIC_TYPES } = {}) {
   if (!Number.isInteger(records) || records <= 0) throw new Error(`seedSyntheticGraph: records must be a positive integer, not ${records}`);
+  if (!Array.isArray(types) || types.length === 0) throw new Error('seedSyntheticGraph: types must be a non-empty list of type names');
   let state = seed;
   const next = (n) => { state = (Math.imul(state, 1103515245) + 12345) >>> 0; return Math.floor((state / 4294967296) * n); };
   const edgeCount = Math.round(records * edgesPerRecord);
@@ -46,7 +60,7 @@ export async function seedSyntheticGraph(bulk, { records, edgesPerRecord = 1.6, 
   for (let g = 0; g * inFlight < calls; g++) {
     const group = Array.from({ length: Math.min(inFlight, calls - g * inFlight) }, (_, k) => g * inFlight + k);
     const bodies = group.map((c) => Array.from({ length: Math.min(BULK_BATCH, records - c * BULK_BATCH) }, (_, k) => {
-      const i = c * BULK_BATCH + k, type = SYNTHETIC_TYPES[i % SYNTHETIC_TYPES.length];
+      const i = c * BULK_BATCH + k, type = types[i % types.length];
       const edges = [];
       if (i >= first) {
         const j = i - first, owed = Math.round(((j + 1) * edgeCount) / carriers) - Math.round((j * edgeCount) / carriers);
