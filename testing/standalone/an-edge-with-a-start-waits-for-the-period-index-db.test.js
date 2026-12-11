@@ -37,7 +37,7 @@ const ACME = 'dddddddd-0000-4000-8000-0000000ac3e0';
 const IDENTITY_FIVE = ['from', 'to', 'label', 'fromKind', 'toKind'];
 const Y = (year) => `${year}-01-01T00:00:00.000Z`;
 
-let door, edges, owed, edgeIdFor, server, adminKey;
+let door, edges, owed, edgeIdFor, server, adminKey, callTool, ADMIN_CALLER;
 
 before(async () => {
   if (skip) return;
@@ -47,6 +47,10 @@ before(async () => {
   ({ edgeIdFor } = await import('../../server/dist/brain/edge-id.js'));
   adminKey = (await (await import('../../server/dist/auth/tokens.js')).createToken({ name: 'admin', admin: true })).plaintext;
   server = await listenApp();
+  ({ callTool } = await import('../../server/dist/mcp/call-tool.js'));
+  const { SPACE_AREAS } = await import('../../server/dist/config/rights-shape.js');
+  const rights = { instanceAdmin: true, createSpaces: true, perSpace: {}, floor: Object.fromEntries(SPACE_AREAS.map(a => [a, 'admin'])) };
+  ADMIN_CALLER = { rights, ip: '127.0.0.1', authMethod: 'pat', oidcSubject: null, transport: 'mcp', tokenId: 't', tokenLabel: 't' };
 });
 after(async () => { await server?.close(); await door?.close(); });
 
@@ -77,6 +81,9 @@ describe('an edge with a start waits for the identity index that holds it (L1)',
       'the write was answered as a lost race (409 retry) that cannot succeed before the swap');
     const r = await rest({ from: MIA, to: ACME, label: 'works_at', validFrom: '2024' });
     assert.deepEqual([r.status, r.body?.code, r.body?.retryable], [503, 'edge_identity_building', true], JSON.stringify(r.body));
+    const tool = await callTool({ name: 'save_edge', args: { space: S, from: MIA, to: ACME, label: 'works_at', validFrom: '2024' }, caller: ADMIN_CALLER });
+    assert.deepEqual([tool.status, tool.result.isError, tool.result.structuredContent?.code, tool.result.structuredContent?.retryable], [503, true, 'edge_identity_building', true],
+      `the tool door did not answer what REST answers: ${JSON.stringify(tool.result).slice(0, 300)}`);
     assert.equal(await count(), 1, 'a held write stored a row');
   });
 
