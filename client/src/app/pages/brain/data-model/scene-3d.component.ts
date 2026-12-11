@@ -13,14 +13,14 @@ import {
   ChangeDetectionStrategy, Component, ElementRef, HostListener, afterRenderEffect, computed, effect, inject, input, model, output, signal, untracked, viewChild,
   type AfterViewInit, type OnDestroy,
 } from '@angular/core';
-import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
+import { TranslocoPipe } from '@jsverse/transloco';
 import { HALF, lerp3, midpoint, type Vec3 } from './vec3';
-import { ActiveLanguage } from '../../../core/active-language';
+import { pageTranslator } from '../../../core/page-translator';
 import type { ErModel } from '../../../core/er-model.types';
 import { PluralPipe } from '../../../core/plural.pipe';
 import { PhIconComponent } from '../../../shared/ph-icon.component';
-import { sceneModelOf, type KindKey, type SceneModel, type SceneNode } from './er-scene-model';
-import { recordKindOfBox, shownScene } from './categories';
+import { sceneModelOf, type SceneModel, type SceneNode } from './er-scene-model';
+import { boxLabelOf, shownScene } from './categories';
 import type { RecordKind } from '../../../core/graph-cloud/record-kinds';
 import {
   DIST, cloudOf, drawScene, labelScaleAt, listOrderOf, openingViewCache, perspectiveScale, placeScene, ribbonFrame, type Camera, type DrawnBox, type DrawnLine, type FaceName, type Viewport,
@@ -34,7 +34,6 @@ import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { oncePerFrame } from './per-frame';
 import { clearDataModelMarks, markSelectionSettled } from './data-model-marks';
 import { isTextField } from '../../../core/text-field';
-import { kindWordKey } from '../../../core/graph-cloud/record-kinds';
 import { rovingIndex } from '../../../shared/roving-focus';
 
 /** The arrows that move between the boxes, by the axis `rovingIndex` reads them on: Right and Down to the next box, Left and Up to the previous. */
@@ -137,7 +136,7 @@ interface BoxMove { readonly from: ReadonlyMap<string, Vec3>; readonly to: Reado
                [style.width.px]="boxW" [style.height.px]="b.node.height" [style.left.px]="-boxW / 2" [style.top.px]="-b.node.height / 2"
                [style.visibility]="b.op < invisible ? 'hidden' : null" [style.transform]="cardTransform(b)" [style.--kc]="b.node.kindKey ? kindColour[b.node.kindKey] : null"
                [attr.tabindex]="b.node.id === stopId() ? 0 : -1" (focus)="rover.set(b.node.id)" role="group" [attr.aria-current]="isCore(b.node.id) ? 'true' : null"
-               [attr.aria-label]="b.node.count | plural:'brain.dataModel.records':{ name: labelOf(b.node.id, b.node.kindKey) }"
+               [attr.aria-label]="b.node.count | plural:'brain.dataModel.records':{ name: labelOf(b.node) }"
                (click)="onBoxClick(b.node, $event)" (keydown.enter)="onBoxKey(b.node, $event)" (keydown.space)="onBoxKey(b.node, $event)">
             <div class="fc" data-face="front" aria-hidden="true" [style.--fc]="b.faces.front" [style.opacity]="opOf(b)"></div>
             @for (f of sideFaces; track f) {
@@ -147,7 +146,7 @@ interface BoxMove { readonly from: ReadonlyMap<string, Vec3>; readonly to: Reado
             <div class="plane fc" data-face="fill" [style.--fc]="b.faces.fill" [style.opacity]="opOf(b)">
               <div class="face">
                 <span class="head">
-                  <span class="nm" [attr.title]="labelOf(b.node.id, b.node.kindKey)">{{ labelOf(b.node.id, b.node.kindKey) }}</span>
+                  <span class="nm" [attr.title]="labelOf(b.node)">{{ labelOf(b.node) }}</span>
                   @if (b.selfCount) {
                     <span class="selfj" aria-hidden="true" [attr.title]="b.selfCount | plural:'brain.dataModel.selfJoin'">↻{{ b.selfCount }}</span>
                   }
@@ -624,8 +623,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     // the camera keys stay with a part of the page that scrolls by them (a side panel, design 8.5 m8): PageUp, PageDown and Home scroll it
     if (a?.closest(KEEPS_KEYS)) return;
     if (e.key === 'Home') { e.preventDefault(); this.animateTo(this.open(), HOME_MS, true); return; }
-    // a key with Ctrl or Cmd is a browser shortcut (Ctrl and + zooms the page): never the camera's
-    const next = e.ctrlKey || e.metaKey ? null : keyed(this.cam(), e.key, e.shiftKey, this.zoomFloor());
+    // a key with Ctrl, Cmd or Alt is a browser shortcut (Ctrl and + zooms the page; Alt and an arrow goes back): never the camera's, as `stepBox` leaves them
+    const next = e.ctrlKey || e.metaKey || e.altKey ? null : keyed(this.cam(), e.key, e.shiftKey, this.zoomFloor());
     if (!next) return;
     e.preventDefault();
     this.setCam(next);
@@ -690,18 +689,11 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     });
   }
 
-  private readonly transloco = inject(TranslocoService);
-  private readonly active = inject(ActiveLanguage);
-  /** A type's name as stored; a kind's name in the reader's language (reading the language's signals redraws it when the language changes). */
-  protected labelOf(id: string, kind?: KindKey): string {
-    if (!kind) return id;
-    this.active.revision();
-    // the kind's word from the one kinds module (record-kinds.ts), which the Graph tab's cloud names the kinds by too
-    return this.transloco.translate(kindWordKey(recordKindOfBox(kind)), {}, this.active.language());
-  }
+  private readonly say = pageTranslator();
+  /** A type's name as stored; a kind's name in the reader's language (the translator reads the language's signals, so the name redraws when it changes). */
+  protected labelOf(node: Pick<SceneNode, 'id' | 'kindKey'>): string { return boxLabelOf(node, this.say); }
   protected shelfLabel(id: string): string {
-    const node = this.scene().nodes.find((n) => n.id === id);
-    return this.labelOf(id, node?.kindKey);
+    return this.labelOf(this.scene().nodes.find((n) => n.id === id) ?? { id });
   }
 }
 

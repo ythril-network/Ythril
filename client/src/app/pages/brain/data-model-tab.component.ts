@@ -31,14 +31,14 @@ import { pageTranslator } from '../../core/page-translator';
 import { httpErrorReason } from '../../core/http-error';
 import type { ErModel } from '../../core/er-model.types';
 import { isSearching } from '../../core/graph-cloud/search';
-import { RECORD_KINDS, kindWordKey } from '../../core/graph-cloud/record-kinds';
+import { RECORD_KINDS } from '../../core/graph-cloud/record-kinds';
 import { PluralText } from '../../core/plural-text.service';
 import { SearchWait } from '../../core/search-wait';
 import { isFindKey, isSearchKey, isTextField } from '../../core/text-field';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { VIEW_BAR, ViewBarSearchComponent, type PillIcon } from '../../shared/view-bar';
-import { recordKindOf, recordKindOfBox, shownScene, switchColourOf, switchWordKey } from './data-model/categories';
+import { boxLabelOf, recordKindOf, shownScene, switchColourOf, switchWordKey } from './data-model/categories';
 import { sceneModelOf, type SceneNode } from './data-model/er-scene-model';
 import { findInScene } from './data-model/scene-search';
 import { INITIAL_VIEW, viewStep, type ViewCtx, type ViewEvent, type ViewState } from './data-model/view-state';
@@ -521,10 +521,7 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   }
 
   /** A box's name as the search reads it: a type by its name, a kind by its word in the reader's language. */
-  private labelOf(n: SceneNode): string {
-    if (!n.kindKey) return n.id;
-    return this.say(kindWordKey(recordKindOfBox(n.kindKey)));
-  }
+  private labelOf(n: SceneNode): string { return boxLabelOf(n, this.say); }
 
   /** The window changed: the height again, and the scene frames itself in it at the next frame, once however many resize events came. */
   @HostListener('window:resize')
