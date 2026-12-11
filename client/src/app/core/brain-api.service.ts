@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable, forkJoin, of } from 'rxjs';
+import { Observable, forkJoin, of, throwError } from 'rxjs';
 import { map, switchMap } from 'rxjs/operators';
 import { readEveryPage } from './read-every-page';
 import { SPILL_PAGE_MAX, type SpillPage, type WholeSpill } from './read-spill';
@@ -665,7 +665,9 @@ export class BrainApi {
    * refused here and never sent, since a URL resolves them as path steps and the request would reach another route.
    */
   getEntityTypeStats(spaceId: string, type: string): Observable<TypeStatsAnswer> {
-    void spaceId; void type;
-    throw new Error('not built: getEntityTypeStats');
+    if (type === '.' || type === '..') {
+      return throwError(() => new Error(`"${type}" is not a type name the statistics can be asked for`));
+    }
+    return this.http.get<TypeStatsAnswer>(`/api/spaces/${encodeURIComponent(spaceId)}/entity-types/${encodeURIComponent(type)}/stats`);
   }
 }
