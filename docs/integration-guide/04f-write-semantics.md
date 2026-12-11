@@ -433,7 +433,8 @@ not be queued is found by [`POST /api/spaces/:id/reembed`](06-spaces-api.md#re-e
 
 ### The period an edge holds for
 
-An edge can say when the relationship holds: `validFrom` and `validUntil`, on `POST` and `PATCH /api/brain/spaces/:spaceId/edges`, MCP
+An edge can say when the relationship holds: `validFrom` and `validUntil`, on `POST /api/brain/spaces/:spaceId/edges` and
+`PATCH /api/brain/spaces/:spaceId/edges/:id`, MCP
 `save_edge` and `update_edge`, `save_bulk` (top-level edges and edges inside an item) and the `edges` written with a record. Both are optional;
 an absent bound is open, so an edge with neither holds always, as every edge did before.
 
