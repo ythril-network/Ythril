@@ -298,7 +298,7 @@ backlink scans can see at all.
 |---|---|---|
 | fact | `PATCH .../facts/:id` | **no** (404) |
 | entity | `PATCH .../entities/:id` | no — but a collection POST with a matching `id` upserts |
-| edge | `PATCH .../edges/:id` | no — a collection POST upserts on `(from, to, label)` |
+| edge | `PATCH .../edges/:id` | no — a collection POST upserts on `(from, to, label)` and `validFrom` when set |
 | chrono | `PATCH .../chrono/:id` | **no** (404) — see below |
 
 **Removed in 3.0: `POST .../chrono/:id`** — send `PATCH .../chrono/:id` instead; the body is the same shape.
@@ -408,7 +408,7 @@ says it depends on an item of this request that was not written, carrying that r
 edge: the one that loses is decided again against what the winner wrote and refused with the ordinary `functional`
 violation, the one a write made afterwards gets, with nothing written. Only a writer that keeps losing, because
 the subject keeps changing under it, answers `409` as above. Writing the same edge twice is not a loss — both writers
-converge on the one edge.
+converge on the one edge. This holds for open-ended edges: only edges whose periods overlap count against each other, and the race guard sits on an edge with no `validUntil` only. Two concurrent writes of overlapping closed periods (each with a `validUntil`) are held by the write-time count alone, so both can land when each counted before the other stored; `validate-schema` reports the overlap afterwards.
 
 **An `inverseFunctional` label holds one edge per object, the same way.** `owns` with `inverseFunctional: true` lets a
 pet have one owner: a second `X owns Fluffy` (or a row stored under the inverse name, `Fluffy ownedBy X`) is refused in

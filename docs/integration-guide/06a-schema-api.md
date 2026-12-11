@@ -587,7 +587,7 @@ them alike (`structuredContent.warnings`, see [MCP](16-mcp.md#schema-warnings-an
 
 **An upsert onto an existing record is an update, and is validated the same way.** `POST .../entities`
 with an `id` that already exists merges into the stored record, so it is the merged form that is checked —
-you can set one property without restating the rest. For edges the identity is `(from, to, label)` with no
+you can set one property without restating the rest. For edges the identity is `(from, to, label)`, and `validFrom` when set, with no
 id involved at all, so **every** repeat `POST .../edges` merges. An upsert that lands on nothing is an
 insert, and there the payload *is* the record: required properties must be present.
 

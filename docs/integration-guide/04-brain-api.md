@@ -26,7 +26,7 @@ anything an agent writes is retried.
 
 | type | retried create | how |
 |---|---|---|
-| **edge** | **idempotent** | the natural key `(from, to, label)` — a retry lands on the same edge |
+| **edge** | **idempotent** | the natural key `(from, to, label)`, and `validFrom` when the edge has one — a retry lands on the same edge |
 | **fact** | **not idempotent** | see below; a blind retry can produce a second record |
 | **chrono** | **not idempotent** | same |
 | **entity** | **not idempotent** | same; reconcile by `name` if your space treats names as unique |
@@ -68,7 +68,7 @@ Two things follow from that:
   write waits on the embedder and fails if it is unreachable. That is the trade: an answerable "is this already
   here?" in exchange for a synchronous dependency. Pass `checkDuplicates: false` to opt out, and accept that a
   retry after an ambiguous failure may duplicate.
-- **For an edge, just retry.** `(from, to, label)` is the natural key and a second write converges.
+- **For an edge, just retry.** `(from, to, label)`, and `validFrom` when set, is the natural key and a second write converges.
 
 ### What happens on a genuine update
 

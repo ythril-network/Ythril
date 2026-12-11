@@ -416,7 +416,7 @@ rather than as an error.
 
 ### A duplicate relationship is reported, not an error
 
-An edge's identity is its `(from, to, label, fromKind, toKind)` — that combination is uniquely indexed — while an
+An edge's identity is its `(from, to, label, fromKind, toKind)` and its `validFrom` when set — that combination is uniquely indexed — while an
 older edge's `_id` may be random. So when two instances create the same relationship independently there is **one relationship under
 two ids**, and the receiver cannot store the second without breaking that index.
 
