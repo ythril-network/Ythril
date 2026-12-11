@@ -152,14 +152,14 @@ describe('the diagram layout imports nothing of the app', () => {
     assert.deepEqual(found, []);
   });
 
-  it("has an index.ts whose docblock says what the module answers and what it prevents, and exports the engine's four modules", () => {
+  it("has an index.ts whose docblock says what the module answers and what it prevents, and exports the engine's modules", () => {
     const index = tree.find((f) => f.file === `${FOLDER}/index.ts`);
     assert.ok(index, `${FOLDER}/index.ts is not tracked`);
     const doc = index.text.match(/^\/\*\*[\s\S]*?\*\//)?.[0] ?? '';
     assert.match(doc, /## What it answers/);
     assert.match(doc, /## What it prevents/);
     const reexports = [...stripComments(index.text).matchAll(/\bexport\s*\*\s*from\s*'([^']+)'/g)].map((m) => m[1]).sort();
-    assert.deepEqual(reexports, ['./focus-plane', './force-layout-3d', './orthogonal-router', './placement-3d']);
+    assert.deepEqual(reexports, ['./column-plane', './focus-plane', './force-layout-3d', './orthogonal-router', './placement-3d']);
   });
 });
 
