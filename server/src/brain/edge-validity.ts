@@ -21,7 +21,7 @@
  *
  * It imports only leaves (the instant reader and the refusal class), because the shape table and the sync schema leaf read it.
  */
-import { isoInstant } from '../util/iso-instant.js';
+import { isoInstant, endsPastLastYear } from '../util/iso-instant.js';
 import { RequestRefusal } from '../util/errors.js';
 
 /** The two fields of an edge's period, in the order a refusal names them. */
@@ -35,9 +35,20 @@ const READING: Readonly<Record<EdgePeriodField, 'start' | 'after'>> = { validFro
 export const PERIOD_FORMS_TEXT = 'an ISO 8601 instant: a year (2021), a month (2021-03), a day (2021-03-15) or a date-time with its offset '
   + '(2021-03-15T09:30:00+01:00), years 0000 to 9999';
 
+/**
+ * The refusal for an end written as a date in the last year (`"9999"`): it names the whole of that year, so it ends in year 10000, which has no
+ * stored form. `what` is the argument as the caller wrote it (`` `validUntil` ``, `` `validBetween` end ``).
+ */
+function lastYearEndError(what: string, value: unknown): string {
+  return `${what} (${String(value)}) names the whole of its period, so it ends after 9999, and no instant after 9999 can be stored: `
+    + 'leave the end out for a period with no end, or end it at an instant (9999-12-31T23:59:59.999Z)';
+}
+
 /** The refusal for one bound that names no instant, or `null` when it is one of the forms. */
 export function periodBoundError(field: EdgePeriodField, value: unknown): string | null {
-  return isoInstant(value, READING[field]) === null ? `\`${field}\` must be ${PERIOD_FORMS_TEXT}` : null;
+  if (isoInstant(value, READING[field]) !== null) return null;
+  if (READING[field] === 'after' && endsPastLastYear(value)) return lastYearEndError(`\`${field}\``, value);
+  return `\`${field}\` must be ${PERIOD_FORMS_TEXT}`;
 }
 
 /** The refusal for a period of two stored-form bounds that holds for no instant, naming both, or `null`. An absent bound is open. */
@@ -179,6 +190,7 @@ function namedMoment(args: Readonly<Record<string, unknown>>, prefix: string): V
   if (!Array.isArray(between) || between.length !== WINDOW_BOUNDS) return { error: shape };
   const from = isoInstant(between[0], 'start');
   const until = isoInstant(between[1], 'after');
+  if (from !== null && until === null && endsPastLastYear(between[1])) return { error: lastYearEndError(`\`${prefix}validBetween\` end`, between[1]) };
   if (from === null || until === null) return { error: shape };
   if (from >= until) {
     return { error: `\`${prefix}validBetween\` holds no instant: its start (${from}) must be before its end (${until}); the window is [from, until)` };

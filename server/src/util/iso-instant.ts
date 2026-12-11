@@ -60,6 +60,14 @@ function fixedWidth(millis: number): string | null {
 }
 
 /**
+ * Whether `text` is a form that reads as a start but not as an end: a date-only text in the last year (`"9999"`, `"9999-12"`, `"9999-12-31"`),
+ * whose first instant AFTER it is in year 10000 and has no stored form. A caller who sent one is told that, not that years to 9999 are accepted.
+ */
+export function endsPastLastYear(text: unknown): boolean {
+  return isoInstant(text, 'start') !== null && isoInstant(text, 'after') === null;
+}
+
+/**
  * The instant `text` names, as `YYYY-MM-DDTHH:mm:ss.sssZ`, or `null` when it is not one of the forms above (see the module docblock).
  * `reading`: how a date-only text is read, as its first instant (`'start'`) or as the first instant after it (`'after'`).
  */

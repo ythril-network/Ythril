@@ -23,7 +23,7 @@ import assert from 'node:assert/strict';
 import { matchesFilter } from '../_shared/filter-matcher.mjs';
 
 const { isoInstant } = await import('../../server/dist/util/iso-instant.js');
-const { normalisedPeriod, periodOrderError, periodBoundError, validityPredicate } = await import('../../server/dist/brain/edge-validity.js');
+const { normalisedPeriod, periodOrderError, periodBoundError, validityPredicate, walkValidity } = await import('../../server/dist/brain/edge-validity.js');
 const { shapeError } = await import('../../server/dist/brain/write-shape.js');
 const { INCOMING_SCHEMA_OF } = await import('../../server/dist/sync/incoming-schemas.js');
 const { docLeaf } = await import('../../server/dist/brain/merkle.js');
@@ -137,6 +137,42 @@ describe('an edge period is normalised and refused by edge-validity.ts (Q-877)',
       { validFrom: '2023-01-01T00:00:00.000Z', validUntil: '2024-01-01T00:00:00.000Z' });
     assert.equal(periodOrderError('2023-01-01T00:00:00.000Z', undefined), null);
     assert.match(periodOrderError('2023-01-01T00:00:00.000Z', '2023-01-01T00:00:00.000Z'), /`validFrom`.*`validUntil`/s);
+  });
+});
+
+describe('an end in the last year is refused in words that are true (Q-877)', () => {
+  // A date-only end names the whole of its year, month or day and is stored as the first instant AFTER it: for 9999 that is year 10000, which the
+  // stored form cannot hold. The refusal used to say years 0000 to 9999 are accepted, to a caller who had sent one of them.
+  const LAST_YEAR_ENDS = ['9999', '9999-12', '9999-12-31'];
+
+  for (const text of LAST_YEAR_ENDS) {
+    it(`validUntil ${JSON.stringify(text)} is refused naming the field and the reason, not as a year out of range`, () => {
+      const said = periodBoundError('validUntil', text);
+      assert.ok(said !== null, `${text} as an end was accepted`);
+      assert.ok(said.includes('`validUntil`') && said.includes(text), said);
+      assert.doesNotMatch(said, /0000 to 9999/, `the refusal tells a caller who sent ${text} that years to 9999 are accepted: ${said}`);
+      assert.match(said, /after 9999|past 9999|after the year 9999/, `the refusal does not say why: ${said}`);
+      assert.throws(() => normalisedPeriod({ validUntil: text }), (err) => err instanceof RequestRefusal && err.message === said);
+      assert.match(shapeError('edge', { validUntil: text }), /after 9999|past 9999|after the year 9999/);
+    });
+
+    it(`validFrom ${JSON.stringify(text)} is accepted, and an end in that year as a date-time is too`, () => {
+      assert.equal(periodBoundError('validFrom', text), null);
+    });
+  }
+
+  it('a window ending in the last year is refused with the same reason, and an instant in it is not', () => {
+    const said = walkValidity({ validBetween: ['2024', '9999'] });
+    assert.ok('error' in said && !/0000 to 9999/.test(said.error), JSON.stringify(said));
+    assert.match(said.error, /after 9999|past 9999|after the year 9999/);
+    assert.equal(periodBoundError('validUntil', '9999-12-31T23:59:59.999Z'), null);
+    assert.deepEqual(walkValidity({ validBetween: ['2024', '9999-12-31T23:59:59.999Z'] }),
+      { at: { between: ['2024-01-01T00:00:00.000Z', '9999-12-31T23:59:59.999Z'] } });
+  });
+
+  it('a bound that is no instant at all still says which years are accepted', () => {
+    assert.match(periodBoundError('validUntil', 'soon'), /years 0000 to 9999/);
+    assert.match(periodBoundError('validFrom', '10000'), /years 0000 to 9999/);
   });
 });
 
