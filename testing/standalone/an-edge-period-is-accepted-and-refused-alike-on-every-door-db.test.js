@@ -229,4 +229,39 @@ describe('an edge period is accepted and refused alike on every door (Q-877)', {
     }
     assert.deepEqual(failures, [], 'save_bulk stores and refuses an edge period as save_edge does, top-level and inline');
   });
+
+  it('a period that holds no instant is refused quoting the texts sent and how a date-only end is read, on every writer and door (Q-878)', async () => {
+    // `validFrom: "2025", validUntil: "2024"`: the end is read as the first instant after it, 2025-01-01, the same as the start, so the refusal used to
+    // print two equal instants to a caller who wrote two different years. The read path (`validBetween`) already quotes what was sent.
+    const quotes = (which, a, sent, why) => {
+      if (!a.refused) return `${which}: ${why}: expected a refusal, got ${a.status}: ${a.text.slice(0, 200)}`;
+      const lost = sent.filter(t => !a.text.includes(JSON.stringify(t)) && !a.text.includes(`\\"${t}\\"`));
+      if (lost.length > 0) return `${which}: ${why}: the refusal does not quote the text sent ${lost.join(', ')}: ${a.text.slice(0, 300)}`;
+      if (!/first instant after/.test(a.text)) return `${which}: ${why}: the refusal does not say how a date-only end is read: ${a.text.slice(0, 300)}`;
+      return null;
+    };
+    const failures = [];
+    for (const which of DOORS) {
+      const create_ = await ask(which, await create({ ...(await ends()), label: label(), validFrom: '2025', validUntil: '2024' }));
+      failures.push(quotes(which, create_, ['2025', '2024'], 'create'));
+      const to = await seed('entity');
+      const inlineBody = { name: uniq('Ada'), type: 'person', edges: [{ to, label: label(), validFrom: '2025', validUntil: '2024' }] };
+      const inline = await ask(which, {
+        rest: { method: 'POST', url: `/api/brain/spaces/${S}/entities`, body: JSON.stringify(inlineBody) },
+        tool: { name: 'save_entity', args: { space: S, ...inlineBody } },
+      });
+      failures.push(quotes(which, inline, ['2025', '2024'], 'inline'));
+      // One bound stored, one sent: the sent text is quoted.
+      const e = { ...(await ends()), label: label() };
+      const first = await ask(which, await create({ ...e, validFrom: '2022' }));
+      if (first.refused) { failures.push(`${which}: the first write was refused: ${first.text.slice(0, 200)}`); continue; }
+      failures.push(quotes(which, await ask(which, await create({ ...e, validUntil: '2021' })), ['2021'], 'converge'));
+      const id = await seed('edge');
+      const set = await ask(which, patch(id, { validFrom: '2022' }));
+      if (set.refused) { failures.push(`${which}: setting validFrom was refused: ${set.text.slice(0, 200)}`); continue; }
+      failures.push(quotes(which, await ask(which, patch(id, { validUntil: '2021' })), ['2021'], 'update'));
+      failures.push(quotes(which, await ask(which, patch(id, { validFrom: '2030', validUntil: '2029' })), ['2030', '2029'], 'update both'));
+    }
+    assert.deepEqual(failures.filter(Boolean), [], 'every writer refuses a reversed period quoting what the caller sent');
+  });
 });
