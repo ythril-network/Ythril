@@ -56,6 +56,17 @@
   "overrides": {
     "protobufjs": "^7.5.5"
   },
+  "allowScripts": {
+    "@parcel/watcher": true,
+    "bcrypt": true,
+    "esbuild": true,
+    "fsevents": true,
+    "lmdb": true,
+    "msgpackr-extract": true,
+    "onnxruntime-node": true,
+    "protobufjs": true,
+    "sharp": true
+  },
   "devDependencies": {
     "@rdfjs/dataset": "^2.0.3",
     "jsonld": "^9.0.0",

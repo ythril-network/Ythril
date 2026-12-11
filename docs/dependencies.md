@@ -48,6 +48,28 @@ the browser bundle all the same.
 NOTICE. `devDependencies` are deliberately out of scope: they are build-time only and are not
 redistributed, so listing them would make NOTICE less accurate, not more.
 
+### Install scripts: which packages may run one
+
+npm 11 runs the install scripts of dependencies but warns that they are "not yet covered by `allowScripts`"; the next major does not run a script
+that is not allowed. The root `package.json` therefore lists, in `allowScripts`, every package of the lockfile that has an install script, by
+name and with `true` (a name, not `name@version`, so a bumped dependency keeps its script; `npm install-scripts ls` lists what is not covered).
+Every one of them fetches or builds a binary and writes it in place, which is the reason it is allowed:
+
+| Package | Script | Why it runs | Where it matters |
+| --- | --- | --- | --- |
+| `bcrypt` | `node-gyp-build` | puts the compiled password-hash addon in place | the image: a login fails at run time without it |
+| `sharp` | `node install/check.js \|\| npm run build` | checks the prebuilt libvips binding, builds it when it is missing | the image: image processing |
+| `onnxruntime-node` | `node ./script/install` | puts the native runtime in place (`ONNXRUNTIME_NODE_INSTALL_CUDA=skip` keeps it off the GPU download) | the image: the bundled embedder |
+| `protobufjs` | `node scripts/postinstall` | its own post-install step, which it runs today | the image |
+| `esbuild` | `node install.js` | verifies the platform binary the client build runs | the client build |
+| `lmdb`, `msgpackr-extract` | `node-gyp-build-optional-packages` | place the platform binary the client build's cache uses | the client build |
+| `@parcel/watcher` | `node scripts/build-from-source.js` | builds the file-watcher binding when no prebuilt one fits | the client build |
+| `fsevents` | its own install script | the macOS file-watcher binding; the lockfile lists it, a Linux install never fetches it | development on macOS only |
+
+`testing/standalone/every-package-with-an-install-script-is-decided.test.js` reads the lockfile and fails for a package with an install script that
+is not named in `allowScripts`, and for a name there that no longer has one. The production image was built at q961 fix r7a and `bcrypt`, `sharp`
+and `onnxruntime-node` were each loaded in it with one `node -e`.
+
 ### The schema-rule engine and what it ships
 
 Custom schema rules (F-46) are evaluated by `@bufbuild/cel`, a CEL evaluator, pinned to an **exact** version

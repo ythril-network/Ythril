@@ -40,7 +40,7 @@ let sp;
 
 const state = () => rawCollection(sp.d, `${S}_rdf_state`);
 const modules = async () => ({
-  stream: await import('../../server/dist/rdf/triple-index/commit-stream.js'),
+  time: await import('../../server/dist/rdf/triple-index/cluster-time.js'),
   open: await import('../../server/dist/rdf/triple-index/open-writes.js'),
   follow: await import('../../server/dist/rdf/triple-index/follow.js'),
 });
@@ -49,9 +49,9 @@ const markerCount = () => state().countDocuments({ _id: { $regex: '^open:' } });
 
 /** `n` markers whose spans stand between `from` and `from + 2`, all ended (`open`: the last one is not). */
 async function plantMarkers(n, from, { open = false } = {}) {
-  const { stream } = await modules();
+  const { time } = await modules();
   const docs = Array.from({ length: n }, (_, i) => ({
-    _id: `open:flood-${i}`, ts: stream.timestampOf(from + 1n), ...(open && i === n - 1 ? {} : { ended: stream.timestampOf(from + 2n) }),
+    _id: `open:flood-${i}`, ts: time.timestampOf(from + 1n), ...(open && i === n - 1 ? {} : { ended: time.timestampOf(from + 2n) }),
   }));
   await state().insertMany(docs);
 }
@@ -62,8 +62,8 @@ describe('a flood of ended write markers does not hold the index back', { skip }
   beforeEach(async () => { await followUntilReady(sp.d, S); await clearMarkers(); });
 
   it('(1) more ended markers than one read takes cut nothing: the run may end at the time it asked for', async () => {
-    const { stream, open } = await modules();
-    const applied = stream.timeOf((await state().findOne({ _id: 'state' })).appliedTs);
+    const { time, open } = await modules();
+    const applied = time.timeOf((await state().findOne({ _id: 'state' })).appliedTs);
     await plantMarkers((open.MARKER_PAGE ?? open.MARKERS_MAX) + 100, applied);
     const upTo = applied + 10n;
     const { at, cutBy } = await open.timeWithNoWriteOpen(S, upTo, applied);
@@ -72,12 +72,12 @@ describe('a flood of ended write markers does not hold the index back', { skip }
   });
 
   it('(2) a record written after the flood is in the index after one run, and the next run removes the flood', async () => {
-    const { stream, open, follow } = await modules();
-    const applied = stream.timeOf((await state().findOne({ _id: 'state' })).appliedTs);
+    const { time, open, follow } = await modules();
+    const applied = time.timeOf((await state().findOne({ _id: 'state' })).appliedTs);
     await plantMarkers((open.MARKER_PAGE ?? open.MARKERS_MAX) + 100, applied);
     await landAll(sp.d, S, [['entities', entityDoc(S, 'r6-flood-after', 'R6 flood after', 'product', { productPropertyTextual1: 'r6flood' })]]);
     await follow.followTripleIndexNow(S);
-    const after = stream.timeOf((await state().findOne({ _id: 'state' })).appliedTs);
+    const after = time.timeOf((await state().findOne({ _id: 'state' })).appliedTs);
     assert.ok(after > applied + 2n, `the applied time moved past the flood's ends (${applied} -> ${after})`);
     assert.equal(await sp.d.col(`${S}_rdf_records`).countDocuments({ _id: 'entity:r6-flood-after' }), 1, 'the index holds the record written after the flood');
     await follow.followTripleIndexNow(S);
@@ -85,8 +85,8 @@ describe('a flood of ended write markers does not hold the index back', { skip }
   });
 
   it('(3) control: an open marker among the flood holds the run back', async () => {
-    const { stream, open } = await modules();
-    const applied = stream.timeOf((await state().findOne({ _id: 'state' })).appliedTs);
+    const { time, open } = await modules();
+    const applied = time.timeOf((await state().findOne({ _id: 'state' })).appliedTs);
     await plantMarkers((open.MARKER_PAGE ?? open.MARKERS_MAX) + 100, applied, { open: true });
     const { at } = await open.timeWithNoWriteOpen(S, applied + 10n, applied);
     assert.equal(at, applied, 'the run ends at the applied time: the open marker\'s span holds every time above it');

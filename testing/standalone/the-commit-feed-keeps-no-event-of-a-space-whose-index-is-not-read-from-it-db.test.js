@@ -35,6 +35,7 @@ let sp;
 let was = null;
 
 const commitStreamModule = () => import('../../server/dist/rdf/triple-index/commit-stream.js');
+const clusterTimeModule = () => import('../../server/dist/rdf/triple-index/cluster-time.js');
 const factDoc = (space, id) => ({ _id: id, spaceId: space, seq: 1, fact: `S15 fix feed ${id}`, tags: [], entityIds: [], createdAt: '2026-03-04T05:06:07.000Z', updatedAt: '2026-03-04T05:06:07.000Z',
   author: { instanceId: 'tix-author', instanceLabel: 'Tix' } });
 let written = 0;
@@ -78,7 +79,8 @@ describe('the commit feed keeps no event of a space whose index is not read from
   });
 
   it('(4) a lease another process holds, the applied time moved past the write by that process: the feed drops what it applied', async () => {
-    const { commitStream, clusterTimeNow, timestampOf } = await commitStreamModule();
+    const { commitStream, clusterTimeNow } = await commitStreamModule();
+    const { timestampOf } = await clusterTimeModule();
     was = await sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
     await holdLease(sp.d, S);
     await rawCollection(sp.d, `${S}_facts`).insertOne(factDoc(S, `s15fix-feed-${++written}`));
