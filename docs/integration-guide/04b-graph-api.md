@@ -870,8 +870,6 @@ a schema edit shows at once. A read is therefore cheap however large the space i
 }
 ```
 
-`totals` and the per-type `count`s leave out fork rows (the unchosen versions of a record), so each record counts once; `stats` in `space_meta` counts every stored row, fork rows included, so its `entities` can be larger than `totals.entities`.
-
 **Both sources, because they disagree and the disagreement is the point.** Three cases, and a caller should
 handle all three:
 
@@ -892,7 +890,7 @@ Notes:
 - **`danglingByKind`** splits it by the kind of the end that is gone (`entity`, `fact`, `chrono`, `file`, or an unknown stored kind under its own name), counting an edge with both ends gone once, under its `from` end; only kinds with a count appear.
 - **`truncated`** is `null` or `{ scan, limit }`. Both reads are capped, and a capped read says so rather
   than presenting a partial diagram as complete. `totals` is measured **before** the cap, so you can see
-  what share of the space the model covers.
+  what share of the space the model covers. `totals` and the per-type `count`s leave out fork rows (unchosen versions of a record), so each record counts once; `stats` in `space_meta` counts every stored row, fork rows included.
 - **An entity with no `type` is bucketed as `(untyped)`** rather than dropped, so the per-type counts add up.
 - **`properties` lists what the schema declares**, not what records happen to carry. An undeclared type
   reports `[]` — the model does not infer a schema from data it has not been asked to validate.
