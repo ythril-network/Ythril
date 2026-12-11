@@ -34,7 +34,9 @@
  * ## Running it
  *
  * 1. Boot a scratch instance built from the checkout under test, never the owner's own (`/verify` describes one). The bench refuses a base that
- *    is not loopback, and port 3210, unless BENCH_ALLOW_INSTANCE names that exact base.
+ *    is not loopback, and port 3210, unless BENCH_ALLOW_INSTANCE names that exact base. Give its store no CPU cap, as production has none: the
+ *    test stack holds its Mongo to one CPU (`YTHRIL_TEST_MONGO_CPUS`, default 1.0), and on one CPU a cached open's 304 beside the page's
+ *    /stats calls took 95-138 ms against 30 ms on four (bundle-452). Set `YTHRIL_TEST_MONGO_CPUS` when the store is a test-stack one.
  * 2. `npm run build:client` first, so the server serves the bundle under test.
  * 3. Put an admin token in a file outside the checkout and name it in BENCH_TOKEN_FILE.
  * 4. `BENCH_BASE=http://127.0.0.1:3270 BENCH_TOKEN_FILE=<file> BENCH_PROFILE_ROOT=<a scratch folder> node testing/graph-cloud-bench.mjs`
