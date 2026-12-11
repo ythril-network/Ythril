@@ -27,6 +27,7 @@ import { connectionRefusalAnswer, writeWarningFields, type UpdateValidation } fr
 import { parseRecordSuppression } from '../../brain/suppress-embeddings.js';
 import { parseRecordSuperseded } from '../../brain/record-flag.js';
 import { sendReadFailure } from './_read-failure.js';
+import { storedEdgeType } from '../../brain/edge-type.js';
 
 export const edgesRouter = Router();
 
@@ -138,7 +139,7 @@ edgesRouter.post('/spaces/:spaceId/edges', globalRateLimit, requireSpaceAuth, de
     if (!susCreate.ok) { res.status(400).json({ error: susCreate.error }); return; }
     const createSuperseded = susCreate.value;
     edge = await upsertEdge(
-      spaceId, from.trim(), to.trim(), label.trim(), weight, type?.trim(),
+      spaceId, from.trim(), to.trim(), label.trim(), weight, type,
       typeof description === 'string' ? description : undefined, safeProps, safeTags,
       webhookToken(req), ttlDaysFromBody(req.body),
       {
@@ -229,7 +230,7 @@ edgesRouter.patch('/spaces/:spaceId/edges/:id', globalRateLimit, requireSpaceAut
   }
   if (type !== undefined) {
     if (typeof type !== 'string') { res.status(400).json({ error: '`type` must be a string' }); return; }
-    updates.type = type.trim();
+    updates.type = storedEdgeType(type);
   }
   // Correcting the kind of an endpoint, with the same refusal text and the same allowed set as the create
   // door — a `400` on one door and a silent default on the other makes the behaviour depend on which client

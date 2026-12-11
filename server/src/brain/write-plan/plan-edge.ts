@@ -53,6 +53,7 @@ import { convergeResult, finishInsert, foldRemovals, vectorBeforeWrite, type Fol
 import { labelReadingsFor } from '../../spaces/schema-closure-memo.js';
 import { endTypesAsDeclared, type LabelReadings } from '@ythril-network/schema/internal';
 import { declaredEdge, convergedEdge, convergedInBody, tripletOf, tripletsToRead, type Declared, type NormalisedFrom } from './edge-declared-form.js';
+import { storedEdgeType } from '../edge-type.js';
 
 export interface EdgeInput {
   from: string;
@@ -657,7 +658,9 @@ function edgeTrust(spaceId: string, trust: PlanTrust | undefined): PlanTrust | u
 }
 
 /** `trust`: the plan schema a trusted in-process caller hands the planner, never a request (`trust.ts`). */
-export async function planEdge(spaceId: string, sent: EdgeInput, view: ReadSet, trust?: PlanTrust): Promise<EdgePlanned> {
+export async function planEdge(spaceId: string, given: EdgeInput, view: ReadSet, trust?: PlanTrust): Promise<EdgePlanned> {
+  // Q-576: the type as stored, whichever door sent it.
+  const sent: EdgeInput = given.type === undefined ? given : { ...given, type: storedEdgeType(given.type) };
   // The meta and the schema stamp in ONE read (Q-736): the refusal judges with it, and the guard and the stamp below come from it.
   const trusted = edgeTrust(spaceId, trust);
   const write = readMetaForWrite(spaceId, trusted?.planMeta);
