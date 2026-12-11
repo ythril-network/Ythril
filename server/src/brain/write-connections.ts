@@ -636,7 +636,10 @@ export async function applyConnections(
     for (const [i, e] of asked.edges.entries()) {
       const stored = await upsertEdge(
         spaceId, e.from, e.to, e.label, e.weight, e.type, e.description, e.properties, e.tags,
-        actor, undefined, { ...e.opts, onValidation: check => { warnings.push(...inlineEdgeWarnings(i, check)); },
+        // The period (Q-877) rides the options, as `upsertEdge` takes it: the positional fields above have no place for it, and dropping it here
+        // stored an inline edge with no period while the refusal had judged it with one.
+        actor, undefined, { ...e.opts, ...(e.validFrom !== undefined ? { validFrom: e.validFrom } : {}), ...(e.validUntil !== undefined ? { validUntil: e.validUntil } : {}),
+          onValidation: check => { warnings.push(...inlineEdgeWarnings(i, check)); },
           onNormalised: normalisedFrom => { normalised.push({ edge: i, normalisedFrom }); } },
       );
       landed.push(stored._id);
