@@ -33,7 +33,7 @@ const LOOKAROUND = /^\?(=|!|<=|<!)/;
 
 /**
  * Whether a pattern that compiles can take exponential time: a quantified group, a backreference, a lookaround, or more than
- * `MOST_VARYING` quantifiers that let a run vary in length (`.?` thirty times, or `.{0,30}` twelve times, then a failing `!`, cost as much as
+ * `MOST_VARYING` quantifiers that let a run vary in length (`.?` thirty times, or a ranged `.` twelve times, then a failing `!`, cost as much as
  * `.*` does). Escapes and character classes are read as literals, so `\(a+\)+` is one varying run.
  */
 function isUnsafe(p: string): boolean {
