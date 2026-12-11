@@ -688,10 +688,12 @@ export interface RecallResponse extends RecallGraphReport, SpillReport {
   /** Present only when `traverse > 0` was asked for. */
   traverseDepth?: number;
   /**
-   * The walk as applied, with the moment it read (Q-878): `asOf` is the instant, the one sent or now when none was, to send back as
-   * `traverse.asOf` for the next page; `validBetween` replaces it when a window was sent. Present only with `traverse > 0`.
+   * The moment the expansion read (Q-878): the instant, the one sent or now when none was, to send back as `traverse.asOf` for the next
+   * page. Present only with `traverse > 0`; absent under `validity: 'any'` and when a window was sent (`traverseValidBetween`).
    */
-  traverse?: number | { depth: number; asOf?: string; validBetween?: [string, string]; validity?: 'any'; [applied: string]: unknown };
+  traverseAsOf?: string;
+  /** The window the expansion read, its end read as an end (Q-878), when one was sent. Present only with `traverse > 0`. */
+  traverseValidBetween?: [string, string];
   /** How many traversed nodes the `_graph` trees hold in total. Present only with `traverse > 0`. */
   /**
    * Present only when something degraded: a timeout, a rerank that was skipped or did not answer, a filtered answer

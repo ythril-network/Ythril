@@ -354,7 +354,7 @@ off the match that reached it:
   ],
   "count": 1,
   "traverseDepth": 1,
-  "traverse": { "depth": 1, "asOf": "2026-12-11T09:30:00.000Z" },
+  "traverseAsOf": "2026-12-11T09:30:00.000Z",
   "graphNodes": 1
 }
 ```
@@ -362,7 +362,7 @@ off the match that reached it:
 | field | meaning |
 |---|---|
 | `count` | the number of **matches** — what `topK` bounds |
-| `traverse` | the walk as it was applied. `asOf` is the instant it read: the one you sent, or, when you sent none, **now** (the moment of the call), so the page you ask for next (`skip`) can send it back as `traverse.asOf` and read the same edges. A `validBetween` you sent is echoed in its stored form instead, and `validity: "any"` reads no moment. See [graph-augmented recall](04h-graph-augmented-recall.md) |
+| `traverseAsOf` | the instant the expansion read: the one you sent, or, when you sent none, **now** (the moment of the call), so the page you ask for next (`skip`) can send it back as `traverse.asOf` and read the same edges. A `validBetween` you sent is answered as `traverseValidBetween` in its stored form instead, and `validity: "any"` reads no moment. See [graph-augmented recall](04h-graph-augmented-recall.md) |
 | `graphNodes` | how many traversed nodes the trees hold in total |
 | `edges` | **every** edge joining this node to the one it is nested under, as whole documents including `description` and `tags` — but **without `from`/`to`**, which the entry already states. Each carries `direction`: `outbound`, `inbound` or `self`. One for an ordinary hop; more when two records are joined by more than one relationship, and on a node that loops back to itself |
 | `node` | the reached record |
@@ -804,8 +804,8 @@ Given an existing entry's `_id`, find other entries with high vector similarity.
   reason you do not know as "degraded". A `similar` is not a recall, so it does not move `ythril_recall_degraded_total`
 
 **With `traverse > 0`** the response carries the same graph-augmented shape `recall` uses: each match gains a `_graph`
-array of `{edges, node, paths}`, nested nodes carry their own `_graph`, and the envelope adds `traverseDepth`, `traverse`
-(the walk as applied, with the `asOf` it read, as on `recall`) and `graphNodes`. `count` stays the number of matches. The traversed nodes are capped at
+array of `{edges, node, paths}`, nested nodes carry their own `_graph`, and the envelope adds `traverseDepth`, `traverseAsOf`
+(the instant the walk read, as on `recall`) and `graphNodes`. `count` stays the number of matches. The traversed nodes are capped at
 `min(topK × (traverse + 1) × 4, 5000)` minus the matches — the formula shapes a normal answer, and the
 absolute figure is what keeps an uncapped `topK` from turning a walk into an unbounded query. It is the same builder behind both endpoints and both doors — see
 [Graph-Augmented Recall](04h-graph-augmented-recall.md#graph-augmented-recall-traverse-parameter) for the field-by-field table.
@@ -827,7 +827,7 @@ absolute figure is what keeps an uncapped `topK` from turning a walk into an unb
   ],
   "count": 1,
   "traverseDepth": 1,
-  "traverse": { "depth": 1, "asOf": "2026-12-11T09:30:00.000Z" },
+  "traverseAsOf": "2026-12-11T09:30:00.000Z",
   "graphNodes": 1
 }
 ```

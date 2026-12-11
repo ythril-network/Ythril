@@ -204,24 +204,33 @@ export function parseTraverseOption(raw: unknown, maxDepth: number): TraversePar
 /**
  * What to echo back on the response, so a caller can see what the server actually did.
  *
- * A walk that read nothing but the depth echoes as a number; a narrowing, or the moment it read (Q-878), echoes
- * as an object, because a response that reported a bare number would hide the narrowing that was applied and
- * the instant a walk with no named moment read at.
+ * The number form echoes as a number and the object form as an object: a response that always reported the
+ * expanded shape would make every existing caller's assertion fail for no behavioural reason, and one that
+ * always reported a number would hide the narrowing that was applied. The moment the walk read is not part of
+ * this shape: it answers in sibling keys ({@link traverseMomentRead}), so `traverse: 2` still echoes as 2.
  */
 export function echoTraverse(opt: TraverseOption): number | TraverseOption {
   // Every narrowing key, not a hand-kept pair. When the three link flags were added, a list naming only
   // `edgeLabels` and `direction` would have echoed `traverse: 2` for a call that also asked for chrono —
   // reporting a walk the server did not do, which is the one thing this echo exists to prevent.
   const narrowed = TRAVERSE_OPTION_FIELDS.some(k => k !== 'depth' && opt[k] !== undefined);
-  // `at` is what the server read, so it is echoed as the argument that asks it again, the default moment (now, D-85) included: a walk that named
-  // none read at an instant the caller cannot otherwise learn, and a page asked later would read at another. A call that read a moment is an
-  // object; a bare depth that read none (a walk of nothing) echoes as the number.
+  // `at` is what the server read (the asked fields say it); the default moment is not echoed here, so `traverse: 2` still echoes as 2.
   const asked: TraverseOption = { ...opt };
   delete asked.at;
-  delete asked.asOf;
-  delete asked.validBetween;
+  return narrowed ? asked : opt.depth;
+}
+
+/**
+ * The moment an expansion read, as the sibling keys of the answer's `traverse`: `traverseAsOf` (the instant, the one sent or now when none was)
+ * or `traverseValidBetween` (a window, in the stored form), and no key when it read no moment (`validity: "any"`, or a walk of nothing). A walk
+ * that names no moment reads as of now, so a page asked later (`skip`) is a new call at a later now unless the caller can send this back as
+ * `traverse.asOf`. Beside `traverse`, not inside it, so the number form of `traverse` keeps its shape.
+ */
+export function traverseMomentRead(opt: TraverseOption): { traverseAsOf: string } | { traverseValidBetween: [string, string] } | Record<string, never> {
   const read = momentRead(opt.at);
-  return narrowed || Object.keys(read).length > 0 ? { ...asked, ...read } : opt.depth;
+  if ('asOf' in read) return { traverseAsOf: read.asOf };
+  if ('validBetween' in read) return { traverseValidBetween: read.validBetween };
+  return {};
 }
 
 /**
