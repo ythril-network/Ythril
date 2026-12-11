@@ -375,6 +375,9 @@ export class ForkRefusal extends Error {
   }
 }
 
+/** The status a fork resolve answers when what it was asked to keep conflicts with what is stored. */
+const CONFLICT = 409;
+
 const KIND_ENUM = z.enum(FORK_KIND_NAMES as unknown as [ForkKind, ...ForkKind[]]);
 const VERSION = z.number().int().min(0).max(MAX_SYNC_SEQ);
 
@@ -769,7 +772,7 @@ export async function resolveFork(spaceId: string, raw: Readonly<Record<string, 
     .catch((err: unknown) => {
       if (err instanceof SchemaViolationError) throw new ForkRefusal(422, err.check.message);
       // A keep that opens the period stamps the cardinality guards, which another open-ended edge at the subject may hold (Q-879).
-      if (kind === 'edge' && isDuplicateKey(err)) throw new ForkRefusal(409, `Keeping edge fork '${peerText(forkId)}' would open the period of '${peerText(parentId)}' while another open-ended edge holds its subject; delete the fork instead`);
+      if (kind === 'edge' && isDuplicateKey(err)) throw new ForkRefusal(CONFLICT, `Keeping edge fork '${peerText(forkId)}' would open the period of '${peerText(parentId)}' while another open-ended edge holds its subject; delete the fork instead`);
       throw err;
     });
   if (!written) throw new ForkRefusal(409, `the parent '${peerText(parentId)}' of ${word.toLowerCase()} fork '${peerText(forkId)}' changed while it was being resolved; list again`);

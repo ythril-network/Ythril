@@ -69,6 +69,10 @@ import type { UnknownFieldRow } from '../contract/unknown-field-rows.js';
 import { consumeHeavyToolCall } from '../rate-limit/heavy-tool.js';
 import { auditedToolCall, type ToolAuditFacts } from './tool-call-audit.js';
 import { toolCallsTotal, toolFailuresTotal } from '../metrics/registry.js';
+
+/** The status of a write held until a rebuild ends (`EdgeIdentityBuilding`), as the REST senders answer it. */
+const UNAVAILABLE = 503;
+
 /** Who is calling, for the rung checks and the audit trail. Snapshotted by the door at its own edge. */
 export interface ToolCaller {
   rights?: TokenRights;
@@ -487,14 +491,14 @@ async function dispatchTool(req: ToolCallRequest, admitted: (() => void)[], fact
         ...(building.retryAfterSeconds !== undefined ? { retryAfterSeconds: building.retryAfterSeconds } : {}),
       };
     }
-    // An edge write held for a space still rebuilding its edge identity index (Q-879): the REST door's 503 and body (`sendEdgeIdentityBuilding`), retryable.
-    if (err instanceof EdgeIdentityBuilding) {
-      return { result: { ...toolErrorResult(message), structuredContent: { ...edgeIdentityBuildingBody(err) } }, status: 503, callSpace };
-    }
     // A relabel onto an identity another edge holds: the REST route's 409 and body (`edgeIdentityTakenAnswer`).
     const identityTaken = edgeIdentityTakenAnswer(err);
     if (identityTaken) {
       return { result: { ...toolErrorResult(message), structuredContent: { ...identityTaken.body } }, status: identityTaken.status, callSpace };
+    }
+    // An edge write held for a space still rebuilding its edge identity index (Q-879): the REST door's 503 and body (`sendEdgeIdentityBuilding`), retryable.
+    if (err instanceof EdgeIdentityBuilding) {
+      return { result: { ...toolErrorResult(message), structuredContent: { ...edgeIdentityBuildingBody(err) } }, status: UNAVAILABLE, callSpace };
     }
     /*
      * A file act's refusal or failure (the kinds `files/act-answers.ts` defines): the status and body every REST door answers

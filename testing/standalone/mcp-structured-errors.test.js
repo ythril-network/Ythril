@@ -107,7 +107,8 @@ describe('the refusal keeps its classification', () => {
       // a file-system failure its `file_system_fault` — and a plain `Error` refusal (a `400`) none, which the spread's own condition keeps.
       // `stampRefusal`: the refusals of a local write's stamp (bundle-81) — `record_version_at_ceiling` (409) and a clock or a position seed that will not let one be
       // taken (503) — answered by `writeRefusalAnswer` as the REST senders answer them, the body carried as the one the REST door sends.
-      assert.match(r, /toStructured\(|storeSideFailure|connectionsNotWritten|identityTaken|fileAct|spaceClosed|stampRefusal|caught\.status/,
+      // `edgeIdentityBuilding`: an edge write held for a space still rebuilding its edge identity index (Q-879), answered with the body the REST senders send.
+      assert.match(r, /toStructured\(|storeSideFailure|connectionsNotWritten|identityTaken|fileAct|spaceClosed|stampRefusal|caught\.status|edgeIdentityBuilding/,
         `a return carries structuredContent without a classification, so every unclassified error grows an `
         + `empty field: ${r.slice(0, 120)}`);
     }
