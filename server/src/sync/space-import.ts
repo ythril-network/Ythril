@@ -77,6 +77,7 @@ import { boundedRows } from '../brain/write-validation.js';
 import { watchArrivals, recordedOf, sayRecordedTally, newRecordedTally, tallyRecorded, type RecordedTally } from './arrival-recording.js';
 import { isNewerCopy } from './held-tombstone-rules.js';
 import { writeArrivals, arrivalId, arrivalRefusal, NAMED_IN_SUMMARY, type ArrivalOutcome } from './arrivals.js';
+import { withWriteRequest } from '../rdf/triple-index/write-request.js';
 import { PageStoppedError } from './page-stopped.js';
 import { REPLICATED_FAMILIES, RECORD_TYPE_OF } from './replicated-families.js';
 import { readPageTombstones } from './push-reads.js';
@@ -412,7 +413,8 @@ type ImportPages = AsyncIterable<readonly [BrainCollection, readonly unknown[]]>
 /** The import's driver: every page through {@link importPage}, then the one summary of the whole import. */
 async function importInto(spaceId: string, pages: ImportPages, opts: ImportOptions): Promise<ImportResult> {
   const acc = newImportAccumulator(spaceId);
-  for await (const [family, docs] of pages) await importPage(family, docs, acc, opts);
+  // Each page is a write request of the triple index (`rdf/triple-index/write-request.ts`): the import route's when it has one, its own otherwise.
+  for await (const [family, docs] of pages) await withWriteRequest(() => importPage(family, docs, acc, opts));
   const results = acc.results;
 
   // Said once for the restore, names and counts only. Never throws, so it cannot turn a restore that landed into one that failed.
