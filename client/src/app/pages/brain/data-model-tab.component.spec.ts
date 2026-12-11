@@ -865,6 +865,63 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
     expect([cardOf(el, 'Phase'), el.querySelector('.scene')].includes(landed as HTMLElement), `the focus fell to ${landed?.tagName ?? 'nothing'}`).toBe(true);
   });
 
+  describe('a pick from inside a panel that re-renders it keeps the focus in the page, not on the body', () => {
+    const inside = (el: HTMLElement, sel: string): boolean => !!el.querySelector(sel)?.contains(document.activeElement);
+
+    it('a type picked in the statistics panel\'s busiest list: the focus stays inside the panel', () => {
+      const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+      const name = el.querySelector<HTMLButtonElement>('.dm-left .sp-busiest button.sp-name');
+      expect(name, 'premise: the panel lists the busiest types').not.toBeNull();
+      name!.focus();
+      name!.click();
+      fixture.detectChanges();
+      expect(selected(el), 'premise: the pick selected a type').toHaveLength(1);
+      expect(name!.isConnected, 'premise: the pick took the focused button away').toBe(false);
+      expect(document.activeElement, 'the focus fell to the body').not.toBe(document.body);
+      expect(inside(el, '.dm-left'), 'the focus left the statistics panel').toBe(true);
+    });
+
+    it('an edge label picked in the statistics panel: the focus stays inside the panel', () => {
+      const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+      pick(fixture, el, yflowsErModel().relationships[0]!.from);
+      const label = el.querySelector<HTMLButtonElement>('.dm-left .sp-edges-out button.sp-name');
+      expect(label, 'premise: the type has a relationship out').not.toBeNull();
+      label!.focus();
+      label!.click();
+      fixture.detectChanges();
+      expect(el.querySelector('.dm-left .sp-pair'), 'premise: the line is selected').not.toBeNull();
+      expect(inside(el, '.dm-left'), 'the focus left the statistics panel').toBe(true);
+    });
+
+    it('a type picked from a line in the details panel: the focus stays inside the panel', () => {
+      const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+      el.querySelector<HTMLElement>('.world .trace[data-pair]:not(.self)')!.click();
+      fixture.detectChanges();
+      const name = el.querySelector<HTMLButtonElement>('.dm-right .dp-pair button.dp-name');
+      expect(name, 'premise: the details panel lists the line\'s relationships').not.toBeNull();
+      name!.focus();
+      name!.click();
+      fixture.detectChanges();
+      expect(el.querySelector('.dm-right .dp-pair'), 'premise: the pick left the line').toBeNull();
+      expect(inside(el, '.dm-right'), 'the focus left the details panel').toBe(true);
+    });
+
+    it('where the pick collapses the left panel to a rail, the focus goes to the new selection\'s box', () => {
+      windowOf(...NARROW);
+      const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+      el.querySelector<HTMLButtonElement>('.dm-left button.side-chevron')!.click();
+      fixture.detectChanges();
+      const name = el.querySelector<HTMLButtonElement>('.dm-left .sp-busiest button.sp-name');
+      expect(name, 'premise: the opened panel lists the busiest types').not.toBeNull();
+      const type = name!.textContent!.trim();
+      name!.focus();
+      name!.click();
+      fixture.detectChanges();
+      expect(el.querySelector('.dm-left.collapsed'), 'premise: the pick collapsed the left panel').not.toBeNull();
+      expect(document.activeElement, 'the focus is not on the picked type\'s box').toBe(cardOf(el, type));
+    });
+  });
+
   it('PageUp, PageDown and Home inside a panel do not move the camera, in the left panel and in the right', () => {
     const fixture = mount(), el = fixture.nativeElement as HTMLElement;
     const camera = (): string => `${world(el).dataset['turn']} ${world(el).dataset['tilt']} ${world(el).style.transform}`;

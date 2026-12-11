@@ -60,6 +60,14 @@ describe('the side panel shell (Q-1058)', () => {
     expect(body!.querySelector('.probe-body'), 'the body does not hold the projected content').not.toBeNull();
   });
 
+  it('names a body in aria-controls only while the body exists: collapsed, the chevron controls nothing', () => {
+    toggle();
+    expect(el.querySelector('.side-body'), 'premise: the body is gone').toBeNull();
+    expect(chevron().hasAttribute('aria-controls'), 'aria-controls names a body that is removed').toBe(false);
+    toggle();
+    expect(document.getElementById(chevron().getAttribute('aria-controls') ?? ''), 'open again, aria-controls names no body').not.toBeNull();
+  });
+
   it('collapsed, the body is gone and the rail shows the heading written vertically beside the chevron', () => {
     toggle();
     expect(el.querySelector('.side-body'), 'the body stays when collapsed').toBeNull();

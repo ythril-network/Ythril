@@ -2,8 +2,8 @@
  * The shell both side panels of the Data model tab stand in (bundle-431, Q-1058; design 3, 9.3, 9.5, 9.10): an `aside` labelled by its
  * heading, one chevron button that collapses it to a rail and opens it again, and the panel's own content projected as its body.
  *
- * - The chevron is the APG disclosure: `aria-expanded` says whether the body is open, `aria-controls` names the body; its label stays one
- *   label while it toggles.
+ * - The chevron is the APG disclosure: `aria-expanded` says whether the body is open, `aria-controls` names the body while there is one (collapsed,
+ *   the body is removed, so it names nothing); its label stays one label while it toggles.
  * - Collapsed, the body is gone and the rail shows the heading written vertically beside the chevron.
  * - Open, the body scrolls alone under a sticky heading (design 9.8); the panel's width is the tab's to set (264 px left, 330 px right).
  *
@@ -34,6 +34,7 @@ let nextId = 0;
     .side-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: flex-start; gap: 6px; padding: 8px 8px 8px 12px;
       background: var(--bg-secondary); border-bottom: 1px solid var(--border); }
     h2 { flex: 1 1 auto; min-width: 0; margin: 2px 0 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+    h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .side-chevron { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0;
       border: 1px solid var(--border); border-radius: 4px; background: var(--bg-elevated, var(--bg-secondary)); color: var(--text-secondary); cursor: pointer;
       font-size: 13px; line-height: 1; }
@@ -51,8 +52,9 @@ let nextId = 0;
     <aside [attr.aria-labelledby]="headingId">
       <!-- one chevron element in both states, so a keyboard press keeps the focus on it; the rail puts it above the heading by CSS -->
       <div class="side-head">
-        <h2 [id]="headingId" [class.side-rail-heading]="isCollapsed()">{{ heading() }}</h2>
-        <button type="button" class="side-chevron" [attr.aria-expanded]="!isCollapsed()" [attr.aria-controls]="bodyId"
+        <!-- tabindex -1: the page puts the focus here when a pick inside the panel took away the button that had it -->
+        <h2 [id]="headingId" tabindex="-1" [class.side-rail-heading]="isCollapsed()">{{ heading() }}</h2>
+        <button type="button" class="side-chevron" [attr.aria-expanded]="!isCollapsed()" [attr.aria-controls]="isCollapsed() ? null : bodyId"
           [attr.aria-label]="toggleLabel() | transloco" (click)="toggle(!isCollapsed())">
           <span aria-hidden="true">{{ glyph() }}</span>
         </button>
