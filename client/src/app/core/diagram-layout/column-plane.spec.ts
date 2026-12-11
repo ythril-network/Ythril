@@ -7,7 +7,8 @@
 import { describe, it, expect } from 'vitest';
 import { YFLOWS_MODEL } from './yflows-model.fixture';
 import { COLUMN_LOOK, columnPlane, drawingBounds } from './column-plane';
-import { routeFocusPlane, type RoutePoint } from './orthogonal-router';
+import { routeFocusPlane } from './focus-plane-routes';
+import type { RoutePoint } from './orthogonal-router';
 import type { PlaneBox } from './focus-plane';
 import { leastThreadCpuMs } from '../../testing/thread-cpu-time';
 

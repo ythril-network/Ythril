@@ -10,7 +10,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { focusPlane, type FocusPlan, type FocusSelection } from './focus-plane';
-import { MAX_ROUTED_EDGES, routeFocusPlane, routeOrthogonal, type RoutedPlane, type RouteBox, type RouteEdge, type RoutePoint } from './orthogonal-router';
+import { routeFocusPlane, type RoutedPlane } from './focus-plane-routes';
+import { MAX_ROUTED_EDGES, routeOrthogonal, type RouteBox, type RouteEdge, type RoutePoint } from './orthogonal-router';
 import { placeTypes3d } from './placement-3d';
 import { ROUTER_JS_PHASE_PLANE } from './router-js-phase-plane.fixture';
 import { syntheticModel } from './synthetic-model.fixture';

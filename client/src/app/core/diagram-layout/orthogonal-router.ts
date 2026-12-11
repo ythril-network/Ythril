@@ -1,6 +1,6 @@
 /**
- * The orthogonal router of the Data model tab: layout B's join router (the green-lit mockup's `router.js`) in typed form (D-96, Q-1048), and
- * the step that routes the lines of a focus plane with it.
+ * The orthogonal router of the Data model tab: layout B's join router (the green-lit mockup's `router.js`) in typed form (D-96, Q-1048). The step
+ * that routes the lines of a focus plane with it is `focus-plane-routes.ts`.
  *
  * ## What it answers
  *
@@ -21,8 +21,15 @@
  * choosing the fewest-corner route that crosses least, in turn until none changes; (1b) the ports searched again on what the routes cross,
  * then a fixed-seed walk that keeps the best state it saw; (3) detail routing per gap: the vertical segments ordered to cross least and put
  * on tracks spread evenly across the gap.
+ *
+ * ## In steps (Q-1113)
+ *
+ * The search is a generator: `routeOrthogonalSteps` (and `routeFocusPlaneSteps` over it) hand over a complete drawing first (each join on its shortest
+ * route, before any two routes are weighed), then each better state the search reaches, and last the final routes; `routeOrthogonal` and
+ * `routeFocusPlane` run the same search to its end without drawing on the way. A step is bounded by a count of pair costs, not by a clock, so
+ * the steps too are the same on every load. The search skips work only where it is exact: two routes whose envelopes do not meet cost nothing,
+ * and a route stops being costed once it cannot be the least.
  */
-import type { FocusPlan } from './focus-plane';
 import { GLIBC_LCG, seededRandom } from './seeded-random';
 
 export interface RouteBox { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
@@ -48,7 +55,12 @@ interface Opt { t: 's' | 'u' | 'z' | 'zz'; g?: number; g1?: number; g2?: number;
 interface VSeg { g: number; y0: number; y1: number; att: [number, Dir][]; x?: number }
 interface HSeg { y: number; g0: number; g1: number; c0: number; c1: number; ca: number; xs: number | undefined; lo: number; hi: number }
 interface CSeg { c: number; x: number; y0: number; y1: number }
-interface Geom { V: VSeg[]; H: HSeg[]; C: CSeg[]; len: number; corners: number }
+/**
+ * A route's segments, its length and corners, and its envelope: x in half-column units (a gap vertical at 2g+1, a column's first leg at 2c, a
+ * horizontal over lo..hi) and y, both closed. Two routes whose envelopes do not meet cost nothing against each other: every term of pairCost
+ * needs a shared gap, column or row within both ranges.
+ */
+interface Geom { V: VSeg[]; H: HSeg[]; C: CSeg[]; len: number; corners: number; xlo: number; xhi: number; ylo: number; yhi: number }
 interface Pattern { idx: number[]; centred: boolean }
 interface SideGroup { key: string; ends: End[]; band: number[]; tb: boolean; edge: Edge; pats: Pattern[] }
 interface End { name: string; side: Edge; col: number; exit: boolean; cor: number[]; x: number | undefined; y: number; it: Item; other: End; sd: SideGroup }
@@ -98,6 +110,20 @@ const LOOP_CELLS = 2, LOOP_ROWS = 4;
  * are named in `skipped`; a plane that dense is not one a reader follows line by line.
  */
 export const MAX_ROUTED_EDGES = 300;
+/**
+ * The pair costs a step of {@link routeOrthogonalSteps} weighs before it hands over a state, unless the caller gives another bound: about 0.2 to
+ * 0.4 s of jsdom CPU. The bound is counted, not timed, so the steps are the same on every machine, as the walk's fixed seed keeps the routes.
+ */
+const STEP_CALLS = 2_000_000;
+
+/**
+ * For specs only: the pair costs the router weighed since a spec last set `pairCost` to 0, and the most pair costs one choice of route for one
+ * join weighed (`chooseOptMost`). A spec bounds each step's work with them; nothing in the router reads them.
+ */
+export const routerWorkCounter = { pairCost: 0, chooseOptMost: 0 };
+
+/** A state of the search, drawn on demand: valid only until the search moves on. */
+type Drawer = () => RouteResult;
 
 const byKey = (p: { key: string }, q: { key: string }): number => (p.key < q.key ? -1 : p.key > q.key ? 1 : 0);
 
@@ -113,13 +139,40 @@ function simplifyPts(p: RoutePoint[]): RoutePoint[] {
  * is drawn as a small loop on its right side. Throws when a box is too small to hold one port.
  */
 export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell = DEFAULT_CELL, opts: { quick?: boolean; maxEdges?: number } = {}): RouteResult {
+  // the search runs to its end without drawing a state on the way
+  const search = routeSearch(boxes, allEdges, sideOf, width, height, cell, opts);
+  for (;;) { const r = search.next(); if (r.done) return r.value; }
+}
+
+/**
+ * {@link routeOrthogonal} in steps: each state yielded is a complete drawing of every join. The first comes before any two routes are weighed
+ * against each other (each join on its shortest route); each later one is the best state known, or the one before it again when a step weighed
+ * `opts.stepCalls` pair costs (default {@link STEP_CALLS}) and found nothing better; the last one, yielded and returned, is routeOrthogonal's
+ * result. A caller stops by not pulling. Drawing a state reads the search's state and writes nothing it reads, so the last state is the same
+ * whether the steps are drawn or not.
+ */
+export function* routeOrthogonalSteps(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell = DEFAULT_CELL, opts: { quick?: boolean; maxEdges?: number; stepCalls?: number } = {}): Generator<RouteResult, RouteResult> {
+  const search = routeSearch(boxes, allEdges, sideOf, width, height, cell, opts);
+  let last: RouteResult | undefined;
+  for (;;) {
+    const r = search.next();
+    if (r.done) { yield r.value; return r.value; }
+    last = r.value ? r.value() : last;
+    if (last) yield last;
+  }
+}
+
+/**
+ * The search behind both: yields a {@link Drawer} where the state is drawable and the best known, `null` where a step reached its bound with
+ * nothing better to show, and returns the final routes.
+ */
+function* routeSearch(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell: number, opts: { quick?: boolean; maxEdges?: number; stepCalls?: number }): Generator<Drawer | null, RouteResult> {
   const PICK_NEAR = 3, PICK_EDGE = 2, RUNS = 2, RUNS_REPAIR = 4;
-  const CELL = cell, INF = 1e9, SAME = 1000, SLACK = 3, quick = !!opts.quick;
+  const CELL = cell, INF = 1e9, SAME = 1000, SLACK = 3, quick = !!opts.quick, stepCalls = opts.stepCalls ?? STEP_CALLS;
   const limit = opts.maxEdges ?? MAX_ROUTED_EDGES, edges = allEdges.slice(0, limit), skipped = allEdges.slice(limit).map((e) => e.key);
   const box = (n: string): RouteBox => { const b = boxes.get(n); if (!b) throw new Error(`routeOrthogonal: no box ${n}`); return b; };
   const names = [...boxes.keys()];
-  const paths = new Map<string, RoutePoint[]>();
-  if (!names.length) return { paths, tracks: [], exitWant: new Map(), skipped };
+  if (!names.length) return { paths: new Map(), tracks: [], exitWant: new Map(), skipped };
   const colXs = [...new Set(names.map((n) => box(n).x))].sort((a, b) => a - b);
   // the gap right of a column starts where its widest box ends
   const colW = colXs.map((x) => Math.max(...names.filter((n) => box(n).x === x).map((n) => box(n).w)));
@@ -394,8 +447,14 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, allEdges: 
     }
     if (far) C.push({ c: a, x: it.l.x!, y0: Math.min(it.l.y, ys), y1: Math.max(it.l.y, ys) });
     const len = V.reduce((s, v) => s + v.y1 - v.y0, 0) + C.reduce((s, v) => s + v.y1 - v.y0, 0);
-    return { V, H, C, len, corners: (o.t === 's' ? 0 : o.t === 'zz' ? CORNERS_ZZ : CORNERS_Z) + (far ? 1 : 0) };
+    let xlo = INF, xhi = -INF, ylo = INF, yhi = -INF;
+    for (const v of V) { xlo = Math.min(xlo, 2 * v.g + 1); xhi = Math.max(xhi, 2 * v.g + 1); ylo = Math.min(ylo, v.y0); yhi = Math.max(yhi, v.y1); }
+    for (const v of C) { xlo = Math.min(xlo, 2 * v.c); xhi = Math.max(xhi, 2 * v.c); ylo = Math.min(ylo, v.y0); yhi = Math.max(yhi, v.y1); }
+    for (const h of H) { xlo = Math.min(xlo, h.lo); xhi = Math.max(xhi, h.hi); ylo = Math.min(ylo, h.y); yhi = Math.max(yhi, h.y); }
+    return { V, H, C, len, corners: (o.t === 's' ? 0 : o.t === 'zz' ? CORNERS_ZZ : CORNERS_Z) + (far ? 1 : 0), xlo, xhi, ylo, yhi };
   }
+  /** The envelopes of a and b meet: false means no term of pairCost can be other than 0. */
+  const meet = (a: Geom, b: Geom) => !(a.xhi < b.xlo || b.xhi < a.xlo || a.yhi < b.ylo || b.yhi < a.ylo);
   const ends = (J: Item) => [J.l, J.r];
   // J and K share a port on row y (they run as one line from it)
   const bundle = (J: Item, K: Item, y: number) => ends(J).some((p) => p.y === y && ends(K).some((q) => q.sd === p.sd && q.y === y));
@@ -428,7 +487,11 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, allEdges: 
     if (h.y > v.y0 && h.y < v.y1) return sameExit(J, K) ? SAME : 1;
     return (h.y === v.y0 || h.y === v.y1) && !bundle(J, K, h.y) ? INF : 0;
   }
+  // the pair costs weighed so far, and when the last state was handed over: a step ends once stepCalls more were weighed
+  let calls = 0, shownAt = 0;
   function pairCost(J: Item, gj: Geom, K: Item, gk: Geom): number {
+    calls++; routerWorkCounter.pairCost++;
+    if (!meet(gj, gk)) return 0;
     let c = 0;
     for (const h of gj.H) {
       for (const v of gk.V) c += hvCost(J, h, K, v);
@@ -465,21 +528,50 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, allEdges: 
     it.geoms.forEach((g, i) => { if (g.len < it.geoms[bi].len) bi = i; });
     it.cur = bi;
   }
+  // Handing over states. show: the state now is the best known, draw it. pace: a step has weighed stepCalls pair costs; hand over the state
+  // now when it is the best known (`drawable`), else the last one shown again. Every pair-costing piece of work is followed by a pace, so no
+  // step weighs more than stepCalls and one such piece.
+  function* show(): Generator<Drawer | null, void> { shownAt = calls; yield draw; }
+  function* pace(drawable: boolean): Generator<Drawer | null, void> { if (calls - shownAt >= stepCalls) { shownAt = calls; yield drawable ? draw : null; } }
+  // the first state: each join on its shortest route, no two routes weighed against each other yet
+  yield* show();
   const bySpan = [...items].sort((p, q) => q.r.col - q.l.col - (p.r.col - p.l.col) || byKey(p, q));
+  // A join takes, of its routes, the one that costs least against the others' current routes (the first of equal ones). Exact shortcuts:
+  // only the joins whose route meets the envelope of all of this join's routes can cost anything; and the current route's full cost bounds
+  // the others, so a route that passes it stops early, as it can never be the least.
   function chooseOpt(it: Item): boolean {
     if (it.opts.length <= 1) return false;
+    const at = calls;
+    let xlo = INF, xhi = -INF, ylo = INF, yhi = -INF;
+    for (const g of it.geoms) { xlo = Math.min(xlo, g.xlo); xhi = Math.max(xhi, g.xhi); ylo = Math.min(ylo, g.ylo); yhi = Math.max(yhi, g.yhi); }
+    const near = items.filter((o) => { const g = o.geoms[o.cur]; return o !== it && !(g.xhi < xlo || xhi < g.xlo || g.yhi < ylo || yhi < g.ylo); });
+    // a route's cost, stopped once it reaches `atLeast` or passes `over`: either way it cannot be the least
+    const costFrom = (g: Geom, atLeast: number, over: number) => {
+      let c = g.len / LENGTH_UNIT + overload(it, g);
+      for (const o of near) { c += pairCost(it, g, o, o.geoms[o.cur]); if (c >= atLeast || c > over) break; }
+      return c;
+    };
+    const now = costFrom(it.geoms[it.cur], Infinity, Infinity);
     let best = -1, bc = Infinity;
     it.geoms.forEach((g, i) => {
-      let c = g.len / LENGTH_UNIT + overload(it, g);
-      for (const o of items) if (o !== it) { c += pairCost(it, g, o, o.geoms[o.cur]); if (c >= bc) break; }
-      if (c < bc) { bc = c; best = i; }
+      if (i === it.cur) { if (now < bc) { bc = now; best = i; } return; }
+      const c = costFrom(g, bc, now);
+      if (c < bc && c <= now) { bc = c; best = i; }
     });
+    routerWorkCounter.chooseOptMost = Math.max(routerWorkCounter.chooseOptMost, calls - at);
     if (best === it.cur) return false;
     it.cur = best; ver++;
     return true;
   }
-  const descend = (list: Item[], rounds: number) => { for (let round = 0; round < rounds; round++) { let ch = false; for (const it of list) ch = chooseOpt(it) || ch; if (!ch) break; } };
-  descend(bySpan, DESCEND_ROUNDS);
+  // each join of the list chooses its route, in turn, until none changes; `drawable` when every state on the way is the best known
+  function* descend(list: Item[], rounds: number, drawable: boolean): Generator<Drawer | null, void> {
+    for (let round = 0; round < rounds; round++) {
+      let ch = false;
+      for (const it of list) { ch = chooseOpt(it) || ch; yield* pace(drawable); }
+      if (!ch) break;
+    }
+  }
+  yield* descend(bySpan, DESCEND_ROUNDS, true);
 
   // ---- 1b. ports again, now that the routes are known: a side moves its pattern (or a join's two sides meet on a straight row) when the
   // joins it changes then route with fewer corners, or with fewer crossings at the same corners; after a move every side puts its joins back
@@ -516,7 +608,8 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, allEdges: 
     const ys = sd.ends.map((e) => e.y).sort((a, b) => a - b), step = ys.length > 1 ? ys[1] - ys[0] : CELL;
     return step >= CELL && ys.every((y, i) => i === 0 || y - ys[i - 1] === step);
   };
-  function tryMove(apply: () => void, slack = 0): number | null {
+  // a move is tried on a state that is not yet taken: its steps show the last state again, never the one tried
+  function* tryMove(apply: () => void, slack = 0): Generator<Drawer | null, number | null> {
     const before = new Map(allEnds.map((e) => [e, [e.y, e.x] as const]));
     apply();
     const settled = resortAll();
@@ -529,11 +622,13 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, allEdges: 
     undo();
     if (!ok) return null;
     const was = costOf(C), saved = C.map((it) => [it, it.opts, it.geoms, it.cur] as const);
+    yield* pace(false);
     for (const [e, [y, x]] of after) { e.y = y; e.x = x; }
     for (const it of C) { it.opts = optionsOf(it); it.geoms = it.opts.map((o) => geomOf(it, o)); it.cur = 0; }
     ver++;
-    descend(C, DESCEND_MOVE_ROUNDS);
+    yield* descend(C, DESCEND_MOVE_ROUNDS, false);
     const now = costOf(C);
+    yield* pace(false);
     if (now < was - COST_EPSILON + slack) return now - was;
     undo();
     for (const [it, o, g, c] of saved) { it.opts = o; it.geoms = g; it.cur = c; }
@@ -547,7 +642,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, allEdges: 
     for (const it of items) {
       if (!it.Y.size || it.geoms[it.cur].corners === 0) continue;
       for (const y of it.Y) {
-        if (tryMove(() => {
+        if ((yield* tryMove(() => {
           for (const en of [it.l, it.r]) {
             const sd = en.sd, keep = en.other.y;
             en.other.y = y;
@@ -557,7 +652,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, allEdges: 
             if (pat) setPattern(sd, pat);
           }
           it.l.y = it.r.y = y;
-        }) !== null) { improved = true; break; }
+        })) !== null) { improved = true; yield* show(); break; } // a move is taken only when it costs less: the state is the best known
       }
     }
     // the sides of the joins that cross next to a side they share, and of the joins those reach
@@ -566,9 +661,10 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, allEdges: 
       if (pairCost(items[i], items[i].geoms[items[i].cur], items[k], items[k].geoms[items[k].cur]) < SAME) continue;
       for (const it of [items[i], items[k]]) for (const en of [it.l, it.r]) { hot.add(en.sd); for (const o of en.sd.ends) hot.add(o.other.sd); }
     }
+    yield* pace(false);
     for (const sd of sideList) {
       if (!hot.has(sd) || sd.pats.length <= 1 || sd.pats.length > MAX_TRIED_PATTERNS) continue; // a side with many ways to share its ports is left to the walk below
-      for (const pat of sd.pats) if (tryMove(() => setPattern(sd, pat)) !== null) improved = true;
+      for (const pat of sd.pats) if ((yield* tryMove(() => setPattern(sd, pat))) !== null) { improved = true; yield* show(); }
     }
     if (!improved) break;
   }
@@ -577,6 +673,7 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, allEdges: 
   const snapshot = () => ({ ys: allEnds.map((e) => [e.y, e.x] as const), its: items.map((it) => [it.opts, it.geoms, it.cur] as const) });
   const restore = (S: ReturnType<typeof snapshot>) => { allEnds.forEach((e, i) => { [e.y, e.x] = S.ys[i]; }); items.forEach((it, i) => { [it.opts, it.geoms, it.cur] = S.its[i]; }); ver++; };
   let total = costOf(items), bestTotal = total, bestState = snapshot();
+  yield* pace(false);
   const step = seededRandom(WALK_SEED, GLIBC_LCG);
   const movable = sideList.filter((sd) => sd.pats.length > 1);
   const STEPS = quick ? 0 : WALK_STEPS;
@@ -590,159 +687,76 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, allEdges: 
     if (!nb.length) continue;
     const pat = nb[Math.floor(step() * nb.length)];
     const slack = -2000 * (1 - k / STEPS) * Math.log(Math.max(step(), 1e-9));
-    const d = tryMove(() => setPattern(sd, pat), slack);
-    if (d !== null) { total += d; if (total < bestTotal - COST_EPSILON) { bestTotal = total; bestState = snapshot(); } }
+    const d = yield* tryMove(() => setPattern(sd, pat), slack);
+    // the walk's state is drawn only at a new best: a state it passes on the way may be worse than one already shown
+    if (d !== null) { total += d; if (total < bestTotal - COST_EPSILON) { bestTotal = total; bestState = snapshot(); yield* show(); } }
   }
   restore(bestState);
-  descend(bySpan, DESCEND_FINAL_ROUNDS);
+  yield* descend(bySpan, DESCEND_FINAL_ROUNDS, true);
   // repair: a join whose route still runs along another one or touches it takes every row of its corridor
   const blocked = (it: Item) => { const g = it.geoms[it.cur]; for (const o of items) if (o !== it && pairCost(it, g, o, o.geoms[o.cur]) >= INF) return true; return false; };
   for (const it of items) {
-    if (!blocked(it)) continue;
+    const isBlocked = blocked(it);
+    yield* pace(false);
+    if (!isBlocked) continue;
     it.allRows = true; it.opts = optionsOf(it); it.geoms = it.opts.map((o) => geomOf(it, o)); it.cur = 0; ver++;
     chooseOpt(it);
+    yield* pace(false);
   }
+  return draw();
 
-  // ---- 3. detail routing: per gap, the order of the verticals and their tracks
-  const gaps = new Map<number, PlacedSeg[]>(), tracks = colXs.slice(1).map(() => 0);
-  for (const it of items) for (const v of it.geoms[it.cur].V) { if (!gaps.has(v.g)) gaps.set(v.g, []); gaps.get(v.g)!.push({ J: it, v, i: 0, t: 0 }); }
-  for (const [g, segs] of gaps) {
-    const C = segs.map((s) => segs.map((t) => (s === t ? 0 : orderCost(s.J, s.v, t.J, t.v))));
-    segs.forEach((s, i) => { s.i = i; });
-    const placeCost = (ord: PlacedSeg[], s: PlacedSeg, p: number) => { let c = 0; for (let k = 0; k < ord.length; k++) c += k < p ? C[ord[k].i][s.i] : C[s.i][ord[k].i]; return c; };
-    const bestPos = (ord: PlacedSeg[], s: PlacedSeg): [number, number] => { let bp = 0, bc = Infinity; for (let p = 0; p <= ord.length; p++) { const c = placeCost(ord, s, p); if (c < bc) { bc = c; bp = p; } } return [bp, bc]; };
-    let ord: PlacedSeg[] = [];
-    for (const s of [...segs].sort((p, q) => p.v.y0 - q.v.y0 || p.v.y1 - q.v.y1 || byKey(p.J, q.J))) ord.splice(bestPos(ord, s)[0], 0, s);
-    for (let pass = 0; pass < ORDER_PASSES; pass++) {
-      let moved = false;
-      for (const s of [...ord]) {
-        const at = ord.indexOf(s), rest = ord.filter((x) => x !== s), now = placeCost(rest, s, at), [bp, bc] = bestPos(rest, s);
-        if (bc < now) { rest.splice(bp, 0, s); ord = rest; moved = true; }
+  // ---- drawing a state: reads the joins' routes and ports, writes only the verticals' x and what it returns (the search reads neither)
+  function draw(): RouteResult {
+    const paths = new Map<string, RoutePoint[]>();
+    // ---- 3. detail routing: per gap, the order of the verticals and their tracks
+    const gaps = new Map<number, PlacedSeg[]>(), tracks = colXs.slice(1).map(() => 0);
+    for (const it of items) for (const v of it.geoms[it.cur].V) { if (!gaps.has(v.g)) gaps.set(v.g, []); gaps.get(v.g)!.push({ J: it, v, i: 0, t: 0 }); }
+    for (const [g, segs] of gaps) {
+      const C = segs.map((s) => segs.map((t) => (s === t ? 0 : orderCost(s.J, s.v, t.J, t.v))));
+      segs.forEach((s, i) => { s.i = i; });
+      const placeCost = (ord: PlacedSeg[], s: PlacedSeg, p: number) => { let c = 0; for (let k = 0; k < ord.length; k++) c += k < p ? C[ord[k].i][s.i] : C[s.i][ord[k].i]; return c; };
+      const bestPos = (ord: PlacedSeg[], s: PlacedSeg): [number, number] => { let bp = 0, bc = Infinity; for (let p = 0; p <= ord.length; p++) { const c = placeCost(ord, s, p); if (c < bc) { bc = c; bp = p; } } return [bp, bc]; };
+      let ord: PlacedSeg[] = [];
+      for (const s of [...segs].sort((p, q) => p.v.y0 - q.v.y0 || p.v.y1 - q.v.y1 || byKey(p.J, q.J))) ord.splice(bestPos(ord, s)[0], 0, s);
+      for (let pass = 0; pass < ORDER_PASSES; pass++) {
+        let moved = false;
+        for (const s of [...ord]) {
+          const at = ord.indexOf(s), rest = ord.filter((x) => x !== s), now = placeCost(rest, s, at), [bp, bc] = bestPos(rest, s);
+          if (bc < now) { rest.splice(bp, 0, s); ord = rest; moved = true; }
+        }
+        if (!moved) break;
       }
-      if (!moved) break;
+      // tracks: each segment the first track right of every earlier one it overlaps; a loop on the left box keeps the first two cells
+      const x0 = colXs[g] + colW[g], x1 = g + 1 < colXs.length ? colXs[g + 1] : width;
+      const placed: { y0: number; y1: number; t: number }[] = [];
+      for (const b of colBoxes[g]) for (const nm of loopNames) if (boxes.get(nm) === b) placed.push({ y0: b.y, y1: b.y + LOOP_ROWS * CELL, t: 1 });
+      for (const s of ord) {
+        let t = 0;
+        for (const p of placed) if (s.v.y0 <= p.y1 && p.y0 <= s.v.y1) t = Math.max(t, p.t + 1);
+        s.t = t; placed.push({ y0: s.v.y0, y1: s.v.y1, t });
+      }
+      const T = Math.max(0, ...placed.map((p) => p.t)) + 1, cells = Math.round((x1 - x0) / CELL) - 1;
+      tracks[g] = T;
+      for (const s of ord) s.v.x = x0 + CELL * Math.min(cells, Math.round(((s.t + 1) * (cells + 1)) / (T + 1)));
     }
-    // tracks: each segment the first track right of every earlier one it overlaps; a loop on the left box keeps the first two cells
-    const x0 = colXs[g] + colW[g], x1 = g + 1 < colXs.length ? colXs[g + 1] : width;
-    const placed: { y0: number; y1: number; t: number }[] = [];
-    for (const b of colBoxes[g]) for (const nm of loopNames) if (boxes.get(nm) === b) placed.push({ y0: b.y, y1: b.y + LOOP_ROWS * CELL, t: 1 });
-    for (const s of ord) {
-      let t = 0;
-      for (const p of placed) if (s.v.y0 <= p.y1 && p.y0 <= s.v.y1) t = Math.max(t, p.t + 1);
-      s.t = t; placed.push({ y0: s.v.y0, y1: s.v.y1, t });
+
+    // ---- the lines
+    for (const e of edges) {
+      if (e.src !== e.tgt) continue;
+      const b = box(e.src), y = b.y + CELL, x = b.x + b.w, reach = LOOP_CELLS * CELL;
+      paths.set(e.key, [{ x, y }, { x: x + reach, y }, { x: x + reach, y: y + reach }, { x, y: y + reach }]);
     }
-    const T = Math.max(0, ...placed.map((p) => p.t)) + 1, cells = Math.round((x1 - x0) / CELL) - 1;
-    tracks[g] = T;
-    for (const s of ord) s.v.x = x0 + CELL * Math.min(cells, Math.round(((s.t + 1) * (cells + 1)) / (T + 1)));
+    for (const it of items) {
+      const o = it.opts[it.cur], G = it.geoms[it.cur], yt = it.r.y, xr = sideX(it.r);
+      const far = it.far, ys = far ? o.ym! : it.l.y, xl = far ? it.l.x! : sideX(it.l);
+      let pts: [number, number][];
+      if (o.t === 's') pts = [[xl, ys], [xr, yt]];
+      else if (o.t === 'zz') pts = [[xl, ys], [G.V[0].x!, ys], [G.V[0].x!, o.yz!], [G.V[1].x!, o.yz!], [G.V[1].x!, yt], [xr, yt]];
+      else pts = [[xl, ys], [G.V[0].x!, ys], [G.V[0].x!, yt], [xr, yt]];
+      if (far) pts.unshift([xl, it.l.y]);
+      const line = simplifyPts(pts.map(([x, y]) => ({ x, y })));
+      paths.set(it.key, it.srcIsL ? line : line.reverse());
+    }
+    return { paths, tracks, exitWant, skipped };
   }
-
-  // ---- the lines
-  for (const e of edges) {
-    if (e.src !== e.tgt) continue;
-    const b = box(e.src), y = b.y + CELL, x = b.x + b.w, reach = LOOP_CELLS * CELL;
-    paths.set(e.key, [{ x, y }, { x: x + reach, y }, { x: x + reach, y: y + reach }, { x, y: y + reach }]);
-  }
-  for (const it of items) {
-    const o = it.opts[it.cur], G = it.geoms[it.cur], yt = it.r.y, xr = sideX(it.r);
-    const far = it.far, ys = far ? o.ym! : it.l.y, xl = far ? it.l.x! : sideX(it.l);
-    let pts: [number, number][];
-    if (o.t === 's') pts = [[xl, ys], [xr, yt]];
-    else if (o.t === 'zz') pts = [[xl, ys], [G.V[0].x!, ys], [G.V[0].x!, o.yz!], [G.V[1].x!, o.yz!], [G.V[1].x!, yt], [xr, yt]];
-    else pts = [[xl, ys], [G.V[0].x!, ys], [G.V[0].x!, yt], [xr, yt]];
-    if (far) pts.unshift([xl, it.l.y]);
-    const line = simplifyPts(pts.map(([x, y]) => ({ x, y })));
-    paths.set(it.key, it.srcIsL ? line : line.reverse());
-  }
-  return { paths, tracks, exitWant, skipped };
-}
-
-/** A join of two types on a focus plane: `key` is `a|b` with the two names sorted (a pair listed from either end, or twice, is one join), `a` is where its points start. */
-export interface PlaneJoin { readonly key: string; readonly a: string; readonly b: string }
-
-/** The lines of a focus plane, routed: the boxes as the router saw them and each line's points, in the plane's coordinates. */
-export interface RoutedPlane {
-  /**
-   * Each box of the plane (the selected type included) on the router's grid, relative to the selection's centre. The grid is not the drawing: a
-   * line's ends stand on the boxes the plan draws (`plan.plane.boxes`, `plan.plane.selected`), which these differ from by a couple of px.
-   */
-  readonly boxes: ReadonlyMap<string, RouteBox>;
-  /** The lines routed: every join of two different types that both stand on the plane, the selection's joins first, then by key. */
-  readonly edges: readonly PlaneJoin[];
-  /** The joins of the plane past {@link MAX_ROUTED_EDGES}, which get no line: a plane that dense is drawn without them, and says how many. */
-  readonly unrouted: readonly PlaneJoin[];
-  readonly paths: ReadonlyMap<string, RoutePoint[]>;
-}
-
-/** Half the router's cell: how far outside its box a line that had to be moved along a face turns away from it, px. */
-const TURN_OFF_FACE = 4;
-
-/**
- * Moves one end of a line from its face of the router's grid box onto the same face of the box as drawn: along the line's own first (last)
- * segment, which stays straight. When the drawn face is shorter than the grid's (a card of no height) and the end would stand off it, the line
- * turns twice just outside the face to meet it on the face, so the end always lies on the drawn box.
- */
-function dockEnd(pts: RoutePoint[], atStart: boolean, grid: RouteBox, drawn: RouteBox): RoutePoint[] {
-  const at = atStart ? 0 : pts.length - 1, e = pts[at], next = pts[atStart ? 1 : at - 1];
-  const horizontal = next.y === e.y; // a left or right face is met by a horizontal segment, a top or bottom face by a vertical one
-  const [along, across] = horizontal ? [e.x, e.y] : [e.y, e.x];
-  const [gridFrom, gridLength, drawnFrom, drawnLength] = horizontal ? [grid.x, grid.w, drawn.x, drawn.w] : [grid.y, grid.h, drawn.y, drawn.h];
-  const [acrossFrom, acrossLength] = horizontal ? [drawn.y, drawn.h] : [drawn.x, drawn.w];
-  const nearSide = Math.abs(along - gridFrom) <= Math.abs(along - (gridFrom + gridLength));
-  const face = nearSide ? drawnFrom : drawnFrom + drawnLength;
-  const onFace = Math.min(Math.max(across, acrossFrom), acrossFrom + acrossLength);
-  const at2 = (a: number, c: number): RoutePoint => (horizontal ? { x: a, y: c } : { x: c, y: a });
-  const turn = (nearSide ? Math.min(along, face) - TURN_OFF_FACE : Math.max(along, face) + TURN_OFF_FACE);
-  const docked = onFace === across ? [at2(face, across)] : [at2(face, onFace), at2(turn, onFace), at2(turn, across)];
-  return atStart ? [...docked, ...pts.slice(1)] : [...pts.slice(0, -1), ...docked.reverse()];
-}
-
-/** The router's grid on a focus plane, px. */
-const PLANE_CELL = 8;
-
-/**
- * Routes the lines between the selection and its neighbours, and between two neighbours, on the focus plane in its own 2D coordinates. The
- * plane's boxes are put on the router's grid: centres on the cell step by a sign-symmetric rounding (so mirror boxes stay mirror boxes), heights
- * to the nearest whole 16 px (at least 32), each box at its own width. Then each line's two ends are moved onto the boxes as the plan draws
- * them, so no line ends off its card. Joins are keyed by their sorted ends (`a|b`, `a` the lesser name), deduplicated, and listed with the selection's
- * first. The key is not a direction: the router is given `a` as the source and `b` as the target, and on every y-flows plane (the spec in
- * orthogonal-router.spec.ts) every path starts at `a`; the router's own left-to-right orientation (`it.l`, `it.r`) is by column, not by name, so a
- * caller that needs the start reads it from the path's first point rather than from the key (the scene does).
- */
-export function routeFocusPlane(plan: { readonly plane: Pick<FocusPlan['plane'], 'selected' | 'boxes'> }, pairs: readonly (readonly [string, string])[]): RoutedPlane {
-  const sr = (v: number) => Math.sign(v) * Math.round(Math.abs(v)), q8 = (v: number) => Math.sign(v) * Math.round(Math.abs(v) / PLANE_CELL) * PLANE_CELL;
-  // nearest, not down: the grid box then lies within 8 px of the drawn card's top and bottom (with the centre's rounding), so a port row is on the card and a corridor row off it
-  const h16 = (h: number) => Math.max(32, Math.round(h / 16) * 16);
-  const all = [...(plan.plane.selected ? [plan.plane.selected] : []), ...plan.plane.boxes];
-  if (!all.length) return { boxes: new Map(), edges: [], unrouted: [], paths: new Map() };
-  const cen = new Map(all.map((o) => [o.name, { cx: sr(o.x), cy: q8(o.y), w: 2 * Math.round(o.w / 2), h: h16(o.h) }] as const));
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const c of cen.values()) {
-    x0 = Math.min(x0, c.cx - c.w * HALF);
-    x1 = Math.max(x1, c.cx + c.w * HALF);
-    y0 = Math.min(y0, c.cy - c.h * HALF);
-    y1 = Math.max(y1, c.cy + c.h * HALF);
-  }
-  // the router draws in a frame whose top left is (0, 0): a margin of 16 px left and 24 px above the boxes
-  const ox = 16 - x0, oy = 24 - y0, grid = new Map<string, RouteBox>();
-  for (const [n, c] of cen) grid.set(n, { x: c.cx - c.w * HALF + ox, y: c.cy - c.h * HALF + oy, w: c.w, h: c.h });
-  const selected = plan.plane.selected?.name, joins = new Map<string, PlaneJoin>();
-  for (const [p, q] of pairs) {
-    if (p === q || !grid.has(p) || !grid.has(q)) continue;
-    const [a, b] = p < q ? [p, q] : [q, p], key = `${a}|${b}`;
-    if (!joins.has(key)) joins.set(key, { key, a, b });
-  }
-  const ofSelection = (j: PlaneJoin) => (j.a === selected || j.b === selected ? 0 : 1);
-  const listed = [...joins.values()].sort((j, k) => ofSelection(j) - ofSelection(k) || byKey(j, k));
-  const xs = [...new Set([...grid.values()].map((b) => b.x))].sort((a, b) => a - b), colOf = (n: string) => xs.indexOf(grid.get(n)!.x);
-  const sideOf: SideOf = (n, other) => (colOf(other) < colOf(n) ? 'L' : 'R');
-  const routed = routeOrthogonal(grid, listed.map((e) => ({ key: e.key, src: e.a, tgt: e.b })), sideOf, x1 - x0 + 48, y1 - y0 + 48, PLANE_CELL);
-  const back = (p: RoutePoint): RoutePoint => ({ x: p.x - ox, y: p.y - oy });
-  const boxes = new Map([...grid].map(([n, b]) => [n, { ...b, x: b.x - ox, y: b.y - oy }] as const));
-  const drawn = new Map(all.map((o) => [o.name, { x: o.x - o.w * HALF, y: o.y - o.h * HALF, w: o.w, h: o.h }] as const));
-  const edges = listed.filter((e) => routed.paths.has(e.key)), unrouted = listed.filter((e) => !routed.paths.has(e.key));
-  const paths = new Map<string, RoutePoint[]>();
-  for (const e of edges) {
-    const line = routed.paths.get(e.key)!.map(back);
-    paths.set(e.key, dockEnd(dockEnd(line, true, boxes.get(e.a)!, drawn.get(e.a)!), false, boxes.get(e.b)!, drawn.get(e.b)!));
-  }
-  return { boxes, edges, unrouted, paths };
 }
