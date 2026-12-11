@@ -17,9 +17,11 @@
  * A burst of clicks becoming a burst of full-type scans on the server, a slow answer for the last type drawn under the next one, a retry timer
  * that outlives the tab, and a panel that waits for ever on a request nobody answers.
  */
-import type { Signal } from '@angular/core';
-import type { Observable } from 'rxjs';
+import { signal, type Signal } from '@angular/core';
+import type { Observable, Subscription } from 'rxjs';
 import type { TypeStatsAnswer } from '../../../core/er-model.types';
+import { retryAfterSecondsOf } from '../../../core/retry-after';
+import { httpErrorReason } from '../../../core/http-error';
 
 /** What the panel says about the selected type's statistics. */
 export type StatsState =
@@ -30,23 +32,172 @@ export type StatsState =
   | { status: 'failed'; type: string; reason: 'forbidden' | 'timeout' | 'error'; message?: string }
   | { status: 'unavailable'; type: string; why: 'untyped' | 'dot' | 'long' };
 
-export class TypeStatsQueue {
-  /** The statistics of the selected type, as far as they are known. */
-  readonly state: Signal<StatsState>;
+/** How long a selection must settle before its statistics are asked. */
+export const STATS_WAIT_MS = 300;
+/** How long a request may go unanswered before it is given up. */
+export const STATS_TIMEOUT_MS = 10_000;
+/** The wait before the one retry of a 503 whose answer names no `Retry-After`. */
+export const STATS_DEFAULT_RETRY_S = 2;
+/** The longest type name the route answers (docs/integration-guide/04d-brain-ops-api.md, `:type`). */
+export const STATS_TYPE_MAX = 200;
+/** The model's type of the records that name none: no route answers it. */
+const UNTYPED = '(untyped)';
 
-  constructor(private readonly fetch: (spaceId: string, type: string) => Observable<TypeStatsAnswer>) {
-    void this.fetch;
-    this.state = (() => { throw new Error('not built: TypeStatsQueue.state'); }) as unknown as Signal<StatsState>;
-  }
+/** Why no request is made for `type`, or `null` when one may be. */
+function unavailableWhy(type: string): 'untyped' | 'dot' | 'long' | null {
+  if (type === UNTYPED) return 'untyped';
+  if (type === '.' || type === '..') return 'dot';
+  if (type.length > STATS_TYPE_MAX) return 'long';
+  return null;
+}
+
+/** One request's subject: the space and the type. */
+interface Ask { spaceId: string; type: string }
+
+export class TypeStatsQueue {
+  private readonly _state = signal<StatsState>({ status: 'idle' });
+  /** The statistics of the selected type, as far as they are known. */
+  readonly state: Signal<StatsState> = this._state.asReadonly();
+
+  /** The selection now: its space, and its type when a type is selected. */
+  private spaceId: string | null = null;
+  private selected: string | null = null;
+  /** The settle wait of the newest selection. */
+  private waitTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The request in flight, its subject and its 10 s bound. */
+  private inFlight: { ask: Ask; sub: Subscription | null; timer: ReturnType<typeof setTimeout> } | null = null;
+  /** The newest settled selection, sent when the request in flight ends. */
+  private pending: Ask | null = null;
+  /** The wait before the one retry of a 503. */
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(private readonly fetch: (spaceId: string, type: string) => Observable<TypeStatsAnswer>) {}
 
   /** The selected type of `spaceId`, or `null` when no type is selected. */
   select(spaceId: string, type: string | null): void {
-    void spaceId; void type;
-    throw new Error('not built: TypeStatsQueue.select');
+    // the same selection again (a caller re-running for another reason) changes nothing: no second wait, no second request
+    if (spaceId === this.spaceId && type === this.selected) return;
+    if (this.spaceId !== null && spaceId !== this.spaceId) this.tearDown();
+    this.spaceId = spaceId;
+    this.selected = type;
+    this.clearWait();
+    this.clearRetry();
+    this.pending = null;
+    if (type === null) { this._state.set({ status: 'idle' }); return; }
+    const why = unavailableWhy(type);
+    if (why) { this._state.set({ status: 'unavailable', type, why }); return; }
+    this._state.set({ status: 'waiting', type });
+    this.waitTimer = setTimeout(() => {
+      this.waitTimer = null;
+      this.ask({ spaceId, type }, false);
+    }, STATS_WAIT_MS);
   }
 
   /** Tear down every timer and the request in flight. */
   destroy(): void {
-    throw new Error('not built: TypeStatsQueue.destroy');
+    this.tearDown();
+    this.spaceId = null;
+    this.selected = null;
+  }
+
+  /** Send `ask` now, or remember it for when the request in flight ends. */
+  private ask(ask: Ask, isRetry: boolean): void {
+    if (this.inFlight) {
+      const same = this.inFlight.ask.spaceId === ask.spaceId && this.inFlight.ask.type === ask.type;
+      this.pending = same ? null : ask;
+      if (same) this._state.set({ status: 'loading', type: ask.type });
+      return;
+    }
+    this._state.set({ status: 'loading', type: ask.type });
+    const timer = setTimeout(() => {
+      this.end();
+      if (this.isSelected(ask)) this._state.set({ status: 'failed', type: ask.type, reason: 'timeout' });
+      this.sendPending();
+    }, STATS_TIMEOUT_MS);
+    const flight: { ask: Ask; sub: Subscription | null; timer: ReturnType<typeof setTimeout> } = { ask, sub: null, timer };
+    this.inFlight = flight;
+    const sub = this.fetch(ask.spaceId, ask.type).subscribe({
+      next: (answer) => {
+        if (this.inFlight !== flight) return;
+        this.end();
+        if (this.isSelected(ask)) {
+          const member = answer.members.find((m) => m.spaceId === ask.spaceId) ?? answer.members[0];
+          this._state.set(member?.type === ask.type
+            ? { status: 'ready', type: ask.type, answer }
+            : { status: 'failed', type: ask.type, reason: 'error' });
+        }
+        this.sendPending();
+      },
+      error: (err: unknown) => {
+        if (this.inFlight !== flight) return;
+        this.end();
+        if (this.isSelected(ask)) this.failed(ask, err, isRetry);
+        this.sendPending();
+      },
+      complete: () => {
+        // An answer with no value: nothing to show; the request has ended all the same.
+        if (this.inFlight !== flight) return;
+        this.end();
+        if (this.isSelected(ask)) this._state.set({ status: 'failed', type: ask.type, reason: 'error' });
+        this.sendPending();
+      },
+    });
+    // A fetch that answered synchronously has already ended the flight: its subscription is closed.
+    if (this.inFlight === flight) flight.sub = sub;
+  }
+
+  /** Say a refusal of the selected type, and retry a first 503 once. */
+  private failed(ask: Ask, err: unknown, isRetry: boolean): void {
+    const status = (err as { status?: unknown } | null)?.status;
+    if (status === 403) { this._state.set({ status: 'failed', type: ask.type, reason: 'forbidden' }); return; }
+    if (status === 503 && !isRetry) {
+      const seconds = retryAfterSecondsOf(err) ?? STATS_DEFAULT_RETRY_S;
+      this._state.set({ status: 'busy', type: ask.type, retryIn: seconds });
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        if (this.isSelected(ask)) this.ask(ask, true);
+      }, seconds * 1000);
+      return;
+    }
+    const message = httpErrorReason(err);
+    this._state.set(message ? { status: 'failed', type: ask.type, reason: 'error', message } : { status: 'failed', type: ask.type, reason: 'error' });
+  }
+
+  /** Is `ask` the selection now? */
+  private isSelected(ask: Ask): boolean {
+    return ask.spaceId === this.spaceId && ask.type === this.selected;
+  }
+
+  /** The request in flight has ended: let it go and drop its bound. */
+  private end(): void {
+    const f = this.inFlight;
+    if (!f) return;
+    this.inFlight = null;
+    clearTimeout(f.timer);
+    f.sub?.unsubscribe();
+  }
+
+  /** Send the selection that settled while a request was in flight. */
+  private sendPending(): void {
+    const next = this.pending;
+    this.pending = null;
+    if (next && this.isSelected(next)) this.ask(next, false);
+  }
+
+  private clearWait(): void {
+    if (this.waitTimer !== null) clearTimeout(this.waitTimer);
+    this.waitTimer = null;
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
+  private tearDown(): void {
+    this.clearWait();
+    this.clearRetry();
+    this.end();
+    this.pending = null;
   }
 }

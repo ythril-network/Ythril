@@ -197,9 +197,23 @@ export function openingView(scene: SceneModel, home: ReadonlyMap<string, Vec3>, 
  * moves between a few widths. `compute` is `openingView`; a spec passes a counting copy of it.
  */
 export function openingViewCache(compute: typeof openingView = openingView): (scene: SceneModel, home: ReadonlyMap<string, Vec3>, view: Viewport) => Camera {
-  void compute;
-  return () => { throw new Error('not built: openingViewCache'); };
+  let of: { scene: SceneModel; home: ReadonlyMap<string, Vec3> } | null = null;
+  // Keyed by the whole viewport, not the width alone: the framing fits the height too, and a camera kept for another height would not fit.
+  const kept = new Map<string, Camera>();
+  return (scene, home, view) => {
+    if (!of || of.scene !== scene || of.home !== home) { of = { scene, home }; kept.clear(); }
+    const key = `${view.width}x${view.height}`;
+    const hit = kept.get(key);
+    if (hit) return hit;
+    const cam = compute(scene, home, view);
+    if (kept.size >= OPENING_VIEWS_KEPT) kept.delete(kept.keys().next().value!);
+    kept.set(key, cam);
+    return cam;
+  };
 }
+
+/** How many viewport sizes `openingViewCache` keeps per scene object. */
+const OPENING_VIEWS_KEPT = 4;
 
 export type FaceName = 'front' | 'fill' | 'back' | 'left' | 'right' | 'top' | 'bottom';
 /** Each face of a box and its outward normal; `fill` is the slab's body behind the text, facing the viewer like the front. */
