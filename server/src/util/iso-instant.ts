@@ -60,6 +60,15 @@ function fixedWidth(millis: number): string | null {
 }
 
 /**
+ * Whether `text` is the stored form itself: a fixed-width UTC instant every calendar field of which holds (`2021-02-30T00:00:00.000Z` has the
+ * width and is no instant). The question an arriving bound asks, since a receiver never normalises what a peer sent (its hash would then differ
+ * from the sender's): the canonical text reads back as itself, and any other text, or any other instant's spelling, does not.
+ */
+export function isStoredInstant(text: unknown): text is string {
+  return isComparableIso(text) && isoInstant(text, 'start') === text;
+}
+
+/**
  * Whether `text` is a form that reads as a start but not as an end: a date-only text in the last year (`"9999"`, `"9999-12"`, `"9999-12-31"`),
  * whose first instant AFTER it is in year 10000 and has no stored form. A caller who sent one is told that, not that years to 9999 are accepted.
  */

@@ -17,7 +17,8 @@
  */
 import { z } from 'zod';
 import { SCHEMA_FINGERPRINT_FIELD, isSchemaFingerprint } from '@ythril-network/schema/internal';
-import { isComparableIso, COMPARABLE_ISO_PATTERN } from '../util/comparable-iso.js';
+import { isComparableIso } from '../util/comparable-iso.js';
+import { isStoredInstant } from '../util/iso-instant.js';
 import { periodOrderError } from '../brain/edge-validity.js';
 import { REF_KINDS, type BrainCollection } from '../config/types-knowledge.js';
 import { MAX_SYNC_SEQ } from '../util/seq-ceiling.js';
@@ -230,6 +231,9 @@ export const IncomingEntityDoc = z.object({
  */
 export const RefKindSchema = z.enum(REF_KINDS);
 
+/** The reason an arriving period bound is declined: the fixed-width form (`YYYY-MM-DDTHH:mm:ss.sssZ`) of a real calendar instant. */
+const STORED_INSTANT_REFUSAL = 'must be the stored instant form YYYY-MM-DDTHH:mm:ss.sssZ, of a real calendar instant';
+
 export const IncomingEdgeDoc = z.object({
   _id: z.string().min(1),
   /** See `IncomingFactDoc`: the record tier of suppression, which the receiver needs in order to honour it. */
@@ -251,8 +255,8 @@ export const IncomingEdgeDoc = z.object({
    * The period (Q-877): authored, hashed and replicated. The stored form only, never normalised here: every writer stores it fixed-width UTC, so only a
    * broken or forged peer sends another, and storing a normalised copy would hold a body the sender's hash does not describe. Declined with its reason.
    */
-  validFrom: z.string().regex(COMPARABLE_ISO_PATTERN, 'must be the stored instant form YYYY-MM-DDTHH:mm:ss.sssZ').optional(),
-  validUntil: z.string().regex(COMPARABLE_ISO_PATTERN, 'must be the stored instant form YYYY-MM-DDTHH:mm:ss.sssZ').optional(),
+  validFrom: z.string().refine(isStoredInstant, STORED_INSTANT_REFUSAL).optional(),
+  validUntil: z.string().refine(isStoredInstant, STORED_INSTANT_REFUSAL).optional(),
   tags: z.array(z.string()).max(MAX_TAGS).default([]),
   description: z.string().optional(),
   properties: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
