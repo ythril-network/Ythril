@@ -1127,7 +1127,7 @@
   "conflicts.pane.unchangedLines.other": "{{count}} unveränderte Zeilen",
   "conflicts.pane.tooDifferent": "Die Dateien unterscheiden sich zu stark, um sie Zeile für Zeile zu zeigen.",
   "conflicts.pane.size": "Größe",
-  "conflicts.pane.sha256": "sha256",
+  "conflicts.pane.sha256": "SHA-256-Prüfsumme",
   "conflicts.pane.modified": "Geändert",
   "conflicts.pane.differs": "(weicht ab)",
   "conflicts.pane.originalGone": "Das Original existiert nicht mehr.",
