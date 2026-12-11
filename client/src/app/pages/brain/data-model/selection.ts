@@ -11,8 +11,8 @@
  *
  * ## What it prevents
  *
- * A selection that draws its own plane: the scene, the phone view and the specs all read the one engine, so the plane drawn is the plane the
- * engine's specs prove.
+ * A selection that draws its own plane: the scene and the specs read the one engine, so the plane drawn is the plane the engine's specs prove.
+ * The phone view reads the same engine's one-sided plane (`columnPlane`) and the same router.
  */
 import { focusPlane, rotateToScene, routeFocusPlane, type FocusPlan, type PlaneBox, type RoutePoint } from '../../../core/diagram-layout';
 import { HALF, midpoint, type Vec3 } from './vec3';

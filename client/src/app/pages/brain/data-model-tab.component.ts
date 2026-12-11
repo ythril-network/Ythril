@@ -1,7 +1,8 @@
 /**
  * The Brain's Data model tab (D-96, rows C1 to C3): the space's data model in a tab of its own, out of the Overview. No title line: the shared
  * view bar (bundle-441, `app-view-bar`, the Graph tab's too) with Reset view and Zoom to fit as its pills, then the "?" that shows what the
- * view is and how to move in it, at its right in that order; under it the 3D scene, which fills the window down to its bottom edge.
+ * view is and how to move in it, at its right in that order; under it the 3D scene, which fills the window down to its bottom edge. Below 600 px
+ * (`PHONE_QUERY`, Q-1060) the phone view stands in place of the scene and its list, the side panels fold to bars under it, and the page scrolls.
  *
  * It reads the model itself (`BrainApi.getErModel`), as the Overview's panel did, so the shell preloads nothing for a tab nobody opened. While the
  * read is pending the area says so; a failed read shows the reason under its text and a Retry.
@@ -22,8 +23,10 @@ import {
   ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, HostListener, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild,
   type AfterViewInit, type OnDestroy,
 } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { BrainApi } from '../../core/brain-api.service';
+import { watchMedia } from '../../core/media-query';
 import { pageTranslator } from '../../core/page-translator';
 import { httpErrorReason } from '../../core/http-error';
 import type { ErModel } from '../../core/er-model.types';
@@ -31,7 +34,7 @@ import { isSearching } from '../../core/graph-cloud/search';
 import { RECORD_KINDS, kindWordKey } from '../../core/graph-cloud/record-kinds';
 import { PluralText } from '../../core/plural-text.service';
 import { SearchWait } from '../../core/search-wait';
-import { isFindKey, isSearchKey } from '../../core/text-field';
+import { isFindKey, isSearchKey, isTextField } from '../../core/text-field';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { VIEW_BAR, ViewBarSearchComponent, type PillIcon } from '../../shared/view-bar';
@@ -40,6 +43,8 @@ import { sceneModelOf, type SceneNode } from './data-model/er-scene-model';
 import { findInScene } from './data-model/scene-search';
 import { INITIAL_VIEW, viewStep, type ViewCtx, type ViewEvent, type ViewState } from './data-model/view-state';
 import { Scene3dComponent } from './data-model/scene-3d.component';
+import { PhoneViewComponent } from './data-model/phone-view.component';
+import { PHONE_QUERY } from './data-model/phone';
 import { StatsPanelComponent } from './data-model/stats-panel.component';
 import { DetailsPanelComponent } from './data-model/details-panel.component';
 import { SidePanelComponent } from './data-model/side-panel.component';
@@ -62,7 +67,7 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
 @Component({
   selector: 'app-data-model-tab',
   standalone: true,
-  imports: [TranslocoPipe, Scene3dComponent, DataModelSrListComponent, StatsPanelComponent, DetailsPanelComponent, SidePanelComponent, HelpToggleComponent, ErrorStateComponent, VIEW_BAR],
+  imports: [TranslocoPipe, NgTemplateOutlet, Scene3dComponent, PhoneViewComponent, DataModelSrListComponent, StatsPanelComponent, DetailsPanelComponent, SidePanelComponent, HelpToggleComponent, ErrorStateComponent, VIEW_BAR],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [`
     :host { display: flex; flex-direction: column; min-height: 0; }
@@ -87,6 +92,15 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
     /* at 999 px and below the right panel is drawn over the scene, so the scene keeps its width */
     @media (max-width: 999px) {
       .dm-right { position: absolute; top: 0; right: 0; bottom: 0; z-index: 2; box-shadow: -4px 0 12px rgb(0 0 0 / 0.25); }
+    }
+    /*
+     * a phone (Q-1060, vet B6, C1): the phone view, then the two panels full width under it, in DOM order; the page scrolls, so nothing has a
+     * fixed height (the tab sets none while narrow) and the right panel is no longer drawn over the stage
+     */
+    @media ${PHONE_QUERY} {
+      :host { display: block; }
+      .dm-body, .dm-stage { display: block; }
+      .dm-left, .dm-right, .dm-left:not(.collapsed), .dm-right:not(.collapsed) { flex: none; width: auto; position: static; box-shadow: none; }
     }
   `],
   template: `
@@ -113,15 +127,19 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
         @if (canReset()) {
           <span class="dm-tools">
             <app-view-bar-pill class="dm-reset" icon="reset" [label]="'viewBar.resetView' | transloco" [hint]="'brain.dataModel.resetViewHint' | transloco" (press)="resetView()" />
-            @if (canFit()) {
+            @if (canFit() && !narrow()) {
               <app-view-bar-pill class="dm-fit" icon="fit" [label]="'viewBar.zoomToFit' | transloco" [hint]="'brain.dataModel.zoomToFitHint' | transloco" (press)="scene()?.zoomToFit()" />
             }
           </span>
         }
         <app-help-toggle label="brain.dataModel.helpToggle">
           <div class="dm-help">
-            <p>{{ 'brain.dataModel.help' | transloco }}</p>
-            <p>{{ 'brain.dataModel.cameraHelp' | transloco }}</p>
+            @if (narrow()) {
+              <p>{{ 'brain.dataModel.phone.help' | transloco }}</p>
+            } @else {
+              <p>{{ 'brain.dataModel.help' | transloco }}</p>
+              <p>{{ 'brain.dataModel.cameraHelp' | transloco }}</p>
+            }
           </div>
         </app-help-toggle>
       </span>
@@ -130,20 +148,36 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
       <app-error-state [message]="'brain.dataModel.loadFailed' | transloco" [reason]="f.reason" (retry)="retry()" />
     } @else if (model(); as m) {
       @if (shown(); as sh) {
-        <div class="dm-body">
+        <ng-template #leftPanel>
           <app-side-panel class="dm-left" side="left" [heading]="'brain.dataModel.panel.statistics' | transloco" [collapsed]="leftCollapsed()" (collapsedChange)="setCollapsed('left', $event)">
             <app-stats-panel [model]="m" [shown]="sh" [selection]="state().selection" [stats]="stats()" (pick)="panelPick('left', $event)" (retry)="retryStats()" />
           </app-side-panel>
-          <div class="dm-stage">
-            <app-scene-3d [model]="m" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
-              [hidden]="state().hidden" [marked]="marked()" [current]="currentHit()" [selection]="state().selection" (selectionChange)="step({ type: 'pick', selection: $event })" />
-            <app-data-model-sr-list [shown]="sh" [model]="m" [selection]="state().selection" (pick)="step({ type: 'pick', selection: $event })" />
-          </div>
+        </ng-template>
+        <ng-template #rightPanel>
           @if (state().selection; as sel) {
             <app-side-panel class="dm-right" side="right" [heading]="'brain.dataModel.panel.details' | transloco" [collapsed]="rightCollapsed()" (collapsedChange)="setCollapsed('right', $event)">
               <app-details-panel [model]="m" [meta]="meta()" [selection]="sel" [spaceId]="spaceId()" [canEdit]="canEditSchema()" [shown]="sh"
                 (editType)="editSchemaType.emit($event)" (pick)="panelPick('right', $event)" />
             </app-side-panel>
+          }
+        </ng-template>
+        <div class="dm-body">
+          @if (narrow()) {
+            <!-- a phone: the stage first in DOM order (never CSS order), the phone view in place of the scene and its list (Q-1060) -->
+            <div class="dm-stage">
+              <app-data-model-phone-view [shown]="sh" [selection]="state().selection" [marked]="marked()" [current]="currentHit()"
+                (pick)="step({ type: 'pick', selection: $event })" (leave)="step({ type: 'escape' })" />
+            </div>
+            <ng-container [ngTemplateOutlet]="leftPanel" />
+            <ng-container [ngTemplateOutlet]="rightPanel" />
+          } @else {
+            <ng-container [ngTemplateOutlet]="leftPanel" />
+            <div class="dm-stage">
+              <app-scene-3d [model]="m" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
+                [hidden]="state().hidden" [marked]="marked()" [current]="currentHit()" [selection]="state().selection" (selectionChange)="step({ type: 'pick', selection: $event })" />
+              <app-data-model-sr-list [shown]="sh" [model]="m" [selection]="state().selection" (pick)="step({ type: 'pick', selection: $event })" />
+            </div>
+            <ng-container [ngTemplateOutlet]="rightPanel" />
           }
         </div>
       } @else {
@@ -240,10 +274,19 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   /** The left panel starts as a rail on a window too narrow for it beside a roomy scene (design 9.5); the reader opens it with its chevron. */
   protected readonly leftCollapsed = signal(window.innerWidth < LEFT_OPEN_FROM);
   protected readonly rightCollapsed = signal(false);
+  /**
+   * The window is a phone's (`PHONE_QUERY`, Q-1060): the phone view stands in place of the scene and its list, both panels start folded under
+   * it, and the tab takes no fixed height. The view state is the same signal at every width, so a resize across 600 px keeps the selection, the
+   * switches and the search, and reads nothing again.
+   */
+  protected readonly narrow = signal(false);
+  private readonly phoneWidth = watchMedia(PHONE_QUERY, (matches) => this.setNarrow(matches));
+  protected readonly phone = viewChild(PhoneViewComponent);
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly injector = inject(Injector);
 
   constructor() {
+    this.setNarrow(this.phoneWidth.matches);
     // the queue follows the selection only, never hover; a selection in a new space tears down the old space's request and retry
     effect(() => {
       const space = this.spaceId(), type = this.selectedType();
@@ -277,10 +320,29 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.phoneWidth.stop();
     this.unwatch?.();
     this.fitFrame.cancel();
     this.searchWait.cancel();
     this.statsQueue.destroy();
+  }
+
+  /**
+   * The window crossed 600 px. Narrow: both panels fold to bars under the phone view and the tab lets go of its height, so the page scrolls.
+   * Wide again: the panels as a window of this width opens them, and the tab measures its height at the next frame.
+   */
+  private setNarrow(narrow: boolean): void {
+    if (narrow === this.narrow()) return;
+    this.narrow.set(narrow);
+    if (narrow) {
+      this.leftCollapsed.set(true);
+      this.rightCollapsed.set(true);
+      this.host.nativeElement.style.height = '';
+      return;
+    }
+    this.leftCollapsed.set(window.innerWidth < LEFT_OPEN_FROM);
+    this.rightCollapsed.set(false);
+    this.fitFrame.ask();
   }
 
   protected retry(): void { this.attempt.update((n) => n + 1); }
@@ -362,8 +424,17 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     this.focusBoxOf(was);
   }
 
-  /** The box `sel` names, or the scene when it names none (a line), takes the focus. */
+  /**
+   * The box `sel` names, or the scene when it names none (a line), takes the focus. On a phone the phone view's box does (a line's `a` end, the
+   * centre it draws), or its picker once nothing is selected, since the drawing then goes.
+   */
   private focusBoxOf(sel: Selection): void {
+    const phone = this.narrow() ? this.phone() : undefined;
+    if (phone) {
+      if (this.state().selection) phone.focusBox(coreIdsOf(sel)[0] ?? '');
+      else phone.focusPicker();
+      return;
+    }
     const id = sel.kind === 'pair' ? null : coreIdsOf(sel)[0] ?? null;
     const box = id === null ? undefined : Array.from(this.hostEl.querySelectorAll<HTMLElement>('.world .card')).find((c) => c.dataset['node'] === id);
     (box ?? this.hostEl.querySelector<HTMLElement>('.scene'))?.focus({ preventScroll: true });
@@ -380,6 +451,8 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     this.step({ type: 'pick', selection });
     if (!inside || !(had instanceof HTMLElement)) return;
     afterNextRender(() => {
+      // on a phone the drawing stands above the panels: the pick scrolls it into view (vet C3)
+      if (this.narrow()) this.phone()?.reveal();
       if (had.isConnected) return;
       const panel = this.hostEl.querySelector(`.dm-${side}`);
       const heading = panel && !panel.classList.contains('collapsed') ? panel.querySelector<HTMLElement>('h2') : null;
@@ -416,9 +489,15 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   /** Ctrl+F (Cmd+F) and "/" put the focus in the search while there is one; the browser's own find is then not opened. */
   @HostListener('keydown', ['$event'])
   onKeydown(e: KeyboardEvent): void {
+    const target = e.target as HTMLElement | null;
+    // on a phone no scene listens for Escape: in a panel it leaves the selection here, as the scene's own listener does on a wide window
+    if (e.key === 'Escape' && this.narrow() && !e.defaultPrevented && this.state().selection && !isTextField(target)) {
+      e.preventDefault();
+      this.step({ type: 'escape' });
+      return;
+    }
     const box = this.searchBox();
     if (!box) return;
-    const target = e.target as HTMLElement | null;
     const keys = { key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, target };
     if (!isFindKey(keys) && !isSearchKey(keys)) return;
     e.preventDefault();
@@ -437,6 +516,8 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
 
   /** Take the height from the tab's top (as the page stands unscrolled) to the window's bottom, less what the page puts below the tab. */
   private setHeight(): void {
+    // a phone's page scrolls under the drawing and the panels: the tab takes no fixed height there (vet B6, C1)
+    if (this.narrow()) { this.host.nativeElement.style.height = ''; return; }
     const el = this.host.nativeElement, top = el.getBoundingClientRect().top + scrolledAbove(el);
     const height = `${Math.max(MIN_TAB_HEIGHT, Math.floor(window.innerHeight - top - spaceBelow(el)))}px`;
     if (el.style.height !== height) el.style.height = height;

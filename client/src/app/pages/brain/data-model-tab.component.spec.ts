@@ -1192,7 +1192,7 @@ describe('the Data model tab below 600 px: the phone view (Q-1060)', () => {
     expect(el.querySelector('.dm-right'), 'Escape in the phone view kept the selection').toBeNull();
   });
 
-  it('Escape in the right panel ends the selection and puts the focus on the phone view\'s box, never on the body', () => {
+  it('Escape in the right panel ends the selection and puts the focus on the phone view\'s picker (the drawing goes with the selection), never on the body', () => {
     phone.matches = true;
     const fixture = mount();
     const el = fixture.nativeElement as HTMLElement;
@@ -1203,8 +1203,7 @@ describe('the Data model tab below 600 px: the phone view (Q-1060)', () => {
     chevron.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     fixture.detectChanges();
     expect(el.querySelector('.dm-right'), 'Escape in the panel kept the selection').toBeNull();
-    const box = [...el.querySelectorAll<SVGGElement>('g.pv-box')].find((g) => g.querySelector('title')?.textContent === 'Phase');
-    expect(document.activeElement, 'the focus is not on the box that was selected').toBe(box);
+    expect(document.activeElement, 'the focus is not on the type picker').toBe(el.querySelector('app-data-model-phone-view select.pv-select'));
   });
 
   it('the change listener is removed, the same function, when the tab goes', () => {
