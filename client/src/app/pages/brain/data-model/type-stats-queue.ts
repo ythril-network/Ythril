@@ -33,13 +33,13 @@ export type StatsState =
   | { status: 'unavailable'; type: string; why: 'untyped' | 'dot' | 'long' };
 
 /** How long a selection must settle before its statistics are asked. */
-export const STATS_WAIT_MS = 300;
+const STATS_WAIT_MS = 300;
 /** How long a request may go unanswered before it is given up. */
-export const STATS_TIMEOUT_MS = 10_000;
+const STATS_TIMEOUT_MS = 10_000;
 /** The wait before the one retry of a 503 whose answer names no `Retry-After`. */
-export const STATS_DEFAULT_RETRY_S = 2;
+const STATS_DEFAULT_RETRY_S = 2;
 /** The longest type name the route answers (docs/integration-guide/04d-brain-ops-api.md, `:type`). */
-export const STATS_TYPE_MAX = 200;
+const STATS_TYPE_MAX = 200;
 /** The model's type of the records that name none: no route answers it. */
 const UNTYPED = '(untyped)';
 
