@@ -209,7 +209,10 @@ describe('the same-thread fallback\'s loop', () => {
     const controller = new AbortController();
     let turned = false, slices = 0;
     const seen: boolean[] = [];
-    setTimeout(() => { turned = true; }, 0);
+    // a task of the page queued before the loop starts, on the same kind of queue the loop yields through (a timer's turn is a later one)
+    const probe = new MessageChannel();
+    probe.port1.onmessage = () => { turned = true; probe.port1.close(); };
+    probe.port2.postMessage(null);
     const done = stream().runSliced(() => { seen.push(turned); if (++slices === 3) controller.abort(new Error('stop')); return false; }, controller.signal);
     await expect(done).rejects.toThrow('stop');
     expect(seen).toEqual([false, true, true]);

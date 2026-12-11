@@ -15,6 +15,7 @@
  *   `silenceMs` of silence, a limit re-armed by each message, so a long run that keeps answering is never ended (bundle-442's 100 000-record layout).
  * - A worker's load failure reported twice: `onerror` marks the event handled, since the caller's fallback answers it.
  * - A page frozen by its fallback: {@link runSliced} yields a macrotask between slices and stops at the first boundary after an abort.
+ * - A request that cannot be sent (it cannot be cloned): the run ends with that error and the worker is terminated at once.
  *
  * The worker is made by the caller's `create`, which must spell `new Worker(new URL('./x.worker', import.meta.url), { type: 'module' })` itself:
  * the bundler finds a worker's module only in that literal form.
@@ -107,12 +108,25 @@ export function runInWorker<M extends WorkerMessage, T>(run: WorkerRun<M, T>): P
       event.preventDefault();
       settle(() => reject(new WorkerStartError(event.message ? `${label} failed: ${event.message}` : `${label} failed to load or start: the browser gave no reason (its script did not load)`)));
     };
-    worker.postMessage(run.request, run.transfer ?? []);
+    try {
+      worker.postMessage(run.request, run.transfer ?? []);
+    } catch (e) {
+      // a request that cannot be sent (a DataCloneError) ends the run here: the worker, the abort listener and the silence timer would stay otherwise
+      settle(() => reject(e));
+    }
   });
 }
 
-/** A turn of the page's event loop: what lets it paint and handle an abort. */
-export const nextTask = (): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+/**
+ * A turn of the page's event loop: what lets it paint and handle an abort. A message-channel task, not a timer: a timer set from inside a chain of
+ * timers is held back to 4 ms after a few turns, which would cost each slice of the fallback a pause; a message task is not.
+ */
+export const nextTask = (): Promise<void> => new Promise<void>((resolve) => {
+  if (typeof MessageChannel === 'undefined') { setTimeout(resolve, 0); return; }
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => { port1.close(); resolve(); };
+  port2.postMessage(null);
+});
 
 /**
  * The same-thread fallback's loop: `advance` runs one slice and answers true once the work has ended; a macrotask of the page runs between two
