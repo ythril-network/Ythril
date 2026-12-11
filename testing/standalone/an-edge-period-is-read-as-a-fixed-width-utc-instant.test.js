@@ -232,6 +232,22 @@ describe('an arriving edge carries its period in the canonical form, and the per
     }
   });
 
+  it('a bound in the fixed-width form that is no calendar instant is refused with an issue at its field', () => {
+    // The width pattern alone let a peer store 2021-02-30, which the writers' own reader refuses and a comparison would sort into March.
+    for (const field of ['validFrom', 'validUntil']) {
+      for (const bad of ['2021-02-30T00:00:00.000Z', '2021-04-31T00:00:00.000Z', '2021-13-01T00:00:00.000Z', '2021-00-10T00:00:00.000Z',
+        '2021-03-15T24:00:00.000Z', '2021-03-15T09:60:00.000Z', '2021-03-15T09:30:60.000Z', '2021-02-29T00:00:00.000Z']) {
+        const parsed = schema.safeParse(edge({ [field]: bad }));
+        assert.equal(parsed.success, false, `${field}: ${bad} was accepted`);
+        assert.ok(parsed.error.issues.some(i => i.path[0] === field), `${field}: ${bad} is refused at ${JSON.stringify(parsed.error.issues.map(i => i.path))}`);
+      }
+      for (const good of ['2020-02-29T00:00:00.000Z', '2021-12-31T23:59:59.999Z', '0000-01-01T00:00:00.000Z', '9999-12-31T23:59:59.999Z']) {
+        const parsed = schema.safeParse(edge({ [field]: good }));
+        assert.ok(parsed.success, `${field}: ${good} was refused: ${JSON.stringify(parsed.error?.issues)}`);
+      }
+    }
+  });
+
   it('an inverted canonical period is refused on arrival naming both fields', () => {
     const parsed = schema.safeParse(edge({ validFrom: '2024-01-01T00:00:00.000Z', validUntil: '2023-01-01T00:00:00.000Z' }));
     assert.equal(parsed.success, false);
