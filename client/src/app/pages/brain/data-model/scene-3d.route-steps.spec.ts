@@ -158,18 +158,52 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     expect(marks(log, STEP_MARK), 'the drawn step wrote no route-step mark').toBe(1);
   });
 
-  it('boxes that land before the first step: the settled mark waits for the step, and comes once', async () => {
+  it('boxes that land before the first step: the page\'s own first lines shoot at landing with the settled mark, and the first step glides them', async () => {
     const { fixture, el, log, call } = await pickWithMotion();
-    await tick(fixture, FOCUS_MS * 2);
-    expect(routedKeys(el), 'a line was routed with no step').toEqual([]);
-    expect(marks(log, SETTLED), 'the settled mark came with no line to draw').toBe(0);
-    call.step(smallPlane(call.final(), SMALL_PLANE));
-    fixture.detectChanges();
-    expect(marks(log, SETTLED), 'the first step after landing wrote no settled mark').toBe(1);
-    call.step(call.final(), true);
+    const final = call.final();
+    await tick(fixture, FOCUS_MS + FRAME_MS * 2);
+    // draw then refine (Q-1115): the boxes have landed and no step has come; the page draws every line of the plane itself, shot from the pick
+    expect(routedKeys(el), 'no first lines were drawn at landing with no step').toEqual(keysOf(final));
+    expect(traces(el).filter((t) => t.dataset['route'] === '1').every((t) => t.dataset['motion'] === 'shoot'), 'the first lines do not shoot').toBe(true);
+    expect(marks(log, SETTLED), 'the first lines at landing wrote no settled mark, or more than one').toBe(1);
+    expect(marks(log, STEP_MARK), 'the page\'s own lines wrote a route-step mark: they are no step of the router').toBe(0);
     await tick(fixture, SETTLE_MS);
-    expect(marks(log, SETTLED), 'a later step wrote a second settled mark').toBe(1);
-    expect(marks(log, STEP_MARK), 'each drawn step writes one route-step mark').toBe(2);
+    call.step(final, true);
+    await tick(fixture, FRAME_MS * 2);
+    const glides = traces(el).filter((t) => t.dataset['motion']).map((t) => t.dataset['motion']);
+    expect(glides.length, 'the router\'s first step moved no first line').toBeGreaterThan(0);
+    expect(glides.every((m) => m === 'morph'), 'a first line was shot again, not glided, when the router\'s first step came').toBe(true);
+    await tick(fixture, SETTLE_MS);
+    expect(marks(log, SETTLED), 'the router\'s first step wrote a second settled mark').toBe(1);
+    expect(marks(log, STEP_MARK), 'the router\'s step wrote no route-step mark').toBe(1);
+    expect(drawnPts(el), 'the lines did not end on the router\'s routes').toEqual(await settledWith(final));
+  });
+
+  it('reduced motion: the first lines stand as the boxes land, before any step, with the settled mark; the first step replaces them', () => {
+    const { fixture, el, held } = mount(true);
+    const log = recordMarks();
+    cardOf(el, PICK).click();
+    fixture.detectChanges();
+    const call = lastCall(held), final = call.final();
+    expect(routedKeys(el), 'no first lines stand as the boxes land').toEqual(keysOf(final));
+    expect(marks(log, SETTLED), 'the first lines wrote no settled mark').toBe(1);
+    expect(moving(el), 'a line animates under reduced motion').toEqual([]);
+    const first = drawnPts(el);
+    call.step(final, true);
+    fixture.detectChanges();
+    expect(routedKeys(el)).toEqual(keysOf(final));
+    expect([...drawnPts(el)].filter(([k, p]) => first.get(k) !== p).length, 'the router\'s first step did not move the first lines onto its routes').toBeGreaterThan(0);
+    expect(marks(log, SETTLED), 'the router\'s first step wrote a second settled mark').toBe(1);
+  });
+
+  it('a pick on a box with no joins draws no line and is settled as its box lands', () => {
+    const { fixture, el, held } = mount(true, soloModel());
+    const log = recordMarks();
+    cardOf(el, SOLO).click();
+    fixture.detectChanges();
+    expect(held.calls.length, 'premise: the pick started a routing').toBe(1);
+    expect(routedKeys(el), 'a line was drawn for a plane with no joins').toEqual([]);
+    expect(marks(log, SETTLED), 'a pick with nothing to route waited for the router to be settled').toBe(1);
   });
 
   it('new lines shoot in a wave from the picked box, nearest first, the wave at most 600 ms, each with an electron that is gone after', async () => {
@@ -263,10 +297,11 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     fixture.detectChanges();
     expect(held.calls.length, 'the second pick started no routing').toBe(2);
     expect(old.signal?.aborted, 'the old pick\'s routing was not aborted').toBe(true);
+    const now = lastCall(held), first = drawnPts(el);
+    expect([...first.keys()].sort(), 'premise: the new pick\'s first lines stand').toEqual(keysOf(now.final()));
     old.step(old.final(), true);
     fixture.detectChanges();
-    expect(routedKeys(el), 'a late step of the old pick was drawn on the new pick\'s plane').toEqual([]);
-    const now = lastCall(held);
+    expect(drawnPts(el), 'a late step of the old pick was drawn on the new pick\'s plane').toEqual(first);
     now.step(now.final(), true);
     fixture.detectChanges();
     expect(routedKeys(el), 'the new pick\'s step was not drawn').toEqual(keysOf(now.final()));
@@ -286,10 +321,13 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     expect(routedKeys(el), 'the first step was not drawn at once').toEqual(keys.filter((k) => k !== kMorph));
     expect(electrons(el), 'an electron under reduced motion').toEqual([]);
     expect(moving(el), 'a line animates under reduced motion').toEqual([]);
+    // a step within the frame of the one drawn waits for the next frame (route-pump.ts): the frame is the pacing, the lines still replace at once
     call.step(final);
+    frames.flush();
     fixture.detectChanges();
     const first = traceOf(el, kMorph).dataset['pts'];
     call.step(nudged(final, kMorph, 6), true);
+    frames.flush();
     fixture.detectChanges();
     expect(routedKeys(el)).toEqual(keys);
     expect(traceOf(el, kMorph).dataset['pts'], 'a changed line did not jump to its new path').not.toBe(first);
@@ -364,8 +402,11 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     call.step(call.final());
     await tick(fixture, FOCUS_MS + SETTLE_MS);
     expect(routedKeys(el), 'premise: the pick\'s lines are drawn').toEqual(keysOf(call.final()));
-    resize(fixture, 1000, 640);
-    expect(held.calls.length, 'the resize started no routing').toBe(2);
+    // a refocus that changes the plane (the Memories box, a neighbour of Phase, is switched off): a resize that leaves the plane as it was routes
+    // nothing again (scene-3d.perf.spec.ts), so the changed plane is made by the switch
+    fixture.componentRef.setInput('hidden', new Set(['fact']));
+    fixture.detectChanges();
+    expect(held.calls.length, 'the refocus started no routing').toBe(2);
     await tick(fixture, FOCUS_MS * 2);
     expect(routedKeys(el), 'lines of the old plane are drawn against the resized plane').toEqual([]);
     lastCall(held).fail(new Error('the routing failed'));
@@ -446,7 +487,8 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     const again = lastCall(held);
     again.step(again.final(), true);
     await tick(fixture, SETTLE_MS);
-    expect(marks(log, SETTLED), 'a resize after a failed pick wrote the pick\'s settled mark').toBe(0);
+    // the pick was settled as its boxes landed, with the page's own first lines (Q-1115): the resize after the failure writes no second mark
+    expect(marks(log, SETTLED), 'a resize after a failed pick wrote a second settled mark').toBe(1);
     expect(marks(log, STEP_MARK), 'a resize after a failed pick wrote a route-step mark').toBe(0);
   });
 
@@ -509,8 +551,9 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     expect([routedKeys(el), electrons(el), moving(el)], 'the old pick\'s lines still stand after the new pick').toEqual([[], [], []]);
     call.step(call.final(), true);
     await tick(fixture, FOCUS_MS * 2);
-    expect(routedKeys(el), 'a late step of the old pick was drawn').toEqual([]);
     const now = lastCall(held);
+    // the new pick's boxes have landed: its own first lines stand, and none of the old pick's
+    expect(routedKeys(el), 'a late step of the old pick was drawn').toEqual(keysOf(now.final()));
     now.step(now.final(), true);
     await tick(fixture, FOCUS_MS + SETTLE_MS);
     expect(routedKeys(el), 'the new pick\'s lines are not the drawn ones').toEqual(keysOf(now.final()));
@@ -530,8 +573,9 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     expect(held.calls.slice(0, 2).map((c) => c.signal?.aborted), 'an older pick\'s routing was not ended').toEqual([true, true]);
     for (const old of held.calls.slice(0, 2)) old.step(old.final(), true);
     await tick(fixture, FOCUS_MS * 2);
-    expect(routedKeys(el), 'a late step of an older pick was drawn').toEqual([]);
     const last = lastCall(held);
+    // the last pick's boxes have landed: its own first lines stand, and none of an older pick's
+    expect(routedKeys(el), 'a late step of an older pick was drawn').toEqual(keysOf(last.final()));
     last.step(last.final(), true);
     await tick(fixture, FOCUS_MS + SETTLE_MS);
     expect(routedKeys(el), 'the last pick\'s lines are not the drawn ones').toEqual(keysOf(last.final()));

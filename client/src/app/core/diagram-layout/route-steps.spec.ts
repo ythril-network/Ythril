@@ -21,7 +21,7 @@ type Pairs = DiagramModelFixture['pairs'];
 type OnStep = (plane: RoutedPlane, index: number, last: boolean) => void;
 /** The modules under test, read off the engine's index: before Q-1114 they do not exist, and each case says so. */
 interface RouteStepsModule {
-  routeInSteps(plan: FocusPlan, pairs: Pairs, onStep: OnStep, signal?: AbortSignal, options?: { stepCalls?: number; channel?: string }): Promise<RoutedPlane>;
+  routeInSteps(plan: FocusPlan, pairs: Pairs, onStep: OnStep, signal?: AbortSignal, options?: { stepCalls?: number; channel?: string; onProgress?: (index: number) => void; stateEveryMs?: number }): Promise<RoutedPlane>;
   endSpareRouteWorker(): void;
   runRouteRequest(request: unknown, post: (message: { kind: string }) => void): void;
   ROUTE_SPARE_IDLE_MS: number;
@@ -131,9 +131,10 @@ class UnloadableWorker extends BrokenWorker {
 }
 
 interface Seen { index: number; last: boolean; plane: RoutedPlane }
-function collect(): { seen: Seen[]; onStep: OnStep } {
+function collect(): { seen: Seen[]; onStep: OnStep; onProgress: (index: number) => void } {
   const seen: Seen[] = [];
-  return { seen, onStep: (plane, index, last) => seen.push({ plane, index, last }) };
+  // a step with nothing new (onProgress) is the plane before again, as the whole run's messages carry it
+  return { seen, onStep: (plane, index, last) => seen.push({ plane, index, last }), onProgress: (index) => seen.push({ plane: seen[seen.length - 1]!.plane, index, last: false }) };
 }
 
 afterEach(() => {
@@ -272,8 +273,9 @@ describe('routeInSteps where the worker dies mid-run', () => {
     DyingWorker.how = how;
     const whole = wholeRun();
     expect(whole.length, 'the plane must take more than three steps for the case to mean anything').toBeGreaterThan(STEPS_BEFORE_DEATH + 2);
-    const { seen, onStep } = collect();
-    const settled = host().routeInSteps(BUSY.plan, YFLOWS_MODEL.pairs, onStep, undefined, { stepCalls: FEW_CALLS });
+    const { seen, onStep, onProgress } = collect();
+    // every state drawn (stateEveryMs 0), as the whole run's are
+    const settled = host().routeInSteps(BUSY.plan, YFLOWS_MODEL.pairs, onStep, undefined, { stepCalls: FEW_CALLS, onProgress, stateEveryMs: 0 });
     await drive(settled);
     const final = await settled;
     expect(seen.map((s) => s.index)).toEqual(whole.map((s) => s.index));
