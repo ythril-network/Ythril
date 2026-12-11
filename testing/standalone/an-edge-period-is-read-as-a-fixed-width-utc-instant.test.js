@@ -177,6 +177,27 @@ describe('an end in the last year is refused in words that are true (Q-877)', ()
   });
 });
 
+describe('a window that holds no instant is refused with the texts the caller sent and how its end is read (Q-878)', () => {
+  // ["2025", "2024"]: the end "2024" is read as the first instant after it, 2025-01-01, the same as the start, so the window holds nothing. The
+  // refusal used to print the two equal instants only, to a caller who wrote two different years.
+  for (const prefix of ['', 'traverse.']) {
+    it(`["2025", "2024"] says what was sent and that a date-only end is read as the first instant after it (prefix ${JSON.stringify(prefix)})`, () => {
+      const said = walkValidity({ validBetween: ['2025', '2024'] }, prefix);
+      assert.ok('error' in said, JSON.stringify(said));
+      assert.ok(said.error.includes('"2025"') && said.error.includes('"2024"'), `the refusal does not quote the texts sent: ${said.error}`);
+      assert.match(said.error, /first instant after/, `the refusal does not say how the end is read: ${said.error}`);
+      assert.ok(said.error.includes(`\`${prefix}validBetween\``), said.error);
+    });
+  }
+
+  it('a window of one whole year is not refused, and a window that ends where it starts is', () => {
+    assert.deepEqual(walkValidity({ validBetween: ['2024', '2024'] }),
+      { at: { between: ['2024-01-01T00:00:00.000Z', '2025-01-01T00:00:00.000Z'] } });
+    const said = walkValidity({ validBetween: ['2025-01-01T00:00:00Z', '2024-12-31'] });
+    assert.ok('error' in said && said.error.includes('"2025-01-01T00:00:00Z"') && said.error.includes('"2024-12-31"'), JSON.stringify(said));
+  });
+});
+
 describe('a bound sent and removed in one request follows the rule every field follows (Q-877)', () => {
   // The repository's rule (04f, "Naming the same field in both halves is allowed, and the deletion wins"; testing/integration/delete-fields-write-path):
   // deleteFields is applied after the merge, so `{ tags: ['a'], deleteFields: ['tags'] }` stores no tags and the request is not refused. A period bound

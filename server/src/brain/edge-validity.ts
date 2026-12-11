@@ -193,7 +193,12 @@ function namedMoment(args: Readonly<Record<string, unknown>>, prefix: string): V
   if (from !== null && until === null && endsPastLastYear(between[1])) return { error: lastYearEndError(`\`${prefix}validBetween\` end`, between[1]) };
   if (from === null || until === null) return { error: shape };
   if (from >= until) {
-    return { error: `\`${prefix}validBetween\` holds no instant: its start (${from}) must be before its end (${until}); the window is [from, until)` };
+    // Quote what the caller sent: an end written as a date is read as the first instant after it, so `["2025", "2024"]` would otherwise be
+    // refused as two equal instants for a caller who wrote two different years. Each text is a valid instant here, so it is short and plain.
+    return {
+      error: `\`${prefix}validBetween\` holds no instant: its start ${JSON.stringify(between[0])} (read as ${from}) must be before its end `
+        + `${JSON.stringify(between[1])} (read as ${until}; a date-only end is read as the first instant after it); the window is [from, until)`,
+    };
   }
   return { at: { between: [from, until] } };
 }
