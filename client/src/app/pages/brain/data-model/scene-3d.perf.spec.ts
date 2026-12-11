@@ -17,6 +17,7 @@ import { Scene3dComponent } from './scene-3d.component';
 import { yflowsErModel } from './er-model.fixture';
 import { heldRouteSteps, lastCallOf, routeStepsProvider } from './route-steps-harness';
 import * as routeStepsToken from './route-steps-token';
+import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { VIEW_H, VIEW_W, cardOf, stubFrames, stubMotion, stubSceneSize, traces } from './scene-test-harness';
 
 const undo: (() => void)[] = [];
@@ -122,5 +123,20 @@ describe('a pick\'s routing is paced for the page (Q-1115, speed round)', () => 
     fixture.detectChanges();
     await vi.dynamicImportSettled();
     expect(ready!(), 'the host is not loaded after the scene opened').toBe(true);
+  });
+
+  it('a press restyles nothing: the grab cursor is the scene\'s only while a drag moves, never a state rule on the scene (a 120-type pick restyled the whole scene before its click)', () => {
+    // a state rule (:active, :hover, :focus) on the scene changes an inherited property on the root of every box and line at each press
+    const stateRules = SCENE_3D_STYLES.replace(/\s+/g, ' ').match(/\.scene:[a-z-]+[^{]*\{/g) ?? [];
+    expect(stateRules, 'a state rule on the scene restyles every box and line at a press').toEqual([]);
+    const { fixture, el } = mount(), scene = el.querySelector<HTMLElement>('.scene')!;
+    const at = { clientX: 200, clientY: 200, button: 0, buttons: 1, bubbles: true };
+    scene.dispatchEvent(new MouseEvent('pointerdown', at));
+    expect(scene.classList.contains('grabbing'), 'a press with no move shows the grab cursor').toBe(false);
+    scene.dispatchEvent(new MouseEvent('pointermove', { ...at, clientX: 260, clientY: 240 }));
+    fixture.detectChanges();
+    expect(scene.classList.contains('grabbing'), 'a drag that moves shows no grabbing cursor').toBe(true);
+    scene.dispatchEvent(new MouseEvent('pointerup', { ...at, clientX: 260, clientY: 240, buttons: 0 }));
+    expect(scene.classList.contains('grabbing'), 'the grabbing cursor stays after the drag').toBe(false);
   });
 });
