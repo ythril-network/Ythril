@@ -302,6 +302,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private preZoom: number | null = null;
   /** The zoom the last Zoom to fit needed (see `zoomFloor`). */
   private fitZoom = ZOOM_MIN;
+  /** A new selection whose boxes have not landed yet: set by `apply`, taken by `arrived`, which alone writes the settled mark. */
+  private pickPending = false;
 
   /**
    * A box the camera fades out of sight is hidden outright (see `invisible`), and a browser drops focus from a hidden element to the page's body:
@@ -403,10 +405,16 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.kick();
   }
 
-  /** The boxes stand where the move put them: a selection's routes are drawn, and its pick is marked settled for the bench (data-model-marks.ts). */
+  /**
+   * The boxes stand where the move put them: a selection's routes are drawn, and a pick that has not yet landed is marked settled for the bench
+   * (data-model-marks.ts). The boxes also land after a switch toggle or a resize brings the standing selection forward again; that is no pick,
+   * so only the first landing after `apply` marks (review-1061 finding 3).
+   */
   private arrived(): void {
     if (!this.focus()) return;
     this.routesOn.set(true);
+    if (!this.pickPending) return;
+    this.pickPending = false;
     markSelectionSettled();
   }
 
@@ -468,6 +476,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.applied = sel;
     this.routesOn.set(false);
     clearDataModelMarks();
+    this.pickPending = sel !== null;
     // Tab enters the boxes at the selected one (design 9.2)
     if (sel && sel.kind !== 'pair') this.rover.set(coreIdsOf(sel)[0] ?? null);
     if (sel) {
