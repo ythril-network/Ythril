@@ -10,9 +10,17 @@
  * the other another, while both tables read as the same measurement.
  *
  * Every failure to measure throws `Unmeasured` (a bench exits 2 on it, never a pass); `median` throws on no samples, so no row stands on none.
+ *
+ * The guards stand inside the helpers, where no caller can drop them:
+ * - `benchApi` refuses a base that is not a loopback scratch instance (never the owner's port 3210) at every call, before any request leaves;
+ * - `benchApi`'s calls end after a time limit, as an `Unmeasured` naming the request, so a stalled instance never hangs a bench;
+ * - `browser` (through `openSession`) removes its profile directory, which holds the token's session and the seeded data, when the context closes,
+ *   when the launch fails and when the sign-in fails.
+ * testing/standalone/a-bench-profile-is-removed-and-its-guards-are-defined-once.test.js holds the one definition of each.
  */
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { unsafeBase } from './scratch-base.mjs';
 
 /** A measurement that could not be taken: exit 2, never a pass. */
 export class Unmeasured extends Error {}
@@ -35,31 +43,42 @@ export function reuseOf(have, { counts, types }) {
   return types === undefined || have.types === types ? 'reuse' : 'reseed';
 }
 
+/** How long a plain call may take, and a bulk one (a group of up to 500 records the server plans), ms. */
+const API_TIMEOUT_MS = 60_000, BULK_TIMEOUT_MS = 600_000;
+
 /**
  * The instance at `base`, with the token `tokenOf()` answers when a call is made (a bench reads its token file after the module loads).
  * `api` answers status, text and the parsed body; `bulk` is one bulk call that must land whole.
+ *
+ * Every call first asks `unsafeBase` about `base` and throws `Unmeasured` for one that is not a loopback scratch instance or is port 3210, the
+ * owner's, unless `allowed` (the override, `BENCH_ALLOW_INSTANCE` by default) names that exact base: the check is asked at each call and not at
+ * construction, so a module that builds its door at load with no base set can still be imported for its pure rows. Every call ends after
+ * `timeoutMs` (`bulkTimeoutMs` for `bulk`) as an `Unmeasured`.
  */
-export function benchApi(base, tokenOf) {
-  async function api(method, route, body) {
-    let r;
+export function benchApi(base, tokenOf, { allowed = process.env.BENCH_ALLOW_INSTANCE, timeoutMs = API_TIMEOUT_MS, bulkTimeoutMs = BULK_TIMEOUT_MS } = {}) {
+  async function api(method, route, body, limitMs = timeoutMs) {
+    const unsafe = unsafeBase(base, allowed);
+    if (unsafe) throw new Unmeasured(`${method} ${route}: ${unsafe} (BENCH_ALLOW_INSTANCE is the override)`);
     try {
-      r = await fetch(`${base}${route}`, {
+      const r = await fetch(`${base}${route}`, {
         method,
         headers: { authorization: `Bearer ${tokenOf()}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(limitMs),
       });
+      const text = await r.text();
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* a body that is not JSON is read as text */ }
+      return { status: r.status, text, json };
     } catch (e) {
-      // a bare "fetch failed" names no request: say which call found no instance
+      // a bare "fetch failed" names no request: say which call found no instance, or no answer in time
+      if (e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError') throw new Unmeasured(`${method} ${route}: no answer from ${base} in ${limitMs} ms (timed out)`);
       throw new Unmeasured(`${method} ${route}: no answer from ${base} (${e.cause?.message ?? e.message})`);
     }
-    const text = await r.text();
-    let json = null;
-    try { json = JSON.parse(text); } catch { /* a body that is not JSON is read as text */ }
-    return { status: r.status, text, json };
   }
 
   async function bulk(space, payload) {
-    const r = await api('POST', `/api/brain/spaces/${encodeURIComponent(space)}/bulk`, payload);
+    const r = await api('POST', `/api/brain/spaces/${encodeURIComponent(space)}/bulk`, payload, bulkTimeoutMs);
     if (![200, 201, 207].includes(r.status) || (r.json?.errors?.length ?? 0) > 0) throw new Unmeasured(`seeding ${space}: ${r.status} ${r.text.slice(0, 300)}`);
     return r.json;
   }
@@ -110,24 +129,55 @@ export function benchApi(base, tokenOf) {
 }
 
 /**
+ * A browser context on a profile directory made under `profileRoot` (`prefix` names it), signed in by `signIn(context)`, which answers what the
+ * caller gets besides the context. The directory holds the signed-in token's session and the seeded data, so it never outlives the session:
+ * `context.close()` closes the browser and then removes the directory (a close that throws removes it too), a failed `launch` removes it, and a
+ * failed `signIn` closes the context, removes the directory and throws the sign-in's own error. The directory is removed with retries, as
+ * Windows holds a closed profile's files a moment after the browser exits.
+ */
+export async function openSession({ launch, signIn, profileRoot, prefix }) {
+  const dir = mkdtempSync(path.join(profileRoot, prefix));
+  const remove = () => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  let context;
+  try {
+    context = await launch(dir);
+  } catch (e) {
+    remove();
+    throw e;
+  }
+  const close = context.close.bind(context);
+  context.close = async () => { try { await close(); } finally { remove(); } };
+  try {
+    return { context, ...(await signIn(context)) };
+  } catch (e) {
+    await context.close().catch(() => { /* the sign-in's error is the one to report */ });
+    throw e;
+  }
+}
+
+/**
  * Edge on a profile of its own under `profileRoot` (the stores are IndexedDB, so a fresh profile has seen no space), signed in with `token`.
- * Answers the context, its page and the console and page errors it collects.
+ * Answers the context, its page and the console and page errors it collects. Closing the context removes the profile (`openSession`).
  */
 export async function browser({ base, token, profileRoot, prefix, viewport, hasTouch = false }) {
   // loaded here: a module that imports only the pure helpers needs no browser installed
   const { chromium } = await import('playwright');
-  const dir = mkdtempSync(path.join(profileRoot, prefix));
-  const context = await chromium.launchPersistentContext(dir, { channel: 'msedge', viewport, hasTouch });
-  const page = context.pages()[0] ?? await context.newPage();
-  const errors = [];
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${base}/login`);
-  await page.waitForSelector('#token', { timeout: 30_000 });
-  await page.fill('#token', token);
-  await page.click('button[type=submit]');
-  await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30_000 });
-  return { context, page, errors };
+  return openSession({
+    profileRoot, prefix,
+    launch: (dir) => chromium.launchPersistentContext(dir, { channel: 'msedge', viewport, hasTouch }),
+    async signIn(context) {
+      const page = context.pages()[0] ?? await context.newPage();
+      const errors = [];
+      page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.goto(`${base}/login`);
+      await page.waitForSelector('#token', { timeout: 30_000 });
+      await page.fill('#token', token);
+      await page.click('button[type=submit]');
+      await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30_000 });
+      return { page, errors };
+    },
+  });
 }
 
 /** The median frames a second over the whole 1 s windows while a left drag (with Shift when asked) moves round the element `target` names for `ms`. */
