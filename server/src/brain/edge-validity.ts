@@ -140,6 +140,37 @@ export function patchPeriod(
   return kept;
 }
 
+/** What a PATCH leaves of a stored edge's period ({@link patchedPeriod}). */
+export interface PeriodLeft {
+  /** The bounds the patch stated and kept, in the stored form: what the answer carries over the stored edge (`patchPeriod`'s answer). */
+  kept: EdgePeriod;
+  /** The period the edge is left with: each bound stated, else stored, a removed one absent. */
+  left: EdgePeriod;
+  /** The start changed or went (Q-879): it is part of the identity, so the edge moves onto another id, as on a new label. */
+  startChanged: boolean;
+  /** The period was opened or closed at its end (Q-879): the cardinality guards sit on an open-ended edge only, so they are restamped. */
+  endOpenedOrClosed: boolean;
+}
+
+/**
+ * {@link patchPeriod}, and what its answer means for the edge's identity and guards (Q-879): the one reading of "the period a patch leaves" for
+ * the patch writer (`updateEdgeById`), so the id it moves onto and the guards it restamps are read from one place, never spelled there.
+ */
+export function patchedPeriod(
+  stored: EdgePeriod, stated: { validFrom?: unknown; validUntil?: unknown }, $set: Record<string, unknown>, $unset: Record<string, unknown>,
+): PeriodLeft {
+  const kept = patchPeriod(stored, stated, $set, $unset);
+  const left: EdgePeriod = {};
+  for (const field of EDGE_PERIOD_FIELDS) {
+    const value = field in $unset ? undefined : kept[field] ?? stored[field];
+    if (value !== undefined) left[field] = value;
+  }
+  return {
+    kept, left, startChanged: left.validFrom !== stored.validFrom,
+    endOpenedOrClosed: isOpenEnded(left) !== isOpenEnded(stored),
+  };
+}
+
 /**
  * The refusal a body's period earns on its own (each stated bound an instant, the two in order), or `null`: what the shape table asks of every
  * door's body, before anything is read. A bound the stored edge holds is judged by the writer ({@link refusePeriodOutOfOrder}).

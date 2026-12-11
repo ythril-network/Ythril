@@ -16,7 +16,7 @@ import { applyDeleteFields, reflectDeleteFields, setUnlessDeleted, DELETABLE_FIE
 import { mergePropertiesOrKeep, mergeTagsOrKeep } from './merge-fields.js';
 import { enqueueEmbedJob, retireEmbedJob, EMBED_PRIORITY } from './embed-queue.js';
 import { foldEdgeKinds } from './entity-refs.js';
-import { patchPeriod, periodOf } from './edge-validity.js';
+import { patchedPeriod, periodOf } from './edge-validity.js';
 import { emitWebhookEvent, type WebhookActor } from '../webhooks/dispatcher.js';
 import type { EdgeDoc } from '../config/types.js';
 import type { RefKind } from '../config/types-knowledge.js';
@@ -217,13 +217,9 @@ export async function updateEdgeById(
   if (updates.type !== undefined) $set['type'] = newType;
   setUnlessDeleted($set, $unset, 'weight', newWeight, updates.weight !== undefined || !!deleteFieldsPaths);
   // Q-877: the period the patch leaves (stated over stored, removals applied), into `$set`; refused naming both when it holds for no instant.
-  const period = patchPeriod(existing, updates, $set, $unset);
-  // Q-879: the period the patch LEAVES. Its start is part of the edge's identity, so a new start (or none) moves the edge like a new label; its end
-  // decides whether the edge carries the cardinality guards, so opening or closing it restamps them.
-  const leftStart = 'validFrom' in $unset ? undefined : (period.validFrom ?? existing.validFrom);
-  const leftEnd = 'validUntil' in $unset ? undefined : (period.validUntil ?? existing.validUntil);
-  const startChanged = leftStart !== existing.validFrom;
-  const endOpenedOrClosed = (leftEnd === undefined) !== (existing.validUntil === undefined);
+  // Q-879: and the period it LEAVES. Its start is part of the edge's identity, so a new start (or none) moves the edge like a new label; its end
+  // decides whether the edge carries the cardinality guards, so opening or closing it restamps them (`patchedPeriod`).
+  const period = patchedPeriod(existing, updates, $set, $unset);
 
   // The re-embed is ENQUEUED after the write — see `embedStoredRecord`. Computing it here would build the
   // text from this function's stale read, which is how a record's vector ends up describing a record that
@@ -254,7 +250,7 @@ export async function updateEdgeById(
     const resolvedEnds = await resolveEdgeEndsForWrite(spaceId, {
       from: relabel.from, to: relabel.to, label: finalLabel,
       opts: { ...(relabel.fromKind ? { fromKind: relabel.fromKind } : {}), ...(relabel.toKind ? { toKind: relabel.toKind } : {}) },
-    }, existing._id, { ...(leftStart !== undefined ? { validFrom: leftStart } : {}), ...(leftEnd !== undefined ? { validUntil: leftEnd } : {}) });
+    }, existing._id, period.left);
     // Q-1002 Q5: against the edge as it means, so a bound the owed unit exposes is pre-existing, never introduced.
     check = classifyEdgeUpsertAgainst(write.meta, owed.meant as typeof existing,
       recordAfterPatch(existing, $set, $unset), resolvedEnds);
@@ -269,15 +265,15 @@ export async function updateEdgeById(
    * alike. Stamped when the new label is functional and the space refuses (`guardIn`, the one place that asks, with the meta the check read).
    */
   // A new start is an identity change too (Q-879): the edge moves onto the id its new start derives, as on a new label.
-  const relabelled = newLabel !== existing.label || relabel.swapped || startChanged;
+  const relabelled = newLabel !== existing.label || relabel.swapped || period.startChanged;
   const kindChanged = updates.fromKind !== undefined || updates.toKind !== undefined;
   // The DECLARED edge's guards (Q-767; the functional and the symmetric one, restamped in the write) and its target, refused when the relationship
   // is already stored under another spelling (A1, R2): `declareRelabel`.
   // A kind correction restamps too (F1): the symmetric guard keys on the end kinds, and `relabel` carries the kinds the row is left with. So does
   // opening or closing the period (Q-879): the cardinality guards sit on an open-ended edge only.
-  const restamp = relabelled || kindChanged || endOpenedOrClosed;
+  const restamp = relabelled || kindChanged || period.endOpenedOrClosed;
   const { target: relabelTarget, guards } = await declareRelabel(spaceId, write.meta, labelReadingsFor(write), existing._id, restamp,
-    { from: relabel.from, to: relabel.to, label: newLabel, fromKind: relabel.fromKind, toKind: relabel.toKind, validFrom: leftStart, validUntil: leftEnd });
+    { from: relabel.from, to: relabel.to, label: newLabel, fromKind: relabel.fromKind, toKind: relabel.toKind, ...period.left });
 
   applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
     { collection: 'edge', existing: existing as unknown as Record<string, unknown> }); // F10
@@ -328,9 +324,7 @@ export async function updateEdgeById(
       async (session) => {
         // The schema stamp rides the re-key: the moved row is `existing` with this patch, exactly what the last classification judged.
         const relabelStamp = stampOp(write, check);
-        const rekeyed = await rekeyEdge(spaceId, existing, {
-          from: relabel.from, to: relabel.to, label: newLabel, ...(relabel.swapped ? { kinds: relabel } : {}), validFrom: leftStart ?? null,
-        }, { ...carried, ...stampSetOf(relabelStamp) },
+        const rekeyed = await rekeyEdge(spaceId, existing, { from: relabel.from, to: relabel.to, label: newLabel, ...(relabel.swapped ? { kinds: relabel } : {}), validFrom: period.left.validFrom ?? null }, { ...carried, ...stampSetOf(relabelStamp) },
           [...Object.keys($unset), ...Object.keys(stampUnsetOf(relabelStamp))], session, stamped, { atReadVersion: ifMatchSeq !== undefined, convertedFrom: write });
         // The subject's forks follow it onto the new id by a re-mint, in this transaction; their own label is authored body and stays (Q-624 §7).
         if (rekeyed) await remintForks(spaceId, 'edge', [{ oldSubject: existing._id, newSubject: rekeyed.edge._id }], { session, now });
@@ -418,7 +412,7 @@ export async function updateEdgeById(
     // with the write only while both stay wrong the same way.
     ...(!('properties' in $unset) && (updates.properties !== undefined || deleteFieldsPaths) ? { properties: newProps } : {}),
     ...(updates.type !== undefined ? { type: newType } : {}),
-    ...(updates.weight !== undefined ? { weight: newWeight } : {}), ...period,
+    ...(updates.weight !== undefined ? { weight: newWeight } : {}), ...period.kept,
   } as EdgeDoc, $set, $unset);
   if ('_expireAt' in $set) result._expireAt = $set['_expireAt'] as Date;
   else if ('_expireAt' in $unset) delete (result as { _expireAt?: unknown })._expireAt;
