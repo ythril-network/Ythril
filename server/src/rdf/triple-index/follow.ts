@@ -59,7 +59,7 @@ import {
   type BatchOutcome, type RecordChange, type StatementKeys,
 } from './store.js';
 import { clearableJournalRows, journalAsksForRebuild, journalRecordWrites } from './journal.js';
-import { timeWithNoWriteOpen, untilWritesEnded } from './open-writes.js';
+import { sweepMarkers, timeWithNoWriteOpen, untilWritesEnded } from './open-writes.js';
 import { catchUpTripleIndexWith } from './read.js';
 import { clusterTimeNow, commitStream, commitStreamHooks, forgetCommitFeedOf, replayChanges, timeOf, timestampOf, type CommitStream } from './commit-stream.js';
 
@@ -71,9 +71,8 @@ export const BATCHES_PER_RUN = 8;
 const LEASE_MS = 60_000;
 /** How long a run for "now" waits for the stream to read past the time it read. */
 const CERTIFY_MS = 5_000;
-/** How long a run for a time read now waits for the writes in flight at that time to end, and how many such waits one run makes. */
+/** How long a run for a time read now waits, once, for the writes in flight at that time to end; its lease is renewed every quarter of {@link LEASE_MS} meanwhile. */
 const WRITE_WAIT_MS = 1_500;
-const MAX_WRITE_WAITS = 20;
 /** How often a run tries again when another apply or a swap moved the stored applied time between its read and its apply. */
 const ATTEMPTS = 4;
 /** This process's name as a lease owner. */
@@ -152,9 +151,11 @@ function indexReplacedUnderIt(spaceId: string): void {
 
 /** One run: see the module docblock. */
 async function followOnce(spaceId: string, settledCap: () => Promise<number>, goal: RunGoal): Promise<void> {
-  // A space with no RDF form has no index to follow: its events are no work and are not kept (a later index starts at its own build time).
-  if (formMetaOf(spaceId) === null) { forgetCommitFeedOf(spaceId); return; }
+  // A space with no RDF form has no index to follow: its events are no work and are not kept (a later index starts at its own build time). A marker its
+  // writes left is cleared all the same, in every state the index is in (S15 fix round 3, F5).
+  if (formMetaOf(spaceId) === null) { await sweepMarkers(spaceId, null, clusterTimeNow); forgetCommitFeedOf(spaceId); return; }
   const first = await readTripleIndexState(spaceId);
+  if (typeof first?.buildId !== 'string' || first.status === 'stale' || first.appliedTs === undefined) await sweepMarkers(spaceId, null, clusterTimeNow);
   const stream = await commitStream();
   if (stream === null) return;
   // A run that returns early applies nothing, so the events the feed holds of the space would stay (every record event of every space enters it): it
@@ -165,12 +166,12 @@ async function followOnce(spaceId: string, settledCap: () => Promise<number>, go
   if (!(await takeTripleIndexLease(spaceId, OWNER, LEASE_MS))) return;
   try {
     const state = await readTripleIndexState(spaceId);
-    if (state === null || typeof state.buildId !== 'string' || state.status === 'stale') { stream.feed.forgetUpTo(spaceId, stream.certified); return; }
-    if (state.appliedTs === undefined) { await markTripleIndexStale(spaceId); stream.feed.forgetUpTo(spaceId, stream.certified); return; }
+    if (state === null || typeof state.buildId !== 'string' || state.status === 'stale') { await sweepMarkers(spaceId, null, clusterTimeNow); stream.feed.forgetUpTo(spaceId, stream.certified); return; }
+    if (state.appliedTs === undefined) { await markTripleIndexStale(spaceId, state.buildId); await sweepMarkers(spaceId, null, clusterTimeNow); stream.feed.forgetUpTo(spaceId, stream.certified); return; }
     // R3 on every run, not only on one that applies a commit: an index of another form than the space's now is marked stale (the apply says so for a batch of
     // changes; a form change with no commit after it reached no apply, and the index stayed `ready` under a key no reader takes).
     const form = formMetaOf(spaceId);
-    if (form !== null && state.formKey !== formKeyOf(form)) { await markTripleIndexStale(spaceId); stream.feed.forgetUpTo(spaceId, stream.certified); return; }
+    if (form !== null && state.formKey !== formKeyOf(form)) { await markTripleIndexStale(spaceId, state.buildId); await sweepMarkers(spaceId, null, clusterTimeNow); stream.feed.forgetUpTo(spaceId, stream.certified); return; }
     // The cap first, then the time: every position below the cap committed before the time is read.
     const cap = goal === 'now' ? await settledCap() : null;
     const target = goal === 'now' ? await clusterTimeNow() : null;
@@ -195,7 +196,7 @@ const replayRefused = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
  */
 async function followCommits(spaceId: string, stream: CommitStream, target: bigint | null, cap: number | null): Promise<boolean> {
   let wanted = target;
-  let waits = 0;
+  let waited = false;
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     if (wanted !== null && !(await stream.untilCertified(wanted, Date.now() + CERTIFY_MS))) return false;
     const certified = stream.certified;
@@ -212,19 +213,23 @@ async function followCommits(spaceId: string, stream: CommitStream, target: bigi
       if (isSnapshotUnserved(err)) continue;
       throw err;
     }
-    // A run for a time read now (a query's catch-up) that an open write cuts below that time waits for the write, which takes milliseconds, and reaches a time
-    // after it ended: the query is then answered by the index, not sent to the records for the write's sake. A run for what the stream has read (`wanted` null)
-    // does not wait: the end of the write wakes it.
-    if (wanted !== null && upTo < wanted && cutBy.length > 0 && waits < MAX_WRITE_WAITS) {
-      waits++;
-      if (await untilWritesEnded(spaceId, cutBy, Date.now() + WRITE_WAIT_MS)) {
+    // A run for a time read now (a query's catch-up) that an open write cuts below that time waits ONCE for the writes in flight at that time, which take
+    // milliseconds, and reaches a time after they ended: the query is then answered by the index, not sent to the records for those writes' sake. The wait polls
+    // with a backoff and renews the lease, and a write that begins meanwhile is not waited for: what stands below it is applied (S15 fix round 3, F4: a wait per
+    // write, up to twenty, polled every 5 ms with the lease held and not renewed). A run for what the stream has read (`wanted` null) does not wait: the end of
+    // the write wakes it.
+    if (wanted !== null && upTo < wanted && cutBy.length > 0 && !waited) {
+      waited = true;
+      const renew = (): Promise<boolean> => takeTripleIndexLease(spaceId, OWNER, LEASE_MS);
+      const outcome = await untilWritesEnded(spaceId, cutBy, Date.now() + WRITE_WAIT_MS, renew, LEASE_MS / 4);
+      if (outcome === 'lease-lost' || !(await renew())) return false;
+      if (outcome === 'ended') {
         wanted = await clusterTimeNow();
         attempt--;
         continue;
       }
       // The write did not end in time: what stands below it is applied all the same (the query reads the records for the write's sake, and the next run
-      // starts from there), and the run waits for no other.
-      waits = MAX_WRITE_WAITS;
+      // starts from there).
     }
     // A swapped-in build turns `ready` only by an apply that ends at or after the time its fill ended by (`TripleIndexState.readyAfterTs`): the fill read each
     // record at its own time, and only the keys changed in (appliedTs, a time after every read] re-read at one snapshot make the index whole at that time.
@@ -243,7 +248,7 @@ async function followCommits(spaceId: string, stream: CommitStream, target: bigi
       const replay = await replayChanges(spaceId, from, upTo);
       if (typeof replay === 'string') {
         replayRefused(spaceId, () => log.warn(`Triple index of space '${peerText(spaceId)}': its commits since the index's applied time cannot be read again (${replay}); it is rebuilt`));
-        await markTripleIndexStale(spaceId);
+        await markTripleIndexStale(spaceId, state.buildId);
         return false;
       }
       keys = replay;

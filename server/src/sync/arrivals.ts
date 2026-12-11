@@ -88,6 +88,7 @@ import {
 } from '../db/write-errors.js';
 import { isSeqImplausible } from '../util/seq.js';
 import { withLandingStamp, arrivalRow, type ArrivalLanding } from './record-position-stream.js';
+import { withWriteRequest } from '../rdf/triple-index/write-request.js';
 import { PageStoppedError } from './page-stopped.js';
 import { isWriteTimeout } from '../db/write-timeout.js';
 import { isUnsatisfiableWriteConcern } from '../db/store-condition.js';
@@ -486,12 +487,23 @@ function upsertedIdsOf(r: unknown): unknown[] {
  * @param family the collection, which for file metadata is `files`
  * @param recordType what the family holds for the embed queue, or `null` for links — explicit at every call
  */
-export async function writeArrivals(
+export function writeArrivals(
   spaceId: string,
   family: BrainCollection,
   recordType: BrainEmbedRecordType | null,
   docs: readonly unknown[],
   opts: ArrivalOptions = {},
+): Promise<ArrivalOutcome> {
+  // A landing is a write request of the triple index (`rdf/triple-index/write-request.ts`): a push route's request when it has one, its own otherwise (a pull's page).
+  return withWriteRequest(() => writeArrivalsInRequest(spaceId, family, recordType, docs, opts));
+}
+
+async function writeArrivalsInRequest(
+  spaceId: string,
+  family: BrainCollection,
+  recordType: BrainEmbedRecordType | null,
+  docs: readonly unknown[],
+  opts: ArrivalOptions,
 ): Promise<ArrivalOutcome> {
   if (!(BRAIN_COLLECTIONS as readonly string[]).includes(family)) throw new Error(`writeArrivals: '${family}' is not a record family`);
   const restore = opts.restore === true;

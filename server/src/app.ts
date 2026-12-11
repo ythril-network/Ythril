@@ -75,6 +75,7 @@ import { rearmCronSchedulers } from './schedulers.js';
 import { getReadiness, classifyCheckError } from './ready.js';
 import { isShuttingDown } from './lifecycle.js';
 import { followRecordWrites } from './rdf/triple-index/follow.js';
+import { writeRequestMiddleware } from './rdf/triple-index/write-request.js';
 import {
   httpRequestsTotal,
   httpRequestDurationSeconds,
@@ -289,6 +290,9 @@ export function createApp() {
   // When active, blocks all API traffic except /health, /ready, /metrics and
   // the /api/admin/ prefix (so admins can still toggle maintenance off).
   app.use(maintenanceMiddleware);
+
+  // Every REST request that may write is one write request of the triple index (S15 fix round 3: its stamps and writes are seen whole by an index answer).
+  app.use(writeRequestMiddleware);
 
   /**
    * Setup (first-run only) — JSON API, and NOTHING at `/setup`.

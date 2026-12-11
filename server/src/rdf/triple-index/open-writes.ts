@@ -12,11 +12,13 @@
  *
  * ## How
  *
- * Every positioned write passes `withLandingStamp` (`sync/record-position-stream.ts`), the one point where the rows of a write are known: a write of two or
- * more rows outside a transaction runs inside {@link withOpenWrite}, which writes a marker `{ _id: 'open:<uuid>', ts, at }` into the space's `rdf_state`
- * before the first row and sets its `ended` after the last, in a `finally`. `ts` and `ended` are cluster times (`$$CLUSTER_TIME` in an update pipeline): `ts`
- * is at or before the marker's own commit, so before every commit of the write, and `ended` after every commit of it. Every commit of the write is in
- * `[ts, ended]`. The follower reads the markers of the space (one read of a small range, {@link timeWithNoWriteOpen}) after it read the stream's certified
+ * The unit is the write REQUEST: what a door answers once, however many stamps, commands or write paths it uses (S15 fix round 3, the second review's F1 and
+ * F2: a marker per stamp left a request that runs several stamps, or a path with no stamp, seen in part between them). A request is {@link
+ * ../write-request.ts withWriteRequest}, opened at the doors (the REST routes, the MCP tools, sync arrivals) and carried in async context; its marker
+ * `{ _id: 'open:<uuid>', ts }` is written into the space's `rdf_state` by the first write of the request to that space (`withLandingStamp`, or the database
+ * door for a write with no stamp, `journal.ts`) and gets its `ended` when the request ends, in a `finally`. `ts` and `ended` are cluster times
+ * (`$$CLUSTER_TIME` in an update pipeline): `ts` is at or before the marker's own commit, so before every commit of the request, and `ended` after every commit
+ * of it. Every commit of the request is in `[ts, ended]`. The follower reads the markers of the space (one read of a small range, {@link timeWithNoWriteOpen}) after it read the stream's certified
  * time `S`, and cuts `S` back to just below the `ts` of any marker whose span holds it (`ts <= S` and not ended by `S`); the cut time is tested again, in
  * memory, until no span holds it. The index so stands at a time no write is half done, and a read time inside the write finds the write's events after the
  * applied time, so the barrier reads the records.
@@ -32,13 +34,15 @@
  * - **A write shown in part.** See above.
  * - **A marker that outlives its writer.** A process that dies between the marker and its end leaves it open; one older than {@link abandonedWriteMs}
  *   (twice the longest a write or a held transaction may run, as the journal's rows, `journal.ts`) is taken as abandoned: ignored by the follower, and
- *   removed.
- * - **A write failed for the index's sake.** A marker that cannot be written (the store failing) is said once per window, and the write goes on: the store
- *   fails the write too in nearly every such case, and an optional index never fails a space (`optional-index-cannot-fail-a-space`).
+ *   removed. Age is the store's cluster time, never a host's wall clock: the writer's and the follower's clocks are never compared.
+ * - **A marker that leaks.** Markers are removed by a follower run whatever state the space's index is in ({@link sweepMarkers}: no index, a stale one, RDF
+ *   off), and one read takes at most {@link MARKERS_MAX}.
+ * - **A request that goes on unmarked.** A marker that cannot be written refuses the request (the write is not made), as a journal row that cannot be written
+ *   does. The request's own error ends the marker; one that says its write may still land (`mayStillLand`) leaves it open until abandoned.
  * - **A restart that forgets what the stream never saw.** The markers are data: a write that began before this process's stream opened, or in another
  *   process, holds the follower back as any other.
  *
- * Cost: two writes of one small document per write of several rows (not per row), one read of a small range per follower run.
+ * Cost: two writes of one small document per write request that writes (not per row, not per stamp), one read of a small range per follower run.
  */
 import { randomUUID } from 'node:crypto';
 import type { Document } from 'mongodb';
@@ -48,6 +52,7 @@ import { getConfig } from '../../config/loader.js';
 import { holdDeadlineMs, writeTimeoutMs } from '../../db/write-bound.js';
 import { log, peerText } from '../../util/log.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
+import { errorChain } from '../../db/error-chain.js';
 import { timeOf } from './cluster-time.js';
 
 /** The `_id` prefix of a marker in `rdf_state` (the follower's own rows are `state`, `lease`, `build`, `verify`). */
@@ -80,80 +85,126 @@ const markers = (spaceId: string) => col<Document>(spaceCollection(spaceId, 'rdf
 
 const markerFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
 
+/** The most markers one read takes: more than this are open or unswept at once only when the follower stood still, and the run then applies nothing (it sweeps, and the next run reads fewer). */
+export const MARKERS_MAX = 1_000;
+
+/** A marker this process wrote and has not ended. */
+export interface OpenMarker { readonly spaceId: string; readonly id: string }
+
 /**
- * Run `write` (a write of several rows of `spaceId`, outside a transaction) with an open-write marker of the space for its span. A space with RDF off has
- * no index to hold whole, and writes none.
+ * Write the open-write marker of a write request of `spaceId`: `{ _id: 'open:<uuid>', ts }`, `ts` the store's cluster time at or before the marker's own commit,
+ * so before every commit of the request. `null` for a space with RDF off (no index to hold whole). A marker that cannot be written REJECTS: the request is
+ * refused unsent, as a journal row that cannot be written refuses its write (`journal.ts`): a write that went on unmarked would be seen in part, and the store
+ * that failed the marker fails the write in nearly every such case.
  */
-export async function withOpenWrite<T>(spaceId: string, write: () => Promise<T>): Promise<T> {
-  if (!rdfOn(spaceId)) return write();
-  const _id = `${OPEN_WRITE_PREFIX}${randomUUID()}`;
-  let written = false;
-  try {
-    await markers(spaceId).updateOne(asFilter<Document>({ _id }), [{ $set: { ts: '$$CLUSTER_TIME', at: Date.now() } }], { upsert: true });
-    written = true;
-  } catch (err) {
-    markerFailed(spaceId, () => log.warn(`Triple index of space '${peerText(spaceId)}': a write's open-write marker could not be written; the write goes on: ${peerText(String(err))}`));
-  }
-  try {
-    return await write();
-  } finally {
-    if (written) {
-      await markers(spaceId).updateOne(asFilter<Document>({ _id }), [{ $set: { ended: '$$CLUSTER_TIME' } }]).catch((err: unknown) => markerFailed(spaceId,
-        () => log.warn(`Triple index of space '${peerText(spaceId)}': a write's open-write marker could not be ended; it is taken as abandoned once old: ${peerText(String(err))}`)));
-    }
-  }
-}
-
-/** A marker as read: its id, the time it was written at, the time its write ended at (`null`: open), and the wall-clock time of its writer. */
-interface Marker { id: string; ts: bigint | null; ended: bigint | null; at: number }
-
-/** The markers of `spaceId` there are now. */
-async function readMarkers(spaceId: string): Promise<Marker[]> {
-  const rows = await markers(spaceId).find(asFilter<Document>({ _id: { $gte: OPEN_WRITE_PREFIX, $lt: `${OPEN_WRITE_PREFIX.slice(0, -1)};` } })).toArray();
-  const time = (v: unknown): bigint | null => (v !== undefined && v !== null ? timeOf(v as Parameters<typeof timeOf>[0]) : null);
-  return rows.map(r => ({ id: String(r['_id']), ts: time(r['ts']), ended: time(r['ended']), at: typeof r['at'] === 'number' ? r['at'] : 0 }));
+export async function openMarker(spaceId: string): Promise<OpenMarker | null> {
+  if (!rdfOn(spaceId)) return null;
+  const id = `${OPEN_WRITE_PREFIX}${randomUUID()}`;
+  await markers(spaceId).updateOne(asFilter<Document>({ _id: id }), [{ $set: { ts: '$$CLUSTER_TIME' } }], { upsert: true });
+  return { spaceId, id };
 }
 
 /**
- * The latest time at or below `upTo` that no write of `spaceId` is half done at, never below `floor` (the index's applied time): the follower's end time for
- * a run (the module docblock). A time that would stand at or below `floor` is answered `floor`: there is nothing to apply until the write ends. `cutBy`: the
- * ids of the markers whose spans cut it (open ones, and ended ones the stream has not certified past). `upTo` must have been read before this call.
- * Removes the markers that no run needs any more: an open one taken as abandoned, an ended one at or below `floor`.
+ * End a marker: its `ended` is a cluster time after every commit of its request. A failure to end it is said once per window; the marker is then taken as
+ * abandoned once old ({@link abandonedWriteMs}), which holds the follower back until then and shows no write in part.
+ */
+export async function endMarker(marker: OpenMarker): Promise<void> {
+  await markers(marker.spaceId).updateOne(asFilter<Document>({ _id: marker.id }), [{ $set: { ended: '$$CLUSTER_TIME' } }]).then(() => undefined, (err: unknown) => markerFailed(marker.spaceId,
+    () => log.warn(`Triple index of space '${peerText(marker.spaceId)}': a write's open-write marker could not be ended; it is taken as abandoned once old: ${peerText(String(err))}`)));
+}
+
+/** A marker as read: its id, the time it was written at, and the time its request ended at (`null`: open). */
+interface Marker { id: string; ts: bigint | null; ended: bigint | null }
+
+/** Up to {@link MARKERS_MAX} + 1 markers of `spaceId`. */
+async function readMarkers(spaceId: string): Promise<Marker[]> {
+  const rows = await markers(spaceId).find(asFilter<Document>({ _id: { $gte: OPEN_WRITE_PREFIX, $lt: `${OPEN_WRITE_PREFIX.slice(0, -1)};` } }), { limit: MARKERS_MAX + 1 }).toArray();
+  const time = (v: unknown): bigint | null => (v !== undefined && v !== null ? timeOf(v as Parameters<typeof timeOf>[0]) : null);
+  return rows.map(r => ({ id: String(r['_id']), ts: time(r['ts']), ended: time(r['ended']) }));
+}
+
+/** The whole seconds of a cluster time (its high half). */
+const secondsOf = (t: bigint): bigint => t >> 32n;
+
+/**
+ * Whether a marker is taken as abandoned at cluster time `now`: it began (or, ended, ended) more than {@link abandonedWriteMs} before. The two times are the
+ * store's own, never a host's wall clock: a writer's clock that stands behind the follower's cannot drop a live marker. A marker with no time was never
+ * written whole and is abandoned.
+ */
+function aged(m: Marker, now: bigint): boolean {
+  const at = m.ended ?? m.ts;
+  return at === null || secondsOf(now) - secondsOf(at) > BigInt(Math.ceil(abandonedWriteMs() / 1000));
+}
+
+/**
+ * The latest time at or below `upTo` that no write request of `spaceId` is half done at, never below `floor` (the index's applied time): the follower's end time
+ * for a run (the module docblock). A time that would stand at or below `floor` is answered `floor`: there is nothing to apply until the request ends. `cutBy`: the
+ * ids of the markers whose spans cut it (open ones, and ended ones the stream has not certified past). `upTo` must have been read before this call, and is a cluster
+ * time (the stream's certified time). Removes the markers no run needs any more: an ended one at or below `floor`, and one {@link aged} at `upTo`. A read that
+ * hit {@link MARKERS_MAX} answers `floor`: it cannot know the markers it did not read.
  */
 export async function timeWithNoWriteOpen(spaceId: string, upTo: bigint, floor: bigint): Promise<{ at: bigint; cutBy: string[] }> {
-  const abandonedBefore = Date.now() - abandonedWriteMs();
   const read = await readMarkers(spaceId);
-  const gone = read.filter(m => (m.ended === null && m.at < abandonedBefore) || (m.ended !== null && m.ended <= floor));
+  const gone = read.filter(m => (m.ended !== null && m.ended <= floor) || aged(m, upTo));
   if (gone.length > 0) {
     await markers(spaceId).deleteMany(asFilter<Document>({ _id: { $in: gone.map(m => m.id) } })).catch(() => undefined);
   }
+  if (read.length > MARKERS_MAX) return { at: floor, cutBy: [] };
   const goneIds = new Set(gone.map(m => m.id));
   const live = read.filter(m => !goneIds.has(m.id));
   const cutBy = new Set<string>();
   let at = upTo;
   for (let cut = 0; cut < MAX_CUTS && at > floor; cut++) {
-    // A marker without a time (never written so) holds the run back as far as it can.
-    const holding = live.filter(m => m.ts === null || (m.ts <= at && (m.ended === null || m.ended > at)));
+    const holding = live.filter(m => m.ts !== null && m.ts <= at && (m.ended === null || m.ended > at));
     if (holding.length === 0) return { at, cutBy: [...cutBy] };
     for (const m of holding) cutBy.add(m.id);
-    at = holding.reduce<bigint>((low, m) => (m.ts === null ? floor : (m.ts < low ? m.ts : low)), at) - 1n;
+    at = holding.reduce<bigint>((low, m) => (m.ts! < low ? m.ts! : low), at) - 1n;
   }
   return { at: floor, cutBy: [...cutBy] };
 }
 
-/** How long a poll of the markers waits between two reads. */
+/**
+ * Remove the markers of `spaceId` a run that returns before it applies anything leaves behind (no index built, a stale one, an unsettled form, RDF off: S15 fix
+ * round 3, F5). `floor`: the index's applied time when it has one, `null` otherwise. An ended marker at or below `floor` goes, and so does one {@link aged} at
+ * the store's cluster time now (`now`, asked only when a marker is not already gone by the floor): any index built after this stands at a time past it.
+ */
+export async function sweepMarkers(spaceId: string, floor: bigint | null, now: () => Promise<bigint>): Promise<void> {
+  const read = await readMarkers(spaceId);
+  if (read.length === 0) return;
+  const byFloor = (m: Marker): boolean => floor !== null && m.ended !== null && m.ended <= floor;
+  const rest = read.filter(m => !byFloor(m));
+  const at = rest.length > 0 ? await now() : 0n;
+  const gone = read.filter(m => byFloor(m) || aged(m, at));
+  if (gone.length > 0) await markers(spaceId).deleteMany(asFilter<Document>({ _id: { $in: gone.map(m => m.id) } })).catch(() => undefined);
+}
+
+/** Whether `err`, or an error it wraps, says its write may still land after the answer (`db/write-timeout.ts` `StoreTimeout.mayStillLand`). */
+export function mayStillLand(err: unknown): boolean {
+  return errorChain(err).some(e => (e as { mayStillLand?: unknown }).mayStillLand === true);
+}
+
+/** The first poll waits this long; each later one twice as long, up to {@link WRITE_POLL_MAX_MS}. */
 const WRITE_POLL_MS = 5;
+const WRITE_POLL_MAX_MS = 100;
 
 /**
- * Resolve true once none of the markers `ids` of `spaceId` is open any more (their writes ended, or the markers were taken as abandoned), false at `until`
- * (epoch ms). A run for a time that an open write cuts back (`timeWithNoWriteOpen`) waits for those writes, the ones in flight at the time it must reach, and
- * not for every write that begins meanwhile: a write takes milliseconds, so a query that arrives during it is answered by the index once it ended.
+ * Resolve `'ended'` once none of the markers `ids` of `spaceId` is open any more (their requests ended, or the markers were removed), `'timeout'` at `until`
+ * (epoch ms), `'lease-lost'` when `renew` (the follower's lease, asked every `renewEveryMs`) says it is. A run for a time that an open write cuts back
+ * (`timeWithNoWriteOpen`) waits for those writes once, the ones in flight at the time it must reach: a write takes milliseconds, so a query that arrives during
+ * it is answered by the index once it ended. The poll backs off (5 ms, doubling to 100 ms), so a wait reads the markers a few dozen times, not once per 5 ms.
  */
-export async function untilWritesEnded(spaceId: string, ids: readonly string[], until: number): Promise<boolean> {
+export async function untilWritesEnded(spaceId: string, ids: readonly string[], until: number, renew: () => Promise<boolean>, renewEveryMs: number): Promise<'ended' | 'timeout' | 'lease-lost'> {
+  let pause = WRITE_POLL_MS;
+  let renewedAt = Date.now();
   for (;;) {
     const open = await markers(spaceId).find(asFilter<Document>({ _id: { $in: ids }, ended: { $exists: false } }), { projection: { _id: 1 }, limit: ids.length }).toArray();
-    if (open.length === 0) return true;
-    if (Date.now() >= until) return false;
-    await new Promise(resolve => setTimeout(resolve, WRITE_POLL_MS));
+    if (open.length === 0) return 'ended';
+    if (Date.now() >= until) return 'timeout';
+    if (Date.now() - renewedAt >= renewEveryMs) {
+      if (!(await renew())) return 'lease-lost';
+      renewedAt = Date.now();
+    }
+    await new Promise(resolve => setTimeout(resolve, pause));
+    pause = Math.min(pause * 2, WRITE_POLL_MAX_MS);
   }
 }

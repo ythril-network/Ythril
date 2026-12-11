@@ -43,6 +43,7 @@ import { RDF_READ_FIELDS, type RdfRecordKind } from '../record-triples.js';
 import { RDF_KIND_COLLECTIONS } from '../rdf-members.js';
 import { markTripleIndexStale, recordKeyOf } from './store.js';
 import { abandonedWriteMs, rdfOn } from './open-writes.js';
+import { joinForWrite } from './write-request.js';
 
 /** The key of a row that names no record: the whole space may have changed, so its index needs a rebuild. */
 export const EVERY_RECORD = '*';
@@ -184,7 +185,7 @@ function sessionOf(args: readonly unknown[]): SessionArg | undefined {
 }
 
 /** What `before` hands to `after`: the space, the rows to mark done (none inside a transaction: they were written done). */
-interface Ticket extends JournalTicket { spaceId: string; rows: string[] }
+interface Ticket extends JournalTicket { spaceId: string; rows: string[]; held?: { end: () => Promise<void> } }
 
 /** A failure to mark rows done is said once per window and space: the rows stay outstanding until the follower takes them as abandoned. */
 const markFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
@@ -202,18 +203,18 @@ export function recordWriteJournal(wake: (spaceId: string) => void): RecordWrite
       // G3: a space with RDF off keeps the index of the time before, which nothing follows. Every write that would be journaled (and every
       // drop or rename) marks that index stale instead, so RDF on again never reads statements an unpositioned write has outdated.
       if (method === 'drop' || method === 'rename') return forgetting(target.spaceId, method === 'rename' ? args[0] : undefined);
-      const session = sessionOf(args);
-      const inTransaction = session?.inTransaction() === true;
-      const needs = needOf(target.kind, method, args, !inTransaction || insideFloorOf(recordPositions, target.spaceId));
-      if (needs.every(n => n === null)) return null;
-      if (!rdfOn(target.spaceId)) return staleWhileOff(target.spaceId);
-      const keys = needs.some(n => n === 'every')
-        ? [EVERY_RECORD]
-        : [...new Set(needs.flatMap(n => (n === null || n === 'every' ? [] : n.ids.map(id => recordKeyOf(target.kind, String(id))))))];
-      return writeRows(target.spaceId, keys, session, inTransaction);
+      // The write request's marker first (S15 fix round 3): every write to a record collection passes this door, stamped or not, so none can skip it. A write
+      // whose request already holds the marker (or that needs none) starts in this tick.
+      const held = joinForWrite(target.spaceId, method);
+      if (held === null) return namedRows(target, method, args);
+      return held.then(async (marker) => {
+        const ticket = await namedRows(target, method, args);
+        return marker === null ? ticket : { ...(ticket ?? { spaceId: target.spaceId, rows: [] }), held: marker };
+      });
     },
     async after(ticket) {
-      const { spaceId, rows } = ticket as Ticket;
+      const { spaceId, rows, held } = ticket as Ticket;
+      if (held !== undefined) await held.end();
       try {
         for (const chunk of inChunks(rows, ROWS_PER_INSERT)) {
           await journalOf(spaceId).updateMany(asFilter<JournalRow>({ _id: { $in: chunk } }), asUpdate<JournalRow>({ $set: { done: true } }));
@@ -225,6 +226,19 @@ export function recordWriteJournal(wake: (spaceId: string) => void): RecordWrite
       wake(spaceId);
     },
   };
+}
+
+/** The journal rows a write needs, written before it runs (`null`: none). */
+function namedRows(target: { spaceId: string; kind: RdfRecordKind }, method: string, args: readonly unknown[]): Promise<Ticket> | Promise<null> | null {
+  const session = sessionOf(args);
+  const inTransaction = session?.inTransaction() === true;
+  const needs = needOf(target.kind, method, args, !inTransaction || insideFloorOf(recordPositions, target.spaceId));
+  if (needs.every(n => n === null)) return null;
+  if (!rdfOn(target.spaceId)) return staleWhileOff(target.spaceId);
+  const keys = needs.some(n => n === 'every')
+    ? [EVERY_RECORD]
+    : [...new Set(needs.flatMap(n => (n === null || n === 'every' ? [] : n.ids.map(id => recordKeyOf(target.kind, String(id))))))];
+  return writeRows(target.spaceId, keys, session, inTransaction);
 }
 
 /** Insert one row per key (done inside a transaction, where the commit shows them with the write) and answer the ticket. */
