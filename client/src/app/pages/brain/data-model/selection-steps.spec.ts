@@ -7,7 +7,7 @@
  *
  * Routes from a step that differ from today's finished picture: a line whose end runs on to the wrong box, or a pair drawn the wrong way round.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as selection from './selection';
 import { linePairs, type Route, type Selection } from './selection';
 import { stepsOf } from './route-steps-harness';
@@ -34,6 +34,14 @@ describe('a step as the scene\'s routes (Q-1115)', () => {
       expect(routes, 'the routes of the last step are not the routes focusOf drew').toEqual(before.routes);
     });
   }
+
+  it('P2: each join\'s pair is found through a map, not scene.pairs.find once per join', () => {
+    const { scene, home } = expectedScene();
+    const plan = selection.focusOf(scene, home, BEFORE[0]!.selection, VIEW).plan, steps = stepsOf(plan, linePairs(scene));
+    const find = vi.spyOn(scene.pairs as unknown as { find(): unknown }, 'find');
+    for (const step of steps.slice(0, 3)) selection.routesOfPlane(scene, plan, step);
+    expect(find, 'routesOfPlane searched scene.pairs for a join\'s pair').not.toHaveBeenCalled();
+  });
 
   it('an earlier step gives a route for every line it routed, each from a to b', () => {
     const { scene, home } = expectedScene();

@@ -6,7 +6,7 @@
  *   host hands them over (the final plane twice, once with `last` false and once with `last` true). The specs that read a pick's lines straight
  *   after the click use it, as they read the routes `focusOf` drew at once before.
  * - `heldRouteSteps`: a host that hands over nothing by itself: each call is kept with its plan, pairs, `onStep` and signal, and the spec hands
- *   over the planes it chooses, when it chooses. It ignores its signal on purpose, so a spec can show that the caller drops a late step itself.
+ *   over the planes it chooses, when it chooses, or fails the call (`fail`). It ignores its signal on purpose, so a spec can show that the caller drops a late step itself.
  * - `withoutKeys` and `nudged`: a plane with some lines left out, or one line's inner points moved, for a step that adds, changes or drops a line.
  *
  * ## What it prevents
@@ -50,18 +50,22 @@ export interface HeldCall {
   final(): RoutedPlane;
   /** Hand over `plane` as the next step (`last` marks the end). */
   step(plane: RoutedPlane, last?: boolean): void;
+  /** End the call as a routing that failed: the host's promise rejects with `error`, as the real host's does when its worker and its fallback both fail. */
+  fail(error: unknown): void;
 }
 
 export function heldRouteSteps(): { host: RouteStepsHost; calls: HeldCall[] } {
   const calls: HeldCall[] = [];
   const host: RouteStepsHost = (plan, pairs, onStep, signal) => {
-    let index = 0, final: RoutedPlane | undefined;
+    let index = 0, final: RoutedPlane | undefined, reject: (e: unknown) => void = () => undefined;
+    const ended = new Promise<RoutedPlane>((_, no) => { reject = no; });
     calls.push({
       plan, pairs, signal, onStep,
       final: () => (final ??= stepsOf(plan, pairs).pop()!),
       step: (plane, last = false) => onStep(plane, index++, last),
+      fail: (error) => reject(error),
     });
-    return new Promise<RoutedPlane>(() => undefined);
+    return ended;
   };
   return { host, calls };
 }

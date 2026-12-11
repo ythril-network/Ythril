@@ -91,6 +91,16 @@ describe('the Data model phone check reads the view', () => {
     assert.equal(phone.lineEndsHold({ lines: 3, boxes: 4, off: ['12,40'] }), false, 'an end off its box held');
   });
 
+  it('the check reads lines only once routing has ended, and a line with no points is a failed row, not a crash (drive D4)', () => {
+    // the trigger: a polyline whose shot had not left carried no points attribute, and the read of its end threw
+    assert.equal(typeof phone.routingEnded, 'function', `${CHECK} exports no routingEnded`);
+    assert.equal(phone.routingEnded({ hairs: 0, moving: 0 }), true);
+    assert.equal(phone.routingEnded({ hairs: 1, moving: 0 }), false, 'a routing still going held');
+    assert.equal(phone.routingEnded({ hairs: 0, moving: 2 }), false, 'a line still moving held');
+    assert.equal(phone.routingEnded({ hairs: undefined, moving: 0 }), false, 'an unread hairline held');
+    assert.equal(phone.lineEndsHold({ lines: 2, boxes: 3, off: ['no points'] }), false, 'a line with no points held');
+  });
+
   it('the focus row fails a focused box drawn no thicker than the unfocused one, or not measured (lens B1)', () => {
     assert.equal(phone.focusRingShows({ before: 1.5, after: 2.5 }), true);
     // the trigger: the selected rule came after the focus rule, so focusing the selected box changed nothing
@@ -110,7 +120,7 @@ describe('the Data model phone check reads the view', () => {
 
   it('the check applies each of those rules in its rows', () => {
     const src = stripComments(readFileSync(CHECK, 'utf8'));
-    for (const fn of ['barTappable', 'lineEndsHold', 'focusRingShows', 'checkedBase']) {
+    for (const fn of ['barTappable', 'lineEndsHold', 'focusRingShows', 'checkedBase', 'routingEnded']) {
       assert.ok(new RegExp(`\\b${fn}\\(`).test(src.replace(new RegExp(`export function ${fn}\\(`), '')), `${CHECK} never calls ${fn}`);
     }
   });
