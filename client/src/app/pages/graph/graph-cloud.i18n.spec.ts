@@ -33,6 +33,8 @@ const SOURCES = [
   'src/app/pages/brain/data-model/stats-panel.component.ts',
   'src/app/pages/brain/data-model/side-panel.component.ts',
   'src/app/pages/brain/data-model/details-panel.component.ts',
+  'src/app/pages/brain/data-model/sr-list.component.ts',
+  'src/app/shared/pick-row.component.ts',
 ];
 /** Plain keys and plural bases design 8.2 and the amendments add. */
 const DESIGNED = [
