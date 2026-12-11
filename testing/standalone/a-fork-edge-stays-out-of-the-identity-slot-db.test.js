@@ -72,9 +72,11 @@ describe('a fork edge stays out of the identity slot (Q-624)', { skip }, () => {
   it('the identity index a space is created with is the partial one, and no unique five-field index stands without the filter', async () => {
     const indexes = await door.coll(S, 'edges').indexes();
     const fiveKey = indexes.filter(ix => IDENTITY.every(k => k in ix.key) && Object.keys(ix.key).length === IDENTITY.length);
-    const partial = fiveKey.filter(ix => ix.unique && JSON.stringify(ix.partialFilterExpression) === JSON.stringify({ forkOf: null }));
+    // Q-879: the partial identity index carries the start of the period too (two periods of one relationship are two edges).
+    const withStart = indexes.filter(ix => [...IDENTITY, 'validFrom'].every(k => k in ix.key) && Object.keys(ix.key).length === IDENTITY.length + 1);
+    const partial = withStart.filter(ix => ix.unique && JSON.stringify(ix.partialFilterExpression) === JSON.stringify({ forkOf: null }));
     const bare = fiveKey.filter(ix => ix.unique && ix.partialFilterExpression === undefined);
-    assert.equal(partial.length, 1, `expected one unique five-field index with partialFilterExpression { forkOf: null }: ${JSON.stringify(fiveKey)}`);
+    assert.equal(partial.length, 1, `expected one unique identity index (five fields and validFrom) with partialFilterExpression { forkOf: null }: ${JSON.stringify(indexes.map(ix => ix.key))}`);
     assert.deepEqual(bare, [], 'a unique five-field index without partialFilterExpression stands: it counts fork rows');
   });
 
