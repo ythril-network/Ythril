@@ -3,10 +3,13 @@
  * rule on its SVG polylines. A new line shoots with an electron, a changed one morphs, a gone one is dropped, the newest step wins, an older
  * pick's late step draws nothing, and under reduced motion each step replaces the last at once.
  */
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { getTranslocoModule } from '../../../testing/transloco-testing';
+import { HelpModeService } from '../../../core/help-mode.service';
 import type { RoutedPlane } from '../../../core/diagram-layout';
+import type { ErModel } from '../../../core/er-model.types';
 import { sceneModelOf } from './er-scene-model';
 import { PhoneViewComponent } from './phone-view.component';
 import { yflowsErModel } from './er-model.fixture';
@@ -17,15 +20,24 @@ import type { Selection } from './selection';
 const undo: (() => void)[] = [];
 const PICK = 'Phase';
 const SETTLE_MS = 1500, FRAME_MS = 16, SHOT_MS = 350;
-/** The plural forms a box's name is read with, so the boxes' labels need no language file. */
-const WORDS = { 'brain.dataModel.records.one': '{{name}}, {{count}} record', 'brain.dataModel.records.other': '{{name}}, {{count}} records' };
+/** Above this many lines only the picked box's lines carry an electron; an early step keeps this many lines of each kind; a wave and a shot end within this long. */
+const CAP = 40, KEEP = 5, WAVE_AND_SHOT_MS = 950;
+/** The English words, as the app ships them: the boxes' plural labels and the routing's words. */
+const WORDS = JSON.parse(readFileSync(`${process.cwd()}/public/assets/i18n/en.json`, 'utf8')) as Record<string, string>;
+const HELP_PREFERENCE = 'ythril.help';
+/** The y-flows model with one more type that holds records and has no join: it is drawn, and a pick on it has nothing to route. */
+const SOLO = 'Solo';
+const soloModel = (): ErModel => {
+  const m = yflowsErModel();
+  return { ...m, entityTypes: [...m.entityTypes, { type: SOLO, count: 5, declared: true, properties: [], linkedFrom: { facts: 0, chrono: 0, files: 0 } }] };
+};
 
-function mount(reduced: boolean, selection: Selection = { kind: 'type', id: PICK }) {
+function mount(reduced: boolean, selection: Selection = { kind: 'type', id: PICK }, model: ErModel = yflowsErModel()) {
   undo.push(stubMotion(reduced));
   const held = heldRouteSteps();
   TestBed.configureTestingModule({ imports: [PhoneViewComponent, getTranslocoModule({ translation: { en: WORDS } })], providers: [routeStepsProvider(held.host)] });
   const fixture = TestBed.createComponent(PhoneViewComponent);
-  fixture.componentRef.setInput('shown', sceneModelOf(yflowsErModel()));
+  fixture.componentRef.setInput('shown', sceneModelOf(model));
   fixture.componentRef.setInput('selection', selection);
   const el = fixture.nativeElement as HTMLElement;
   document.body.appendChild(el);
@@ -47,7 +59,7 @@ async function tick(fixture: { detectChanges(): void }, ms: number): Promise<voi
 }
 
 describe('the phone view draws a pick\'s lines while they are routed (Q-1115)', () => {
-  afterEach(() => { while (undo.length) undo.pop()!(); vi.useRealTimers(); document.body.innerHTML = ''; TestBed.resetTestingModule(); });
+  afterEach(() => { while (undo.length) undo.pop()!(); vi.useRealTimers(); document.body.innerHTML = ''; TestBed.resetTestingModule(); localStorage.removeItem(HELP_PREFERENCE); });
 
   it('with motion: new lines shoot with an electron, a changed line morphs, a gone line is dropped, and all settle on the newest step', async () => {
     vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
@@ -55,7 +67,8 @@ describe('the phone view draws a pick\'s lines while they are routed (Q-1115)', 
     expect(held.calls.length, 'the phone view asked the host for no routing').toBe(1);
     const call = lastCall(held), final = call.final(), keys = keysOf(final);
     const kMorph = keys.find((k) => (final.paths.get(k)?.length ?? 0) >= 3)!;
-    const kNew = keys.find((k) => k !== kMorph)!, kGone = keys.find((k) => k !== kMorph && k !== kNew);
+    const kNew = keys.find((k) => k !== kMorph)!, kGone = keys.find((k) => k !== kMorph && k !== kNew)!;
+    expect(kGone, 'premise: the plane has a line to drop').toBeDefined();
     expect(drawnKeys(el), 'a line was drawn before any step').toEqual([]);
     call.step(withoutKeys(final, [kNew]));
     await tick(fixture, FRAME_MS * 2);
@@ -66,11 +79,11 @@ describe('the phone view draws a pick\'s lines while they are routed (Q-1115)', 
     expect(electrons(el), 'an electron is left after its shot').toEqual([]);
     expect(moving(el), 'a line still moves after the wave').toEqual([]);
     const before = lineOf(el, kMorph)!.getAttribute('points');
-    call.step(withoutKeys(nudged(final, kMorph, 6), kGone ? [kGone] : []));
+    call.step(withoutKeys(nudged(final, kMorph, 6), [kGone]));
     await tick(fixture, FRAME_MS * 2);
     expect(lineOf(el, kNew)?.dataset['motion'], `${kNew}, new in the step, does not shoot`).toBe('shoot');
     expect(lineOf(el, kMorph)?.dataset['motion'], `${kMorph}, changed in the step, does not morph`).toBe('morph');
-    if (kGone) expect(lineOf(el, kGone), `${kGone}, gone from the step, is still drawn`).toBeUndefined();
+    expect(lineOf(el, kGone), `${kGone}, gone from the step, is still drawn`).toBeUndefined();
     const during = new Set<string>();
     for (let t = 0; t < SHOT_MS; t += FRAME_MS) { electrons(el).forEach((k) => during.add(k)); await tick(fixture, FRAME_MS); }
     expect(during.has(kMorph), `${kMorph} morphed with an electron`).toBe(false);
@@ -115,5 +128,78 @@ describe('the phone view draws a pick\'s lines while they are routed (Q-1115)', 
     now.step(now.final(), true);
     fixture.detectChanges();
     expect(drawnKeys(el), 'the new pick\'s step was not drawn').toEqual(keysOf(now.final()));
+  });
+
+  const hair = (el: HTMLElement): HTMLElement | null => el.querySelector<HTMLElement>('.route-hair');
+  const status = (el: HTMLElement): string | undefined => el.querySelector<HTMLElement>('[role="status"].route-status')?.textContent?.trim();
+
+  it('F7: a hairline and a status while routing, the words and help line only in help mode, all gone after the last step', async () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
+    const { fixture, el, held } = mount(false);
+    const call = lastCall(held), final = call.final();
+    expect(hair(el), 'no hairline while the lines are routed').not.toBeNull();
+    expect(status(el), 'the status does not say the lines are being routed').toBe(WORDS['brain.dataModel.routing']);
+    expect(el.querySelector('.route-state'), 'the visible words show with help off').toBeNull();
+    expect(el.querySelector('.route-help'), 'the help line shows with help off').toBeNull();
+    call.step(withoutKeys(final, [keysOf(final)[0]!]));
+    await tick(fixture, FRAME_MS * 2);
+    const p0 = Number(hair(el)!.dataset['progress']);
+    TestBed.inject(HelpModeService).setPreference('shown');
+    call.step(final);
+    await tick(fixture, FRAME_MS * 2);
+    expect(Number(hair(el)!.dataset['progress']), 'the hairline did not grow with the step').toBeGreaterThan(p0);
+    expect(el.querySelector('.route-state')?.textContent?.trim(), 'help mode shows no words for the routing').toBe(WORDS['brain.dataModel.routing']);
+    expect(el.querySelector('.route-help')?.textContent?.trim(), 'help mode shows no help line for the routing').toBe(WORDS['brain.dataModel.routingHelp']);
+    call.step(final, true);
+    await tick(fixture, SETTLE_MS);
+    expect(hair(el), 'the hairline is left after the last step').toBeNull();
+    expect(status(el), 'the status region went away: a live region must stay to be read').toBe('');
+    expect(el.querySelector('.route-state'), 'the routing words are left after the last step').toBeNull();
+  });
+
+  it('F7: the hairline and the status are gone after a routing fails', async () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
+    const g = globalThis as { reportError?: unknown }, before = g.reportError, reported = vi.fn();
+    g.reportError = reported;
+    undo.push(() => { if (before === undefined) delete g.reportError; else g.reportError = before; });
+    const { fixture, el, held } = mount(false);
+    expect(hair(el), 'premise: the hairline shows while routing').not.toBeNull();
+    lastCall(held).fail(new Error('the routing failed'));
+    await tick(fixture, FRAME_MS * 2);
+    expect(hair(el), 'the hairline stays after the routing failed').toBeNull();
+    expect(status(el), 'the status still says routing after the failure').toBe('');
+    expect(reported, 'the failure was not reported').toHaveBeenCalledTimes(1);
+  });
+
+  it('F6: a pick on a box with no joins shows no hairline and no status', () => {
+    const { el, held } = mount(false, { kind: 'type', id: SOLO }, soloModel());
+    expect(held.calls.length, 'premise: the view started a routing').toBe(1);
+    expect(hair(el), 'a hairline for a plane with no joins').toBeNull();
+    expect(status(el), 'a status for a plane with no joins').toBe('');
+  });
+
+  it('D4: a line whose shot has not left still carries a points attribute', async () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
+    const { fixture, el, held } = mount(false);
+    const call = lastCall(held);
+    call.step(call.final(), true);
+    await tick(fixture, FRAME_MS);
+    const waiting = lines(el).filter((l) => l.dataset['motion'] === 'shoot' && !l.getAttribute('points'));
+    expect(waiting.length, 'premise: a shot is still waiting to leave').toBeGreaterThan(0);
+    expect(lines(el).filter((l) => !l.hasAttribute('points')).map((l) => l.dataset['pair']), 'a line has no points attribute').toEqual([]);
+  });
+
+  it('an early small step of a large plane gives electrons only to the picked box\'s lines', async () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
+    const { fixture, el, held } = mount(false, { kind: 'type', id: PICK });
+    const call = lastCall(held), final = call.final(), keys = keysOf(final), touches = (k: string): boolean => k.split('|').includes(PICK);
+    expect(keys.length, 'premise: the plane has more lines than the cap').toBeGreaterThan(CAP);
+    const early = withoutKeys(final, [...keys.filter(touches).slice(KEEP), ...keys.filter((k) => !touches(k)).slice(KEEP)]);
+    expect(keysOf(early).some((k) => !touches(k)), 'premise: the early step has a line away from the picked box').toBe(true);
+    call.step(early);
+    const seen = new Set<string>();
+    for (let t = 0; t < WAVE_AND_SHOT_MS; t += FRAME_MS) { electrons(el).forEach((k) => seen.add(k)); await tick(fixture, FRAME_MS); }
+    expect(seen.size, 'no line carried an electron').toBeGreaterThan(0);
+    expect([...seen].filter((k) => !touches(k)), 'a line away from the picked box carried an electron in an early step of a large plane').toEqual([]);
   });
 });

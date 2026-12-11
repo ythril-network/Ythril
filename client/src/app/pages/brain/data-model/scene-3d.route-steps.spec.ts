@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getTranslocoModule } from '../../../testing/transloco-testing';
 import { HelpModeService } from '../../../core/help-mode.service';
 import type { RoutedPlane } from '../../../core/diagram-layout';
+import type { ErModel } from '../../../core/er-model.types';
 import { Scene3dComponent } from './scene-3d.component';
 import { yflowsErModel } from './er-model.fixture';
 import { FOCUS_MS, OPEN_MS } from './look-defaults';
@@ -31,6 +32,8 @@ const SETTLE_MS = 1500;
 const FRAME_MS = 16;
 /** Above this many lines only the picked box's lines carry an electron. */
 const ELECTRON_CAP = 40;
+/** How many lines of each kind (the picked box's, the others') an early step of a large plane keeps. */
+const HALF_STEP = 5;
 /** A plane of this many lines stays under the cap. */
 const SMALL_PLANE = 12;
 const EN = JSON.parse(readFileSync(`${process.cwd()}/public/assets/i18n/en.json`, 'utf8')) as Record<string, string>;
@@ -39,12 +42,19 @@ const HELP_PREFERENCE = 'ythril.help';
 const STEP_MARK = 'data-model:route-step';
 const SETTLED = DATA_MODEL_MARKS.selectionSettled;
 
-function mount(reduced: boolean) {
+/** The y-flows model with one more type that holds records and has no join: it is drawn, and a pick on it has nothing to route. */
+const SOLO = 'Solo';
+const soloModel = (): ErModel => {
+  const m = yflowsErModel();
+  return { ...m, entityTypes: [...m.entityTypes, { type: SOLO, count: 5, declared: true, properties: [], linkedFrom: { facts: 0, chrono: 0, files: 0 } }] };
+};
+
+function mount(reduced: boolean, model: ErModel = yflowsErModel()) {
   undo.push(stubMotion(reduced));
   const held = heldRouteSteps();
   TestBed.configureTestingModule({ imports: [Scene3dComponent, getTranslocoModule({ translation: { en: EN } })], providers: [routeStepsProvider(held.host)] });
   const fixture = TestBed.createComponent(Scene3dComponent);
-  fixture.componentRef.setInput('model', yflowsErModel());
+  fixture.componentRef.setInput('model', model);
   fixture.detectChanges();
   fixture.detectChanges();
   return { fixture, el: fixture.nativeElement as HTMLElement, held };
@@ -91,6 +101,43 @@ function smallPlane(final: RoutedPlane, n: number): RoutedPlane {
   const keys = keysOf(final), keep = [...keys.filter(touchesPick), ...keys.filter((k) => !touchesPick(k))].slice(0, n);
   return withoutKeys(final, keys.filter((k) => !keep.includes(k)));
 }
+
+const drawnPts = (el: HTMLElement): Map<string, string> =>
+  new Map(traces(el).filter((t) => t.dataset['route'] === '1').map((t) => [t.dataset['pair']!, t.dataset['pts']!] as const));
+
+/** The lines drawn (key to points) once `plane` has been the pick's only step and everything has settled, in a scene of its own; ends the scene before. */
+async function settledWith(plane: RoutedPlane): Promise<Map<string, string>> {
+  while (undo.length) undo.pop()!();
+  vi.useRealTimers();
+  TestBed.resetTestingModule();
+  undo.push(stubSceneSize(VIEW_W, VIEW_H));
+  const b = await pickWithMotion();
+  b.call.step(plane, true);
+  await tick(b.fixture, FOCUS_MS + SETTLE_MS);
+  return drawnPts(b.el);
+}
+
+/** The scene's size changes under the standing selection, as the page's resize does: its plane is built and routed again. */
+function resize(fixture: { componentInstance: unknown; detectChanges(): void }, w: number, h: number): void {
+  undo.push(stubSceneSize(w, h));
+  (fixture.componentInstance as { measure(): void }).measure();
+  fixture.detectChanges();
+}
+
+/** `reportError` is a spy for the test: a routing that failed is reported there and never thrown at the page. */
+function reportedErrors(): ReturnType<typeof vi.fn> {
+  const g = globalThis as { reportError?: unknown }, before = g.reportError, spy = vi.fn();
+  g.reportError = spy;
+  undo.push(() => { if (before === undefined) delete g.reportError; else g.reportError = before; });
+  return spy;
+}
+
+/** What the scene draws for each line now: the views its template reads, by line key. */
+const viewsOf = (fixture: { componentInstance: unknown }): Map<string, unknown> =>
+  new Map((fixture.componentInstance as { lineViews(): { line: { key: string } }[] }).lineViews().map((v) => [v.line.key, v] as const));
+
+/** The pick's types other than `PICK`, in the scene's order. */
+const otherTypes = (el: HTMLElement): string[] => cards(el).map((c) => c.dataset['type']).filter((t): t is string => !!t && t !== PICK);
 
 describe('a pick draws its lines while they are routed (Q-1115)', () => {
   beforeEach(() => { TestBed.resetTestingModule(); undo.push(stubSceneSize(VIEW_W, VIEW_H)); });
@@ -162,7 +209,8 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     call.step(withoutKeys(final, [kNew]));
     await tick(fixture, FOCUS_MS + SETTLE_MS);
     const before = traceOf(el, kMorph).dataset['pts'];
-    call.step(withoutKeys(nudged(final, kMorph, 6), [kGone]));
+    const second = withoutKeys(nudged(final, kMorph, 6), [kGone]);
+    call.step(second);
     await tick(fixture, FRAME_MS * 2);
     expect(traceOf(el, kNew).dataset['motion'], `${kNew}, new in the step, does not shoot`).toBe('shoot');
     expect(traceOf(el, kMorph).dataset['motion'], `${kMorph}, changed in the step, does not morph`).toBe('morph');
@@ -174,6 +222,10 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     await tick(fixture, SETTLE_MS);
     expect(moving(el), 'a line still moves').toEqual([]);
     expect(traceOf(el, kMorph).dataset['pts'], `${kMorph} did not end on its new path`).not.toBe(before);
+    // the morph ends on the nudged step's own points: what a pick given that step alone draws
+    const ended = drawnPts(el), alone = await settledWith(second);
+    expect(ended.get(kMorph), `${kMorph} did not end on the points of the step that changed it`).toBe(alone.get(kMorph));
+    expect(ended, 'the lines did not end on the points of the newest step').toEqual(alone);
   });
 
   it('steps that arrive mid-animation leave only the newest step\'s routes after settling, with no backlog', async () => {
@@ -302,5 +354,199 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     fixture.detectChanges();
     expect(held.calls.length, 'a pick asked the host for no routing').toBe(1);
     expect(lastCall(held).pairs, 'the routing was not asked for the scene\'s line pairs').toEqual(linePairs(expectedScene().scene));
+  });
+
+  // ---- the review of the first build (Q-1115 round 2)
+
+  it('F1: a resize after a drawn step draws no line of the old plane until the new plane\'s first step, and none after its routing fails', async () => {
+    const { fixture, el, held, call } = await pickWithMotion();
+    const reported = reportedErrors();
+    call.step(call.final());
+    await tick(fixture, FOCUS_MS + SETTLE_MS);
+    expect(routedKeys(el), 'premise: the pick\'s lines are drawn').toEqual(keysOf(call.final()));
+    resize(fixture, 1000, 640);
+    expect(held.calls.length, 'the resize started no routing').toBe(2);
+    await tick(fixture, FOCUS_MS * 2);
+    expect(routedKeys(el), 'lines of the old plane are drawn against the resized plane').toEqual([]);
+    lastCall(held).fail(new Error('the routing failed'));
+    await tick(fixture, SETTLE_MS);
+    expect(routedKeys(el), 'lines of the old plane are drawn after the new routing failed').toEqual([]);
+    expect(el.querySelector('.route-hair'), 'the hairline stays after the routing failed').toBeNull();
+    expect(el.querySelector('[role="status"].route-status')?.textContent?.trim(), 'the status still says routing after the failure').toBe('');
+    expect(reported, 'the failure was not reported').toHaveBeenCalledTimes(1);
+  });
+
+  it('F1: after a resize the new plane\'s first step is drawn as a morph of the lines drawn before, not as a new shot', async () => {
+    const { fixture, el, held, call } = await pickWithMotion();
+    call.step(call.final());
+    await tick(fixture, FOCUS_MS + SETTLE_MS);
+    resize(fixture, 1000, 640);
+    await tick(fixture, FOCUS_MS * 2);
+    const again = lastCall(held), final = again.final(), kMorph = keysOf(final).find((k) => (final.paths.get(k)?.length ?? 0) >= 3)!;
+    again.step(nudged(final, kMorph, 6), true);
+    await tick(fixture, FRAME_MS * 2);
+    expect(traceOf(el, kMorph).dataset['motion'], `${kMorph}, changed in the new plane's first step, does not morph`).toBe('morph');
+    expect(traces(el).filter((t) => t.dataset['motion'] === 'shoot').map((t) => t.dataset['pair']), 'a line that was drawn before shoots again').toEqual([]);
+    await tick(fixture, SETTLE_MS);
+    expect(routedKeys(el)).toEqual(keysOf(final));
+  });
+
+  it('F2: during a wave on a plane of many lines with one line moving, the settled lines\' views are the same objects frame to frame', async () => {
+    const { fixture, el, call } = await pickWithMotion();
+    const final = call.final(), keys = keysOf(final), kMorph = keys.find((k) => (final.paths.get(k)?.length ?? 0) >= 3)!;
+    expect(keys.length, 'premise: the plane has many lines').toBeGreaterThan(ELECTRON_CAP);
+    call.step(final);
+    await tick(fixture, FOCUS_MS + SETTLE_MS);
+    call.step(nudged(final, kMorph, 6));
+    await tick(fixture, FRAME_MS);
+    expect(moving(el), 'premise: one line moves').toEqual([kMorph]);
+    let before = viewsOf(fixture), rebuilt = 0, changedMover = false;
+    for (let t = 0; t < FRAME_MS * 8; t += FRAME_MS) {
+      await tick(fixture, FRAME_MS);
+      const now = viewsOf(fixture);
+      for (const [k, v] of now) { if (k !== kMorph && before.get(k) !== v) rebuilt++; if (k === kMorph && before.get(k) !== v) changedMover = true; }
+      before = now;
+    }
+    expect(changedMover, 'the moving line was not redrawn').toBe(true);
+    expect(rebuilt, 'views of lines that stand still were built again').toBe(0);
+  });
+
+  it('F3: the final plane handed over twice writes one route-step mark for it', async () => {
+    const { fixture, log, call } = await pickWithMotion();
+    await tick(fixture, FOCUS_MS * 2);
+    call.step(call.final());
+    call.step(call.final(), true);
+    await tick(fixture, SETTLE_MS);
+    expect(marks(log, STEP_MARK), 'the same plane twice wrote two route-step marks').toBe(1);
+  });
+
+  it('F4: a resize writes no route-step mark and no settled mark', async () => {
+    const { fixture, held, log, call } = await pickWithMotion();
+    call.step(call.final());
+    await tick(fixture, FOCUS_MS + SETTLE_MS);
+    expect([marks(log, STEP_MARK), marks(log, SETTLED)], 'premise: the pick wrote its marks').toEqual([1, 1]);
+    resize(fixture, 1000, 640);
+    await tick(fixture, FOCUS_MS * 2);
+    const again = lastCall(held);
+    again.step(again.final());
+    again.step(again.final(), true);
+    await tick(fixture, SETTLE_MS);
+    expect(marks(log, STEP_MARK), 'the resize wrote a route-step mark').toBe(1);
+    expect(marks(log, SETTLED), 'the resize wrote a settled mark').toBe(1);
+  });
+
+  it('F4: a routing that failed before its first step, then a resize, writes no settled mark', async () => {
+    const { fixture, held, log, call } = await pickWithMotion();
+    reportedErrors();
+    await tick(fixture, FOCUS_MS * 2);
+    call.fail(new Error('the routing failed'));
+    await tick(fixture, FRAME_MS);
+    resize(fixture, 1000, 640);
+    await tick(fixture, FOCUS_MS * 2);
+    const again = lastCall(held);
+    again.step(again.final(), true);
+    await tick(fixture, SETTLE_MS);
+    expect(marks(log, SETTLED), 'a resize after a failed pick wrote the pick\'s settled mark').toBe(0);
+    expect(marks(log, STEP_MARK), 'a resize after a failed pick wrote a route-step mark').toBe(0);
+  });
+
+  it('F5: a step that changes a line still waiting in the wave leaves it a shot, with its electron, ending on the new route', async () => {
+    const { fixture, el, call } = await pickWithMotion();
+    const small = smallPlane(call.final(), SMALL_PLANE), keys = keysOf(small);
+    call.step(small);
+    await tick(fixture, FOCUS_MS + FRAME_MS);
+    const delay = (k: string): number => Number(traceOf(el, k).dataset['delay']);
+    const waiting = keys.filter((k) => (small.paths.get(k)?.length ?? 0) >= 3).sort((a, b) => delay(b) - delay(a))[0]!;
+    expect(delay(waiting), 'premise: a line with an inner point still waits in the wave').toBeGreaterThan(FRAME_MS * 3);
+    const changed = nudged(small, waiting, 6);
+    call.step(changed);
+    await tick(fixture, FRAME_MS);
+    expect(traceOf(el, waiting).dataset['motion'], `${waiting}, changed while it waited, is not still a shot`).toBe('shoot');
+    const seen = new Set<string>();
+    for (let t = 0; t < WAVE_MAX_MS + SHOT_MS; t += FRAME_MS) { electrons(el).forEach((k) => seen.add(k)); await tick(fixture, FRAME_MS); }
+    expect(seen.has(waiting), `${waiting} was not shot by an electron`).toBe(true);
+    await tick(fixture, SETTLE_MS);
+    const ended = drawnPts(el), alone = await settledWith(changed);
+    expect(ended.get(waiting), `${waiting} did not end on the changed route`).toBe(alone.get(waiting));
+  });
+
+  it('F6: a pick on a box with no joins shows no hairline and no status', async () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
+    const { fixture, el, held } = mount(false, soloModel());
+    await tick(fixture, OPEN_MS * 2);
+    expect(cardOf(el, SOLO), 'premise: the box with no joins is drawn').toBeTruthy();
+    cardOf(el, SOLO).click();
+    fixture.detectChanges();
+    expect(held.calls.length, 'premise: the pick started a routing').toBe(1);
+    expect(el.querySelector('.route-hair'), 'a hairline for a plane with no joins').toBeNull();
+    expect(el.querySelector('[role="status"].route-status')?.textContent?.trim(), 'a status for a plane with no joins').toBe('');
+    TestBed.inject(HelpModeService).setPreference('shown');
+    await tick(fixture, FOCUS_MS * 2);
+    expect(el.querySelector('.route-state'), 'the routing words for a plane with no joins').toBeNull();
+  });
+
+  it('the cap on electrons is decided on the plane\'s lines: an early small step on a large plane shoots only the picked box\'s lines with one', async () => {
+    const { fixture, el, call } = await pickWithMotion();
+    const final = call.final(), keys = keysOf(final);
+    expect(keys.length, 'premise: the plane has more lines than the cap').toBeGreaterThan(ELECTRON_CAP);
+    const early = withoutKeys(final, [...keys.filter(touchesPick).slice(HALF_STEP), ...keys.filter((k) => !touchesPick(k)).slice(HALF_STEP)]);
+    expect(keysOf(early).some((k) => !touchesPick(k)), 'premise: the early step has a line away from the picked box').toBe(true);
+    call.step(early);
+    await tick(fixture, FOCUS_MS + FRAME_MS * 2);
+    const seen = new Set<string>();
+    for (let t = 0; t < WAVE_MAX_MS + SHOT_MS; t += FRAME_MS) { electrons(el).forEach((k) => seen.add(k)); await tick(fixture, FRAME_MS); }
+    expect(seen.size, 'no line carried an electron').toBeGreaterThan(0);
+    expect([...seen].filter((k) => !touchesPick(k)), 'a line away from the picked box carried an electron in an early step of a large plane').toEqual([]);
+  });
+
+  it('F9: a pick during a wave leaves only the new pick\'s lines, none of the old pick\'s electrons', async () => {
+    const { fixture, el, held, call } = await pickWithMotion();
+    call.step(smallPlane(call.final(), SMALL_PLANE));
+    await tick(fixture, FOCUS_MS + FRAME_MS * 4);
+    expect(moving(el).length, 'premise: the wave is running').toBeGreaterThan(0);
+    cardOf(el, otherTypes(el)[0]!).click();
+    fixture.detectChanges();
+    expect([routedKeys(el), electrons(el), moving(el)], 'the old pick\'s lines still stand after the new pick').toEqual([[], [], []]);
+    call.step(call.final(), true);
+    await tick(fixture, FOCUS_MS * 2);
+    expect(routedKeys(el), 'a late step of the old pick was drawn').toEqual([]);
+    const now = lastCall(held);
+    now.step(now.final(), true);
+    await tick(fixture, FOCUS_MS + SETTLE_MS);
+    expect(routedKeys(el), 'the new pick\'s lines are not the drawn ones').toEqual(keysOf(now.final()));
+    expect([electrons(el), moving(el)], 'something still moves').toEqual([[], []]);
+  });
+
+  it('F9: three quick picks leave only the last pick\'s lines', async () => {
+    const { fixture, el, held, call } = await pickWithMotion();
+    call.step(smallPlane(call.final(), SMALL_PLANE));
+    await tick(fixture, FOCUS_MS + FRAME_MS * 2);
+    const [second, third] = otherTypes(el) as [string, string];
+    cardOf(el, second).click();
+    fixture.detectChanges();
+    cardOf(el, third).click();
+    fixture.detectChanges();
+    expect(held.calls.length, 'three picks started three routings').toBe(3);
+    expect(held.calls.slice(0, 2).map((c) => c.signal?.aborted), 'an older pick\'s routing was not ended').toEqual([true, true]);
+    for (const old of held.calls.slice(0, 2)) old.step(old.final(), true);
+    await tick(fixture, FOCUS_MS * 2);
+    expect(routedKeys(el), 'a late step of an older pick was drawn').toEqual([]);
+    const last = lastCall(held);
+    last.step(last.final(), true);
+    await tick(fixture, FOCUS_MS + SETTLE_MS);
+    expect(routedKeys(el), 'the last pick\'s lines are not the drawn ones').toEqual(keysOf(last.final()));
+    expect([electrons(el), moving(el)], 'something still moves').toEqual([[], []]);
+  });
+
+  it('F9: destroying the scene during a wave ends its routing and asks for no frame afterwards', async () => {
+    const { fixture, call } = await pickWithMotion();
+    call.step(smallPlane(call.final(), SMALL_PLANE));
+    await tick(fixture, FOCUS_MS + FRAME_MS * 4);
+    const asked = vi.spyOn(globalThis, 'requestAnimationFrame');
+    fixture.destroy();
+    expect(call.signal?.aborted, 'the routing was not ended').toBe(true);
+    call.step(call.final(), true);
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    expect(asked, 'a frame was asked for after the scene was destroyed').not.toHaveBeenCalled();
   });
 });
