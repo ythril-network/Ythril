@@ -13,7 +13,11 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { SYNTHETIC_TYPES, seedSyntheticGraph } from '../_shared/synthetic-graph-seed.mjs';
+
+/** sha256 of every record the seeder at origin/main sent for SHAPE (name, type, edges, in call order). */
+const MAIN_DIGEST = '2d871e36d89b1a72330fc192a62a541bccb9cf79c4baa347f275a2589b777944';
 
 /** A bulk door that keeps what it was sent and answers each `$ref` with an id of its own. */
 function recordingBulk() {
@@ -37,6 +41,14 @@ describe('the synthetic seeder with no types', () => {
     assert.equal(byDefault.sent.flat().length, SHAPE.records);
     assert.deepEqual(byDefault.sent, named.sent);
     assert.deepEqual(a, b);
+  });
+
+  it('draws, byte for byte, the graph main drew before `types` existed', async () => {
+    // The digest of the seeder at origin/main (314e5db5b), before the `types` option, over this SHAPE: the two cases around this one compare
+    // the seeder with itself, so a change to SYNTHETIC_TYPES or to the draw would pass them; this one holds the graph the budgets were set on.
+    const { bulk, sent } = recordingBulk();
+    await seedSyntheticGraph(bulk, SHAPE);
+    assert.equal(createHash('sha256').update(JSON.stringify(sent)).digest('hex'), MAIN_DIGEST);
   });
 
   it('and the y-flows mix is what it draws: record i of type i mod 10, in the mix\'s order', async () => {
