@@ -19,6 +19,7 @@ import type { ErModel, TypeStatsAnswer } from '../../../core/er-model.types';
 import { DateFormatService, DATE_FORMAT_STORAGE_KEY } from '../../../core/date-format.service';
 import { kindWordKey, type RecordKind } from '../../../core/graph-cloud/record-kinds';
 import { getTranslocoModule } from '../../../testing/transloco-testing';
+import { dictionary } from '../../../testing/i18n-dictionary';
 import { shownScene } from './categories';
 import { pairKeyOf, sceneModelOf, type SceneModel } from './er-scene-model';
 import type { Selection } from './selection';
@@ -339,5 +340,61 @@ describe('the statistics panel in German: a share is written as German writes it
     fixture.componentRef.setInput('selection', { kind: 'type', id: 'Tiny' });
     fixture.detectChanges();
     expect(el.querySelector('.sp-summary .sp-share')?.textContent, 'a share under 1 %').toBe('<1\xa0%');
+  });
+});
+
+/**
+ * The dangling-edge rules the old Data model panel held (Q-186, er-model-panel.dangling.spec.ts), moved here when that panel was deleted
+ * (Q-1110): the server splits the dangling count by the kind of the missing end (`danglingByKind`), and the panel lists one row per kind in
+ * that kind's words, none when nothing dangles, and a kind it has no words for named as it is stored. Rendered over the shipped English
+ * dictionary, so a raw key showing is a failure and not the test's own words.
+ */
+describe('the statistics panel names the kind each dangling edge points at (Q-186, Q-1110)', () => {
+  const EN = dictionary('en');
+  beforeEach(() => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ imports: [StatsPanelComponent, getTranslocoModule({ translation: { en: EN } })] });
+  });
+
+  /** The dangling section's per-kind rows as [word, count], the "In all" row left out; null when there is no section. */
+  function danglingRows(danglingByKind: Record<string, number>): [string, string][] | null {
+    const model: ErModel = {
+      ...modelOf(), danglingByKind,
+      danglingEdges: Object.values(danglingByKind).reduce((a, b) => a + b, 0),
+    };
+    const fixture = TestBed.createComponent(StatsPanelComponent);
+    fixture.componentRef.setInput('model', model);
+    fixture.componentRef.setInput('shown', sceneModelOf(model));
+    fixture.componentRef.setInput('selection', null);
+    fixture.componentRef.setInput('stats', { status: 'idle' });
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    if (!el.querySelector('.sp-dangling')) return null;
+    const all = rows(el, 'sp-dangling');
+    expect(text(all[0]!.querySelector('span')), 'the first row is not the total').toBe(EN['brain.dataModel.stats.danglingAll']);
+    return all.slice(1).map((r): [string, string] => [text(r.querySelector('span')), countOf(r)]);
+  }
+  const word = (kind: RecordKind): string => EN[kindWordKey(kind)]!;
+
+  it('shows no dangling section when no edge dangles', () => {
+    expect(danglingRows({})).toBeNull();
+  });
+
+  it('shows one row per kind, each in that kind\'s words, and no raw key', () => {
+    const got = danglingRows({ fact: 2, file: 1, entity: 1, chrono: 3 });
+    expect(got).toEqual(expect.arrayContaining([[word('fact'), '2'], [word('file'), '1'], [word('entity'), '1'], [word('chrono'), '3']]));
+    expect(got).toHaveLength(4);
+    expect(got!.flat().join(' ')).not.toContain('brain.');
+  });
+
+  it('lists a missing fact as a fact, not as an entity', () => {
+    const got = danglingRows({ fact: 1 });
+    expect(got).toEqual([[word('fact'), '1']]);
+    expect(got![0]![0]).not.toBe(word('entity'));
+  });
+
+  it('names a kind it has no words for as it is stored, even one spelled like a key', () => {
+    expect(danglingRows({ toString: 1 })).toEqual([['toString', '1']]);
+    expect(danglingRows({ 'brain.tab.files': 2 }), 'a stored kind spelled like a key was translated').toEqual([['brain.tab.files', '2']]);
   });
 });
