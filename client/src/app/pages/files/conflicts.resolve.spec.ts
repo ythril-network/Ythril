@@ -199,6 +199,21 @@ describe('a bulk failure lists the path and the localized sentence, and stays', 
   }
 });
 
+describe('a bulk resolve the server refuses as a whole says why (F4)', () => {
+  it('a 400 for more copies than one call resolves shows the refusal\'s words, stays until dismissed, and frees the button', async () => {
+    const words = 'copies: 600 is more than the 500 one call may name: the conflicts named hold more copies than one call resolves; name fewer ids';
+    const m = mount({ bulkResolveConflicts: () => throwError(() => refused(400, { error: words })) });
+    m.c.selectedIds.set([UUID(1), UUID(2)]);
+    await m.c.bulkResolve();
+    await m.settle();
+    const errors = m.toasts.filter(t => t.kind === 'error');
+    expect(errors.map(t => t.message), 'a refused bulk resolve said nothing').toEqual([words]);
+    expect(errors[0]!.duration, 'the refusal says what to do: it stays until dismissed').toBe(0);
+    expect(m.c.bulkResolving(), 'the bulk button stays busy').toBe(false);
+    expect(m.c.conflicts().length, 'nothing was resolved').toBe(2);
+  });
+});
+
 describe('the bulk confirmation names the action the operator chose', () => {
   for (const lang of LANGS) {
     it(`${lang}: the label, not the action code`, async () => {

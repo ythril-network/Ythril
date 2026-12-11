@@ -12,6 +12,7 @@ import { ConfirmDialogService } from '../../core/confirm-dialog.service';
 import { HscrollTopDirective } from '../../shared/hscroll-top.directive';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
+import { StatusPillComponent } from '../../shared/status-pill.component';
 import { httpErrorReason } from '../../core/http-error';
 import { refusalText } from '../../core/refusal-text';
 import { LiveAnnouncement } from '../../core/live-announcement';
@@ -46,6 +47,9 @@ const METADATA_STATUS_KEYS: Partial<Record<ResolveAction, string>> = {
 /** The widest screen the queue and the pane stack on, one above the other: there a chosen row scrolls the pane into view. */
 const PHONE_WIDTH_PX = 760;
 
+/** How far the pane sticks below the top of the viewport, and so (twice) how much shorter than the viewport it is capped. */
+const PANE_TOP_PX = 12;
+
 /** The copies a row stands for: 1 for a record from before rows stood for several. */
 const copiesOf = (c: ConflictRecord): number => c.copies ?? 1;
 
@@ -53,25 +57,28 @@ const copiesOf = (c: ConflictRecord): number => c.copies ?? 1;
   selector: 'app-conflicts',
   standalone: true,
   imports: [InstantComponent, RouterLink, FormsModule, PhIconComponent, TranslocoPipe, HscrollTopDirective, ErrorStateComponent,
-    HelpToggleComponent, ConflictPaneComponent],
+    HelpToggleComponent, ConflictPaneComponent, StatusPillComponent],
   styles: [`
     .help-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
     .help-row .alert { flex: 1; margin: 0; }
     .split { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+    .queue { min-width: 0; }
     .conflict-queue tbody tr { cursor: pointer; }
     .conflict-queue tbody tr.chosen td { background: var(--bg-elevated); }
     .conflict-queue tbody tr.chosen td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
     .path-button { padding: 0; border: 0; background: none; color: var(--text-primary); font-family: var(--font-mono); font-size: 12px;
       text-align: left; overflow-wrap: anywhere; cursor: pointer; }
     .unknown { color: var(--text-muted); }
+    .copies-chip { margin-left: 6px; }
+    /* Capped at the viewport and scrolling inside, so a long diff cannot push the Resolve button below the fold. */
     .conflict-pane { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-surface); padding: 16px;
-      position: sticky; top: 12px; }
+      position: sticky; top: ${PANE_TOP_PX}px; max-height: calc(100vh - ${2 * PANE_TOP_PX}px); overflow-y: auto; }
     .conflict-pane h2 { font-size: 15px; font-weight: 600; margin-bottom: 8px; font-family: var(--font-mono); overflow-wrap: anywhere; }
     .pane-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--border); margin-top: 14px;
       padding-top: 12px; }
     @media (max-width: ${PHONE_WIDTH_PX}px) {
       .split { grid-template-columns: minmax(0, 1fr); }
-      .conflict-pane { position: static; }
+      .conflict-pane { position: static; max-height: none; overflow-y: visible; }
     }
   `],
   template: `
@@ -131,6 +138,8 @@ const copiesOf = (c: ConflictRecord): number => c.copies ?? 1;
       }
 
       <div class="split">
+        <!-- One grid item: hscrollTop adds its scroll bar beside the table wrapper, and as a grid item of its own it took the first column. -->
+        <div class="queue">
         <div class="table-wrapper" hscrollTop>
           <table class="conflict-queue">
             <thead>
@@ -157,7 +166,7 @@ const copiesOf = (c: ConflictRecord): number => c.copies ?? 1;
                   <td><span class="badge badge-blue mono">{{ c.spaceId }}</span></td>
                   <td>
                     <button type="button" class="path-button" aria-controls="conflict-pane" (click)="$event.stopPropagation(); choose(c)">{{ c.originalPath }}</button>
-                    @if (copiesOf(c) > 1) { <span class="badge badge-gray"> {{ copiesText(c) }}</span> }
+                    @if (copiesOf(c) > 1) { <app-status-pill class="copies-chip" variant="off"> {{ copiesText(c) }}</app-status-pill> }
                   </td>
                   <td>
                     <span title="{{ c.peerInstanceId }}" class="mono" style="font-size:12px">{{ peerName(c) }}</span>
@@ -170,11 +179,12 @@ const copiesOf = (c: ConflictRecord): number => c.copies ?? 1;
             </tbody>
           </table>
         </div>
+        </div>
 
         @if (chosen(); as c) {
           <section #pane id="conflict-pane" class="conflict-pane" aria-labelledby="conflict-pane-title">
             <h2 #paneTitle id="conflict-pane-title" tabindex="-1">{{ c.originalPath }}
-              @if (copiesOf(c) > 1) { <span class="badge badge-gray"> {{ copiesText(c) }}</span> }</h2>
+              @if (copiesOf(c) > 1) { <app-status-pill class="copies-chip" variant="off"> {{ copiesText(c) }}</app-status-pill> }</h2>
             <app-conflict-pane [conflict]="c" [metadataRows]="c.kind === 'metadata' ? diffRows(c) : []" [failures]="failuresOf(c)"/>
             <div class="pane-actions">
               <select [(ngModel)]="conflictActions[c.id]"
@@ -572,7 +582,11 @@ export class ConflictsComponent implements OnInit {
           this.toast.error(`${summary}\n${details}`, 0);
         }
       },
-      error: () => this.bulkResolving.set(false),
+      // A refusal of the whole call (more copies than one call resolves) says why and stays, as the single resolve's does; nothing was resolved.
+      error: (err) => {
+        this.bulkResolving.set(false);
+        this.toast.error(this.refusalSentence(err), 0);
+      },
     });
   }
 }
