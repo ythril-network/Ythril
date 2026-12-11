@@ -229,7 +229,7 @@ export function periodsOverlap(a: EdgePeriod, b: EdgePeriod): boolean {
 }
 
 /** Whether a period has no end: the edge holds from its start on. A functional label's race guard sits only on such an edge (Q-879). */
-export const isOpenEnded = (p: EdgePeriod): boolean => p.validUntil === undefined;
+export const isOpenEnded = (p: { validUntil?: unknown } | Readonly<Record<string, unknown>>): boolean => p['validUntil'] === undefined || p['validUntil'] === null;
 
 /**
  * The start of a period as an edge's identity holds it (Q-879, `edgeIdFor`): the stored form of a start a caller wrote in any accepted form, the

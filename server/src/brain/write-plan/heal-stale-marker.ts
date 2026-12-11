@@ -61,7 +61,7 @@ import { declareStep } from '../../util/housekeeping-signals.js';
 import { reportSpaceFailure } from '../../util/space-failure.js';
 import { functionalRaceLostTotal, inverseFunctionalRaceLostTotal } from '../../metrics/registry.js';
 import {
-  guardFieldNamesItsEdge, guardKeys, sameGuard, GUARD_FIELDS, WRITE_GUARDS, type GuardField, type GuardedRow, type RaceCounter,
+  guardFieldNamesItsEdge, guardKeys, sameGuard, GUARD_FIELDS, GUARDED_ROW_PROJECTION, WRITE_GUARDS, type GuardField, type GuardedRow, type RaceCounter,
 } from '../guard-names-its-edge.js';
 import type { EdgeGuards, GuardValue } from '../../sync/local-only-fields.js';
 
@@ -81,8 +81,12 @@ export type GuardHolder = Pick<EdgeDoc, '_id' | 'from' | 'to' | 'label' | 'fromK
 /** What {@link healStaleMarker} found: its verdict, and for `held` the live rival that holds the guard. */
 export interface GuardAnswer { readonly verdict: GuardVerdict; readonly holder?: GuardHolder }
 
-/** The holder's projection: its identity and EVERY guard (the heal judges the one it was found by, and the count asks the rest). */
-const HOLDER_PROJECTION = { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, ...Object.fromEntries(GUARD_FIELDS.map(f => [f, 1])) };
+/**
+ * The holder's projection: the one a guard is judged on (`GUARDED_ROW_PROJECTION`): its identity, EVERY guard (the heal judges the one it was found
+ * by, and the count asks the rest) and every field a guard keys on, the period included. A holder read without its start or end is judged against
+ * another key than the one it holds (Q-879, R1).
+ */
+const HOLDER_PROJECTION = GUARDED_ROW_PROJECTION;
 
 /**
  * Who holds `guard` (the value of `field`: one key, or several) in `spaceId`'s edges, and is it a phantom? Asked per KEY the value holds

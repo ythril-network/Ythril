@@ -279,8 +279,8 @@ async function stageOutcomes(
  * it stores the marker the planner stamped — so the one clear lives beside it, and `heal-stale-marker.ts` decides WHEN.
  *
  * It clears the ONE guard `field` that is stale, never the row's other guard (a row can hold a phantom functional guard and a live symmetric one).
- * A compare-and-swap on `{ _id, guard, from, to, label, kinds }`, never a blind `$unset`: if the holder was relabelled, re-kinded, deleted or
- * healed since it was read, nothing matches and nothing is written. No seq: the guard is local to this instance, hashed and
+ * A compare-and-swap on `{ _id, guard, from, to, label, kinds, period }`, never a blind `$unset`: if the holder was relabelled, re-kinded, given another
+ * period, deleted or healed since it was read, nothing matches and nothing is written. No seq: the guard is local to this instance, hashed and
  * replicated nowhere, so clearing it changes nothing a peer or a seq-paged reader could see.
  *
  * `guard` is the EXACT value read from the holder (a string, or the both-ends guard's array, Q-1067), never one key of it: the filter
@@ -291,7 +291,7 @@ async function stageOutcomes(
  */
 export async function clearStaleWriteGuard(
   spaceId: string,
-  holder: { _id: string; from: string; to: string; label: string; fromKind?: unknown; toKind?: unknown },
+  holder: { _id: string; from: string; to: string; label: string; fromKind?: unknown; toKind?: unknown; validFrom?: unknown; validUntil?: unknown },
   field: GuardField, guard: unknown,
 ): Promise<boolean> {
   // A space whose edges an act is removing has no stale marker worth clearing: not cleared, never a failure of the caller's
@@ -299,9 +299,10 @@ export async function clearStaleWriteGuard(
   try {
     return await admitSpaceWrite(spaceId, 'edges', async () => {
       const res = await col<EdgeDoc>(spaceCollection(spaceId, 'edges')).updateOne(
-        // `null` matches an absent kind (an entity end stores none), as the identity clause does (`tripletClause`).
+        // `null` matches an absent kind (an entity end stores none), as the identity clause does (`tripletClause`); and an open bound of the period
+        // (Q-879): the guard is a function of the start and the end too, so a holder whose period moved since it was read is left alone.
         asFilter<EdgeDoc>({ _id: holder._id, [field]: guard, from: holder.from, to: holder.to, label: holder.label,
-          fromKind: holder.fromKind ?? null, toKind: holder.toKind ?? null }),
+          fromKind: holder.fromKind ?? null, toKind: holder.toKind ?? null, validFrom: holder.validFrom ?? null, validUntil: holder.validUntil ?? null }),
         asUpdate<EdgeDoc>({ $unset: { [field]: '' } }),
       );
       return res.modifiedCount === 1;

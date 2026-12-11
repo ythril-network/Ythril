@@ -40,7 +40,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { isDuplicateKeyOnly } from '../db/write-errors.js';
 import { declareStep } from '../util/housekeeping-signals.js';
 import { reportSpaceFailure } from '../util/space-failure.js';
-import { guardFieldNamesItsEdge, guardKeys, GUARD_FIELDS, type GuardField, type GuardedRow } from '../brain/guard-names-its-edge.js';
+import { guardFieldNamesItsEdge, guardKeys, GUARD_FIELDS, GUARDED_ROW_PROJECTION, type GuardField, type GuardedRow } from '../brain/guard-names-its-edge.js';
 import { clearStaleWriteGuard } from '../brain/write-plan/commit.js';
 import type { EdgeDoc } from '../config/types.js';
 
@@ -84,7 +84,8 @@ async function thinGuards(spaceId: string, field: GuardField): Promise<number> {
     // `$type: 'string'` is the index's own partial filter: it matches a string and an array holding one, the rows the index holds.
     { $match: asFilter<EdgeDoc>({ [field]: { $type: 'string' } }) },
     { $sort: { _id: 1 } },
-    { $project: { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, [field]: 1 } },
+    // The row a guard is judged on, the period included (`GUARDED_ROW_PROJECTION`): an edge read without its start is judged against another key.
+    { $project: { ...GUARDED_ROW_PROJECTION } },
   ], { allowDiskUse: true });
   const kept = new Set<string>();
   let cleared = 0;
