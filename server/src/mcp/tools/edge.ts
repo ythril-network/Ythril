@@ -3,7 +3,7 @@ import { shapeError } from '../../brain/write-shape.js';
 import { TTL_DAYS_SCHEMA, SUPPRESS_EMBEDDINGS_SCHEMA, SUPERSEDED_SCHEMA, ttlDaysFromArgs, unitScoreSchema, waitForEmbeddingSchema, DELETION_REACH, FORKS_GO_WITH_THEIR_SUBJECT, FORK_ROWS_ARE_READ_ONLY } from './shared.js';
 import { validateDeleteFields } from '../../brain/delete-fields.js';
 import { deleteEdge, getEdgeById, updateEdgeById, upsertEdge } from '../../brain/edges.js';
-import { EDGE_PERIOD_SCHEMAS, WALK_VALIDITY_SCHEMAS, walkValidity } from '../../brain/edge-validity.js';
+import { EDGE_PERIOD_SCHEMAS, WALK_VALIDITY_SCHEMAS, momentRead, walkValidity } from '../../brain/edge-validity.js';
 import { traverseGraph } from '../../brain/traverse-graph.js';
 import { transitiveWalk } from '../../brain/frontier-query.js';
 import { readMetaForWrite } from '../../spaces/schema-stamp.js';
@@ -362,7 +362,7 @@ export const graph_traverseTool: ToolHandler = {
     + '• This returns a flat node list with a depth on each; `recall` nests its walk under the match that reached it.\n\n'
     + 'It is also blind to meaning, which is the point: a node reached in three hops is reached whether or not it resembles anything, and nothing here is embedded or ranked. A record retired from semantic ranking is reached exactly as any other.\n\n'
     + 'AN EDGE TO A FACT, CHRONO ENTRY OR FILE IS FOLLOWED, and no flag governs it. An edge declares the KIND at each end, so `supersedes` between two facts is a real stored edge — before 5.0 the walk looked every neighbour up among entities and dropped the rest in silence, so such an edge was stored and reached by nothing. The include flags below are about IMPLICIT links (a record naming this one), of which a busy node has thousands; an edge exists only because somebody drew it, so there are exactly as many as were meant. This also means a walk can START from a fact or a chrono entry, not only an entity.\n\n'
-    + 'A WALK READS AS OF NOW. An edge may hold for a period (`validFrom`, `validUntil`); a walk follows only the edges that hold at `asOf`, or overlap `validBetween`, and with neither, at the moment of the call, so an ended relationship (a past employer) is not answered as a current one. `validity: "any"` follows every period. An edge with no period always holds.\n\n'
+    + 'A WALK READS AS OF NOW. An edge may hold for a period (`validFrom`, `validUntil`); a walk follows only the edges that hold at `asOf`, or overlap `validBetween`, and with neither, at the moment of the call, so an ended relationship (a past employer) is not answered as a current one. The answer carries the `asOf` (or `validBetween`) it read: send it back when you ask for another page (`skip`), so every page reads one moment and no node is skipped or repeated. `validity: "any"` follows every period. An edge with no period always holds.\n\n'
     + 'THE RESPONSE: `nodes` — each with `id`, `name`, `type`, `kind` ("entity", or the collection it lives in when it is a chrono entry, fact or file — reached either through an explicit edge or through one of the include flags) and the `depth` it was found at, `startId` itself at depth 0. `edges` — EVERY relationship among the records in `nodes`, unless `includeEdges` is false: a self-loop is listed, and a pair joined by two differently-labelled edges is listed twice. Before 5.0 this held one edge per node reached, whichever was read first, so a self-loop never appeared at all and the second edge between a pair vanished with `truncated: false` — which means nothing was cut for size. `truncated` — true when the answer is partial, for either of two reasons reported apart: `limitReached` (the walk hit `limit`; raise it to walk further) or a page cut by the byte budget (`nextSkip` present; send it back as `skip`). Nodes come WHOLE, in hop order, each page carrying the edges from its nodes back to nodes already delivered, so every edge arrives exactly once across the pages. `count` is every node the walk found, `returned` this page\'s. A PARTIAL graph answers a smaller question than it was asked — an impact assessment run on one looks complete and is not — which is why it is worth reading. `transitiveDepth: true` says the walk went past the default depth because every asked label is transitive (see `maxDepth`).',
   spaceRequired: true,
   inputSchema: (s: ToolSchemas) => ({
@@ -446,7 +446,8 @@ export const graph_traverseTool: ToolHandler = {
       }),
     });
     if (!paged.ok) throw new Error(paged.error);
-    const body = transitiveDepth ? { ...paged.body, transitiveDepth: true } : paged.body;
+    // The moment the walk read (Q-878), so a caller paging it with `skip` sends it back as `asOf` instead of reading the next page at a later now.
+    const body = { ...paged.body, ...momentRead(period.at), ...(transitiveDepth ? { transitiveDepth: true } : {}) };
     return {
       content: [{
         type: 'text' as const,

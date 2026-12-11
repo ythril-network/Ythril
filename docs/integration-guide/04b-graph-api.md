@@ -701,10 +701,15 @@ disagreeing about one parameter is worse than either reading of it.
     { "_id": "...", "from": "...", "to": "...", "label": "depends_on" },
     { "_id": "...", "from": "...", "to": "...", "label": "chrono.entityIds" }
   ],
-  "truncated": false
+  "truncated": false,
+  "asOf": "2026-12-11T09:30:00.000Z"
 }
 ```
 
+- `asOf` — the instant the walk read: the one you sent, or, when you sent no moment, **now** (the moment of the call). The page you ask
+  for next (`skip`) is another call, so send this back as `asOf` and every page reads the same edges; without it the next page reads
+  at a later now and can skip or repeat a node with nothing to say so. A `validBetween` you sent is answered as `validBetween`, in its
+  stored form (its end read as an end), instead; `validity: "any"` reads no moment and answers neither.
 - `nodes` — `startId` itself at **depth 0**, then every record the walk reached, each with the `depth` it
   was found at. **An empty `nodes` therefore means the id resolved to nothing**, which is a different
   answer from "it has no neighbours" — an isolated record comes back as one node rather than as nothing.
