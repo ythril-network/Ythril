@@ -386,7 +386,7 @@ POST /api/brain/spaces/:spaceId/edges
 | `description` | no | Optional prose description of the relationship. Included in embedding text. |
 | `properties` | no | Optional key-value metadata object. Values must be string, number, or boolean. Shallow-merged on upsert. |
 
-Upserts on `(spaceId, from, to, label)`.
+Upserts on `(spaceId, from, to, label)`, and the start of its period (`validFrom`) when it has one.
 
 #### An endpoint is an entity unless the edge says otherwise (3.7)
 
@@ -426,7 +426,7 @@ collection its kind names, so `"toKind": "chrono"` with an entity's id is a `400
 kind that is not one of the four is a `400` in every space, strict or not.
 
 **Correcting one is a `PATCH`.** Both fields are accepted by `PATCH /edges/:id`, and they are the only way to
-fix a wrong or missing kind: an edge's identity is its `(from, to, label)` triplet so the endpoint itself
+fix a wrong or missing kind: an edge's identity is its `(from, to, label)` triplet (and `validFrom` when set) so the endpoint itself
 cannot be moved, and delete-and-recreate does not survive a sync network — a peer applies a tombstone only to
 what its issuer wrote (or, below an upstream, to what that upstream relayed), so a peer-authored edge comes back on a mesh. A corrected kind re-embeds on the next pass, because
 the endpoint then resolves in the right collection.
@@ -468,7 +468,7 @@ member may also be written `entity:<type>`; a bare name means the same thing. An
 (`fact:`, `chrono:`, `edge:`) is refused with a message saying why: the grammar is reserved for if those
 records can ever be edge endpoints, so it cannot later be read as a type name that happens to contain a colon.
 
-**`functional: true` means one edge per `(from, label)`.** "Another edge" is a different edge, not only a different
+**`functional: true` means one edge per `(from, label)` at a time.** Only edges whose periods overlap count against each other: a job that ended before the next began is not another edge. "Another edge" is a different edge, not only a different
 `to`: the same `to` reached as another kind (`toKind`, or `fromKind` at the other end) is a second edge too. Not per
 `(from, to)` — that is already guaranteed by edge identity — and not per `to`, which is the inverse relation and has
 its own name.
@@ -482,14 +482,14 @@ sync peer or an import is stored as it was written and recorded in the arrival's
 [What arrivals record](06a-schema-api.md#what-arrivals-record)), and a merge reports instead of refusing.
 
 **Writers that run at the same time cannot both win.** In a `strict` space an instance's own writers — the two edge
-routes, `save_edge`, `update_edge`, a bulk item and an inline edge — leave a subject at most one edge under a
+routes, `save_edge`, `update_edge`, a bulk item and an inline edge — leave a subject at most one open-ended edge under a
 functional label, even when two of them check at the same moment: the one that loses is decided again against the
 winner and refused with the same `functional` violation a write made afterwards gets, on either door. A writer that
 keeps losing, because the subject keeps changing under it, answers `409` and writes nothing, and a relabel onto an
 identity another edge already holds answers `409 edge_identity_taken`. What this does not cover: a `warn` or `off`
 space stores the second edge (`warn` reports it), and an edge that arrives from a sync peer, a merge or an import is
 stored and reported (in the arrival's own record as well as in `validate-schema`), never refused — so a subject can
-still hold two. The
+still hold two. Nor does it cover two concurrent writes of overlapping CLOSED periods (each with a `validUntil`): the race guard sits on an open-ended edge only, so the write-time count of overlapping periods alone holds them, and a pair that both landed is reported by `validate-schema`. The
 guarantee is in place from a new space's set-up, and for a space that existed before the upgrade once the background
 index pass has reached it; a space where it could not be built says so (`index _functionalGuard_1 on edges`, or the index of another write guard: `_inverseFunctionalGuard_1`, `_symmetricGuard_1` or `_bothEndsGuard_1`, under the `Space indexes` or `query indexes` step in
 [Background jobs](11-setup-api.md#background-jobs-and-the-spaces-they-walk)) and is tried again by the next index pass,
@@ -517,7 +517,7 @@ number of spaces reference; a delete window belongs to a type in one space.
 
 #### An edge's `_id` is DERIVED from the relationship, and moves when the relationship does
 
-An edge's `_id` is `uuidv5` over `(from, to, label)`, each part length-prefixed so no part can forge the
+An edge's `_id` is `uuidv5` over `(from, to, label)` and the start of its period when it has one, each part length-prefixed so no part can forge the
 separator — and over the endpoint KINDS as well, because each collection assigns its own UUIDs and a fact may
 hold the same id as an entity. `(X) -[mentions]-> (Y as entity)` and the same triplet with Y a fact are two
 relationships, so they must be two ids.
@@ -526,7 +526,7 @@ relationships, so they must be two ids.
 id for an ordinary entity-to-entity edge. If you derive ids yourself, omit the kinds for an entity-to-entity
 edge; do not send `"entity"`.
 
-A relationship is stored once: `(from, to, label, fromKind, toKind)` is unique within a space. An entity endpoint stores nothing — `"entity"` is
+A relationship is stored once: `(from, to, label, fromKind, toKind, validFrom)` is unique within a space (an edge with no start holds none, so two periods of one triplet are two edges). An entity endpoint stores nothing — `"entity"` is
 normalised to absent. Two peers creating the same relationship therefore arrive at the same id **without talking**,
 and the sync collision is an idempotent no-op instead of a duplicate key on every cycle. `spaceId` is
 deliberately not part of the key: space aliasing lets one logical space carry a different local id on each
@@ -552,7 +552,7 @@ Two operations do that:
 endpoints are identity.
 
 An id you held across a merge answers `404`. To find where the relationship went, re-create the triplet with
-`POST /edges` — an edge upsert is keyed on `(from, to, label)` rather than on an id, so it lands on the stored
+`POST /edges` — an edge upsert is keyed on `(from, to, label)` and `validFrom` when set, rather than on an id, so it lands on the stored
 row and hands you its current `_id`.
 
 A merge resolves the collision case itself, by deleting the absorbed edge whose post-relink triplet a

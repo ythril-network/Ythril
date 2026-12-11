@@ -227,7 +227,7 @@ POST /api/contradictions/:id/resolve
   `supersedes` edge pointing at it, and the finding names it in `supersededId`.
 - **`winner` is required and never guessed.** Omitting it is a `400`, and so is sending it with any other
   resolution. Guessing which record a reviewer meant to keep is the one mistake this endpoint must not make.
-- **Repeating the SAME choice is safe, and converges.** An edge's identity is `(from, to, label)`, so
+- **Repeating the SAME choice is safe, and converges.** An edge's identity is `(from, to, label)` (and the start of its period when set), so
   resolving the same pair twice lands on the same edge rather than accumulating duplicates, and a loser that
   already carries the mark is not written again (its `seq` and `updatedAt` do not move).
 - **A DIFFERENT choice is refused: `409`, `code: "resolvedOtherwise"`.** The choice is recorded on the

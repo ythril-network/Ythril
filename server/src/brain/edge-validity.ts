@@ -378,7 +378,8 @@ export const EDGE_PERIOD_SCHEMAS = Object.freeze({
     type: 'string',
     description: 'When this relationship starts to hold, inclusive. ' + PERIOD_FORMS_TEXT.charAt(0).toUpperCase() + PERIOD_FORMS_TEXT.slice(1)
       + '. Stored as one UTC instant (`2021-03` is `2021-03-01T00:00:00.000Z`); the precision you sent is not kept. Absent: it has held '
-      + 'for as long as anyone knows. Not the record\'s retention (`ttlDays`): a relationship that ended is still a true record of the past.',
+      + 'for as long as anyone knows. Part of the edge\'s identity when set: another start is another edge, and `update_edge` changing it gives the edge a new id. '
+      + 'Not the record\'s retention (`ttlDays`): a relationship that ended is still a true record of the past.',
   },
   validUntil: {
     type: 'string',

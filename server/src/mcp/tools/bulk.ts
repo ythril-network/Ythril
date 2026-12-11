@@ -185,7 +185,7 @@ export const save_bulkTool: ToolHandler = {
                     type: 'string',
                     description: 'The record the relationship starts at — a UUID v4 unless `fromKind` says '
                       + 'otherwise, and a space-relative PATH when `fromKind` is `file`. Part of the identity '
-                      + '(from + to + label, and the kind of each end), so the same edge twice UPDATES rather '
+                      + '(from + to + label, the kind of each end and the start of its period when set), so the same edge twice UPDATES rather '
                       + 'than duplicating. Under strict linkage it is checked for shape AND existence, as on '
                       + '`save_edge`; a `$ref:key` resolves to a record this call writes, and the edge stores the '
                       + 'kind of the record the key names.',
