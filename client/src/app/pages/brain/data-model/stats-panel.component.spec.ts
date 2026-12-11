@@ -344,7 +344,7 @@ describe('the statistics panel in German: a share is written as German writes it
 });
 
 /**
- * The dangling-edge rules the old Data model panel held (Q-186, er-model-panel.dangling.spec.ts), moved here when that panel was deleted
+ * The dangling-edge rules the Overview's old 2D Data model panel held (Q-186), moved here when that panel was deleted
  * (Q-1110): the server splits the dangling count by the kind of the missing end (`danglingByKind`), and the panel lists one row per kind in
  * that kind's words, none when nothing dangles, and a kind it has no words for named as it is stored. Rendered over the shipped English
  * dictionary, so a raw key showing is a failure and not the test's own words.

@@ -382,6 +382,13 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
     expect(typesDrawn(el)).toEqual(['OnlyA']);
   });
 
+  it('lets the read go when the tab goes', () => {
+    const { fixture, reads } = mountReading();
+    expect(reads[0]!.answer.observed, 'the read is not pending').toBe(true);
+    fixture.destroy();
+    expect(reads[0]!.answer.observed, 'the read outlives the tab').toBe(false);
+  });
+
   it('a space with no types says so and offers no camera buttons', () => {
     const { fixture, el, reads } = mountReading();
     reads[0]!.answer.next({ ...modelOf('a', 'x', 0), entityTypes: [] });

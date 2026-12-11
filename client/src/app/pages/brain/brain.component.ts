@@ -711,8 +711,8 @@ export class BrainComponent implements OnInit, OnDestroy {
      * A PRESENT `?space=` is honoured only when it CHANGED, and that is the other half of the same bug.
      *
      * The premise this file, its commit and the CHANGELOG all carried — that nothing ever writes `?space=` —
-     * was false. `er-model-panel.component.ts` writes it on the knowledge-type count links, which is the very
-     * control the report named. So it goes stale the moment the user picks a different space by chip (the
+     * was false. The data model's type count links write it (then the Overview's 2D panel, now the Data model tab's
+     * details panel, through `typeRecordsLink`), which is the very control the report named. So it goes stale the moment the user picks a different space by chip (the
      * screen changes, the URL deliberately does not), and `writeTabToUrl` merges it forward on every
      * subsequent tab click. Read as authoritative each time, it threw the page back exactly as the absent
      * case did.

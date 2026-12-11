@@ -180,8 +180,9 @@ describe('BrainComponent (OnPush)', () => {
     /*
      * The other half of the same bug, and the half the fix above did not reach. It survived because the
      * commit, the CHANGELOG and the docblock all said the page reads `?space=` and *nothing ever writes it* —
-     * and if nothing writes it, a stale one is impossible. `er-model-panel.component.ts` writes it, on the
-     * knowledge-type count links, which is the very control the report named.
+     * and if nothing writes it, a stale one is impossible. The data model's type count links write it (then the
+     * Overview's 2D panel, now the Data model tab's details panel, through `typeRecordsLink`), which is the very
+     * control the report named.
      *
      * So: land with `?space=other` (what an ER count link produces), switch space by chip — the screen
      * changes and the URL deliberately does not — then click a tab. `writeTabToUrl` merges, which carries the
