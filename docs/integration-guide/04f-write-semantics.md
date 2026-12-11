@@ -470,7 +470,8 @@ follow only the edges whose period holds at their moment, so `Ada works_at Acme`
 - `validBetween: [from, until]` — the edges whose period overlaps the window `[from, until)`. The end reads as an edge's own end does, so
   `["2024", "2025"]` is the whole of 2024 and 2025.
 - Neither: **now**, read once at the start of the call. A relationship that has ended, or not begun, is not followed: a past employer is not
-  answered as a current one.
+  answered as a current one. The answer says which instant that was (`asOf` on a walk, `traverse.asOf` on `recall` and `similar`): send it
+  back when you page (`skip`), so every page reads one moment.
 - `validity: "any"` — every edge, whatever its period.
 
 An edge with no period always holds. A value that is no instant, `asOf` beside `validBetween`, a window whose start is not before its end, and

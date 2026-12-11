@@ -284,6 +284,87 @@ describe('a walk, recall\'s expansion and filter read the edges valid at their m
     assert.deepEqual(wrong, [], wrong.join('\n'));
   });
 
+  describe('the answer says which moment it read, so a page of it can be asked at the same one', () => {
+    // A walk that names no moment reads as of now. Paging it (`skip`) is another call, so without the instant in the answer the next page
+    // would read at a later now and skip or repeat a node with no signal.
+    const FORM = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+    const SIMILAR_DOORS = {
+      mcp: (args) => viaTool('mcp', 'similar', args),
+      tool: (args) => viaTool('rest', 'similar', args),
+      route: (args) => viaRoute('/similar', {}, { space: S, ...args }),
+    };
+    const similarArgs = (traverse) => ({ space: S, entryId: ID.Ada, entryType: 'entity', topK: 5, traverse });
+    /** The instant a no-moment call read at lies between the clock before and after the call, and is in the stored form. */
+    const readNow = (text, before, after, where) => {
+      assert.match(String(text), FORM, `${where}: the answer carries no instant in the stored form: ${JSON.stringify(text)}`);
+      const t = Date.parse(text);
+      assert.ok(t >= before && t <= after, `${where}: ${text} is not the moment of the call`);
+    };
+
+    for (const [which, walk] of Object.entries(WALK_DOORS)) {
+      it(`graph_traverse answers the instant it read, and sent back as asOf it answers the same set (${which})`, async () => {
+        const before = Date.now();
+        const now = answered(await walk(walkArgs({})));
+        const after = Date.now();
+        assert.equal(now.failed, false, now.error);
+        readNow(now.body.asOf, before, after, `no moment, ${which}`);
+        const again = answered(await walk(walkArgs({ asOf: now.body.asOf })));
+        assert.equal(again.failed, false, again.error);
+        assert.deepEqual(walked(again.body), walked(now.body), 'the echoed instant, sent back, answered another set');
+        assert.equal(again.body.asOf, now.body.asOf, 'a named moment is echoed as it was read');
+        const named = answered(await walk(walkArgs({ asOf: '2021' })));
+        assert.equal(named.body.asOf, '2021-01-01T00:00:00.000Z', 'a named date is echoed as the instant it was read as');
+        const window = answered(await walk(walkArgs({ validBetween: ['2024', '2025'] })));
+        assert.deepEqual(window.body.validBetween, ['2024-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'], 'a window is echoed in the stored form, its end read as an end');
+        assert.equal(window.body.asOf, undefined, 'a window answer claims a moment it did not read at');
+        const any = answered(await walk(walkArgs({ validity: 'any' })));
+        assert.equal(any.body.asOf, undefined, "validity 'any' reads no moment and claims none");
+        assert.equal(any.body.validBetween, undefined);
+      });
+    }
+
+    for (const [which, recall] of Object.entries(RECALL_DOORS)) {
+      it(`recall's traverse echoes the instant it read, on the number and the object form, and sent back it expands the same set (${which})`, async () => {
+        for (const traverse of [1, { depth: 1 }]) {
+          const before = Date.now();
+          const now = answered(await recall(recallArgs(traverse)));
+          const after = Date.now();
+          assert.equal(now.failed, false, now.error);
+          readNow(now.body.traverse?.asOf, before, after, `traverse ${JSON.stringify(traverse)}, ${which}`);
+          assert.equal(now.body.traverse.depth, 1, `the echo lost the depth: ${JSON.stringify(now.body.traverse)}`);
+          const again = answered(await recall(recallArgs({ depth: 1, asOf: now.body.traverse.asOf })));
+          assert.equal(again.failed, false, again.error);
+          assert.deepEqual(expanded(again.body), expanded(now.body), 'the echoed instant, sent back, expanded another set');
+          assert.equal(again.body.traverse.asOf, now.body.traverse.asOf);
+        }
+        const named = answered(await recall(recallArgs({ depth: 1, asOf: '2021' })));
+        assert.equal(named.body.traverse.asOf, '2021-01-01T00:00:00.000Z');
+        const window = answered(await recall(recallArgs({ depth: 1, validBetween: ['2024', '2025'] })));
+        assert.deepEqual(window.body.traverse.validBetween, ['2024-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z']);
+        assert.equal(window.body.traverse.asOf, undefined);
+        const any = answered(await recall(recallArgs({ depth: 1, validity: 'any' })));
+        assert.equal(any.body.traverse.asOf, undefined, "validity 'any' reads no moment and claims none");
+        assert.equal(any.body.traverse.validity, 'any');
+      });
+    }
+
+    for (const [which, similar] of Object.entries(SIMILAR_DOORS)) {
+      it(`similar's traverse echoes the instant it read, as recall's does (${which})`, async () => {
+        const before = Date.now();
+        const now = answered(await similar(similarArgs(1)));
+        const after = Date.now();
+        assert.equal(now.failed, false, now.error);
+        readNow(now.body.traverse?.asOf, before, after, `similar ${which}`);
+        const named = answered(await similar(similarArgs({ depth: 1, asOf: '2021' })));
+        assert.equal(named.failed, false, named.error);
+        assert.equal(named.body.traverse.asOf, '2021-01-01T00:00:00.000Z');
+        const plain = answered(await similar(similarArgs(0)));
+        assert.equal(plain.failed, false, plain.error);
+        assert.equal(plain.body.traverse, undefined, 'a call that walks nothing read no moment and says none');
+      });
+    }
+  });
+
   it('the in-memory mirror answers what the database predicate answers, for every moment and window', async () => {
     const frontierSet = new Set([ID.Ada]);
     const rows = await door.coll(S, 'edges').find({ from: ID.Ada }).toArray();

@@ -30,7 +30,7 @@
  */
 
 import { MAX_EDGE_LABELS } from '../util/request-bounds.js';
-import { WALK_VALIDITY_SCHEMAS, walkDefaultMoment, walkValidity, type ValidityAt } from './edge-validity.js';
+import { WALK_VALIDITY_SCHEMAS, momentRead, walkDefaultMoment, walkValidity, type ValidityAt } from './edge-validity.js';
 
 export interface TraverseOption {
   depth: number;
@@ -84,7 +84,7 @@ export interface TraverseOption {
   validity?: 'any' | undefined;
   /**
    * What the expansion reads at, read once for the call by `walkValidity`: the asked moment or window, `null` for every period, now when none is
-   * asked (D-85). Not an argument (no caller sends it) and never echoed.
+   * asked (D-85). Not an argument (no caller sends it); the answer echoes it as `asOf` or `validBetween` ({@link echoTraverse}).
    */
   at?: ValidityAt | null | undefined;
 }
@@ -204,19 +204,24 @@ export function parseTraverseOption(raw: unknown, maxDepth: number): TraversePar
 /**
  * What to echo back on the response, so a caller can see what the server actually did.
  *
- * The number form echoes as a number and the object form as an object: a response that always reported the
- * expanded shape would make every existing caller's assertion fail for no behavioural reason, and one that
- * always reported a number would hide the narrowing that was applied.
+ * A walk that read nothing but the depth echoes as a number; a narrowing, or the moment it read (Q-878), echoes
+ * as an object, because a response that reported a bare number would hide the narrowing that was applied and
+ * the instant a walk with no named moment read at.
  */
 export function echoTraverse(opt: TraverseOption): number | TraverseOption {
   // Every narrowing key, not a hand-kept pair. When the three link flags were added, a list naming only
   // `edgeLabels` and `direction` would have echoed `traverse: 2` for a call that also asked for chrono —
   // reporting a walk the server did not do, which is the one thing this echo exists to prevent.
   const narrowed = TRAVERSE_OPTION_FIELDS.some(k => k !== 'depth' && opt[k] !== undefined);
-  // `at` is what the server read (the asked fields say it); the default moment is not echoed, so `traverse: 2` still echoes as 2.
+  // `at` is what the server read, so it is echoed as the argument that asks it again, the default moment (now, D-85) included: a walk that named
+  // none read at an instant the caller cannot otherwise learn, and a page asked later would read at another. A call that read a moment is an
+  // object; a bare depth that read none (a walk of nothing) echoes as the number.
   const asked: TraverseOption = { ...opt };
   delete asked.at;
-  return narrowed ? asked : opt.depth;
+  delete asked.asOf;
+  delete asked.validBetween;
+  const read = momentRead(opt.at);
+  return narrowed || Object.keys(read).length > 0 ? { ...asked, ...read } : opt.depth;
 }
 
 /**

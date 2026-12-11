@@ -209,6 +209,17 @@ export function walkDefaultMoment(): ValidityAt {
 }
 
 /**
+ * The moment or window a read resolved to, as the argument that asks it again (`asOf`, or `validBetween` in the stored form), or no key when it
+ * read no moment (every period, or no walk). A walk that names no moment reads as of now, so the answer says which instant that was: without it
+ * a second page of the same walk (`skip`) is a new call at a later now, and a node can be skipped or repeated with nothing to say so. Send the
+ * answer's `asOf` back and the same edges hold.
+ */
+export function momentRead(at: ValidityAt | null | undefined): { asOf: string } | { validBetween: [string, string] } | Record<string, never> {
+  if (at === null || at === undefined) return {};
+  return 'asOf' in at ? { asOf: at.asOf } : { validBetween: [at.between[0], at.between[1]] };
+}
+
+/**
  * The period a WALK reads (`graph_traverse`, recall's `traverse`): the moment or window it names, every period under `validity: 'any'`, and
  * otherwise now ({@link walkDefaultMoment}, D-85), read once here so every member space and every hop of one call reads one instant.
  * `validity: 'any'` beside a moment is refused naming both.
