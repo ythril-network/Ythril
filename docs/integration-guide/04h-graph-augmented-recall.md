@@ -31,7 +31,7 @@ do. Pass an object instead to walk the graph the way `POST /traverse` always cou
 the edges that hold at `asOf`, or overlap `validBetween`, and with neither, at the moment of the call, so an ended
 relationship is not expanded as a current one. `validity: "any"` follows every period; an edge with no period
 always holds. The forms, the window's reading and the refusals are `POST /traverse`'s
-([A walk reads as of now](04b-graph-api.md#a-walk-reads-as-of-now)), refused with the field named as
+([An edge read at a moment](04f-write-semantics.md#an-edge-read-at-a-moment)), refused with the field named as
 `traverse.asOf`, `traverse.validBetween` or `traverse.validity`.
 
 **A declared label is followed from both ends.** When the space schema gives a label an inverse name (`inverseOf`) or makes it

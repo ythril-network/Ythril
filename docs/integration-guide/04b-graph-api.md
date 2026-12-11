@@ -638,9 +638,7 @@ POST /api/brain/spaces/:spaceId/traverse
 | `includeMemories` | — | `false` | Also reach facts LINKED to a traversed node, marked `kind: "fact"`. **Opt-in, unlike `includeChrono`** — see the note below. A non-boolean is a `400`. **This door's `false` is a real default**, so an unsaid flag brings no facts: recall's expansion differs and brings ATTRIBUTED claims when the flag is unsaid, because its caller asked a question rather than asked to explore — see [the recall page](04a-recall-api.md) |
 | `includeFiles` | — | `false` | Also reach files LINKED to a traversed node, marked `kind: "file"` and carrying **file meta only**. Opt-in. A non-boolean is a `400` |
 | `includeEdges` | — | `true` | Whether the response carries the `edges` list. **This does not change the walk** — edges are how the graph is traversed. A non-boolean is a `400` |
-| `asOf` | — | now | Follow only the edges whose period holds at this instant — see [A walk reads as of now](#a-walk-reads-as-of-now). A value that is no instant is a `400` naming it |
-| `validBetween` | — | none | `[from, until]`: follow only the edges whose period overlaps the window. Beside `asOf`, or a start not before its end, is a `400` |
-| `validity` | — | none | `"any"`: follow every edge whatever its period. Beside `asOf` or `validBetween` it is a `400` |
+| `asOf` / `validBetween` / `validity` | — | now | **A walk reads as of now**: it follows only the edges whose period holds at `asOf`, or overlaps `validBetween: [from, until]`, and with neither at the moment of the call, so an ended relationship is not walked; `validity: "any"` follows every period. An edge with no period always holds. Forms, window and refusals (each a `400` naming the field): [An edge read at a moment](04f-write-semantics.md#an-edge-read-at-a-moment) |
 | `projection` | — | none | Return each reached record's **body**, projected — see [Bodies in one call](#bodies-in-one-call-projection) below. Omitted, the answer is the lean one, unchanged. A non-object is a `400` |
 | `includeDiagnostics` | — | `false` | With `projection`: add back `matchedText`, `embeddingModel` and `seq` on each body. Never the vector. A non-boolean is a `400` |
 | `lang` | — | none | One BCP 47 tag: each reached node and edge body answers in that language under the plain key of each property marked as text in several languages, and says which in `languages`; the bodies are read even without `projection` ([Reading one language](06g-languages-and-quantities.md#reading-one-language)). A tag the reader cannot use (a list, `*`) is a `400` with `code: "bad_lang"`, answered before the walk |
@@ -723,25 +721,6 @@ disagreeing about one parameter is worse than either reading of it.
 - `truncated: true` if `limit` was reached before exhausting the graph
 
 Server-side cycle detection ensures each record is visited at most once, so cyclic graphs are handled safely.
-
-#### A walk reads as of now
-
-An edge may hold for a period, `[validFrom, validUntil)` (see [Upsert an Edge](#upsert-an-edge)). A walk follows
-only the edges whose period holds at its moment, so `Ada works_at Acme` from 2020 to 2023 is reached with
-`asOf: "2021"` and not with `asOf: "2024"`:
-
-- `asOf` — one instant, in the forms a bound takes (`2021`, `2021-03`, `2021-03-15`, or a date-time with its
-  offset); a date names its first instant. An edge holds when it started by then and has not yet ended.
-- `validBetween: [from, until]` — the edges whose period overlaps the window `[from, until)`. The end reads as an
-  edge's own end does, so `["2024", "2025"]` is the whole of 2024 and 2025.
-- Neither: **now**, read once at the start of the call. A relationship that has ended, or not begun, is not
-  followed — a past employer is not answered as a current one.
-- `validity: "any"` — every edge, whatever its period.
-
-An edge with no period always holds. The period is applied inside each hop's edge read, so a walk at a moment
-sends the same reads as one without. [Recall's expansion](04h-graph-augmented-recall.md) takes the same three
-arguments; [`filter`](04d-brain-ops-api.md#structured-query-read-only) takes `asOf` and `validBetween` on `edges`,
-and answers every edge when it names neither.
 
 #### An edge to a fact, chrono entry or file is followed, and no flag governs it
 

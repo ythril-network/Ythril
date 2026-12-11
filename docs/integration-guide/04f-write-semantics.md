@@ -459,10 +459,24 @@ removes it, which opens the period on that side.
 edge whose period ended is a true record about the past (where Ada worked in 2021) and stays until its retention says otherwise. The period is
 replicated and counted in the space hash like any other field you write ([Sync API](09-sync-api.md)).
 
-**Read at a moment.** A walk and recall's expansion follow only the edges whose period holds at `asOf` (or overlaps `validBetween`), and at the
-moment of the call when you name neither, so an ended relationship is not walked; `validity: "any"` walks every period
-([A walk reads as of now](04b-graph-api.md#a-walk-reads-as-of-now)). `filter` on `edges` takes `asOf` and `validBetween` too, and answers every
-edge when you name neither.
+#### An edge read at a moment
+
+A walk ([`POST /traverse`](04b-graph-api.md#traverse-graph), MCP `graph_traverse`) and [recall's expansion](04h-graph-augmented-recall.md)
+follow only the edges whose period holds at their moment, so `Ada works_at Acme` from 2020 to 2023 is reached with `asOf: "2021"` and not with
+`asOf: "2024"`:
+
+- `asOf` — one instant, in the forms a bound takes (`2021`, `2021-03`, `2021-03-15`, or a date-time with its offset); a date names its first
+  instant. An edge holds when it started by then and has not yet ended.
+- `validBetween: [from, until]` — the edges whose period overlaps the window `[from, until)`. The end reads as an edge's own end does, so
+  `["2024", "2025"]` is the whole of 2024 and 2025.
+- Neither: **now**, read once at the start of the call. A relationship that has ended, or not begun, is not followed: a past employer is not
+  answered as a current one.
+- `validity: "any"` — every edge, whatever its period.
+
+An edge with no period always holds. A value that is no instant, `asOf` beside `validBetween`, a window whose start is not before its end, and
+`validity: "any"` beside either are each a `400` naming the field. The period is applied inside each hop's edge read, so a walk at a moment
+sends the same reads as one without. [`filter`](04d-brain-ops-api.md#structured-query-read-only) takes `asOf` and `validBetween` on `edges`
+only, and answers every edge when you name neither: it is the literal read.
 
 ### An edge written under an inverse name is stored as the declared edge
 
