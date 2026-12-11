@@ -30,6 +30,7 @@ import {
 } from '../sync/local-only-fields.js';
 import { functionalSubjectKey } from './functional-subject.js';
 import { symmetricPairKey } from './symmetric-pair.js';
+import { isOpenEnded } from './edge-validity.js';
 
 export type { GuardField, GuardValue };
 
@@ -68,17 +69,15 @@ export function sameGuard(a: unknown, b: unknown): boolean {
   return a.every((k, i) => k === b[i]);
 }
 
-/**
- * Is the row's period open at its end (Q-879)? A cardinality guard ("at most one at a time") sits only on an open-ended edge: two open-ended edges at
- * one subject always overlap, and a closed period is held by the write-time count of overlapping periods, never by a unique slot, which would refuse
- * a second job after the first ended. So the cardinality guards key nothing on a closed row: one found there is a phantom, and the heal clears it.
+/*
+ * A cardinality guard ("at most one at a time") sits only on an open-ended edge (`isOpenEnded`, Q-879): two open-ended edges at one subject always
+ * overlap, and a closed period is held by the write-time count of overlapping periods, never by a unique slot, which would refuse a second job after
+ * the first ended. So the cardinality guards key nothing on a closed row: one found there is a phantom, and the heal clears it.
  */
-const openEnded = (row: GuardedRow): boolean => row['validUntil'] === undefined || row['validUntil'] === null;
-
 export const WRITE_GUARDS: Readonly<Record<GuardField, WriteGuard>> = {
   [FUNCTIONAL_GUARD]: {
     subjectFields: ['from', 'label', 'validUntil'],
-    keyOf: (row) => (text(row.from) && text(row.label) && openEnded(row) ? functionalSubjectKey(row.from, row.label) : undefined),
+    keyOf: (row) => (text(row.from) && text(row.label) && isOpenEnded(row) ? functionalSubjectKey(row.from, row.label) : undefined),
     raceLost: 'functional',
   },
   [SYMMETRIC_GUARD]: {
@@ -89,13 +88,13 @@ export const WRITE_GUARDS: Readonly<Record<GuardField, WriteGuard>> = {
   },
   [INVERSE_FUNCTIONAL_GUARD]: {
     subjectFields: ['to', 'label', 'validUntil'],
-    keyOf: (row) => (text(row.to) && text(row.label) && openEnded(row) ? functionalSubjectKey(row.to, row.label) : undefined),
+    keyOf: (row) => (text(row.to) && text(row.label) && isOpenEnded(row) ? functionalSubjectKey(row.to, row.label) : undefined),
     raceLost: 'inverse-functional',
   },
   [BOTH_ENDS_GUARD]: {
     subjectFields: ['from', 'to', 'label', 'validUntil'],
     // Sorted, so both directions of one pair hold one value; de-duplicated, so a self-loop holds its one end's key once.
-    keyOf: (row) => (text(row.from) && text(row.to) && text(row.label) && openEnded(row)
+    keyOf: (row) => (text(row.from) && text(row.to) && text(row.label) && isOpenEnded(row)
       ? [...new Set([functionalSubjectKey(row.from, row.label), functionalSubjectKey(row.to, row.label)])].sort() : undefined),
     raceLost: 'functional',
   },
@@ -109,6 +108,18 @@ export const GUARD_FIELDS: readonly GuardField[] = Object.keys(WRITE_GUARDS) as 
   const classified = [...WRITE_GUARD_FIELDS].sort().join();
   if (table !== classified) throw new Error(`guard-names-its-edge: WRITE_GUARDS (${table}) is not WRITE_GUARD_FIELDS (${classified}): a guard is one row of each`);
 }
+
+/**
+ * THE projection of a stored edge a guard is judged on: its id, every guard it can hold, and every field any row of the table keys on
+ * (`subjectFields`), so a field added to a row reaches every reader with no edit there. A holder read WITHOUT one of them derives another key than
+ * the one it holds and is judged a phantom (or a rival) it is not: the repair of a refused write stripped a live symmetric guard that way when the
+ * period's start joined the key (Q-879, R1). The heal's holder read and the guard index's thinning read through it; `a-guard-is-judged-on-a-row-
+ * carrying-every-field-it-keys` holds every source that calls {@link guardFieldNamesItsEdge} to it.
+ */
+export const GUARDED_ROW_PROJECTION: Readonly<Record<string, 1>> = Object.freeze(Object.fromEntries(
+  // The identity fields too: the swap of a clear (`clearStaleWriteGuard`) matches on them whatever the table says.
+  ['_id', 'from', 'to', 'label', 'fromKind', 'toKind', ...GUARD_FIELDS, ...Object.values(WRITE_GUARDS).flatMap(g => g.subjectFields)].map(f => [f, 1 as const]),
+));
 
 /** Does the guard `field` of `row` name `row`'s own relationship? */
 export function guardFieldNamesItsEdge(field: GuardField, row: GuardedRow): boolean {

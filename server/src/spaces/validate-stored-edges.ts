@@ -8,7 +8,7 @@ import type { SpaceMeta } from '../config/types.js';
 import type { SchemaViolation } from './schema-validation.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { edgeCardinalityOf, endCountsOf, type SubjectEdge } from '../brain/functional-subject.js';
-import { GUARD_FIELDS, guardFieldNamesItsEdge, guardKeys, type GuardField } from '../brain/guard-names-its-edge.js';
+import { GUARD_FIELDS, GUARDED_ROW_PROJECTION, guardFieldNamesItsEdge, guardKeys } from '../brain/guard-names-its-edge.js';
 import { identityOfPage } from '../brain/write-plan/identity-checks.js';
 
 /** One stored edge, as much of it as validation reads. */
@@ -51,12 +51,11 @@ export interface StoredEdgeFindings {
 /**
  * What the dry run reads of a stored edge. EXPLICIT, and it names the guards: a marker is withheld from every answer
  * (`NEVER_RETURNED_FIELDS`), so a read that wants them says so, and this is one of the readers that do; every guard of the one table
- * (`GUARD_FIELDS`, Q-773). Everything else is what `validateEdge` and the end counts read — the description and tags included, because a rule
+ * (`GUARD_FIELDS`, Q-773), and every field a guard keys on, the period included (`GUARDED_ROW_PROJECTION`). Everything else is what `validateEdge` and the end counts read — the description and tags included, because a rule
  * reads them (F-46) and a view built from a projection that left them out would make every such rule silently judge an empty field.
  */
 export const STORED_EDGE_PROJECTION: Readonly<Record<string, 1>> = {
-  _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, validFrom: 1, validUntil: 1, description: 1, tags: 1, properties: 1, forkOf: 1,
-  ...Object.fromEntries(GUARD_FIELDS.map((f: GuardField) => [f, 1])),
+  ...GUARDED_ROW_PROJECTION, validFrom: 1, validUntil: 1, description: 1, tags: 1, properties: 1, forkOf: 1,
 };
 
 /**
