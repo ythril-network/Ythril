@@ -46,6 +46,10 @@ export interface HeldCall {
   readonly pairs: Pairs;
   readonly signal: AbortSignal | undefined;
   readonly onStep: OnRouteStep;
+  /** What the view passed beside its steps: its progress callback and channel. */
+  readonly options: Parameters<RouteStepsHost>[4];
+  /** The router went on one step with nothing new to draw: the host's progress as the real host hands it over; fails by name when the view gave no callback. */
+  progress(index: number): void;
   /** The plane the real router ends on for this call. */
   final(): RoutedPlane;
   /** Hand over `plane` as the next step (`last` marks the end). */
@@ -56,11 +60,12 @@ export interface HeldCall {
 
 export function heldRouteSteps(): { host: RouteStepsHost; calls: HeldCall[] } {
   const calls: HeldCall[] = [];
-  const host: RouteStepsHost = (plan, pairs, onStep, signal) => {
+  const host: RouteStepsHost = (plan, pairs, onStep, signal, options) => {
     let index = 0, final: RoutedPlane | undefined, reject: (e: unknown) => void = () => undefined;
     const ended = new Promise<RoutedPlane>((_, no) => { reject = no; });
     calls.push({
-      plan, pairs, signal, onStep,
+      plan, pairs, signal, onStep, options,
+      progress: (index) => { if (!options?.onProgress) throw new Error('the view gave the routing host no onProgress'); options.onProgress(index); },
       final: () => (final ??= stepsOf(plan, pairs).pop()!),
       step: (plane, last = false) => onStep(plane, index++, last),
       fail: (error) => reject(error),

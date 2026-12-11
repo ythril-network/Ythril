@@ -19,7 +19,7 @@ export type RouteStepsHost = (
   pairs: readonly (readonly [string, string])[],
   onStep: OnRouteStep,
   signal?: AbortSignal,
-  options?: { stepCalls?: number; channel?: string },
+  options?: { stepCalls?: number; channel?: string; onProgress?: (index: number) => void },
 ) => Promise<RoutedPlane>;
 
 /**
