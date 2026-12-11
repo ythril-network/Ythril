@@ -118,6 +118,29 @@ const ROUTER_JS_NEAR_CROSSINGS: Readonly<Record<string, number>> = {
   'Pitfall / Work-Item': 4,
 };
 
+/** spec-3d6's slack: a segment counts as through a box only past this far inside it; a box is in the inner column within this of it; level within this, px. */
+const INSET = 1.5, COLUMN_SLACK = 4, LEVEL_SLACK = 1.5;
+/** The type planes spec-3d6 checked the shapes on (spec-3d6.mjs:92-93). */
+const SHAPE_CHECKED_PLANES: readonly string[] = ['Phase', 'Flow'];
+
+/** A route's points with every point that lies on a straight run between its neighbours dropped (spec-3d6's mergeCollinear). */
+function merged(pts: readonly RoutePoint[]): P2[] {
+  const q = pts.map((p) => [p.x, p.y] as P2);
+  return q.filter((p, i) => i === 0 || i === q.length - 1 || !((q[i - 1][0] === p[0] && p[0] === q[i + 1][0]) || (q[i - 1][1] === p[1] && p[1] === q[i + 1][1])));
+}
+
+/** A route's pieces read from the end at box `b` (the end nearer its centre): H or V with the sign of the step (spec-3d6's seqOf). */
+function stepsFrom(q: readonly P2[], b: { x: number; y: number }): string[] {
+  const d = (p: P2) => (p[0] - b.x) ** 2 + (p[1] - b.y) ** 2;
+  const p = d(q[0]) <= d(q[q.length - 1]) ? q : q.slice().reverse();
+  const out: string[] = [];
+  for (let i = 0; i + 1 < p.length; i++) {
+    const dx = p[i + 1][0] - p[i][0], dy = p[i + 1][1] - p[i][1];
+    out.push(Math.abs(dy) < 0.05 ? `H${Math.sign(dx)}` : `V${Math.sign(dy)}`);
+  }
+  return out;
+}
+
 /** How far the end of a line may move along its own first (last) segment to stand on the drawn face instead of the router's grid face, px. */
 const DOCK_SLACK = 8;
 
@@ -223,6 +246,61 @@ describe('routeFocusPlane', () => {
     expect(ROUTER_JS_NEAR_CROSSINGS['Flow']).toBeUndefined();
     expect(flow.cross).toBeLessThanOrEqual(flow.slack);
     expect(phase.cross).toBeLessThanOrEqual(ROUTER_JS_NEAR_CROSSINGS['Phase']);
+  });
+
+  it('routes no line through a box it does not end on, on every y-flows focus plane (spec-3d6:45, Q-1109)', () => {
+    let lines = 0, through = 0, who = '';
+    for (const { label, routed, plan } of yflows) {
+      const drawn = drawnBoxes(plan);
+      for (const e of routed.edges) {
+        const q = merged(routed.paths.get(e.key)!);
+        lines++;
+        for (let i = 0; i + 1 < q.length; i++) {
+          const x0 = Math.min(q[i][0], q[i + 1][0]), x1 = Math.max(q[i][0], q[i + 1][0]), y0 = Math.min(q[i][1], q[i + 1][1]), y1 = Math.max(q[i][1], q[i + 1][1]);
+          for (const [name, r] of drawn) {
+            if (name === e.a || name === e.b) continue;
+            if (x1 > r.x + INSET && x0 < r.x + r.w - INSET && y1 > r.y + INSET && y0 < r.y + r.h - INSET) { through++; who ||= `${label}: ${e.key} through ${name}`; }
+          }
+        }
+      }
+    }
+    expect(lines, 'premise: no line was routed').toBeGreaterThan(yflows.length);
+    expect({ through, who }).toEqual({ through: 0, who: '' });
+  });
+
+  it('joins the middle neighbour of an odd inner column straight across, and gives mirror pairs of an inner column mirror shapes, on the planes the green-lit view checked (spec-3d6:66,67, Q-1109)', () => {
+    let middles = 0, mirrors = 0, midBad = 0, mirBad = 0, who = '';
+    const elsewhere: string[] = [];
+    for (const { label, routed, plan } of yflows) {
+      const sel = plan.plane.selected;
+      if (!sel) continue;
+      const checked = SHAPE_CHECKED_PLANES.includes(label);
+      const miss = (what: string): void => { if (checked) who ||= what; else elsewhere.push(what); };
+      const joined = new Map<string, P2[]>();
+      for (const e of routed.edges) if (e.a === sel.name || e.b === sel.name) joined.set(e.a === sel.name ? e.b : e.a, merged(routed.paths.get(e.key)!));
+      const nbs = plan.plane.boxes.filter((b) => joined.has(b.name));
+      for (const side of [nbs.filter((b) => b.x < 0), nbs.filter((b) => b.x >= 0)]) {
+        if (!side.length) continue;
+        const inner = Math.min(...side.map((b) => Math.abs(b.x)));
+        const col = side.filter((b) => Math.abs(Math.abs(b.x) - inner) < COLUMN_SLACK).sort((a, b) => a.y - b.y);
+        if (col.length % 2 === 1) {
+          const m = col[(col.length - 1) / 2];
+          if (checked) middles++;
+          if (!(Math.abs(m.y) < LEVEL_SLACK && joined.get(m.name)!.length === 2)) { if (checked) midBad++; miss(`${label}: middle ${m.name} at ${m.y.toFixed(1)}, ${joined.get(m.name)!.length - 2} corners`); }
+        }
+        for (let i = 0; i < Math.floor(col.length / 2); i++) {
+          const up = col[i], low = col[col.length - 1 - i];
+          const su = stepsFrom(joined.get(up.name)!, up), sl = stepsFrom(joined.get(low.name)!, low).map((s) => (s[0] === 'V' ? `V${-Number(s.slice(1))}` : s));
+          if (checked) mirrors++;
+          if (su.join() !== sl.join()) { if (checked) mirBad++; miss(`${label}: ${up.name} ${su.join(' ')} | ${low.name} ${sl.join(' ')}`); }
+        }
+      }
+    }
+    // the other type planes are reported, not held: the green-lit view never checked them, and the layout they stand on has changed since (see above)
+    console.log(`3d6 f, g: on the other y-flows type planes ${elsewhere.length} shapes differ${elsewhere.length ? ` (${elsewhere.join('; ')})` : ''}`);
+    expect(middles, 'premise: the checked planes have no odd inner column').toBeGreaterThan(0);
+    expect(mirrors, 'premise: the checked planes have no mirror pair').toBeGreaterThan(0);
+    expect({ midBad, mirBad, who }).toEqual({ midBad: 0, mirBad: 0, who: '' });
   });
 
   it('routes the same way on every run', () => {
