@@ -434,7 +434,7 @@ export const FROZEN = {
   // learned to stop after its headers there, so the stop did not grow this file.
   'server/src/api/files.ts': 182,
   // 645 -> 660: the data-model panel’s mount and its card header. The panel ITSELF is a separate
-  // component (er-model-panel) and its geometry a separate module (er-layout) — which is what this
+  // component and its geometry a separate module (both deleted with Q-1062) — which is what this
   // ratchet asks for. What landed here is the 13 lines that place it in the grid, plus the two inputs
   // it needs. Raised deliberately: refusing would have meant hiding a panel mount somewhere it does not
   // belong purely to keep a number down.

@@ -379,11 +379,11 @@ const RECORD_TERMS: readonly RecordTerm[] = [
 ];
 
 /**
- * A key whose de / pl value is allowed to lack the pinned stem of a kind its en value names, with the reason. Keyed `<kind>:<key>`. One
- * today: every value that lacked a stem when this gate was written was a word to fix, bar this standard term.
+ * A key whose de / pl value is allowed to lack the pinned stem of a kind its en value names, with the reason. Keyed `<kind>:<key>`. None
+ * today: every value that lacked a stem when this gate was written was a word to fix, bar one standard term ("Entity-Relationship-Diagramm"),
+ * whose key went with the Overview's 2D data model panel (Q-1062).
  */
 const STEM_EXEMPT: Readonly<Record<string, string>> = {
-  'entity:brain.overview.er.diagramLabel': 'Entity-Relationship-Diagramm is the standard term for the diagram, in German as in English',
 };
 
 /** The en value with what is not a sentence about the kind blanked: placeholders, brace blocks, dotted and slashed identifiers. */

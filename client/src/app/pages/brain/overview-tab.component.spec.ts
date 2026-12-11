@@ -311,7 +311,7 @@ describe('OverviewTabComponent', () => {
     const { fixture } = setup({ stats: STATS });
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector('app-er-model-panel'), 'the diagram is still on the Overview').toBeNull();
+    expect(el.querySelector('app-data-model-tab'), 'the data model is drawn on the Overview').toBeNull();
     expect(el.querySelectorAll('.panel.span-all').length).toBe(0);
     expect(el.textContent ?? '').not.toContain('brain.overview.er.');
     expect(el.querySelectorAll('.panel').length).toBeGreaterThan(1);
