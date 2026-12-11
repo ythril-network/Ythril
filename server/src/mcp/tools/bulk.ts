@@ -13,6 +13,7 @@ import { bulkWrite, bulkWriteTotal, bulkBodyRefusal, bulkStorageRefusal, BULK_BO
 import { writeDoorOfTransport } from '../../contract/judged-write-operations.js';
 import { emitWebhookEvent } from '../../webhooks/dispatcher.js';
 import { edgeEndpointKindSchema } from '../../brain/entity-refs.js';
+import { EDGE_PERIOD_SCHEMAS } from '../../brain/edge-validity.js';
 import { CHRONO_STATUSES } from '../../config/types.js';
 import { refDeclareSchema } from '../../brain/batch-refs.js';
 import { connectionSchemas } from '../../brain/write-connections.js';
@@ -212,6 +213,7 @@ export const save_bulkTool: ToolHandler = {
                       + 'the single-record tool would have accepted. A non-number is dropped silently and '
                       + 'does not appear in `errors`.',
                   },
+                  ...EDGE_PERIOD_SCHEMAS,
                   description: { type: 'string', description: 'Optional prose description of why this relationship exists. Replaced when sent.' },
                   tags:        {
                     type: 'array', maxItems: MAX_TAGS, items: { type: 'string' },

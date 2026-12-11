@@ -17,7 +17,8 @@
  */
 import { z } from 'zod';
 import { SCHEMA_FINGERPRINT_FIELD, isSchemaFingerprint } from '@ythril-network/schema/internal';
-import { isComparableIso } from '../util/comparable-iso.js';
+import { isComparableIso, COMPARABLE_ISO_PATTERN } from '../util/comparable-iso.js';
+import { periodOrderError } from '../brain/edge-validity.js';
 import { REF_KINDS, type BrainCollection } from '../config/types-knowledge.js';
 import { MAX_SYNC_SEQ } from '../util/seq-ceiling.js';
 import { MACHINE_MADE_SOURCES } from '../files/machine-made-sources.js';
@@ -246,6 +247,12 @@ export const IncomingEdgeDoc = z.object({
   label: z.string(),
   type: z.string().optional(),
   weight: z.number().optional(),
+  /**
+   * The period (Q-877): authored, hashed and replicated. The stored form only, never normalised here: every writer stores it fixed-width UTC, so only a
+   * broken or forged peer sends another, and storing a normalised copy would hold a body the sender's hash does not describe. Declined with its reason.
+   */
+  validFrom: z.string().regex(COMPARABLE_ISO_PATTERN, 'must be the stored instant form YYYY-MM-DDTHH:mm:ss.sssZ').optional(),
+  validUntil: z.string().regex(COMPARABLE_ISO_PATTERN, 'must be the stored instant form YYYY-MM-DDTHH:mm:ss.sssZ').optional(),
   tags: z.array(z.string()).max(MAX_TAGS).default([]),
   description: z.string().optional(),
   properties: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
@@ -261,6 +268,10 @@ export const IncomingEdgeDoc = z.object({
   sourceAddresses: SourceAddressesSchema,
   /** See `SchemaStampSchema`: the schema its writer held this record to; a malformed one is read as absent. */
   [SCHEMA_FINGERPRINT_FIELD]: SchemaStampSchema,
+}).refine(e => periodOrderError(e.validFrom, e.validUntil) === null, {
+  // A period that holds for no instant is declined like a malformed bound: no writer stores one (`brain/edge-validity.ts`).
+  message: '`validFrom` must be before `validUntil`: a period holds from `validFrom` up to, not including, `validUntil`',
+  path: ['validUntil'],
 }).overwrite(withoutMalformedStamp);
 
 /**

@@ -66,6 +66,7 @@ import { ConnectionsNotWritten, writtenRecord } from './connections-not-written.
 import { retiredWriteFieldError } from './retired-write-fields.js';
 import { parseRecordFlag, RECORD_SUPPRESS_FIELD } from './record-flag.js';
 import { SUPPRESS_EMBEDDINGS_SCHEMA } from './suppress-embeddings.js';
+import { EDGE_PERIOD_SCHEMAS, periodBodyError } from './edge-validity.js';
 import type { AuthorRef } from '../config/types.js';
 import type { WebhookActor } from '../webhooks/webhook-actor.js';
 import type { EdgeInput as EdgeWriteInput } from './write-plan/plan-edge.js';
@@ -285,6 +286,9 @@ export interface EdgeInput {
   tags?: string[];
   properties?: Record<string, string | number | boolean>;
   suppressEmbeddings?: boolean;
+  /** The period (Q-877), as written; the planner stores it normalised. */
+  validFrom?: string;
+  validUntil?: string;
 }
 
 /** The published schema for the `edges` field, so both doors declare the identical shape. */
@@ -345,6 +349,7 @@ export function edgeInputSchema(): Record<string, unknown> {
         },
         // The keys an edge nested in a record write takes are THESE: `save_bulk` judges a nested edge's keys against this very list, on both doors.
         [RECORD_SUPPRESS_FIELD]: SUPPRESS_EMBEDDINGS_SCHEMA,
+        ...EDGE_PERIOD_SCHEMAS,
       },
     },
   };
@@ -402,6 +407,9 @@ export function edgeInputError(body: unknown): string | null {
     // The one reader of a record flag, so a non-boolean is refused here as on `save_edge`, never coerced or dropped.
     const suppress = parseRecordFlag(e, RECORD_SUPPRESS_FIELD);
     if (!suppress.ok) return `${at}: ${suppress.error}`;
+    // The period (Q-877): each bound an instant and the two in order, in the words `save_edge` answers.
+    const period = periodBodyError(e as unknown as Record<string, unknown>);
+    if (period) return `${at}: ${period}`;
   }
   return null;
 }
@@ -670,6 +678,7 @@ export function connectionsOf(body: unknown, from: string, fromKind: RefKind): {
     edges: (edgeInputsFrom(body) ?? []).map(e => ({
       from, to: e.to, label: e.label, weight: e.weight, type: e.type, description: e.description,
       properties: e.properties, tags: e.tags,
+      ...(e.validFrom !== undefined ? { validFrom: e.validFrom } : {}), ...(e.validUntil !== undefined ? { validUntil: e.validUntil } : {}),
       // An omitted `toKind` is an entity, and is left unstated so the stored edge carries none. An unstated `suppressEmbeddings` falls through
       // to the schema and space tiers (`false` is stated, and does not override them: `record-flag.ts`).
       opts: { fromKind, ...(e.toKind ? { toKind: e.toKind } : {}), ...(e.suppressEmbeddings !== undefined ? { suppressEmbeddings: e.suppressEmbeddings } : {}) },

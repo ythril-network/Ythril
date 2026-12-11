@@ -770,6 +770,9 @@ function batchRun(
     const edgeInput: EdgeInput = {
       from, to, label,
       weight: typeof item['weight'] === 'number' ? item['weight'] : undefined,
+      // Q-877: as sent (`shapeError` above refused a bound that is no instant, or a pair out of order); the planner stores the normalised form.
+      ...(typeof item['validFrom'] === 'string' ? { validFrom: item['validFrom'] } : {}),
+      ...(typeof item['validUntil'] === 'string' ? { validUntil: item['validUntil'] } : {}),
       type: typeof item['type'] === 'string' ? item['type'] : undefined,
       description: typeof item['description'] === 'string' ? item['description'] : undefined,
       properties: optProps(item['properties']), tags: optStrArray(item['tags']), ttlDays,

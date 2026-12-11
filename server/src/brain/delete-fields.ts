@@ -153,7 +153,7 @@ function languagePathsWhole(merged: Record<string, unknown>, paths: readonly str
 export const DELETABLE_FIELDS = {
   entity: ['description', 'tags', 'properties'],
   fact: ['description', 'tags', 'properties'],
-  edge: ['description', 'tags', 'properties', 'weight'],
+  edge: ['description', 'tags', 'properties', 'weight', 'validFrom', 'validUntil'],
   chrono: ['description', 'tags', 'properties', 'recurrence', 'endsAt', 'confidence', 'suppressEmbeddings'],
 } as const satisfies Record<KnowledgeType, readonly string[]>;
 

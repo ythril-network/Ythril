@@ -34,6 +34,7 @@ import {
 import { mergePropertiesOrKeep, mergeTagsOrKeep } from '../merge-fields.js';
 import { type RecordFlags } from '../record-flag.js';
 import { edgeIdFor } from '../edge-id.js';
+import { normalisedPeriod, refusePeriodOutOfOrder } from '../edge-validity.js';
 import { storedEdgeKind, foldEdgeKinds, edgeEndpointKind, missingRefsRefusal } from '../entity-refs.js';
 import { resolveEdgeEndpointNames } from '../edge-endpoint-names.js';
 import type { EdgeDoc, SpaceMeta } from '../../config/types.js';
@@ -57,6 +58,9 @@ export interface EdgeInput {
   to: string;
   label: string;
   weight?: number;
+  /** The period (Q-877) as the caller wrote it; normalised to the stored form, and refused out of order, by `edgeRefusal` (`normalisedPeriod`). */
+  validFrom?: string;
+  validUntil?: string;
   type?: string;
   description?: string;
   properties?: Record<string, string | number | boolean>;
@@ -501,9 +505,11 @@ export interface EdgeAllowed {
  * planner writes all come from it, never from a second read here (Q-736, Q1).
  */
 export function edgeRefusal(
-  spaceId: string, sent: EdgeInput, view: ReadSet, subject: EdgeSubject | undefined, sameBody: readonly EdgeInput[],
+  spaceId: string, asWritten: EdgeInput, view: ReadSet, subject: EdgeSubject | undefined, sameBody: readonly EdgeInput[],
   write: MetaForWrite, meant: MeantEdges,
 ): EdgeAllowed {
+  // Q-877: the period in its stored form, before anything reads the input, so every door's edge (single, inline, bulk) is judged and stored with it.
+  const sent = normalisedPeriod(asWritten);
   // Q-767: the DECLARED edge is judged and stored (an inverse name swapped), converged onto a stored symmetric reverse (`storedEdgeOf`) or
   // onto one that passed earlier in this body (U9); the body's earlier edges are counted in their declared form too.
   const readings = labelReadingsFor(write);
@@ -542,8 +548,13 @@ export function edgeRefusal(
     ...(input.tags !== undefined ? { tags: mergeTagsOrKeep(existing.tags, input.tags) } : {}),
     ...(input.description !== undefined ? { description: input.description } : {}),
     ...(input.weight !== undefined ? { weight: input.weight } : {}),
+    ...(input.validFrom !== undefined ? { validFrom: input.validFrom } : {}),
+    ...(input.validUntil !== undefined ? { validUntil: input.validUntil } : {}),
     ...(properties !== undefined ? { properties: mergePropertiesOrKeep(existing.properties, withDefaults, write.meta?.typeSchemas?.edge?.[label]) } : {}),
   } : {}, input, write.meta?.typeSchemas?.edge?.[label]);
+  // Q-877: the period the edge is LEFT with (a stated bound over the stored other one, a removal applied) holds for some instant, or nothing is written.
+  const leftPeriod = (existing ? folded.left : input) as { validFrom?: string; validUntil?: string };
+  refusePeriodOutOfOrder(leftPeriod.validFrom, leftPeriod.validUntil);
   // A removal is judged on the edge it leaves, as a PATCH is; every other write on the merge of what it states over what is stored. An edge with
   // an era (Q-1002) is judged as the planner writes it, its owed units included, against the edge as it means.
   const owedAfter = before !== null && before !== existing ? owedPropertiesOf(existing!, before, folded, namedByPatch(input.properties, input.deleteFields)) : null;
@@ -636,7 +647,7 @@ export async function planEdge(spaceId: string, sent: EdgeInput, view: ReadSet, 
   const allowed = edgeRefusal(spaceId, declared.input, view, undefined, [], write, await meantEdgesFor(spaceId, write, view, [declared.input]));
   const { existing, withDefaults, check, folded, input } = allowed;
   const normalisedFrom = declared.normalisedFrom ?? allowed.normalisedFrom;
-  const { from, to, label, weight, type, description, tags, ttlDays, opts } = input;
+  const { from, to, label, weight, validFrom, validUntil, type, description, tags, ttlDays, opts } = input;
   opts?.onValidation?.(check);
 
   const now = new Date().toISOString();
@@ -719,6 +730,8 @@ export async function planEdge(spaceId: string, sent: EdgeInput, view: ReadSet, 
     tags: insertTags ?? [],
     ...(type !== undefined ? { type } : {}),
     ...(weight !== undefined ? { weight } : {}),
+    ...(validFrom !== undefined ? { validFrom } : {}),
+    ...(validUntil !== undefined ? { validUntil } : {}),
     ...(description !== undefined ? { description } : {}),
     // Through the merge rule (Q-994): the keys an insert stores are the canonical ones.
     ...(effectiveProps !== undefined ? { properties: effectiveProps } : {}),

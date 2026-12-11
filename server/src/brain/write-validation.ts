@@ -58,7 +58,7 @@ import { schemaViolation, boundedViolationParams, refusedInEveryMode, neverRefus
 import type { RefKind } from '../config/types-knowledge.js';
 import { WriteConflict } from './write-plan/types.js';
 import { RecordVersionAtCeiling } from './write-precondition.js';
-import { PositionClockUnusable, PositionsSeedUnavailable, ForkRowReadOnly, ForkCapRefusal, EndpointRemoved, LinkTargetRemoved, RecordWriteRaceLost } from '../util/errors.js';
+import { PositionClockUnusable, PositionsSeedUnavailable, ForkRowReadOnly, ForkCapRefusal, EndpointRemoved, LinkTargetRemoved, RecordWriteRaceLost, RequestRefusal } from '../util/errors.js';
 import { classifyReadFailure } from './store-failure.js';
 import { tallySchemaRefusal, type SchemaRefusalDoor, type SchemaRefusalOutcome } from './schema-refusal-tally.js';
 
@@ -447,6 +447,9 @@ export function connectionRefusalAnswer(
     return { status: schemaRefusalStatus(verb), body: err.toStructured() };
   }
   if (err instanceof ReferenceRefusal) return { status: 400, body: { error: err.message } };
+  // A refusal of what the caller sent, made by a writer rather than the door (Q-877: an edge period the stored bound inverts; a `deleteFields`
+  // path a planner refuses): the caller's 400 in its own sentence, never the 500 of an unknown throw.
+  if (err instanceof RequestRefusal) return { status: 400, body: { error: err.message } };
   // A fork row named by an ordinary edit, or a re-key past the fork cap (Q-624): 409, the code beside the one sentence, on every door that asks here.
   if (err instanceof ForkRowReadOnly || err instanceof ForkCapRefusal) return { status: err.status, body: { error: err.message, code: err.code } };
   // An edit that missed the record's version on every attempt (Q-976): 409, the code and the record beside the one sentence, never the 404 of a missing record.
