@@ -33,6 +33,8 @@ function recordMarks(): string[] {
 }
 
 const settledMarks = (log: readonly string[]): number => log.filter((l) => l === `mark ${SETTLED}`).length;
+/** The log's entries for the settled mark alone: a pick also writes one route-step mark per step drawn (Q-1115), which this file does not time. */
+const settledOnly = (log: readonly string[]): string[] => log.filter((l) => l.endsWith(` ${SETTLED}`));
 const escape = (): void => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); };
 const routed = (el: HTMLElement): number => traces(el).filter((t) => t.dataset['route'] === '1').length;
 /** A type box other than `id`, to pick second. */
@@ -48,11 +50,11 @@ describe('the scene marks a settled pick (Q-1061)', () => {
     const log = recordMarks();
     cardOf(el, PICK).click();
     fixture.detectChanges();
-    expect(log, 'the first pick did not clear and then mark').toEqual([`clear ${SETTLED}`, `mark ${SETTLED}`]);
+    expect(settledOnly(log), 'the first pick did not clear and then mark').toEqual([`clear ${SETTLED}`, `mark ${SETTLED}`]);
     const second = otherType(el, PICK);
     cardOf(el, second).click();
     fixture.detectChanges();
-    expect(log.slice(2), `the pick of ${second} did not clear and then mark once`).toEqual([`clear ${SETTLED}`, `mark ${SETTLED}`]);
+    expect(settledOnly(log).slice(2), `the pick of ${second} did not clear and then mark once`).toEqual([`clear ${SETTLED}`, `mark ${SETTLED}`]);
     escape();
     fixture.detectChanges();
     expect(settledMarks(log), 'Escape wrote a settled mark').toBe(2);
@@ -122,7 +124,7 @@ describe('the scene marks a settled pick (Q-1061)', () => {
     undo.push(stubSceneSize(VIEW_W - 320, VIEW_H));
     fixture.componentInstance.measure();
     fixture.detectChanges();
-    expect(log.filter((l) => l.startsWith('clear')), 'premise: the pick cleared no mark').toEqual([`clear ${SETTLED}`]);
+    expect(settledOnly(log).filter((l) => l.startsWith('clear')), 'premise: the pick cleared no mark').toEqual([`clear ${SETTLED}`]);
     expect(settledMarks(log), 'the first pick wrote other than one mark').toBe(1);
   });
 

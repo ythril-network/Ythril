@@ -14,6 +14,7 @@ import { yflowsErModel } from './er-model.fixture';
 import { sceneModelOf } from './er-scene-model';
 import { openingView, perspectiveScale, placeScene, type Camera, type Viewport } from './scene-geometry';
 import { HALF } from './vec3';
+import { routeStepsProvider, syncRouteSteps } from './route-steps-harness';
 
 /** The size the specs give the scene, px. */
 export const VIEW_W = 1280, VIEW_H = 760;
@@ -51,8 +52,9 @@ export function stubFrames(): { flush: () => number; queued: () => number; undo:
   };
 }
 
+/** The scene on the y-flows model, its lines routed by the real router at once (`syncRouteSteps`), so a pick's routes are read straight after it. */
 export function mountScene(): { fixture: ComponentFixture<Scene3dComponent>; el: HTMLElement } {
-  TestBed.configureTestingModule({ imports: [Scene3dComponent, getTranslocoModule()] });
+  TestBed.configureTestingModule({ imports: [Scene3dComponent, getTranslocoModule()], providers: [routeStepsProvider(syncRouteSteps)] });
   const fixture = TestBed.createComponent(Scene3dComponent);
   fixture.componentRef.setInput('model', yflowsErModel());
   fixture.detectChanges();

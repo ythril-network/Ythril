@@ -35,6 +35,8 @@
  * waits at most PICK_LIMIT_MS for the mark: a pick that writes none is not measured (exit 2), never a slow pass.
  * testing/standalone/the-data-model-bench-reads-the-mark-the-scene-writes.test.js holds the name below equal to the scene's.
  * Orbit: a left drag across the scene for 5 s while the page counts animation frames; the median of the 1 s windows.
+ * Routing steps (Q-1115): with motion on, one pick on each space is watched until its routing ends; the scene writes `data-model:route-step` for
+ * each step drawn, and the bench reports the time to the first step, the gaps between steps and the longest frame meanwhile.
  *
  * The mockup's browser-only checks (E:/TMP/Ythril/scratch/b432/sweep/return-1109.md, port cases 1-12, 14, 16-23; case 13, the right click, and
  * the relationship and field search hits are dropped by the owner) follow as rows. A row with an expected value is held (`held` or `FAILED`); a
@@ -63,8 +65,11 @@ import { BULK_BATCH, SYNTHETIC_LABELS, seedSyntheticGraph, syntheticTypeNames } 
 import { unsafeBase } from './_shared/scratch-base.mjs';
 import { Unmeasured, benchApi, browser as openBrowser, median, orbitFps as sharedOrbitFps } from './_shared/bench-browser.mjs';
 
-/** The mark the scene writes, spelled as data-model-marks.ts spells it. */
+/** The marks the scene writes, spelled as data-model-marks.ts spells them: a pick settled (its boxes landed, its first step drawn), and each routing step drawn. */
 const SETTLED_MARK = 'data-model:selection-settled';
+const STEP_MARK = 'data-model:route-step';
+/** How long a pick's routing may run before the bench stops watching its steps (the 120-type pick took up to 29 s before Q-1113 to Q-1115), ms. */
+const ROUTING_LIMIT_MS = 60_000;
 
 const BUDGET = { orbitFps: 50, pickMs: 450 };
 const VIEW = { width: 1280, height: 900 };
@@ -185,6 +190,42 @@ async function timedPick(page, box) {
   const t = await page.evaluate((mark) => ({ press: window.__benchPress, mark: performance.getEntriesByName(mark, 'mark')[0].startTime }), SETTLED_MARK);
   if (t.press === null) throw new Unmeasured(`the click on ${box.id} reached no pointerdown on the scene`);
   return t.mark - t.press;
+}
+
+/**
+ * A pick with motion on, watched until its routing ends (Q-1115): the time from the press to the settled mark (the boxes landed and the first
+ * routing step drawn), the gaps between the route-step marks, and the longest animation frame from the press to the last step. Reported rows:
+ * the owner asked for progress seen each second or less, which the gaps show, and no budget is set for them yet.
+ */
+async function routeStepTimes(page, box, space) {
+  await page.evaluate(({ settled, step }) => {
+    performance.clearMarks(settled);
+    performance.clearMarks(step);
+    Object.assign(window, { __benchPress: null, __benchFrames: [], __benchStop: false });
+    document.querySelector('app-scene-3d .scene').addEventListener('pointerdown', () => {
+      window.__benchPress = performance.now();
+      let last = window.__benchPress;
+      const tick = (t) => { window.__benchFrames.push(t - last); last = t; if (!window.__benchStop) requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+    }, { once: true, capture: true });
+  }, { settled: SETTLED_MARK, step: STEP_MARK });
+  await page.mouse.click(box.x, box.y);
+  try {
+    // the routing has ended once its hairline is gone, after the first step has been drawn
+    await page.waitForFunction((mark) => performance.getEntriesByName(mark, 'mark').length > 0 && !document.querySelector('app-scene-3d .route-hair'), SETTLED_MARK, { timeout: ROUTING_LIMIT_MS, polling: 100 });
+  } catch {
+    throw new Unmeasured(`a pick of ${box.id} on ${space} did not finish routing within ${ROUTING_LIMIT_MS} ms`);
+  }
+  const t = await page.evaluate(({ settled, step }) => {
+    window.__benchStop = true;
+    return { press: window.__benchPress, settled: performance.getEntriesByName(settled, 'mark')[0]?.startTime, steps: performance.getEntriesByName(step, 'mark').map((e) => e.startTime), frames: window.__benchFrames };
+  }, { settled: SETTLED_MARK, step: STEP_MARK });
+  if (t.press === null || t.settled === undefined) throw new Unmeasured(`the pick of ${box.id} on ${space} reached no pointerdown or wrote no ${SETTLED_MARK} mark`);
+  const gaps = t.steps.slice(1).map((s, i) => s - t.steps[i]);
+  reportRow(`${space}: pick to first routing step drawn, motion on (${box.id}; includes the boxes' ${FOCUS_MS} ms move)`, `${Math.round(t.settled - t.press)} ms`);
+  reportRow(`${space}: gaps between routing steps drawn (${t.steps.length} steps)`, gaps.length ? `longest ${Math.round(Math.max(...gaps))} ms, median ${Math.round(median(gaps))} ms` : 'one step');
+  reportRow(`${space}: longest frame from the press to the last routing step`, `${Math.round(Math.max(0, ...t.frames))} ms`);
+  await settle();
 }
 
 /** PICK_SAMPLES picks, each meant for a box not picked before in this run, in list order; answers the times and the boxes picked, as a list. */
@@ -576,6 +617,14 @@ async function main() {
 
     // the mockup's checks include the animated pick and Escape: motion back on, and the tab opened again so the scene reads it
     await page.emulateMedia({ reducedMotion: 'no-preference' });
+    // the routing steps of a pick on the 120-type space, whose pick froze the page before Q-1113 to Q-1115, and on the y-flows one
+    for (const space of [SPACES.t120, SPACES.yflows]) {
+      await openTab(page, space);
+      const first = (await boxesOf(page)).find((b) => b.clickable && !b.hidden);
+      if (!first) throw new Unmeasured(`no box of ${space} can be clicked in the opening view`);
+      await routeStepTimes(page, first, space);
+      await escape(page);
+    }
     await openTab(page, SPACES.yflows);
     const opening = await geometry(page, 'opening view');
     checkRow('opening view: worst overlap of two boxes on screen (check:62)', `${Math.round(opening.overlap * 100)} %`, '<= 25 %', opening.overlap <= 0.25);

@@ -1,7 +1,7 @@
 /**
  * The Data model tab below 600 px (Q-1060): a labelled native type picker, and the selected box with its neighbours drawn flat in one SVG. The
  * selected box stands in the left column, its neighbours in one column to its right in list order (`columnPlane`), and the lines between them
- * are routed by the desktop's router (`routeFocusPlane`). The view is itself the list of the boxes, so the tab mounts no hidden list beside it.
+ * are routed by the desktop's router in steps, through the same host and drawn by the same step rule as the 3D scene (Q-1115, route-motion.ts). The view is itself the list of the boxes, so the tab mounts no hidden list beside it.
  *
  * - The centre is the selection's box: a type, a kind box, or a selected line's `a` end (its `b` end and the line are outlined).
  * - The drawing is one Tab stop holding the selected box first; Up and Down move along the column, Enter or Space picks the focused box (a kind
@@ -19,13 +19,16 @@
  * - A search that re-routes: the plane and its routes are computed from the shown scene and the centre only, so the marks and the current hit
  *   only change classes.
  */
-import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, linkedSignal, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, input, linkedSignal, output, signal, untracked } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { ActiveLanguage } from '../../../core/active-language';
 import { pageTranslator } from '../../../core/page-translator';
 import { PluralPipe } from '../../../core/plural.pipe';
 import { formatCount } from '../../../core/plural-text';
-import { COLUMN_LOOK, columnPlane, drawingBounds, routeFocusPlane, type RoutePoint } from '../../../core/diagram-layout';
+import { COLUMN_LOOK, columnPlane, drawingBounds, type ColumnPlane, type RoutedPlane } from '../../../core/diagram-layout';
+import { ROUTE_STEPS } from './route-steps-token';
+import { RouteMotion, revealed, tipOf, type MotionPoint, type MotionRoute } from './route-motion';
+import { prefersNoMotion } from './per-frame';
 import { rovingIndex } from '../../../shared/roving-focus';
 import { kindId, type SceneNode, type SceneModel } from './er-scene-model';
 import { boxLabelOf } from './categories';
@@ -60,10 +63,15 @@ interface BoxView {
 }
 interface LineView {
   readonly key: string;
+  /** The points drawn now: the whole route, or while it shoots the part revealed so far (empty before its shot leaves). */
   readonly points: string;
   readonly link: string | null;
   readonly count: number;
   readonly mx: number; readonly my: number;
+  /** `shoot` (new in the step) or `morph` (changed) while it moves (Q-1115); null when it stands still. */
+  readonly motion: 'shoot' | 'morph' | null;
+  /** The electron at the shot's tip; null when none flies on this line. */
+  readonly electron: { readonly x: number; readonly y: number } | null;
 }
 interface Drawing {
   readonly viewBox: string;
@@ -71,11 +79,25 @@ interface Drawing {
   readonly lines: readonly LineView[];
   readonly unrouted: number;
 }
+interface Layout { readonly plane: ColumnPlane; readonly boxes: readonly BoxView[] }
+
+/** The phone view's own routing channel: the 3D scene routes on its own, so neither ends the other's routing (route-steps.ts). */
+const ROUTE_CHANNEL = 'data-model-phone';
 
 /** The middle of a route's longest piece, where its count stands. */
-function middleOf(P: readonly RoutePoint[]): { x: number; y: number } {
-  const at = longestPieceOf(P.map((q) => [q.x, q.y] as const));
-  return { x: (P[at]!.x + P[at + 1]!.x) * HALF, y: (P[at]!.y + P[at + 1]!.y) * HALF };
+function middleOf(P: readonly MotionPoint[]): { x: number; y: number } {
+  const at = longestPieceOf(P.map((q) => [q[0]!, q[1]!] as const));
+  return { x: (P[at]![0]! + P[at + 1]![0]!) * HALF, y: (P[at]![1]! + P[at + 1]![1]!) * HALF };
+}
+
+/** A step's routed lines as the motion takes them: each line with at least two points, from its `a` end. */
+function routesOfStep(plane: RoutedPlane): Map<string, MotionRoute> {
+  const out = new Map<string, MotionRoute>();
+  for (const e of plane.edges) {
+    const P = plane.paths.get(e.key);
+    if (P && P.length >= 2) out.set(e.key, { a: e.a, b: e.b, pts: P.map((p) => [p.x, p.y]) });
+  }
+  return out;
 }
 
 @Component({
@@ -115,10 +137,13 @@ function middleOf(P: readonly RoutePoint[]): { x: number; y: number } {
     .pv-lbl { font: 11px var(--font-mono); fill: var(--lc, var(--text-secondary)); text-anchor: middle; dominant-baseline: middle;
       paint-order: stroke; stroke: var(--bg-primary); stroke-width: 3px; }
     .pv-lbl.focused { stroke-width: 3px; }
+    /* the electron that shoots a new line while it is routed (Q-1115, layout B, as in the 3D scene) */
+    .pv-electron { fill: var(--accent); }
     .pv-empty, .pv-note { margin: 8px 4px; font-size: 12.5px; color: var(--text-secondary); }
     @media (forced-colors: active) {
       .pv-rect, .pv-line { stroke: CanvasText; }
       .pv-box.sel .pv-rect, .pv-mark, .pv-line.focused { stroke: Highlight; }
+      .pv-electron { fill: Highlight; }
       /* after the selected box's rule, as in the block above */
       .pv-box:focus-visible .pv-rect { stroke: Highlight; }
     }
@@ -141,8 +166,11 @@ function middleOf(P: readonly RoutePoint[]): { x: number; y: number } {
         preserveAspectRatio="xMinYMin meet" (keydown)="onKey($event)">
         <g class="pv-lines" aria-hidden="true">
           @for (l of d.lines; track l.key) {
-            <polyline class="pv-line" [attr.points]="l.points" [attr.data-link]="l.link" [class.focused]="l.key === selectedLine()" />
-            <text class="pv-lbl" [attr.x]="l.mx" [attr.y]="l.my" [attr.data-link]="l.link" [class.focused]="l.key === selectedLine()">{{ number(l.count) }}</text>
+            <polyline class="pv-line" [attr.points]="l.points || null" [attr.data-pair]="l.key" [attr.data-motion]="l.motion" [attr.data-link]="l.link" [class.focused]="l.key === selectedLine()" />
+            @if (l.motion !== 'shoot') {
+              <text class="pv-lbl" [attr.x]="l.mx" [attr.y]="l.my" [attr.data-link]="l.link" [class.focused]="l.key === selectedLine()">{{ number(l.count) }}</text>
+            }
+            @if (l.electron; as e) { <circle class="pv-electron" r="3" [attr.cx]="e.x" [attr.cy]="e.y" [attr.data-pair]="l.key" /> }
           }
         </g>
         @for (b of d.boxes; track b.node.id) {
@@ -192,6 +220,17 @@ export class PhoneViewComponent {
   readonly leave = output<void>();
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  /** The host the plane's lines are routed through, step by step (`routeInSteps`, Q-1114; a spec gives its own). */
+  private readonly routeSteps = inject(ROUTE_STEPS);
+  private readonly noMotion = prefersNoMotion();
+  /** The lines of the steps drawn so far, and how each moves to the newest step (layout B, as the 3D scene). */
+  private readonly motion = new RouteMotion();
+  /** The newest step: its viewBox and its unrouted joins. */
+  private readonly routed = signal<RoutedPlane | null>(null);
+  /** The clock the lines are drawn at: set when a step is drawn and at each frame while a line moves. */
+  private readonly clock = signal(0);
+  private routeAbort: AbortController | null = null;
+  private raf = 0;
   private readonly say = pageTranslator();
   private readonly active = inject(ActiveLanguage);
   protected readonly kindColour = KIND_COLOUR;
@@ -217,30 +256,93 @@ export class PhoneViewComponent {
   protected readonly selectedLine = computed(() => { const s = this.selection(); return s?.kind === 'pair' ? s.key : null; });
   protected readonly lineEnd = computed(() => { const s = this.selection(); return s?.kind === 'pair' ? s.b : null; });
 
-  /** The plane, its routes and the viewBox: from the shown scene and the centre only, so a search mark never re-routes (vet A10). */
-  protected readonly drawing = computed<Drawing | null>(() => {
+  /** The plane and its boxes: from the shown scene and the centre only, so a search mark never re-routes (vet A10). */
+  private readonly layout = computed<Layout | null>(() => {
     const c = this.centre();
     if (c === null) return null;
-    const scene = this.shown(), order = this.order(), pairs = this.pairs();
+    const order = this.order(), pairs = this.pairs();
     const joined = new Set(pairs.filter(([a, b]) => a === c || b === c).map(([a, b]) => (a === c ? b : a)));
     const nbs = order.filter((n) => joined.has(n.id) && n.id !== c).map((n) => n.id);
     const heights = new Map([c, ...nbs].map((id) => [id, COLUMN_LOOK.cardHeight] as const));
     const plane = columnPlane({ selected: c, neighbours: nbs, heights, cardWidth: COLUMN_LOOK.cardWidth, gap: COLUMN_LOOK.gap, rowGap: COLUMN_LOOK.rowGap });
-    const routed = routeFocusPlane(plane, pairs);
-    const r = drawingBounds(plane, routed.paths.values(), VIEW_PAD);
-    const byId = new Map(order.map((n) => [n.id, n] as const)), pairByKey = new Map(scene.pairs.map((p) => [p.key, p] as const));
+    const byId = new Map(order.map((n) => [n.id, n] as const));
     const boxes = [plane.plane.selected, ...plane.plane.boxes].map((b, index) =>
       ({ index, node: byId.get(b.name)!, x: b.x - b.w * HALF, y: b.y - b.h * HALF, w: b.w, h: b.h }));
-    const lines = routed.edges.map((e) => {
-      const P = routed.paths.get(e.key)!, m = middleOf(P), pair = pairByKey.get(e.key);
-      return { key: e.key, points: P.map((p) => `${p.x},${p.y}`).join(' '), link: pair?.link ?? null, count: pair?.count ?? 0, mx: m.x, my: m.y };
-    });
-    return { viewBox: `${r.x} ${r.y} ${r.width} ${r.height}`, boxes, lines, unrouted: routed.unrouted.length };
+    return { plane, boxes };
   });
 
-  /** The box that holds the drawing's one Tab stop: the selected box whenever the drawing changes, then wherever the arrows or a focus put it. */
-  protected readonly rover = linkedSignal<Drawing | null, number>({ source: this.drawing, computation: () => 0 });
+  /** The plane's lines are routed in steps (Q-1115): each new plane starts its own routing, which ends the last. */
+  protected readonly routeEach = effect(() => {
+    const lay = this.layout();
+    untracked(() => this.startRouting(lay));
+  });
+
+  /** The boxes, the routed lines as they stand at the clock, and the viewBox. */
+  protected readonly drawing = computed<Drawing | null>(() => {
+    const lay = this.layout();
+    if (!lay) return null;
+    const routed = this.routed(), frames = this.motion.frame(this.clock()), pairByKey = new Map(this.shown().pairs.map((p) => [p.key, p] as const));
+    const r = drawingBounds(lay.plane, routed ? routed.paths.values() : [], VIEW_PAD);
+    const lines = [...frames].map(([key, fr]) => {
+      const P = fr.route.pts, m = middleOf(P), pair = pairByKey.get(key), share = fr.share;
+      const shown = share === null ? P : revealed(P, share, fr.fromEnd);
+      const tip = fr.electron && share !== null && share > 0 && share < 1 ? tipOf(P, share, fr.fromEnd) : null;
+      return {
+        key, points: shown.map((p) => `${p[0]},${p[1]}`).join(' '), link: pair?.link ?? null, count: pair?.count ?? 0, mx: m.x, my: m.y,
+        motion: fr.motion, electron: tip ? { x: tip[0]!, y: tip[1]! } : null,
+      };
+    });
+    return { viewBox: `${r.x} ${r.y} ${r.width} ${r.height}`, boxes: lay.boxes, lines, unrouted: routed?.unrouted.length ?? 0 };
+  });
+
+  /** The box that holds the drawing's one Tab stop: the selected box whenever the plane changes, then wherever the arrows or a focus put it. */
+  protected readonly rover = linkedSignal<Layout | null, number>({ source: this.layout, computation: () => 0 });
   protected readonly stop = computed(() => Math.min(this.rover(), Math.max(0, (this.drawing()?.boxes.length ?? 1) - 1)));
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => {
+      this.routeAbort?.abort();
+      if (this.raf) cancelAnimationFrame(this.raf);
+    });
+  }
+
+  /**
+   * Route a plane in steps, ending the routing of the plane before: its lines go, and a step that still reaches the old call after its abort is
+   * dropped here, whatever the host does, so a slow old pick never draws on the new plane. Each step is played as in the 3D scene (route-motion.ts).
+   */
+  private startRouting(lay: Layout | null): void {
+    this.routeAbort?.abort();
+    this.routeAbort = null;
+    this.motion.clear();
+    this.routed.set(null);
+    this.clock.set(performance.now());
+    if (!lay) return;
+    const ctl = new AbortController(), sel = lay.plane.plane.selected, s = this.selection();
+    const core = new Set(s?.kind === 'pair' ? [s.a, s.b] : [sel.name]);
+    this.routeAbort = ctl;
+    this.routeSteps(lay.plane, this.pairs(), (plane) => {
+      if (ctl.signal.aborted) return;
+      const now = performance.now();
+      this.motion.step(routesOfStep(plane), now, { motion: !this.noMotion, core, origin: [sel.x, sel.y] });
+      this.routed.set(plane);
+      this.clock.set(now);
+      if (!this.noMotion && this.motion.busy(now)) this.kick();
+    }, ctl.signal, { channel: ROUTE_CHANNEL }).catch((e: unknown) => {
+      // a routing that failed leaves the lines of its last step drawn; the failure is reported, never swallowed
+      if (!ctl.signal.aborted) (globalThis as { reportError?: (e: unknown) => void }).reportError?.(e);
+    });
+  }
+
+  private kick(): void { if (!this.raf) this.raf = requestAnimationFrame(() => this.frame()); }
+
+  /** A frame while a line moves: the clock goes on, and the loop stops once every line stands still. */
+  private frame(): void {
+    this.raf = 0;
+    const now = performance.now();
+    this.clock.set(now);
+    this.motion.prune(now);
+    if (this.motion.busy(now)) this.kick();
+  }
 
   protected isCore(id: string): boolean {
     const s = this.selection();

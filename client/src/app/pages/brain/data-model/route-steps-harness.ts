@@ -14,13 +14,15 @@
  * Each spec faking the host its own way, so one fake hands over steps the real host never would (no final plane twice, an index that does not grow).
  */
 import type { Provider } from '@angular/core';
-import { runRouteRequest, type FocusPlan, type OnRouteStep, type RoutePoint, type RoutedPlane } from '../../../core/diagram-layout';
+import { runRouteRequest, type OnRouteStep, type RoutePoint, type RoutedPlane } from '../../../core/diagram-layout';
 import { ROUTE_STEPS, type RouteStepsHost } from './route-steps-token';
 
 type Pairs = readonly (readonly [string, string])[];
+/** What a host reads of a plan: its plane's selected box and boxes. */
+type Plan = Parameters<RouteStepsHost>[0];
 
 /** The planes the real stepped router hands over for `plan`, in order, the final plane last (repeated where the router repeats it). */
-export function stepsOf(plan: Pick<FocusPlan, 'plane'>, pairs: Pairs, stepCalls?: number): RoutedPlane[] {
+export function stepsOf(plan: Plan, pairs: Pairs, stepCalls?: number): RoutedPlane[] {
   const out: RoutedPlane[] = [];
   runRouteRequest({ plan: { plane: { selected: plan.plane.selected, boxes: plan.plane.boxes } }, pairs, ...(stepCalls === undefined ? {} : { stepCalls }) }, (m) => {
     if (m.kind === 'failed') throw new Error(m.message);
@@ -40,7 +42,7 @@ export const syncRouteSteps: RouteStepsHost = (plan, pairs, onStep, signal) => {
 
 /** One call of the held host: what it was asked, and `step` to hand over a plane with the next index. */
 export interface HeldCall {
-  readonly plan: Pick<FocusPlan, 'plane'>;
+  readonly plan: Plan;
   readonly pairs: Pairs;
   readonly signal: AbortSignal | undefined;
   readonly onStep: OnRouteStep;
