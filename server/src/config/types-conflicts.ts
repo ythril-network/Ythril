@@ -12,7 +12,7 @@ import type { AuthorRef } from './types.js';
 export interface ConflictCopy {
   path: string;
   detectedAt: string;     // ISO8601
-  /** Absent on a copy recorded before copies carried their facts (read once and written back on `get`). */
+  /** Absent on a copy recorded before copies carried their facts (hashed on each `get` up to a bound, never written back). */
   size?: number;
   sha256?: string;
 }

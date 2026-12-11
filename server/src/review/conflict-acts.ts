@@ -144,7 +144,13 @@ async function resolveMetadataConflict(doc: MetadataConflictDoc, spaceId: string
 }
 
 /** How many copies a row stands for: its newest and its older ones. A metadata conflict, and a record written before copies were kept together, is one. */
-const copyCountOf = (doc: AnyConflictDoc): number => (doc.kind === 'metadata' ? 1 : 1 + (doc.olderCopies ?? []).length);
+const copyCountOf = (doc: AnyConflictDoc): number => (doc.kind === 'metadata' ? 1 : copiesOf(doc).length);
+
+/**
+ * The rows the queue lists: every row but a copy row with no newest copy. `closeHandledCopies` takes the handled copies out in one write and
+ * deletes the row in a second, so a crash between them leaves a row that names nothing to show; a resolution still closes it (`executeResolve`).
+ */
+const LISTED_ROW = asFilter<AnyConflictDoc>({ $nor: [{ kind: { $ne: 'metadata' }, conflictPath: null }] });
 
 /**
  * The network a conflict names, as the caller may see it (Q-84): the id and label of a configured network the token may see
@@ -161,11 +167,11 @@ function conflictNetworkView(rights: TokenRights | undefined): (networkId: strin
 interface FileFact { exists: boolean; size: number | null; sha256: string | null; modifiedAt: string | null }
 
 /** The disk's answer for `relPath` in `spaceId`: its stat, or null when it is gone or its path leaves the space (which is no file of the space). */
-async function lookAt(spaceId: string, relPath: string): Promise<{ abs: string; mtime: Date } | null> {
+async function lookAt(spaceId: string, relPath: string): Promise<{ abs: string; mtime: Date; stored: number } | null> {
   try {
     const abs = await resolveSafePathChecked(spaceId, relPath);
     const stat = await lstatIfPresent(abs);
-    return stat && stat.isFile() ? { abs, mtime: stat.mtime } : null;
+    return stat && stat.isFile() ? { abs, mtime: stat.mtime, stored: stat.size } : null;
   } catch (err) {
     if (err instanceof RequestRefusal) return null;
     throw err;
@@ -176,27 +182,22 @@ async function lookAt(spaceId: string, relPath: string): Promise<{ abs: string; 
 const hashStored = async (abs: string): Promise<{ size: number; sha256: string }> => sha256OfStream(await openStoredRead(abs));
 
 /**
- * Write a legacy record's newest copy's facts back onto the CONFLICT record (never a file row), where it still names that copy. Best-effort:
- * a failed write only means the next read hashes again.
+ * The largest legacy copy (a record written before copies carried their facts) a `get` hashes, in stored bytes. A read hashes it on every
+ * call (a read never writes the record), so a larger one is answered with no size and no sha256 rather than read through each time.
  */
-async function keepCopyFacts(spaceId: string, doc: ConflictDoc, facts: { size: number; sha256: string }): Promise<void> {
-  await col<ConflictDoc>(spaceCollection(spaceId, 'conflicts')).updateOne(asFilter<ConflictDoc>({ _id: doc._id, conflictPath: doc.conflictPath }),
-    { $set: { size: facts.size, sha256: facts.sha256 } }).catch(() => undefined);
-}
+export const MAX_LEGACY_HASH_BYTES = 64 * 1024 * 1024;
 
 /**
  * The two files of a copy conflict as `get` answers them (Q-85): `original` from its files row (its size and sha256) and a look at the
  * disk (`exists`, `modifiedAt`); `incoming` from what the writer recorded of the newest copy, and a look at the disk. A record written
- * before copies carried their facts is hashed once here and the facts written back, so the next read costs no hashing.
+ * before copies carried their facts is hashed here, on every read, up to {@link MAX_LEGACY_HASH_BYTES}: a read writes nothing, so the
+ * facts are never written back onto the record.
  */
 async function copyFileFacts(spaceId: string, doc: ConflictDoc): Promise<{ original: FileFact; incoming: FileFact }> {
   const row = (await readStoredById<{ sizeBytes?: number; sha256?: string }>(spaceCollection(spaceId, 'files'), [doc.originalPath], { sizeBytes: 1, sha256: 1 }, { filter: NOT_A_FLAGGED_ROW })).get(doc.originalPath);
   const [onDisk, copy] = await Promise.all([lookAt(spaceId, doc.originalPath), lookAt(spaceId, doc.conflictPath)]);
   let incomingFacts = doc.size !== undefined && doc.sha256 !== undefined ? { size: doc.size, sha256: doc.sha256 } : undefined;
-  if (!incomingFacts && copy) {
-    incomingFacts = await hashStored(copy.abs).catch(() => undefined);
-    if (incomingFacts) await keepCopyFacts(spaceId, doc, incomingFacts);
-  }
+  if (!incomingFacts && copy && copy.stored <= MAX_LEGACY_HASH_BYTES) incomingFacts = await hashStored(copy.abs).catch(() => undefined);
   return {
     original: {
       exists: onDisk !== null, size: onDisk && typeof row?.sizeBytes === 'number' ? row.sizeBytes : null,
@@ -276,6 +277,11 @@ async function executeResolve(
   targetSpaceId?: string,
 ): Promise<ResolveOutcome> {
   if (doc.kind === 'metadata') return { outcome: await resolveMetadataConflict(doc, spaceId, action), olderFailed: [] };
+  // A row with no newest copy (a crash left it: see LISTED_ROW) has no file to act on: it closes, where it is still that.
+  if (doc.conflictPath == null) {
+    await col<ConflictDoc>(spaceCollection(spaceId, 'conflicts')).deleteOne(asFilter<ConflictDoc>({ _id: doc._id, conflictPath: null }));
+    return { outcome: 'resolved', olderFailed: [] };
+  }
   const [newest, ...older] = copiesOf(doc);
   const deleteOnly = new Set(doc.deleteOnlyPaths ?? []);
   const firstAttempt = deleteOnly.size === 0;
@@ -478,13 +484,13 @@ export async function listConflictsAct(caller: ReviewCaller, params: ListConflic
   const pageMax = limit.limit;
   const spaces = requested ? [requested] : reachable;
   // The badge's number: every unresolved conflict of the spaces read, counted past the page, the spaces counted together.
-  const total = (await Promise.all(spaces.map(s => col(spaceCollection(s, 'conflicts')).countDocuments({})))).reduce((n, c) => n + c, 0);
+  const total = (await Promise.all(spaces.map(s => col<AnyConflictDoc>(spaceCollection(s, 'conflicts')).countDocuments(LISTED_ROW)))).reduce((n, c) => n + c, 0);
   const results: AnyConflictDoc[] = [];
   let truncated = false;
   const perSpace = Math.min(PER_SPACE_CAP, pageMax);
   for (const spaceId of pageMax === 0 ? [] : spaces) {
     const docs = await col<AnyConflictDoc>(spaceCollection(spaceId, 'conflicts'))
-      .find({})
+      .find(LISTED_ROW)
       .sort({ detectedAt: -1 })
       .limit(perSpace + 1)
       .toArray() as AnyConflictDoc[];

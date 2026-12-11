@@ -277,8 +277,8 @@ describe('the conflict tools answer what the routes answer, from the same acts (
     });
 
     it('lets a failure the store or the file system throws propagate, and does not catch it into a text', async () => {
-      // A record a peer wrote without the path of its copy: the act cannot place a bytewise answer for it and throws, as for any fault of ours.
-      await acts.door.coll(S, 'conflicts').insertOne({ _id: 'c-broken', spaceId: S, originalPath: 'doc.txt', peerInstanceId: 'a-peer', peerInstanceLabel: 'A peer', detectedAt: T0 });
+      // A record whose copy path is not a string (a row with no path at all is a row a crash left, which a resolution closes): the act cannot place a bytewise answer for it and throws, as for any fault of ours.
+      await acts.door.coll(S, 'conflicts').insertOne({ _id: 'c-broken', spaceId: S, originalPath: 'doc.txt', conflictPath: 42, peerInstanceId: 'a-peer', peerInstanceLabel: 'A peer', detectedAt: T0 });
       await assert.rejects(() => call('resolve_conflict', { id: 'c-broken', action: 'keep-local' }, WRITER()),
         (err) => { assert.ok(!(err instanceof ToolRefusal), `a fault of ours was answered as a refusal: ${err?.message}`); return err instanceof Error; });
     });
