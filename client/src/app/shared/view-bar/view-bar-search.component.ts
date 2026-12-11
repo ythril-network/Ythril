@@ -26,10 +26,11 @@ let searchSeq = 0;
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [`
-    :host { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; position: relative; }
+    /* the row wraps: a note takes a line below the field and never narrows it (drive of 2026-12-11) */
+    :host { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; width: 100%; position: relative; }
     .vb-field {
-      flex: 1 1 auto;
-      min-width: 0;
+      flex: 1 1 100px;
+      min-width: 100px;
       min-height: 24px;
       box-sizing: border-box;
       font: inherit;
@@ -45,6 +46,8 @@ let searchSeq = 0;
     .vb-status { flex: none; font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
     /* said nothing: it takes no room, not even the host's gap before it */
     .vb-status-empty { margin-left: -6px; }
+    /* a note is a sentence: it takes the line below the field and wraps its words inside the box */
+    .vb-status-note { flex: 1 1 100%; white-space: normal; overflow-wrap: anywhere; }
     @media (forced-colors: active) { .vb-field { border-color: FieldText; } .vb-field:focus-visible { outline-color: Highlight; } }
   `],
   template: `
@@ -52,7 +55,7 @@ let searchSeq = 0;
       [value]="value()" [attr.aria-describedby]="count() ? countId : null" (input)="valueChange.emit(field.value)" (keydown)="onKey($event)" />
     <ng-content select="[vbSearchMode]" />
     <!-- one status from the start: a status that is created with its text in it is not said, one whose text changes is -->
-    <span class="vb-status" role="status" [id]="countId" [class.vb-status-empty]="!count() && !note()">
+    <span class="vb-status" role="status" [id]="countId" [class.vb-status-empty]="!count() && !note()" [class.vb-status-note]="!!note()">
       @if (count(); as c) { <span class="vb-count">{{ c }}</span> }
       @if (note(); as n) { <span class="vb-note">{{ n }}</span> }
     </span>

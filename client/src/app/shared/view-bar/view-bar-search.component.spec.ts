@@ -6,6 +6,7 @@
  * Escape with text empties the field and is the field's own (default prevented, so the tab's Escape does not also clear the pick); Escape in an
  * empty field is left to the page. The Graph tab and bundle-431's Data model search both inherit these from this one component.
  */
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { getTranslocoModule } from '../../testing/transloco-testing';
@@ -143,5 +144,46 @@ describe('the shared search field', () => {
     const m = mount();
     m.fixture.componentInstance.focus();
     expect(document.activeElement).toBe(m.field);
+  });
+});
+
+/**
+ * Drive of 2026-12-11 (finding 1): beside a refusal note the field shrank to 22-25 px in the 320 px search box and the note ran out of the box
+ * (at 390 px it ended 11 px past the bar's edge). jsdom measures no layout, so the rule is read from the declarations: the field keeps a
+ * minimum width, the row may wrap, and a note takes a line of its own and wraps its words inside the box.
+ */
+describe('the search field beside a note (drive finding 1)', () => {
+  const src = readFileSync('src/app/shared/view-bar/view-bar-search.component.ts', 'utf8');
+  const styles = /styles:\s*\[`([\s\S]*?)`\]/.exec(src)?.[1] ?? '';
+  /** The declarations of the first rule whose selector is exactly `selector` (outside any media block). */
+  const rule = (selector: string): string => {
+    const lines = styles.split('\n');
+    const at = lines.findIndex((l) => l.trim().startsWith(selector + ' {'));
+    expect(at, `a rule for ${selector}`).toBeGreaterThanOrEqual(0);
+    const rest = lines.slice(at).join('\n');
+    return rest.slice(rest.indexOf('{') + 1, rest.indexOf('}'));
+  };
+
+  it('keeps a minimum width of at least 100 px for the field, whatever stands beside it', () => {
+    const min = /min-width:\s*(\d+)px/.exec(rule('.vb-field'));
+    expect(min, 'a pixel minimum width on the field').not.toBeNull();
+    expect(Number(min![1])).toBeGreaterThanOrEqual(100);
+  });
+
+  it('lets the row wrap, so a note goes below the field and does not shrink it', () => {
+    expect(rule(':host')).toMatch(/flex-wrap:\s*wrap/);
+  });
+
+  it('gives a note a full line that wraps its words inside the search box, its text whole in the status', () => {
+    const note = rule('.vb-status-note');
+    expect(note).toMatch(/flex:\s*1 1 100%/);
+    expect(note).toMatch(/white-space:\s*normal/);
+    const m = mount({ note: 'This pattern could take too long; use simpler repetition' });
+    const status = (m.fixture.nativeElement as HTMLElement).querySelector('[role="status"]')!;
+    expect(status.classList.contains('vb-status-note'), 'the status holding a note takes the note rule').toBe(true);
+    expect(status.textContent?.trim()).toBe('This pattern could take too long; use simpler repetition');
+    m.fixture.componentRef.setInput('note', null);
+    m.fixture.detectChanges();
+    expect(status.classList.contains('vb-status-note'), 'a status without a note keeps its own width').toBe(false);
   });
 });
