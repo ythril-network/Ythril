@@ -68,10 +68,6 @@ import { PluralText } from '../../../core/plural-text.service';
     th.act-h, td.act { text-align: right; white-space: nowrap; padding-right: 0; }
     td.act .btn { display: inline-flex; align-items: center; gap: 6px; }
     td.act .spinner { width: 12px; height: 12px; border-width: 2px; }
-    /* Visually-hidden accessible label for the action column header. */
-    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
-      clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-
     .drift { display: flex; align-items: flex-start; gap: 9px; margin-bottom: 14px; padding: 11px 13px;
       border-radius: 9px; font-size: 12.5px; border: 1px solid var(--error-border); background: var(--error-bg); }
     .drift ph-icon { flex: none; margin-top: 1px; }
