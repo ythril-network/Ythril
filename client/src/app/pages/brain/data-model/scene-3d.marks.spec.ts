@@ -81,4 +81,66 @@ describe('the scene marks a settled pick (Q-1061)', () => {
     fixture.detectChanges();
     expect(settledMarks(log), 'Escape wrote a settled mark').toBe(1);
   });
+
+  // review-1061 finding 3: the boxes also land after a switch toggle or a resize brings the standing selection forward again. That is no pick,
+  // so it writes no mark; a bench reading it would time a pick that never happened.
+  it('after a pick has settled, a kind switch toggled and back writes no second mark', () => {
+    undo.push(stubMotion(true));
+    const { fixture, el } = mountScene();
+    const log = recordMarks();
+    cardOf(el, PICK).click();
+    fixture.detectChanges();
+    expect(settledMarks(log), 'premise: the pick wrote no mark').toBe(1);
+    fixture.componentRef.setInput('hidden', new Set(['chrono']));
+    fixture.detectChanges();
+    fixture.componentRef.setInput('hidden', new Set());
+    fixture.detectChanges();
+    expect(routed(el), 'premise: the selection is no longer brought forward').toBeGreaterThan(0);
+    expect(settledMarks(log), 'a switch toggle wrote a settled mark').toBe(1);
+  });
+
+  it('after a pick has settled, a resize of the scene writes no second mark', () => {
+    undo.push(stubMotion(true));
+    const { fixture, el } = mountScene();
+    const log = recordMarks();
+    cardOf(el, PICK).click();
+    fixture.detectChanges();
+    expect(settledMarks(log), 'premise: the pick wrote no mark').toBe(1);
+    undo.push(stubSceneSize(VIEW_W - 300, VIEW_H));
+    fixture.componentInstance.measure();
+    fixture.detectChanges();
+    expect(routed(el), 'premise: the selection is no longer brought forward').toBeGreaterThan(0);
+    expect(settledMarks(log), 'a resize wrote a settled mark').toBe(1);
+  });
+
+  it('with reduced motion, the first pick writes exactly one mark though the details panel then narrows the scene', () => {
+    undo.push(stubMotion(true));
+    const { fixture, el } = mountScene();
+    const log = recordMarks();
+    cardOf(el, PICK).click();
+    // the details panel opens beside a scene wider than 999 px and narrows it before the next frame is drawn
+    undo.push(stubSceneSize(VIEW_W - 320, VIEW_H));
+    fixture.componentInstance.measure();
+    fixture.detectChanges();
+    expect(log.filter((l) => l.startsWith('clear')), 'premise: the pick cleared no mark').toEqual([`clear ${SETTLED}`]);
+    expect(settledMarks(log), 'the first pick wrote other than one mark').toBe(1);
+  });
+
+  it('with motion on, a resize while the boxes move still writes one mark, when they have arrived', async () => {
+    undo.push(stubMotion(false));
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
+    const { fixture, el } = mountScene();
+    await vi.advanceTimersByTimeAsync(OPEN_MS * 2);
+    fixture.detectChanges();
+    const log = recordMarks();
+    cardOf(el, PICK).click();
+    fixture.detectChanges();
+    await vi.advanceTimersByTimeAsync(FOCUS_MS / 2);
+    undo.push(stubSceneSize(VIEW_W - 300, VIEW_H));
+    fixture.componentInstance.measure();
+    fixture.detectChanges();
+    await vi.advanceTimersByTimeAsync(FOCUS_MS * 2);
+    fixture.detectChanges();
+    expect(settledMarks(log), 'the pick wrote no settled mark, or more than one').toBe(1);
+  });
 });
