@@ -274,4 +274,49 @@ describe('an edge period is accepted and refused alike on every door (Q-877)', {
     }
     assert.deepEqual(failures.filter(Boolean), [], 'every writer refuses a reversed period quoting what the caller sent');
   });
+
+  it('a write that omits the start of a stored period is another edge on every door: a second, startless edge is stored (04f; Q-879 R6)', async () => {
+    const failures = [];
+    for (const which of DOORS) {
+      const e = { ...(await ends()), label: label() };
+      const first = await ask(which, await create({ ...e, validFrom: '2022', validUntil: '2023' }));
+      if (first.refused) { failures.push(`${which}: the first write was refused: ${first.text.slice(0, 200)}`); continue; }
+      const bare = await ask(which, await create({ ...e }));
+      if (bare.refused) { failures.push(`${which}: the write without a start was refused: ${bare.text.slice(0, 200)}`); continue; }
+      const rows = await door.mongo.col(`${S}_edges`).find({ from: e.from, to: e.to, label: e.label }).toArray();
+      const starts = rows.map(r => r.validFrom ?? null);
+      if (rows.length !== 2 || !starts.includes(null) || !starts.includes('2022-01-01T00:00:00.000Z')) failures.push(`${which}: the edges held are ${fmt(rows.map(r => [r._id, r.validFrom, r.validUntil]))}`);
+    }
+    assert.deepEqual(failures, [], 'omitting the start does not converge onto the stored period: it is the edge with no start');
+  });
+
+  it('bulk and inline: a converge onto a stored start is judged against the stored bound and refused per item naming both bounds, the store unchanged (Q-879 R6)', async () => {
+    const failures = [];
+    for (const which of ['rest', 'mcp']) {
+      const { from, to } = await ends();
+      const l = label();
+      const stored = await ask('rest', await create({ from, to, label: l, validFrom: '2022' }));
+      if (stored.refused) { failures.push(`${which}: the first write was refused: ${stored.text.slice(0, 200)}`); continue; }
+      const was = await snapshot();
+      const body = { edges: [{ from, to, label: l, validFrom: '2022', validUntil: '2021' }] };
+      const answer = which === 'rest'
+        ? await http_('POST', `/api/brain/spaces/${S}/bulk`, body).then(r => ({ status: r.status, data: r.body, text: r.text }))
+        : await mcpCall('save_bulk', { space: S, ...body }).then(o => ({ status: o.status, data: o.sc, text: o.text }));
+      const errors = Array.isArray(answer.data?.errors) ? answer.data.errors : [];
+      if (!errors.some(e => e.type === 'edge' && e.index === 0 && /validFrom/.test(e.reason) && /validUntil/.test(e.reason))) {
+        failures.push(`${which}: no item error names both bounds for the converging edge: ${fmt(errors)}`);
+      }
+      if (await snapshot() !== was) failures.push(`${which}: a refused converge in a bulk changed the store`);
+      // Inline: the entity item carries an edge whose end is the stored edge's: converges onto it when the stored `from` is the item's own id.
+      const item = { id: from, name: uniq('Ada'), type: 'person', edges: [{ to, label: l, validFrom: '2022', validUntil: '2021' }] };
+      const inline = which === 'rest'
+        ? await http_('POST', `/api/brain/spaces/${S}/bulk`, { entities: [item] }).then(r => ({ data: r.body, text: r.text }))
+        : await mcpCall('save_bulk', { space: S, entities: [item] }).then(o => ({ data: o.sc, text: o.text }));
+      const inlineErrors = Array.isArray(inline.data?.errors) ? inline.data.errors : [];
+      if (!inlineErrors.some(e => /validFrom/.test(e.reason) && /validUntil/.test(e.reason))) failures.push(`${which}: no item error names both bounds for the inline converge: ${fmt(inlineErrors)}`);
+      const stillStored = await edgeByLabel(l);
+      if (stillStored?.validFrom !== '2022-01-01T00:00:00.000Z' || 'validUntil' in stillStored) failures.push(`${which}: the stored edge is ${fmt([stillStored?.validFrom, stillStored?.validUntil])}`);
+    }
+    assert.deepEqual(failures, [], 'a converge through the bulk and inline doors is refused like the single doors');
+  });
 });
