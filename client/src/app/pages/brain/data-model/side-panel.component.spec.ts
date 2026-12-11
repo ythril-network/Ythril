@@ -11,8 +11,21 @@ import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { getTranslocoModule } from '../../../testing/transloco-testing';
 import { SidePanelComponent } from './side-panel.component';
+import { PHONE_QUERY } from './phone';
 
 const HEADING = 'Phase';
+
+/** The body of the component's `@media <PHONE_QUERY>` block, bounded by its braces ('' when there is none); spaces in the query are not counted. */
+function phoneBlock(): string {
+  const css = (SidePanelComponent as unknown as { ɵcmp: { styles: string[] } }).ɵcmp.styles.join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
+  const flat = (s: string): string => s.replace(/\s+/g, '');
+  const at = [...css.matchAll(/@media([^{]*)\{/g)].find((m) => flat(m[1]!) === flat(PHONE_QUERY));
+  if (!at) return '';
+  let depth = 1, i = at.index! + at[0].length;
+  const from = i;
+  for (; i < css.length && depth; i++) depth += css[i] === '{' ? 1 : css[i] === '}' ? -1 : 0;
+  return css.slice(from, i - 1);
+}
 
 @Component({
   standalone: true,
@@ -99,6 +112,19 @@ describe('the side panel shell (Q-1058)', () => {
       expect(document.getElementById(id!)?.textContent?.trim(), `${state}: the aside's label is not its heading`).toBe(HEADING);
       if (state === 'open') toggle();
     }
+  });
+
+  /**
+   * Below 600 px (Q-1060, vet C2) the folded panel is a full-width bar under the phone view, not a rail: 44 px high, a 44 px chevron, its
+   * heading written across. jsdom applies no media query, so the rules of the phone's block are read from the styles the component carries.
+   */
+  it('below 600 px the folded panel is a horizontal bar 44 px high, with a 44 px chevron and its heading written across', () => {
+    const block = phoneBlock();
+    expect(block, `the styles hold no @media ${PHONE_QUERY} block`).not.toBe('');
+    expect(block).toMatch(/collapsed[^{]*\{[^}]*height:\s*44px/);
+    expect(block).toMatch(/\.side-chevron[^{]*\{[^}]*width:\s*44px[^}]*height:\s*44px/);
+    expect(block).toMatch(/\.side-rail-heading[^{]*\{[^}]*writing-mode:\s*horizontal-tb/);
+    expect(block, 'the open body keeps a fixed share of a height the page does not give it').toMatch(/\.side-body[^{]*\{[^}]*flex:\s*none/);
   });
 
   it('the chevron keeps one label while it toggles aria-expanded', () => {
