@@ -33,7 +33,8 @@ describe('ConflictsComponent', () => {
       } } })],
       providers: [
         provideRouter([]),
-        { provide: FilesApi, useValue: { listConflicts: () => of(resp), bulkResolveConflicts: () => of({ resolved: resp.conflicts.length, failed: [] }) } },
+        // getConflict: the pane (layout B, bundle-423) asks for the chosen row's record, and the first row is chosen on load.
+        { provide: FilesApi, useValue: { listConflicts: () => of(resp), getConflict: (id: string) => of(resp.conflicts.find(c => c.id === id)), bulkResolveConflicts: () => of({ resolved: resp.conflicts.length, failed: [] }) } },
         { provide: SpacesApi, useValue: { listSpaces: () => of({ spaces: [] }) } },
         { provide: ToastService, useValue: { success: () => {}, error: () => {} } },
         { provide: ConfirmDialogService, useValue: { confirm: (o: { danger?: boolean; message?: string }) => { confirms.push(o); return Promise.resolve(true); } } },
@@ -72,14 +73,19 @@ describe('ConflictsComponent', () => {
 
     it('offers keep-local and keep-incoming only, under the metadata words, and never the two a copy needs', () => {
       const fixture = create({ conflicts: [metadata() as never, conflict('c') as never] });
-      // The conflict rows only: the metadata conflict's own diff is a table inside its row.
-      const rows = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('table:not(.meta-diff) > tbody > tr'));
+      const el = fixture.nativeElement as HTMLElement;
+      // Layout B (bundle-423): the queue's own rows, and the one action select in the pane beside them, for the row chosen.
+      const rows = Array.from(el.querySelectorAll<HTMLElement>('table.conflict-queue > tbody > tr'));
       expect(rows.length).toBe(2);
-      const rowSelects = rows.map(tr => Array.from(tr.querySelectorAll('select option')).map(o => (o as HTMLOptionElement).value));
-      expect(rowSelects[0]).toEqual(['keep-local', 'keep-incoming']);
-      expect(rowSelects[1]).toEqual(['keep-local', 'keep-incoming', 'keep-both', 'save-to-space']);
-      const labels = Array.from(rows[0]!.querySelectorAll('select option')).map(o => o.textContent?.trim());
-      expect(labels).toEqual(['conflicts.metadata.keepMine', 'conflicts.metadata.keepTheirs']);
+      const paneOptions = (tr: HTMLElement) => {
+        tr.click();
+        fixture.detectChanges();
+        return Array.from(el.querySelectorAll('#conflict-pane .pane-actions select:first-child option')) as HTMLOptionElement[];
+      };
+      const metadataOptions = paneOptions(rows[0]!);
+      expect(metadataOptions.map(o => o.value)).toEqual(['keep-local', 'keep-incoming']);
+      expect(metadataOptions.map(o => o.textContent?.trim())).toEqual(['conflicts.metadata.keepMine', 'conflicts.metadata.keepTheirs']);
+      expect(paneOptions(rows[1]!).map(o => o.value)).toEqual(['keep-local', 'keep-incoming', 'keep-both', 'save-to-space']);
     });
 
     // The review of bundle-45, #3: the bulk bar offers what every selected row accepts, so "keep both" is never offered over a metadata row (each would be refused).
