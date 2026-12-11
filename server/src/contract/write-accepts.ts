@@ -381,12 +381,14 @@ export function answerUnknownWriteFields(body: unknown, operation: string, targe
 
   if (total > 0) countJudgedCall(door, operation, mode, outcome);
 
-  const labelled = [...cut, ...nested.map(({ edge, key }) => nestedEdgeKeyLabel(edge, key))];
+  // At most REFUSAL_NAMES_MAX nested keys are labelled: no more are named, so a body with thousands of them costs no more.
+  const nestedLabels = nested.slice(0, REFUSAL_NAMES_MAX).map(({ edge, key }) => nestedEdgeKeyLabel(edge, key));
+  const labelled = [...cut, ...nestedLabels];
   const answer: UnknownFieldAnswer = { unknown: labelled.slice(0, REFUSAL_NAMES_MAX), unknownTotal: total, rows, refused };
   if (retired !== null) {
     answer.refusal = { error: retired, ...(retiredField?.code ? { code: retiredField.code } : {}), ...(rows.length > 0 ? { warnings: rows } : {}) };
   } else if (unknownRefused) {
-    const built = unrecognizedKeysIssue([...names, ...nested.map(({ edge, key }) => nestedEdgeKeyLabel(edge, key))]);
+    const built = unrecognizedKeysIssue([...names, ...nestedLabels]);
     answer.refusal = { error: built.reason, issues: [built.issue], warnings: rows };
   }
   return answer;
@@ -444,7 +446,7 @@ export function nestedEdgeUnknownRows(
 ): UnknownFieldRow[] {
   if (nested.length === 0) return [];
   const { cut, rows } = unknownFieldRowsOf(nested.map(n => n.key), outcome, accepted.sorted, {
-    ...(withSentence ? { sentence: `An edge written inline accepts: ${accepted.sorted.join(', ')}` } : {}),
+    ...(withSentence ? { sentence: accepted.sentence } : {}),
     ...(echo ? { echo: (_name: string, i: number) => echo(nested[i]!) } : {}),
   });
   return rows.map((row, i) => (i < cut.length ? { ...row, field: nestedEdgeKeyLabel(nested[i]!.edge, nested[i]!.key) } : row));
