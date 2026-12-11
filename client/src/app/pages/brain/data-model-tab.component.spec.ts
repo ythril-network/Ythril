@@ -23,6 +23,7 @@ import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import type { SpaceMetaResponse } from '../../core/api.types';
 import { BrainStore } from './brain-store.service';
+import { PHONE_QUERY } from './data-model/phone';
 
 /** Where the tab starts on the page (the app's header, the Brain's space chips and tab strip), and what the page puts below it, px. */
 const TAB_TOP = 150, BELOW = 16;
@@ -1115,5 +1116,106 @@ describe('the Data model tab from the keyboard and a screen reader (Q-1059)', ()
     const parts = focusable.map((e) => PARTS.find(([sel]) => e.closest(sel))?.[1] ?? `other:${e.tagName.toLowerCase()}.${e.className}`);
     const walk = parts.filter((p, i) => i === 0 || p !== parts[i - 1]);
     expect(walk).toEqual(['search', 'switches', 'reset', 'fit', 'help', 'left', 'scene', 'list', 'right']);
+  });
+});
+
+describe('the Data model tab below 600 px: the phone view (Q-1060)', () => {
+  /** The listeners the tab added to the phone's query, and its answer now; `fire` changes the answer as a resized window does. */
+  const phone = { matches: false, added: [] as unknown[], removed: [] as unknown[] };
+  const fire = (fixture: ComponentFixture<DataModelTabComponent>, matches: boolean): void => {
+    phone.matches = matches;
+    for (const fn of phone.added) (fn as (e: { matches: boolean }) => void)({ matches });
+    fixture.detectChanges();
+  };
+  const pickInPicker = (fixture: ComponentFixture<DataModelTabComponent>, el: HTMLElement, name: string): void => {
+    const select = el.querySelector<HTMLSelectElement>('app-data-model-phone-view select.pv-select')!;
+    select.value = [...select.options].find((o) => o.textContent!.trim() === name)!.value;
+    select.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+  };
+  const centreOf = (el: HTMLElement): SVGGElement | null => el.querySelector<SVGGElement>('app-data-model-phone-view g.pv-box[aria-current="true"]');
+
+  beforeEach(() => {
+    TestBed.resetTestingModule(); installLayout();
+    phone.matches = false; phone.added = []; phone.removed = [];
+    const w = window as unknown as Record<string, unknown>, before = w['matchMedia'];
+    w['matchMedia'] = (q: string) => q === PHONE_QUERY
+      ? {
+        get matches() { return phone.matches; }, media: q,
+        addEventListener: (t: string, fn: unknown) => { if (t === 'change') phone.added.push(fn); },
+        removeEventListener: (t: string, fn: unknown) => { if (t === 'change') phone.removed.push(fn); },
+      }
+      : { matches: q.includes('reduce'), media: q, addEventListener: () => undefined, removeEventListener: () => undefined };
+    undo.push(() => { if (before === undefined) delete w['matchMedia']; else w['matchMedia'] = before; });
+    windowOf(...WIDE);
+  });
+  afterEach(() => { while (undo.length) undo.pop()!(); tabEl?.parentElement?.remove(); tabEl = null; });
+
+  it('below 600 px the phone view replaces the scene and its list; back above, the scene returns; the selection is kept both ways, and the model is read once', () => {
+    let reads = 0;
+    const fixture = mount(yflowsErModel(), { getErModel: () => { reads++; return of(yflowsErModel()); } });
+    const el = fixture.nativeElement as HTMLElement;
+    el.querySelector<HTMLElement>('.world .card[data-node="Phase"]')!.click();
+    fixture.detectChanges();
+    fire(fixture, true);
+    expect(el.querySelector('app-scene-3d'), 'the 3D scene is mounted on a phone').toBeNull();
+    expect(el.querySelector('app-data-model-sr-list'), 'the hidden list is mounted on a phone').toBeNull();
+    expect(el.querySelector('app-data-model-phone-view'), 'no phone view').not.toBeNull();
+    expect(centreOf(el)?.querySelector('title')?.textContent, 'the selection was lost going narrow').toBe('Phase');
+    fire(fixture, false);
+    expect(el.querySelector('app-data-model-phone-view')).toBeNull();
+    expect(el.querySelector('.world .card.sel[data-node="Phase"]'), 'the selection was lost going wide').not.toBeNull();
+    expect(reads, 'a width change read the model again').toBe(1);
+  });
+
+  it('opened on a phone: no scene, the stage first in the body, the statistics panel folded, no fixed height and no Zoom to fit', () => {
+    phone.matches = true;
+    const fixture = mount();
+    const el = fixture.nativeElement as HTMLElement;
+    expect(el.querySelector('app-scene-3d')).toBeNull();
+    expect(el.querySelector('.dm-body')!.firstElementChild?.classList.contains('dm-stage'), 'the stage is not first in DOM order').toBe(true);
+    expect(el.querySelector('.dm-stage app-data-model-phone-view')).not.toBeNull();
+    expect(el.querySelector('.dm-left')!.classList.contains('collapsed'), 'the statistics panel starts open on a phone').toBe(true);
+    expect(el.style.height, 'the tab takes a fixed height on a phone').toBe('');
+    expect(el.querySelector('.dm-fit'), 'Zoom to fit is offered with no scene to frame').toBeNull();
+  });
+
+  it('a pick in the phone view selects and brings the details panel folded; Escape on the drawing leaves the selection', () => {
+    phone.matches = true;
+    const fixture = mount();
+    const el = fixture.nativeElement as HTMLElement;
+    pickInPicker(fixture, el, 'Phase');
+    expect(el.querySelector('.dm-right'), 'no details panel for the pick').not.toBeNull();
+    expect(el.querySelector('.dm-right')!.classList.contains('collapsed'), 'the details panel opens over the drawing on a phone').toBe(true);
+    centreOf(el)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    fixture.detectChanges();
+    expect(el.querySelector('.dm-right'), 'Escape in the phone view kept the selection').toBeNull();
+  });
+
+  it('Escape in the right panel ends the selection and puts the focus on the phone view\'s box, never on the body', () => {
+    phone.matches = true;
+    const fixture = mount();
+    const el = fixture.nativeElement as HTMLElement;
+    pickInPicker(fixture, el, 'Phase');
+    const chevron = el.querySelector<HTMLButtonElement>('.dm-right button.side-chevron')!;
+    chevron.focus();
+    expect(document.activeElement, 'premise: the focus is in the right panel').toBe(chevron);
+    chevron.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    fixture.detectChanges();
+    expect(el.querySelector('.dm-right'), 'Escape in the panel kept the selection').toBeNull();
+    const box = [...el.querySelectorAll<SVGGElement>('g.pv-box')].find((g) => g.querySelector('title')?.textContent === 'Phase');
+    expect(document.activeElement, 'the focus is not on the box that was selected').toBe(box);
+  });
+
+  it('the change listener is removed, the same function, when the tab goes', () => {
+    const fixture = mount();
+    expect(phone.added, 'the tab does not follow the phone query').toHaveLength(1);
+    fixture.destroy();
+    expect(phone.removed).toEqual(phone.added);
+  });
+
+  it('the styles build their phone block from the one constant', () => {
+    const styles = (DataModelTabComponent as unknown as { ɵcmp: { styles: string[] } }).ɵcmp.styles.join('\n').replace(/\s+/g, '');
+    expect(styles).toContain(`@media${PHONE_QUERY.replace(/\s+/g, '')}`);
   });
 });
