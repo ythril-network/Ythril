@@ -304,7 +304,7 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     const right = this.hostEl.querySelector('.dm-right'), active = document.activeElement;
     if (!right || !active || !right.contains(active)) return;
     const id = was.kind === 'pair' ? null : coreIdsOf(was)[0] ?? null;
-    const box = id === null ? undefined : [...this.hostEl.querySelectorAll<HTMLElement>('.world .card')].find((c) => c.dataset['node'] === id);
+    const box = id === null ? undefined : Array.from(this.hostEl.querySelectorAll<HTMLElement>('.world .card')).find((c) => c.dataset['node'] === id);
     (box ?? this.hostEl.querySelector<HTMLElement>('.scene'))?.focus({ preventScroll: true });
   }
 
