@@ -37,7 +37,7 @@ describe('no test learns what was sent from the profiler', () => {
   it('every test file that reads the profiler is one named here with its reason', () => {
     const unnamed = readers.filter(f => !READS_THE_PROFILER.has(f) && f !== 'testing/standalone/no-test-learns-what-was-sent-from-the-profiler.test.js');
     assert.deepEqual(unnamed, [], 'these read the store\'s profiler to learn what the product sent; read the driver\'s commandStarted record '
-      + '(openTestMongo(suite, { query: \'&monitorCommands=true\' })) and the store\'s explain instead, or name the file here with what only '
+      + '(the harness opened with the query \'&monitorCommands=true\') and the store\'s explain instead, or name the file here with what only '
       + 'the profiler gives it');
   });
 
