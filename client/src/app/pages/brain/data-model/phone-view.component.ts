@@ -29,7 +29,7 @@ import { COLUMN_LOOK, columnPlane, drawingBounds, routeFocusPlane, type RoutePoi
 import { rovingIndex } from '../../../shared/roving-focus';
 import { kindId, type SceneNode, type SceneModel } from './er-scene-model';
 import { recordKindOfBox } from './categories';
-import { linePairs, selectionOfBox, type Selection } from './selection';
+import { linePairs, longestPieceOf, selectionOfBox, type Selection } from './selection';
 import { listOrderOf } from './scene-geometry';
 import { KIND_COLOUR } from './look-defaults';
 
@@ -64,11 +64,7 @@ interface Drawing {
 
 /** The middle of a route's longest piece, where its count stands. */
 function middleOf(P: readonly RoutePoint[]): { x: number; y: number } {
-  let best = -1, at = 0;
-  for (let i = 0; i + 1 < P.length; i++) {
-    const d = Math.hypot(P[i + 1]!.x - P[i]!.x, P[i + 1]!.y - P[i]!.y);
-    if (d > best) { best = d; at = i; }
-  }
+  const at = longestPieceOf(P.map((q) => [q.x, q.y] as const));
   return { x: (P[at]!.x + P[at + 1]!.x) * HALF, y: (P[at]!.y + P[at + 1]!.y) * HALF };
 }
 

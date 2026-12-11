@@ -12,7 +12,7 @@ import { DEFAULT_FOCUS_LOOK, focusPlane, routeFocusPlane, type FocusSelection } 
 import { BOX_W, LOOK } from './look-defaults';
 import { cloudOf } from './scene-geometry';
 import { kindId, type SceneNode } from './er-scene-model';
-import { selectionOfBox } from './selection';
+import { longestPieceOf, selectionOfBox } from './selection';
 import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { VIEW, VIEW_H, VIEW_W, camOf, cardOf, cards, expectedScene, mountScene, num, pointOf, stubMotion, stubSceneSize, traceOf, traces } from './scene-test-harness';
 
@@ -171,6 +171,17 @@ describe('the selection (C4)', () => {
     line.dispatchEvent(new MouseEvent('pointerleave'));
     fixture.detectChanges();
     expect(cards(el).filter((c) => c.classList.contains('end')).length, 'the outline stayed after the pointer left').toBe(0);
+  });
+});
+
+describe('where a line\'s count stands (longestPieceOf, shared by the 3D scene and the phone view)', () => {
+  it('names the longest piece of a polyline, the first of equals', () => {
+    expect(longestPieceOf([[0, 0], [10, 0], [10, 40], [20, 40]])).toBe(1);
+    expect(longestPieceOf([[0, 0], [5, 0], [10, 0]])).toBe(0);
+  });
+
+  it('a polyline of one piece has it as its longest', () => {
+    expect(longestPieceOf([[3, 4], [9, 12]])).toBe(0);
   });
 });
 

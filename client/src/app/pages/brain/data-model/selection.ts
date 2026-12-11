@@ -166,13 +166,22 @@ export function drawRoute(route: Route, A: DrawnBox, B: DrawnBox, cam: Camera, v
   return { pts, screen: D.map((d) => [d.x, d.y] as [number, number]), z: D.map((d) => d.z) };
 }
 
-/** Where a routed line's count stands: the middle of its longest drawn piece, on the screen and in the volume. */
-export function routeMiddle(r: DrawnRoute): { x: number; y: number; p: Vec3; z: number } {
+/**
+ * The index of a polyline's longest piece (the first of equals): where a routed line's count stands, in the 3D scene and the phone view alike.
+ * It prevents the two drawings putting one line's count on different pieces.
+ */
+export function longestPieceOf(points: readonly (readonly [number, number])[]): number {
   let best = -1, at = 0;
-  for (let i = 0; i + 1 < r.screen.length; i++) {
-    const d = Math.hypot(r.screen[i + 1]![0] - r.screen[i]![0], r.screen[i + 1]![1] - r.screen[i]![1]);
+  for (let i = 0; i + 1 < points.length; i++) {
+    const d = Math.hypot(points[i + 1]![0] - points[i]![0], points[i + 1]![1] - points[i]![1]);
     if (d > best) { best = d; at = i; }
   }
+  return at;
+}
+
+/** Where a routed line's count stands: the middle of its longest drawn piece, on the screen and in the volume. */
+export function routeMiddle(r: DrawnRoute): { x: number; y: number; p: Vec3; z: number } {
+  const at = longestPieceOf(r.screen);
   const p = midpoint(r.pts[at]!, r.pts[at + 1]!);
   return { x:(r.screen[at]![0] + r.screen[at + 1]![0]) * HALF, y: (r.screen[at]![1] + r.screen[at + 1]![1]) * HALF, p, z: (r.z[at]! + r.z[at + 1]!) * HALF };
 }
