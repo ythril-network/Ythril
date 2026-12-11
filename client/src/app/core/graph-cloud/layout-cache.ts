@@ -34,6 +34,7 @@ import { ENTITY_KIND } from './record-kinds';
 import { startLayoutRequest, type LayoutMessage, type LayoutRequest } from './layout.worker';
 import { FORCE_LAYOUT_DEFAULTS } from '../diagram-layout/force-layout-3d';
 import { AXIS_Y as Y, AXIS_Z as Z, DIM } from '../diagram-layout/placement-3d';
+import { runInWorker, runSliced, WorkerStartError } from '../diagram-layout/worker-stream';
 
 /** A full run's ticks: the force layout's default, as the mockup ran it. */
 export const FULL_LAYOUT_TICKS = FORCE_LAYOUT_DEFAULTS.ticks;
@@ -344,13 +345,11 @@ function within<T>(waitMs: number, what: string, work: () => Promise<T>, signal?
   });
 }
 
-/** The worker could not start or died without a word of its own: its script did not load, or it threw before it could answer. */
-export class LayoutWorkerError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'LayoutWorkerError';
-  }
-}
+/**
+ * The worker could not start or died without a word of its own: its script did not load, or it threw before it could answer. The shared
+ * worker host's start error (`diagram-layout/worker-stream.ts`) under the name the cloud has always used.
+ */
+export { WorkerStartError as LayoutWorkerError, WORKER_SILENCE_MS } from '../diagram-layout/worker-stream';
 
 /** Up to this many records, a worker that cannot start is replaced by the same layout on the main thread (a few seconds at most); above it the layout is refused. */
 export const MAIN_THREAD_LAYOUT_LIMIT = 3000;
@@ -358,16 +357,10 @@ export const MAIN_THREAD_LAYOUT_LIMIT = 3000;
 /** The ticks the main-thread fallback runs before it yields to the page: a few tens of milliseconds at the limit, so the page paints and can stop it between chunks. */
 export const MAIN_THREAD_CHUNK_TICKS = 10;
 
-/** A turn of the page's event loop: what lets it paint and handle an abort. */
-const nextTask = (): Promise<void> => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
-
 /**
  * A {@link LayoutRunner} that runs a request on this thread: the worker's own run, so a run here is the run a worker would have made, in chunks of
- * {@link MAIN_THREAD_CHUNK_TICKS} ticks with a task of the page between them, streaming positions as it goes and ending, with `signal`'s reason,
- * at the first chunk boundary after it aborts.
- *
- * What it prevents: a page that freezes for the whole layout. All the ticks in one synchronous loop never let it paint, and an abort (a logout, a
- * lost space) could not reach a loop that never returned to the event loop.
+ * {@link MAIN_THREAD_CHUNK_TICKS} ticks with a task of the page between them ({@link runSliced}), streaming positions as it goes and ending, with
+ * `signal`'s reason, at the first chunk boundary after it aborts.
  */
 async function layoutOnMainThread(request: LayoutRequest, onPositions?: (positions: Float32Array) => void, signal?: AbortSignal): Promise<Float32Array> {
   const ended: { positions?: Float32Array; failure?: string } = {};
@@ -376,17 +369,13 @@ async function layoutOnMainThread(request: LayoutRequest, onPositions?: (positio
     else if (m.kind === 'done') ended.positions = m.positions;
     else ended.failure = m.message;
   });
-  for (;;) {
-    if (signal?.aborted) throw signal.reason;
-    if (run.advance(MAIN_THREAD_CHUNK_TICKS)) break;
-    await nextTask();
-  }
+  await runSliced(() => run.advance(MAIN_THREAD_CHUNK_TICKS), signal);
   if (ended.positions === undefined) throw new Error(ended.failure ?? 'the layout ended without positions');
   return ended.positions;
 }
 
 /**
- * The default {@link LayoutRunner}: the Web Worker ({@link layoutInWorker}); when the worker cannot start ({@link LayoutWorkerError}), the same
+ * The default {@link LayoutRunner}: the Web Worker ({@link layoutInWorker}); when the worker cannot start ({@link WorkerStartError}), the same
  * request on the main thread for a cloud of at most {@link MAIN_THREAD_LAYOUT_LIMIT} records, and above that a rejection that names the cause. A
  * request the worker refused is not run again here: it would be refused again.
  */
@@ -394,55 +383,25 @@ export const layoutWithFallback: LayoutRunner = async (request, onPositions, sig
   try {
     return await layoutInWorker(request, onPositions, signal);
   } catch (e) {
-    if (!(e instanceof LayoutWorkerError)) throw e;
+    if (!(e instanceof WorkerStartError)) throw e;
     if (request.count > MAIN_THREAD_LAYOUT_LIMIT) {
-      throw new LayoutWorkerError(`${e.message}; the cloud holds ${request.count} records, more than the ${MAIN_THREAD_LAYOUT_LIMIT} laid out on the main thread instead`);
+      throw new WorkerStartError(`${e.message}; the cloud holds ${request.count} records, more than the ${MAIN_THREAD_LAYOUT_LIMIT} laid out on the main thread instead`);
     }
     return layoutOnMainThread(request, onPositions, signal);
   }
 };
 
 /**
- * How long a worker may stay silent before it counts as dead: a worker that is killed or hangs without an error event would leave the run unsettled
- * for good. The limit runs from the request and again from each message the worker sends (it sends the starting positions at once, then one every
- * `every` ticks), so a worker that keeps answering is never ended, however long the whole run takes: a fixed deadline for the whole run (300 ticks x
- * 1 s) ended a 100 000-record first layout that was still streaming (bundle-442 bench). Generous on purpose (ten ticks of a 100 000-record cloud took
- * about ten seconds there), so only a worker that has stopped answering is ended; its request then runs on the main thread, or is refused, as a
- * worker that cannot start is ({@link layoutWithFallback}).
+ * A {@link LayoutRunner} that runs each request in its own module Web Worker through the shared host ({@link runInWorker}): ended when the run
+ * ends, when `signal` aborts or when it stops answering (`WORKER_SILENCE_MS`, re-armed by each positions message).
  */
-export const WORKER_SILENCE_MS = 60_000;
-
-/** A {@link LayoutRunner} that runs each request in its own module Web Worker, ended when the run ends, when `signal` aborts or when it stops answering ({@link WORKER_SILENCE_MS}). */
-export const layoutInWorker: LayoutRunner = (request, onPositions, signal) => new Promise<Float32Array>((resolve, reject) => {
-  if (signal?.aborted) { reject(signal.reason); return; }
-  let worker: Worker;
-  try {
-    worker = new Worker(new URL('./layout.worker', import.meta.url), { type: 'module' });
-  } catch (e) {
-    // no `Worker` at all, or a browser that refuses to make one (a SecurityError): the same fault as a script that did not load
-    reject(new LayoutWorkerError(`layout worker could not be created: ${reason(e)}`));
-    return;
-  }
-  const silent = (): void => { end(); reject(new LayoutWorkerError(`layout worker gave no answer within ${WORKER_SILENCE_MS} ms`)); };
-  let deadline = setTimeout(silent, WORKER_SILENCE_MS);
-  const end = (): void => { clearTimeout(deadline); worker.terminate(); signal?.removeEventListener('abort', onAbort); };
-  const onAbort = (): void => { end(); reject(signal?.reason); };
-  signal?.addEventListener('abort', onAbort, { once: true });
-  worker.onmessage = (event: MessageEvent<LayoutMessage>) => {
-    const m = event.data;
-    // an answer shows the worker alive: the silence limit runs again from here
-    clearTimeout(deadline);
-    if (m.kind === 'positions') { deadline = setTimeout(silent, WORKER_SILENCE_MS); onPositions?.(m.positions); }
-    else if (m.kind === 'done') { end(); resolve(m.positions); }
-    else { end(); reject(new Error(m.message)); }
-  };
-  worker.onerror = (event) => {
-    // handled here: the failure is answered by the fallback, so it is not also an uncaught error of the page
-    event.preventDefault();
-    end();
-    reject(new LayoutWorkerError(event.message ? `layout worker failed: ${event.message}` : 'layout worker failed to load or start: the browser gave no reason (its script did not load)'));
-  };
-  worker.postMessage(request);
+export const layoutInWorker: LayoutRunner = (request, onPositions, signal) => runInWorker<LayoutMessage, Float32Array>({
+  label: 'layout worker',
+  create: () => new Worker(new URL('./layout.worker', import.meta.url), { type: 'module' }),
+  request,
+  signal,
+  onStream: (m) => { if (m.kind === 'positions') onPositions?.(m.positions); },
+  onDone: (m) => (m as Extract<LayoutMessage, { kind: 'done' }>).positions,
 });
 
 /** When each stored scope was last used, as a count: `clock` is the last count given, `at` holds each scope's. */

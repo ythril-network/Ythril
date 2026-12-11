@@ -136,7 +136,7 @@ describe('every way a run ends terminates its worker, once', () => {
     const e = await m.runInWorker({ label: 'test worker', create: () => { throw new DOMException('no workers here', 'SecurityError'); }, request: {}, onStream: () => undefined, onDone: () => 0 })
       .then(() => null, (x: unknown) => x);
     expect(e).toBeInstanceOf(m.WorkerStartError);
-    expect((e as Error).message).toBe('test worker could not be created: no workers here');
+    expect((e as Error).message).toBe('test worker could not be created: SecurityError: no workers here');
   });
 });
 
