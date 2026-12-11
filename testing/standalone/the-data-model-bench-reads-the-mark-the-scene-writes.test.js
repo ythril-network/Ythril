@@ -3,7 +3,7 @@
  *
  * ## What it prevents
  *
- * testing/data-model-3d.spec.mjs times a pick from the pointer press to the W3C User Timing mark the scene writes when the pick has settled
+ * testing/data-model-3d-bench.mjs times a pick from the pointer press to the W3C User Timing mark the scene writes when the pick has settled
  * (client/src/app/pages/brain/data-model/data-model-marks.ts, `DATA_MODEL_MARKS`). The bench is plain JavaScript run against a browser, so it
  * cannot import the TypeScript constant and repeats the name. A mark renamed on one side only leaves the bench waiting for a mark that never
  * comes, and its timeout reads as a slow pick. This reads both files and holds every name the scene writes equal to one the bench reads.
@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const MARKS_TS = 'client/src/app/pages/brain/data-model/data-model-marks.ts';
-const BENCH = 'testing/data-model-3d.spec.mjs';
+const BENCH = 'testing/data-model-3d-bench.mjs';
 
 /** Comments stripped, so a name in a docblock neither passes nor fails the gate. */
 const code = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
