@@ -5,7 +5,8 @@
  * - one request in flight; the newest selection is sent when it ends, the ones between are never sent;
  * - an answer whose type is not the selected one is dropped;
  * - a request unanswered for 10 s is given up and let go;
- * - a 503 is retried once after Retry-After (2 s when none is named), and said meanwhile; a 403 is not retried;
+ * - a 503 is retried once after Retry-After (2 s when none is named, 30 s at most), and said meanwhile; a 403 is not retried;
+ * - `retry()` asks the selected type again after a failure;
  * - no request for `(untyped)`, `.`, `..` or a name over 200 characters (200 is still asked);
  * - `destroy` and a selection in another space tear down the waits and the retry.
  */
@@ -15,7 +16,7 @@ import { Subject, type Observable } from 'rxjs';
 import type { TypeStatsAnswer } from '../../../core/er-model.types';
 import { TypeStatsQueue } from './type-stats-queue';
 
-const WAIT_MS = 300, TIMEOUT_MS = 10_000, DEFAULT_RETRY_MS = 2_000, LONG = 200;
+const WAIT_MS = 300, TIMEOUT_MS = 10_000, DEFAULT_RETRY_MS = 2_000, MAX_RETRY_MS = 30_000, LONG = 200;
 
 const answerOf = (spaceId: string, type: string): TypeStatsAnswer => ({
   spaceId, members: [{ spaceId, type, count: 3, scanned: 3, fieldsSampled: 3, fields: [], newest: null, lastChanged: null, truncated: null }],
@@ -129,6 +130,35 @@ describe('TypeStatsQueue (Q-1057, design 10.4)', () => {
     expect(asked()).toEqual([['s', 'A'], ['s', 'A']]);
     answerLast(answerOf('s', 'A'));
     expect(queue.state()).toMatchObject({ status: 'ready', type: 'A' });
+  });
+
+  it('retries after at most 30 s, whatever Retry-After names: 86400 is 30 s', () => {
+    queue.select('s', 'A');
+    vi.advanceTimersByTime(WAIT_MS);
+    sent[0]!.answer.error(refusal(503, '86400'));
+    expect(queue.state(), 'the panel says it waits a day').toEqual({ status: 'busy', type: 'A', retryIn: MAX_RETRY_MS / 1000 });
+    vi.advanceTimersByTime(MAX_RETRY_MS - 1);
+    expect(asked()).toEqual([['s', 'A']]);
+    vi.advanceTimersByTime(1);
+    expect(asked(), 'the retry did not run after 30 s').toEqual([['s', 'A'], ['s', 'A']]);
+  });
+
+  it('retry() asks the selected type again at once after a failure, and does nothing in any other state', () => {
+    queue.retry();
+    expect(asked(), 'a retry with nothing selected asked').toEqual([]);
+    queue.select('s', 'A');
+    vi.advanceTimersByTime(WAIT_MS);
+    queue.retry();
+    expect(asked(), 'a retry while the request is in flight asked a second time').toEqual([['s', 'A']]);
+    vi.advanceTimersByTime(TIMEOUT_MS);
+    expect(queue.state()).toMatchObject({ status: 'failed', type: 'A', reason: 'timeout' });
+    queue.retry();
+    expect(asked(), 'the failed type was not asked again at once').toEqual([['s', 'A'], ['s', 'A']]);
+    expect(queue.state()).toEqual({ status: 'loading', type: 'A' });
+    answerLast(answerOf('s', 'A'));
+    expect(queue.state()).toMatchObject({ status: 'ready', type: 'A' });
+    queue.retry();
+    expect(asked(), 'a retry of a ready answer asked').toEqual([['s', 'A'], ['s', 'A']]);
   });
 
   it('does not retry a 403 and says the records may not be read', () => {
