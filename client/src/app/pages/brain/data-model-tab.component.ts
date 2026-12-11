@@ -54,11 +54,10 @@ import { cloudOf } from './data-model/scene-geometry';
 
 /** The tab is never shorter than this, px: on a window too small for it the page scrolls rather than squashing the scene to nothing. */
 const MIN_TAB_HEIGHT = 320;
-/** The side panels' open widths, px (design 9.5; the tab's styles set them), and the window width from which the left panel starts open. */
+/** The side panels' open widths, px (design 9.5; the tab's styles set them), and the window width from which the left panel starts open (the window's, as design 9.5 states it: the tab has no width yet when it is made). */
 const LEFT_W = 264, RIGHT_W = 330, LEFT_OPEN_FROM = 1500;
-/** Both panels open leave the scene at least half the window's width from this width on. */
+/** Both panels open leave the scene at least half the tab's width from this tab width on. */
 const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
-const tooNarrowForBoth = (): boolean => window.innerWidth < BOTH_PANELS_FROM;
 
 @Component({
   selector: 'app-data-model-tab',
@@ -306,7 +305,7 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     const after = this.state().selection;
     this.speak(before, after);
     if (before && !after) this.leaveRightPanel(before);
-    if (!before && after && !this.rightCollapsed() && tooNarrowForBoth()) this.leftCollapsed.set(true);
+    if (!before && after && !this.rightCollapsed() && this.tooNarrowForBoth()) this.leftCollapsed.set(true);
   }
 
   /**
@@ -339,10 +338,19 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  /** A panel's chevron: opening one on a window too narrow for both panels makes the other a rail (design 9.5). */
+  /**
+   * Whether the tab is too narrow for both panels beside a scene of half its width. It is the tab's own width that counts, not the window's: the
+   * page's sidebar stands beside the tab (220 px at 1600), so at 1280 with both panels open the scene was 0.404 of the tab (drive of 2026-12-11).
+   * A tab with no laid-out width (not in the page yet) falls back to the window's.
+   */
+  private tooNarrowForBoth(): boolean {
+    return (this.hostEl.getBoundingClientRect().width || window.innerWidth) < BOTH_PANELS_FROM;
+  }
+
+  /** A panel's chevron: opening one on a tab too narrow for both panels makes the other a rail (design 9.5). */
   protected setCollapsed(side: 'left' | 'right', collapsed: boolean): void {
     (side === 'left' ? this.leftCollapsed : this.rightCollapsed).set(collapsed);
-    if (collapsed || !tooNarrowForBoth()) return;
+    if (collapsed || !this.tooNarrowForBoth()) return;
     if (side === 'left' && this.state().selection) this.rightCollapsed.set(true);
     if (side === 'right') this.leftCollapsed.set(true);
   }
