@@ -41,6 +41,7 @@ const HOLDER_FLOOR = 20;
  */
 const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   // Filters, queries and controls that act at once.
+  'src/app/pages/brain/data-model/phone-view.component.ts': 'the Data model phone view\'s type picker selects a type at once, as a click on a box does; a choice of what is seen, nothing is stored or lost',
   'src/app/shared/view-bar/view-bar-menu.component.ts': 'the view bar\'s checkbox menus hide or show names in the picture at once; a filter of what is seen, nothing is stored or lost',
   'src/app/shared/view-bar/view-bar-search.component.ts': 'the view bar\'s search lights the matching records as it is typed; a query of what is seen, its host keeps the text across a reload',
   'src/app/pages/brain/rdf-export-panel.component.ts': 'the RDF export\'s format and edge choice only shape a download its button starts; nothing is stored',
