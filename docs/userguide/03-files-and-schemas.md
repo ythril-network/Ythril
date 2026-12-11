@@ -258,14 +258,22 @@ Open **Conflicts** from the sidebar to see them. For each conflict choose what t
 **One row for every copy one brain sent of one file.** If a connected brain sends new versions of a file you changed again and again
 before you decide, the page still shows one row for that file and that brain, saying how many copies it stands for. Your choice applies to
 all of them: the newest is the incoming version, and the older ones go the same way (discarded, kept, or moved with it). A row keeps up to
-50 older copies; past that the oldest leaves the row, and its file is removed only when a copy the row keeps has the same content. A copy
+50 older copies; past that the oldest leaves the row, and its file is removed only when a copy the row keeps has the same content.
+Otherwise it stays as an ordinary file in the space, listed on the Files page, where you can remove it. A copy
 that arrives while you resolve a row is not closed with it: the row stays, showing that copy. If an older copy cannot be removed or moved,
 the row stays with just that copy, the page names it and why, and the next choice on that row only removes it.
+
+**The Conflicts page is a queue beside a pane.** The queue lists one row per file and brain, with a copies badge when a row stands for more
+than one copy, and its network and when it was detected. Choosing a row opens its pane. For two text files the pane shows a line diff of
+yours and the incoming copy, as long as both are small enough to compare. For any other pair it shows each file's size, content hash and
+last change, with a preview for a type that has one. If your original no longer exists the pane says so and recommends **Keep local**,
+which then only discards the copies. The older copies of a row are listed in the pane. **Keep local** on a row that stands for several
+copies asks first and says how many files it will remove. On a phone the queue is the whole page, and choosing a row scrolls to its pane.
 
 **Where a copy came from, and what the two files are.** A row names the network the copy came through when you may see that network
 (otherwise it says the network is unknown), and, if you may read the space's files, the size, content hash and last change of your file and of the incoming copy.
 
-**A conflict about a file's description, tags or properties.** When two connected brains hold the same file with different descriptions, tags or properties at the same version, they settle it by one rule that both apply (the lower hash of the metadata becomes the file's metadata on both), so they agree without anyone choosing. The metadata that **your** brain had and gave up is not thrown away: it appears in Conflicts as a **Metadata differs** row, where a table shows each field that differs, yours and the one now on the file. There are only two options, because there is no second copy of the file to keep or move:
+**A conflict about a file's description, tags or properties.** When two connected brains hold the same file with different descriptions, tags or properties at the same version, they settle it by one rule that both apply (the lower hash of the metadata becomes the file's metadata on both), so they agree without anyone choosing. The metadata that **your** brain had and gave up is not thrown away: it appears in Conflicts as a row for that file's metadata, where a table shows each field that differs, yours and the one now on the file. There are only two options, because there is no second copy of the file to keep or move:
 
 | Option | Result |
 |--------|--------|
