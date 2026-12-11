@@ -193,6 +193,11 @@ export interface EdgeMove {
 export interface EdgeNext {
   from?: string; to?: string; label?: string;
   kinds?: { readonly fromKind?: RefKind | undefined; readonly toKind?: RefKind | undefined };
+  /**
+   * The start of the period the moved row holds (Q-879: part of the identity when set), in the stored form; `null` when the move removes it, absent
+   * when it keeps the stored one. The row's own field is the caller's `alsoSet`/`alsoUnset` to write: this names only what the id derives from.
+   */
+  validFrom?: string | null;
 }
 
 /**
@@ -240,7 +245,9 @@ export async function rekeyEdges(
     // what kind of record an endpoint is. Omitting them here would derive the pre-M-3 id and rekey every
     // widened edge onto a collision. Unless the move states them (`next.kinds`): a relabel that swaps the ends swaps their kinds (Q-767).
     const kinds = next.kinds ? { fromKind: storedEdgeKind(next.kinds.fromKind), toKind: storedEdgeKind(next.kinds.toKind) } : undefined;
-    const newId = edgeIdFor(from, to, label, kinds ? kinds.fromKind : existing.fromKind, kinds ? kinds.toKind : existing.toKind);
+    // The start of the period is part of the identity (Q-879): the stated one, none when the move removes it, else the stored one.
+    const validFrom = next.validFrom === null ? undefined : next.validFrom ?? existing.validFrom;
+    const newId = edgeIdFor(from, to, label, kinds ? kinds.fromKind : existing.fromKind, kinds ? kinds.toKind : existing.toKind, validFrom);
     // The common case by far is an ordinary field patch. Delete-and-inserting one would write a tombstone and
     // briefly remove the edge from every peer for a description edit.
     if (newId === existing._id) return null;

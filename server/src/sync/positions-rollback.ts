@@ -31,7 +31,7 @@ import { SEQ_CARRYING, highestVersionBelowCapOf } from '../util/seq.js';
 import { SPACE_COLLECTIONS, parseSpaceCollection, spaceCollection } from '../db/space-collection.js';
 import { POSITION_FIELDS, TOMBSTONE_LOCAL_FIELDS, WRITTEN_HERE, RESOLVED_ELSEWHERE } from './local-only-fields.js';
 import { FORKING_FAMILIES } from './upsert-plan.js';
-import { isPartialIdentity, isFromIndex, type ListedIndex } from '../spaces/edge-identity-index.js';
+import { isPartialIdentity, isPeriodlessPartialIdentity, isFromIndex, type ListedIndex } from '../spaces/edge-identity-index.js';
 import { COUNTERS } from './positions-ready.js';
 import { RAISE_WRITES } from '../rdf/triple-index/write-counter.js';
 
@@ -108,7 +108,8 @@ async function rollBackForks(db: Db, spaces: readonly string[], discard: boolean
   for (const spaceId of spaces) {
     const edges = db.collection(spaceCollection(spaceId, 'edges'));
     const indexes = await edges.listIndexes().toArray().catch(() => [] as ListedIndex[]) as ListedIndex[];
-    for (const ix of indexes) if (isPartialIdentity(ix) || isFromIndex(ix)) await edges.dropIndex(String(ix.name));
+    // Both partial identity indexes, the one with the start of the period (Q-879) and the periodless one before it: 5.6 builds its own full index.
+    for (const ix of indexes) if (isPartialIdentity(ix) || isPeriodlessPartialIdentity(ix) || isFromIndex(ix)) await edges.dropIndex(String(ix.name));
     for (const family of FORKING_FAMILIES) {
       await db.collection(spaceCollection(spaceId, family)).updateMany({ [RESOLVED_ELSEWHERE]: { $exists: true } }, { $unset: { [RESOLVED_ELSEWHERE]: '' } });
     }

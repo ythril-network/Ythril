@@ -34,7 +34,8 @@ import {
 import { mergePropertiesOrKeep, mergeTagsOrKeep } from '../merge-fields.js';
 import { type RecordFlags } from '../record-flag.js';
 import { edgeIdFor } from '../edge-id.js';
-import { normalisedPeriod, refusePeriodOutOfOrder } from '../edge-validity.js';
+import { normalisedPeriod, refusePeriodOutOfOrder, isOpenEnded, type EdgePeriod } from '../edge-validity.js';
+import { RequestRefusal } from '../../util/errors.js';
 import { storedEdgeKind, foldEdgeKinds, edgeEndpointKind, missingRefsRefusal } from '../entity-refs.js';
 import { resolveEdgeEndpointNames } from '../edge-endpoint-names.js';
 import type { EdgeDoc, SpaceMeta } from '../../config/types.js';
@@ -271,21 +272,28 @@ export function guardIn(meta: SpaceMeta | undefined, from: string, label: string
   return functionalIn(meta, label) && validationRefuses(meta) ? functionalSubjectKey(from, label) : undefined;
 }
 
+/** The guards that hold "at most one at a time" (Q-879): on an open-ended edge only, so a write that opens or closes the period restamps them. */
+export const CARDINALITY_GUARDS = [FUNCTIONAL_GUARD, INVERSE_FUNCTIONAL_GUARD, BOTH_ENDS_GUARD] as const;
+
 /**
  * Every write guard an edge is stored with, decided in ONE place: the functional guard (`guardIn`: a functional label in a space that refuses)
  * the symmetric one (`symmetricGuardOf`: a symmetric label, in every mode), the inverse-functional one (Q-773) and the both-ends one (Q-1067: a
  * label both symmetric and functional, in a space that refuses). An insert stamps the result, a relabel restamps it in the same write, and a
  * writer that keeps one guard and forgets another is the defect `every-edge-writer-says-what-it-does-with-the-functional-guard` holds.
+ * The period rides in (Q-879): the cardinality guards ({@link CARDINALITY_GUARDS}) only on an open-ended edge, the symmetric one keyed with the start.
  */
 export function guardsIn(meta: SpaceMeta | undefined, readings: LabelReadings, e: PairEdge): EdgeGuards {
-  const functional = guardIn(meta, e.from, e.label);
+  // Q-879: the cardinality guards ("at most one at a time") sit only on an OPEN-ended edge (no `validUntil`): two open-ended edges at one end always
+  // overlap, and a closed period is held by the planner's count of overlapping periods alone (`WRITE_GUARDS` keys nothing on a closed row).
+  const open = isOpenEnded(e);
+  const functional = open ? guardIn(meta, e.from, e.label) : undefined;
   const symmetric = symmetricGuardOf(readings, e);
   // Q-773: the object's key, by the functional guard's rule (an inverse-functional label in a space that refuses), in a field of its own.
   const rules = cardinalityIn(meta, readings, e.label);
-  const inverse = rules.inverseFunctional && validationRefuses(meta) ? inverseFunctionalObjectKey(e.to, e.label) : undefined;
+  const inverse = open && rules.inverseFunctional && validationRefuses(meta) ? inverseFunctionalObjectKey(e.to, e.label) : undefined;
   // Q-1067: a label both symmetric and functional holds one edge per END, so the guard holds both ends' keys and a writer at either end meets it:
   // by the functional guard's rule (a space that refuses) plus `symmetric`. Its value is the table's row, never spelled a second time here.
-  const bothEnds = rules.functional && rules.symmetric && validationRefuses(meta) ? WRITE_GUARDS[BOTH_ENDS_GUARD].keyOf({ from: e.from, to: e.to, label: e.label }) : undefined;
+  const bothEnds = open && rules.functional && rules.symmetric && validationRefuses(meta) ? WRITE_GUARDS[BOTH_ENDS_GUARD].keyOf({ from: e.from, to: e.to, label: e.label }) : undefined;
   return {
     ...(functional !== undefined ? { [FUNCTIONAL_GUARD]: functional } : {}),
     ...(symmetric !== undefined ? { [SYMMETRIC_GUARD]: symmetric } : {}),
@@ -303,9 +311,11 @@ export async function resolveEdgeEndsForWrite(
   spaceId: string, input: Pick<EdgeInput, 'from' | 'to' | 'label' | 'opts'>,
   /** The id of the stored edge this write replaces (a patch): never evidence against the write itself. */
   replacing?: string,
+  /** The period the write leaves the edge with (Q-879), the stored form: the counts take only the edges whose periods overlap it. */
+  period: EdgePeriod = {},
 ): Promise<ResolvedEdgeEnds> {
   const [ends] = await resolveEdgeEndsOfPage(spaceId, [{
-    from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind,
+    from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind, ...period,
   }], 'refuse', replacing);
   return ends!;
 }
@@ -354,7 +364,7 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
   };
   const kindOf = (kind: unknown): RefKind | undefined => (typeof kind === 'string' ? kind as RefKind : undefined);
   const readings = labelReadingsFor(readMetaForWrite(spaceId));
-  const judged: Array<{ at: number; fork: boolean; input: Pick<EdgeInput, 'from' | 'to' | 'label' | 'opts'>; rules: CardinalityRules; flipped: boolean }> = [];
+  const judged: Array<{ at: number; fork: boolean; input: Pick<EdgeInput, 'from' | 'to' | 'label' | 'opts'>; rules: CardinalityRules; flipped: boolean; period: EdgePeriod }> = [];
   const NONE: CardinalityRules = { functional: false, inverseFunctional: false, symmetric: false };
   edges.forEach((e, at) => {
     const { from, to, label } = e;
@@ -369,7 +379,11 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
     const declared = declaredEdge(readings, { from, to, label, opts: { ...(fromKind ? { fromKind } : {}), ...(toKind ? { toKind } : {}) } });
     if (!governed(declared.input.label)) return;
     const fork = typeof e.forkOf === 'string';
-    judged.push({ at, fork, rules: fork ? NONE : cardinalityIn(meta, readings, declared.input.label), input: declared.input, flipped: declared.normalisedFrom !== undefined });
+    // Q-879: the row's period as stored (a stored-form text, or open): the counts take only the edges whose periods overlap it.
+    const period: EdgePeriod = {
+      ...(typeof e.validFrom === 'string' ? { validFrom: e.validFrom } : {}), ...(typeof e.validUntil === 'string' ? { validUntil: e.validUntil } : {}),
+    };
+    judged.push({ at, fork, rules: fork ? NONE : cardinalityIn(meta, readings, declared.input.label), input: declared.input, flipped: declared.normalisedFrom !== undefined, period });
   });
   const out: ResolvedEdgeEnds[] = edges.map(() => ({}));
   if (judged.length === 0) return out;
@@ -392,7 +406,7 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
   const earlier = new Map<string, Triplet[]>();
   const listAt = (key: string): Triplet[] => earlier.get(key) ?? [];
   let n = 0;
-  for (const { at, fork, input, rules, flipped } of judged) {
+  for (const { at, fork, input, rules, flipped, period } of judged) {
     const S = `S${functionalSubjectKey(input.from, input.label)}`;
     const O = `O${inverseFunctionalObjectKey(input.to, input.label)}`;
     // The earlier edges at the subject's and the object's own ends, and, for a symmetric functional label, at the other end of each too.
@@ -401,11 +415,11 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
       ...counted.objects.slice(1).flatMap(id => listAt(`O${inverseFunctionalObjectKey(id, input.label)}`)),
       ...counted.subjects.slice(1).flatMap(id => listAt(`S${functionalSubjectKey(id, input.label)}`))];
     // A fork row is judged with no meta for identity (it is no class member); every other identity edge beside the page's earlier ones.
-    const ends = resolvedEnds(view, input, rules, fork ? undefined : meta, { sameBody: before, forkEnds, identityBody: earlierIdentity });
+    const ends = resolvedEnds(view, input, rules, fork ? undefined : meta, { sameBody: before, forkEnds, identityBody: earlierIdentity, period });
     if (!fork && identityLabelIn(meta, input.label)) earlierIdentity.push({ from: input.from, to: input.to, label: input.label });
     out[at] = endTypesAsDeclared(ends, flipped);
     if (rules.functional || rules.inverseFunctional) {
-      const triplet: Triplet = { from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind };
+      const triplet: Triplet = { from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind, ...period };
       for (const key of [S, O]) { const list = earlier.get(key); if (list) list.push(triplet); else earlier.set(key, [triplet]); }
     }
     if (++n % ENDS_YIELD_EVERY === 0) await yieldToEventLoop();
@@ -430,11 +444,12 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
  *   `functional` label can be written once and never touched again.
  */
 /** What `resolvedEnds` judges beside the edge: the subject, the same-body edges the counts exclude, how a fork row reads, the earlier identity edges. */
-interface ResolvedEndsOptions { subject?: EdgeSubject; sameBody?: readonly Triplet[]; forkEnds?: ForkRows; identityBody?: readonly Triplet[] }
+/** `period`: the period the edge is LEFT with (Q-879), the stored form; the counts take only the edges whose periods overlap it. Absent: open both ends. */
+interface ResolvedEndsOptions { subject?: EdgeSubject; sameBody?: readonly Triplet[]; forkEnds?: ForkRows; identityBody?: readonly Triplet[]; period?: EdgePeriod }
 
 function resolvedEnds(
   view: ReadSet, input: Pick<EdgeInput, 'from' | 'to' | 'label' | 'opts'>, rules: CardinalityRules, meta: SpaceMeta | undefined,
-  { subject, sameBody = [], forkEnds = 'refuse', identityBody = sameBody }: ResolvedEndsOptions = {},
+  { subject, sameBody = [], forkEnds = 'refuse', identityBody = sameBody, period = {} }: ResolvedEndsOptions = {},
 ): ResolvedEdgeEnds {
   const out: ResolvedEdgeEnds = {};
   // The subject's type is the type its record will HAVE, so it is never read back from the store (which holds the old one).
@@ -452,7 +467,10 @@ function resolvedEnds(
     if (t !== undefined) out.toType = t;
   }
   // The counts at the subject and the object (Q-773), and at both ends for a symmetric functional label (B-773-4): the one helper's.
-  const edge = { from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind };
+  const edge = {
+    from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind,
+    ...(period.validFrom !== undefined ? { validFrom: period.validFrom } : {}), ...(period.validUntil !== undefined ? { validUntil: period.validUntil } : {}),
+  };
   // Q-774: an identity edge (RDF on) against the identity edges and types held, the body's earlier identity edges included.
   // The subject is judged by the type its record will have (`typeOf`), as its `endpoints` rule is, never by the stored one or by none.
   const identity = view.identityOf(edge, meta, identityBody, id => (id === subject?.id ? subject.type : undefined));
@@ -542,7 +560,6 @@ export function edgeRefusal(
    * validation and only on an INSERT.
    */
   const withDefaults = existing ? properties : applyPropertyDefaults(write.meta?.typeSchemas?.edge?.[label], properties);
-  const ends = resolvedEnds(view, input, cardinalityIn(write.meta, readings, label), write.meta, { subject, sameBody: passed });
   // The removals, after the merge: what the edge is LEFT with, and what the converge sets and unsets (`foldRemovals`).
   const folded = foldRemovals('edge', existing, existing ? {
     ...(input.tags !== undefined ? { tags: mergeTagsOrKeep(existing.tags, input.tags) } : {}),
@@ -555,6 +572,14 @@ export function edgeRefusal(
   // Q-877: the period the edge is LEFT with (a stated bound over the stored other one, a removal applied) holds for some instant, or nothing is written.
   const leftPeriod = (existing ? folded.left : input) as { validFrom?: string; validUntil?: string };
   refusePeriodOutOfOrder(leftPeriod.validFrom, leftPeriod.validUntil, asWritten);
+  // Q-879: the start of the period is part of the edge's identity, and a write that lands on a stored edge found it BY that start, so it cannot take
+  // the start away: that is a move onto another identity, which `update_edge` makes (a re-key).
+  if (existing && existing.validFrom !== undefined && leftPeriod.validFrom === undefined) {
+    throw new RequestRefusal('`validFrom` cannot be removed by writing the edge again: the start of its period is part of its identity (two periods '
+      + 'of one relationship are two edges). Remove or change it with `update_edge` (PATCH), which moves the edge onto the identity it leaves.');
+  }
+  // The counts at the subject and the object read the period the edge is LEFT with (Q-879): only edges whose periods overlap it count.
+  const ends = resolvedEnds(view, input, cardinalityIn(write.meta, readings, label), write.meta, { subject, sameBody: passed, period: leftPeriod });
   // A removal is judged on the edge it leaves, as a PATCH is; every other write on the merge of what it states over what is stored. An edge with
   // an era (Q-1002) is judged as the planner writes it, its owed units included, against the edge as it means.
   const owedAfter = before !== null && before !== existing ? owedPropertiesOf(existing!, before, folded, namedByPatch(input.properties, input.deleteFields)) : null;
@@ -689,6 +714,18 @@ export async function planEdge(spaceId: string, sent: EdgeInput, view: ReadSet, 
     const $unset: Record<string, unknown> = { ...folded.unset, ...derived.unset, ...stampUnsetOf(stamp) };
     // Correcting a kind back to `entity` must UNSET it (`foldEdgeKinds`).
     foldEdgeKinds({ fromKind: opts?.fromKind, toKind: opts?.toKind }, $set, $unset);
+    // Q-879: a converge that closes the period drops the cardinality guards (a closed period is held by the count alone), one that reopens it
+    // stamps them; one that leaves the end as it was leaves the guards as they are (`guardsIn` decides, the one place).
+    const leftEnd = (folded.left as EdgePeriod).validUntil;
+    if ((existing.validUntil === undefined) !== (leftEnd === undefined)) {
+      const restamped = guardsIn(write.meta, labelReadingsFor(write), {
+        from: existing.from, to: existing.to, label: existing.label, fromKind: existing.fromKind, toKind: existing.toKind,
+        validFrom: existing.validFrom, validUntil: leftEnd,
+      });
+      for (const field of CARDINALITY_GUARDS) {
+        if (restamped[field] !== undefined) $set[field] = restamped[field]; else $unset[field] = '';
+      }
+    }
     applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
       { collection: 'edge', existing: existing as unknown as Record<string, unknown> }); // F10
     // The converted quantities (Q-992) of the edge this converge leaves, from the pair the stamp came from.
@@ -719,9 +756,10 @@ export async function planEdge(spaceId: string, sent: EdgeInput, view: ReadSet, 
    * REFUSES — a `warn` or `off` space lets a second edge through, and a marker would turn that into a duplicate-key error
    * nobody can explain. "Refuses" is `validationRefuses`, the predicate `applyValidation` asks, never a spelling of its own.
    */
-  const guards = guardsIn(write.meta, labelReadingsFor(write), { from, to, label, fromKind, toKind });
+  // The period rides in (Q-879): a closed one carries no cardinality guard, and the start is part of the pair's key and of the id.
+  const guards = guardsIn(write.meta, labelReadingsFor(write), { from, to, label, fromKind, toKind, validFrom, validUntil });
   const doc: EdgeDoc = {
-    _id: edgeIdFor(from, to, label, opts?.fromKind, opts?.toKind),
+    _id: edgeIdFor(from, to, label, opts?.fromKind, opts?.toKind, validFrom),
     spaceId, from, to,
     // Normalised: an entity end is stored as ABSENT, the one representation the triplet lookup matches.
     ...(fromKind ? { fromKind } : {}),

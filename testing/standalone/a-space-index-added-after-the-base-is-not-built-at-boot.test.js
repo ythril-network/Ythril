@@ -56,7 +56,7 @@ describe('a space index added after the base is not built at boot', () => {
   it('the base suite\'s pinned ids were read: a floor, so a moved fixture is a red, never an empty set', () => {
     const pinned = pinnedByBaseSuite();
     assert.ok(pinned.size >= 50, `only ${pinned.size} pinned ids were read from the base suite`);
-    assert.ok(pinned.has('edges:type_1') && pinned.has('edges:edge_identity'), 'the base suite\'s fixture was not read');
+    assert.ok(pinned.has('edges:type_1') && pinned.has('edges:edge_identity_period'), 'the base suite\'s fixture was not read');
   });
 
   it('every reason in the map is a sentence, and names a declared index', async () => {

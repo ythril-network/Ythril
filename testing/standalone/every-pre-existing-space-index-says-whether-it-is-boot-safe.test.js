@@ -69,7 +69,8 @@ const AT_BASE = Object.freeze({
  */
 const DECLARED_CHANGES = Object.freeze({
   replaced: [{
-    was: 'edges:from_1_to_1_label_1_fromKind_1_toKind_1', now: 'edges:edge_identity', bootSafe: false, policy: 'throw',
+    // Q-879: the partial index carries the start of the period too (two periods of one relationship are two edges), under its own name, swapped in by the same owed job.
+    was: 'edges:from_1_to_1_label_1_fromKind_1_toKind_1', now: 'edges:edge_identity_period', bootSafe: false, policy: 'throw',
     partialFilterExpression: { forkOf: null }, unique: true,
   }],
   added: [

@@ -862,9 +862,10 @@ async function resolveOrphan(
     if (done.matchedCount === 0) throw new ForkRefusal(409, `${word} fork '${peerText(fork._id)}' changed since it was listed; list again`);
   } else {
     if (!(await edgeIdentityAdmitsForks(spaceId))) throw new EdgeIdentityBuilding(spaceId);
-    const e = fork as unknown as Record<string, unknown> & { from: string; to: string; label: string; fromKind?: string; toKind?: string };
-    keptId = edgeIdFor(e.from, e.to, e.label, e.fromKind as never, e.toKind as never);
-    const held = await coll.findOne(asFilter<{ _id: string }>({ $or: [{ _id: keptId }, { from: e.from, to: e.to, label: e.label, fromKind: e.fromKind ?? null, toKind: e.toKind ?? null, forkOf: null }] }), { projection: { _id: 1 } });
+    const e = fork as unknown as Record<string, unknown> & { from: string; to: string; label: string; fromKind?: string; toKind?: string; validFrom?: string };
+    // The start of the period is part of the identity (Q-879), in the id and in the read of its holder alike.
+    keptId = edgeIdFor(e.from, e.to, e.label, e.fromKind as never, e.toKind as never, e.validFrom);
+    const held = await coll.findOne(asFilter<{ _id: string }>({ $or: [{ _id: keptId }, { from: e.from, to: e.to, label: e.label, fromKind: e.fromKind ?? null, toKind: e.toKind ?? null, validFrom: e.validFrom ?? null, forkOf: null }] }), { projection: { _id: 1 } });
     if (held) throw new ForkRefusal(409, `an edge already holds the identity of edge fork '${peerText(fork._id)}' (${peerText(held._id)}); delete the fork instead`);
     await inHeldTransaction(spaceId, 'fork.resolve.orphan', async (session) => {
       if ((await coll.countDocuments(asFilter<{ _id: string }>({ _id: fork._id, seq: fork.seq }), { session, limit: 1 })) === 0) {

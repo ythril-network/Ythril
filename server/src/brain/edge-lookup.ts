@@ -60,7 +60,8 @@ export async function findEdgeByTriplet(
  * asks "is this relationship already stored" uses, so none can look under one spelling only.
  */
 export async function findSpelledEdge(
-  spaceId: string, readings: LabelReadings, t: { from: string; to: string; label: string; fromKind?: RefKind | undefined; toKind?: RefKind | undefined },
+  spaceId: string, readings: LabelReadings,
+  t: { from: string; to: string; label: string; fromKind?: RefKind | undefined; toKind?: RefKind | undefined; validFrom?: string | undefined },
   exceptId?: string,
 ): Promise<EdgeDoc | null> {
   const clauses = spellingsOf(readings, t).map(s => tripletClause({ ...s, fromKind: s.fromKind, toKind: s.toKind } as Parameters<typeof tripletClause>[0]));
@@ -78,12 +79,14 @@ export async function findSpelledEdge(
  * `forkOf: null` (`CHOSEN_VERSION_ROWS`), which is also the predicate of the partial identity index that serves this read.
  */
 export function tripletClause(
-  t: { from: string; to: string; label: string; fromKind?: RefKind; toKind?: RefKind },
+  t: { from: string; to: string; label: string; fromKind?: RefKind; toKind?: RefKind; validFrom?: string | undefined },
 ): Record<string, unknown> {
   return {
     from: t.from, to: t.to, label: t.label,
     fromKind: storedEdgeKind(t.fromKind) ?? null,
     toKind: storedEdgeKind(t.toKind) ?? null,
+    // The start of the period is part of the identity (Q-879), `null` for an edge with none for the reason the kinds are: `undefined` is no constraint.
+    validFrom: t.validFrom ?? null,
     ...CHOSEN_VERSION_ROWS,
   };
 }

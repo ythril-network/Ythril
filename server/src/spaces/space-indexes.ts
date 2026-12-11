@@ -277,6 +277,10 @@ export const SPACE_INDEXES: readonly SpaceIndex[] = Object.freeze([
    * existing collection: an entity endpoint stores nothing (`storedEdgeKind`), Mongo indexes a missing field as null, and every
    * edge written before M-1 keys as `(from, to, label, null, null)`, exactly what a new ordinary edge keys as. `initSpace` drops
    * the three-field index it replaced first (`dropSupersededEdgeIdentityIndex`), or that one would keep refusing the rows this allows.
+   *
+   * `validFrom` joined the key in Q-879 (two periods of one relationship are two edges, D-84), under the new name `edge_identity_period`: an edge
+   * with no period indexes it as null, so every stored edge keys as it did. The periodless partial index (`edge_identity`) is swapped out by the
+   * same owed job, which drops it once this one is confirmed (`dropFullEdgeIdentity`).
    */
   EDGE_FROM_ENTRY,
   { part: 'edges', keys: EDGE_IDENTITY_INDEX.keys, options: { ...EDGE_IDENTITY_INDEX.options }, policy: 'throw', bootSafe: false, builder: 'edge-identity' },

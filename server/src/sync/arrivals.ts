@@ -389,8 +389,8 @@ function guardCarry(doc: Doc, field: string): unknown {
   if (!subject) return '$$REMOVE';
   const same: unknown[] = [];
   for (const f of subject) {
-    if (f === 'fromKind' || f === 'toKind') {
-      // An absent kind is null on both sides.
+    if (f === 'fromKind' || f === 'toKind' || f === 'validFrom' || f === 'validUntil') {
+      // An absent kind, or an open bound of the period (Q-879), is null on both sides.
       same.push({ $eq: [{ $ifNull: [`$${f}`, null] }, { $literal: doc[f] ?? null }] });
     } else {
       if (typeof doc[f] !== 'string') return '$$REMOVE';

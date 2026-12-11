@@ -54,6 +54,9 @@ export interface RelabelTarget {
   label: string;
   fromKind?: RefKind | undefined;
   toKind?: RefKind | undefined;
+  /** The period the row is left with (Q-879): the start is part of the identity it moves onto, the end decides the cardinality guards. */
+  validFrom?: string | undefined;
+  validUntil?: string | undefined;
   /** The label readings the target was declared under: what `findSpelledEdge` names the relationship's other spellings by. */
   readings: LabelReadings;
 }
@@ -70,7 +73,7 @@ export interface RelabelTarget {
  */
 export async function declareRelabel(
   spaceId: string, meta: SpaceMeta | undefined, readings: LabelReadings, existingId: string, restamped: boolean,
-  declared: { from: string; to: string; label: string; fromKind?: RefKind | undefined; toKind?: RefKind | undefined },
+  declared: { from: string; to: string; label: string; fromKind?: RefKind | undefined; toKind?: RefKind | undefined; validFrom?: string | undefined; validUntil?: string | undefined },
 ): Promise<{ target: RelabelTarget; guards: EdgeGuards }> {
   const guards: EdgeGuards = restamped ? guardsIn(meta, readings, declared) : {};
   const target: RelabelTarget = { id: existingId, ...declared, readings };

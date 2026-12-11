@@ -11,7 +11,7 @@
  * - **Parts are length-prefixed** so the encoding is injective: a label is operator text and may contain any
  *   separator, and `('a|b','c','d')` must not collide with `('a','b|c','d')`.
  * - **An edge whose identity changes is re-keyed.** `_id` is immutable, and `merge.ts` (relinking an endpoint)
- *   and `updateEdgeById` (a new label) both change the identity; both call `rekeyEdge` (`edge-rekey.ts`), which
+ *   and `updateEdgeById` (a new label, or a new start of the period: Q-879) both change the identity; both call `rekeyEdge` (`edge-rekey.ts`), which
  *   tombstones the old id and takes the insert seq AFTER the tombstone's so a peer is never left with neither.
  * - **Except an edge this instance did not author**: a peer applies only its issuer's own tombstones, so the
  *   delete would be dropped while the insert propagates. `rekeyEdge` declines and the caller relinks in place.
@@ -47,6 +47,12 @@ const EDGE_NAMESPACE = '8fdb66f3-a72f-574e-91a9-55e2a04e19a7';
  * peers derive from three arguments, so the entity-to-entity key must stay BYTE-IDENTICAL or mid-upgrade
  * networks split every ordinary edge. `an-edge-id-includes-its-endpoint-kinds.test.js` pins it to hardcoded
  * ids. Other kind combinations had no older peer, so they are free to derive something new.
+ *
+ * **The start of the edge's period (`validFrom`) is part of the identity too, appended after the kinds and only when it is set** (Q-879,
+ * owner decision D-84: two periods of one relationship are two edges). It is the stored form (`edge-validity.ts`, a fixed-width UTC
+ * instant), so one start written two ways derives one id. An edge with no start keeps its id byte for byte, for the reason the kinds are
+ * appended only when not `entity`: every stored edge and every older peer derives without one. A start of four parts and a kind pair of
+ * five never meet, because every part is length-prefixed. `an-edge-period-start-joins-its-identity.test.js` pins both ids.
  */
 export function edgeIdFor(
   from: string,
@@ -54,13 +60,15 @@ export function edgeIdFor(
   label: string,
   fromKind?: string,
   toKind?: string,
+  validFrom?: string,
 ): string {
   // The SHARED coalescer, not a local `?? 'entity'`: if the default ever changes, a local copy would derive an
   // id that disagrees with the kind stored beside it.
   const fk = edgeEndpointKind(fromKind as RefKind | undefined);
   const tk = edgeEndpointKind(toKind as RefKind | undefined);
   const kinds = fk === 'entity' && tk === 'entity' ? '' : `${idPart(fk)}${idPart(tk)}`;
-  return uuidv5(`${idPart(from)}${idPart(to)}${idPart(label)}${kinds}`, EDGE_NAMESPACE);
+  const start = validFrom === undefined ? '' : idPart(validFrom);
+  return uuidv5(`${idPart(from)}${idPart(to)}${idPart(label)}${kinds}${start}`, EDGE_NAMESPACE);
 }
 
 /**

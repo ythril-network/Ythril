@@ -50,7 +50,8 @@ const skip = await mongoSkipReason();
 
 const SUITE = 'restoreindexes';
 const T = { timeout: 90_000 };
-const IDENTITY_KEYS = { from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 };
+// The edge identity with the start of its period (Q-879).
+const IDENTITY_KEYS = { from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, validFrom: 1 };
 
 let door, mods;
 const facts = (space, ns) => ns.map(n => ({ _id: `${space}-${n}`, spaceId: space, fact: `${space} ${n}`, tags: [], seq: n }));

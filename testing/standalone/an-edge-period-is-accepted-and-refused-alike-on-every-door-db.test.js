@@ -34,6 +34,15 @@ const FORMS = [
 ];
 const label = () => uniq('works_at').replace(/\s+/g, '_');
 const edgeById = (id) => door.mongo.col(`${S}_edges`).findOne({ _id: id });
+/**
+ * Q-879: the start of an edge's period is part of its identity, so `update_edge` changing or removing it moves the edge onto another id (a
+ * re-key). The seeded edge is followed by its ends and label, which no other edge of the case shares: `now()` is the row, `id()` its current id.
+ */
+const following = async (seededId) => {
+  const { from, to, label: l } = await edgeById(seededId);
+  const now = () => door.mongo.col(`${S}_edges`).findOne({ from, to, label: l });
+  return { now, id: async () => (await now())?._id ?? seededId };
+};
 const edgeByLabel = (l) => door.mongo.col(`${S}_edges`).findOne({ label: l });
 const create = async (body) => ({
   rest: { method: 'POST', url: `/api/brain/spaces/${S}/edges`, body: JSON.stringify(body) },
@@ -106,10 +115,11 @@ describe('an edge period is accepted and refused alike on every door (Q-877)', {
       const first = await ask(which, await create({ ...e, validFrom: '2022' }));
       if (first.refused) { failures.push(`${which}: the first write was refused: ${first.text.slice(0, 200)}`); continue; }
       const was = await snapshot();
-      const p = refusalProblem(which, await ask(which, await create({ ...e, validUntil: '2021' })), ['validFrom', 'validUntil']);
+      // Q-879: the start is part of the identity, so a write that lands on the stored edge restates it.
+      const p = refusalProblem(which, await ask(which, await create({ ...e, validFrom: '2022', validUntil: '2021' })), ['validFrom', 'validUntil']);
       if (p) failures.push(`converge ${p}`);
       if (await snapshot() !== was) failures.push(`${which}: a refused converge changed the store`);
-      const ok = await ask(which, await create({ ...e, validUntil: '2023' }));
+      const ok = await ask(which, await create({ ...e, validFrom: '2022', validUntil: '2023' }));
       if (ok.refused) { failures.push(`${which}: a converge closing the period was refused: ${ok.text.slice(0, 200)}`); continue; }
       const stored = await edgeByLabel(e.label);
       if (stored?.validFrom !== '2022-01-01T00:00:00.000Z' || stored?.validUntil !== '2024-01-01T00:00:00.000Z') {
@@ -122,28 +132,28 @@ describe('an edge period is accepted and refused alike on every door (Q-877)', {
   it('update: sets each bound normalised, refuses one that inverts the stored period naming both, and clears either with deleteFields, on every door', async () => {
     const failures = [];
     for (const which of DOORS) {
-      const id = await seed('edge');
-      const set = await ask(which, patch(id, { validFrom: '2021-03', validUntil: '2023' }));
+      const edge = await following(await seed('edge'));
+      const set = await ask(which, patch(await edge.id(), { validFrom: '2021-03', validUntil: '2023' }));
       if (set.refused) { failures.push(`${which}: setting the period was refused: ${set.text.slice(0, 200)}`); continue; }
-      let stored = await edgeById(id);
+      let stored = await edge.now();
       if (stored?.validFrom !== '2021-03-01T00:00:00.000Z' || stored?.validUntil !== '2024-01-01T00:00:00.000Z') {
         failures.push(`${which}: the patched period is ${fmt([stored?.validFrom, stored?.validUntil])}`);
       }
       const was = await snapshot();
-      const p = refusalProblem(which, await ask(which, patch(id, { validUntil: '2020' })), ['validFrom', 'validUntil']);
+      const p = refusalProblem(which, await ask(which, patch(await edge.id(), { validUntil: '2020' })), ['validFrom', 'validUntil']);
       if (p) failures.push(`inverting ${p}`);
-      const bad = refusalProblem(which, await ask(which, patch(id, { validFrom: 'soon' })), ['validFrom']);
+      const bad = refusalProblem(which, await ask(which, patch(await edge.id(), { validFrom: 'soon' })), ['validFrom']);
       if (bad) failures.push(`unparseable ${bad}`);
       if (await snapshot() !== was) failures.push(`${which}: a refused patch changed the store`);
-      const cleared = await ask(which, patch(id, { deleteFields: ['validFrom'] }));
+      const cleared = await ask(which, patch(await edge.id(), { deleteFields: ['validFrom'] }));
       if (cleared.refused) { failures.push(`${which}: clearing validFrom was refused: ${cleared.text.slice(0, 200)}`); continue; }
-      stored = await edgeById(id);
+      stored = await edge.now();
       if (!stored || 'validFrom' in stored || stored.validUntil !== '2024-01-01T00:00:00.000Z') {
         failures.push(`${which}: after clearing validFrom the edge holds ${fmt([stored?.validFrom, stored?.validUntil])}`);
       }
-      const both = await ask(which, patch(id, { deleteFields: ['validUntil'] }));
+      const both = await ask(which, patch(await edge.id(), { deleteFields: ['validUntil'] }));
       if (both.refused) { failures.push(`${which}: clearing validUntil was refused: ${both.text.slice(0, 200)}`); continue; }
-      stored = await edgeById(id);
+      stored = await edge.now();
       if (!stored || 'validUntil' in stored) failures.push(`${which}: validUntil survived its deleteFields: ${fmt(stored?.validUntil)}`);
     }
     assert.deepEqual(failures, [], 'update_edge and PATCH set, refuse and clear an edge period alike');
@@ -152,12 +162,12 @@ describe('an edge period is accepted and refused alike on every door (Q-877)', {
   it('update: a bound sent and removed in one request is removed, the deletion winning as it does for every field, on every door', async () => {
     const failures = [];
     for (const which of DOORS) {
-      const id = await seed('edge');
-      const set = await ask(which, patch(id, { validFrom: '2021', validUntil: '2023' }));
+      const edge = await following(await seed('edge'));
+      const set = await ask(which, patch(await edge.id(), { validFrom: '2021', validUntil: '2023' }));
       if (set.refused) { failures.push(`${which}: setting the period was refused: ${set.text.slice(0, 200)}`); continue; }
-      const both = await ask(which, patch(id, { validFrom: '2022', deleteFields: ['validFrom'] }));
+      const both = await ask(which, patch(await edge.id(), { validFrom: '2022', deleteFields: ['validFrom'] }));
       if (both.refused) { failures.push(`${which}: a bound sent and removed was refused: ${both.text.slice(0, 200)}`); continue; }
-      const stored = await edgeById(id);
+      const stored = await edge.now();
       if (!stored || 'validFrom' in stored || stored.validUntil !== '2024-01-01T00:00:00.000Z') {
         failures.push(`${which}: after sending and removing validFrom the edge holds ${fmt([stored?.validFrom, stored?.validUntil])}`);
       }
@@ -255,12 +265,12 @@ describe('an edge period is accepted and refused alike on every door (Q-877)', {
       const e = { ...(await ends()), label: label() };
       const first = await ask(which, await create({ ...e, validFrom: '2022' }));
       if (first.refused) { failures.push(`${which}: the first write was refused: ${first.text.slice(0, 200)}`); continue; }
-      failures.push(quotes(which, await ask(which, await create({ ...e, validUntil: '2021' })), ['2021'], 'converge'));
-      const id = await seed('edge');
-      const set = await ask(which, patch(id, { validFrom: '2022' }));
+      failures.push(quotes(which, await ask(which, await create({ ...e, validFrom: '2022', validUntil: '2021' })), ['2021'], 'converge'));
+      const edge = await following(await seed('edge'));
+      const set = await ask(which, patch(await edge.id(), { validFrom: '2022' }));
       if (set.refused) { failures.push(`${which}: setting validFrom was refused: ${set.text.slice(0, 200)}`); continue; }
-      failures.push(quotes(which, await ask(which, patch(id, { validUntil: '2021' })), ['2021'], 'update'));
-      failures.push(quotes(which, await ask(which, patch(id, { validFrom: '2030', validUntil: '2029' })), ['2030', '2029'], 'update both'));
+      failures.push(quotes(which, await ask(which, patch(await edge.id(), { validUntil: '2021' })), ['2021'], 'update'));
+      failures.push(quotes(which, await ask(which, patch(await edge.id(), { validFrom: '2030', validUntil: '2029' })), ['2030', '2029'], 'update both'));
     }
     assert.deepEqual(failures.filter(Boolean), [], 'every writer refuses a reversed period quoting what the caller sent');
   });

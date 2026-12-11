@@ -41,7 +41,8 @@ export type RaceCounter = 'functional' | 'inverse-functional';
 
 /** One write guard: the row fields its value is a function of, that value, and the counter of the races lost on it (none for a guard not counted). */
 export interface WriteGuard {
-  readonly subjectFields: readonly ('from' | 'to' | 'label' | 'fromKind' | 'toKind')[];
+  /** The row fields the value is a function of. `fromKind`, `toKind`, `validFrom` and `validUntil` read absent as `null`; the others must be strings. */
+  readonly subjectFields: readonly ('from' | 'to' | 'label' | 'fromKind' | 'toKind' | 'validFrom' | 'validUntil')[];
   keyOf(row: GuardedRow): GuardValue | undefined;
   readonly raceLost?: RaceCounter;
 }
@@ -67,26 +68,34 @@ export function sameGuard(a: unknown, b: unknown): boolean {
   return a.every((k, i) => k === b[i]);
 }
 
+/**
+ * Is the row's period open at its end (Q-879)? A cardinality guard ("at most one at a time") sits only on an open-ended edge: two open-ended edges at
+ * one subject always overlap, and a closed period is held by the write-time count of overlapping periods, never by a unique slot, which would refuse
+ * a second job after the first ended. So the cardinality guards key nothing on a closed row: one found there is a phantom, and the heal clears it.
+ */
+const openEnded = (row: GuardedRow): boolean => row['validUntil'] === undefined || row['validUntil'] === null;
+
 export const WRITE_GUARDS: Readonly<Record<GuardField, WriteGuard>> = {
   [FUNCTIONAL_GUARD]: {
-    subjectFields: ['from', 'label'],
-    keyOf: (row) => (text(row.from) && text(row.label) ? functionalSubjectKey(row.from, row.label) : undefined),
+    subjectFields: ['from', 'label', 'validUntil'],
+    keyOf: (row) => (text(row.from) && text(row.label) && openEnded(row) ? functionalSubjectKey(row.from, row.label) : undefined),
     raceLost: 'functional',
   },
   [SYMMETRIC_GUARD]: {
-    subjectFields: ['from', 'to', 'label', 'fromKind', 'toKind'],
+    subjectFields: ['from', 'to', 'label', 'fromKind', 'toKind', 'validFrom'],
     keyOf: (row) => (text(row.from) && text(row.to) && text(row.label)
-      ? symmetricPairKey({ from: row.from, to: row.to, label: row.label, fromKind: kindOf(row.fromKind), toKind: kindOf(row.toKind) }) : undefined),
+      ? symmetricPairKey({ from: row.from, to: row.to, label: row.label, fromKind: kindOf(row.fromKind), toKind: kindOf(row.toKind), validFrom: kindOf(row['validFrom']) })
+      : undefined),
   },
   [INVERSE_FUNCTIONAL_GUARD]: {
-    subjectFields: ['to', 'label'],
-    keyOf: (row) => (text(row.to) && text(row.label) ? functionalSubjectKey(row.to, row.label) : undefined),
+    subjectFields: ['to', 'label', 'validUntil'],
+    keyOf: (row) => (text(row.to) && text(row.label) && openEnded(row) ? functionalSubjectKey(row.to, row.label) : undefined),
     raceLost: 'inverse-functional',
   },
   [BOTH_ENDS_GUARD]: {
-    subjectFields: ['from', 'to', 'label'],
+    subjectFields: ['from', 'to', 'label', 'validUntil'],
     // Sorted, so both directions of one pair hold one value; de-duplicated, so a self-loop holds its one end's key once.
-    keyOf: (row) => (text(row.from) && text(row.to) && text(row.label)
+    keyOf: (row) => (text(row.from) && text(row.to) && text(row.label) && openEnded(row)
       ? [...new Set([functionalSubjectKey(row.from, row.label), functionalSubjectKey(row.to, row.label)])].sort() : undefined),
     raceLost: 'functional',
   },

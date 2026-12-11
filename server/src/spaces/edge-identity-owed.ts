@@ -25,7 +25,7 @@ import { declareStep } from '../util/housekeeping-signals.js';
 import { log, peerText } from '../util/log.js';
 import { edgeIdentityBuildingSpaces } from '../metrics/registry.js';
 import { configuredSpaces } from './space-lookup.js';
-import { edgeIdentityState } from './edge-identity-index.js';
+import { edgeIdentityState, edgeIdentitySwapOwed } from './edge-identity-index.js';
 import { swapEdgeIdentity } from './space-indexes.js';
 
 /** How often the job looks: a swap that failed is retried this often. */
@@ -40,8 +40,8 @@ const BUILD_STEP = declareStep('Edge identity');
  */
 export async function runEdgeIdentityOwedTick(): Promise<void> {
   const walk = await walkSpaces(CHECK_STEP, configuredSpaces(), async (space) => {
-    const state = await edgeIdentityState(space.id);
-    return !(state.partial && !state.full);
+    // Owed while the full index or the periodless partial one stands (Q-879: the identity carries the start of the period now).
+    return edgeIdentitySwapOwed(await edgeIdentityState(space.id));
   }, { when: 'next tick' });
   const owed = walk.outcomes.filter(o => o.status === 'ok' && o.value === true).map(o => o.spaceId);
   edgeIdentityBuildingSpaces.set(owed.length);

@@ -72,8 +72,13 @@ describe('two periods of one relationship are two edges (Q-879)', { skip }, () =
   });
   after(async () => { await door?.close(); });
 
-  const write = (space, from, to, period = {}) => edges.upsertEdge(space, from, to, WORKS_AT, undefined, undefined, undefined, undefined, undefined,
-    undefined, undefined, period);
+  /** The ends as entities the space holds: a space refuses an edge to a record that does not exist (strictLinkage). */
+  const ensure = (space, ...ids) => Promise.all(ids.map(e => door.coll(space, 'entities').updateOne({ _id: e },
+    { $setOnInsert: { _id: e, spaceId: space, name: e, type: 'person', tags: [], properties: {}, seq: 1, createdAt: Y(2026), updatedAt: Y(2026) } }, { upsert: true })));
+  const write = async (space, from, to, period = {}) => {
+    await ensure(space, from, to);
+    return edges.upsertEdge(space, from, to, WORKS_AT, undefined, undefined, undefined, undefined, undefined, undefined, undefined, period);
+  };
   const stored = (space, edgeId) => door.coll(space, 'edges').findOne({ _id: edgeId });
   const at = (space, from) => door.coll(space, 'edges').find({ from, label: WORKS_AT }).toArray();
 
@@ -135,6 +140,7 @@ describe('two periods of one relationship are two edges (Q-879)', { skip }, () =
     assert.equal(await stored(PLAIN, newId), null);
 
     const bob = id('bob');
+    await ensure(PLAIN, bob, 'acme');
     const peerId = edgeIdFor(bob, 'acme', WORKS_AT, undefined, undefined, Y(2020));
     await door.coll(PLAIN, 'edges').insertOne({ _id: peerId, spaceId: PLAIN, from: bob, to: 'acme', label: WORKS_AT, tags: [], validFrom: Y(2020),
       author: PEER_AUTHOR, seq: 1, createdAt: Y(2026), updatedAt: Y(2026) });

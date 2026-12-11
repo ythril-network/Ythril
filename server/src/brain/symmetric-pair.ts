@@ -21,17 +21,28 @@ import type { RefKind } from '../config/types-knowledge.js';
 import { idPart } from '../util/derived-id.js';
 import { storedEdgeKind } from './entity-refs.js';
 
-/** An edge as this key reads it. The kinds are absent for an entity end. */
-export interface PairEdge { from: string; to: string; label: string; fromKind?: RefKind | string | undefined; toKind?: RefKind | string | undefined }
+/**
+ * An edge as this key reads it. The kinds are absent for an entity end; the period's bounds are absent when open (Q-879). The start is part of the
+ * pair's key, as of the edge's identity; the end is read by the cardinality guards (`guardsIn`), never by this key.
+ */
+export interface PairEdge {
+  from: string; to: string; label: string; fromKind?: RefKind | string | undefined; toKind?: RefKind | string | undefined;
+  validFrom?: string | undefined; validUntil?: string | undefined;
+}
 
-/** The key of the unordered pair of ends and the label: the same for an edge and its reverse, different for any other relationship. */
+/**
+ * The key of the unordered pair of ends and the label: the same for an edge and its reverse, different for any other relationship. The start of
+ * the period is appended when set (Q-879): `Ann marriedTo Bob` from 2000 and again from 2010 are two edges, as their ids are, and must not collide
+ * here; an edge with no start keys as it always did.
+ */
 export function symmetricPairKey(e: PairEdge): string {
   for (const part of [e.from, e.to, e.label]) {
     if (typeof part !== 'string') throw new TypeError(`symmetricPairKey: expected a string, got ${part === null ? 'null' : typeof part}`);
   }
   const end = (id: string, kind: PairEdge['fromKind']): string => `${storedEdgeKind(kind as RefKind | undefined) ?? 'entity'}\u0001${id}`;
   const [a, b] = [end(e.from, e.fromKind), end(e.to, e.toKind)].sort();
-  return `${idPart(e.label)}${idPart(a!)}${idPart(b!)}`;
+  const start = typeof e.validFrom === 'string' ? idPart(e.validFrom) : '';
+  return `${idPart(e.label)}${idPart(a!)}${idPart(b!)}${start}`;
 }
 
 /** The guard a symmetric edge is stamped with, or `undefined` for a label that does not read symmetric. */

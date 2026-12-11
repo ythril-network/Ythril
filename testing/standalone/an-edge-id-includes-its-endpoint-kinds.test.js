@@ -209,7 +209,8 @@ describe('every derivation site passes the kinds', () => {
     const offenders = [];
     for (const [file, calls] of callers()) {
       for (const args of calls) {
-        if (args.length !== 5) offenders.push(`${file}: edgeIdFor(${args.join(', ')})`);
+        // Five or more: a sixth is the start of the period (Q-879), which `an-edge-period-start-joins-its-identity.test.js` holds every site to.
+        if (args.length < 5) offenders.push(`${file}: edgeIdFor(${args.join(', ')})`);
       }
     }
     assert.deepEqual(offenders, [], 'these omit the endpoint kinds, so they derive the pre-M-3 id');

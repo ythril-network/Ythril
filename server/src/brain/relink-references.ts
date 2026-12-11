@@ -135,16 +135,17 @@ async function storedEdgeIdentities(
     })));
     const found = await edgeColl
       .find(asFilter<EdgeDoc>({ spaceId, $or: tuples, ...CHOSEN_VERSION_ROWS }),
-        { session, projection: { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 } })
+        { session, projection: { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, validFrom: 1 } })
       .toArray() as EdgeDoc[];
-    for (const e of found) keys.add(edgeIdFor(e.from, e.to, e.label, e.fromKind, e.toKind));
+    // The start of the period too (Q-879): a stored period of the relationship is a duplicate only of the same period.
+    for (const e of found) keys.add(edgeIdFor(e.from, e.to, e.label, e.fromKind, e.toKind, e.validFrom));
   }
   return keys;
 }
 
-/** The triplet a relinked edge would hold: its new ends, its label and the kinds it carries. */
+/** The triplet a relinked edge would hold: its new ends, its label, the kinds it carries and the start of its period (Q-879). */
 const postRelink = (r: { edge: EdgeDoc; from: string; to: string }) =>
-  ({ from: r.from, to: r.to, label: r.edge.label, fromKind: r.edge.fromKind, toKind: r.edge.toKind });
+  ({ from: r.from, to: r.to, label: r.edge.label, fromKind: r.edge.fromKind, toKind: r.edge.toKind, validFrom: r.edge.validFrom });
 
 /** What the edge half wrote, for the steps that run once the transaction has committed. */
 export interface EdgeRelink {
@@ -182,10 +183,10 @@ export async function relinkEdgesOfRecord(
   const duplicates: EdgeDoc[] = [];
   const toRelink: typeof relinked = [];
   for (const r of relinked) {
-    const postKey = edgeIdFor(r.from, r.to, r.edge.label, r.edge.fromKind, r.edge.toKind);
+    const postKey = edgeIdFor(r.from, r.to, r.edge.label, r.edge.fromKind, r.edge.toKind, r.edge.validFrom);
     // A survivor edge holds this relationship under any spelling, or an absorbed edge relinked earlier in this loop now does: the absorbed one is a
     // duplicate, deleted with its tombstone rather than relinked into the unique index (or beside a spelling the index cannot see).
-    if (spellingsOf(readings, postRelink(r)).some(s => survivorKeys.has(edgeIdFor(s.from, s.to, s.label, s.fromKind, s.toKind)))) duplicates.push(r.edge);
+    if (spellingsOf(readings, postRelink(r)).some(s => survivorKeys.has(edgeIdFor(s.from, s.to, s.label, s.fromKind, s.toKind, s.validFrom)))) duplicates.push(r.edge);
     else { toRelink.push(r); survivorKeys.add(postKey); }
   }
 
