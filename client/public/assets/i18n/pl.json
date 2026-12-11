@@ -1127,7 +1127,7 @@
   "conflicts.pane.unchangedLines.other": "{{count}} niezmienionego wiersza",
   "conflicts.pane.tooDifferent": "Pliki różnią się zbyt mocno, by pokazać je wiersz po wierszu.",
   "conflicts.pane.size": "Rozmiar",
-  "conflicts.pane.sha256": "sha256",
+  "conflicts.pane.sha256": "Suma SHA-256",
   "conflicts.pane.modified": "Zmodyfikowano",
   "conflicts.pane.differs": "(różni się)",
   "conflicts.pane.originalGone": "Oryginał już nie istnieje.",
