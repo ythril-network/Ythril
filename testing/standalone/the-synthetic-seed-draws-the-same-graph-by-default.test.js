@@ -66,7 +66,8 @@ describe('syntheticTypeNames, the Data model bench\'s source of its 120 types (l
     assert.equal(names.length, 120);
     assert.equal(new Set(names).size, 120, 'two types of the 120 share a name');
     assert.deepEqual(names.slice(0, SYNTHETIC_TYPES.length), SYNTHETIC_TYPES);
-    assert.deepEqual(names.slice(SYNTHETIC_TYPES.length, SYNTHETIC_TYPES.length + 2), ['Phase-2', 'Gate-2']);
+    assert.equal(names[SYNTHETIC_TYPES.length], 'Phase-2');
+    assert.equal(names[SYNTHETIC_TYPES.length + 1], 'Gate-2');
     assert.deepEqual(syntheticTypeNames(SYNTHETIC_TYPES.length), SYNTHETIC_TYPES, 'a count of ten is not the y-flows mix itself');
   });
 
