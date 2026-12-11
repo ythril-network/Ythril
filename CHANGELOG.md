@@ -96,6 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Brain:** on the Data model tab, drag turns the view, right- or Shift-drag pans, the wheel flies, Ctrl+wheel zooms, keys turn and tilt, Home goes back; Reset view and Zoom to fit sit at the bar's right.
 - **Brain:** a click on a box or line, or Enter or Space on a box, brings it and its neighbours forward; Escape leaves it. Boxes are one Tab stop moved by arrows; a hidden list names each type and kind for Enter; selections are announced. Loading and failures (Retry) show; personal views lack it.
 - **Brain:** Data model side panels fold to rails: one shows busiest, empty and undeclared types, dangling relationships, or a selection's counts, fill and newest record; the other its schema, rules and records link.
+- **Brain:** below 600 px the Data model tab shows a type picker and the picked type with its neighbours drawn flat in one column, lines routed; tap a box to pick it; the side panels fold to bars under the drawing.
 - **Brain:** Data model switches (Types, Memories, Chrono, Files) hide a kind; search marks matching boxes (/, Ctrl+F, arrows, Enter; regex refuses slow patterns); Reset view shows all, clears it.
 - **Brain:** `lang` on read tools gives multilingual text in one language (`_graph` too); writing `languages` is refused; numbers embed with unit.
 - **Brain:** a record's detail drawer lists the relations that start and end at it, ten at a time; a name opens the other record, a label the relation, and an edge's drawer opens its two ends.
