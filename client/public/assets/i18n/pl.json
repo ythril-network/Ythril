@@ -200,7 +200,6 @@
   "nav.help": "Pomoc",
   "help.link.label": "Pomoc",
   "help.link.title": "Otwórz przewodnik do tej strony",
-  "help.link.aria": "Otwórz sekcję dokumentacji dla tej strony",
   "help.indexAria": "Przewodniki",
   "help.loadError": "Nie udało się wczytać tego przewodnika.",
   "help.shippedNote": "Te przewodniki są dostarczane z twoją instancją — ta strona nie wymaga połączenia z internetem.",

@@ -29,7 +29,7 @@ import { PhIconComponent } from './ph-icon.component';
   `],
   template: `
     <a [routerLink]="['/settings/help']" [queryParams]="{ doc: doc() }" [fragment]="anchor()"
-       [attr.aria-label]="'help.link.aria' | transloco" [attr.title]="'help.link.title' | transloco">
+       [attr.title]="'help.link.title' | transloco">
       <ph-icon name="question" [size]="14"/><span>{{ 'help.link.label' | transloco }}</span>
     </a>
   `,
