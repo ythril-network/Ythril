@@ -14,7 +14,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { SYNTHETIC_TYPES, seedSyntheticGraph } from '../_shared/synthetic-graph-seed.mjs';
+import { SYNTHETIC_TYPES, seedSyntheticGraph, syntheticTypeNames } from '../_shared/synthetic-graph-seed.mjs';
 
 /** sha256 of every record the seeder at origin/main sent for SHAPE (name, type, edges, in call order). */
 const MAIN_DIGEST = '2d871e36d89b1a72330fc192a62a541bccb9cf79c4baa347f275a2589b777944';
@@ -57,5 +57,28 @@ describe('the synthetic seeder with no types', () => {
     const types = sent.flat().map((r) => r.type);
     assert.deepEqual(types.slice(0, SYNTHETIC_TYPES.length), SYNTHETIC_TYPES);
     assert.ok(types.every((t, i) => t === SYNTHETIC_TYPES[i % SYNTHETIC_TYPES.length]));
+  });
+});
+
+describe('syntheticTypeNames, the Data model bench\'s source of its 120 types (lens A3)', () => {
+  it('draws 120 distinct names, the y-flows ten first and in their order', () => {
+    const names = syntheticTypeNames(120);
+    assert.equal(names.length, 120);
+    assert.equal(new Set(names).size, 120, 'two types of the 120 share a name');
+    assert.deepEqual(names.slice(0, SYNTHETIC_TYPES.length), SYNTHETIC_TYPES);
+    assert.deepEqual(names.slice(SYNTHETIC_TYPES.length, SYNTHETIC_TYPES.length + 2), ['Phase-2', 'Gate-2']);
+    assert.deepEqual(syntheticTypeNames(SYNTHETIC_TYPES.length), SYNTHETIC_TYPES, 'a count of ten is not the y-flows mix itself');
+  });
+
+  it('refuses a count that is no positive whole number, so no bench is built on none or a fraction of a type', () => {
+    for (const bad of [0, 1.5, -3, Number.NaN, '10', undefined]) assert.throws(() => syntheticTypeNames(bad), /positive integer/, `${String(bad)} was let through`);
+    assert.equal(syntheticTypeNames(1).length, 1);
+  });
+
+  it('the seeder refuses an empty or missing list of types, and a list that is no array', async () => {
+    const { bulk } = recordingBulk();
+    for (const types of [[], 'Phase', null]) {
+      await assert.rejects(seedSyntheticGraph(bulk, { ...SHAPE, types }), /non-empty list of type names/, `${JSON.stringify(types)} was let through`);
+    }
   });
 });
