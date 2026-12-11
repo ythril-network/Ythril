@@ -19,8 +19,11 @@ import { namesPastTheirCard, textScale, TEXT_FLOOR_PX } from '../data-model-phon
 const VIEW = 'client/src/app/pages/brain/data-model/phone-view.component.ts';
 const CHECK = 'testing/data-model-phone-check.mjs';
 
-/** A source with its block and line comments removed (a line comment only where `//` starts the comment, not inside a URL). */
-const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
+/**
+ * A source with its block, line and HTML comments removed (a line comment only where `//` starts the comment, not inside a URL): a class in a
+ * template's `<!-- … -->` is not written, so it must not count as written.
+ */
+const stripComments = (text) => text.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
 
 /** The `pv-` classes a selector string of the check names: `.pv-box` in any quoted string. */
 const checkClasses = (text) => [...new Set([...stripComments(text).matchAll(/['"`][^'"`\n]*['"`]/g)]
