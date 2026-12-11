@@ -4,20 +4,20 @@
  *
  * What it prevents: a refinement whose steps change the final routes. Every focus plane in the product would then draw differently, and the
  * exact speed-ups that came with the stepping would go unnoticed if they were not exact. The pinned digests below are of `routeFocusPlane`'s
- * output on the router of commit 5ad08d7d0, before the stepping and the speed-ups; the forgettable case is "drawing every step", since a drawing
+ * output on the router as main held it on 2026-12-11, before the stepping and the speed-ups; the forgettable case is "drawing every step", since a drawing
  * that wrote state the search reads would pass every other case.
  *
  * Planes: every y-flows plane orthogonal-router.spec.ts routes (each type and each pair, and each type with odd card heights), and three
  * planes of the bench's 120-type space (`bench-120-model.fixture.ts`), the fastest of the probe's: Check-Item-12, Gate-7 and Convention-12.
  */
-import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { bench120Model } from './bench-120-model.fixture';
 import { focusPlane, type FocusPlan, type FocusSelection } from './focus-plane';
-import * as router from './orthogonal-router';
-import type { RoutedPlane, RouteBox, RoutePoint } from './orthogonal-router';
+import * as router from './index';
+import type { RoutedPlane, RouteBox, RoutePoint } from './index';
 import { placeTypes3d } from './placement-3d';
 import { YFLOWS_MODEL, type DiagramModelFixture } from './yflows-model.fixture';
+import { threadCpuMs } from '../../testing/thread-cpu-time';
 
 const CARD = 208, EPS = 1e-6;
 /** The view orthogonal-router.spec.ts lays the y-flows planes out in, and the one the Q-1113 probe laid the 120-type planes out in. */
@@ -31,12 +31,17 @@ const BENCH_STEP_CALLS = 500_000;
 /** A 120-type plane takes seconds per routing in jsdom. */
 const SLOW = 600_000;
 
-// The router's steps as the spec sees them: the generator and the counter do not exist on commit 5ad08d7d0, so they are read off the module.
+// The router's steps as the spec sees them: the generator and the counter did not exist before Q-1113, so they are read off the module.
 type StepsFn = (plan: FocusPlan, pairs: DiagramModelFixture['pairs'], opts?: { stepCalls?: number }) => Generator<RoutedPlane, RoutedPlane>;
 const routeFocusPlaneSteps = (): StepsFn => (router as unknown as { routeFocusPlaneSteps: StepsFn }).routeFocusPlaneSteps;
 const counter = (): { pairCost: number; chooseOptMost: number } => (router as unknown as { routerWorkCounter: { pairCost: number; chooseOptMost: number } }).routerWorkCounter;
 
-const digestOf = (r: RoutedPlane) => createHash('sha256').update(JSON.stringify({ boxes: [...r.boxes], edges: r.edges, unrouted: r.unrouted, paths: [...r.paths] })).digest('hex').slice(0, 16);
+/** The first 16 hex digits of the sha-256 (the platform's Web Crypto: the folder imports no node module) of a plane's boxes, edges, unrouted joins and paths. */
+async function digestOf(r: RoutedPlane): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify({ boxes: [...r.boxes], edges: r.edges, unrouted: r.unrouted, paths: [...r.paths] }));
+  const hash = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes));
+  return [...hash].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+}
 
 interface Plane { key: string; plan: FocusPlan; pairs: DiagramModelFixture['pairs']; bench: boolean }
 
@@ -72,22 +77,31 @@ function runSteps(p: Plane, stepCalls?: number): Run {
   expect(typeof counter()?.pairCost, 'the router exports no routerWorkCounter counting pair costs').toBe('number');
   const c = counter();
   c.pairCost = 0; c.chooseOptMost = 0;
-  const t0 = performance.now(), gen = routeFocusPlaneSteps()(p.plan, p.pairs, stepCalls === undefined ? {} : { stepCalls });
+  const t0 = threadCpuMs(), gen = routeFocusPlaneSteps()(p.plan, p.pairs, stepCalls === undefined ? {} : { stepCalls });
   const states: RoutedPlane[] = [], callsAt: number[] = [];
   let firstMs = 0;
   for (;;) {
     const r = gen.next();
     if (r.done) return { states, callsAt, last: r.value, firstMs, chooseOptMost: c.chooseOptMost };
-    if (!states.length) firstMs = performance.now() - t0;
+    if (!states.length) firstMs = threadCpuMs() - t0;
     states.push(r.value); callsAt.push(c.pairCost);
   }
 }
 // the y-flows planes with the default bound, and with a bound of one pair cost (a drawing at every check the router makes); the 120-type planes once
 const runs = new Map<string, Run>(), every = new Map<string, Run>();
-const runOf = (p: Plane): Run => { let r = runs.get(p.key); if (!r) { r = runSteps(p, p.bench ? BENCH_STEP_CALLS : undefined); runs.set(p.key, r); } return r; };
-const everyOf = (p: Plane): Run => { if (p.bench) return runOf(p); let r = every.get(p.key); if (!r) { r = runSteps(p, 1); every.set(p.key, r); } return r; };
+function runOf(p: Plane): Run {
+  const r = runs.get(p.key) ?? runSteps(p, p.bench ? BENCH_STEP_CALLS : undefined);
+  runs.set(p.key, r);
+  return r;
+}
+function everyOf(p: Plane): Run {
+  if (p.bench) return runOf(p);
+  const r = every.get(p.key) ?? runSteps(p, 1);
+  every.set(p.key, r);
+  return r;
+}
 
-// routeFocusPlane's output on commit 5ad08d7d0, per plane: the first 16 hex digits of the sha-256 of its boxes, edges, unrouted joins and paths
+// routeFocusPlane's output before Q-1113 (main on 2026-12-11), per plane: the first 16 hex digits of the sha-256 of its boxes, edges, unrouted joins and paths
 const PINNED: Record<string, string> = {
   'y-flows: Phase': '5660f27a5ea93275',
   'y-flows: Gate': '698827ae70319589',
@@ -207,31 +221,32 @@ const PINNED: Record<string, string> = {
 };
 
 describe('the stepped router (Q-1113)', () => {
-  it('routeFocusPlane, and the routeOrthogonal under it, still give the routes of 5ad08d7d0 on every plane (case f)', () => {
-    const got = PLANES.map((p) => [p.key, digestOf(router.routeFocusPlane(p.plan, p.pairs))] as const);
+  it('routeFocusPlane, and the routeOrthogonal under it, still give the routes of before Q-1113 on every plane (case f)', async () => {
+    const got: (readonly [string, string])[] = [];
+    for (const p of PLANES) got.push([p.key, await digestOf(router.routeFocusPlane(p.plan, p.pairs))]);
     const differ = got.filter(([k, d]) => PINNED[k] !== d);
     if (differ.length) console.log(`PINS\n${got.map(([k, d]) => `  ${JSON.stringify(k)}: '${d}',`).join('\n')}`);
     expect(PLANES.length).toBeGreaterThan(100);
     expect(differ.map(([k]) => k)).toEqual([]);
   }, SLOW);
 
-  it('the last state of routeFocusPlaneSteps is the pinned route on every plane, and is what the generator returns (case a)', () => {
+  it('the last state of routeFocusPlaneSteps is the pinned route on every plane, and is what the generator returns (case a)', async () => {
     const differ: string[] = [];
     for (const p of PLANES) {
       const r = runOf(p), last = r.states[r.states.length - 1];
-      if (!last || last !== r.last || digestOf(last) !== PINNED[p.key]) differ.push(p.key);
+      if (!last || last !== r.last || (await digestOf(last)) !== PINNED[p.key]) differ.push(p.key);
     }
     expect(differ).toEqual([]);
   }, SLOW);
 
-  it('drawing every step leaves the final routes unchanged: with a drawing at every check, the last state is still the pinned route (case b)', () => {
+  it('drawing every step leaves the final routes unchanged: with a drawing at every check, the last state is still the pinned route (case b)', async () => {
     const differ: string[] = [];
     let drawings = 0, planesWithMiddle = 0;
     for (const p of PLANES) {
       const r = everyOf(p);
       drawings += r.states.length;
       if (r.states.length > 2) planesWithMiddle++;
-      if (digestOf(r.last) !== PINNED[p.key]) differ.push(p.key);
+      if ((await digestOf(r.last)) !== PINNED[p.key]) differ.push(p.key);
     }
     console.log(`case b: ${PLANES.length} planes, ${drawings} states drawn, ${planesWithMiddle} planes with a state between the first and the last`);
     expect(planesWithMiddle, 'no plane drew a state between its first and its last: the experiment drew nothing in the middle').toBeGreaterThan(PLANES.length / 4);
@@ -268,7 +283,7 @@ describe('the stepped router (Q-1113)', () => {
       if (!r.states.length || r.callsAt[0] !== 0) late.push(`${p.key}: ${r.callsAt[0]}`);
       if (r.callsAt[r.callsAt.length - 1] > 0) counted++;
     }
-    for (const b of PLANES.filter((p) => p.bench)) { const r = runOf(b); console.log(`${b.key}: ${r.states.length} states, the first after ${r.firstMs.toFixed(0)} ms`); }
+    for (const b of PLANES.filter((p) => p.bench)) { const r = runOf(b); console.log(`${b.key}: ${r.states.length} states, the first after ${r.firstMs.toFixed(0)} ms of CPU`); }
     expect(counted, 'no plane counted a pair cost: the counter is not wired to the router').toBeGreaterThan(PLANES.length / 2);
     expect(late).toEqual([]);
   }, SLOW);

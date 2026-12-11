@@ -20,4 +20,5 @@ export * from './placement-3d';
 export * from './focus-plane';
 export * from './column-plane';
 export * from './orthogonal-router';
+export * from './focus-plane-routes';
 export * from './force-layout-3d';

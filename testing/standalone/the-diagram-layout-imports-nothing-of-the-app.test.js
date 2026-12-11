@@ -159,7 +159,7 @@ describe('the diagram layout imports nothing of the app', () => {
     assert.match(doc, /## What it answers/);
     assert.match(doc, /## What it prevents/);
     const reexports = [...stripComments(index.text).matchAll(/\bexport\s*\*\s*from\s*'([^']+)'/g)].map((m) => m[1]).sort();
-    assert.deepEqual(reexports, ['./column-plane', './focus-plane', './force-layout-3d', './orthogonal-router', './placement-3d']);
+    assert.deepEqual(reexports, ['./column-plane', './focus-plane', './focus-plane-routes', './force-layout-3d', './orthogonal-router', './placement-3d']);
   });
 });
 
