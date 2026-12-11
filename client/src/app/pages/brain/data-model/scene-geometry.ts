@@ -189,6 +189,18 @@ export function openingView(scene: SceneModel, home: ReadonlyMap<string, Vec3>, 
   return best?.cam ?? { turn: OPEN_TURN_FROM, tilt: OPEN_TILT_FROM, zoom: 1, px: 0, py: 0, ...NOT_FLOWN };
 }
 
+/**
+ * The opening view, kept per scene width (bundle-431, Q-1057, design 10.3): at most four widths per scene object, the oldest
+ * dropped first, and nothing kept once the scene object changes.
+ *
+ * What it prevents: the turn-and-tilt search of `openingView` run again on every measure while a panel opens and closes, so the scene's size
+ * moves between a few widths. `compute` is `openingView`; a spec passes a counting copy of it.
+ */
+export function openingViewCache(compute: typeof openingView = openingView): (scene: SceneModel, home: ReadonlyMap<string, Vec3>, view: Viewport) => Camera {
+  void compute;
+  return () => { throw new Error('not built: openingViewCache'); };
+}
+
 export type FaceName = 'front' | 'fill' | 'back' | 'left' | 'right' | 'top' | 'bottom';
 /** Each face of a box and its outward normal; `fill` is the slab's body behind the text, facing the viewer like the front. */
 export const FACES: readonly (readonly [FaceName, Vec3])[] = [

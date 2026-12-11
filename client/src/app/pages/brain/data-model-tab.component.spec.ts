@@ -7,7 +7,7 @@
  */
 import { TestBed, ComponentFixture } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { Subject, of, type Observable } from 'rxjs';
+import { NEVER, Subject, of, type Observable } from 'rxjs';
 import { BrainApi } from '../../core/brain-api.service';
 import type { ErModel } from '../../core/er-model.types';
 import { getTranslocoModule } from '../../testing/transloco-testing';
@@ -61,10 +61,14 @@ function installLayout(): void {
   stub(HTMLElement.prototype, 'clientHeight', function (this: HTMLElement) { return this.classList?.contains('scene') ? Math.max(0, tabHeight() - bar()) : 0; } as never);
 }
 
-function mount(model: ErModel = yflowsErModel()): ComponentFixture<DataModelTabComponent> {
+/** The API the tab reads: the model, and type statistics that never answer unless a case says otherwise. */
+type TabApi = Pick<BrainApi, 'getErModel' | 'getEntityTypeStats'>;
+
+function mount(model: ErModel = yflowsErModel(), api: Partial<TabApi> = {}): ComponentFixture<DataModelTabComponent> {
+  const useValue: TabApi = { getErModel: () => of(model), getEntityTypeStats: () => NEVER, ...api };
   TestBed.configureTestingModule({
     imports: [DataModelTabComponent, getTranslocoModule()],
-    providers: [{ provide: BrainApi, useValue: { getErModel: () => of(model) } }],
+    providers: [{ provide: BrainApi, useValue }],
   });
   const fixture = TestBed.createComponent(DataModelTabComponent);
   fixture.componentRef.setInput('spaceId', 'y-flows');
@@ -306,7 +310,7 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
     const reads: { id: string; answer: Subject<ErModel> }[] = [];
     TestBed.configureTestingModule({
       imports: [DataModelTabComponent, getTranslocoModule()],
-      providers: [{ provide: BrainApi, useValue: { getErModel: (id: string): Observable<ErModel> => { const answer = new Subject<ErModel>(); reads.push({ id, answer }); return answer; } } }],
+      providers: [{ provide: BrainApi, useValue: { getErModel: (id: string): Observable<ErModel> => { const answer = new Subject<ErModel>(); reads.push({ id, answer }); return answer; }, getEntityTypeStats: () => NEVER } }],
     });
     const fixture = TestBed.createComponent(DataModelTabComponent);
     fixture.componentRef.setInput('spaceId', 'a');
@@ -606,5 +610,100 @@ describe('the Data model bar\'s switches and search (Q-1056)', () => {
     vi.advanceTimersByTime(1);
     fixture.detectChanges();
     expect(ids(el, '.hit')).toEqual([...ITEMS].sort());
+  });
+});
+
+/**
+ * The left statistics panel in the tab, with the real scene (bundle-431, Q-1057; design 2, 10.4, 10.10): it follows the selection and never
+ * hover, a switched-off kind drops from it, and a selected type's statistics are asked once, 300 ms after the pick, and never for `(untyped)`.
+ * The panel is `app-stats-panel`; the requests are read off the API stub by space and type.
+ */
+describe('the Data model tab\'s statistics panel (Q-1057)', () => {
+  const STATS_WAIT_MS = 300;
+  const UNTYPED = '(untyped)';
+
+  beforeEach(() => {
+    TestBed.resetTestingModule(); installLayout();
+    const w = window as unknown as Record<string, unknown>, before = w['matchMedia'];
+    w['matchMedia'] = (q: string) => ({ matches: q.includes('reduce'), media: q, addEventListener: () => undefined, removeEventListener: () => undefined });
+    undo.push(() => { if (before === undefined) delete w['matchMedia']; else w['matchMedia'] = before; });
+    windowOf(...WIDE);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    undo.push(() => vi.useRealTimers());
+  });
+  afterEach(() => { while (undo.length) undo.pop()!(); tabEl?.parentElement?.remove(); tabEl = null; });
+
+  /** The y-flows model with Chrono linking to Phase, and, when asked, a type of records that name no type. */
+  function modelWith({ untyped = false } = {}): ErModel {
+    const m = yflowsErModel();
+    const entityTypes = m.entityTypes.map((t) => (t.type === 'Phase' ? { ...t, linkedFrom: { ...t.linkedFrom, chrono: 5 } } : t));
+    if (untyped) entityTypes.push({ type: UNTYPED, count: 3, declared: false, properties: [], linkedFrom: { facts: 0, chrono: 0, files: 0 } });
+    return { ...m, entityTypes };
+  }
+  /** Mount the tab on `model`, recording every statistics request by space and type. */
+  function mountAsking(model: ErModel): { fixture: ComponentFixture<DataModelTabComponent>; el: HTMLElement; asked: [string, string][] } {
+    const asked: [string, string][] = [];
+    const fixture = mount(model, { getEntityTypeStats: (spaceId: string, type: string) => { asked.push([spaceId, type]); return NEVER; } });
+    return { fixture, el: fixture.nativeElement as HTMLElement, asked };
+  }
+  const panelText = (el: HTMLElement): string => {
+    const p = el.querySelector('app-stats-panel');
+    expect(p, 'the tab draws no statistics panel').not.toBeNull();
+    return (p!.textContent ?? '').replace(/\s+/g, ' ').trim();
+  };
+  const pickCard = (fixture: ComponentFixture<DataModelTabComponent>, el: HTMLElement, id: string): void => {
+    const card = el.querySelector<HTMLElement>(`.world .card[data-node="${id}"]`);
+    expect(card, `no box of ${id}`).not.toBeNull();
+    card!.click();
+    fixture.detectChanges();
+  };
+  const wait = (fixture: ComponentFixture<DataModelTabComponent>, ms: number): void => { vi.advanceTimersByTime(ms); fixture.detectChanges(); };
+
+  it('pointing at a line leaves the panel as it was: it follows the selection, never hover', () => {
+    const { fixture, el } = mountAsking(modelWith());
+    pickCard(fixture, el, 'Phase');
+    wait(fixture, STATS_WAIT_MS);
+    const before = panelText(el);
+    expect(before, 'the panel says nothing about the selected type').toContain('Phase');
+    const trace = el.querySelector<HTMLElement>('.world .trace[data-pair]:not(.self):not(.focused)') ?? el.querySelector<HTMLElement>('.world .trace[data-pair]:not(.self)');
+    expect(trace, 'premise: a line is drawn').not.toBeNull();
+    trace!.dispatchEvent(new Event('pointerenter'));
+    fixture.detectChanges();
+    expect(trace!.classList.contains('hover'), 'premise: the scene took the pointer as hover').toBe(true);
+    expect(panelText(el), 'the panel followed the hover').toBe(before);
+  });
+
+  it('switching Chrono off drops it from the panel', () => {
+    const { fixture, el } = mountAsking(modelWith());
+    pickCard(fixture, el, 'Phase');
+    const chrono = kindWordKey('chrono');
+    expect(panelText(el), 'the panel does not name the Chrono linking to Phase').toContain(chrono);
+    const sw = [...el.querySelectorAll<HTMLButtonElement>('.dm-bar app-view-bar-switch button[role="switch"]')].find((b) => b.textContent?.trim() === chrono);
+    expect(sw, 'no Chrono switch').toBeDefined();
+    sw!.click();
+    fixture.detectChanges();
+    expect(panelText(el), 'the switched-off Chrono is still in the panel').not.toContain(chrono);
+  });
+
+  it('a selected type\'s statistics are asked once, 300 ms after the pick', () => {
+    const { fixture, el, asked } = mountAsking(modelWith());
+    pickCard(fixture, el, 'Phase');
+    wait(fixture, STATS_WAIT_MS - 1);
+    expect(asked, 'asked before the wait').toEqual([]);
+    wait(fixture, 1);
+    expect(asked).toEqual([['y-flows', 'Phase']]);
+    wait(fixture, STATS_WAIT_MS * 10);
+    expect(asked, 'asked again with nothing new picked').toEqual([['y-flows', 'Phase']]);
+  });
+
+  it('nothing is asked for (untyped): the panel says the statistics are not available, and the next type is asked', () => {
+    const { fixture, el, asked } = mountAsking(modelWith({ untyped: true }));
+    pickCard(fixture, el, UNTYPED);
+    wait(fixture, STATS_WAIT_MS * 10);
+    expect(asked).toEqual([]);
+    expect(panelText(el)).toContain('brain.dataModel.stats.unavailable');
+    pickCard(fixture, el, 'Phase');
+    wait(fixture, STATS_WAIT_MS);
+    expect(asked, 'the type picked after (untyped) was not asked').toEqual([['y-flows', 'Phase']]);
   });
 });

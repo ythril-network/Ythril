@@ -64,3 +64,34 @@ export interface ErModel {
   /** Per declared edge label, what it reads as; absent for a space that declares no edge type. */
   labelReadings?: Record<string, ErLabelReading>;
 }
+
+/*
+ * The answer of `GET /api/spaces/:id/entity-types/:type/stats` (docs/integration-guide/04d-brain-ops-api.md, "Entity Type Statistics"; the
+ * server's `spaces/entity-type-stats.ts`), as the Data model tab's statistics panel reads it (bundle-431, Q-1057).
+ *
+ * What it prevents: a panel that reads a field the server never sends, or misses one it may leave out. `declared` is absent where the caller
+ * may not read the schema, an end's `name` and `at` may be null, and an end is null for a type with no record: each is typed so, so a reader
+ * has to handle it.
+ */
+/** One end of the type: the newest or the last changed record. `at` is null for a record without that date. */
+export interface TypeStatsEnd { id: string; name: string | null; at: string | null }
+/** One field: its key, how many of the `scanned` records fill it, and (only for a caller who reads the schema) whether it is declared. */
+export interface TypeStatsField { name: string; declared?: boolean; filled: number }
+/** What bit, when something did: the count's scan cap, the field cap, or the fill read over fewer records than the type holds. */
+export interface TypeStatsTruncated { scan?: 'entities'; limit?: number; fields?: number; fill?: { scanned: number; of: number } }
+/** One member's answer: a space, or one member of a personal view (never summed). */
+export interface TypeStatsMember {
+  spaceId: string;
+  type: string;
+  count: number;
+  /** The records the fill was counted over, never more than `count`: read each `filled` as a share of this. */
+  scanned: number;
+  fields: TypeStatsField[];
+  /** The records the key pass read. */
+  fieldsSampled: number;
+  newest: TypeStatsEnd | null;
+  lastChanged: TypeStatsEnd | null;
+  truncated: TypeStatsTruncated | null;
+}
+/** The whole answer: per member, never summed. */
+export interface TypeStatsAnswer { spaceId: string; members: TypeStatsMember[] }

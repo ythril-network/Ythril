@@ -12,6 +12,7 @@ import type {
   TokenAccessEntry, ErModel,
 } from './api.types';
 import type { CascadePreview } from './cascade-preview.types';
+import type { TypeStatsAnswer } from './er-model.types';
 
 /**
  * A server-side sort request for a brain list endpoint. `field` must be one the server whitelists
@@ -654,5 +655,17 @@ export class BrainApi {
     return this.http
       .get<{ actualSchema: ErModel }>(`/api/spaces/${spaceId}/meta`)
       .pipe(map(m => m.actualSchema));
+  }
+
+  /**
+   * One entity type's statistics (`GET /api/spaces/:id/entity-types/:type/stats`, bundle-431, Q-1057): its count, each field's fill, and its
+   * newest and last changed record, per member.
+   *
+   * What it prevents: a type name that is not one path segment. The name is URL-encoded, so `Order/Item #1` is one segment; `.` and `..` are
+   * refused here and never sent, since a URL resolves them as path steps and the request would reach another route.
+   */
+  getEntityTypeStats(spaceId: string, type: string): Observable<TypeStatsAnswer> {
+    void spaceId; void type;
+    throw new Error('not built: getEntityTypeStats');
   }
 }
