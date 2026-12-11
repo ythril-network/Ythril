@@ -34,6 +34,7 @@ import { pageBudgetSchema } from './_page-budget-schema.js';
 import { MAX_TAGS, MAX_DELETE_FIELDS, MAX_EDGE_LABELS } from '../../util/request-bounds.js';
 import { NotFoundError, notFoundSentence } from '../../util/errors.js';
 import { WALK_BOUNDS } from '../../brain/walk-bounds.js';
+import { storedEdgeType } from '../../brain/edge-type.js';
 
 export const save_edgeTool: ToolHandler = {
   name: 'save_edge',
@@ -68,7 +69,7 @@ export const save_edgeTool: ToolHandler = {
             fromKind: edgeEndpointKindSchema('from'),
             toKind: edgeEndpointKindSchema('to'),
             label: { type: 'string', minLength: 1, description: 'Relationship label (e.g. "works_at", "knows").' },
-            type: { type: 'string', description: 'Optional edge type (e.g. "causal", "attribution"). Free text: nothing validates it, and surrounding whitespace is trimmed where it is written through REST or `update_edge`. What a space\'s schema declares and validates for an edge is its `label`.' },
+            type: { type: 'string', description: 'Optional edge type (e.g. "causal", "attribution"). Free text: nothing validates it, and it is stored with its surrounding whitespace trimmed, on every door. What a space\'s schema declares and validates for an edge is its `label`.' },
             weight: unitScoreSchema('Optional strength for this relationship, 0 to 1. Nothing derives it '
               + 'and nothing ranks on it — it is stored, returned, and sortable by `filter`, so it means '
               + 'whatever you decide it means. The 0–1 bound is enforced HERE and not on `save_bulk`, whose '
@@ -309,7 +310,7 @@ export const update_edgeTool: ToolHandler = {
       updates.properties = a['properties'] as Record<string, string | number | boolean>;
     }
     if (typeof a['weight'] === 'number') updates.weight = a['weight'] as number;
-    if (typeof a['type'] === 'string') updates.type = (a['type'] as string).trim();
+    if (typeof a['type'] === 'string') updates.type = storedEdgeType(a['type'] as string);
     // Correcting an endpoint's kind, on the same door as every other correction. The enum is enforced by the
     // dispatcher before this handler runs, so an unknown value never reaches here — unlike REST, where the
     // route has to refuse it itself. Same allowed set on both, from one definition.
