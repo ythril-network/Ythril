@@ -191,4 +191,19 @@ describe('the Data model list', () => {
     expect(list(el).classList.contains('sr-overlay'), 'the list stayed an overlay after focus left').toBe(false);
     expect(list(el).classList.contains('sr-only')).toBe(true);
   });
+
+  /**
+   * Drive of 2026-12-11 (finding 3): an item's relationships ran past the overlay's edge and were cut ("...Pitf"). A browser's button keeps its
+   * text on one line (`white-space: pre` in its own sheet, which the overlay's `white-space: normal` on the list never reaches), so the words
+   * after the name say they wrap, and break inside a long name too. jsdom measures no layout: the declaration is what is read.
+   */
+  it('an item\'s words wrap inside the overlay: they declare their own white-space, which a button\'s own sheet would otherwise keep on one line (drive finding 3)', () => {
+    const { fixture, el } = mount();
+    buttonOf(el, 'Phase').focus();
+    fixture.detectChanges();
+    const words = el.querySelector<HTMLElement>('ul > li .dl-words');
+    expect(words, 'an item holds its words').not.toBeNull();
+    expect(getComputedStyle(words!).whiteSpace, 'the words do not wrap').toBe('normal');
+    expect(getComputedStyle(words!).overflowWrap, 'a long name in the words does not break').toBe('anywhere');
+  });
 });
