@@ -14,6 +14,8 @@
  *  - `stats`: `spaceStatsAnswer` (both doors' stats body), median of 7;
  *  - `usageCold`: `measureSpaceUsage` over the four spaces with no usage measured before it (the spaces list's usage figure);
  *  - `usageRepeat`: the same read again, median of 5 (a listing reloaded within the usage cache's age);
+ *  - `limitsCold`, `limitsRepeat`: the listing's read with storage limits set, which also shows the instance figure, as the route of the
+ *    build under test makes it (`limitsReadIs` names which), cold and then median of 5 (Q-1039);
  *  - `listing`: `listDir` of the N/10-entry folder, median of 5.
  *
  * Run it on the unchanged code and on the change, at 4 000 and 40 000, with nobody else's heavy run on the machine
@@ -103,6 +105,19 @@ if (!(seenGiB > 0)) throw new Error('the usage read saw no files');
 const repeat = [];
 for (let i = 0; i < 5; i++) repeat.push((await timed(() => measureSpaceUsage(FILE_SPACES))).ms);
 
+// With storage limits set the spaces list also shows the instance figure (Q-1039). The read is timed as the route makes it on the build
+// under test: one `measureListingUsage(ids, { instance: true })` where the build has it, else the per-space read followed by the exact
+// instance measure the route called before. `limitsRepeatMedianMs` is a reload within the cache's age, the overview's every-load cost.
+const usageModule = await import('../../server/dist/spaces/space-usage.js');
+const { measureUsage } = await import('../../server/dist/quota/quota.js');
+const limitsRead = usageModule.measureListingUsage
+  ? () => usageModule.measureListingUsage(FILE_SPACES, { instance: true })
+  : async () => { await measureSpaceUsage(FILE_SPACES); return measureUsage(); };
+invalidateUsageCache();
+const limitsCold = await timed(limitsRead);
+const limitsRepeat = [];
+for (let i = 0; i < 5; i++) limitsRepeat.push((await timed(limitsRead)).ms);
+
 const listing = [];
 for (let i = 0; i < 5; i++) {
   const r = await timed(() => listDir(LIST_SPACE, 'big'));
@@ -114,5 +129,7 @@ await closeTestMongo();
 const round = x => Math.round(x * 10) / 10;
 console.log(JSON.stringify({
   bench: 'overview-cost', N, filesInTrees: N, listingEntries: LIST_ENTRIES, seedFilesMs, seedDbMs,
-  statsMedianMs: round(median(stats)), usageColdMs: round(cold.ms), usageRepeatMedianMs: round(median(repeat)), listingMedianMs: round(median(listing)),
+  statsMedianMs: round(median(stats)), usageColdMs: round(cold.ms), usageRepeatMedianMs: round(median(repeat)),
+  limitsReadIs: usageModule.measureListingUsage ? 'measureListingUsage' : 'measureSpaceUsage+measureUsage',
+  limitsColdMs: round(limitsCold.ms), limitsRepeatMedianMs: round(median(limitsRepeat)), listingMedianMs: round(median(listing)),
 }));
