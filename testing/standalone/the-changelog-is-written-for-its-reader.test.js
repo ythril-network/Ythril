@@ -66,8 +66,11 @@ const MAX_OPENING_CHARS = 300;
  * carries every Plan of the major. The 7.0.0 cut (Q-1010) brings it back to 250.
  * Raised again, from 320, by the owner on 2026-12-04 ("raise until 7.0 cut"): main's `[Unreleased]` had reached 320, so
  * every bundle with a changelog line failed here. The same cut brings it back to 250.
+ * Raised again, from 340, under the same "raise until 7.0 cut" (2026-12-11): main's `[Unreleased]` stood one line under
+ * it, so bundle-325's one new line failed here although it had already folded its other line into an older one. The same
+ * cut brings it back to 250.
  */
-const SECTION_MAX_LINES = 340;
+const SECTION_MAX_LINES = 360;
 /** A `**Subject:**` lead names a product area; longer than this, it is a sentence in bold. */
 const SUBJECT_MAX_CHARS = 39;
 /**
