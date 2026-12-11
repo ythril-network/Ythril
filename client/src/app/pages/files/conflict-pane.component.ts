@@ -243,14 +243,14 @@ export class ConflictSidePreviewComponent {
               <tr>
                 <th scope="row">{{ 'conflicts.pane.size' | transloco }}</th>
                 <td>{{ sizeOf(f.original) }}</td>
-                <td [class.differs]="f.original.size !== f.incoming.size">{{ sizeOf(f.incoming) }}
-                  @if (f.original.size !== f.incoming.size) { <span class="sr-only">{{ 'conflicts.pane.differs' | transloco }}</span> }</td>
+                <td [class.differs]="differs(f.original.size, f.incoming.size)">{{ sizeOf(f.incoming) }}
+                  @if (differs(f.original.size, f.incoming.size)) { <span class="sr-only">{{ 'conflicts.pane.differs' | transloco }}</span> }</td>
               </tr>
               <tr>
                 <th scope="row">{{ 'conflicts.pane.sha256' | transloco }}</th>
                 <td>{{ f.original.sha256 }}</td>
-                <td [class.differs]="f.original.sha256 !== f.incoming.sha256">{{ f.incoming.sha256 }}
-                  @if (f.original.sha256 !== f.incoming.sha256) { <span class="sr-only">{{ 'conflicts.pane.differs' | transloco }}</span> }</td>
+                <td [class.differs]="differs(f.original.sha256, f.incoming.sha256)">{{ f.incoming.sha256 }}
+                  @if (differs(f.original.sha256, f.incoming.sha256)) { <span class="sr-only">{{ 'conflicts.pane.differs' | transloco }}</span> }</td>
               </tr>
               <tr>
                 <th scope="row">{{ 'conflicts.pane.modified' | transloco }}</th>
@@ -374,8 +374,14 @@ export class ConflictPaneComponent {
   protected failedText(): string { return this.plural.text('conflicts.pane.failed', this.failures().length); }
   protected unchangedText(count: number): string { return this.plural.text('conflicts.pane.unchangedLines', count); }
 
+  /** A side's size in words; nothing for one the server does not know (`null`), never "0 B". */
   protected sizeOf(facts: ConflictFileFacts): string {
-    return facts.size === undefined ? '' : this.sizeText(facts.size);
+    return facts.size === null || facts.size === undefined ? '' : this.sizeText(facts.size);
+  }
+
+  /** Whether two facts differ: only when both are known, since an unknown one is no evidence of a difference. */
+  protected differs(a: string | number | null | undefined, b: string | number | null | undefined): boolean {
+    return a != null && b != null && a !== b;
   }
 
   /** A byte count in the page's language: the file manager's unit and decimals (`sizeStep`), its digits, decimal mark and unit word by `Intl.NumberFormat`. */

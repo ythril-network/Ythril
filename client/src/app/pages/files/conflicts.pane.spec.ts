@@ -18,8 +18,11 @@
  */
 import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach } from 'vitest';
-import { of } from 'rxjs';
+import { HttpErrorResponse } from '@angular/common/http';
+import { of, throwError, type Observable } from 'rxjs';
 import { provideRouter } from '@angular/router';
+import type { ConflictRecord } from '../../core/api.types';
+import { MAX_DIFF_BYTES } from '../../core/line-diff';
 import { FilesApi } from '../../core/files-api.service';
 import { SpacesApi } from '../../core/spaces-api.service';
 import { ToastService } from '../../core/toast.service';
@@ -27,6 +30,7 @@ import { ConfirmDialogService } from '../../core/confirm-dialog.service';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { locale } from '../../testing/files-page-harness';
 import { ConflictsComponent } from './conflicts.component';
+import { ConflictPaneComponent } from './conflict-pane.component';
 
 const NAMES = ['alpha', 'bravo', 'charlie', 'delta'];
 
@@ -125,5 +129,105 @@ describe('the conflict queue beside its pane', () => {
     await m.settle();
     const focused = document.activeElement as HTMLElement | null;
     expect(focused?.closest('tr')?.textContent ?? '', 'the focus did not land in the queue row that took the resolved row\'s place').toContain('docs/charlie.txt');
+  });
+
+  it('keeps the queue and its scroll bar in one grid item, so the split holds exactly the queue and the pane (8)', async () => {
+    const m = mount({ list: [record(0, 1), record(1, 1)] });
+    await m.settle();
+    const split = m.el.querySelector('.split')!;
+    const items = Array.from(split.children);
+    expect(items.length, 'the split grid holds more than the queue and the pane: the table is pushed into the pane\'s column').toBe(2);
+    expect(items[0]!.querySelector('table.conflict-queue'), 'the first grid item is the queue').not.toBeNull();
+    expect(items[1]!.id, 'the second grid item is the pane').toBe('conflict-pane');
+  });
+
+  it('caps the pane at the viewport and lets it scroll, so a long diff cannot push the Resolve button off screen (3)', async () => {
+    const m = mount({ list: [record(0, 1)] });
+    await m.settle();
+    const pane = m.el.querySelector<HTMLElement>('#conflict-pane')!;
+    const style = getComputedStyle(pane);
+    expect(style.maxHeight, 'the pane has no height cap').toMatch(/vh/);
+    expect(style.overflowY, 'a capped pane must scroll').toBe('auto');
+  });
+});
+
+/** A copy conflict as the server answers it alone, with the facts of both sides. */
+function detail(paths: { original: string; incoming: string }, facts: { original: object; incoming: object }) {
+  return {
+    id: 'row-detail', spaceId: 'work', kind: 'copy', originalPath: paths.original, conflictPath: paths.incoming, peerInstanceId: 'peer-1',
+    peerInstanceLabel: 'Peer', detectedAt: new Date().toISOString(), copies: 1, ...facts,
+  } as unknown as ConflictRecord;
+}
+
+/** The pane alone, fed a record, with the files read answered by `getFileText`. */
+function mountPane(record: ConflictRecord, getFileText: (spaceId: string, path: string) => Observable<string> = () => of('')) {
+  TestBed.resetTestingModule();
+  const reads: string[] = [];
+  TestBed.configureTestingModule({
+    imports: [ConflictPaneComponent, getTranslocoModule({ langs: { en: locale('en') }, translocoConfig: { availableLangs: ['en'], defaultLang: 'en' } })],
+    providers: [{ provide: FilesApi, useValue: {
+      getConflict: () => of(record),
+      getFileText: (spaceId: string, path: string) => { reads.push(path); return getFileText(spaceId, path); },
+    } }],
+  });
+  const fixture = TestBed.createComponent(ConflictPaneComponent);
+  fixture.componentRef.setInput('conflict', record);
+  fixture.detectChanges();
+  const el = fixture.nativeElement as HTMLElement;
+  const settle = async () => { for (let i = 0; i < 3; i++) { await new Promise<void>(r => setTimeout(r, 0)); fixture.detectChanges(); } };
+  return { el, reads, settle };
+}
+
+describe('the pane\'s facts table: a size or hash the server does not know is unknown (1)', () => {
+  it('a null size shows no "0 B" and no differs mark', async () => {
+    const m = mountPane(detail({ original: 'docs/a.bin', incoming: 'docs/a.conflict.bin' }, {
+      original: { exists: true, size: 2048, sha256: null, modifiedAt: null },
+      incoming: { exists: true, size: null, sha256: null, modifiedAt: null },
+    }));
+    await m.settle();
+    const row = Array.from(m.el.querySelectorAll('table.facts tr')).find(tr => tr.querySelector('th')?.textContent?.trim() === 'Size')!;
+    expect(row, 'the facts table has no size row').toBeTruthy();
+    const [local, incoming] = Array.from(row.querySelectorAll('td'));
+    expect(local!.textContent).toContain('2');
+    expect(incoming!.textContent?.trim(), 'an unknown size is said as 0 B').toBe('');
+    expect(incoming!.classList.contains('differs'), 'an unknown size is marked as differing').toBe(false);
+    const hashRow = Array.from(m.el.querySelectorAll('table.facts tr')).find(tr => tr.querySelector('th')?.textContent?.trim() === 'sha256')!;
+    expect(hashRow.querySelector('td.differs'), 'an unknown hash is marked as differing').toBeNull();
+  });
+});
+
+describe('the pane fetches the text of a pair only when it can be diffed (4)', () => {
+  it('a side over MAX_DIFF_BYTES fetches no text and shows the facts', async () => {
+    const m = mountPane(detail({ original: 'docs/a.txt', incoming: 'docs/a.conflict.txt' }, {
+      original: { exists: true, size: 10, sha256: 'aa', modifiedAt: null },
+      incoming: { exists: true, size: MAX_DIFF_BYTES + 1, sha256: 'bb', modifiedAt: null },
+    }));
+    await m.settle();
+    expect(m.reads, 'the bytes of a side past the bound were fetched').toEqual([]);
+    expect(m.el.querySelector('table.facts'), 'the facts table is not shown').not.toBeNull();
+  });
+
+  it('a refused text read falls back to the facts table', async () => {
+    const m = mountPane(detail({ original: 'docs/a.txt', incoming: 'docs/a.conflict.txt' }, {
+      original: { exists: true, size: 10, sha256: 'aa', modifiedAt: null },
+      incoming: { exists: true, size: 12, sha256: 'bb', modifiedAt: null },
+    }), () => throwError(() => new HttpErrorResponse({ status: 403 })));
+    await m.settle();
+    expect(m.reads.length, 'the text of the pair was not asked for').toBeGreaterThan(0);
+    expect(m.el.querySelector('table.facts'), 'a refused read did not fall back to the facts').not.toBeNull();
+    expect(m.el.querySelector('.line-diff')).toBeNull();
+  });
+
+  it('a line holding markup renders as its own text, never as elements', async () => {
+    const m = mountPane(detail({ original: 'docs/a.txt', incoming: 'docs/a.conflict.txt' }, {
+      original: { exists: true, size: 10, sha256: 'aa', modifiedAt: null },
+      incoming: { exists: true, size: 12, sha256: 'bb', modifiedAt: null },
+    }), (_space, path) => of(path.includes('conflict') ? 'same\n<b>incoming</b>\n' : 'same\n<b>local</b>\n'));
+    await m.settle();
+    const diff = m.el.querySelector('.line-diff');
+    expect(diff, 'a readable text pair shows no line diff').not.toBeNull();
+    expect(diff!.querySelector('b'), 'a peer\'s line became an element').toBeNull();
+    expect(diff!.textContent).toContain('<b>incoming</b>');
+    expect(diff!.textContent).toContain('<b>local</b>');
   });
 });
