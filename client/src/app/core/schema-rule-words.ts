@@ -17,13 +17,40 @@
  * Pure: it takes `say`, a translator, and returns text only; the caller binds the text, never markup.
  */
 import type { SpaceSchemaRule, TypeSchema } from './api.types';
+import { facetWords, type Say } from './type-change-words';
+
+/** The facets that constrain a write, in the order a property's sentences are said. */
+const CONSTRAINING_FACETS = ['required', 'enum', 'pattern', 'minimum', 'maximum'] as const;
+
+/** Whether a facet's value constrains anything: `required: false` and an empty list of allowed values do not. */
+function constrains(facet: (typeof CONSTRAINING_FACETS)[number], v: unknown): boolean {
+  if (v === undefined || v === null) return false;
+  if (facet === 'required') return v === true;
+  if (facet === 'enum') return Array.isArray(v) && v.length > 0;
+  return true;
+}
 
 export function schemaRuleWords(
   schema: TypeSchema,
   spaceRules: Readonly<Record<string, SpaceSchemaRule>>,
   invalid: ReadonlySet<string>,
-  say: (key: string, params?: Record<string, string>) => string,
+  say: Say,
 ): string[] {
-  void schema; void spaceRules; void invalid; void say;
-  throw new Error('not built: schemaRuleWords');
+  const out: string[] = [];
+  for (const [name, def] of Object.entries(schema.propertySchemas ?? {})) {
+    for (const facet of CONSTRAINING_FACETS) {
+      const v: unknown = def[facet];
+      if (!constrains(facet, v)) continue;
+      const words = facetWords(facet, v, say);
+      if (words !== null) out.push(`${name}: ${words}`);
+    }
+  }
+  for (const [name, r] of Object.entries(schema.rules ?? {})) {
+    if (!invalid.has(`rules.${name}`)) out.push(r.message);
+  }
+  for (const [name, r] of Object.entries(spaceRules)) {
+    if (invalid.has(`meta.rules.${name}`)) continue;
+    if (!r.kinds || r.kinds.includes('entity')) out.push(r.message);
+  }
+  return out;
 }

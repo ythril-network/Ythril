@@ -243,6 +243,8 @@ export interface SpaceMetaResponse extends SpaceMeta {
   spaceId: string;
   spaceName: string;
   stats: SpaceStats;
+  /** The rules the server skips because they no longer compile, each by its place (`typeSchemas.<kind>.<type>.rules.<name>`, `meta.rules.<name>`). */
+  invalidRules?: string[];
 }
 
 export interface SpacesResponse {
