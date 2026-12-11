@@ -453,7 +453,7 @@ period that holds for no instant, `validFrom` at or after `validUntil`, is refus
 reason and the rest of the batch is written.
 
 **Changing and clearing.** A bound you send replaces the stored one; a bound you omit is kept. `deleteFields: ["validUntil"]` (or `validFrom`)
-removes it, which opens the period on that side.
+removes it, which opens the period on that side. A bound sent and named in `deleteFields` in one request is removed, as for every field (the deletion wins).
 
 **Not retention.** `ttlDays` and the retention windows decide how long the RECORD is kept; the period says when the RELATIONSHIP was true. An
 edge whose period ended is a true record about the past (where Ada worked in 2021) and stays until its retention says otherwise. The period is

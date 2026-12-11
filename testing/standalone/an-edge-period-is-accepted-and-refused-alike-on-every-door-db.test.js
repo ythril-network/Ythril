@@ -149,6 +149,22 @@ describe('an edge period is accepted and refused alike on every door (Q-877)', {
     assert.deepEqual(failures, [], 'update_edge and PATCH set, refuse and clear an edge period alike');
   });
 
+  it('update: a bound sent and removed in one request is removed, the deletion winning as it does for every field, on every door', async () => {
+    const failures = [];
+    for (const which of DOORS) {
+      const id = await seed('edge');
+      const set = await ask(which, patch(id, { validFrom: '2021', validUntil: '2023' }));
+      if (set.refused) { failures.push(`${which}: setting the period was refused: ${set.text.slice(0, 200)}`); continue; }
+      const both = await ask(which, patch(id, { validFrom: '2022', deleteFields: ['validFrom'] }));
+      if (both.refused) { failures.push(`${which}: a bound sent and removed was refused: ${both.text.slice(0, 200)}`); continue; }
+      const stored = await edgeById(id);
+      if (!stored || 'validFrom' in stored || stored.validUntil !== '2024-01-01T00:00:00.000Z') {
+        failures.push(`${which}: after sending and removing validFrom the edge holds ${fmt([stored?.validFrom, stored?.validUntil])}`);
+      }
+    }
+    assert.deepEqual(failures, [], 'deleteFields wins over a value for the same period bound, as it does for tags');
+  });
+
   it('inline: an edge written with a record takes its period normalised, and refuses a bad one with the record, on every door', async () => {
     const failures = [];
     for (const which of DOORS) {

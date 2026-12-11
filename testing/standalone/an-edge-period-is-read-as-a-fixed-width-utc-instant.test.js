@@ -23,7 +23,8 @@ import assert from 'node:assert/strict';
 import { matchesFilter } from '../_shared/filter-matcher.mjs';
 
 const { isoInstant } = await import('../../server/dist/util/iso-instant.js');
-const { normalisedPeriod, periodOrderError, periodBoundError, validityPredicate, walkValidity } = await import('../../server/dist/brain/edge-validity.js');
+const { normalisedPeriod, periodOrderError, periodBoundError, validityPredicate, walkValidity, patchPeriod } = await import('../../server/dist/brain/edge-validity.js');
+const { foldRemovals } = await import('../../server/dist/brain/write-plan/plan-steps.js');
 const { shapeError } = await import('../../server/dist/brain/write-shape.js');
 const { INCOMING_SCHEMA_OF } = await import('../../server/dist/sync/incoming-schemas.js');
 const { docLeaf } = await import('../../server/dist/brain/merkle.js');
@@ -173,6 +174,39 @@ describe('an end in the last year is refused in words that are true (Q-877)', ()
   it('a bound that is no instant at all still says which years are accepted', () => {
     assert.match(periodBoundError('validUntil', 'soon'), /years 0000 to 9999/);
     assert.match(periodBoundError('validFrom', '10000'), /years 0000 to 9999/);
+  });
+});
+
+describe('a bound sent and removed in one request follows the rule every field follows (Q-877)', () => {
+  // The repository's rule (04f, "Naming the same field in both halves is allowed, and the deletion wins"; testing/integration/delete-fields-write-path):
+  // deleteFields is applied after the merge, so `{ tags: ['a'], deleteFields: ['tags'] }` stores no tags and the request is not refused. A period bound
+  // is a listed deletable field of an edge, so `{ validFrom: '2021', deleteFields: ['validFrom'] }` stores no validFrom, on the PATCH writer and on the
+  // planners alike. A bound sent that is no instant is still refused first: a removal does not excuse a bad value.
+  const STORED = { validFrom: '2020-01-01T00:00:00.000Z', validUntil: '2023-01-01T00:00:00.000Z' };
+
+  it('PATCH (patchPeriod): the removed bound is unset, never set, and the other bound is judged without it', () => {
+    const $set = { validFrom: '2021-01-01T00:00:00.000Z' };
+    const kept = patchPeriod(STORED, { validFrom: '2021' }, $set, { validFrom: '' });
+    assert.deepEqual($set, {}, 'the removed bound was left in $set');
+    assert.deepEqual(kept, {}, 'the removed bound was carried over the stored edge in the answer');
+    // The stored start is removed too, so an end before the stored start no longer inverts anything.
+    const $set2 = { validUntil: '2020-01-01T00:00:00.000Z' };
+    assert.doesNotThrow(() => patchPeriod(STORED, { validUntil: '2019' }, $set2, { validFrom: '' }));
+    assert.deepEqual($set2, { validUntil: '2020-01-01T00:00:00.000Z' }, 'an end of 2019 is the first instant of 2020');
+    assert.throws(() => patchPeriod(STORED, { validUntil: '2019' }, { validUntil: '2020-01-01T00:00:00.000Z' }, {}), RequestRefusal,
+      'the same end WITHOUT the removal inverts the stored period and is refused');
+    assert.throws(() => patchPeriod(STORED, { validFrom: 'soon' }, { validFrom: 'soon' }, { validFrom: '' }),
+      (err) => err instanceof RequestRefusal && err.message.includes('`validFrom`'));
+  });
+
+  it('a converge (foldRemovals): the stated bound is taken out, the field is unset, and the edge is left without it', () => {
+    for (const field of ['validFrom', 'validUntil']) {
+      const stated = { [field]: field === 'validFrom' ? '2021-01-01T00:00:00.000Z' : '2022-01-01T00:00:00.000Z' };
+      const folded = foldRemovals('edge', STORED, stated, { deleteFields: [field] }, undefined);
+      assert.equal(field in folded.data, false, `${field} is still written by the converge`);
+      assert.deepEqual(folded.unset[field], '', `${field} is not unset`);
+      assert.equal(field in folded.left, false, `${field} is still in what the edge is left with`);
+    }
   });
 });
 
