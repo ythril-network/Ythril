@@ -55,6 +55,7 @@ import { join } from 'node:path';
 import { splitStandalone, offlineRuns } from '../testing/_shared/standalone-split.mjs';
 import { timingReporterFlags, clearTimingResults } from '../testing/_shared/timing-reporter-flags.mjs';
 import { testChildEnv } from '../testing/_shared/test-child-env.mjs';
+import { STATIC_RUN_ENV } from '../testing/_shared/absent-input.mjs';
 import { boundedTestArgs, batchTimeoutMs } from '../testing/_shared/test-file-bound.mjs';
 import { poolEach } from '../testing/_shared/pool.mjs';
 import { runTestUnits } from '../testing/_shared/run-test-units.mjs';
@@ -79,6 +80,13 @@ if (unknownArgs.length) {
   console.error(`preflight: unknown argument(s) ${unknownArgs.join(' ')}; the only one is --static`);
   process.exit(2);
 }
+
+/**
+ * A static run says so to its test processes, and a full run clears a value it inherited: the processes inherit this environment
+ * (`testChildEnv`), and an input only a build makes is absent in a static run by design (`testing/_shared/absent-input.mjs`), a failure in a full one.
+ */
+if (STATIC) process.env[STATIC_RUN_ENV] = '1';
+else delete process.env[STATIC_RUN_ENV];
 
 /**
  * The ONE results folder of this run: the checkout the preflight runs in (or the folder `YTHRIL_TEST_RESULTS_DIR` names), never the folder of the

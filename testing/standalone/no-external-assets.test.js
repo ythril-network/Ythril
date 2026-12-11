@@ -100,7 +100,8 @@ describe('the client fetches no asset from a remote host', () => {
     // No build to read: a skip on a laptop (the source checks above still ran), a FAILURE on CI. It used to return
     // quietly, so a job that never built the client passed the one check that reads what actually ships.
     if (!requireInput(t, existsSync(join(ROOT, dist)), `there is no built ${dist} to read`,
-      'Run `npm run build:client` in the job that runs this file: the built index.html is what this case reads.')) return;
+      'Run `npm run build:client` in the job that runs this file: the built index.html is what this case reads.',
+      { madeByBuild: true })) return;
     const html = read(dist);
     for (const re of REMOTE_FETCH) {
       assert.ok(!re.test(html), `the built index.html still matches ${re}`);

@@ -32,13 +32,27 @@
 import { runningUnderCi } from './running-under-ci.mjs';
 
 /**
+ * The variable a `--static` preflight sets for its test processes (and a full one clears): a static run makes no client build, so an
+ * input only a build makes (`madeByBuild`) is absent there by design, whatever `CI` says. The runner container sets `CI`, which made
+ * the one case that reads the built `index.html` fail a static run that never builds it.
+ */
+export const STATIC_RUN_ENV = 'YTHRIL_PREFLIGHT_STATIC';
+
+/** @param {NodeJS.ProcessEnv} env */
+const staticRun = (env) => env[STATIC_RUN_ENV] === '1';
+
+/**
  * @param {string} why     what is missing, in the words an operator needs to fix it
  * @param {string} [ciHint] what to check when this is a CI runner (appended to the refusal only)
- * @returns {string} `why`, for a skip reason — off CI only
+ * @param {object} [options]
+ * @param {boolean} [options.madeByBuild] the input exists only after a build: a static run, which makes none, skips it even on CI
+ * @param {NodeJS.ProcessEnv} [options.env] default `process.env`
+ * @returns {string} `why`, for a skip reason — off CI, or in a static run for an input only a build makes
  * @throws {Error} on CI, naming `why`
  */
-export function absentInputReason(why, ciHint = '') {
-  if (runningUnderCi()) {
+export function absentInputReason(why, ciHint = '', { madeByBuild = false, env = process.env } = {}) {
+  if (madeByBuild && staticRun(env)) return `${why} (a static preflight makes no build, so there is nothing to read here)`;
+  if (runningUnderCi(env)) {
     throw new Error(
       `${why} — but CI is set, so this is a failure rather than a skip: the test it guards would otherwise report `
       + `green having asserted nothing.${ciHint ? ` ${ciHint}` : ''}`,
@@ -52,10 +66,11 @@ export function absentInputReason(why, ciHint = '') {
  * @param {boolean} present  whether the input the test needs is there
  * @param {string} why       what is missing, for the skip reason and the CI refusal
  * @param {string} [ciHint]  what to check when this is a CI runner
- * @returns {boolean} true when the test may proceed; false when it has been skipped (off CI only)
+ * @param {{ madeByBuild?: boolean, env?: NodeJS.ProcessEnv }} [options]  as `absentInputReason`
+ * @returns {boolean} true when the test may proceed; false when it has been skipped (off CI, or a static run for an input only a build makes)
  */
-export function requireInput(t, present, why, ciHint = '') {
+export function requireInput(t, present, why, ciHint = '', options = {}) {
   if (present) return true;
-  t.skip(absentInputReason(why, ciHint));
+  t.skip(absentInputReason(why, ciHint, options));
   return false;
 }
