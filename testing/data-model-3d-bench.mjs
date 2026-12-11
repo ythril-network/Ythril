@@ -14,10 +14,19 @@
  * ## The budgets (design-1061, Q-1061)
  *
  * - orbit: a median of at least 50 frames a second at 1280x900, with nothing selected and with a box selected;
- * - pick: from the pointer press on a box to the scene's settled mark, a median of at most 450 ms over 5 picks, each of a different box.
+ * - pick: from the pointer press on a box to the scene's settled mark, a median of at most 450 ms over 5 picks, each of a different box, with
+ *   the page preferring reduced motion.
  * Both are measured on two spaces: `bench-dm-yflows` (the y-flows types and joins, client/src/app/core/diagram-layout/yflows-model.fixture.json)
- * and `bench-dm-120` (120 types, 2,400 records, 1.6 edges a record, testing/_shared/synthetic-graph-seed.mjs). Motion is on (the default), so a
- * pick waits for the boxes' move; the table says how many boxes each space drew.
+ * and `bench-dm-120` (120 types, 2,400 records, 1.6 edges a record, testing/_shared/synthetic-graph-seed.mjs); a row holds each space's
+ * type boxes drawn to its number of types.
+ *
+ * ## Why picks are timed under reduced motion
+ *
+ * With motion on, the settled mark waits for the boxes' move to the focus plane (FOCUS_MS, look-defaults.ts), so a pick's time is that fixed animation
+ * plus the scene's work and can never meet the pick budget, which is shorter: the bench exited 1 on every run (review-1061 finding 1). Under reduced motion the
+ * boxes land at once, and the time is the scene's own work. The bench emulates reduced motion before it opens the tab for the budgets, and
+ * every timed pick first asks the page; a page that does not prefer reduced motion is refused (exit 2, MOTION_REFUSAL), never timed. The
+ * mockup's rows that check the pick and Escape are animated run after it, with motion on again.
  *
  * ## How it measures
  *
@@ -38,8 +47,8 @@
  * 2. `npm run build:client` first, so the server serves the bundle under test.
  * 3. Put an admin token in a file outside the checkout and name it in BENCH_TOKEN_FILE.
  * 4. `BENCH_BASE=http://127.0.0.1:3270 BENCH_TOKEN_FILE=<file> BENCH_PROFILE_ROOT=<a scratch folder> node testing/data-model-3d-bench.mjs`
- *    It seeds both spaces once (suppressed embeddings, the bulk door), reuses them when their counts match, and refuses one whose count does
- *    not. BENCH_OUT=<file> also writes the table as JSON.
+ *    It seeds both spaces once (suppressed embeddings, the bulk door), reuses them when their record and type counts match, seeds one again
+ *    whose records match but types do not, and refuses one whose record count does not. BENCH_OUT=<file> also writes the table as JSON.
  *
  * Needs `playwright` available and Edge installed (`channel: 'msedge'`), as testing/graph-cloud-bench.mjs does.
  *
@@ -74,6 +83,32 @@ const OPEN_MS = 1200, FOCUS_MS = 700, SETTLE_MARGIN_MS = 300;
 /** The mockup's sizes for the page-fits case. */
 const FIT_SIZES = [[1280, 900], [1600, 1000], [1100, 700]];
 const WHEEL_NOTCH = 100;
+
+/**
+ * The page must prefer reduced motion before a pick is timed (review-1061 finding 1). With motion on, the settled mark waits for the boxes'
+ * FOCUS_MS move, so a pick's time measures a fixed animation, never the scene's own work, and no pick can meet its budget.
+ */
+export const MOTION_REFUSAL = 'the page does not prefer reduced motion, so a timed pick would wait for the boxes\' move and measure the animation, not the scene: picks are timed only under reduced motion';
+
+/** Throws (exit 2) with MOTION_REFUSAL unless the page's `matchMedia('(prefers-reduced-motion: reduce)').matches` is true. */
+export function requireReducedMotion(matches) {
+  if (matches !== true) throw new Unmeasured(MOTION_REFUSAL);
+}
+
+/** The picks row holds when `samples` picks were timed, each of a different box: a box picked twice, or a pick short, fails it. */
+export function picksHold(times, picked, samples) {
+  return times.length === samples && picked.length === samples && new Set(picked).size === samples;
+}
+
+/** The pencil row holds when pencils were drawn and none is misplaced; a token without the schema right draws none, and that fails. */
+export function pencilsHold({ n, bad }) {
+  return n > 0 && bad === 0;
+}
+
+/** The type-boxes row holds when every type of the space is drawn as a box, and no more. */
+export function typeBoxesHold(drawn, expected) {
+  return drawn === expected;
+}
 
 const base = (process.env.BENCH_BASE ?? 'http://127.0.0.1:3270').replace(/\/$/, '');
 const tokenFile = process.env.BENCH_TOKEN_FILE;
@@ -131,8 +166,9 @@ const boxesOf = (page) => page.evaluate(() => {
   });
 });
 
-/** One timed pick of box `id`: ms from the pointer press to the settled mark. */
+/** One timed pick of box `id`: ms from the pointer press to the settled mark. Refuses (exit 2) a page with motion on: see MOTION_REFUSAL. */
 async function timedPick(page, box) {
+  requireReducedMotion(await page.evaluate(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches));
   await page.evaluate((mark) => {
     performance.clearMarks(mark);
     window.__benchPress = null;
@@ -149,18 +185,18 @@ async function timedPick(page, box) {
   return t.mark - t.press;
 }
 
-/** PICK_SAMPLES picks, each of a box not picked before in this run, in list order; answers the times and the boxes picked. */
+/** PICK_SAMPLES picks, each meant for a box not picked before in this run, in list order; answers the times and the boxes picked, as a list. */
 async function picks(page) {
-  const done = new Set(), times = [];
+  const picked = [], times = [];
   for (let tries = 0; times.length < PICK_SAMPLES && tries < 4 * PICK_SAMPLES; tries++) {
-    const next = (await boxesOf(page)).find((b) => !done.has(b.id) && !b.hidden && b.clickable);
+    const next = (await boxesOf(page)).find((b) => !picked.includes(b.id) && !b.hidden && b.clickable);
     if (!next) break;
-    done.add(next.id);
+    picked.push(next.id);
     times.push(await timedPick(page, next));
     await settle();
   }
   if (times.length < PICK_SAMPLES) throw new Unmeasured(`only ${times.length} of ${PICK_SAMPLES} boxes could be picked`);
-  return { times, picked: [...done] };
+  return { times, picked };
 }
 
 /** Median frames a second while a left drag turns the scene round. */
@@ -185,18 +221,18 @@ const checkRow = (measure, value, expected, holds) => rows.push({ measure, value
 /** A value the mockup measured against its own sliders: reported until a threshold for the shipped look is chosen. */
 const reportRow = (measure, value) => rows.push({ measure, value, expected: 'none yet', unit: '', verdict: 'reported' });
 
-/** Case 2, 3 and the pick budget on one space; answers the boxes drawn. */
-async function budgets(page, space) {
+/** Case 2, 3 and the pick budget on one space of `types` types, in a page that prefers reduced motion (see MOTION_REFUSAL). */
+async function budgets(page, space, types) {
   await openTab(page, space);
   const drawn = (await boxesOf(page)).filter((b) => !b.hidden).length;
-  reportRow(`${space}: type boxes drawn`, drawn);
+  checkRow(`${space}: type boxes drawn`, drawn, `${types}, one a type`, typeBoxesHold(drawn, types));
   const idle = await orbitFps(page);
   budgetRow(`${space}: orbit, nothing selected (median of 1 s windows)`, idle, BUDGET.orbitFps, 'fps', idle >= BUDGET.orbitFps);
   await page.keyboard.press('Home'); await settle();
   const { times, picked } = await picks(page);
   const pick = median(times);
-  budgetRow(`${space}: pick to settled scene, motion on (median of ${times.length}: ${picked.join(', ')})`, Math.round(pick), BUDGET.pickMs, 'ms', pick <= BUDGET.pickMs);
-  checkRow(`${space}: every pick a different box`, picked.length, `${PICK_SAMPLES} distinct`, new Set(picked).size === picked.length);
+  budgetRow(`${space}: pick to settled scene, reduced motion (median of ${times.length}: ${picked.join(', ')})`, Math.round(pick), BUDGET.pickMs, 'ms', pick <= BUDGET.pickMs);
+  checkRow(`${space}: every pick a different box`, `${times.length} picks of ${new Set(picked).size} boxes`, `${PICK_SAMPLES} distinct`, picksHold(times, picked, PICK_SAMPLES));
   const busy = await orbitFps(page);
   budgetRow(`${space}: orbit, a box selected (3d6:86)`, busy, BUDGET.orbitFps, 'fps', busy >= BUDGET.orbitFps);
   await escape(page);
@@ -446,8 +482,8 @@ async function pencils(page) {
     }
     return { n, bad };
   });
-  if (!p.n) reportRow('the pencil inside the header, covering neither name nor count (check:400-406)', 'no pencil: the token holds no schema right');
-  else checkRow('the pencil inside the header, covering neither name nor count (check:400-406)', `${p.bad} of ${p.n} misplaced`, '0', p.bad === 0);
+  // no pencil means the token holds no schema right, and the bench runs on an admin token: that fails the row, never reports it
+  checkRow('the pencil inside the header, covering neither name nor count (check:400-406)', p.n ? `${p.bad} of ${p.n} misplaced` : 'no pencil drawn', 'pencils drawn, 0 misplaced', pencilsHold(p));
 }
 
 /** Case 19: the kind colours stand out from the scene background. */
@@ -523,16 +559,21 @@ async function main() {
   if (!tokenFile) throw new Unmeasured('BENCH_TOKEN_FILE names no file: put an admin token of the scratch instance in a file outside the checkout');
   token = readFileSync(tokenFile, 'utf8').trim();
 
-  const yflowsRecords = JSON.parse(readFileSync(new URL('../client/src/app/core/diagram-layout/yflows-model.fixture.json', import.meta.url), 'utf8')).names.length * PER_TYPE;
-  // the cloud counts the entities, and the facts too where it draws them
-  await ensureSpace(SPACES.yflows, [yflowsRecords, yflowsRecords + FACTS], seedYflows);
-  await ensureSpace(SPACES.t120, [T120.records], () => seedSyntheticGraph((entities) => bulk(SPACES.t120, { entities }), { records: T120.records, types: syntheticTypeNames(T120.types), inFlight: 2 }));
+  const yflowsTypes = JSON.parse(readFileSync(new URL('../client/src/app/core/diagram-layout/yflows-model.fixture.json', import.meta.url), 'utf8')).names.length;
+  const yflowsRecords = yflowsTypes * PER_TYPE;
+  // the cloud counts the entities, and the facts too where it draws them; a space of the right count but other types is seeded again
+  await ensureSpace(SPACES.yflows, [yflowsRecords, yflowsRecords + FACTS], seedYflows, { types: yflowsTypes });
+  await ensureSpace(SPACES.t120, [T120.records], () => seedSyntheticGraph((entities) => bulk(SPACES.t120, { entities }), { records: T120.records, types: syntheticTypeNames(T120.types), inFlight: 2 }), { types: T120.types });
 
   const { context, page, errors } = await browser();
   try {
-    await budgets(page, SPACES.yflows);
-    await budgets(page, SPACES.t120);
+    // picks are timed under reduced motion, set before the tab opens (the scene reads it once): see MOTION_REFUSAL
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await budgets(page, SPACES.yflows, yflowsTypes);
+    await budgets(page, SPACES.t120, T120.types);
 
+    // the mockup's checks include the animated pick and Escape: motion back on, and the tab opened again so the scene reads it
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await openTab(page, SPACES.yflows);
     const opening = await geometry(page, 'opening view');
     checkRow('opening view: worst overlap of two boxes on screen (check:62)', `${Math.round(opening.overlap * 100)} %`, '<= 25 %', opening.overlap <= 0.25);
