@@ -20,7 +20,7 @@
  * (what a switch does to the selection, which pick is refused, what Reset view and a new space clear) live in the reducer, not here.
  */
 import {
-  ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, HostListener, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild,
+  ChangeDetectionStrategy, ChangeDetectorRef, Component, DestroyRef, ElementRef, HostListener, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild,
   type AfterViewInit, type OnDestroy,
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
@@ -286,6 +286,8 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   private readonly injector = inject(Injector);
 
   constructor() {
+    // the stop is registered where the watch is taken, before anything below can throw and leave ngOnDestroy unreached
+    inject(DestroyRef).onDestroy(() => this.phoneWidth.stop());
     this.setNarrow(this.phoneWidth.matches);
     // the queue follows the selection only, never hover; a selection in a new space tears down the old space's request and retry
     effect(() => {
@@ -320,7 +322,6 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
-    this.phoneWidth.stop();
     this.unwatch?.();
     this.fitFrame.cancel();
     this.searchWait.cancel();
@@ -329,11 +330,16 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
 
   /**
    * The window crossed 600 px. Narrow: both panels fold to bars under the phone view and the tab lets go of its height, so the page scrolls.
-   * Wide again: the panels as a window of this width opens them, and the tab measures its height at the next frame.
+   * Wide again: the panels as a window of this width opens them, and the tab measures its height at the next frame. Either way the view the
+   * focus stood in goes: a focus that was inside the tab moves, once the other view is drawn, to the selection's box, or with nothing selected
+   * to the picker or the scene, never to the page's body.
    */
   private setNarrow(narrow: boolean): void {
     if (narrow === this.narrow()) return;
+    const active = document.activeElement;
+    const held = !!active && active !== document.body && this.hostEl.contains(active);
     this.narrow.set(narrow);
+    if (held) afterNextRender(() => this.focusAfterFlip(), { injector: this.injector });
     if (narrow) {
       this.leftCollapsed.set(true);
       this.rightCollapsed.set(true);
@@ -343,6 +349,16 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     this.leftCollapsed.set(window.innerWidth < LEFT_OPEN_FROM);
     this.rightCollapsed.set(false);
     this.fitFrame.ask();
+  }
+
+  /** After a flip across 600 px: a focus that went with the old view moves to the selection's box, else the picker (phone) or the scene. */
+  private focusAfterFlip(): void {
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    const sel = this.state().selection;
+    if (sel) this.focusBoxOf(sel);
+    else if (this.narrow()) this.phone()?.focusPicker();
+    else this.hostEl.querySelector<HTMLElement>('.scene')?.focus({ preventScroll: true });
   }
 
   protected retry(): void { this.attempt.update((n) => n + 1); }
