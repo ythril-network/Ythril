@@ -502,7 +502,16 @@ describe('BrainComponent (OnPush)', () => {
   describe('the space-settings cog', () => {
     // The TAB strip, not the sidebar space chips — which also live in a .space-tabs container and whose
     // last button is a space. That mistake made three of these pass for the wrong reason on first run.
-    const strip = (f: any) => f.nativeElement.querySelector('.tabs[role="tablist"]') as HTMLElement;
+    const strip = (f: any) => [...f.nativeElement.querySelectorAll('.tabs')].find((e: Element) => e.querySelector('.tab-cog')) as HTMLElement;
+
+    it('sits beside the tab list, not in it: a tab list owns only tabs (axe aria-required-children, critical)', () => {
+      const s = strip(create());
+      const list = s.querySelector('[role="tablist"]') as HTMLElement;
+      expect(list?.getAttribute('aria-label'), 'the tab list keeps its name').toBeTruthy();
+      const owned = [...list.children].filter((c) => c.getAttribute('aria-hidden') !== 'true');
+      expect(owned.filter((c) => c.getAttribute('role') !== 'tab').map((c) => c.className), 'a child of the tab list that is not a tab').toEqual([]);
+      expect(list.querySelector('.tab-cog'), 'the cog is inside the tab list').toBeNull();
+    });
 
     it('is the LAST control in the strip, after Files', () => {
       const buttons = [...strip(create()).querySelectorAll('button')];
