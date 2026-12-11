@@ -67,9 +67,11 @@ export function wheeled(c: Camera, e: { deltaY: number; deltaMode: number; ctrlK
 }
 
 /**
- * The camera a key moves it to: `]` and `[` turn, PageUp and PageDown tilt, Shift and an arrow turn or tilt, each by the key step; `+` (or `=`,
- * the same key unshifted) zooms in by the key zoom step and `-` (or `_`) out by it, within the zoom bounds and the lowered floor as the wheel
- * zooms (Q-1109, the mockup's keys); null for any other key.
+ * The camera a key moves it to: `]` and `[` turn, PageUp and PageDown tilt, Shift and an arrow turn or tilt, each by the key step; `+` or `=`
+ * zooms in by the key zoom step and `-` or `_` out by it, within the zoom bounds and the lowered floor as the wheel zooms (Q-1109, the mockup's
+ * keys); null for any other key. Both spellings are taken so a zoom needs no Shift on the common layouts: US and UK QWERTY reach `=` and `-`
+ * unshifted, German QWERTZ `+` and `-`, French AZERTY `=`, `-` (on 6) and `_` (on 8, which therefore zooms out there). The key read is the
+ * character typed, so another layout zooms wherever it puts these characters.
  */
 export function keyed(c: Camera, key: string, shift: boolean, floor?: number): Camera | null {
   const zoomBy = ZOOM_KEYS[key];
