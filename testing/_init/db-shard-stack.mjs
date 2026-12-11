@@ -37,6 +37,8 @@
  *  - **A listing that fails read as "nothing there".** The own databases are listed by `listOwnDbs`, which reads Docker's
  *    JSON lines with the take-down's reader and throws on what it cannot read; a start whose listing failed starts nothing,
  *    and a take-down whose listing failed removes nothing.
+ *  - **A hard-killed run's database that fills the limit.** A run killed hard skips its trap and leaves its own database
+ *    behind; every start first removes the stopped ones, with their volumes (`removeLeftovers`), so they do not count.
  *  - **A failed or interrupted start that leaves its Mongo behind.** It prints why the container stopped (`reportContainerState`),
  *    then removes only the project it made, and a removal that fails too is named with the command that removes it by hand.
  *  - **A compose call without the port variable.** `docker-compose.db-shard.yml` refuses to run without
@@ -383,6 +385,39 @@ async function removeOwn(target, { run, limits, printError }, { report = true } 
   await compose(target, DOWN_ARGS, { run, timeoutMs: limits.down });
 }
 
+/**
+ * The states of an own database whose run is gone: its container has stopped (`exited`) or Docker could not stop it cleanly
+ * (`dead`). A container being made (`created`), restarting or paused may belong to a start or a run still in flight, so it is
+ * never a leftover.
+ */
+const LEFTOVER_STATES = new Set(['exited', 'dead']);
+
+/**
+ * Remove the stopped own databases in `dbs`, each with its volumes, and return the ones that remain: the live ones and any
+ * whose removal failed, which still count against `DB_OWN_MAX` and are printed with the command that removes them by hand.
+ *
+ * Prevents: a run killed hard (its trap never ran) leaving its database behind, so that eight such leftovers refused every
+ * later start until a person removed them. The owner's rule (Q-1103): a start removes an own database that is stopped and
+ * that no live Docker booking covers. On this machine a booking covers only a running container (a hold ends when its
+ * containers stop, and the booking reaper stops a running container that no booking has covered for 30 minutes), and CI has
+ * no bookings, so a stopped one is an uncovered one; a hard-killed run's database that still runs is stopped by the reaper
+ * and removed by the next start after that.
+ */
+async function removeLeftovers(dbs, { run, limits, printError }) {
+  const remaining = [];
+  for (const db of dbs) {
+    if (!LEFTOVER_STATES.has(db.state)) { remaining.push(db); continue; }
+    try {
+      await removeOwn(ownTarget(db.name), { run, limits, printError }, { report: false });
+      printError(`db-shard-stack: removed ${db.name}, a leftover own database (${db.status || db.state})`);
+    } catch (e) {
+      printError(`db-shard-stack: removing the leftover own database ${db.name} failed: ${e.message}\nRemove it by hand: ${SELF} own-down ${db.name}`);
+      remaining.push(db);
+    }
+  }
+  return remaining;
+}
+
 /** The signals an interrupted start removes what it made on; the process then ends with 128 plus the signal's number, as a shell reports it. */
 const INTERRUPTS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
@@ -412,7 +447,8 @@ export function onProcessSignal(handler, proc = process) {
 /**
  * Start ONE harness Mongo of the caller's own and wait until it is healthy. The START makes the project name (the label and
  * eight random hex characters), so two starts never name one project and nothing has to be claimed or refused for a label in
- * use; Docker picks the port. The limit of `DB_OWN_MAX` is checked here, when the start begins.
+ * use; Docker picks the port. The limit of `DB_OWN_MAX` is checked here, when the start begins, after the stopped own
+ * databases earlier runs left behind are removed (`removeLeftovers`).
  *
  * A start that fails after the name is made prints the container's state and removes the project it made, and names a
  * removal that failed too with the command that does it by hand. An interrupt (`onSignal`) first stops the call in flight
@@ -427,7 +463,7 @@ export function onProcessSignal(handler, proc = process) {
  */
 export async function startOwnDb({ label }, { run = dockerRun, limits = DOCKER_LIMITS, printError = (l) => console.error(l), onSignal = onProcessSignal, random = randomPart } = {}) {
   const name = ownDbName(label, random());
-  const existing = await listOwnDbs({ run, limits });
+  const existing = await removeLeftovers(await listOwnDbs({ run, limits }), { run, limits, printError });
   if (existing.length >= DB_OWN_MAX) {
     throw new Error(`${existing.length} own databases exist and ${DB_OWN_MAX} is the most when a start begins: \`${SELF} own-list\` shows them, \`${SELF} own-down <name>\` removes one`);
   }
