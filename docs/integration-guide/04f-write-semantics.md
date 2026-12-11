@@ -474,7 +474,7 @@ follow only the edges whose period holds at their moment, so `Ada works_at Acme`
   back when you page (`skip`), so every page reads one moment.
 - `validity: "any"` — every edge, whatever its period.
 
-An edge with no period always holds. A value that is no instant, `asOf` beside `validBetween`, a window whose start is not before its end, and
+An edge with no period always holds. A value that is no instant, `asOf` beside `validBetween`, a window that holds no instant (its end read as the first instant after it, so `["2024", "2024"]` is the whole of 2024 and `["2025", "2024"]` is refused), and
 `validity: "any"` beside either are each a `400` naming the field. The period is applied inside each hop's edge read, so a walk at a moment
 sends the same reads as one without. [`filter`](04d-brain-ops-api.md#structured-query-read-only) takes `asOf` and `validBetween` on `edges`
 only, and answers every edge when you name neither: it is the literal read.
