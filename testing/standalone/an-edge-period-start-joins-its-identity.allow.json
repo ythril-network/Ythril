@@ -1,0 +1,7 @@
+{
+  "entries": [
+    { "file": "server/src/brain/link-id.ts", "reason": "A link's id is derived from its two ends and their kinds only: a link has no period (only an edge holds for one), so there is no start to pass.", "reviewBy": "2027-06-11" },
+    { "file": "server/src/db/rekey-memory-kind-to-fact.ts", "reason": "The 4.x memory-to-fact migration re-keys rows written before edge periods existed (Q-877), so no row it reads carries a start.", "reviewBy": "2027-06-11" },
+    { "file": "server/src/review/contradiction-acts.ts", "reason": "The supersedes edge a contradiction act writes is minted here without a period, so its id is the one with no start.", "reviewBy": "2027-06-11" }
+  ]
+}
