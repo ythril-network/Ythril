@@ -84,9 +84,14 @@ export function carryingNetworks(spaceId: string, peerInstanceId: string): { id:
  * configuration says, and two carrying networks are ambiguous, so none is named rather than one guessed.
  */
 export function conflictNetworkFor(spaceId: string, peerInstanceId: string, named: string | undefined): string | undefined {
-  const carrying = carryingNetworks(spaceId, peerInstanceId);
-  if (named !== undefined && carrying.some(n => n.id === named)) return named;
-  return carrying.length === 1 ? carrying[0]!.id : undefined;
+  // A configuration that cannot be read names no network: the record of a conflict never fails on its label.
+  try {
+    const carrying = carryingNetworks(spaceId, peerInstanceId);
+    if (named !== undefined && carrying.some(n => n.id === named)) return named;
+    return carrying.length === 1 ? carrying[0]!.id : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** One displaced row: the file it was the row of, the version, what it said, and the row that displaces it (`by`). */

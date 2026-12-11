@@ -218,7 +218,7 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
     /** Every `GET /api/files/:space?path=` the receiver sent (the byte download), by `{ space, path }`. */
     fileDownloads: [],
     /**
-     * Every `POST /api/files/:space?path=` the receiver sent (the byte push): `{ space, path, sha256, size }`. Answered
+     * Every `POST /api/files/:space?path=` the receiver sent (the byte push): `{ space, path, networkId, sha256, size }`. Answered
      * `{ status: 'ok' }` unless `fileUpload` — `(info, res) => boolean` — answers it and returns true.
      */
     fileUploads: [],
@@ -317,7 +317,7 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
     });
     app.post('/api/files/:space', express.raw({ type: '*/*', limit: '100mb' }), (req, res) => {
       const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-      const info = { space: req.params.space, path: String(req.query.path ?? ''), size: bytes.length,
+      const info = { space: req.params.space, path: String(req.query.path ?? ''), networkId: req.query.networkId, size: bytes.length,
         sha256: createHash('sha256').update(bytes).digest('hex') };
       state.fileUploads.push(info);
       if (state.fileUpload?.(info, res)) return;
