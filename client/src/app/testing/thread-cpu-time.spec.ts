@@ -33,16 +33,23 @@ describe('leastThreadCpuMs, the least CPU time of several passes', () => {
    */
   const spin = (ms: number): void => { const start = threadCpuMs(); while (threadCpuMs() - start < ms); };
 
-  /** Fixed work whose CPU cost is calibrated once against the thread's own clock, so a few-ms pass costs the same CPU on a loaded host. */
+  /**
+   * Fixed work whose CPU cost is calibrated against the thread's own clock, so a few-ms pass costs the same CPU on a loaded host.
+   *
+   * The rate is the FASTEST of several windows, as the time under test is the least of several readings: contention for cores and caches makes the work
+   * cost more CPU per unit, so one window taken while the suite's other workers ran read a slow rate, and the least reading later, taken in a quiet
+   * moment, cost a third of the 3 ms it was set to (main run 48858194647 read 1 ms against a floor of 1). Contention only ever slows the rate, so the
+   * fastest window is the work's own speed, the same reasoning `leastThreadCpuMs` rests on.
+   */
   let sink = 0;
   const work = (n: number): void => { let x = sink; for (let i = 0; i < n; i++) x = (x + i * 31) % 1_000_003; sink = x; };
-  const CALIBRATE_MS = 100, CHUNK = 20_000;
-  const perMs = ((): number => {
+  const CALIBRATE_MS = 50, CALIBRATE_WINDOWS = 5, CHUNK = 20_000;
+  const perMs = Math.max(...Array.from({ length: CALIBRATE_WINDOWS }, (): number => {
     let done = 0;
     const start = threadCpuMs();
     while (threadCpuMs() - start < CALIBRATE_MS) { work(CHUNK); done += CHUNK; }
     return done / (threadCpuMs() - start);
-  })();
+  }));
   const fewMs = (ms: number): void => work(Math.round(ms * perMs));
 
   it('answers the cheapest pass, not the first or the dearest, with the last pass\'s result', () => {
