@@ -54,6 +54,13 @@
  * with the shared read's own bound ignored (`whole` forced true), `ent-back` and `ent-fan-dst` differed in
  * windows of 3; with a cached record handed out uncopied, the no-shared-object assertion fired.
  *
+ * ## And periods (Q-878)
+ *
+ * The noise edges hold periods (ended, not yet begun, a closed span, open), and the matrix walks every period (`at: null`), a moment and a
+ * window: the shared read applies the period inside `frontierEdgeQuery` and each row's share is cut by `edgeTouchesFrontier`, which must
+ * agree with it, or a window would hand a row an edge its own read never returns. A floor holds that a moment really narrows a walk and that
+ * every edge answered holds then (a walk naming no moment reads as of now, D-85). Seen red on 939cb4551, where no read knows a period.
+ *
  * ## Its time alone
  *
  * Alone it takes 25 s (measured 2026-11-21). In a database job it runs beside the other files of its shard on one Mongo, and a
@@ -104,6 +111,17 @@ function shuffle(arr) {
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a;
 }
+
+/** The periods the noise edges take in turn (Q-878): ended in 2023, begun in 2030, the span [2020, 2022), and none. */
+const PERIODS = [
+  { validUntil: '2023-01-01T00:00:00.000Z' },
+  { validFrom: '2030-01-01T00:00:00.000Z' },
+  { validFrom: '2020-01-01T00:00:00.000Z', validUntil: '2022-01-01T00:00:00.000Z' },
+  {},
+];
+/** A moment, and a window, the matrix walks at (Q-878): inside the closed span, and overlapping it and the ended rows. */
+const AS_OF_2021 = Object.freeze({ asOf: '2021-06-01T00:00:00.000Z' });
+const WINDOW_2021_2024 = Object.freeze({ between: Object.freeze(['2021-01-01T00:00:00.000Z', '2024-01-01T00:00:00.000Z']) });
 
 const E = (n) => `ent-${String(n).padStart(3, '0')}`;
 const F = (n) => `fact-${String(n).padStart(2, '0')}`;
@@ -177,7 +195,11 @@ function buildGraph() {
   // An edge that outlived what it pointed at.
   edge('ent-r5', 'ent-missing', 'rel');
   // Noise: a random graph over the plain entities, with inbound ties on shared targets.
+  const noiseFrom = edges.length;
   for (let i = 0; i < 160; i++) edge(E(Math.floor(rand() * 50)), E(Math.floor(rand() * 50)), pick(['a', 'b', 'rel']));
+  // Periods on the noise (Q-878), by position and drawing nothing from `rand`, so the graph above is the graph it was: ended, not yet begun,
+  // a closed span, and open. A walk naming no moment reads as of now, so the ended and the future rows drop out of every default walk too.
+  for (const [k, e] of edges.slice(noiseFrom).entries()) Object.assign(e, PERIODS[k % PERIODS.length]);
 
   const links = [];
   const lkeys = new Set();
@@ -232,6 +254,10 @@ const NARROWINGS = [
   { includeChrono: true, includeMemories: true, includeFiles: true },
   { includeMemories: false },
   { includeChrono: true, includeFiles: true, direction: 'outbound', edgeLabels: ['rel', 'next', 'chrono.entityIds', 'file.entityIds'] },
+  // Q-878: every period (`at: null`, `validity: 'any'` at a door), a moment, and a window on an inbound walk with links.
+  { at: null },
+  { at: AS_OF_2021 },
+  { direction: 'inbound', includeMemories: true, at: WINDOW_2021_2024 },
 ];
 const DEPTHS = [1, 2, 5];
 const WINDOWS = [1, 3, 16];
@@ -447,6 +473,31 @@ describe('a window of rows walked in step is each row\'s own walk', { skip }, ()
     // Otherwise its cases pass for the easy reason: the planner agreeing with `edgeReadOrder` by luck.
     assert.ok(seen.altReordered > 0,
       'every walk in the other-index space matched the unsorted walk, so it tests nothing the first space does not');
+  });
+
+  it('a moment and a window really narrow the walk, and every edge they answer holds then (Q-878)', async () => {
+    // Otherwise the windowed narrowings pass for the easy reason: a walk that ignores the period agrees with itself too.
+    const holds = (e, at) => ('asOf' in at
+      ? (e.validFrom === undefined || e.validFrom <= at.asOf) && (e.validUntil === undefined || e.validUntil > at.asOf)
+      : (e.validFrom === undefined || e.validFrom < at.between[1]) && (e.validUntil === undefined || e.validUntil > at.between[0]));
+    const wrong = [];
+    let narrowed = 0;
+    // `undefined`: no moment named, which reads as of now (D-85).
+    for (const [at, extra] of [[AS_OF_2021, {}], [WINDOW_2021_2024, { direction: 'inbound' }], [undefined, {}]]) {
+      for (const s of seedsIn(SPACE)) {
+        const any = await seedWalk.traverseFromSeeds(SPACE, [s._id], 2, 5001, { ...extra, at: null });
+        const got = await seedWalk.traverseFromSeeds(SPACE, [s._id], 2, 5001, { ...extra, ...(at ? { at } : {}) });
+        const moment = at ?? { asOf: new Date().toISOString() };
+        for (const n of got.neighbours) {
+          for (const e of n.edges) {
+            if (!holds(e, moment)) wrong.push(`${s._id} at ${JSON.stringify(at ?? 'now')}: answered ${e._id} [${e.validFrom}, ${e.validUntil})`);
+          }
+        }
+        if (got.neighbours.length < any.neighbours.length) narrowed++;
+      }
+    }
+    assert.deepEqual(wrong.slice(0, 10), [], `${wrong.length} edge(s) answered outside the asked moment`);
+    assert.ok(narrowed > 0, 'no seed reached fewer nodes at a moment than under every period: the period narrows nothing');
   });
 
   it('the matrix reached every rule it is about', () => {
