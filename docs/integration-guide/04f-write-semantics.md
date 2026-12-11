@@ -455,6 +455,15 @@ reason and the rest of the batch is written.
 **Changing and clearing.** A bound you send replaces the stored one; a bound you omit is kept. `deleteFields: ["validUntil"]` (or `validFrom`)
 removes it, which opens the period on that side. A bound sent and named in `deleteFields` in one request is removed, as for every field (the deletion wins).
 
+**Two periods are two edges.** `validFrom` is part of the edge's identity when set: Ada at Acme from 2020 to 2022 and again from 2024 are two edges
+with two ids, and neither write lands on the other. So a `save_edge` (or a bulk or inline edge) lands on a stored edge only when it names the same
+start, or both name none: to close the 2024 period, send `validFrom: "2024"` with the `validUntil`. A different start, or none, is another edge; a
+converging write cannot remove the stored start (`400`). A `PATCH` / `update_edge` that changes or removes `validFrom` moves the edge onto the id
+its new start derives, as a new `label` does: the old id gets a tombstone and the answer carries the new id; an edge another instance wrote is
+changed in place. An edge with no start keeps the id it always had. The other shape is yours to choose too: one edge for the relationship, with
+an edge per period hung off it (any number of edges may start at an edge); nothing refuses it, and our own writers (ingest, extraction) write
+two edges.
+
 **Not retention.** `ttlDays` and the retention windows decide how long the RECORD is kept; the period says when the RELATIONSHIP was true. An
 edge whose period ended is a true record about the past (where Ada worked in 2021) and stays until its retention says otherwise. The period is
 replicated and counted in the space hash like any other field you write ([Sync API](09-sync-api.md)).
