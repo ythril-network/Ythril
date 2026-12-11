@@ -2,7 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams, HttpHeaders } from '@angular/common/http';
 import { Observable, Subscription, of } from 'rxjs';
 import { map, switchMap } from 'rxjs/operators';
-import type { FileEntry, FileListing, FileMeta, FileExtract, UploadProgress, ConflictRecord, BulkConflictFailure } from './api.types';
+import type { FileEntry, FileListing, FileMeta, FileExtract, UploadProgress, ConflictRecord, BulkConflictFailure, ConflictResolveAnswer } from './api.types';
 import { filterCall } from './filter-call';
 import { hydrateLinks } from './record-links';
 
@@ -249,8 +249,18 @@ export class FilesApi {
    * `resolved: 'nothing-to-place'` says the record closed because there was no copy left to place (it was already gone, or the
    * move was onto itself): the operator is told so, in words, rather than being shown a vanished row.
    */
-  resolveConflict(id: string, action: string = 'keep-local', opts?: { rename?: string; targetSpaceId?: string }): Observable<{ status: string; resolved?: string }> {
-    return this.http.post<{ status: string; resolved?: string }>(`/api/conflicts/${id}/resolve`, { action, ...opts });
+  resolveConflict(id: string, action: string = 'keep-local', opts?: { rename?: string; targetSpaceId?: string }): Observable<ConflictResolveAnswer> {
+    return this.http.post<ConflictResolveAnswer>(`/api/conflicts/${id}/resolve`, { action, ...opts });
+  }
+
+  /** One conflict with what the list leaves out: its older copies, and the facts of both files where the caller holds the files right. */
+  getConflict(id: string): Observable<ConflictRecord> {
+    return this.http.get<ConflictRecord>(`/api/conflicts/${encodeURIComponent(id)}`);
+  }
+
+  /** A stored file's bytes as text, through the session's HttpClient (its token and its 401 handling), for the conflict line diff. */
+  getFileText(spaceId: string, path: string): Observable<string> {
+    return this.http.get(this.getFileDownloadUrl(spaceId, path), { responseType: 'text' });
   }
 
   /**

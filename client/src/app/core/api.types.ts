@@ -951,7 +951,29 @@ export interface ConflictRecord {
   detectedAt: string;
   peerInstanceId: string;
   peerInstanceLabel: string;
+  /** The copies one row stands for (Q-83): the newest in `conflictPath` and the older ones. 1 when absent (a record from before). */
+  copies?: number;
+  /** The network the newest copy came through, and its label (Q-84): both null when unknown or not one the caller may see. */
+  networkId?: string | null;
+  networkLabel?: string | null;
+  /** Get only: the copies before the newest, newest first. */
+  olderCopies?: ConflictOlderCopy[];
+  /** Get only, and only with the files right (Q-85): the local file and the newest incoming copy. */
+  original?: ConflictFileFacts;
+  incoming?: ConflictFileFacts;
 }
+
+/** A copy a row stands for besides the newest. */
+export interface ConflictOlderCopy { path: string; detectedAt: string; size?: number; sha256?: string }
+
+/** What the server read of one side of a copy conflict; size, hash and time are absent for a file that does not exist. */
+export interface ConflictFileFacts { exists: boolean; size?: number; sha256?: string; modifiedAt?: string }
+
+/** An older copy a resolve could not handle: it stays on the record, and the answer is `partial`. */
+export interface ConflictOlderFailure { path: string; error: string; code?: string; status?: number }
+
+/** A resolve's answer: `partial` when the newest copy was handled and some older ones were not. */
+export interface ConflictResolveAnswer { status: 'resolved' | 'partial'; resolved?: string; olderFailed?: ConflictOlderFailure[] }
 
 /** One conflict a bulk resolve could not resolve: the record, and the answer a single resolve would have given for it. */
 export interface BulkConflictFailure {
