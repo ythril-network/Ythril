@@ -605,7 +605,8 @@ describe('the functional guard marker follows its edge and stays on this instanc
     });
 
     it('leaves the edges\' identity index present and unique', () => {
-      const identity = indexes.find(ix => Object.keys(ix.key).join(',') === 'from,to,label,fromKind,toKind');
+      // Q-879: the identity carries the start of the period.
+      const identity = indexes.find(ix => Object.keys(ix.key).join(',') === 'from,to,label,fromKind,toKind,validFrom');
       assert.ok(identity?.unique, `the restore left the edge identity index missing or not unique: ${JSON.stringify(indexKeys)}; two edges can now share an identity`);
     });
 
