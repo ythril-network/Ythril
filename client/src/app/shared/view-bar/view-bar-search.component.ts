@@ -18,6 +18,7 @@ let searchSeq = 0;
  *   emits '' and is marked handled (default prevented), so a document listener that checks `defaultPrevented` leaves it alone. With an empty
  *   field Escape is left to the page, which may move the focus on.
  * - A description pointing at nothing: `aria-describedby` is set only while a count is shown.
+ * - A count or a note a screen reader never hears change: both are said as a status (bundle-431, design 9.3), on both tabs.
  */
 @Component({
   selector: 'app-view-bar-search',
@@ -47,7 +48,7 @@ let searchSeq = 0;
     <input #field type="search" class="vb-field" [attr.aria-label]="label()" [attr.placeholder]="label()" [attr.maxlength]="maxLength()"
       [value]="value()" [attr.aria-describedby]="count() ? countId : null" (input)="valueChange.emit(field.value)" (keydown)="onKey($event)" />
     <ng-content select="[vbSearchMode]" />
-    @if (count(); as c) { <span class="vb-count" [id]="countId">{{ c }}</span> }
+    @if (count(); as c) { <span class="vb-count" role="status" [id]="countId">{{ c }}</span> }
     @if (note(); as n) { <span class="vb-note" role="status">{{ n }}</span> }
   `,
 })

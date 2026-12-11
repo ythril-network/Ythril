@@ -64,6 +64,7 @@ describe('the shared search field', () => {
     const id = m.field.getAttribute('aria-describedby') ?? '';
     expect(id).not.toBe('');
     expect(document.getElementById(id)?.textContent?.trim()).toBe('4 matches');
+    expect(document.getElementById(id)?.getAttribute('role'), 'the count is not said as a status (design 9.3)').toBe('status');
     m.fixture.componentRef.setInput('count', null);
     m.fixture.detectChanges();
     expect(m.field.hasAttribute('aria-describedby'), 'no description that points at nothing').toBe(false);

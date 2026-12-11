@@ -42,7 +42,9 @@ import { Scene3dComponent } from './data-model/scene-3d.component';
 import { StatsPanelComponent } from './data-model/stats-panel.component';
 import { DetailsPanelComponent } from './data-model/details-panel.component';
 import { SidePanelComponent } from './data-model/side-panel.component';
-import { coreIdsOf, type Selection } from './data-model/selection';
+import { coreIdsOf, sameSelection, type Selection } from './data-model/selection';
+import { selectionSentence } from './data-model/selection-words';
+import { DataModelSrListComponent } from './data-model/sr-list.component';
 import { BrainStore } from './brain-store.service';
 import { TypeStatsQueue } from './data-model/type-stats-queue';
 import { watchPlace } from './data-model/layout-watch';
@@ -60,7 +62,7 @@ const tooNarrowForBoth = (): boolean => window.innerWidth < BOTH_PANELS_FROM;
 @Component({
   selector: 'app-data-model-tab',
   standalone: true,
-  imports: [TranslocoPipe, Scene3dComponent, StatsPanelComponent, DetailsPanelComponent, SidePanelComponent, HelpToggleComponent, ErrorStateComponent, VIEW_BAR],
+  imports: [TranslocoPipe, Scene3dComponent, DataModelSrListComponent, StatsPanelComponent, DetailsPanelComponent, SidePanelComponent, HelpToggleComponent, ErrorStateComponent, VIEW_BAR],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [`
     :host { display: flex; flex-direction: column; min-height: 0; }
@@ -77,7 +79,9 @@ const tooNarrowForBoth = (): boolean => window.innerWidth < BOTH_PANELS_FROM;
      * No width transition: the scene measures the width it is left at once (design 10.3).
      */
     .dm-body { position: relative; display: flex; flex: 1 1 0; min-height: 0; }
-    .dm-body > app-scene-3d { flex: 1 1 0; min-width: 0; }
+    /* the scene and its list: the list's overlay is placed over the scene's corner, so the stage is what it is positioned in (design 8.7) */
+    .dm-stage { position: relative; display: flex; flex: 1 1 0; min-width: 0; min-height: 0; }
+    .dm-stage > app-scene-3d { flex: 1 1 0; min-width: 0; }
     .dm-left:not(.collapsed) { flex: 0 0 264px; width: 264px; }
     .dm-right:not(.collapsed) { flex: 0 0 330px; width: 330px; }
     /* at 999 px and below the right panel is drawn over the scene, so the scene keeps its width */
@@ -130,8 +134,11 @@ const tooNarrowForBoth = (): boolean => window.innerWidth < BOTH_PANELS_FROM;
           <app-side-panel class="dm-left" side="left" [heading]="'brain.dataModel.panel.statistics' | transloco" [collapsed]="leftCollapsed()" (collapsedChange)="setCollapsed('left', $event)">
             <app-stats-panel [model]="m" [shown]="sh" [selection]="state().selection" [stats]="stats()" (pick)="step({ type: 'pick', selection: $event })" />
           </app-side-panel>
-          <app-scene-3d [model]="m" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
-            [hidden]="state().hidden" [marked]="marked()" [current]="currentHit()" [selection]="state().selection" (selectionChange)="step({ type: 'pick', selection: $event })" />
+          <div class="dm-stage">
+            <app-scene-3d [model]="m" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
+              [hidden]="state().hidden" [marked]="marked()" [current]="currentHit()" [selection]="state().selection" (selectionChange)="step({ type: 'pick', selection: $event })" />
+            <app-data-model-sr-list [shown]="sh" [model]="m" [selection]="state().selection" (pick)="step({ type: 'pick', selection: $event })" />
+          </div>
           @if (state().selection; as sel) {
             <app-side-panel class="dm-right" side="right" [heading]="'brain.dataModel.panel.details' | transloco" [collapsed]="rightCollapsed()" (collapsedChange)="setCollapsed('right', $event)">
               <app-details-panel [model]="m" [meta]="meta()" [selection]="sel" [spaceId]="spaceId()" [canEdit]="canEditSchema()" [shown]="sh"
@@ -145,6 +152,7 @@ const tooNarrowForBoth = (): boolean => window.innerWidth < BOTH_PANELS_FROM;
     } @else {
       <p class="dm-state loading" role="status">{{ 'common.loading' | transloco }}</p>
     }
+    <p class="dm-live sr-only" aria-live="polite">{{ live() }}</p>
   `,
 })
 export class DataModelTabComponent implements AfterViewInit, OnDestroy {
@@ -226,6 +234,8 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   private readonly store = inject(BrainStore, { optional: true });
   protected readonly meta = computed(() => { const m = this.store?.spaceMeta() ?? null; return m && m.spaceId === this.spaceId() ? m : null; });
   /** The left panel starts as a rail on a window too narrow for it beside a roomy scene (design 9.5); the reader opens it with its chevron. */
+  /** The polite live region's sentence: the last selection or step through the hits (design 9.3). */
+  protected readonly live = signal('');
   protected readonly leftCollapsed = signal(window.innerWidth < LEFT_OPEN_FROM);
   protected readonly rightCollapsed = signal(false);
   private readonly cdr = inject(ChangeDetectorRef);
@@ -287,8 +297,37 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     };
     this.state.update((s) => viewStep(s, event, ctx));
     const after = this.state().selection;
+    this.speak(event, before, after);
     if (before && !after) this.leaveRightPanel(before);
     if (!before && after && !this.rightCollapsed() && tooNarrowForBoth()) this.leftCollapsed.set(true);
+  }
+
+  /**
+   * What the live region says after a step (design 9.3): a new selection by its name and its relationships, a step through the search's hits by
+   * "hit n of m". Nothing else changes it, so it is empty until the first selection or step.
+   */
+  private speak(event: ViewEvent, before: Selection | null, after: Selection | null): void {
+    const m = this.model();
+    if (after && m && !sameSelection(before, after)) {
+      this.live.set(selectionSentence(after, m, (key, params) => {
+        const p = (params ?? {}) as Record<string, unknown>, count = p['count'];
+        return typeof count === 'number' ? this.livePlural(key, count, p) : this.say(key, p);
+      }));
+    }
+    if (event.type === 'step') this.live.set(this.countText() ?? '');
+  }
+
+  /**
+   * The live region's plural bases (selection-words.ts), each handed to `PluralText` as a literal, so the plural gate checks every form of each
+   * in every language. A base not listed is a new sentence without its forms checked: it throws rather than being said as a key.
+   */
+  private livePlural(key: string, count: number, p: Record<string, unknown>): string {
+    switch (key) {
+      case 'brain.dataModel.live.type': return this.plural.text('brain.dataModel.live.type', count, p);
+      case 'brain.dataModel.live.pair': return this.plural.text('brain.dataModel.live.pair', count, p);
+      case 'brain.dataModel.live.kind': return this.plural.text('brain.dataModel.live.kind', count, p);
+      default: throw new Error(`the live region has no plural base ${key}`);
+    }
   }
 
   /** A panel's chevron: opening one on a window too narrow for both panels makes the other a rail (design 9.5). */
