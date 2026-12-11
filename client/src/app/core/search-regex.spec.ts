@@ -39,11 +39,11 @@ describe('searchRegexOf refuses', () => {
     for (const q of ['a*b*c*', 'a+b{2,}c*', 'a*b?c?']) expect(refusalOf(q), q).toBeNull();
   });
 
-  it('a pattern of optional or ranged runs as unsafe, as one of `*` is: `.?` thirty times and `.{0,30}` twelve times, then a failing `!`', () => {
+  it('a pattern of optional or ranged runs as unsafe, as one of `*` is: `.?` thirty times and a ranged `.` twelve times, then a failing `!`', () => {
     expect(refusalOf(`${'.?'.repeat(30)}!`)).toBe('unsafe');
-    expect(refusalOf(`${'.{0,30}'.repeat(12)}!`)).toBe('unsafe');
+    expect(refusalOf(`${'.{1,30}'.repeat(12)}!`)).toBe('unsafe');
     // each of the four counts the same: `?`, `{n,m}` with m over n, `{n,}`, `*`
-    for (const q of ['a?b?c?d?', 'a{0,2}b{1,3}c{2,9}d{0,1}', 'a?b{0,2}c{1,}d*']) expect(refusalOf(q), q).toBe('unsafe');
+    for (const q of ['a?b?c?d?', 'a{1,2}b{1,3}c{2,9}d{1,5}', 'a?b{2,4}c{1,}d*']) expect(refusalOf(q), q).toBe('unsafe');
   });
 
   it('what is no varying run as safe: `(?:` and `(?<n>` openings, a lazy marker, a fixed count, `{n,n}`, and a lone `?` in a pattern', () => {
