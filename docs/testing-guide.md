@@ -172,11 +172,14 @@ for it to end, and then removes the project without printing the state, so the r
 by its time limit or by an interrupt, the database may still come up, and the error names the `own-down` command that removes
 it. `own-list` shows every own database with its state, its port and the command that removes it, and `own-down <name>`
 removes exactly that one (a project whose container is gone but whose network remains too), after printing its container's
-state. Nothing removes a database nobody removed: `npm run test:down` takes down the
-stack's projects only and never one of these, and `npm run machine:free` prunes after removing the stack, which leaves a
-running own database alone and removes a stopped one, and ends by restarting Docker, which stops them all (their data is not
-kept). The most is 8, checked when a start begins: a start that finds 8 is refused, naming `own-list`, and two starts begun
-at the same moment can both pass the check.
+state. A run killed hard skips its clean-up and leaves its database behind, so every start first removes the own databases
+whose container has stopped (exited or dead), printing each, and leaves alone one that runs, is being made, restarts or is
+paused; a leftover whose removal fails is printed with its `own-down` command and still counts. A leftover that still runs is
+stopped by the machine's Docker booking reaper once no booking has covered it for 30 minutes, and the next start removes it.
+`npm run test:down` takes down the stack's projects only and never one of these, and `npm run machine:free` prunes after
+removing the stack, which leaves a running own database alone and removes a stopped one, and ends by restarting Docker, which
+stops them all (their data is not kept). The most is 8, counted after the stopped ones are removed: a start that still finds
+8 is refused, naming `own-list`, and two starts begun at the same moment can both pass the check.
 
 **CI runs the database third as one job per shard, not as one job.** A runner has room for one MongoDB, so
 `Standalone (database, shard <i>)` is a matrix: each job starts the one `ythril-mongo-a` and runs
