@@ -11,7 +11,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   DRAG_DEGREES_PER_PX, FLY_BACK, FLY_FORWARD_CAP, FLY_FORWARD_EXTRA, HOME_MS, KEY_STEP_DEGREES, OPEN_MS, PAN_LIMIT_X, PAN_LIMIT_Y, WHEEL_NOTCH, WHEEL_STEP, ZOOM_MAX, ZOOM_MIN,
 } from './look-defaults';
-import { flown, limited, panned } from './camera';
+import { flown, keyed, limited, panned, towards } from './camera';
 import { DIST, type Camera } from './scene-geometry';
 import { VIEW_H, VIEW_W, camOf, cards, expectedScene, mountScene, num, pointUnderCentre, project, stubMotion, stubSceneSize } from './scene-test-harness';
 
@@ -27,6 +27,10 @@ const HUGE_DELTA = 5000;
 const LEFT = 0, RIGHT = 2;
 /** A pointer move is sent in steps of this many px, as a hand moves. */
 const STEP_PX = 40;
+/** Key presses enough to reach either zoom bound from anywhere inside them, at any step above 5 %. */
+const KEY_PRESSES_PAST_A_BOUND = 40;
+/** Wheel notches flown forward and then back. */
+const WHEEL_STEPS_THERE_AND_BACK = 4;
 
 function drag(el: HTMLElement, button: number, dx: number, dy: number): void {
   const scene = el.querySelector<HTMLElement>('.scene')!;
@@ -120,6 +124,51 @@ describe('the camera (C3)', () => {
     }
   });
 
+  it('+ zooms in a step and - zooms out the same step, within the zoom bounds (check.mjs:620, Q-1109)', () => {
+    const { fixture, el } = mountScene();
+    const c0 = camOf(el);
+    key('+');
+    fixture.detectChanges();
+    const c1 = camOf(el);
+    expect(c1.zoom, '+ did not zoom in').toBeGreaterThan(c0.zoom);
+    expect([c1.turn, c1.tilt, c1.fly], '+ moved more than the zoom').toEqual([c0.turn, c0.tilt, c0.fly]);
+    key('-');
+    fixture.detectChanges();
+    expect(camOf(el).zoom, '- did not undo the step +').toBeCloseTo(c0.zoom, ZOOM_DIGITS);
+    for (let i = 0; i < KEY_PRESSES_PAST_A_BOUND; i++) key('+');
+    fixture.detectChanges();
+    expect(camOf(el).zoom, '+ went past the zoom bound').toBeCloseTo(ZOOM_MAX, ZOOM_DIGITS);
+    for (let i = 0; i < 2 * KEY_PRESSES_PAST_A_BOUND; i++) key('-');
+    fixture.detectChanges();
+    // the floor is the bound, or the opening view's zoom where a large model needed less, as for Ctrl and the wheel
+    expect(camOf(el).zoom, '- went past the zoom floor').toBeCloseTo(Math.min(ZOOM_MIN, expectedScene().open.zoom), ZOOM_DIGITS);
+  });
+
+  it('a browser shortcut is the browser\'s: Ctrl or Cmd with + or - leaves the camera', () => {
+    const { fixture, el } = mountScene();
+    const z0 = camOf(el).zoom;
+    for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true, ...mod }));
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '-', bubbles: true, ...mod }));
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '-', bubbles: true, ...mod }));
+    }
+    fixture.detectChanges();
+    expect(camOf(el).zoom, 'a browser zoom shortcut zoomed the camera').toBeCloseTo(z0, ZOOM_DIGITS);
+  });
+
+  it('the same wheel steps backward bring the camera back where it was (check.mjs:503, Q-1109)', () => {
+    const { fixture, el } = mountScene();
+    const c0 = camOf(el);
+    for (let i = 0; i < WHEEL_STEPS_THERE_AND_BACK; i++) wheel(el, -WHEEL_NOTCH);
+    fixture.detectChanges();
+    expect(camOf(el).fly, 'premise: the wheel did not fly forward').not.toBeCloseTo(c0.fly, 0);
+    for (let i = 0; i < WHEEL_STEPS_THERE_AND_BACK; i++) wheel(el, WHEEL_NOTCH);
+    fixture.detectChanges();
+    const c2 = camOf(el);
+    expect(Math.abs(c2.fly - c0.fly), 'the steps back left the camera flown').toBeLessThan(PX_SLACK);
+    expect(Math.abs(c2.fx - c0.fx) + Math.abs(c2.fy - c0.fy), 'the steps back left the camera shifted sideways').toBeLessThan(PX_SLACK);
+  });
+
   it('Home brings back the opening view after turning, panning and flying', () => {
     const { fixture, el } = mountScene();
     const { open } = expectedScene();
@@ -177,6 +226,7 @@ describe('the camera (C3)', () => {
 /** A camera straight on, not zoomed, panned or flown. */
 const STILL: Camera = { turn: 0, tilt: 0, zoom: 1, px: 0, py: 0, fly: 0, fx: 0, fy: 0 };
 const FAR = 1e6;
+const HALF_TURN = 180, FULL_TURN = 360;
 /** How far the flight may go forward: the camera distance, capped, and the extra. */
 const FLY_FORWARD = Math.min(DIST, FLY_FORWARD_CAP) + FLY_FORWARD_EXTRA;
 
@@ -203,6 +253,28 @@ describe('the camera stays inside its bounds', () => {
     const c = flown({ ...STILL, px: 200, py: -100, zoom: 2 }, WHEEL_STEP);
     expect(c.fx).toBeCloseTo((200 * WHEEL_STEP) / (2 * DIST), ZOOM_DIGITS);
     expect(c.fy).toBeCloseTo((-100 * WHEEL_STEP) / (2 * DIST), ZOOM_DIGITS);
+  });
+
+  it('a key zoom is held to the zoom bounds and to a lowered floor, and changes nothing but the zoom', () => {
+    expect(keyed({ ...STILL, zoom: ZOOM_MAX }, '+', false)!.zoom, '+ went past the zoom bound').toBe(ZOOM_MAX);
+    expect(keyed({ ...STILL, zoom: ZOOM_MIN }, '-', false)!.zoom, '- went past the zoom floor').toBe(ZOOM_MIN);
+    expect(keyed({ ...STILL, zoom: 0.3 }, '-', false, 0.3)!.zoom, 'a lowered floor was not honoured').toBe(0.3);
+    const inOut = keyed(keyed(STILL, '+', false)!, '-', false)!;
+    expect(inOut.zoom, '- is not the step + took').toBeCloseTo(STILL.zoom, ZOOM_DIGITS);
+    expect({ ...inOut, zoom: STILL.zoom }, 'a zoom key moved more than the zoom').toEqual(STILL);
+  });
+
+  it('Home takes the short way round: from anywhere, the target is reached in at most half a turn on each axis (check.mjs:593, Q-1109)', () => {
+    const open: Camera = { ...STILL, turn: 30, tilt: 20 };
+    for (const turn of [-1080, -725, -170, 0, 211, 400, 720, 1234]) {
+      for (const tilt of [-400, -181, 0, 179, 400]) {
+        const to = towards({ ...STILL, turn, tilt }, open);
+        expect(Math.abs(to.turn - turn), `from turn ${turn}: the long way round`).toBeLessThanOrEqual(HALF_TURN);
+        expect(Math.abs(to.tilt - tilt), `from tilt ${tilt}: the long way round`).toBeLessThanOrEqual(HALF_TURN);
+        expect((((to.turn - open.turn) % FULL_TURN) + FULL_TURN) % FULL_TURN, `from turn ${turn}: not the opening view's turn`).toBeCloseTo(0, ANGLE_DIGITS);
+        expect((((to.tilt - open.tilt) % FULL_TURN) + FULL_TURN) % FULL_TURN, `from tilt ${tilt}: not the opening view's tilt`).toBeCloseTo(0, ANGLE_DIGITS);
+      }
+    }
   });
 
   it('every move goes through the limits: the zoom, the pan and the flight are all clamped at once, and the zoom floor may be lowered', () => {
