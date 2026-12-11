@@ -26,7 +26,8 @@ import { BrainStore } from './brain-store.service';
 
 /** Where the tab starts on the page (the app's header, the Brain's space chips and tab strip), and what the page puts below it, px. */
 const TAB_TOP = 150, BELOW = 16;
-const layout = { w: 0, h: 0 };
+/** The window's size, and the tab's own width where it is narrower than the window (the page's sidebar stands beside it); 0 is the window's. */
+const layout = { w: 0, h: 0, tabW: 0 };
 /** Where the tab's top stands now: the page's chrome above it can grow after the tab mounted, with no window resize. */
 const place = { top: TAB_TOP };
 /** The tab's host element (TestBed hosts a component in a div of its own, not in an element named by the selector). */
@@ -46,13 +47,15 @@ function windowOf(w: number, h: number): void {
 
 function installLayout(): void {
   place.top = TAB_TOP;
+  layout.tabW = 0;
   stub(window, 'innerWidth', () => layout.w);
   stub(window, 'innerHeight', () => layout.h);
   const rect = HTMLElement.prototype.getBoundingClientRect;
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect {
     if (this === tabEl) {
       const height = parseFloat(this.style.height) || 0;
-      return { top: place.top, left: 0, width: layout.w, height, bottom: place.top + height, right: layout.w, x: 0, y: place.top, toJSON: () => ({}) } as DOMRect;
+      const width = layout.tabW || layout.w;
+      return { top: place.top, left: 0, width, height, bottom: place.top + height, right: width, x: 0, y: place.top, toJSON: () => ({}) } as DOMRect;
     }
     return rect.call(this);
   };
@@ -919,6 +922,28 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
       fixture.detectChanges();
       expect(el.querySelector('.dm-left.collapsed'), 'premise: the pick collapsed the left panel').not.toBeNull();
       expect(document.activeElement, 'the focus is not on the picked type\'s box').toBe(cardOf(el, type));
+    });
+
+    it('whether both panels fit is judged from the tab\'s own width, not the window\'s: a 1000 px tab in a 1280 px window turns the left panel to a rail on a pick (drive finding 5)', () => {
+      windowOf(1280, 900);
+      layout.tabW = 1000;
+      const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+      el.querySelector<HTMLButtonElement>('.dm-left button.side-chevron')!.click();
+      fixture.detectChanges();
+      expect(el.querySelector('.dm-left.collapsed'), 'premise: the left panel is open before the pick').toBeNull();
+      pick(fixture, el, 'Phase');
+      expect(el.querySelector('.dm-right:not(.collapsed)'), 'premise: the pick opened the details panel').not.toBeNull();
+      expect(el.querySelector('.dm-left.collapsed'), 'the scene was left less than half the tab: the left panel is a rail').not.toBeNull();
+    });
+
+    it('a tab as wide as both panels need leaves the left panel open on a pick, the window\'s width having no say', () => {
+      windowOf(1280, 900);
+      layout.tabW = 1280 - 40;
+      const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+      el.querySelector<HTMLButtonElement>('.dm-left button.side-chevron')!.click();
+      fixture.detectChanges();
+      pick(fixture, el, 'Phase');
+      expect(el.querySelector('.dm-left.collapsed'), 'a tab wide enough kept its left panel').toBeNull();
     });
   });
 
