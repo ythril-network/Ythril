@@ -1,0 +1,80 @@
+/**
+ * The routing host paces its states for the page (Q-1115, speed round). The measured defect: the route worker spent 70 % of a 120-type routing in
+ * drawing states (`placeCost`, the detail routing that draws a state), a drawing for each state the search accepted, and posted the whole plane
+ * for each step even when it was the plane before; so the page saw a state every few seconds and cloned a plane per step.
+ *
+ * - the router draws a state only when its caller wants one (`wantState`); the first state and the last are always drawn, the last is today's output;
+ * - a step whose state is the one before posts no plane (a step without `plane` is progress), the host hands it to `onProgress`, and a step with a
+ *   new state goes to `onStep` as before.
+ */
+import { describe, expect, it } from 'vitest';
+import * as engine from './index';
+import { focusPlane, type FocusPlan, type FocusSelection } from './focus-plane';
+import { placeTypes3d } from './placement-3d';
+import { routeFocusPlane, type RoutedPlane } from './focus-plane-routes';
+import { YFLOWS_MODEL, type DiagramModelFixture } from './yflows-model.fixture';
+
+type Pairs = DiagramModelFixture['pairs'];
+const CARD = 208, VIEW = { width: 1280, height: 720 };
+/** A step bound small enough that a y-flows plane yields several steps. */
+const FEW_CALLS = 2000;
+
+/** The y-flows plane of the most joined type: the most lines, so the most states. */
+function busiest(): FocusPlan {
+  const P = placeTypes3d(YFLOWS_MODEL, { cardWidth: CARD });
+  const homes = new Map(YFLOWS_MODEL.names.map((n, i) => [n, P[i]] as const)), heights = new Map(YFLOWS_MODEL.names.map((n, i) => [n, YFLOWS_MODEL.heights[i]] as const));
+  const sels: FocusSelection[] = YFLOWS_MODEL.names.map((n) => ({ kind: 'type', name: n }));
+  const plans = sels.map((selection) => focusPlan(homes, heights, selection));
+  return plans.sort((a, b) => b.neighbours.length - a.neighbours.length)[0]!;
+  function focusPlan(h: typeof homes, hs: typeof heights, selection: FocusSelection): FocusPlan {
+    return focusPlane({ homes: h, heights: hs, pairs: YFLOWS_MODEL.pairs, selection, view: VIEW, cardWidth: CARD });
+  }
+}
+const PAIRS: Pairs = YFLOWS_MODEL.pairs;
+const json = (p: RoutedPlane): string => JSON.stringify({ boxes: [...p.boxes], edges: p.edges, unrouted: p.unrouted, paths: [...p.paths] });
+
+type StepsFn = (plan: Pick<FocusPlan, 'plane'>, pairs: Pairs, opts?: { stepCalls?: number; wantState?: () => boolean }) => Generator<RoutedPlane, RoutedPlane>;
+interface Message { kind: string; index?: number; plane?: RoutedPlane }
+interface Module {
+  routeFocusPlaneSteps: StepsFn;
+  runRouteRequest(request: unknown, post: (m: Message) => void): void;
+  routeInSteps(plan: FocusPlan, pairs: Pairs, onStep: (p: RoutedPlane, i: number, last: boolean) => void, signal?: AbortSignal, options?: { stepCalls?: number; channel?: string; onProgress?: (i: number) => void }): Promise<RoutedPlane>;
+}
+const mod = (): Module => engine as unknown as Module;
+
+describe('the router draws the states its caller wants (Q-1115, speed round)', () => {
+  it('a state nobody wants is not drawn: only the first state and the last are, and the last is routeFocusPlane\'s', () => {
+    const plan = busiest();
+    const all = [...(function* () { const g = mod().routeFocusPlaneSteps(plan, PAIRS, { stepCalls: FEW_CALLS }); for (;;) { const r = g.next(); yield r.value; if (r.done) return; } })()];
+    const distinctAll = new Set(all).size;
+    expect(distinctAll, 'premise: the plane hands over several states').toBeGreaterThan(2);
+    const wanted: RoutedPlane[] = [];
+    const g = mod().routeFocusPlaneSteps(plan, PAIRS, { stepCalls: FEW_CALLS, wantState: () => false });
+    for (;;) { const r = g.next(); wanted.push(r.value); if (r.done) break; }
+    expect(new Set(wanted).size, 'states nobody wanted were drawn').toBeLessThanOrEqual(2);
+    expect(json(wanted[wanted.length - 1]!), 'the last state is not routeFocusPlane\'s').toBe(json(routeFocusPlane(plan, PAIRS)));
+  });
+});
+
+describe('the host hands progress apart from new states (Q-1115, speed round)', () => {
+  it('a step whose state is the one before posts no plane', () => {
+    const plan = busiest(), messages: Message[] = [];
+    mod().runRouteRequest({ plan: { plane: { selected: plan.plane.selected, boxes: plan.plane.boxes } }, pairs: PAIRS, stepCalls: FEW_CALLS }, (m) => messages.push(structuredClone(m)));
+    const steps = messages.filter((m) => m.kind === 'step');
+    expect(steps.length, 'premise: the request posts several steps').toBeGreaterThan(2);
+    expect(steps.filter((m) => m.plane === undefined).length, 'every step posted its plane, though the state was the one before').toBeGreaterThan(0);
+    const withPlane = steps.filter((m) => m.plane !== undefined).map((m) => json(m.plane!));
+    withPlane.forEach((p, i) => { if (i > 0) expect(p, `step ${i} posted the plane of the step before`).not.toBe(withPlane[i - 1]); });
+  });
+
+  it('onProgress gets each step that had nothing new, onStep each new state, and together they are every step of the router', async () => {
+    const plan = busiest(), messages: Message[] = [];
+    mod().runRouteRequest({ plan: { plane: { selected: plan.plane.selected, boxes: plan.plane.boxes } }, pairs: PAIRS, stepCalls: FEW_CALLS }, (m) => messages.push(structuredClone(m)));
+    const stepCount = messages.filter((m) => m.kind === 'step').length;
+    const progress: number[] = [], steps: number[] = [];
+    await mod().routeInSteps(plan, PAIRS, (_p, i, last) => { if (!last) steps.push(i); }, undefined, { stepCalls: FEW_CALLS, channel: 'perf-spec', onProgress: (i) => progress.push(i) });
+    expect(progress.length, 'onProgress was never called').toBeGreaterThan(0);
+    expect(progress.length + steps.length, 'a router step reached neither onStep nor onProgress').toBe(stepCount);
+    expect([...progress, ...steps].sort((a, b) => a - b), 'the indices are not the router\'s own, one each').toEqual(Array.from({ length: stepCount }, (_, i) => i));
+  });
+});
