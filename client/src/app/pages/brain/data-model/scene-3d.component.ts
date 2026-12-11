@@ -152,7 +152,8 @@ interface BoxMove { readonly from: ReadonlyMap<string, Vec3>; readonly to: Reado
                   }
                   <span class="cnt">{{ b.node.count }}</span>
                   @if (canEdit() && b.node.kind === 'type') {
-                    <button type="button" class="pen" (click)="editType.emit(b.node.id)" (keydown.enter)="$event.preventDefault(); editType.emit(b.node.id)"
+                    <!-- tabindex -1: the boxes are one Tab stop (design 9.2); a keyboard user edits through the details panel's pencil -->
+                    <button type="button" class="pen" tabindex="-1" (click)="editType.emit(b.node.id)" (keydown.enter)="$event.preventDefault(); editType.emit(b.node.id)"
                             [attr.aria-label]="((b.node.declared ? 'brain.dataModel.editSchema' : 'brain.dataModel.declareSchema') | transloco) + ' ' + b.node.id"
                             [attr.title]="((b.node.declared ? 'brain.dataModel.editSchema' : 'brain.dataModel.declareSchema') | transloco) + ' ' + b.node.id">
                       <ph-icon [name]="b.node.declared ? 'pencil-simple' : 'plus'" [size]="12" />
