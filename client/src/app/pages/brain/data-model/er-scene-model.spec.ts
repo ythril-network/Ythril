@@ -4,7 +4,7 @@
  * endpoint that is not an entity type stays in the model as a placeholder node instead of being dropped.
  */
 import { describe, it, expect } from 'vitest';
-import { sceneModelOf } from './er-scene-model';
+import { kindId, sceneModelOf, type KindKey } from './er-scene-model';
 import { FACT_LINKS, FILE_LINKS, LONELY_TYPE, yflowsErModel } from './er-model.fixture';
 import { YFLOWS_MODEL } from '../../../core/diagram-layout/yflows-model.fixture';
 
@@ -37,10 +37,10 @@ describe('sceneModelOf', () => {
     const scene = sceneModelOf(yflowsErModel());
     const kinds = scene.nodes.filter((n) => n.kind === 'kind');
     expect(kinds.map((k) => k.kindKey).sort()).toEqual(['chrono', 'facts', 'files']);
-    const linkPairs = (k: string) => Object.fromEntries(scene.pairs.filter((p) => p.link === k).map((p) => [p.a === `kind:${k}` ? p.b : p.a, p.count]));
+    const linkPairs = (k: KindKey) => Object.fromEntries(scene.pairs.filter((p) => p.link === k).map((p) => [p.a === kindId(k) ? p.b : p.a, p.count]));
     expect(linkPairs('facts')).toEqual(FACT_LINKS);
     expect(linkPairs('files')).toEqual(FILE_LINKS);
     expect(kinds.find((k) => k.kindKey === 'facts')!.count).toBe(Object.values(FACT_LINKS).reduce((a, b) => a + b, 0));
-    expect([...scene.shelf].sort()).toEqual(['kind:chrono', LONELY_TYPE].sort());
+    expect([...scene.shelf].sort()).toEqual([kindId('chrono'), LONELY_TYPE].sort());
   });
 });

@@ -11,11 +11,8 @@
  * names are `selectionName`'s, so the sentence and the panels' headings never name one selection differently.
  */
 import type { ErModel } from '../../../core/er-model.types';
-import { KIND_KEYS, kindId, type KindKey } from './er-scene-model';
+import { kindOfId, type KindKey } from './er-scene-model';
 import { selectionName, type Selection } from './selection';
-
-/** The kind a box id stands for, or null for a type's box. */
-const kindOfId = (id: string): KindKey | null => KIND_KEYS.find((k) => kindId(k) === id) ?? null;
 
 /** The relationships between two types (both ways), or of one type with any other end (`b` null), by their count; one to itself once. */
 function relationshipsOf(model: ErModel, a: string, b: string | null): number {

@@ -17,7 +17,7 @@
 import { focusPlane, rotateToScene, routeFocusPlane, type FocusPlan, type PlaneBox, type RoutePoint } from '../../../core/diagram-layout';
 import { HALF, midpoint, type Vec3 } from './vec3';
 import { BOX_W, LOOK } from './look-defaults';
-import { KIND_KEYS, kindId, type KindKey, type SceneModel } from './er-scene-model';
+import { kindId, kindOfId, type KindKey, type SceneModel } from './er-scene-model';
 import { kindWordKey } from '../../../core/graph-cloud/record-kinds';
 import { recordKindOfBox } from './categories';
 import { NOT_FLOWN, cloudOf, screenOf, shareInDepth, type Camera, type DrawnBox, type Viewport } from './scene-geometry';
@@ -63,7 +63,7 @@ export function coreIdsOf(selection: Selection): readonly string[] {
  */
 export function selectionName(selection: Selection, say: (key: string) => string): string {
   const nameOf = (id: string): string => {
-    const k = KIND_KEYS.find((x) => kindId(x) === id);
+    const k = kindOfId(id);
     return k ? say(kindWordKey(recordKindOfBox(k))) : id;
   };
   if (selection.kind === 'type') return selection.id;
