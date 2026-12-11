@@ -133,7 +133,7 @@ interface FieldRow { name: string; declared: boolean | undefined; filled: number
               <ul>
                 <li><span>{{ 'brain.dataModel.stats.danglingAll' | transloco }}</span>&ngsp;<span class="sp-nums"><span class="sp-count">{{ num(model().danglingEdges) }}</span></span></li>
                 @for (d of dangling(); track d.kind) {
-                  <li><span>{{ d.word | transloco }}</span>&ngsp;<span class="sp-nums"><span class="sp-count">{{ num(d.count) }}</span></span></li>
+                  <li><span>{{ d.key ? (d.key | transloco) : d.kind }}</span>&ngsp;<span class="sp-nums"><span class="sp-count">{{ num(d.count) }}</span></span></li>
                 }
               </ul>
             </section>
@@ -300,12 +300,15 @@ export class StatsPanelComponent {
     .sort(byCountThenName((t) => t.name)).slice(0, BUSIEST));
   protected readonly empty = computed(() => this.shownTypes().filter((t) => t.count === 0).map((t) => t.name));
   protected readonly undeclared = computed<TypeRow[]>(() => this.shownTypes().filter((t) => !t.declared));
-  /** The dangling edges by the kind of their missing end, a switched-off kind left out. */
+  /**
+   * The dangling edges by the kind of their missing end, a switched-off kind left out. A known kind carries the key of its word; any other
+   * kind carries none and is shown as stored, never through the translator, which would read `toString` or a key-shaped kind as a key.
+   */
   protected readonly dangling = computed(() => {
     const hidden = this.hiddenKinds();
     return Object.entries(this.model().danglingByKind ?? {})
       .filter(([kind, count]) => count > 0 && !(isRecordKind(kind) && hidden.has(kind)))
-      .map(([kind, count]) => ({ kind, count, word: isRecordKind(kind) ? kindWordKey(kind) : kind }));
+      .map(([kind, count]) => ({ kind, count, key: isRecordKind(kind) ? kindWordKey(kind) : null }));
   });
 
   // ---- a type
