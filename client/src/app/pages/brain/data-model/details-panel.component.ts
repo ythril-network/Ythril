@@ -26,10 +26,9 @@ import { pageTranslator } from '../../../core/page-translator';
 import { formatCount } from '../../../core/plural-text';
 import { PluralText } from '../../../core/plural-text.service';
 import { schemaRuleWords } from '../../../core/schema-rule-words';
-import { kindWordKey } from '../../../core/graph-cloud/record-kinds';
 import { PhIconComponent } from '../../../shared/ph-icon.component';
-import { recordKindOfBox } from './categories';
-import { KIND_KEYS, kindId, type KindKey, type SceneModel } from './er-scene-model';
+import type { KindKey, SceneModel } from './er-scene-model';
+import { kindRowsOf, pairLinesOf, type PairLine } from './pair-rows';
 import { selectionName, type Selection } from './selection';
 
 /** The value of `key` in a name-keyed map, only when the map holds it itself: never a property its prototype lends (`constructor`, `__proto__`). */
@@ -51,7 +50,7 @@ interface FieldRow {
 /** A relationship of the selected type: its two ends, which of them is a name that picks it, and its label and count. */
 interface RelRow { from: string; to: string; label: string; count: number; pickFrom: boolean; pickTo: boolean }
 /** A relationship of the selected line, with its edge type's description where the schema has one. */
-interface PairRow { from: string; fromKind: KindKey | null; label: string | null; to: string; count: number; description: string | undefined }
+interface PairRow extends PairLine { description: string | undefined }
 
 @Component({
   selector: 'app-details-panel',
@@ -249,22 +248,15 @@ export class DetailsPanelComponent {
   protected readonly pairRows = computed<PairRow[]>(() => {
     const s = this.selection();
     if (s?.kind !== 'pair') return [];
-    const kindEnd = KIND_KEYS.find((k) => kindId(k) === s.a || kindId(k) === s.b);
-    if (kindEnd) {
-      const type = s.a === kindId(kindEnd) ? s.b : s.a, t = this.model().entityTypes.find((x) => x.type === type);
-      return t ? [{ from: kindWordKey(recordKindOfBox(kindEnd)), fromKind: kindEnd, label: null, to: type, count: t.linkedFrom[kindEnd], description: undefined }] : [];
-    }
     const edges = this.edgeSchemas();
-    return this.model().relationships
-      .filter((r) => (r.from === s.a && r.to === s.b) || (r.from === s.b && r.to === s.a))
-      .map((r) => ({ from: r.from, fromKind: null, label: r.label, to: r.to, count: r.count, description: ownOf(edges, r.label)?.description }));
+    return pairLinesOf(this.model(), s).map((l) => ({ ...l, description: l.label === null ? undefined : ownOf(edges, l.label)?.description }));
   });
 
   /** A kind: the records of that kind linking to a type, in all and per shown type. */
   protected readonly kindView = computed(() => {
     const s = this.selection();
     if (s?.kind !== 'record-kind') return null;
-    const rows = this.model().entityTypes.filter((t) => t.linkedFrom[s.key] > 0 && this.isShown(t.type)).map((t) => ({ name: t.type, count: t.linkedFrom[s.key] }));
+    const rows = kindRowsOf(this.model(), s.key, (type) => this.isShown(type));
     const total = rows.reduce((sum, r) => sum + r.count, 0);
     return { rows, totalText: this.plural.text('brain.dataModel.details.kindTotal', total) };
   });
