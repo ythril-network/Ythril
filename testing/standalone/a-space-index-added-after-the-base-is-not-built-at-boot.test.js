@@ -32,6 +32,7 @@ import { stripComments } from './_strip-comments.mjs';
 /** Post-base indexes a boot may build, each with the reason. At 327b105e one post-base entry was boot-safe, and it is listed. */
 const BOOT_SAFE_BY_REASON = Object.freeze({
   'link_violations:docId_1': 'Declared boot-safe by e5bc79bb (bundle-45 review #10) before this gate existed; link_violations holds only the linkage check\'s open violations, so it is kept as the one recorded exception rather than changing its build here.',
+  'conflicts:originalPath_1_peerInstanceId_1': 'The boot fold reads the conflicts of one (original path, peer) key (sync/conflict-fold.ts), and it runs at boot before the background index pass; conflicts holds only the open conflicts of a queue the operator settles, never a replicated or unbounded record family.',
 });
 
 /**

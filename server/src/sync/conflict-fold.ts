@@ -11,12 +11,19 @@
  */
 import type { ConflictDoc } from '../config/types.js';
 import { col, asFilter, asDoc } from '../db/mongo.js';
+import { idKeysetPage, eachIdPage } from '../db/id-keyset-page.js';
 import { isDuplicateKey } from '../db/write-errors.js';
 import { walkSpaces } from '../util/housekeeping-walk.js';
 import { configuredSpaces } from '../spaces/space-lookup.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { fileConflictIdFor } from './metadata-conflict.js';
 import { copiesOf, evictCopies, KEY_WRITE_ATTEMPTS, MAX_OLDER_COPIES } from './file-agreement.js';
+
+/** Every field a copy record holds: a page of legacy records is merged whole, and a pager's projection always names what it reads. */
+const CONFLICT_FIELDS = {
+  _id: 1, spaceId: 1, kind: 1, originalPath: 1, conflictPath: 1, peerInstanceId: 1, peerInstanceLabel: 1, detectedAt: 1,
+  size: 1, sha256: 1, olderCopies: 1, networkId: 1, deleteOnlyPaths: 1,
+} as const;
 
 /** Records the key scan reads at once while it looks for the keys to fold. */
 const KEY_SCAN_PAGE = 500;
@@ -34,9 +41,13 @@ async function foldPage(spaceId: string, originalPath: string, peerInstanceId: s
   const coll = col<ConflictDoc>(spaceCollection(spaceId, 'conflicts'));
   const id = fileConflictIdFor(spaceId, originalPath, peerInstanceId);
   for (let attempt = 1; attempt <= KEY_WRITE_ATTEMPTS; attempt++) {
-    const current = await coll.findOne(asFilter<ConflictDoc>({ _id: id })) as ConflictDoc | null;
-    const legacy = await coll.find(asFilter<ConflictDoc>({ kind: { $ne: 'metadata' }, originalPath, peerInstanceId, _id: { $ne: id } }))
-      .sort({ _id: 1 }).limit(KEY_MERGE_CAP).toArray() as ConflictDoc[];
+    // Read as a page of one: the write below is guarded by what was read (its newest path and its count of older copies), so a writer
+    // that raced makes it match nothing and the fold reads again.
+    const [current] = await coll.find(asFilter<ConflictDoc>({ _id: id })).limit(1).toArray() as ConflictDoc[];
+    const { rows: legacy } = await idKeysetPage<ConflictDoc>({
+      collection: spaceCollection(spaceId, 'conflicts'), size: KEY_MERGE_CAP, projection: CONFLICT_FIELDS,
+      filter: { kind: { $ne: 'metadata' }, originalPath, peerInstanceId, _id: { $ne: id } },
+    }, undefined);
     if (legacy.length === 0) return 0;
     const seen = new Set<string>();
     // Stable: the record under the id first, so of two copies at one instant its order stands.
@@ -74,18 +85,17 @@ async function foldKey(spaceId: string, originalPath: string, peerInstanceId: st
 
 /** The keys of a space's copy records that are not under their derived id: read in pages by id, so the read is bounded however many there are. */
 async function keysToFold(spaceId: string): Promise<Array<{ originalPath: string; peerInstanceId: string }>> {
-  const coll = col<ConflictDoc>(spaceCollection(spaceId, 'conflicts'));
   const keys = new Map<string, { originalPath: string; peerInstanceId: string }>();
-  for (let after: string | undefined; ;) {
-    const page = await coll.find(asFilter<ConflictDoc>({ kind: { $ne: 'metadata' }, ...(after !== undefined ? { _id: { $gt: after } } : {}) }),
-      { projection: { _id: 1, originalPath: 1, peerInstanceId: 1 } }).sort({ _id: 1 }).limit(KEY_SCAN_PAGE).toArray();
+  await eachIdPage<Pick<ConflictDoc, '_id' | 'originalPath' | 'peerInstanceId'>>({
+    collection: spaceCollection(spaceId, 'conflicts'), size: KEY_SCAN_PAGE, filter: { kind: { $ne: 'metadata' } },
+    projection: { _id: 1, originalPath: 1, peerInstanceId: 1 },
+  }, async (page) => {
     for (const r of page) {
       if (r._id === fileConflictIdFor(spaceId, r.originalPath, r.peerInstanceId)) continue;
       keys.set(JSON.stringify([r.originalPath, r.peerInstanceId]), { originalPath: r.originalPath, peerInstanceId: r.peerInstanceId });
     }
-    if (page.length < KEY_SCAN_PAGE) return [...keys.values()];
-    after = page[page.length - 1]!._id;
-  }
+  });
+  return [...keys.values()];
 }
 
 /** The step the boot fold is reported under. */

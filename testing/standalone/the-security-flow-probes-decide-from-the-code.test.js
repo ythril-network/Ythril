@@ -301,7 +301,8 @@ describe('check-i-privacy-no-cross-space-leak', () => {
     const { filter, in: file } = ITERATES_IN_HANDLER[t.name];
     assert.ok(actPricedTools(index, { [t.name]: { filter, in: file } }).has(t.name), 'the real act is not reached');
     // The same tool named against an act its handler does not call (the first other act of the table): the table's word is not enough.
-    const other = Object.values(ITERATES_IN_HANDLER).find((a) => a.filter !== filter && a.in !== file);
+    // Not `visibleNetworks`: the conflict queue's views name a conflict's network through it (Q-84), so a conflict tool's handler reaches it by design.
+    const other = Object.values(ITERATES_IN_HANDLER).find((a) => a.filter !== filter && a.in !== file && a.filter !== 'visibleNetworks');
     assert.ok(other, 'the table names one act only');
     assert.equal(actPricedTools(index, { [t.name]: other }).size, 0);
   });
