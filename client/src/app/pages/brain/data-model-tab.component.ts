@@ -39,6 +39,8 @@ import { sceneModelOf, type SceneNode } from './data-model/er-scene-model';
 import { findInScene } from './data-model/scene-search';
 import { INITIAL_VIEW, viewStep, type ViewCtx, type ViewEvent, type ViewState } from './data-model/view-state';
 import { Scene3dComponent } from './data-model/scene-3d.component';
+import { StatsPanelComponent } from './data-model/stats-panel.component';
+import { TypeStatsQueue } from './data-model/type-stats-queue';
 import { watchPlace } from './data-model/layout-watch';
 import { oncePerFrame } from './data-model/per-frame';
 import { cloudOf } from './data-model/scene-geometry';
@@ -49,7 +51,7 @@ const MIN_TAB_HEIGHT = 320;
 @Component({
   selector: 'app-data-model-tab',
   standalone: true,
-  imports: [TranslocoPipe, Scene3dComponent, HelpToggleComponent, ErrorStateComponent, VIEW_BAR],
+  imports: [TranslocoPipe, Scene3dComponent, StatsPanelComponent, HelpToggleComponent, ErrorStateComponent, VIEW_BAR],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [`
     :host { display: flex; flex-direction: column; min-height: 0; }
@@ -60,6 +62,9 @@ const MIN_TAB_HEIGHT = 320;
     .dm-help { font-size: 12.5px; color: var(--text-secondary); }
     .dm-help p { margin: 0 0 4px; }
     .dm-state { padding: 24px 4px; color: var(--text-secondary); font-size: 13px; }
+    /* the statistics panel at the left of the scene; the scene takes the rest of the width */
+    .dm-body { display: flex; flex: 1 1 0; }
+    .dm-body > app-scene-3d { min-width: 0; }
   `],
   template: `
     <app-view-bar class="dm-bar">
@@ -101,9 +106,12 @@ const MIN_TAB_HEIGHT = 320;
     @if (failed(); as f) {
       <app-error-state [message]="'brain.dataModel.loadFailed' | transloco" [reason]="f.reason" (retry)="retry()" />
     } @else if (model(); as m) {
-      @if (m.entityTypes.length) {
-        <app-scene-3d [model]="m" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
-          [hidden]="state().hidden" [marked]="marked()" [current]="currentHit()" [selection]="state().selection" (selectionChange)="step({ type: 'pick', selection: $event })" />
+      @if (shown(); as sh) {
+        <div class="dm-body">
+          <app-stats-panel [model]="m" [shown]="sh" [selection]="state().selection" [stats]="stats()" (pick)="step({ type: 'pick', selection: $event })" />
+          <app-scene-3d [model]="m" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
+            [hidden]="state().hidden" [marked]="marked()" [current]="currentHit()" [selection]="state().selection" (selectionChange)="step({ type: 'pick', selection: $event })" />
+        </div>
       } @else {
         <p class="dm-state">{{ 'brain.dataModel.empty' | transloco }}</p>
       }
@@ -136,7 +144,7 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   /** The switches, the search and the selection, stepped only by `viewStep` (design 8.1). */
   protected readonly state = signal<ViewState>(INITIAL_VIEW);
   /** The scene without the switched-off kinds: what is drawn, searched and selectable. */
-  private readonly shown = computed(() => { const s = this.whole(); return s ? shownScene(s, this.state().hidden) : null; });
+  protected readonly shown = computed(() => { const s = this.whole(); return s ? shownScene(s, this.state().hidden) : null; });
   private readonly found = computed(() => {
     const s = this.shown(), { query, mode } = this.state();
     return s ? findInScene(s, query, mode, (n) => this.labelOf(n)) : { hits: [] };
@@ -177,7 +185,18 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   /** The space the last model was read for: a read of the same space again (Retry) keeps the switches and the search. */
   private readSpace: string | null = null;
 
+  /** The selected type's statistics, through the one queue that waits, holds one request, retries a 503 once and gives up (design 10.4). */
+  private readonly statsQueue = new TypeStatsQueue((space, type) => this.api.getEntityTypeStats(space, type));
+  protected readonly stats = this.statsQueue.state;
+  /** The selected type's name, or null: a change of anything else in the view state (the search, a switch) asks nothing. */
+  private readonly selectedType = computed(() => { const s = this.state().selection; return s?.kind === 'type' ? s.id : null; });
+
   constructor() {
+    // the queue follows the selection only, never hover; a selection in a new space tears down the old space's request and retry
+    effect(() => {
+      const space = this.spaceId(), type = this.selectedType();
+      untracked(() => this.statsQueue.select(space, type));
+    });
     effect((onCleanup) => {
       const id = this.spaceId();
       this.attempt();
@@ -209,6 +228,7 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     this.unwatch?.();
     this.fitFrame.cancel();
     this.searchWait.cancel();
+    this.statsQueue.destroy();
   }
 
   protected retry(): void { this.attempt.update((n) => n + 1); }

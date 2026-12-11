@@ -23,7 +23,7 @@ import { sceneModelOf, type KindKey, type SceneModel, type SceneNode } from './e
 import { recordKindOfBox, shownScene } from './categories';
 import type { RecordKind } from '../../../core/graph-cloud/record-kinds';
 import {
-  DIST, cloudOf, drawScene, labelScaleAt, openingView, perspectiveScale, placeScene, ribbonFrame, type Camera, type DrawnBox, type DrawnLine, type FaceName, type Viewport,
+  DIST, cloudOf, drawScene, labelScaleAt, openingViewCache, perspectiveScale, placeScene, ribbonFrame, type Camera, type DrawnBox, type DrawnLine, type FaceName, type Viewport,
 } from './scene-geometry';
 import { between, eased, fitCamera, keyed, limited, orbited, panned, towards, wheeled } from './camera';
 import { coreIdsOf, drawRoute, focusOf, routeMiddle, sameSelection, type Focus, type Selection } from './selection';
@@ -243,7 +243,9 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
 
   private readonly scene = computed(() => sceneModelOf(this.model()));
   private readonly home = computed(() => placeScene(this.scene()));
-  private readonly open = computed(() => openingView(this.scene(), this.home(), this.size()));
+  /** The opening view per scene size, kept for the few sizes a panel opening and closing moves between (design 10.3). */
+  private readonly openingOf = openingViewCache();
+  private readonly open = computed(() => this.openingOf(this.scene(), this.home(), this.size()));
   /** The scene without the switched-off kinds: what is drawn, framed, focused and kept on the shelf. `home` and `open` stay on the whole model. */
   private readonly shown = computed(() => shownScene(this.scene(), this.hidden()));
   /** The camera the reader moved to; null while it is the opening view, which then follows the scene's size. */
@@ -337,9 +339,13 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.refocus();
   }
 
-  /** Reset view: the selection left and the opening view back. */
+  /**
+   * Reset view: the selection left and the opening view back, framed in the size the scene has now: it is measured first, so a panel that
+   * opened or closed since the last measure does not leave the camera framed for the old width (design 10.3).
+   */
   resetView(): void {
     this.select(null);
+    this.measure();
     this.animateTo(this.open(), HOME_MS, true);
   }
 
