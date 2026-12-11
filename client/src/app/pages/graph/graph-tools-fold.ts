@@ -11,6 +11,7 @@
  * - A fold that swallows the pick's Escape after the window widened past the phone's width, where its button is gone: it closes then.
  */
 import { signal } from '@angular/core';
+import { watchMedia } from '../../core/media-query';
 
 export class ToolsFold {
   /** Open while the folded controls show; only a phone draws the button that opens it. */
@@ -43,10 +44,7 @@ export class ToolsFold {
 
   /** Close the fold when `query` (the phone's width) stops matching; answers the function that stops watching. `run` re-enters Angular. */
   watchWidth(query: string, run: (fn: () => void) => void): () => void {
-    const phone = typeof matchMedia === 'function' ? matchMedia(query) : null;
-    if (!phone) return () => undefined;
-    const widened = (e: { matches: boolean }): void => { if (!e.matches) run(() => this.open.set(false)); };
-    phone.addEventListener?.('change', widened);
-    return () => phone.removeEventListener?.('change', widened);
+    const phone = watchMedia(query, (matches) => { if (!matches) run(() => this.open.set(false)); });
+    return () => phone.stop();
   }
 }
