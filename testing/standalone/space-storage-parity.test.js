@@ -39,10 +39,15 @@ describe('one measurement, not two', () => {
   it('the shared module exists and is what both doors import', () => {
     // The extract-instead-of-duplicating rule. A second `dirSizeBytes` walk in either door would be the defect
     // reappearing, and it would drift the moment one of them learned something the other did not.
-    assert.ok(readFileSync(SHARED, 'utf8').includes('export async function measureSpaceUsage'),
-      `${SHARED} must own the measurement both doors read`);
+    // REST reads it through `measureListingUsage`, the same module's reader that also gives the instance figure when storage limits
+    // are set from the same walk (Q-1039); MCP shows no instance figure and reads `measureSpaceUsage`. Both are this module's.
+    const shared = readFileSync(SHARED, 'utf8');
+    for (const fn of ['measureSpaceUsage', 'measureListingUsage']) {
+      assert.ok(shared.includes(`export async function ${fn}`), `${SHARED} must own ${fn}, the measurement a door reads`);
+    }
     for (const [name, src] of [['REST', REST], ['MCP', MCP]]) {
-      assert.match(src, /measureSpaceUsage\(/, `${name} must read the shared measurement`);
+      assert.match(src, /\bmeasure(Space|Listing)Usage\(/, `${name} must read the shared measurement`);
+      assert.match(src, /from '\.\.\/(\.\.\/)?spaces\/space-usage\.js'/, `${name} must import the measurement from ${SHARED}`);
     }
   });
 
