@@ -132,7 +132,7 @@ const tooNarrowForBoth = (): boolean => window.innerWidth < BOTH_PANELS_FROM;
       @if (shown(); as sh) {
         <div class="dm-body">
           <app-side-panel class="dm-left" side="left" [heading]="'brain.dataModel.panel.statistics' | transloco" [collapsed]="leftCollapsed()" (collapsedChange)="setCollapsed('left', $event)">
-            <app-stats-panel [model]="m" [shown]="sh" [selection]="state().selection" [stats]="stats()" (pick)="step({ type: 'pick', selection: $event })" />
+            <app-stats-panel [model]="m" [shown]="sh" [selection]="state().selection" [stats]="stats()" (pick)="step({ type: 'pick', selection: $event })" (retry)="retryStats()" />
           </app-side-panel>
           <div class="dm-stage">
             <app-scene-3d [model]="m" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
@@ -281,6 +281,9 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   }
 
   protected retry(): void { this.attempt.update((n) => n + 1); }
+
+  /** The statistics panel's Retry: the selected type's statistics are asked again at once. */
+  protected retryStats(): void { this.statsQueue.retry(); }
 
   /**
    * One event through the view state's reducer, with what the shown scene draws and the current hits. A selection that ends closes the right

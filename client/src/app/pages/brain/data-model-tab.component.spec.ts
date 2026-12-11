@@ -7,7 +7,7 @@
  */
 import { TestBed, ComponentFixture } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { NEVER, Subject, of, type Observable } from 'rxjs';
+import { NEVER, Subject, of, throwError, type Observable } from 'rxjs';
 import { BrainApi } from '../../core/brain-api.service';
 import type { ErModel } from '../../core/er-model.types';
 import { getTranslocoModule } from '../../testing/transloco-testing';
@@ -19,7 +19,7 @@ import { VIEW_BAR_MIN_HEIGHT } from '../../shared/view-bar';
 import { kindWordKey } from '../../core/graph-cloud/record-kinds';
 import { kindId } from './data-model/er-scene-model';
 import { provideRouter } from '@angular/router';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import type { SpaceMetaResponse } from '../../core/api.types';
 import { BrainStore } from './brain-store.service';
@@ -723,6 +723,36 @@ describe('the Data model tab\'s statistics panel (Q-1057)', () => {
     expect(asked).toEqual([['y-flows', 'Phase']]);
     wait(fixture, STATS_WAIT_MS * 10);
     expect(asked, 'asked again with nothing new picked').toEqual([['y-flows', 'Phase']]);
+  });
+
+  it('a failed read of the statistics offers Retry, which asks for the selected type again at once', () => {
+    const asked: string[] = [];
+    const failing = (): Observable<never> => throwError(() => new HttpErrorResponse({ status: 500, statusText: 'broken' }));
+    const fixture = mount(modelWith(), { getEntityTypeStats: (_s: string, type: string) => { asked.push(type); return asked.length === 1 ? failing() : NEVER; } });
+    const el = fixture.nativeElement as HTMLElement;
+    pickCard(fixture, el, 'Phase');
+    wait(fixture, STATS_WAIT_MS);
+    expect(asked).toEqual(['Phase']);
+    const retry = el.querySelector<HTMLButtonElement>('app-stats-panel button.sp-retry');
+    expect(retry, 'no Retry after a failed read').not.toBeNull();
+    retry!.click();
+    fixture.detectChanges();
+    expect(asked, 'Retry did not ask again at once').toEqual(['Phase', 'Phase']);
+    expect(el.querySelector('app-stats-panel button.sp-retry'), 'Retry is still offered while the request is out').toBeNull();
+  });
+
+  it('destroying the tab lets go of the statistics request that waits and of the search that waits: neither runs after it', () => {
+    const { fixture, el, asked } = mountAsking(modelWith());
+    const tab = fixture.componentInstance;
+    pickCard(fixture, el, 'Phase');
+    const f = el.querySelector<HTMLInputElement>('.dm-bar app-view-bar-search input[type="search"]')!;
+    f.value = 'phase';
+    f.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(tab['state']().query, 'premise: the query waits').toBe('');
+    fixture.destroy();
+    vi.advanceTimersByTime(STATS_WAIT_MS * 10);
+    expect(asked, 'the statistics were asked after the tab went').toEqual([]);
+    expect(tab['state']().query, 'the search ran after the tab went').toBe('');
   });
 
   it('nothing is asked for (untyped): the panel says the statistics are not available, and the next type is asked', () => {

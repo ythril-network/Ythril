@@ -224,6 +224,59 @@ describe('the statistics panel (Q-1057)', () => {
     }
   });
 
+  describe('one status element, there from the start, whose text changes (a screen reader says a change, not an element created with its text)', () => {
+    const statuses = (el: HTMLElement): HTMLElement[] => [...el.querySelectorAll<HTMLElement>('[role="status"]')];
+
+    it('is in the panel before any statistics are asked, in every view, and holds the same element from loading to ready', () => {
+      for (const selection of [null, { kind: 'record-kind', key: 'facts' } as Selection]) {
+        const el = mount(selection);
+        expect(statuses(el), 'no status in a view with no statistics').toHaveLength(1);
+        expect(text(statuses(el)[0]!)).toBe('');
+      }
+      const el = mount(typeA, { status: 'idle' });
+      const status = statuses(el)[0]!;
+      expect(statuses(el)).toHaveLength(1);
+      for (const [stats, said] of [
+        [{ status: 'waiting', type: 'A' }, 'brain.dataModel.stats.loading'],
+        [{ status: 'loading', type: 'A' }, 'brain.dataModel.stats.loading'],
+        [{ status: 'busy', type: 'A', retryIn: 5 }, 'BUSY 5'],
+        [{ status: 'failed', type: 'A', reason: 'timeout' }, 'brain.dataModel.stats.timeout'],
+        [{ status: 'ready', type: 'A', answer: READY_A }, 'brain.dataModel.stats.ready'],
+        [{ status: 'unavailable', type: 'A', why: 'untyped' }, 'brain.dataModel.stats.unavailable'],
+      ] as [StatsState, string][]) {
+        fixture.componentRef.setInput('stats', stats);
+        fixture.detectChanges();
+        expect(statuses(el), `${stats.status}: another status element`).toEqual([status]);
+        expect(text(status), stats.status).toContain(said);
+      }
+    });
+
+    it('says a ready answer to a screen reader without drawing a line for it', () => {
+      const el = mount(typeA, { status: 'ready', type: 'A', answer: READY_A });
+      const line = el.querySelector<HTMLElement>('[role="status"] .sp-status');
+      expect(line?.classList.contains('sr-only'), 'the ready sentence is drawn').toBe(true);
+    });
+  });
+
+  describe('a failed read offers Retry', () => {
+    const retryButton = (el: HTMLElement): HTMLButtonElement | null => el.querySelector<HTMLButtonElement>('button.sp-retry');
+
+    it('on every failure, and not in any other state; pressing it asks for the selected type again', () => {
+      for (const reason of ['timeout', 'error', 'forbidden'] as const) {
+        const el = mount(typeA, { status: 'failed', type: 'A', reason });
+        const retries: number[] = [];
+        fixture.componentInstance.retry.subscribe(() => retries.push(1));
+        expect(retryButton(el), `${reason}: no Retry`).not.toBeNull();
+        expect(text(retryButton(el)), `${reason}: the button's words`).toBe('common.retry');
+        retryButton(el)!.click();
+        expect(retries, `${reason}: pressing Retry did not reach the output`).toEqual([1]);
+      }
+      for (const stats of [{ status: 'idle' }, { status: 'loading', type: 'A' }, { status: 'busy', type: 'A', retryIn: 2 }, { status: 'ready', type: 'A', answer: READY_A }] as StatsState[]) {
+        expect(retryButton(mount(typeA, stats)), `${stats.status}: Retry offered`).toBeNull();
+      }
+    });
+  });
+
   it('a line lists its pair\'s relationships both ways, each with its count', () => {
     const el = mount({ kind: 'pair', key: pairKeyOf('A', 'B'), a: 'A', b: 'B' });
     const pair = rows(el, 'sp-pair').map(text);
@@ -240,5 +293,31 @@ describe('the statistics panel (Q-1057)', () => {
     expect(countOf(rowNamed(el, 'sp-kind', 'B'))).toBe('5');
     rowNamed(el, 'sp-kind', 'B').querySelector<HTMLButtonElement>('button.sp-name')!.click();
     expect(picked).toEqual([{ kind: 'type', id: 'B' }]);
+  });
+});
+
+describe('the statistics panel in German: a share is written as German writes it, as its counts are', () => {
+  beforeEach(() => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      imports: [StatsPanelComponent, getTranslocoModule({ langs: { de: {} }, translocoConfig: { availableLangs: ['de'], defaultLang: 'de' } })],
+    });
+  });
+
+  it('writes 40 % with the space German puts before the sign, and a share under one percent as under it', () => {
+    const model = modelOf();
+    // one more type holding a single record: 1 of 201 records is under 1 %
+    model.entityTypes.push({ type: 'Tiny', count: 1, declared: true, properties: [], linkedFrom: { facts: 0, chrono: 0, files: 0 } });
+    const fixture = TestBed.createComponent(StatsPanelComponent);
+    fixture.componentRef.setInput('model', model);
+    fixture.componentRef.setInput('shown', sceneModelOf(model));
+    fixture.componentRef.setInput('selection', null);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const shares = [...el.querySelectorAll('.sp-busiest .sp-share')].map((s) => s.textContent ?? '');
+    expect(shares[0], 'A holds 80 of 201 records').toBe('40\xa0%');
+    fixture.componentRef.setInput('selection', { kind: 'type', id: 'Tiny' });
+    fixture.detectChanges();
+    expect(el.querySelector('.sp-summary .sp-share')?.textContent, 'a share under 1 %').toBe('<1\xa0%');
   });
 });

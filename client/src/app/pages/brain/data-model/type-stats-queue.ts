@@ -7,7 +7,8 @@
  * - at most one request is in flight; a newer selection is remembered and sent when the current request ends;
  * - an answer whose `type` is not the selected type is dropped;
  * - a request that has not answered in 10 s is given up (`failed`, `timeout`);
- * - a 503 is retried once, after `retryAfterSecondsOf` seconds (2 s when the answer names none), and said meanwhile (`busy`);
+ * - a 503 is retried once, after `retryAfterSecondsOf` seconds (2 s when the answer names none, 30 s at most), and said meanwhile (`busy`);
+ * - `retry` asks the selected type again at once after a `failed`, which is the reader's own Retry;
  * - a 403 is not retried (`failed`, `forbidden`);
  * - no request for `(untyped)`, `.`, `..` or a name over 200 characters (`unavailable`);
  * - every timer and request is torn down by `destroy` and by a selection in another space.
@@ -38,6 +39,8 @@ const STATS_WAIT_MS = 300;
 const STATS_TIMEOUT_MS = 10_000;
 /** The wait before the one retry of a 503 whose answer names no `Retry-After`. */
 const STATS_DEFAULT_RETRY_S = 2;
+/** The longest wait before that retry, whatever `Retry-After` names: the panel says "asking again in N s", and a day is no such wait. */
+const STATS_MAX_RETRY_S = 30;
 /** The longest type name the route answers (docs/integration-guide/04d-brain-ops-api.md, `:type`). */
 const STATS_TYPE_MAX = 200;
 /** The model's type of the records that name none: no route answers it. */
@@ -91,6 +94,14 @@ export class TypeStatsQueue {
       this.waitTimer = null;
       this.ask({ spaceId, type }, false);
     }, STATS_WAIT_MS);
+  }
+
+  /** The reader's Retry: after a `failed` of the selected type, ask for it again at once; in any other state nothing is asked. */
+  retry(): void {
+    if (this._state().status !== 'failed' || this.spaceId === null || this.selected === null) return;
+    this.clearWait();
+    this.clearRetry();
+    this.ask({ spaceId: this.spaceId, type: this.selected }, false);
   }
 
   /** Tear down every timer and the request in flight. */
@@ -151,7 +162,7 @@ export class TypeStatsQueue {
     const status = (err as { status?: unknown } | null)?.status;
     if (status === 403) { this._state.set({ status: 'failed', type: ask.type, reason: 'forbidden' }); return; }
     if (status === 503 && !isRetry) {
-      const seconds = retryAfterSecondsOf(err) ?? STATS_DEFAULT_RETRY_S;
+      const seconds = Math.min(retryAfterSecondsOf(err) ?? STATS_DEFAULT_RETRY_S, STATS_MAX_RETRY_S);
       this._state.set({ status: 'busy', type: ask.type, retryIn: seconds });
       this.retryTimer = setTimeout(() => {
         this.retryTimer = null;

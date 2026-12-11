@@ -19,6 +19,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output } f
 import { TranslocoPipe } from '@jsverse/transloco';
 import type { ErModel, ErRelationship, TypeStatsMember } from '../../../core/er-model.types';
 import { ActiveLanguage } from '../../../core/active-language';
+import { cachedIntl } from '../../../core/intl-cache';
 import { DateFormatService } from '../../../core/date-format.service';
 import { formatCount } from '../../../core/plural-text';
 import { pageTranslator } from '../../../core/page-translator';
@@ -31,6 +32,8 @@ import type { StatsState } from './type-stats-queue';
 /** How many of the busiest types the panel lists with nothing selected. */
 const BUSIEST = 5;
 const PERCENT = 100;
+/** One percent as a fraction: what a share that rounds to none is said to be under. */
+const UNDER_ONE = 1 / PERCENT;
 
 /** A type in a list: its name, its records and their share of the records read. */
 interface TypeRow { name: string; count: number; share: number }
@@ -64,6 +67,11 @@ interface FieldRow { name: string; declared: boolean | undefined; filled: number
     .sp-bar { display: block; height: 4px; margin-top: 2px; border-radius: 2px; background: var(--border); overflow: hidden; }
     .sp-bar > span { display: block; height: 100%; background: var(--accent); }
     .sp-note, .sp-status, .sp-truncated, .sp-fill-truncated { color: var(--text-secondary); }
+    /* the status line is a section of its own while it says something; a ready answer is said to a screen reader only (sr-only) */
+    .sp-status:not(.sr-only) { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+    .sp-retry { padding: 3px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-elevated, var(--bg-secondary)); color: var(--text-primary); font: inherit; cursor: pointer; }
+    .sp-retry:hover { border-color: var(--accent); }
+    .sp-retry:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .sp-truncated, .sp-fill-truncated { color: var(--warning, var(--text-secondary)); }
     .sp-edge { display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; min-width: 0; }
     .sp-arrow { color: var(--text-secondary); }
@@ -74,6 +82,12 @@ interface FieldRow { name: string; declared: boolean | undefined; filled: number
   template: `
     <div class="sp-root">
       <h2>{{ heading() }}</h2>
+      <!-- one status from the start, in every view: a status created with its text in it is not said, one whose text changes is (loading to ready) -->
+      <div class="sp-live" role="status">
+        @if (status(); as st) {
+          <p class="sp-status" [class.sr-only]="st.silent">{{ st.text }}@if (st.reason; as m) { <span class="sp-reason">{{ m }}</span> }</p>
+        }
+      </div>
       @switch (view()) {
         @case ('space') {
           @if (model().truncated; as t) {
@@ -137,14 +151,8 @@ interface FieldRow { name: string; declared: boolean | undefined; filled: number
             @if (!t.declared) { <p class="sp-mark">{{ 'brain.dataModel.stats.noSchema' | transloco }}</p> }
           </section>
           <section class="sp-stats">
-            @switch (stats().status) {
-              @case ('waiting') { <p class="sp-status">{{ 'brain.dataModel.stats.loading' | transloco }}</p> }
-              @case ('loading') { <p class="sp-status">{{ 'brain.dataModel.stats.loading' | transloco }}</p> }
-              @case ('busy') { <p class="sp-status">{{ 'brain.dataModel.stats.busy' | transloco: { seconds: busySeconds() } }}</p> }
-              @case ('unavailable') { <p class="sp-status">{{ 'brain.dataModel.stats.unavailable' | transloco }}</p> }
-              @case ('failed') {
-                <p class="sp-status">{{ failedKey() | transloco }}@if (failedMessage(); as m) { <span class="sp-reason">{{ m }}</span> }</p>
-              }
+            @if (canRetry()) {
+              <p><button type="button" class="sp-retry" (click)="retry.emit()">{{ 'common.retry' | transloco }}</button></p>
             }
             @if (member(); as m) {
               @if (m.truncated?.scan && m.truncated?.limit) {
@@ -247,6 +255,8 @@ export class StatsPanelComponent {
   readonly selection = input<Selection | null>(null);
   readonly stats = input<StatsState>({ status: 'idle' });
   readonly pick = output<Selection>();
+  /** Retry was pressed after a failed read: the tab asks for the selected type again. */
+  readonly retry = output<void>();
 
   private readonly language = inject(ActiveLanguage).language;
   private readonly dates = inject(DateFormatService);
@@ -318,13 +328,28 @@ export class StatsPanelComponent {
     return m ? m.fields.map((f) => ({ name: f.name, declared: f.declared, filled: f.filled, of: m.scanned })) : [];
   });
 
-  protected readonly busySeconds = computed(() => { const s = this.stats(); return s.status === 'busy' ? s.retryIn : 0; });
-  protected readonly failedKey = computed(() => {
-    const s = this.stats();
-    if (s.status !== 'failed') return '';
-    return s.reason === 'forbidden' ? 'brain.dataModel.stats.forbidden' : s.reason === 'timeout' ? 'brain.dataModel.stats.timeout' : 'brain.dataModel.stats.failed';
+  /**
+   * What the one status element says of the selected type's statistics, or nothing (none selected, no request yet, or the state is another
+   * type's). A ready answer is said by a sentence only a screen reader gets (`silent`): the change from reading to ready is then a change of
+   * the status's text, and not a status that empties.
+   */
+  protected readonly status = computed<{ text: string; silent: boolean; reason: string | null } | null>(() => {
+    const s = this.stats(), sel = this.selection();
+    if (sel?.kind !== 'type' || s.status === 'idle' || s.type !== sel.id) return null;
+    const said = (text: string, reason: string | null = null, silent = false) => ({ text, silent, reason });
+    switch (s.status) {
+      case 'waiting': case 'loading': return said(this.say('brain.dataModel.stats.loading'));
+      case 'busy': return said(this.say('brain.dataModel.stats.busy', { seconds: s.retryIn }));
+      case 'unavailable': return said(this.say('brain.dataModel.stats.unavailable'));
+      case 'ready': return said(this.say('brain.dataModel.stats.ready'), null, true);
+      case 'failed': {
+        const key = s.reason === 'forbidden' ? 'brain.dataModel.stats.forbidden' : s.reason === 'timeout' ? 'brain.dataModel.stats.timeout' : 'brain.dataModel.stats.failed';
+        return said(this.say(key), s.reason === 'error' ? s.message ?? null : null);
+      }
+    }
   });
-  protected readonly failedMessage = computed(() => { const s = this.stats(); return s.status === 'failed' && s.reason === 'error' ? s.message ?? null : null; });
+  /** A failed read of the selected type can be asked again. */
+  protected readonly canRetry = computed(() => { const s = this.stats(), sel = this.selection(); return s.status === 'failed' && sel?.kind === 'type' && s.type === sel.id; });
 
   /** The facts, chrono and files linking to the selected type, a switched-off kind left out. */
   protected readonly linked = computed(() => {
@@ -370,10 +395,13 @@ export class StatsPanelComponent {
 
   /** A count as the reader's language writes it. */
   protected num(n: number): string { return formatCount(this.language(), n); }
-  /** A share in whole percent; a share too small to round to 1 % is said as under it rather than as none. */
+  /** A share in whole percent as the reader's language writes it ("40%", "40 %"); a share too small to round to 1 % is said as under it, not as none. */
   protected pct(share: number): string {
+    const language = this.language() || 'en';
+    const percent = cachedIntl<Intl.NumberFormat | null>(`PercentFormat|${language}`, () => new Intl.NumberFormat(language, { style: 'percent' }), () => null);
     const p = Math.round(share * PERCENT);
-    return share > 0 && p === 0 ? '<1%' : `${p}%`;
+    const write = (fraction: number): string => (percent ? percent.format(fraction) : `${Math.round(fraction * PERCENT)}%`);
+    return share > 0 && p === 0 ? `<${write(UNDER_ONE)}` : write(p / PERCENT);
   }
   /** A record's date as a calendar date in the reader's format. */
   protected dateOf(at: string): string {
