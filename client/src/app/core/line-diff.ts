@@ -34,10 +34,11 @@ export interface DiffLine {
 export interface SkippedLines { kind: 'skipped'; count: number }
 
 /**
- * The UTF-8 length of `text`, stopping as soon as it passes `limit`: a side past the bound is refused without being measured whole.
- * A UTF-16 unit is at least one byte, so a string longer than `limit` units is past it before any counting.
+ * Whether `text` is longer than `limit` bytes in UTF-8, counting no further than the first byte past `limit`: a side past the bound
+ * is refused without being measured whole. A UTF-16 unit is at least one byte, so a string longer than `limit` units is past it
+ * before any counting.
  */
-function utf8LengthPast(text: string, limit: number): boolean {
+function isPastUtf8Bytes(text: string, limit: number): boolean {
   if (text.length > limit) return true;
   let bytes = 0;
   for (let i = 0; i < text.length; i++) {
@@ -129,7 +130,7 @@ function orderAndNumber(script: DiffLine[]): DiffLine[] {
  * `MAX_DIFF_LINES`, or the files differ by more than `MAX_DIFF_EDITS` lines.
  */
 export function lineDiff(a: string, b: string): DiffLine[] | null {
-  if (utf8LengthPast(a, MAX_DIFF_BYTES) || utf8LengthPast(b, MAX_DIFF_BYTES)) return null;
+  if (isPastUtf8Bytes(a, MAX_DIFF_BYTES) || isPastUtf8Bytes(b, MAX_DIFF_BYTES)) return null;
   const aLines = linesOf(a), bLines = linesOf(b);
   if (aLines.length > MAX_DIFF_LINES || bLines.length > MAX_DIFF_LINES) return null;
   const trace = search(aLines, bLines);
