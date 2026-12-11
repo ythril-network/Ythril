@@ -1,0 +1,16 @@
+{
+  "entries": [
+    {
+      "file": "testing/standalone/_configured-spaces.mjs",
+      "rule": "mkdtempSync-without-rmSync",
+      "reason": "A test helper that hands the directory it made back to its calling test as `dir`, which owns its lifetime; its prefix names the suite that made it. Found by this check's first run and out of bundle-432's scope: review whether every caller removes it.",
+      "reviewBy": "2027-02-01"
+    },
+    {
+      "file": "testing/standalone/_round-open-fixtures.mjs",
+      "rule": "mkdtempSync-without-rmSync",
+      "reason": "A test helper that returns the directory it made (`tempInstance`) to its calling test, which owns its lifetime. Found by this check's first run and out of bundle-432's scope: review whether every caller removes it.",
+      "reviewBy": "2027-02-01"
+    }
+  ]
+}
