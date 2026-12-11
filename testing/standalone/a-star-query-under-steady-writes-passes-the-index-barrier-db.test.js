@@ -51,7 +51,8 @@
  *    second; the same bounds as (11): at least 80 % over 60 s (`STAR_SOAK_MS=60000`), 50 % over 5 s.
  *
  * 13. **After a restart, under saves that carry a new link** (S15, review 14 F3). The writers are the MCP door's `save_fact` with `linkEntities`, each save a new
- *    fact linked to one of ten entities, at 20 and at 50 a second; the same bounds as (11). Since S15 a restart is the change-stream follower's (`restartCommitStream`).
+ *    fact linked to one of ten entities, at 20 and at 50 a second; the same bounds as (11) at 20 a second. At 50 a second the share is printed and not bounded: the
+ *    owner moved the star path under gap-free overlapping saves at that rate to Q-1107. Since S15 a restart is the change-stream follower's (`restartCommitStream`).
  *
  * Fallbacks and catch-up waits are read from `/metrics` (`ythril_sparql_star_fallbacks_total{reason}`,
  * `ythril_rdf_index_catch_up_waits_total{outcome}`).
@@ -463,15 +464,19 @@ describe('a star query under steady writes passes the index barrier, and a write
     return { rate, writes: n, draws: total, star, sentBack: Object.fromEntries(sentBack) };
   }
 
-  /** Print each rate's figures and bound the star share from below (fix 12): 80 % over a 60 s run (`STAR_SOAK_MS=60000`, the measurement), 50 % over the default 5 s. */
-  function reportSoak(t, what, runMs, figures) {
+  /**
+   * Print each rate's figures and bound the star share from below (fix 12): 80 % over a 60 s run (`STAR_SOAK_MS=60000`, the measurement), 50 % over the default 5 s.
+   * A rate in `reportedOnly` is printed and not bounded; the line says so and names the ticket that owns its floor.
+   */
+  function reportSoak(t, what, runMs, figures, { reportedOnly = new Map() } = {}) {
     for (const f of figures) {
-      const line = `after a restart of the ledger, writers of ${what} at ${f.rate} writes a second (${f.writes} writes in ${runMs} ms): star share ${f.star} of ${f.draws} draws (${(100 * f.star / f.draws).toFixed(1)} %); sent back: ${JSON.stringify(f.sentBack)}`;
+      const owner = reportedOnly.get(f.rate);
+      const line = `after a restart of the ledger, writers of ${what} at ${f.rate} writes a second (${f.writes} writes in ${runMs} ms): star share ${f.star} of ${f.draws} draws (${(100 * f.star / f.draws).toFixed(1)} %); sent back: ${JSON.stringify(f.sentBack)}${owner ? `; reported, not bounded (${owner})` : ''}`;
       console.log(line);
       t.diagnostic(line);
     }
     const bound = runMs >= 60_000 ? 0.8 : 0.5;
-    for (const f of figures) {
+    for (const f of figures.filter(g => !reportedOnly.has(g.rate))) {
       assert.ok(f.star >= bound * f.draws, `after a restart of the ledger, writers of ${what} at ${f.rate} writes a second: the star path answered ${f.star} of ${f.draws} draws (at least ${100 * bound} % must); sent back: ${JSON.stringify(f.sentBack)}`);
     }
   }
@@ -515,10 +520,12 @@ describe('a star query under steady writes passes the index barrier, and a write
     reportSoak(t, 'updates', RUN_MS, figures);
   });
 
-  it('(13) after a restart, under writers that save facts carrying a NEW link at 20 and at 50 a second, the star path answers as under inserts: at least 80 % over 60 s and 50 % over 5 s (S15, review 14 F3)', async (t) => {
+  it('(13) after a restart, under writers that save facts carrying a NEW link at 20 and at 50 a second, the star path answers as under inserts at 20 a second: at least 80 % over 60 s and 50 % over 5 s; at 50 a second its share is reported, not bounded (Q-1107) (S15, review 14 F3)', async (t) => {
     // Review 14 F3: a save that names a new link adds it through the session-less additions of `commitPlans` (`commit.ts`), which said nothing of where the row
     // stood, so every such save blocked every verdict until the follower passed it. The writers here are the MCP door's `save_fact` with `linkEntities`, each fact
     // new and linked to a product, so each save carries a new link.
+    // The owner's decision (Q-961 Work-Log): the star path at 50 saves a second, gap-free and overlapping, is Q-1107's. At 50 the share is printed and not bounded;
+    // every save must still be answered unrefused at both rates, and the floor at 20 stands.
     const RUN_MS = Number(process.env['STAR_SOAK_MS'] ?? 5_000);
     const writeKey = (await sp.d.mint('q961-s15-link-writer', { [S]: sp.d.row({ knowledge: 'write' }) })).key;
     // The link targets: entities with the UUID ids a link names (`linkEntities` refuses any other id), stored and applied first.
@@ -531,7 +538,7 @@ describe('a star query under steady writes passes the index barrier, and a write
     };
     const figures = [];
     for (const rate of [20, 50]) figures.push(await soakAt(rate, RUN_MS, save));
-    reportSoak(t, 'saves that carry a new link', RUN_MS, figures);
+    reportSoak(t, 'saves that carry a new link', RUN_MS, figures, { reportedOnly: new Map([[50, 'Q-1107']]) });
   });
 
   it('(9) a bulk write is seen whole or not at all: none while it is held, none or all once its follower applied part of it', async () => {
