@@ -361,11 +361,13 @@ export async function readErShape(spaceId: string): Promise<ErObserved> {
     edges.countDocuments(asFilter<EdgeDoc>({ ...CHOSEN_VERSION_ROWS })),
   ]);
 
-  // Read through the covering indexes: `{ name: 1, type: 1 }` carries `_id`, as every index does, and the
-  // unique edge identity index holds the three fields the grouping needs and both end kinds. No document
-  // bodies are fetched, and there is no `$lookup` per edge.
+  // The unique edge identity index holds the three fields the grouping needs and both end kinds, so no edge body
+  // is fetched, and there is no `$lookup` per edge. Both reads take the CHOSEN rows only (`CHOSEN_VERSION_ROWS`):
+  // a fork row is an unchosen version of a record, so counting it made a type one record larger per fork, and a
+  // fork that renamed its record's type drew that type as one of the space (Q-1057). The type statistics route
+  // leaves fork rows out too, and the Data model shows both answers side by side.
   const [entityRows, edgeRows] = await Promise.all([
-    entities.find({}, { projection: { type: 1 }, limit: ER_ENTITY_SCAN_LIMIT })
+    entities.find(asFilter<EntityDoc>({ ...CHOSEN_VERSION_ROWS }), { projection: { type: 1 }, limit: ER_ENTITY_SCAN_LIMIT })
       .toArray() as Promise<Array<{ _id: string; type?: string }>>,
     edges.find(asFilter<EdgeDoc>({ ...CHOSEN_VERSION_ROWS }),
       { projection: { from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 }, limit: ER_EDGE_SCAN_LIMIT })
