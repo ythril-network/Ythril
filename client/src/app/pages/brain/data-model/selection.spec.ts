@@ -11,6 +11,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { DEFAULT_FOCUS_LOOK, focusPlane, routeFocusPlane, type FocusSelection } from '../../../core/diagram-layout';
 import { BOX_W, LOOK } from './look-defaults';
 import { cloudOf } from './scene-geometry';
+import { kindId, type SceneNode } from './er-scene-model';
+import { selectionOfBox } from './selection';
 import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { VIEW, VIEW_H, VIEW_W, camOf, cardOf, cards, expectedScene, mountScene, num, pointOf, stubMotion, stubSceneSize, traceOf, traces } from './scene-test-harness';
 
@@ -169,5 +171,21 @@ describe('the selection (C4)', () => {
     line.dispatchEvent(new MouseEvent('pointerleave'));
     fixture.detectChanges();
     expect(cards(el).filter((c) => c.classList.contains('end')).length, 'the outline stayed after the pointer left').toBe(0);
+  });
+});
+
+describe('a box as a selection (selectionOfBox, shared by the 3D scene and the phone view)', () => {
+  const box = (over: Partial<SceneNode>): SceneNode => ({ id: 'Phase', kind: 'type', count: 3, declared: true, props: [], more: 0, height: 44, ...over });
+
+  it('a type box selects its type, by id', () => {
+    expect(selectionOfBox(box({}))).toEqual({ kind: 'type', id: 'Phase' });
+  });
+
+  it('a kind box selects its kind, by key, never as a type', () => {
+    expect(selectionOfBox(box({ id: kindId('files'), kind: 'kind', kindKey: 'files' }))).toEqual({ kind: 'record-kind', key: 'files' });
+  });
+
+  it('an endpoint box selects as a type, by id', () => {
+    expect(selectionOfBox(box({ id: 'Elsewhere', kind: 'endpoint' }))).toEqual({ kind: 'type', id: 'Elsewhere' });
   });
 });

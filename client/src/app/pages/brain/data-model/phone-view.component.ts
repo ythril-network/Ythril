@@ -29,7 +29,7 @@ import { COLUMN_LOOK, columnPlane, drawingBounds, routeFocusPlane, type RoutePoi
 import { rovingIndex } from '../../../shared/roving-focus';
 import { kindId, type SceneNode, type SceneModel } from './er-scene-model';
 import { recordKindOfBox } from './categories';
-import { linePairs, type Selection } from './selection';
+import { linePairs, selectionOfBox, type Selection } from './selection';
 import { listOrderOf } from './scene-geometry';
 import { KIND_COLOUR } from './look-defaults';
 
@@ -60,11 +60,6 @@ interface Drawing {
   readonly boxes: readonly BoxView[];
   readonly lines: readonly LineView[];
   readonly unrouted: number;
-}
-
-/** A box as a selection: a kind box by its key (`record-kind`), any other box as a type by its id (design 10.6). */
-function selectionOfBox(node: SceneNode): Selection {
-  return node.kind === 'kind' && node.kindKey ? { kind: 'record-kind', key: node.kindKey } : { kind: 'type', id: node.id };
 }
 
 /** The middle of a route's longest piece, where its count stands. */
