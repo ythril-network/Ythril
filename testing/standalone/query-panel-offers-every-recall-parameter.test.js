@@ -73,11 +73,11 @@ const NO_CONTROL = {
   space: 'PERMANENT. The panel is opened on a space and takes it from the page. A selector here would let a '
     + 'recall run against another space and render its results under this one\'s name — the fabricated-context '
     + 'defect, not a missing feature.',
-  // Q-878 (bundle-325 A2). NOT PERMANENT: the panel's expansion reads as of now, the default (D-85), and the date controls for a moment
-  // land with the UI rows of the same design (D-80 bundle G: an "as of" control beside the walk), which ship the panel's control too.
-  'traverse.asOf': 'Not yet: the panel expands as of now (the default, D-85); its "as of" control lands with D-80 bundle G.',
-  'traverse.validBetween': 'Not yet: a window is asked with the same control as `traverse.asOf` (D-80 bundle G).',
-  'traverse.validity': 'Not yet: "every period" is the other setting of the `traverse.asOf` control (D-80 bundle G).',
+  // Q-878 (bundle-325 A2). NOT PERMANENT: the panel's expansion reads as of now, the default (D-85), and the date control for a moment
+  // lands with the UI row of the same design (D-80 bundle G, Q-891: an "as of" control beside the walk).
+  'traverse.asOf': 'Not yet: the panel expands as of now (the default, D-85); its "as of" control lands with Q-891 (D-80 bundle G).',
+  'traverse.validBetween': 'Not yet: a window is asked with the same control as `traverse.asOf` (Q-891).',
+  'traverse.validity': 'Not yet: "every period" is the other setting of the `traverse.asOf` control (Q-891).',
 };
 
 /** Comments stripped: a docblock listing parameter names would answer for controls that do not exist. */
@@ -180,7 +180,8 @@ describe('the Query panel can send every recall parameter', () => {
     // becomes permanent one defensible row at a time. `space` is the exception and says PERMANENT.
     const unanswered = Object.entries(NO_CONTROL)
       .filter(([, r]) => !r.startsWith('PERMANENT'))
-      .filter(([, r]) => !/\bU-\d+\b/.test(r))
+      // A task is named by its key: `U-<n>` from the old tracker, `Q-<n>` from the ticket space that replaced it.
+      .filter(([, r]) => !/\b[UQ]-\d+\b/.test(r))
       .map(([p]) => p);
     assert.deepEqual(unanswered, [], 'these exemptions name neither a task nor PERMANENT, so nothing is '
       + `queued to close them:\n  ${unanswered.join('\n  ')}`);
