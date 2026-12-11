@@ -25,12 +25,24 @@
  */
 import { isComparableIso } from './comparable-iso.js';
 
-const FORM = /^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:\d{2}))?)?)?$/;
+/** Year, month, day, hour, minute, second, fraction, then the offset: `Z`, or its sign, hours and minutes. */
+const FORM = /^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(?:(Z)|([+-])(\d{2}):(\d{2})))?)?)?$/;
+
+/** Days per month of a common year, January first; February gains its leap day in {@link daysIn}. */
+const DAYS_IN_MONTH: readonly number[] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const FEBRUARY = 2, MONTHS = 12;
+/** The Gregorian leap rule: every fourth year, but not a century unless every fourth century. */
+const LEAP_EVERY = 4, CENTURY = 100, LEAP_CENTURY = 400;
+/** The largest hour, minute and second a time may state (no hour 24, no leap second). */
+const LAST_HOUR = 23, LAST_MINUTE = 59, LAST_SECOND = 59;
+/** The fraction digits the stored form keeps: milliseconds. */
+const MS_DIGITS = 3;
+const MS_PER_MINUTE = 60_000, MINUTES_PER_HOUR = 60;
 
 /** The last day of `month` (1-12) in `year`, proleptic Gregorian. */
 function daysIn(year: number, month: number): number {
-  if (month === 2) return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28;
-  return [4, 6, 9, 11].includes(month) ? 30 : 31;
+  const leap = year % LEAP_EVERY === 0 && (year % CENTURY !== 0 || year % LEAP_CENTURY === 0);
+  return DAYS_IN_MONTH[month - 1]! + (month === FEBRUARY && leap ? 1 : 0);
 }
 
 /** Milliseconds since the epoch of a UTC calendar time; `setUTCFullYear` because `Date.UTC` reads years 0-99 as 1900-1999. */
@@ -55,11 +67,11 @@ export function isoInstant(text: unknown, reading: 'start' | 'after'): string | 
   if (typeof text !== 'string') return null;
   const m = FORM.exec(text);
   if (!m) return null;
-  const [, ys, mos, ds, hs, mis, ss, frac, offset] = m;
+  const [, ys, mos, ds, hs, mis, ss, frac, zulu, sign, ohs, oms] = m;
   const y = Number(ys);
   const mo = mos === undefined ? 1 : Number(mos);
   const d = ds === undefined ? 1 : Number(ds);
-  if (mo < 1 || mo > 12 || d < 1 || d > daysIn(y, mo)) return null;
+  if (mo < 1 || mo > MONTHS || d < 1 || d > daysIn(y, mo)) return null;
   if (hs === undefined) {
     // Date-only: the first instant of the year, month or day, or of the one after it.
     if (reading === 'start') return fixedWidth(utcMillis(y, mo, d));
@@ -70,14 +82,14 @@ export function isoInstant(text: unknown, reading: 'start' | 'after'): string | 
   const h = Number(hs);
   const mi = Number(mis);
   const s = ss === undefined ? 0 : Number(ss);
-  const ms = frac === undefined ? 0 : Number(frac.slice(0, 3).padEnd(3, '0'));
-  if (h > 23 || mi > 59 || s > 59) return null;
+  const ms = frac === undefined ? 0 : Number(frac.slice(0, MS_DIGITS).padEnd(MS_DIGITS, '0'));
+  if (h > LAST_HOUR || mi > LAST_MINUTE || s > LAST_SECOND) return null;
   let shift = 0;
-  if (offset !== 'Z') {
-    const oh = Number(offset!.slice(1, 3));
-    const om = Number(offset!.slice(4, 6));
-    if (oh > 23 || om > 59) return null;
-    shift = (offset!.startsWith('-') ? -1 : 1) * (oh * 60 + om) * 60_000;
+  if (zulu === undefined) {
+    const oh = Number(ohs);
+    const om = Number(oms);
+    if (oh > LAST_HOUR || om > LAST_MINUTE) return null;
+    shift = (sign === '-' ? -1 : 1) * (oh * MINUTES_PER_HOUR + om) * MS_PER_MINUTE;
   }
   return fixedWidth(utcMillis(y, mo, d, h, mi, s, ms) - shift);
 }
