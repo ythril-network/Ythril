@@ -707,7 +707,7 @@ const PLANE_CELL = 8;
  * orthogonal-router.spec.ts) every path starts at `a`; the router's own left-to-right orientation (`it.l`, `it.r`) is by column, not by name, so a
  * caller that needs the start reads it from the path's first point rather than from the key (the scene does).
  */
-export function routeFocusPlane(plan: FocusPlan, pairs: readonly (readonly [string, string])[]): RoutedPlane {
+export function routeFocusPlane(plan: { readonly plane: Pick<FocusPlan['plane'], 'selected' | 'boxes'> }, pairs: readonly (readonly [string, string])[]): RoutedPlane {
   const sr = (v: number) => Math.sign(v) * Math.round(Math.abs(v)), q8 = (v: number) => Math.sign(v) * Math.round(Math.abs(v) / PLANE_CELL) * PLANE_CELL;
   // nearest, not down: the grid box then lies within 8 px of the drawn card's top and bottom (with the centre's rounding), so a port row is on the card and a corridor row off it
   const h16 = (h: number) => Math.max(32, Math.round(h / 16) * 16);
