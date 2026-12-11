@@ -147,13 +147,12 @@ describe('the camera (C3)', () => {
   it('a browser shortcut is the browser\'s: Ctrl or Cmd with + or - leaves the camera', () => {
     const { fixture, el } = mountScene();
     const z0 = camOf(el).zoom;
+    // + alone: the opening view stands at the zoom floor, so a - there would change nothing whoever took it
     for (const mod of [{ ctrlKey: true }, { metaKey: true }]) {
       document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true, ...mod }));
-      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '-', bubbles: true, ...mod }));
-      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '-', bubbles: true, ...mod }));
+      fixture.detectChanges();
+      expect(camOf(el).zoom, `${Object.keys(mod)[0]} and + zoomed the camera`).toBeCloseTo(z0, ZOOM_DIGITS);
     }
-    fixture.detectChanges();
-    expect(camOf(el).zoom, 'a browser zoom shortcut zoomed the camera').toBeCloseTo(z0, ZOOM_DIGITS);
   });
 
   it('the same wheel steps backward bring the camera back where it was (check.mjs:503, Q-1109)', () => {
