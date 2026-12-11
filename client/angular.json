@@ -64,7 +64,7 @@
                 { "type": "bundle", "name": "space-settings-popup-component", "maximumWarning": "60kB", "maximumError": "175kB" },
                 { "type": "bundle", "name": "file-manager-component", "maximumWarning": "160kB", "maximumError": "260kB" },
                 { "type": "bundle", "name": "media-processing-page-component", "maximumWarning": "135kB", "maximumError": "200kB" },
-                { "type": "bundle", "name": "data-model-tab-component", "maximumWarning": "150kB", "maximumError": "150kB" }
+                { "type": "bundle", "name": "data-model-tab-component", "maximumWarning": "140kB", "maximumError": "150kB" }
               ],
               "outputHashing": "all"
             },

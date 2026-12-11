@@ -55,6 +55,9 @@ let nextId = 0;
      */
     @media ${PHONE_QUERY} {
       :host, :host(.collapsed) { flex: none; width: auto; }
+      /* the host is a column the page gives no height, so an aside of basis 0 collapsed it to nothing: both bars then stood at one y, and the Details bar
+         covered the Statistics bar, which no tap reached (drive DR1). The aside takes its content's height, and the panels stack. */
+      aside { flex: none; }
       :host(.collapsed) .side-head { flex-direction: row; justify-content: space-between; align-items: center; height: 44px; padding: 0 0 0 12px;
         border-bottom: 1px solid var(--border); }
       .side-rail-heading { writing-mode: horizontal-tb; margin: 0; max-height: none; }

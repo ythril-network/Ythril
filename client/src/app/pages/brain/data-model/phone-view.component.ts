@@ -20,15 +20,15 @@
  *   only change classes.
  */
 import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, linkedSignal, output } from '@angular/core';
-import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
+import { TranslocoPipe } from '@jsverse/transloco';
 import { ActiveLanguage } from '../../../core/active-language';
+import { pageTranslator } from '../../../core/page-translator';
 import { PluralPipe } from '../../../core/plural.pipe';
 import { formatCount } from '../../../core/plural-text';
-import { kindWordKey } from '../../../core/graph-cloud/record-kinds';
 import { COLUMN_LOOK, columnPlane, drawingBounds, routeFocusPlane, type RoutePoint } from '../../../core/diagram-layout';
 import { rovingIndex } from '../../../shared/roving-focus';
 import { kindId, type SceneNode, type SceneModel } from './er-scene-model';
-import { recordKindOfBox } from './categories';
+import { boxLabelOf } from './categories';
 import { linePairs, longestPieceOf, selectionOfBox, type Selection } from './selection';
 import { listOrderOf } from './scene-geometry';
 import { KIND_COLOUR } from './look-defaults';
@@ -93,11 +93,13 @@ function middleOf(P: readonly RoutePoint[]): { x: number; y: number } {
     .pv-drawing { display: block; width: 100%; height: auto; max-width: 100%; }
     .pv-box { cursor: pointer; outline: none; }
     .pv-rect { fill: var(--bg-secondary); stroke: var(--border); stroke-width: 1; }
-    .pv-box:focus-visible .pv-rect { stroke: var(--accent); stroke-width: 2.5; }
     .pv-box.sel .pv-rect { stroke: var(--accent); stroke-width: 1.5; }
     .pv-box.end .pv-rect { stroke: var(--graph-edge-hover); stroke-width: 2; }
     .pv-box.undeclared .pv-rect, .pv-box.endpoint .pv-rect { stroke: rgba(210, 153, 34, .6); stroke-dasharray: 4 3; }
     .pv-box.kindbox .pv-rect { stroke: var(--kc, var(--text-muted)); stroke-dasharray: 4 3; }
+    /* LAST of the box rules, on purpose: it has the specificity of the state rules above, so it wins by coming after them. The drawing's one Tab stop
+       lands on the selected box first, which a focus rule placed before them left with no ring at all (WCAG 2.4.7) */
+    .pv-box:focus-visible .pv-rect { stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: none; }
     .pv-box.kindbox .pv-name { fill: var(--kc, var(--text-primary)); }
     /* the search's hits: a dashed frame round the card, a solid one on the current hit, so the mark is a shape and not only a colour */
     .pv-mark { fill: none; stroke: var(--warning); stroke-width: 1; stroke-dasharray: 3 3; }
@@ -116,7 +118,9 @@ function middleOf(P: readonly RoutePoint[]): { x: number; y: number } {
     .pv-empty, .pv-note { margin: 8px 4px; font-size: 12.5px; color: var(--text-secondary); }
     @media (forced-colors: active) {
       .pv-rect, .pv-line { stroke: CanvasText; }
-      .pv-box:focus-visible .pv-rect, .pv-box.sel .pv-rect, .pv-mark, .pv-line.focused { stroke: Highlight; }
+      .pv-box.sel .pv-rect, .pv-mark, .pv-line.focused { stroke: Highlight; }
+      /* after the selected box's rule, as in the block above */
+      .pv-box:focus-visible .pv-rect { stroke: Highlight; }
     }
   `],
   template: `
@@ -188,7 +192,7 @@ export class PhoneViewComponent {
   readonly leave = output<void>();
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
-  private readonly transloco = inject(TranslocoService);
+  private readonly say = pageTranslator();
   private readonly active = inject(ActiveLanguage);
   protected readonly kindColour = KIND_COLOUR;
   protected readonly hitValue = HIT_VALUE;
@@ -246,11 +250,7 @@ export class PhoneViewComponent {
   protected selectionOf(node: SceneNode): Selection { return selectionOfBox(node); }
 
   /** A box's name: a type by its name as stored, a kind box by its word in the reader's language. */
-  protected labelOf(node: SceneNode): string {
-    if (!node.kindKey) return node.id;
-    this.active.revision();
-    return this.transloco.translate(kindWordKey(recordKindOfBox(node.kindKey)), {}, this.active.language());
-  }
+  protected labelOf(node: SceneNode): string { return boxLabelOf(node, this.say); }
 
   /**
    * A name cut to the card's budget of columns, with an ellipsis: counted in characters, not UTF-16 units, so no letter is split, and a wide
@@ -310,6 +310,8 @@ export class PhoneViewComponent {
     const g = Array.from(this.host.nativeElement.querySelectorAll<SVGGElement>('g.pv-box')).find((x) => x.dataset['index'] === String(i));
     if (!g) return;
     this.rover.set(i);
+    // the template binds the same tabindex, but only at the next change detection; the focus lands now, and a Tab pressed before the
+    // redraw would leave from the old stop, so the stop is written here as well
     g.setAttribute('tabindex', '0');
     for (const other of Array.from(this.host.nativeElement.querySelectorAll<SVGGElement>('g.pv-box'))) if (other !== g) other.setAttribute('tabindex', '-1');
     g.focus();

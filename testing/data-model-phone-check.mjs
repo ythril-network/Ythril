@@ -13,8 +13,12 @@
  * - The shell's `.main` (the page's scroller, not documentElement: see testing/responsive-sweep.mjs) has a scrollWidth at most its clientWidth.
  * - The names are drawn at `TEXT_FLOOR_PX` or more (`textScale`), and each name's drawn length fits the clip of its card (`namesPastTheirCard`);
  *   the standalone gate below exercises both rows' rules.
- * - Every line's two ends lie on a face of a drawn box (within a pixel, in the drawing's own coordinates).
- * - Both panel headings can be scrolled into the viewport.
+ * - Every line's two ends lie on a face of a drawn box (within a pixel, in the drawing's own coordinates); a type with no joins has no line, and
+ *   holds (`lineEndsHold`).
+ * - Each panel's bar, once scrolled into view, is the topmost element at its centre, so a tap on it reaches it and not the bar of the other panel
+ *   (`barTappable`; the first version only checked that the bar's box lay in the viewport, which two bars at one place both did).
+ * - The selected box, focused by the keyboard, is drawn thicker than unfocused (`focusRingShows`): the focus ring shows on the box the Tab stop
+ *   lands on first, which a later CSS rule of the selected box once overrode.
  * - It reports the time from a pick in the picker to the redrawn view (no budget: reported).
  * testing/standalone/the-data-model-phone-check-reads-the-view.test.js holds the `pv-` classes below to the ones the component writes.
  *
@@ -33,6 +37,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { Unmeasured } from './_shared/bench-browser.mjs';
+import { unsafeBase } from './_shared/scratch-base.mjs';
 
 const SIZES = [[390, 844], [360, 780], [320, 640]];
 /** The page's parts the check reads. The `pv-` ones are the phone view's own classes. */
@@ -46,8 +52,9 @@ const SEL = {
   clip: 'svg.pv-clip',
   name: 'text.pv-name',
   line: 'polyline.pv-line',
-  leftHeading: '.dm-left h2',
-  rightHeading: '.dm-right h2',
+  boxSelected: 'g.pv-box[aria-current="true"]',
+  leftBar: '.dm-left .side-head',
+  rightBar: '.dm-right .side-head',
 };
 /** A line end this close to a face is on it, in the drawing's units. */
 const ON_FACE = 1;
@@ -82,19 +89,55 @@ function nameLengths({ sel }) {
 }
 const LOAD_MS = 30_000;
 
-class Unmeasured extends Error {}
-
 const base = process.env.PHONE_BASE ?? '';
 const tokenFile = process.env.PHONE_TOKEN_FILE ?? '';
 const space = process.env.PHONE_SPACE ?? '';
 
-function safeBase(url) {
+/** The base the check may drive: loopback and not the owner's port, by the shared guard (`unsafeBase`), unless `allowed` names that exact base. */
+export function checkedBase(url, allowed = process.env.PHONE_ALLOW_INSTANCE) {
   if (!url) throw new Unmeasured('PHONE_BASE is not set');
-  const u = new URL(url);
-  if (process.env.PHONE_ALLOW_INSTANCE === url) return url;
-  if (!['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)) throw new Unmeasured(`${url} is not loopback; set PHONE_ALLOW_INSTANCE to that base to allow it`);
-  if (u.port === '3210') throw new Unmeasured(`${url} is the owner's instance port; set PHONE_ALLOW_INSTANCE to that base to allow it`);
+  const unsafe = unsafeBase(url, allowed);
+  if (unsafe) throw new Unmeasured(`${unsafe} (PHONE_ALLOW_INSTANCE is the override)`);
   return url;
+}
+
+/**
+ * Whether a line-end row holds: no end lies off a box face, and the drawing has a line wherever one is owed. A type with no joins draws one box
+ * and no line, and holds (the first version needed a line, and failed every single-type space); two or more boxes with no line between them
+ * do not, and neither does a drawing with no box at all.
+ */
+export function lineEndsHold({ lines, boxes, off }) {
+  return boxes >= 1 && off.length === 0 && (lines > 0 || boxes < 2);
+}
+
+/**
+ * Whether a panel's bar can be tapped, measured once it is scrolled into view: it has a box whose centre is on the screen, and the element at
+ * that centre is the bar or inside it. Two bars drawn at one place (drive DR1: both panels 0 high at one y) each lay inside the viewport, and a
+ * tap on one reached the other.
+ */
+export function barTappable({ box, viewportHeight, topmostInBar }) {
+  if (!box || !(box.width > 0) || !(box.height > 0) || !(viewportHeight > 0)) return false;
+  const centre = (box.top + box.bottom) / 2;
+  return centre >= 0 && centre < viewportHeight && topmostInBar === true;
+}
+
+/** Whether the focus ring shows: the box is drawn thicker focused than unfocused, both measured. */
+export function focusRingShows({ before, after }) {
+  return Number.isFinite(before) && Number.isFinite(after) && after > before;
+}
+
+/** In the page: where a panel's bar is, and whether the element at its centre is inside it. */
+function barProbe({ sel }) {
+  const bar = document.querySelector(sel);
+  if (!bar) return { box: null };
+  const r = bar.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return { box: { top: r.top, bottom: r.bottom, width: r.width, height: r.height }, viewportHeight: window.innerHeight, topmostInBar: at ? bar.contains(at) : false };
+}
+
+/** In the page: the computed stroke width of the selected box's rectangle, and whether the focus is on that box. */
+function selectedStroke({ sel }) {
+  const g = document.querySelector(sel.boxSelected), rect = g?.querySelector('rect.pv-rect');
+  return { width: rect ? Number.parseFloat(getComputedStyle(rect).strokeWidth) : Number.NaN, focused: !!g && document.activeElement === g };
 }
 
 /** In the page: every line end, as drawing coordinates, against every box rectangle; answers the ends that are on no face. */
@@ -145,14 +188,21 @@ async function checkSize(browser, token, [w, h]) {
     const past = namesPastTheirCard(await page.evaluate(nameLengths, { sel: SEL }));
     row('every name fits its card', past.length === 0, past.length ? `past their card: ${past.join(', ')}` : '');
     const ends = await page.evaluate(offFaceEnds, { sel: SEL, on: ON_FACE });
-    row('every line end is on a box face', ends.lines > 0 && ends.off.length === 0, `${ends.lines} lines, ${ends.boxes} boxes, off: ${ends.off.join(' ') || 'none'}`);
-    for (const [name, s] of [['statistics heading reachable', SEL.leftHeading], ['details heading reachable', SEL.rightHeading]]) {
-      const heading = page.locator(s).first();
-      const found = (await heading.count()) > 0;
-      if (found) await heading.scrollIntoViewIfNeeded();
-      const seen = found && (await heading.evaluate((e) => { const r = e.getBoundingClientRect(); return r.bottom > 0 && r.top < window.innerHeight && r.width > 0; }));
-      row(name, seen, found ? '' : `no ${s}`);
+    row('every line end is on a box face', lineEndsHold(ends), `${ends.lines} lines, ${ends.boxes} boxes, off: ${ends.off.join(' ') || 'none'}`);
+    for (const [name, s] of [['statistics bar is the topmost element at its centre', SEL.leftBar], ['details bar is the topmost element at its centre', SEL.rightBar]]) {
+      const bar = page.locator(s).first();
+      const found = (await bar.count()) > 0;
+      if (found) await bar.scrollIntoViewIfNeeded();
+      const probe = await page.evaluate(barProbe, { sel: s });
+      row(name, barTappable(probe), found ? `centre ${probe.box ? Math.round((probe.box.top + probe.box.bottom) / 2) : '-'} of ${probe.viewportHeight} px, topmost in the bar: ${probe.topmostInBar}` : `no ${s}`);
     }
+    // from the picker, Tab goes to the drawing's one Tab stop, the selected box, by the keyboard, so :focus-visible applies
+    await picker.focus();
+    const unfocused = await page.evaluate(selectedStroke, { sel: SEL });
+    await page.keyboard.press('Tab');
+    const focused = await page.evaluate(selectedStroke, { sel: SEL });
+    row('the selected box is drawn thicker focused than unfocused', focusRingShows({ before: unfocused.width, after: focused.focused ? focused.width : Number.NaN }),
+      `${unfocused.width} px unfocused, ${focused.width} px ${focused.focused ? 'focused' : 'with the focus elsewhere'}`);
   } finally {
     await ctx.close();
   }
@@ -160,7 +210,7 @@ async function checkSize(browser, token, [w, h]) {
 }
 
 async function main() {
-  safeBase(base);
+  checkedBase(base);
   if (!tokenFile || !space) throw new Unmeasured('PHONE_TOKEN_FILE and PHONE_SPACE are needed');
   const token = readFileSync(tokenFile, 'utf8').trim();
   // loaded here, not at the top: the standalone gate imports this file's pure rows with no browser installed

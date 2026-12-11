@@ -27,6 +27,16 @@ const KIND_OF_BOX: Readonly<Record<KindKey, RecordKind>> = { facts: 'fact', chro
 /** The kind of record a kind box stands for. */
 export const recordKindOfBox = (key: KindKey): RecordKind => KIND_OF_BOX[key];
 
+/**
+ * A box's name as a reader sees it: a type by its name as stored (never translated: a type may be named like a key), a kind box by its word in
+ * the reader's language. `say` is the page's translator (`pageTranslator()`), which reads the language's revision itself, so a name drawn from
+ * a `computed()` or a template follows a language switch whichever surface asks. The one naming the 3D scene, the phone view and the tab's
+ * search share, so the three never name one box differently.
+ */
+export function boxLabelOf(node: Pick<SceneNode, 'id' | 'kindKey'>, say: (key: string) => string): string {
+  return node.kindKey ? say(kindWordKey(recordKindOfBox(node.kindKey))) : node.id;
+}
+
 /** The i18n key of a kind's switch: the entity kind is worded "Types" here (design 8.2), every other kind by its own word. */
 export function switchWordKey(kind: RecordKind): string {
   return kind === 'entity' ? 'brain.dataModel.category.types' : kindWordKey(kind);
