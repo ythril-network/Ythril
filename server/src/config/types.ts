@@ -1386,8 +1386,7 @@ export interface EdgeDoc extends StampSkewable, SchemaStamped, ForkMarked {
    * `brain/edge-validity.ts` normalises a caller's ISO 8601 text to, so text order is time order. Absent is open. Authored, hashed and replicated;
    * not the record's retention (`_expireAt`).
    */
-  validFrom?: string;
-  validUntil?: string;
+  validFrom?: string; validUntil?: string;
   tags?: string[];
   description?: string;
   properties?: Record<string, string | number | boolean>;

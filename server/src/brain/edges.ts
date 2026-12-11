@@ -16,7 +16,7 @@ import { applyDeleteFields, reflectDeleteFields, setUnlessDeleted, DELETABLE_FIE
 import { mergePropertiesOrKeep, mergeTagsOrKeep } from './merge-fields.js';
 import { enqueueEmbedJob, retireEmbedJob, EMBED_PRIORITY } from './embed-queue.js';
 import { foldEdgeKinds } from './entity-refs.js';
-import { normalisedPeriod, refusePeriodOutOfOrder } from './edge-validity.js';
+import { patchPeriod, periodOf } from './edge-validity.js';
 import { emitWebhookEvent, type WebhookActor } from '../webhooks/dispatcher.js';
 import type { EdgeDoc } from '../config/types.js';
 import type { RefKind } from '../config/types-knowledge.js';
@@ -98,10 +98,8 @@ export async function upsertEdge(
     onValidation?: (check: UpdateValidation) => void;
     onNormalised?: (from: NormalisedFrom) => void;
     fromKind?: RefKind;
-    toKind?: RefKind;
-    /** The period (Q-877), as the caller wrote it: data, carried here for the reason the kinds are. The planner normalises and judges it. */
-    validFrom?: string;
-    validUntil?: string;
+    // The period (Q-877) as the caller wrote it beside the kinds: data, carried here for the reason they are. The planner normalises and judges it.
+    toKind?: RefKind; validFrom?: string; validUntil?: string;
   },
 ): Promise<EdgeDoc> {
   /*
@@ -110,11 +108,7 @@ export async function upsertEdge(
    * includes the refusals — the schema and, under `strictLinkage`, a far end that names nothing, of any kind — which
    * `edgeRefusal` decides for this door, the edge routes, an inline edge and a batch alike.
    */
-  const { validFrom, validUntil, ...writeOpts } = opts ?? {};
-  const input: EdgeInput = {
-    from, to, label, weight, type, description, properties, tags, ttlDays, opts: writeOpts,
-    ...(validFrom !== undefined ? { validFrom } : {}), ...(validUntil !== undefined ? { validUntil } : {}),
-  };
+  const input: EdgeInput = { from, to, label, weight, type, description, properties, tags, ttlDays, opts, ...periodOf(opts) };
   refuseOversizeRecord({ kind: 'edge', input }); assertSpaceTakesWrites(spaceId, 'edges');   // before the plan pays for an embedding; the commit asks again per stage
   const done = await planAndCommitOne(spaceId, edgeWant(spaceId, input), view => planEdge(spaceId, input, view));
   const edge = { ...done.plan.result, seq: done.seq } as unknown as EdgeDoc;
@@ -141,19 +135,13 @@ export async function getEdgeById(spaceId: string, id: string): Promise<EdgeDoc 
 }
 
 /**
- * What a patch of one edge may state: every door (`PATCH /edges/:id`, `update_edge`) builds one. `validFrom`/`validUntil` (Q-877) as the caller wrote
- * them: normalised and judged against the stored period here (`normalisedPeriod`, `refusePeriodOutOfOrder`).
+ * Update an existing edge by ID. Partial update — only supplied fields are changed. Re-embeds when any content field changes.
+ * `validFrom`/`validUntil` (Q-877) as the caller wrote them: normalised and judged against the stored period by `patchPeriod`.
  */
-export interface EdgeUpdates {
-  label?: string; description?: string; tags?: string[]; properties?: Record<string, string | number | boolean>; weight?: number; type?: string;
-  suppressEmbeddings?: boolean; superseded?: boolean; fromKind?: RefKind; toKind?: RefKind; validFrom?: string; validUntil?: string;
-}
-
-/** Update an existing edge by ID. Partial update — only supplied fields are changed. Re-embeds when any content field changes. */
 export async function updateEdgeById(
   spaceId: string,
   id: string,
-  updates: EdgeUpdates,
+  updates: { label?: string; description?: string; tags?: string[]; properties?: Record<string, string | number | boolean>; weight?: number; type?: string; suppressEmbeddings?: boolean; superseded?: boolean; fromKind?: RefKind; toKind?: RefKind; validFrom?: string; validUntil?: string },
   deleteFieldsPaths?: string[],
   actor?: WebhookActor,
   ttlDays?: number | null,
@@ -163,8 +151,6 @@ export async function updateEdgeById(
 ): Promise<EdgeDoc | null> {
   // Refused before anything is read; the writes below (the re-key, or the in-place update) are admitted and counted again, at the instant they are made.
   assertSpaceTakesWrites(spaceId, 'edges');
-  // Q-877: the stated bounds in their stored form, a bound that is no instant (or a stated pair out of order) refused before anything is read.
-  const period = normalisedPeriod({ validFrom: updates.validFrom, validUntil: updates.validUntil });
   const collection = col<EdgeDoc>(spaceCollection(spaceId, 'edges'));
   const existing = await collection.findOne(asFilter<EdgeDoc>({ _id: id, spaceId }),
     { projection: NEVER_RETURNED_PROJECTION }) as EdgeDoc | null;
@@ -204,19 +190,15 @@ export async function updateEdgeById(
     mergePropertiesOrKeep(existing.properties, updates.properties, write.meta?.typeSchemas?.edge?.[newLabel]) ?? {};
   let newType = updates.type !== undefined ? updates.type : existing.type;
   let newWeight: number | undefined = updates.weight !== undefined ? updates.weight : existing.weight;
-  let newValidFrom: string | undefined = period.validFrom ?? existing.validFrom;
-  let newValidUntil: string | undefined = period.validUntil ?? existing.validUntil;
 
   // Apply deleteFields after merge
   if (deleteFieldsPaths && deleteFieldsPaths.length > 0) {
-    // Every field `DELETABLE_FIELDS.edge` lists: one left out here would read as removed (`reflectDeleteFields` unsets a listed field the view lacks).
+    // Every field `DELETABLE_FIELDS.edge` lists, the period as stored (Q-877): one left out would read as removed (`reflectDeleteFields` unsets it).
     const merged: Record<string, unknown> = {
       description: newDesc,
       tags: newTags,
       properties: newProps,
-      weight: newWeight,
-      validFrom: newValidFrom,
-      validUntil: newValidUntil,
+      weight: newWeight, validFrom: existing.validFrom, validUntil: existing.validUntil,
     };
     // Reflect deletions back: the one helper the other writers and the planners share.
     reflectDeleteFields(merged, deleteFieldsPaths, DELETABLE_FIELDS.edge, $set, $unset, write.meta?.typeSchemas?.edge?.[newLabel]);
@@ -224,11 +206,7 @@ export async function updateEdgeById(
     newTags = 'tags' in merged ? merged['tags'] as string[] : [];
     newProps = 'properties' in merged ? merged['properties'] as Record<string, string | number | boolean> : undefined;
     newWeight = 'weight' in merged ? merged['weight'] as number : undefined;
-    newValidFrom = 'validFrom' in merged ? merged['validFrom'] as string | undefined : undefined;
-    newValidUntil = 'validUntil' in merged ? merged['validUntil'] as string | undefined : undefined;
   }
-  // The period the edge is LEFT with holds for some instant: a stated bound against the stored other one, after the removals (Q-877).
-  refusePeriodOutOfOrder(newValidFrom, newValidUntil);
 
   if (updates.label !== undefined) $set['label'] = newLabel;
   // `setUnlessDeleted` rather than a guard on `$unset['x']`: that value is the empty string, so the old test was
@@ -238,8 +216,8 @@ export async function updateEdgeById(
   setUnlessDeleted($set, $unset, 'properties', newProps, updates.properties !== undefined || !!deleteFieldsPaths);
   if (updates.type !== undefined) $set['type'] = newType;
   setUnlessDeleted($set, $unset, 'weight', newWeight, updates.weight !== undefined || !!deleteFieldsPaths);
-  setUnlessDeleted($set, $unset, 'validFrom', newValidFrom, period.validFrom !== undefined || !!deleteFieldsPaths);
-  setUnlessDeleted($set, $unset, 'validUntil', newValidUntil, period.validUntil !== undefined || !!deleteFieldsPaths);
+  // Q-877: the period the patch leaves (stated over stored, removals applied), into `$set`; refused naming both when it holds for no instant.
+  const period = patchPeriod(existing, updates, $set, $unset);
 
   // The re-embed is ENQUEUED after the write — see `embedStoredRecord`. Computing it here would build the
   // text from this function's stale read, which is how a record's vector ends up describing a record that
@@ -430,9 +408,7 @@ export async function updateEdgeById(
     // with the write only while both stay wrong the same way.
     ...(!('properties' in $unset) && (updates.properties !== undefined || deleteFieldsPaths) ? { properties: newProps } : {}),
     ...(updates.type !== undefined ? { type: newType } : {}),
-    ...(updates.weight !== undefined ? { weight: newWeight } : {}),
-    ...(period.validFrom !== undefined ? { validFrom: newValidFrom } : {}),
-    ...(period.validUntil !== undefined ? { validUntil: newValidUntil } : {}),
+    ...(updates.weight !== undefined ? { weight: newWeight } : {}), ...period,
   } as EdgeDoc, $set, $unset);
   if ('_expireAt' in $set) result._expireAt = $set['_expireAt'] as Date;
   else if ('_expireAt' in $unset) delete (result as { _expireAt?: unknown })._expireAt;

@@ -42,7 +42,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | Compose: ollama and whisper start after one-shot `ollama-models`/`whisper-models` fetched their models; the first `up` waits for the download | List other models in `OLLAMA_PULL_MODELS`/`WHISPER_PULL_MODELS`, then `docker compose up ollama-models` |
 | Compose: whisper uses the `ythril-whisper-models` volume; its first start copies the models of `ythril-whisper-cache` | None; remove `ythril-whisper-cache` after the upgrade if you like |
 | Webhooks with empty `events` get sync, member and vote events: `network`, no `spaceId`; a create or update naming an unknown space or network id, or one twice, is refused `400` (spaces were stored) | Read `group` first; send known ids |
-| A member on an older release drops an edge's `validFrom`/`validUntil` on arrival, and a `merkle: true` network then reports divergence | Upgrade every member together |
 
 ### Added
 
@@ -92,6 +91,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Graph:** search by name lights and lists the matching records, most connected first, and Enter opens the first; the Types and Edges menus hide records and relations, the counts read shown of total, and Reset view and Zoom to fit join the bar.
 - **Graph:** with nothing picked, a side panel lists the most connected records and the types, each with Only; "/" goes to search, up to 200 listed records are reachable by Tab, a screen reader hears what is in view, and search, filters, lists and the record panel work without WebGL2.
 - **Graph:** memories, chrono entries and files join entities as dots, a pill per kind; Direction and Labels walk a pick's relations, a click on a line opens it, and a cut cloud says what it shows, with Load all (`kinds=all`, `all=1`). Reset view and Zoom to fit are icons.
+- **Graph:** an edge can hold for a period: `validFrom`/`validUntil` on every edge write (a year, month, day or time with offset), stored in UTC; `validUntil: "2023"` holds through 2023. A period that ends before it starts is refused; `deleteFields` clears either. Older members drop both.
 - **Edges:** an edge written under an inverse name, or a symmetric one written backwards, is stored as the one declared edge on every door, and the answer's `normalisedFrom` (`normalised` for inline edges) says what was sent; rows stored earlier are judged as the declared edge.
 - **Brain:** a **Data model** tab of its own draws the space's types in 3D: glass boxes that face you, placed near the types they join, one line per pair of types with its count, and Memories, Chrono and Files as dashed boxes; the Overview no longer holds the data model.
 - **Brain:** on the Data model tab, drag turns the view, right- or Shift-drag pans, the wheel flies, Ctrl+wheel and the + and - keys zoom, keys turn and tilt, Home goes back; Reset view and Zoom to fit sit at the bar's right.
@@ -170,7 +170,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Server:** a path under `/ld/` that is no address answers `404` with a problem body naming the export, not the web app.
 - **Testing:** `node scripts/test-failure-rates.mjs` prints each test's failures over the runs that ran it from the recorded runs, and exits 1 naming each test that failed on a commit that also passed; 2 when the records hold no result per test.
 - **Testing:** `node scripts/test-failure-rates.mjs --list never-failed,together` also prints the slowest tenth of the test files with no recorded failure and the tests that only ever failed together; 2 when the per-file times cannot be read.
-- **Graph:** an edge can say the period it holds for: `validFrom` and `validUntil` on `save_edge`, `update_edge`, `POST /api/brain/spaces/:spaceId/edges`, `PATCH /api/brain/spaces/:spaceId/edges/:id`, `save_bulk` and edges written with a record, as a year, month, day or date-time with offset, stored as one UTC instant; the period runs up to, not including, `validUntil`, so `"2023"` holds through 2023. A period that ends before it starts is refused naming both; `deleteFields` clears either. The period replicates and counts in the space hash.
 - **Data model:** `GET /api/spaces/:id/entity-types/:type/stats` and MCP `entity_type_stats` count one entity type's entities, each field's fill and its newest and last changed entity, naming any bound that bit in `truncated`; a knowledge read.
 
 ### Changed
