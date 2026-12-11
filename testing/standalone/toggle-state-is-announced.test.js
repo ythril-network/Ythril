@@ -119,8 +119,10 @@ describe('the groups fixed here stay fixed', () => {
   it('the Brain tab strip is a labelled tablist with selected state', () => {
     // The product's primary navigation. Eight views, and which one you were on was unannounced.
     const src = readFileSync(join('client', 'src', 'app', 'pages', 'brain', 'brain.component.ts'), 'utf8');
-    const at = src.indexOf('<div class="tabs"');
-    assert.ok(at > 0, 'the Brain tab strip is gone — re-anchor this gate');
+    // The list inside the strip: the strip also holds the space settings cog, which is not a tab, and a tablist
+    // owns only tabs (axe aria-required-children), so the role sits on the list and not on the strip.
+    const at = src.indexOf('<div class="tabs-list"');
+    assert.ok(at > 0, 'the Brain tab list is gone — re-anchor this gate');
     const strip = src.slice(at, src.indexOf('</div>', at));
     // Both are assertions about the opening TAG, so the tag is the bound. At 200 characters an attribute added
     // ahead of `aria-label` would push it out and fail a correct template — the Space Admin failure exactly.

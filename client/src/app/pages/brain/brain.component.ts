@@ -164,10 +164,7 @@ interface SpaceView {
       color: var(--text-secondary);
     }
 
-    /* The tab list is no box of its own, so its tabs are items of the strip's wrapping row and keep the
-       strip's whole-label rule (styles.scss .tabs > *), which no longer reaches them as grandchildren. */
-    .tabs-list { display: contents; }
-    .tabs-list > * { flex: none; white-space: nowrap; }
+    .tabs-list { display: contents; } .tabs-list > * { flex: none; white-space: nowrap; } /* no box: its tabs stay items of the strip's row */
     .tab-spacer { flex: 1; }
     /* The cog. Square rather than label-width, and it never takes the active treatment: it opens a modal,
        so there is no state for "selected" to describe. Without this it inherited .tab's text padding and
@@ -260,10 +257,7 @@ interface SpaceView {
       <!-- Sub-tabs: Query on left, collections on right.
            role=tablist / role=tab / aria-selected, matching the pattern review-tab already used. Without
            aria-selected the active tab was conveyed by a CSS class ALONE, so a screen-reader user could not
-           tell which of eight views they were on: the state was visible and unannounced. -->
-      <!-- The strip holds the tab list and, beside it, the cog: a tab list owns only tabs (axe
-           aria-required-children), and the cog is not a tab. The list takes no box of its own
-           (display: contents), so the tabs and the cog stay items of one wrapping row. -->
+           tell which of eight views they were on: the state was visible and unannounced. The cog sits BESIDE the list, which owns only tabs (axe aria-required-children). -->
       <div class="tabs">
       <div class="tabs-list" role="tablist" [attr.aria-label]="'brain.tabsAriaLabel' | transloco">
         <button class="tab" type="button" role="tab" [class.active]="activeTab() === 'overview'" [attr.aria-selected]="activeTab() === 'overview'" (click)="setTab('overview')">
@@ -305,11 +299,8 @@ interface SpaceView {
              and nothing was selected. .tab-cog drops the label for the same reason: a "Settings" word
              here competes with the instance-wide Settings page, which is a different scope entirely.
              The label lives in the aria-label and the tooltip, where it names the space scope. -->
-        <button class="tab tab-cog" type="button"
-          [attr.aria-label]="'brain.tab.spaceSettings' | transloco"
-          [attr.title]="'brain.tab.spaceSettingsTitle' | transloco"
-          [disabled]="!activeSpace()"
-          (click)="openSpaceSettings()">
+        <button class="tab tab-cog" type="button" [attr.aria-label]="'brain.tab.spaceSettings' | transloco"
+          [attr.title]="'brain.tab.spaceSettingsTitle' | transloco" [disabled]="!activeSpace()" (click)="openSpaceSettings()">
           <ph-icon name="gear" [size]="15" style="display:inline-flex;vertical-align:middle;"/>
         </button>
       </div>
