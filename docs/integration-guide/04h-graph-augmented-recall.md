@@ -23,6 +23,16 @@ do. Pass an object instead to walk the graph the way `POST /traverse` always cou
 | `depth` | yes | — | Hops, `0`–`5`. `traverse: 2` and `{"depth": 2}` are the same request |
 | `edgeLabels` | no | every label | Follow only these. An empty array means no narrowing, not "match nothing" — the same reading `POST /traverse` takes |
 | `direction` | no | `both` | `outbound`, `inbound` or `both`. A bare number means `both`. **It narrows stored edges only** — see below |
+| `asOf` | no | now | Follow only the edges whose period holds at this instant. A bare number reads as of now too |
+| `validBetween` | no | none | `[from, until]`: follow only the edges whose period overlaps the window |
+| `validity` | no | none | `"any"`: follow every edge whatever its period |
+
+**The expansion reads as of now.** An edge may hold for a period, `[validFrom, validUntil)`; the walk follows only
+the edges that hold at `asOf`, or overlap `validBetween`, and with neither, at the moment of the call, so an ended
+relationship is not expanded as a current one. `validity: "any"` follows every period; an edge with no period
+always holds. The forms, the window's reading and the refusals are `POST /traverse`'s
+([A walk reads as of now](04b-graph-api.md#a-walk-reads-as-of-now)), refused with the field named as
+`traverse.asOf`, `traverse.validBetween` or `traverse.validity`.
 
 **A declared label is followed from both ends.** When the space schema gives a label an inverse name (`inverseOf`) or makes it
 `symmetric`, the walk reads the meaning, not the stored spelling: `{"depth": 1, "edgeLabels": ["ownedBy"], "direction": "outbound"}`

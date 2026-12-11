@@ -459,6 +459,11 @@ removes it, which opens the period on that side.
 edge whose period ended is a true record about the past (where Ada worked in 2021) and stays until its retention says otherwise. The period is
 replicated and counted in the space hash like any other field you write ([Sync API](09-sync-api.md)).
 
+**Read at a moment.** A walk and recall's expansion follow only the edges whose period holds at `asOf` (or overlaps `validBetween`), and at the
+moment of the call when you name neither, so an ended relationship is not walked; `validity: "any"` walks every period
+([A walk reads as of now](04b-graph-api.md#a-walk-reads-as-of-now)). `filter` on `edges` takes `asOf` and `validBetween` too, and answers every
+edge when you name neither.
+
 ### An edge written under an inverse name is stored as the declared edge
 
 One relationship is one stored edge. When an edge label declares `inverseOf` (`owns` declares `inverseOf: "ownedBy"`), an
