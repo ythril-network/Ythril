@@ -2,7 +2,8 @@
  * `watchMedia` (Q-1060): the one guarded read of a CSS media query, and its change listener.
  *
  * - A browser with no `matchMedia` answers false and watches nothing, so a page that cannot ask draws as it always did.
- * - An old MediaQueryList with no `addEventListener` is read and not followed, never thrown on.
+ * - An old MediaQueryList with only `addListener` (Safari before 14) is followed through it; one with no listener method at all is read and not
+ *   followed, never thrown on.
  * - A change is reported to the caller, and `stop()` removes the very function it added (a different one would leave it listening).
  * - With no `onChange` nothing is listened to at all.
  */
