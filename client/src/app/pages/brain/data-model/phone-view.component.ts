@@ -13,8 +13,8 @@
  *
  * - A drawing too wide to read on a phone: the plane is one-sided, every card the same 144 x 44 px (`COLUMN_LOOK`), so the router's boxes are the
  *   boxes drawn and the viewBox holds every box and route point.
- * - A name that breaks the page: it is bound as text, never as markup; a long one is cut with an ellipsis by a character budget and its `<title>`
- *   holds it whole. No `id`, `url(#…)` or selector is ever built from a name (a kind box's id holds a NUL, a type name may hold quotes): the
+ * - A name that breaks the page: it is bound as text, never as markup; a long one is cut with an ellipsis by a budget of columns (a wide glyph is
+ *   two), the card's words stand in a nested svg that clips them to the card, and its `<title>` holds the name whole. No `id`, `url(#…)` or selector is ever built from a name (a kind box's id holds a NUL, a type name may hold quotes): the
  *   picker's values and the boxes' `data-index` are indexes.
  * - A search that re-routes: the plane and its routes are computed from the shown scene and the centre only, so the marks and the current hit
  *   only change classes.
@@ -35,8 +35,18 @@ import { KIND_COLOUR } from './look-defaults';
 
 /** The margin around the drawing inside its viewBox, px. */
 const VIEW_PAD = 8;
-/** A name longer than this many characters is cut: about what 12 px text fits in a 144 px card less its padding. */
-const NAME_CHARS = 17;
+/** A name wider than this many columns is cut: about what 12 px Latin text fits in a 144 px card less its padding; a wide glyph is two. */
+const NAME_COLUMNS = 17;
+/** The code points drawn about twice as wide as a Latin letter: Hangul Jamo, CJK and its punctuation to Yi, Hangul, CJK compatibility, the vertical and fullwidth forms, emoji, and the CJK extension planes. */
+const WIDE: readonly (readonly [number, number])[] = [
+  [0x1100, 0x115f], [0x2e80, 0xa4cf], [0xac00, 0xd7a3], [0xf900, 0xfaff], [0xfe30, 0xfe4f], [0xff00, 0xff60], [0xffe0, 0xffe6],
+  [0x1f300, 0x1faff], [0x20000, 0x3fffd],
+];
+/** A character's columns: two for a wide glyph, one otherwise. */
+function columnsOf(ch: string): number {
+  const cp = ch.codePointAt(0) ?? 0;
+  return WIDE.some(([lo, hi]) => cp >= lo && cp <= hi) ? 2 : 1;
+}
 /** The text's inset from the card's left edge, and the baselines of the name and the count from its top, px. */
 const TEXT_INSET = 8, NAME_BASELINE = 18, COUNT_BASELINE = 35;
 const HALF = 0.5;
@@ -92,6 +102,7 @@ function middleOf(P: readonly RoutePoint[]): { x: number; y: number } {
     /* the search's hits: a dashed frame round the card, a solid one on the current hit, so the mark is a shape and not only a colour */
     .pv-mark { fill: none; stroke: var(--warning); stroke-width: 1; stroke-dasharray: 3 3; }
     .pv-mark.current { stroke-width: 2; stroke-dasharray: none; }
+    .pv-clip { overflow: hidden; }
     .pv-name { font-size: 12px; font-weight: 600; fill: var(--text-primary); }
     .pv-count, .pv-selfj { font: 11px var(--font-mono); fill: var(--text-secondary); }
     .pv-line { fill: none; stroke: var(--lc, var(--text-secondary)); stroke-width: 1.2; }
@@ -142,11 +153,14 @@ function middleOf(P: readonly RoutePoint[]): { x: number; y: number } {
               <rect class="pv-mark" [class.current]="current() === b.node.id" [attr.x]="b.x - 3" [attr.y]="b.y - 3" [attr.width]="b.w + 6" [attr.height]="b.h + 6" rx="8" />
             }
             <rect class="pv-rect" [attr.x]="b.x" [attr.y]="b.y" [attr.width]="b.w" [attr.height]="b.h" rx="6" />
-            <text class="pv-name" [attr.x]="b.x + textInset" [attr.y]="b.y + nameBaseline">{{ cut(labelOf(b.node)) }}</text>
-            <text class="pv-count" [attr.x]="b.x + textInset" [attr.y]="b.y + countBaseline">{{ number(b.node.count) }}</text>
-            @if (selfCount().get(b.node.id); as self) {
-              <text class="pv-selfj" aria-hidden="true" [attr.x]="b.x + b.w - textInset" [attr.y]="b.y + countBaseline" text-anchor="end">↻{{ number(self) }}</text>
-            }
+            <!-- the words stand in a nested svg the card's size less its inset: a glyph wider than its budget is clipped there, never drawn past the card -->
+            <svg class="pv-clip" [attr.x]="b.x + textInset" [attr.y]="b.y" [attr.width]="b.w - 2 * textInset" [attr.height]="b.h">
+              <text class="pv-name" x="0" [attr.y]="nameBaseline">{{ cut(labelOf(b.node)) }}</text>
+              <text class="pv-count" x="0" [attr.y]="countBaseline">{{ number(b.node.count) }}</text>
+              @if (selfCount().get(b.node.id); as self) {
+                <text class="pv-selfj" aria-hidden="true" [attr.x]="b.w - 2 * textInset" [attr.y]="countBaseline" text-anchor="end">↻{{ number(self) }}</text>
+              }
+            </svg>
           </g>
         }
       </svg>
@@ -238,16 +252,24 @@ export class PhoneViewComponent {
     return this.transloco.translate(kindWordKey(recordKindOfBox(node.kindKey)), {}, this.active.language());
   }
 
-  /** A name cut to the card's character budget, with an ellipsis; counted in characters, not UTF-16 units, so no letter is split. */
+  /**
+   * A name cut to the card's budget of columns, with an ellipsis: counted in characters, not UTF-16 units, so no letter is split, and a wide
+   * glyph (CJK, Hangul, fullwidth forms, emoji) as two columns. What the budget misjudges the card's clip still holds inside the card.
+   */
   protected cut(name: string): string {
     const chars = Array.from(name);
-    return chars.length > NAME_CHARS ? `${chars.slice(0, NAME_CHARS - 1).join('')}…` : name;
+    if (chars.reduce((n, c) => n + columnsOf(c), 0) <= NAME_COLUMNS) return name;
+    let used = 0, end = 0;
+    while (end < chars.length && used + columnsOf(chars[end]!) <= NAME_COLUMNS - 1) used += columnsOf(chars[end++]!);
+    return `${chars.slice(0, end).join('')}…`;
   }
 
   protected number(n: number): string { return formatCount(this.active.language() || 'en', n); }
 
+  /** A pick in the picker: a box selects it; "Choose a type" leaves the selection, so the picker never says none while one stands. */
   protected onPicked(value: string): void {
-    const node = value.startsWith(HIT_VALUE) ? this.hits()[Number(value.slice(HIT_VALUE.length))] : value === '' ? undefined : this.order()[Number(value)];
+    if (value === '') { if (this.selection()) this.leave.emit(); return; }
+    const node = value.startsWith(HIT_VALUE) ? this.hits()[Number(value.slice(HIT_VALUE.length))] : this.order()[Number(value)];
     if (node) this.pick.emit(selectionOfBox(node));
   }
 
