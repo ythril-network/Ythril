@@ -9,8 +9,11 @@
  * `util/seq-keyset.ts`), so neither has to import the other's layer to ask.
  */
 export function isComparableIso(v: unknown): v is string {
-  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v);
+  return typeof v === 'string' && COMPARABLE_ISO_PATTERN.test(v);
 }
+
+/** The fixed-width `Z` form as a pattern, for a schema that declares a field holds it (`IncomingEdgeDoc`'s period, Q-877). Not global: safe to share. */
+export const COMPARABLE_ISO_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /** The width of a comparable instant, in characters — what lets a cursor split `<instant><separator><id>` without parsing. */
 export const COMPARABLE_ISO_LENGTH = 24;

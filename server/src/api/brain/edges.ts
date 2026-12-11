@@ -12,7 +12,7 @@ import { requireSpaceAuth, denyReadOnly } from '../../auth/middleware.js';
 import { applyJudgment } from './_judged-write.js';
 import { answerUnknownWriteFields, atLeastOneFieldRefusal, carriesAnyAcceptedField } from '../../contract/write-accepts.js';
 import { globalRateLimit } from '../../rate-limit/middleware.js';
-import { deleteEdge, upsertEdge, getEdgeById, updateEdgeById } from '../../brain/edges.js';
+import { deleteEdge, upsertEdge, getEdgeById, updateEdgeById, type EdgeUpdates } from '../../brain/edges.js';
 import { edgeIdentityTakenAnswer } from '../../brain/edge-rekey.js';
 import { relabelSentAs, type NormalisedFrom } from '../../brain/write-plan/edge-declared-form.js';
 import { readMetaForWrite } from '../../spaces/schema-stamp.js';
@@ -37,7 +37,7 @@ edgesRouter.post('/spaces/:spaceId/edges', globalRateLimit, requireSpaceAuth, de
   if (writeSpaceOf(req, res, spaceId) === null) return;
   // The unknown-field judge: after the target is resolved and before any other check (see `_judged-write.ts`).
   if (applyJudgment(res, answerUnknownWriteFields(req.body, 'edge.create', spaceId, 'rest'))) return;
-  const { from, to, label, weight, type, description, properties, tags, fromKind, toKind } = req.body ?? {};
+  const { from, to, label, weight, type, description, properties, tags, fromKind, toKind, validFrom, validUntil } = req.body ?? {};
   if (!from || typeof from !== 'string') {
     res.status(400).json({ error: '`from` string required' });
     return;
@@ -148,6 +148,9 @@ edgesRouter.post('/spaces/:spaceId/edges', globalRateLimit, requireSpaceAuth, de
         ...(createSuperseded !== undefined ? { superseded: createSuperseded } : {}),
         ...(fromKind !== undefined ? { fromKind: fromKind as RefKind } : {}),
         ...(toKind !== undefined ? { toKind: toKind as RefKind } : {}),
+        // Q-877: as sent (the shape table above refused a bound that is no instant); the planner stores the normalised form.
+        ...(validFrom !== undefined ? { validFrom: validFrom as string } : {}),
+        ...(validUntil !== undefined ? { validUntil: validUntil as string } : {}),
         onValidation: c => { check = c; },
         onNormalised: n => { normalisedFrom = n; },
       },
@@ -188,7 +191,7 @@ edgesRouter.patch('/spaces/:spaceId/edges/:id', globalRateLimit, requireSpaceAut
   const ifMatch = ifMatchFromRequest(req);
   if (!ifMatch.ok) { res.status(400).json({ error: ifMatch.error }); return; }
   if (applyJudgment(res, answerUnknownWriteFields(req.body, 'edge.update', spaceId, 'rest'))) return;
-  const { label, description, tags, properties, weight, type, deleteFields, fromKind, toKind } = req.body ?? {};
+  const { label, description, tags, properties, weight, type, deleteFields, fromKind, toKind, validFrom, validUntil } = req.body ?? {};
   // Validate deleteFields
   const dfResult = validateDeleteFields(deleteFields);
   if (!dfResult.ok) { res.status(400).json({ error: dfResult.error }); return; }
@@ -201,7 +204,10 @@ edgesRouter.patch('/spaces/:spaceId/edges/:id', globalRateLimit, requireSpaceAut
   const shapeErr = shapeError('edge', req.body);
   if (shapeErr) { res.status(400).json({ error: shapeErr }); return; }
   const dfPaths: string[] | undefined = Array.isArray(deleteFields) && deleteFields.length > 0 ? deleteFields : undefined;
-  const updates: { label?: string; description?: string; tags?: string[]; properties?: Record<string, string | number | boolean>; weight?: number; type?: string; suppressEmbeddings?: boolean; superseded?: boolean; fromKind?: RefKind; toKind?: RefKind } = {};
+  const updates: EdgeUpdates = {};
+  // Q-877: as sent (the shape table above refused a bound that is no instant); the writer normalises it and judges it against the stored period.
+  if (validFrom !== undefined) updates.validFrom = validFrom as string;
+  if (validUntil !== undefined) updates.validUntil = validUntil as string;
   if (label !== undefined) {
     if (typeof label !== 'string' || !label.trim()) { res.status(400).json({ error: '`label` must be a non-empty string' }); return; }
     updates.label = label.trim();

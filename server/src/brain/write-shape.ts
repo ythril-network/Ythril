@@ -48,6 +48,7 @@ import { REF_KINDS } from '../config/types-knowledge.js';
 import { CHRONO_STATUSES } from '../config/types.js';
 import type { KnowledgeType } from '../config/types-knowledge.js';
 import { tagsError, MAX_FACT_LENGTH, MAX_FACT_LENGTH_TEXT } from '../util/request-bounds.js';
+import { periodBoundError, periodBodyError } from './edge-validity.js';
 
 /**
  * A record type this module holds a table for — the four knowledge types, DERIVED.
@@ -147,7 +148,18 @@ const SHAPE: Record<ShapedType, Record<string, Check>> = {
     properties: plainObject('properties'),
     fromKind: oneOf('fromKind', REF_KINDS),
     toKind: oneOf('toKind', REF_KINDS),
+    // The period (Q-877): each bound one of the ISO 8601 forms `brain/edge-validity.ts` reads; the two in order is asked of the body below.
+    validFrom: v => periodBoundError('validFrom', v),
+    validUntil: v => periodBoundError('validUntil', v),
   },
+};
+
+/**
+ * The refusal a body earns from its fields TOGETHER, per type, or `null`: what no one field's rule can see. Only an edge has one, its period in
+ * order (`validFrom` before `validUntil`, naming both); asked after every field's own rule, so a bound that is no instant is named first.
+ */
+const TOGETHER: Partial<Record<ShapedType, (body: Readonly<Record<string, unknown>>) => string | null>> = {
+  edge: periodBodyError,
 };
 
 /** The fields this module constrains for a type — exported so a gate can check a door covers them. */
@@ -176,5 +188,5 @@ export function shapeError(type: ShapedType, body: unknown): string | null {
     const err = check(rec[field]);
     if (err) return err;
   }
-  return null;
+  return TOGETHER[type]?.(rec) ?? null;
 }
