@@ -51,16 +51,39 @@ export function periodBoundError(field: EdgePeriodField, value: unknown): string
   return `\`${field}\` must be ${PERIOD_FORMS_TEXT}`;
 }
 
-/** The refusal for a period of two stored-form bounds that holds for no instant, naming both, or `null`. An absent bound is open. */
-export function periodOrderError(validFrom: string | undefined, validUntil: string | undefined): string | null {
-  if (validFrom === undefined || validUntil === undefined || validFrom < validUntil) return null;
-  return `\`validFrom\` (${validFrom}) must be before \`validUntil\` (${validUntil}): a period holds from \`validFrom\` up to, `
-    + 'not including, `validUntil`';
+/** The texts a caller wrote for the two bounds, where a refusal can quote them (a bound the stored edge holds has none). */
+export interface SentPeriod { validFrom?: unknown; validUntil?: unknown }
+
+/** A date-only text (a year, a month, a day): the form whose reading as an end is not the instant it names. */
+const DATE_ONLY = /^\d{4}(-\d{2}){0,2}$/;
+
+/**
+ * One bound as a refusal names it: the instant alone when the caller wrote none other (or it is the stored edge's), else the text they sent,
+ * quoted, and what it was read as. An end written as a date is read as the first instant after it, so `validFrom: "2025", validUntil: "2024"`
+ * would otherwise be refused as two equal instants to a caller who wrote two different years.
+ */
+function boundNamed(instant: string, sent: unknown, how = ''): string {
+  return typeof sent === 'string' && sent !== instant ? `${JSON.stringify(sent)} (read as ${instant}${how})` : `(${instant})`;
 }
 
-/** Throws the {@link periodOrderError} as a request refusal: for a writer that merged a stated bound with a stored one. */
-export function refusePeriodOutOfOrder(validFrom: string | undefined, validUntil: string | undefined): void {
-  const said = periodOrderError(validFrom, validUntil);
+/**
+ * The refusal for a period of two stored-form bounds that holds for no instant, naming both, or `null`. An absent bound is open. `sent` is what the
+ * caller wrote for each bound, quoted beside the instant it was read as, and says how a date-only end is read when the caller wrote one.
+ */
+export function periodOrderError(validFrom: string | undefined, validUntil: string | undefined, sent?: SentPeriod): string | null {
+  if (validFrom === undefined || validUntil === undefined || validFrom < validUntil) return null;
+  const endText = sent?.validUntil;
+  const endRead = typeof endText === 'string' && DATE_ONLY.test(endText) ? '; a date-only end is read as the first instant after it' : '';
+  return `\`validFrom\` ${boundNamed(validFrom, sent?.validFrom)} must be before \`validUntil\` ${boundNamed(validUntil, endText, endRead)}: `
+    + 'a period holds from `validFrom` up to, not including, `validUntil`';
+}
+
+/**
+ * Throws the {@link periodOrderError} as a request refusal: for a writer that merged a stated bound with a stored one. `sent` is the texts the
+ * caller wrote, so the refusal quotes them.
+ */
+export function refusePeriodOutOfOrder(validFrom: string | undefined, validUntil: string | undefined, sent?: SentPeriod): void {
+  const said = periodOrderError(validFrom, validUntil, sent);
   if (said) throw new RequestRefusal(said);
 }
 
@@ -78,7 +101,7 @@ export function normalisedPeriod<T extends { validFrom?: unknown; validUntil?: u
     if (at === null) throw new RequestRefusal(periodBoundError(field, input[field])!);
     out[field] = at;
   }
-  refusePeriodOutOfOrder(out['validFrom'] as string | undefined, out['validUntil'] as string | undefined);
+  refusePeriodOutOfOrder(out['validFrom'] as string | undefined, out['validUntil'] as string | undefined, input);
   return out as T;
 }
 
@@ -113,7 +136,7 @@ export function patchPeriod(
     if (value !== undefined) left[field] = value;
     if (said[field] !== undefined) { $set[field] = said[field]; kept[field] = said[field]; }
   }
-  refusePeriodOutOfOrder(left.validFrom, left.validUntil);
+  refusePeriodOutOfOrder(left.validFrom, left.validUntil, stated);
   return kept;
 }
 
@@ -128,7 +151,7 @@ export function periodBodyError(body: Readonly<Record<string, unknown>>): string
     if (said) return said;
   }
   if (body['validFrom'] === undefined || body['validUntil'] === undefined) return null;
-  return periodOrderError(isoInstant(body['validFrom'], 'start')!, isoInstant(body['validUntil'], 'after')!);
+  return periodOrderError(isoInstant(body['validFrom'], 'start')!, isoInstant(body['validUntil'], 'after')!, body);
 }
 
 /** When a reader asks: at one instant, or over a window `[from, until)`. Both in the stored form. */

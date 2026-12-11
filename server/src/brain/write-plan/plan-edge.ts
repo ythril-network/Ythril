@@ -554,7 +554,7 @@ export function edgeRefusal(
   } : {}, input, write.meta?.typeSchemas?.edge?.[label]);
   // Q-877: the period the edge is LEFT with (a stated bound over the stored other one, a removal applied) holds for some instant, or nothing is written.
   const leftPeriod = (existing ? folded.left : input) as { validFrom?: string; validUntil?: string };
-  refusePeriodOutOfOrder(leftPeriod.validFrom, leftPeriod.validUntil);
+  refusePeriodOutOfOrder(leftPeriod.validFrom, leftPeriod.validUntil, asWritten);
   // A removal is judged on the edge it leaves, as a PATCH is; every other write on the merge of what it states over what is stored. An edge with
   // an era (Q-1002) is judged as the planner writes it, its owed units included, against the edge as it means.
   const owedAfter = before !== null && before !== existing ? owedPropertiesOf(existing!, before, folded, namedByPatch(input.properties, input.deleteFields)) : null;
