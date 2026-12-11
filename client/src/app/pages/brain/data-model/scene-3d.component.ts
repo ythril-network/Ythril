@@ -32,6 +32,7 @@ import {
 } from './look-defaults';
 import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { oncePerFrame } from './per-frame';
+import { clearDataModelMarks, markSelectionSettled } from './data-model-marks';
 import { isTextField } from '../../../core/text-field';
 import { kindWordKey } from '../../../core/graph-cloud/record-kinds';
 import { rovingIndex } from '../../../shared/roving-focus';
@@ -402,7 +403,12 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.kick();
   }
 
-  private arrived(): void { if (this.focus()) this.routesOn.set(true); }
+  /** The boxes stand where the move put them: a selection's routes are drawn, and its pick is marked settled for the bench (data-model-marks.ts). */
+  private arrived(): void {
+    if (!this.focus()) return;
+    this.routesOn.set(true);
+    markSelectionSettled();
+  }
 
   private kick(): void { if (!this.raf) this.raf = requestAnimationFrame(() => this.frame()); }
 
@@ -461,6 +467,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     if (sameSelection(prev, sel)) return;
     this.applied = sel;
     this.routesOn.set(false);
+    clearDataModelMarks();
     // Tab enters the boxes at the selected one (design 9.2)
     if (sel && sel.kind !== 'pair') this.rover.set(coreIdsOf(sel)[0] ?? null);
     if (sel) {

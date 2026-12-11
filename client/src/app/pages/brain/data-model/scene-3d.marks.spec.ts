@@ -1,6 +1,6 @@
 /**
  * The 3D scene says when a pick has settled (bundle-432, Q-1061): one W3C User Timing mark, `DATA_MODEL_MARKS.selectionSettled`, written when
- * the boxes of a new selection have arrived on the focus plane (the moment its routes are drawn), so testing/data-model-3d.spec.mjs can time a
+ * the boxes of a new selection have arrived on the focus plane (the moment its routes are drawn), so testing/data-model-3d-bench.mjs can time a
  * pick from the pointer press to the settled scene. Each new selection clears the mark first, so a mark from an earlier pick is never read as
  * this one's; leaving the selection (Escape) writes none, so the bench times picks only.
  *

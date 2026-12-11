@@ -9,6 +9,7 @@
  * time the second picture as the first.
  */
 import type { CloudRenderer } from '../../core/graph-cloud/renderer';
+import { clearTimings, markTiming } from '../../core/user-timing';
 
 export const GRAPH_CLOUD_MARKS = {
   /** The first draw after the renderer is made, once per load. */
@@ -19,9 +20,9 @@ export const GRAPH_CLOUD_MARKS = {
 
 type CloudMark = (typeof GRAPH_CLOUD_MARKS)[keyof typeof GRAPH_CLOUD_MARKS];
 
-/** Write one mark. A browser without the User Timing API (jsdom, an old engine) is skipped: a mark is never worth a broken tab. */
+/** Write one mark. A browser without the User Timing API (jsdom, an old engine) is skipped (user-timing.ts). */
 export function markCloud(name: CloudMark): void {
-  if (typeof performance?.mark === 'function') performance.mark(name);
+  markTiming(name);
 }
 
 /**
@@ -43,6 +44,5 @@ export function markingFirstDraw(renderer: CloudRenderer): CloudRenderer {
 
 /** Clear both marks as a load starts, so each load's marks are its own and none is read twice. */
 export function clearCloudMarks(): void {
-  if (typeof performance?.clearMarks !== 'function') return;
-  for (const name of Object.values(GRAPH_CLOUD_MARKS)) performance.clearMarks(name);
+  clearTimings(Object.values(GRAPH_CLOUD_MARKS));
 }

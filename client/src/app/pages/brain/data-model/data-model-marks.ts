@@ -1,0 +1,22 @@
+/**
+ * The W3C User Timing mark the Data model tab's 3D scene writes for the browser bench (bundle-432, Q-1061).
+ *
+ * testing/data-model-3d-bench.mjs times a pick from the pointer press to this mark, which the scene writes when a new selection's boxes have
+ * arrived on the focus plane (its routes are then drawn). The bench is plain JavaScript and repeats the name;
+ * testing/standalone/the-data-model-bench-reads-the-mark-the-scene-writes.test.js holds the two spellings equal.
+ *
+ * What it prevents: a bench that guesses a settled pick from screenshots or from route markup that later changes move, and a mark left from an
+ * earlier pick read as this one's (each selection clears it first).
+ */
+import { clearTimings, markTiming } from '../../../core/user-timing';
+
+export const DATA_MODEL_MARKS = {
+  /** A new selection's boxes have arrived and its routes are drawn: once per pick; never for leaving the selection. */
+  selectionSettled: 'data-model:selection-settled',
+} as const;
+
+/** The selection's boxes have arrived on the focus plane. */
+export const markSelectionSettled = (): void => markTiming(DATA_MODEL_MARKS.selectionSettled);
+
+/** A selection starts (or is left): the last pick's mark goes, so the next one read is this selection's own. */
+export const clearDataModelMarks = (): void => clearTimings(Object.values(DATA_MODEL_MARKS));
