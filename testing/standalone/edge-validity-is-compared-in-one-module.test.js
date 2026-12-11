@@ -13,7 +13,8 @@
  * ## What is matched
  *
  * Every tracked server source, comments blanked, for either field named as a predicate: as a key whose value is an operator object
- * (`validFrom: { $lte: t }`, quoted or not) or as an aggregation field path (`'$validFrom'`). A plain `validFrom: value` is an assignment as often as
+ * (`validFrom: { $lte: t }`, quoted, in brackets or dotted, or a computed key from `EDGE_PERIOD_FIELDS`) or as an aggregation field path
+ * (`'$validFrom'`, `` `$validFrom` ``, `'$$e.validFrom'`). A key built by string arithmetic (`['valid' + 'From']`) is beyond a text match. A plain `validFrom: value` is an assignment as often as
  * an equality test (a `$set`, a document literal), so it is not matched; the module's own predicates use operators throughout, which the floor
  * below holds.
  *
@@ -32,10 +33,15 @@ import { blankComments } from './_strip-comments.mjs';
 /** The one module that may compare the two fields in a predicate. */
 const OWNER = 'server/src/brain/edge-validity.ts';
 
-/** The two shapes of a predicate naming a period field, built fresh per use (a shared global regex under-scans). */
+/**
+ * The shapes of a predicate naming a period field, built fresh per use (a shared global regex under-scans): a key, bare, quoted, in brackets
+ * (`['validFrom']`, `` [`validFrom`] ``) or dotted (`'edge.validFrom'`), whose value is an operator object; the constant that lists the fields
+ * as a computed key (`[EDGE_PERIOD_FIELDS[0]]`); and an aggregation path, `'$validFrom'` or `'$$e.validFrom'` in any quote.
+ */
 const PREDICATE_SHAPES = () => [
-  /['"]?\b(validFrom|validUntil)\b['"]?\s*:\s*\{\s*['"]?\$[a-zA-Z]/g,
-  /['"]\$(validFrom|validUntil)\b/g,
+  /\[?\s*['"`]?(?:[\w$]+\.)*\b(?:validFrom|validUntil)\b['"`]?\s*\]?\s*:\s*\{\s*['"`]?\$[a-zA-Z]/g,
+  /\[[^\]\n]*\bEDGE_PERIOD_FIELDS\b[^\]\n]*\]+\s*:\s*\{\s*['"`]?\$[a-zA-Z]/g,
+  /['"`]\$+(?:\w+\.)*(?:validFrom|validUntil)\b/g,
 ];
 
 /** Each line of `text` (comments blanked) where a period field is named in a predicate, as `{ line, text }`. */
@@ -90,5 +96,29 @@ describe('an edge period is compared in one module (Q-877)', () => {
     assert.equal(asCode[0].lines[0].line, 2, 'the reported line is not the planted one');
     const asComment = offenders([{ file: elsewhere, text: `// ${planted.text}\nexport const q = 1;\n` }]);
     assert.deepEqual(asComment, [], 'a comment quoting the predicate was reported as a predicate');
+  });
+
+  /** Spellings of a predicate that name a period field without the bare `validFrom: { $op` shape; each must be reported. */
+  const OTHER_SPELLINGS = [
+    ['a computed key, quoted', "{ ['validFrom']: { $lte: t } }"],
+    ['a computed key, template literal', '{ [`validUntil`]: { $gt: t } }'],
+    ['a field path in a template literal', '{ $expr: { $lt: [`$validFrom`, t] } }'],
+    ['a computed key from the field list', '{ [EDGE_PERIOD_FIELDS[0]]: { $lte: t } }'],
+    ['a variable path in an aggregation', "{ $expr: { $lt: ['$$e.validFrom', t] } }"],
+    ['a dotted key', "{ 'edge.validUntil': { $gt: t } }"],
+    ['a double-quoted computed key', '{ ["validUntil"]: { $gt: t } }'],
+  ];
+  for (const [what, spelled] of OTHER_SPELLINGS) {
+    it(`${what} is reported: ${spelled}`, () => {
+      const found = offenders([{ file: 'server/src/brain/a-planted-walk.ts', text: `export const q = (t: string) => (\n  ${spelled}\n);\n` }]);
+      assert.equal(found.length, 1, `not reported: ${spelled}`);
+      assert.equal(found[0].lines[0].line, 2);
+    });
+  }
+
+  it('a field named as a value, never as a predicate, is not reported', () => {
+    for (const ok of ['{ validFrom: null }', '{ $set: { validFrom: at } }', 'const validFrom = isoInstant(x);', "{ validFrom: '2021' }"]) {
+      assert.deepEqual(offenders([{ file: 'server/src/brain/a-planted-walk.ts', text: `export const q = ${ok};\n` }]), [], `reported: ${ok}`);
+    }
   });
 });
