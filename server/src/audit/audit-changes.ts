@@ -107,7 +107,7 @@ export const AUDIT_CHANGE_FIELDS: Readonly<Record<string, readonly string[]>> = 
   // operator reading the entry would go and change.
   'fact.update': ['fact', 'description', 'type', 'tags', 'linkEntities'],
   'entity.update': ['name', 'type', 'description', 'tags'],
-  'edge.update': ['label', 'from', 'to', 'weight', 'type'],
+  'edge.update': ['label', 'from', 'to', 'weight', 'type', 'validFrom', 'validUntil'],
   'chrono.update': ['title', 'description', 'type', 'status', 'startsAt', 'endsAt', 'tags', 'linkEntities', 'linkFacts'],
   // A file links to all THREE other kinds, and losing track of what a file was linked to is exactly
   // the kind of change nobody notices until a traversal comes back empty.

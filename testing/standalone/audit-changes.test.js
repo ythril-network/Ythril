@@ -293,6 +293,20 @@ describe('audit changes — list fields record what moved, not the whole list', 
     assert.deepEqual(changes, [{ field: 'fact', from: 'old text', to: 'new text' }]);
   });
 
+  it('an edge update records a changed, set or cleared period, as a chrono update records its start and end (Q-877)', () => {
+    // The period says when a relationship held: a patch that moves or clears a bound changes what every walk answers, so the entry names it.
+    const T = (y) => `${y}-01-01T00:00:00.000Z`;
+    assert.deepEqual(auditChanges('edge.update', { validFrom: T(2020), validUntil: T(2023) }, { validFrom: T(2021), validUntil: T(2023) }),
+      [{ field: 'validFrom', from: T(2020), to: T(2021) }]);
+    assert.deepEqual(auditChanges('edge.update', { validFrom: T(2020) }, { validFrom: T(2020), validUntil: T(2024) }),
+      [{ field: 'validUntil', to: T(2024) }]);
+    assert.deepEqual(auditChanges('edge.update', { validFrom: T(2020), validUntil: T(2024) }, { validUntil: T(2024) }),
+      [{ field: 'validFrom', from: T(2020) }]);
+    for (const field of ['validFrom', 'validUntil']) {
+      assert.ok(AUDIT_CHANGE_FIELDS['edge.update'].includes(field), `edge.update does not name ${field}`);
+    }
+  });
+
   it('every record operation that expires early has an allowlist, and vice versa', async () => {
     // The two lists are written in different files and must not drift: an operation with content in
     // `changes` but no early expiry would keep user content for the full 90 days.
