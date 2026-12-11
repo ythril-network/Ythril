@@ -72,7 +72,8 @@ describe('the phone view draws a pick\'s lines while they are routed (Q-1115)', 
     const kNew = keys.find((k) => k !== kMorph)!, kGone = keys.find((k) => k !== kMorph && k !== kNew)!;
     expect(kGone, 'premise: the plane has a line to drop').toBeDefined();
     // the page's own first lines (Q-1115, draw then refine): every line of the plane at once, before the router's first state, shot from the pick
-    expect(drawnKeys(el), 'the first lines were not drawn before the router\'s first step').toEqual(keys);
+    // (a shot still waiting in the wave has no points yet: the lines drawn are the polylines, whatever their points)
+    expect(lines(el).map((l) => l.dataset['pair']!).sort(), 'the first lines were not drawn before the router\'s first step').toEqual(keys);
     expect(moving(el).length, 'the first lines do not shoot').toBeGreaterThan(0);
     call.step(withoutKeys(final, [kNew]));
     await tick(fixture, FRAME_MS * 2);
