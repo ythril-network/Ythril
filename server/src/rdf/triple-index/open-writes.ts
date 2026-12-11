@@ -118,6 +118,14 @@ async function renewRunningMarkers(): Promise<void> {
 
 const heartbeat = intervalJob(HEARTBEAT_JOB, () => Math.max(HEARTBEAT_MIN_MS, Math.floor(abandonedWriteMs() / RENEWALS_PER_BOUND)), renewRunningMarkers);
 
+/**
+ * Stop the heartbeat for good: the shutdown handler calls it before the drain, so no renewal starts over a closing connection. The markers of requests still
+ * finishing are ended by those requests; a marker nobody renews any more is aged like a writer's that died.
+ */
+export function stopOpenWriteHeartbeat(): void {
+  heartbeat.stop();
+}
+
 /** Stop renewing `marker`: it ended, or its request failed with a write that may still land and its marker is left to age. */
 function stopRenewing(marker: OpenMarker): void {
   running.delete(marker.id);

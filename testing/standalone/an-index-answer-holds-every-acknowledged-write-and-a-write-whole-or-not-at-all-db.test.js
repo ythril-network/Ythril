@@ -370,8 +370,12 @@ describe('the index barrier holds every acknowledged write in its answer and see
     let quadFinds = 0;
     let armed = false;
     let swapped = false;
+    let rebuilt;
+    let who;
     let write;
     try {
+      // The write is armed only once its request ended and the follower ran after it: the end of a write request's marker wakes the follower, which looks at the
+      // index state itself, and the swap must come at the reader's own look at it, not at that one.
       // Before the second find of the index's quad rows a write lands and its follower applies it (the counter moves, the build stays): the
       // first find read the index without the write, the second reads it with the write, so the first run's answer holds one of its two
       // statements. Then the first look at the index state after the read (the swap check, in the old code) answers what it holds, and a
@@ -381,7 +385,7 @@ describe('the index barrier holds every acknowledged write in its answer and see
         if (this.collectionName !== quads || ++quadFinds !== 2) return cursor;
         const next = cursor.next.bind(cursor);
         const toArray = cursor.toArray.bind(cursor);
-        const afterWrite = async () => { write ??= landHeld(sp.d, S, tagged('twelve', 1)).then(() => { armed = true; }); await write; };
+        const afterWrite = async () => { write ??= landHeld(sp.d, S, tagged('twelve', 1)).then(() => followUntilReady(sp.d, S)).then(() => { armed = true; }); await write; };
         cursor.next = async () => { await afterWrite(); return next(); };
         cursor.toArray = async () => { await afterWrite(); return toArray(); };
         return cursor;
@@ -389,9 +393,13 @@ describe('the index barrier holds every acknowledged write in its answer and see
       Collection.prototype.findOne = async function patchedFindOne(filter, ...rest) {
         const found = await findOne.call(this, filter, ...rest);
         if (armed && this.collectionName === state && filter?._id === 'state') {
+          // The reader's own look (its stamp checks), not a follower run's: the end of the write's request wakes the follower, and its look at the state comes first.
+          const look = (new Error().stack ?? '').split('\n').slice(2, 7).join(' | ');
+          if (look.includes('/rdf/triple-index/follow.js')) return found;
           armed = false;
           swapped = true;
-          await rebuildTripleIndex(S);
+          who = look;
+          rebuilt = await rebuildTripleIndex(S).catch((err) => ({ threw: String(err?.stack ?? err).slice(0, 600) }));
         }
         return found;
       };
@@ -399,7 +407,7 @@ describe('the index barrier holds every acknowledged write in its answer and see
       const r = await answered(sp.d, sp.readKey, S, text);
       const mine = rowsOf(r).filter(([s]) => s.endsWith('/s13hfix-twelve-0'));
       assert.ok(quadFinds >= 2 && swapped, `the write landed between two finds (${quadFinds}) and the swap committed after the first state look`);
-      assert.notEqual((await sp.d.col(state).findOne({ _id: 'state' })).buildId, buildBefore, 'a rebuild swapped in another build');
+      assert.notEqual((await sp.d.col(state).findOne({ _id: 'state' })).buildId, buildBefore, `a rebuild swapped in another build (the rebuild's outcome: ${JSON.stringify(rebuilt)}; the look at the state row that started it: ${who})`);
       assert.equal(rowsOf(r).filter(([s]) => s.endsWith('/s13hfix-twelve-shown')).length, 2, 'the record that was there states both values');
       assert.ok(mine.length === 0 || mine.length === 2, `the answer holds both statements of the write or neither, not ${mine.length}: the first run's answer was returned though a swap and a write moved the index under it (${r.headers['server-timing']})`);
     } finally {
@@ -476,21 +484,15 @@ describe('the index barrier holds every acknowledged write in its answer and see
   });
 
   it('(3) a build another process swapped in that missed a write this process applied: the answer holds the acknowledged write', async () => {
-    const held = gate();
-    let stamped;
-    const aHeld = new Promise((resolve) => { stamped = resolve; });
-    // A holds its stamp, so appliedPos stays below B; B is acknowledged and applied by this process's follower at a counter at most W.
-    const a = landHeld(sp.d, S, tagged('three-a', 1), async (step) => { if (step === 'before') { stamped(); await held.shut; } });
     try {
-      await aHeld;
       // The time the other process's build started at: before B (S15: a swap writes the time its fill started at, `rebuild.ts` `swapTripleIndexBuild`).
       const { clusterTimeNow, timestampOf } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
       const buildStart = await clusterTimeNow();
+      // B is acknowledged and applied by this process's follower. A write held open in a request would cut the follower back below B, so the state of a build
+      // whose fill ended below B is the swap's own: it names `appliedPos` below B, as a fill that read the space before B does.
       await landHeld(sp.d, S, tagged('three-b', 1));
       await followUntilReady(sp.d, S);
-      const state = await sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
       const b = await sp.d.col(sp.d.spaceCollection(S, 'entities')).findOne({ _id: 's13hfix-three-b-0' });
-      assert.ok(b.pos > state.appliedPos, `B (${b.pos}) stands above appliedPos (${state.appliedPos})`);
       // Another process swaps in a build whose fill missed B: its statements are gone from the index, the build is another, the counter rose.
       const record = await sp.d.col(`${S}_rdf_records`).findOne({ _id: 'entity:s13hfix-three-b-0' });
       assert.ok(record, 'this process applied B');
@@ -500,12 +502,10 @@ describe('the index barrier holds every acknowledged write in its answer and see
       const { Binary } = await import('mongodb');
       await sp.d.col(`${S}_rdf_quads`).deleteMany({ _id: { $in: ids.map(i => new Binary(i)) } });
       await sp.d.col(`${S}_rdf_records`).deleteOne({ _id: 'entity:s13hfix-three-b-0' });
-      await sp.d.col(`${S}_rdf_state`).updateOne({ _id: 'state' }, { $set: { buildId: 'another-process-build', appliedTs: timestampOf(buildStart), status: 'catching-up' }, $inc: { writes: 1 } });
+      await sp.d.col(`${S}_rdf_state`).updateOne({ _id: 'state' }, { $set: { buildId: 'another-process-build', appliedTs: timestampOf(buildStart), appliedPos: b.pos - 1, status: 'catching-up' }, $inc: { writes: 1 } });
       const r = await answered(sp.d, sp.readKey, S, byTag('three-b'));
       assert.deepEqual(idsOf(r), ['s13hfix-three-b-0'], `the answer holds the acknowledged write (${r.headers['server-timing']})`);
     } finally {
-      held.open();
-      await a;
       const { rebuildTripleIndex } = await import('../../server/dist/rdf/triple-index/rebuild.js');
       await rebuildTripleIndex(S);
     }

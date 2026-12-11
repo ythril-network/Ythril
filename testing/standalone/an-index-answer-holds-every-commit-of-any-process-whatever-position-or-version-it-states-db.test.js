@@ -31,6 +31,7 @@ import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { elapse } from '../_shared/sleep.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
 import { entityDoc, followUntilReady } from './_triple-index-read.mjs';
 import { setStarPath, setSparql, untilSnapshotCurrent, answered, answeredByStar, rowsOf, landHeld, rawCollection } from './_star-path.mjs';
@@ -138,7 +139,7 @@ describe('an index answer holds every commit of any process, whatever position o
     const { removeWithTombstones, stampTombstones } = await import('../../server/dist/brain/tombstones.js');
     const row = await entities().findOne({ _id: 'c6-r' });
     const tomb = { _id: 'c6-r', type: 'entity', originalSeq: row.seq };
-    await removeWithTombstones(S, 'entities', [tomb], { versions: await stampTombstones(S, [tomb]) });
+    await inOwnRequest(async () => removeWithTombstones(S, 'entities', [tomb], { versions: await stampTombstones(S, [tomb]) }));
     await followUntilReady(sp.d, S);
     await current();
     assert.deepEqual(idsOf(await answer('c6-first')), [], 'the deleted record is not answered');

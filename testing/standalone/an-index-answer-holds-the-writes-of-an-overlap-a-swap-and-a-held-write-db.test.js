@@ -145,7 +145,7 @@ describe('an index answer keeps the writes another process acknowledged, through
         seq: row.seq + 1, pos: row.pos + 1_000_000, posAtSeq: row.seq + 1, originalSeq: row.seq,
       }, { upsert: true });
       // ... and this process's removal then removes nothing and writes its tombstone over the other's.
-      await removeWithTombstones(S, 'entities', [tomb], { versions });
+      await inOwnRequest(() => removeWithTombstones(S, 'entities', [tomb], { versions }));
       const r = await answer('o3-old');
       assert.deepEqual(idsOf(r), [], `R was deleted and the other process acknowledged it: the answer lacks it (${r.headers['server-timing']})`);
     } finally { paused.open(); }
