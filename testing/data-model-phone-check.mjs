@@ -38,6 +38,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Unmeasured } from './_shared/bench-browser.mjs';
+import { waitFor } from './_shared/wait-for.mjs';
 import { unsafeBase } from './_shared/scratch-base.mjs';
 
 const SIZES = [[390, 844], [360, 780], [320, 640]];
@@ -52,6 +53,10 @@ const SEL = {
   clip: 'svg.pv-clip',
   name: 'text.pv-name',
   line: 'polyline.pv-line',
+  /** The routing's hairline (Q-1115): there while the lines are still routed. */
+  routeHair: '.route-hair',
+  /** A line still shooting or morphing. */
+  movingLine: 'polyline.pv-line[data-motion]',
   boxSelected: 'g.pv-box[aria-current="true"]',
   leftBar: '.dm-left .side-head',
   rightBar: '.dm-right .side-head',
@@ -88,6 +93,8 @@ function nameLengths({ sel }) {
   });
 }
 const LOAD_MS = 30_000;
+/** How often the page is asked whether the routing has ended, ms. */
+const ROUTING_POLL_MS = 100;
 
 const base = process.env.PHONE_BASE ?? '';
 const tokenFile = process.env.PHONE_TOKEN_FILE ?? '';
@@ -140,6 +147,24 @@ function selectedStroke({ sel }) {
   return { width: rect ? Number.parseFloat(getComputedStyle(rect).strokeWidth) : Number.NaN, focused: !!g && document.activeElement === g };
 }
 
+/**
+ * Whether the lines are drawn as the router left them: no hairline (steps still come) and no line moving (a shot not yet landed, a morph not
+ * yet arrived). A line is read only then (drive D4: a shot that had not left carried no points). Counts that were not read are not an end.
+ */
+export function routingEnded({ hairs, moving }) {
+  return hairs === 0 && moving === 0;
+}
+
+/** Waits (the shared `waitFor`) until the page's `routingEnded`; a routing that never ends is a measurement not taken. */
+async function waitRoutingEnded(page, label) {
+  const counts = () => page.evaluate(({ hair, moving }) => ({ hairs: document.querySelectorAll(hair).length, moving: document.querySelectorAll(moving).length }), { hair: SEL.routeHair, moving: SEL.movingLine });
+  try {
+    await waitFor(async () => routingEnded(await counts()), LOAD_MS, ROUTING_POLL_MS, undefined, { what: `the routing to end at ${label}` });
+  } catch (e) {
+    throw new Unmeasured(`${label}: the routing did not end within ${LOAD_MS} ms (${e instanceof Error ? e.message : String(e)})`);
+  }
+}
+
 /** In the page: every line end, as drawing coordinates, against every box rectangle; answers the ends that are on no face. */
 function offFaceEnds({ sel, on }) {
   const rects = [...document.querySelectorAll(sel.boxRect)].map((r) => ({ x: +r.getAttribute('x'), y: +r.getAttribute('y'), w: +r.getAttribute('width'), h: +r.getAttribute('height') }));
@@ -151,7 +176,10 @@ function offFaceEnds({ sel, on }) {
   let lines = 0;
   for (const l of document.querySelectorAll(sel.line)) {
     lines++;
-    const pts = l.getAttribute('points').trim().split(/\s+/).map((p) => p.split(',').map(Number));
+    const raw = (l.getAttribute('points') ?? '').trim();
+    // a line with no points is a line that was not read: a failed row, never a crash and never skipped
+    if (!raw) { out.push('no points'); continue; }
+    const pts = raw.split(/\s+/).map((p) => p.split(',').map(Number));
     for (const end of [pts[0], pts.at(-1)]) if (!rects.some((b) => onFace(end, b))) out.push(end.join(','));
   }
   return { lines, boxes: rects.length, off: out };
@@ -173,6 +201,8 @@ async function checkSize(browser, token, [w, h]) {
     await picker.selectOption(values[0]);
     await page.waitForSelector(`${SEL.box}[aria-current="true"]`, { timeout: LOAD_MS });
     row('pick to redrawn view, ms', true, Date.now() - t0);
+    // the lines are read once the routing has ended: while it runs, a shot that has not left has no points yet (drive D4)
+    await waitRoutingEnded(page, `${w}x${h}`);
     const fit = await page.evaluate((sel) => {
       const main = document.querySelector(sel.main), svg = document.querySelector(sel.drawing);
       return {

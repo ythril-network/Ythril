@@ -36,7 +36,8 @@
  * testing/standalone/the-data-model-bench-reads-the-mark-the-scene-writes.test.js holds the name below equal to the scene's.
  * Orbit: a left drag across the scene for 5 s while the page counts animation frames; the median of the 1 s windows.
  * Routing steps (Q-1115): with motion on, one pick on each space is watched until its routing ends; the scene writes `data-model:route-step` for
- * each step drawn, and the bench reports the time to the first step, the gaps between steps and the longest frame meanwhile.
+ * each step drawn that changes the lines, and the bench reports the time to the first step and the longest frame up to the last step's mark, and
+ * holds the longest gap between two steps to one second.
  *
  * The mockup's browser-only checks (E:/TMP/Ythril/scratch/b432/sweep/return-1109.md, port cases 1-12, 14, 16-23; case 13, the right click, and
  * the relationship and field search hits are dropped by the owner) follow as rows. A row with an expected value is held (`held` or `FAILED`); a
@@ -71,7 +72,7 @@ const STEP_MARK = 'data-model:route-step';
 /** How long a pick's routing may run before the bench stops watching its steps (the 120-type pick took up to 29 s before Q-1113 to Q-1115), ms. */
 const ROUTING_LIMIT_MS = 60_000;
 
-const BUDGET = { orbitFps: 50, pickMs: 450 };
+const BUDGET = { orbitFps: 50, pickMs: 450, stepGapMs: 1000 };
 const VIEW = { width: 1280, height: 900 };
 const SPACES = { yflows: 'bench-dm-yflows', t120: 'bench-dm-120' };
 /** The y-flows-shaped space: this many records of each type, and this many facts linked to its first types (so the Memories box is drawn). */
@@ -194,8 +195,8 @@ async function timedPick(page, box) {
 
 /**
  * A pick with motion on, watched until its routing ends (Q-1115): the time from the press to the settled mark (the boxes landed and the first
- * routing step drawn), the gaps between the route-step marks, and the longest animation frame from the press to the last step. Reported rows:
- * the owner asked for progress seen each second or less, which the gaps show, and no budget is set for them yet.
+ * routing step drawn), the gaps between the route-step marks, and the longest animation frame from the press to the last step's mark. The
+ * owner asked for progress seen each second or less: the longest gap is a held check against that (BUDGET.stepGapMs); the other two rows are reported.
  */
 async function routeStepTimes(page, box, space) {
   await page.evaluate(({ settled, step }) => {
@@ -205,7 +206,8 @@ async function routeStepTimes(page, box, space) {
     document.querySelector('app-scene-3d .scene').addEventListener('pointerdown', () => {
       window.__benchPress = performance.now();
       let last = window.__benchPress;
-      const tick = (t) => { window.__benchFrames.push(t - last); last = t; if (!window.__benchStop) requestAnimationFrame(tick); };
+      // each frame with the moment it ended (the page's own clock, the marks' clock), so the window can be cut at the last step's mark
+      const tick = (t) => { window.__benchFrames.push({ end: t, ms: t - last }); last = t; if (!window.__benchStop) requestAnimationFrame(tick); };
       requestAnimationFrame(tick);
     }, { once: true, capture: true });
   }, { settled: SETTLED_MARK, step: STEP_MARK });
@@ -221,10 +223,15 @@ async function routeStepTimes(page, box, space) {
     return { press: window.__benchPress, settled: performance.getEntriesByName(settled, 'mark')[0]?.startTime, steps: performance.getEntriesByName(step, 'mark').map((e) => e.startTime), frames: window.__benchFrames };
   }, { settled: SETTLED_MARK, step: STEP_MARK });
   if (t.press === null || t.settled === undefined) throw new Unmeasured(`the pick of ${box.id} on ${space} reached no pointerdown or wrote no ${SETTLED_MARK} mark`);
-  const gaps = t.steps.slice(1).map((s, i) => s - t.steps[i]);
+  const gaps = t.steps.slice(1).map((s, i) => s - t.steps[i]), lastStep = t.steps.length ? t.steps[t.steps.length - 1] : t.settled;
+  // the window ends at the last step's mark: the frames after it are the lines settling, not the routing, and the poll that saw the hairline go
+  // came up to 100 ms later (review round 2, F8)
+  const inRouting = t.frames.filter((f) => f.end <= lastStep).map((f) => f.ms);
   reportRow(`${space}: pick to first routing step drawn, motion on (${box.id}; includes the boxes' ${FOCUS_MS} ms move)`, `${Math.round(t.settled - t.press)} ms`);
-  reportRow(`${space}: gaps between routing steps drawn (${t.steps.length} steps)`, gaps.length ? `longest ${Math.round(Math.max(...gaps))} ms, median ${Math.round(median(gaps))} ms` : 'one step');
-  reportRow(`${space}: longest frame from the press to the last routing step`, `${Math.round(Math.max(0, ...t.frames))} ms`);
+  // the owner's "progress seen each second or less": the longest gap between two steps drawn is held to it
+  const gap = gaps.length ? Math.max(...gaps) : 0;
+  budgetRow(`${space}: longest gap between routing steps drawn (${t.steps.length} steps, median ${gaps.length ? Math.round(median(gaps)) : 0} ms)`, Math.round(gap), BUDGET.stepGapMs, 'ms', gap <= BUDGET.stepGapMs);
+  reportRow(`${space}: longest frame from the press to the last routing step`, `${Math.round(Math.max(0, ...inRouting))} ms`);
   await settle();
 }
 
