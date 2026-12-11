@@ -953,6 +953,21 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
       pick(fixture, el, 'Phase');
       expect(el.querySelector('.dm-left.collapsed'), 'a tab wide enough kept its left panel').toBeNull();
     });
+
+    it('a pick reads no layout: whether both panels fit is judged from the width the tab last measured (Q-1115: a forced style and layout of 120 ms in the click on 120 types)', () => {
+      windowOf(1280, 900);
+      layout.tabW = 1000;
+      const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+      el.querySelector<HTMLButtonElement>('.dm-left button.side-chevron')!.click();
+      fixture.detectChanges();
+      let reads = 0;
+      const rect = HTMLElement.prototype.getBoundingClientRect;
+      HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement): DOMRect { if (this === tabEl) reads++; return rect.call(this); };
+      undo.push(() => { HTMLElement.prototype.getBoundingClientRect = rect; });
+      pick(fixture, el, 'Phase');
+      expect(el.querySelector('.dm-left.collapsed'), 'premise: the tab is too narrow for both panels, so the pick turns the left one to a rail').not.toBeNull();
+      expect(reads, 'the pick read the tab\'s layout in the click, which forces the page\'s style and layout there').toBe(0);
+    });
   });
 
   it('PageUp, PageDown and Home inside a panel do not move the camera, in the left panel and in the right', () => {
