@@ -108,12 +108,15 @@ export function normalisedPeriod<T extends { validFrom?: unknown; validUntil?: u
 /** A period's two bounds, each in the stored form or absent. */
 export interface EdgePeriod { validFrom?: string; validUntil?: string }
 
-/** The bounds `from` states, as written, with no key for one it does not: how a door's options hand the period to the planner input. */
-export function periodOf(from: { validFrom?: string; validUntil?: string } | undefined): EdgePeriod {
-  return {
-    ...(from?.validFrom !== undefined ? { validFrom: from.validFrom } : {}),
-    ...(from?.validUntil !== undefined ? { validUntil: from.validUntil } : {}),
-  };
+/**
+ * The bounds `from` states, as written, with no key for one it does not (and none for one that is no text): the ONE reader of an edge's period off a
+ * row, an input or a body, so no site spells the two spreads by hand. How a door's options hand the period to the planner input, and what the counts
+ * and the guards read off a stored row.
+ */
+export function periodOf(from: { validFrom?: unknown; validUntil?: unknown } | Readonly<Record<string, unknown>> | undefined): EdgePeriod {
+  const start = from?.['validFrom'];
+  const end = from?.['validUntil'];
+  return { ...(typeof start === 'string' ? { validFrom: start } : {}), ...(typeof end === 'string' ? { validUntil: end } : {}) };
 }
 
 /**
@@ -127,6 +130,13 @@ export function periodOf(from: { validFrom?: string; validUntil?: string } | und
 export function patchPeriod(
   stored: EdgePeriod, stated: { validFrom?: unknown; validUntil?: unknown }, $set: Record<string, unknown>, $unset: Record<string, unknown>,
 ): EdgePeriod {
+  return patchOutcome(stored, stated, $set, $unset).kept;
+}
+
+/** What a PATCH leaves of a stored edge's period: the bounds it states and keeps, and the whole period it leaves (the one computation of both). */
+function patchOutcome(
+  stored: EdgePeriod, stated: { validFrom?: unknown; validUntil?: unknown }, $set: Record<string, unknown>, $unset: Record<string, unknown>,
+): { kept: EdgePeriod; left: EdgePeriod } {
   const said = normalisedPeriod({ validFrom: stated.validFrom, validUntil: stated.validUntil }) as EdgePeriod;
   const left: EdgePeriod = {};
   const kept: EdgePeriod = {};
@@ -137,7 +147,7 @@ export function patchPeriod(
     if (said[field] !== undefined) { $set[field] = said[field]; kept[field] = said[field]; }
   }
   refusePeriodOutOfOrder(left.validFrom, left.validUntil, stated);
-  return kept;
+  return { kept, left };
 }
 
 /** What a PATCH leaves of a stored edge's period ({@link patchedPeriod}). */
@@ -159,12 +169,7 @@ export interface PeriodLeft {
 export function patchedPeriod(
   stored: EdgePeriod, stated: { validFrom?: unknown; validUntil?: unknown }, $set: Record<string, unknown>, $unset: Record<string, unknown>,
 ): PeriodLeft {
-  const kept = patchPeriod(stored, stated, $set, $unset);
-  const left: EdgePeriod = {};
-  for (const field of EDGE_PERIOD_FIELDS) {
-    const value = field in $unset ? undefined : kept[field] ?? stored[field];
-    if (value !== undefined) left[field] = value;
-  }
+  const { kept, left } = patchOutcome(stored, stated, $set, $unset);
   return {
     kept, left, startChanged: left.validFrom !== stored.validFrom,
     endOpenedOrClosed: isOpenEnded(left) !== isOpenEnded(stored),

@@ -34,7 +34,7 @@ import {
 import { mergePropertiesOrKeep, mergeTagsOrKeep } from '../merge-fields.js';
 import { type RecordFlags } from '../record-flag.js';
 import { edgeIdFor } from '../edge-id.js';
-import { normalisedPeriod, refusePeriodOutOfOrder, isOpenEnded, type EdgePeriod } from '../edge-validity.js';
+import { normalisedPeriod, refusePeriodOutOfOrder, isOpenEnded, periodOf, type EdgePeriod } from '../edge-validity.js';
 import { RequestRefusal } from '../../util/errors.js';
 import { storedEdgeKind, foldEdgeKinds, edgeEndpointKind, missingRefsRefusal } from '../entity-refs.js';
 import { resolveEdgeEndpointNames } from '../edge-endpoint-names.js';
@@ -380,9 +380,7 @@ export async function resolveEdgeEndsOfPage(spaceId: string, edges: readonly Edg
     if (!governed(declared.input.label)) return;
     const fork = typeof e.forkOf === 'string';
     // Q-879: the row's period as stored (a stored-form text, or open): the counts take only the edges whose periods overlap it.
-    const period: EdgePeriod = {
-      ...(typeof e.validFrom === 'string' ? { validFrom: e.validFrom } : {}), ...(typeof e.validUntil === 'string' ? { validUntil: e.validUntil } : {}),
-    };
+    const period: EdgePeriod = periodOf(e);
     judged.push({ at, fork, rules: fork ? NONE : cardinalityIn(meta, readings, declared.input.label), input: declared.input, flipped: declared.normalisedFrom !== undefined, period });
   });
   const out: ResolvedEdgeEnds[] = edges.map(() => ({}));
@@ -468,8 +466,7 @@ function resolvedEnds(
   }
   // The counts at the subject and the object (Q-773), and at both ends for a symmetric functional label (B-773-4): the one helper's.
   const edge = {
-    from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind,
-    ...(period.validFrom !== undefined ? { validFrom: period.validFrom } : {}), ...(period.validUntil !== undefined ? { validUntil: period.validUntil } : {}),
+    from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind, ...periodOf(period),
   };
   // Q-774: an identity edge (RDF on) against the identity edges and types held, the body's earlier identity edges included.
   // The subject is judged by the type its record will have (`typeOf`), as its `endpoints` rule is, never by the stored one or by none.
@@ -565,8 +562,7 @@ export function edgeRefusal(
     ...(input.tags !== undefined ? { tags: mergeTagsOrKeep(existing.tags, input.tags) } : {}),
     ...(input.description !== undefined ? { description: input.description } : {}),
     ...(input.weight !== undefined ? { weight: input.weight } : {}),
-    ...(input.validFrom !== undefined ? { validFrom: input.validFrom } : {}),
-    ...(input.validUntil !== undefined ? { validUntil: input.validUntil } : {}),
+    ...periodOf(input),
     ...(properties !== undefined ? { properties: mergePropertiesOrKeep(existing.properties, withDefaults, write.meta?.typeSchemas?.edge?.[label]) } : {}),
   } : {}, input, write.meta?.typeSchemas?.edge?.[label]);
   // Q-877: the period the edge is LEFT with (a stated bound over the stored other one, a removal applied) holds for some instant, or nothing is written.
@@ -716,11 +712,10 @@ export async function planEdge(spaceId: string, sent: EdgeInput, view: ReadSet, 
     foldEdgeKinds({ fromKind: opts?.fromKind, toKind: opts?.toKind }, $set, $unset);
     // Q-879: a converge that closes the period drops the cardinality guards (a closed period is held by the count alone), one that reopens it
     // stamps them; one that leaves the end as it was leaves the guards as they are (`guardsIn` decides, the one place).
-    const leftEnd = (folded.left as EdgePeriod).validUntil;
-    if ((existing.validUntil === undefined) !== (leftEnd === undefined)) {
+    const left = folded.left as EdgePeriod;
+    if (isOpenEnded(existing) !== isOpenEnded(left)) {
       const restamped = guardsIn(write.meta, labelReadingsFor(write), {
-        from: existing.from, to: existing.to, label: existing.label, fromKind: existing.fromKind, toKind: existing.toKind,
-        validFrom: existing.validFrom, validUntil: leftEnd,
+        from: existing.from, to: existing.to, label: existing.label, fromKind: existing.fromKind, toKind: existing.toKind, ...periodOf(left),
       });
       for (const field of CARDINALITY_GUARDS) {
         if (restamped[field] !== undefined) $set[field] = restamped[field]; else $unset[field] = '';
@@ -768,8 +763,7 @@ export async function planEdge(spaceId: string, sent: EdgeInput, view: ReadSet, 
     tags: insertTags ?? [],
     ...(type !== undefined ? { type } : {}),
     ...(weight !== undefined ? { weight } : {}),
-    ...(validFrom !== undefined ? { validFrom } : {}),
-    ...(validUntil !== undefined ? { validUntil } : {}),
+    ...periodOf({ validFrom, validUntil }),
     ...(description !== undefined ? { description } : {}),
     // Through the merge rule (Q-994): the keys an insert stores are the canonical ones.
     ...(effectiveProps !== undefined ? { properties: effectiveProps } : {}),

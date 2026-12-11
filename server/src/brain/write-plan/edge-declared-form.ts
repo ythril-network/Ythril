@@ -28,7 +28,7 @@ import type { EdgeDoc } from '../../config/types.js';
 import type { RefKind } from '../../config/types-knowledge.js';
 import { edgeEndpointKind, foldEdgeKinds, storedEdgeKind } from '../entity-refs.js';
 import { edgeIdFor } from '../edge-id.js';
-import { identityStart, identityEnd } from '../edge-validity.js';
+import { identityStart, identityEnd, periodOf } from '../edge-validity.js';
 
 /*
  * The read set is named by the two lookups this module asks of it, never imported: `read-set.ts` sits in the server's largest import cycle,
@@ -90,11 +90,9 @@ export function declaredRow<E extends Pick<EdgeDoc, 'from' | 'to' | 'label' | 'f
  * want, read before the planner normalises the period, and the planner's own question key one edge alike. The end likewise, for the count.
  */
 export const tripletOf = (input: EdgeEnds): Triplet => {
-  const validFrom = identityStart(input.validFrom);
-  const validUntil = identityEnd(input.validUntil);
   return {
     from: input.from, to: input.to, label: input.label, fromKind: input.opts?.fromKind, toKind: input.opts?.toKind,
-    ...(validFrom !== undefined ? { validFrom } : {}), ...(validUntil !== undefined ? { validUntil } : {}),
+    ...periodOf({ validFrom: identityStart(input.validFrom), validUntil: identityEnd(input.validUntil) }),
   };
 };
 
@@ -102,7 +100,7 @@ export const tripletOf = (input: EdgeEnds): Triplet => {
 export function reverseTriplet(t: Triplet): Triplet {
   return {
     from: t.to, to: t.from, label: t.label, ...(t.toKind !== undefined ? { fromKind: t.toKind } : {}), ...(t.fromKind !== undefined ? { toKind: t.fromKind } : {}),
-    ...(t.validFrom !== undefined ? { validFrom: t.validFrom } : {}), ...(t.validUntil !== undefined ? { validUntil: t.validUntil } : {}),
+    ...periodOf(t),
   };
 }
 
