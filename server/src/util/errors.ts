@@ -152,7 +152,9 @@ export const EDGE_IDENTITY_BUILDING = 'edge_identity_building';
 /**
  * A page of the edges family carried, or would have planned, a fork edge in a space whose edge identity index still counts fork rows (the full five-field unique
  * index stands, or the partial one is not confirmed: `spaces/edge-identity-index.ts`). A fork edge shares its subject's five identity fields, so storing it would be
- * a duplicate-key error nobody can explain; it waits until the swap lands. The doors answer `503` with `code: 'edge_identity_building'`; a sender reads that code as
+ * a duplicate-key error nobody can explain; it waits until the swap lands. So does an edge that carries a start of its period (Q-879), written or
+ * arriving, while the space still holds an identity index without the start (`edgeIdentityAdmitsPeriods`): a second period of one triplet would be
+ * refused by it as a duplicate. The doors answer `503` with `code: 'edge_identity_building'`; a sender reads that code as
  * the EDGES FAMILY held (never the space, never a failed member) and offers the page again from the held position.
  */
 export class EdgeIdentityBuilding extends Error {
@@ -162,6 +164,9 @@ export class EdgeIdentityBuilding extends Error {
     super('This space is rebuilding its edge identity index, so its relationship versions cannot be stored yet. The sender keeps them and offers them again.');
   }
 }
+
+/** The body every door answers {@link EdgeIdentityBuilding} with, beside its `503`: the REST senders and the tool door say it alike. */
+export const edgeIdentityBuildingBody = (err: EdgeIdentityBuilding): { error: string; code: string; retryable: true } => ({ error: err.message, code: err.code, retryable: true });
 
 /** The code a door answers a read of schema versions with while the collection it reads has no schema version index. A constant, never a literal at a site. */
 export const SCHEMA_INDEX_BUILDING = 'schema_index_building';

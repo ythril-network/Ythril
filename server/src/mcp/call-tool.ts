@@ -55,7 +55,7 @@ import { spaceActAnswer } from '../spaces/space-act-answer.js';
 import { NotFoundError, ToolRefusal, readNotReadyAnswer } from '../util/errors.js';
 import { WriteConflict } from '../brain/write-plan/types.js';
 import { RecordVersionAtCeiling } from '../brain/write-precondition.js';
-import { PositionClockUnusable, PositionsSeedUnavailable, ForkRowReadOnly, ForkCapRefusal, EndpointRemoved, LinkTargetRemoved, RecordWriteRaceLost } from '../util/errors.js';
+import { EdgeIdentityBuilding, edgeIdentityBuildingBody, PositionClockUnusable, PositionsSeedUnavailable, ForkRowReadOnly, ForkCapRefusal, EndpointRemoved, LinkTargetRemoved, RecordWriteRaceLost } from '../util/errors.js';
 import { ConnectionsNotWritten, connectionsNotWrittenAnswer } from '../brain/connections-not-written.js';
 import { mergeRefusal } from '../brain/merge.js';
 import { TOOLS_BY_NAME, type ToolResult } from './tools/index.js';
@@ -486,6 +486,10 @@ async function dispatchTool(req: ToolCallRequest, admitted: (() => void)[], fact
         // The wait the answer names: the REST door's `Retry-After` (`sendToolAnswer`); MCP has no place for it and says `retryable`.
         ...(building.retryAfterSeconds !== undefined ? { retryAfterSeconds: building.retryAfterSeconds } : {}),
       };
+    }
+    // An edge write held for a space still rebuilding its edge identity index (Q-879): the REST door's 503 and body (`sendEdgeIdentityBuilding`), retryable.
+    if (err instanceof EdgeIdentityBuilding) {
+      return { result: { ...toolErrorResult(message), structuredContent: { ...edgeIdentityBuildingBody(err) } }, status: 503, callSpace };
     }
     // A relabel onto an identity another edge holds: the REST route's 409 and body (`edgeIdentityTakenAnswer`).
     const identityTaken = edgeIdentityTakenAnswer(err);

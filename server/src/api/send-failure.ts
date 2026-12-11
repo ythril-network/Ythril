@@ -32,7 +32,7 @@ import { answerFileActFailure } from '../files/act-failure-answer.js';
 import { spaceActAnswer } from '../spaces/space-act-answer.js';
 import { writeRefusalAnswer } from '../brain/write-validation.js';
 import { RecordVersionAtCeiling } from '../brain/write-precondition.js';
-import { PositionClockUnusable, PositionsSeedUnavailable, PositionsBuilding, EdgeIdentityBuilding, RecordWriteRaceLost, readNotReadyAnswer } from '../util/errors.js';
+import { PositionClockUnusable, PositionsSeedUnavailable, PositionsBuilding, EdgeIdentityBuilding, edgeIdentityBuildingBody, RecordWriteRaceLost, readNotReadyAnswer } from '../util/errors.js';
 
 /**
  * Put a store failure's answer on the wire: status, `Retry-After` when the answer is retryable, and the body —
@@ -57,7 +57,7 @@ export function sendRetryAfter(res: express.Response, retryAfterSeconds: number 
  * One sender for the push doors (`sendCaughtFailure`) and for the app's error handler, which answers the import route's.
  */
 export function sendEdgeIdentityBuilding(res: express.Response, err: EdgeIdentityBuilding): void {
-  res.status(503).json({ error: err.message, code: err.code, retryable: true });
+  res.status(503).json(edgeIdentityBuildingBody(err));
 }
 
 /**

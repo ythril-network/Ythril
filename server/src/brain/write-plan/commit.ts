@@ -61,7 +61,8 @@ import { removeWithTombstones } from '../tombstones.js';
 import { takeBackEdgesToGoneEntities, takeBackLinksToGoneEntities } from '../gone-entity-references.js';
 import { enqueueWriteEmbedJobs, EMBED_PRIORITY } from '../embed-queue.js';
 import { mapLimit } from '../../util/map-limit.js';
-import { EndpointRemoved, ENDPOINT_REMOVED } from '../../util/errors.js';
+import { EndpointRemoved, ENDPOINT_REMOVED, EdgeIdentityBuilding } from '../../util/errors.js';
+import { edgeIdentityAdmitsPeriods } from '../../spaces/edge-identity-index.js';
 import { timePhase } from '../../http/phase-timer.js';
 import { SettlesOwed } from '../../util/position-clock.js';
 import type { AuthorRef, EdgeDoc, LinkDoc, TombstoneDoc } from '../../config/types.js';
@@ -92,11 +93,18 @@ export async function commitPlans(
     const outcomes = new Array<CommitOutcome | undefined>(plans.length);
     const landed: number[] = [];
     const landedBefore = opts.somethingLanded === true;
+    // Q-879: an edge with a start waits (503 `edge_identity_building`) for a space still holding the identity index of before the start joined it: its
+    // duplicate key on a second period of one triplet would be answered as a lost race that cannot succeed until the swap. Nothing is written for it.
+    const withStart = plans.flatMap((p, i) => (p.kind === 'edge' && p.op === 'insert' && p.doc?.['validFrom'] != null ? [i] : []));
+    if (withStart.length > 0 && !(await edgeIdentityAdmitsPeriods(spaceId))) {
+      if (!landedBefore) throw new EdgeIdentityBuilding(spaceId);
+      for (const i of withStart) outcomes[i] = { ok: false, reason: new EdgeIdentityBuilding(spaceId).message };
+    }
 
     for (const kind of COMMIT_ORDER) {
       const ready: number[] = [];
       for (let i = 0; i < plans.length; i++) {
-        if (plans[i]!.kind !== kind) continue;
+        if (plans[i]!.kind !== kind || outcomes[i] !== undefined) continue;
         const failedDep = (plans[i]!.dependsOn ?? []).map(d => outcomes[d]).find(o => o !== undefined && !o.ok);
         if (failedDep && !failedDep.ok) {
           outcomes[i] = { ok: false, reason: dependencyFailed(failedDep.reason) };

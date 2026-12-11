@@ -76,7 +76,7 @@ import { watchArrivals, recordedOf, sayRecorded, summarise, type ArrivalWatch, t
 import type { SchemaViolation } from '../spaces/schema-validation.js';
 import { assertPositionsReady } from './positions-ready.js';
 import { noteOwedSchemaSnapshots } from './schema-snapshot-owed.js';
-import { edgeIdentityAdmitsForks } from '../spaces/edge-identity-index.js';
+import { edgeIdentityAdmitsForks, edgeIdentityAdmitsPeriods } from '../spaces/edge-identity-index.js';
 import { EdgeIdentityBuilding } from '../util/errors.js';
 import { syncInvalidForksTotal, syncArrivalsSetAsideTotal, recordsFailingTheirSchema } from '../metrics/registry.js';
 
@@ -202,10 +202,15 @@ export async function acceptArrivingPage(
       // The readiness (one listIndexes, design 5.3) is asked ONLY for a page that stores a fork edge: an ordinary page of edges never pays for it.
       if (sound.edges.length > 0) {
         const { plan } = await planOf('edges', 'edges');
-        const storesAFork = plan.forks.length > 0
-          || sound.edges.some((s, k) => s.doc.forkOf !== undefined && (plan.verdicts[k] === 'upserted' || plan.verdicts[k] === 'updated' || plan.verdicts[k] === 'inserted'));
+        const stored = (k: number): boolean => plan.verdicts[k] === 'upserted' || plan.verdicts[k] === 'updated' || plan.verdicts[k] === 'inserted';
+        const storesAFork = plan.forks.length > 0 || sound.edges.some((s, k) => s.doc.forkOf !== undefined && stored(k));
         if (storesAFork && !(await edgeIdentityAdmitsForks(spaceId))) {
           log.warn(`${peerText(where)}: space '${peerText(spaceId)}': the edges of this page are held: this space is rebuilding its edge identity index and cannot store a fork edge yet`);
+          throw new EdgeIdentityBuilding(spaceId);
+        }
+        // An edge with a start (Q-879) waits the same way for a space whose index lacks it: a second period of one triplet would be refused there as a duplicate.
+        if (sound.edges.some((s, k) => s.doc.validFrom != null && stored(k)) && !(await edgeIdentityAdmitsPeriods(spaceId))) {
+          log.warn(`${peerText(where)}: space '${peerText(spaceId)}': the edges of this page are held: this space is rebuilding its edge identity index and cannot store an edge with a start yet`);
           throw new EdgeIdentityBuilding(spaceId);
         }
       }
