@@ -140,7 +140,7 @@ const filtered = (body) => sorted((body.results ?? []).map(e => NAME_OF[e.to]).f
 describe('a walk, recall\'s expansion and filter read the edges valid at their moment (Q-878)', { skip }, () => {
   before(async () => {
     embedder = await startEmbedder();
-    door = await openToolDoor({ suite: 'q878asof', monitorCommands: true, spaces: [{ id: S, label: S, folders: [], meta: {} }] });
+    door = await openToolDoor({ suite: 'q878asof', monitorCommands: true, spaces: [{ id: S, label: S, folders: [], meta: {}, completeLinkage: true }] });
     ({ searchRouter } = await import('../../server/dist/api/brain/search.js'));
     frontier = await import('../../server/dist/brain/frontier-query.js');
     walkReads = await import('../../server/dist/brain/walk-reads.js');
