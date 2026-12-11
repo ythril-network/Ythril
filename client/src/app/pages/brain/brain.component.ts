@@ -164,6 +164,10 @@ interface SpaceView {
       color: var(--text-secondary);
     }
 
+    /* The tab list is no box of its own, so its tabs are items of the strip's wrapping row and keep the
+       strip's whole-label rule (styles.scss .tabs > *), which no longer reaches them as grandchildren. */
+    .tabs-list { display: contents; }
+    .tabs-list > * { flex: none; white-space: nowrap; }
     .tab-spacer { flex: 1; }
     /* The cog. Square rather than label-width, and it never takes the active treatment: it opens a modal,
        so there is no state for "selected" to describe. Without this it inherited .tab's text padding and
@@ -257,7 +261,11 @@ interface SpaceView {
            role=tablist / role=tab / aria-selected, matching the pattern review-tab already used. Without
            aria-selected the active tab was conveyed by a CSS class ALONE, so a screen-reader user could not
            tell which of eight views they were on: the state was visible and unannounced. -->
-      <div class="tabs" role="tablist" [attr.aria-label]="'brain.tabsAriaLabel' | transloco">
+      <!-- The strip holds the tab list and, beside it, the cog: a tab list owns only tabs (axe
+           aria-required-children), and the cog is not a tab. The list takes no box of its own
+           (display: contents), so the tabs and the cog stay items of one wrapping row. -->
+      <div class="tabs">
+      <div class="tabs-list" role="tablist" [attr.aria-label]="'brain.tabsAriaLabel' | transloco">
         <button class="tab" type="button" role="tab" [class.active]="activeTab() === 'overview'" [attr.aria-selected]="activeTab() === 'overview'" (click)="setTab('overview')">
           <ph-icon name="chart-bar" [size]="15" style="display:inline-flex;vertical-align:middle;margin-right:4px;"/> {{ 'brain.tab.overview' | transloco }}@if (activeTab() !== 'overview' && links.rdfRunning(); as mb) {<span class="tab-count" data-testid="overview-rdf-running" role="img" [attr.aria-label]="'rdf.export.tabRunningSize' | transloco: { size: mb }" [attr.title]="'rdf.export.tabRunning' | transloco">{{ mb }}</span>}
         </button>
@@ -273,7 +281,7 @@ interface SpaceView {
             <ph-icon name="copy" [size]="15" style="display:inline-flex;vertical-align:middle;margin-right:4px;"/> {{ 'brain.tab.review' | transloco }}@if (links.unconvertedOpen(); as n) {<span class="tab-count" data-testid="review-unconverted-open" [attr.title]="n | plural:'brain.tab.reviewUnconverted'">{{ n }}</span>}
           </button>
         }
-        <span class="tab-spacer"></span>
+        <span class="tab-spacer" aria-hidden="true"></span>
         @for (tab of collectionTabs; track tab.key) {
           <button class="tab" type="button" role="tab" [class.active]="activeTab() === tab.key" [attr.aria-selected]="activeTab() === tab.key" (click)="setTab(tab.key)">
             <ph-icon [name]="tab.icon" [size]="15" style="display:inline-flex;vertical-align:middle;margin-right:4px;"/> {{ tab.label | transloco }}
@@ -290,6 +298,7 @@ interface SpaceView {
             <span class="tab-count">{{ s.files }}</span>@if (s.filesAwaitingBytes; as n) {<span class="tab-count" data-testid="files-awaiting-bytes" [attr.title]="n | plural:'brain.filesAwaitingBytesHint'">{{ n | plural:'brain.filesAwaitingBytes' }}</span>}
           }
         </button>
+      </div>
         <!-- Space settings, as a cog at the far RIGHT of the strip and deliberately not a tab.
              It opens a modal, so it does not select anything — sitting it between the record tabs would
              make it read as a ninth destination and leave the strip looking wrong when the modal closed
