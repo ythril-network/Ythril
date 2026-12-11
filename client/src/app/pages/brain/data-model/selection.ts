@@ -103,6 +103,27 @@ export function focusOf(scene: SceneModel, home: ReadonlyMap<string, Vec3>, sele
   };
 }
 
+const pairIndexes = new WeakMap<SceneModel['pairs'], ReadonlyMap<string, SceneModel['pairs'][number]>>();
+/**
+ * A scene's pair by its key, through a map built once per scene: a pick's routing hands over a step every few hundred ms, each step looks up every
+ * join, and a search of the pairs per join cost 259 ms per pick on the 120-type model (the profile of review round 2). The map is kept by the
+ * scene's own pair list, so a changed scene builds its own and no caller can forget to rebuild it.
+ */
+function pairLookup(scene: SceneModel): (key: string) => SceneModel['pairs'][number] | undefined {
+  let index = pairIndexes.get(scene.pairs);
+  if (!index) { index = new Map(scene.pairs.map((p) => [p.key, p] as const)); pairIndexes.set(scene.pairs, index); }
+  return (key) => index.get(key);
+}
+
+/**
+ * How many of `pairs` join two boxes of a plane: the lines its routing will hold. A plane that holds none has nothing to wait for (no hairline, no
+ * status), and one that holds many is routed in steps whose early ones are small (the electron cap goes by this count).
+ */
+export function joinsOfPlane(plane: Pick<FocusPlan['plane'], 'selected' | 'boxes'>, pairs: readonly (readonly [string, string])[]): number {
+  const names = new Set([...(plane.selected ? [plane.selected] : []), ...plane.boxes].map((b) => b.name));
+  return pairs.filter(([a, b]) => names.has(a) && names.has(b)).length;
+}
+
 /** How far a point on the plane stands outside a plane box (0 on or inside it). */
 const offBox = (p: RoutePoint, b: PlaneBox): number =>
   Math.hypot(Math.max(0, Math.abs(p.x - b.x) - b.w * HALF), Math.max(0, Math.abs(p.y - b.y) - b.h * HALF));
@@ -112,14 +133,14 @@ const offBox = (p: RoutePoint, b: PlaneBox): number =>
  * The one place a step becomes the scene's routes (Q-1115): every step the host hands over, and the last, which is the plane `routeFocusPlane` routes.
  */
 export function routesOfPlane(scene: SceneModel, plan: FocusPlan, routed: RoutedPlane): Map<string, Route> {
-  const { origin, z } = plan.plane;
+  const { origin, z } = plan.plane, pairOf = pairLookup(scene);
   const boxes = new Map<string, PlaneBox>((plan.plane.selected ? [plan.plane.selected, ...plan.plane.boxes] : plan.plane.boxes).map((b) => [b.name, b]));
   const toScene = (x: number, y: number): Vec3 => rotateToScene([origin[0] + x, origin[1] + y, z], plan.camera.turn, plan.camera.tilt);
   // a port on a left or right face is met by a level piece: the end runs on to the box's centre column; a top or bottom port to its centre row
   const runOn = (end: RoutePoint, next: RoutePoint, box: PlaneBox): [number, number] => (end.y === next.y ? [box.x, end.y] : [end.x, box.y]);
   const out = new Map<string, Route>();
   for (const join of routed.edges) {
-    const P = routed.paths.get(join.key), pair = scene.pairs.find((p) => p.key === join.key);
+    const P = routed.paths.get(join.key), pair = pairOf(join.key);
     if (!P || P.length < MIN_ROUTE_POINTS ||!boxes.has(join.a) || !boxes.has(join.b) || !pair) continue;
     // which end a path starts at is read from where its first point stands, not assumed: the box whose face it is nearer
     const n = P.length, first = offBox(P[0]!, boxes.get(join.a)!) <= offBox(P[0]!, boxes.get(join.b)!) ? join.a : join.b, last = first === join.a ? join.b : join.a;

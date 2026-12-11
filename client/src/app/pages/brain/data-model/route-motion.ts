@@ -4,9 +4,9 @@
  *
  * - a line new in the step shoots: it is revealed from its end nearer the picked box, behind an electron, the lines leaving in order of that
  *   distance, {@link WAVE_GAP_MS} apart and the whole wave within {@link WAVE_MAX_MS}, each shot {@link SHOT_MS} long. Above
- *   {@link ELECTRON_CAP} lines only the picked box's own lines carry an electron; the rest are revealed plainly;
+ *   {@link ELECTRON_CAP} lines in the plane (not in the step in hand) only the picked box's own lines carry an electron; the rest are revealed plainly;
  * - a line whose points changed morphs to its new path in {@link MORPH_MS}, its points padded to the same count; a line still moving glides on
- *   from where it is drawn now;
+ *   from where it is drawn now; a shot that has not left yet stays a shot, on the new route;
  * - a line gone from the step is dropped; a line unchanged (the router hands its final plane over twice) is no change.
  *
  * The newest step always wins: there is no queue. Without motion (reduced motion, or a page that cannot animate) each step replaces the last at
@@ -45,8 +45,17 @@ export interface LineFrame {
 interface Shot { readonly kind: 'shoot'; readonly t0: number; readonly delay: number; readonly fromEnd: boolean; readonly electron: boolean }
 interface Morph { readonly kind: 'morph'; readonly t0: number; readonly from: readonly MotionPoint[]; readonly to: readonly MotionPoint[] }
 
-/** What a step needs to know of the pick: whether to animate, the picked boxes, and where the picked box stands in the routes' space. */
-export interface StepContext { readonly motion: boolean; readonly core: ReadonlySet<string>; readonly origin: MotionPoint | null }
+/**
+ * What a step needs to know of the pick: whether to animate, the picked boxes, where the picked box stands in the routes' space, and how many
+ * lines the whole plane holds (the router's last step routes that many): the electron cap goes by the plane, not by the step in hand, so an early
+ * small step of a large plane carries no more electrons than its last step will.
+ */
+export interface StepContext { readonly motion: boolean; readonly core: ReadonlySet<string>; readonly origin: MotionPoint | null; readonly lines: number }
+
+/** The hairline fills half at the first step, then half of what is left at each step, and whole at the last (the router names no step count). */
+const HAIR_PER_STEP = 0.5;
+/** How far the hairline stands after step `index` (`last` marks the end): the one rule the scene's and the phone view's hairlines share. */
+export const routeProgressOf = (index: number, last: boolean): number => (last ? 1 : 1 - HAIR_PER_STEP ** (index + 1));
 
 const HALF = 0.5;
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
@@ -93,6 +102,7 @@ export function revealed(pts: readonly MotionPoint[], share: number, fromEnd: bo
 export class RouteMotion {
   private drawn = new Map<string, MotionRoute>();
   private readonly moving = new Map<string, Shot | Morph>();
+  private readonly stills = new WeakMap<MotionRoute, LineFrame>();
 
   /** The routes of the newest step, as drawn once every motion has ended. */
   routes(): ReadonlyMap<string, MotionRoute> { return this.drawn; }
@@ -119,17 +129,22 @@ export class RouteMotion {
     let changed = false;
     const fresh: string[] = [], current = this.frame(now);
     for (const k of [...this.drawn.keys()]) if (!next.has(k)) { this.moving.delete(k); changed = true; }
+    const drawn = new Map(next);
     for (const [k, r] of next) {
       const was = this.drawn.get(k);
       if (!was) { fresh.push(k); continue; }
-      if (samePoints(was.pts, r.pts)) continue;
+      // a line the step leaves as it is keeps its route object, so what is cached by it stays valid
+      if (samePoints(was.pts, r.pts)) { drawn.set(k, was); continue; }
       changed = true;
       if (!ctx.motion) { this.moving.delete(k); continue; }
+      const waiting = this.moving.get(k);
+      // a shot that has not left yet stays a shot, now on the new route: nothing of it has been drawn to glide from
+      if (waiting?.kind === 'shoot' && now < waiting.t0 + waiting.delay) continue;
       const now0 = current.get(k), from = now0?.share != null ? revealed(now0.route.pts, now0.share, now0.fromEnd) : (now0?.route.pts ?? was.pts);
       const n = Math.max(from.length || 1, r.pts.length);
       this.moving.set(k, { kind: 'morph', t0: now, from: padded(from.length ? from : [r.pts[0]!], n), to: padded(r.pts, n) });
     }
-    this.drawn = new Map(next);
+    this.drawn = drawn;
     if (!fresh.length) return changed;
     if (!ctx.motion) { for (const k of fresh) this.moving.delete(k); return true; }
     const nearer = (r: MotionRoute): { d: number; fromEnd: boolean } => {
@@ -139,7 +154,7 @@ export class RouteMotion {
       return d1 < d0 ? { d: d1, fromEnd: true } : { d: d0, fromEnd: false };
     };
     const wave = fresh.map((k) => ({ k, r: next.get(k)!, ...nearer(next.get(k)!) })).sort((p, q) => p.d - q.d || (p.k < q.k ? -1 : p.k > q.k ? 1 : 0));
-    const gap = Math.min(WAVE_GAP_MS, WAVE_MAX_MS / Math.max(wave.length - 1, 1)), capped = next.size > ELECTRON_CAP;
+    const gap = Math.min(WAVE_GAP_MS, WAVE_MAX_MS / Math.max(wave.length - 1, 1)), capped = Math.max(ctx.lines, next.size) > ELECTRON_CAP;
     wave.forEach((w, i) => this.moving.set(w.k, {
       kind: 'shoot', t0: now, delay: i * gap, fromEnd: w.fromEnd, electron: !capped || ctx.core.has(w.r.a) || ctx.core.has(w.r.b),
     }));
@@ -157,7 +172,10 @@ export class RouteMotion {
         const e = easeInOut(clamp01((now - m.t0) / MORPH_MS));
         out.set(k, { route: { a: r.a, b: r.b, pts: m.from.map((p, i) => lerp(p, m.to[i]!, e)) }, motion: 'morph', share: null, fromEnd: false, electron: false, delay: 0 });
       } else {
-        out.set(k, { route: r, motion: null, share: null, fromEnd: false, electron: false, delay: 0 });
+        // one frame object per standing route: a caller that caches by it (the scene's line views) sees the same object while the line stands still
+        let still = this.stills.get(r);
+        if (!still) { still = { route: r, motion: null, share: null, fromEnd: false, electron: false, delay: 0 }; this.stills.set(r, still); }
+        out.set(k, still);
       }
     }
     return out;

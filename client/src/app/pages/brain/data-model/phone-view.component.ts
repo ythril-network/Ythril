@@ -27,12 +27,13 @@ import { PluralPipe } from '../../../core/plural.pipe';
 import { formatCount } from '../../../core/plural-text';
 import { COLUMN_LOOK, columnPlane, drawingBounds, type ColumnPlane, type RoutedPlane } from '../../../core/diagram-layout';
 import { ROUTE_STEPS } from './route-steps-token';
-import { RouteMotion, revealed, tipOf, type MotionPoint, type MotionRoute } from './route-motion';
+import { RouteMotion, revealed, routeProgressOf, tipOf, type LineFrame, type MotionPoint, type MotionRoute } from './route-motion';
 import { prefersNoMotion } from './per-frame';
+import { HelpModeService } from '../../../core/help-mode.service';
 import { rovingIndex } from '../../../shared/roving-focus';
 import { kindId, type SceneNode, type SceneModel } from './er-scene-model';
 import { boxLabelOf } from './categories';
-import { linePairs, longestPieceOf, selectionOfBox, type Selection } from './selection';
+import { joinsOfPlane, linePairs, longestPieceOf, selectionOfBox, type Selection } from './selection';
 import { listOrderOf } from './scene-geometry';
 import { KIND_COLOUR } from './look-defaults';
 
@@ -53,8 +54,13 @@ function columnsOf(ch: string): number {
 /** The text's inset from the card's left edge, and the baselines of the name and the count from its top, px. */
 const TEXT_INSET = 8, NAME_BASELINE = 18, COUNT_BASELINE = 35;
 const HALF = 0.5;
+/** The hairline's progress is written to this many digits (the 3D scene's fine digits). */
+const PROGRESS_DIGITS = 3;
 /** The picker's value of a search hit: this prefix and the hit's index. */
 const HIT_VALUE = 'm';
+
+/** A pair of the shown scene, as the lines' counts and kinds are read from it. */
+type ScenePair = SceneModel['pairs'][number];
 
 interface BoxView {
   readonly index: number;
@@ -140,10 +146,17 @@ function routesOfStep(plane: RoutedPlane): Map<string, MotionRoute> {
     /* the electron that shoots a new line while it is routed (Q-1115, layout B, as in the 3D scene) */
     .pv-electron { fill: var(--accent); }
     .pv-empty, .pv-note { margin: 8px 4px; font-size: 12.5px; color: var(--text-secondary); }
+    /* the routing's hairline under the drawing: 2 px in the accent, as the 3D scene's; the words below it only in help mode */
+    .route-hair { height: 2px; margin: 2px 4px 0; }
+    .route-hair i { display: block; height: 100%; background: var(--accent); transform-origin: left center; transition: transform 500ms ease; }
+    .route-words .pv-note { margin: 4px; }
+    .route-state { color: var(--text-primary); }
+    @media (prefers-reduced-motion: reduce) { .route-hair i { transition: none; } }
     @media (forced-colors: active) {
       .pv-rect, .pv-line { stroke: CanvasText; }
       .pv-box.sel .pv-rect, .pv-mark, .pv-line.focused { stroke: Highlight; }
       .pv-electron { fill: Highlight; }
+      .route-hair i { background: Highlight; }
       /* after the selected box's rule, as in the block above */
       .pv-box:focus-visible .pv-rect { stroke: Highlight; }
     }
@@ -166,7 +179,8 @@ function routesOfStep(plane: RoutedPlane): Map<string, MotionRoute> {
         preserveAspectRatio="xMinYMin meet" (keydown)="onKey($event)">
         <g class="pv-lines" aria-hidden="true">
           @for (l of d.lines; track l.key) {
-            <polyline class="pv-line" [attr.points]="l.points || null" [attr.data-pair]="l.key" [attr.data-motion]="l.motion" [attr.data-link]="l.link" [class.focused]="l.key === selectedLine()" />
+            <!-- the points attribute stays on a line whose shot has not left (empty): a reader of the drawing finds the attribute on every line -->
+            <polyline class="pv-line" [attr.points]="l.points" [attr.data-pair]="l.key" [attr.data-motion]="l.motion" [attr.data-link]="l.link" [class.focused]="l.key === selectedLine()" />
             @if (l.motion !== 'shoot') {
               <text class="pv-lbl" [attr.x]="l.mx" [attr.y]="l.my" [attr.data-link]="l.link" [class.focused]="l.key === selectedLine()">{{ number(l.count) }}</text>
             }
@@ -196,12 +210,24 @@ function routesOfStep(plane: RoutedPlane): Map<string, MotionRoute> {
           </g>
         }
       </svg>
+      <!-- while the pick's lines are still routed (Q-1115, as in the 3D scene): a 2 px hairline that grows with the steps -->
+      @if (routing()) {
+        <div class="route-hair" aria-hidden="true" [attr.data-progress]="progressText()"><i [style.transform]="'scaleX(' + progressText() + ')'"></i></div>
+        @if (helpShown()) {
+          <div class="route-words">
+            <p class="route-state pv-note">{{ 'brain.dataModel.routing' | transloco }}</p>
+            <p class="route-help pv-note">{{ 'brain.dataModel.routingHelp' | transloco }}</p>
+          </div>
+        }
+      }
       @if (d.unrouted) {
         <p class="pv-note pv-unrouted">{{ d.unrouted | plural:'brain.dataModel.phone.unrouted' }}</p>
       }
     } @else {
       <p class="pv-empty">{{ 'brain.dataModel.phone.empty' | transloco }}</p>
     }
+    <!-- the status stays on the page so that a change from routing to routed is read -->
+    <p class="sr-only route-status" role="status">{{ routing() ? ('brain.dataModel.routing' | transloco) : '' }}</p>
     @if (shown().shelf.length) {
       <p class="pv-note pv-shelf">{{ 'brain.dataModel.shelf' | transloco: { count: number(shown().shelf.length) } }}</p>
     }
@@ -229,6 +255,12 @@ export class PhoneViewComponent {
   private readonly routed = signal<RoutedPlane | null>(null);
   /** The clock the lines are drawn at: set when a step is drawn and at each frame while a line moves. */
   private readonly clock = signal(0);
+  /** The steps are still coming: the hairline and the status show (not for a plane that joins nothing). */
+  protected readonly routing = signal(false);
+  protected readonly routeProgress = signal(0);
+  protected readonly progressText = computed(() => this.routeProgress().toFixed(PROGRESS_DIGITS));
+  /** The app's Help switch: the routing's words and help line show only while it is on. */
+  protected readonly helpShown = inject(HelpModeService).openByDefault;
   private routeAbort: AbortController | null = null;
   private raf = 0;
   private readonly say = pageTranslator();
@@ -277,22 +309,37 @@ export class PhoneViewComponent {
     untracked(() => this.startRouting(lay));
   });
 
+  /** The shown scene's pairs by key, once per shown scene (a frame of the motion looks up every line). */
+  private readonly pairByKey = computed(() => new Map(this.shown().pairs.map((p) => [p.key, p] as const)));
+  /** The drawing's viewBox: it follows the plane and the newest step, not the clock, so a frame of the motion does not measure it again. */
+  private readonly bounds = computed(() => {
+    const lay = this.layout(), routed = this.routed();
+    if (!lay) return null;
+    const r = drawingBounds(lay.plane, routed ? routed.paths.values() : [], VIEW_PAD);
+    return { viewBox: `${r.x} ${r.y} ${r.width} ${r.height}`, unrouted: routed?.unrouted.length ?? 0 };
+  });
+  /** What each standing line was last built as, by its frame (the motion hands back one frame object per standing route): built once, not once per frame. */
+  private readonly lineCache = new WeakMap<LineFrame, { readonly pair: ScenePair | undefined; readonly view: LineView }>();
+
   /** The boxes, the routed lines as they stand at the clock, and the viewBox. */
   protected readonly drawing = computed<Drawing | null>(() => {
-    const lay = this.layout();
-    if (!lay) return null;
-    const routed = this.routed(), frames = this.motion.frame(this.clock()), pairByKey = new Map(this.shown().pairs.map((p) => [p.key, p] as const));
-    const r = drawingBounds(lay.plane, routed ? routed.paths.values() : [], VIEW_PAD);
+    const lay = this.layout(), b = this.bounds();
+    if (!lay || !b) return null;
+    const frames = this.motion.frame(this.clock()), pairByKey = this.pairByKey();
     const lines = [...frames].map(([key, fr]) => {
-      const P = fr.route.pts, m = middleOf(P), pair = pairByKey.get(key), share = fr.share;
+      const pair = pairByKey.get(key), hit = this.lineCache.get(fr);
+      if (fr.motion === null && hit && hit.pair === pair) return hit.view;
+      const P = fr.route.pts, m = middleOf(P), share = fr.share;
       const shown = share === null ? P : revealed(P, share, fr.fromEnd);
       const tip = fr.electron && share !== null && share > 0 && share < 1 ? tipOf(P, share, fr.fromEnd) : null;
-      return {
+      const view: LineView = {
         key, points: shown.map((p) => `${p[0]},${p[1]}`).join(' '), link: pair?.link ?? null, count: pair?.count ?? 0, mx: m.x, my: m.y,
         motion: fr.motion, electron: tip ? { x: tip[0]!, y: tip[1]! } : null,
       };
+      if (fr.motion === null) this.lineCache.set(fr, { pair, view });
+      return view;
     });
-    return { viewBox: `${r.x} ${r.y} ${r.width} ${r.height}`, boxes: lay.boxes, lines, unrouted: routed?.unrouted.length ?? 0 };
+    return { viewBox: b.viewBox, boxes: lay.boxes, lines, unrouted: b.unrouted };
   });
 
   /** The box that holds the drawing's one Tab stop: the selected box whenever the plane changes, then wherever the arrows or a focus put it. */
@@ -316,20 +363,28 @@ export class PhoneViewComponent {
     this.motion.clear();
     this.routed.set(null);
     this.clock.set(performance.now());
+    this.routing.set(false);
+    this.routeProgress.set(0);
     if (!lay) return;
-    const ctl = new AbortController(), sel = lay.plane.plane.selected, s = this.selection();
-    const core = new Set(s?.kind === 'pair' ? [s.a, s.b] : [sel.name]);
+    const ctl = new AbortController(), sel = lay.plane.plane.selected, s = this.selection(), pairs = this.pairs();
+    const core = new Set(s?.kind === 'pair' ? [s.a, s.b] : [sel.name]), lines = joinsOfPlane(lay.plane.plane, pairs);
     this.routeAbort = ctl;
-    this.routeSteps(lay.plane, this.pairs(), (plane) => {
+    // a plane that joins nothing has nothing to wait for: no hairline, no status
+    this.routing.set(lines > 0);
+    this.routeSteps(lay.plane, pairs, (plane, index, last) => {
       if (ctl.signal.aborted) return;
       const now = performance.now();
-      this.motion.step(routesOfStep(plane), now, { motion: !this.noMotion, core, origin: [sel.x, sel.y] });
+      this.motion.step(routesOfStep(plane), now, { motion: !this.noMotion, core, origin: [sel.x, sel.y], lines });
       this.routed.set(plane);
       this.clock.set(now);
+      this.routing.set(!last && lines > 0);
+      this.routeProgress.set(routeProgressOf(index, last));
       if (!this.noMotion && this.motion.busy(now)) this.kick();
     }, ctl.signal, { channel: ROUTE_CHANNEL }).catch((e: unknown) => {
+      if (ctl.signal.aborted) return;
       // a routing that failed leaves the lines of its last step drawn; the failure is reported, never swallowed
-      if (!ctl.signal.aborted) (globalThis as { reportError?: (e: unknown) => void }).reportError?.(e);
+      this.routing.set(false);
+      (globalThis as { reportError?: (e: unknown) => void }).reportError?.(e);
     });
   }
 
