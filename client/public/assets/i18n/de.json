@@ -3118,7 +3118,7 @@
   "viewBar.menu.notListed.few": "{{count}} weitere Einträge hier nicht aufgeführt; Alle und Keine wirken auch auf sie",
   "viewBar.menu.notListed.many": "{{count}} weitere Einträge hier nicht aufgeführt; Alle und Keine wirken auch auf sie",
   "viewBar.menu.notListed.other": "{{count}} weitere Einträge hier nicht aufgeführt; Alle und Keine wirken auch auf sie",
-  "brain.dataModel.cameraHelp": "Ziehen dreht die Ansicht beliebig weit; mit der rechten Maustaste oder mit Umschalt ziehen verschiebt sie; das Mausrad fliegt hinein und heraus, Strg und Mausrad zoomen. Tasten: [ und ] drehen, Bild auf und Bild ab neigen, Umschalt und die Pfeiltasten drehen und neigen, Pos1 führt zur ersten Ansicht zurück. Ein Klick auf einen Kasten oder eine Linie holt ihre Nachbarn nach vorn, ebenso Tab zu einem Kasten und dann Enter oder Leertaste; Esc oder ein Klick ins Leere hebt das auf.",
+  "brain.dataModel.cameraHelp": "Ziehen dreht die Ansicht beliebig weit; mit der rechten Maustaste oder mit Umschalt ziehen verschiebt sie; das Mausrad fliegt hinein und heraus; Strg mit dem Mausrad oder die Tasten + und - zoomen. Tasten: [ und ] drehen, Bild auf und Bild ab neigen, Umschalt und die Pfeiltasten drehen und neigen, Pos1 führt zur ersten Ansicht zurück. Ein Klick auf einen Kasten oder eine Linie holt ihre Nachbarn nach vorn, ebenso Tab zu einem Kasten und dann Enter oder Leertaste; Esc oder ein Klick ins Leere hebt das auf.",
   "brain.dataModel.kind.facts": "Erinnerungen",
   "brain.dataModel.linkedRecords": "Verknüpfte Datensätze",
   "brain.dataModel.noProps": "keine Eigenschaften deklariert",
