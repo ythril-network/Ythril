@@ -1,4 +1,4 @@
-import { Component, ElementRef, Injector, afterNextRender, inject, signal, viewChild, OnInit } from '@angular/core';
+import { Component, ElementRef, Injector, afterNextRender, computed, inject, signal, viewChild, OnInit } from '@angular/core';
 import { InstantComponent } from '../../shared/instant.component';
 import { FormsModule } from '@angular/forms';
 import { ConflictRecord } from '../../core/api.types';
@@ -11,11 +11,14 @@ import { ToastService } from '../../core/toast.service';
 import { ConfirmDialogService } from '../../core/confirm-dialog.service';
 import { HscrollTopDirective } from '../../shared/hscroll-top.directive';
 import { ErrorStateComponent } from '../../shared/error-state.component';
+import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { httpErrorReason } from '../../core/http-error';
 import { refusalText } from '../../core/refusal-text';
 import { LiveAnnouncement } from '../../core/live-announcement';
+import { watchMedia } from '../../core/media-query';
 import { FILE_REFUSAL_PREFIX } from './file-listing.store';
 import { PluralText } from '../../core/plural-text.service';
+import { ConflictPaneComponent, type ConflictFailureLine, type MetadataDiffRow } from './conflict-pane.component';
 
 type ResolveAction = 'keep-local' | 'keep-incoming' | 'keep-both' | 'save-to-space';
 
@@ -34,26 +37,43 @@ const ACTION_LABEL_KEYS: Record<ResolveAction, string> = {
   'save-to-space': 'conflicts.action.saveToSpace',
 };
 
-/**
- * What the polite status says of an outcome that has no element of its own: the row only disappears. A move to a space and a copy
- * that was already gone are told by a toast, which is a live region itself, so they have no row here.
- */
-const STATUS_KEYS: Partial<Record<ResolveAction, string>> = {
-  'keep-local': 'conflicts.status.keepLocal',
-  'keep-incoming': 'conflicts.status.keepIncoming',
-  'keep-both': 'conflicts.status.keepBoth',
-};
-
 /** What the polite status says of a resolved METADATA conflict (Q-426): the row only disappears, and what happened to the metadata is told here. */
 const METADATA_STATUS_KEYS: Partial<Record<ResolveAction, string>> = {
   'keep-local': 'conflicts.metadata.status.keepMine',
   'keep-incoming': 'conflicts.metadata.status.keepTheirs',
 };
 
+/** The widest screen the queue and the pane stack on, one above the other: there a chosen row scrolls the pane into view. */
+const PHONE_WIDTH_PX = 760;
+
+/** The copies a row stands for: 1 for a record from before rows stood for several. */
+const copiesOf = (c: ConflictRecord): number => c.copies ?? 1;
+
 @Component({
   selector: 'app-conflicts',
   standalone: true,
-  imports: [InstantComponent, RouterLink, FormsModule, PhIconComponent, TranslocoPipe, HscrollTopDirective, ErrorStateComponent],
+  imports: [InstantComponent, RouterLink, FormsModule, PhIconComponent, TranslocoPipe, HscrollTopDirective, ErrorStateComponent,
+    HelpToggleComponent, ConflictPaneComponent],
+  styles: [`
+    .help-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
+    .help-row .alert { flex: 1; margin: 0; }
+    .split { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+    .conflict-queue tbody tr { cursor: pointer; }
+    .conflict-queue tbody tr.chosen td { background: var(--bg-elevated); }
+    .conflict-queue tbody tr.chosen td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+    .path-button { padding: 0; border: 0; background: none; color: var(--text-primary); font-family: var(--font-mono); font-size: 12px;
+      text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+    .unknown { color: var(--text-muted); }
+    .conflict-pane { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-surface); padding: 16px;
+      position: sticky; top: 12px; }
+    .conflict-pane h2 { font-size: 15px; font-weight: 600; margin-bottom: 8px; font-family: var(--font-mono); overflow-wrap: anywhere; }
+    .pane-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--border); margin-top: 14px;
+      padding-top: 12px; }
+    @media (max-width: ${PHONE_WIDTH_PX}px) {
+      .split { grid-template-columns: minmax(0, 1fr); }
+      .conflict-pane { position: static; }
+    }
+  `],
   template: `
     <!-- What a screen reader hears of a resolution: the row just leaves the table. Always in the DOM, because a live region that
          appears together with its text is not announced. -->
@@ -78,8 +98,9 @@ const METADATA_STATUS_KEYS: Partial<Record<ResolveAction, string>> = {
           <p>{{ 'conflicts.empty.body' | transloco }}</p>
       </div>
     } @else {
-      <div class="alert alert-warning" style="margin-bottom:16px;">
-        {{ 'conflicts.unresolvedCount' | transloco: { count: conflicts().length } }}
+      <div class="help-row">
+        <div class="alert alert-warning">{{ 'conflicts.unresolvedCount' | transloco: { count: conflicts().length } }}</div>
+        <app-help-toggle label="conflicts.help.pageLabel">{{ 'conflicts.help.page' | transloco }}</app-help-toggle>
       </div>
       @if (truncated()) {
         <div class="alert alert-info" style="margin-bottom:16px;">
@@ -109,96 +130,77 @@ const METADATA_STATUS_KEYS: Partial<Record<ResolveAction, string>> = {
         </div>
       }
 
-      <div class="table-wrapper" hscrollTop>
-        <table>
-          <thead>
-            <tr>
-              <th style="width:30px"><span class="sr-only">{{ 'conflicts.table.selectColumn' | transloco }}</span></th>
-              <th>{{ 'conflicts.table.space' | transloco }}</th>
-              <th>{{ 'conflicts.table.localFile' | transloco }}</th>
-              <th>{{ 'conflicts.table.incomingFile' | transloco }}</th>
-              <th>{{ 'conflicts.table.fromPeer' | transloco }}</th>
-              <th>{{ 'conflicts.table.detected' | transloco }}</th>
-              <th>{{ 'conflicts.table.action' | transloco }}</th>
-              <th><span class="sr-only">{{ 'conflicts.resolveButton' | transloco }}</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (c of conflicts(); track c.id) {
+      <div class="split">
+        <div class="table-wrapper" hscrollTop>
+          <table class="conflict-queue">
+            <thead>
               <tr>
-                <td>
-                  <input type="checkbox" [checked]="selectedIds().includes(c.id)"
-                         [attr.aria-label]="'conflicts.table.select' | transloco: { path: c.originalPath, peer: peerName(c) }"
-                         (change)="toggleSelect(c.id)"/>
-                </td>
-                <td><span class="badge badge-blue mono">{{ c.spaceId }}</span></td>
-                <td class="mono" style="font-size:12px">{{ c.originalPath }}</td>
-                <td class="mono" style="font-size:12px; color:var(--text-muted)">
-                  @if (c.kind === 'metadata') {
-                    <!-- A metadata conflict has no copy of the file: it is two versions of the file's description, tags and properties, and the choice is between them. -->
-                    <details>
-                      <summary>{{ 'conflicts.metadata.differs' | transloco }}</summary>
-                      <table class="meta-diff" style="margin-top:6px;">
-                        <thead>
-                          <tr>
-                            <th scope="col">{{ 'conflicts.metadata.field' | transloco }}</th>
-                            <th scope="col">{{ 'conflicts.metadata.mine' | transloco }}</th>
-                            <th scope="col">{{ 'conflicts.metadata.theirs' | transloco }}</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          @for (d of diffRows(c); track d.field) {
-                            <tr>
-                              <th scope="row">{{ 'conflicts.metadata.field.' + d.field | transloco }}</th>
-                              <td>{{ d.mine ?? ('conflicts.metadata.notSet' | transloco) }}</td>
-                              <td>{{ d.theirs ?? ('conflicts.metadata.notSet' | transloco) }}</td>
-                            </tr>
-                          }
-                        </tbody>
-                      </table>
-                    </details>
-                  } @else {
-                    {{ c.conflictPath }}
-                  }
-                </td>
-                <td>
-                  <span title="{{ c.peerInstanceId }}" class="mono" style="font-size:12px">
-                    {{ peerName(c) }}
-                  </span>
-                </td>
-                <td style="color:var(--text-muted); white-space:nowrap">
-                  <app-instant [value]="c.detectedAt" variant="datetime"/>
-                </td>
-                <td>
-                  <select [(ngModel)]="conflictActions[c.id]"
-                          [attr.aria-label]="'conflicts.resolveActionAriaLabel' | transloco"
-                          style="width:auto;">
-                    @for (a of actionsFor(c); track a) {
-                      <option [value]="a">{{ actionLabelKey(c, a) | transloco }}</option>
-                    }
-                  </select>
-                  @if (conflictActions[c.id] === 'save-to-space') {
-                    <select [(ngModel)]="conflictTargetSpace[c.id]"
-                            [attr.aria-label]="'conflicts.targetSpaceAriaLabel' | transloco"
-                            style="width:auto; margin-left:4px;">
-                      @for (s of spaces(); track s.id) {
-                        @if (s.id !== c.spaceId) {
-                          <option [value]="s.id">{{ s.label || s.id }}</option>
-                        }
-                      }
-                    </select>
-                  }
-                </td>
-                <td style="white-space:nowrap">
-                  <button class="btn-primary btn btn-sm" (click)="resolve(c)"
-                          [disabled]="resolving() === c.id">
-                    {{ resolving() === c.id ? ('conflicts.resolving' | transloco) : ('conflicts.resolveButton' | transloco) }}
-                  </button>
-                </td>
+                <th scope="col" style="width:30px"><span class="sr-only">{{ 'conflicts.table.selectColumn' | transloco }}</span></th>
+                <th scope="col">{{ 'conflicts.table.network' | transloco }}</th>
+                <th scope="col">{{ 'conflicts.table.space' | transloco }}</th>
+                <th scope="col">{{ 'conflicts.table.file' | transloco }}</th>
+                <th scope="col">{{ 'conflicts.table.fromPeer' | transloco }}</th>
+                <th scope="col">{{ 'conflicts.table.detected' | transloco }}</th>
               </tr>
-            }
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              @for (c of conflicts(); track c.id) {
+                <tr [class.chosen]="c.id === chosen()?.id" [attr.aria-current]="c.id === chosen()?.id ? 'true' : null" (click)="choose(c)">
+                  <td>
+                    <input type="checkbox" [checked]="selectedIds().includes(c.id)"
+                           [attr.aria-label]="'conflicts.table.select' | transloco: { path: c.originalPath, peer: peerName(c) }"
+                           (click)="$event.stopPropagation()" (change)="toggleSelect(c.id)"/>
+                  </td>
+                  <td style="white-space:nowrap">
+                    @if (c.networkLabel) { {{ c.networkLabel }} } @else { <span class="unknown">{{ 'conflicts.network.unknown' | transloco }}</span> }
+                  </td>
+                  <td><span class="badge badge-blue mono">{{ c.spaceId }}</span></td>
+                  <td>
+                    <button type="button" class="path-button" aria-controls="conflict-pane" (click)="$event.stopPropagation(); choose(c)">{{ c.originalPath }}</button>
+                    @if (copiesOf(c) > 1) { <span class="badge badge-gray"> {{ copiesText(c) }}</span> }
+                  </td>
+                  <td>
+                    <span title="{{ c.peerInstanceId }}" class="mono" style="font-size:12px">{{ peerName(c) }}</span>
+                  </td>
+                  <td style="color:var(--text-muted); white-space:nowrap">
+                    <app-instant [value]="c.detectedAt" variant="datetime"/>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        @if (chosen(); as c) {
+          <section #pane id="conflict-pane" class="conflict-pane" aria-labelledby="conflict-pane-title">
+            <h2 #paneTitle id="conflict-pane-title" tabindex="-1">{{ c.originalPath }}
+              @if (copiesOf(c) > 1) { <span class="badge badge-gray"> {{ copiesText(c) }}</span> }</h2>
+            <app-conflict-pane [conflict]="c" [metadataRows]="c.kind === 'metadata' ? diffRows(c) : []" [failures]="failuresOf(c)"/>
+            <div class="pane-actions">
+              <select [(ngModel)]="conflictActions[c.id]"
+                      [attr.aria-label]="'conflicts.resolveActionAriaLabel' | transloco"
+                      style="width:auto;">
+                @for (a of actionsFor(c); track a) {
+                  <option [value]="a">{{ actionLabelKey(c, a) | transloco }}</option>
+                }
+              </select>
+              @if (conflictActions[c.id] === 'save-to-space') {
+                <select [(ngModel)]="conflictTargetSpace[c.id]"
+                        [attr.aria-label]="'conflicts.targetSpaceAriaLabel' | transloco"
+                        style="width:auto;">
+                  @for (s of spaces(); track s.id) {
+                    @if (s.id !== c.spaceId) {
+                      <option [value]="s.id">{{ s.label || s.id }}</option>
+                    }
+                  }
+                </select>
+              }
+              <button class="btn-primary btn btn-sm" (click)="resolve(c)" [disabled]="resolving() === c.id">
+                {{ resolving() === c.id ? ('conflicts.resolving' | transloco) : ('conflicts.resolveButton' | transloco) }}
+              </button>
+            </div>
+          </section>
+        }
       </div>
     }
   `,
@@ -218,6 +220,8 @@ export class ConflictsComponent implements OnInit {
   private host = inject<ElementRef<HTMLElement>>(ElementRef);
   private injector = inject(Injector);
   private emptyTitle = viewChild<ElementRef<HTMLElement>>('emptyTitle');
+  private pane = viewChild<ElementRef<HTMLElement>>('pane');
+  private paneTitle = viewChild<ElementRef<HTMLElement>>('paneTitle');
   /** The polite status: what a screen reader hears of a resolution, whose only trace on screen is a row leaving. */
   protected readonly announcement = new LiveAnnouncement();
 
@@ -231,6 +235,15 @@ export class ConflictsComponent implements OnInit {
   bulkResolving = signal(false);
   selectedIds = signal<string[]>([]);
   spaces = signal<{ id: string; label: string }[]>([]);
+  /** The row the operator chose; null for the first row, which the pane shows until another is chosen. */
+  private readonly chosenId = signal<string | null>(null);
+  /** The row the pane shows: the chosen one while it is listed, else the first. */
+  protected readonly chosen = computed<ConflictRecord | null>(() => {
+    const list = this.conflicts();
+    return list.find(c => c.id === this.chosenId()) ?? list[0] ?? null;
+  });
+  /** Per row, the older copies a resolution could not handle (a `partial` answer, or a bulk `failed` entry): the row stays and says them. */
+  protected readonly failures = signal<Record<string, ConflictFailureLine[]>>({});
 
   conflictActions: Record<string, ResolveAction> = {};
   conflictTargetSpace: Record<string, string> = {};
@@ -239,6 +252,7 @@ export class ConflictsComponent implements OnInit {
   protected readonly rowActions = Object.keys(ACTION_LABEL_KEYS) as ResolveAction[];
   /** A bulk resolution names no target space, so it offers every action but the one that needs one. */
   private readonly bulkActionsOfCopies = this.rowActions.filter(a => a !== 'save-to-space');
+  protected readonly copiesOf = copiesOf;
 
   /**
    * What a METADATA conflict (Q-426) can be resolved with: the two that mean something when there is no copy of the file. The server refuses the other two
@@ -255,6 +269,16 @@ export class ConflictsComponent implements OnInit {
 
   protected actionsFor(c: ConflictRecord): readonly ResolveAction[] {
     return c.kind === 'metadata' ? ConflictsComponent.METADATA_ACTIONS : this.rowActions;
+  }
+
+  /** The older copies a resolution of `c` left open, none when it left none. */
+  protected failuresOf(c: ConflictRecord): readonly ConflictFailureLine[] {
+    return this.failures()[c.id] ?? [];
+  }
+
+  /** "3 copies", in the plural form the reader's language uses for the count. */
+  protected copiesText(c: ConflictRecord): string {
+    return this.plural.text('conflicts.copies', copiesOf(c));
   }
 
   /** The selected conflicts, as records. */
@@ -297,7 +321,7 @@ export class ConflictsComponent implements OnInit {
   }
 
   /** The fields of a metadata conflict whose value differs between the metadata that was displaced (`mine`) and the metadata that stands (`theirs`). */
-  protected diffRows(c: ConflictRecord): Array<{ field: string; mine: string | undefined; theirs: string | undefined }> {
+  protected diffRows(c: ConflictRecord): MetadataDiffRow[] {
     return ConflictsComponent.METADATA_FIELDS
       .map(field => ({ field, mine: ConflictsComponent.shown(c.losing?.[field]), theirs: ConflictsComponent.shown(c.current?.[field]) }))
       .filter(r => r.mine !== r.theirs);
@@ -327,6 +351,19 @@ export class ConflictsComponent implements OnInit {
     this.selectedIds.update(ids =>
       ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]
     );
+  }
+
+  /**
+   * Show `c` in the pane. On a phone the pane stands below the queue, so it is scrolled into view and its heading takes the focus;
+   * beside the queue it is already in view, and the focus stays on the row.
+   */
+  choose(c: ConflictRecord): void {
+    this.chosenId.set(c.id);
+    if (!watchMedia(`(max-width: ${PHONE_WIDTH_PX}px)`).matches) return;
+    afterNextRender(() => {
+      this.pane()?.nativeElement.scrollIntoView?.({ block: 'start' });
+      this.paneTitle()?.nativeElement.focus();
+    }, { injector: this.injector });
   }
 
   /** Public so the error state's Retry can re-run the load. */
@@ -367,14 +404,23 @@ export class ConflictsComponent implements OnInit {
     }
     // Keeping the incoming metadata replaces no file and nothing is lost by it that the row does not hold: no danger confirm.
     if (action === 'keep-incoming' && c.kind !== 'metadata' && !await this.askBeforeReplacing(this.transloco.translate('conflicts.confirm.keepIncoming', { path: c.originalPath }))) return;
+    // Keep local deletes every copy the row stands for; past one, that is files the operator may never have opened, so it is asked and counted.
+    if (action === 'keep-local' && c.kind !== 'metadata' && copiesOf(c) > 1 && !await this.askBeforeDeletingCopies(c)) return;
     this.resolving.set(c.id);
     this.filesApi.resolveConflict(c.id, action, opts).subscribe({
       next: (answer) => {
-        const index = this.conflicts().findIndex(x => x.id === c.id);
-        this.conflicts.update(list => list.filter(x => x.id !== c.id));
-        this.selectedIds.update(ids => ids.filter(x => x !== c.id));
         this.resolving.set(null);
-        this.focusAfterResolve(index);
+        // The newest copy was handled and some older ones were not: the record stays open holding them, so the row stays and says them.
+        if (answer.status === 'partial') {
+          const lines = (answer.olderFailed ?? []).map(f => ({ path: f.path, sentence: this.refusalSentence({ error: f }) }));
+          this.failures.update(all => ({ ...all, [c.id]: lines }));
+          this.conflicts.update(list => list.map(x => x.id === c.id ? { ...x, copies: Math.max(lines.length, 1) } : x));
+          this.chosenId.set(c.id);
+          this.announcement.say(this.plural.text('conflicts.status.partial', lines.length, { path: c.originalPath }));
+          return;
+        }
+        const index = this.conflicts().findIndex(x => x.id === c.id);
+        this.dropRows(new Set([c.id]), index);
         if (answer.resolved === 'nothing-to-place') {
           this.toast.info(this.transloco.translate('conflicts.resolved.gone'));
         } else if (action === 'save-to-space') {
@@ -383,9 +429,12 @@ export class ConflictsComponent implements OnInit {
             // The page sends no rename, so the server places the copy under its own conflict-copy name, not the original's.
             space: target?.label || opts.targetSpaceId, path: c.conflictPath,
           }));
+        } else if (c.kind === 'metadata') {
+          const key = METADATA_STATUS_KEYS[action];
+          if (key) this.announcement.say(this.transloco.translate(key, { path: c.originalPath }));
         } else {
-          const key = c.kind === 'metadata' ? METADATA_STATUS_KEYS[action] : STATUS_KEYS[action];
-          if (key) this.announcement.say(this.transloco.translate(key, { path: c.originalPath, copy: c.conflictPath }));
+          const said = this.copyStatus(action, c);
+          if (said) this.announcement.say(said);
         }
       },
       // A refusal says why and stays: it tells the operator what to do, and a toast that expires takes that with it. The record
@@ -398,6 +447,34 @@ export class ConflictsComponent implements OnInit {
   }
 
   /**
+   * What the polite status says of a resolved copy conflict, whose only trace on screen is a row leaving, or null for an outcome a
+   * toast tells (a move, a copy already gone). Counted: a row stands for all its copies (Q-83). Each base is written out literally,
+   * so the plural gate can check its forms in every language.
+   */
+  private copyStatus(action: ResolveAction, c: ConflictRecord): string | null {
+    const params = { path: c.originalPath, copy: c.conflictPath };
+    switch (action) {
+      case 'keep-local': return this.plural.text('conflicts.status.keepLocal', copiesOf(c), params);
+      case 'keep-incoming': return this.plural.text('conflicts.status.keepIncoming', copiesOf(c), params);
+      case 'keep-both': return this.plural.text('conflicts.status.keepBoth', copiesOf(c), params);
+      default: return null;
+    }
+  }
+
+  /**
+   * Take resolved rows off the queue, with their selection and their failures, and move the pane and the focus to the row that took
+   * the place of the first of them.
+   */
+  private dropRows(gone: ReadonlySet<string>, firstGone: number): void {
+    this.conflicts.update(list => list.filter(x => !gone.has(x.id)));
+    this.selectedIds.update(ids => ids.filter(x => !gone.has(x)));
+    this.failures.update(all => Object.fromEntries(Object.entries(all).filter(([id]) => !gone.has(id))));
+    const left = this.conflicts();
+    if (firstGone >= 0 && gone.has(this.chosenId() ?? '')) this.chosenId.set(left[Math.min(firstGone, left.length - 1)]?.id ?? null);
+    this.focusAfterResolve(firstGone);
+  }
+
+  /**
    * The ask before a resolution REPLACES the local file with the other copy, which nothing brings back: a danger confirm, like a
    * delete. One place, so the single and the bulk resolution cannot ask it differently.
    */
@@ -406,6 +483,16 @@ export class ConflictsComponent implements OnInit {
       title: this.transloco.translate('conflicts.confirm.keepIncomingTitle'),
       message,
       confirmLabel: this.transloco.translate(ACTION_LABEL_KEYS['keep-incoming']),
+      danger: true,
+    });
+  }
+
+  /** The ask before Keep local deletes the copies of a row that stands for several, counting the files it deletes. */
+  private askBeforeDeletingCopies(c: ConflictRecord): Promise<boolean> {
+    return this.confirmDialog.confirm({
+      title: this.transloco.translate('conflicts.confirm.keepLocalTitle'),
+      message: this.plural.text('conflicts.confirm.keepLocalCopies', copiesOf(c), { path: c.originalPath }),
+      confirmLabel: this.transloco.translate(ACTION_LABEL_KEYS['keep-local']),
       danger: true,
     });
   }
@@ -426,13 +513,13 @@ export class ConflictsComponent implements OnInit {
   }
 
   /**
-   * Once the list without the resolved row is drawn: the first control of the row that took its place (the last row when the
+   * Once the list without the resolved row is drawn: the first control of the queue row that took its place (the last row when the
    * resolved one was last), else the empty-state heading. The row that held the focus is gone, and a keyboard user would be
-   * left on the page body.
+   * left on the page body. Only the queue's own rows are counted: the pane holds tables of its own.
    */
   private focusAfterResolve(index: number): void {
     afterNextRender(() => {
-      const rows = Array.from(this.host.nativeElement.querySelectorAll<HTMLElement>('tbody tr'));
+      const rows = Array.from(this.host.nativeElement.querySelectorAll<HTMLElement>('table.conflict-queue > tbody > tr'));
       const control = rows[Math.min(Math.max(index, 0), rows.length - 1)]?.querySelector<HTMLElement>('input, select, button');
       (control ?? this.emptyTitle()?.nativeElement)?.focus();
     }, { injector: this.injector });
@@ -457,18 +544,25 @@ export class ConflictsComponent implements OnInit {
     this.bulkResolving.set(true);
     this.filesApi.bulkResolveConflicts(ids, action).subscribe({
       next: (r) => {
-        // One line per failed record, written BEFORE the list drops the resolved ones: a failed item names its record by path
-        // (the answer's own, else the conflict's), because an operator knows files and never a uuid.
-        const details = r.failed.map(f => {
-          const path = f.path ?? this.conflicts().find(c => c.id === f.id)?.originalPath ?? f.id;
-          return `${path}: ${this.refusalSentence({ error: f })}`;
-        }).join('\n');
-        const resolvedSet = new Set(ids.filter(id => !r.failed.some(f => f.id === id)));
+        // One line per failure, written BEFORE the list drops the resolved ones: a failure names its file by path (the answer's own,
+        // which is an older copy's for a copy the act could not handle, else the conflict's), because an operator knows files and never a uuid.
+        const failed = r.failed.map(f => ({
+          id: f.id,
+          path: f.path ?? this.conflicts().find(c => c.id === f.id)?.originalPath ?? f.id,
+          sentence: this.refusalSentence({ error: f }),
+        }));
+        const details = failed.map(f => `${f.path}: ${f.sentence}`).join('\n');
+        const failedIds = new Set(failed.map(f => f.id));
+        // A row with a failure stays, and its pane lists each failed path.
+        this.failures.update(all => {
+          const next = { ...all };
+          for (const id of failedIds) next[id] = failed.filter(f => f.id === id).map(({ path, sentence }) => ({ path, sentence }));
+          return next;
+        });
+        const resolvedSet = new Set(ids.filter(id => !failedIds.has(id)));
         const firstGone = this.conflicts().findIndex(x => resolvedSet.has(x.id));
-        this.conflicts.update(list => list.filter(x => !resolvedSet.has(x.id)));
-        this.selectedIds.update(sel => sel.filter(x => !resolvedSet.has(x)));
         this.bulkResolving.set(false);
-        this.focusAfterResolve(firstGone);
+        this.dropRows(resolvedSet, firstGone);
         if (r.resolved > 0) this.announcement.say(this.plural.text('conflicts.status.bulkResolved', r.resolved, { action: label }));
         if (r.failed.length > 0) {
           const summary = this.transloco.translate('conflicts.error.bulkResolveFailedSummary', {

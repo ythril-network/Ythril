@@ -123,6 +123,14 @@
      stopped following the theme. Same 30% mix as its siblings. */
   --error-border:   color-mix(in srgb, var(--error)   30%, transparent);
 
+  /* ── Line diff (the Conflicts pane) ───────────────────────────────── */
+  /* A removed and an added line: the state colours' own tint behind, and text a step lighter than the state colour so it
+     reads on that tint. Tokens and not literals in the pane, so a line diff anywhere else draws the same pair. */
+  --diff-removed-bg: var(--error-bg);
+  --diff-removed-fg: #ffa198;
+  --diff-added-bg:   var(--success-bg);
+  --diff-added-fg:   #7ee787;
+
   /* ── Status badge pairs (dark-mode) ──────────────────────────────── */
   --status-success-bg: color-mix(in srgb, var(--success) 12%, transparent);
   --status-success-fg: var(--success);

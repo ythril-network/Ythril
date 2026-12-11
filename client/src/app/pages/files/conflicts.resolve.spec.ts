@@ -65,6 +65,8 @@ function mount(opts: {
       provideRouter([]),
       { provide: FilesApi, useValue: {
         listConflicts: () => of({ conflicts: list }),
+        // The pane (layout B, bundle-423) asks for the chosen row's record, and the first row is chosen on load.
+        getConflict: (id: string) => of(list.find(c => c.id === id)),
         resolveConflict: (...args: unknown[]) => { calls.resolve.push(args); return (opts.resolveConflict ?? (() => of({ status: 'resolved' })))(...args); },
         bulkResolveConflicts: (...args: unknown[]) => { calls.bulk.push(args); return (opts.bulkResolveConflicts ?? (() => of({ resolved: list.length, failed: [] })))(...args); },
       } },
@@ -238,7 +240,8 @@ describe('the Conflicts table is labelled', () => {
     it(`${lang}: the action that moves a copy to another space is called a move`, () => {
       const words = locale(lang);
       const m = mount({ lang, conflicts: 1 });
-      const option = m.el.querySelector('tbody option[value="save-to-space"]') as HTMLOptionElement;
+      // Layout B (bundle-423): the action select stands in the pane beside the queue, for the chosen row.
+      const option = m.el.querySelector('#conflict-pane option[value="save-to-space"]') as HTMLOptionElement;
       expect(option.textContent!.trim()).toBe(words['conflicts.action.saveToSpace']);
       const move: Record<string, RegExp> = { en: /^Move to space/, de: /verschieb|übertrag/i, pl: /przenie|przesu/i };
       expect(words['conflicts.action.saveToSpace']).toMatch(move[lang]!);
@@ -401,7 +404,8 @@ describe('after a resolve the focus moves on, and the outcome is announced (A3)'
         await m.c.resolve(m.list[0]);
         await vi.waitFor(() => {
           m.fixture.detectChanges();
-          expect(statusText(m.el), `${lang} ${action}`).toContain(fixedWords(words[`conflicts.status.${key}`]!));
+          // A plural base since bundle-423 (U3): a row stands for its copies, and this one for one.
+          expect(statusText(m.el), `${lang} ${action}`).toContain(fixedWords(words[`conflicts.status.${key}.${new Intl.PluralRules(lang).select(1)}`]!));
         }, { timeout: 1500 });
         expect(statusText(m.el)).toContain('docs/report-1.txt');
         expect(statusText(m.el), 'an operator reads the words, not the code').not.toContain(action);
