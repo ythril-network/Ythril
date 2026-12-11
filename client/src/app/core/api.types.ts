@@ -966,8 +966,8 @@ export interface ConflictRecord {
 /** A copy a row stands for besides the newest. */
 export interface ConflictOlderCopy { path: string; detectedAt: string; size?: number; sha256?: string }
 
-/** What the server read of one side of a copy conflict; size, hash and time are absent for a file that does not exist. */
-export interface ConflictFileFacts { exists: boolean; size?: number; sha256?: string; modifiedAt?: string }
+/** What the server read of one side of a copy conflict; size, hash and time are `null` where it does not know them (a file that does not exist, or no size recorded). */
+export interface ConflictFileFacts { exists: boolean; size: number | null; sha256: string | null; modifiedAt: string | null }
 
 /** An older copy a resolve could not handle: it stays on the record, and the answer is `partial`. */
 export interface ConflictOlderFailure { path: string; error: string; code?: string; status?: number }
