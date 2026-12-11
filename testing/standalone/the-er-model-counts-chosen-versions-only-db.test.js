@@ -78,4 +78,8 @@ describe('the ER model counts chosen versions only', { skip }, () => {
     assert.deepEqual({ [TYPE]: types[TYPE], [FORK_ONLY_TYPE]: types[FORK_ONLY_TYPE] }, { [TYPE]: 2, [FORK_ONLY_TYPE]: undefined },
       `the model counted the fork rows: ${JSON.stringify(types)} (expected ${TYPE} 2 and no ${FORK_ONLY_TYPE})`);
   });
+
+  it('counts the space\'s entities without their unchosen versions, as it counts its edges', () => {
+    assert.equal(model.totals.entities, 2, `the total counted the fork rows: ${model.totals.entities} (expected 2)`);
+  });
 });
