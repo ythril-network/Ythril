@@ -74,12 +74,13 @@ export function wheeled(c: Camera, e: { deltaY: number; deltaMode: number; ctrlK
  * character typed, so another layout zooms wherever it puts these characters.
  */
 export function keyed(c: Camera, key: string, shift: boolean, floor?: number): Camera | null {
-  const zoomBy = ZOOM_KEYS[key];
-  if (zoomBy !== undefined) return limited({ ...c, zoom: c.zoom * zoomBy }, floor);
+  // own keys only: `constructor` and `toString` are inherited from the table's prototype, and a function would make the zoom NaN
+  if (Object.hasOwn(ZOOM_KEYS, key)) return limited({ ...c, zoom: c.zoom * ZOOM_KEYS[key]! }, floor);
   const s = KEY_STEP_DEGREES;
   const steps: Record<string, [number, number]> = { ']': [s, 0], '[': [-s, 0], PageUp: [0, s], PageDown: [0, -s] };
   const arrows: Record<string, [number, number]> = { ArrowRight: [s, 0], ArrowLeft: [-s, 0], ArrowDown: [0, s], ArrowUp: [0, -s] };
-  const d = steps[key] ?? (shift ? arrows[key] : undefined);
+  const own = (table: Record<string, [number, number]>): [number, number] | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
+  const d = own(steps) ?? (shift ? own(arrows) : undefined);
   return d ? { ...c, turn: c.turn + d[0], tilt: c.tilt + d[1] } : null;
 }
 
