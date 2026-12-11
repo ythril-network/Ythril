@@ -26,15 +26,21 @@ import {
   DIST, cloudOf, drawScene, labelScaleAt, listOrderOf, openingViewCache, perspectiveScale, placeScene, ribbonFrame, type Camera, type DrawnBox, type DrawnLine, type FaceName, type Viewport,
 } from './scene-geometry';
 import { between, eased, fitCamera, keyed, limited, orbited, panned, towards, wheeled } from './camera';
-import { coreIdsOf, drawRoute, focusOf, routeMiddle, sameSelection, selectionOfBox, type Focus, type Selection } from './selection';
+import {
+  coreIdsOf, drawRoute, focusOf, linePairs, routeMiddle, routesOfPlane, sameSelection, selectionOfBox, type Focus, type Route, type Selection,
+} from './selection';
 import {
   BOX_W, DRAG_THRESHOLD, FIT_MS, FOCUS_MS, HOME_MS, KIND_COLOUR, LOOK, OPEN_MS, OTHER_LINE_SHARE, OUTSIDE_BOX_SHARE, ZOOM_MIN,
 } from './look-defaults';
 import { SCENE_3D_STYLES } from './scene-3d.styles';
-import { oncePerFrame } from './per-frame';
-import { clearDataModelMarks, markSelectionSettled } from './data-model-marks';
+import { oncePerFrame, prefersNoMotion } from './per-frame';
+import { clearDataModelMarks, markRouteStep, markSelectionSettled } from './data-model-marks';
 import { isTextField } from '../../../core/text-field';
 import { rovingIndex } from '../../../shared/roving-focus';
+import { HelpModeService } from '../../../core/help-mode.service';
+import type { RoutedPlane } from '../../../core/diagram-layout';
+import { ROUTE_STEPS } from './route-steps-token';
+import { RouteMotion, revealShares, tipOf } from './route-motion';
 
 /** The arrows that move between the boxes, by the axis `rovingIndex` reads them on: Right and Down to the next box, Left and Up to the previous. */
 const BOX_ARROWS: Readonly<Record<string, 'horizontal' | 'vertical'>> = { ArrowRight: 'horizontal', ArrowLeft: 'horizontal', ArrowDown: 'vertical', ArrowUp: 'vertical' };
@@ -75,16 +81,10 @@ const perspectiveText = (v: number): string => v.toFixed(PERSPECTIVE_DIGITS);
 const matrixText = (v: number): string => v.toFixed(MATRIX_DIGITS);
 /** Whether two angles, in degrees, are the same up to whole turns. */
 const sameAngle = (a: number, b: number): boolean => { const d = Math.abs(a - b) % FULL_TURN; return Math.min(d, FULL_TURN - d) < TINY_AXIS; };
-const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
-
-/**
- * Whether every move should jump: the reader asks for reduced motion, or the page cannot animate or cannot tell (no `matchMedia` or no
- * `requestAnimationFrame`), which is then no motion rather than a move that never ends.
- */
-function prefersNoMotion(): boolean {
-  const w = globalThis as { matchMedia?: (q: string) => { matches: boolean }; requestAnimationFrame?: unknown };
-  return typeof w.matchMedia !== 'function' || typeof w.requestAnimationFrame !== 'function' || w.matchMedia(REDUCED_MOTION).matches;
-}
+/** The scene's own routing channel: the phone view routes on its own, so neither ends the other's routing (route-steps.ts). */
+const ROUTE_CHANNEL = 'data-model-scene';
+/** The hairline fills half at the first step, then half of what is left at each step, and whole at the last (the router names no step count). */
+const HAIR_PER_STEP = 0.5;
 
 /** The world's transform: the camera as one CSS transform (to the view centre and pan, zoom on x and y, the flight, tilt, turn). */
 function cameraTransform(c: Camera, size: Viewport): string {
@@ -106,6 +106,12 @@ interface LineView {
   readonly route: string | null;
   readonly op: number;
   readonly labelTransform: string;
+  /** A routed line's motion while a step is played (Q-1115): `shoot` (new) or `morph` (changed); null when it stands still. */
+  readonly motion: 'shoot' | 'morph' | null;
+  /** When the shot leaves after its step was drawn, ms. */
+  readonly delay: number;
+  /** The electron at the shot's tip, as its transform; null when none flies on this line. */
+  readonly electron: string | null;
 }
 
 interface CameraMove { readonly from: Camera; readonly to: Camera; readonly t0: number; readonly ms: number; readonly thenOpen: boolean }
@@ -180,6 +186,7 @@ interface BoxMove { readonly from: ReadonlyMap<string, Vec3>; readonly to: Reado
                [attr.data-pair]="v.line.key" [attr.data-a]="v.line.a" [attr.data-b]="v.line.b" [attr.data-link]="v.line.link ?? null" [attr.data-count]="v.line.count"
                [attr.data-x1]="fineText(v.x1)" [attr.data-y1]="fineText(v.y1)" [attr.data-x2]="fineText(v.x2)" [attr.data-y2]="fineText(v.y2)" [attr.data-z1]="fineText(v.z1)" [attr.data-z2]="fineText(v.z2)"
                [attr.data-hidden]="v.hidden ? '1' : '0'" [attr.data-route]="v.route ? '1' : null" [attr.data-pts]="v.route"
+               [attr.data-motion]="v.motion" [attr.data-delay]="v.motion === 'shoot' ? v.delay : null"
                [style.display]="v.hidden ? 'none' : null" [style.width.px]="v.ribbon?.width ?? null" [style.left.px]="v.ribbon ? -v.ribbon.width / 2 : null"
                [style.transform]="v.ribbon?.transform ?? null" [style.opacity]="v.route ? null : fineText(v.op)"
                (pointerenter)="hoverPair.set(v.line.key)" (pointerleave)="hoverPair.set(null)" (click)="onLineClick(v.line, $event)">
@@ -187,12 +194,24 @@ interface BoxMove { readonly from: ReadonlyMap<string, Vec3>; readonly to: Reado
               <!-- the opacity sits on each piece: on the route's holder it would flatten the pieces into its own plane -->
               <div class="seg" [style.width.px]="s.width" [style.left.px]="-s.width / 2" [style.transform]="s.transform" [style.opacity]="fineText(v.op)"></div>
             }
+            @if (v.electron) { <div class="electron" [attr.data-pair]="v.line.key" [style.transform]="v.electron"></div> }
           </div>
           <div class="lbl" aria-hidden="true" [class.hover]="hoverPair() === v.line.key" [class.focused]="isFocusedLine(v.line)"
                [attr.data-pair]="v.line.key" [attr.data-link]="v.line.link ?? null" [attr.data-mx]="fineText(v.mx)" [attr.data-my]="fineText(v.my)"
-               [style.display]="v.hidden ? 'none' : null" [style.opacity]="fineText(v.op)" [style.transform]="v.labelTransform">{{ v.line.count }}</div>
+               [style.display]="v.hidden || v.motion === 'shoot' ? 'none' : null" [style.opacity]="fineText(v.op)" [style.transform]="v.labelTransform">{{ v.line.count }}</div>
         }
       </div>
+      <!-- while the pick's lines are still routed (Q-1115): a hairline that grows with the steps; the status stays on the page so a change is read -->
+      @if (routing()) {
+        <div class="route-hair" aria-hidden="true" [attr.data-progress]="fineText(routeProgress())"><i [style.transform]="'scaleX(' + fineText(routeProgress()) + ')'"></i></div>
+        @if (helpShown()) {
+          <div class="route-words">
+            <p class="route-state">{{ 'brain.dataModel.routing' | transloco }}</p>
+            <p class="route-help">{{ 'brain.dataModel.routingHelp' | transloco }}</p>
+          </div>
+        }
+      }
+      <p class="sr-only route-status" role="status">{{ routing() ? ('brain.dataModel.routing' | transloco) : '' }}</p>
       @if (shelf().length) {
         <div class="shelf">
           <button type="button" class="shelf-toggle" [attr.aria-expanded]="shelfOpen()" aria-controls="dm-shelf" (click)="shelfOpen.set(!shelfOpen())">
@@ -271,6 +290,25 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private readonly focus = signal<Focus | null>(null);
   /** The selection's routes are drawn once its boxes have arrived; while they move the lines are straight. */
   private readonly routesOn = signal(false);
+  /** The host the plane's lines are routed through, step by step (`routeInSteps`, Q-1114; a spec gives its own). */
+  private readonly routeSteps = inject(ROUTE_STEPS);
+  /** The app's Help switch: the routing's words and help line show only while it is on. */
+  protected readonly helpShown = inject(HelpModeService).openByDefault;
+  /** The lines of the steps drawn so far, and how each moves to the newest step (layout B). */
+  private readonly motion = new RouteMotion();
+  /** The clock the lines are drawn at: set when a step is drawn and at each frame while a line moves. */
+  private readonly lineClock = signal(0);
+  /** A line is moving, so the frame loop keeps running for it. */
+  private linesMoving = false;
+  /** The newest step of the pick's routing, kept until the boxes have landed; its index, and whether it is the last. */
+  private latestStep: { readonly routes: ReadonlyMap<string, Route>; readonly index: number } | null = null;
+  /** The index of the step last drawn, so each step drawn writes one route-step mark. */
+  private drawnStep = -1;
+  /** Ends the routing of the selection now routed: a new pick, Escape, or the scene going away. */
+  private routeAbort: AbortController | null = null;
+  /** The steps are still coming: the hairline and the status show. */
+  protected readonly routing = signal(false);
+  protected readonly routeProgress = signal(0);
   protected readonly hoverPair = signal<string | null>(null);
 
   /** The drawn boxes in the tab's list order (design 9.2): the plain arrow keys move between them in this order. */
@@ -301,7 +339,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private preZoom: number | null = null;
   /** The zoom the last Zoom to fit needed (see `zoomFloor`). */
   private fitZoom = ZOOM_MIN;
-  /** A new selection whose boxes have not landed yet: set by `apply`, taken by `arrived`, which alone writes the settled mark. */
+  /** A new selection not yet drawn: set by `apply`, taken by `drawStep` (boxes landed and a step there), which alone writes the settled mark. */
   private pickPending = false;
 
   /**
@@ -337,6 +375,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.routeAbort?.abort();
     if (this.raf) cancelAnimationFrame(this.raf);
     this.measureFrame.cancel();
     this.dragFrame.cancel();
@@ -404,17 +443,67 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.kick();
   }
 
-  /**
-   * The boxes stand where the move put them: a selection's routes are drawn, and a pick that has not yet landed is marked settled for the bench
-   * (data-model-marks.ts). The boxes also land after a switch toggle or a resize brings the standing selection forward again; that is no pick,
-   * so only the first landing after `apply` marks (review-1061 finding 3).
-   */
+  /** The boxes stand where the move put them: the newest routing step is drawn, if one is there yet (`drawStep`). */
   private arrived(): void {
     if (!this.focus()) return;
     this.routesOn.set(true);
-    if (!this.pickPending) return;
-    this.pickPending = false;
-    markSelectionSettled();
+    this.drawStep();
+  }
+
+  // ---- the routing (Q-1115)
+
+  /**
+   * Route a focus's plane in steps. A new pick (`fresh`) starts on an empty plane; a resize under the standing selection keeps the lines drawn, so
+   * they glide to the new plane's routes. The previous routing is aborted first, and a step that still reaches this call after its abort is
+   * dropped here, whatever the host does: a slow old pick never draws on the new pick's plane.
+   */
+  private startRouting(f: Focus, fresh: boolean): void {
+    this.routeAbort?.abort();
+    const ctl = new AbortController(), scene = this.shown();
+    this.routeAbort = ctl;
+    if (fresh) this.motion.clear();
+    this.latestStep = null;
+    this.drawnStep = -1;
+    this.routing.set(true);
+    this.routeProgress.set(0);
+    const onStep = (plane: RoutedPlane, index: number, last: boolean): void => {
+      if (ctl.signal.aborted) return;
+      this.latestStep = { routes: routesOfPlane(scene, f.plan, plane), index };
+      this.routing.set(!last);
+      this.routeProgress.set(last ? 1 : 1 - HAIR_PER_STEP ** (index + 1));
+      if (this.routesOn()) this.drawStep();
+    };
+    this.routeSteps(f.plan, linePairs(scene), onStep, ctl.signal, { channel: ROUTE_CHANNEL }).catch((e: unknown) => {
+      if (ctl.signal.aborted) return;
+      // a routing that failed leaves the lines of its last step drawn (or straight); the failure is reported, never swallowed
+      this.routing.set(false);
+      (globalThis as { reportError?: (e: unknown) => void }).reportError?.(e);
+    });
+  }
+
+  /** The selection is left: its routing ends and its lines go. */
+  private stopRouting(): void {
+    this.routeAbort?.abort();
+    this.routeAbort = null;
+    this.motion.clear();
+    this.latestStep = null;
+    this.routing.set(false);
+  }
+
+  /**
+   * Draw the newest step once the boxes have landed: new lines shoot, changed lines glide, gone lines drop (route-motion.ts). The first step drawn
+   * for a new pick marks it settled for the bench (data-model-marks.ts), at the first moment both its boxes and a step are there; a switch toggle
+   * or a resize that brings the standing selection forward again is no pick and writes no settled mark (review-1061 finding 3).
+   */
+  private drawStep(): void {
+    const s = this.latestStep, f = this.focus();
+    if (!s || !f) return;
+    const now = performance.now(), picked = [...f.core][0];
+    this.motion.step(s.routes, now, { motion: !this.noMotion, core: f.core, origin: (picked !== undefined ? f.plan.positions.get(picked) : undefined) ?? null });
+    this.lineClock.set(now);
+    if (s.index !== this.drawnStep) { this.drawnStep = s.index; markRouteStep(); }
+    if (this.pickPending) { this.pickPending = false; markSelectionSettled(); }
+    if (!this.noMotion && this.motion.busy(now)) { this.linesMoving = true; this.kick(); }
   }
 
   private kick(): void { if (!this.raf) this.raf = requestAnimationFrame(() => this.frame()); }
@@ -436,6 +525,12 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
         this.moved.set(new Map([...to].map(([id, p]) => [id, lerp3(b.from.get(id) ?? p, p, k)] as const)));
         busy = true;
       }
+    }
+    if (this.linesMoving) {
+      this.lineClock.set(now);
+      this.motion.prune(now);
+      this.linesMoving = this.motion.busy(now);
+      busy ||= this.linesMoving;
     }
     if (busy) this.kick();
   }
@@ -480,21 +575,26 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     if (sel && sel.kind !== 'pair') this.rover.set(coreIdsOf(sel)[0] ?? null);
     if (sel) {
       if (!prev) this.preZoom = this.cam().zoom;
-      this.bringForward(sel, true);
+      this.bringForward(sel, true, true);
       return;
     }
     const left = this.focus();
+    this.stopRouting();
     this.focus.set(null);
     this.moveBoxes(null, FOCUS_MS);
     if (left && this.preZoom !== null && Math.abs(this.cam().zoom - left.camera.zoom) < TINY_AXIS) this.animateTo({ ...this.cam(), zoom: this.preZoom }, FOCUS_MS);
     this.preZoom = null;
   }
 
-  /** The selection's neighbourhood on the focus plane for the scene's size: its boxes move there, and the camera faces it when `face` says so. */
-  private bringForward(sel: Selection, face: boolean): void {
+  /**
+   * The selection's neighbourhood on the focus plane for the scene's size: its boxes move there, its lines are routed in steps, and the camera
+   * faces it when `face` says so. A new pick (`fresh`) starts its lines afresh; the same selection brought forward again keeps them to glide on.
+   */
+  private bringForward(sel: Selection, face: boolean, fresh = false): void {
     const f = focusOf(this.shown(), this.home(), sel, this.size());
     this.focus.set(f);
     this.routesOn.set(false);
+    this.startRouting(f, fresh);
     this.moveBoxes(f.plan.positions, FOCUS_MS);
     if (face) this.animateTo(f.camera, FOCUS_MS);
   }
@@ -654,10 +754,20 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     return `translate3d(${posText(x)}px, ${posText(y)}px, ${posText(z)}px) rotateY(${fineText(-c.turn)}deg) rotateX(${fineText(c.tilt)}deg) scale3d(${k}, ${k}, ${k})`;
   }
 
-  /** A flat ribbon from a to b in the world, turned about its own axis toward the viewer. */
-  private ribbon(a: Vec3, b: Vec3): Ribbon {
-    const { width, ex, ey, ez, at } = ribbonFrame(a, b, this.cam()), g = matrixText;
-    return { width, transform: `matrix3d(${g(ex[0])}, ${g(ex[1])}, ${g(ex[2])}, 0, ${g(ey[0])}, ${g(ey[1])}, ${g(ey[2])}, 0, ${g(ez[0])}, ${g(ez[1])}, ${g(ez[2])}, 0, ${posText(at[0])}, ${posText(at[1])}, ${posText(at[2])}, 1)` };
+  /**
+   * A flat ribbon from a to b in the world, turned about its own axis toward the viewer. While a shot reveals it, only `shown` of it is drawn,
+   * from a (or from b, `fromEnd`): the ribbon keeps its whole length and the share is a scale in its transform, so the reveal moves no layout.
+   */
+  private ribbon(a: Vec3, b: Vec3, shown = 1, fromEnd = false): Ribbon {
+    const { width, ex, ey, ez, at } = ribbonFrame(a, b, this.cam()), g = matrixText, k = Math.max(0, Math.min(1, shown));
+    const c = k === 1 ? at : fromEnd ? lerp3(b, a, k * HALF) : lerp3(a, b, k * HALF);
+    return { width, transform: `matrix3d(${g(ex[0] * k)}, ${g(ex[1] * k)}, ${g(ex[2] * k)}, 0, ${g(ey[0])}, ${g(ey[1])}, ${g(ey[2])}, 0, ${g(ez[0])}, ${g(ez[1])}, ${g(ez[2])}, 0, ${posText(c[0])}, ${posText(c[1])}, ${posText(c[2])}, 1)` };
+  }
+
+  /** The electron at a point of the world, facing the viewer as a box does. */
+  private electronAt(p: Vec3): string {
+    const c = this.cam();
+    return `translate3d(${posText(p[0])}px, ${posText(p[1])}px, ${posText(p[2])}px) rotateY(${fineText(-c.turn)}deg) rotateX(${fineText(c.tilt)}deg)`;
   }
 
   /** A count label in the world at its point, facing the viewer, drawn at its line's label scale. */
@@ -668,23 +778,27 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
 
   private viewLines(): LineView[] {
     const { boxes, lines } = this.drawn(), byId = new Map(boxes.map((b) => [b.node.id, b]));
-    const f = this.focus(), routes = this.routesOn() && f ? f.routes : null, cam = this.cam(), size = this.size();
+    const f = this.focus(), frames = this.routesOn() && f ? this.motion.frame(this.lineClock()) : null, cam = this.cam(), size = this.size();
+    const still = { motion: null, delay: 0, electron: null } as const;
     return lines.map((l) => {
       const op = f && !f.core.has(l.a) && !f.core.has(l.b) ? l.op * OTHER_LINE_SHARE : l.op;
-      const route = routes?.get(l.key), A = byId.get(l.a), B = byId.get(l.b);
-      if (route && A && B) {
-        const r = drawRoute(route, A, B, cam, size);
-        if (!r) return { line: l, hidden: true, ribbon: null, segs: [], x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, mx: l.mx, my: l.my, z1: l.z1, z2: l.z2, route: null, op, labelTransform: '' };
+      const fr = frames?.get(l.key), A = byId.get(l.a), B = byId.get(l.b);
+      if (fr && A && B) {
+        const r = drawRoute(fr.route as Route, A, B, cam, size);
+        if (!r) return { line: l, hidden: true, ribbon: null, segs: [], x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, mx: l.mx, my: l.my, z1: l.z1, z2: l.z2, route: null, op, labelTransform: '', ...still };
         const n = r.screen.length, mid = routeMiddle(r), q = (v: number): number => Number(v.toFixed(ROUTE_DIGITS));
+        const shares = fr.share === null ? null : revealShares(r.pts, fr.share, fr.fromEnd);
+        const flying = fr.electron && fr.share !== null && fr.share > 0 && fr.share < 1;
         return {
-          line: l, hidden: false, ribbon: null, segs: r.pts.slice(1).map((p, i) => this.ribbon(r.pts[i]!, p)),
+          line: l, hidden: false, ribbon: null, segs: r.pts.slice(1).map((p, i) => this.ribbon(r.pts[i]!, p, shares?.[i] ?? 1, fr.fromEnd)),
           x1: r.screen[0]![0], y1: r.screen[0]![1], x2: r.screen[n - 1]![0], y2: r.screen[n - 1]![1], mx: mid.x, my: mid.y, z1: r.z[0]!, z2: r.z[n - 1]!,
           route: JSON.stringify(r.screen.map(([x, y]) => [q(x), q(y)])), op, labelTransform: this.labelAt(mid.p, mid.z),
+          motion: fr.motion, delay: fr.delay, electron: flying ? this.electronAt(tipOf(r.pts, fr.share!, fr.fromEnd) as Vec3) : null,
         };
       }
       return {
         line: l, hidden: l.hidden, ribbon: this.ribbon(l.e1, l.e2), segs: [], x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, mx: l.mx, my: l.my, z1: l.z1, z2: l.z2,
-        route: null, op, labelTransform: this.labelAt(midpoint(l.e1, l.e2), (l.z1 + l.z2) * HALF),
+        route: null, op, labelTransform: this.labelAt(midpoint(l.e1, l.e2), (l.z1 + l.z2) * HALF), ...still,
       };
     });
   }

@@ -5,16 +5,16 @@
  *
  * ## What it answers
  *
- * `focusOf`: for a selection, where every box goes, the camera that faces it at the plane's zoom, the boxes it brings forward, and each routed
- * line as points in the volume (each end run on to its box's centre line, so the drawing can cut it where the box is drawn). `drawRoute`: those
- * points as the camera sees them, cut at the two drawn boxes.
+ * `focusOf`: for a selection, where every box goes, the camera that faces it at the plane's zoom and the boxes it brings forward; the plane is
+ * routed in steps off the page's thread (Q-1115). `routesOfPlane`: a step's routed lines as points in the volume (each end run on to its box's
+ * centre line, so the drawing can cut it where the box is drawn). `drawRoute`: those points as the camera sees them, cut at the two drawn boxes.
  *
  * ## What it prevents
  *
  * A selection that draws its own plane: the scene and the specs read the one engine, so the plane drawn is the plane the engine's specs prove.
  * The phone view reads the same engine's one-sided plane (`columnPlane`) and the same router.
  */
-import { focusPlane, rotateToScene, routeFocusPlane, type FocusPlan, type PlaneBox, type RoutePoint } from '../../../core/diagram-layout';
+import { focusPlane, rotateToScene, type FocusPlan, type PlaneBox, type RoutedPlane, type RoutePoint } from '../../../core/diagram-layout';
 import { HALF, midpoint, type Vec3 } from './vec3';
 import { BOX_W, LOOK } from './look-defaults';
 import { kindId, kindOfId, type KindKey, type SceneModel, type SceneNode } from './er-scene-model';
@@ -41,6 +41,7 @@ export interface Focus {
   /** The selected boxes, and those with their neighbours. */
   readonly core: ReadonlySet<string>;
   readonly near: ReadonlySet<string>;
+  /** Empty: the plane is routed in steps off the page's thread (`routeInSteps`), and each step becomes routes through `routesOfPlane` (Q-1115). */
   readonly routes: ReadonlyMap<string, Route>;
 }
 
@@ -87,7 +88,7 @@ export function sameSelection(a: Selection | null, b: Selection | null): boolean
   return b.kind === 'pair' && a.key === b.key;
 }
 
-/** The focus of a selection, from every box's home. */
+/** The focus of a selection, from every box's home: its plane and camera, not yet routed (the caller routes `plan` in steps). */
 export function focusOf(scene: SceneModel, home: ReadonlyMap<string, Vec3>, selection: Selection, view: Viewport): Focus {
   const cloud = cloudOf(scene), pairs = linePairs(scene), ids = coreIdsOf(selection);
   const plan = focusPlane({
@@ -97,7 +98,7 @@ export function focusOf(scene: SceneModel, home: ReadonlyMap<string, Vec3>, sele
   });
   const core = new Set(ids);
   return {
-    plan, core, near: new Set([...core, ...plan.neighbours]), routes: routesOf(scene, plan, pairs),
+    plan, core, near: new Set([...core, ...plan.neighbours]), routes: new Map(),
     camera: { turn: plan.camera.turn, tilt: plan.camera.tilt, zoom: plan.zoom, px: 0, py: 0, ...NOT_FLOWN },
   };
 }
@@ -106,9 +107,12 @@ export function focusOf(scene: SceneModel, home: ReadonlyMap<string, Vec3>, sele
 const offBox = (p: RoutePoint, b: PlaneBox): number =>
   Math.hypot(Math.max(0, Math.abs(p.x - b.x) - b.w * HALF), Math.max(0, Math.abs(p.y - b.y) - b.h * HALF));
 
-/** Each routed line of a plan as points in the volume, its first point at the pair's `a`; each end run on to its box's centre line. */
-function routesOf(scene: SceneModel, plan: FocusPlan, pairs: readonly (readonly [string, string])[]): Map<string, Route> {
-  const routed = routeFocusPlane(plan, pairs), { origin, z } = plan.plane;
+/**
+ * Each line a routing step of `plan` routed, as points in the volume, its first point at the pair's `a`; each end run on to its box's centre line.
+ * The one place a step becomes the scene's routes (Q-1115): every step the host hands over, and the last, which is the plane `routeFocusPlane` routes.
+ */
+export function routesOfPlane(scene: SceneModel, plan: FocusPlan, routed: RoutedPlane): Map<string, Route> {
+  const { origin, z } = plan.plane;
   const boxes = new Map<string, PlaneBox>((plan.plane.selected ? [plan.plane.selected, ...plan.plane.boxes] : plan.plane.boxes).map((b) => [b.name, b]));
   const toScene = (x: number, y: number): Vec3 => rotateToScene([origin[0] + x, origin[1] + y, z], plan.camera.turn, plan.camera.tilt);
   // a port on a left or right face is met by a level piece: the end runs on to the box's centre column; a top or bottom port to its centre row

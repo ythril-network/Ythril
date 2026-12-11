@@ -24,6 +24,7 @@ import { listOrderOf } from './scene-geometry';
 import { recordKindOfBox } from './categories';
 import { PhoneViewComponent } from './phone-view.component';
 import { yflowsErModel } from './er-model.fixture';
+import { routeStepsProvider, syncRouteSteps } from './route-steps-harness';
 
 const WORDS: Record<string, string> = {
   'brain.dataModel.phone.picker': 'Type',
@@ -50,7 +51,7 @@ const er = (entityTypes: ErModel['entityTypes'], relationships: [string, string]
 interface Mounted { fixture: ComponentFixture<PhoneViewComponent>; el: HTMLElement; picks: Selection[]; leaves: number[] }
 
 function mount(scene: SceneModel, selection: Selection | null = null, marked: ReadonlySet<string> = new Set(), current: string | null = null): Mounted {
-  TestBed.configureTestingModule({ imports: [PhoneViewComponent, getTranslocoModule({ translation: { en: WORDS } })] });
+  TestBed.configureTestingModule({ imports: [PhoneViewComponent, getTranslocoModule({ translation: { en: WORDS } })], providers: [routeStepsProvider(syncRouteSteps)] });
   const fixture = TestBed.createComponent(PhoneViewComponent);
   fixture.componentRef.setInput('shown', scene);
   fixture.componentRef.setInput('selection', selection);

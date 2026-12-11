@@ -1,0 +1,165 @@
+/**
+ * How a pick's lines move from one routing step to the next (Q-1115, layout B as the owner green-lit it), for the 3D scene and the phone view
+ * alike. The router hands over its steps one by one (`routeInSteps`, Q-1114); each is diffed with the lines drawn:
+ *
+ * - a line new in the step shoots: it is revealed from its end nearer the picked box, behind an electron, the lines leaving in order of that
+ *   distance, {@link WAVE_GAP_MS} apart and the whole wave within {@link WAVE_MAX_MS}, each shot {@link SHOT_MS} long. Above
+ *   {@link ELECTRON_CAP} lines only the picked box's own lines carry an electron; the rest are revealed plainly;
+ * - a line whose points changed morphs to its new path in {@link MORPH_MS}, its points padded to the same count; a line still moving glides on
+ *   from where it is drawn now;
+ * - a line gone from the step is dropped; a line unchanged (the router hands its final plane over twice) is no change.
+ *
+ * The newest step always wins: there is no queue. Without motion (reduced motion, or a page that cannot animate) each step replaces the last at
+ * once. Time is the caller's clock: `frame(now)` says where every line is drawn at `now`, and the caller's own frame loop asks it while `busy`.
+ *
+ * ## What it prevents
+ *
+ * The scene and the phone view each deciding what a step changes: a final plane handed over twice that shoots every line again, a slow old shot
+ * that keeps playing under a newer step, or one view with electrons above the cap.
+ */
+
+/** A point in the caller's space: [x, y] on the phone, [x, y, z] in the scene's volume. */
+export type MotionPoint = readonly number[];
+/** A line as the step routes it: its two boxes and its points, the first at `a`. */
+export interface MotionRoute { readonly a: string; readonly b: string; readonly pts: readonly MotionPoint[] }
+
+/** Layout B's timing (mockup-1115, layout-b.html): one shot, the gap between two shots, the longest wave, and a morph, ms. */
+export const SHOT_MS = 350, WAVE_GAP_MS = 15, WAVE_MAX_MS = 600, MORPH_MS = 250;
+/** Above this many lines in a step, only the picked box's own lines carry an electron (the mockup critique's finding at 90 lines). */
+export const ELECTRON_CAP = 40;
+
+/** How a line stands at a moment: its route (a morph's in-between path), and while it shoots, the share of it revealed so far. */
+export interface LineFrame {
+  readonly route: MotionRoute;
+  readonly motion: 'shoot' | 'morph' | null;
+  /** The share of the line revealed, 0 to 1, while it shoots; null when it is drawn whole. */
+  readonly share: number | null;
+  /** The shot runs from the line's last point toward its first (its `b` end is the one nearer the picked box). */
+  readonly fromEnd: boolean;
+  /** An electron rides the tip of the shot. */
+  readonly electron: boolean;
+  /** When the shot leaves after the step was drawn, ms. */
+  readonly delay: number;
+}
+
+interface Shot { readonly kind: 'shoot'; readonly t0: number; readonly delay: number; readonly fromEnd: boolean; readonly electron: boolean }
+interface Morph { readonly kind: 'morph'; readonly t0: number; readonly from: readonly MotionPoint[]; readonly to: readonly MotionPoint[] }
+
+/** What a step needs to know of the pick: whether to animate, the picked boxes, and where the picked box stands in the routes' space. */
+export interface StepContext { readonly motion: boolean; readonly core: ReadonlySet<string>; readonly origin: MotionPoint | null }
+
+const HALF = 0.5;
+const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
+/** Ease in and out, as the mockup's morph. */
+const easeInOut = (u: number): number => (u < HALF ? 2 * u * u : 1 - ((-2 * u + 2) ** 2) / 2);
+const distance = (p: MotionPoint, q: MotionPoint): number => Math.hypot(...p.map((v, i) => v - (q[i] ?? 0)));
+const samePoints = (p: readonly MotionPoint[], q: readonly MotionPoint[]): boolean =>
+  p.length === q.length && p.every((a, i) => a.length === q[i]!.length && a.every((v, k) => v === q[i]![k]));
+const lerp = (p: MotionPoint, q: MotionPoint, k: number): MotionPoint => p.map((v, i) => v + ((q[i] ?? v) - v) * k);
+/** A point list padded to `n` points by repeating its last one. */
+const padded = (pts: readonly MotionPoint[], n: number): MotionPoint[] => [...pts, ...Array.from({ length: Math.max(0, n - pts.length) }, () => pts[pts.length - 1]!)];
+
+/** Each piece's share revealed when `share` of the polyline's length is, from its start or (`fromEnd`) from its end. */
+export function revealShares(pts: readonly MotionPoint[], share: number, fromEnd: boolean): number[] {
+  const lens = pts.slice(1).map((p, i) => distance(pts[i]!, p)), total = lens.reduce((s, l) => s + l, 0);
+  let left = clamp01(share) * total;
+  const order = fromEnd ? [...lens.keys()].reverse() : [...lens.keys()], out = lens.map(() => 0);
+  for (const i of order) {
+    const l = lens[i]!;
+    out[i] = l > 0 ? clamp01(left / l) : left > 0 ? 1 : 0;
+    left = Math.max(0, left - l);
+  }
+  return out;
+}
+
+/** The tip of a shot: the point `share` of the way along the polyline, from its start or (`fromEnd`) from its end. */
+export function tipOf(pts: readonly MotionPoint[], share: number, fromEnd: boolean): MotionPoint {
+  const r = revealed(pts, share, fromEnd);
+  if (!r.length) return fromEnd ? pts[pts.length - 1]! : pts[0]!;
+  return fromEnd ? r[0]! : r[r.length - 1]!;
+}
+
+/** The part of a polyline revealed: its points from the shot's start up to the tip, in the line's own order; none before the shot leaves. */
+export function revealed(pts: readonly MotionPoint[], share: number, fromEnd: boolean): MotionPoint[] {
+  const shares = revealShares(pts, share, fromEnd), out: MotionPoint[] = [];
+  if (!fromEnd) {
+    for (let i = 0; i < shares.length && shares[i]! > 0; i++) { if (!out.length) out.push(pts[i]!); out.push(lerp(pts[i]!, pts[i + 1]!, shares[i]!)); }
+    return out;
+  }
+  for (let i = shares.length - 1; i >= 0 && shares[i]! > 0; i--) { if (!out.length) out.unshift(pts[i + 1]!); out.unshift(lerp(pts[i + 1]!, pts[i]!, shares[i]!)); }
+  return out;
+}
+
+export class RouteMotion {
+  private drawn = new Map<string, MotionRoute>();
+  private readonly moving = new Map<string, Shot | Morph>();
+
+  /** The routes of the newest step, as drawn once every motion has ended. */
+  routes(): ReadonlyMap<string, MotionRoute> { return this.drawn; }
+
+  /** Whether a line is still moving at `now` (a shot not yet ended, a morph not yet arrived). */
+  busy(now: number): boolean {
+    for (const [, m] of this.moving) if (now < m.t0 + (m.kind === 'shoot' ? m.delay + SHOT_MS : MORPH_MS)) return true;
+    return false;
+  }
+
+  /** Forget every line: a new pick starts on an empty plane. */
+  clear(): void { this.drawn = new Map(); this.moving.clear(); }
+
+  /** Drop the motions that have ended by `now`, so a settled line costs nothing. */
+  prune(now: number): void {
+    for (const [k, m] of [...this.moving]) if (now >= m.t0 + (m.kind === 'shoot' ? m.delay + SHOT_MS : MORPH_MS)) this.moving.delete(k);
+  }
+
+  /**
+   * Take a step at `now`: new lines shoot in a wave, changed lines morph from where they are drawn now, gone lines are dropped, unchanged lines
+   * stay as they are. Answers whether anything changed.
+   */
+  step(next: ReadonlyMap<string, MotionRoute>, now: number, ctx: StepContext): boolean {
+    let changed = false;
+    const fresh: string[] = [], current = this.frame(now);
+    for (const k of [...this.drawn.keys()]) if (!next.has(k)) { this.moving.delete(k); changed = true; }
+    for (const [k, r] of next) {
+      const was = this.drawn.get(k);
+      if (!was) { fresh.push(k); continue; }
+      if (samePoints(was.pts, r.pts)) continue;
+      changed = true;
+      if (!ctx.motion) { this.moving.delete(k); continue; }
+      const now0 = current.get(k), from = now0?.share != null ? revealed(now0.route.pts, now0.share, now0.fromEnd) : (now0?.route.pts ?? was.pts);
+      const n = Math.max(from.length || 1, r.pts.length);
+      this.moving.set(k, { kind: 'morph', t0: now, from: padded(from.length ? from : [r.pts[0]!], n), to: padded(r.pts, n) });
+    }
+    this.drawn = new Map(next);
+    if (!fresh.length) return changed;
+    if (!ctx.motion) { for (const k of fresh) this.moving.delete(k); return true; }
+    const nearer = (r: MotionRoute): { d: number; fromEnd: boolean } => {
+      const o = ctx.origin, first = r.pts[0]!, last = r.pts[r.pts.length - 1]!;
+      if (!o) return { d: 0, fromEnd: false };
+      const d0 = distance(first, o), d1 = distance(last, o);
+      return d1 < d0 ? { d: d1, fromEnd: true } : { d: d0, fromEnd: false };
+    };
+    const wave = fresh.map((k) => ({ k, r: next.get(k)!, ...nearer(next.get(k)!) })).sort((p, q) => p.d - q.d || (p.k < q.k ? -1 : p.k > q.k ? 1 : 0));
+    const gap = Math.min(WAVE_GAP_MS, WAVE_MAX_MS / Math.max(wave.length - 1, 1)), capped = next.size > ELECTRON_CAP;
+    wave.forEach((w, i) => this.moving.set(w.k, {
+      kind: 'shoot', t0: now, delay: i * gap, fromEnd: w.fromEnd, electron: !capped || ctx.core.has(w.r.a) || ctx.core.has(w.r.b),
+    }));
+    return true;
+  }
+
+  /** Where every line of the newest step is drawn at `now`. */
+  frame(now: number): Map<string, LineFrame> {
+    const out = new Map<string, LineFrame>();
+    for (const [k, r] of this.drawn) {
+      const m = this.moving.get(k);
+      if (m?.kind === 'shoot' && now < m.t0 + m.delay + SHOT_MS) {
+        out.set(k, { route: r, motion: 'shoot', share: clamp01((now - m.t0 - m.delay) / SHOT_MS), fromEnd: m.fromEnd, electron: m.electron, delay: m.delay });
+      } else if (m?.kind === 'morph' && now < m.t0 + MORPH_MS) {
+        const e = easeInOut(clamp01((now - m.t0) / MORPH_MS));
+        out.set(k, { route: { a: r.a, b: r.b, pts: m.from.map((p, i) => lerp(p, m.to[i]!, e)) }, motion: 'morph', share: null, fromEnd: false, electron: false, delay: 0 });
+      } else {
+        out.set(k, { route: r, motion: null, share: null, fromEnd: false, electron: false, delay: 0 });
+      }
+    }
+    return out;
+  }
+}

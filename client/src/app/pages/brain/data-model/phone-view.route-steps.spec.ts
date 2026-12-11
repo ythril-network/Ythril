@@ -17,11 +17,13 @@ import type { Selection } from './selection';
 const undo: (() => void)[] = [];
 const PICK = 'Phase';
 const SETTLE_MS = 1500, FRAME_MS = 16, SHOT_MS = 350;
+/** The plural forms a box's name is read with, so the boxes' labels need no language file. */
+const WORDS = { 'brain.dataModel.records.one': '{{name}}, {{count}} record', 'brain.dataModel.records.other': '{{name}}, {{count}} records' };
 
 function mount(reduced: boolean, selection: Selection = { kind: 'type', id: PICK }) {
   undo.push(stubMotion(reduced));
   const held = heldRouteSteps();
-  TestBed.configureTestingModule({ imports: [PhoneViewComponent, getTranslocoModule()], providers: [routeStepsProvider(held.host)] });
+  TestBed.configureTestingModule({ imports: [PhoneViewComponent, getTranslocoModule({ translation: { en: WORDS } })], providers: [routeStepsProvider(held.host)] });
   const fixture = TestBed.createComponent(PhoneViewComponent);
   fixture.componentRef.setInput('shown', sceneModelOf(yflowsErModel()));
   fixture.componentRef.setInput('selection', selection);
