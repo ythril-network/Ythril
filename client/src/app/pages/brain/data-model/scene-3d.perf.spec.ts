@@ -126,8 +126,9 @@ describe('a pick\'s routing is paced for the page (Q-1115, speed round)', () => 
   });
 
   it('a press restyles nothing: the grab cursor is the scene\'s only while a drag moves, never a state rule on the scene (a 120-type pick restyled the whole scene before its click)', () => {
-    // a state rule (:active, :hover, :focus) on the scene changes an inherited property on the root of every box and line at each press
-    const stateRules = SCENE_3D_STYLES.replace(/\s+/g, ' ').match(/\.scene:[a-z-]+[^{]*\{/g) ?? [];
+    // a pointer state rule (:active, :hover) on the scene changes an inherited property on the root of every box and line at each press; the
+    // keyboard's :focus-visible outline is the scene's own and does not change at a press
+    const stateRules = SCENE_3D_STYLES.replace(/\s+/g, ' ').match(/\.scene:(active|hover)[^{]*\{/g) ?? [];
     expect(stateRules, 'a state rule on the scene restyles every box and line at a press').toEqual([]);
     const { fixture, el } = mount(), scene = el.querySelector<HTMLElement>('.scene')!;
     const at = { clientX: 200, clientY: 200, button: 0, buttons: 1, bubbles: true };
