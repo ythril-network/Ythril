@@ -34,7 +34,7 @@ const INCOMING = 'the incoming bytes, a little longer than the local ones';
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const T0 = '2026-09-01T00:00:00.000Z';
 
-let acts, fa, router, getTool, none;
+let acts, fa, router, getTool, none, MAX_LEGACY_HASH_BYTES;
 
 const rightsOn = (areas) => ({ instanceAdmin: false, createSpaces: false, floor: null, perSpace: { [S]: { ...none, ...areas } } });
 const QUEUE_ONLY = () => rightsOn({ dataQuality: 'read' });
@@ -63,6 +63,7 @@ describe('a conflict\'s file facts need the files right (real MongoDB)', { skip 
   before(async () => {
     acts = await openFileActDoors({ suite: 'filefact', space: S });
     fa = await import('../../server/dist/sync/file-agreement.js');
+    ({ MAX_LEGACY_HASH_BYTES } = await import('../../server/dist/review/conflict-acts.js'));
     ({ conflictsRouter: router } = await import('../../server/dist/api/conflicts.js'));
     ({ get_conflictTool: getTool } = await import('../../server/dist/mcp/tools/conflicts.js'));
     const { SPACE_AREAS } = await import('../../server/dist/config/rights-shape.js');
@@ -82,6 +83,20 @@ describe('a conflict\'s file facts need the files right (real MongoDB)', { skip 
   });
 
   for (const door of ['REST', 'MCP']) {
+    it(`${door}: an older copy's size and sha256 are answered with the files right, and left out for a token that holds only the queue`, async () => {
+      const SECOND = 'a second incoming copy';
+      await acts.files.writeFile(S, 'doc.conflict-peer2.txt', SECOND);
+      await fa.recordFileConflict(S, 'doc.txt', 'doc.conflict-peer2.txt', PEER, { size: Buffer.byteLength(SECOND), sha256: sha(SECOND) });
+      const older = async (rights) => (await getVia(door, id, rights)).olderCopies?.[0];
+      const queueOnly = await older(QUEUE_ONLY());
+      assert.deepEqual(queueOnly, { path: 'doc.conflict-peer.txt', detectedAt: queueOnly?.detectedAt },
+        'a token without files: read was told an older copy\'s size or hash');
+      assert.equal(typeof queueOnly?.detectedAt, 'string', 'an older copy has no detection time');
+      const withFiles = await older(WITH_FILES());
+      assert.deepEqual({ path: withFiles?.path, size: withFiles?.size, sha256: withFiles?.sha256 },
+        { path: 'doc.conflict-peer.txt', size: Buffer.byteLength(INCOMING), sha256: sha(INCOMING) }, 'a token with files: read was not told an older copy\'s size and hash');
+    });
+
     it(`${door}: answers original and incoming with the files right, and neither to a token that holds only the queue`, async () => {
       const withFiles = await getVia(door, id, WITH_FILES());
       assert.deepEqual({ original: shape(withFiles.original), incoming: shape(withFiles.incoming) }, {
@@ -98,6 +113,28 @@ describe('a conflict\'s file facts need the files right (real MongoDB)', { skip 
       const body = await getVia(door, id, WITH_FILES());
       assert.deepEqual({ original: body.original?.exists, incoming: body.incoming?.exists }, { original: false, incoming: true },
         'a gone original was not said to be gone beside the copy that stands');
+    });
+
+    it(`${door}: a record written before copies carried their facts is answered with its size and sha256, and the read leaves the stored record unchanged`, async () => {
+      const LEGACY = 'bytes of a copy recorded before its facts were kept';
+      await acts.files.writeFile(S, 'legacy.conflict-peer.txt', LEGACY);
+      await fa.recordFileConflict(S, 'legacy.txt', 'legacy.conflict-peer.txt', PEER, {});
+      const legacyId = (await acts.door.coll(S, 'conflicts').findOne({ conflictPath: 'legacy.conflict-peer.txt' }))._id;
+      const before = await acts.door.coll(S, 'conflicts').findOne({ _id: legacyId });
+      const body = await getVia(door, legacyId, WITH_FILES());
+      assert.deepEqual({ size: body.incoming.size, sha256: body.incoming.sha256 }, { size: Buffer.byteLength(LEGACY), sha256: sha(LEGACY) }, 'the read did not hash the legacy copy');
+      assert.deepEqual(await acts.door.coll(S, 'conflicts').findOne({ _id: legacyId }), before, 'a read wrote the copy\'s facts back onto the record');
+    });
+
+    it(`${door}: a legacy copy larger than the hashing bound is answered with no size and no sha256`, async () => {
+      assert.equal(typeof MAX_LEGACY_HASH_BYTES, 'number', 'conflict-acts does not export MAX_LEGACY_HASH_BYTES (the largest legacy copy a read hashes)');
+      await acts.files.writeFile(S, 'big.conflict-peer.txt', 'x');
+      fs.truncateSync(path.join(acts.rootOf(S), 'big.conflict-peer.txt'), MAX_LEGACY_HASH_BYTES + 1);
+      await fa.recordFileConflict(S, 'big.txt', 'big.conflict-peer.txt', PEER, {});
+      const bigId = (await acts.door.coll(S, 'conflicts').findOne({ conflictPath: 'big.conflict-peer.txt' }))._id;
+      const body = await getVia(door, bigId, WITH_FILES());
+      assert.deepEqual({ exists: body.incoming.exists, size: body.incoming.size, sha256: body.incoming.sha256 },
+        { exists: true, size: null, sha256: null }, 'a copy over the bound was hashed on a read');
     });
   }
 });

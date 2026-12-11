@@ -19,7 +19,7 @@ import type { ConflictDoc } from '../config/types.js';
 import type { ConflictCopy } from '../config/types-conflicts.js';
 import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { MAX_OLDER_COPIES } from '../sync/file-agreement.js';
+import { MAX_OLDER_COPIES, NEWEST_COPY } from '../sync/file-agreement.js';
 
 /** An older copy a resolution could not handle: its path, what went wrong, and whether what failed was its deletion. */
 export interface OlderCopyFailure { path: string; err: unknown; deleting: boolean }
@@ -51,7 +51,7 @@ export async function handleOlderCopies(
 /** The copies a stored row names, newest first, as one array inside a pipeline: its newest (when it has one) and its older copies. */
 const ALL_COPIES = {
   $concatArrays: [
-    { $cond: [{ $ifNull: ['$conflictPath', false] }, [{ path: '$conflictPath', detectedAt: '$detectedAt', size: '$size', sha256: '$sha256' }], []] },
+    { $cond: [{ $ifNull: ['$conflictPath', false] }, [NEWEST_COPY], []] },
     { $ifNull: ['$olderCopies', []] },
   ],
 };
