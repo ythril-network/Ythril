@@ -1,0 +1,223 @@
+/**
+ * The stepped router off the page's thread (Q-1114): `routeInSteps` runs `routeFocusPlaneSteps` in a module Web Worker (`route.worker.ts`) and
+ * hands each step to `onStep` as it arrives; where no worker can start, the same steps run on the page's thread, a turn of the page between two.
+ *
+ * What it prevents: a slow step of an old pick drawn on the new pick's plane. A newer pick aborts the older request; a step the old worker had
+ * already posted, or posts anyway, must reach no one (the forgettable case: "an aborted request calls onStep no more"). Also: a host whose final
+ * step differs from `routeFocusPlane` (each plane would draw differently off the page's thread), and a page frozen for a whole routing where a
+ * browser refuses workers.
+ *
+ * The workers here are stand-ins for the browser's: the loopback one runs the real handler (`runRouteRequest`) and passes every message through a
+ * real `structuredClone`, as postMessage does; the others fail the ways a browser's can (cannot be made, fails to load, keeps posting).
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as engine from './index';
+import { focusPlane, type FocusPlan, type FocusSelection } from './focus-plane';
+import { placeTypes3d } from './placement-3d';
+import { routeFocusPlane, type RoutedPlane } from './focus-plane-routes';
+import { YFLOWS_MODEL, type DiagramModelFixture } from './yflows-model.fixture';
+
+type Pairs = DiagramModelFixture['pairs'];
+type OnStep = (plane: RoutedPlane, index: number, last: boolean) => void;
+/** The modules under test, read off the engine's index: before Q-1114 they do not exist, and each case says so. */
+interface RouteStepsModule {
+  routeInSteps(plan: FocusPlan, pairs: Pairs, onStep: OnStep, signal?: AbortSignal, options?: { stepCalls?: number }): Promise<RoutedPlane>;
+  endSpareRouteWorker(): void;
+  runRouteRequest(request: unknown, post: (message: { kind: string }) => void): void;
+  ROUTE_SPARE_IDLE_MS: number;
+}
+function host(): RouteStepsModule {
+  const m = engine as unknown as Partial<RouteStepsModule>;
+  expect(typeof m.routeInSteps, 'the engine exports no routeInSteps').toBe('function');
+  expect(typeof m.runRouteRequest, 'the engine exports no runRouteRequest (route.worker.ts)').toBe('function');
+  return m as RouteStepsModule;
+}
+
+/** orthogonal-router.spec.ts's card width and view. */
+const CARD = 208, VIEW = { width: 1280, height: 720 };
+/** A step bound small enough that a y-flows plane yields several steps. */
+const FEW_CALLS = 2000;
+
+/** Every y-flows plane the router specs route: each type, and each pair of two types. */
+function yflowsPlanes(): Array<{ key: string; plan: FocusPlan }> {
+  const P = placeTypes3d(YFLOWS_MODEL, { cardWidth: CARD });
+  const homes = new Map(YFLOWS_MODEL.names.map((n, i) => [n, P[i]] as const)), heights = new Map(YFLOWS_MODEL.names.map((n, i) => [n, YFLOWS_MODEL.heights[i]] as const));
+  const sels: Array<[string, FocusSelection]> = YFLOWS_MODEL.names.map((n) => [n, { kind: 'type', name: n }]);
+  for (const [a, b] of YFLOWS_MODEL.pairs) if (a !== b) sels.push([`${a} / ${b}`, { kind: 'pair', a, b }]);
+  return sels.map(([key, selection]) => ({ key, plan: focusPlane({ homes, heights, pairs: YFLOWS_MODEL.pairs, selection, view: VIEW, cardWidth: CARD }) }));
+}
+const PLANES = yflowsPlanes();
+/** The plane of the most joined type: the most lines, so the most steps. */
+const BUSY = PLANES[0];
+
+/** A browser's module worker running the real handler: each message both ways goes through structuredClone, and arrives as its own task. */
+class LoopbackWorker {
+  static made: LoopbackWorker[] = [];
+  static posted: Array<{ kind: string }> = [];
+  terminated = false;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  constructor() { LoopbackWorker.made.push(this); }
+  postMessage(request: unknown): void {
+    const copy = structuredClone(request);
+    setTimeout(() => this.handle(copy), 0);
+  }
+  protected handle(request: unknown): void {
+    if (this.terminated) return;
+    host().runRouteRequest(request, (m) => {
+      LoopbackWorker.posted.push(m);
+      const data = structuredClone(m);
+      setTimeout(() => { if (!this.terminated) this.onmessage?.({ data }); }, 0);
+    });
+  }
+  terminate(): void { this.terminated = true; }
+}
+
+/** A worker whose module has not run yet when it is posted to: what it is sent waits in its queue until its handler exists. */
+class LateWorker extends LoopbackWorker {
+  static loadMs = 20;
+  private inbox: unknown[] | null = [];
+  constructor() {
+    super();
+    setTimeout(() => { const queued = this.inbox ?? []; this.inbox = null; for (const r of queued) this.handle(r); }, LateWorker.loadMs);
+  }
+  override postMessage(request: unknown): void {
+    if (this.inbox) this.inbox.push(structuredClone(request));
+    else super.postMessage(request);
+  }
+}
+
+/** A worker that keeps posting steps after it is terminated, to the handler it was given: a step already in flight when the pick changed. */
+const stubborn: Array<ReturnType<typeof setInterval>> = [];
+class StubbornWorker {
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  postMessage(): void {
+    const deliver = this.onmessage;
+    let index = 0;
+    stubborn.push(setInterval(() => deliver?.({ data: { kind: 'step', index: index++, plane: routeFocusPlane(BUSY.plan, []) } }), 2));
+  }
+  terminate(): void { /* it does not stop */ }
+}
+
+/** A worker whose script did not load: `onerror` with no message, marked handled. */
+class BrokenWorker {
+  onmessage: ((event: unknown) => void) | null = null;
+  onerror: ((event: { message: string; preventDefault(): void }) => void) | null = null;
+  postMessage(): void { queueMicrotask(() => this.onerror?.({ message: '', preventDefault: () => undefined })); }
+  terminate(): void { /* nothing runs */ }
+}
+
+interface Seen { index: number; last: boolean; plane: RoutedPlane }
+function collect(): { seen: Seen[]; onStep: OnStep } {
+  const seen: Seen[] = [];
+  return { seen, onStep: (plane, index, last) => seen.push({ plane, index, last }) };
+}
+
+afterEach(() => {
+  (engine as unknown as Partial<RouteStepsModule>).endSpareRouteWorker?.();
+  for (const t of stubborn.splice(0)) clearInterval(t);
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  LoopbackWorker.made = [];
+  LoopbackWorker.posted = [];
+});
+
+describe('routeInSteps through a worker', () => {
+  it('ends on routeFocusPlane\'s routes, received through a real structured clone, on every y-flows plane', async () => {
+    vi.stubGlobal('Worker', LoopbackWorker);
+    const m = host();
+    for (const { key, plan } of PLANES) {
+      const { seen, onStep } = collect();
+      const final = await m.routeInSteps(plan, YFLOWS_MODEL.pairs, onStep);
+      const expected = routeFocusPlane(plan, YFLOWS_MODEL.pairs);
+      expect(final, key).toEqual(expected);
+      expect(seen[seen.length - 1].plane, key).toEqual(expected);
+    }
+    expect(LoopbackWorker.made.length).toBeGreaterThan(0);
+  });
+
+  it('hands over the steps in order with increasing index, and onStep sees last true exactly once, on the last', async () => {
+    vi.stubGlobal('Worker', LoopbackWorker);
+    const { seen, onStep } = collect();
+    await host().routeInSteps(BUSY.plan, YFLOWS_MODEL.pairs, onStep, undefined, { stepCalls: FEW_CALLS });
+    expect(seen.length).toBeGreaterThan(2);
+    for (let i = 1; i < seen.length; i++) expect(seen[i].index).toBeGreaterThan(seen[i - 1].index);
+    expect(seen.filter((s) => s.last).length).toBe(1);
+    expect(seen[seen.length - 1].last).toBe(true);
+  });
+
+  it('calls onStep no more once its request is aborted, though the worker keeps posting, and rejects with the abort\'s reason', async () => {
+    vi.stubGlobal('Worker', StubbornWorker);
+    const controller = new AbortController();
+    let calls = 0;
+    const settled = host().routeInSteps(BUSY.plan, YFLOWS_MODEL.pairs, () => { if (++calls === 2) controller.abort(new Error('a newer pick')); }, controller.signal)
+      .then(() => 'resolved', (e: Error) => e.message);
+    expect(await settled).toBe('a newer pick');
+    await new Promise((r) => setTimeout(r, 40));
+    expect(calls).toBe(2);
+  });
+
+  it('answers a request posted to a worker before its module has run, the warm spare included', async () => {
+    vi.stubGlobal('Worker', LateWorker);
+    const m = host();
+    const first = new AbortController();
+    const one = m.routeInSteps(BUSY.plan, YFLOWS_MODEL.pairs, () => undefined, first.signal).catch(() => 'aborted');
+    first.abort(new Error('a newer pick'));
+    expect(await one).toBe('aborted');
+    // the second pick takes the spare the first one left, posted to before its module ran
+    const takenSpare = LoopbackWorker.made[1];
+    const final = await m.routeInSteps(PLANES[1].plan, YFLOWS_MODEL.pairs, () => undefined);
+    expect(final).toEqual(routeFocusPlane(PLANES[1].plan, YFLOWS_MODEL.pairs));
+    expect(takenSpare.terminated).toBe(true);
+  });
+
+  it('a plane with no pairs: one done message, and onStep called once, last', async () => {
+    vi.stubGlobal('Worker', LoopbackWorker);
+    const { seen, onStep } = collect();
+    const final = await host().routeInSteps(BUSY.plan, [], onStep);
+    expect(LoopbackWorker.posted.map((p) => p.kind)).toEqual(['done']);
+    expect(seen.map((s) => s.last)).toEqual([true]);
+    expect(final).toEqual(routeFocusPlane(BUSY.plan, []));
+  });
+
+  it('ends the warm spare after it has been idle for the idle limit', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('Worker', LoopbackWorker);
+    const m = host();
+    const done = m.routeInSteps(BUSY.plan, [], () => undefined);
+    await vi.advanceTimersByTimeAsync(10);
+    await done;
+    const spare = LoopbackWorker.made[1];
+    expect(spare.terminated).toBe(false);
+    await vi.advanceTimersByTimeAsync(m.ROUTE_SPARE_IDLE_MS);
+    expect(spare.terminated).toBe(true);
+  });
+});
+
+describe('routeInSteps where no worker can start', () => {
+  it.each([
+    ['a constructor that throws, as a browser that refuses a worker does', class { constructor() { throw new DOMException('workers are not allowed here', 'SecurityError'); } }],
+    ['a worker that fails to load', BrokenWorker],
+    ['no Worker at all', undefined],
+  ])('runs the same steps on the page\'s thread: %s', async (_name, worker) => {
+    vi.stubGlobal('Worker', worker);
+    const { seen, onStep } = collect();
+    const final = await host().routeInSteps(BUSY.plan, YFLOWS_MODEL.pairs, onStep);
+    const expected = routeFocusPlane(BUSY.plan, YFLOWS_MODEL.pairs);
+    expect(final).toEqual(expected);
+    expect(seen.filter((s) => s.last).length).toBe(1);
+    expect(seen[seen.length - 1].plane).toEqual(expected);
+  });
+
+  it('gives the page a turn between two steps', async () => {
+    vi.stubGlobal('Worker', undefined);
+    let pageTurned = false;
+    setTimeout(() => { pageTurned = true; }, 0);
+    const turnedAt: boolean[] = [];
+    await host().routeInSteps(BUSY.plan, YFLOWS_MODEL.pairs, () => turnedAt.push(pageTurned), undefined, { stepCalls: FEW_CALLS });
+    expect(turnedAt.length).toBeGreaterThan(1);
+    expect(turnedAt[0]).toBe(false);
+    expect(turnedAt[1]).toBe(true);
+  });
+});
