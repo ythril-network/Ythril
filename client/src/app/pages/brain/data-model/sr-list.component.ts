@@ -22,19 +22,8 @@ import { rovingIndex } from '../../../shared/roving-focus';
 import { PickRowComponent } from '../../../shared/pick-row.component';
 import { KIND_KEYS, kindId, type KindKey, type SceneModel, type SceneNode } from './er-scene-model';
 import { recordKindOfBox } from './categories';
-import { cloudOf } from './scene-geometry';
+import { cloudOf, listOrderOf } from './scene-geometry';
 import type { Selection } from './selection';
-
-/**
- * The drawn boxes in the list's order (design 9.2, 9.10): every box that is not a kind's, by its count, most first, then by its name; then the
- * drawn kind boxes in their placing order. The scene's arrow keys walk the same order.
- */
-export function listOrderOf(shown: SceneModel): SceneNode[] {
-  const drawn = cloudOf(shown);
-  const types = drawn.filter((n) => n.kind !== 'kind').sort((a, b) => b.count - a.count || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const kinds = KIND_KEYS.map((k) => drawn.find((n) => n.kind === 'kind' && n.kindKey === k)).filter((n): n is SceneNode => !!n);
-  return [...types, ...kinds];
-}
 
 /** A phrase and the other ends it counts: "7 relationships: Gate 4, Flow 2". */
 const withEnds = (phrase: string, ends: readonly string[]): string => (ends.length ? `${phrase}: ${ends.join(', ')}` : phrase);

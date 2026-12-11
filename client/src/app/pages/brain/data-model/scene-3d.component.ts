@@ -23,7 +23,7 @@ import { sceneModelOf, type KindKey, type SceneModel, type SceneNode } from './e
 import { recordKindOfBox, shownScene } from './categories';
 import type { RecordKind } from '../../../core/graph-cloud/record-kinds';
 import {
-  DIST, cloudOf, drawScene, labelScaleAt, openingViewCache, perspectiveScale, placeScene, ribbonFrame, type Camera, type DrawnBox, type DrawnLine, type FaceName, type Viewport,
+  DIST, cloudOf, drawScene, labelScaleAt, listOrderOf, openingViewCache, perspectiveScale, placeScene, ribbonFrame, type Camera, type DrawnBox, type DrawnLine, type FaceName, type Viewport,
 } from './scene-geometry';
 import { between, eased, fitCamera, keyed, limited, orbited, panned, towards, wheeled } from './camera';
 import { coreIdsOf, drawRoute, focusOf, routeMiddle, sameSelection, type Focus, type Selection } from './selection';
@@ -35,7 +35,6 @@ import { oncePerFrame } from './per-frame';
 import { isTextField } from '../../../core/text-field';
 import { kindWordKey } from '../../../core/graph-cloud/record-kinds';
 import { rovingIndex } from '../../../shared/roving-focus';
-import { listOrderOf } from './sr-list.component';
 
 /** The arrows that move between the boxes, by the axis `rovingIndex` reads them on: Right and Down to the next box, Left and Up to the previous. */
 const BOX_ARROWS: Readonly<Record<string, 'horizontal' | 'vertical'>> = { ArrowRight: 'horizontal', ArrowLeft: 'horizontal', ArrowDown: 'vertical', ArrowUp: 'vertical' };
