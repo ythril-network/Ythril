@@ -23,7 +23,7 @@ import {
   LOOK, MIN_FONT, OPEN_MIN_TURN, OPEN_TILT_FROM, OPEN_TILT_STEP, OPEN_TILT_TO, OPEN_TURN_FROM, OPEN_TURN_STEP, OPEN_TURN_TO, OPEN_ZOOM_MAX,
   OPEN_ZOOM_MIN, PERSPECTIVE_BASE, TEXT_FLOOR_AIM, TEXT_FLOOR_MAX, TINT_LIGHTNESS, TINT_SATURATION,
 } from './look-defaults';
-import type { SceneModel, SceneNode } from './er-scene-model';
+import { KIND_KEYS, type SceneModel, type SceneNode } from './er-scene-model';
 
 /**
  * The camera: turn about the vertical axis and tilt, degrees; zoom; pan of the view centre, px; and the flight along the view's centre line (row
@@ -56,6 +56,18 @@ const textFloorScale = (zoom: number, s: number): number => clamp((LOOK.textFloo
 
 /** The nodes drawn in the cloud: everything not on the shelf. */
 export const cloudOf = (scene: SceneModel): SceneNode[] => scene.nodes.filter((n) => !scene.shelf.includes(n.id));
+
+/**
+ * The drawn boxes in reading order (bundle-431, design 9.2, 9.10): every box that is not a kind's, by its count, most first, then by its name;
+ * then the drawn kind boxes in their placing order. The one order the hidden list draws and the scene's arrow keys walk, so the two never
+ * disagree about which box comes next.
+ */
+export function listOrderOf(shown: SceneModel): SceneNode[] {
+  const drawn = cloudOf(shown);
+  const types = drawn.filter((n) => n.kind !== 'kind').sort((a, b) => b.count - a.count || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const kinds = KIND_KEYS.map((k) => drawn.find((n) => n.kind === 'kind' && n.kindKey === k)).filter((n): n is SceneNode => !!n);
+  return [...types, ...kinds];
+}
 
 /** A kind box starts this share of the minimum distance out from the mean of the types it links to, away from the cloud's centre. */
 const KIND_OUTWARD = 0.9;
