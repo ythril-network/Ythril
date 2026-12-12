@@ -1,0 +1,25 @@
+/**
+ * After writes that fold the snapshot, the refusals, the edge cases and the first hundred BSBM Q1 draws answer alike from the folded
+ * snapshot and its overlay (Q-961, slice S13d, design e10 through the door; the cases are `_star-door.mjs`'s, the rule is in
+ * `the-star-path-never-changes-an-answer-through-the-door-db.test.js`, which held this case until CI's 30-minute job limit cut the shard
+ * that ran its 978 s whole). The other Q1 draws and the Q5 draws are
+ * `the-star-path-answers-alike-after-a-fold-for-the-last-q1-draws-and-q5-db.test.js`: the writes and the fold take a second, the cases
+ * over the grown space minutes (the 200 Q1 draws alone 300 s), so each file takes a part and runs under 300 s.
+ *
+ * Over 8 192 statements written (new products tied on the ORDER BY label, numbers and labels changed, feature edges deleted) fold the
+ * snapshot; the refusal case, the edge cases and Q1's draws 0 to 99 then run again from the folded snapshot and its overlay. On 7886be650
+ * it fails at `the engine counts the folds it ran (starFolds)`.
+ *
+ * Run: a Mongo the harness accepts, npm run build:server, then
+ *      node --test testing/standalone/the-star-path-answers-alike-after-a-fold-for-the-refusals-edge-cases-and-first-q1-draws-db.test.js
+ */
+import { describe, it } from 'node:test';
+import { skip, openDoorSpace, defineCases, writesThatFoldThenCases } from './_star-door.mjs';
+
+describe('the star path answers the refusals, the edge cases and the first Q1 draws alike after writes that fold the snapshot', { skip }, () => {
+  openDoorSpace();
+  defineCases();
+
+  it('S13d: after writes that fold the snapshot, the refusals, the edge cases and Q1 draws 0 to 99 answer alike from the folded snapshot and its overlay',
+    () => writesThatFoldThenCases(n => n.startsWith('a row cap') || n.startsWith('the edge cases') || n.startsWith('Q1:'), { Q1: [0, 100] }));
+});
