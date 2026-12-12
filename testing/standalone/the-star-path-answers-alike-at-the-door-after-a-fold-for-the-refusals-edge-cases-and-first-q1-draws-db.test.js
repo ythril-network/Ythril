@@ -17,7 +17,7 @@ import { describe, it } from 'node:test';
 import { skip, openDoorSpace, defineCases, writesThatFoldThenCases } from './_star-door.mjs';
 
 describe('the star path answers the refusals, the edge cases and the first Q1 draws alike after writes that fold the snapshot', { skip }, () => {
-  openDoorSpace();
+  openDoorSpace('q961-door-fold-edge');
   defineCases();
 
   it('S13d: after writes that fold the snapshot, the refusals, the edge cases and Q1 draws 0 to 99 answer alike from the folded snapshot and its overlay',

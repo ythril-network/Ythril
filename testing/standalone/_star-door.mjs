@@ -38,10 +38,15 @@ export const cases = [];
 /** Set (or clear, with `null`) the snapshot the cases are answered from after writes: `{ base }`. */
 export const setOverlay = (o) => { overlay = o; };
 
-/** Open the space the cases read, in the describe that holds them; closed again after. */
-export function openDoorSpace() {
+/**
+ * Open the space the cases read, in the describe that holds them; closed again after. `suite` names the harness database and is the
+ * calling file's own, required: CI runs the files of a shard side by side, and files that open one database write into each other's space
+ * (Full run 48961249207; `a-db-harness-name-is-unique` holds it).
+ */
+export function openDoorSpace(suite) {
+  if (typeof suite !== 'string' || suite === '') throw new Error('openDoorSpace needs the harness suite name of the calling file');
   before(async () => {
-    sp = await openStarSpace('q961-differential', S);
+    sp = await openStarSpace(suite, S);
     // Planted before any snapshot loads, so the snapshot holds them as the existing engine reads them.
     await plantStringTwins(sp, STRING_TWINS);
     await plantOddTerms(sp, ODD_TERMS);

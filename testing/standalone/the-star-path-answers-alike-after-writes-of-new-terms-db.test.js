@@ -20,7 +20,7 @@ import { RDFS_LABEL } from './_star-evaluator.mjs';
 import { setStarPath, answeredByStar, untilSnapshotCurrent, starEngine, recordStatements, applyRecords } from './_star-path.mjs';
 
 describe('the star path answers alike after writes that bring new subjects and new terms', { skip }, () => {
-  openDoorSpace();
+  openDoorSpace('q961-door-terms');
   defineCases();
 
   it('S13b2: after writes that bring new subjects and new terms, every case answers alike from the snapshot and its overlay', async () => {

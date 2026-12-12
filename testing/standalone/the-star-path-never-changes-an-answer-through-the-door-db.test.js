@@ -49,6 +49,6 @@ import { describe, it } from 'node:test';
 import { skip, openDoorSpace, defineCases } from './_star-door.mjs';
 
 describe('the star path never changes an answer through the door', { skip }, () => {
-  openDoorSpace();
+  openDoorSpace('q961-door-base');
   defineCases(it);
 });

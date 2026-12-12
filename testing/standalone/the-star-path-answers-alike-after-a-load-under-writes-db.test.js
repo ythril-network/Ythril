@@ -17,7 +17,7 @@ import { RDF_TYPE, RDFS_LABEL } from './_star-evaluator.mjs';
 import { setStarPath, starEngine, recordStatements, applyRecords, rewriteRecord } from './_star-path.mjs';
 
 describe('the star path answers alike after a load that writes landed under', { skip }, () => {
-  openDoorSpace();
+  openDoorSpace('q961-door-load');
   defineCases();
 
   it('S13c: after a load that writes landed under, the refusals and the BSBM draws answer alike from the load and its overlay', async () => {
