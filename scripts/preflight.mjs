@@ -58,6 +58,7 @@ import { testChildEnv } from '../testing/_shared/test-child-env.mjs';
 import { boundedTestArgs, batchTimeoutMs } from '../testing/_shared/test-file-bound.mjs';
 import { poolEach } from '../testing/_shared/pool.mjs';
 import { runTestUnits } from '../testing/_shared/run-test-units.mjs';
+import { DB_FILE_ENV } from '../testing/_shared/db-file-env.mjs';
 import { workersPerUnit } from '../testing/_shared/offline-test-width.mjs';
 import { timingResultsDir } from '../testing/_shared/timing-reporter.mjs';
 import { stampRunnerOutcome } from './mask-client-report.mjs';
@@ -670,7 +671,7 @@ stage('test:standalone (reached database files)', async () => {
     const { failed } = await runTestUnits(units.map(u => u.files), {
       width: 1,
       args: (files, i) => [...units[i].args, ...units[i].flags.args],
-      envOf: (files, i) => ({ ...units[i].flags.env, ...database.env, CI: 'true' }),
+      envOf: (files, i) => ({ ...units[i].flags.env, ...database.env, ...DB_FILE_ENV, CI: 'true' }),
       labelOf: (files, i) => `db-${i + 1}`,
       header: ({ label, code, index, total, files, startedAt, endedAt }) =>
         `  batch ${index + 1}/${total} (${label}) — ${files.length} database file(s), ${((endedAt - startedAt) / 1000).toFixed(0)}s, exit ${code}\n`,
