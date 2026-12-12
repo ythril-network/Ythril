@@ -38,6 +38,14 @@ const { harnessNames } = sweep;
 /** Set from the count measured when the sweep moved to the syntax tree (Q-792: 722 claim sites; the old regex found 306). */
 const NAME_FLOOR = 700;
 
+/**
+ * Helpers that spell more than one name and take the one to open from what their caller passes, so each importing test file opens
+ * one of them and the files differ: a name here is not a clash. Each entry says what keeps the callers apart.
+ */
+const HELPER_PICKS_BY_CALLER = {
+  'testing/standalone/_scanner-isolation.mjs': 'picks scanisol-dupe or scanisol-contra by the scanner prefix a shard file passes; the dupe shard file holds that the shard files name every scanner exactly once',
+};
+
 const ALLOW = JSON.parse(readFileSync(new URL('./_harness-names.allow.json', import.meta.url), 'utf8'));
 const ENTRIES = ALLOW.entries ?? [];
 
@@ -64,6 +72,22 @@ describe('a db harness name is unique', () => {
       + '\n      suite runs in parallel — so two files sharing a name delete each other\'s documents'
       + '\n      mid-assertion. The failure is intermittent and blames whichever file was unlucky.'
       + '\n      Give each file its own name; it is only a label.');
+  });
+
+  it('no two test files open one harness database through a helper that spells the name itself', () => {
+    // `harnessNames` charges a name written in a helper to the helper, one file however many specs import it. Six star-path door specs
+    // imported `_star-door.mjs`, which spelled `openStarSpace('q961-differential', S)`; CI ran them side by side in one shard and their
+    // writes met in one space (Full run 48961249207). A helper takes the name from its caller instead: `openDoorSpace(suite)`.
+    const clashes = clashesOf(sweep.harnessNamesByTestFile().filter(c => !(c.via in HELPER_PICKS_BY_CALLER)));
+    assert.deepEqual(clashes, [],
+      'these test files share a harness database through a helper that spells the name itself:\n  ' + clashes.join('\n  ')
+      + '\n\n      Make the helper take the suite name from its caller (a required parameter) and give each spec file its own.');
+  });
+
+  it('every helper left out of that check still spells a name and is still imported by two or more test files', () => {
+    const charged = sweep.harnessNamesByTestFile();
+    const stale = Object.keys(HELPER_PICKS_BY_CALLER).filter(h => new Set(charged.filter(c => c.via === h).map(c => c.file)).size < 2);
+    assert.deepEqual(stale, [], 'these helpers are no longer shared by two test files that read a name from them: remove their entries');
   });
 
   it('a name says which file it belongs to, loosely — so a clash is obvious in review', () => {
@@ -109,6 +133,35 @@ describe('the sweep sees a name however it reaches the harness (planted copies o
         assert.ok(clashes.some(c => c.startsWith(`${name}: `) && c.includes(p.file)), `the planted copy's '${name}' clash with its original is not found`);
       }
     }
+  });
+});
+
+describe('the sweep charges a name a helper spells to each test file that imports the helper (planted files)', () => {
+  // This file's own text spells no import and no `openTestMongo('...')` call: the sweep reads imports and claims from the text of every
+  // tracked file, and would count this one as an importer of the planted helper and a claimant of its name.
+  const NAME = 'planted-shared' + '-name';
+  const imp = (what, from) => `${what} from './${from}';\n`;
+  const SHARED = '_planted-shared-helper.mjs';
+  const MIDDLE = '_planted-middle-helper.mjs';
+  const helper = { file: `testing/standalone/${SHARED}`, text: `import { openTestMongo } ${imp('', '_mongo-harness.mjs')}export const openIt = () => openTestMongo('${NAME}');\n` };
+  const specOf = (n, via = SHARED) => ({ file: `testing/standalone/planted-spec-${n}-db.test.js`, text: `import { openIt } ${imp('', via)}openIt();\n` });
+  const viaOtherHelper = { file: `testing/standalone/${MIDDLE}`, text: `export * ${imp('', SHARED)}` };
+  const third = specOf('c', MIDDLE);
+  const real = readTrackedSources('testing', { ext: ['.test.js', '.mjs'], floor: 100 })
+    .map(({ file, text }) => ({ file: file.replace(/\\/g, '/'), text }));
+
+  it('two specs importing the helper clash, one importing it through another helper too', () => {
+    const claims = sweep.harnessNamesByTestFile([...real, helper, specOf('a'), specOf('b'), viaOtherHelper, third]);
+    const clashes = clashesOf(claims).filter(c => c.startsWith(`${NAME}: `));
+    assert.equal(clashes.length, 1, 'the planted name is not charged to the specs that import its helper');
+    const files = clashes[0].slice(NAME.length + 2).split(', ').sort();
+    assert.deepEqual(files, ['a', 'b', 'c'].map(n => `testing/standalone/planted-spec-${n}-db.test.js`), 'the clash names these files, and only the planted specs');
+  });
+
+  it('one spec importing the helper makes no clash, and the helper alone is not charged beside it', () => {
+    const claims = sweep.harnessNamesByTestFile([...real, helper, specOf('a')]);
+    assert.deepEqual(clashesOf(claims).filter(c => c.startsWith(`${NAME}: `)), []);
+    assert.deepEqual(claims.filter(c => c.name === NAME).map(c => c.file), ['testing/standalone/planted-spec-a-db.test.js']);
   });
 });
 
