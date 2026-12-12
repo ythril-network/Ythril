@@ -615,8 +615,8 @@ stage('test:standalone (offline subset)', async () => {
  * The database files this branch reaches (Q-1094, the owner's answer "Run reached ones", which partly reverses Q-588): 3 of 19 bundles failed their
  * first Full run in a database file preflight never ran. The selector (`testing/_shared/reached-test-files.mjs`) names the reached `-db` files;
  * `boundDatabaseFiles` keeps them within 10 recorded minutes (the every-suite file times, `file-times-all.json`), else runs the ones within two
- * imports of a changed file and names the rest as left to the Full run. They run DB_TEST_CONCURRENCY at once (the plan's own `--test-concurrency`,
- * one unit at a time), against a database of the run's own: the one the runner started for it (`in-docker.sh --preflight` sets
+ * imports of a changed file and names the rest as left to the Full run. They run one file at a time (`--test-concurrency=1`, as the Full run's -db units do),
+ * one unit at a time, against a database of the run's own: the one the runner started for it (`in-docker.sh --preflight` sets
  * YTHRIL_TEST_MONGO_HOST), else one this stage starts with the repository's starter and removes after. `CI` is set for the children, so an absent
  * database FAILS each file (`absent-input.mjs`) instead of skipping it green. The stage list marks this stage `static: false`: a static run runs none.
  */
@@ -667,10 +667,12 @@ stage('test:standalone (reached database files)', async () => {
       console.log(`  against a database started for this run (${name}, port ${port}), removed after`);
     }
     const units = onlyReached(runs, { everything: false, files: bound.run })
-      .map((r, i) => ({ files: r.files, args: r.args, flags: timingReporterFlags({ suite: 'preflight', batch: `db-${i + 1}`, dir: RESULTS_DIR, scope: STATIC ? 'static' : 'subset' }) }));
+      .map((r, i) => ({ files: r.files, flags: timingReporterFlags({ suite: 'preflight', batch: `db-${i + 1}`, dir: RESULTS_DIR, scope: STATIC ? 'static' : 'subset' }) }));
     const { failed } = await runTestUnits(units.map(u => u.files), {
       width: 1,
-      args: (files, i) => [...units[i].args, ...units[i].flags.args],
+      // One file at a time inside a unit, as the Full run's -db units run (`runShardUnits`), not the plan's `--test-concurrency=4`: four files at once
+      // against one database starved the timing-bound star-path specs of their index barrier (`the-preflight-runs-its-reached-database-files-one-at-a-time`).
+      args: (files, i) => ['--test-concurrency=1', ...units[i].flags.args],
       envOf: (files, i) => ({ ...units[i].flags.env, ...database.env, ...DB_FILE_ENV, CI: 'true' }),
       labelOf: (files, i) => `db-${i + 1}`,
       header: ({ label, code, index, total, files, startedAt, endedAt }) =>
