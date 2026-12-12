@@ -32,6 +32,7 @@ import { openStarSpace } from './_star-evaluator.mjs';
 import { edgeDoc, followUntilReady, landAll } from './_triple-index-read.mjs';
 import { recordStatements, termKeys, rawCollection } from './_star-path.mjs';
 import { elapse, raceDeadline } from '../_shared/sleep.mjs';
+import { holdsWithin } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-r4-request';
@@ -277,11 +278,12 @@ describe('a write request stays whole when its client leaves, when it runs past 
       assert.ok(!saved.isError, `the save was answered: ${saved.text}`);
       const rec = await sp.d.col(`${S}_facts`).findOne({ fact: text });
       // Only the stream's own wake runs: the case asks for no follower run, and waits for the index to hold the fact.
-      for (let tries = 0; tries < 80; tries++) {
+      // An attempt the wake did not apply in time is read below as a state not reached, and the next attempt saves again.
+      await holdsWithin(async () => {
         const s = await state();
-        if (s?.appliedTs && timeOf(s.appliedTs) > before && (await rawCollection(sp.d, `${S}_rdf_records`).countDocuments({ _id: `fact:${rec._id}` })) === 1) break;
-        await elapse(50, 'pacing: the change stream wakes the follower');
-      }
+        return Boolean(s?.appliedTs && timeOf(s.appliedTs) > before
+          && (await rawCollection(sp.d, `${S}_rdf_records`).countDocuments({ _id: `fact:${rec._id}` })) === 1);
+      }, 4_000, 50, { what: 'the change stream\'s own wake applying the saved fact' });
       const s = await state();
       if (s?.status === 'ready' && typeof rec.pos === 'number' && s.appliedPos < rec.pos) stood = { appliedPos: s.appliedPos, pos: rec.pos };
     }

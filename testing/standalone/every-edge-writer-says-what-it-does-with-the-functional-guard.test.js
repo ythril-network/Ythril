@@ -92,7 +92,7 @@ const WRITERS = {
   'server/src/sync/positions-owed.ts:carryRows': { marker: 'none-by-design', why: 'sets position fields on rows held; from, label and the marker are untouched' },
   'server/src/sync/positions-owed.ts:repairRows': { marker: 'none-by-design', why: 'sets position fields on rows held; from, label and the marker are untouched' },
   'server/src/sync/positions-rollback.ts:rollBackPositions': { marker: 'none-by-design', why: 'unsets the 6.0 local fields (never the write guard) on rows held' },
-  'server/src/brain/converted-sweep.ts:restampReadRows': { marker: 'none-by-design', why: 'restamps `_converted` alone (Q-992); from, label and the marker are untouched' },
+  'server/src/brain/converted-sweep.ts:restampRowsOnce': { marker: 'none-by-design', why: 'restamps `_converted` alone (Q-992); from, label and the marker are untouched' },
   'server/src/sync/delivered-by-backfill.ts:stampCollection': { marker: 'none-by-design', why: 'stamps who delivered a row; from, label and the marker are untouched' },
   'server/src/rdf/triple-index/store.ts:applyRecordChanges': { marker: 'none-by-design', why: 'the triple index (Q-764) writes its own collections, named by the caller (the live ones, or a rebuild\'s own before its swap); never edges' },
   'server/src/rdf/triple-index/terms.ts:termIds': { marker: 'none-by-design', why: 'the triple index dictionary (Q-764), in the collection the caller names; never edges' },
