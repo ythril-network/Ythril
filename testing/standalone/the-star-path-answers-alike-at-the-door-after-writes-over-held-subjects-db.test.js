@@ -11,7 +11,7 @@
  * the star path answers from the snapshot loaded before them` (no `star` phase).
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
- *      node --test testing/standalone/the-star-path-answers-alike-after-writes-over-held-subjects-db.test.js
+ *      node --test testing/standalone/the-star-path-answers-alike-at-the-door-after-writes-over-held-subjects-db.test.js
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';

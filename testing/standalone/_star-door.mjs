@@ -8,7 +8,8 @@
  * The one spec ran its cases and then ran them all again after each of four kinds of write, 978 s in one file, and CI's job limit
  * (30 minutes) cut the shard that held it. The cases are defined here once, so each file that answers them again after its writes
  * (`...-after-writes-over-held-subjects-db`, `...-after-writes-of-new-terms-db`, `...-after-a-load-under-writes-db`,
- * `...-after-a-fold-for-the-refusals-edge-cases-and-first-q1-draws-db`, `...-after-a-fold-for-the-last-q1-draws-and-q5-db`) runs its own share and no case is left out or written twice. A file runs in one process, so the space, the
+ * `...-after-a-fold-for-the-refusals-edge-cases-and-first-q1-draws-db`, `...-after-a-fold-for-the-last-q1-draws-and-q5-db`; the names of
+ * three carry `at-the-door`, which is what puts each on a shard with room: a database file's shard is a function of its name) runs its own share and no case is left out or written twice. A file runs in one process, so the space, the
  * facts and the overlay below are that file's own.
  */
 import { before, after } from 'node:test';

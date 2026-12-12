@@ -3,7 +3,7 @@
  * snapshot and its overlay (Q-961, slice S13d, design e10 through the door; the cases are `_star-door.mjs`'s, the rule is in
  * `the-star-path-never-changes-an-answer-through-the-door-db.test.js`, which held this case until CI's 30-minute job limit cut the shard
  * that ran its 978 s whole). The other Q1 draws and the Q5 draws are
- * `the-star-path-answers-alike-after-a-fold-for-the-last-q1-draws-and-q5-db.test.js`: the writes and the fold take a second, the cases
+ * `the-star-path-answers-alike-at-the-door-after-a-fold-for-the-last-q1-draws-and-q5-db.test.js`: the writes and the fold take a second, the cases
  * over the grown space minutes (the 200 Q1 draws alone 300 s), so each file takes a part and runs under 300 s.
  *
  * Over 8 192 statements written (new products tied on the ORDER BY label, numbers and labels changed, feature edges deleted) fold the
@@ -11,7 +11,7 @@
  * it fails at `the engine counts the folds it ran (starFolds)`.
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
- *      node --test testing/standalone/the-star-path-answers-alike-after-a-fold-for-the-refusals-edge-cases-and-first-q1-draws-db.test.js
+ *      node --test testing/standalone/the-star-path-answers-alike-at-the-door-after-a-fold-for-the-refusals-edge-cases-and-first-q1-draws-db.test.js
  */
 import { describe, it } from 'node:test';
 import { skip, openDoorSpace, defineCases, writesThatFoldThenCases } from './_star-door.mjs';

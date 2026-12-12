@@ -37,7 +37,8 @@
  * before it, and the S11b1 case passes with the S11b3 terms planted.
  *
  * The cases that answer again after writes (S13b1, S13b2, S13c and S13d) are files of their own, each below the CI job limit by itself:
- * `the-star-path-answers-alike-after-writes-over-held-subjects-db`, `...-after-writes-of-new-terms-db`, `...-after-a-load-under-writes-db`
+ * `the-star-path-answers-alike-at-the-door-after-writes-over-held-subjects-db`, `the-star-path-answers-alike-after-writes-of-new-terms-db`,
+ * `the-star-path-answers-alike-after-a-load-under-writes-db`
  * and the two `...-after-a-fold-for-...-db` files; the cases they answer again are `_star-door.mjs`'s, the ones this file runs. Their seen-red lines are in their
  * own files.
  *
