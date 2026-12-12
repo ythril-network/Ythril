@@ -17,3 +17,11 @@ export async function inOwnRequest(run) {
   const { withWriteRequest } = await import('../../server/dist/rdf/triple-index/write-request.js');
   return withWriteRequest(run, { own: true });
 }
+
+/**
+ * `fn` as a door would call it: every call of the result runs in a write request of its own, answers what `fn` answers and throws what `fn` throws. For a spec
+ * that calls a server write function (`upsertEdge`, `bulkWrite`, `callTool`) where a door calls it, so each call is one request as each REST or MCP request is.
+ */
+export function eachInOwnRequest(fn) {
+  return (...args) => inOwnRequest(() => fn(...args));
+}

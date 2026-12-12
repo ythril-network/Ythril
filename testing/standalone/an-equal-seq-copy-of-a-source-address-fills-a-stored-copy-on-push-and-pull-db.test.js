@@ -23,6 +23,7 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openRdfImportDoors } from './_rdf-import-doors.mjs';
 import { build } from './_push-door.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 import { shopMeta, P1 } from './_source-address-fixture.mjs';
 
 const skip = await mongoSkipReason();
@@ -34,7 +35,8 @@ describe('an equal-seq copy of a source address fills a stored copy lacking it (
   const entities = () => d.col(d.spaceCollection(S, 'entities'));
   const stored = (id) => entities().findOne({ _id: id });
   const push = (doc) => d.door.push('/batch-upsert', { entities: [doc] }, { spaceId: S });
-  const pull = async (doc) => (await accept(S, { entities: [doc] }, { door: 'pull', deliveredBy: PEER, from: 'Peer', linkage: new LinkageCheck(S, PEER) })).entities;
+  // A pulled page is written inside a write request (`sync/pull-family.ts` `deliver` opens one per page); strict mode refuses a page that no request holds.
+  const pull = async (doc) => (await inOwnRequest(() => accept(S, { entities: [doc] }, { door: 'pull', deliveredBy: PEER, from: 'Peer', linkage: new LinkageCheck(S, PEER) }))).entities;
   const seed = (id, extra) => entities().deleteMany({ _id: id }).then(() => push(build.entity(S, id, 1, { name: 'Alpha', type: 'product', ...extra })));
   before(async () => {
     d = await openRdfImportDoors({ suite: 'src_addr_fill', spaces: [{ id: S, meta: shopMeta(S) }] });
@@ -71,7 +73,8 @@ describe('an equal-seq copy of a source address fills a stored copy lacking it (
   it('a restore still replaces whole: a restored copy lacking the key removes the addresses the replaced copy held', async () => {
     const id = 'fill-restore';
     await seed(id, { sourceAddresses: [P1] });
-    const out = await arrivals.writeArrivals(S, 'entities', 'entity', [build.entity(S, id, 1, { name: 'Alpha', type: 'product' })], { restore: true });
+    // A restore is a request of its own, as the door that restores a space opens one.
+    const out = await inOwnRequest(() => arrivals.writeArrivals(S, 'entities', 'entity', [build.entity(S, id, 1, { name: 'Alpha', type: 'product' })], { restore: true }));
     assert.ok(out.inserted.length + out.updated.length >= 1, JSON.stringify(out));
     assert.equal((await stored(id)).sourceAddresses, undefined, 'the restore kept the stored addresses');
   });

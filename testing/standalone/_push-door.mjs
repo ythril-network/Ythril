@@ -39,6 +39,7 @@ import { drainWrites } from './_active-operations.mjs';
 import { refuseConflictingPushDoorOptions } from './_push-door-options.mjs';
 import { initSpacesTogether } from './_init-spaces-together.mjs';
 import { searchPresenceSettled } from './_search-presence-settled.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 
 /** A peer-bound token that reaches every space by its own scope (an unknown peer falls through to space scope). */
 export const PEER_TOKEN = Object.freeze({
@@ -271,7 +272,8 @@ async function assemblePushDoor({ suite, spaces, monitorCommands, mongo, tmpDir,
         return this;
       },
     };
-    await handlerFor('post', routePath)(req, res);
+    // The application opens the request of a REST call before any route (`writeRequestMiddleware`, mounted ahead of `/api/sync`); a handler called past it is run in one.
+    await inOwnRequest(() => handlerFor('post', routePath)(req, res));
     assert.ok(res.sent, `POST ${routePath} settled without answering`);
     return { code: res.code, body: res.body, counterAtResponse: res.counterAtResponse };
   }
@@ -280,7 +282,7 @@ async function assemblePushDoor({ suite, spaces, monitorCommands, mongo, tmpDir,
   async function pull(routePath, query) {
     const req = { method: 'GET', query: { full: 'true', ...query }, params: {}, authToken: PEER_TOKEN, get: () => undefined };
     const res = { code: 200, body: undefined, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
-    await handlerFor('get', routePath)(req, res);
+    await inOwnRequest(() => handlerFor('get', routePath)(req, res));
     assert.equal(res.code, 200, JSON.stringify(res.body));
     return res.body;
   }
