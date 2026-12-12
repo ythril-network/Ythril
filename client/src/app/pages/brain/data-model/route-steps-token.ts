@@ -22,13 +22,30 @@ export type RouteStepsHost = (
   options?: { stepCalls?: number; channel?: string; onProgress?: (index: number) => void },
 ) => Promise<RoutedPlane>;
 
+let loaded: typeof import('../../../core/diagram-layout/route-steps').routeInSteps | undefined;
+let loading: Promise<void> | undefined;
+
 /**
- * The default host: `routeInSteps`, loaded on the first pick in a chunk of its own. The stepped router, its worker host and its same-thread
+ * Loads the routing host's chunk now (the 3D scene and the phone view ask when they open), so the first pick does not wait for its download or
+ * for a task behind its own frame. A failed load is tried again by the next call, and the pick that needed it fails as `import` fails.
+ */
+export function preloadRouteSteps(): Promise<void> {
+  loading ??= import('../../../core/diagram-layout/route-steps').then((m) => { loaded = m.routeInSteps; }, (e: unknown) => { loading = undefined; throw e; });
+  return loading;
+}
+
+/** Whether the routing host is loaded: a pick then calls it at once. */
+export const routeStepsReady = (): boolean => loaded !== undefined;
+
+/**
+ * The default host: `routeInSteps`, loaded in a chunk of its own (`preloadRouteSteps` when the view opens, else on the first pick). The stepped router, its worker host and its same-thread
  * fallback stay out of the tab's chunk, which has an error budget in angular.json, and a tab nobody picks in never needs them. A pick that is
  * ended before the chunk arrives ends with its signal's reason, as `routeInSteps` ends one.
  */
 const lazyRouteInSteps: RouteStepsHost = async (plan, pairs, onStep, signal, options) => {
-  const { routeInSteps } = await import('../../../core/diagram-layout/route-steps');
+  // once loaded the call is made in the caller's own task: a dynamic import of a loaded chunk still resolves in a later task, behind the frame a
+  // pick makes (1.8 s on the 120-type model), so a pick that awaited it posted its request after that frame
+  const routeInSteps = loaded ?? (await import('../../../core/diagram-layout/route-steps')).routeInSteps;
   signal?.throwIfAborted();
   // routeInSteps types its plan as a whole focus plan, but builds its request from the plane's selected box and boxes alone (route-steps.ts)
   return routeInSteps(plan as Pick<FocusPlan, 'plane'>, pairs, onStep, signal, options);

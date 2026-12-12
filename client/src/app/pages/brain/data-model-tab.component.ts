@@ -422,8 +422,14 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
    * A tab with no laid-out width (not in the page yet) falls back to the window's.
    */
   private tooNarrowForBoth(): boolean {
-    return (this.hostEl.getBoundingClientRect().width || window.innerWidth) < BOTH_PANELS_FROM;
+    return (this.tabWidth || window.innerWidth) < BOTH_PANELS_FROM;
   }
+
+  /**
+   * The tab's own width as it last measured itself (`setHeight`, at each frame the layout moved it), 0 before then. Read in a pick it costs
+   * nothing, where reading the layout in the click forced the page's style and layout there (Q-1115: 120 ms on 120 types, before the frame's own).
+   */
+  private tabWidth = 0;
 
   /** A panel's chevron: opening one on a tab too narrow for both panels makes the other a rail (design 9.5). */
   protected setCollapsed(side: 'left' | 'right', collapsed: boolean): void {
@@ -530,8 +536,10 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   /** Take the height from the tab's top (as the page stands unscrolled) to the window's bottom, less what the page puts below the tab. */
   private setHeight(): void {
     // a phone's page scrolls under the drawing and the panels: the tab takes no fixed height there (vet B6, C1)
-    if (this.narrow()) { this.host.nativeElement.style.height = ''; return; }
-    const el = this.host.nativeElement, top = el.getBoundingClientRect().top + scrolledAbove(el);
+    // (its width is then the window's, below both panels')
+    if (this.narrow()) { this.host.nativeElement.style.height = ''; this.tabWidth = 0; return; }
+    const el = this.host.nativeElement, box = el.getBoundingClientRect(), top = box.top + scrolledAbove(el);
+    this.tabWidth = box.width;
     const height = `${Math.max(MIN_TAB_HEIGHT, Math.floor(window.innerHeight - top - spaceBelow(el)))}px`;
     if (el.style.height !== height) el.style.height = height;
   }

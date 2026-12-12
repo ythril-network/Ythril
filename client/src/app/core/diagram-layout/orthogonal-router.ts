@@ -165,13 +165,15 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, allEdges: 
  * nothing; the last one, yielded and returned, is routeOrthogonal's result. A caller stops by not pulling. Drawing a state reads the search's
  * state and writes nothing it reads, so the last state is the same whether the steps are drawn or not. `opts.work` is {@link RouterWork}.
  */
-export function* routeOrthogonalSteps(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell = DEFAULT_CELL, opts: { quick?: boolean; maxEdges?: number; stepCalls?: number; work?: RouterWork } = {}): Generator<RouteResult, RouteResult> {
+export function* routeOrthogonalSteps(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell = DEFAULT_CELL, opts: { quick?: boolean; maxEdges?: number; stepCalls?: number; work?: RouterWork; wantState?: () => boolean } = {}): Generator<RouteResult, RouteResult> {
   const search = routeSearch(boxes, allEdges, sideOf, width, height, cell, opts);
   let last: RouteResult | undefined;
   for (;;) {
     const r = search.next();
     if (r.done) { yield r.value; return r.value; }
-    last = r.value ? r.value() : last;
+    // drawing a state is the costliest work of a step (detail routing of every gap): a caller that cannot use a state yet (`opts.wantState` false) is
+    // handed the state before again; the first state is always drawn, and the last is the search's own return
+    if (r.value && (!last || !opts.wantState || opts.wantState())) last = r.value();
     if (last) yield last;
   }
 }
@@ -734,7 +736,16 @@ function* routeSearch(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly R
       const C = segs.map((s) => segs.map((t) => (s === t ? 0 : orderCost(s.J, s.v, t.J, t.v))));
       segs.forEach((s, i) => { s.i = i; });
       const placeCost = (ord: PlacedSeg[], s: PlacedSeg, p: number) => { let c = 0; for (let k = 0; k < ord.length; k++) c += k < p ? C[ord[k].i][s.i] : C[s.i][ord[k].i]; return c; };
-      const bestPos = (ord: PlacedSeg[], s: PlacedSeg): [number, number] => { let bp = 0, bc = Infinity; for (let p = 0; p <= ord.length; p++) { const c = placeCost(ord, s, p); if (c < bc) { bc = c; bp = p; } } return [bp, bc]; };
+      // the cheapest place for s in ord (the first of equal ones): the cost at place 0, then each step right swaps one segment's term from "s before it"
+      // to "s after it". The costs are whole numbers (crossings, SAME and INF multiples), so the running sum is exactly placeCost's; this was placeCost
+      // for every place, 70 % of a 120-type routing
+      const bestPos = (ord: PlacedSeg[], s: PlacedSeg): [number, number] => {
+        let c = 0;
+        for (let k = 0; k < ord.length; k++) c += C[s.i][ord[k].i];
+        let bp = 0, bc = c;
+        for (let p = 0; p < ord.length; p++) { c += C[ord[p].i][s.i] - C[s.i][ord[p].i]; if (c < bc) { bc = c; bp = p + 1; } }
+        return [bp, bc];
+      };
       let ord: PlacedSeg[] = [];
       for (const s of [...segs].sort((p, q) => p.v.y0 - q.v.y0 || p.v.y1 - q.v.y1 || byKey(p.J, q.J))) ord.splice(bestPos(ord, s)[0], 0, s);
       for (let pass = 0; pass < ORDER_PASSES; pass++) {

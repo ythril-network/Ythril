@@ -27,19 +27,20 @@ import {
 } from './scene-geometry';
 import { between, eased, fitCamera, keyed, limited, orbited, panned, towards, wheeled } from './camera';
 import {
-  coreIdsOf, drawRoute, focusOf, joinsOfPlane, linePairs, routeMiddle, routesOfPlane, sameSelection, selectionOfBox, type Focus, type Route, type Selection,
+  coreIdsOf, drawRoute, focusOf, joinsOfPlane, linePairs, planeJoinsKey, routeMiddle, routesOfPlane, sameRoutingPlan, sameSelection, selectionOfBox, type Focus, type Route, type Selection,
 } from './selection';
 import {
   BOX_W, DRAG_THRESHOLD, FIT_MS, FOCUS_MS, HOME_MS, KIND_COLOUR, LOOK, OPEN_MS, OTHER_LINE_SHARE, OUTSIDE_BOX_SHARE, ZOOM_MIN,
 } from './look-defaults';
 import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { oncePerFrame, prefersNoMotion } from './per-frame';
-import { clearDataModelMarks, markRouteStep, markSelectionSettled } from './data-model-marks';
+import { clearDataModelMarks, markRouteProgress, markRouteStep, markSelectionSettled } from './data-model-marks';
+import { RoutePump } from './route-pump';
 import { isTextField } from '../../../core/text-field';
 import { rovingIndex } from '../../../shared/roving-focus';
 import { HelpModeService } from '../../../core/help-mode.service';
-import type { RoutedPlane } from '../../../core/diagram-layout';
-import { ROUTE_STEPS } from './route-steps-token';
+import { draftFocusPlane, type RoutedPlane } from '../../../core/diagram-layout';
+import { ROUTE_STEPS, preloadRouteSteps } from './route-steps-token';
 import { RouteMotion, revealShares, routeProgressOf, tipOf, type LineFrame, type MotionRoute } from './route-motion';
 
 /** The arrows that move between the boxes, by the axis `rovingIndex` reads them on: Right and Down to the next box, Left and Up to the previous. */
@@ -300,8 +301,11 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private readonly lineClock = signal(0);
   /** A line is moving, so the frame loop keeps running for it. */
   private linesMoving = false;
-  /** The newest step of the pick's routing, kept until the boxes have landed. */
-  private latestStep: { readonly routes: ReadonlyMap<string, Route> } | null = null;
+  /**
+   * The newest step of the pick's routing, kept until the boxes have landed. Before the router's first state it is the pick's own first lines
+   * (`draft`, `draftFocusPlane`): drawn at landing, they settle the pick, but they are no step of the router and write no route-step mark.
+   */
+  private latestStep: { readonly routes: ReadonlyMap<string, Route>; readonly draft?: boolean } | null = null;
   /**
    * A step of the routing now running has been drawn. Until it has, the lines are drawn straight: the lines the motion still holds are the old
    * plane's (a resize routes the plane again), and drawn against the new plane's boxes they would run through them; and a routing that fails
@@ -316,6 +320,13 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private readonly viewCache = new WeakMap<DrawnLine, { readonly f: Focus | null; readonly route: MotionRoute | null; readonly view: LineView }>();
   /** Ends the routing of the selection now routed: a new pick, Escape, or the scene going away. */
   private routeAbort: AbortController | null = null;
+  /** The routing now running or done for the selection: what a step is turned into routes with, and what a refocus compares its plane with. */
+  private routeRun: { readonly ctl: AbortController; readonly scene: SceneModel; plan: Focus['plan']; readonly joins: string; failed: boolean } | null = null;
+  /** What the host hands over, held for the next animation frame: one step drawn per frame, the newest, and only a step drawn is converted into routes. */
+  private readonly pump = new RoutePump(() => this.kick());
+
+  // the routing host's chunk is loaded as the scene opens, so a pick does not wait for it; a failed load is the pick's own error when it needs it
+  constructor() { void preloadRouteSteps().catch(() => undefined); }
   /** The steps are still coming: the hairline and the status show. */
   protected readonly routing = signal(false);
   protected readonly routeProgress = signal(0);
@@ -456,6 +467,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   /** The boxes stand where the move put them: the newest routing step is drawn, if one is there yet (`drawStep`). */
   private arrived(): void {
     if (!this.focus()) return;
+    // a step held for the frame is turned into routes first, while the lines are not yet on: it is drawn once, below
+    if (this.pump.pending()) this.takeStep();
     this.routesOn.set(true);
     this.drawStep();
   }
@@ -476,31 +489,69 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     // a plane that joins nothing has nothing to wait for: no hairline, no status
     this.planeLines = joinsOfPlane(f.plan.plane, pairs);
     this.markSteps = fresh || this.pickPending;
-    this.latestStep = null;
+    // draw then refine (Q-1115): a pick not yet settled draws its own first lines as its boxes land, and the router's first state glides them
+    this.latestStep = this.markSteps ? { routes: routesOfPlane(scene, f.plan, draftFocusPlane(f.plan, pairs)), draft: true } : null;
+    this.pump.reset();
+    const run = { ctl, scene, plan: f.plan, joins: planeJoinsKey(f.plan.plane, pairs), failed: false };
+    this.routeRun = run;
     this.stepDrawn.set(false);
     this.routing.set(this.planeLines > 0);
     this.routeProgress.set(0);
+    // the host's steps are held for the frame (route-pump.ts): the first one is drawn as it arrives, the rest one a frame, the newest
     const onStep = (plane: RoutedPlane, index: number, last: boolean): void => {
       if (ctl.signal.aborted) return;
-      this.latestStep = { routes: routesOfPlane(scene, f.plan, plane) };
-      this.routing.set(!last && this.planeLines > 0);
-      this.routeProgress.set(routeProgressOf(index, last));
-      if (this.routesOn()) this.drawStep();
+      if (this.pump.step(plane, index, last)) this.takeStep();
     };
-    this.routeSteps(f.plan, pairs, onStep, ctl.signal, { channel: ROUTE_CHANNEL }).catch((e: unknown) => {
+    const onProgress = (index: number): void => {
+      if (ctl.signal.aborted) return;
+      if (this.pump.progress(index)) this.takeStep();
+    };
+    this.routeSteps(f.plan, pairs, onStep, ctl.signal, { channel: ROUTE_CHANNEL, onProgress }).catch((e: unknown) => {
       if (ctl.signal.aborted) return;
       // a routing that failed draws no step: the lines stay straight, and the pick that waited for its first step waits no more, so a later
       // resize's step is no pick's and writes no settled mark; the failure is reported, never swallowed
+      run.failed = true;
       this.routing.set(false);
       this.pickPending = false;
       (globalThis as { reportError?: (e: unknown) => void }).reportError?.(e);
     });
   }
 
+  /**
+   * Whether the routing now running (or done) is the one `f` needs: the same boxes, depth, camera angles and joins, so only the zoom or the view's
+   * size changed (a panel opened beside the scene, a kind switched off that the plane does not hold). Its steps then go on and the lines stay as drawn:
+   * a pick routes once. The routing is then given the new plan, which converts the same routes.
+   */
+  private keepsRouting(f: Focus): boolean {
+    const run = this.routeRun;
+    if (!run || run.failed || run.ctl.signal.aborted || run.joins !== planeJoinsKey(f.plan.plane, linePairs(this.shown())) || !sameRoutingPlan(run.plan, f.plan)) return false;
+    run.plan = f.plan;
+    return true;
+  }
+
+  /**
+   * Take what the host handed over for this frame (route-pump.ts): the newest step is turned into routes (the only one that is) and drawn once the
+   * boxes have landed, and the router's progress moves the hairline and writes a route-progress mark, whether the step brought a new state or not.
+   */
+  private takeStep(): void {
+    const run = this.routeRun, t = this.pump.take();
+    if (!run || run.ctl.signal.aborted) return;
+    if (t.step) {
+      this.latestStep = { routes: routesOfPlane(run.scene, run.plan, t.step.plane) };
+      this.routing.set(!t.step.last && this.planeLines > 0);
+      if (this.routesOn()) this.drawStep();
+    }
+    if (t.index === null) return;
+    this.routeProgress.set(routeProgressOf(t.index, t.step?.last ?? false));
+    if (this.markSteps) markRouteProgress();
+  }
+
   /** The selection is left: its routing ends and its lines go. */
   private stopRouting(): void {
     this.routeAbort?.abort();
     this.routeAbort = null;
+    this.routeRun = null;
+    this.pump.reset();
     this.motion.clear();
     this.latestStep = null;
     this.stepDrawn.set(false);
@@ -522,7 +573,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.stepDrawn.set(true);
     this.lineClock.set(now);
     // one mark per step that changed what is drawn: the router hands its final plane over twice, and a resize's steps are no pick's
-    if (changed && this.markSteps) markRouteStep();
+    if (changed && this.markSteps && !s.draft) markRouteStep();
     if (this.pickPending) { this.pickPending = false; markSelectionSettled(); }
     if (!this.noMotion && this.motion.busy(now)) { this.linesMoving = true; this.kick(); }
   }
@@ -531,6 +582,9 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
 
   private frame(): void {
     this.raf = 0;
+    // the host's newest step and progress of this frame: at most one step is drawn per frame
+    this.pump.frame();
+    if (this.pump.pending()) this.takeStep();
     const now = performance.now();
     let busy = false;
     const m = this.camMove;
@@ -614,8 +668,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private bringForward(sel: Selection, face: boolean, fresh = false): void {
     const f = focusOf(this.shown(), this.home(), sel, this.size());
     this.focus.set(f);
-    this.routesOn.set(false);
-    this.startRouting(f, fresh);
+    // the routing that is running (or done) already holds this plane: it goes on and the lines stay drawn, so a pick routes once
+    if (fresh || !this.keepsRouting(f)) { this.routesOn.set(false); this.startRouting(f, fresh); }
     this.moveBoxes(f.plan.positions, FOCUS_MS);
     if (face) this.animateTo(f.camera, FOCUS_MS);
   }
@@ -686,7 +740,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const d = this.drag;
     if (!d) return;
     // no button is down: the press was let go outside the scene and no release reached it, so it is no drag any more
-    if (e.buttons === 0) { this.dragFrame.flush(); this.drag = null; return; }
+    if (e.buttons === 0) { this.dragFrame.flush(); this.drag = null; this.grabbing(false); return; }
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
     d.moved += Math.abs(dx) + Math.abs(dy);
     d.x = e.clientX;
@@ -694,6 +748,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     if (d.moved < DRAG_THRESHOLD) return;
     if (!this.dragged) {
       this.dragged = true;
+      this.grabbing(true);
       const id = (e as PointerEvent).pointerId;
       if (id !== undefined) try { this.sceneEl().nativeElement.setPointerCapture(id); } catch { /* a synthetic pointer has nothing to capture */ }
     }
@@ -701,6 +756,12 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     d.dy += dy;
     this.dragFrame.ask();
   }
+
+  /**
+   * The grabbing cursor, on the scene only while a drag moves: set on the element itself, so a press that is a click restyles nothing (a state rule
+   * changed an inherited property on the root of every box and line at each press, before the click was handled: Q-1115).
+   */
+  private grabbing(on: boolean): void { this.sceneEl().nativeElement.classList.toggle('grabbing', on); }
 
   /** The moves since the last camera update, as one move (the pointer moves faster than the browser draws). */
   private applyDrag(): void {
@@ -717,6 +778,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     if (!d) return;
     this.dragFrame.flush();
     this.drag = null;
+    this.grabbing(false);
     // only a left click on empty space leaves the selection
     if (!this.dragged && d.button === 0 && !(e.target as Element | null)?.closest?.('.card, .trace, .shelf')) { this.hoverPair.set(null); this.select(null); }
   }

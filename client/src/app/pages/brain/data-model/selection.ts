@@ -124,6 +124,23 @@ export function joinsOfPlane(plane: Pick<FocusPlan['plane'], 'selected' | 'boxes
   return pairs.filter(([a, b]) => names.has(a) && names.has(b)).length;
 }
 
+/**
+ * Whether two plans give a routing the same job and turn its steps into the same routes: the same boxes (name, place, size), origin, depth and camera
+ * angles. The zoom and the view's size are no part of it, so a refocus that changed only those leaves the routing running (a pick routes once).
+ */
+export function sameRoutingPlan(a: FocusPlan, b: FocusPlan): boolean {
+  const p = a.plane, q = b.plane;
+  const same = (x: PlaneBox | null | undefined, y: PlaneBox | null | undefined): boolean => (x == null || y == null ? x == y : x.name === y.name && x.x === y.x && x.y === y.y && x.w === y.w && x.h === y.h);
+  return p.z === q.z && p.origin[0] === q.origin[0] && p.origin[1] === q.origin[1] && a.camera.turn === b.camera.turn && a.camera.tilt === b.camera.tilt
+    && same(p.selected, q.selected) && p.boxes.length === q.boxes.length && p.boxes.every((x, i) => same(x, q.boxes[i]));
+}
+
+/** The joins of a plane as one string, in the order `linePairs` lists them: what a routing of the plane is asked to route. */
+export function planeJoinsKey(plane: Pick<FocusPlan['plane'], 'selected' | 'boxes'>, pairs: readonly (readonly [string, string])[]): string {
+  const names = new Set([...(plane.selected ? [plane.selected] : []), ...plane.boxes].map((b) => b.name));
+  return pairs.filter(([a, b]) => names.has(a) && names.has(b)).map(([a, b]) => `${a}|${b}`).join('\n');
+}
+
 /** How far a point on the plane stands outside a plane box (0 on or inside it). */
 const offBox = (p: RoutePoint, b: PlaneBox): number =>
   Math.hypot(Math.max(0, Math.abs(p.x - b.x) - b.w * HALF), Math.max(0, Math.abs(p.y - b.y) - b.h * HALF));
