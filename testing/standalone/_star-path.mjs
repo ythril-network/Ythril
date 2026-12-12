@@ -34,6 +34,36 @@ export const phasesOf = (r) => serverTimingOf(r.headers['server-timing']) ?? new
 /** Whether the star path answered `r` (its phase `star`), else the existing engine did. */
 export const answeredByStar = (r) => phasesOf(r).has('star');
 
+/**
+ * How many spaces the existing engine has read from the records, not the index, since the process started
+ * (`ythril_rdf_index_reads_total{source="records"}`): a query reads the records when the index could not serve it (a verdict of `lagging`
+ * after the certification wait of a loaded host, a stale mark).
+ */
+export async function recordsReads() {
+  const { rdfIndexReadsTotal } = await import('../../server/dist/metrics/rdf-index-metrics.js');
+  return (await rdfIndexReadsTotal.get()).values.find(v => v.labels.source === 'records')?.value ?? 0;
+}
+
+/**
+ * Ask `ask()` (a request the existing engine answers) until it read the index: a request that raised the records counter is asked again,
+ * for `ms` at most, and its answer is never handed back. The specs that write straight into the index (`applyRecords`, which no record
+ * write stands behind) compare the existing engine's answer with the star path's, and the records know none of those writes: an answer
+ * the engine read from them holds the state before the writes. Full run 48971537772 compared such answers at S13d: the star path's
+ * answers held the rewritten products (`L:Tix` for a product the records name `ember basil`, a row more for a product whose number
+ * the write moved) and the existing engine's did not. The counter is the process's, so `ask` is the only request running meanwhile.
+ * Answers `{ answer, retries }`.
+ */
+export async function readFromIndex(ask, ms = 60_000) {
+  let asks = 0;
+  const answer = await waitForValue(async () => {
+    asks++;
+    const before = await recordsReads();
+    const got = await ask();
+    return await recordsReads() === before ? { got } : undefined;
+  }, ms, 100, () => `the existing engine read the records, not the index, in each of ${asks} asks over ${ms} ms: its answer would hold none of the spec's writes into the index`);
+  return { answer: answer.got, retries: asks - 1 };
+}
+
 /** The index's write counter of `space` now. */
 export async function writesOf(d, space) {
   return (await d.col(`${space}_rdf_state`).findOne({ _id: 'state' }))?.writes ?? null;

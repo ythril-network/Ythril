@@ -16,7 +16,7 @@ import { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openStarSpace, plantStringTwins, STRING_TWINS, plantOddTerms, ODD_TERMS, ODD_NOTE, LINE_SEPARATOR, bindingBytes, RDFS_LABEL, RDF_TYPE, termText, sameAnswer, unsliced, seeded, bsbmTemplates, bsbmDraw, bsbmFacts } from './_star-evaluator.mjs';
-import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, refusalCases, starEngine, writesOf, applyRecords, rewriteRecord, recordStatements } from './_star-path.mjs';
+import { setStarPath, setSparql, answeredByStar, readFromIndex, untilSnapshotCurrent, refusalCases, starEngine, writesOf, applyRecords, rewriteRecord, recordStatements } from './_star-path.mjs';
 import { starQueries, vocabularyOf } from '../../benchmarks/rdf/star-queries.mjs';
 
 /** Why the files that use this module skip, or `undefined` (no Mongo the harness accepts). */
@@ -101,8 +101,10 @@ export const hasRows = (r) => (typeof r.body.boolean === 'boolean' ? r.body.bool
  */
 export async function differential(items) {
   const key = (it) => it.key ?? sp.readKey;
+  const indexStateOf = async () => { const row = await sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' }); return { buildId: row?.buildId ?? null, writes: row?.writes ?? null, status: row?.status ?? null }; };
   setStarPath(sp.d, 'on');
   await current();
+  const stateBefore = await indexStateOf();
   const counted = overlay === null ? null : (await starEngine()).starOverlayAnswers;
   const on = [];
   for (const it of items) {
@@ -115,10 +117,20 @@ export async function differential(items) {
   setStarPath(sp.d, 'off');
   const off = [];
   const whole = [];
+  // The existing engine's answer is read from the index (`readFromIndex`): after writes into the index alone, the records it falls back to
+  // on a loaded host (a verdict of `lagging`) hold the state before them (Full run 48971537772, the S13d files).
+  const fromIndex = async (it, text) => {
+    const { answer, retries } = await readFromIndex(() => sp.d.sparqlPost(key(it), S, text, it.opts));
+    if (retries > 0) console.error(`# the existing engine read the records ${retries} time(s) before it read the index, ${it.label ?? 'a query without its slice'}`);
+    return answer;
+  };
   for (const it of items) {
-    off.push(await sp.d.sparqlPost(key(it), S, it.text, it.opts));
-    whole.push(it.order ? await sp.d.sparqlPost(key(it), S, unsliced(it.text)) : null);
+    off.push(await fromIndex(it, it.text));
+    whole.push(it.order ? await fromIndex({ key: it.key }, unsliced(it.text)) : null);
   }
+  // The two phases ran minutes apart: an index that moved between them (a replay, a swap) makes the comparison one of two states.
+  const stateAfter = await indexStateOf();
+  assert.deepEqual(stateAfter, stateBefore, `the index moved between the star path's answers and the existing engine's (before ${JSON.stringify(stateBefore)}, after ${JSON.stringify(stateAfter)})`);
   let refused = 0;
   let rows = 0;
   items.forEach((it, i) => {
