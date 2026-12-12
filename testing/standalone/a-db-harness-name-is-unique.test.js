@@ -137,13 +137,15 @@ describe('the sweep sees a name however it reaches the harness (planted copies o
 });
 
 describe('the sweep charges a name a helper spells to each test file that imports the helper (planted files)', () => {
-  // This file's own text spells no import and no `openTestMongo('...')` call: the sweep reads imports and claims from the text of every
-  // tracked file, and would count this one as an importer of the planted helper and a claimant of its name.
+  // This file's own text spells no import and no harness call: the sweep reads imports and claims from the text of every tracked file,
+  // and would count this one as an importer of the planted helper and a claimant of its name; `a-db-file-runs-in-a-capped-batch` would
+  // take it for a file that opens the database, and it is not run as one.
   const NAME = 'planted-shared' + '-name';
+  const OPEN = 'open' + 'TestMongo';
   const imp = (what, from) => `${what} from './${from}';\n`;
   const SHARED = '_planted-shared-helper.mjs';
   const MIDDLE = '_planted-middle-helper.mjs';
-  const helper = { file: `testing/standalone/${SHARED}`, text: `import { openTestMongo } ${imp('', '_mongo-harness.mjs')}export const openIt = () => openTestMongo('${NAME}');\n` };
+  const helper = { file: `testing/standalone/${SHARED}`, text: `import { ${OPEN} } ${imp('', '_mongo-harness.mjs')}export const openIt = () => ${OPEN}('${NAME}');\n` };
   const specOf = (n, via = SHARED) => ({ file: `testing/standalone/planted-spec-${n}-db.test.js`, text: `import { openIt } ${imp('', via)}openIt();\n` });
   const viaOtherHelper = { file: `testing/standalone/${MIDDLE}`, text: `export * ${imp('', SHARED)}` };
   const third = specOf('c', MIDDLE);
