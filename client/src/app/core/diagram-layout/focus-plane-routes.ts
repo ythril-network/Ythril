@@ -7,7 +7,7 @@
  * A line that ends off its card: the router's grid box differs from the drawn card by a few px, and every end is docked onto the drawn face.
  */
 import type { FocusPlan } from './focus-plane';
-import { routeOrthogonal, routeOrthogonalSteps, stepBoundOf, type RouteBox, type RouteEdge, type RoutePoint, type RouterWork, type RouteResult, type SideOf } from './orthogonal-router';
+import { MAX_ROUTED_EDGES, routeOrthogonal, routeOrthogonalSteps, stepBoundOf, type RouteBox, type RouteEdge, type RoutePoint, type RouterWork, type RouteResult, type SideOf } from './orthogonal-router';
 
 /** Half a length: the middle of a box. */
 const HALF = 0.5;
@@ -77,8 +77,10 @@ export function routeFocusPlane(plan: { readonly plane: Pick<FocusPlan['plane'],
  * again is the same RoutedPlane again. A state after the first is one the router accepted, which is not a proof that the lines of all joins
  * together got shorter or crossed less. `opts.stepCalls` is the pair costs a step weighs at most before it hands over a state: a finite whole
  * number above zero, else the first pull throws, a plane of no box included. `opts.work` is the router's {@link RouterWork} for this run.
+ * `opts.wantState` is asked before each state after the first is drawn: while it answers false the state before is handed over again (drawing a state
+ * is the costliest work of a step); the last state is always drawn.
  */
-export function* routeFocusPlaneSteps(plan: { readonly plane: Pick<FocusPlan['plane'], 'selected' | 'boxes'> }, pairs: readonly (readonly [string, string])[], opts: { stepCalls?: number; work?: RouterWork } = {}): Generator<RoutedPlane, RoutedPlane> {
+export function* routeFocusPlaneSteps(plan: { readonly plane: Pick<FocusPlan['plane'], 'selected' | 'boxes'> }, pairs: readonly (readonly [string, string])[], opts: { stepCalls?: number; work?: RouterWork; wantState?: () => boolean } = {}): Generator<RoutedPlane, RoutedPlane> {
   stepBoundOf(opts.stepCalls);
   const f = planeFrame(plan, pairs);
   if (!f) { const empty = emptyPlane(); yield empty; return empty; }
@@ -90,6 +92,52 @@ export function* routeFocusPlaneSteps(plan: { readonly plane: Pick<FocusPlan['pl
     if (r.done) return out;
     yield out;
   }
+}
+
+/** How far past the outer face of a column a draft line between two boxes of that column turns, px. */
+const DRAFT_LOOP = 16;
+/**
+ * How far inside a grid box's top and bottom a draft line's end stays, px: the grid box lies within this of the drawn card (`planeFrame`'s rounding),
+ * so every end stands on the drawn face where it was put and two ends never meet at one point.
+ */
+const DRAFT_INSET = 8;
+
+/**
+ * The page's own first lines for a focus plane (Q-1115, "draw then refine"): every join the router will route, as one elbow from the face the
+ * router leaves by to the face it arrives at, computed in a few ms, so the page draws lines the moment the boxes land and the router's first state
+ * glides them into place. The lines on one face of a box are spread along its height, ordered by where their other ends stand, so they do not lie
+ * on one another. The joins, their order and the ones past the cap are the router's: its first state changes paths, never which lines are drawn.
+ * A draft is not a routed plane: its lines may cross boxes.
+ *
+ * What it prevents: a pick whose lines wait for the router's first state (half a second to two on 120 types) while its boxes have already landed.
+ */
+export function draftFocusPlane(plan: { readonly plane: Pick<FocusPlan['plane'], 'selected' | 'boxes'> }, pairs: readonly (readonly [string, string])[]): RoutedPlane {
+  const f = planeFrame(plan, pairs);
+  if (!f) return emptyPlane();
+  const edges = f.edges.slice(0, MAX_ROUTED_EDGES), boxOf = (n: string): RouteBox => f.grid.get(n)!;
+  const midOf = (n: string): number => { const b = boxOf(n); return b.y + b.h * HALF; };
+  // each end of each line, on the face its box leaves by toward the other end: `${box}|${side}` to the ends there
+  const faces = new Map<string, { end: string; other: number }[]>();
+  const addEnd = (n: string, o: string, end: string): void => {
+    const k = `${n}|${f.sideOf(n, o)}`, list = faces.get(k);
+    if (list) list.push({ end, other: midOf(o) }); else faces.set(k, [{ end, other: midOf(o) }]);
+  };
+  for (const e of edges) { addEnd(e.src, e.tgt, `${e.key}|s`); addEnd(e.tgt, e.src, `${e.key}|t`); }
+  const endY = new Map<string, number>();
+  for (const [k, list] of faces) {
+    const b = boxOf(k.slice(0, k.lastIndexOf('|'))), top = b.y + DRAFT_INSET, span = b.h - 2 * DRAFT_INSET;
+    list.sort((p, q) => p.other - q.other || (p.end < q.end ? -1 : p.end > q.end ? 1 : 0));
+    list.forEach((p, i) => endY.set(p.end, top + (span * (i + 1)) / (list.length + 1)));
+  }
+  const paths = new Map<string, RoutePoint[]>();
+  for (const e of edges) {
+    const a = boxOf(e.src), b = boxOf(e.tgt), sa = f.sideOf(e.src, e.tgt), sb = f.sideOf(e.tgt, e.src);
+    const xa = sa === 'R' ? a.x + a.w : a.x, xb = sb === 'R' ? b.x + b.w : b.x, ya = endY.get(`${e.key}|s`)!, yb = endY.get(`${e.key}|t`)!;
+    // facing faces meet halfway between them; two faces on one side (a join within a column) loop out past the farther one
+    const turn = sa !== sb ? (xa + xb) * HALF : sa === 'R' ? Math.max(xa, xb) + DRAFT_LOOP : Math.min(xa, xb) - DRAFT_LOOP;
+    paths.set(e.key, sa !== sb && ya === yb ? [{ x: xa, y: ya }, { x: xb, y: yb }] : [{ x: xa, y: ya }, { x: turn, y: ya }, { x: turn, y: yb }, { x: xb, y: yb }]);
+  }
+  return f.onPlane({ paths, tracks: [], exitWant: new Map(), skipped: f.edges.slice(MAX_ROUTED_EDGES).map((e) => e.key) });
 }
 
 const emptyPlane = (): RoutedPlane => ({ boxes: new Map(), edges: [], unrouted: [], paths: new Map() });

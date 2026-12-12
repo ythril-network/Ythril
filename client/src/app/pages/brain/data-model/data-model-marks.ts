@@ -15,6 +15,8 @@ export const DATA_MODEL_MARKS = {
   selectionSettled: 'data-model:selection-settled',
   /** A routing step of the pick is drawn (Q-1115): one per step drawn, so the bench reads the gaps between steps. */
   routeStep: 'data-model:route-step',
+  /** The pick's routing went on (Q-1115, speed round): one per frame in which the router's step came, new state or not, so the bench reads that progress is seen each second. */
+  routeProgress: 'data-model:route-progress',
 } as const;
 
 /** The selection's boxes have arrived on the focus plane and its first routing step is drawn. */
@@ -22,6 +24,9 @@ export const markSelectionSettled = (): void => markTiming(DATA_MODEL_MARKS.sele
 
 /** A routing step of the pick is drawn. */
 export const markRouteStep = (): void => markTiming(DATA_MODEL_MARKS.routeStep);
+
+/** The pick's routing went on: a step came, with a new state to draw or not. */
+export const markRouteProgress = (): void => markTiming(DATA_MODEL_MARKS.routeProgress);
 
 /** A selection starts (or is left): the last pick's mark goes, so the next one read is this selection's own. */
 export const clearDataModelMarks = (): void => clearTimings(Object.values(DATA_MODEL_MARKS));

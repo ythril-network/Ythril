@@ -25,8 +25,9 @@ import { ActiveLanguage } from '../../../core/active-language';
 import { pageTranslator } from '../../../core/page-translator';
 import { PluralPipe } from '../../../core/plural.pipe';
 import { formatCount } from '../../../core/plural-text';
-import { COLUMN_LOOK, columnPlane, drawingBounds, type ColumnPlane, type RoutedPlane } from '../../../core/diagram-layout';
-import { ROUTE_STEPS } from './route-steps-token';
+import { COLUMN_LOOK, columnPlane, draftFocusPlane, drawingBounds, type ColumnPlane, type RoutedPlane } from '../../../core/diagram-layout';
+import { ROUTE_STEPS, preloadRouteSteps } from './route-steps-token';
+import { RoutePump } from './route-pump';
 import { RouteMotion, revealed, routeProgressOf, tipOf, type LineFrame, type MotionPoint, type MotionRoute } from './route-motion';
 import { prefersNoMotion } from './per-frame';
 import { HelpModeService } from '../../../core/help-mode.service';
@@ -262,6 +263,9 @@ export class PhoneViewComponent {
   /** The app's Help switch: the routing's words and help line show only while it is on. */
   protected readonly helpShown = inject(HelpModeService).openByDefault;
   private routeAbort: AbortController | null = null;
+  /** The routing now running: what a taken step is drawn with. */
+  private routeRun: { readonly ctl: AbortController; readonly core: ReadonlySet<string>; readonly origin: readonly number[]; readonly lines: number } | null = null;
+  private readonly pump = new RoutePump(() => this.kick());
   private raf = 0;
   private readonly say = pageTranslator();
   private readonly active = inject(ActiveLanguage);
@@ -347,6 +351,8 @@ export class PhoneViewComponent {
   protected readonly stop = computed(() => Math.min(this.rover(), Math.max(0, (this.drawing()?.boxes.length ?? 1) - 1)));
 
   constructor() {
+    // the routing host's chunk is loaded as the view opens, so a pick does not wait for it
+    void preloadRouteSteps().catch(() => undefined);
     inject(DestroyRef).onDestroy(() => {
       this.routeAbort?.abort();
       if (this.raf) cancelAnimationFrame(this.raf);
@@ -369,18 +375,23 @@ export class PhoneViewComponent {
     const ctl = new AbortController(), sel = lay.plane.plane.selected, s = this.selection(), pairs = this.pairs();
     const core = new Set(s?.kind === 'pair' ? [s.a, s.b] : [sel.name]), lines = joinsOfPlane(lay.plane.plane, pairs);
     this.routeAbort = ctl;
+    this.pump.reset();
+    this.routeRun = { ctl, core, origin: [sel.x, sel.y], lines };
     // a plane that joins nothing has nothing to wait for: no hairline, no status
     this.routing.set(lines > 0);
+    // draw then refine (Q-1115): the plane's own first lines at once, as the 3D scene draws them when its boxes land; the router's first state glides them
+    if (lines > 0) {
+      const draft = draftFocusPlane(lay.plane, pairs), now = performance.now();
+      this.motion.step(routesOfStep(draft), now, { motion: !this.noMotion, core, origin: [sel.x, sel.y], lines });
+      this.routed.set(draft);
+      this.clock.set(now);
+      if (!this.noMotion && this.motion.busy(now)) this.kick();
+    }
+    // the host's steps are held for the frame, as the 3D scene's are (route-pump.ts): the first is drawn as it arrives, then one a frame, the newest
     this.routeSteps(lay.plane, pairs, (plane, index, last) => {
       if (ctl.signal.aborted) return;
-      const now = performance.now();
-      this.motion.step(routesOfStep(plane), now, { motion: !this.noMotion, core, origin: [sel.x, sel.y], lines });
-      this.routed.set(plane);
-      this.clock.set(now);
-      this.routing.set(!last && lines > 0);
-      this.routeProgress.set(routeProgressOf(index, last));
-      if (!this.noMotion && this.motion.busy(now)) this.kick();
-    }, ctl.signal, { channel: ROUTE_CHANNEL }).catch((e: unknown) => {
+      if (this.pump.step(plane, index, last)) this.takeStep();
+    }, ctl.signal, { channel: ROUTE_CHANNEL, onProgress: (index) => { if (!ctl.signal.aborted && this.pump.progress(index)) this.takeStep(); } }).catch((e: unknown) => {
       if (ctl.signal.aborted) return;
       // a routing that failed leaves the lines of its last step drawn; the failure is reported, never swallowed
       this.routing.set(false);
@@ -388,11 +399,28 @@ export class PhoneViewComponent {
     });
   }
 
+  /** Take what the host handed over for this frame: the newest step is drawn (and the only one converted), the router's progress moves the hairline. */
+  private takeStep(): void {
+    const run = this.routeRun, t = this.pump.take();
+    if (!run || run.ctl.signal.aborted) return;
+    const now = performance.now();
+    if (t.step) {
+      this.motion.step(routesOfStep(t.step.plane), now, { motion: !this.noMotion, core: run.core, origin: run.origin, lines: run.lines });
+      this.routed.set(t.step.plane);
+      this.clock.set(now);
+      this.routing.set(!t.step.last && run.lines > 0);
+      if (!this.noMotion && this.motion.busy(now)) this.kick();
+    }
+    if (t.index !== null) this.routeProgress.set(routeProgressOf(t.index, t.step?.last ?? false));
+  }
+
   private kick(): void { if (!this.raf) this.raf = requestAnimationFrame(() => this.frame()); }
 
-  /** A frame while a line moves: the clock goes on, and the loop stops once every line stands still. */
+  /** A frame: the host's newest step is taken, the clock goes on while a line moves, and the loop stops once every line stands still. */
   private frame(): void {
     this.raf = 0;
+    this.pump.frame();
+    if (this.pump.pending()) this.takeStep();
     const now = performance.now();
     this.clock.set(now);
     this.motion.prune(now);

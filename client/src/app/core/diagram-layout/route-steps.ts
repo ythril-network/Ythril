@@ -29,6 +29,19 @@ import { runInWorker, runSliced, WorkerStartError } from './worker-stream';
 /** A step of the routing: the plane as routed so far, its index (growing), and whether it is the last, the plane `routeFocusPlane` gives. */
 export type OnRouteStep = (plane: RoutedPlane, index: number, last: boolean) => void;
 
+/**
+ * What a call may name beside its plane: the router's step bound, its channel, and `onProgress`, called with the router's index for each step that
+ * went on with the state before (nothing new to draw), so a view can show progress between its states.
+ */
+export interface RouteOptions {
+  stepCalls?: number; channel?: string; onProgress?: (index: number) => void;
+  /** A new state is drawn at most this often, ms ({@link STATE_EVERY_MS} unless given; 0 draws every state the search accepts). */
+  stateEveryMs?: number;
+}
+
+/** A new state is drawn at most this often, ms: drawing one is the costliest work of a step, and a page can use a few states a second. */
+export const STATE_EVERY_MS = 250;
+
 /** How long the spare worker waits untaken before it is ended: a minute without a pick frees its thread. */
 export const ROUTE_SPARE_IDLE_MS = 60_000;
 
@@ -98,7 +111,7 @@ const knownUnloadable = (): boolean => unloadable !== undefined && unloadable.ct
  * called again, so two calls that forget to abort do not both draw on one plane. `options.channel` names the channel (one for all calls by default);
  * callers that draw on separate planes give each its own key and run side by side.
  */
-export async function routeInSteps(plan: Pick<FocusPlan, 'plane'>, pairs: readonly (readonly [string, string])[], onStep: OnRouteStep, signal?: AbortSignal, options: { stepCalls?: number; channel?: string } = {}): Promise<RoutedPlane> {
+export async function routeInSteps(plan: Pick<FocusPlan, 'plane'>, pairs: readonly (readonly [string, string])[], onStep: OnRouteStep, signal?: AbortSignal, options: RouteOptions = {}): Promise<RoutedPlane> {
   const channel = options.channel ?? DEFAULT_CHANNEL, own = new AbortController();
   running.get(channel)?.abort(new DOMException('a newer routing request replaced this one', 'AbortError'));
   running.set(channel, own);
@@ -106,23 +119,25 @@ export async function routeInSteps(plan: Pick<FocusPlan, 'plane'>, pairs: readon
   if (signal?.aborted) forward();
   else signal?.addEventListener('abort', forward, { once: true });
   try {
-    return await routeSteps(plan, pairs, onStep, own.signal, options.stepCalls);
+    return await routeSteps(plan, pairs, onStep, own.signal, options);
   } finally {
     signal?.removeEventListener('abort', forward);
     if (running.get(channel) === own) running.delete(channel);
   }
 }
 
-async function routeSteps(plan: Pick<FocusPlan, 'plane'>, pairs: readonly (readonly [string, string])[], onStep: OnRouteStep, signal: AbortSignal, stepCalls: number | undefined): Promise<RoutedPlane> {
-  const request: RouteRequest = { plan: { plane: { selected: plan.plane.selected, boxes: plan.plane.boxes } }, pairs, ...(stepCalls === undefined ? {} : { stepCalls }) };
+async function routeSteps(plan: Pick<FocusPlan, 'plane'>, pairs: readonly (readonly [string, string])[], onStep: OnRouteStep, signal: AbortSignal, options: RouteOptions): Promise<RoutedPlane> {
+  const { stepCalls, onProgress } = options;
+  const request: RouteRequest = { plan: { plane: { selected: plan.plane.selected, boxes: plan.plane.boxes } }, pairs, ...(stepCalls === undefined ? {} : { stepCalls }), stateEveryMs: options.stateEveryMs ?? STATE_EVERY_MS };
   let lastPlane: RoutedPlane | undefined, nextIndex = 0, heard = false;
-  /** Hands a step or the end to onStep with the router's own index. */
+  /** Hands a step or the end to onStep with the router's own index; a step with no new state goes to onProgress. */
   const deliver = (m: RouteMessage): RoutedPlane | undefined => {
     if (m.kind === 'failed' || signal.aborted) return undefined;
+    nextIndex = m.index + 1;
+    if (m.kind === 'step' && m.plane === undefined && lastPlane) { onProgress?.(m.index); return lastPlane; }
     const plane = m.plane ?? lastPlane;
     if (!plane) throw new Error(`${LABEL}: done without a plane and no step before it`);
     lastPlane = plane;
-    nextIndex = m.index + 1;
     onStep(plane, m.index, m.kind === 'done');
     return plane;
   };
@@ -150,7 +165,7 @@ async function routeSteps(plan: Pick<FocusPlan, 'plane'>, pairs: readonly (reado
   let final: RoutedPlane | undefined;
   const run = startRouteRequest(request, (m) => {
     if (m.kind === 'failed') throw new Error(m.message);
-    if (m.kind === 'step' && m.index < handedOver) { lastPlane = m.plane; return; }
+    if (m.kind === 'step' && m.index < handedOver) { lastPlane = m.plane ?? lastPlane; return; }
     const plane = deliver(m);
     if (m.kind === 'done') final = plane;
   });

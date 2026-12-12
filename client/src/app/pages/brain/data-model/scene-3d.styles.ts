@@ -57,7 +57,8 @@ export const SCENE_3D_STYLES = `
     background: none; transform: translateZ(calc(var(--d, 24px) / 2 + 2px)); }
 
   .scene { cursor: grab; touch-action: none; }
-  .scene:active { cursor: grabbing; }
+  /* only while a drag moves (set by the scene): a state rule here restyled every box and line at each press, before its click (Q-1115) */
+  .scene.grabbing { cursor: grabbing; }
   .face { pointer-events: auto; cursor: pointer; }
   .card.sel .fc[data-face="front"] { border-color: var(--accent); border-width: 1.5px; }
   .card.end .fc[data-face="front"] { border-color: var(--graph-edge-hover); outline: 2px solid var(--graph-edge-hover); outline-offset: 1px; }
