@@ -497,24 +497,17 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     // a plane that joins nothing has nothing to wait for: no hairline, no status
     this.planeLines = joinsOfPlane(f.plan.plane, pairs);
     this.markSteps = fresh || this.pickPending || this.awaitingStep;
-    if (fresh) this.awaitingStep = true;
+    this.awaitingStep ||= fresh;
     // draw then refine (Q-1115): a pick not yet settled draws its own first lines as its boxes land, and the router's first state glides them
     this.latestStep = this.markSteps ? { routes: routesOfPlane(scene, f.plan, draftFocusPlane(f.plan, pairs)), draft: true } : null;
     this.pump.reset();
-    const run = { ctl, scene, plan: f.plan, joins: planeJoinsKey(f.plan.plane, pairs), failed: false };
-    this.routeRun = run;
+    const run = (this.routeRun = { ctl, scene, plan: f.plan, joins: planeJoinsKey(f.plan.plane, pairs), failed: false as boolean });
     this.stepDrawn.set(false);
     this.routing.set(this.planeLines > 0);
     this.routeProgress.set(0);
     // the host's steps are held for the frame (route-pump.ts): the first one is drawn as it arrives, the rest one a frame, the newest
-    const onStep = (plane: RoutedPlane, index: number, last: boolean): void => {
-      if (ctl.signal.aborted) return;
-      if (this.pump.step(plane, index, last)) this.takeStep();
-    };
-    const onProgress = (index: number): void => {
-      if (ctl.signal.aborted) return;
-      if (this.pump.progress(index)) this.takeStep();
-    };
+    const onStep = (plane: RoutedPlane, index: number, last: boolean): void => { if (!ctl.signal.aborted && this.pump.step(plane, index, last)) this.takeStep(); };
+    const onProgress = (index: number): void => { if (!ctl.signal.aborted && this.pump.progress(index)) this.takeStep(); };
     this.routeSteps(f.plan, pairs, onStep, ctl.signal, { channel: ROUTE_CHANNEL, onProgress }).catch((e: unknown) => {
       if (ctl.signal.aborted) return;
       // a routing that failed draws no step and leaves no trace: the lines stay straight (the draft goes; a pick still waiting for its boxes is
