@@ -203,6 +203,25 @@ describe('the phone view draws a pick\'s lines while they are routed (Q-1115)', 
     expect(reported, 'the failure was not reported').toHaveBeenCalledTimes(1);
   });
 
+  it('R1: a step held for the frame when the routing fails brings back no hairline and no status words', async () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
+    const g = globalThis as { reportError?: unknown }, before = g.reportError;
+    g.reportError = vi.fn();
+    undo.push(() => { if (before === undefined) delete g.reportError; else g.reportError = before; });
+    const { fixture, el, held } = mount(false);
+    const call = lastCall(held), final = call.final();
+    await tick(fixture, FRAME_MS * 2);
+    // the first step is drawn as it arrives, the second is held for the next frame: it is what the failure leaves behind
+    call.step(withoutKeys(final, [keysOf(final)[0]!]));
+    call.step(final);
+    call.fail(new Error('the routing failed'));
+    await Promise.resolve();
+    await Promise.resolve();
+    await tick(fixture, FRAME_MS * 4);
+    expect(hair(el), 'the hairline came back after the routing failed').toBeNull();
+    expect(status(el), 'the status words came back after the routing failed').toBe('');
+  });
+
   it('F6: a pick on a box with no joins shows no hairline and no status', () => {
     const { el, held } = mount(false, { kind: 'type', id: SOLO }, soloModel());
     expect(held.calls.length, 'premise: the view started a routing').toBe(1);

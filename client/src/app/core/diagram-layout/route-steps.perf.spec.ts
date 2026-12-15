@@ -12,6 +12,7 @@ import * as engine from './index';
 import { focusPlane, type FocusPlan, type FocusSelection } from './focus-plane';
 import { placeTypes3d } from './placement-3d';
 import { routeFocusPlane, type RoutedPlane } from './focus-plane-routes';
+import { bench120Model } from './bench-120-model.fixture';
 import { YFLOWS_MODEL, type DiagramModelFixture } from './yflows-model.fixture';
 
 type Pairs = DiagramModelFixture['pairs'];
@@ -88,14 +89,27 @@ describe('the host hands progress apart from new states (Q-1115, speed round)', 
  * - the host posts that as `progress` with no index, at least once a second by its clock: an index there would differ between two runs of one
  *   request (it follows the clock), and the page's thread, taking over from a worker that died, skips the steps the worker handed over by index.
  *
- * The clock here is fake: each read of it moves it on by READ_MS, as if that much work had passed since the read before.
+ * The clock here moves with the work (round 5): it is this machine's own clock, run SLOWER times faster, as a page that is SLOWER times slower than
+ * this machine would read it. A clock that moves only when it is read (a fixed step per read) cannot tell a set-up that posts nothing for seven
+ * seconds from one that reads the clock often, so the first drawing and the choice of ports counted as one read each. The plane is the bench's
+ * 120-type plane of the most joined type, the busiest set-up there is.
  */
 describe('the router posts progress while it sets up its first state (Q-1115, perf round 4)', () => {
-  const READ_MS = 120;
-  const fakeClock = (): { now: () => number; restore: () => void } => {
-    let t = 0;
-    const spy = vi.spyOn(performance, 'now').mockImplementation(() => (t += READ_MS));
-    return { now: () => t, restore: () => spy.mockRestore() };
+  const SLOWER = 6;
+  const workClock = (): { now: () => number; restore: () => void } => {
+    const real = performance.now.bind(performance), t0 = real();
+    const now = (): number => (real() - t0) * SLOWER;
+    const spy = vi.spyOn(performance, 'now').mockImplementation(now);
+    return { now, restore: () => spy.mockRestore() };
+  };
+  /** The focus plane of the bench's most joined type of the 120. */
+  const benchPlan = (): { plan: FocusPlan; pairs: Pairs } => {
+    const m = bench120Model(), P = placeTypes3d(m, { cardWidth: CARD });
+    const homes = new Map(m.names.map((n, i) => [n, P[i]] as const)), heights = new Map(m.names.map((n, i) => [n, m.heights[i]] as const));
+    const joins = new Map<string, number>();
+    for (const [a, b] of m.pairs) for (const n of [a, b]) joins.set(n, (joins.get(n) ?? 0) + 1);
+    const name = [...joins].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1))[0]![0];
+    return { plan: focusPlane({ homes, heights, pairs: m.pairs, selection: { kind: 'type', name }, view: { width: 1280, height: 900 }, cardWidth: CARD }), pairs: m.pairs };
   };
 
   it('the set-up reports its share at least once per join before the first state, growing and below 1', () => {
@@ -108,10 +122,10 @@ describe('the router posts progress while it sets up its first state (Q-1115, pe
   });
 
   it('the host posts progress with no index at least every 1000 ms of its clock until the first state, and the router\'s own steps keep their indices', () => {
-    const plan = busiest(), posted: Array<{ m: Message; at: number }> = [];
-    const clock = fakeClock();
+    const { plan, pairs } = benchPlan(), posted: Array<{ m: Message; at: number }> = [];
+    const clock = workClock();
     try {
-      mod().runRouteRequest({ plan: { plane: { selected: plan.plane.selected, boxes: plan.plane.boxes } }, pairs: PAIRS, stepCalls: FEW_CALLS }, (m) => posted.push({ m: structuredClone(m), at: clock.now() }));
+      mod().runRouteRequest({ plan: { plane: { selected: plan.plane.selected, boxes: plan.plane.boxes } }, pairs, stepCalls: FEW_CALLS }, (m) => posted.push({ m: structuredClone(m), at: clock.now() }));
     } finally { clock.restore(); }
     const first = posted.findIndex((p) => p.m.kind === 'step');
     const before = posted.slice(0, first);
@@ -123,4 +137,36 @@ describe('the router posts progress while it sets up its first state (Q-1115, pe
     const steps = posted.filter((p) => p.m.kind === 'step').map((p) => p.m.index);
     expect(steps, 'the router\'s steps lost their own indices').toEqual(steps.map((_, i) => i));
   });
+});
+
+/**
+ * The final routes stay those of `f65d8680d` (round 5). The case above that compares the last state with `routeFocusPlane` compares the new code with
+ * itself, so a change that moved the final routes of both would pass it. These digests are of the final plane the host posts, as `f65d8680d`'s router
+ * gave it (the same digests as orthogonal-router.steps.spec.ts pins for `routeFocusPlane`), under the pacing the page asks for and under no pacing at all.
+ */
+describe('the host\'s final plane is the one `f65d8680d` routed (Q-1115, round 5)', () => {
+  const SLOW = 600_000;
+  /** The first 16 hex digits of the sha-256 of a plane's boxes, edges, unrouted joins and paths. */
+  async function digestOf(r: RoutedPlane): Promise<string> {
+    const bytes = new TextEncoder().encode(JSON.stringify({ boxes: [...r.boxes], edges: r.edges, unrouted: r.unrouted, paths: [...r.paths] }));
+    const hash = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes));
+    return [...hash].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+  }
+  /** The plane the host's last message leaves a view with. */
+  function finalOf(plan: Pick<FocusPlan, 'plane'>, pairs: Pairs, stateEveryMs: number | undefined): RoutedPlane {
+    let plane: RoutedPlane | undefined;
+    mod().runRouteRequest({ plan: { plane: { selected: plan.plane.selected, boxes: plan.plane.boxes } }, pairs, ...(stateEveryMs === undefined ? {} : { stateEveryMs }) }, (m) => { plane = m.plane ?? plane; });
+    return plane!;
+  }
+
+  it.each([[undefined], [0], [250], [60_000]])('the y-flows plane of Phase, stateEveryMs %s', async (every) => {
+    expect(await digestOf(finalOf(busiest(), PAIRS, every))).toBe('5660f27a5ea93275');
+  });
+
+  it('the bench\'s 120-type plane of Check-Item-12, under the page\'s pacing', async () => {
+    const m = bench120Model(), P = placeTypes3d(m, { cardWidth: CARD });
+    const homes = new Map(m.names.map((n, i) => [n, P[i]] as const)), heights = new Map(m.names.map((n, i) => [n, m.heights[i]] as const));
+    const plan = focusPlane({ homes, heights, pairs: m.pairs, selection: { kind: 'type', name: 'Check-Item-12' }, view: { width: 1280, height: 900 }, cardWidth: CARD });
+    expect(await digestOf(finalOf(plan, m.pairs, 250))).toBe('059cf34d1e037dd6');
+  }, SLOW);
 });

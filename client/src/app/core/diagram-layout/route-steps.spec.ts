@@ -286,6 +286,24 @@ describe('routeInSteps where the worker dies mid-run', () => {
     expect(seen.map((s) => s.plane)).toEqual(whole.map((s) => s.plane));
     expect(final).toEqual(routeFocusPlane(BUSY.plan, YFLOWS_MODEL.pairs));
   });
+
+  it.each([['goes silent', 'silent'], ['errors', 'error']] as const)('R7: with the host\'s own pacing on, a worker that %s after its third step: the page\'s thread goes on after it, no index twice or out of order, ending on the router\'s final plane', async (_name, how) => {
+    vi.useFakeTimers();
+    vi.stubGlobal('Worker', DyingWorker);
+    DyingWorker.how = how;
+    // the host's pacing (stateEveryMs 250) as the page gives it: which steps carry a new state follows each thread's clock, so the indices are what is compared
+    const { seen, onStep, onProgress } = collect();
+    const settled = host().routeInSteps(BUSY.plan, YFLOWS_MODEL.pairs, onStep, undefined, { stepCalls: FEW_CALLS, onProgress });
+    await drive(settled);
+    const final = await settled;
+    const indices = seen.map((s) => s.index);
+    expect(indices.length, 'premise: the run handed over steps').toBeGreaterThan(STEPS_BEFORE_DEATH);
+    expect(indices, 'a step index came twice or out of order').toEqual([...new Set(indices)].sort((a, b) => a - b));
+    expect(indices[0], 'the first index is not the router\'s own 0').toBe(0);
+    expect(seen.filter((s) => s.last).length, 'the run did not end once, last').toBe(1);
+    expect(seen[seen.length - 1]!.last, 'the last step handed over is not the one marked last').toBe(true);
+    expect(final).toEqual(routeFocusPlane(BUSY.plan, YFLOWS_MODEL.pairs));
+  });
 });
 
 /**

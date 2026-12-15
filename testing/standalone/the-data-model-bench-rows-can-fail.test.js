@@ -70,15 +70,24 @@ describe('the data model bench clicks a box only when it is on top at the click'
       arm: async (id) => { const i = arms++; calls.push(`arm ${id}`); return { ...at(i), top: tops[i] }; },
       click: async (x, y) => { clicks++; calls.push(`click ${x},${y}`); },
       pressedOn: async () => { calls.push('pressedOn'); return presses[clicks - 1]; },
+      undo: async () => { calls.push('undo'); },
     };
   };
 
   it('a press the panel took is tried again after the panel settles, and the second click lands on the box', async () => {
     const page = fakePage({ tops: ['Phase-6', 'Phase-6'], presses: ['dp-schema-unavailable', 'Phase-6'] });
     const at = await pickOnTop(page, 'Phase-6');
-    assert.deepEqual(page.calls, ['settled', 'arm Phase-6', 'click 10,20', 'pressedOn', 'settled', 'arm Phase-6', 'click 11,21', 'pressedOn'],
-      'the press the panel took was not tried again after the panel settled');
+    assert.deepEqual(page.calls, ['settled', 'arm Phase-6', 'click 10,20', 'pressedOn', 'undo', 'settled', 'arm Phase-6', 'click 11,21', 'pressedOn'],
+      'the press the panel took was not undone and tried again after the panel settled');
     assert.deepEqual(at, { x: 11, y: 21, top: 'Phase-6' });
+  });
+
+  it('R8: a press that reached another box is a real click that selected it: it is undone before the next try, so the timed pick does not start from that selection', async () => {
+    const page = fakePage({ tops: ['Phase-6', 'Phase-6'], presses: ['Gate-2', 'Phase-6'] });
+    await pickOnTop(page, 'Phase-6');
+    const wrong = page.calls.indexOf('pressedOn'), second = page.calls.indexOf('click 11,21');
+    assert.ok(page.calls.slice(wrong, second).includes('undo'), `the press on another box was not undone before the next click: ${page.calls.join(' | ')}`);
+    assert.equal(page.calls.includes('undo', second), false, 'a press that landed on the box was undone');
   });
 
   it('a box under another element at the check is not clicked: the helper waits for the panel and reads the top again', async () => {
