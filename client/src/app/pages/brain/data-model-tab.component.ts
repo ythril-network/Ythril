@@ -47,7 +47,7 @@ import { PhoneViewComponent } from './data-model/phone-view.component';
 import { PHONE_QUERY } from './data-model/phone';
 import { StatsPanelComponent } from './data-model/stats-panel.component';
 import { DetailsPanelComponent } from './data-model/details-panel.component';
-import { SidePanelComponent } from './data-model/side-panel.component';
+import { RAIL_W, SidePanelComponent } from './data-model/side-panel.component';
 import { coreIdsOf, sameSelection, type Selection } from './data-model/selection';
 import { selectionSentence } from './data-model/selection-words';
 import { DataModelSrListComponent } from './data-model/sr-list.component';
@@ -61,8 +61,8 @@ import { cloudOf } from './data-model/scene-geometry';
 const MIN_TAB_HEIGHT = 320;
 /** The side panels' open widths, px (design 9.5; the tab's styles set them), and the window width from which the left panel starts open (the window's, as design 9.5 states it: the tab has no width yet when it is made). */
 const LEFT_W = 264, RIGHT_W = 330, LEFT_OPEN_FROM = 1500;
-/** A collapsed side panel's rail, px (side-panel.component.ts sets it), and the query under which the right panel is drawn over the scene (the styles' own). */
-const RAIL_W = 38, RIGHT_OVER_QUERY = '(max-width: 999px)';
+/** The query under which the right panel is drawn over the scene (the styles' own). */
+const RIGHT_OVER_QUERY = '(max-width: 999px)';
 /** Both panels open leave the scene at least half the tab's width from this tab width on. */
 const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
 
