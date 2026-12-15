@@ -345,11 +345,8 @@ function within<T>(waitMs: number, what: string, work: () => Promise<T>, signal?
   });
 }
 
-/**
- * The worker could not start or died without a word of its own: its script did not load, or it threw before it could answer. The shared
- * worker host's start error (`diagram-layout/worker-stream.ts`) under the name the cloud has always used.
- */
-export { WorkerStartError as LayoutWorkerError, WORKER_SILENCE_MS } from '../diagram-layout/worker-stream';
+/** How long a layout worker may stay silent before it counts as dead: the shared worker host's limit (`diagram-layout/worker-stream.ts`). */
+export { WORKER_SILENCE_MS } from '../diagram-layout/worker-stream';
 
 /** Up to this many records, a worker that cannot start is replaced by the same layout on the main thread (a few seconds at most); above it the layout is refused. */
 export const MAIN_THREAD_LAYOUT_LIMIT = 3000;
