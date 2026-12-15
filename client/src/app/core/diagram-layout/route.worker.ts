@@ -3,7 +3,8 @@
  * Q-1113) and posts each step as it is ready.
  *
  * A request names the plane's boxes, its type pairs and, optionally, the step bound (`stepCalls`) and how often a state is drawn (`stateEveryMs`).
- * A step whose state is the one before carries no plane (progress only). The worker answers `step` for each state the
+ * A step whose state is the one before carries no plane (progress only). While the router sets up its first state the worker posts `progress`
+ * (no index, its set-up's share) at most every SETUP_PROGRESS_EVERY_MS. The worker answers `step` for each state the
  * router hands over, in order, with an index that grows by one, then one `done`: with the final plane, or with none when the final plane is the
  * last step's (the router hands its final state over as a step and returns it again, and the host then reuses the step it has). A request with
  * no pairs has nothing to step through: it answers one `done` with its plane. A throw answers one `failed` naming the reason.
@@ -29,6 +30,12 @@ export interface RouteRequest {
 }
 
 export type RouteMessage =
+  /**
+   * The router is setting up its first state: `share` of the set-up is done (0 up to below 1, growing). Posted at most every
+   * {@link SETUP_PROGRESS_EVERY_MS} by the clock, so it carries no index: an index here would differ between two runs of one request, and the
+   * page's thread, taking over from a worker that died, skips the steps the worker handed over by their index.
+   */
+  | { readonly kind: 'progress'; readonly share: number }
   /** A step of the router: `plane` is its new state; a step with none went on with the state before (progress), which is not posted again. */
   | { readonly kind: 'step'; readonly index: number; readonly plane?: RoutedPlane }
   | { readonly kind: 'done'; readonly index: number; readonly plane?: RoutedPlane }
@@ -39,9 +46,23 @@ export type PostRouteMessage = (message: RouteMessage) => void;
 /** A request begun and not yet finished: each `advance` posts one message; true once `done` or `failed` is posted. */
 export interface RouteRun { advance(): boolean }
 
+/**
+ * The set-up before the router's first state posts `progress` at most this often, ms: well under the second the owner asked progress to be seen in,
+ * and few enough posts to cost the page nothing.
+ */
+export const SETUP_PROGRESS_EVERY_MS = 250;
+
 /** Begin `request`: nothing runs until `advance`. */
 export function startRouteRequest(request: RouteRequest, post: PostRouteMessage): RouteRun {
-  let steps: Generator<RoutedPlane, RoutedPlane> | undefined, last: RoutedPlane | undefined, index = 0, ended = false, drawnAt = 0;
+  let steps: Generator<RoutedPlane, RoutedPlane> | undefined, last: RoutedPlane | undefined, index = 0, ended = false, drawnAt = 0, postedAt = 0;
+  // a throw of a progress post (the page's onProgress, on the page's thread) is the caller's, as a step's post is: it is not turned into `failed`
+  let postThrew: { readonly error: unknown } | undefined;
+  const onSetup = (share: number): void => {
+    const now = performance.now();
+    if (now - postedAt < SETUP_PROGRESS_EVERY_MS) return;
+    postedAt = now;
+    try { post({ kind: 'progress', share }); } catch (error) { postThrew = { error }; throw error; }
+  };
   return {
     advance() {
       if (ended) return true;
@@ -51,9 +72,11 @@ export function startRouteRequest(request: RouteRequest, post: PostRouteMessage)
         if (!request.pairs.length) {
           message = { kind: 'done', index, plane: routeFocusPlane(request.plan, []) };
         } else {
+          if (!steps) postedAt = performance.now();
           steps ??= routeFocusPlaneSteps(request.plan, request.pairs, {
             ...(request.stepCalls === undefined ? {} : { stepCalls: request.stepCalls }),
             ...(request.stateEveryMs === undefined ? {} : { wantState: () => performance.now() - drawnAt >= request.stateEveryMs! }),
+            onSetup,
           });
           const r = steps.next();
           if (r.done) message = r.value === last ? { kind: 'done', index } : { kind: 'done', index, plane: r.value };
@@ -61,6 +84,7 @@ export function startRouteRequest(request: RouteRequest, post: PostRouteMessage)
           else { last = r.value; drawnAt = performance.now(); message = { kind: 'step', index: index++, plane: r.value }; }
         }
       } catch (e) {
+        if (postThrew) throw postThrew.error;
         message = { kind: 'failed', message: e instanceof Error ? e.message : String(e) };
       }
       ended = message.kind !== 'step';

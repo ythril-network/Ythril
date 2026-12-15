@@ -31,13 +31,20 @@ export type OnRouteStep = (plane: RoutedPlane, index: number, last: boolean) => 
 
 /**
  * What a call may name beside its plane: the router's step bound, its channel, and `onProgress`, called with the router's index for each step that
- * went on with the state before (nothing new to draw), so a view can show progress between its states.
+ * went on with the state before (nothing new to draw), so a view can show progress between its states; and, while the router sets up its first
+ * state, with {@link setupPlace} of its set-up's share, between -1 and 0, growing, never after a step was handed over.
  */
 export interface RouteOptions {
   stepCalls?: number; channel?: string; onProgress?: (index: number) => void;
   /** A new state is drawn at most this often, ms ({@link STATE_EVERY_MS} unless given; 0 draws every state the search accepts). */
   stateEveryMs?: number;
 }
+
+/**
+ * The place `onProgress` is given for the router's set-up progress (a `progress` message, `share` of the set-up done): between -1 and 0, so it
+ * comes before the first step's index 0 and a view's progress (route-motion.ts `routeProgressOf`) grows through the set-up and on into the steps.
+ */
+export const setupPlace = (share: number): number => share - 1;
 
 /** A new state is drawn at most this often, ms: drawing one is the costliest work of a step, and a page can use a few states a second. */
 export const STATE_EVERY_MS = 250;
@@ -129,10 +136,16 @@ export async function routeInSteps(plan: Pick<FocusPlan, 'plane'>, pairs: readon
 async function routeSteps(plan: Pick<FocusPlan, 'plane'>, pairs: readonly (readonly [string, string])[], onStep: OnRouteStep, signal: AbortSignal, options: RouteOptions): Promise<RoutedPlane> {
   const { stepCalls, onProgress } = options;
   const request: RouteRequest = { plan: { plane: { selected: plan.plane.selected, boxes: plan.plane.boxes } }, pairs, ...(stepCalls === undefined ? {} : { stepCalls }), stateEveryMs: options.stateEveryMs ?? STATE_EVERY_MS };
-  let lastPlane: RoutedPlane | undefined, nextIndex = 0, heard = false;
+  let lastPlane: RoutedPlane | undefined, nextIndex = 0, heard = false, setupGiven = -1;
   /** Hands a step or the end to onStep with the router's own index; a step with no new state goes to onProgress. */
   const deliver = (m: RouteMessage): RoutedPlane | undefined => {
     if (m.kind === 'failed' || signal.aborted) return undefined;
+    // the set-up's progress, before the first state: a place between -1 and 0 (setupPlace), never one behind a step already handed over
+    if (m.kind === 'progress') {
+      const place = setupPlace(m.share);
+      if (nextIndex === 0 && !lastPlane && place > setupGiven) { setupGiven = place; onProgress?.(place); }
+      return lastPlane;
+    }
     nextIndex = m.index + 1;
     if (m.kind === 'step' && m.plane === undefined && lastPlane) { onProgress?.(m.index); return lastPlane; }
     const plane = m.plane ?? lastPlane;
@@ -166,6 +179,8 @@ async function routeSteps(plan: Pick<FocusPlan, 'plane'>, pairs: readonly (reado
   const run = startRouteRequest(request, (m) => {
     if (m.kind === 'failed') throw new Error(m.message);
     if (m.kind === 'step' && m.index < handedOver) { lastPlane = m.plane ?? lastPlane; return; }
+    // a set-up the worker had already got past: its progress lies behind what the view was handed
+    if (m.kind === 'progress' && handedOver > 0) return;
     const plane = deliver(m);
     if (m.kind === 'done') final = plane;
   });

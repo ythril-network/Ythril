@@ -253,6 +253,8 @@ describe('routeInSteps where the worker dies mid-run', () => {
     let plane: RoutedPlane | undefined;
     host().runRouteRequest(REQUEST, (m) => {
       const msg = m as { kind: string; index: number; plane?: RoutedPlane };
+      // the set-up's progress carries no index and is not handed over again by the page's thread
+      if (msg.kind === 'progress') return;
       plane = msg.plane ?? plane;
       out.push({ index: msg.index, last: msg.kind === 'done', plane: plane as RoutedPlane });
     });
