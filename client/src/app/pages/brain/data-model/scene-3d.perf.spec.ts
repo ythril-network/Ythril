@@ -113,6 +113,25 @@ describe('a pick\'s routing is paced for the page (Q-1115, speed round)', () => 
     expect(marks(log, STEP_MARK), 'progress with no new step wrote a route-step mark').toBe(steps);
   });
 
+  it('the router\'s set-up progress before its first step (a place between -1 and 0) advances the hairline and writes a route-progress mark (Q-1115, perf round 4)', () => {
+    const { fixture, el, held, frames } = mount();
+    const log = recordMarks();
+    cardOf(el, PICK).click();
+    fixture.detectChanges();
+    const call = lastCallOf(held);
+    const hair = (): number => Number(el.querySelector<HTMLElement>('.route-hair')!.dataset['progress']);
+    const before = hair(), progress = marks(log, PROGRESS_MARK);
+    call.progress(-0.5);
+    frames.flush();
+    fixture.detectChanges();
+    expect(hair(), 'the set-up\'s progress did not advance the hairline').toBeGreaterThan(before);
+    expect(marks(log, PROGRESS_MARK), 'the set-up\'s progress wrote no route-progress mark').toBe(progress + 1);
+    call.step(cut(call.final(), EARLY_LINES));
+    frames.flush();
+    fixture.detectChanges();
+    expect(hair(), 'the first step put the hairline back behind the set-up\'s progress').toBeGreaterThan(before);
+  });
+
   it('the routing host\'s chunk is loaded when the scene opens, so the first pick does not wait for its download', async () => {
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({ imports: [Scene3dComponent, getTranslocoModule({ translation: { en: EN } })] });

@@ -286,6 +286,62 @@ describe('routeInSteps where the worker dies mid-run', () => {
   });
 });
 
+/**
+ * The set-up's progress through the host (Q-1115, perf round 4): the router posts `progress` with no index while it sets up its first state, and the
+ * host hands it to `onProgress` as a place before the first step's index 0 (between -1 and 0, growing), so a view's hairline moves while the first
+ * state is made. The page's thread, taking over from a worker that died after handing steps over, sets up again: its set-up progress then lies behind
+ * what the view has already been given and is not handed on, so the hairline never goes back and the step indices stay the router's own.
+ *
+ * The clock is fake: each read moves it on by READ_MS, as if that much work had passed since the read before.
+ */
+describe('routeInSteps hands the set-up\'s progress on (Q-1115, perf round 4)', () => {
+  const READ_MS = 120;
+  /** A worker that runs the real handler and dies (an error event) once it has posted its first `states` steps. */
+  class DiesAfterStates extends LoopbackWorker {
+    static states = 1;
+    protected override handle(request: unknown): void {
+      if (this.terminated) return;
+      let steps = 0, dead = false;
+      host().runRouteRequest(request, (m) => {
+        if (dead) return;
+        const data = structuredClone(m);
+        setTimeout(() => { if (!this.terminated) this.onmessage?.({ data }); }, 0);
+        if (m.kind === 'step' && ++steps === DiesAfterStates.states) { dead = true; setTimeout(() => this.onerror?.({ message: 'out of memory', preventDefault: () => undefined }), 0); }
+      });
+    }
+  }
+  /** Every place the host hands a view, in order: a step's index from onStep, a progress place from onProgress. */
+  async function places(): Promise<Array<{ at: number; step: boolean }>> {
+    let t = 0;
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => (t += READ_MS));
+    const out: Array<{ at: number; step: boolean }> = [];
+    try {
+      await host().routeInSteps(BUSY.plan, YFLOWS_MODEL.pairs, (_p, index) => out.push({ at: index, step: true }), undefined, { stepCalls: FEW_CALLS, onProgress: (at) => out.push({ at, step: false }) });
+    } finally { spy.mockRestore(); }
+    return out;
+  }
+
+  it('on the page\'s thread: the set-up\'s progress comes before the first step, as places from -1 up to 0, growing', async () => {
+    vi.stubGlobal('Worker', undefined);
+    const seen = await places();
+    const first = seen.findIndex((s) => s.step);
+    const setup = seen.slice(0, first);
+    expect(setup.length, 'the view was handed no progress before the first state').toBeGreaterThan(0);
+    expect(setup.every((s, i) => s.at >= -1 && s.at < 0 && (i === 0 || s.at >= setup[i - 1]!.at)), `the set-up's places are not growing between -1 and 0: ${setup.map((s) => s.at).join(', ')}`).toBe(true);
+    expect(seen[first]!.at, 'the first step is not index 0').toBe(0);
+  });
+
+  it('through a worker that dies after its first state: the hairline never goes back and every step index comes once, in order', async () => {
+    vi.stubGlobal('Worker', DiesAfterStates);
+    const seen = await places();
+    expect(seen.some((s) => !s.step && s.at < 0), 'premise: the worker posted the set-up\'s progress').toBe(true);
+    const back = seen.findIndex((s, i) => i > 0 && s.at < seen[i - 1]!.at);
+    expect(back, `the view was handed a place behind one it had: ${seen.map((s) => s.at).join(', ')}`).toBe(-1);
+    const steps = seen.filter((s) => s.step).map((s) => s.at);
+    expect(steps, 'a step index came twice or out of order').toEqual([...new Set(steps)].sort((a, b) => a - b));
+  });
+});
+
 describe('routeInSteps called again without an abort', () => {
   it('ends the older call: its onStep is not called after the newer call starts, and it rejects', async () => {
     vi.stubGlobal('Worker', LoopbackWorker);

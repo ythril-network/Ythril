@@ -13,7 +13,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { MOTION_REFUSAL, picksHold, pencilsHold, requireReducedMotion, typeBoxesHold } from '../data-model-3d-bench.mjs';
+import { MOTION_REFUSAL, pickOnTop, picksHold, pencilsHold, requireReducedMotion, typeBoxesHold } from '../data-model-3d-bench.mjs';
 import { Unmeasured, reuseOf } from '../_shared/bench-browser.mjs';
 
 describe('the data model bench rows can fail', () => {
@@ -50,5 +50,53 @@ describe('the data model bench rows can fail', () => {
     assert.equal(reuseOf({ records: 10, types: 120 }, want), 'refuse');
     assert.equal(reuseOf(null, want), 'seed');
     assert.equal(reuseOf({ records: 2400, types: 24 }, { counts: [2400] }), 'reuse', 'a caller naming no types has its space reused on records');
+  });
+});
+
+/**
+ * The bench's one way to click a box (Q-1115, perf round 4). The measured defect: on the 120-type space the bench found Phase-6 clickable, and
+ * 626 ms later, when its click landed, the details panel (dp-schema-unavailable) had opened over it, so no press reached the scene and the bench
+ * stopped with "only 1 of 5 boxes could be picked". The helper waits for the panel to stand still, reads the topmost element at the box's centre in
+ * the same turn as it arms the press, clicks there, and tries again after the panel settles when the press reached anything but the box.
+ */
+describe('the data model bench clicks a box only when it is on top at the click', () => {
+  /** A page as the helper sees it: `tops` and `presses` are what each try finds, in order; every call is logged. */
+  const fakePage = ({ tops, presses, at = (i) => ({ x: 10 + i, y: 20 + i }) }) => {
+    const calls = [];
+    let arms = 0, clicks = 0;
+    return {
+      calls,
+      settled: async () => { calls.push('settled'); },
+      arm: async (id) => { const i = arms++; calls.push(`arm ${id}`); return { ...at(i), top: tops[i] }; },
+      click: async (x, y) => { clicks++; calls.push(`click ${x},${y}`); },
+      pressedOn: async () => { calls.push('pressedOn'); return presses[clicks - 1]; },
+    };
+  };
+
+  it('a press the panel took is tried again after the panel settles, and the second click lands on the box', async () => {
+    const page = fakePage({ tops: ['Phase-6', 'Phase-6'], presses: ['dp-schema-unavailable', 'Phase-6'] });
+    const at = await pickOnTop(page, 'Phase-6');
+    assert.deepEqual(page.calls, ['settled', 'arm Phase-6', 'click 10,20', 'pressedOn', 'settled', 'arm Phase-6', 'click 11,21', 'pressedOn'],
+      'the press the panel took was not tried again after the panel settled');
+    assert.deepEqual(at, { x: 11, y: 21, top: 'Phase-6' });
+  });
+
+  it('a box under another element at the check is not clicked: the helper waits for the panel and reads the top again', async () => {
+    const page = fakePage({ tops: ['dp-schema-unavailable', 'Phase-6'], presses: ['Phase-6'] });
+    await pickOnTop(page, 'Phase-6');
+    assert.deepEqual(page.calls, ['settled', 'arm Phase-6', 'settled', 'arm Phase-6', 'click 11,21', 'pressedOn'], 'a box that was not on top was clicked');
+  });
+
+  it('clicks where the check of the same try found the box, never where an earlier try found it', async () => {
+    const page = fakePage({ tops: ['Line', 'Phase-6'], presses: ['Phase-6'], at: (i) => (i === 0 ? { x: 1, y: 1 } : { x: 300, y: 400 }) });
+    await pickOnTop(page, 'Phase-6');
+    assert.ok(page.calls.includes('click 300,400') && !page.calls.includes('click 1,1'), `the click used a stale place: ${page.calls.join(' | ')}`);
+  });
+
+  it('a box that never comes on top is a measurement not taken (exit 2), naming the box and what lay over it', async () => {
+    const page = fakePage({ tops: ['dp-schema-unavailable', 'dp-schema-unavailable', 'dp-schema-unavailable', 'dp-schema-unavailable'], presses: [] });
+    await assert.rejects(pickOnTop(page, 'Phase-6', 4), (e) => e instanceof Unmeasured && /Phase-6/.test(e.message) && /dp-schema-unavailable/.test(e.message),
+      'a box that was never on top did not stop the bench as unmeasured');
+    assert.equal(page.calls.filter((c) => c === 'settled').length, 4, 'the helper did not wait for the panel before each try');
   });
 });

@@ -178,6 +178,17 @@ describe('the phone view draws a pick\'s lines while they are routed (Q-1115)', 
     expect(el.querySelector('.route-state'), 'the routing words are left after the last step').toBeNull();
   });
 
+  it('the router\'s set-up progress before its first step advances the hairline, as in the 3D scene (Q-1115, perf round 4)', async () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
+    const { fixture, el, held } = mount(false);
+    const call = lastCall(held);
+    await tick(fixture, FRAME_MS * 2);
+    const p0 = Number(hair(el)!.dataset['progress']);
+    call.progress(-0.5);
+    await tick(fixture, FRAME_MS * 2);
+    expect(Number(hair(el)!.dataset['progress']), 'the set-up\'s progress did not advance the phone view\'s hairline').toBeGreaterThan(p0);
+  });
+
   it('F7: the hairline and the status are gone after a routing fails', async () => {
     vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
     const g = globalThis as { reportError?: unknown }, before = g.reportError, reported = vi.fn();

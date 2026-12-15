@@ -24,6 +24,8 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import type { SpaceMetaResponse } from '../../core/api.types';
 import { BrainStore } from './brain-store.service';
 import { PHONE_QUERY } from './data-model/phone';
+import { heldRouteSteps } from './data-model/route-steps-harness';
+import { ROUTE_STEPS } from './data-model/route-steps-token';
 
 /** Where the tab starts on the page (the app's header, the Brain's space chips and tab strip), and what the page puts below it, px. */
 const TAB_TOP = 150, BELOW = 16;
@@ -1023,6 +1025,31 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
     fixture.detectChanges();
     expect(details(el), 'Reset view left the right panel open').toBeNull();
     expect(world(el).style.transform, 'the camera moved to the opening view of the scene with the panel still in it').toBe(opening);
+  });
+
+  /**
+   * S1 (Q-1115, perf round 4). Measured on the 120-type space with motion on: the pick's plane was built for the scene's width before the details
+   * panel opened (958 px), the panel then took 330 px of it, and at the next measure (3.9 s later on 120 types) the scene built the plane again for
+   * 628 px and routed it a second time, on the spare worker. A pick that opens the docked panel builds its plane for the width the panel leaves.
+   */
+  it('a pick that opens the docked details panel routes once: its plane is built for the width the panel leaves, and the measure after it routes nothing again', () => {
+    windowOf(1280, 900);
+    stub(HTMLElement.prototype, 'clientWidth', function (this: HTMLElement) {
+      return this.classList?.contains('scene') ? layout.w - (tabEl?.querySelector('app-details-panel') ? RIGHT_W : 0) : 0;
+    } as never);
+    const frames = stubFrames();
+    undo.push(frames.undo);
+    const held = heldRouteSteps();
+    const fixture = mount(yflowsErModel(), {}, () => TestBed.overrideProvider(ROUTE_STEPS, { useValue: held.host })), el = fixture.nativeElement as HTMLElement;
+    settleFrames(frames);
+    fixture.detectChanges();
+    pick(fixture, el, 'Phase');
+    openDetails(el);
+    expect(held.calls.length, 'premise: the pick asked for its routing').toBe(1);
+    window.dispatchEvent(new Event('resize'));
+    settleFrames(frames);
+    fixture.detectChanges();
+    expect(held.calls.length, 'the measure after the panel opened routed the pick a second time').toBe(1);
   });
 
   it('reads the meta from the shell\'s store and sends no meta request of its own', () => {
