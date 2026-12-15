@@ -168,14 +168,34 @@ const camOf = (page) => page.evaluate(() => {
   return { turn: +d.turn, tilt: +d.tilt, zoom: +d.zoom, px: +d.px, py: +d.py, fly: +d.fly };
 });
 
-/** The drawn type boxes in list (DOM) order with where a click on each lands: its screen centre, and whether the topmost element there is the box. */
-const boxesOf = (page) => page.evaluate(() => {
+/**
+ * The drawn type boxes in list (DOM) order with where a click on each lands: its screen centre when the box is on top there, else the first point
+ * of a grid over the inner part of its drawn rect where it is (on 120 types the lines cover most boxes' centres: one box of 120 had its centre
+ * clear after a pick, Q-1115 perf round 4), and whether there is such a point (`clickable`); `top` names what lies over its centre. `only` names
+ * one box to read. Runs in the page.
+ */
+function boxesAt(only) {
+  const GRID = 5, INNER = 0.7;
+  const name = (t) => {
+    const card = t?.closest?.('.card');
+    if (card && !t.closest('.pen')) return card.dataset.node ?? 'a box';
+    return t ? (t.classList?.[0] ?? t.tagName?.toLowerCase() ?? 'a node') : null;
+  };
   const scene = document.querySelector('app-scene-3d .scene').getBoundingClientRect();
-  return [...document.querySelectorAll('app-scene-3d .world .card[data-type]')].map((c) => {
-    const x = scene.left + Number(c.dataset.sx), y = scene.top + Number(c.dataset.sy), top = document.elementFromPoint(x, y);
-    return { id: c.dataset.node, x, y, hidden: c.style.visibility === 'hidden', clickable: top?.closest('.card') === c && !top.closest('.pen') };
+  const cards = [...document.querySelectorAll('app-scene-3d .world .card[data-type]')].filter((c) => only === null || c.dataset.node === only);
+  return cards.map((c) => {
+    const id = c.dataset.node, cx = scene.left + Number(c.dataset.sx), cy = scene.top + Number(c.dataset.sy), hidden = c.style.visibility === 'hidden';
+    const centre = name(document.elementFromPoint(cx, cy));
+    if (centre === id) return { id, x: cx, y: cy, hidden, clickable: true, top: id };
+    const r = c.getBoundingClientRect();
+    for (let i = 0; i < GRID; i++) for (let k = 0; k < GRID; k++) {
+      const x = r.left + r.width * ((1 - INNER) / 2 + (INNER * (i + 0.5)) / GRID), y = r.top + r.height * ((1 - INNER) / 2 + (INNER * (k + 0.5)) / GRID);
+      if (x >= scene.left && x <= scene.right && y >= scene.top && y <= scene.bottom && name(document.elementFromPoint(x, y)) === id) return { id, x, y, hidden, clickable: true, top: id };
+    }
+    return { id, x: cx, y: cy, hidden, clickable: false, top: centre };
   });
-});
+}
+const boxesOf = (page) => page.evaluate(boxesAt, null);
 
 /** How long nothing outside the scene may change (the details panel landing, its words filling in, its rect moving) before a box is clicked, ms. */
 const PANEL_QUIET_MS = 500;
@@ -185,9 +205,9 @@ const PANEL_SETTLE_LIMIT_MS = 10_000;
 const PICK_TRIES = 4;
 
 /**
- * Click box `id` only when it is on top at the click (Q-1115, perf round 4), through `driver`: before each try the page settles (`settled`), then in
- * one turn of the page `arm` reads the box's centre and the topmost element there (`top`: the box's id, else what lies over it) and arms the press
- * watch; the click goes where that same try found the box, and `pressedOn` names what the press reached. A box not on top, or a press that reached
+ * Click box `id` only when it is on top at the click (Q-1115, perf round 4), through `driver`: before each try the page settles (`settled`), then
+ * `arm` arms the press watch and reads a point of the box where it is on top (boxesAt; `top`: the box's id, else what lies over its centre); the
+ * click goes where that same try found the box, and `pressedOn` names what the press reached. A box not on top, or a press that reached
  * anything else, is tried again after the page settles. Answers the place clicked; a box never reached in `tries` is a measurement not taken.
  *
  * What it prevents: on the 120-type space the bench found Phase-6 clickable, and 626 ms later, when its click landed, the details panel had opened
@@ -204,8 +224,11 @@ export async function pickOnTop(driver, id, tries = PICK_TRIES) {
     if (on === id) return at;
     seen.push(`the press reached ${on ?? 'nothing'}`);
   }
-  throw new Unmeasured(`${id} could not be clicked in ${tries} tries: ${seen.join('; ')}`);
+  throw new NotOnTop(`${id} could not be clicked in ${tries} tries: ${seen.join('; ')}`);
 }
+
+/** pickOnTop's refusal: a box never on top at its click, a measurement not taken (exit 2) unless the caller picks another box. */
+export class NotOnTop extends Unmeasured {}
 
 /** Waits until nothing outside the scene has changed for PANEL_QUIET_MS and the details panel's rect stands still (at most PANEL_SETTLE_LIMIT_MS). */
 async function pageSettled(page) {
@@ -234,26 +257,21 @@ const pageDriver = (page, prepare, arg) => ({
   settled: () => pageSettled(page),
   arm: async (id) => {
     if (prepare) await page.evaluate(prepare, arg);
-    return page.evaluate(armAt, id);
+    await page.evaluate(armPress);
+    const [box] = await page.evaluate(boxesAt, id);
+    return box && !box.hidden ? { x: box.x, y: box.y, top: box.top } : { x: 0, y: 0, top: null };
   },
   click: (x, y) => page.mouse.click(x, y),
   pressedOn: () => page.evaluate(() => window.__benchPressOn ?? null),
 });
 
-/** In the page: box `id`'s centre on screen and what lies on top there, with a watch that names what the next press reaches. */
-function armAt(id) {
-  const top = (t) => {
-    const card = t?.closest?.('.card');
-    if (card && !t.closest('.pen')) return card.dataset.node ?? 'a box';
-    return t ? (t.classList?.[0] ?? t.tagName?.toLowerCase() ?? 'a node') : null;
-  };
-  const scene = document.querySelector('app-scene-3d .scene').getBoundingClientRect();
-  const c = document.querySelector(`app-scene-3d .world .card[data-node="${CSS.escape(id)}"]`);
-  if (!c || c.style.visibility === 'hidden') return { x: 0, y: 0, top: null };
-  const x = scene.left + Number(c.dataset.sx), y = scene.top + Number(c.dataset.sy);
+/** In the page: a watch that names what the next press reaches, as boxesAt names what lies on top. */
+function armPress() {
   window.__benchPressOn = undefined;
-  document.addEventListener('pointerdown', (e) => { window.__benchPressOn = top(e.target); }, { once: true, capture: true });
-  return { x, y, top: top(document.elementFromPoint(x, y)) };
+  document.addEventListener('pointerdown', (e) => {
+    const card = e.target?.closest?.('.card');
+    window.__benchPressOn = card && !e.target.closest('.pen') ? card.dataset.node ?? 'a box' : (e.target?.classList?.[0] ?? e.target?.tagName?.toLowerCase() ?? null);
+  }, { once: true, capture: true });
 }
 
 /** Click box `id` when it is on top at the click (pickOnTop); `prepare` and `arg` as pageDriver's. */
@@ -331,15 +349,28 @@ async function routeStepTimes(page, box, space) {
 
 /** PICK_SAMPLES picks, each meant for a box not picked before in this run, in list order; answers the times and the boxes picked, as a list. */
 async function picks(page) {
-  const picked = [], times = [];
-  for (let tries = 0; times.length < PICK_SAMPLES && tries < 4 * PICK_SAMPLES; tries++) {
-    const next = (await boxesOf(page)).find((b) => !picked.includes(b.id) && !b.hidden && b.clickable);
+  const picked = [], times = [], tried = [];
+  let seen = 'no box read';
+  for (let tries = 0, misses = 0; times.length < PICK_SAMPLES && tries < 4 * PICK_SAMPLES; tries++) {
+    // the next box is looked for once the page has settled from the last pick (its details panel landed): read before that, on 120 types a
+    // frame takes over a second, and no box stood clear yet (Q-1115, perf round 4)
+    await pageSettled(page);
+    const all = await boxesOf(page), next = all.find((b) => !picked.includes(b.id) && !tried.includes(b.id) && !b.hidden && b.clickable);
+    seen = `${all.filter((b) => b.clickable && !b.hidden).length} of ${all.length} boxes clickable, ${picked.length} picked${tried.length ? `, ${tried.join(', ')} never on top at the click` : ''}`;
+    if (!next && ++misses < PICK_TRIES) continue;
     if (!next) break;
+    let time;
+    try { time = await timedPick(page, next); } catch (e) {
+      // a box found clear that something else covered by the click (pickOnTop's tries): another box is picked instead, never this one timed late
+      if (!(e instanceof NotOnTop)) throw e;
+      tried.push(next.id);
+      continue;
+    }
     picked.push(next.id);
-    times.push(await timedPick(page, next));
+    times.push(time);
     await settle();
   }
-  if (times.length < PICK_SAMPLES) throw new Unmeasured(`only ${times.length} of ${PICK_SAMPLES} boxes could be picked`);
+  if (times.length < PICK_SAMPLES) throw new Unmeasured(`only ${times.length} of ${PICK_SAMPLES} boxes could be picked (${seen})`);
   return { times, picked };
 }
 
