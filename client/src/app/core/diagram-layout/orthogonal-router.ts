@@ -82,6 +82,8 @@ const CORNERS_Z = 2, CORNERS_ZZ = 4;
 const PATTERN_CAP = 1500;
 /** The rounds in which every side re-picks its pattern before the pass takes the state it has. */
 const PORT_ROUNDS = 30;
+/** Where the set-up's share (OnSetup) stands once the joins are read, and once the ports are chosen: listing the routes takes the rest. */
+const SETUP_JOINS = 0.1, SETUP_PORTS = 0.5;
 /** The rows tried around a wanted row, in cells, nearest first. */
 const ROW_OFFSETS = [0, -1, 1, -2, 2];
 /** The cost of a vertical over its gap's capacity, per track over: it dwarfs any corner count, so no route takes the breach while another exists. */
@@ -125,6 +127,13 @@ const STEP_CALLS = 2_000_000;
 export interface RouterWork { pairCost: number; chooseOptMost: number }
 
 /**
+ * Hears the router's set-up before its first state as it goes (Q-1115, perf round 4): called before each join is read, each side's ports are
+ * chosen and each join's routes are listed, with the share of the set-up done, from 0, growing, below 1. A caller posts progress from it; the set-up
+ * ran in one piece before, so a slow pick showed nothing until the first state.
+ */
+export type OnSetup = (share: number) => void;
+
+/**
  * The step bound a caller gave, or {@link STEP_CALLS}. Throws for a value that is not a finite whole number above zero: NaN or Infinity would
  * never end a step, 0 or a negative number would end every step at once, and a fraction is no count. The one place that judges it, so the
  * generators that take the bound cannot forget to.
@@ -164,8 +173,9 @@ export function routeOrthogonal(boxes: ReadonlyMap<string, RouteBox>, allEdges: 
  * `opts.stepCalls` pair costs (a finite whole number above zero, default {@link STEP_CALLS}; anything else throws on the first pull) and accepted
  * nothing; the last one, yielded and returned, is routeOrthogonal's result. A caller stops by not pulling. Drawing a state reads the search's
  * state and writes nothing it reads, so the last state is the same whether the steps are drawn or not. `opts.work` is {@link RouterWork}.
+ * `opts.onSetup` hears the set-up before the first state as it goes ({@link OnSetup}).
  */
-export function* routeOrthogonalSteps(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell = DEFAULT_CELL, opts: { quick?: boolean; maxEdges?: number; stepCalls?: number; work?: RouterWork; wantState?: () => boolean } = {}): Generator<RouteResult, RouteResult> {
+export function* routeOrthogonalSteps(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell = DEFAULT_CELL, opts: { quick?: boolean; maxEdges?: number; stepCalls?: number; work?: RouterWork; wantState?: () => boolean; onSetup?: OnSetup } = {}): Generator<RouteResult, RouteResult> {
   const search = routeSearch(boxes, allEdges, sideOf, width, height, cell, opts);
   let last: RouteResult | undefined;
   for (;;) {
@@ -182,8 +192,8 @@ export function* routeOrthogonalSteps(boxes: ReadonlyMap<string, RouteBox>, allE
  * The search behind both: yields a {@link Drawer} where the state is drawable (the one the search has just accepted: see
  * {@link routeOrthogonalSteps}), `null` where a step reached its bound with nothing accepted to show, and returns the final routes.
  */
-function* routeSearch(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell: number, opts: { quick?: boolean; maxEdges?: number; stepCalls?: number; work?: RouterWork }): Generator<Drawer | null, RouteResult> {
-  const stepCalls = stepBoundOf(opts.stepCalls), work = opts.work;
+function* routeSearch(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly RouteEdge[], sideOf: SideOf, width: number, height: number, cell: number, opts: { quick?: boolean; maxEdges?: number; stepCalls?: number; work?: RouterWork; onSetup?: OnSetup }): Generator<Drawer | null, RouteResult> {
+  const stepCalls = stepBoundOf(opts.stepCalls), work = opts.work, onSetup = opts.onSetup;
   if (work) { work.pairCost = 0; work.chooseOptMost = 0; }
   const PICK_NEAR = 3, PICK_EDGE = 2, RUNS = 2, RUNS_REPAIR = 4;
   const CELL = cell, INF = 1e9, SAME = 1000, SLACK = 3, quick = !!opts.quick;
@@ -228,9 +238,13 @@ function* routeSearch(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly R
     return rows;
   }
 
+  // the set-up's share for the caller (OnSetup): reading the joins up to 0.1, the ports up to 0.5, listing the routes up to 1, the ith of n in each
+  const setup = (from: number, to: number, i: number, n: number): void => { if (onSetup) onSetup(from + ((to - from) * i) / Math.max(n, 1)); };
+  let setupAt = 0;
   // ---- the joins: l is the end in the lower column (its box: a top or bottom edge, or its right side), r the other one
   const items: Item[] = [];
   for (const e of edges) {
+    setup(0, SETUP_JOINS, setupAt++, edges.length);
     if (e.src === e.tgt) continue;
     const mk = (name: string, other: string) => ({ name, side: sideOf(name, other) as Edge, col: colOf(name), exit: false, cor: [] as number[], x: undefined as number | undefined, y: 0 }) as End;
     const A = mk(e.src, e.tgt), B = mk(e.tgt, e.src);
@@ -378,8 +392,13 @@ function* routeSearch(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly R
     if (best) { const b = best; ord.forEach((en, i) => { const y = sd.band[b.idx[i]]; if (en.y !== y) { en.y = y; changed = true; } }); }
     return changed;
   }
+  setupAt = 0;
   for (const optimistic of [true, false]) {
-    for (let round = 0; round < PORT_ROUNDS; round++) { let ch = false; for (const sd of sideList) ch = chooseSide(sd, optimistic) || ch; if (!ch) break; }
+    for (let round = 0; round < PORT_ROUNDS; round++) {
+      let ch = false;
+      for (const sd of sideList) { setup(SETUP_JOINS, SETUP_PORTS, setupAt++, 2 * PORT_ROUNDS * sideList.length); ch = chooseSide(sd, optimistic) || ch; }
+      if (!ch) break;
+    }
   }
   placeExits();
 
@@ -541,7 +560,9 @@ function* routeSearch(boxes: ReadonlyMap<string, RouteBox>, allEdges: readonly R
     }
     return c;
   }
+  setupAt = 0;
   for (const it of items) {
+    setup(SETUP_PORTS, 1, setupAt++, items.length);
     it.opts = optionsOf(it);
     it.geoms = it.opts.map((o) => geomOf(it, o));
     let bi = 0;

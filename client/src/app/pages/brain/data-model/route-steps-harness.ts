@@ -26,6 +26,8 @@ export function stepsOf(plan: Plan, pairs: Pairs, stepCalls?: number): RoutedPla
   const out: RoutedPlane[] = [];
   runRouteRequest({ plan: { plane: { selected: plan.plane.selected, boxes: plan.plane.boxes } }, pairs, ...(stepCalls === undefined ? {} : { stepCalls }) }, (m) => {
     if (m.kind === 'failed') throw new Error(m.message);
+    // the set-up's progress before the first state is no step
+    if (m.kind === 'progress') return;
     const plane = m.plane ?? out[out.length - 1];
     if (!plane) throw new Error('the router ended without a plane');
     out.push(plane);

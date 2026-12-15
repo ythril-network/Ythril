@@ -7,7 +7,7 @@
  * A line that ends off its card: the router's grid box differs from the drawn card by a few px, and every end is docked onto the drawn face.
  */
 import type { FocusPlan } from './focus-plane';
-import { MAX_ROUTED_EDGES, routeOrthogonal, routeOrthogonalSteps, stepBoundOf, type RouteBox, type RouteEdge, type RoutePoint, type RouterWork, type RouteResult, type SideOf } from './orthogonal-router';
+import { MAX_ROUTED_EDGES, routeOrthogonal, routeOrthogonalSteps, stepBoundOf, type RouteBox, type RouteEdge, type RoutePoint, type OnSetup, type RouterWork,type RouteResult, type SideOf } from './orthogonal-router';
 
 /** Half a length: the middle of a box. */
 const HALF = 0.5;
@@ -80,7 +80,7 @@ export function routeFocusPlane(plan: { readonly plane: Pick<FocusPlan['plane'],
  * `opts.wantState` is asked before each state after the first is drawn: while it answers false the state before is handed over again (drawing a state
  * is the costliest work of a step); the last state is always drawn.
  */
-export function* routeFocusPlaneSteps(plan: { readonly plane: Pick<FocusPlan['plane'], 'selected' | 'boxes'> }, pairs: readonly (readonly [string, string])[], opts: { stepCalls?: number; work?: RouterWork; wantState?: () => boolean } = {}): Generator<RoutedPlane, RoutedPlane> {
+export function* routeFocusPlaneSteps(plan: { readonly plane: Pick<FocusPlan['plane'], 'selected' | 'boxes'> }, pairs: readonly (readonly [string, string])[], opts: { stepCalls?: number; work?: RouterWork; wantState?: () => boolean; onSetup?: OnSetup } = {}): Generator<RoutedPlane, RoutedPlane> {
   stepBoundOf(opts.stepCalls);
   const f = planeFrame(plan, pairs);
   if (!f) { const empty = emptyPlane(); yield empty; return empty; }
