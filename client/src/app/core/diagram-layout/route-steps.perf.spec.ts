@@ -7,7 +7,7 @@
  * - a step whose state is the one before posts no plane (a step without `plane` is progress), the host hands it to `onProgress`, and a step with a
  *   new state goes to `onStep` as before.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as engine from './index';
 import { focusPlane, type FocusPlan, type FocusSelection } from './focus-plane';
 import { placeTypes3d } from './placement-3d';
@@ -33,8 +33,8 @@ function busiest(): FocusPlan {
 const PAIRS: Pairs = YFLOWS_MODEL.pairs;
 const json = (p: RoutedPlane): string => JSON.stringify({ boxes: [...p.boxes], edges: p.edges, unrouted: p.unrouted, paths: [...p.paths] });
 
-type StepsFn = (plan: Pick<FocusPlan, 'plane'>, pairs: Pairs, opts?: { stepCalls?: number; wantState?: () => boolean }) => Generator<RoutedPlane, RoutedPlane>;
-interface Message { kind: string; index?: number; plane?: RoutedPlane }
+type StepsFn = (plan: Pick<FocusPlan, 'plane'>, pairs: Pairs, opts?: { stepCalls?: number; wantState?: () => boolean; onSetup?: (share: number) => void }) => Generator<RoutedPlane, RoutedPlane>;
+interface Message { kind: string; index?: number; plane?: RoutedPlane; share?: number }
 interface Module {
   routeFocusPlaneSteps: StepsFn;
   runRouteRequest(request: unknown, post: (m: Message) => void): void;
@@ -76,5 +76,51 @@ describe('the host hands progress apart from new states (Q-1115, speed round)', 
     expect(progress.length, 'onProgress was never called').toBeGreaterThan(0);
     expect(progress.length + steps.length, 'a router step reached neither onStep nor onProgress').toBe(stepCount);
     expect([...progress, ...steps].sort((a, b) => a - b), 'the indices are not the router\'s own, one each').toEqual(Array.from({ length: stepCount }, (_, i) => i));
+  });
+});
+
+/**
+ * Progress while the router sets up its first state (Q-1115, perf round 4). The measured defect: the set-up before the router's first state (its
+ * ports, every join's route options and their geometry, then the first drawing) ran in one piece and posted nothing, so on a slow pick the page saw no
+ * progress until the first state came. The owner asked for progress each second or less.
+ *
+ * - the router reports its set-up as it goes (`onSetup`, a share of the set-up done, growing, below 1), at least once per join;
+ * - the host posts that as `progress` with no index, at least once a second by its clock: an index there would differ between two runs of one
+ *   request (it follows the clock), and the page's thread, taking over from a worker that died, skips the steps the worker handed over by index.
+ *
+ * The clock here is fake: each read of it moves it on by READ_MS, as if that much work had passed since the read before.
+ */
+describe('the router posts progress while it sets up its first state (Q-1115, perf round 4)', () => {
+  const READ_MS = 120;
+  const fakeClock = (): { now: () => number; restore: () => void } => {
+    let t = 0;
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => (t += READ_MS));
+    return { now: () => t, restore: () => spy.mockRestore() };
+  };
+
+  it('the set-up reports its share at least once per join before the first state, growing and below 1', () => {
+    const plan = busiest(), shares: number[] = [];
+    const joins = routeFocusPlane(plan, PAIRS).edges.length;
+    const g = mod().routeFocusPlaneSteps(plan, PAIRS, { onSetup: (share) => shares.push(share) });
+    g.next();
+    expect(shares.length, 'the set-up before the first state reported no progress').toBeGreaterThanOrEqual(joins);
+    expect(shares.every((s, i) => s >= 0 && s < 1 && (i === 0 || s >= shares[i - 1]!)), `the set-up's shares do not grow from 0 below 1: ${shares.slice(0, 12).join(', ')}`).toBe(true);
+  });
+
+  it('the host posts progress with no index at least every 1000 ms of its clock until the first state, and the router\'s own steps keep their indices', () => {
+    const plan = busiest(), posted: Array<{ m: Message; at: number }> = [];
+    const clock = fakeClock();
+    try {
+      mod().runRouteRequest({ plan: { plane: { selected: plan.plane.selected, boxes: plan.plane.boxes } }, pairs: PAIRS, stepCalls: FEW_CALLS }, (m) => posted.push({ m: structuredClone(m), at: clock.now() }));
+    } finally { clock.restore(); }
+    const first = posted.findIndex((p) => p.m.kind === 'step');
+    const before = posted.slice(0, first);
+    expect(before.length, 'nothing was posted before the first state').toBeGreaterThan(0);
+    expect(before.every((p) => p.m.kind === 'progress' && p.m.index === undefined && typeof p.m.share === 'number'), 'a message before the first state is no progress, or carries an index').toBe(true);
+    const times = [0, ...posted.slice(0, first + 1).map((p) => p.at)];
+    const gap = Math.max(...times.slice(1).map((t, i) => t - times[i]!));
+    expect(gap, 'the set-up went more than 1000 ms of the clock without a post').toBeLessThanOrEqual(1000);
+    const steps = posted.filter((p) => p.m.kind === 'step').map((p) => p.m.index);
+    expect(steps, 'the router\'s steps lost their own indices').toEqual(steps.map((_, i) => i));
   });
 });
