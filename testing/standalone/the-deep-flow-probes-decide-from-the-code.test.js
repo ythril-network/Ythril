@@ -26,7 +26,7 @@
  * from the registries and the files, so this file is not itself a test that names a surface for the contract-tests probe.
  *
  * The probes of the first three read the build (`server/dist`): run `npm run build:server` first. The bundle probe measures `client/dist` when a
- * client build exists and says "cannot answer" when it does not; both answers are asserted.
+ * production build of the tree exists and says "cannot answer" when it does not; both answers are asserted.
  *
  * Run: node --test testing/standalone/the-deep-flow-probes-decide-from-the-code.test.js
  */
@@ -405,9 +405,10 @@ describe('check-i-performance-client-bundle-and-rendering', () => {
   // `total` bytes of initial scripts in chunks no file of which is itself over the `any` budget, and a ten-byte stylesheet: the initial size is total + 10.
   const fakeDist = (total, extra) => {
     const files = [];
-    for (let left = total, i = 0; left > 0; i += 1) { const bytes = Math.min(1_000_000, left); files.push({ file: `main-${i}.js`, bytes }); left -= bytes; }
-    files.push({ file: 'styles-X.css', bytes: 10 });
-    return { files: [...files, ...extra], initial: files.map((f) => f.file) };
+    for (let left = total, i = 0; left > 0; i += 1) { const bytes = Math.min(1_000_000, left); files.push({ file: `main-${String(i).padStart(8, '0')}.js`, bytes }); left -= bytes; }
+    files.push({ file: 'styles-AB12CD34.css', bytes: 10 });
+    // shaped as the production build: content-hashed names, no source map, built after the newest source
+    return { files: [...files, ...extra], initial: files.map((f) => f.file), builtAt: input.newestSource + 1 };
   };
 
   it('reads the budgets of the default build configuration and refuses one that names none', () => {
@@ -491,8 +492,8 @@ describe('check-i-performance-client-bundle-and-rendering', () => {
     for (const id of placesShared) assert.ok(found.includes(id), `${id} kept passing with its wait taken out`);
   });
 
-  it('cannot answer without a build, and holds or is violated on the real tree when there is one', () => {
-    if (input.dist === null) {
+  it('cannot answer without a measurable build, and holds or is violated on the real tree when there is one', () => {
+    if (input.dist === null || bundle.unmeasurableBuild(input.dist, input.newestSource)) {
       assert.throws(() => decideOf(bundle, input, allowOf(import.meta.url.replace(/[^/]+$/, '../../tools/flow-checks/check-i-performance-client-bundle-and-rendering.mjs')), TODAY), /npm run build:client/);
     } else {
       const v = decideOf(bundle, input, allowOf(import.meta.url.replace(/[^/]+$/, '../../tools/flow-checks/check-i-performance-client-bundle-and-rendering.mjs')), TODAY);

@@ -9,7 +9,8 @@
  *     with a hard (`maximumError`) limit at least, and a budget for a component's styles. Absent: a finding (`budgets`).
  *   - THE BUILD MEETS THEM. The build output (the folder `outputPath` names) is read: `initial` is the sum of the files `index.html` loads (scripts,
  *     module preloads, stylesheets), `any` the largest file, `all` every file, each against its `maximumError` (a size is bytes, `kB`/`MB` are
- *     1024-based as Angular reads them). A build over a limit is a finding. NO BUILD is `cannot answer` with the command that makes it, never a pass.
+ *     1024-based as Angular reads them). A build over a limit is a finding. NO BUILD is `cannot answer` with the command that makes it, never a pass; so is a build that is not the
+ *     tree's production build (source maps, initial files with no content hash, or older than a client source), since its sizes are not CI's.
  *   - LAZY. Every route of the router file loads its page with `loadComponent`, not `component:`, and the router file imports no page statically
  *     (`import { XComponent } from './pages/...'`): a page the router holds eagerly is in the initial bundle. Layout routes that name no page are not
  *     pages. A finding is `route <path>` or `import <name>`.
@@ -85,13 +86,37 @@ function filesUnder(dir, base = dir) {
   });
 }
 
-/** The build output, or `null` when there is none: `{ files, initial }`. */
+/** The build output, or `null` when there is none: `{ files, initial, builtAt }` (`builtAt` the mtime of its `index.html`, in ms). */
 export function readDist(outputPath) {
   const folder = join(CLIENT, outputPath?.base ?? 'dist', outputPath?.browser ?? 'browser');
   if (!existsSync(join(folder, 'index.html'))) return null;
   const html = readFileSync(join(folder, 'index.html'), 'utf8');
   const initial = [...html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)=["']([^"'#?]+\.(?:js|css|mjs))["']/g)].map((m) => m[1].replace(/^\.?\//, ''));
-  return { files: filesUnder(folder), initial };
+  return { files: filesUnder(folder), initial, builtAt: statSync(join(folder, 'index.html')).mtimeMs };
+}
+
+/** A content hash as the production build writes it into a file's name (`main-375JTKPX.js`). */
+const HASHED = /-[A-Z0-9]{8}\.(?:js|mjs|css)$/;
+
+/**
+ * Why the build output cannot stand for the tree's production build, or `null` when it can.
+ *
+ * What it prevents: a size verdict read off a build that is not the one CI makes. A development build (source maps, no minifying, no content
+ * hash in its names) is several times larger and failed the gate on 38.9 MB in bundle-455 while the production build was well under it; a build
+ * older than the client's sources measures code that is no longer there, and passes or fails on it. Both are `cannot answer` with the command
+ * that makes the right build, never a finding and never a pass.
+ *
+ * @param {{ files: { file: string }[], initial: string[], builtAt: number }} dist
+ * @param {number} newestSource the newest mtime (ms) of the client's sources and its angular.json
+ */
+export function unmeasurableBuild(dist, newestSource) {
+  const remake = 'run npm run build:client, then ask again';
+  const maps = dist.files.filter((f) => f.file.endsWith('.map')).length;
+  if (maps > 0) return `the client build holds ${maps} source map(s), so it is a development build, not the production build the budgets are for: ${remake}`;
+  const unhashed = dist.initial.filter((f) => !HASHED.test(f));
+  if (unhashed.length > 0) return `the client build loads ${unhashed.slice(0, 3).join(', ')} with no content hash in the name, so it is not the production build: ${remake}`;
+  if (dist.builtAt < newestSource) return `the client build is older than its sources (built ${new Date(dist.builtAt).toISOString()}, a source changed ${new Date(newestSource).toISOString()}), so it measures code that changed since: ${remake}`;
+  return null;
 }
 
 /** `[{ id, text }]`: routes held eagerly, from the router file's text (comments in). */
@@ -163,6 +188,8 @@ export function decide(input, allow, todayDate) {
   if (sources.length < 100) throw new CannotAnswer(`only ${sources.length} client sources read: the listing was not read`);
   if (!/\bpath\s*:/.test(routerText)) throw new CannotAnswer('the router file holds no route: it was not read');
   if (!dist) throw new CannotAnswer('no client build to measure: run npm run build:client, then ask again');
+  const unmeasurable = unmeasurableBuild(dist, input.newestSource);
+  if (unmeasurable) throw new CannotAnswer(unmeasurable);
   const findings = [...budgetFindings(budgets, name), ...sizeFindings(budgets, dist), ...eagerRoutes(routerText), ...undebouncedSearches(sources)];
   const { problem, open, used } = applyAllow(findings, allow, todayDate);
   if (problem) return violated(problem);
@@ -176,8 +203,11 @@ export function decide(input, allow, todayDate) {
 export function realInput() {
   const { budgets, name, outputPath } = budgetsOf(readFileSync(join(CLIENT, 'angular.json'), 'utf8'));
   const files = trackedSources(['client/src'], { ext: ['.ts'], floor: 100, specs: false }).filter((f) => !/\/testing\//.test(f));
+  // what the build reads: every client source but the specs, uncommitted ones in, and the build's own configuration
+  const built = trackedSources(['client/src'], { ext: ['.ts', '.html', '.scss', '.css', '.json'], floor: 100, specs: false, untracked: true });
+  const newestSource = Math.max(...[...built.map((f) => join(REPO_ROOT, f)), join(CLIENT, 'angular.json')].filter(existsSync).map((p) => statSync(p).mtimeMs));
   return {
-    budgets, name, dist: readDist(outputPath), routerText: readFileSync(ROUTES_FILE, 'utf8'),
+    budgets, name, dist: readDist(outputPath), newestSource, routerText: readFileSync(ROUTES_FILE, 'utf8'),
     sources: files.map((file) => ({ file, text: readFileSync(join(REPO_ROOT, file), 'utf8') })),
   };
 }
