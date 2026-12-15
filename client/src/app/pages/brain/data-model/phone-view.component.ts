@@ -27,7 +27,7 @@ import { PluralPipe } from '../../../core/plural.pipe';
 import { formatCount } from '../../../core/plural-text';
 import { COLUMN_LOOK, columnPlane, draftFocusPlane, drawingBounds, type ColumnPlane, type RoutedPlane } from '../../../core/diagram-layout';
 import { ROUTE_STEPS, holdRouteHost } from './route-steps-token';
-import { RoutePump } from './route-pump';
+import { RoutePump, routeThroughPump } from './route-pump';
 import { RouteMotion, revealed, routeProgressOf, tipOf, type LineFrame, type MotionPoint, type MotionRoute } from './route-motion';
 import { prefersNoMotion } from './per-frame';
 import { HelpModeService } from '../../../core/help-mode.service';
@@ -211,7 +211,8 @@ function routesOfStep(plane: RoutedPlane): Map<string, MotionRoute> {
           </g>
         }
       </svg>
-      <!-- while the pick's lines are still routed (Q-1115, as in the 3D scene): a 2 px hairline that grows with the steps -->
+      <!-- while the pick's lines are still routed (Q-1115, as in the 3D scene): a 2 px hairline that grows with the steps. The 3D scene's template spells
+           the same parts differently on purpose (absolute at its foot, beside the panel it lies under): see the note there; the progress is routeProgressOf's in both. -->
       @if (routing()) {
         <div class="route-hair" aria-hidden="true" [attr.data-progress]="progressText()"><i [style.transform]="'scaleX(' + progressText() + ')'"></i></div>
         @if (helpShown()) {
@@ -389,24 +390,18 @@ export class PhoneViewComponent {
       this.clock.set(now);
       if (!this.noMotion && this.motion.busy(now)) this.kick();
     }
-    // the host's steps are held for the frame, as the 3D scene's are (route-pump.ts): the first is drawn as it arrives, then one a frame, the newest
-    this.routeSteps(lay.plane, pairs, (plane, index, last) => {
-      if (ctl.signal.aborted) return;
-      if (this.pump.step(plane, index, last)) this.takeStep();
-    }, ctl.signal, { channel: ROUTE_CHANNEL, onProgress: (index) => { if (!ctl.signal.aborted && this.pump.progress(index)) this.takeStep(); } }).catch((e: unknown) => {
-      if (ctl.signal.aborted) return;
-      // a routing that failed leaves the lines of its last step drawn and nothing else: a step held for the frame goes with it; the failure is reported
-      run.failed = true;
-      this.routing.set(false);
-      this.pump.reset();
-      (globalThis as { reportError?: (e: unknown) => void }).reportError?.(e);
+    // the host's steps are held for the frame, as the 3D scene's are (route-pump.ts): the first is drawn as it arrives, then one a frame, the newest;
+    // a routing that failed leaves the lines of its last step drawn and nothing else
+    routeThroughPump({
+      host: this.routeSteps, plan: lay.plane, pairs, pump: this.pump, ctl, channel: ROUTE_CHANNEL, takeStep: () => this.takeStep(),
+      onFailed: () => { run.failed = true; this.routing.set(false); },
     });
   }
 
   /** Take what the host handed over for this frame: the newest step is drawn (and the only one converted), the router's progress moves the hairline. */
   private takeStep(): void {
-    const run = this.routeRun, t = this.pump.take();
-    if (!run || run.failed || run.ctl.signal.aborted) return;
+    const run = this.routeRun, t = this.pump.takeFor(run);
+    if (!run || !t) return;
     const now = performance.now();
     if (t.step) {
       this.motion.step(routesOfStep(t.step.plane), now, { motion: !this.noMotion, core: run.core, origin: run.origin, lines: run.lines });

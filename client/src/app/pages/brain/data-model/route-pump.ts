@@ -15,6 +15,37 @@
  * Each view pacing the host its own way: one that converts and draws every step it is handed, another that forgets the progress between two states.
  */
 import type { RoutedPlane } from '../../../core/diagram-layout';
+import type { RouteStepsHost } from './route-steps-token';
+
+/** What a view asks of the routing host through its pump: the plane and its pairs, the routing's own abort, the channel, and the view's two reactions. */
+export interface PumpedRouting {
+  readonly host: RouteStepsHost;
+  readonly plan: Parameters<RouteStepsHost>[0];
+  readonly pairs: Parameters<RouteStepsHost>[1];
+  readonly pump: RoutePump;
+  readonly ctl: AbortController;
+  readonly channel: string;
+  /** The view takes what the pump holds (`pump.takeFor`) and draws it. */
+  readonly takeStep: () => void;
+  /** The routing failed and its abort had not come: the view ends what it shows of the routing (the pump is reset first, and the failure reported after). */
+  readonly onFailed: () => void;
+}
+
+/**
+ * Routes a plane through the host with the guards both views need and none may drop: a step or progress of a routing already aborted is dropped here,
+ * whatever the host does, so a slow old pick never draws on the new pick's plane; the rest is held by the pump, one step a frame; and a routing that
+ * failed (its abort not having come) forgets the step held for the frame, tells the view, and reports the failure, never throwing it at the page.
+ */
+export function routeThroughPump({ host, plan, pairs, pump, ctl, channel, takeStep, onFailed }: PumpedRouting): void {
+  host(plan, pairs, (plane, index, last) => { if (!ctl.signal.aborted && pump.step(plane, index, last)) takeStep(); }, ctl.signal, {
+    channel, onProgress: (index) => { if (!ctl.signal.aborted && pump.progress(index)) takeStep(); },
+  }).catch((e: unknown) => {
+    if (ctl.signal.aborted) return;
+    pump.reset();
+    onFailed();
+    (globalThis as { reportError?: (e: unknown) => void }).reportError?.(e);
+  });
+}
 
 /** What the pump holds for a frame: the newest step and its place, and the newest router step (a step with nothing new counts as progress only). */
 export interface PumpTake {
@@ -43,13 +74,13 @@ export class RoutePump {
   step(plane: RoutedPlane, index: number, last: boolean): boolean {
     this.held = { plane, index, last };
     this.heldIndex = index;
-    return this.idle();
+    return this.drawNowOrAskForFrame();
   }
 
   /** The host handed a step with nothing new to draw. Answers true when the view should `take` it now. */
   progress(index: number): boolean {
     this.heldIndex = index;
-    return this.idle();
+    return this.drawNowOrAskForFrame();
   }
 
   /** The view's animation frame runs: what arrives from now on may be taken as it arrives. */
@@ -81,8 +112,17 @@ export class RoutePump {
     return t;
   }
 
-  /** Whether a step may be drawn as it arrives; else a frame is asked for, in which it is. */
-  private idle(): boolean {
+  /**
+   * What `take` gives, to a routing that is still live: the held step and progress are forgotten either way, but a routing that failed or was aborted
+   * (`run`; null when there is none) is given nothing, so a step held when it ended is never drawn.
+   */
+  takeFor(run: { readonly failed: boolean; readonly ctl: AbortController } | null): PumpTake | null {
+    const t = this.take();
+    return run && !run.failed && !run.ctl.signal.aborted ? t : null;
+  }
+
+  /** True when what arrived may be drawn as it arrives (no frame was taken since the last `take`); else a frame is asked for, in which it is. */
+  private drawNowOrAskForFrame(): boolean {
     if (this.framed) { this.drawnAsArrived = true; return true; }
     this.ask();
     return false;

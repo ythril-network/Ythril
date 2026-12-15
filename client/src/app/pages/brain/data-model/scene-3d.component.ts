@@ -35,11 +35,11 @@ import {
 import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { oncePerFrame, prefersNoMotion } from './per-frame';
 import { clearDataModelMarks, markRouteProgress, markRouteStep, markSelectionSettled } from './data-model-marks';
-import { RoutePump } from './route-pump';
+import { RoutePump, routeThroughPump } from './route-pump';
 import { isTextField } from '../../../core/text-field';
 import { rovingIndex } from '../../../shared/roving-focus';
 import { HelpModeService } from '../../../core/help-mode.service';
-import { draftFocusPlane, type RoutedPlane } from '../../../core/diagram-layout';
+import { draftFocusPlane } from '../../../core/diagram-layout';
 import { ROUTE_STEPS, holdRouteHost } from './route-steps-token';
 import { RouteMotion, revealShares, routeProgressOf, tipOf, type LineFrame, type MotionRoute } from './route-motion';
 
@@ -202,7 +202,10 @@ interface BoxMove { readonly from: ReadonlyMap<string, Vec3>; readonly to: Reado
                [style.display]="v.hidden || v.motion === 'shoot' ? 'none' : null" [style.opacity]="v.opText" [style.transform]="v.labelTransform">{{ v.line.count }}</div>
         }
       </div>
-      <!-- while the pick's lines are still routed (Q-1115): a hairline that grows with the steps; the status stays on the page so a change is read -->
+      <!-- while the pick's lines are still routed (Q-1115): a hairline that grows with the steps; the status stays on the page so a change is read.
+           The phone view spells the same three parts in its own template and styles on purpose, not through a shared component: there the hairline is a
+           flow element under the drawing and the words are notes in the page's column, here they are absolute at the scene's foot and beside the panel
+           (--dm-over), so a component would carry two layouts and a flag. The one rule they share, the hairline's progress, is route-motion.ts's routeProgressOf. -->
       @if (routing()) {
         <div class="route-hair" aria-hidden="true" [attr.data-progress]="fineText(routeProgress())"><i [style.transform]="'scaleX(' + fineText(routeProgress()) + ')'"></i></div>
         @if (helpShown()) {
@@ -296,7 +299,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   /** The app's Help switch: the routing's words and help line show only while it is on. */
   protected readonly helpShown = inject(HelpModeService).openByDefault;
   /** The lines of the steps drawn so far, and how each moves to the newest step (layout B). */
-  private readonly motion = new RouteMotion();
+  private readonly motion = new RouteMotion<Vec3>();
   /** The clock the lines are drawn at: set when a step is drawn and at each frame while a line moves. */
   private readonly lineClock = signal(0);
   /** A line is moving, so the frame loop keeps running for it. */
@@ -319,7 +322,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   /** How many lines the plane's routing holds (`joinsOfPlane`): the electron cap goes by it. */
   private planeLines = 0;
   /** What each drawn line was last built as, by the drawn line: a line that stands still is built once, not once per frame. */
-  private readonly viewCache = new WeakMap<DrawnLine, { readonly f: Focus | null; readonly route: MotionRoute | null; readonly view: LineView }>();
+  private readonly viewCache = new WeakMap<DrawnLine, { readonly f: Focus | null; readonly route: MotionRoute<Vec3> | null; readonly view: LineView }>();
   /** Ends the routing of the selection now routed: a new pick, Escape, or the scene going away. */
   private routeAbort: AbortController | null = null;
   /** The routing now running or done for the selection: what a step is turned into routes with, and what a refocus compares its plane with. */
@@ -507,18 +510,11 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.routing.set(this.planeLines > 0);
     this.routeProgress.set(0);
     // the host's steps are held for the frame (route-pump.ts): the first one is drawn as it arrives, the rest one a frame, the newest
-    const onStep = (plane: RoutedPlane, index: number, last: boolean): void => { if (!ctl.signal.aborted && this.pump.step(plane, index, last)) this.takeStep(); };
-    const onProgress = (index: number): void => { if (!ctl.signal.aborted && this.pump.progress(index)) this.takeStep(); };
-    this.routeSteps(f.plan, pairs, onStep, ctl.signal, { channel: ROUTE_CHANNEL, onProgress }).catch((e: unknown) => {
-      if (ctl.signal.aborted) return;
+    routeThroughPump({
+      host: this.routeSteps, plan: f.plan, pairs, pump: this.pump, ctl, channel: ROUTE_CHANNEL, takeStep: () => this.takeStep(),
       // a routing that failed draws no step and leaves no trace: the lines stay straight (the draft goes; a pick still waiting for its boxes is
-      // settled as they land, drawStep), the step held for the frame goes, and a later resize's step is no pick's; the failure is reported
-      run.failed = true;
-      this.routing.set(false);
-      this.pump.reset();
-      this.awaitingStep = false;
-      if (this.latestStep?.draft) this.latestStep = null;
-      (globalThis as { reportError?: (e: unknown) => void }).reportError?.(e);
+      // settled as they land, drawStep), and a later resize's step is no pick's
+      onFailed: () => { run.failed = true; this.routing.set(false); this.awaitingStep = false; if (this.latestStep?.draft) this.latestStep = null; },
     });
   }
 
@@ -539,8 +535,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
    * boxes have landed, and the router's progress moves the hairline and writes a route-progress mark, whether the step brought a new state or not.
    */
   private takeStep(): void {
-    const run = this.routeRun, t = this.pump.take();
-    if (!run || run.failed || run.ctl.signal.aborted) return;
+    const run = this.routeRun, t = this.pump.takeFor(run);
+    if (!run || !t) return;
     if (t.step) {
       this.latestStep = { routes: routesOfPlane(run.scene, run.plan, t.step.plane) };
       this.routing.set(!t.step.last && this.planeLines > 0);
@@ -886,13 +882,13 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   }
 
   /** One drawn line as the template draws it: on its route (`fr`, at its moment of the motion) between its two boxes, or straight. */
-  private lineView(l: DrawnLine, f: Focus | null, fr: LineFrame | null, A: DrawnBox | undefined, B: DrawnBox | undefined): LineView {
+  private lineView(l: DrawnLine, f: Focus | null, fr: LineFrame<Vec3> | null, A: DrawnBox | undefined, B: DrawnBox | undefined): LineView {
     const cam = this.cam(), size = this.size(), op = f && !f.core.has(l.a) && !f.core.has(l.b) ? l.op * OTHER_LINE_SHARE : l.op, opText = fineText(op);
     const still = { motion: null, delay: 0, electron: null } as const, f1 = fineText;
     /** The straight line's own numbers, written. */
     const ends = (): Pick<LineView, 'x1' | 'y1' | 'x2' | 'y2' | 'mx' | 'my' | 'z1' | 'z2'> => ({ x1: f1(l.x1), y1: f1(l.y1), x2: f1(l.x2), y2: f1(l.y2), mx: f1(l.mx), my: f1(l.my), z1: f1(l.z1), z2: f1(l.z2) });
     if (fr && A && B) {
-      const r = drawRoute(fr.route as Route, A, B, cam, size);
+      const r = drawRoute(fr.route, A, B, cam, size);
       if (!r) return { line: l, hidden: true, ribbon: null, segs: [], ...ends(), route: null, opText, labelTransform: '', ...still };
       const n = r.screen.length, mid = routeMiddle(r), q = (v: number): number => Number(v.toFixed(ROUTE_DIGITS));
       const shares = fr.share === null ? null : revealShares(r.pts, fr.share, fr.fromEnd);
@@ -901,7 +897,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
         line: l, hidden: false, ribbon: null, segs: r.pts.slice(1).map((p, i) => this.ribbon(r.pts[i]!, p, shares?.[i] ?? 1, fr.fromEnd)),
         x1: f1(r.screen[0]![0]), y1: f1(r.screen[0]![1]), x2: f1(r.screen[n - 1]![0]), y2: f1(r.screen[n - 1]![1]), mx: f1(mid.x), my: f1(mid.y), z1: f1(r.z[0]!), z2: f1(r.z[n - 1]!),
         route: JSON.stringify(r.screen.map(([x, y]) => [q(x), q(y)])), opText, labelTransform: this.labelAt(mid.p, mid.z),
-        motion: fr.motion, delay: fr.delay, electron: flying ? this.electronAt(tipOf(r.pts, fr.share!, fr.fromEnd) as Vec3) : null,
+        motion: fr.motion, delay: fr.delay, electron: flying ? this.electronAt(tipOf(r.pts, fr.share!, fr.fromEnd)) : null,
       };
     }
     return {
