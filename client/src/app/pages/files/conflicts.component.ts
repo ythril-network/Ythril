@@ -1,5 +1,4 @@
 import { Component, ElementRef, Injector, afterNextRender, computed, inject, signal, viewChild, OnInit } from '@angular/core';
-import { InstantComponent } from '../../shared/instant.component';
 import { FormsModule } from '@angular/forms';
 import { ConflictRecord } from '../../core/api.types';
 import { FilesApi } from '../../core/files-api.service';
@@ -47,7 +46,7 @@ const METADATA_STATUS_KEYS: Partial<Record<ResolveAction, string>> = {
 /** The widest screen the queue and the pane stack on, one above the other: there a chosen row scrolls the pane into view. */
 const PHONE_WIDTH_PX = 760;
 
-/** How far the pane sticks below the top of the viewport, and so (twice) how much shorter than the viewport it is capped. */
+/** How far the pane sticks below the top of the scrolling area, and so (twice) how much shorter than the area under the top bar it is capped. */
 const PANE_TOP_PX = 12;
 
 /** The copies a row stands for: 1 for a record from before rows stood for several. */
@@ -56,7 +55,7 @@ const copiesOf = (c: ConflictRecord): number => c.copies ?? 1;
 @Component({
   selector: 'app-conflicts',
   standalone: true,
-  imports: [InstantComponent, RouterLink, FormsModule, PhIconComponent, TranslocoPipe, HscrollTopDirective, ErrorStateComponent,
+  imports: [RouterLink, FormsModule, PhIconComponent, TranslocoPipe, HscrollTopDirective, ErrorStateComponent,
     HelpToggleComponent, ConflictPaneComponent, StatusPillComponent],
   styles: [`
     .help-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
@@ -70,9 +69,10 @@ const copiesOf = (c: ConflictRecord): number => c.copies ?? 1;
       text-align: left; overflow-wrap: anywhere; cursor: pointer; }
     .unknown { color: var(--text-muted); }
     .copies-chip { margin-left: 6px; }
-    /* Capped at the viewport and scrolling inside, so a long diff cannot push the Resolve button below the fold. */
+    /* Capped at the area under the app's top bar (the page scrolls inside it) and scrolling inside, so a long diff cannot push the
+       Resolve button below the fold; capped at the whole window, it stood 32 px taller than that area at 1280x800. */
     .conflict-pane { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-surface); padding: 16px;
-      position: sticky; top: ${PANE_TOP_PX}px; max-height: calc(100vh - ${2 * PANE_TOP_PX}px); overflow-y: auto; }
+      position: sticky; top: ${PANE_TOP_PX}px; max-height: calc(100vh - var(--topbar-height) - ${2 * PANE_TOP_PX}px); overflow-y: auto; }
     .conflict-pane h2 { font-size: 15px; font-weight: 600; margin-bottom: 8px; font-family: var(--font-mono); overflow-wrap: anywhere; }
     .pane-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--border); margin-top: 14px;
       padding-top: 12px; }
@@ -149,7 +149,6 @@ const copiesOf = (c: ConflictRecord): number => c.copies ?? 1;
                 <th scope="col">{{ 'conflicts.table.space' | transloco }}</th>
                 <th scope="col">{{ 'conflicts.table.file' | transloco }}</th>
                 <th scope="col">{{ 'conflicts.table.fromPeer' | transloco }}</th>
-                <th scope="col">{{ 'conflicts.table.detected' | transloco }}</th>
               </tr>
             </thead>
             <tbody>
@@ -170,9 +169,6 @@ const copiesOf = (c: ConflictRecord): number => c.copies ?? 1;
                   </td>
                   <td>
                     <span title="{{ c.peerInstanceId }}" class="mono" style="font-size:12px">{{ peerName(c) }}</span>
-                  </td>
-                  <td style="color:var(--text-muted); white-space:nowrap">
-                    <app-instant [value]="c.detectedAt" variant="datetime"/>
                   </td>
                 </tr>
               }
