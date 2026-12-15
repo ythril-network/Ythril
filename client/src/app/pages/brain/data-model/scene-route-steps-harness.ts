@@ -8,6 +8,7 @@ import { vi } from 'vitest';
 import { getTranslocoModule } from '../../../testing/transloco-testing';
 import type { RoutedPlane } from '../../../core/diagram-layout';
 import type { ErModel } from '../../../core/er-model.types';
+import { removeStored } from '../../../core/guarded-storage';
 import { Scene3dComponent } from './scene-3d.component';
 import { yflowsErModel } from './er-model.fixture';
 import { FOCUS_MS, OPEN_MS } from './look-defaults';
@@ -135,5 +136,5 @@ export const otherTypes = (el: HTMLElement): string[] => cards(el).map((c) => c.
 /** Each describe's own set-up and tear-down: a fresh module at the scene's size, everything stubbed undone after. */
 export function sceneLifecycle(beforeEach: (fn: () => void) => void, afterEach: (fn: () => void) => void): void {
   beforeEach(() => { TestBed.resetTestingModule(); undo.push(stubSceneSize(VIEW_W, VIEW_H)); });
-  afterEach(() => { while (undo.length) undo.pop()!(); vi.useRealTimers(); localStorage.removeItem(HELP_PREFERENCE); });
+  afterEach(() => { while (undo.length) undo.pop()!(); vi.useRealTimers(); removeStored('local', HELP_PREFERENCE); });
 }
