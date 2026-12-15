@@ -231,3 +231,28 @@ describe('the pane fetches the text of a pair only when it can be diffed (4)', (
     expect(diff!.textContent).toContain('<b>local</b>');
   });
 });
+
+/**
+ * The re-drive at 1280×800 (b8f7b09e1): the queue's Detected column pushed the table past its half of the split, so a scroll bar stood
+ * above it and the dates were cut; and the pane, capped at the whole window, stood taller than the area under the app's top bar, so its
+ * Resolve button and title fell outside the view. Layout B, as green-lit, has no Detected column in the queue: the pane says when.
+ */
+describe('the queue fits its half of the split and the pane fits under the top bar (re-drive, 1280×800)', () => {
+  it('the queue has no Detected column; the chosen row\'s pane says when it was detected', async () => {
+    const m = mount({ list: [record(0, 3), record(1, 1)] });
+    await m.settle();
+    const heads = Array.from(m.el.querySelectorAll<HTMLElement>('table.conflict-queue thead th')).map(th => (th.textContent ?? '').trim());
+    expect(heads, 'the queue still has a Detected column').not.toContain(locale('en')['conflicts.table.detected']);
+    expect(heads.length, 'the queue\'s columns: select, network, space, file, peer').toBe(5);
+    const pane = m.el.querySelector<HTMLElement>('#conflict-pane');
+    expect(pane?.textContent, 'the pane does not say when the conflict was detected').toContain(locale('en')['conflicts.table.detected']);
+  });
+
+  it('the pane is capped at the height under the app\'s top bar, not at the whole window', () => {
+    const css = ((ConflictsComponent as unknown as { ɵcmp: { styles: string[] } }).ɵcmp.styles ?? []).join(' ').replace(/\s+/g, ' ');
+    const at = css.indexOf('.conflict-pane {');
+    expect(at, 'the page has no .conflict-pane rule').toBeGreaterThanOrEqual(0);
+    const rule = css.slice(at, css.indexOf('}', at));
+    expect(rule, 'the pane is capped at the whole window, taller than the area under the top bar').toMatch(/max-height: calc\(100vh - var\(--topbar-height\)/);
+  });
+});
