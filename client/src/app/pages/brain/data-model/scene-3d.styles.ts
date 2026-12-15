@@ -83,10 +83,11 @@ export const SCENE_3D_STYLES = `
   /* the electron that shoots a new line while it is routed (Q-1115, layout B): a dot in the accent, placed by one transform at the shot's tip */
   .electron { position: absolute; left: -3.5px; top: -3.5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
     box-shadow: 0 0 6px 2px var(--accent); pointer-events: none; }
-  /* while the lines are still routed: a 2 px hairline at the scene's foot that grows with the steps, and in help mode the words and one help line */
-  .route-hair { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; pointer-events: none; z-index: 1; }
+  /* while the lines are still routed: a 2 px hairline at the scene's foot that grows with the steps, and in help mode the words and one help line;
+     --dm-over is how far the tab's right panel lies over the scene's right side (0 where it stands beside it), and both stop short of it */
+  .route-hair { position: absolute; left: 0; right: var(--dm-over, 0px); bottom: 0; height: 2px; pointer-events: none; z-index: 1; }
   .route-hair i { display: block; height: 100%; background: var(--accent); transform-origin: left center; transition: transform 500ms ease; }
-  .route-words { position: absolute; right: 12px; bottom: 10px; z-index: 2; max-width: min(420px, calc(100% - 24px)); margin: 0; pointer-events: none;
+  .route-words { position: absolute; right: calc(12px + var(--dm-over, 0px)); bottom: 10px; z-index: 2; max-width: min(420px, calc(100% - 24px)); margin: 0; pointer-events: none;
     font-size: 12px; color: var(--text-secondary); text-align: right; }
   .route-words p { margin: 0 0 2px; }
   .route-state { color: var(--text-primary); }
