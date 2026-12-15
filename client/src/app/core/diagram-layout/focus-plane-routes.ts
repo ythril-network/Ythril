@@ -58,6 +58,16 @@ function dockEnd(pts: RoutePoint[], atStart: boolean, grid: RouteBox, drawn: Rou
 const PLANE_CELL = 8;
 
 /**
+ * The pairs of `pairs` that join two boxes of a plane (its selected box and its boxes), in the order given: the lines a routing of the plane holds,
+ * and all the router reads of a scene's pairs. The one place that says which pairs belong to a plane: the host posts the worker these and no
+ * others, the scene counts and keys the plane's joins by them, so the three never differ over what a plane's lines are.
+ */
+export function pairsOfPlane(plane: Pick<FocusPlan['plane'], 'selected' | 'boxes'>, pairs: readonly (readonly [string, string])[]): (readonly [string, string])[] {
+  const names = new Set([...(plane.selected ? [plane.selected] : []), ...plane.boxes].map((b) => b.name));
+  return pairs.filter(([a, b]) => names.has(a) && names.has(b));
+}
+
+/**
  * Routes the lines between the selection and its neighbours, and between two neighbours, on the focus plane in its own 2D coordinates. The
  * plane's boxes are put on the router's grid: centres on the cell step by a sign-symmetric rounding (so mirror boxes stay mirror boxes), heights
  * to the nearest whole 16 px (at least 32), each box at its own width. Then each line's two ends are moved onto the boxes as the plan draws

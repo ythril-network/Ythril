@@ -22,7 +22,7 @@
  * workers that gets no lines, or a frozen page instead.
  */
 import type { FocusPlan } from './focus-plane';
-import type { RoutedPlane } from './focus-plane-routes';
+import { pairsOfPlane, type RoutedPlane } from './focus-plane-routes';
 import { startRouteRequest, type RouteMessage, type RouteRequest } from './route.worker';
 import { runInWorker, runSliced, WorkerStartError } from './worker-stream';
 
@@ -135,7 +135,8 @@ export async function routeInSteps(plan: Pick<FocusPlan, 'plane'>, pairs: readon
 
 async function routeSteps(plan: Pick<FocusPlan, 'plane'>, pairs: readonly (readonly [string, string])[], onStep: OnRouteStep, signal: AbortSignal, options: RouteOptions): Promise<RoutedPlane> {
   const { stepCalls, onProgress } = options;
-  const request: RouteRequest = { plan: { plane: { selected: plan.plane.selected, boxes: plan.plane.boxes } }, pairs, ...(stepCalls === undefined ? {} : { stepCalls }), stateEveryMs: options.stateEveryMs ?? STATE_EVERY_MS };
+  // only the plane's own pairs cross to the worker: the router reads no others, and a 120-type scene holds hundreds
+  const request: RouteRequest = { plan: { plane: { selected: plan.plane.selected, boxes: plan.plane.boxes } }, pairs: pairsOfPlane(plan.plane, pairs), ...(stepCalls === undefined ? {} : { stepCalls }), stateEveryMs: options.stateEveryMs ?? STATE_EVERY_MS };
   let lastPlane: RoutedPlane | undefined, nextIndex = 0, heard = false, setupGiven = -1;
   /** Hands a step or the end to onStep with the router's own index; a step with no new state goes to onProgress. */
   const deliver = (m: RouteMessage): RoutedPlane | undefined => {
@@ -167,8 +168,13 @@ async function routeSteps(plan: Pick<FocusPlan, 'plane'>, pairs: readonly (reado
       });
     } catch (e) {
       if (!(e instanceof WorkerStartError)) throw e;
-      // a worker that never answered did not load or start: the next pick goes straight to the page's thread
-      if (!heard) { unloadable = { ctor: workerConstructor() }; endSpareRouteWorker(); }
+      // a worker that never answered did not load or start: the next pick goes straight to the page's thread. Said once, with the failure's own
+      // message and nothing of the user's data, so a user whose worker never loads leaves something to diagnose
+      if (!heard) {
+        unloadable = { ctor: workerConstructor() };
+        endSpareRouteWorker();
+        console.warn(`${e.message}; the stepped router runs on the page's thread`);
+      }
     }
   }
   // no worker could start, or one died mid-run: the same steps on this thread, one per slice. The router is seeded, so they come in the order the
