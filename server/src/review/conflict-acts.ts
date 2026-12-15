@@ -92,13 +92,32 @@ async function placeIncomingCopy(
 }
 
 /**
+ * A refusal of the request's own that carries a `code` a client words (`conflicts.refusal.<code>` on the Conflicts page). Every door answers it `400`
+ * with that code beside the sentence, so a client branches on the code and never on the server's English.
+ */
+abstract class CodedRefusal extends RequestRefusal {
+  abstract readonly code: string;
+}
+
+/**
  * A resolution a conflict of this kind does not take: a METADATA conflict (Q-426) has no copy of the file, so there is nothing to keep beside the file
  * or to save to a space. Answered `400` with its `code`, on the single route and in a bulk item alike.
  */
-export class NotAFileCopy extends RequestRefusal {
+export class NotAFileCopy extends CodedRefusal {
   readonly code = 'not_a_file_copy';
   constructor(action: string) {
     super(`'${action}' is not a resolution of a metadata conflict: there is no copy of the file to place. Use keep-local or keep-incoming.`);
+  }
+}
+
+/**
+ * A bulk call whose conflicts hold more copies in all than one call resolves ({@link MAX_CONFLICT_COPIES_PER_CALL}): refused whole, after the
+ * lookups and before any file is touched. Answered `400` with its `code`, so the page can tell the operator to select fewer rows in their own words.
+ */
+export class TooManyCopies extends CodedRefusal {
+  readonly code = 'too_many_copies';
+  constructor(copies: number) {
+    super(`${tooManyError('copies', copies, MAX_CONFLICT_COPIES_PER_CALL)}: the conflicts named hold more copies than one call resolves; name fewer ids`);
   }
 }
 
@@ -438,7 +457,7 @@ function failedResolution(id: string, err: unknown, where: string): FailedResolu
   if (act) {
     return { id, error: act.body.error, code: act.body.code, status: act.status, ...(act.body.path !== undefined ? { path: act.body.path } : {}) };
   }
-  if (err instanceof RequestRefusal) return { id, error: err.message, status: HTTP.BAD_REQUEST, ...(err instanceof NotAFileCopy ? { code: err.code } : {}) };
+  if (err instanceof RequestRefusal) return { id, error: err.message, status: HTTP.BAD_REQUEST, ...(err instanceof CodedRefusal ? { code: err.code } : {}) };
   const store = storeFailureAnswer(err, where);
   if (store) return { id, error: store.body.error, status: store.status };
   // Whatever is left is a fault, said by what it is (`answerForCaught`): a file-system failure is `file_system_fault`, a socket failure
@@ -523,7 +542,7 @@ export async function getConflictAct(caller: ReviewCaller, params: z.input<typeo
 
 /** A refusal of the request's own (a path outside the space, a metadata conflict asked for a copy's action): `400`, with its code. */
 const refusalAnswer = (err: RequestRefusal): ReviewAnswer =>
-  ({ status: HTTP.BAD_REQUEST, body: { error: err.message, ...(err instanceof NotAFileCopy ? { code: err.code } : {}) } });
+  ({ status: HTTP.BAD_REQUEST, body: { error: err.message, ...(err instanceof CodedRefusal ? { code: err.code } : {}) } });
 
 /**
  * Resolve one conflict. Found only where the token holds `dataQuality: write` AND `files: write` (the lookup asks both): every action is
@@ -583,7 +602,7 @@ export async function bulkResolveConflictsAct(caller: ReviewCaller, params: z.in
   }
   const copies = found.reduce((n, f) => n + (f.at ? copyCountOf(f.at.doc) : 0), 0);
   if (copies > MAX_CONFLICT_COPIES_PER_CALL) {
-    return { status: HTTP.BAD_REQUEST, body: { error: `${tooManyError('copies', copies, MAX_CONFLICT_COPIES_PER_CALL)}: the conflicts named hold more copies than one call resolves; name fewer ids` } };
+    return refusalAnswer(new TooManyCopies(copies));
   }
   for (const { id, at, err: lookupFailed } of found) {
     if (lookupFailed !== undefined) { failed.push(failedResolution(id, lookupFailed, BULK_WHERE)); continue; }

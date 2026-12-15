@@ -1164,6 +1164,7 @@
   "conflicts.metadata.status.keepMine": "Deine Metadaten wurden als lokale Änderung erneut auf {{path}} angewendet.",
   "conflicts.metadata.status.keepTheirs": "Die jetzt an {{path}} stehenden Metadaten wurden behalten; deine verdrängten Metadaten wurden verworfen.",
   "conflicts.refusal.not_a_file_copy": "Dieser Konflikt betrifft die Metadaten einer Datei, es gibt also keine Kopie der Datei, die man daneben behalten oder verschieben könnte. Wähle „Meine behalten“ oder „Deren behalten“.",
+  "conflicts.refusal.too_many_copies": "Die gewählten Zeilen enthalten mehr Kopien, als eine Aktion auflöst (höchstens 2.000). Es wurde nichts aufgelöst. Wähle weniger Zeilen und löse sie nacheinander auf.",
   "networks.title": "Netzwerke",
   "networks.enableButton": "Aktivieren Sie Netzwerke",
   "networks.createButton": "Netzwerk erstellen",

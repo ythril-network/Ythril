@@ -298,7 +298,7 @@ lacks `dataQuality:write` or `files:write` is that conflict's `{ id, error, stat
 `ids` holds at most **2 000** — the most the conflict list returns — and every entry must be a non-empty string.
 More, or anything else, is a `400` naming `ids`: each id is looked up across every space where the token holds both
 `dataQuality: write` and `files: write`, one at a time, so the count is the cost. The rows named may hold at most **2 000**
-copies in all (a row's `copies`); more is a `400` naming `copies`, answered after the lookups and before any file is touched.
+copies in all (a row's `copies`); more is a `400` naming `copies` with `code: "too_many_copies"`, answered after the lookups and before any file is touched.
 
 An older copy that could not be handled is a `failed[]` element of its own, with the row's `id` and the copy's `path`, and that
 row is not counted in `resolved`: it stays open with the copies that failed, as the single route's `partial` answer leaves it.
