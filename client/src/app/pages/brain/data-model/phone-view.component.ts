@@ -264,7 +264,7 @@ export class PhoneViewComponent {
   protected readonly helpShown = inject(HelpModeService).openByDefault;
   private routeAbort: AbortController | null = null;
   /** The routing now running: what a taken step is drawn with. */
-  private routeRun: { readonly ctl: AbortController; readonly core: ReadonlySet<string>; readonly origin: readonly number[]; readonly lines: number } | null = null;
+  private routeRun: { readonly ctl: AbortController; readonly core: ReadonlySet<string>; readonly origin: readonly number[]; readonly lines: number; failed: boolean } | null = null;
   private readonly pump = new RoutePump(() => this.kick());
   private raf = 0;
   private readonly say = pageTranslator();
@@ -376,7 +376,8 @@ export class PhoneViewComponent {
     const core = new Set(s?.kind === 'pair' ? [s.a, s.b] : [sel.name]), lines = joinsOfPlane(lay.plane.plane, pairs);
     this.routeAbort = ctl;
     this.pump.reset();
-    this.routeRun = { ctl, core, origin: [sel.x, sel.y], lines };
+    const run = { ctl, core, origin: [sel.x, sel.y], lines, failed: false };
+    this.routeRun = run;
     // a plane that joins nothing has nothing to wait for: no hairline, no status
     this.routing.set(lines > 0);
     // draw then refine (Q-1115): the plane's own first lines at once, as the 3D scene draws them when its boxes land; the router's first state glides them
@@ -393,8 +394,10 @@ export class PhoneViewComponent {
       if (this.pump.step(plane, index, last)) this.takeStep();
     }, ctl.signal, { channel: ROUTE_CHANNEL, onProgress: (index) => { if (!ctl.signal.aborted && this.pump.progress(index)) this.takeStep(); } }).catch((e: unknown) => {
       if (ctl.signal.aborted) return;
-      // a routing that failed leaves the lines of its last step drawn; the failure is reported, never swallowed
+      // a routing that failed leaves the lines of its last step drawn and nothing else: a step held for the frame goes with it; the failure is reported
+      run.failed = true;
       this.routing.set(false);
+      this.pump.reset();
       (globalThis as { reportError?: (e: unknown) => void }).reportError?.(e);
     });
   }
@@ -402,7 +405,7 @@ export class PhoneViewComponent {
   /** Take what the host handed over for this frame: the newest step is drawn (and the only one converted), the router's progress moves the hairline. */
   private takeStep(): void {
     const run = this.routeRun, t = this.pump.take();
-    if (!run || run.ctl.signal.aborted) return;
+    if (!run || run.failed || run.ctl.signal.aborted) return;
     const now = performance.now();
     if (t.step) {
       this.motion.step(routesOfStep(t.step.plane), now, { motion: !this.noMotion, core: run.core, origin: run.origin, lines: run.lines });

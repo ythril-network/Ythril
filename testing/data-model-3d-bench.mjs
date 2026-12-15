@@ -208,7 +208,7 @@ const PICK_TRIES = 4;
  * Click box `id` only when it is on top at the click (Q-1115, perf round 4), through `driver`: before each try the page settles (`settled`), then
  * `arm` arms the press watch and reads a point of the box where it is on top (boxesAt; `top`: the box's id, else what lies over its centre); the
  * click goes where that same try found the box, and `pressedOn` names what the press reached. A box not on top, or a press that reached
- * anything else, is tried again after the page settles. Answers the place clicked; a box never reached in `tries` is a measurement not taken.
+ * anything else, is tried again after the press is undone (`driver.undo`, Escape: it may have selected another box) and the page settles. Answers the place clicked; a box never reached in `tries` is a measurement not taken.
  *
  * What it prevents: on the 120-type space the bench found Phase-6 clickable, and 626 ms later, when its click landed, the details panel had opened
  * over it: no press reached the scene, and the bench stopped with "only 1 of 5 boxes could be picked".
@@ -223,6 +223,8 @@ export async function pickOnTop(driver, id, tries = PICK_TRIES) {
     const on = await driver.pressedOn();
     if (on === id) return at;
     seen.push(`the press reached ${on ?? 'nothing'}`);
+    // a press that reached another box (or a line) is a real click that changed the selection: undone, so the next try starts from none
+    await driver.undo();
   }
   throw new NotOnTop(`${id} could not be clicked in ${tries} tries: ${seen.join('; ')}`);
 }
@@ -263,6 +265,7 @@ const pageDriver = (page, prepare, arg) => ({
   },
   click: (x, y) => page.mouse.click(x, y),
   pressedOn: () => page.evaluate(() => window.__benchPressOn ?? null),
+  undo: () => page.keyboard.press('Escape'),
 });
 
 /** In the page: a watch that names what the next press reaches, as boxesAt names what lies on top. */

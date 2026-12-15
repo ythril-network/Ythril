@@ -13,6 +13,7 @@ import { focusPlane, type FocusPlan, type FocusSelection } from './focus-plane';
 import { placeTypes3d } from './placement-3d';
 import { routeFocusPlane, type RoutedPlane } from './focus-plane-routes';
 import { bench120Model } from './bench-120-model.fixture';
+import { startRouteRequest } from './route.worker';
 import { YFLOWS_MODEL, type DiagramModelFixture } from './yflows-model.fixture';
 
 type Pairs = DiagramModelFixture['pairs'];
@@ -95,7 +96,7 @@ describe('the host hands progress apart from new states (Q-1115, speed round)', 
  * 120-type plane of the most joined type, the busiest set-up there is.
  */
 describe('the router posts progress while it sets up its first state (Q-1115, perf round 4)', () => {
-  const SLOWER = 6;
+  const SLOWER = 30;
   const workClock = (): { now: () => number; restore: () => void } => {
     const real = performance.now.bind(performance), t0 = real();
     const now = (): number => (real() - t0) * SLOWER;
@@ -123,13 +124,17 @@ describe('the router posts progress while it sets up its first state (Q-1115, pe
 
   it('the host posts progress with no index at least every 1000 ms of its clock until the first state, and the router\'s own steps keep their indices', () => {
     const { plan, pairs } = benchPlan(), posted: Array<{ m: Message; at: number }> = [];
+    // one set-up first, unclocked, so the timed one is not a cold start's (code the engine has not run yet takes several times as long)
+    mod().routeFocusPlaneSteps(plan, pairs, { stepCalls: FEW_CALLS }).next();
     const clock = workClock();
     try {
-      mod().runRouteRequest({ plan: { plane: { selected: plan.plane.selected, boxes: plan.plane.boxes } }, pairs, stepCalls: FEW_CALLS }, (m) => posted.push({ m: structuredClone(m), at: clock.now() }));
+      // the set-up and the first steps are what is timed: the request is not run to its end (seconds on this plane)
+      const run = startRouteRequest({ plan: { plane: { selected: plan.plane.selected, boxes: plan.plane.boxes } }, pairs, stepCalls: FEW_CALLS }, (m) => posted.push({ m: structuredClone(m), at: clock.now() }));
+      while (posted.filter((p) => p.m.kind === 'step').length < 3 && !run.advance()) { /* one message per advance */ }
     } finally { clock.restore(); }
     const first = posted.findIndex((p) => p.m.kind === 'step');
     const before = posted.slice(0, first);
-    expect(before.length, 'nothing was posted before the first state').toBeGreaterThan(0);
+    expect(before.length, 'nothing was posted before the first state: the set-up was too short on this clock to need a post').toBeGreaterThan(0);
     expect(before.every((p) => p.m.kind === 'progress' && p.m.index === undefined && typeof p.m.share === 'number'), 'a message before the first state is no progress, or carries an index').toBe(true);
     const times = [0, ...posted.slice(0, first + 1).map((p) => p.at)];
     const gap = Math.max(...times.slice(1).map((t, i) => t - times[i]!));

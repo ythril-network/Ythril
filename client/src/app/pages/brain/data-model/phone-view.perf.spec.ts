@@ -52,6 +52,8 @@ describe('the phone view paces a pick\'s routing as the scene does (Q-1115, spee
     expect(drawnKeys(el).length, 'the first step was not drawn as it arrived').toBeGreaterThan(0);
     call.step(poisoned(cut(final, EARLY_LINES * 2)));
     call.step(final, true);
+    // the first frame comes before the paint of the step drawn as it arrived and takes nothing; the next one takes the newest
+    frames.flush();
     frames.flush();
     fixture.detectChanges();
     expect(drawnKeys(el), 'the lines drawn are not the newest step\'s').toEqual(keysOf(final));
@@ -66,6 +68,7 @@ describe('the phone view paces a pick\'s routing as the scene does (Q-1115, spee
     const hair = (): number => Number(el.querySelector<HTMLElement>('.route-hair')!.dataset['progress']);
     const before = hair();
     call.progress(7);
+    frames.flush();
     frames.flush();
     fixture.detectChanges();
     expect(hair(), 'the hairline did not advance on the host\'s progress').toBeGreaterThan(before);

@@ -61,8 +61,8 @@ import { cloudOf } from './data-model/scene-geometry';
 const MIN_TAB_HEIGHT = 320;
 /** The side panels' open widths, px (design 9.5; the tab's styles set them), and the window width from which the left panel starts open (the window's, as design 9.5 states it: the tab has no width yet when it is made). */
 const LEFT_W = 264, RIGHT_W = 330, LEFT_OPEN_FROM = 1500;
-/** A collapsed side panel's rail, px (side-panel.component.ts sets it), and the widest window whose right panel is drawn over the scene (the styles' 999 px query). */
-const RAIL_W = 38, RIGHT_OVER_UPTO = 999;
+/** A collapsed side panel's rail, px (side-panel.component.ts sets it), and the query under which the right panel is drawn over the scene (the styles' own). */
+const RAIL_W = 38, RIGHT_OVER_QUERY = '(max-width: 999px)';
 /** Both panels open leave the scene at least half the tab's width from this tab width on. */
 const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
 
@@ -92,7 +92,7 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
     .dm-left:not(.collapsed) { flex: 0 0 264px; width: 264px; }
     .dm-right:not(.collapsed) { flex: 0 0 330px; width: 330px; }
     /* at 999 px and below the right panel is drawn over the scene, so the scene keeps its width */
-    @media (max-width: 999px) {
+    @media ${RIGHT_OVER_QUERY} {
       .dm-right { position: absolute; top: 0; right: 0; bottom: 0; z-index: 2; box-shadow: -4px 0 12px rgb(0 0 0 / 0.25); }
     }
     /*
@@ -283,14 +283,22 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
    */
   protected readonly narrow = signal(false);
   private readonly phoneWidth = watchMedia(PHONE_QUERY, (matches) => this.setNarrow(matches));
+  /**
+   * Whether the right panel is drawn over the scene now, as the browser answers the styles' own query and kept as it changes: a pick reads it from
+   * here, never from the window's width (`innerWidth` is a whole number and the query is not: a window of 999.1 px reads 999 and is not under it),
+   * and asks the browser nothing in the click.
+   */
+  private rightOver = false;
+  private readonly rightOverWatch = watchMedia(RIGHT_OVER_QUERY, (matches) => { this.rightOver = matches; });
   protected readonly phone = viewChild(PhoneViewComponent);
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly injector = inject(Injector);
 
   constructor() {
     // the stop is registered where the watch is taken, before anything below can throw and leave ngOnDestroy unreached
-    inject(DestroyRef).onDestroy(() => this.phoneWidth.stop());
+    inject(DestroyRef).onDestroy(() => { this.phoneWidth.stop(); this.rightOverWatch.stop(); });
     this.setNarrow(this.phoneWidth.matches);
+    this.rightOver = this.rightOverWatch.matches;
     // the queue follows the selection only, never hover; a selection in a new space tears down the old space's request and retry
     effect(() => {
       const space = this.spaceId(), type = this.selectedType();
@@ -392,12 +400,12 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
    * A selection begins: the right panel comes, and on a tab too narrow for both panels the left one becomes a rail (design 9.5). The scene is told the
    * width the panels leave it before it plans the selection (this runs inside the scene's own pick, before it applies it), so the plane is built
    * once for that width and the measure after the panels moved routes nothing again (Q-1115 S1: a second routing 3.9 s after a 120-type pick).
-   * Below RIGHT_OVER_UPTO the right panel is drawn over the scene and takes none of its width. All of it from the width the tab last measured and
-   * the window's: no layout is read in a pick.
+   * Under RIGHT_OVER_QUERY the right panel is drawn over the scene and takes none of its width. All of it from the width the tab last measured and
+   * what the browser last said of the query: no layout and no window width is read in a pick.
    */
   private openRightPanel(): void {
     const folds = !this.rightCollapsed() && !this.leftCollapsed() && this.tooNarrowForBoth();
-    const right = window.innerWidth <= RIGHT_OVER_UPTO ? 0 : this.rightCollapsed() ? RAIL_W : RIGHT_W;
+    const right = this.rightOver ? 0 : this.rightCollapsed() ? RAIL_W : RIGHT_W;
     if (folds) this.leftCollapsed.set(true);
     if (!this.narrow()) this.scene()?.expectWidthChange((folds ? LEFT_W - RAIL_W : 0) - right);
   }

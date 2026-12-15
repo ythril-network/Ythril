@@ -314,6 +314,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private readonly stepDrawn = signal(false);
   /** Each step drawn that changes the lines writes a route-step mark: for a pick's routing, never for a resize's, which is no pick. */
   private markSteps = false;
+  /** A pick's routing has not drawn a router step yet: a refocus before it (after the draft settled the pick) keeps writing the pick's marks. */
+  private awaitingStep = false;
   /** How many lines the plane's routing holds (`joinsOfPlane`): the electron cap goes by it. */
   private planeLines = 0;
   /** What each drawn line was last built as, by the drawn line: a line that stands still is built once, not once per frame. */
@@ -494,7 +496,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const pairs = linePairs(scene);
     // a plane that joins nothing has nothing to wait for: no hairline, no status
     this.planeLines = joinsOfPlane(f.plan.plane, pairs);
-    this.markSteps = fresh || this.pickPending;
+    this.markSteps = fresh || this.pickPending || this.awaitingStep;
+    if (fresh) this.awaitingStep = true;
     // draw then refine (Q-1115): a pick not yet settled draws its own first lines as its boxes land, and the router's first state glides them
     this.latestStep = this.markSteps ? { routes: routesOfPlane(scene, f.plan, draftFocusPlane(f.plan, pairs)), draft: true } : null;
     this.pump.reset();
@@ -514,11 +517,13 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     };
     this.routeSteps(f.plan, pairs, onStep, ctl.signal, { channel: ROUTE_CHANNEL, onProgress }).catch((e: unknown) => {
       if (ctl.signal.aborted) return;
-      // a routing that failed draws no step: the lines stay straight, and the pick that waited for its first step waits no more, so a later
-      // resize's step is no pick's and writes no settled mark; the failure is reported, never swallowed
+      // a routing that failed draws no step and leaves no trace: the lines stay straight (the draft goes; a pick still waiting for its boxes is
+      // settled as they land, drawStep), the step held for the frame goes, and a later resize's step is no pick's; the failure is reported
       run.failed = true;
       this.routing.set(false);
-      this.pickPending = false;
+      this.pump.reset();
+      this.awaitingStep = false;
+      if (this.latestStep?.draft) this.latestStep = null;
       (globalThis as { reportError?: (e: unknown) => void }).reportError?.(e);
     });
   }
@@ -541,7 +546,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
    */
   private takeStep(): void {
     const run = this.routeRun, t = this.pump.take();
-    if (!run || run.ctl.signal.aborted) return;
+    if (!run || run.failed || run.ctl.signal.aborted) return;
     if (t.step) {
       this.latestStep = { routes: routesOfPlane(run.scene, run.plan, t.step.plane) };
       this.routing.set(!t.step.last && this.planeLines > 0);
@@ -557,6 +562,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.routeAbort?.abort();
     this.routeAbort = null;
     this.routeRun = null;
+    this.awaitingStep = false;
     this.pump.reset();
     this.motion.clear();
     this.latestStep = null;
@@ -571,7 +577,9 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
    */
   private drawStep(): void {
     const s = this.latestStep, f = this.focus();
+    if (f && !s && this.pickPending && this.routeRun?.failed) { this.pickPending = false; markSelectionSettled(); }
     if (!s || !f) return;
+    if (!s.draft) this.awaitingStep = false;
     const now = performance.now(), picked = [...f.core][0];
     const changed = this.motion.step(s.routes, now, {
       motion: !this.noMotion, core: f.core, lines: this.planeLines, origin: (picked !== undefined ? f.plan.positions.get(picked) : undefined) ?? null,
