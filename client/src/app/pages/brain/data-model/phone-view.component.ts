@@ -26,7 +26,7 @@ import { pageTranslator } from '../../../core/page-translator';
 import { PluralPipe } from '../../../core/plural.pipe';
 import { formatCount } from '../../../core/plural-text';
 import { COLUMN_LOOK, columnPlane, draftFocusPlane, drawingBounds, type ColumnPlane, type RoutedPlane } from '../../../core/diagram-layout';
-import { ROUTE_STEPS, preloadRouteSteps } from './route-steps-token';
+import { ROUTE_STEPS, holdRouteHost } from './route-steps-token';
 import { RoutePump } from './route-pump';
 import { RouteMotion, revealed, routeProgressOf, tipOf, type LineFrame, type MotionPoint, type MotionRoute } from './route-motion';
 import { prefersNoMotion } from './per-frame';
@@ -351,10 +351,11 @@ export class PhoneViewComponent {
   protected readonly stop = computed(() => Math.min(this.rover(), Math.max(0, (this.drawing()?.boxes.length ?? 1) - 1)));
 
   constructor() {
-    // the routing host's chunk is loaded as the view opens, so a pick does not wait for it
-    void preloadRouteSteps().catch(() => undefined);
+    // the routing host's chunk is loaded as the view opens, so a pick does not wait for it; its spare worker ends with the last view
+    const releaseHost = holdRouteHost();
     inject(DestroyRef).onDestroy(() => {
       this.routeAbort?.abort();
+      releaseHost();
       if (this.raf) cancelAnimationFrame(this.raf);
     });
   }

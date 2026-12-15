@@ -40,7 +40,7 @@ import { isTextField } from '../../../core/text-field';
 import { rovingIndex } from '../../../shared/roving-focus';
 import { HelpModeService } from '../../../core/help-mode.service';
 import { draftFocusPlane, type RoutedPlane } from '../../../core/diagram-layout';
-import { ROUTE_STEPS, preloadRouteSteps } from './route-steps-token';
+import { ROUTE_STEPS, holdRouteHost } from './route-steps-token';
 import { RouteMotion, revealShares, routeProgressOf, tipOf, type LineFrame, type MotionRoute } from './route-motion';
 
 /** The arrows that move between the boxes, by the axis `rovingIndex` reads them on: Right and Down to the next box, Left and Up to the previous. */
@@ -327,8 +327,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   /** What the host hands over, held for the next animation frame: one step drawn per frame, the newest, and only a step drawn is converted into routes. */
   private readonly pump = new RoutePump(() => this.kick());
 
-  // the routing host's chunk is loaded as the scene opens, so a pick does not wait for it; a failed load is the pick's own error when it needs it
-  constructor() { void preloadRouteSteps().catch(() => undefined); }
+  // the routing host's chunk is loaded as the scene opens, so a pick does not wait for it (a failed load is the pick's own error when it needs it); its spare worker ends with the last view
+  private readonly releaseHost = holdRouteHost();
   /** The steps are still coming: the hairline and the status show. */
   protected readonly routing = signal(false);
   protected readonly routeProgress = signal(0);
@@ -399,6 +399,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.routeAbort?.abort();
+    this.releaseHost();
     if (this.raf) cancelAnimationFrame(this.raf);
     this.measureFrame.cancel();
     this.dragFrame.cancel();
