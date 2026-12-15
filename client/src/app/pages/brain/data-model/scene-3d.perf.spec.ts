@@ -88,6 +88,8 @@ describe('a pick\'s routing is paced for the page (Q-1115, speed round)', () => 
     expect(routedKeys(el).length, 'the first step was not drawn as it arrived').toBeGreaterThan(0);
     call.step(poisoned(cut(final, EARLY_LINES * 2)));
     call.step(final, true);
+    // the first frame comes before the paint of the step drawn as it arrived and takes nothing; the next one takes the newest
+    frames.flush();
     frames.flush();
     fixture.detectChanges();
     expect(routedKeys(el), 'the lines drawn are not the newest step\'s').toEqual(keysOf(final));
@@ -106,6 +108,7 @@ describe('a pick\'s routing is paced for the page (Q-1115, speed round)', () => 
     const hair = (): number => Number(el.querySelector<HTMLElement>('.route-hair')!.dataset['progress']);
     const before = hair(), steps = marks(log, STEP_MARK), progress = marks(log, PROGRESS_MARK);
     call.progress(7);
+    frames.flush();
     frames.flush();
     fixture.detectChanges();
     expect(hair(), 'the hairline did not advance on the host\'s progress').toBeGreaterThan(before);

@@ -109,6 +109,8 @@ describe('the phone view draws a pick\'s lines while they are routed (Q-1115)', 
     expect(drawnKeys(el), 'the first step was not drawn at once').toEqual(keys.filter((k) => k !== kMorph));
     // a step within the frame of the one drawn waits for the next frame (route-pump.ts): the frame is the pacing, the lines still replace at once
     call.step(final);
+    // the first frame comes before the paint of the step drawn as it arrived and takes nothing; the next one takes the held step
+    frames.flush();
     frames.flush();
     fixture.detectChanges();
     const first = lineOf(el, kMorph)!.getAttribute('points');

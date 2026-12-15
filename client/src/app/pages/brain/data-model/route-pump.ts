@@ -6,7 +6,9 @@
  * progress and gives them out once per frame: `step` and `progress` only note them, `take` hands the newest of each and forgets them. A step that a
  * newer one replaced is never converted into lines, and a view draws at most one step per animation frame. A step that finds no frame taken since the
  * last `take` (the view is idle, as when the pick's first step arrives) is drawn at once, so the first lines do not wait for a frame; any other step
- * asks the view for a frame, whose `frame()` call lets the next one through.
+ * asks the view for a frame, whose `frame()` call lets the next one through. A step drawn as it arrived reaches the screen at the next paint, which
+ * follows the next frame's callbacks, so that frame hands out nothing (`pending` is false, a frame is asked for again) and the one after it does: two
+ * steps are never drawn before one paint.
  *
  * ## What it prevents
  *
@@ -26,6 +28,13 @@ export class RoutePump {
   private heldIndex: number | null = null;
   /** A frame has run since the last `take` (or nothing was taken yet): the next step may be drawn as it arrives. */
   private framed = true;
+  /**
+   * A step was handed out as it arrived, outside a frame, and no frame has run since: it reaches the screen at the next paint, which follows the next
+   * frame's callbacks, so a step held for that frame would be drawn before the same paint and the first never seen.
+   */
+  private drawnAsArrived = false;
+  /** The frame now running is the one before the paint of a step drawn as it arrived: it hands out nothing (`pending` is false), and asks for the next. */
+  private gated = false;
 
   /** `ask` has the view run a frame (its `requestAnimationFrame` loop) in which it calls `frame` and then `take`. */
   constructor(private readonly ask: () => void) {}
@@ -44,16 +53,23 @@ export class RoutePump {
   }
 
   /** The view's animation frame runs: what arrives from now on may be taken as it arrives. */
-  frame(): void { this.framed = true; }
+  frame(): void {
+    this.framed = true;
+    this.gated = this.drawnAsArrived;
+    this.drawnAsArrived = false;
+    if (this.gated && (this.held !== null || this.heldIndex !== null)) this.ask();
+  }
 
-  /** Whether a step or progress is held for the next frame. */
-  pending(): boolean { return this.held !== null || this.heldIndex !== null; }
+  /** Whether a step or progress is held for this frame to hand out: false in the frame before the paint of a step drawn as it arrived. */
+  pending(): boolean { return !this.gated && (this.held !== null || this.heldIndex !== null); }
 
   /** Forget what is held: a new routing starts, and a step of the one before is nobody's. */
   reset(): void {
     this.held = null;
     this.heldIndex = null;
     this.framed = true;
+    this.drawnAsArrived = false;
+    this.gated = false;
   }
 
   /** The newest step and step index held, once. */
@@ -67,7 +83,7 @@ export class RoutePump {
 
   /** Whether a step may be drawn as it arrives; else a frame is asked for, in which it is. */
   private idle(): boolean {
-    if (this.framed) return true;
+    if (this.framed) { this.drawnAsArrived = true; return true; }
     this.ask();
     return false;
   }
