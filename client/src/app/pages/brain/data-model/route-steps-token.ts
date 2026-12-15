@@ -23,6 +23,7 @@ export type RouteStepsHost = (
 ) => Promise<RoutedPlane>;
 
 let loaded: typeof import('../../../core/diagram-layout/route-steps').routeInSteps | undefined;
+let endSpare: (() => void) | undefined;
 let loading: Promise<void> | undefined;
 
 /**
@@ -30,8 +31,29 @@ let loading: Promise<void> | undefined;
  * for a task behind its own frame. A failed load is tried again by the next call, and the pick that needed it fails as `import` fails.
  */
 export function preloadRouteSteps(): Promise<void> {
-  loading ??= import('../../../core/diagram-layout/route-steps').then((m) => { loaded = m.routeInSteps; }, (e: unknown) => { loading = undefined; throw e; });
+  loading ??= import('../../../core/diagram-layout/route-steps').then((m) => { loaded = m.routeInSteps; endSpare = m.endSpareRouteWorker; }, (e: unknown) => { loading = undefined; throw e; });
   return loading;
+}
+
+/** How many views hold the routing host now. */
+let holders = 0;
+
+/**
+ * A view takes hold of the routing host as it opens (loading its chunk, as `preloadRouteSteps`) and calls the returned function as it closes. The
+ * host keeps one warm worker ahead for the next pick; the last view to close ends it, so a tab left for another does not keep a thread for the
+ * worker's 60 s idle limit, while a view that closes beside another leaves it for that one. Safe to call more than once: only the first counts.
+ *
+ * What it prevents: the spare worker's only end being a timer, with `endSpareRouteWorker` exported and called by nobody.
+ */
+export function holdRouteHost(): () => void {
+  holders++;
+  void preloadRouteSteps().catch(() => undefined);
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    if (--holders === 0) endSpare?.();
+  };
 }
 
 /** Whether the routing host is loaded: a pick then calls it at once. */
