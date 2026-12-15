@@ -64,6 +64,8 @@ async function bulkVia(door, ids, action) {
   if (door === 'REST') { const r = await acts.conflicts.bulk(ids, action); return { status: r.code, body: r.body }; }
   try { const r = await tools.bulk.handle(contextOf(tools.bulk, { ids, action }, ADMIN)); return { status: 200, body: r.structuredContent }; } catch (err) { return { status: err.status, body: { error: err.message } }; }
 }
+/** A refusal's code as a door says it: REST in the body's `code`, MCP at the end of the refusal's sentence (`toolRefusalOfAct`). */
+const codeOf = (body) => body?.code ?? /\(([a-z_]+)\)$/.exec(body?.error ?? '')?.[1];
 /** The queue as a door lists it: its rows' ids and its total. */
 async function listVia(door) {
   if (door === 'MCP') { const r = (await tools.list.handle(contextOf(tools.list, { space: S }, ADMIN))).structuredContent; return { ids: r.conflicts.map(c => c.id), total: r.total }; }
@@ -242,8 +244,8 @@ describe('a conflict resolve never closes a copy it did not see (real MongoDB)',
     it(`${door}: a bulk call whose conflicts hold more copies than the bound is refused 400 and touches no file`, async () => {
       const { rows, ids } = await seedRowsHolding(bounds.MAX_CONFLICT_COPIES_PER_CALL + 1);
       const answer = await bulkVia(door, ids, 'keep-local');
-      assert.deepEqual({ status: answer.status, mentionsCopies: /copies/.test(JSON.stringify(answer.body)), records: (await records()).length, newestOnDisk: rows.filter(r => onDisk(r.conflictPath)).length },
-        { status: 400, mentionsCopies: true, records: rows.length, newestOnDisk: rows.length }, `an over-bound bulk call was not refused whole: ${JSON.stringify(answer.body).slice(0, 300)}`);
+      assert.deepEqual({ status: answer.status, mentionsCopies: /copies/.test(JSON.stringify(answer.body)), code: codeOf(answer.body), records: (await records()).length, newestOnDisk: rows.filter(r => onDisk(r.conflictPath)).length },
+        { status: 400, mentionsCopies: true, code: 'too_many_copies', records: rows.length, newestOnDisk: rows.length }, `an over-bound bulk call was not refused whole, with its code: ${JSON.stringify(answer.body).slice(0, 300)}`);
     });
   }
 

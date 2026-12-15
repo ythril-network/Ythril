@@ -212,6 +212,22 @@ describe('a bulk resolve the server refuses as a whole says why (F4)', () => {
     expect(m.c.bulkResolving(), 'the bulk button stays busy').toBe(false);
     expect(m.c.conflicts().length, 'nothing was resolved').toBe(2);
   });
+
+  // The re-drive at b8f7b09e1 showed the server's own sentence, `copies` in backticks and "name fewer ids", to an operator who selects rows.
+  for (const lang of LANGS) {
+    it(`${lang}: the refusal coded too_many_copies is said in the page's own words, not the server's`, async () => {
+      const serverWords = '`copies` may hold at most 2000 entries (got 2156): the conflicts named hold more copies than one call resolves; name fewer ids';
+      const m = mount({ lang, bulkResolveConflicts: () => throwError(() => refused(400, { error: serverWords, code: 'too_many_copies' })) });
+      m.c.selectedIds.set([UUID(1), UUID(2)]);
+      await m.c.bulkResolve();
+      await m.settle();
+      const errors = m.toasts.filter(t => t.kind === 'error').map(t => t.message);
+      const own = locale(lang)['conflicts.refusal.too_many_copies'];
+      expect(own, `${lang} has no words for too_many_copies`).toBeTruthy();
+      expect(errors, 'the page did not say the refusal in its own words').toEqual([own]);
+      expect(errors[0], 'the server\'s sentence reached the operator').not.toContain('ids');
+    });
+  }
 });
 
 describe('the bulk confirmation names the action the operator chose', () => {
