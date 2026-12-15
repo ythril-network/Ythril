@@ -84,6 +84,34 @@ export function lastCallOf(held: { readonly calls: readonly HeldCall[] }): HeldC
   return call;
 }
 
+/** A browser's worker that never answers: the stand-in for the real host's own workers where a spec watches only whether one is ended. */
+export class IdleWorker {
+  static made: IdleWorker[] = [];
+  terminated = false;
+  onmessage: ((event: unknown) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  constructor() { IdleWorker.made.push(this); }
+  postMessage(): void { /* never answers */ }
+  terminate(): void { this.terminated = true; }
+}
+
+/**
+ * Leaves the real routing host (`routeInSteps`, the chunk the views load) holding one warm spare worker, an `IdleWorker`, and answers it: a call is
+ * made through a worker that says nothing, and aborted, which ends its own worker and keeps the spare. `Worker` is stubbed by the caller's `vi.stubGlobal`.
+ */
+export async function leaveSpareWorker(): Promise<IdleWorker> {
+  const { routeInSteps, endSpareRouteWorker } = await import('../../../core/diagram-layout/route-steps');
+  endSpareRouteWorker();
+  IdleWorker.made = [];
+  const ctl = new AbortController();
+  const ended = routeInSteps({ plane: { selected: null, boxes: [] } } as never, [], () => undefined, ctl.signal).catch(() => undefined);
+  ctl.abort(new Error('left the page'));
+  await ended;
+  const spare = IdleWorker.made[1];
+  if (!spare) throw new Error('the routing host kept no spare worker');
+  return spare;
+}
+
 /** The provider that gives a component `host` as its routing host. */
 export const routeStepsProvider = (host: RouteStepsHost): Provider => ({ provide: ROUTE_STEPS, useValue: host });
 

@@ -1005,6 +1005,63 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
       expect(toldByPick(1200, true),'the scene was told the panel takes its width where the media query draws it over the scene').toEqual([0]);
     });
 
+    /** The browser's answer to the over-the-scene query, which can change later: `change` is what the browser does when the window crosses 999 px. */
+    const liveOver = (over: boolean): { change(matches: boolean): void } => {
+      const w = window as unknown as { matchMedia: (q: string) => unknown }, was = w.matchMedia;
+      const listeners: Array<(e: { matches: boolean }) => void> = [];
+      w.matchMedia = (q: string) => (q === '(max-width: 999px)'
+        ? { matches: over, media: q, addEventListener: (_: string, fn: (e: { matches: boolean }) => void) => { listeners.push(fn); }, removeEventListener: () => undefined }
+        : was(q));
+      undo.push(() => { w.matchMedia = was; });
+      return { change: (matches) => { for (const fn of listeners) fn({ matches }); } };
+    };
+
+    it('G1: the window crossing 999 px changes what the next pick tells the scene, both ways', () => {
+      windowOf(1200, 900);
+      layout.tabW = 1500;
+      const query = liveOver(false);
+      const told = widthTold();
+      const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+      query.change(true);
+      pick(fixture, el, 'Phase');
+      expect(told, 'the pick did not read the query\'s change to "over the scene"').toEqual([0]);
+      keyOn(fixture, el.querySelector<HTMLElement>('app-details-panel a.dp-count')!, 'Escape');
+      expect(el.querySelector('app-details-panel'), 'premise: Escape ended the selection').toBeNull();
+      query.change(false);
+      pick(fixture, el, 'Gate');
+      expect(told, 'the pick did not read the query\'s change back').toEqual([0, -RIGHT_W]);
+    });
+
+    /** The right inset the stage gives what stands at the scene's foot (the hairline, the words): the custom property the tab writes on the stage. */
+    const insetOf = (el: HTMLElement): string => el.querySelector<HTMLElement>('.dm-stage')!.style.getPropertyValue('--dm-over');
+
+    it('F-UX1: where the right panel is drawn over the scene the stage tells its right inset: the panel\'s width open, the rail collapsed, none without a selection', () => {
+      windowOf(900, 900);
+      layout.tabW = 900;
+      const query = liveOver(true);
+      const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+      expect(insetOf(el), 'no panel is drawn before a pick').toBe('0px');
+      pick(fixture, el, 'Phase');
+      expect(insetOf(el), 'the open panel lies over the scene\'s right 330 px').toBe(`${RIGHT_W}px`);
+      el.querySelector<HTMLButtonElement>('.dm-right button.side-chevron')!.click();
+      fixture.detectChanges();
+      expect(el.querySelector('.dm-right.collapsed'), 'premise: the panel is a rail').not.toBeNull();
+      expect(insetOf(el), 'the rail lies over the scene\'s right 38 px').toBe('38px');
+      query.change(false);
+      fixture.detectChanges();
+      expect(insetOf(el), 'the panel takes its own width beside the scene when it is not drawn over it').toBe('0px');
+    });
+
+    it('F-UX1: where the panel stands beside the scene the stage has no inset', () => {
+      windowOf(1280, 900);
+      layout.tabW = 1280;
+      answerOver(false);
+      const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+      pick(fixture, el, 'Phase');
+      expect(el.querySelector('.dm-right:not(.collapsed)'), 'premise: the details panel is open').not.toBeNull();
+      expect(insetOf(el)).toBe('0px');
+    });
+
     it('R7: a pick reads neither the window\'s width nor a media query in the click', () => {
       windowOf(1280, 900);
       layout.tabW = 1000;
