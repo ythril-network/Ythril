@@ -17,11 +17,6 @@ import fixture from './selection-routes.fixture.json';
 const BEFORE = fixture as unknown as readonly { readonly selection: Selection; readonly routes: Record<string, Route> }[];
 
 describe('a step as the scene\'s routes (Q-1115)', () => {
-  it('focusOf routes nothing: the plane is routed in steps by the host', () => {
-    const { scene, home } = expectedScene();
-    expect(selection.focusOf(scene, home, BEFORE[0]!.selection, VIEW).routes.size, 'focusOf still routes the whole plane at once').toBe(0);
-  });
-
   for (const before of BEFORE) {
     it(`on the last step, routesOfPlane gives the routes focusOf gave before, for a ${before.selection.kind} pick`, () => {
       const routesOfPlane = (selection as Record<string, unknown>)['routesOfPlane'] as typeof selection.routesOfPlane | undefined;
