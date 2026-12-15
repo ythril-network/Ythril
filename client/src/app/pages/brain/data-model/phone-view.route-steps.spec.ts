@@ -13,7 +13,8 @@ import type { ErModel } from '../../../core/er-model.types';
 import { sceneModelOf } from './er-scene-model';
 import { PhoneViewComponent } from './phone-view.component';
 import { yflowsErModel } from './er-model.fixture';
-import { heldRouteSteps, lastCallOf, nudged, routeStepsProvider, withoutKeys } from './route-steps-harness';
+import { IdleWorker, heldRouteSteps, lastCallOf, leaveSpareWorker, nudged, routeStepsProvider, withoutKeys } from './route-steps-harness';
+import { preloadRouteSteps } from './route-steps-token';
 import { stubFrames, stubMotion } from './scene-test-harness';
 import type { Selection } from './selection';
 
@@ -254,5 +255,20 @@ describe('the phone view draws a pick\'s lines while they are routed (Q-1115)', 
     for (let t = 0; t < WAVE_AND_SHOT_MS; t += FRAME_MS) { electrons(el).forEach((k) => seen.add(k)); await tick(fixture, FRAME_MS); }
     expect(seen.size, 'no line carried an electron').toBeGreaterThan(0);
     expect([...seen].filter((k) => !touches(k)), 'a line away from the picked box carried an electron in an early step of a large plane').toEqual([]);
+  });
+});
+
+/** F-RE1 (the pre-ship sweep): the phone view lets the routing host go as it closes, so the warm spare worker does not outlive the last view. */
+describe('closing the phone view ends the idle spare worker (F-RE1)', () => {
+  afterEach(() => { while (undo.length) undo.pop()!(); vi.useRealTimers(); vi.unstubAllGlobals(); document.body.innerHTML = ''; TestBed.resetTestingModule(); localStorage.removeItem(HELP_PREFERENCE); });
+
+  it('the spare worker is ended when the last view is destroyed', async () => {
+    vi.stubGlobal('Worker', IdleWorker);
+    const { fixture } = mount(true);
+    await preloadRouteSteps();
+    const spare = await leaveSpareWorker();
+    expect(spare.terminated, 'premise: a spare waits while the phone view is open').toBe(false);
+    fixture.destroy();
+    expect(spare.terminated, 'the spare worker stayed after the phone view closed').toBe(true);
   });
 });

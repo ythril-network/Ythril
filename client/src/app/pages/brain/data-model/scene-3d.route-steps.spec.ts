@@ -20,6 +20,7 @@ import { FOCUS_MS, OPEN_MS } from './look-defaults';
 import { DATA_MODEL_MARKS } from './data-model-marks';
 import { focusOf, linePairs, routesOfPlane } from './selection';
 import { heldRouteSteps, lastCallOf, nudged, routeStepsProvider, withoutKeys } from './route-steps-harness';
+import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { VIEW, VIEW_H, VIEW_W, cardOf, cards, expectedScene, stubFrames, stubMotion, stubSceneSize, traceOf, traces } from './scene-test-harness';
 
 const undo: (() => void)[] = [];
@@ -662,3 +663,26 @@ describe('a failed routing, a refocus and a burst of steps (Q-1115, round 5)', (
     expect(marks(log, STEP_MARK), 'the second step was never drawn').toBe(2);
   });
 });
+
+/**
+ * F-UX1 (the pre-ship sweep): at 999 px and below the tab's right panel lies over the scene's right side, so the hairline and the help-mode words,
+ * placed at the scene's right edge, ran under it. The tab tells the stage its right inset (`--dm-over`, per panel state: data-model-tab.component.spec.ts)
+ * and the two stand clear of it. jsdom lays nothing out, so the rule is read where the styles state it.
+ */
+describe('the hairline and the routing words stand clear of the panel lying over the scene (F-UX1)', () => {
+  const rule = (selector: string): string => {
+    const css = SCENE_3D_STYLES.replace(/\s+/g, ' ');
+    const at = css.indexOf(`${selector} {`);
+    expect(at, `the scene's styles have no ${selector} rule`).toBeGreaterThanOrEqual(0);
+    return css.slice(at, css.indexOf('}', at));
+  };
+
+  it('the hairline ends where the panel begins', () => {
+    expect(rule('.route-hair'), 'the hairline still runs to the scene\'s right edge, under the panel').toMatch(/right: var\(--dm-over, 0px\)/);
+  });
+
+  it('the routing words stand 12 px left of where the panel begins', () => {
+    expect(rule('.route-words'), 'the words stay behind the panel at the scene\'s right edge').toMatch(/right: calc\(12px \+ var\(--dm-over, 0px\)\)/);
+  });
+});
+

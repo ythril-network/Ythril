@@ -13,6 +13,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import * as bench from '../data-model-3d-bench.mjs';
 import { MOTION_REFUSAL, pickOnTop, picksHold, pencilsHold, requireReducedMotion, typeBoxesHold } from '../data-model-3d-bench.mjs';
 import { Unmeasured, reuseOf } from '../_shared/bench-browser.mjs';
 
@@ -50,6 +51,31 @@ describe('the data model bench rows can fail', () => {
     assert.equal(reuseOf({ records: 10, types: 120 }, want), 'refuse');
     assert.equal(reuseOf(null, want), 'seed');
     assert.equal(reuseOf({ records: 2400, types: 24 }, { counts: [2400] }), 'reuse', 'a caller naming no types has its space reused on records');
+  });
+});
+
+/**
+ * The two routing rows held to the owner's budgets (Q-1115, pre-ship sweep U1): progress seen each second or less, and no frame over 200 ms while
+ * routing runs. The frame row held over an empty frame list (`Math.max(0, ...[])` is 0), so a pick whose frames were never recorded passed it, as the
+ * progress row beside it never did.
+ */
+describe('the data model bench routing rows can fail', () => {
+  const rows = (progress, frames) => {
+    assert.equal(typeof bench.routingRowsHold, 'function', 'the bench exports no routingRowsHold');
+    return bench.routingRowsHold({ press: 100, progress, frames });
+  };
+
+  it('the progress row fails with no progress mark, and with a first mark or a gap over a second', () => {
+    assert.equal(rows([], [16]).progressHolds, false, 'no progress mark held');
+    assert.equal(rows([1200], [16]).progressHolds, false, 'a first mark 1100 ms after the press held');
+    assert.equal(rows([300, 1400], [16]).progressHolds, false, 'a gap of 1100 ms held');
+    assert.equal(rows([300, 1300], [16]).progressHolds, true);
+  });
+
+  it('the frame row fails when no frame was recorded, holds a 150 ms frame and fails a 250 ms one', () => {
+    assert.equal(rows([300], []).frameHolds, false, 'a pick with no frame recorded held');
+    assert.equal(rows([300], [16, 150]).frameHolds, true, 'a 150 ms frame did not hold');
+    assert.equal(rows([300], [16, 250]).frameHolds, false, 'a 250 ms frame held');
   });
 });
 

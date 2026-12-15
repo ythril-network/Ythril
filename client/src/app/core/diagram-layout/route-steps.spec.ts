@@ -416,3 +416,73 @@ describe('routeInSteps after a route worker that failed to load', () => {
     expect(second.seen[second.seen.length - 1].last).toBe(true);
   });
 });
+
+/**
+ * What the host asks the worker (F-PE1, the pre-ship sweep): the request carries the plane's own pairs and no others. The router reads of a
+ * request's pairs only those that join two boxes of the plane, so every other pair of the scene is cloned and posted to the worker for nothing,
+ * a pick of a 120-type scene posting hundreds of pairs for a plane of a few.
+ */
+describe('routeInSteps posts the worker the plane\'s pairs only (F-PE1)', () => {
+  /** A worker that keeps each request it is posted, and runs it as the loopback worker does. */
+  class RequestSpy extends LoopbackWorker {
+    static requests: Array<{ pairs: Pairs }> = [];
+    override postMessage(request: unknown): void {
+      RequestSpy.requests.push(request as { pairs: Pairs });
+      super.postMessage(request);
+    }
+  }
+  it('the request holds the pairs joining two boxes of the plane, in the scene\'s order; the routes stay routeFocusPlane\'s', async () => {
+    vi.stubGlobal('Worker', RequestSpy);
+    RequestSpy.requests = [];
+    const names = new Set([...(BUSY.plan.plane.selected ? [BUSY.plan.plane.selected] : []), ...BUSY.plan.plane.boxes].map((b) => b.name));
+    // the scene's pairs, and two more that touch the plane at one end or at none
+    const pairs: Pairs = [...YFLOWS_MODEL.pairs, ['Phase', 'Nowhere'], ['Nowhere', 'Elsewhere']];
+    const expected = pairs.filter(([a, b]) => names.has(a) && names.has(b));
+    expect(expected.length, 'premise: the plane holds some of the scene\'s pairs').toBeGreaterThan(0);
+    expect(expected.length, 'premise: the scene has pairs the plane does not hold').toBeLessThan(pairs.length);
+    const final = await host().routeInSteps(BUSY.plan, pairs, () => undefined);
+    expect(RequestSpy.requests.length, 'premise: the request was posted to a worker').toBeGreaterThan(0);
+    expect(RequestSpy.requests[0]!.pairs, 'the request carried pairs the plane does not hold').toEqual(expected);
+    expect(final).toEqual(routeFocusPlane(BUSY.plan, YFLOWS_MODEL.pairs));
+  });
+});
+
+/**
+ * A route worker that never loaded leaves a trace (F-OB1): the host fell back silently, so a user whose worker never started had nothing to
+ * diagnose. One warning with the failure's own message, in the branch that decides the worker is unloadable; no name of the user's data.
+ */
+describe('routeInSteps warns once when a route worker never loaded (F-OB1)', () => {
+  /** Its own constructor: the host remembers an unloadable worker by it, and the case before this one has marked `UnloadableWorker`. */
+  class NeverLoads extends BrokenWorker { /* a script that does not load */ }
+  it('warns once with the failure\'s message, not again on the next pick, and names none of the plane\'s types', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      vi.stubGlobal('Worker', NeverLoads);
+      const m = host();
+      await m.routeInSteps(BUSY.plan, YFLOWS_MODEL.pairs, () => undefined);
+      await m.routeInSteps(PLANES[1].plan, YFLOWS_MODEL.pairs, () => undefined);
+      expect(warn, 'the host did not warn once that its worker never loaded').toHaveBeenCalledTimes(1);
+      const text = warn.mock.calls[0]!.map(String).join(' ');
+      expect(text, 'the warning does not carry the failure\'s message').toContain('route worker failed to load or start');
+      for (const n of YFLOWS_MODEL.names) expect(text.includes(n), `the warning names the type ${n}`).toBe(false);
+    } finally { warn.mockRestore(); }
+  });
+});
+
+/**
+ * A worker that spoke and then died is no unloadable script (G2, the sweep): a regression guard on the branch F-OB1 touches, so the next pick
+ * makes a worker again and does not go to the page's thread at once.
+ */
+describe('routeInSteps after a worker that died having spoken (G2)', () => {
+  it('the next pick makes a worker of its own', async () => {
+    vi.stubGlobal('Worker', DyingWorker);
+    DyingWorker.how = 'error';
+    const m = host();
+    await m.routeInSteps(BUSY.plan, YFLOWS_MODEL.pairs, () => undefined, undefined, { stepCalls: FEW_CALLS });
+    // the warm spare is ended, so a worker the next pick has is one it makes itself
+    m.endSpareRouteWorker();
+    const made = LoopbackWorker.made.length;
+    await m.routeInSteps(PLANES[1].plan, YFLOWS_MODEL.pairs, () => undefined, undefined, { stepCalls: FEW_CALLS });
+    expect(LoopbackWorker.made.length, 'the pick after a worker that had spoken made no worker').toBeGreaterThan(made);
+  });
+});
