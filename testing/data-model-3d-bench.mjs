@@ -119,6 +119,19 @@ export function typeBoxesHold(drawn, expected) {
   return drawn === expected;
 }
 
+/**
+ * The two routing rows of a pick with motion on, held to the owner's budgets (Q-1115): the longest gap between progress (the press to the first mark,
+ * then mark to mark) at most BUDGET.progressGapMs, and the longest frame while routing at most BUDGET.frameMs. `progress` is the marks' times and
+ * `frames` the frames' durations in the routing window; an empty list is a measurement not made, so it fails its row: neither `Math.max(first,
+ * ...[])` nor `Math.max(0, ...[])` may turn nothing into a pass.
+ */
+export function routingRowsHold({ press, progress, frames }) {
+  const gaps = progress.slice(1).map((t, i) => t - progress[i]);
+  const gap = progress.length ? Math.max(progress[0] - press, ...gaps) : Infinity;
+  const frame = frames.length ? Math.max(...frames) : Infinity;
+  return { gap, frame, progressHolds: gap <= BUDGET.progressGapMs, frameHolds: frame <= BUDGET.frameMs };
+}
+
 const base = (process.env.BENCH_BASE ?? 'http://127.0.0.1:3270').replace(/\/$/, '');
 const tokenFile = process.env.BENCH_TOKEN_FILE;
 const profileRoot = process.env.BENCH_PROFILE_ROOT ?? os.tmpdir();
@@ -301,7 +314,8 @@ async function timedPick(page, box) {
 /**
  * A pick with motion on, watched until its routing ends (Q-1115): the time from the press to the settled mark (the boxes landed and the first
  * routing step drawn), the gaps between the route-step marks, and the longest animation frame from the press to the last step's mark. The
- * owner asked for progress seen each second or less: the longest gap is a held check against that (BUDGET.stepGapMs); the other two rows are reported.
+ * owner asked for progress seen each second or less: the longest gap between progress marks (BUDGET.progressGapMs) and the longest frame
+ * (BUDGET.frameMs) are held checks (`routingRowsHold`); the first step's time and the gaps between route steps are reported.
  */
 async function routeStepTimes(page, box, space) {
   await clickBox(page, box.id, ({ settled, step, progress }) => {
@@ -340,13 +354,11 @@ async function routeStepTimes(page, box, space) {
   const inRouting = t.frames.filter((f) => f.end <= lastMark).map((f) => f.ms);
   reportRow(`${space}: pick to first routing step drawn, motion on (${box.id}; includes the boxes' ${FOCUS_MS} ms move)`, `${Math.round(t.settled - t.press)} ms`);
   reportRow(`${space}: longest gap between routing steps drawn (${t.steps.length} steps, median ${stepGaps.length ? Math.round(median(stepGaps)) : 0} ms)`, `${Math.round(Math.max(0, ...stepGaps))} ms`);
-  // the owner's "progress seen each second or less": the routing's progress marks, one in each frame in which the router went on, are held to it.
-  // No mark at all is no progress: the row fails then, never holds over an empty list
-  const first = t.progress.length ? t.progress[0] - t.press : Infinity, gap = Math.max(first, ...progressGaps);
-  budgetRow(`${space}: longest gap between routing progress marks (${t.progress.length} marks, median ${progressGaps.length ? Math.round(median(progressGaps)) : 0} ms)`, Math.round(gap), BUDGET.progressGapMs, 'ms', gap <= BUDGET.progressGapMs);
-  // no frame of the page longer than 200 ms while routing runs with motion on
-  const frame = Math.max(0, ...inRouting);
-  budgetRow(`${space}: longest frame from the press to the last routing mark, motion on`, Math.round(frame), BUDGET.frameMs, 'ms', frame <= BUDGET.frameMs);
+  // the owner's "progress seen each second or less" and no frame of the page over 200 ms while routing runs with motion on: no mark, or no frame
+  // recorded, is a row that fails (routingRowsHold)
+  const { gap, frame, progressHolds, frameHolds } = routingRowsHold({ press: t.press, progress: t.progress, frames: inRouting });
+  budgetRow(`${space}: longest gap between routing progress marks (${t.progress.length} marks, median ${progressGaps.length ? Math.round(median(progressGaps)) : 0} ms)`, Math.round(gap), BUDGET.progressGapMs, 'ms', progressHolds);
+  budgetRow(`${space}: longest frame from the press to the last routing mark, motion on`, Math.round(frame), BUDGET.frameMs, 'ms', frameHolds);
   await settle();
 }
 
