@@ -100,13 +100,14 @@ describe('every probe of the group answers on the repository', () => {
 
   it('check-i-performance-client-bundle-and-rendering answers from the client build when there is one, and cannot answer, naming the build command, when there is not', () => {
     const r = run('check-i-performance-client-bundle-and-rendering');
-    const built = bundle.realInput().dist !== null;
-    if (built) {
+    const real = bundle.realInput();
+    const unmeasurable = real.dist && bundle.unmeasurableBuild(real.dist, real.newestSource);
+    if (real.dist && !unmeasurable) {
       assert.equal(r.code, 0, r.last);
       assert.match(r.last, /^holds: /);
     } else {
       assert.equal(r.code, 2, r.last);
-      assert.match(r.last, /^cannot answer: no client build to measure: run npm run build:client/);
+      assert.match(r.last, real.dist ? /^cannot answer: the client build .*run npm run build:client/ : /^cannot answer: no client build to measure: run npm run build:client/);
     }
   });
 });
@@ -431,6 +432,17 @@ describe('check-i-performance-client-bundle-and-rendering', () => {
     const any = input.budgets.find((b) => b.type === 'any');
     const big = bundle.bytesOf(any.maximumError) + 1;
     assert.ok(bundle.sizeFindings(input.budgets, fakeDist(10, [{ file: 'chunk-Y.js', bytes: big }])).some((f) => f.id === 'size any'));
+  });
+
+  it('cannot answer from a build that is not the tree\'s production build: one with source maps, one whose initial files carry no content hash, one older than a source (bundle-455)', () => {
+    const at = Date.parse('2026-12-15T12:00:00Z');
+    const prod = { files: [{ file: 'main-375JTKPX.js', bytes: 10 }, { file: 'styles-AB12CD34.css', bytes: 10 }], initial: ['main-375JTKPX.js', 'styles-AB12CD34.css'], builtAt: at };
+    assert.equal(bundle.unmeasurableBuild(prod, at - 1), null);
+    assert.match(bundle.unmeasurableBuild({ ...prod, files: [...prod.files, { file: 'main-375JTKPX.js.map', bytes: 10 }] }, at - 1), /1 source map\(s\).*development build.*npm run build:client/);
+    assert.match(bundle.unmeasurableBuild({ ...prod, initial: ['main.js', 'styles.css'] }, at - 1), /main\.js, styles\.css with no content hash.*npm run build:client/);
+    assert.match(bundle.unmeasurableBuild(prod, at + 1), /older than its sources.*npm run build:client/);
+    const v = () => bundle.decide({ ...input, dist: { ...prod, initial: ['main.js'] }, newestSource: at - 1 }, allowOf(import.meta.url.replace(/[^/]+$/, '../../tools/flow-checks/check-i-performance-client-bundle-and-rendering.mjs')), TODAY);
+    assert.throws(v, (e) => e instanceof Error && /no content hash/.test(e.message), 'a development build was measured');
   });
 
   it('reads sizes as Angular does (1024-based) and refuses a size it does not understand', () => {
