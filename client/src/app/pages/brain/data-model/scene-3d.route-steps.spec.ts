@@ -684,5 +684,11 @@ describe('the hairline and the routing words stand clear of the panel lying over
   it('the routing words stand 12 px left of where the panel begins', () => {
     expect(rule('.route-words'), 'the words stay behind the panel at the scene\'s right edge').toMatch(/right: calc\(12px \+ var\(--dm-over, 0px\)\)/);
   });
+
+  it('the routing words stand at the scene\'s top, clear of the shelf of unjoined kinds that holds the bottom-left corner and opens upward (drive at db7111add: the words lay over its toggle at 1280 and 700 px)', () => {
+    expect(rule('.shelf'), 'the shelf no longer holds the bottom-left corner; recheck where the words may stand').toMatch(/left: 12px; bottom: 12px/);
+    expect(rule('.route-words'), 'the words are not at the top').toMatch(/(^|[;{\s])top: 10px/);
+    expect(rule('.route-words'), 'the words still sit at the bottom, where the shelf is').not.toMatch(/(^|[;{\s])bottom:/);
+  });
 });
 
