@@ -1164,6 +1164,7 @@
   "conflicts.metadata.status.keepMine": "Applied your metadata to {{path}} again, as a local edit.",
   "conflicts.metadata.status.keepTheirs": "Kept the metadata now on {{path}}; your displaced metadata was dismissed.",
   "conflicts.refusal.not_a_file_copy": "This conflict is about a file's metadata, so there is no copy of the file to keep beside it or to move. Choose Keep mine or Keep theirs.",
+  "conflicts.refusal.too_many_copies": "The selected rows hold more copies than one action resolves (at most 2,000). Nothing was resolved. Select fewer rows and resolve them in turns.",
   "networks.title": "Networks",
   "networks.enableButton": "Enable Networks",
   "networks.createButton": "Create Network",

@@ -1164,6 +1164,7 @@
   "conflicts.metadata.status.keepMine": "Twoje metadane zostały ponownie zastosowane do {{path}} jako lokalna zmiana.",
   "conflicts.metadata.status.keepTheirs": "Zachowano metadane obecne teraz przy {{path}}; Twoje wyparte metadane odrzucono.",
   "conflicts.refusal.not_a_file_copy": "Ten konflikt dotyczy metadanych pliku, więc nie ma kopii pliku, którą można zachować obok lub przenieść. Wybierz „Zachowaj moje” lub „Zachowaj ich”.",
+  "conflicts.refusal.too_many_copies": "Wybrane wiersze zawierają więcej kopii, niż rozwiązuje jedna akcja (najwyżej 2000). Nic nie zostało rozwiązane. Wybierz mniej wierszy i rozwiązuj je po kolei.",
   "networks.title": "Sieci",
   "networks.enableButton": "Włącz sieci",
   "networks.createButton": "Utwórz sieć",
