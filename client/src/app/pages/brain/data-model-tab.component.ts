@@ -174,7 +174,7 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
             <ng-container [ngTemplateOutlet]="rightPanel" />
           } @else {
             <ng-container [ngTemplateOutlet]="leftPanel" />
-            <div class="dm-stage">
+            <div class="dm-stage" [style.--dm-over]="overInset() + 'px'">
               <app-scene-3d [model]="m" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
                 [hidden]="state().hidden" [marked]="marked()" [current]="currentHit()" [selection]="state().selection" (selectionChange)="step({ type: 'pick', selection: $event })" />
               <app-data-model-sr-list [shown]="sh" [model]="m" [selection]="state().selection" (pick)="step({ type: 'pick', selection: $event })" />
@@ -288,8 +288,14 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
    * here, never from the window's width (`innerWidth` is a whole number and the query is not: a window of 999.1 px reads 999 and is not under it),
    * and asks the browser nothing in the click.
    */
-  private rightOver = false;
-  private readonly rightOverWatch = watchMedia(RIGHT_OVER_QUERY, (matches) => { this.rightOver = matches; });
+  private readonly rightOver = signal(false);
+  private readonly rightOverWatch = watchMedia(RIGHT_OVER_QUERY, (matches) => { this.rightOver.set(matches); });
+  /**
+   * How far the right panel lies over the scene's right side, px (the stage's `--dm-over`): the panel's width open, the rail's collapsed, and none where
+   * the panel stands beside the scene, on a phone, or with nothing selected. What the scene draws at its right edge (the routing's hairline and its
+   * words in help mode) stands clear of it, so a panel drawn over the scene hides neither.
+   */
+  protected readonly overInset = computed(() => (this.rightOver() && !this.narrow() && this.state().selection ? (this.rightCollapsed() ? RAIL_W : RIGHT_W) : 0));
   protected readonly phone = viewChild(PhoneViewComponent);
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly injector = inject(Injector);
@@ -298,7 +304,7 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     // the stop is registered where the watch is taken, before anything below can throw and leave ngOnDestroy unreached
     inject(DestroyRef).onDestroy(() => { this.phoneWidth.stop(); this.rightOverWatch.stop(); });
     this.setNarrow(this.phoneWidth.matches);
-    this.rightOver = this.rightOverWatch.matches;
+    this.rightOver.set(this.rightOverWatch.matches);
     // the queue follows the selection only, never hover; a selection in a new space tears down the old space's request and retry
     effect(() => {
       const space = this.spaceId(), type = this.selectedType();
@@ -405,7 +411,7 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
    */
   private openRightPanel(): void {
     const folds = !this.rightCollapsed() && !this.leftCollapsed() && this.tooNarrowForBoth();
-    const right = this.rightOver ? 0 : this.rightCollapsed() ? RAIL_W : RIGHT_W;
+    const right = this.rightOver() ? 0 : this.rightCollapsed() ? RAIL_W : RIGHT_W;
     if (folds) this.leftCollapsed.set(true);
     if (!this.narrow()) this.scene()?.expectWidthChange((folds ? LEFT_W - RAIL_W : 0) - right);
   }
