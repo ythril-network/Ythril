@@ -14,7 +14,7 @@
  * A selection that draws its own plane: the scene and the specs read the one engine, so the plane drawn is the plane the engine's specs prove.
  * The phone view reads the same engine's one-sided plane (`columnPlane`) and the same router.
  */
-import { focusPlane, rotateToScene, type FocusPlan, type PlaneBox, type RoutedPlane, type RoutePoint } from '../../../core/diagram-layout';
+import { focusPlane, pairsOfPlane, rotateToScene, type FocusPlan, type PlaneBox, type RoutedPlane, type RoutePoint } from '../../../core/diagram-layout';
 import { HALF, midpoint, type Vec3 } from './vec3';
 import { BOX_W, LOOK } from './look-defaults';
 import { kindId, kindOfId, type KindKey, type SceneModel, type SceneNode } from './er-scene-model';
@@ -41,8 +41,6 @@ export interface Focus {
   /** The selected boxes, and those with their neighbours. */
   readonly core: ReadonlySet<string>;
   readonly near: ReadonlySet<string>;
-  /** Empty: the plane is routed in steps off the page's thread (`routeInSteps`), and each step becomes routes through `routesOfPlane` (Q-1115). */
-  readonly routes: ReadonlyMap<string, Route>;
 }
 
 /** The depth axis of a point; a route has at least this many points. */
@@ -98,7 +96,7 @@ export function focusOf(scene: SceneModel, home: ReadonlyMap<string, Vec3>, sele
   });
   const core = new Set(ids);
   return {
-    plan, core, near: new Set([...core, ...plan.neighbours]), routes: new Map(),
+    plan, core, near: new Set([...core, ...plan.neighbours]),
     camera: { turn: plan.camera.turn, tilt: plan.camera.tilt, zoom: plan.zoom, px: 0, py: 0, ...NOT_FLOWN },
   };
 }
@@ -120,8 +118,7 @@ function pairLookup(scene: SceneModel): (key: string) => SceneModel['pairs'][num
  * status), and one that holds many is routed in steps whose early ones are small (the electron cap goes by this count).
  */
 export function joinsOfPlane(plane: Pick<FocusPlan['plane'], 'selected' | 'boxes'>, pairs: readonly (readonly [string, string])[]): number {
-  const names = new Set([...(plane.selected ? [plane.selected] : []), ...plane.boxes].map((b) => b.name));
-  return pairs.filter(([a, b]) => names.has(a) && names.has(b)).length;
+  return pairsOfPlane(plane, pairs).length;
 }
 
 /**
@@ -137,8 +134,7 @@ export function sameRoutingPlan(a: FocusPlan, b: FocusPlan): boolean {
 
 /** The joins of a plane as one string, in the order `linePairs` lists them: what a routing of the plane is asked to route. */
 export function planeJoinsKey(plane: Pick<FocusPlan['plane'], 'selected' | 'boxes'>, pairs: readonly (readonly [string, string])[]): string {
-  const names = new Set([...(plane.selected ? [plane.selected] : []), ...plane.boxes].map((b) => b.name));
-  return pairs.filter(([a, b]) => names.has(a) && names.has(b)).map(([a, b]) => `${a}|${b}`).join('\n');
+  return pairsOfPlane(plane, pairs).map(([a, b]) => `${a}|${b}`).join('\n');
 }
 
 /** How far a point on the plane stands outside a plane box (0 on or inside it). */
