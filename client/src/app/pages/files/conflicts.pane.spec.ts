@@ -250,7 +250,8 @@ describe('the queue fits its half of the split and the pane fits under the top b
 
   it('the pane is capped at the height under the app\'s top bar, not at the whole window', () => {
     const css = ((ConflictsComponent as unknown as { ɵcmp: { styles: string[] } }).ɵcmp.styles ?? []).join(' ').replace(/\s+/g, ' ');
-    const at = css.indexOf('.conflict-pane {');
+    // Angular scopes the selector (`.conflict-pane[_ngcontent-%COMP%]`), so the rule is found by its class up to the brace.
+    const at = css.search(/\.conflict-pane(\[[^\]]*\])? \{/);
     expect(at, 'the page has no .conflict-pane rule').toBeGreaterThanOrEqual(0);
     const rule = css.slice(at, css.indexOf('}', at));
     expect(rule, 'the pane is capped at the whole window, taller than the area under the top bar').toMatch(/max-height: calc\(100vh - var\(--topbar-height\)/);
