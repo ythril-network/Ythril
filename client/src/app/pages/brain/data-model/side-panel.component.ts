@@ -20,6 +20,9 @@ import { PHONE_QUERY } from './phone';
 /** The ids of each shell's heading and body, one pair per panel on the page. */
 let nextId = 0;
 
+/** A collapsed panel's rail, px: the width the shell sets, and the tab's measure of what a collapsed panel leaves the scene. */
+export const RAIL_W = 38;
+
 @Component({
   selector: 'app-side-panel',
   standalone: true,
@@ -31,7 +34,7 @@ let nextId = 0;
     :host { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg-secondary); }
     :host([data-side='left']) { border-right: 1px solid var(--border); }
     :host([data-side='right']) { border-left: 1px solid var(--border); }
-    :host(.collapsed) { flex: 0 0 38px; width: 38px; }
+    :host(.collapsed) { flex: 0 0 ${RAIL_W}px; width: ${RAIL_W}px; }
     aside { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; font-size: 12.5px; color: var(--text-primary); }
     .side-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: flex-start; gap: 6px; padding: 8px 8px 8px 12px;
       background: var(--bg-secondary); border-bottom: 1px solid var(--border); }
