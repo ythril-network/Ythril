@@ -23,7 +23,7 @@ import { sceneModelOf, type SceneModel, type SceneNode } from './er-scene-model'
 import { boxLabelOf, shownScene } from './categories';
 import type { RecordKind } from '../../../core/graph-cloud/record-kinds';
 import {
-  DIST, cloudOf, drawScene, labelScaleAt, listOrderOf, openingViewCache, perspectiveScale, placeScene, ribbonFrame, type Camera, type DrawnBox, type DrawnLine, type FaceName, type Viewport,
+  DIST, cloudOf, drawScene, labelScaleAt, listOrderOf, openingViewCache, perspectiveScale, placeScene, ribbonFrame, widthAfterPanel, type Camera, type DrawnBox, type DrawnLine, type FaceName, type Viewport,
 } from './scene-geometry';
 import { between, eased, fitCamera, keyed, limited, orbited, panned, towards, wheeled } from './camera';
 import {
@@ -407,6 +407,12 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
 
   /** Read the scene's size at the next frame, however many times it is asked before then (the observer and the tab's window resize ask). */
   measureSoon(): void { this.measureFrame.ask(); }
+
+  /**
+   * The tab opens a panel beside the scene in this turn, taking `dx` px of its width (a pick opens the details panel): the selection applied in this
+   * turn is planned for the width the scene is left, which the measure after the panel opened then finds, so the pick routes once (Q-1115 S1).
+   */
+  expectWidthChange(dx: number): void { this.size.set(widthAfterPanel(this.size(), dx, UNMEASURED, MIN_SIDE)); }
 
   /** Read the scene's own size and frame the opening view in it; a selection's plane is built again for the new size. */
   measure(): void {

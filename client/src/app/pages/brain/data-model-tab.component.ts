@@ -61,6 +61,8 @@ import { cloudOf } from './data-model/scene-geometry';
 const MIN_TAB_HEIGHT = 320;
 /** The side panels' open widths, px (design 9.5; the tab's styles set them), and the window width from which the left panel starts open (the window's, as design 9.5 states it: the tab has no width yet when it is made). */
 const LEFT_W = 264, RIGHT_W = 330, LEFT_OPEN_FROM = 1500;
+/** A collapsed side panel's rail, px (side-panel.component.ts sets it), and the widest window whose right panel is drawn over the scene (the styles' 999 px query). */
+const RAIL_W = 38, RIGHT_OVER_UPTO = 999;
 /** Both panels open leave the scene at least half the tab's width from this tab width on. */
 const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
 
@@ -383,7 +385,21 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     const after = this.state().selection;
     this.speak(before, after);
     if (before && !after) this.leaveRightPanel(before);
-    if (!before && after && !this.rightCollapsed() && this.tooNarrowForBoth()) this.leftCollapsed.set(true);
+    if (!before && after) this.openRightPanel();
+  }
+
+  /**
+   * A selection begins: the right panel comes, and on a tab too narrow for both panels the left one becomes a rail (design 9.5). The scene is told the
+   * width the panels leave it before it plans the selection (this runs inside the scene's own pick, before it applies it), so the plane is built
+   * once for that width and the measure after the panels moved routes nothing again (Q-1115 S1: a second routing 3.9 s after a 120-type pick).
+   * Below RIGHT_OVER_UPTO the right panel is drawn over the scene and takes none of its width. All of it from the width the tab last measured and
+   * the window's: no layout is read in a pick.
+   */
+  private openRightPanel(): void {
+    const folds = !this.rightCollapsed() && !this.leftCollapsed() && this.tooNarrowForBoth();
+    const right = window.innerWidth <= RIGHT_OVER_UPTO ? 0 : this.rightCollapsed() ? RAIL_W : RIGHT_W;
+    if (folds) this.leftCollapsed.set(true);
+    if (!this.narrow()) this.scene()?.expectWidthChange((folds ? LEFT_W - RAIL_W : 0) - right);
   }
 
   /**

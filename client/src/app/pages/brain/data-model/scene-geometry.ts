@@ -37,6 +37,18 @@ export interface Camera {
 export const NOT_FLOWN = { fly: 0, fx: 0, fy: 0 } as const;
 export interface Viewport { readonly width: number; readonly height: number }
 
+/**
+ * The scene's size once a panel beside it has taken `dx` px of its width (negative: the panel opens), or `size` itself where that is no size a
+ * scene measures (`minSide` and up) or `size` was never measured (`unmeasured`).
+ *
+ * What it prevents (Q-1115, perf round 4, S1): a pick that opens the details panel builds its plane for the width before the panel, and the measure
+ * after the panel opened (3.9 s later on 120 types) builds it again for the narrower scene and routes the pick a second time.
+ */
+export function widthAfterPanel(size: Viewport, dx: number, unmeasured: Viewport, minSide: number): Viewport {
+  const width = size.width + dx;
+  return size === unmeasured || dx === 0 || width < minSide ? size : { width, height: size.height };
+}
+
 /** The camera distance, px: a point at view depth z is drawn at scale `DIST / (DIST - z)`. */
 export const DIST = PERSPECTIVE_BASE / LOOK.perspective;
 /** A depth nearer the camera than this share of its distance is drawn as if it were there (the scale stays finite). */
