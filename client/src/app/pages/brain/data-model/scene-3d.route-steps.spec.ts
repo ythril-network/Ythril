@@ -594,3 +594,71 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     expect(asked, 'a frame was asked for after the scene was destroyed').not.toHaveBeenCalled();
   });
 });
+
+/**
+ * The second adversarial review of Q-1115 (round 5): a failed routing leaves no trace on the page; a pick whose routing fails before its boxes
+ * land is still settled; a refocus before the router's first step keeps writing the pick's marks; two steps are never drawn before one paint.
+ */
+describe('a failed routing, a refocus and a burst of steps (Q-1115, round 5)', () => {
+  const PROGRESS = 'data-model:route-progress';
+  beforeEach(() => { TestBed.resetTestingModule(); undo.push(stubSceneSize(VIEW_W, VIEW_H)); });
+  afterEach(() => { while (undo.length) undo.pop()!(); vi.useRealTimers(); localStorage.removeItem(HELP_PREFERENCE); });
+
+  it('R1: a step held for the frame when the routing fails brings back no hairline, no status words and no progress mark', async () => {
+    const { fixture, el, log, call } = await pickWithMotion();
+    reportedErrors();
+    await tick(fixture, FOCUS_MS * 2);
+    const final = call.final();
+    // the first step is drawn as it arrives, the second is held for the next frame: it is what the failure leaves behind
+    call.step(smallPlane(final, SMALL_PLANE));
+    call.step(final);
+    call.fail(new Error('the routing failed'));
+    await Promise.resolve();
+    await Promise.resolve();
+    const progressBefore = marks(log, PROGRESS);
+    await tick(fixture, FRAME_MS * 4);
+    expect(el.querySelector('.route-hair'), 'the hairline came back after the routing failed').toBeNull();
+    expect(el.querySelector('[role="status"].route-status')?.textContent?.trim(), 'the status words came back after the routing failed').toBe('');
+    expect(marks(log, PROGRESS), 'a progress mark was written after the routing failed').toBe(progressBefore);
+  });
+
+  it('R2: a routing that fails before the boxes land still settles the pick once, and leaves no draft elbows', async () => {
+    const { fixture, el, log, call } = await pickWithMotion();
+    reportedErrors();
+    call.fail(new Error('the routing failed'));
+    await Promise.resolve();
+    await Promise.resolve();
+    await tick(fixture, FOCUS_MS * 2 + SETTLE_MS);
+    expect(marks(log, SETTLED), 'the pick whose routing failed before landing wrote no settled mark').toBe(1);
+    expect(routedKeys(el), 'the draft elbows of a failed routing stay drawn').toEqual([]);
+    expect(marks(log, STEP_MARK), 'a failed routing wrote a route-step mark').toBe(0);
+  });
+
+  it('R3: a refocus after the draft settled, before the router\'s first step, still writes the pick\'s route-step and progress marks', async () => {
+    const { fixture, held, log, call } = await pickWithMotion();
+    await tick(fixture, FOCUS_MS * 2);
+    expect(marks(log, SETTLED), 'premise: the draft settled the pick').toBe(1);
+    fixture.componentRef.setInput('hidden', new Set(['fact']));
+    fixture.detectChanges();
+    expect(held.calls.length, 'premise: the refocus started a second routing').toBe(2);
+    await tick(fixture, FOCUS_MS * 2);
+    const again = lastCall(held);
+    again.step(again.final(), true);
+    await tick(fixture, SETTLE_MS);
+    expect(call.signal?.aborted, 'premise: the first routing was replaced').toBe(true);
+    expect(marks(log, STEP_MARK), 'the first router step of the pick wrote no route-step mark after a refocus').toBe(1);
+    expect(marks(log, PROGRESS), 'the first router step of the pick wrote no progress mark after a refocus').toBeGreaterThan(0);
+  });
+
+  it('R4: two steps that arrive around one frame are drawn in two frames, not both before the one paint', async () => {
+    const { fixture, log, call } = await pickWithMotion();
+    await tick(fixture, FOCUS_MS * 2);
+    const final = call.final();
+    call.step(smallPlane(final, SMALL_PLANE));
+    call.step(final);
+    await tick(fixture, FRAME_MS);
+    expect(marks(log, STEP_MARK), 'both steps were drawn before the first paint').toBe(1);
+    await tick(fixture, FRAME_MS * 3);
+    expect(marks(log, STEP_MARK), 'the second step was never drawn').toBe(2);
+  });
+});

@@ -12,6 +12,7 @@ import { BrainApi } from '../../core/brain-api.service';
 import type { ErModel } from '../../core/er-model.types';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { DataModelTabComponent } from './data-model-tab.component';
+import { Scene3dComponent } from './data-model/scene-3d.component';
 import { yflowsErModel } from './data-model/er-model.fixture';
 import { FIT_MARGIN, OPEN_ZOOM_MAX } from './data-model/look-defaults';
 import { stubFrames } from './data-model/scene-test-harness';
@@ -969,6 +970,56 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
       pick(fixture, el, 'Phase');
       expect(el.querySelector('.dm-left.collapsed'), 'premise: the tab is too narrow for both panels, so the pick turns the left one to a rail').not.toBeNull();
       expect(reads, 'the pick read the tab\'s layout in the click, which forces the page\'s style and layout there').toBe(0);
+    });
+
+    /** The browser's answer to the query that draws the right panel over the scene; any other query as the beforeEach answers it. */
+    const answerOver = (over: boolean): void => {
+      const w = window as unknown as { matchMedia: (q: string) => unknown }, was = w.matchMedia;
+      w.matchMedia = (q: string) => (q === '(max-width: 999px)' ? { matches: over, media: q, addEventListener: () => undefined, removeEventListener: () => undefined } : was(q));
+      undo.push(() => { w.matchMedia = was; });
+    };
+    const widthTold = (): number[] => {
+      const told: number[] = [];
+      const real = Scene3dComponent.prototype.expectWidthChange;
+      Scene3dComponent.prototype.expectWidthChange = function (this: Scene3dComponent, dx: number): void { told.push(dx); real.call(this, dx); };
+      undo.push(() => { Scene3dComponent.prototype.expectWidthChange = real; });
+      return told;
+    };
+
+    /** What the scene is told a pick leaves it, with the window reading `innerWidth` and the browser answering the over-the-scene query `over`. */
+    const toldByPick = (innerWidth: number, over: boolean): number[] => {
+      windowOf(innerWidth, 900);
+      layout.tabW = 1500;
+      answerOver(over);
+      const told = widthTold();
+      const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+      pick(fixture, el, 'Phase');
+      return told;
+    };
+
+    it('R5: a window of 999.1 px (it reads 999, the query does not match) leaves the scene without the right panel\'s width: the panel is not drawn over it', () => {
+      expect(toldByPick(999, false), 'the scene was told the panel takes none of its width where the media query does not draw it over the scene').toEqual([-RIGHT_W]);
+    });
+
+    it('R5: where the browser says the query matches, the scene keeps all its width, whatever the window reads', () => {
+      expect(toldByPick(1200, true),'the scene was told the panel takes its width where the media query draws it over the scene').toEqual([0]);
+    });
+
+    it('R7: a pick reads neither the window\'s width nor a media query in the click', () => {
+      windowOf(1280, 900);
+      layout.tabW = 1000;
+      const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+      el.querySelector<HTMLButtonElement>('.dm-left button.side-chevron')!.click();
+      fixture.detectChanges();
+      let widthReads = 0, queries = 0;
+      stub(window, 'innerWidth', () => { widthReads++; return layout.w; });
+      const w = window as unknown as { matchMedia: (q: string) => unknown }, was = w.matchMedia;
+      w.matchMedia = (q: string) => { queries++; return was(q); };
+      undo.push(() => { w.matchMedia = was; });
+      pick(fixture, el, 'Phase');
+      expect(el.querySelector('.dm-left.collapsed'), 'premise: the pick judged both panels and turned the left one to a rail').not.toBeNull();
+      expect(widthReads, 'the pick read window.innerWidth in the click').toBe(0);
+      expect(queries, 'the pick asked a media query in the click').toBe(0);
     });
   });
 
