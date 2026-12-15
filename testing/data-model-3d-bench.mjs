@@ -177,15 +177,96 @@ const boxesOf = (page) => page.evaluate(() => {
   });
 });
 
+/** How long nothing outside the scene may change (the details panel landing, its words filling in, its rect moving) before a box is clicked, ms. */
+const PANEL_QUIET_MS = 500;
+/** How long the bench waits for that quiet before it goes on to the click, whose own check still guards, ms. */
+const PANEL_SETTLE_LIMIT_MS = 10_000;
+/** How many times a box is tried before the bench gives up on it (exit 2). */
+const PICK_TRIES = 4;
+
+/**
+ * Click box `id` only when it is on top at the click (Q-1115, perf round 4), through `driver`: before each try the page settles (`settled`), then in
+ * one turn of the page `arm` reads the box's centre and the topmost element there (`top`: the box's id, else what lies over it) and arms the press
+ * watch; the click goes where that same try found the box, and `pressedOn` names what the press reached. A box not on top, or a press that reached
+ * anything else, is tried again after the page settles. Answers the place clicked; a box never reached in `tries` is a measurement not taken.
+ *
+ * What it prevents: on the 120-type space the bench found Phase-6 clickable, and 626 ms later, when its click landed, the details panel had opened
+ * over it: no press reached the scene, and the bench stopped with "only 1 of 5 boxes could be picked".
+ */
+export async function pickOnTop(driver, id, tries = PICK_TRIES) {
+  const seen = [];
+  for (let i = 0; i < tries; i++) {
+    await driver.settled();
+    const at = await driver.arm(id);
+    if (at.top !== id) { seen.push(`the topmost element at its centre was ${at.top ?? 'none'}`); continue; }
+    await driver.click(at.x, at.y);
+    const on = await driver.pressedOn();
+    if (on === id) return at;
+    seen.push(`the press reached ${on ?? 'nothing'}`);
+  }
+  throw new Unmeasured(`${id} could not be clicked in ${tries} tries: ${seen.join('; ')}`);
+}
+
+/** Waits until nothing outside the scene has changed for PANEL_QUIET_MS and the details panel's rect stands still (at most PANEL_SETTLE_LIMIT_MS). */
+async function pageSettled(page) {
+  await page.evaluate(() => {
+    if (window.__benchQuiet) return;
+    const q = window.__benchQuiet = { at: performance.now(), rect: '' };
+    const inScene = (n) => (n.nodeType === 1 ? n : n.parentElement)?.closest('app-scene-3d');
+    new MutationObserver((list) => { if (list.some((m) => !inScene(m.target))) q.at = performance.now(); })
+      .observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  try {
+    await page.waitForFunction((quiet) => {
+      const q = window.__benchQuiet, p = document.querySelector('app-details-panel'), rect = p ? JSON.stringify(p.getBoundingClientRect()) : '';
+      const still = rect === q.rect;
+      q.rect = rect;
+      return still && performance.now() - q.at >= quiet;
+    }, PANEL_QUIET_MS, { timeout: PANEL_SETTLE_LIMIT_MS, polling: 100 });
+  } catch { /* a page that never goes quiet: the check at the click still guards */ }
+}
+
+/**
+ * pickOnTop's driver on a page. `prepare`, a function run in the page with `arg`, sets up before each arm what a caller watches (a timed pick's
+ * press and marks). A box is named by its id, else what lies on top by its first class or its tag.
+ */
+const pageDriver = (page, prepare, arg) => ({
+  settled: () => pageSettled(page),
+  arm: async (id) => {
+    if (prepare) await page.evaluate(prepare, arg);
+    return page.evaluate(armAt, id);
+  },
+  click: (x, y) => page.mouse.click(x, y),
+  pressedOn: () => page.evaluate(() => window.__benchPressOn ?? null),
+});
+
+/** In the page: box `id`'s centre on screen and what lies on top there, with a watch that names what the next press reaches. */
+function armAt(id) {
+  const top = (t) => {
+    const card = t?.closest?.('.card');
+    if (card && !t.closest('.pen')) return card.dataset.node ?? 'a box';
+    return t ? (t.classList?.[0] ?? t.tagName?.toLowerCase() ?? 'a node') : null;
+  };
+  const scene = document.querySelector('app-scene-3d .scene').getBoundingClientRect();
+  const c = document.querySelector(`app-scene-3d .world .card[data-node="${CSS.escape(id)}"]`);
+  if (!c || c.style.visibility === 'hidden') return { x: 0, y: 0, top: null };
+  const x = scene.left + Number(c.dataset.sx), y = scene.top + Number(c.dataset.sy);
+  window.__benchPressOn = undefined;
+  document.addEventListener('pointerdown', (e) => { window.__benchPressOn = top(e.target); }, { once: true, capture: true });
+  return { x, y, top: top(document.elementFromPoint(x, y)) };
+}
+
+/** Click box `id` when it is on top at the click (pickOnTop); `prepare` and `arg` as pageDriver's. */
+const clickBox = (page, id, prepare, arg) => pickOnTop(pageDriver(page, prepare, arg), id);
+
 /** One timed pick of box `id`: ms from the pointer press to the settled mark. Refuses (exit 2) a page with motion on: see MOTION_REFUSAL. */
 async function timedPick(page, box) {
   requireReducedMotion(await page.evaluate(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches));
-  await page.evaluate((mark) => {
+  await clickBox(page, box.id, (mark) => {
     performance.clearMarks(mark);
     window.__benchPress = null;
     document.querySelector('app-scene-3d .scene').addEventListener('pointerdown', () => { window.__benchPress = performance.now(); }, { once: true, capture: true });
   }, SETTLED_MARK);
-  await page.mouse.click(box.x, box.y);
   try {
     await page.waitForFunction((mark) => performance.getEntriesByName(mark, 'mark').length > 0, SETTLED_MARK, { timeout: PICK_LIMIT_MS, polling: 'raf' });
   } catch {
@@ -202,12 +283,15 @@ async function timedPick(page, box) {
  * owner asked for progress seen each second or less: the longest gap is a held check against that (BUDGET.stepGapMs); the other two rows are reported.
  */
 async function routeStepTimes(page, box, space) {
-  await page.evaluate(({ settled, step, progress }) => {
+  await clickBox(page, box.id, ({ settled, step, progress }) => {
     performance.clearMarks(settled);
     performance.clearMarks(step);
     performance.clearMarks(progress);
-    Object.assign(window, { __benchPress: null, __benchFrames: [], __benchStop: false });
+    // each try's watch is its own: a watch of a try whose press went elsewhere starts no second frame count
+    const tryNo = (window.__benchTry ?? 0) + 1;
+    Object.assign(window, { __benchPress: null, __benchFrames: [], __benchStop: false, __benchTry: tryNo });
     document.querySelector('app-scene-3d .scene').addEventListener('pointerdown', () => {
+      if (window.__benchTry !== tryNo) return;
       window.__benchPress = performance.now();
       let last = window.__benchPress;
       // each frame with the moment it ended (the page's own clock, the marks' clock), so the window can be cut at the last step's mark
@@ -215,7 +299,6 @@ async function routeStepTimes(page, box, space) {
       requestAnimationFrame(tick);
     }, { once: true, capture: true });
   }, { settled: SETTLED_MARK, step: STEP_MARK, progress: PROGRESS_MARK });
-  await page.mouse.click(box.x, box.y);
   try {
     // the routing has ended once its hairline is gone, after the first step has been drawn
     await page.waitForFunction((mark) => performance.getEntriesByName(mark, 'mark').length > 0 && !document.querySelector('app-scene-3d .route-hair'), SETTLED_MARK, { timeout: ROUTING_LIMIT_MS, polling: 100 });
@@ -412,7 +495,7 @@ async function depth(page) {
 async function focusAndMotion(page, pick) {
   const at = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('app-scene-3d .world .card')].map((c) => [c.dataset.node, c.style.transform])));
   const home = await at();
-  await page.mouse.click(pick.x, pick.y);
+  await clickBox(page, pick.id);
   await wait(260);
   const mid = await at();
   await settle();
@@ -486,7 +569,7 @@ async function pointerInputs(page) {
 
 /** Case 14: a selection's routes stay right-angled after a turn and are still drawn. */
 async function routesAfterTurn(page, pick) {
-  await page.mouse.click(pick.x, pick.y); await settle();
+  await clickBox(page, pick.id); await settle();
   const box = await page.locator('app-scene-3d .scene').boundingBox();
   await drag(page, box.x + 60, box.y + box.height - 60, 140, 0);
   await wait(200);
@@ -603,11 +686,11 @@ async function chrome(page) {
   await page.setViewportSize(VIEW); await settle();
   // a folded details panel stays folded across a deselect and a new selection (3d11:133)
   const first = (await boxesOf(page)).find((x) => x.clickable && !x.hidden);
-  await page.mouse.click(first.x, first.y); await settle();
+  await clickBox(page, first.id); await settle();
   await page.locator('.dm-right .side-chevron').click();
   await escape(page);
   const again = (await boxesOf(page)).find((x) => x.clickable && !x.hidden && x.id !== first.id);
-  await page.mouse.click(again.x, again.y); await settle();
+  await clickBox(page, again.id); await settle();
   const folded = await page.locator('.dm-right .side-chevron').getAttribute('aria-expanded');
   checkRow('a folded details panel stays folded across a new selection (3d11:133)', `aria-expanded ${folded}`, 'false', folded === 'false');
   await page.locator('.dm-right .side-chevron').click();
@@ -656,7 +739,7 @@ async function main() {
     const pick = (await boxesOf(page)).find((b) => b.id === 'Phase' && b.clickable) ?? (await boxesOf(page)).find((b) => b.clickable && !b.hidden);
     if (!pick) throw new Unmeasured('no box of the y-flows space can be clicked in the opening view');
     await focusAndMotion(page, pick);
-    await page.mouse.click(pick.x, pick.y); await settle();
+    await clickBox(page, pick.id); await settle();
     await geometry(page, 'a selected view');
     await escape(page);
     await flyThrough(page);
