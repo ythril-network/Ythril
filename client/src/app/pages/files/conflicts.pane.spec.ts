@@ -256,4 +256,14 @@ describe('the queue fits its half of the split and the pane fits under the top b
     const rule = css.slice(at, css.indexOf('}', at));
     expect(rule, 'the pane is capped at the whole window, taller than the area under the top bar').toMatch(/max-height: calc\(100vh - var\(--topbar-height\)/);
   });
+
+  // Re-drive 2 at 1280×800: a long diff put Resolve below the pane's visible part until the pane was scrolled to its end.
+  it('the Resolve row stays at the foot of the pane while its content scrolls, opaque over what scrolls under it', () => {
+    const css = ((ConflictsComponent as unknown as { ɵcmp: { styles: string[] } }).ɵcmp.styles ?? []).join(' ').replace(/\s+/g, ' ');
+    const at = css.search(/\.pane-actions(\[[^\]]*\])? \{/);
+    expect(at, 'the page has no .pane-actions rule').toBeGreaterThanOrEqual(0);
+    const rule = css.slice(at, css.indexOf('}', at));
+    expect(rule, 'the Resolve row scrolls away with the diff').toMatch(/position: sticky; bottom: 0/);
+    expect(rule, 'the pinned Resolve row lets the diff show through it').toMatch(/background: var\(--bg-surface\)/);
+  });
 });

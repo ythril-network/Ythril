@@ -230,6 +230,24 @@ describe('a conflict copy of one file and peer is one row (real MongoDB)', { ski
         { records: 1, newest: name(bound + 1), older: bound, leftOnDisk: true, named: false }, 'a failed delete failed the writer, or the record kept past its bound');
     });
 
+    it('an eviction whose file-system look ran out of time tries no further delete in that call: a hung mount is waited for once, not once per copy', async () => {
+      const evicted = ['hung-1.txt', 'hung-2.txt', 'hung-3.txt'];
+      for (const p of [...evicted, 'kept.txt']) await acts.files.writeFile(S, p, 'same bytes');
+      const at = new Date().toISOString();
+      const asCopy = (p) => ({ path: p, detectedAt: at, sha256: sha('same bytes') });
+      let tried = 0;
+      fsp.unlink = async function hung(target, ...rest) {
+        if (typeof target === 'string' && evicted.includes(path.basename(target))) {
+          tried++;
+          throw Object.assign(new Error('the eviction of a conflict copy did not finish within 10000ms (injected)'), { name: 'TimeBoundEnded' });
+        }
+        return realUnlink.call(this, target, ...rest);
+      };
+      await fa.evictCopies(S, 'doc.txt', PEER_A.label, evicted.map(asCopy), [asCopy('kept.txt')]);
+      fsp.unlink = realUnlink;
+      assert.deepEqual({ tried, left: evicted.filter(onDisk) }, { tried: 1, left: evicted }, 'an eviction kept trying deletes after the file system stopped answering');
+    });
+
     it('writers racing past the bound with the same bytes leave every path the record names on disk', async () => {
       const bound = fa.MAX_OLDER_COPIES;
       const paths = Array.from({ length: bound + 10 }, (_, i) => name(i));
