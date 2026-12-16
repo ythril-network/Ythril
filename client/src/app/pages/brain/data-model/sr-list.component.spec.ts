@@ -207,3 +207,54 @@ describe('the Data model list', () => {
     expect(getComputedStyle(words!).overflowWrap, 'a long name in the words does not break').toBe('anywhere');
   });
 });
+
+/**
+ * Q-1118 (D5 as amended by V5): the scene's boxes are drawn on a canvas, so the list is the keyboard route to a box and the scene draws the focus
+ * ring on the box whose item holds focus. The list gains `focusItem(id)` (the tab focuses a box's item after a panel pick and after the 600 px
+ * flip) and a `focusedId` output, which follows focusin and focusout, null when focus leaves the list (not the arrow keys' private stop, which the
+ * selection resets).
+ */
+describe('the Data model list: focusItem and focusedId (Q-1118 D5, V5)', () => {
+  type Focusable = { focusItem?: (id: string) => void; focusedId?: { subscribe(fn: (id: string | null) => void): unknown } };
+
+  it('focusItem(id) moves focus to that item\'s button and makes it the Tab stop', () => {
+    const { fixture, el } = mount();
+    buttonOf(el, 'Phase').focus();
+    const c = fixture.componentInstance as unknown as Focusable;
+    expect(typeof c.focusItem, 'the list has no focusItem(id)').toBe('function');
+    c.focusItem!('Gate');
+    fixture.detectChanges();
+    expect(document.activeElement, 'focusItem did not move focus to the item').toBe(buttonOf(el, 'Gate'));
+    expect(buttonOf(el, 'Gate').tabIndex, 'the focused item is not the Tab stop').toBe(0);
+    expect(buttonOf(el, 'Phase').tabIndex, 'the item focus left is still a Tab stop').toBe(-1);
+  });
+
+  it('focusItem of an id the list does not hold leaves focus where it was', () => {
+    const { fixture, el } = mount();
+    buttonOf(el, 'Flow').focus();
+    const c = fixture.componentInstance as unknown as Focusable;
+    expect(typeof c.focusItem, 'the list has no focusItem(id)').toBe('function');
+    c.focusItem!('Lonely');
+    fixture.detectChanges();
+    expect(document.activeElement, 'focusItem of an undrawn box moved focus').toBe(buttonOf(el, 'Flow'));
+  });
+
+  it('focusedId follows focusin and focusout: each item focused, then null when focus leaves the list', () => {
+    const { fixture, el } = mount();
+    const c = fixture.componentInstance as unknown as Focusable;
+    expect(c.focusedId, 'the list has no focusedId output').toBeDefined();
+    const seen: (string | null)[] = [];
+    c.focusedId!.subscribe((id) => seen.push(id));
+    buttonOf(el, 'Flow').focus();
+    fixture.detectChanges();
+    buttonOf(el, 'Gate').focus();
+    fixture.detectChanges();
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    try {
+      outside.focus();
+      fixture.detectChanges();
+    } finally { outside.remove(); }
+    expect(seen, 'focusedId did not follow the focus into each item and out of the list').toEqual(['Flow', 'Gate', null]);
+  });
+});
