@@ -18,6 +18,7 @@
 import { DIM, AXIS_X as X, AXIS_Y as Y, AXIS_Z as Z } from '../diagram-layout/placement-3d';
 import { nearPlane, viewProjection, type OrbitCamera } from './camera';
 import { MIN_POINT_PX } from './shaders';
+import { pickProjectedLine } from '../webgl2/screen-pick';
 
 /** Under this alpha a dot is faded: a pick fades the rest of the cloud well under it, and the labels give a faded dot none. */
 export const PICK_ALPHA_MIN = 0.1;
@@ -118,27 +119,8 @@ export function pickAt(positions: Float32Array, sizes: Float32Array, alpha: Floa
  * reach. A line with an end behind the camera (no screen position) is never picked. The caller lets a dot win over a line at the same point.
  */
 export function pickLine(projected: Float32Array, src: Int32Array, dst: Int32Array, edgeAlpha: Float32Array, x: number, y: number): number {
-  // imported bindings read once per call, as in `pickAt`: this runs over every line, two million at the all=1 maxima
-  const per = PROJECTED, reach = LINE_HIT_PX, floor = LINE_PICK_ALPHA_MIN;
-  const reach2 = reach * reach;
-  const m = Math.min(src.length, dst.length, edgeAlpha.length);
-  let best = -1, bestDistance = Infinity;
-  for (let e = 0; e < m; e++) {
-    if (!(edgeAlpha[e] >= floor)) continue;
-    const a = src[e] * per, b = dst[e] * per;
-    const ax = projected[a], bx = projected[b];
-    // outside the widened box of the ends: not near the segment (a NaN end fails each comparison, so it is passed over too)
-    if (ax < bx ? !(x >= ax - reach && x <= bx + reach) : !(x >= bx - reach && x <= ax + reach)) continue;
-    const ay = projected[a + 1], by = projected[b + 1];
-    if (ay < by ? !(y >= ay - reach && y <= by + reach) : !(y >= by - reach && y <= ay + reach)) continue;
-    const dx = bx - ax, dy = by - ay, length2 = dx * dx + dy * dy;
-    let t = length2 > 0 ? ((x - ax) * dx + (y - ay) * dy) / length2 : 0;
-    t = t < 0 ? 0 : t > 1 ? 1 : t;
-    const qx = ax + t * dx - x, qy = ay + t * dy - y;
-    const distance = qx * qx + qy * qy;
-    if (distance <= reach2 && distance < bestDistance) { best = e; bestDistance = distance; }
-  }
-  return best;
+  // the measure is the shared screen pick's; the Graph tab keeps its own reach and alpha floor (imported bindings read once per call)
+  return pickProjectedLine(projected, PROJECTED, src, dst, edgeAlpha, LINE_PICK_ALPHA_MIN, LINE_HIT_PX, x, y);
 }
 
 /** The record under the pointer at `x`, `y` (CSS pixels from the top left) among `projected` dots drawn at `alpha`, or -1 for none. */
