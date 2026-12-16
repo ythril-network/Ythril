@@ -160,6 +160,17 @@ describe('a conflict names its network only to who may see it (real MongoDB)', {
     assert.deepEqual(rows.map(c => ({ kind: c.kind, networkId: c.networkId })), [{ kind: 'metadata', networkId: undefined }], 'the conflict was not kept without a network');
   });
 
+  it('a configuration that cannot be read names no network, and never fails the file conflict that asked', async () => {
+    const { recordFileConflict } = await import('../../server/dist/sync/file-agreement.js');
+    door.writeLocalFile(S, 'cfg.conflict.txt', 'incoming');
+    const cfg = door.config();
+    const own = Object.getOwnPropertyDescriptor(cfg, 'networks');
+    Object.defineProperty(cfg, 'networks', { configurable: true, get() { throw new Error('configuration unreadable (injected)'); } });
+    try { await recordFileConflict(S, 'cfg.txt', 'cfg.conflict.txt', { instanceId: PEER, label: PEER_LABEL }, { networkId: NET }); } finally { Object.defineProperty(cfg, 'networks', own); }
+    const rows = (await conflicts()).filter(c => c.originalPath === 'cfg.txt');
+    assert.deepEqual(rows.map(c => ({ conflictPath: c.conflictPath, networkId: c.networkId })), [{ conflictPath: 'cfg.conflict.txt', networkId: undefined }], 'the file conflict was not kept without a network');
+  });
+
   describe('who sees the network', () => {
     beforeEach(async () => {
       const text = 'incoming bytes';
