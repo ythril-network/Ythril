@@ -130,7 +130,7 @@ describe('screen-pick: ties in the caller\'s buffer, no allocation (V4)', () => 
     const q = quads([face(50)]), s = segments([line(80), line(20, OTHER_LINE, 150)]), out = createPickOut(4);
     const made: string[] = [];
     for (const name of ['Float32Array', 'Float64Array', 'Int32Array', 'Uint8Array', 'Uint32Array', 'Map', 'Set']) {
-      const real = (globalThis as Record<string, unknown>)[name] as new (...a: unknown[]) => unknown;
+      const real = (globalThis as Record<string, unknown>)[name] as new (...a: unknown[]) => object;
       vi.stubGlobal(name, new Proxy(real, { construct(t, args) { made.push(name); return Reflect.construct(t, args); } }));
     }
     for (const [x, y] of [[150, 130], [300, 136], [150, 150], [10, 10]]) pickScreen(q, s, x, y, out);
