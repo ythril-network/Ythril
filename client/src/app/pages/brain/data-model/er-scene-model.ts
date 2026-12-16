@@ -15,7 +15,7 @@
  * drawn as a plain placeholder box.
  */
 import type { ErModel, ErProperty } from '../../../core/er-model.types';
-import { BODY_PAD_BOTTOM, BODY_PAD_TOP, HEAD_H, MAX_ROWS, ROW_H } from './look-defaults';
+import { MAX_ROWS, boxHeightOf as heightOf } from './look-defaults';
 
 export type KindKey = 'facts' | 'chrono' | 'files';
 export type SceneNodeKind = 'type' | 'kind' | 'endpoint';
@@ -63,7 +63,6 @@ export interface SceneModel {
 }
 
 export const pairKeyOf = (a: string, b: string): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
-const heightOf = (bodyRows: number): number => HEAD_H + BODY_PAD_TOP + Math.max(1, bodyRows) * ROW_H + BODY_PAD_BOTTOM;
 
 export function sceneModelOf(model: ErModel): SceneModel {
   const nodes: SceneNode[] = model.entityTypes.map((t) => {
