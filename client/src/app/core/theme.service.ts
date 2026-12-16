@@ -1,4 +1,4 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { DOCUMENT } from '@angular/common';
 import { HostMessagesService } from './host-messages.service';
@@ -29,6 +29,13 @@ export class ThemeService {
   private http = inject(HttpClient);
   private doc = inject(DOCUMENT);
   private hostMessages = inject(HostMessagesService);
+  private readonly epoch = signal(0);
+
+  /**
+   * Counts the theme changes made after the page loaded: a host's `ythril:theme` tokens applied, or the override stylesheet loaded. A surface
+   * that cannot read a CSS variable while it draws (a canvas, a WebGL scene) reads its colours again when this changes, never keeps hex copies.
+   */
+  readonly themeEpoch = this.epoch.asReadonly();
 
   /** Call once at app startup (via APP_INITIALIZER). */
   init(): Promise<void> {
@@ -79,6 +86,8 @@ export class ThemeService {
     link.id = 'ythril-theme-override';
     link.rel = 'stylesheet';
     link.href = cssUrl;
+    // a new href on this same element loads again, so one listener covers every later change
+    link.addEventListener('load', () => this.epoch.update((n) => n + 1));
     this.doc.head.appendChild(link);
   }
 
@@ -93,11 +102,14 @@ export class ThemeService {
     // CSS custom property values set via setProperty() are inert strings;
     // the browser will not execute scripts through them.
     const root = this.doc.documentElement;
+    let applied = false;
     for (const [prop, value] of Object.entries(tokens)) {
       // Accept only CSS custom properties (must start with `--`)
       if (typeof prop === 'string' && prop.startsWith('--') && typeof value === 'string') {
         root.style.setProperty(prop, value);
+        applied = true;
       }
     }
+    if (applied) this.epoch.update((n) => n + 1);
   }
 }
