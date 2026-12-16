@@ -22,7 +22,7 @@ import type { GraphCloud } from './cloud';
 import type { OrbitCamera } from './camera';
 import { viewProjection } from './camera';
 import { PROJECTED, pickDot, projectDots } from './pick';
-import { KIND_HEX } from './kind-palette';
+import { KIND_HEX, parseCssColour } from './kind-palette';
 import {
   LINE_ATTRIBUTES, LINE_FRAGMENT_SHADER, LINE_VERTEX_SHADER, POINT_ATTRIBUTES, POINT_FRAGMENT_SHADER, POINT_VERTEX_SHADER, UNIFORMS,
 } from './shaders';
@@ -56,17 +56,17 @@ export const MAX_PIXEL_RATIO = 2;
 
 const RGB = 3, RGBA = 4, ENDS = 2;
 const HALF = 0.5;
-const HEX_RADIX = 16, BYTE = 255, RED_SHIFT = 16, GREEN_SHIFT = 8;
 
 /** A dot's size for a record of `degree`. */
 export const dotSize = (degree: number): number => DOT_BASE_SIZE + DOT_SIZE_PER_ROOT_DEGREE * Math.sqrt(Math.min(Math.max(degree, 0), DOT_DEGREE_CAP));
 /** A line's alpha on a cloud of `edges` edges. */
 export const baseEdgeAlpha = (edges: number): number => BASE_EDGE_ALPHA * (edges > DENSE_EDGES ? DENSE_EDGE_DIMMING : 1);
 
-/** `#rrggbb` as three channels in [0, 1]. */
-function rgbOf(hex: string): [number, number, number] {
-  const n = parseInt(hex.slice(1), HEX_RADIX);
-  return [((n >> RED_SHIFT) & BYTE) / BYTE, ((n >> GREEN_SHIFT) & BYTE) / BYTE, (n & BYTE) / BYTE];
+/** A CSS colour as three channels in [0, 1]; a text that is no colour throws, so a typo in a constant fails at load and never draws black. */
+function rgbOf(text: string): [number, number, number] {
+  const c = parseCssColour(text);
+  if (!c) throw new Error(`graph-cloud renderer: '${text}' is no colour`);
+  return [c.r, c.g, c.b];
 }
 /** The accent the picked and the hovered dot are drawn in (mockup C), their size factors, and the least alpha a hovered dot is lifted to. */
 export const ACCENT_COLOUR = '#ceff80';

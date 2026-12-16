@@ -18,7 +18,7 @@
 import { WebGl2UnavailableError } from '../../../../core/graph-cloud/renderer';
 import { readTokenColours, rgbaCss, type Rgba } from '../../../../core/graph-cloud/kind-palette';
 import { ICONS } from '../../../../shared/ph-icon.component';
-import { BODY_PAD_BOTTOM, BODY_PAD_TOP, BOX_W, HEAD_H, ROW_H } from '../look-defaults';
+import { BODY_PAD_TOP, BOX_W, HEAD_H, ROW_H, boxHeightOf } from '../look-defaults';
 
 /** One property row: its name, and the type, required mark and enum chip the template shows beside it. A bare string is a name alone. */
 export type FaceRow = string | { readonly name: string; readonly type?: string | null; readonly required?: boolean; readonly enumMark?: string | null };
@@ -208,8 +208,7 @@ function fitText(ctx: CanvasRenderingContext2D, text: string, width: number): st
 const mix = (c: Rgba, share: number): Rgba => ({ r: c.r, g: c.g, b: c.b, a: c.a * share });
 
 function heightOf(content: FaceContent): number {
-  const rows = Math.max(1, content.rows.length + (content.more ? 1 : 0));
-  return content.height ?? HEAD_H + BODY_PAD_TOP + rows * ROW_H + BODY_PAD_BOTTOM;
+  return content.height ?? boxHeightOf(content.rows.length + (content.more ? 1 : 0));
 }
 
 /**

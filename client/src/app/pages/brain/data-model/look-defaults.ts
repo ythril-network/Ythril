@@ -50,6 +50,11 @@ export const ROW_H = 15;
 export const MAX_ROWS = 8;
 export const BODY_PAD_TOP = 8;
 export const BODY_PAD_BOTTOM = 4;
+/**
+ * A card's height, px, for `bodyRows` body rows (the more line counts as one; never fewer than one). The scene model and the face atlas both
+ * size cards with it, so a face texture is never drawn taller or shorter than the box the layout placed.
+ */
+export const boxHeightOf = (bodyRows: number): number => HEAD_H + BODY_PAD_TOP + Math.max(1, bodyRows) * ROW_H + BODY_PAD_BOTTOM;
 /** The smallest text on a card, px, and how far the text floor may scale a card up. The floor aims 4% over itself: text near a card's edge is drawn a little smaller. */
 export const MIN_FONT = 11.5;
 export const TEXT_FLOOR_MAX = 1.8;
