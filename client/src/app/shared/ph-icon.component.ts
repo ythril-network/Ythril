@@ -9,7 +9,8 @@ import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
  * Usage: <ph-icon name="trash" [size]="18" />
  */
 
-const ICONS: Record<string, string> = {
+/** The icons' SVG path markup by name; also read by canvas surfaces that draw an icon with Path2D (the Data model scene's box faces). */
+export const ICONS: Record<string, string> = {
   'arrow-down': '<path d="M205.66,149.66l-72,72a8,8,0,0,1-11.32,0l-72-72a8,8,0,0,1,11.32-11.32L120,196.69V40a8,8,0,0,1,16,0V196.69l58.34-58.35a8,8,0,0,1,11.32,11.32Z"/>',
   'arrow-left': '<path d="M224,128a8,8,0,0,1-8,8H59.31l58.35,58.34a8,8,0,0,1-11.32,11.32l-72-72a8,8,0,0,1,0-11.32l72-72a8,8,0,0,1,11.32,11.32L59.31,120H216A8,8,0,0,1,224,128Z"/>',
   'arrow-right': '<path d="M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z"/>',
