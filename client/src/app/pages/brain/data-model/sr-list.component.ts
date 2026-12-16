@@ -7,10 +7,16 @@
  * as an overlay at the scene's corner that takes no layout space, so a keyboard reader sees where they are (WCAG 2.4.7). Each item is the shared
  * pick row (design 8.8).
  *
+ * The scene's boxes are drawn on a canvas (Q-1118, D5 as amended by V5), so the list is the keyboard route to a box: `focusedId` tells the scene
+ * which box's item holds focus (it draws the focus ring there), and `focusItem(id)` moves focus to a box's item (after a panel pick and after
+ * the 600 px flip). The overlay opens when focus comes into the list by the keyboard or a click (where the browser's `:focus-visible` would show
+ * a ring), never when `focusItem` moves focus there: the ring on the canvas is the indicator then. The rule is not read from `:focus-visible`
+ * itself: the arrow keys move focus by script, and jsdom answers false for a script's `focus()`, so the matcher would differ from the browser.
+ *
  * What it prevents: a screen reader or keyboard reader who cannot reach the scene's boxes, and a second, different order of the boxes (the
  * scene's arrow keys move in `listOrderOf`'s order).
  */
-import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import type { ErModel } from '../../../core/er-model.types';
 import { kindWordKey } from '../../../core/graph-cloud/record-kinds';
@@ -74,7 +80,7 @@ interface Item { readonly id: string; readonly pick: Selection; readonly name: s
   `],
   template: `
     <ul class="sr-only" [class.sr-overlay]="inside()" [attr.aria-label]="'brain.dataModel.list.label' | transloco"
-        (focusin)="inside.set(true)" (focusout)="onFocusOut($event)" (keydown)="onKey($event)">
+        (focusin)="onFocusIn($event)" (focusout)="onFocusOut($event)" (keydown)="onKey($event)">
       @for (it of items(); track it.id) {
         <li><app-pick-row [label]="it.name" [note]="it.note" [current]="isCurrent(it)" [roving]="it.id === stopId()" (press)="pick.emit(it.pick)">
           &ngsp;<span class="dl-words">{{ it.words }}</span>
@@ -92,16 +98,26 @@ export class DataModelSrListComponent {
   readonly selection = input<Selection | null>(null);
   /** An item was picked (Enter or a click). */
   readonly pick = output<Selection>();
+  /**
+   * The box whose item holds focus, each time it changes; null when focus leaves the list. It follows focusin and focusout, not the arrow keys'
+   * Tab stop, which the selection resets.
+   */
+  readonly focusedId = output<string | null>();
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly plural = inject(PluralText);
   private readonly active = inject(ActiveLanguage);
   private readonly say = pageTranslator();
+  private readonly injector = inject(Injector);
 
   /** Focus is inside the list: it shows as an overlay. */
   protected readonly inside = signal(false);
   /** The item the arrow keys moved the Tab stop to; null until they do, and again when the selection changes. */
   private readonly rover = signal<string | null>(null);
+  /** The id last told through `focusedId`, so a move inside the list is told once. */
+  private told: string | null = null;
+  /** `focusItem` is moving focus: the overlay stays closed (the canvas's focus ring is the indicator). */
+  private quiet = false;
 
   protected readonly items = computed<Item[]>(() => {
     const shown = this.shown(), drawn = new Set(cloudOf(shown).map((x) => x.id)), ends = relationshipEndsOf(this.model());
@@ -124,14 +140,53 @@ export class DataModelSrListComponent {
     return (s?.kind === 'type' && it.pick.kind === 'type' && s.id === it.pick.id) || (s?.kind === 'record-kind' && it.pick.kind === 'record-kind' && s.key === it.pick.key);
   }
 
+  /**
+   * Move focus to the item of box `id` and make it the Tab stop; an id the list does not hold leaves focus where it is. An item not rendered yet
+   * (the list arrives with the wide layout) is focused after the next render.
+   */
+  focusItem(id: string): void {
+    if (!this.items().some((it) => it.id === id)) return;
+    this.rover.set(id);
+    const now = this.buttonOf(id);
+    if (now) { this.focusQuietly(now); return; }
+    afterNextRender(() => { const later = this.buttonOf(id); if (later) this.focusQuietly(later); }, { injector: this.injector });
+  }
+
+  protected onFocusIn(e: FocusEvent): void {
+    const target = e.target as Element | null;
+    if (!this.quiet) this.inside.set(true);
+    const at = this.buttons().findIndex((b) => b === target || b.contains(target));
+    this.tell(at < 0 ? null : this.items()[at]?.id ?? null);
+  }
+
   protected onFocusOut(e: FocusEvent): void {
     const next = e.relatedTarget as Node | null;
-    if (!next || !this.host.nativeElement.contains(next)) this.inside.set(false);
+    if (next && this.host.nativeElement.contains(next)) return;
+    this.inside.set(false);
+    this.tell(null);
+  }
+
+  private tell(id: string | null): void {
+    if (id === this.told) return;
+    this.told = id;
+    this.focusedId.emit(id);
+  }
+
+  private buttons(): HTMLButtonElement[] { return Array.from(this.host.nativeElement.querySelectorAll<HTMLButtonElement>('li button')); }
+
+  private buttonOf(id: string): HTMLButtonElement | null {
+    const at = this.items().findIndex((it) => it.id === id);
+    return at < 0 ? null : this.buttons()[at] ?? null;
+  }
+
+  private focusQuietly(b: HTMLButtonElement): void {
+    this.quiet = true;
+    try { b.focus(); } finally { this.quiet = false; }
   }
 
   /** The arrows (and Home, End) move the Tab stop and the focus; Enter picks the focused item, once (the browser's click from it is prevented). */
   protected onKey(e: KeyboardEvent): void {
-    const buttons = Array.from(this.host.nativeElement.querySelectorAll<HTMLButtonElement>('li button'));
+    const buttons = this.buttons();
     const at = buttons.findIndex((b) => b === e.target || b.contains(e.target as Node));
     if (at < 0) return;
     if (e.key === 'Enter') {
