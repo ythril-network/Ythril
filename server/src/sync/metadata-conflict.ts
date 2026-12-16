@@ -19,6 +19,7 @@
  */
 import { col, asBulk, asFilter } from '../db/mongo.js';
 import { getConfig } from '../config/loader.js';
+import { log, peerText } from '../util/log.js';
 import { inChunks, ROWS_PER_BULK_COMMAND } from '../util/chunks.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { derivedV4Id } from '../util/derived-id.js';
@@ -66,11 +67,23 @@ export function fileConflictIdFor(spaceId: string, originalPath: string, peerIns
   return derivedV4Id('ythril.file-conflict', spaceId, originalPath, peerInstanceId);
 }
 
-/** The configured networks that carry `spaceId` with the member `peerInstanceId`: the networks a conflict with that peer can be about. */
+/**
+ * The configured networks that carry `spaceId` with the member `peerInstanceId`: the networks a conflict with that peer can be about.
+ *
+ * ## What it prevents
+ *
+ * A conflict is recorded inside a sync: a configuration that cannot be read must not fail the record, the event or the door. So it answers
+ * no network and logs why, here, rather than at each caller, where the next caller could forget the guard.
+ */
 export function carryingNetworks(spaceId: string, peerInstanceId: string): { id: string; label: string }[] {
-  return getConfig().networks
-    .filter(n => n.members.some(m => m.instanceId === peerInstanceId) && carriedLocalId(n, localToRemote(n, spaceId)) === spaceId)
-    .map(n => ({ id: n.id, label: n.label }));
+  try {
+    return getConfig().networks
+      .filter(n => n.members.some(m => m.instanceId === peerInstanceId) && carriedLocalId(n, localToRemote(n, spaceId)) === spaceId)
+      .map(n => ({ id: n.id, label: n.label }));
+  } catch (err) {
+    log.warn(`CONFLICT_NETWORK: the networks carrying space '${peerText(spaceId)}' could not be read, so the conflict names none: ${peerText(err)}`);
+    return [];
+  }
 }
 
 /**
@@ -84,14 +97,9 @@ export function carryingNetworks(spaceId: string, peerInstanceId: string): { id:
  * configuration says, and two carrying networks are ambiguous, so none is named rather than one guessed.
  */
 export function conflictNetworkFor(spaceId: string, peerInstanceId: string, named: string | undefined): string | undefined {
-  // A configuration that cannot be read names no network: the record of a conflict never fails on its label.
-  try {
-    const carrying = carryingNetworks(spaceId, peerInstanceId);
-    if (named !== undefined && carrying.some(n => n.id === named)) return named;
-    return carrying.length === 1 ? carrying[0]!.id : undefined;
-  } catch {
-    return undefined;
-  }
+  const carrying = carryingNetworks(spaceId, peerInstanceId);
+  if (named !== undefined && carrying.some(n => n.id === named)) return named;
+  return carrying.length === 1 ? carrying[0]!.id : undefined;
 }
 
 /** One displaced row: the file it was the row of, the version, what it said, and the row that displaces it (`by`). */

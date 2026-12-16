@@ -52,8 +52,9 @@ async function foldPage(spaceId: string, originalPath: string, peerInstanceId: s
     const seen = new Set<string>();
     // Stable: the record under the id first, so of two copies at one instant its order stands.
     const records = [...(current ? [current] : []), ...legacy];
+    // A record a crash left without a newest copy names none (`path` null): it is never merged in as the newest.
     const copies = records.flatMap(copiesOf)
-      .filter(c => (seen.has(c.path) ? false : (seen.add(c.path), true)))
+      .filter(c => c.path != null && (seen.has(c.path) ? false : (seen.add(c.path), true)))
       .sort((a, b) => b.detectedAt.localeCompare(a.detectedAt));
     const newest = copies[0]!;
     const from = records.reduce((a, b) => (b.detectedAt > a.detectedAt ? b : a));

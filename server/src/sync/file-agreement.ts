@@ -25,7 +25,7 @@ import { deleteStoredIfPresent } from '../files/stored-bytes.js';
 import { fileConflictIdFor, carryingNetworks, conflictNetworkFor } from './metadata-conflict.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { log, peerText } from '../util/log.js';
-import { withinFsBound } from '../util/time-bound.js';
+import { isTimeBoundEnded, withinFsBound } from '../util/time-bound.js';
 import { toDocId } from '../util/paths.js';
 import { assertSpaceTakesWrites, isActRefusal } from '../spaces/space-write-gate.js';
 import { decideFilePull, type FilePullAction } from './file-conflict.js';
@@ -116,7 +116,7 @@ export const NEWEST_COPY = { path: '$conflictPath', detectedAt: '$detectedAt', s
  * the loser, which writes again over the record the winner made.
  */
 async function setNewestCopy(spaceId: string, id: string, fields: Record<string, unknown>, conflictPath: string): Promise<ConflictDoc | null> {
-  const older = { $filter: { input: { $concatArrays: [[NEWEST_COPY],{ $ifNull: ['$olderCopies', []] }] }, cond: { $ne: ['$$this.path', lit(conflictPath)] } } };
+  const older = { $filter: { input: { $concatArrays: [[NEWEST_COPY], { $ifNull: ['$olderCopies', []] }] }, cond: { $ne: ['$$this.path', lit(conflictPath)] } } };
   const pipeline: Record<string, unknown>[] = [{ $set: {
     olderCopies: { $cond: [{ $ifNull: ['$conflictPath', false] }, { $slice: [older, MAX_OLDER_COPIES] }, { $ifNull: ['$olderCopies', []] }] },
     ...fields,
@@ -160,6 +160,8 @@ export async function evictCopies(spaceId: string, originalPath: string, peerLab
       log.warn(`FILE_CONFLICT_EVICTED: ${said} left the conflict record past its ${MAX_OLDER_COPIES} older copies; deleted, as a kept copy holds the same bytes.`);
     } catch (err) {
       log.warn(`FILE_CONFLICT_EVICTED: ${said} left the conflict record and could not be deleted (kept on disk): ${peerText(err)}`);
+      // A file system that stopped answering would hold the caller for the bound once per copy: the rest stay on disk this time.
+      if (isTimeBoundEnded(err)) return;
     }
   }
 }
@@ -192,7 +194,7 @@ export async function recordFileConflict(
   // Q-147: one event per conflict, whichever door met it. About the space, as every network that carries it with this peer does (a
   // record names the one network the copy came through; the event names every one the space is shared over). Queued, and a throw
   // building it never reaches the door.
-  const networks = ((): { id: string; label: string }[] => { try { return carryingNetworks(spaceId, peer.instanceId); } catch { return []; } })();
+  const networks = carryingNetworks(spaceId, peer.instanceId);
   emitNetworkWebhookEvent({
     event: 'sync.file_conflict.created',
     spaceId,

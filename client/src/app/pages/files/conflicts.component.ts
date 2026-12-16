@@ -74,11 +74,13 @@ const copiesOf = (c: ConflictRecord): number => c.copies ?? 1;
     .conflict-pane { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-surface); padding: 16px;
       position: sticky; top: ${PANE_TOP_PX}px; max-height: calc(100vh - var(--topbar-height) - ${2 * PANE_TOP_PX}px); overflow-y: auto; }
     .conflict-pane h2 { font-size: 15px; font-weight: 600; margin-bottom: 8px; font-family: var(--font-mono); overflow-wrap: anywhere; }
+    /* Pinned to the pane's foot: a long diff scrolls inside the pane, and Resolve stays in sight beside it (re-drive at 1280×800). */
     .pane-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--border); margin-top: 14px;
-      padding-top: 12px; }
+      padding-top: 12px; padding-bottom: 4px; position: sticky; bottom: 0; background: var(--bg-surface); }
     @media (max-width: ${PHONE_WIDTH_PX}px) {
       .split { grid-template-columns: minmax(0, 1fr); }
       .conflict-pane { position: static; max-height: none; overflow-y: visible; }
+      .pane-actions { position: static; }
     }
   `],
   template: `

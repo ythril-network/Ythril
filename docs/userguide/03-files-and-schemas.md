@@ -264,7 +264,7 @@ that arrives while you resolve a row is not closed with it: the row stays, showi
 the row stays with just that copy, the page names it and why, and the next choice on that row only removes it.
 
 **The Conflicts page is a queue beside a pane.** The queue lists one row per file and brain, with a copies badge when a row stands for more
-than one copy, and its network and when it was detected. Choosing a row opens its pane. For two text files the pane shows a line diff of
+than one copy, and its network. Choosing a row opens its pane, which says when the copy was detected. For two text files the pane shows a line diff of
 yours and the incoming copy, as long as both are small enough to compare. For any other pair it shows each file's size, content hash and
 last change, with a preview for a type that has one. If your original no longer exists the pane says so and recommends **Keep local**,
 which then only discards the copies. The older copies of a row are listed in the pane. **Keep local** on a row that stands for several
