@@ -26,6 +26,7 @@ import { KIND_HEX } from './kind-palette';
 import {
   LINE_ATTRIBUTES, LINE_FRAGMENT_SHADER, LINE_VERTEX_SHADER, POINT_ATTRIBUTES, POINT_FRAGMENT_SHADER, POINT_VERTEX_SHADER, UNIFORMS,
 } from './shaders';
+import { WebGl2UnavailableError, createGlKit, watchContextLost, type ContextLostSource } from '../webgl2/gl-kit';
 
 /**
  * The type colours, by the type's index in the cloud: the Graph tab's palette. It repeats, because WebGL cannot read a CSS variable, the ten
@@ -78,22 +79,17 @@ const KIND_RGB: readonly ([number, number, number] | undefined)[] = KIND_HEX.map
 const ACCENT_RGB = rgbOf(ACCENT_COLOUR);
 const OTHER_RGB = rgbOf(OTHER_TYPE_COLOUR);
 
-/** The canvas has no WebGL2 context (`no-context`), or the GPU would not compile or link the cloud's shaders (`shader`). */
-export class WebGl2UnavailableError extends Error {
-  constructor(readonly reason: 'no-context' | 'shader', detail: string) {
-    super(`graph cloud: no WebGL2 to draw with (${reason}): ${detail}`);
-    this.name = 'WebGl2UnavailableError';
-  }
-}
+/** Re-exported where the Graph tab and its specs have always found it; the kit raises it (core/webgl2/gl-kit.ts). */
+export { WebGl2UnavailableError };
 
-/** What the renderer needs of a canvas: its pixel size and a WebGL2 context. An `HTMLCanvasElement` is one. */
-export interface CloudCanvas {
+/**
+ * What the renderer needs of a canvas: its pixel size and a WebGL2 context. An `HTMLCanvasElement` is one. An `HTMLCanvasElement` also has the
+ * listener methods of {@link ContextLostSource}: the renderer tells its tab when the browser takes the context away.
+ */
+export interface CloudCanvas extends ContextLostSource {
   width: number;
   height: number;
   getContext(id: 'webgl2', options?: WebGLContextAttributes): WebGL2RenderingContext | null;
-  /** An `HTMLCanvasElement` has them: the renderer tells its tab when the browser takes the context away. */
-  addEventListener?(type: 'webglcontextlost', listener: (event: Event) => void): void;
-  removeEventListener?(type: 'webglcontextlost', listener: (event: Event) => void): void;
 }
 
 export interface CloudRenderer {
@@ -130,57 +126,7 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
   const gl = canvas.getContext('webgl2', CONTEXT_OPTIONS);
   if (!gl) throw new WebGl2UnavailableError('no-context', 'the canvas gave no webgl2 context');
 
-  const buffers: WebGLBuffer[] = [], programs: WebGLProgram[] = [], arrays: WebGLVertexArrayObject[] = [];
-  const release = (): void => {
-    for (const b of buffers) gl.deleteBuffer(b);
-    for (const p of programs) gl.deleteProgram(p);
-    for (const a of arrays) gl.deleteVertexArray(a);
-    buffers.length = 0; programs.length = 0; arrays.length = 0;
-  };
-
-  const shader = (type: GLenum, source: string): WebGLShader => {
-    const s = gl.createShader(type);
-    if (!s) throw new WebGl2UnavailableError('shader', 'no shader could be made');
-    gl.shaderSource(s, source);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      const log = gl.getShaderInfoLog(s) ?? '';
-      gl.deleteShader(s);
-      throw new WebGl2UnavailableError('shader', log);
-    }
-    return s;
-  };
-  const program = (vertex: string, fragment: string): WebGLProgram => {
-    const p = gl.createProgram();
-    if (!p) throw new WebGl2UnavailableError('shader', 'no program could be made');
-    programs.push(p);
-    const vs = shader(gl.VERTEX_SHADER, vertex);
-    let fs: WebGLShader;
-    try { fs = shader(gl.FRAGMENT_SHADER, fragment); } catch (e) { gl.deleteShader(vs); throw e; }
-    gl.attachShader(p, vs); gl.attachShader(p, fs);
-    gl.linkProgram(p);
-    gl.detachShader(p, vs); gl.detachShader(p, fs);
-    gl.deleteShader(vs); gl.deleteShader(fs);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new WebGl2UnavailableError('shader', gl.getProgramInfoLog(p) ?? '');
-    return p;
-  };
-  const buffer = (location: number, data: Float32Array, components: number): WebGLBuffer => {
-    const b = gl.createBuffer();
-    if (!b) throw new WebGl2UnavailableError('no-context', 'no buffer could be made');
-    buffers.push(b);
-    gl.bindBuffer(gl.ARRAY_BUFFER, b);
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-    gl.enableVertexAttribArray(location);
-    gl.vertexAttribPointer(location, components, gl.FLOAT, false, 0, 0);
-    return b;
-  };
-  const vertexArray = (): WebGLVertexArrayObject => {
-    const a = gl.createVertexArray();
-    if (!a) throw new WebGl2UnavailableError('no-context', 'no vertex array could be made');
-    arrays.push(a);
-    gl.bindVertexArray(a);
-    return a;
-  };
+  const { program, buffer, vertexArray, release } = createGlKit(gl);
 
   const dots = Float32Array.from(positions);
   // `alpha` and `size` are what a dot is drawn at; `baseAlpha` is what a pick set (what the pick rule reads), `baseSize` its size by degree
@@ -268,8 +214,7 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
   };
   const upload = (b: WebGLBuffer, data: Float32Array): void => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data); };
   // a context the browser took away (a GPU reset, too many contexts) draws nothing from here on: the tab is told, and says so
-  const contextLost = (e: Event): void => { e.preventDefault(); onContextLost?.(); };
-  canvas.addEventListener?.('webglcontextlost', contextLost);
+  const unwatchContextLost = watchContextLost(canvas, () => onContextLost?.());
 
   return {
     resize(width: number, height: number, pixelRatio: number): void {
@@ -354,7 +299,8 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
     destroy(): void {
       if (destroyed) return;
       destroyed = true;
-      canvas.removeEventListener?.('webglcontextlost', contextLost);
+      // the listener goes first, and the context stays: the tab re-creates its renderer on this canvas (Q-1118 V1)
+      unwatchContextLost();
       release();
     },
   };
