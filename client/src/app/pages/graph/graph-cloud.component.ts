@@ -36,7 +36,8 @@
  * What it prevents:
  * - A blank canvas. A slow read says it is waiting and why (`GraphLoadWatch`), gives up after `WAIT_GIVE_UP_MS` with Retry, and the wait goes on
  *   until the first frame is drawn or an error shows, so a slow store or a slow first layout step is no blank stage; a refused or malformed
- *   answer is an error with Retry; no WebGL2, a lost WebGL context and an empty space are state messages, the counts still shown; a focus
+ *   answer is an error with Retry; no WebGL2 and a lost WebGL context are the shared WebGL2 unavailable state with Retry
+ *   (core/webgl2/unavailable-state.component.ts), an empty space a state message, the counts still shown; a focus
  *   record that is not in the cloud, or whose id two member spaces of a view hold, is said beside the counts and is not guessed.
  * - A camera undone by the tab: any key, drag, wheel or pinch that moves it stops a streamed layout step from fitting it back. Only the primary
  *   button picks; two pointers pinch; the hover goes when the pointer leaves; the picked and the hovered dot take the accent; Whole cloud flies
@@ -80,6 +81,7 @@ import { PluralText } from '../../core/plural-text.service';
 import { WAIT_GIVE_UP_MS } from '../../core/wait-give-up';
 import { loadFailureText } from '../../core/load-failure-text';
 import { ErrorStateComponent } from '../../shared/error-state.component';
+import { Webgl2UnavailableComponent } from '../../core/webgl2/unavailable-state.component';
 import { HelpModeService } from '../../core/help-mode.service';
 import { FocusHandoffDirective } from '../../shared/focus-handoff.directive';
 import { VIEW_BAR, VIEW_BAR_TOKENS, ViewBarSearchComponent } from '../../shared/view-bar';
@@ -131,7 +133,7 @@ let clouds = 0;
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    TranslocoPipe, ErrorStateComponent, GraphRecordPanelComponent, GraphWholePanelComponent, GraphCloudSrListComponent, FocusHandoffDirective,
+    TranslocoPipe, ErrorStateComponent, Webgl2UnavailableComponent, GraphRecordPanelComponent, GraphWholePanelComponent, GraphCloudSrListComponent, FocusHandoffDirective,
     VIEW_BAR, GraphKindPillsComponent, GraphWalkGroupComponent, GraphCutNoticeComponent, GraphEdgePanelComponent,
   ],
   // the Relations tab marks a related record the filters hide; the record panel between them carries nothing of it
@@ -209,9 +211,9 @@ let clouds = 0;
           @for (r of waitReasons(); track r.key) { <p class="loading-reason">{{ reasonText(r) }}</p> }
         </div>
       } @else if (noWebGl()) {
-        <div class="cloud-state cloud-nowebgl" role="status">{{ 'graph.cloud.noWebGl' | transloco }}</div>
+        <div class="cloud-state cloud-nowebgl"><app-webgl2-unavailable reason="noContext" [message]="'graph.cloud.noWebGl' | transloco" (retry)="load()" /></div>
       } @else if (contextLost()) {
-        <div class="cloud-state"><app-error-state [message]="'graph.cloud.contextLost' | transloco" (retry)="load()" /></div>
+        <div class="cloud-state"><app-webgl2-unavailable reason="lost" [message]="'graph.cloud.contextLost' | transloco" (retry)="load()" /></div>
       } @else if (emptyCloud()) {
         <div class="cloud-state cloud-empty" role="status">{{ 'graph.cloud.empty' | transloco }}</div>
       }
