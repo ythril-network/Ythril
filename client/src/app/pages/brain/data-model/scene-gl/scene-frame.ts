@@ -27,7 +27,7 @@ const FOCUS_CASE_PX = 1;
 /**
  * The bands outside the front face, CSS px from its edge: each state its own offset, so none hides another (V2). Box hover and a line end
  * share the inner place, as one pointer target never makes a box both; the focus ring is outermost and always drawn, in the accent over a casing
- * in the page's background colour (`focusCase`, drawn first) so it reads against a light ground as well as a dark one (D5-5).
+ * in the page's background colour (`focusCase`, drawn in the last batch, with the ring over it) so it reads against a light ground as well as a dark one (D5-5).
  */
 export const BOX_BANDS = {
   hover: { offset: INNER_BAND_AT, width: MARK_SELF_PX }, joined: { offset: INNER_BAND_AT, width: MARK_JOINED_PX }, end: { offset: END_BAND_AT, width: HEAVY_BAND_PX },
