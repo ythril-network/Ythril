@@ -69,7 +69,7 @@ const ROLES: readonly (readonly [role: string, token: string])[] = [
 /** What a colour is when neither the token nor the system colour resolves (a page with no styles): light text on a dark ground. */
 const UNRESOLVED_TEXT: Colour4 = [0.6, 0.6, 0.6, 1], UNRESOLVED_GROUND: Colour4 = [0, 0, 0, 1];
 /** The focus ring's casing colour: the background's red, green and blue at the lit lines' casing opacity, written per focused box (D5-5). */
-const focusCase: Colour4 = [0, 0, 0, LIT_CASE_OPACITY];
+const focusCase: [number, number, number, number] = [0, 0, 0, LIT_CASE_OPACITY];
 /** A custom property no page defines: `var(<it>, Highlight)` resolves to the system colour through readTokenColours's own probe. */
 const SYSTEM_VIA = '--ythril-scene-system-colour';
 const systemVia = (token: string): string => `${SYSTEM_VIA}, ${systemColourOf(token)}`;
