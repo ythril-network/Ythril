@@ -33,7 +33,10 @@ vec4 clipOf(vec2 scr, float depth, float bias) {
 /** A number as GLSL source, exactly: JavaScript's own shortest text for it, with a point where it has none (a bare `1` is an int in GLSL). */
 const glsl = (n: number): string => { const text = String(n); return /[.e]/.test(text) ? text : `${text}.0`; };
 
-const SD_ROUND = `float sdRound(vec2 p, vec2 hs, float r) { vec2 q = abs(p) - hs + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }`;
+/** How many edge widths ({@link LINE_EDGE_PX}) a line's quad reaches past its drawn half width, so the edge smoothing is never cut at the quad's side. */
+const QUAD_PAD_EDGES = 2;
+
+const SD_ROUND =`float sdRound(vec2 p, vec2 hs, float r) { vec2 q = abs(p) - hs + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }`;
 
 /**
  * A box quad: its four drawn corners (x, y, depth at local (0,0), (1,0), (0,1), (1,1), the screen pick's order), its size in its own units,
@@ -111,7 +114,7 @@ void main() {
   vec2 dd = iB.xy - iA.xy; float len = length(dd);
   vec2 dir = len > ${glsl(NO_LENGTH)} ? dd / len : vec2(1.0, 0.0), nrm = vec2(-dir.y, dir.x);
   float t = aCorner.x, side = aCorner.y;
-  float w = iWidth.x + iWidth.y, drawn = max(w, ${glsl(MIN_DRAWN_LINE_PX)}), hw = drawn * 0.5 + 1.0;
+  float w = iWidth.x + iWidth.y, drawn = max(w, ${glsl(MIN_DRAWN_LINE_PX)}), hw = drawn * 0.5 + ${glsl(LINE_EDGE_PX * QUAD_PAD_EDGES)};
   vec2 scr = mix(iA.xy, iB.xy, t) + dir * (t * 2.0 - 1.0) * ${glsl(LINE_CAP_PX)} + nrm * side * hw;
   vec4 clip = clipOf(scr, mix(iA.z, iB.z, t), 0.0);
   gl_Position = clip;

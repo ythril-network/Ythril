@@ -83,8 +83,8 @@ export function ringEdgesOutside(button, overlay, ring = FOCUS_RING_REACH_PX) {
  * closed (the way `focusItem` and the arrow keys focus): the browser scrolls the item inside the closed 1 px box, the overlay opens, and the list
  * scrolls the item into it. The button's box must lie inside the overlay's box inset by the ring (Q-1118 review 5, G-2: a scroll-margin on the li is a
  * no-op, since focus scrolls the button, so only a browser shows where the ring ends up; D7-2: the last item is the one a stale scroll position puts off
- * the overlay's top). The overlay's box here is its padding box (R6-1: its 1 px border is outside the scrollport that clips a ring), and the longest item's
- * words must show whole, their "+K more" included (lens H-2). Throws when they do not, so the scene answers "cannot answer" with the edges in its reason.
+ * the overlay's top). The overlay's box here is its padding box (R6-1: its 1 px border is outside the scrollport that clips a ring), and the words of the item
+ * with the most ends must show whole, their "+K more" included (lens H-2; I-1: said in the output when no item has a cue). Throws when they do not, so the scene answers "cannot answer" with the edges in its reason.
  */
 async function focusedItemKeepsItsRing(page) {
   for (const which of ['longest', 'last']) {
@@ -101,21 +101,26 @@ async function focusedItemKeepsItsRing(page) {
       const box = (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };
       // the overlay's scrollport is its padding box, inside its border: that is the edge a ring is clipped at (R6-1)
       const paddingBox = (el) => { const r = el.getBoundingClientRect(); return { x: r.x + el.clientLeft, y: r.y + el.clientTop, width: el.clientWidth, height: el.clientHeight }; };
-      const words = target.querySelector('.dl-words');
+      // an item has a "+K more" cue when it has more ends than the list shows: the page then hides the shown words from a screen reader (aria-hidden) and
+      // gives it a copy of all of them. The item with the most text of those has the most ends; the longest item overall may have none (lens I-1)
+      const cued = buttons.filter((b) => b.querySelector('.dl-words[aria-hidden="true"]'));
+      const cueItem = cued.length ? cued.reduce((a, b) => ((b.textContent ?? '').length > (a.textContent ?? '').length ? b : a)) : null;
+      const cueWords = cueItem?.querySelector('.dl-words[aria-hidden="true"]');
       return {
         name: (target.textContent ?? '').trim().slice(0, 80),
         button: box(target),
         overlay: paddingBox(target.closest('ul')),
-        words: words ? { scrollHeight: words.scrollHeight, clientHeight: words.clientHeight } : null,
+        cue: cueItem && cueWords ? { name: (cueItem.textContent ?? '').trim().slice(0, 80), scrollHeight: cueWords.scrollHeight, clientHeight: cueWords.clientHeight } : null,
       };
     }, which);
     if (!measured) throw new Error('the unavailable Data model state lists no item to focus');
     const outside = ringEdgesOutside(measured.button, measured.overlay);
     if (outside.length) throw new Error(`the ${which} list item, focused by a script while the overlay was closed, has its ring outside the overlay at its ${outside.join(', ')} edge: the button's box ${JSON.stringify(measured.button)} against the overlay's padding box ${JSON.stringify(measured.overlay)}, inset by the ${FOCUS_RING_REACH_PX} px ring`);
     if (which !== 'longest') continue;
-    // the item with the most relationships ends its words with "+K more": the words must show whole, or the cue is cut with what follows it (lens H-2)
-    if (!measured.words) throw new Error(`the longest list item "${measured.name}" has no .dl-words, so its "+K more" cannot be measured`);
-    if (measured.words.scrollHeight > measured.words.clientHeight) throw new Error(`the longest list item "${measured.name}" does not show its whole words, "+K more" included: they are ${measured.words.scrollHeight} px tall in a ${measured.words.clientHeight} px box`);
+    // the item with the most ends ends its words with "+K more": the words must show whole, or the cue is cut with what follows it (lens H-2). The cue is
+    // measured on an item that has one, and the check says so when none does, never passing as if it had measured (lens I-1)
+    if (!measured.cue) { process.stderr.write('the unavailable Data model state: no list item has a "+K more" cue (none has more ends than the list shows), so the cue was not measured\n'); continue; }
+    if (measured.cue.scrollHeight > measured.cue.clientHeight) throw new Error(`the list item "${measured.cue.name}" with the most ends does not show its whole words, "+K more" included: they are ${measured.cue.scrollHeight} px tall in a ${measured.cue.clientHeight} px box`);
   }
 }
 

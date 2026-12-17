@@ -326,6 +326,10 @@ export function offPolyline([x, y], pts) {
  * 1.5 px of the polyline alone was named the longer line when the longer line came later in the hook: one line then owned the pieces of two, and
  * its last piece, another line's, ended 168 px from its box. Two runs that both span one line (a line drawn once, and two lines that meet end to
  * end on its path) are not told apart by any geometry, so neither is named: a line never takes two runs.
+ *
+ * What it also prevents (Q-1118 review 7, R7-1): the hover frame draws each line joined to the hovered box twice in one draw, its casing and then
+ * the lit line, with the same ends. Both runs spanned one line, so neither was named, and the hover crossing row skipped every point where such a
+ * line lay on top: a box wrongly hovered there was never counted. Runs of one line with identical pieces, in one draw, are one claim: the last.
  */
 export function nameLineRuns(segments, hookLines) {
   const names = new Array(segments.length).fill(null), JOIN = 0.75, HOLD = 1.5, runs = [];
@@ -344,9 +348,18 @@ export function nameLineRuns(segments, hookLines) {
     runs.push({ s, e, line: best });
     s = e;
   }
-  const claims = new Map();
-  for (const r of runs) if (r.line !== null) claims.set(r.line, (claims.get(r.line) ?? 0) + 1);
-  for (const r of runs) if (r.line !== null && claims.get(r.line) === 1) for (let i = r.s; i < r.e; i++) names[i] = r.line;
+  // a lit line is drawn twice in one draw, its casing and then itself, from the same ends (painter.ts fillLines): the later run of such a pair is
+  // the one drawn on top, the lit line, and it alone is that line's claim (the casing run stays unnamed, as a run no line spans)
+  const sameEnds = (a, b) => a.e - a.s === b.e - b.s && segments.slice(a.s, a.e).every((g, k) => {
+    const h = segments[b.s + k];
+    return g.draw === h.draw && g.ax === h.ax && g.ay === h.ay && g.bx === h.bx && g.by === h.by;
+  });
+  const byLine = new Map();
+  for (const r of runs) if (r.line !== null) (byLine.get(r.line) ?? byLine.set(r.line, []).get(r.line)).push(r);
+  for (const claimants of byLine.values()) {
+    const top = claimants[claimants.length - 1];
+    if (claimants.length === 1 || claimants.every((r) => sameEnds(r, top))) for (let i = top.s; i < top.e; i++) names[i] = top.line;
+  }
   return names;
 }
 
