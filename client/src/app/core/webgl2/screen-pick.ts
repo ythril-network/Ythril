@@ -15,6 +15,10 @@
  *   same order;
  * - when a line wins, the lines tied with it within the depth epsilon, winner first, in `out.ties` (one entry per owner).
  *
+ * A frame whose segments carry a `layer` is picked as it is drawn (Q-1118 drive V2): the painter draws the faces, then the lines over them, a
+ * line hidden only by a face that writes depth (`quads.solid`); of the lines it draws the later layer and the later segment last. So the pick
+ * answers the line drawn last at the pointer, else the nearest box, else (as above) the line in reach; the tied lines come back drawn-last first.
+ *
  * What it prevents (the defects the owner saw in the mockup rounds):
  * - a line behind a box taking the pick from the box: a box counts by every quad it draws, not by its front rectangle alone (round 5);
  * - a line taking the pick beyond what is drawn: the band is the drawn width, and the 10 px reach applies only where nothing is drawn, and only
@@ -60,6 +64,8 @@ export interface PickQuads {
   corners: Float32Array;
   opacity: Float32Array;
   shape?: Float32Array;
+  /** 1 for a quad that writes depth, so a line behind it is hidden; 0 for a face drawn under the lines. Absent: every quad hides what is behind it. */
+  solid?: Uint8Array;
 }
 
 /** The drawn line segments of a frame: `ends` holds ax, ay, adepth, bx, by, bdepth per segment; `width` the rest width in CSS px. */
@@ -69,6 +75,11 @@ export interface PickSegments {
   ends: Float32Array;
   width: Float32Array;
   selected: Uint8Array;
+  /**
+   * The layer each segment is drawn in, the segments of a layer in the frame's order, the layers in order: the frame is drawn as it is listed.
+   * Given, the pick answers the line drawn last where lines overlap and the line over a face that writes no depth; absent, the nearest by depth.
+   */
+  layer?: Uint8Array;
 }
 
 /** The caller's out-buffer: what was picked, and the owners of the lines tied with a line pick, winner first. */
@@ -167,10 +178,20 @@ function segmentDepth(s: PickSegments, i: number, x: number, y: number, reach: n
   return e[o + 2] + t * (e[o + 5] - e[o + 2]);
 }
 
-/** The depth of the nearest item drawn at (x, y), or Infinity where nothing is drawn. */
-function topDepth(q: PickQuads, s: PickSegments, x: number, y: number): number {
+/** The depth of the nearest quad drawn at (x, y), or Infinity; with `solidOnly`, of the nearest that writes depth (a face drawn under the lines hides nothing). */
+function quadsTop(q: PickQuads, x: number, y: number, solidOnly: boolean): number {
   let top = Infinity;
-  for (let i = 0; i < q.count; i++) { const d = quadDepth(q, i, x, y); if (d < top) top = d; }
+  for (let i = 0; i < q.count; i++) {
+    if (solidOnly && q.solid !== undefined && q.solid[i] === 0) continue;
+    const d = quadDepth(q, i, x, y);
+    if (d < top) top = d;
+  }
+  return top;
+}
+
+/** The depth of the nearest item drawn at (x, y), or Infinity where nothing is drawn. */
+function topDepth(q: PickQuads, s: PickSegments, x: number, y: number, solidOnly: boolean): number {
+  let top = quadsTop(q, x, y, solidOnly);
   for (let i = 0; i < s.count; i++) { const d = segmentDepth(s, i, x, y, -1); if (d < top) top = d; }
   return top;
 }
@@ -204,43 +225,48 @@ function before(out: PickOut, bestDistance: number, kind: number, id: number, d:
 
 /** The one item at (x, y), CSS px from the top left, by the rules in the module docblock; written into `out` and `out` answered. */
 export function pickScreen(quads: PickQuads, segments: PickSegments, x: number, y: number, out: PickOut): PickOut {
-  const eps = PICK_DEPTH_EPS;
+  const eps = PICK_DEPTH_EPS, layer = segments.layer;
   out.kind = PICK_NONE; out.id = -1; out.tieCount = 0;
   let bestDistance = Infinity;
-  const top = topDepth(quads, segments, x, y);
-  if (top < Infinity) {
-    const limit = top + eps;
-    // boxes: the nearer wins, and at one depth the box drawn last (the highest index: the frame is far to near and the painter draws in its
-    // order, so it covers the earlier ones); a box's own deeper quad never counts against it
-    let boxDepth = Infinity;
-    for (let i = 0; i < quads.count; i++) {
-      const depth = quadDepth(quads, i, x, y);
-      if (!(depth <= limit)) continue;
-      const id = quads.owner[i];
-      if (out.kind === PICK_BOX && id === out.id) { if (depth < boxDepth) boxDepth = depth; continue; }
-      const wins = out.kind !== PICK_BOX || depth < boxDepth - BOX_DEPTH_TIE || (depth <= boxDepth + BOX_DEPTH_TIE && id > out.id);
-      if (wins) { out.kind = PICK_BOX; out.id = id; bestDistance = 0; boxDepth = depth; }
-    }
+  if (layer) {
+    // a frame drawn as it is listed: a line not hidden by a solid face is drawn over every face, and of the lines the one drawn last is on top (a
+    // later layer, then a later segment); the others tie behind it, drawn-last first (the tie key is the draw order, negated)
+    const limit = quadsTop(quads, x, y, true) + eps;
+    let last = -1;
     for (let i = 0; i < segments.count; i++) {
       if (!(segmentDepth(segments, i, x, y, -1) <= limit)) continue;
-      const id = segments.owner[i], d = lastDistance;
-      addTie(out, id, d);
-      if (before(out, bestDistance, PICK_LINE, id, d)) { out.kind = PICK_LINE; out.id = id; bestDistance = d; }
+      addTie(out, segments.owner[i], -(layer[i] * (segments.count + 1) + i));
+      if (last < 0 || layer[i] >= layer[last]) last = i;
     }
-    if (out.kind !== PICK_LINE) out.tieCount = 0;
-    return out;
+    if (last >= 0) { out.kind = PICK_LINE; out.id = segments.owner[last]; return out; }
+    pickBox(quads, x, y, Infinity, out);
+    if (out.kind === PICK_BOX) return out;
+  } else {
+    const top = topDepth(quads, segments, x, y, false);
+    if (top < Infinity) {
+      const limit = top + eps;
+      if (pickBox(quads, x, y, limit, out)) bestDistance = 0;
+      for (let i = 0; i < segments.count; i++) {
+        if (!(segmentDepth(segments, i, x, y, -1) <= limit)) continue;
+        const id = segments.owner[i], d = lastDistance;
+        addTie(out, id, d);
+        if (before(out, bestDistance, PICK_LINE, id, d)) { out.kind = PICK_LINE; out.id = id; bestDistance = d; }
+      }
+      if (out.kind !== PICK_LINE) out.tieCount = 0;
+      return out;
+    }
   }
   // nothing drawn at the pointer: the lines within reach, each where it is nearest the pointer and on top there
-  const reach = LINE_REACH_PX;
+  const reach = LINE_REACH_PX, drawn = layer !== undefined;
   let nearest = Infinity;
   for (let i = 0; i < segments.count; i++) {
-    const d = reachedDepth(quads, segments, i, x, y, reach);
+    const d = reachedDepth(quads, segments, i, x, y, reach, drawn);
     if (d < nearest) nearest = d;
   }
   if (!(nearest < Infinity)) return out;
   const limit = nearest + eps;
   for (let i = 0; i < segments.count; i++) {
-    if (!(reachedDepth(quads, segments, i, x, y, reach) <= limit)) continue;
+    if (!(reachedDepth(quads, segments, i, x, y, reach, drawn) <= limit)) continue;
     const id = segments.owner[i], d = lastDistance;
     addTie(out, id, d);
     if (before(out, bestDistance, PICK_LINE, id, d)) { out.kind = PICK_LINE; out.id = id; bestDistance = d; }
@@ -248,12 +274,30 @@ export function pickScreen(quads: PickQuads, segments: PickSegments, x: number, 
   return out;
 }
 
+/**
+ * The box drawn at (x, y) within `limit` of depth, written into `out`; true when there is one. The nearer wins, and at one depth the box drawn
+ * last (the highest index: the frame is far to near and the painter draws in its order, so it covers the earlier ones); a box's own deeper quad
+ * never counts against it.
+ */
+function pickBox(quads: PickQuads, x: number, y: number, limit: number, out: PickOut): boolean {
+  let boxDepth = Infinity;
+  for (let i = 0; i < quads.count; i++) {
+    const depth = quadDepth(quads, i, x, y);
+    if (!(depth <= limit)) continue;
+    const id = quads.owner[i];
+    if (out.kind === PICK_BOX && id === out.id) { if (depth < boxDepth) boxDepth = depth; continue; }
+    const wins = out.kind !== PICK_BOX || depth < boxDepth - BOX_DEPTH_TIE || (depth <= boxDepth + BOX_DEPTH_TIE && id > out.id);
+    if (wins) { out.kind = PICK_BOX; out.id = id; boxDepth = depth; }
+  }
+  return out.kind === PICK_BOX;
+}
+
 /** The depth of segment i at its point nearest (x, y) when that point is within `reach` and the segment is on top there; else NaN. */
-function reachedDepth(q: PickQuads, s: PickSegments, i: number, x: number, y: number, reach: number): number {
+function reachedDepth(q: PickQuads, s: PickSegments, i: number, x: number, y: number, reach: number, solidOnly: boolean): number {
   const depth = segmentDepth(s, i, x, y, reach);
   if (depth !== depth) return Number.NaN;
   const distance = lastDistance, px = lastX, py = lastY;
-  const top = topDepth(q, s, px, py);
+  const top = topDepth(q, s, px, py, solidOnly);
   lastDistance = distance;
   return depth <= top + PICK_DEPTH_EPS ? depth : Number.NaN;
 }

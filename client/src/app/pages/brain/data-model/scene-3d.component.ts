@@ -173,7 +173,7 @@ const NO_FACE = { x: 0, y: 0, w: 0, h: 0 };
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [SCENE_3D_STYLES],
   template: `
-    <div class="scene" #scene tabindex="0" role="group" [attr.aria-label]="'brain.dataModel.sceneKeys' | transloco" [class.on-target]="onTarget()"
+    <div class="scene" #scene tabindex="-1" role="group" [attr.aria-label]="'brain.dataModel.sceneKeys' | transloco" [class.on-target]="onTarget()"
          (pointerdown)="onDown($event)" (pointermove)="onMove($event)" (pointerup)="onUp($event)" (pointercancel)="onCancel()"
          (wheel)="onWheel($event)" (scroll)="keepStill()" (contextmenu)="$event.preventDefault()">
       <!-- the picture's own name: on an element of its own, because an image role makes everything inside it presentational -->
@@ -371,6 +371,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
 
   protected readonly drawn = computed(() => drawScene(this.shown(), this.positions(), this.cam(), this.size()));
   protected readonly lineDraws = computed(() => this.buildLines());
+  /** The lines far to near, the order the painter draws them in, so of two that cross the nearer is on top (V2); the pick reads the same order. */
+  private readonly linesFarToNear = computed(() => [...this.lineDraws()].sort((p, q) => p.z1 + p.z2 - (q.z1 + q.z2)));
   protected readonly shelf = computed(() => this.shown().shelf);
 
   private readonly noMotion = prefersNoMotion();
@@ -378,8 +380,9 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private boxMove: BoxMove | null = null;
   /** The frame loop: asked for with `kick`, run at the next animation frame, once however often it is asked. */
   private readonly framePump = oncePerFrame(() => this.frame());
-  /** The device pixel ratio the painter's canvas was last sized for. */
+  /** The device pixel ratio and the size the painter's canvas was last sized for. */
   private paintedRatio = 0;
+  private paintedSize: Viewport = UNMEASURED;
   /** The press being dragged: where the pointer was last, how far it has travelled, and the moves not yet applied to the camera (one update per frame). */
   private drag: { x: number; y: number; moved: number; button: number; pan: boolean; dx: number; dy: number } | null = null;
   private readonly dragFrame = oncePerFrame(() => this.applyDrag());
@@ -517,7 +520,12 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const el = this.sceneEl().nativeElement, width = el.clientWidth, height = el.clientHeight;
     const next = width >= MIN_SIDE && height >= MIN_SIDE ? { width, height } : UNMEASURED;
     const now = this.size();
-    if (next.width === now.width && next.height === now.height) return;
+    if (next.width === now.width && next.height === now.height) {
+      // the size the tab expected when it opened a panel (`expectWidthChange`) is the size the layout gave: the canvas, last sized for the width
+      // before the panel, is sized now, and drawn again (V1: the picture was stretched to the new element, and the pick disagreed with it)
+      if (this.painter && (this.paintedSize.width !== now.width || this.paintedSize.height !== now.height)) { this.sizePainter(); this.kick(); }
+      return;
+    }
     // a box the reader could see that the new size pushes out of the view (the help's fold of the scene to its minimum height): read before the size changes
     const pushedOut = this.applied === null && this.drawn().boxes.some((b) => this.within(b, now) && !this.within(b, next));
     this.size.set(next);
@@ -930,6 +938,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const ratio = this.ratio();
     this.painter?.resize(this.size(), ratio);
     this.paintedRatio = ratio;
+    this.paintedSize = this.size();
   }
 
   /** What is drawn at a point of the canvas: the one item nearest the viewer (the screen pick over the frame as it stands now). */
@@ -1338,7 +1347,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
       const slot = atlas && env && content && r.op >= INVISIBLE_OPACITY && this.inView(r.b, size) ? atlas.face(content, { ...env, rasterStep: this.rasterStep(r.b) }) : null;
       this.boxIndex.set(n.id, w.box(f, r.b, n.id, r.state, kindIndexOfKey(n.kindKey), r.op, slot));
     }
-    for (const v of this.lineDraws()) {
+    for (const v of this.linesFarToNear()) {
       if (v.hidden || !v.pts) continue;
       const i = f.line(v.line.key, this.lineState(v.line, now), kindIndexOfKey(v.line.link));
       if (v.from && v.k < 1) this.writePath(f, i, v.from, v.op * (1 - v.k));

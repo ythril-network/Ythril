@@ -30,6 +30,14 @@ export const BOX_SEL = 1, BOX_END = 2, BOX_HIT = 4, BOX_HIT_CURRENT = 8, BOX_FOC
   BOX_KIND = 256;
 /** Line states: the frame's `lines.state` bits. SEL: joined to the selected box, or the selected line. LIT: joined to the hovered box. */
 export const LINE_SEL = 1, LINE_HOVER = 2, LINE_LIT = 4, LINE_PULSE = 8;
+/**
+ * The layer a line is drawn in: a resting line 0, the hovered line 1 over it, a line joined to the hovered box 2 over both. The painter draws the
+ * layers in this order and the segments of one layer in the frame's order, and the pick answers the last one drawn where lines overlap (V2): one
+ * rule, read by both.
+ */
+export const lineLayer = (state: number): number => (state & LINE_HOVER ? 1 : state & LINE_LIT ? 2 : 0);
+/** A face writes depth, so a line behind it is hidden, where it is at least this opaque (its fill's alpha times its opacity); a fainter face is drawn under the lines. */
+export const DEPTH_ALPHA = 0.5;
 /** A box quad's part, as the scene writes it: a side face, the face plane with its atlas text, the front glass, the self-join ring. */
 export const FACE_SIDE = 0, FACE_PLANE = 1, FACE_FRONT = 2, FACE_SELF = 3;
 
@@ -119,9 +127,10 @@ const growI32 = (a: Int32Array, need: number): Int32Array => grown(a, need, (n) 
 const growU8 = (a: Uint8Array, need: number): Uint8Array => grown(a, need, (n) => new Uint8Array(n));
 const growU16 = (a: Uint16Array, need: number): Uint16Array => grown(a, need, (n) => new Uint16Array(n));
 
-/** The box quads: the screen pick's (owner = box index, 12 corner numbers, rest opacity, size and radius) plus their part, fill and atlas slot. */
+/** The box quads: the screen pick's (owner = box index, 12 corner numbers, rest opacity, size and radius, solid) plus their part, fill and atlas slot. */
 export interface FrameQuads extends PickQuads {
   shape: Float32Array;
+  solid: Uint8Array;
   part: Uint8Array;
   fill: Float32Array;
   uv: Float32Array;
@@ -137,8 +146,8 @@ export interface FrameBoxes {
   first: Int32Array;
   end: Int32Array;
 }
-/** The line segments: the screen pick's (owner = line index, ends, rest width, selected) plus the opacity each is drawn at. */
-export interface FrameSegments extends PickSegments { opacity: Float32Array }
+/** The line segments: the screen pick's (owner = line index, ends, rest width, selected, layer) plus the opacity each is drawn at. */
+export interface FrameSegments extends PickSegments { layer: Uint8Array; opacity: Float32Array }
 export interface FrameLines { count: number; state: Uint8Array; kind: Uint8Array }
 export interface FrameCounts { count: number; line: Int32Array; at: Float32Array; value: Float32Array; scale: Float32Array; opacity: Float32Array }
 export interface FrameDots { count: number; at: Float32Array; radius: Float32Array }
@@ -189,8 +198,8 @@ export const START = 64;
 
 /** An empty frame whose arrays grow as it is written and are kept between frames. */
 export function createSceneFrame(): SceneFrame {
-  const quads: FrameQuads = { count: 0, owner: new Int32Array(START), corners: new Float32Array(START * 12), opacity: new Float32Array(START), shape: new Float32Array(START * 3), part: new Uint8Array(START), fill: new Float32Array(START * 4), uv: new Float32Array(START * 4), page: new Uint8Array(START) };
-  const segments: FrameSegments = { count: 0, owner: new Int32Array(START), ends: new Float32Array(START * 6), width: new Float32Array(START), selected: new Uint8Array(START), opacity: new Float32Array(START) };
+  const quads: FrameQuads = { count: 0, owner: new Int32Array(START), corners: new Float32Array(START * 12), opacity: new Float32Array(START), shape: new Float32Array(START * 3), solid: new Uint8Array(START), part: new Uint8Array(START), fill: new Float32Array(START * 4), uv: new Float32Array(START * 4), page: new Uint8Array(START) };
+  const segments: FrameSegments = { count: 0, owner: new Int32Array(START), ends: new Float32Array(START * 6), width: new Float32Array(START), selected: new Uint8Array(START), layer: new Uint8Array(START), opacity: new Float32Array(START) };
   const boxes: FrameBoxes = { count: 0, state: new Uint16Array(START), kind: new Uint8Array(START), front: new Float32Array(START * 12), size: new Float32Array(START * 3), first: new Int32Array(START), end: new Int32Array(START) };
   const lines: FrameLines = { count: 0, state: new Uint8Array(START), kind: new Uint8Array(START) };
   const counts: FrameCounts = { count: 0, line: new Int32Array(START), at: new Float32Array(START * 3), value: new Float32Array(START), scale: new Float32Array(START), opacity: new Float32Array(START) };
@@ -218,7 +227,7 @@ export function createSceneFrame(): SceneFrame {
       if (b < 0) throw new Error('a quad was written before its box');
       const i = quads.count++, n = quads.count;
       quads.owner = growI32(quads.owner, n); quads.corners = growF32(quads.corners, n * 12); quads.opacity = growF32(quads.opacity, n);
-      quads.shape = growF32(quads.shape, n * 3); quads.part = growU8(quads.part, n); quads.fill = growF32(quads.fill, n * 4);
+      quads.shape = growF32(quads.shape, n * 3); quads.solid = growU8(quads.solid, n); quads.part = growU8(quads.part, n); quads.fill = growF32(quads.fill, n * 4);
       quads.uv = growF32(quads.uv, n * 4); quads.page = growU8(quads.page, n);
       quads.owner[i] = b;
       for (let k = 0; k < 12; k++) quads.corners[i * 12 + k] = corners[at + k] ?? 0;
@@ -228,6 +237,8 @@ export function createSceneFrame(): SceneFrame {
       for (let k = 0; k < 4; k++) quads.fill[i * 4 + k] = fill[k] ?? 0;
       quads.uv[i * 4] = slot?.u0 ?? 0; quads.uv[i * 4 + 1] = slot?.v0 ?? 0; quads.uv[i * 4 + 2] = slot?.u1 ?? 0; quads.uv[i * 4 + 3] = slot?.v1 ?? 0;
       quads.page[i] = slot?.page ?? 0;
+      // the painter's depth pass and the screen pick read this one flag, so what hides a line in the picture hides it for the pointer
+      quads.solid[i] = opacity * (fill[3] ?? 0) >= DEPTH_ALPHA ? 1 : 0;
       boxes.end[b] = n;
     },
     line(key, state, kind) {
@@ -240,8 +251,9 @@ export function createSceneFrame(): SceneFrame {
     segment(line, ax, ay, ad, bx, by, bd, restPx, opacity) {
       const i = segments.count++, n = segments.count;
       segments.owner = growI32(segments.owner, n); segments.ends = growF32(segments.ends, n * 6); segments.width = growF32(segments.width, n);
-      segments.selected = growU8(segments.selected, n); segments.opacity = growF32(segments.opacity, n);
+      segments.selected = growU8(segments.selected, n); segments.layer = growU8(segments.layer, n); segments.opacity = growF32(segments.opacity, n);
       segments.owner[i] = line;
+      segments.layer[i] = lineLayer(lines.state[line] ?? 0);
       const e = segments.ends, o = i * 6;
       e[o] = ax; e[o + 1] = ay; e[o + 2] = ad; e[o + 3] = bx; e[o + 4] = by; e[o + 5] = bd;
       segments.width[i] = restPx;
