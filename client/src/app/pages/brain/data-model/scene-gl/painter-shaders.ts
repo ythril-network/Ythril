@@ -2,13 +2,13 @@
  * The Data model scene painter's shaders (Q-1118, D2 as amended by V2; the green-lit mockup's QUAD, LINE, LABEL and DOT programs, ported to the
  * painter's screen-space frame). Every position arrives in CSS px on the scene with its view depth (the distance from the viewer, as the screen
  * pick measures it), so the picture and the pick read the same numbers. `w` is depth over the camera distance: the clip position is divided by
- * it, so a texture and a band are interpolated with perspective, and the depth test orders what overlaps.
+ * it, so a texture is interpolated with perspective (a line's band across it is screen-linear, see LINE_VERTEX), and the depth test orders what overlaps.
  *
  * Attribute locations are fixed in the source (`layout(location = n)`), and the painter binds its buffers to the same numbers ({@link QUAD_ATTR},
  * {@link LINE_ATTR}, {@link COUNT_ATTR}, {@link DOT_ATTR}), so no attribute is looked up by name.
  */
 
-import { LINE_CAP_PX } from '../../../../core/webgl2/screen-pick';
+import { LINE_ALPHA_FLOOR, LINE_CAP_PX, LINE_EDGE_PX, NO_LENGTH } from '../../../../core/webgl2/screen-pick';
 
 /** Quad modes: a flat face (side), the face plane with its atlas text, the front glass (sheen and the state's border), a band outside the face. */
 export const QUAD_FLAT = 0, QUAD_PLANE = 1, QUAD_FRONT = 2, QUAD_RING = 3;
@@ -29,6 +29,9 @@ vec4 clipOf(vec2 scr, float depth, float bias) {
   vec2 ndc = vec2(scr.x / uView.x * 2.0 - 1.0, 1.0 - scr.y / uView.y * 2.0);
   return vec4(ndc * w, (clamp(depth * uDepthScale * 2.0 - 1.0, -0.999, 0.999) - bias) * w, w);
 }`;
+
+/** A number as GLSL source, exactly: JavaScript's own shortest text for it, with a point where it has none (a bare `1` is an int in GLSL). */
+const glsl = (n: number): string => { const text = String(n); return /[.e]/.test(text) ? text : `${text}.0`; };
 
 const SD_ROUND = `float sdRound(vec2 p, vec2 hs, float r) { vec2 q = abs(p) - hs + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }`;
 
@@ -106,19 +109,21 @@ ${PROJECT}
 out vec4 vCol; out float vSide; out float vHalf; out float vCov;
 void main() {
   vec2 dd = iB.xy - iA.xy; float len = length(dd);
-  vec2 dir = len > 1e-4 ? dd / len : vec2(1.0, 0.0), nrm = vec2(-dir.y, dir.x);
+  vec2 dir = len > ${glsl(NO_LENGTH)} ? dd / len : vec2(1.0, 0.0), nrm = vec2(-dir.y, dir.x);
   float t = aCorner.x, side = aCorner.y;
   float w = iWidth.x + iWidth.y, drawn = max(w, 1.0), hw = drawn * 0.5 + 1.0;
-  vec2 scr = mix(iA.xy, iB.xy, t) + dir * (t * 2.0 - 1.0) * ${LINE_CAP_PX.toFixed(2)} + nrm * side * hw;
-  gl_Position = clipOf(scr, mix(iA.z, iB.z, t), 0.0);
-  vCol = iCol; vSide = side * hw; vHalf = drawn * 0.5; vCov = min(w, 1.0);
+  vec2 scr = mix(iA.xy, iB.xy, t) + dir * (t * 2.0 - 1.0) * ${glsl(LINE_CAP_PX)} + nrm * side * hw;
+  vec4 clip = clipOf(scr, mix(iA.z, iB.z, t), 0.0);
+  gl_Position = clip;
+  // GLSL ES 3.00 cannot interpolate in screen space: the side is written times the clip w and read times gl_FragCoord.w (1 / w, linear on the screen), which cancels the perspective, so the band is where the pick measures it
+  vCol = iCol; vSide = side * hw * clip.w; vHalf = drawn * 0.5; vCov = min(w, 1.0);
 }`;
 
 export const LINE_FRAGMENT = `#version 300 es
 precision highp float;
 in vec4 vCol; in float vSide; in float vHalf; in float vCov;
 out vec4 o;
-void main() { float a = clamp(vHalf + 0.5 - abs(vSide), 0.0, 1.0) * vCov * vCol.a; if (a < 0.003) discard; o = vec4(vCol.rgb, a); }`;
+void main() { float a = clamp(vHalf + ${glsl(LINE_EDGE_PX)} - abs(vSide * gl_FragCoord.w), 0.0, 1.0) * vCov * vCol.a; if (a < ${glsl(LINE_ALPHA_FLOOR)}) discard; o = vec4(vCol.rgb, a); }`;
 
 /** A line's count: its digits from the digit strip on a rounded plate in the background colour, `iValue` = (count, digits, scale, opacity). */
 export const COUNT_VERTEX = `#version 300 es
