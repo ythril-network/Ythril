@@ -19,6 +19,7 @@ import { MOTION_REFUSAL, pickOnTop, picksHold, pencilsHold, requireReducedMotion
 import { Unmeasured, reuseOf } from '../_shared/bench-browser.mjs';
 import * as px from './_data-model-bench-pixels.mjs';
 import { enclosingBlockFrom } from './_structural-window.mjs';
+import { readTrackedSources } from './_sources.mjs';
 
 describe('the data model bench rows can fail', () => {
   it('a pick is timed only when the page prefers reduced motion, and the refusal is a measurement not taken (exit 2)', () => {
@@ -525,5 +526,70 @@ describe('the data model bench reads the canvas focus band and the text on the f
     const lit = src.search(/await litColours\(page/);
     assert.ok(lit >= 0, 'the bench never reads the lit colours of a page');
     assert.match(enclosingBlockFrom(src, lit, 'the block the lit colours are read in'), /focusBand\(page/, 'the focus band probe does not run on the page that keeps the drawing buffer');
+  });
+});
+
+/**
+ * Drive 4 of Q-1118 (882b3e139, Chromium and Edge on the host GPU): three rows that read nothing because of the bench, not the scene. Each case is
+ * the trigger that made the row measure the wrong thing.
+ */
+describe('the data model bench rows measure what they name (Q-1118, drive 4)', () => {
+  /** Comments stripped, so a name in a docblock neither passes nor fails the rule. */
+  const code = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+
+  it('D4-1: every app-* element the bench selects is a selector some component of the client declares', () => {
+    const declared = new Set(readTrackedSources('client/src/app', { specs: false, floor: 100 })
+      .flatMap(({ text }) => [...text.matchAll(/\bselector:\s*'([^']+)'/g)].flatMap((m) => m[1].split(',').map((s) => s.trim()))));
+    assert.ok(declared.has('app-scene-3d'), 'the scan of client/src/app found no app-scene-3d selector: the scan is broken');
+    const src = code(readFileSync(new URL('../data-model-3d-bench.mjs', import.meta.url), 'utf8'));
+    const named = [...new Set([...src.matchAll(/(['"`])((?:(?!\1).)*)\1/g)].flatMap((m) => [...m[2].matchAll(/\bapp-[a-z0-9-]+/g)].map((x) => x[0])))];
+    assert.ok(named.includes('app-scene-3d'), 'the bench names no app-scene-3d in a selector: the scan of the bench is broken');
+    const unknown = named.filter((n) => !declared.has(n));
+    assert.deepEqual(unknown, [], `the bench selects ${unknown.join(', ')}, which no client component declares (the focus band row found no list item: it selected app-sr-list, the list is app-data-model-sr-list)`);
+  });
+
+  it('D4-2: a drawn box is named by the front face the hook says it drew, not by the projection of its middle, which a near box carries off its front', () => {
+    // a box close to the eye and off the view's axis: its middle projects 150 px from the front face drawn (the perspective scale differs by depth)
+    const near = [{ id: 'Gate', depth: 500, sx: 392, sy: 139, face: { x: 182, y: 109, w: 120, h: 60 } }];
+    const drawn = [{ cx: 242, cy: 139, w: 120, h: 60 }];
+    assert.deepEqual(px.nameBoxGroups(near, drawn), ['Gate'], 'a box whose middle lies outside its drawn front was not named by the front');
+    // two boxes whose middles lie each inside the other's front: the middle names them crossed, the faces name them right
+    const crossed = [
+      { id: 'A', depth: -10, sx: 262, sy: 100, face: { x: 140, y: 70, w: 120, h: 60 } },
+      { id: 'B', depth: 10, sx: 200, sy: 100, face: { x: 200, y: 70, w: 120, h: 60 } },
+    ];
+    const fronts = [{ cx: 200, cy: 100, w: 120, h: 60 }, { cx: 260, cy: 100, w: 120, h: 60 }];
+    assert.deepEqual(px.nameBoxGroups(crossed, fronts), ['A', 'B'], 'one box took the name of the one drawn where its middle projects');
+    // a front no face stands for is a measurement not taken, never the nearest guess
+    assert.throws(() => px.nameBoxGroups(near, [{ cx: 600, cy: 400, w: 120, h: 60 }]), Unmeasured, 'a front far from every face was named anyway');
+    assert.throws(() => px.nameBoxGroups(near, [drawn[0], drawn[0]]), Unmeasured, 'one face named two drawn boxes');
+    // a box the hook gives no face (not in the frame) is judged as before, by its middle
+    assert.deepEqual(px.nameBoxGroups([{ id: 'X', depth: 0, sx: 100, sy: 100, face: { x: 0, y: 0, w: 0, h: 0 } }], [{ cx: 101, cy: 99, w: 120, h: 60 }]), ['X']);
+  });
+
+  it('D4-2: the bench reads each box\'s face from the hook, so the names can use it', () => {
+    const src = code(readFileSync(new URL('../data-model-3d-bench.mjs', import.meta.url), 'utf8'));
+    assert.match(src, /faceX/, 'hookRead reads no faceX: nameBoxGroups gets no face');
+    assert.match(src, /faceW/, 'hookRead reads no faceW: nameBoxGroups gets no face');
+  });
+
+  it('D4-4: a count read mid-motion is the one taken 260 ms after the press, and a late read is a measurement not taken', () => {
+    assert.equal(typeof px.midMotionCounts, 'function', 'the pixel rules export no midMotionCounts');
+    const counts = { moving: 31, undrawn: 0, shown: 31 };
+    assert.deepEqual(px.midMotionCounts(counts, 262, 700), counts);
+    // the bench clicked through a wait for the hook to list the selection, which the scene writes once its boxes have landed (D8): "260 ms" was 260 ms after the move ended
+    assert.throws(() => px.midMotionCounts({ moving: 0, undrawn: 0, shown: 31 }, 960, 700), Unmeasured, 'a read after the move had ended was judged');
+    assert.throws(() => px.midMotionCounts(counts, 120, 700), Unmeasured, 'a read before the sample time was judged');
+    assert.throws(() => px.midMotionCounts(counts, 262, 200), Unmeasured, 'a sample time past the move\'s own duration was judged');
+    assert.equal(px.midMotionCounts(null, 262, 700), null, 'counts not read were turned into a number');
+  });
+
+  it('D4-4: the pick and Escape rows time their sample from the press on the page\'s clock, never from a click that waits for the hook', () => {
+    const src = code(readFileSync(new URL('../data-model-3d-bench.mjs', import.meta.url), 'utf8'));
+    const body = /async function focusAndMotion\([\s\S]*?\n}\r?\n/.exec(src)?.[0] ?? '';
+    assert.ok(body.length > 200, 'focusAndMotion was not found in the bench');
+    assert.doesNotMatch(body, /\bclickBox\(/, 'focusAndMotion clicks through clickBox, which returns only once the hook lists the selection (after the move)');
+    assert.doesNotMatch(body, /\bwait\(260\)/, 'focusAndMotion samples a fixed wait after the click returned');
+    assert.match(body, /countsAfterPress\(/, 'focusAndMotion does not read its counts through the press clock');
   });
 });
