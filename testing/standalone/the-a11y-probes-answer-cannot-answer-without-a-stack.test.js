@@ -300,7 +300,7 @@ describe('the deep scan scans the Graph tab with a record open (R33)', () => {
       addInitScript: async (fn) => { steps.push(['init', fn]); },
       goto: async (url) => { steps.push(['goto', url]); },
       locator,
-      evaluate: async () => ({ button: { x: 12, y: 12, width: 280, height: 150 }, overlay: { x: 8, y: 8, width: 300, height: 200 } }),
+      evaluate: async () => ({ button: { x: 12, y: 12, width: 280, height: 150 }, overlay: { x: 8, y: 8, width: 300, height: 200 }, words: { scrollHeight: 40, clientHeight: 40 } }),
     };
     await scene.prepare(page, { origin: 'http://probe.invalid', timeoutMs: 1 });
     const order = steps.map((s) => s[0]);
@@ -335,7 +335,7 @@ describe('the deep scan scans the Graph tab with a record open (R33)', () => {
     const run = async (button) => {
       const measured = [];
       const locator = () => { const l = { first: () => l, waitFor: async () => {} }; return l; };
-      const page = { addInitScript: async () => {}, goto: async () => {}, locator, evaluate: async (fn) => { measured.push(String(fn)); return { button, overlay }; } };
+      const page = { addInitScript: async () => {}, goto: async () => {}, locator, evaluate: async (fn) => { measured.push(String(fn)); return { button, overlay, words: { scrollHeight: 40, clientHeight: 40 } }; } };
       await scene.prepare(page, { origin: 'http://probe.invalid', timeoutMs: 1 });
       return measured;
     };
@@ -352,6 +352,52 @@ describe('the deep scan scans the Graph tab with a record open (R33)', () => {
       left: { x: 8 + ringPx - 1, y: 20, width: 100, height: 100 },
       right: { x: 20, y: 20, width: 300 + 8 - ringPx + 1 - 20, height: 100 },
     })) await assert.rejects(run(button), /ring/, `a button whose ${edge} edge is inside the ring's reach of the overlay's edge passed`);
+  });
+
+  /**
+   * Q-1118 review 6, R6-1 (lens H-1) and lens H-2: the measuring function the scene hands to the browser is run here against a fake document, so what it
+   * reads from the elements is tested, not only what the Node side does with a canned answer. The overlay is a `ul` with a 1 px border: its scrollport,
+   * the edge a ring is clipped at, is the padding box (clientTop, clientLeft, clientWidth, clientHeight), 1 px inside its border box. The longest item's
+   * words are clamped to a whole line, and its "+K more" is last in them: they must fit (scrollHeight <= clientHeight) or the cue is cut off.
+   */
+  describe('the unavailable scene measures the overlay\'s padding box and the longest item\'s words in the browser (R6-1, H-2)', () => {
+    const BORDER = 1, RING = 3;
+    const rect = (x, y, width, height) => ({ getBoundingClientRect: () => ({ x, y, width, height }) });
+    /** A fake document: the overlay's border box at (8, 8), 300 x 200, with a 1 px border; two items, the longer one's button at `buttonY`. */
+    const fakeDocument = ({ buttonY, words }) => {
+      const ul = { ...rect(8, 8, 300, 200), clientTop: BORDER, clientLeft: BORDER, clientWidth: 300 - 2 * BORDER, clientHeight: 200 - 2 * BORDER };
+      const item = (text, y) => ({
+        textContent: text, ...rect(20, y, 100, 100), closest: () => ul, focus() {},
+        querySelector: (sel) => (sel === '.dl-words' ? words : null),
+      });
+      const buttons = [item('Short 1 record', 20), item('Long-named type 9 records; 40 relationships', buttonY)];
+      return { activeElement: { blur() {} }, querySelectorAll: () => buttons };
+    };
+    const runIn = async (doc) => {
+      const { SCENES } = await scenesModule();
+      const scene = SCENES.find((s) => s.route === 'brain' && s.name === 'data model, unavailable');
+      const locator = () => { const l = { first: () => l, waitFor: async () => {} }; return l; };
+      const page = { addInitScript: async () => {}, goto: async () => {}, locator, evaluate: async (fn, arg) => fn(arg) };
+      const had = { document: Object.getOwnPropertyDescriptor(globalThis, 'document'), raf: Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame') };
+      Object.defineProperty(globalThis, 'document', { value: doc, configurable: true, writable: true });
+      Object.defineProperty(globalThis, 'requestAnimationFrame', { value: (cb) => cb(0), configurable: true, writable: true });
+      try {
+        await scene.prepare(page, { origin: 'http://probe.invalid', timeoutMs: 1 });
+      } finally {
+        for (const [name, d] of [['document', had.document], ['requestAnimationFrame', had.raf]]) { if (d) Object.defineProperty(globalThis, name, d); else delete globalThis[name]; }
+      }
+    };
+    const fits = { scrollHeight: 40, clientHeight: 40 };
+
+    it('a button 3 px inside the border box, so its ring is clipped by the 1 px border, fails at its top edge; 4 px inside passes (R6-1)', async () => {
+      await assert.rejects(runIn(fakeDocument({ buttonY: 8 + RING, words: fits })), /top edge/, 'a ring clipped by the overlay\'s border passed: the check measured from the border box');
+      await runIn(fakeDocument({ buttonY: 8 + BORDER + RING, words: fits }));
+    });
+
+    it('the longest item\'s words fail when they overflow, so the "+K more" is cut, naming the item; words that fit pass (H-2)', async () => {
+      await assert.rejects(runIn(fakeDocument({ buttonY: 20, words: { scrollHeight: 60, clientHeight: 40 } })), /Long-named type[\s\S]*\+K more|\+K more[\s\S]*Long-named type/, 'words that overflow their clamp passed');
+      await runIn(fakeDocument({ buttonY: 20, words: fits }));
+    });
   });
 
   it('the verdict counts the scenes: a scene not scanned is a scan missing, never a pass', async () => {
