@@ -17,6 +17,7 @@
  * ends are asserted without a browser.
  */
 import { MIN_APART_CARDS, MIN_APART_SLACK, placeTypes3d, rotateToScene, rotateToView } from '../../../core/diagram-layout';
+import type { Colour4 } from '../../../core/graph-cloud/kind-palette';
 import { HALF, clamp, cross, distance, dot, lerp3, midpoint, scaled, sub, unit, type Vec3 } from './vec3';
 import {
   AWAY_ALPHA, AWAY_DARKER, BOX_W, FIT_MARGIN, FIT_PASSES, FRONT_ALPHA_BASE, FRONT_ALPHA_GLASS, GLASS_TO_ALPHA, KIND_MIN_OPACITY, LABEL_MIN_SHARE,
@@ -246,8 +247,6 @@ export function openingViewCache(compute: typeof openingView = openingView): (sc
 const OPENING_VIEWS_KEPT = 4;
 
 export type FaceName = 'front' | 'fill' | 'back' | 'left' | 'right' | 'top' | 'bottom';
-/** A face's colour: red, green, blue and alpha, each 0 to 1. */
-export type FaceRgba = readonly [number, number, number, number];
 /** Each face of a box and its outward normal; `fill` is the slab's body behind the text, facing the viewer like the front. */
 export const FACES: readonly (readonly [FaceName, Vec3])[] = [
   ['front', [0, 0, 1]], ['fill', [0, 0, 1]], ['back', [0, 0, -1]], ['left', [-1, 0, 0]], ['right', [1, 0, 0]], ['top', [0, -1, 0]], ['bottom', [0, 1, 0]],
@@ -260,7 +259,7 @@ export interface DrawnBox {
   /** The drawn size on screen (the box's middle plane), px, and its opacity. */
   readonly w: number; readonly h: number; readonly op: number;
   /** The colour of each face, as red, green, blue and alpha from 0 to 1 (the painter's numbers); null for a face that looks away from the eye and is not drawn. */
-  readonly faces: Readonly<Record<FaceName, FaceRgba | null>>;
+  readonly faces: Readonly<Record<FaceName, Colour4 | null>>;
   /** Relationships of the type with itself, 0 when none. */
   readonly selfCount: number;
 }
@@ -280,10 +279,28 @@ export function viewOf(p: Vec3, cam: Camera): Vec3 {
   return [v[X] + cam.fx, v[Y] + cam.fy, v[Z] + cam.fly];
 }
 
+/** The screen point the view's centre and the camera's pan make the origin of every projected point. */
+export const screenCentre = (cam: Camera, view: Viewport): { cx: number; cy: number } => ({ cx: view.width * HALF + cam.px, cy: view.height * HALF + cam.py });
+
+/**
+ * The one projection of the scene: view-space point (x, y, z) about the screen point (cx, cy) at `zoom` is drawn at screen x and y, `z` being its
+ * view depth. Writes screen x, screen y and the distance from the viewer (`DIST / s`) into `out` at `o`; answers the perspective scale `s`. The
+ * Data model's boxes and lines (`FrameWriter`) and every screen position the scene reads (`screenOf`) go through it, so a picture and a
+ * measure cannot project differently.
+ */
+export function projectView(x: number, y: number, z: number, cx: number, cy: number, zoom: number, out: { [i: number]: number }, o: number): number {
+  const s = perspectiveScale(z);
+  out[o] = cx + x * s * zoom;
+  out[o + 1] = cy + y * s * zoom;
+  out[o + 2] = DIST / s;
+  return s;
+}
+
+const SCRATCH = new Float64Array(3);
 /** Where a scene point is drawn on the screen, its view depth and its perspective scale. */
 export function screenOf(p: Vec3, cam: Camera, view: Viewport): { x: number; y: number; z: number; s: number } {
-  const v = viewOf(p, cam), s = perspectiveScale(v[Z]);
-  return { x: view.width * HALF + cam.px + v[X] * s * cam.zoom, y: view.height * HALF + cam.py + v[Y] * s * cam.zoom, z: v[Z], s };
+  const v = viewOf(p, cam), { cx, cy } = screenCentre(cam, view), s = projectView(v[X], v[Y], v[Z], cx, cy, cam.zoom, SCRATCH, 0);
+  return { x: SCRATCH[0]!, y: SCRATCH[1]!, z: v[Z], s };
 }
 
 /**
@@ -326,10 +343,10 @@ const TINT = hslToRgb(LOOK.tint, TINT_SATURATION, TINT_LIGHTNESS);
 const LIGHT: Vec3 = [Math.sin(LOOK.lightAround * RAD) * Math.cos(LOOK.lightUp * RAD), -Math.sin(LOOK.lightUp * RAD), Math.cos(LOOK.lightAround * RAD) * Math.cos(LOOK.lightUp * RAD)];
 
 /** The colour of each face of a box at view position v: lit by the one light, darker and clearer where the face looks away from the eye; a kind box is unfilled. */
-function faceColours(v: Vec3, height: number, comp: number, kind: boolean): Record<FaceName, FaceRgba | null> {
+function faceColours(v: Vec3, height: number, comp: number, kind: boolean): Record<FaceName, Colour4 | null> {
   const eye: Vec3 = [-v[X], -v[Y], DIST - v[Z]], base = 1 - LOOK.glass * GLASS_TO_ALPHA;
   const half: Record<FaceName, number> = { front: LOOK.depth * HALF, fill: LOOK.depth * HALF, back: LOOK.depth * HALF, left: BOX_W * HALF, right: BOX_W * HALF, top: height * HALF, bottom: height * HALF };
-  const out = {} as Record<FaceName, FaceRgba | null>;
+  const out = {} as Record<FaceName, Colour4 | null>;
   const ALPHA_STEPS = 50;
   for (const [name, n] of FACES) {
     const facing = dot(n, eye) > half[name] * comp, lit = name === 'fill' ? 0 : Math.max(0, dot(n, LIGHT));
@@ -349,7 +366,7 @@ export const labelScaleAt = (zoom: number, z: number): number => clamp(zoom * pe
 
 /** Every box and line of the cloud as the camera sees it in a viewport. */
 export function drawScene(scene: SceneModel, home: ReadonlyMap<string, Vec3>, cam: Camera, view: Viewport): { boxes: DrawnBox[]; lines: DrawnLine[] } {
-  const cx = view.width * HALF + cam.px, cy = view.height * HALF + cam.py;
+  const { cx, cy } = screenCentre(cam, view);
   const self = new Map(scene.pairs.filter((p) => p.self).map((p) => [p.a, p.count]));
   const placed = cloudOf(scene).map((node) => {
     const p = home.get(node.id)!, v = viewOf(p, cam), s = perspectiveScale(v[Z]), comp = textFloorScale(cam.zoom, s);

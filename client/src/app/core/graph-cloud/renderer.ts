@@ -53,6 +53,8 @@ export const DOT_SIZE_PER_ROOT_DEGREE = 4.2;
 export const DOT_DEGREE_CAP = 80;
 /** Device pixels per CSS pixel are capped here: a 3x screen draws at 2x, which looks the same on a cloud of soft dots and costs less than half. */
 export const MAX_PIXEL_RATIO = 2;
+/** The ratio a canvas is drawn at: `ratio` capped at {@link MAX_PIXEL_RATIO}, and 1 for one that is no positive number (an unknown one, 0 or NaN). */
+export const clampedPixelRatio = (ratio: number): number => (ratio > 0 ? Math.min(ratio, MAX_PIXEL_RATIO) : 1);
 
 const RGB = 3, RGBA = 4, ENDS = 2;
 const HALF = 0.5;
@@ -221,7 +223,7 @@ export function createCloudRenderer(canvas: CloudCanvas, cloud: GraphCloud, posi
       if (destroyed) return;
       cssWidth = Math.max(1, width); cssHeight = Math.max(1, height);
       moved++;
-      ratio = pixelRatio > 0 ? Math.min(pixelRatio, MAX_PIXEL_RATIO) : 1;
+      ratio = clampedPixelRatio(pixelRatio);
       canvas.width = Math.round(cssWidth * ratio);
       canvas.height = Math.round(cssHeight * ratio);
       gl.viewport(0, 0, canvas.width, canvas.height);

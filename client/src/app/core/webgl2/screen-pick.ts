@@ -10,7 +10,7 @@
  *   {@link BOX_PICK_OPACITY}; a line wherever its drawn band covers it (half its width plus {@link LINE_EDGE_PX} of edge smoothing, a selected
  *   line {@link SELECTED_LINE_PAD_PX} wider, as the painter draws it);
  * - within {@link PICK_DEPTH_EPS} view px of the nearest depth the shorter cursor distance wins (a box under the pointer counts 0), then the
- *   lower id;
+ *   lower id; of two boxes the nearer wins and, at one depth, the one drawn later (the higher index), which the painter shows on top;
  * - only where nothing is drawn at the pointer, the line within {@link LINE_REACH_PX} that is itself on top at its own nearest point, by the
  *   same order;
  * - when a line wins, the lines tied with it within the depth epsilon, winner first, in `out.ties` (one entry per owner).
@@ -31,6 +31,8 @@ export const PICK_LINE = 2;
 export const BOX_PICK_OPACITY = 0.005;
 /** Two items within this many view px of depth tie, and the cursor distance decides. */
 export const PICK_DEPTH_EPS = 0.5;
+/** Two boxes' depths this close are one depth (the same plane read through different barycentric sums), and the box drawn later wins. */
+const BOX_DEPTH_TIE = 1e-3;
 /** Where nothing is drawn at the pointer, a line within this many CSS px of it is picked (if it is on top at its own nearest point). */
 export const LINE_REACH_PX = 10;
 /** A line's band reaches half its drawn width plus this edge smoothing. */
@@ -208,10 +210,16 @@ export function pickScreen(quads: PickQuads, segments: PickSegments, x: number, 
   const top = topDepth(quads, segments, x, y);
   if (top < Infinity) {
     const limit = top + eps;
+    // boxes: the nearer wins, and at one depth the box drawn last (the highest index: the frame is far to near and the painter draws in its
+    // order, so it covers the earlier ones); a box's own deeper quad never counts against it
+    let boxDepth = Infinity;
     for (let i = 0; i < quads.count; i++) {
-      if (!(quadDepth(quads, i, x, y) <= limit)) continue;
+      const depth = quadDepth(quads, i, x, y);
+      if (!(depth <= limit)) continue;
       const id = quads.owner[i];
-      if (before(out, bestDistance, PICK_BOX, id, 0)) { out.kind = PICK_BOX; out.id = id; bestDistance = 0; }
+      if (out.kind === PICK_BOX && id === out.id) { if (depth < boxDepth) boxDepth = depth; continue; }
+      const wins = out.kind !== PICK_BOX || depth < boxDepth - BOX_DEPTH_TIE || (depth <= boxDepth + BOX_DEPTH_TIE && id > out.id);
+      if (wins) { out.kind = PICK_BOX; out.id = id; bestDistance = 0; boxDepth = depth; }
     }
     for (let i = 0; i < segments.count; i++) {
       if (!(segmentDepth(segments, i, x, y, -1) <= limit)) continue;

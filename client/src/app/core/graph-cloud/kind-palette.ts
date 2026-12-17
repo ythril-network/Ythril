@@ -12,15 +12,43 @@ import { RECORD_KINDS } from './record-kinds';
 /** By the kind's index in `RECORD_KINDS`; null for an entity, which is coloured by its type. */
 export const KIND_HEX: readonly (string | null)[] = [null, '#3fb950', '#22b8cf', '#f778ba'];
 
-/** The CSS token of each kind by its index in `RECORD_KINDS`; null for an entity. */
-export const KIND_TOKEN: readonly (string | null)[] = [null, 'var(--kind-facts)', 'var(--kind-chrono)', 'var(--kind-files)'];
+/** The CSS custom property of each kind by its index in `RECORD_KINDS`; null for an entity. The one list every kind token below derives from. */
+export const KIND_TOKEN_NAME: readonly (string | null)[] = [null, '--kind-facts', '--kind-chrono', '--kind-files'];
 
-if (KIND_HEX.length !== RECORD_KINDS.length || KIND_TOKEN.length !== RECORD_KINDS.length) {
+/** The CSS token of each kind by its index in `RECORD_KINDS`; null for an entity. */
+export const KIND_TOKEN: readonly (string | null)[] = KIND_TOKEN_NAME.map((name) => (name === null ? null : `var(${name})`));
+
+if (KIND_HEX.length !== RECORD_KINDS.length || KIND_TOKEN_NAME.length !== RECORD_KINDS.length) {
   throw new Error('kind-palette: one colour per record kind is due');
+}
+
+/**
+ * The index in `RECORD_KINDS` of the kind a scene node's `kindKey` ('facts', 'chrono', 'files') names; 0 (an entity, no kind colour) for anything
+ * else. The key is the token's own name without `--kind-`, so no second list of keys can drift from the tokens.
+ */
+export function kindIndexOfKey(key: string | null | undefined): number {
+  const at = key ? KIND_TOKEN_NAME.indexOf(`--kind-${key}`) : 0;
+  return at > 0 ? at : 0;
 }
 
 /** A colour as four numbers in 0..1, straight alpha: the form a WebGL uniform or vertex attribute takes. */
 export interface Rgba { readonly r: number; readonly g: number; readonly b: number; readonly a: number }
+
+/** A colour as the four numbers red, green, blue and alpha, each 0 to 1: the painter's colours and a box face's colour. */
+export type Colour4 = readonly [number, number, number, number];
+
+/**
+ * The system colour each theme token takes under forced colours (scene-3d.styles.ts `forced-colors: active`), and where the page does not resolve
+ * it. One table for the scene's painter and its face atlas.
+ */
+const SYSTEM_COLOUR_OF: Readonly<Record<string, string>> = {
+  '--accent': 'Highlight', '--graph-edge-hover': 'Highlight', '--warning': 'Highlight', '--text-primary': 'CanvasText', '--text-secondary': 'CanvasText',
+  '--text-muted': 'GrayText', '--bg-primary': 'Canvas', '--bg-overlay': 'Canvas', '--border': 'CanvasText',
+  ...Object.fromEntries(KIND_TOKEN_NAME.filter((n): n is string => n !== null).map((n) => [n, 'CanvasText'])),
+};
+
+/** The system colour keyword of `token` under forced colours; CanvasText for a token the table does not name. */
+export const systemColourOf = (token: string): string => SYSTEM_COLOUR_OF[token] ?? 'CanvasText';
 
 const BYTE = 255;
 const PERCENT = 100;
@@ -103,4 +131,18 @@ export function readTokenColours(tokens: readonly string[], root: HTMLElement = 
     probe.remove();
   }
   return out;
+}
+
+/**
+ * `tokens` as the theme gives them, for a surface that follows the theme and forced colours: read as numbers ({@link readTokenColours}), or under
+ * forced colours (`forced`) none of them (null), so the caller takes the token's {@link systemColourOf} instead.
+ */
+export function readThemeColours(tokens: readonly string[], forced: boolean, root: HTMLElement = document.documentElement): Map<string, Rgba | null> {
+  return forced ? new Map(tokens.map((t) => [t, null] as const)) : readTokenColours(tokens, root);
+}
+
+/** The page's sans and mono font stacks (`--font`, `--font-mono`), each with the generic family a page that defines none falls back to. */
+export function readFonts(root: HTMLElement = document.documentElement): { sans: string; mono: string } {
+  const style = getComputedStyle(root);
+  return { sans: style.getPropertyValue('--font').trim() || 'sans-serif', mono: style.getPropertyValue('--font-mono').trim() || 'monospace' };
 }
