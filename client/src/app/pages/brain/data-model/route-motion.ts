@@ -65,8 +65,8 @@ export const routeProgressOf = (index: number, last: boolean): number => (last ?
 
 const HALF = 0.5;
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
-/** Ease in and out, as the mockup's morph. */
-const easeInOut = (u: number): number => (u < HALF ? 2 * u * u : 1 - ((-2 * u + 2) ** 2) / 2);
+/** Ease in and out, as the mockup's morph (the scene's hover fade and crossfade ease by it too). */
+export const easeInOut =(u: number): number => (u < HALF ? 2 * u * u : 1 - ((-2 * u + 2) ** 2) / 2);
 const distance = (p: MotionPoint, q: MotionPoint): number => Math.hypot(...p.map((v, i) => v - (q[i] ?? 0)));
 const samePoints = (p: readonly MotionPoint[], q: readonly MotionPoint[]): boolean =>
   p.length === q.length && p.every((a, i) => a.length === q[i]!.length && a.every((v, k) => v === q[i]![k]));

@@ -3189,6 +3189,7 @@
   "brain.dataModel.cameraHelp": "Ziehen dreht die Ansicht beliebig weit; mit der rechten Maustaste oder mit Umschalt ziehen verschiebt sie; das Mausrad fliegt hinein und heraus; Strg mit dem Mausrad oder die Tasten + und - zoomen. Tasten: [ und ] drehen, Bild auf und Bild ab neigen, Umschalt und die Pfeiltasten drehen und neigen, Pos1 führt zur ersten Ansicht zurück. Ein Klick auf einen Kasten oder eine Linie holt ihre Nachbarn nach vorn; mit der Tastatur führt Tab zur Liste Typen und Arten im Diagramm, die Pfeiltasten führen zu einem Kasten, dann Enter oder Leertaste; Esc oder ein Klick ins Leere hebt das auf.",
   "brain.dataModel.routing": "Linien werden geführt",
   "brain.dataModel.routingHelp": "Eine Auswahl zeichnet ihre Linien, sobald die Kästen stehen, und verbessert sie, während sie geführt werden; die Linien des gewählten Kastens pulsieren, bis die ersten geführten Linien gezeichnet sind, und spätere, bessere Verläufe werden eingeblendet, solange die Ansicht stillsteht.",
+  "brain.dataModel.phoneRoutingHelp": "Eine Auswahl zeichnet ihre Linien sofort und verbessert sie, während sie geführt werden; die dünne Linie unter der Zeichnung wächst, bis sie fertig sind.",
   "brain.dataModel.kind.facts": "Erinnerungen",
   "brain.dataModel.linkedRecords": "Verknüpfte Datensätze",
   "brain.dataModel.noProps": "keine Eigenschaften deklariert",

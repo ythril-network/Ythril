@@ -3189,6 +3189,7 @@
   "brain.dataModel.cameraHelp": "Drag to turn the view as far as you like; right-drag or Shift-drag to pan; the wheel flies in and out; Ctrl and the wheel, or + and -, zoom. Keys: [ and ] turn, Page Up and Page Down tilt, Shift and the arrows turn and tilt, Home goes back to the first view. Click a box or a line to bring its neighbours forward; from the keyboard, Tab to the list Types and kinds in the diagram, move to a box with the arrow keys and press Enter or the Spacebar; Escape or a click beside the boxes leaves it.",
   "brain.dataModel.routing": "Routing lines",
   "brain.dataModel.routingHelp": "A pick draws its lines as soon as the boxes land, then improves them while they are routed; the picked box's lines pulse until the first routed lines are drawn, and later, better routes fade in while the view is still.",
+  "brain.dataModel.phoneRoutingHelp": "A pick draws its lines at once, then improves them while they are routed; the thin line under the drawing grows until they are final.",
   "brain.dataModel.kind.facts": "Memories",
   "brain.dataModel.linkedRecords": "Records linking here",
   "brain.dataModel.noProps": "no properties declared",

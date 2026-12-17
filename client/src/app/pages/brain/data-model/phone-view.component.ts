@@ -218,7 +218,7 @@ function routesOfStep(plane: RoutedPlane): Map<string, MotionRoute> {
         @if (helpShown()) {
           <div class="route-words">
             <p class="route-state pv-note">{{ 'brain.dataModel.routing' | transloco }}</p>
-            <p class="route-help pv-note">{{ 'brain.dataModel.routingHelp' | transloco }}</p>
+            <p class="route-help pv-note">{{ 'brain.dataModel.phoneRoutingHelp' | transloco }}</p>
           </div>
         }
       }

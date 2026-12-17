@@ -176,8 +176,8 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
             <ng-container [ngTemplateOutlet]="leftPanel" />
             <div class="dm-stage" [style.--dm-over]="overInset() + 'px'">
               <app-scene-3d [model]="m" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
-                [hidden]="state().hidden" [marked]="marked()" [current]="currentHit()" [selection]="state().selection" (selectionChange)="step({ type: 'pick', selection: $event })" />
-              <app-data-model-sr-list [shown]="sh" [model]="m" [selection]="state().selection" (pick)="step({ type: 'pick', selection: $event })" />
+                [hidden]="state().hidden" [marked]="marked()" [current]="currentHit()" [focused]="listFocus()" [selection]="state().selection" (selectionChange)="step({ type: 'pick', selection: $event })" />
+              <app-data-model-sr-list [shown]="sh" [model]="m" [selection]="state().selection" (pick)="step({ type: 'pick', selection: $event })" (focusedId)="listFocus.set($event)" />
             </div>
             <ng-container [ngTemplateOutlet]="rightPanel" />
           }
@@ -203,6 +203,10 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   /** The tab's own element: the camera keys answer while focus is anywhere inside it (Reset view, Zoom to fit, the "?"), not only in the scene. */
   protected readonly hostEl = this.host.nativeElement;
   protected readonly scene = viewChild(Scene3dComponent);
+  /** The keyboard list: the keyboard route to a box (Q-1118, V5), and where focus goes for a box. */
+  private readonly srList = viewChild(DataModelSrListComponent);
+  /** The box whose item in the keyboard list holds focus: the scene draws its focus ring. */
+  protected readonly listFocus = signal<string | null>(null);
   protected readonly model = signal<ErModel | null>(null);
   /** The last read failed, with the reason the request gave (an empty one when it gave none). */
   protected readonly failed = signal<{ reason: string } | null>(null);
@@ -487,9 +491,14 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
       else phone.focusPicker();
       return;
     }
-    const id = sel.kind === 'pair' ? null : coreIdsOf(sel)[0] ?? null;
-    const box = id === null ? undefined : Array.from(this.hostEl.querySelectorAll<HTMLElement>('.world .card')).find((c) => c.dataset['node'] === id);
-    (box ?? this.hostEl.querySelector<HTMLElement>('.scene'))?.focus({ preventScroll: true });
+    // the boxes are drawn on a canvas (Q-1118, V5): the keyboard list's item of the box takes the focus, and the canvas draws the ring there
+    const id = sel.kind === 'pair' ? null : coreIdsOf(sel)[0] ?? null, list = this.srList();
+    if (id !== null && list) {
+      list.focusItem(id);
+      // an item the list holds now has the focus; one it renders later takes it then (focusItem), and until then the scene holds it
+      if (this.hostEl.querySelector('app-data-model-sr-list')?.contains(document.activeElement)) return;
+    }
+    this.hostEl.querySelector<HTMLElement>('.scene')?.focus({ preventScroll: true });
   }
 
   /**
