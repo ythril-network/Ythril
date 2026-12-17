@@ -9,7 +9,7 @@
  * - no hairline is drawn at the foot of the view while the lines are routed; the role=status text still says the lines are being routed, then
  *   stops saying so.
  *
- * Read through the scene's `snapshot()` (V8; `linesNow` falls back to the unchanged scene's line elements, whose opacity never pulses).
+ * Read through the scene's `snapshot()` (V8; `linesNow` reads it), which carries each line's opacity as the painter is given it.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TestBed } from '@angular/core/testing';
