@@ -7,7 +7,6 @@
  * `--kind-files` tokens of styles.scss, and kind-palette.spec.ts reads the stylesheet and fails when the two differ. A surface that can read
  * CSS uses the token itself (`KIND_TOKEN`).
  */
-import { BLUE, GREEN, RED } from '../webgl2/frame-sizes';
 import { RECORD_KINDS } from './record-kinds';
 
 /** By the kind's index in `RECORD_KINDS`; null for an entity, which is coloured by its type. */
@@ -56,6 +55,8 @@ const PERCENT = 100;
 const CHANNELS = 3, CHANNELS_ALPHA = 4;
 const HEX_LONG = 6, HEX_LONG_ALPHA = 8;
 const HEX_BASE = 16;
+/** The place of the red, green and blue digit pairs in a `#rrggbb[aa]` colour (this folder imports nothing of the app, so these are its own). */
+const RED_PAIR = 0, GREEN_PAIR = 1, BLUE_PAIR = 2;
 /** The group of the `rgb()`, `rgba()` and `color()` pattern that holds what is in the brackets. */
 const FN_BODY_GROUP = 2;
 
@@ -78,7 +79,7 @@ export function parseCssColour(text: string): Rgba | null {
     const long = h.length === CHANNELS || h.length === CHANNELS_ALPHA ? [...h].map((c) => c + c).join('') : h;
     if (long.length !== HEX_LONG && long.length !== HEX_LONG_ALPHA) return null;
     const byte = (i: number): number => parseInt(long.slice(i * 2, i * 2 + 2), HEX_BASE) / BYTE;
-    return { r: byte(RED), g: byte(GREEN), b: byte(BLUE), a: long.length === HEX_LONG_ALPHA ? byte(CHANNELS) : 1 };
+    return { r: byte(RED_PAIR), g: byte(GREEN_PAIR), b: byte(BLUE_PAIR), a: long.length === HEX_LONG_ALPHA ? byte(CHANNELS) : 1 };
   }
   const fn = /^(rgba?|color)\(([^()]*)\)$/.exec(s);
   if (!fn) return null;
