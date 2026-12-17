@@ -14,13 +14,13 @@
  * The model is the spec's own: Phase 17 records (relationships: Gate 4, Flow 2, Raw 1 = 7; Memories link to it 3 times), Flow 5 (Files link 8),
  * Gate 5, Raw 2 (undeclared), Lonely 0 with no join (on the shelf, not drawn), and Chrono linking nowhere (on the shelf).
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { getTranslocoModule } from '../../../testing/transloco-testing';
 import type { ErModel } from '../../../core/er-model.types';
 import { kindWordKey } from '../../../core/graph-cloud/record-kinds';
 import type { RecordKind } from '../../../core/graph-cloud/record-kinds';
-import { sceneModelOf, type SceneModel } from './er-scene-model';
+import { kindId, sceneModelOf, type SceneModel } from './er-scene-model';
 import { shownScene } from './categories';
 import type { Selection } from './selection';
 import { DataModelSrListComponent } from './sr-list.component';
@@ -375,6 +375,66 @@ describe('the Data model list: focusItem and focusedId (Q-1118 D5, V5)', () => {
     fixture.detectChanges();
     expect(document.activeElement, 'premise: focus stays on the item').toBe(buttonOf(el, 'Gate'));
     expect(list(el).classList.contains('sr-overlay'), 'the canvas stopped drawing its ring and the focused item shows no overlay either').toBe(true);
+  });
+
+  /**
+   * D7-2 (drive 7, host GPU): an item focused while the overlay is closed was scrolled to inside the list's 1 px clipped box, so the overlay that
+   * opened afterwards showed the item off its top. The list scrolls the item that holds focus into the overlay once the overlay box exists. jsdom
+   * has no layout, so scrollTop is not readable: the spec spies on `scrollIntoView` (jsdom has none; the spy installs one) and records whether the
+   * overlay class was already on the list at the call, which is what makes the scroll reach the overlay's box and not the clipped one.
+   */
+  describe('the item that holds focus is scrolled into the overlay when it opens (D7-2)', () => {
+    type Scroll = { target: Element; options: ScrollIntoViewOptions | undefined; overlayOpen: boolean };
+    let original: unknown;
+    let scrolls: Scroll[];
+    beforeEach(() => {
+      original = (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      scrolls = [];
+      Element.prototype.scrollIntoView = function (this: Element, options?: boolean | ScrollIntoViewOptions) {
+        scrolls.push({ target: this, options: typeof options === 'object' ? options : undefined, overlayOpen: this.closest('ul')?.classList.contains('sr-overlay') ?? false });
+      };
+    });
+    afterEach(() => {
+      if (original === undefined) delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      else Element.prototype.scrollIntoView = original as Element['scrollIntoView'];
+    });
+    const last = (el: HTMLElement): HTMLButtonElement => buttons(el)[buttons(el).length - 1]!;
+
+    it('focusItem of an item far down the list, with the canvas drawing no ring, scrolls that item into the opened overlay', () => {
+      const { fixture, el } = mount();
+      fixture.componentRef.setInput('canvasRings', false);
+      fixture.detectChanges();
+      (fixture.componentInstance as unknown as Focusable).focusItem!(kindId('files'));
+      fixture.detectChanges();
+      expect(document.activeElement, 'premise: focus is on the last item').toBe(last(el));
+      expect(list(el).classList.contains('sr-overlay'), 'premise: the overlay is open').toBe(true);
+      const mine = scrolls.filter((s) => s.target === last(el));
+      expect(mine.length, 'the focused item was not scrolled into the overlay: it stays where the closed 1 px box left it (D7-2)').toBeGreaterThan(0);
+      expect(mine.every((s) => s.overlayOpen), 'the item was scrolled while the overlay was still the clipped box').toBe(true);
+      expect(mine[mine.length - 1]!.options?.block, 'the scroll must move the item only as far as it needs').toBe('nearest');
+    });
+
+    it('an item focused quietly while the canvas drew is scrolled into the overlay when the canvas then stops drawing', () => {
+      const { fixture, el } = mount();
+      (fixture.componentInstance as unknown as Focusable).focusItem!(kindId('files'));
+      fixture.detectChanges();
+      expect(list(el).classList.contains('sr-overlay'), 'premise: the overlay is closed while the canvas draws the ring').toBe(false);
+      expect(scrolls.filter((s) => s.overlayOpen), 'premise: nothing is scrolled in an open overlay yet').toEqual([]);
+      fixture.componentRef.setInput('canvasRings', false);
+      fixture.detectChanges();
+      expect(list(el).classList.contains('sr-overlay'), 'premise: the overlay opened').toBe(true);
+      const mine = scrolls.filter((s) => s.target === last(el) && s.overlayOpen);
+      expect(mine.length, 'the item that held focus was not scrolled into the overlay when it opened (D7-2)').toBeGreaterThan(0);
+      expect(mine[mine.length - 1]!.options?.block).toBe('nearest');
+    });
+
+    it('focus coming in by script without the canvas ring opens the overlay and scrolls the focused item into it as well', () => {
+      const { fixture, el } = mount();
+      last(el).focus();
+      fixture.detectChanges();
+      expect(list(el).classList.contains('sr-overlay'), 'premise: focus that is not quiet opens the overlay').toBe(true);
+      expect(scrolls.some((s) => s.target === last(el) && s.overlayOpen), 'the item focused as the overlay opened was not scrolled into it').toBe(true);
+    });
   });
 
   it('focusedId follows focusin and focusout: each item focused, then null when focus leaves the list', () => {
