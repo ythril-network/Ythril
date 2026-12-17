@@ -437,9 +437,8 @@ export class GraphCloudComponent implements AfterViewInit, OnDestroy, CloudShown
     if (!space || !this.viewReady) return;
     this.stopLoad();
     this.loadError.set(null);
-    this.noWebGl.set(false);
-    this.contextLost.set(false);
-    this.emptyCloud.set(false);
+    // the states a load clears: what the last read or draw left standing
+    this.noWebGl.set(false); this.contextLost.set(false); this.emptyCloud.set(false);
     this.focusNote.set(null);
     this.loadWatch.begin(space);
     const run = this.layouts.begin(space);
