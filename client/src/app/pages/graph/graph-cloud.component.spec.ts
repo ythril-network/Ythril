@@ -153,6 +153,15 @@ describe('a slow load, a failed one, and no WebGL2 (B2)', () => {
     expect(el(page).querySelector('.cloud-counts')?.textContent?.trim()).toBe('6 of 6 records · 4 of 4 edges');
   });
 
+  it('the no-WebGL2 state has a Retry button, and a click reads the cloud again (lens D, testing)', async () => {
+    withoutWebGl();
+    const page = await loaded();
+    const retry = el(page).querySelector<HTMLButtonElement>('.cloud-nowebgl .retry-btn');
+    expect(retry, 'the no-WebGL2 state has no Retry button').not.toBeNull();
+    retry!.click();
+    page.http.expectOne(urlOf('work'));
+  });
+
   it('a space the reader can no longer read deletes its stored layout, after aborting the running layout', async () => {
     const page = mount();
     page.http.expectOne(urlOf('work')).flush({ error: 'forbidden' }, { status: 403, statusText: 'Forbidden' });

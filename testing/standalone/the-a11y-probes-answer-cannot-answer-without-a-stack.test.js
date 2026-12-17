@@ -290,6 +290,36 @@ describe('the deep scan scans the Graph tab with a record open (R33)', () => {
     assert.equal(typeof graph.prepare, 'function');
   });
 
+  it('the scan lists a scene for the Data model in its unavailable state, reached by the page refusing WebGL2 before it loads, not by the server (Q-1118 lens D)', async () => {
+    const { SCENES } = await scenesModule();
+    const scene = SCENES.find((s) => s.route === 'brain' && s.name === 'data model, unavailable');
+    assert.ok(scene, `scenes: ${SCENES.map((s) => `${s.route}#${s.name}`).join(', ')}`);
+    const steps = [];
+    const locator = (selector) => { const l = { first: () => l, waitFor: async () => { steps.push(['waitFor', selector]); } }; return l; };
+    const page = {
+      addInitScript: async (fn) => { steps.push(['init', fn]); },
+      goto: async (url) => { steps.push(['goto', url]); },
+      locator,
+    };
+    await scene.prepare(page, { origin: 'http://probe.invalid', timeoutMs: 1 });
+    const order = steps.map((s) => s[0]);
+    assert.ok(order.indexOf('init') >= 0 && order.indexOf('init') < order.indexOf('goto'), `the page must refuse WebGL2 before it loads: ${order.join(', ')}`);
+    assert.ok(steps.some((s) => s[0] === 'goto' && /tab=data-model/.test(s[1])), 'the scene does not open the Data model tab');
+    assert.ok(steps.some((s) => s[0] === 'waitFor' && /app-data-model-tab/.test(s[1]) && /unavailable/.test(s[1])), 'the scene does not wait for the Data model\'s unavailable state');
+    // the init script, run where a browser would run it: a canvas answers no WebGL2 context, and every other context as before
+    const had = Object.getOwnPropertyDescriptor(globalThis, 'HTMLCanvasElement');
+    class FakeCanvas { getContext(kind) { return `context:${kind}`; } }
+    globalThis.HTMLCanvasElement = FakeCanvas;
+    try {
+      steps.find((s) => s[0] === 'init')[1]();
+      const canvas = new FakeCanvas();
+      assert.equal(canvas.getContext('webgl2'), null, 'the canvas still answers a WebGL2 context');
+      assert.equal(canvas.getContext('2d'), 'context:2d', 'the canvas no longer answers a 2D context');
+    } finally {
+      if (had) Object.defineProperty(globalThis, 'HTMLCanvasElement', had); else delete globalThis.HTMLCanvasElement;
+    }
+  });
+
   it('the verdict counts the scenes: a scene not scanned is a scan missing, never a pass', async () => {
     const { SCENES } = await scenesModule();
     const { judgeScan, CannotAnswer } = await import('../../tools/flow-checks/_axe.mjs');

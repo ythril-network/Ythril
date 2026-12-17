@@ -7,6 +7,8 @@
  * - a live change of reduced motion reaches the scene's own motion (a pick starts no pulse) and the frame the painter is handed;
  * - a live change of forced colours reaches the frame;
  * - the painter asks `matchMedia` for nothing, draws no pulse for a frame that says reduced, and one for a frame that does not;
+ * - the phone view, which stands in the scene's place under the unavailable state, follows a live change of reduced motion too, and stops its watch
+ *   with the view;
  * - each query is spelled in one module of the scene's files.
  *
  * What it prevents: the painter and the scene answering the reader's setting differently for the rest of a session after one change.
@@ -17,6 +19,8 @@ import { TestBed } from '@angular/core/testing';
 import { GlRecord, fakeGl } from '../../../core/graph-cloud/fake-webgl2.fixture';
 import { getTranslocoModule } from '../../../testing/transloco-testing';
 import { Scene3dComponent } from './scene-3d.component';
+import { PhoneViewComponent } from './phone-view.component';
+import { sceneModelOf } from './er-scene-model';
 import { yflowsErModel } from './er-model.fixture';
 import { heldRouteSteps, routeStepsProvider } from './route-steps-harness';
 import { createSceneFrame, createScenePainter } from './scene-gl/painter';
@@ -26,7 +30,7 @@ import { frameOf, stubSceneSize, VIEW_H, VIEW_W } from './scene-test-harness';
 type Listener = (e: { matches: boolean }) => void;
 
 /** A browser whose two queries the spec flips: `set(part, matches)` changes the query whose text holds `part` and tells its listeners. */
-function liveMedia(): { set(part: string, matches: boolean): void; asked: string[]; undo(): void } {
+function liveMedia(): { set(part: string, matches: boolean): void; watching(part: string): number; asked: string[]; undo(): void } {
   const w = window as unknown as Record<string, unknown>, before = w['matchMedia'];
   const lists = new Map<string, { matches: boolean; fns: Set<Listener> }>(), asked: string[] = [];
   w['matchMedia'] = (query: string) => {
@@ -41,6 +45,7 @@ function liveMedia(): { set(part: string, matches: boolean): void; asked: string
   };
   return {
     asked,
+    watching(part) { return [...lists].filter(([q]) => q.includes(part)).reduce((n, [, l]) => n + l.fns.size, 0); },
     set(part, matches) { for (const [q, l] of lists) if (q.includes(part)) { l.matches = matches; for (const fn of [...l.fns]) fn({ matches }); } },
     undo() { if (before === undefined) delete w['matchMedia']; else w['matchMedia'] = before; },
   };
@@ -94,6 +99,45 @@ describe('the scene and the painter follow the reader\'s live settings together 
     media.set('forced-colors', true);
     await tick(fixture, 100);
     expect(frameOf(fixture).forcedColours, 'the frame does not follow a live change of forced colours').toBe(true);
+  });
+});
+
+describe('the phone view, shown under the unavailable state, follows the same live setting as the scene (review 3, finding 2)', () => {
+  const undo: (() => void)[] = [];
+  beforeEach(() => { TestBed.resetTestingModule(); fakeClock(); });
+  afterEach(() => { while (undo.length) undo.pop()!(); endScene(); });
+
+  function mountPhone() {
+    const media = liveMedia();
+    undo.push(media.undo);
+    TestBed.configureTestingModule({ imports: [PhoneViewComponent, getTranslocoModule()], providers: [routeStepsProvider(heldRouteSteps().host)] });
+    const fixture = TestBed.createComponent(PhoneViewComponent);
+    fixture.componentRef.setInput('shown', sceneModelOf(yflowsErModel()));
+    fixture.componentRef.setInput('selection', { kind: 'type', id: 'Phase' });
+    fixture.detectChanges();
+    return { fixture, media, el: fixture.nativeElement as HTMLElement };
+  }
+  const moving = (el: HTMLElement): number => el.querySelectorAll('polyline.pv-line[data-motion]').length;
+
+  it('reduced motion turned on while the view is open: the next pick shoots no line, and turned off again it does', async () => {
+    const { fixture, media, el } = mountPhone();
+    await tick(fixture, 100);
+    expect(moving(el), 'premise: a pick shoots its lines before the reader asked for reduced motion').toBeGreaterThan(0);
+    media.set('reduce', true);
+    fixture.componentRef.setInput('selection', { kind: 'type', id: 'Gate' });
+    await tick(fixture, 100);
+    expect(moving(el), 'the phone view shot a line for a reader who asked for reduced motion after it opened').toBe(0);
+    media.set('reduce', false);
+    fixture.componentRef.setInput('selection', { kind: 'type', id: 'Phase' });
+    await tick(fixture, 100);
+    expect(moving(el), 'the phone view stayed still after the reader turned reduced motion off').toBeGreaterThan(0);
+  });
+
+  it('its watch of the setting ends with the view', () => {
+    const { fixture, media } = mountPhone();
+    expect(media.watching('reduce'), 'premise: the view watches reduced motion').toBeGreaterThan(0);
+    fixture.destroy();
+    expect(media.watching('reduce'), 'the view\'s watch of reduced motion outlived it').toBe(0);
   });
 });
 

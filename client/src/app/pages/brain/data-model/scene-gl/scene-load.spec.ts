@@ -15,7 +15,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { WAIT_GIVE_UP_MS } from '../../../../core/wait-give-up';
-import { EN, LANGS, canvasOf, endScene, fakeClock, installGpu, mountGl, tick, words } from './scene-gl.harness.fixture';
+import { EN, LANGS, canvasOf, endScene, fakeClock, installGpu, mountGl, pickType, tick, words } from './scene-gl.harness.fixture';
 
 const control = vi.hoisted(() => ({ load: null as null | (() => Promise<unknown>), asked: 0 }));
 vi.mock('./scene-gl-modules', async (importOriginal) => {
@@ -29,6 +29,7 @@ const said = (key: string): string => (EN[key] ?? `<${key} missing>`).replace('{
 const stateOf = (el: HTMLElement): HTMLElement | null => el.querySelector('app-error-state');
 const titleOf = (el: HTMLElement): string => (stateOf(el)?.querySelector('.error-title')?.textContent ?? '').trim();
 const retryOf = (el: HTMLElement): HTMLButtonElement | null => stateOf(el)?.querySelector<HTMLButtonElement>('.retry-btn') ?? null;
+const told = (warn: { mock: { calls: unknown[][] } }): string[] => warn.mock.calls.map((c) => c.map(String).join(' '));
 const loadingOf = (el: HTMLElement): string | null => el.querySelector('.scene-loading')?.textContent?.trim() ?? null;
 /** A turn of the fake clock with the real chunk's imports let through between two halves of it: the load that really loads answers in real time. */
 async function loaded(fixture: { detectChanges(): void }, ms: number): Promise<void> {
@@ -73,6 +74,44 @@ describe('the scene\'s GL chunk fails to load or never arrives (L-R1, L-T1, L-U3
     expect(titleOf(el), 'a load that never settled shows no state after the wait').toBe(said(KEY));
     expect(retryOf(el), 'the state has no Retry').not.toBeNull();
     expect(loadingOf(el), 'the loading state stayed under the unavailable state').toBeNull();
+  });
+
+  for (const what of ['resolves', 'rejects'] as const) {
+    it(`a load that ${what} after the give-up starts no painter, changes nothing shown and tells the console once (R-N1)`, async () => {
+      const real = await vi.importActual<typeof import('./scene-gl-modules')>('./scene-gl-modules');
+      const modules = await real.loadSceneGl();
+      fakeClock();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      // the load settles only when the spec says, which is after the wait
+      let settle = (): void => undefined;
+      control.load = () => new Promise((resolve, reject) => { settle = () => { if (what === 'resolves') resolve(modules); else reject(new Error('late chunk failure')); }; });
+      const gpu = installGpu();
+      const { fixture, el } = mountGl(true, undefined, gpu);
+      await tick(fixture, WAIT_GIVE_UP_MS + 1000);
+      expect(titleOf(el), 'premise: the wait is over and the state shows').toBe(said(KEY));
+      expect(told(warn), 'premise: the give-up told the console once').toHaveLength(1);
+      settle();
+      await tick(fixture, 100);
+      expect(gpu.asked.length, `a load that ${what} after the give-up started a painter`).toBe(0);
+      expect(titleOf(el), `a load that ${what} after the give-up changed the state shown`).toBe(said(KEY));
+      expect(told(warn), `a load that ${what} after the give-up told the console again`).toHaveLength(1);
+    });
+  }
+
+  it('a press and release on the scene while its chunk still loads leave the selection as it was (a picture not drawn yet is no click on empty space)', async () => {
+    fakeClock();
+    control.load = () => new Promise(() => undefined);
+    const { fixture, el } = mountGl(true);
+    await tick(fixture, 500);
+    pickType(fixture, 'Phase');
+    expect(loadingOf(el), 'premise: the scene is still loading').toBe(EN['common.loading']);
+    const picked = fixture.componentInstance.selection();
+    expect(picked, 'premise: a type is selected').toEqual({ kind: 'type', id: 'Phase' });
+    const canvas = canvasOf(el)!;
+    canvas.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, buttons: 1, clientX: 5, clientY: 5 }));
+    canvas.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0, buttons: 0, clientX: 5, clientY: 5 }));
+    fixture.detectChanges();
+    expect(fixture.componentInstance.selection(), 'a click on the scene while it loads dropped the selection').toEqual(picked);
   });
 
   it('the give-up timer is cleared when the load settles, and when the scene is destroyed first', async () => {
