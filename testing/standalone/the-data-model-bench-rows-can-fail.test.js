@@ -305,3 +305,222 @@ describe('the data model bench rows measure what they name (Q-1118, drive 2)', (
     assert.equal(r.progressHolds, false, 'a 2210 ms gap held');
   });
 });
+
+/**
+ * Drive 3 of Q-1118 (d59981d06, Chromium on the host GPU) and lens sweep B, fix round 7b: the bench could not attach its id pass to the painter
+ * (nine groups unmeasured), judged hover on ambiguous pixels and against an id pass that is not the picture, read a colour row whose cause it could
+ * not name, and read no pixel for the canvas focus band or the text on the faces. Each case below is the trigger that made its row wrong.
+ */
+const SHADER_DIR = '../../client/src/app/pages/brain/data-model/scene-gl/';
+const shaderText = (name) => {
+  const text = readFileSync(new URL(`${SHADER_DIR}painter-shaders.ts`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const m = new RegExp(`export const ${name} = \`([\\s\\S]*?)\`;`).exec(text);
+  assert.ok(m, `painter-shaders.ts has no template literal named ${name}`);
+  return m[1];
+};
+
+/**
+ * The recorder installed on a stand-in for the page and its GL context: every GL call is logged, the painter's programs are registered with the
+ * painter's own shader text, and one frame is recorded the way the painter draws it (box faces with colour, the faces' depth pass with the colour
+ * mask off, then the lines). `capture()` then runs the bench's id passes against the logged context.
+ */
+function recorderOnFakeGl({ quadFragment = shaderText('QUAD_FRAGMENT') } = {}) {
+  const log = [], P = {};
+  for (const n of ['shaderSource', 'attachShader', 'useProgram', 'bindVertexArray', 'colorMask', 'clear', 'drawArraysInstanced']) P[n] = function (...a) { log.push([n, ...a]); };
+  const names = ['window', 'WebGL2RenderingContext', 'HTMLCanvasElement', 'sessionStorage'], saved = names.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  Object.assign(globalThis, { window: { requestAnimationFrame: () => 0 }, WebGL2RenderingContext: { prototype: P }, HTMLCanvasElement: { prototype: { getContext() {} } }, sessionStorage: { getItem: () => null } });
+  let dm;
+  try { px.installGlRecorder(); dm = globalThis.window.__dmGl; } finally {
+    for (const [k, d] of saved) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
+  }
+  let made = 0;
+  const gl = new Proxy({ canvas: { clientWidth: 8 }, drawingBufferWidth: 8, drawingBufferHeight: 8 }, {
+    get(t, name) {
+      if (typeof name !== 'string' || name in t) return t[name];
+      if (/^[A-Z0-9_]+$/.test(name)) return name;
+      return (...a) => {
+        log.push([name, ...a]);
+        if (name.startsWith('create')) return { made: ++made, name };
+        if (name === 'getParameter') return null;
+        if (name === 'getShaderParameter') return true;
+        if (name === 'getProgramParameter') return a[1] === 'ACTIVE_UNIFORMS' ? 0 : true;
+        if (name === 'getVertexAttrib') return a[1] === 'VERTEX_ATTRIB_ARRAY_STRIDE' ? 48 : {};
+        if (name === 'getVertexAttribOffset') return 0;
+        if (name === 'getUniformLocation') return { uniform: a[1] };
+        return undefined;
+      };
+    },
+  });
+  const quadProg = { name: 'painter quad' }, lineProg = { name: 'painter line' }, vao = { name: 'vao' };
+  const shader = (text) => { const s = {}; P.shaderSource.call(gl, s, text); return s; };
+  P.attachShader.call(gl, quadProg, shader(shaderText('QUAD_VERTEX'))); P.attachShader.call(gl, quadProg, shader(quadFragment));
+  P.attachShader.call(gl, lineProg, shader(shaderText('LINE_VERTEX'))); P.attachShader.call(gl, lineProg, shader(shaderText('LINE_FRAGMENT')));
+  P.clear.call(gl, 'COLOR_BUFFER_BIT');
+  P.useProgram.call(gl, quadProg); P.bindVertexArray.call(gl, vao);
+  P.drawArraysInstanced.call(gl, 'TRIANGLE_STRIP', 0, 4, 2);
+  P.colorMask.call(gl, false, false, false, false);
+  P.drawArraysInstanced.call(gl, 'TRIANGLE_STRIP', 0, 4, 2);
+  P.colorMask.call(gl, true, true, true, true);
+  P.useProgram.call(gl, lineProg);
+  P.drawArraysInstanced.call(gl, 'TRIANGLE_STRIP', 0, 4, 3);
+  log.length = 0;
+  return { dm, log, quadProg, lineProg };
+}
+
+/** The draws of the log up to its first readPixels (the first id pass), each with the state it was issued in. */
+function drawsOfFirstPass(log) {
+  const end = log.findIndex((e) => e[0] === 'readPixels'), st = { test: false, mask: true, func: 'LESS', colour: true, prog: null, uDepthPass: null }, out = [];
+  for (const [n, ...a] of log.slice(0, end < 0 ? log.length : end)) {
+    if (n === 'enable' && a[0] === 'DEPTH_TEST') st.test = true;
+    if (n === 'disable' && a[0] === 'DEPTH_TEST') st.test = false;
+    if (n === 'depthMask') st.mask = a[0];
+    if (n === 'depthFunc') st.func = a[0];
+    if (n === 'colorMask') st.colour = a[0];
+    if (n === 'useProgram') st.prog = a[0];
+    if (n === 'uniform1f' && a[0]?.uniform === 'uDepthPass') st.uDepthPass = a[1];
+    if (n === 'drawArraysInstanced') out.push({ ...st });
+  }
+  return out;
+}
+
+describe('the data model bench id pass follows the painter (Q-1118, drive 3, D3-1 and D3-2)', () => {
+  it('D3-1: the id pass attaches to the painter\'s shaders as they stand, whatever its depth pass reads (nine groups were unmeasured)', () => {
+    const { dm } = recorderOnFakeGl();
+    assert.doesNotThrow(() => dm.capture(), 'the id pass could not attach to the painter\'s current shaders');
+  });
+
+  it('D3-1: the id pass does not read the depth pass\'s discard condition: a painter that decides depth another way still attaches', () => {
+    const fs = shaderText('QUAD_FRAGMENT'), cond = 'vSolid < 0.5 || inside < 0.5';
+    assert.ok(fs.includes(cond), 'premise: the painter\'s depth pass reads vSolid and inside');
+    const { dm } = recorderOnFakeGl({ quadFragment: fs.replace(cond, 'c.a < 0.25') });
+    assert.doesNotThrow(() => dm.capture(), 'a changed depth-pass condition stopped the id pass');
+  });
+
+  it('D3-1: a painter whose colour output the id pass cannot find stops the bench (a measurement not taken), never a guess', () => {
+    const fs = shaderText('QUAD_FRAGMENT');
+    const { dm } = recorderOnFakeGl({ quadFragment: fs.replace('o = c;', 'o = vec4(c.rgb, c.a);') });
+    assert.throws(() => dm.capture(), /no longer has the anchor/, 'a quad output the patch does not know was patched anyway');
+  });
+
+  it('D3-2: the id pass is the picture: faces drawn in order without depth, then the painter\'s own depth pass, then the lines tested against it', () => {
+    const { dm, log, quadProg, lineProg } = recorderOnFakeGl();
+    dm.capture();
+    const d = drawsOfFirstPass(log);
+    assert.equal(d.length, 3, `the id pass drew ${d.length} draws of the frame's three`);
+    assert.ok(d[0].prog !== quadProg && d[0].colour === true && d[0].test === false && d[0].mask === false,
+      'the box faces were not drawn in painter order with no depth test and no depth write (a later face covers an earlier one)');
+    assert.ok(d[1].prog === quadProg && d[1].colour === false && d[1].test === true && d[1].mask === true && d[1].func === 'LESS' && d[1].uDepthPass === 1,
+      'the faces\' depth was not written by the painter\'s own depth pass (a face that writes no depth hid a line behind it)');
+    assert.ok(d[2].prog !== lineProg && d[2].test === true && d[2].mask === false && d[2].func === 'LEQUAL',
+      'the lines were not drawn in painter order, tested LEQUAL against the written depth, writing none');
+  });
+
+  /** A W x H grid of ids; `put` writes a rectangle. */
+  const grid = (W, H) => { const a = new Int32Array(W * H); return { a, put: (x0, y0, x1, y1, id) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) a[y * W + x] = id; } }; };
+  const pointsOf = (dm, S, kind) => dm.sampleOf(S, 'seed', 10_000).filter((p) => p.kind === kind).map((p) => [Math.floor(p.x * S.ratio), Math.floor(p.y * S.ratio)]);
+
+  it('D3-2: a box edge is sampled where the pixel and its 3x3 are one box, so the point is unambiguous and still beside the edge', () => {
+    const { dm } = recorderOnFakeGl();
+    assert.equal(typeof dm.sampleOf, 'function', 'the recorder exposes no sampleOf to judge');
+    const W = 24, H = 24, A = grid(W, H), Lo = grid(W, H);
+    A.put(0, 0, 11, H - 1, 5); A.put(12, 0, W - 1, H - 1, 6);
+    const S = { A: A.a, Lo: Lo.a, W, H, ratio: 1, segs: new Map() }, xs = new Set(pointsOf(dm, S, 'boxEdge').map(([x]) => x));
+    assert.ok(xs.has(10) && xs.has(13), `no point two pixels from the edge was sampled (${[...xs].sort((p, q) => p - q)})`);
+    assert.ok(!xs.has(11) && !xs.has(12), `a pixel whose 3x3 holds two boxes was sampled: x ${[...xs].sort((p, q) => p - q)}`);
+  });
+
+  it('D3-2: open space is sampled only where its 3x3 is empty, never at the pixel beside a box', () => {
+    const { dm } = recorderOnFakeGl();
+    const W = 32, H = 24, A = grid(W, H), Lo = grid(W, H);
+    A.put(12, 0, 12, H - 1, 9); Lo.put(12, 0, 12, H - 1, 9); A.put(15, 0, W - 1, H - 1, 5);
+    const S = { A: A.a, Lo: Lo.a, W, H, ratio: 1, segs: new Map() }, xs = new Set(pointsOf(dm, S, 'open').map(([x]) => x));
+    assert.ok(xs.size > 0 && xs.has(10), 'premise: open points beside the line were sampled');
+    assert.ok(!xs.has(14), 'an open point one pixel from a box was sampled');
+  });
+
+  it('D3-2: a point on a line is sampled on the ribbon\'s centreline, never on its fringe where the pick and the pixel may differ by a pixel', () => {
+    const { dm } = recorderOnFakeGl();
+    const W = 40, H = 24, A = grid(W, H), Lo = grid(W, H), line = (1 << 20) | 1;
+    A.put(0, 0, W - 1, H - 1, 5); A.put(0, 10, W - 1, 12, line); Lo.put(0, 10, W - 1, 12, line);
+    const S = { A: A.a, Lo: Lo.a, W, H, ratio: 1, segs: new Map([['1:0', { ax: 0, ay: 11.5, bx: W, by: 11.5 }]]) };
+    const rows = new Set(pointsOf(dm, S, 'lineOverBox').map(([, y]) => y));
+    assert.deepEqual([...rows], [11], `the rows of a 3 px ribbon sampled: ${[...rows]}`);
+  });
+
+  it('D3-4: the colour row reads the frame with the pointer on the box: the id pass is taken again after the move, so the ring leaves out the lit lines it draws', () => {
+    const src = readFileSync(new URL('../data-model-3d-bench.mjs', import.meta.url), 'utf8');
+    const body = /async function litColours\([\s\S]*?\r?\n}\r?\n/.exec(src)?.[0] ?? '';
+    const move = body.indexOf('mouse.move(f.h.canvas.left + box.atX'), again = body.indexOf('recaptureHovered(');
+    assert.ok(move >= 0, 'premise: litColours moves the pointer onto the box');
+    assert.ok(again > move, 'litColours reads the ring of a frame whose id pass was taken before the hover lit and widened the lines');
+  });
+
+  it('D3-4: the pixels read for a line are the line pixels of the frame, any lit line\'s, and the ring leaves out every line pixel', () => {
+    const { dm } = recorderOnFakeGl();
+    assert.equal(typeof dm.colourRing, 'function', 'the recorder exposes no colourRing');
+    const W = 24, H = 24, A = grid(W, H), Lo = grid(W, H), lit = [240, 246, 252], ground = [13, 17, 23];
+    A.put(0, 10, W - 1, 12, 7); Lo.put(0, 10, W - 1, 12, 7); A.put(0, 14, W - 1, 20, 8); Lo.put(0, 14, W - 1, 20, 8);
+    const at = (dx, dy) => { const y = 11 + dy; return y >= 10 && y <= 12 || y >= 14 && y <= 20 ? lit : ground; };
+    const r = dm.colourRing({ A: A.a, Lo: Lo.a, W }, 12, 11, 4, at);
+    assert.ok(r.covered.length > 0 && r.covered.every((c) => c === lit), 'the line\'s own pixels were not read as covered');
+    assert.ok(r.ring.length > 0 && r.ring.every((c) => c === ground), 'a lit line beside the ring was read as its surroundings');
+  });
+
+  it('D3-4: a failing colour row names its worst line and the two colours it compared, so the next drive reads the cause', () => {
+    assert.equal(typeof px.worstLit, 'function', 'the pixel rules export no worstLit');
+    assert.equal(px.worstLit([]), null);
+    const w = px.worstLit([{ line: 'A|B', full: [240, 246, 252], ring: [13, 17, 23] }, { line: 'C|D', full: [120, 130, 140], ring: [110, 120, 130] }]);
+    assert.equal(w.line, 'C|D');
+    assert.ok(w.ratio < 1.2 && /C\|D/.test(px.worstLitText(w)) && /120,130,140/.test(px.worstLitText(w)) && /110,120,130/.test(px.worstLitText(w)), 'the worst line\'s text does not name the line and both colours');
+  });
+});
+
+describe('the data model bench reads the canvas focus band and the text on the faces (Q-1118, lens B, L-I2)', () => {
+  it('the band is probed outward from each edge of the drawn front face, at each offset, on the face\'s own corners', () => {
+    assert.equal(typeof px.outwardProbes, 'function', 'the pixel rules export no outwardProbes');
+    const p = px.outwardProbes([0, 0, 100, 0, 0, 50, 100, 50], [7, 13]);
+    assert.deepEqual(p.top, [{ x: 50, y: -7 }, { x: 50, y: -13 }]);
+    assert.deepEqual(p.bottom, [{ x: 50, y: 57 }, { x: 50, y: 63 }]);
+    assert.deepEqual(p.left, [{ x: -7, y: 25 }, { x: -13, y: 25 }]);
+    assert.deepEqual(p.right, [{ x: 107, y: 25 }, { x: 113, y: 25 }]);
+  });
+
+  it('the focus band row holds when a side was read and every side read is at least 3:1 against what lies beyond it', () => {
+    assert.equal(px.FOCUS_BAND_CONTRAST, 3);
+    assert.equal(px.bandHolds([]), false, 'no side read held');
+    assert.equal(px.bandHolds([4.2, 2.9]), false, 'a side at 2.9:1 held');
+    assert.equal(px.bandHolds([4.2, 3.0]), true);
+  });
+
+  it('name, row and muted text on a face are tokens drawn at the face\'s opacity over the ground, against the face drawn the same way', () => {
+    assert.equal(px.TEXT_CONTRAST, 4.5);
+    assert.deepEqual(px.compositeOver([200, 100, 0], 0.5, [0, 100, 200]), [100, 100, 100]);
+    const ground = [13, 17, 23], fill = [40, 60, 90, 0.5], tokens = { primary: [230, 237, 243], secondary: [201, 209, 217], muted: [139, 148, 158] };
+    const full = px.faceTextRatios({ ground, fill, opacity: 1, tokens });
+    assert.ok(full.name > 4.5 && full.row > 4.5 && full.muted > 4.5, `at full opacity: ${JSON.stringify(full)}`);
+    assert.equal(px.faceTextHolds(full), true);
+    const floor = px.faceTextRatios({ ground, fill, opacity: 0.1, tokens });
+    assert.ok(floor.name < 1.3 && floor.muted < 1.3, `a face at the opacity floor reads near 1:1, which is its design: ${JSON.stringify(floor)}`);
+    assert.equal(px.faceTextHolds(floor), false, 'text at 1.1:1 held 4.5:1');
+    assert.equal(px.faceTextHolds({ name: 7, row: 6, muted: 4.4 }), false, 'muted text at 4.4:1 held');
+    assert.equal(px.faceTextHolds(null), false, 'no face read held');
+  });
+
+  it('a CSS colour token is read as rgb, from hex and from rgb(), and anything else is a colour not read', () => {
+    assert.equal(typeof px.parseCssColour, 'function', 'the pixel rules export no parseCssColour');
+    assert.deepEqual(px.parseCssColour(' #e6edf3 '), [230, 237, 243]);
+    assert.deepEqual(px.parseCssColour('#fff'), [255, 255, 255]);
+    assert.deepEqual(px.parseCssColour('rgb(139, 148, 158)'), [139, 148, 158]);
+    assert.equal(px.parseCssColour('var(--x)'), null);
+    assert.equal(px.parseCssColour(''), null);
+  });
+
+  it('the bench has a row for the focus band and one for the text on the faces, each judged by those rules', () => {
+    const src = readFileSync(new URL('../data-model-3d-bench.mjs', import.meta.url), 'utf8');
+    assert.match(src, /async function focusBand\(/, 'the bench has no focus band probe');
+    assert.match(src, /bandHolds\(/, 'the focus band row is not judged by bandHolds');
+    assert.match(src, /async function faceText\(/, 'the bench has no face text probe');
+    assert.match(src, /faceTextHolds\(/, 'the face text row is not judged by faceTextHolds');
+    assert.match(src, /litColours\(page[^)]*\);[\s\S]{0,400}focusBand\(page/, 'the focus band probe does not run on the page that keeps the drawing buffer');
+  });
+});
