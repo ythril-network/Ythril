@@ -14,46 +14,14 @@
  *   the same point: it must be the same line.
  */
 import { describe, expect, it } from 'vitest';
-import { manyTypes } from './er-model-many.fixture';
-import { sceneModelOf } from './er-scene-model';
-import { stepsOf } from './route-steps-harness';
-import { drawScene, placeScene, type Camera, type DrawnBox } from './scene-geometry';
-import { FrameWriter } from './scene-gl/frame-writer';
 import { LINE_HOVER, LINE_SEL, SELECTED_PAD_PX, createSceneFrame, type SceneFrame } from './scene-gl/painter';
 import { ScenePick } from './scene-gl/pick';
-import { drawRoute, focusOf, linePairs, routesOfPlane, selectionOfBox } from './selection';
+import { REST_PX, selectedView } from './selected-view.fixture';
 
-const VIEW = { width: 958, height: 441 };
-/** A line's rest width as the scene draws it, and the share of a piece's length each probe stands at. */
-const REST_PX = 0.9, PROBES = [0.25, 0.5, 0.75];
+/** The share of a piece's length each probe stands at. */
+const PROBES = [0.25, 0.5, 0.75];
 /** The centre of the device pixel holding a coordinate (a ratio of 1). */
 const centre = (v: number): number => Math.floor(v) + 0.5;
-
-/** The bench's selected view of the 120-type space: a frame builder that writes it with one line hovered, or none. */
-function selectedView(): { build: (hover: string | null) => SceneFrame; selected: string } {
-  const scene = sceneModelOf(manyTypes()), home = placeScene(scene), pairs = linePairs(scene);
-  const joins = new Map<string, number>();
-  for (const [a, b] of pairs) { joins.set(a, (joins.get(a) ?? 0) + 1); joins.set(b, (joins.get(b) ?? 0) + 1); }
-  const selected = [...joins].sort((p, q) => q[1] - p[1] || (p[0] < q[0] ? -1 : 1))[0]![0];
-  const focus = focusOf(scene, home, selectionOfBox(scene.nodes.find((n) => n.id === selected)!), VIEW);
-  const planes = stepsOf(focus.plan, pairs), routes = routesOfPlane(scene, focus.plan, planes[planes.length - 1]!);
-  const cam: Camera = focus.camera, { boxes } = drawScene(scene, focus.plan.positions, cam, VIEW), byId = new Map<string, DrawnBox>(boxes.map((b) => [b.node.id, b]));
-  const build = (hover: string | null): SceneFrame => {
-    const f = createSceneFrame(), w = new FrameWriter();
-    w.begin(f, cam, VIEW);
-    for (const b of [...boxes].sort((p, q) => p.z - q.z)) w.box(f, b, b.node.id, 0, 0, b.op, null);
-    for (const [key, route] of routes) {
-      const A = byId.get(route.a), B = byId.get(route.b), drawn = A && B ? drawRoute(route, A, B, cam, VIEW) : null;
-      if (!drawn) continue;
-      const state = (route.a === selected || route.b === selected ? LINE_SEL : 0) | (key === hover ? LINE_HOVER : 0);
-      const line = f.line(key, state, 0);
-      for (let j = 0; j + 1 < drawn.pts.length; j++) w.segment(f, line, drawn.pts[j]!, drawn.pts[j + 1]!, REST_PX, 1);
-    }
-    w.end(f);
-    return f;
-  };
-  return { build, selected };
-}
 
 describe('a hovered line stays under the pointer that picked it (D5-4)', () => {
   it('on 120 types with the most joined box selected, no line picked on a piece\'s centre line is lost to another once it is drawn hovered', () => {
