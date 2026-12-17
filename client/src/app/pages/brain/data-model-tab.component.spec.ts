@@ -958,6 +958,21 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
     expect(focusedIn(listItemOf(el, 'Phase')) || landed === el.querySelector('.scene'), `the focus fell to ${landed?.tagName ?? 'nothing'}`).toBe(true);
   });
 
+  it('a box focused from the list while the scene cannot draw shows the list as an overlay, since no ring is drawn on a canvas (lens D, WCAG 2.4.7)', () => {
+    const fixture = mount(), el = fixture.nativeElement as HTMLElement;
+    pick(fixture, el, 'Phase');
+    // the drawing goes: no WebGL2 for the scene's painter, so the unavailable state covers the canvas
+    (fixture.componentInstance as unknown as { scene(): { painting: { showUnavailable(why: string): void } } }).scene().painting.showUnavailable('noContext');
+    fixture.detectChanges();
+    expect(el.querySelector('app-webgl2-unavailable'), 'premise: the scene shows its unavailable state').not.toBeNull();
+    const inside = openDetails(el).querySelector<HTMLElement>('a.dp-count');
+    inside!.focus();
+    keyOn(fixture, inside!, 'Escape');
+    fixture.detectChanges();
+    expect(focusedIn(listItemOf(el, 'Phase')), 'premise: the focus went to the box\'s item in the list').toBe(true);
+    expect(el.querySelector('app-data-model-sr-list ul')!.classList.contains('sr-overlay'), 'focus is on a hidden list item with no overlay and no canvas ring').toBe(true);
+  });
+
   describe('a pick from inside a panel that re-renders it keeps the focus in the page, not on the body', () => {
     const inside = (el: HTMLElement, sel: string): boolean => !!el.querySelector(sel)?.contains(document.activeElement);
 

@@ -239,6 +239,22 @@ describe('the Data model list: focusItem and focusedId (Q-1118 D5, V5)', () => {
     expect(document.activeElement, 'focusItem of an undrawn box moved focus').toBe(buttonOf(el, 'Flow'));
   });
 
+  it('focusItem opens the overlay when the canvas draws no ring (the scene unavailable or still loading), and not when it does (lens D, accessibility)', () => {
+    const { fixture, el } = mount();
+    const c = fixture.componentInstance as unknown as Focusable;
+    c.focusItem!('Gate');
+    fixture.detectChanges();
+    expect(list(el).classList.contains('sr-overlay'), 'premise: with the canvas drawing, focusItem keeps the overlay closed (its ring shows the focus)').toBe(false);
+    (document.activeElement as HTMLElement | null)?.blur();
+    fixture.detectChanges();
+    fixture.componentRef.setInput('canvasRings', false);
+    fixture.detectChanges();
+    c.focusItem!('Flow');
+    fixture.detectChanges();
+    expect(document.activeElement, 'focusItem did not move focus to the item').toBe(buttonOf(el, 'Flow'));
+    expect(list(el).classList.contains('sr-overlay'), 'focus landed on a hidden item with no canvas ring and no overlay (WCAG 2.4.7)').toBe(true);
+  });
+
   it('focusedId follows focusin and focusout: each item focused, then null when focus leaves the list', () => {
     const { fixture, el } = mount();
     const c = fixture.componentInstance as unknown as Focusable;
