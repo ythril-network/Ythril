@@ -12,6 +12,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { contrast, over, type Rgb } from './contrast.fixture';
 import { LINE_HOVER, LINE_LIT, LIT_CASE_OPACITY, LIT_MIN_OPACITY, LIT_LINE_TOKEN, lineLook, type LineLook } from './scene-looks';
 
 /** The face beside a hovered hub on bench-dm-120 as the bench's ring read it (drive 4, Phase-9 hovered), and the contrast a lit line holds there. */
@@ -19,22 +20,7 @@ const RING_FACE: Rgb = [83, 89, 92];
 const LIT_CONTRAST = 3;
 /** The hover token's value, which the Graph page and the phone view read too. */
 const HOVER_BLUE: Rgb = [0x58, 0xa6, 0xff];
-/** WCAG 2.x relative luminance: the sRGB threshold, the two powers, and the channel weights. */
-const SRGB_KNEE = 0.03928, SRGB_LOW_DIVISOR = 12.92, SRGB_OFFSET = 0.055, SRGB_OFFSET_DIVISOR = 1.055, SRGB_GAMMA = 2.4, FLARE = 0.05, BYTE = 255;
-const LUMA = [0.2126, 0.7152, 0.0722] as const;
 const HEX_PAIRS = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i, HEX_BASE = 16;
-
-type Rgb = readonly [number, number, number];
-
-function luminance(c: Rgb): number {
-  const lin = (v: number): number => { const s = v / BYTE; return s <= SRGB_KNEE ? s / SRGB_LOW_DIVISOR : ((s + SRGB_OFFSET) / SRGB_OFFSET_DIVISOR) ** SRGB_GAMMA; };
-  return c.reduce((sum, v, k) => sum + LUMA[k]! * lin(v), 0);
-}
-function contrast(a: Rgb, b: Rgb): number {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((p, q) => q - p);
-  return (hi! + FLARE) / (lo! + FLARE);
-}
-const over = (fg: Rgb, alpha: number, bg: Rgb): Rgb => [fg[0] * alpha + bg[0] * (1 - alpha), fg[1] * alpha + bg[1] * (1 - alpha), fg[2] * alpha + bg[2] * (1 - alpha)];
 
 const css = readFileSync('src/styles.scss', 'utf8');
 /** A `#rrggbb` token of styles.scss. */
