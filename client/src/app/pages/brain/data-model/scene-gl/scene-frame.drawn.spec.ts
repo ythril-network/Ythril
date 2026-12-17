@@ -35,8 +35,9 @@ describe('a line the shader discards is not picked (F3)', () => {
   });
 
   it('a line under 1 px wide is drawn with the less coverage', () => {
-    expect(pickAt(frameOf({ opacity: 0.3, fillAlpha: 0.5, rest: 0.5, lineOpacity: 0.005 }), 150, 130)).toBe('box');
-    expect(pickAt(frameOf({ opacity: 0.3, fillAlpha: 0.5, rest: 1, lineOpacity: 0.005 }), 150, 130)).toBe('line');
+    // the line's centre is on the pointer's pixel centre (130.5): a pixel half a px off a line is covered by half, and the shader discards it at this alpha
+    expect(pickAt(frameOf({ opacity: 0.3, fillAlpha: 0.5, rest: 0.5, lineOpacity: 0.005, y: 130.5 }), 150, 130)).toBe('box');
+    expect(pickAt(frameOf({ opacity: 0.3, fillAlpha: 0.5, rest: 1, lineOpacity: 0.005, y: 130.5 }), 150, 130)).toBe('line');
   });
 });
 
