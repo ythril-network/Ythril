@@ -2,8 +2,8 @@
  * The Data model scene can be used from the keyboard, speaks its words in the reader's language, keeps up with its own size and takes the pointer one
  * camera move per frame (D-96, the Q-1054 and Q-1053 reviews):
  *
- * - the scene takes focus and is one Tab stop (bundle-431, Q-1059; design 9.2); since the scene is one picture (Q-1118, V5) the keyboard reaches
- *   the boxes through the list after it, the box whose item holds focus is marked on the canvas, and Shift and an arrow still turn the camera;
+ * - the scene is no Tab stop since it is one picture (Q-1118, V5, decision 24; the drive's V4 found it still was) and a script can still focus it;
+ *   the keyboard reaches the boxes through the list after it, the box whose item holds focus is marked on the canvas, and Shift and an arrow still turn the camera;
  * - a click selects a box, Escape leaves it, the pencil drawn on a box edits its type, the help says how, and no picture role holds a button;
  * - the "enum" mark and the required "*" are words in en, de and pl, and the "*" has a name a screen reader reads;
  * - a change of the scene's own size (the help opening, the sidebar collapsing) is measured once per frame, rebuilds a selection's plane, and the
@@ -77,20 +77,23 @@ describe('the scene from the keyboard', () => {
 
   // The scene is one picture (Q-1118, V5): the keyboard reaches the boxes through the list after the scene (sr-list.component.spec.ts holds
   // its Tab stop, arrows, Enter and the selection's stop), and the scene itself is one stop with nothing inside it that Tab reaches.
-  it('the scene is one Tab stop: no box, line or pencil inside it takes Tab, and the canvas is hidden from a screen reader', () => {
+  it('the scene is no Tab stop (decision 24, drive V4): nothing in it takes Tab, a script can still focus it (Retry does), and the canvas is hidden from a screen reader', () => {
     const { el } = mountScene();
-    expect(el.querySelector('.scene')!.getAttribute('tabindex'), 'the scene cannot be focused').toBe('0');
-    expect(stops(el).map((n) => n.className), 'more or fewer than one stop in the scene').toEqual([el.querySelector('.scene')!.className]);
+    const scene = el.querySelector<HTMLElement>('.scene')!;
+    expect(scene.getAttribute('tabindex'), 'the scene is in the Tab order').toBe('-1');
+    expect(stops(el).map((n) => n.className), 'something in the scene takes Tab').toEqual([]);
+    scene.focus();
+    expect(document.activeElement, 'a script cannot focus the scene').toBe(scene);
     expect(cards(el).length, 'premise: no box is drawn').toBeGreaterThan(1);
     expect(el.querySelector('canvas')!.getAttribute('aria-hidden'), 'the canvas is read out').toBe('true');
   });
 
-  it('an admin\'s scene is still one Tab stop: the pencils drawn on the boxes take no Tab, the details panel\'s pencil is the keyboard way in (drive finding 2)', () => {
+  it('an admin\'s scene is still no Tab stop: the pencils drawn on the boxes take no Tab, the details panel\'s pencil is the keyboard way in (drive finding 2)', () => {
     const { fixture, el } = mountScene();
     fixture.componentRef.setInput('canEdit', true);
     fixture.detectChanges();
     expect(cards(el).filter((c) => c.dataset['pen']).length, 'premise: an admin\'s boxes carry pencils').toBeGreaterThan(1);
-    expect(stops(el).length, 'more or fewer than one stop in the scene').toBe(1);
+    expect(stops(el).length, 'something in the scene takes Tab').toBe(0);
   });
 
   it('the box whose list item holds focus is marked on the canvas, and only that one', () => {
