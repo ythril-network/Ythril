@@ -8,7 +8,7 @@
  * {@link LINE_ATTR}, {@link COUNT_ATTR}, {@link DOT_ATTR}), so no attribute is looked up by name.
  */
 
-import { LINE_ALPHA_FLOOR, LINE_CAP_PX, LINE_EDGE_PX, NO_LENGTH } from '../../../../core/webgl2/screen-pick';
+import { LINE_ALPHA_FLOOR, LINE_CAP_PX, LINE_EDGE_PX, MIN_DRAWN_LINE_PX, NO_LENGTH } from '../../../../core/webgl2/screen-pick';
 
 /** Quad modes: a flat face (side), the face plane with its atlas text, the front glass (sheen and the state's border), a band outside the face. */
 export const QUAD_FLAT = 0, QUAD_PLANE = 1, QUAD_FRONT = 2, QUAD_RING = 3;
@@ -100,7 +100,7 @@ void main() {
   o = c;
 }`;
 
-/** A line piece: a ribbon between two screen ends, `iWidth.x` CSS px wide (never under 1 px drawn, a thinner one with less coverage), plus a casing pad. */
+/** A line piece: a ribbon between two screen ends, `iWidth.x` CSS px wide (never under MIN_DRAWN_LINE_PX drawn, a thinner one with less coverage), plus a casing pad. */
 export const LINE_VERTEX = `#version 300 es
 precision highp float;
 layout(location = 0) in vec2 aCorner;
@@ -111,12 +111,12 @@ void main() {
   vec2 dd = iB.xy - iA.xy; float len = length(dd);
   vec2 dir = len > ${glsl(NO_LENGTH)} ? dd / len : vec2(1.0, 0.0), nrm = vec2(-dir.y, dir.x);
   float t = aCorner.x, side = aCorner.y;
-  float w = iWidth.x + iWidth.y, drawn = max(w, 1.0), hw = drawn * 0.5 + 1.0;
+  float w = iWidth.x + iWidth.y, drawn = max(w, ${glsl(MIN_DRAWN_LINE_PX)}), hw = drawn * 0.5 + 1.0;
   vec2 scr = mix(iA.xy, iB.xy, t) + dir * (t * 2.0 - 1.0) * ${glsl(LINE_CAP_PX)} + nrm * side * hw;
   vec4 clip = clipOf(scr, mix(iA.z, iB.z, t), 0.0);
   gl_Position = clip;
   // GLSL ES 3.00 cannot interpolate in screen space: the side is written times the clip w and read times gl_FragCoord.w (1 / w, linear on the screen), which cancels the perspective, so the band is where the pick measures it
-  vCol = iCol; vSide = side * hw * clip.w; vHalf = drawn * 0.5; vCov = min(w, 1.0);
+  vCol = iCol; vSide = side * hw * clip.w; vHalf = drawn * 0.5; vCov = min(w, ${glsl(MIN_DRAWN_LINE_PX)});
 }`;
 
 export const LINE_FRAGMENT = `#version 300 es
