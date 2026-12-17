@@ -65,29 +65,52 @@ interface Item { readonly id: string; readonly pick: Selection; readonly name: s
     :host { display: contents; }
     ul { list-style: none; }
     /*
+     * the room the overlay may take: the scene's corner inset, a box of its own size that no content moves (a size container), so an item can be
+     * held to the overlay's height in container units (cqh). It takes no pointer: only the list inside does.
+     */
+    .sr-frame {
+      position: absolute; inset: var(--sr-inset); z-index: 3; pointer-events: none; container-type: size;
+      --sr-inset: 8px;
+      /* what the overlay and an item spend on their own: the overlay's padding (6px) and border (1px) twice, an item's padding (3px) and border (1px) twice */
+      --sr-chrome: 22px;
+    }
+    /*
      * while focus is inside, the list is drawn over the scene's top left corner: out of the layout (the scene keeps its size), the global
-     * sr-only clip undone, scrolling on its own within the scene's height (design 9.4, 10.9)
+     * sr-only clip undone, scrolling on its own within the scene's height (design 9.4, 10.9). A focused item is scrolled to with the ring it draws
+     * (2px at 1px out, so 4px) inside the overlay's scrollport.
      */
     .sr-only.sr-overlay {
-      position: absolute; top: 8px; left: 8px; z-index: 3;
-      width: auto; height: auto; max-width: min(420px, calc(100% - 16px)); max-height: calc(100% - 16px);
-      margin: 0; padding: 6px; overflow: auto; clip: auto; clip-path: none; white-space: normal;
+      position: absolute; top: 0; left: 0; pointer-events: auto;
+      width: auto; height: auto; max-width: min(420px, 100%); max-height: 100%;
+      margin: 0; padding: 6px; overflow: auto; clip: auto; clip-path: none; white-space: normal; scroll-padding: 6px;
       background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm);
       box-shadow: 0 4px 12px rgb(0 0 0 / 0.25);
     }
-    /* a button keeps its text on one line by its own sheet, so the words say they wrap: an item's relationships end inside the overlay, not past it */
-    .dl-words { flex: 2; min-width: 0; color: var(--text-secondary); font-size: 11.5px; white-space: normal; overflow-wrap: anywhere; }
+    li { scroll-margin: 4px; }
+    /*
+     * a button keeps its text on one line by its own sheet, so the words say they wrap: an item's relationships end inside the overlay, not past it.
+     * An item is never taller than the overlay (D6-3: one of 63 relationships was, and a focused one scrolled to its middle showed neither edge of its
+     * ring): the words end at the last whole line that fits (the plain height first, for a browser with no round()), the rest stays in the button's
+     * text, which a clip does not remove from its accessible name.
+     */
+    .dl-words {
+      flex: 2; min-width: 0; color: var(--text-secondary); font-size: 11.5px; white-space: normal; overflow-wrap: anywhere; overflow: hidden;
+      max-height: calc(100cqh - var(--sr-chrome));
+      max-height: round(down, calc(100cqh - var(--sr-chrome)), 1lh);
+    }
     @media (forced-colors: active) { .sr-only.sr-overlay { border-color: CanvasText; } }
   `],
   template: `
-    <ul class="sr-only" [class.sr-overlay]="inside()" [attr.aria-label]="'brain.dataModel.list.label' | transloco"
-        (focusin)="onFocusIn($event)" (focusout)="onFocusOut($event)" (keydown)="onKey($event)">
-      @for (it of items(); track it.id) {
-        <li><app-pick-row [label]="it.name" [note]="it.note" [current]="isCurrent(it)" [roving]="it.id === stopId()" (press)="pick.emit(it.pick)">
-          &ngsp;<span class="dl-words">{{ it.words }}</span>
-        </app-pick-row></li>
-      }
-    </ul>
+    <div class="sr-frame">
+      <ul class="sr-only" [class.sr-overlay]="inside()" [attr.aria-label]="'brain.dataModel.list.label' | transloco"
+          (focusin)="onFocusIn($event)" (focusout)="onFocusOut($event)" (keydown)="onKey($event)">
+        @for (it of items(); track it.id) {
+          <li><app-pick-row [label]="it.name" [note]="it.note" [current]="isCurrent(it)" [roving]="it.id === stopId()" (press)="pick.emit(it.pick)">
+            &ngsp;<span class="dl-words">{{ it.words }}</span>
+          </app-pick-row></li>
+        }
+      </ul>
+    </div>
   `,
 })
 export class DataModelSrListComponent {
