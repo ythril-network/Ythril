@@ -8,9 +8,10 @@
  * pick's own numbers proves nothing: mockup round 4 passed every point that way while the owner saw lines behind a box take the hover. So the
  * hit, drawn-box and line-end rows judge from what the GPU drew: `installGlRecorder` (an init script) records each frame's instanced draws,
  * and `__dmGl.capture()` replays them into an offscreen framebuffer from the page's own buffers and shaders with only the colour replaced by
- * the instance's id, every fragment depth tested, so the id at a pixel is the item drawn nearest the viewer there (a box down to the opacity
- * the scene draws it at; its state bands are not items). A shader the painter changes so that a patch anchor no longer matches stops the bench
- * (exit 2), never a guess.
+ * the instance's id, in the painter's draw order and with its own depth pass replayed (painter.ts draw), so the id at a pixel is the item the
+ * picture shows on top there: a face covers an earlier face, a line is hidden only behind a face that writes depth (a box down to the opacity
+ * the scene draws it at; its state bands are not items). Only the colour output is patched, so what the painter's depth pass reads is not the
+ * bench's concern; a shader the painter changes so that the patch anchor no longer matches stops the bench (exit 2), never a guess.
  *
  * Every rule below is a pure function; testing/standalone/the-data-model-bench-rows-can-fail.test.js holds a trigger case for each.
  */
@@ -66,6 +67,74 @@ export function contrastRatio(a, b) {
 /** The colour row holds when lit lines were read and the lowest contrast is at least LIT_CONTRAST. */
 export function litContrastHolds(ratios) {
   return ratios.length > 0 && Math.min(...ratios) >= LIT_CONTRAST;
+}
+
+/** The lit line a colour row reads lowest, of `entries` ({ line, full, ring }: the colour taken for the line and the ring it was held against), with its ratio; null where none was read. */
+export function worstLit(entries) {
+  let worst = null;
+  for (const e of entries) { const ratio = contrastRatio(e.full, e.ring); if (!worst || ratio < worst.ratio) worst = { line: e.line, ratio, full: e.full, ring: e.ring }; }
+  return worst;
+}
+
+/** What a failing colour row says of its worst line, so the next drive reads which two colours were compared. */
+export function worstLitText(w) {
+  return `worst ${w.line} ${w.ratio.toFixed(2)}:1, line ${w.full.join(',')} against ring ${w.ring.join(',')}`;
+}
+
+/** A state band on the canvas stands out from what lies beyond it by at least this contrast (WCAG 1.4.11, a user interface component). */
+export const FOCUS_BAND_CONTRAST = 3;
+/** Text on a face is read at least this contrast against the face (WCAG 1.4.3, normal-size text). */
+export const TEXT_CONTRAST = 4.5;
+
+/** The focus band row holds when a side of the box was read and every side read stands out by FOCUS_BAND_CONTRAST. */
+export function bandHolds(ratios) {
+  return ratios.length > 0 && Math.min(...ratios) >= FOCUS_BAND_CONTRAST;
+}
+
+/**
+ * Points outward from the middle of each edge of a drawn quad (`c`: its four corners as the painter draws them, x y for top left, top right,
+ * bottom left, bottom right), at each offset in CSS px along the edge's normal: where a band outside the face lies, whatever the view's tilt.
+ */
+export function outwardProbes(c, offsets) {
+  const [x0, y0, x1, y1, x2, y2, x3, y3] = c, gx = (x0 + x1 + x2 + x3) / 4, gy = (y0 + y1 + y2 + y3) / 4;
+  const side = (ax, ay, bx, by) => {
+    const mx = (ax + bx) / 2, my = (ay + by) / 2, dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy) || 1;
+    let nx = -dy / len, ny = dx / len;
+    if ((mx - gx) * nx + (my - gy) * ny < 0) { nx = -nx; ny = -ny; }
+    return offsets.map((o) => ({ x: mx + nx * o, y: my + ny * o }));
+  };
+  return { top: side(x0, y0, x1, y1), bottom: side(x2, y2, x3, y3), left: side(x0, y0, x2, y2), right: side(x1, y1, x3, y3) };
+}
+
+/** A colour `fg` drawn at `alpha` over `bg`, each [r, g, b] 0-255. */
+export function compositeOver(fg, alpha, bg) {
+  return fg.map((v, k) => v * alpha + bg[k] * (1 - alpha));
+}
+
+/**
+ * The contrast of the face's text tokens against the face, as the painter draws them: a face is its fill (`fill`: r, g, b, alpha) at the box's
+ * `opacity` over the `ground`, or the pixel read there (`face`); a glyph is its token at the same opacity over the ground. `name` is the primary
+ * token, `row` the secondary, `muted` the muted one.
+ */
+export function faceTextRatios({ ground, opacity, tokens, fill, face }) {
+  const under = face ?? compositeOver(fill.slice(0, 3), fill[3] * opacity, ground), on = (t) => contrastRatio(compositeOver(t, opacity, ground), under);
+  return { name: on(tokens.primary), row: on(tokens.secondary), muted: on(tokens.muted) };
+}
+
+/** The face text row holds when a face was read and its name, row and muted text each stand out by TEXT_CONTRAST. */
+export function faceTextHolds(r) {
+  return r !== null && r !== undefined && Math.min(r.name, r.row, r.muted) >= TEXT_CONTRAST;
+}
+
+/** A CSS colour as [r, g, b]: `#rgb`, `#rrggbb` or `rgb(r, g, b)`; null for anything else. */
+export function parseCssColour(s) {
+  const t = String(s ?? '').trim(), hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(t);
+  if (hex) {
+    const h = hex[1].length === 3 ? [...hex[1]].map((d) => d + d).join('') : hex[1];
+    return [0, 2, 4].map((k) => parseInt(h.slice(k, k + 2), 16));
+  }
+  const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*[\d.]+\s*)?\)$/i.exec(t);
+  return rgb ? [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])] : null;
 }
 
 /** The CPU row: the 95th percentile and median of per-frame script ms; holds when frames were timed and the p95 is at most CPU_FRAME_MS. */
@@ -198,7 +267,8 @@ export function flyingThroughHold(counts) {
  * The page side (run as a Playwright init script, before the app loads): records the shader sources, each program's shaders and each frame's
  * instanced draws (the draws since the frame's clear, with a colour mask on), times every animation-frame callback while `__dmCpuOn` is set
  * (summed per frame), keeps the drawing buffer when sessionStorage `dmBenchPreserve` is '1' (the colour row reads the drawn frame), and exposes
- * `window.__dmGl` with `capture()`, `sample(seed)`, `at(x, y)`, `pixels()` and `rgbRing(x, y, radius)`. Self-contained: Playwright serialises it.
+ * `window.__dmGl` with `capture()`, `sample(seed)` (`sampleOf` on any capture), `at(x, y)`, `pixels()`, `rgbRing(x, y, radius)` (`colourRing` on any
+ * capture) and `rgbAt(points)`. Self-contained: Playwright serialises it.
  */
 export function installGlRecorder() {
   if (window.__dmGl) return;
@@ -217,7 +287,8 @@ export function installGlRecorder() {
   wrap('bindVertexArray', ([v]) => { vao = v; });
   wrap('colorMask', ([r]) => { mask = !!r; });
   wrap('clear', function () { if (this.getParameter(this.FRAMEBUFFER_BINDING) === null) { gl = this; frame = []; } });
-  wrap('drawArraysInstanced', function ([mode, first, count, n]) { if (mask && this === gl) frame.push({ prog, vao, mode, first, count, n }); });
+  // a draw with the colour mask off is the painter's depth pass over its faces: kept, so the id pass replays it with the painter's own program
+  wrap('drawArraysInstanced', function ([mode, first, count, n]) { if (this === gl) frame.push({ prog, vao, mode, first, count, n, depthOnly: !mask }); });
 
   // the page's script time per frame: every animation-frame callback timed, summed by the frame's timestamp
   const raf = window.requestAnimationFrame.bind(window);
@@ -239,7 +310,8 @@ export function installGlRecorder() {
       const vs = swap(vsSrc, 'void main() {', 'flat out int vId;\nvoid main() {\n  vId = gl_InstanceID;', 'vertex shader');
       let fs = swap(fsSrc, 'out vec4 o;', 'flat in int vId; uniform int uDraw;\nout vec4 o;', 'fragment shader');
       if (kind === 'quad') {
-        fs = swap(fs, /if \(uDepthPass > 0\.5\) \{ if \(c\.a < 0\.5\) discard; o = vec4\(0\.0\); return; \}\s*if \(c\.a < 0\.002\) discard;\s*o = c;/, `if (c.a < 0.002) discard; ${ID_OUT}`, 'quad output');
+        // only the colour the painter outputs last is replaced; its depth pass is never patched (the id pass replays it as the painter runs it), so whatever that pass reads is not the bench's concern
+        fs = swap(fs, /\bo = c;/, ID_OUT, 'quad output');
         // a state band (QUAD_RING) is drawn round a box, not part of it: never an item
         fs = swap(fs, /void main\(\) \{\n/, 'void main() {\n  if (vLook.w > 2.5) discard;\n', 'quad main');
       } else fs = swap(fs, 'o = vec4(vCol.rgb, a);', ID_OUT, 'line output');
@@ -285,15 +357,28 @@ export function installGlRecorder() {
     const z = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, z); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, W, H); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, z);
     fw = W; fh = H;
   };
-  /** One id pass over `draws` (each with its index `k`): the top item's key `k:instance` at each pixel, rows top to bottom. */
-  const idPass = (draws, lineFunc) => {
+  /**
+   * One id pass over `draws` (each with its index `k`), in the order and with the depth the painter draws them (painter.ts draw): the faces far to
+   * near with no depth test, so a later face covers an earlier one; then the painter's own depth pass over the faces (its program, colour off), so
+   * only a face that writes depth hides a line behind it, as in the picture; then the lines tested against that depth. `nearest` lets the lines
+   * write depth too (the nearest line wins, a later one at equal depth), where the picture and the pick take the line drawn last. Answers the
+   * top item's key `k:instance` at each pixel, rows top to bottom.
+   */
+  const idPass = (draws, nearest) => {
     const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight;
     target(W, H); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, W, H);
     gl.disable(gl.BLEND); O.colorMask.call(gl, true, true, true, true); gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.depthMask(true); gl.enable(gl.DEPTH_TEST);
     O.clear.call(gl, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     for (const d of draws) {
+      if (d.depthOnly) {
+        O.useProgram.call(gl, d.prog); gl.uniform1f(gl.getUniformLocation(d.prog, 'uDepthPass'), 1);
+        gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true); O.colorMask.call(gl, false, false, false, false);
+        O.bindVertexArray.call(gl, d.vao); O.drawArraysInstanced.call(gl, d.mode, d.first, d.count, d.n);
+        O.colorMask.call(gl, true, true, true, true);
+        continue;
+      }
       O.useProgram.call(gl, d.v.prog); copyUniforms(d.prog, d.v.prog); gl.uniform1i(gl.getUniformLocation(d.v.prog, 'uDraw'), d.k);
-      gl.depthFunc(d.v.kind === 'line' ? gl[lineFunc] : gl.LESS);
+      if (d.v.kind === 'line') { gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(nearest); } else { gl.disable(gl.DEPTH_TEST); gl.depthMask(false); }
       O.bindVertexArray.call(gl, d.vao); O.drawArraysInstanced.call(gl, d.mode, d.first, d.count, d.n);
     }
     const buf = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, buf);
@@ -306,14 +391,15 @@ export function installGlRecorder() {
   let T = null;
   const canvas = () => gl.canvas;
   window.__dmGl = {
-    /** The last frame's id passes (all, lines tied, lines alone) and its instances as drawn: quads with mode, size, opacity and corners; line pieces with their ends. */
+    /** The last frame's id passes (all as the picture shows them, with lines at their nearest depth, lines alone) and its instances as drawn: quads with mode, size, opacity and corners; line pieces with their ends. */
     capture() {
       if (!gl || !frame.length) throw new Error('no frame of the scene was recorded');
       const draws = frame.map((d, i) => ({ ...d, k: i + 1, v: variantOf(d.prog) })).filter((d) => d.v);
-      const A = idPass(draws, 'LESS'), B = idPass(draws, 'LEQUAL'), Lo = idPass(draws.filter((d) => d.v.kind === 'line'), 'LESS');
+      const A = idPass(draws, false), B = idPass(draws, true), Lo = idPass(draws.filter((d) => d.v.kind === 'line'), false);
       const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, ratio = W / canvas().clientWidth;
       const quads = [], segments = [];
       for (const d of draws) {
+        if (d.depthOnly) continue;
         if (d.v.kind === 'quad') {
           const { data, stride, offs } = instances(d, [1, 2, 3, 4, 7, 8]);
           for (let i = 0; i < d.n; i++) {
@@ -326,12 +412,12 @@ export function installGlRecorder() {
         }
       }
       O.bindVertexArray.call(gl, null);
-      T = { A, B, Lo, W, H, ratio };
+      T = { A, B, Lo, W, H, ratio, segs: new Map(segments.map((s) => [`${s.draw}:${s.i}`, s])) };
       return { W, H, ratio, quads, segments };
     },
     /** Pixels of each item on top in the last capture: key to count. */
     pixels() { const n = {}; for (const id of T.A) { const k = key(id); if (k) n[k] = (n[k] ?? 0) + 1; } return n; },
-    /** The top item at CSS point (x, y), and the line drawn at the same depth there (LEQUAL pass), if another. */
+    /** The top item at CSS point (x, y), and the nearest line there (the pass whose lines write depth) where that is another line than the one drawn last. */
     at(x, y) {
       const i = Math.min(T.H - 1, Math.floor(y * T.ratio)) * T.W + Math.min(T.W - 1, Math.floor(x * T.ratio));
       const top = key(T.A[i]), tie = key(T.B[i]);
@@ -341,8 +427,23 @@ export function installGlRecorder() {
      * Points to judge, at device pixel centres in CSS px, drawn from the last capture with a seeded choice: box pixels a line passes behind
      * (`boxOverLine`), box edges, line pixels on top (`line`, `lineOverBox` where a box lies under), open space beside a line.
      */
-    sample(seed, per = 12) {
-      const { A, Lo, W, H, ratio } = T, M = 3;
+    sample(seed, per = 12) { return this.sampleOf(T, seed, per); },
+    /**
+     * `sample` over the ids of a capture (`S`: A, Lo, W, H, ratio and `segs`, the line pieces by key). A point is taken only where the pick and the
+     * pixel cannot differ by a pixel (Q-1118 drive 3, D3-2): a box pixel, a box edge's near side and open space where the pixel's 3x3 holds one
+     * item (a box edge is sampled two pixels in), and a line pixel on the ribbon's centreline (within half a CSS px of the piece's own line), never
+     * its anti-aliased fringe, which no 3x3 of a 2 to 3 px ribbon can make unambiguous.
+     */
+    sampleOf({ A, Lo, W, H, ratio, segs }, seed, per = 12) {
+      const M = 3;
+      const one = (i) => { const a = A[i]; return A[i - 1] === a && A[i + 1] === a && A[i - W] === a && A[i + W] === a && A[i - W - 1] === a && A[i - W + 1] === a && A[i + W - 1] === a && A[i + W + 1] === a; };
+      const onCentre = (i) => {
+        const s = segs.get(key(A[i]));
+        if (!s) return false;
+        const x = ((i % W) + 0.5) / ratio, y = (Math.floor(i / W) + 0.5) / ratio, dx = s.bx - s.ax, dy = s.by - s.ay, len = dx * dx + dy * dy;
+        const t = len > 0 ? Math.max(0, Math.min(1, ((x - s.ax) * dx + (y - s.ay) * dy) / len)) : 0;
+        return Math.hypot(x - s.ax - t * dx, y - s.ay - t * dy) <= 0.5;
+      };
       let s = 0; for (const ch of seed) s = (Math.imul(s, 31) + ch.charCodeAt(0)) >>> 0;
       const rnd = () => { s = (Math.imul(s, 1103515245) + 12345) >>> 0; return s / 4294967296; };
       const lists = { boxOverLine: [], boxEdge: [], line: [], lineOverBox: [], open: [] };
@@ -350,11 +451,12 @@ export function installGlRecorder() {
       for (let y = M; y < H - M; y++) for (let x = M; x < W - M; x++) {
         const i = y * W + x, a = A[i];
         if (a && !lineIds.has(a)) {
+          if (!one(i)) continue;
           if (Lo[i]) lists.boxOverLine.push(i);
           if (A[i - 2] !== a || A[i + 2] !== a || A[i - 2 * W] !== a || A[i + 2 * W] !== a) lists.boxEdge.push(i);
         } else if (a) {
-          lists.line.push(i);
-        } else if (x % 2 === 0 && y % 2 === 0) {
+          if (onCentre(i)) lists.line.push(i);
+        } else if (x % 2 === 0 && y % 2 === 0 && one(i)) {
           let near = false;
           for (let k = -4; k <= 4 && !near; k += 2) for (let l = -4; l <= 4; l += 2) { const q = A[i + k * W + l]; if (q && lineIds.has(q)) { near = true; break; } }
           if (near) lists.open.push(i);
@@ -378,23 +480,41 @@ export function installGlRecorder() {
       return hits.filter((_, j) => j % step === 0).slice(0, max).map((i) => ({ x: ((i % W) + 0.5) / ratio, y: (Math.floor(i / W) + 0.5) / ratio }));
     },
     /**
-     * The colours at CSS point (x, y) of the pixels within 2 device px that the id pass drew the same item on (`covered`: the line's own pixels,
-     * its anti-aliased fringe among them; the caller picks the one the line fully covers, `fullCoverPixel`), and the median colour of the ring
-     * `radius` device px round it, from the canvas (drawing buffer kept).
+     * The colours round device pixel (px, py) of a capture (`S`: A, Lo, W) read with `at(dx, dy)`: `covered`, the pixels within 2 device px a line
+     * is on top of (any line's: in a hovered frame the joined lines lie side by side, widened), its anti-aliased fringe among them; and `ring`,
+     * the pixels `radius` device px away, leaving out every pixel a line is on top of, so a neighbouring lit line is never the line's surroundings.
      */
-    rgbRing(x, y, radius) {
-      const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, px = Math.floor(x * T.ratio), py = Math.floor(y * T.ratio), r = Math.ceil(radius), n = 2 * r + 1;
-      const buf = new Uint8Array(n * n * 4);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(px - r, H - 1 - (py + r), n, n, gl.RGBA, gl.UNSIGNED_BYTE, buf);
-      const at = (dx, dy) => { const o = ((r - dy) * n + (dx + r)) * 4; return [buf[o], buf[o + 1], buf[o + 2]]; };
-      const ring = [], covered = [], own = T.A[py * W + px];
+    colourRing({ A, Lo, W }, px, py, radius, at) {
+      const r = Math.ceil(radius), ring = [], covered = [], lineTop = (i) => Lo[i] !== 0 && A[i] === Lo[i];
       for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
         const d = Math.hypot(dx, dy), i = (py + dy) * W + (px + dx);
-        if (Math.abs(d - radius) <= 0.5 && !(T.Lo[i] && T.A[i] === T.Lo[i])) ring.push(at(dx, dy));
-        if (own && Math.abs(dx) <= 2 && Math.abs(dy) <= 2 && T.A[i] === own) covered.push(at(dx, dy));
+        if (Math.abs(d - radius) <= 0.5 && !lineTop(i)) ring.push(at(dx, dy));
+        if (Math.abs(dx) <= 2 && Math.abs(dy) <= 2 && lineTop(i)) covered.push(at(dx, dy));
       }
+      return { covered, ring };
+    },
+    /**
+     * The colours at CSS point (x, y) from the canvas (drawing buffer kept): the line pixels near it (`covered`; the caller picks the one the line
+     * fully covers, `fullCoverPixel`) and the median colour of the ring `radius` device px round it, both from the last capture's id pass.
+     */
+    rgbRing(x, y, radius) {
+      const H = gl.drawingBufferHeight, px = Math.floor(x * T.ratio), py = Math.floor(y * T.ratio), r = Math.ceil(radius), n = 2 * r + 1;
+      const buf = new Uint8Array(n * n * 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(px - r, H - 1 - (py + r), n, n, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      const { covered, ring } = this.colourRing(T, px, py, radius, (dx, dy) => { const o = ((r - dy) * n + (dx + r)) * 4; return [buf[o], buf[o + 1], buf[o + 2]]; });
       const med = (k) => { const v = ring.map((c) => c[k]).sort((p, q) => p - q); return v[Math.floor(v.length / 2)] ?? 0; };
       return { covered, ring: ring.length ? [med(0), med(1), med(2)] : null };
+    },
+    /** The canvas colours ([r, g, b], null outside the buffer) at each CSS point, from the drawing buffer kept. */
+    rgbAt(points) {
+      const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, ratio = W / canvas().clientWidth, one = new Uint8Array(4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return points.map(({ x, y }) => {
+        const px = Math.floor(x * ratio), py = Math.floor(y * ratio);
+        if (px < 0 || py < 0 || px >= W || py >= H) return null;
+        gl.readPixels(px, H - 1 - py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, one);
+        return [one[0], one[1], one[2]];
+      });
     },
   };
 }
