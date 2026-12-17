@@ -68,6 +68,8 @@ const ROLES: readonly (readonly [role: string, token: string])[] = [
 ];
 /** What a colour is when neither the token nor the system colour resolves (a page with no styles): light text on a dark ground. */
 const UNRESOLVED_TEXT: Colour4 = [0.6, 0.6, 0.6, 1], UNRESOLVED_GROUND: Colour4 = [0, 0, 0, 1];
+/** The focus ring's casing colour: the background's red, green and blue at the lit lines' casing opacity, written per focused box (D5-5). */
+const focusCase: Colour4 = [0, 0, 0, LIT_CASE_OPACITY];
 /** A custom property no page defines: `var(<it>, Highlight)` resolves to the system colour through readTokenColours's own probe. */
 const SYSTEM_VIA = '--ythril-scene-system-colour';
 const systemVia = (token: string): string => `${SYSTEM_VIA}, ${systemColourOf(token)}`;
@@ -291,7 +293,12 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
       if (state & BOX_END) band(f, b, c.hover, BOX_BANDS.end.offset, BOX_BANDS.end.width, false);
       if (state & BOX_HIT_CURRENT) band(f, b, c.warning, BOX_BANDS.hitCurrent.offset, BOX_BANDS.hitCurrent.width, false);
       else if (state & BOX_HIT) band(f, b, c.warning, BOX_BANDS.hit.offset, BOX_BANDS.hit.width, true);
-      if (state & BOX_FOCUSED) band(f, b, c.accent, BOX_BANDS.focus.offset, BOX_BANDS.focus.width, false);
+      if (state & BOX_FOCUSED) {
+        // the ring is the accent over a casing in the background colour: a light accent alone met a light ground at 1.56:1 (D5-5)
+        focusCase[RED] = c.bg[RED]; focusCase[GREEN] = c.bg[GREEN]; focusCase[BLUE] = c.bg[BLUE];
+        band(f, b, focusCase, BOX_BANDS.focusCase.offset, BOX_BANDS.focusCase.width, false);
+        band(f, b, c.accent, BOX_BANDS.focus.offset, BOX_BANDS.focus.width, false);
+      }
     }
   };
 
