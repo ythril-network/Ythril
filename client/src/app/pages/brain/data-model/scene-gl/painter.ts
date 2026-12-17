@@ -5,12 +5,14 @@
  *
  * Passes, in order: box faces instanced back to front in the frame's box order (each box's quads, then its state bands), a depth pass where a
  * face is at least half opaque, line ribbons instanced and depth tested, their counts from a digit atlas, the lines lit by a hovered box over a
- * dark casing with their counts, then the electrons.
+ * dark casing with their counts, then the electrons, then the focused box's casing and ring over all of it.
  *
  * ## What it prevents (the forgettable parts live here, not in the scene)
  *
  * - A state mark lost under another: each box state is a band at its own offset outside the front face ({@link BOX_BANDS}): box hover and line
  *   end, search hit, and the keyboard list's focus ring outermost, so the focus ring is drawn whatever else the box shows (V2).
+ * - The focus ring painted over: a band writes no depth, so the lines, counts and electrons drawn after the box batch covered the ring of a focused box
+ *   on every side a line crossed (drive 9: the accent along 0 to 14 of 24 pixels). The focus casing and ring are their own batch, drawn last (D9-1).
  * - A selection or hover look the pick does not measure: a segment's `selected` (the 1 px wider draw the screen pick widens by) is written by
  *   the frame from its line's state, and every drawn width, opacity and colour role comes from {@link lineLook} and {@link boxLook}, which the
  *   scene's snapshot calls too.
@@ -149,13 +151,13 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
     const countProgram = kit.program(COUNT_VERTEX, COUNT_FRAGMENT), dotProgram = kit.program(DOT_VERTEX, DOT_FRAGMENT);
     return {
       quadProgram, lineProgram, countProgram, dotProgram,
-      quads: batch(QUAD_LAYOUT, UNIT_CORNERS), rest: batch(LINE_LAYOUT, RIBBON_CORNERS), lit: batch(LINE_LAYOUT, RIBBON_CORNERS),
+      quads: batch(QUAD_LAYOUT, UNIT_CORNERS), focus: batch(QUAD_LAYOUT, UNIT_CORNERS), rest: batch(LINE_LAYOUT, RIBBON_CORNERS), lit: batch(LINE_LAYOUT, RIBBON_CORNERS),
       restCounts: batch(COUNT_LAYOUT, UNIT_CORNERS), litCounts: batch(COUNT_LAYOUT, UNIT_CORNERS), dots: batch(DOT_LAYOUT, UNIT_CORNERS),
     };
   };
   let built: ReturnType<typeof build>;
   try { built = build(); } catch (e) { kit.release(); throw e; }
-  const { quadProgram, lineProgram, countProgram, dotProgram, quads: Q, rest: L, lit: L2, restCounts: C, litCounts: C2, dots: D } = built;
+  const { quadProgram, lineProgram, countProgram, dotProgram, quads: Q, focus: F, rest: L, lit: L2, restCounts: C, litCounts: C2, dots: D } = built;
   const uniform = (p: WebGLProgram, name: string): WebGLUniformLocation | null => gl.getUniformLocation(p, name);
   const U = {
     quad: { view: uniform(quadProgram, 'uView'), dist: uniform(quadProgram, 'uDist'), depth: uniform(quadProgram, 'uDepthScale'), depthPass: uniform(quadProgram, 'uDepthPass'), pages: Array.from({ length: MAX_FACE_PAGES }, (_, p) => uniform(quadProgram, `uPage${p}`)) },
@@ -250,8 +252,8 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
 
   /** A quad instance of the box batch. */
   const putQuad = (corners: Float32Array, at: number, fill: Colour4 | null, fillAt: Float32Array | null, fillI: number, border: Colour4 | null, borderAlpha: number,
-    radius: number, borderPx: number, sheen: number, mode: number, w: number, h: number, opacity: number, dashed: boolean, uv: Float32Array | null, uvI: number, ring: number, page: number, solid: number): void => {
-    const o = slot(Q), d = Q.data;
+    radius: number, borderPx: number, sheen: number, mode: number, w: number, h: number, opacity: number, dashed: boolean, uv: Float32Array | null, uvI: number, ring: number, page: number, solid: number, into: Batch = Q): void => {
+    const o = slot(into), d = into.data;
     for (let k = 0; k < QUAD_FLOATS; k++) d[o + QI_CORNERS + k] = corners[at + k]!;
     for (let k = 0; k < RGBA_FLOATS; k++) d[o + QI_FILL + k] = fillAt ? fillAt[fillI + k]! : fill ? fill[k]! : 0;
     for (let k = 0; k < RGB_FLOATS; k++) d[o + QI_BORDER + k] = border ? border[k]! : 0;
@@ -261,14 +263,14 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
     for (let k = 0; k < UV_FLOATS; k++) d[o + QI_UV + k] = uv ? uv[uvI + k]! : 0;
     d[o + QI_RING] = ring; d[o + QI_PAGE] = page; d[o + QI_SOLID] = solid;
   };
-  const band = (f: SceneFrame, b: number, colour: Colour4, offset: number, width: number, dashed: boolean): void => {
+  const band = (f: SceneFrame, b: number, colour: Colour4, offset: number, width: number, dashed: boolean, into: Batch = Q): void => {
     const s = f.boxes.size, at = b * SHAPE_FLOATS;
-    putQuad(f.boxes.front, b * QUAD_FLOATS, null, null, 0, colour, colour[ALPHA], s[at + SHAPE_RADIUS]!, width, 0, QUAD_RING, s[at + SHAPE_WIDTH]!, s[at + SHAPE_HEIGHT]!, 1, dashed, null, 0, offset, 0, 0);
+    putQuad(f.boxes.front, b * QUAD_FLOATS, null, null, 0, colour, colour[ALPHA], s[at + SHAPE_RADIUS]!, width, 0, QUAD_RING, s[at + SHAPE_WIDTH]!, s[at + SHAPE_HEIGHT]!, 1, dashed, null, 0, offset, 0, 0, into);
   };
 
   const fillBoxes = (f: SceneFrame, c: Colours): void => {
     const q = f.quads, bx = f.boxes;
-    Q.count = 0;
+    Q.count = 0; F.count = 0;
     for (let b = 0; b < bx.count; b++) {
       const state = bx.state[b]!, kindColour = c.kinds[bx.kind[b]!] ?? c.muted;
       for (let i = bx.first[b]!; i < bx.end[b]!; i++) {
@@ -300,8 +302,9 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
       if (state & BOX_FOCUSED) {
         // the ring is the accent over a casing in the background colour: a light accent alone met a light ground at 1.56:1 (D5-5)
         focusCase[RED] = c.bg[RED]; focusCase[GREEN] = c.bg[GREEN]; focusCase[BLUE] = c.bg[BLUE];
-        band(f, b, focusCase, BOX_BANDS.focusCase.offset, BOX_BANDS.focusCase.width, false);
-        band(f, b, c.accent, BOX_BANDS.focus.offset, BOX_BANDS.focus.width, false);
+        // in a batch of their own, drawn after everything else: the scene's lines, counts and electrons would paint over them (D9-1)
+        band(f, b, focusCase, BOX_BANDS.focusCase.offset, BOX_BANDS.focusCase.width, false, F);
+        band(f, b, c.accent, BOX_BANDS.focus.offset, BOX_BANDS.focus.width, false, F);
       }
     }
   };
@@ -409,6 +412,8 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
       if (L2.count) { gl.useProgram(lineProgram); common(U.line, f); drawBatch(L2); }
       drawCounts(C2, f, c);
       if (D.count) { gl.useProgram(dotProgram); common(U.dot, f); gl.uniform3f(U.dot.accent, c.accent[RED], c.accent[GREEN], c.accent[BLUE]); drawBatch(D); }
+      // 7. the focused box's casing and ring, last: depth tested like the rest (a nearer solid face still hides them), nothing of the scene over them
+      if (F.count) { gl.useProgram(quadProgram); common(U.quad, f); gl.uniform1f(U.quad.depthPass, 0); drawBatch(F); }
       gl.bindVertexArray(null);
 
       return pulseActive(f.now, f.pulseSince, f.pulseStoppedAt, f.reduced) || (hovered && fade < 1);
