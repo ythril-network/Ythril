@@ -1,0 +1,71 @@
+/**
+ * What a pick costs the page in the opening view's search on a 120-type model (Q-1118, drive 5, D5-1 and D5-2): a pick opens the details panel, the
+ * scene is narrowed by its width, and the opening view kept for the width before is no view for the new one, so the pointer-up handler runs
+ * `openingView` for it: a search over every turn and tilt the opening tries, each framing every box several times. The drive's trace of the longest
+ * frame of a pick put 103 of its 126 ms of handler in that search (`rectOf`, the per-box extent, and `framing`), under the `open` computed that
+ * `select` reads, not under Zoom to fit.
+ *
+ * - the work is counted, never timed: `rotateToView` runs once per box per extent computed, whatever the machine, so the calls of it during one
+ *   `openingView` are the number of box extents it computed; a box's turned and tilted position does not depend on the zoom, so one turn of each box
+ *   per candidate view is all the search needs;
+ * - the cameras are held to what they were before the search was made cheaper: a hash of the opening view at four sizes is pinned, so a cheaper
+ *   search cannot move a camera.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { manyTypes } from './er-model-many.fixture';
+import { sceneModelOf } from './er-scene-model';
+import { cloudOf, openingView, openingViewCache, placeScene } from './scene-geometry';
+import { OPEN_MIN_TURN, OPEN_TILT_FROM, OPEN_TILT_STEP, OPEN_TILT_TO, OPEN_TURN_FROM, OPEN_TURN_STEP, OPEN_TURN_TO } from './look-defaults';
+
+const turned = vi.hoisted(() => ({ calls: 0 }));
+vi.mock('../../../core/diagram-layout', async (original) => {
+  const real = await original<typeof import('../../../core/diagram-layout')>();
+  return { ...real, rotateToView: (...args: Parameters<typeof real.rotateToView>) => { turned.calls++; return real.rotateToView(...args); } };
+});
+
+/** The scene before a pick, and the scene a pick leaves once the details panel has taken its width (360 px). */
+const WIDE = { width: 1280, height: 720 }, NARROW = { width: 920, height: 720 };
+/** The sizes whose opening views are held; FNV-1a: its basis, its prime, the radix of the hash text. */
+const SIZES = [WIDE, NARROW, { width: 800, height: 600 }, { width: 1920, height: 1080 }];
+const FNV_BASIS = 0x811c9dc5, FNV_PRIME = 0x01000193, RADIX = 16;
+/** The cameras of `SIZES` before the search was made cheaper. */
+const CAMERA_HASHES = ['30c3fad9', '30c3fad9', '8e1f887b', 'a155e43f'];
+
+const scene = sceneModelOf(manyTypes());
+const home = placeScene(scene);
+const boxes = cloudOf(scene).length;
+/** How many turns and tilts the opening tries. */
+const turns = Array.from({ length: Math.floor((OPEN_TURN_TO - OPEN_TURN_FROM) / OPEN_TURN_STEP) + 1 }, (_, i) => OPEN_TURN_FROM + i * OPEN_TURN_STEP).filter((t) => Math.abs(t) >= OPEN_MIN_TURN).length;
+const tilts = Math.floor((OPEN_TILT_TO - OPEN_TILT_FROM) / OPEN_TILT_STEP) + 1;
+const views = turns * tilts;
+
+const hashOf = (cam: object): string => {
+  const text = JSON.stringify(cam);
+  let h = FNV_BASIS;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), FNV_PRIME) >>> 0;
+  return h.toString(RADIX);
+};
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('the opening view a pick searches for (D5-1, D5-2)', () => {
+  it('turns each box once per candidate view, not once per extent of every fitting pass', () => {
+    turned.calls = 0;
+    openingView(scene, home, NARROW);
+    expect(boxes, 'premise: the 120 types and the kinds are drawn').toBeGreaterThanOrEqual(120);
+    expect(turned.calls, `the search for ${views} views of ${boxes} boxes turned a box ${turned.calls} times`).toBeLessThanOrEqual(views * boxes);
+  });
+
+  it('is searched once for the width a pick leaves, and not again for a width it has already searched', () => {
+    const search = vi.fn(openingView), open = openingViewCache(search);
+    open(scene, home, WIDE);
+    open(scene, home, NARROW);
+    open(scene, home, WIDE);
+    open(scene, home, NARROW);
+    expect(search, 'a width already searched was searched again').toHaveBeenCalledTimes(2);
+  });
+
+  it('gives the cameras it gave before the search was made cheaper', () => {
+    expect(SIZES.map((size) => hashOf(openingView(scene, home, size)))).toEqual(CAMERA_HASHES);
+  });
+});
