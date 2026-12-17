@@ -43,6 +43,12 @@ export class GlRecord {
   readonly log: string[] = [];
   /** Method names that throw when called. */
   readonly throwOn = new Set<string>();
+  /** Method names that answer null (a `create*` of a context that was lost, or is out of memory). */
+  readonly nullOn = new Set<string>();
+  /** What `getError` answers, one per call, then 0 (NO_ERROR) once they are read. */
+  readonly errors: number[] = [];
+  /** What `isContextLost` answers. */
+  lost = false;
   /** What `getParameter` answers, by the enum's name (`MAX_TEXTURE_SIZE` 4096 unless a spec sets it). */
   readonly parameters = new Map<string, unknown>([['MAX_TEXTURE_SIZE', 4096]]);
   compiles = true;
@@ -56,6 +62,7 @@ export class GlRecord {
   call(name: string, args: unknown[]): unknown {
     this.log.push(name);
     if (this.throwOn.has(name)) throw new Error(`fake: ${name} failed`);
+    if (this.nullOn.has(name)) return null;
     const made = /^create(Buffer|Program|Shader|VertexArray|Texture)$/.exec(name);
     if (made) { const o = { kind: made[1], n: this.made.get(made[1] as GlKind)?.length }; this.made.get(made[1] as GlKind)?.push(o); return o; }
     const gone = /^delete(Buffer|Program|Shader|VertexArray|Texture)$/.exec(name);
@@ -93,7 +100,8 @@ export class GlRecord {
       case 'getAttribLocation': return 0;
       case 'getExtension': this.extensionAsks.push(args[0] as string); return this.extensions.has(args[0] as string) ? this.extensions.get(args[0] as string) : null;
       case 'getParameter': return this.parameters.get(this.enumNames.get(args[0] as number) ?? '') ?? null;
-      case 'isContextLost': return false;
+      case 'isContextLost': return this.lost;
+      case 'getError': return this.errors.shift() ?? 0;
       default: return undefined;
     }
   }
