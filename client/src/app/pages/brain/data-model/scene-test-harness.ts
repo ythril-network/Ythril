@@ -15,6 +15,10 @@ import { sceneModelOf } from './er-scene-model';
 import { openingView, perspectiveScale, placeScene, type Camera, type Viewport } from './scene-geometry';
 import { HALF } from './vec3';
 import { routeStepsProvider, syncRouteSteps } from './route-steps-harness';
+import { setSceneHook } from './scene-hook';
+import { GlRecord, fakeGl } from '../../../core/graph-cloud/fake-webgl2.fixture';
+import { install2d, type Ctx2dRecord } from '../../../core/graph-cloud/fake-2d.fixture';
+import type { SceneFrame } from './scene-gl/painter';
 
 /** The size the specs give the scene, px. */
 export const VIEW_W = 1280, VIEW_H = 760;
@@ -54,6 +58,7 @@ export function stubFrames(): { flush: () => number; queued: () => number; undo:
 
 /** The scene on the y-flows model, its lines routed by the real router at once (`syncRouteSteps`), so a pick's routes are read straight after it. */
 export function mountScene(): { fixture: ComponentFixture<Scene3dComponent>; el: HTMLElement } {
+  installSceneGl();
   TestBed.configureTestingModule({ imports: [Scene3dComponent, getTranslocoModule()], providers: [routeStepsProvider(syncRouteSteps)] });
   const fixture = TestBed.createComponent(Scene3dComponent);
   fixture.componentRef.setInput('model', yflowsErModel());
@@ -62,15 +67,64 @@ export function mountScene(): { fixture: ComponentFixture<Scene3dComponent>; el:
   return { fixture, el: fixture.nativeElement as HTMLElement };
 }
 
+let glInstalled = false;
+/**
+ * The scene draws on a WebGL2 canvas (Q-1118): jsdom has none, so every canvas of the spec file answers the shared fake WebGL2 context and a
+ * recording 2D context (the face atlas draws with it), and the scene renders its test hook (scene-hook.ts), which the readers below read. Once
+ * per spec file; a spec that installs its own fakes on top (scene-gl.harness.fixture.ts) undoes to these.
+ */
+export function installSceneGl(): void {
+  setSceneHook(true);
+  if (glInstalled) return;
+  glInstalled = true;
+  faces = install2d(() => fakeGl(new GlRecord())).rec;
+}
+let faces: Ctx2dRecord | null = null;
+/** The words the face atlas drew on the boxes' faces so far in this spec file (the recording 2D context's `fillText` calls). */
+export const faceTexts = (): string[] => faces?.texts() ?? [];
+
+/**
+ * The numeric frame the scene last drew (Q-1118): what the painter was handed, for the specs whose rule is about the drawing itself (faces,
+ * depths, the count's place). Written on every paint and on every `snapshot()`.
+ */
+export function frameOf(fixture: ComponentFixture<Scene3dComponent>): SceneFrame {
+  (fixture.componentInstance as unknown as { snapshot(): unknown }).snapshot();
+  return (fixture.componentInstance as unknown as { glFrame: SceneFrame }).glFrame;
+}
+
 export const num = (e: Element, k: string): number => Number((e as HTMLElement).dataset[k]);
-export const cards = (el: HTMLElement): HTMLElement[] => [...el.querySelectorAll<HTMLElement>('.world .card')];
+/** The drawn boxes, as the test hook lists them (one item each, with the numbers the CSS 3D page wrote on its boxes). */
+export const cards = (el: HTMLElement): HTMLElement[] => [...el.querySelectorAll<HTMLElement>('.scene-hook [data-box]')];
 export const cardOf = (el: HTMLElement, id: string): HTMLElement => cards(el).find((c) => c.dataset['node'] === id)!;
-export const traces = (el: HTMLElement): HTMLElement[] => [...el.querySelectorAll<HTMLElement>('.trace[data-pair]:not(.self)')];
+/** The drawn lines, as the test hook lists them. */
+export const traces = (el: HTMLElement): HTMLElement[] => [...el.querySelectorAll<HTMLElement>('.scene-hook [data-line]')];
 export const traceOf = (el: HTMLElement, key: string): HTMLElement => traces(el).find((t) => t.dataset['pair'] === key)!;
 
-/** The camera as the world writes it. */
+/** A press and release of the left button at (x, y) on the scene's canvas, as a reader's click arrives (the canvas lies at the page's origin in jsdom). */
+export function clickAt(el: HTMLElement, x: number, y: number): void {
+  const target = el.querySelector<HTMLElement>('canvas') ?? el.querySelector<HTMLElement>('.scene')!;
+  target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, buttons: 1, clientX: x, clientY: y }));
+  target.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0, buttons: 0, clientX: x, clientY: y }));
+}
+/** The pointer moves to (x, y) on the scene's canvas, no button down. */
+export function hoverAt(el: HTMLElement, x: number, y: number): void {
+  const target = el.querySelector<HTMLElement>('canvas') ?? el.querySelector<HTMLElement>('.scene')!;
+  target.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, buttons: 0, clientX: x, clientY: y }));
+}
+/** Where the pick answers a hook item (its data-at-x, data-at-y); fails by name when it is drawn nowhere on top. */
+export function atOf(item: HTMLElement | undefined, what: string): [number, number] {
+  const x = item?.dataset['atX'], y = item?.dataset['atY'];
+  if (x === undefined || y === undefined) throw new Error(`${what} is drawn nowhere the pick answers it: ${JSON.stringify({ ...item?.dataset })}`);
+  return [Number(x), Number(y)];
+}
+/** Click box `id` where the pick answers it, as a reader clicks a box on the canvas. */
+export function clickBox(el: HTMLElement, id: string): void { const [x, y] = atOf(cardOf(el, id), `box ${id}`); clickAt(el, x, y); }
+/** Click line `key` where it is drawn on top. */
+export function clickLine(el: HTMLElement, key: string): void { const [x, y] = atOf(traceOf(el, key), `line ${key}`); clickAt(el, x, y); }
+
+/** The camera as the scene reports it (the test hook's camera item). */
 export function camOf(el: HTMLElement): Camera {
-  const w = el.querySelector<HTMLElement>('.world')!;
+  const w = el.querySelector<HTMLElement>('.scene-hook [data-camera]')!;
   const n = (k: string): number => Number(w.dataset[k] ?? 0);
   return { turn: n('turn'), tilt: n('tilt'), zoom: n('zoom'), px: n('px'), py: n('py'), fly: n('fly'), fx: n('fx'), fy: n('fy') };
 }
@@ -81,10 +135,9 @@ export function expectedScene(): { scene: ReturnType<typeof sceneModelOf>; home:
   return { scene, home, open: openingView(scene, home, VIEW) };
 }
 
-/** Where a box's centre stands in the volume, read from its transform (`translate3d(x, y, z)` first). */
+/** Where a box's centre stands in the volume, as the hook writes it (data-wx, data-wy, data-wz). */
 export function pointOf(card: HTMLElement): Vec3 {
-  const m = /translate3d\((-?[\d.]+)px, (-?[\d.]+)px, (-?[\d.]+)px\)/.exec(card.style.transform), GX = 1, GY = 2, GZ = 3;
-  return m ? [Number(m[GX]), Number(m[GY]), Number(m[GZ])] : [NaN, NaN, NaN];
+  return [num(card, 'wx'), num(card, 'wy'), num(card, 'wz')];
 }
 
 /** Where a scene point is drawn on the screen by a camera, and its view depth. */

@@ -13,7 +13,7 @@ import {
 } from './look-defaults';
 import { flown, keyed, limited, panned, towards } from './camera';
 import { DIST, type Camera } from './scene-geometry';
-import { VIEW_H, VIEW_W, camOf, cards, expectedScene, mountScene, num, pointUnderCentre, project, stubMotion, stubSceneSize } from './scene-test-harness';
+import { VIEW_H, VIEW_W, camOf, cards, expectedScene, mountScene, num, pointOf, pointUnderCentre, project, stubMotion, stubSceneSize } from './scene-test-harness';
 
 const undo: (() => void)[] = [];
 /** A camera value as written: angles to 3 digits, the zoom to 4, positions to 1. */
@@ -62,8 +62,14 @@ describe('the camera (C3)', () => {
     expect(c1.turn - c0.turn, 'the turn stopped at a limit').toBeCloseTo(TURN_PX * DRAG_DEGREES_PER_PX, ANGLE_DIGITS);
     expect(c1.tilt, 'a sideways drag tilted the scene').toBeCloseTo(c0.tilt, ANGLE_DIGITS);
     // up stays up: every box keeps its height on the screen relative to the others' order along the vertical axis of the volume
-    const transform = el.querySelector<HTMLElement>('.world')!.style.transform;
-    expect(transform, 'the camera rolls the picture').not.toMatch(/rotateZ|rotate\(/);
+    // the drawn frame puts every box where a projection with no roll puts it, so the picture is not rolled
+    const drawn = cards(el);
+    expect(drawn.length, 'no box was drawn to check').toBeGreaterThan(1);
+    for (const card of drawn) {
+      const p = project(pointOf(card), c1);
+      expect(num(card, 'sy'), `${card.dataset['node']} is off a projection with no roll: the camera rolls the picture`).toBeCloseTo(p.y, 0);
+      expect(num(card, 'sx'), `${card.dataset['node']} is off a projection with no roll: the camera rolls the picture`).toBeCloseTo(p.x, 0);
+    }
     drag(el, LEFT, 0, TILT_PX);
     fixture.detectChanges();
     expect(camOf(el).tilt - c1.tilt, 'the tilt stopped at a limit').toBeCloseTo(TILT_PX * DRAG_DEGREES_PER_PX, ANGLE_DIGITS);

@@ -5,7 +5,8 @@
  * - a pick routes once: a refocus whose plane and joins are the same asks the host nothing;
  * - the page draws at most one step per animation frame, the newest, and converts only the steps it draws (an older step of the same frame is
  *   poisoned in the case below: converting it throws);
- * - progress shows even when no new drawable step comes: the host's progress advances the hairline and writes a `data-model:route-progress` mark;
+ * - progress shows even when no new drawable step comes: the host's progress writes a `data-model:route-progress` mark, and until the first result
+ *   the scene says it is routing (the picked box's lines pulse, Q-1118);
  * - the first pick does not wait for the routing host's chunk: it is loaded when the scene opens.
  */
 import { TestBed } from '@angular/core/testing';
@@ -18,7 +19,7 @@ import { yflowsErModel } from './er-model.fixture';
 import { heldRouteSteps, lastCallOf, routeStepsProvider } from './route-steps-harness';
 import * as routeStepsToken from './route-steps-token';
 import { SCENE_3D_STYLES } from './scene-3d.styles';
-import { VIEW_H, VIEW_W, cardOf, stubFrames, stubMotion, stubSceneSize, traces } from './scene-test-harness';
+import { VIEW_H, VIEW_W, clickBox, installSceneGl, stubFrames, stubMotion, stubSceneSize, traces } from './scene-test-harness';
 
 const undo: (() => void)[] = [];
 const PICK = 'Phase';
@@ -29,6 +30,7 @@ const EARLY_LINES = 5;
 
 /** The scene under reduced motion (each step is drawn at once), the held host, and the animation frames held by the spec. */
 function mount() {
+  installSceneGl();
   undo.push(stubMotion(true));
   const frames = stubFrames();
   undo.push(frames.undo);
@@ -52,6 +54,8 @@ function recordMarks(): string[] {
   return log;
 }
 const marks = (log: readonly string[], name: string): number => log.filter((l) => l === `mark ${name}`).length;
+/** Whether the scene says its lines are still routed (its snapshot, V8). */
+const routingNow = (fixture: { componentInstance: Scene3dComponent }): boolean => fixture.componentInstance.snapshot().routing;
 const routedKeys = (el: HTMLElement): string[] => traces(el).filter((t) => t.dataset['route'] === '1').map((t) => t.dataset['pair']!).sort();
 const keysOf = (plane: RoutedPlane): string[] => plane.edges.filter((e) => (plane.paths.get(e.key)?.length ?? 0) >= 2).map((e) => e.key).sort();
 /** The plane cut to its first `n` lines. */
@@ -68,7 +72,7 @@ describe('a pick\'s routing is paced for the page (Q-1115, speed round)', () => 
 
   it('a pick routes once: a refocus whose plane and joins are the same asks the host nothing', () => {
     const { fixture, el, held } = mount();
-    cardOf(el, PICK).click();
+    clickBox(el, PICK);
     fixture.detectChanges();
     expect(held.calls.length, 'premise: the pick asked the host once').toBe(1);
     // a kind switched off that the plane does not hold: the shown scene changes, the selection is brought forward again, the plane is what it was
@@ -80,7 +84,7 @@ describe('a pick\'s routing is paced for the page (Q-1115, speed round)', () => 
   it('steps that arrive within one frame are drawn as one, the newest; the older step is not converted', () => {
     const { fixture, el, held, frames } = mount();
     const log = recordMarks();
-    cardOf(el, PICK).click();
+    clickBox(el, PICK);
     fixture.detectChanges();
     const call = lastCallOf(held), final = call.final();
     call.step(cut(final, EARLY_LINES));
@@ -96,43 +100,43 @@ describe('a pick\'s routing is paced for the page (Q-1115, speed round)', () => 
     expect(marks(log, STEP_MARK), 'a step of the same frame was drawn besides the newest').toBe(2);
   });
 
-  it('progress shows with no new step: the hairline advances and a route-progress mark is written, no step mark', () => {
+  // The scene has no hairline (Q-1118, V6): the picked box's lines pulse until the router's first result, routing ends there, and the host's
+  // progress keeps writing route-progress marks for the bench while later results are routed and held.
+  it('progress with no new step writes a route-progress mark and no step mark, after the first result as before it', () => {
     const { fixture, el, held, frames } = mount();
     const log = recordMarks();
-    cardOf(el, PICK).click();
+    clickBox(el, PICK);
     fixture.detectChanges();
     const call = lastCallOf(held);
     call.step(cut(call.final(), EARLY_LINES));
     frames.flush();
     fixture.detectChanges();
-    const hair = (): number => Number(el.querySelector<HTMLElement>('.route-hair')!.dataset['progress']);
-    const before = hair(), steps = marks(log, STEP_MARK), progress = marks(log, PROGRESS_MARK);
+    const steps = marks(log, STEP_MARK), progress = marks(log, PROGRESS_MARK);
+    expect(routingNow(fixture), 'the scene still says routing after the router\'s first result').toBe(false);
     call.progress(7);
     frames.flush();
     frames.flush();
     fixture.detectChanges();
-    expect(hair(), 'the hairline did not advance on the host\'s progress').toBeGreaterThan(before);
     expect(marks(log, PROGRESS_MARK), 'the progress wrote no route-progress mark').toBe(progress + 1);
     expect(marks(log, STEP_MARK), 'progress with no new step wrote a route-step mark').toBe(steps);
   });
 
-  it('the router\'s set-up progress before its first step (a place between -1 and 0) advances the hairline and writes a route-progress mark (Q-1115, perf round 4)', () => {
+  it('the router\'s set-up progress before its first step (a place between -1 and 0) writes a route-progress mark while the scene says routing, and the first step ends it (Q-1115, perf round 4)', () => {
     const { fixture, el, held, frames } = mount();
     const log = recordMarks();
-    cardOf(el, PICK).click();
+    clickBox(el, PICK);
     fixture.detectChanges();
     const call = lastCallOf(held);
-    const hair = (): number => Number(el.querySelector<HTMLElement>('.route-hair')!.dataset['progress']);
-    const before = hair(), progress = marks(log, PROGRESS_MARK);
+    const progress = marks(log, PROGRESS_MARK);
     call.progress(-0.5);
     frames.flush();
     fixture.detectChanges();
-    expect(hair(), 'the set-up\'s progress did not advance the hairline').toBeGreaterThan(before);
+    expect(routingNow(fixture), 'the scene does not say routing while the router sets up').toBe(true);
     expect(marks(log, PROGRESS_MARK), 'the set-up\'s progress wrote no route-progress mark').toBe(progress + 1);
     call.step(cut(call.final(), EARLY_LINES));
     frames.flush();
     fixture.detectChanges();
-    expect(hair(), 'the first step put the hairline back behind the set-up\'s progress').toBeGreaterThan(before);
+    expect(routingNow(fixture), 'the router\'s first result did not end the routing').toBe(false);
   });
 
   it('the routing host\'s chunk is loaded when the scene opens, so the first pick does not wait for its download', async () => {
@@ -150,7 +154,9 @@ describe('a pick\'s routing is paced for the page (Q-1115, speed round)', () => 
   it('a press restyles nothing: the grab cursor is the scene\'s only while a drag moves, never a state rule on the scene (a 120-type pick restyled the whole scene before its click)', () => {
     // a pointer state rule (:active, :hover) on the scene changes an inherited property on the root of every box and line at each press; the
     // keyboard's :focus-visible outline is the scene's own and does not change at a press
-    const stateRules = SCENE_3D_STYLES.replace(/\s+/g, ' ').match(/\.scene:(active|hover)[^{]*\{/g) ?? [];
+    const css = SCENE_3D_STYLES.replace(/\s+/g, ' ');
+    expect(css.match(/\.scene[.:\s{]/g)?.length ?? 0, 'premise: the styles hold no rule on the scene to read').toBeGreaterThan(0);
+    const stateRules = css.match(/\.scene:(active|hover)[^{]*\{/g) ?? [];
     expect(stateRules, 'a state rule on the scene restyles every box and line at a press').toEqual([]);
     const { fixture, el } = mount(), scene = el.querySelector<HTMLElement>('.scene')!;
     const at = { clientX: 200, clientY: 200, button: 0, buttons: 1, bubbles: true };

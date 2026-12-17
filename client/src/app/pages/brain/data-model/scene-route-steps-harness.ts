@@ -14,7 +14,7 @@ import { yflowsErModel } from './er-model.fixture';
 import { FOCUS_MS, OPEN_MS } from './look-defaults';
 import { DATA_MODEL_MARKS } from './data-model-marks';
 import { heldRouteSteps, lastCallOf, routeStepsProvider, withoutKeys } from './route-steps-harness';
-import { VIEW_H, VIEW_W, cardOf, cards, stubMotion, stubSceneSize, traces } from './scene-test-harness';
+import { VIEW_H, VIEW_W, cards, clickBox, installSceneGl, stubMotion, stubSceneSize, traces } from './scene-test-harness';
 
 export const undo: (() => void)[] = [];
 export const PICK = 'Phase';
@@ -44,6 +44,7 @@ export const soloModel = (): ErModel => {
 };
 
 export function mount(reduced: boolean, model: ErModel = yflowsErModel()) {
+  installSceneGl();
   undo.push(stubMotion(reduced));
   const held = heldRouteSteps();
   TestBed.configureTestingModule({ imports: [Scene3dComponent, getTranslocoModule({ translation: { en: EN } })], providers: [routeStepsProvider(held.host)] });
@@ -69,7 +70,7 @@ export const marks = (log: readonly string[], name: string): number => log.filte
 /** The keys drawn as routes now (in flight or settled). */
 export const routedKeys = (el: HTMLElement): string[] => traces(el).filter((t) => t.dataset['route'] === '1').map((t) => t.dataset['pair']!).sort();
 export const moving = (el: HTMLElement): string[] => traces(el).filter((t) => t.dataset['motion']).map((t) => t.dataset['pair']!);
-export const electrons = (el: HTMLElement): string[] => [...el.querySelectorAll<HTMLElement>('.electron')].map((e) => e.dataset['pair']!);
+export const electrons = (el: HTMLElement): string[] => traces(el).filter((t) => t.dataset['electron'] === '1').map((t) => t.dataset['pair']!);
 export const keysOf = (plane: RoutedPlane): string[] => plane.edges.filter((e) => (plane.paths.get(e.key)?.length ?? 0) >= 2).map((e) => e.key).sort();
 export const touchesPick = (key: string): boolean => key.split('|').includes(PICK);
 export const lastCall = lastCallOf;
@@ -85,7 +86,7 @@ export async function pickWithMotion() {
   const m = mount(false);
   await tick(m.fixture, OPEN_MS * 2);
   const log = recordMarks();
-  cardOf(m.el, PICK).click();
+  clickBox(m.el, PICK);
   m.fixture.detectChanges();
   return { ...m, log, call: lastCall(m.held) };
 }

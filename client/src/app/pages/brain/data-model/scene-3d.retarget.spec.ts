@@ -11,7 +11,7 @@ import { sceneModelOf } from './er-scene-model';
 import { yflowsErModel } from './er-model.fixture';
 import { focusOf } from './selection';
 import { placeScene } from './scene-geometry';
-import { VIEW_H, VIEW_W, camOf, cardOf, mountScene, stubMotion } from './scene-test-harness';
+import { VIEW_H, VIEW_W, camOf, clickBox, mountScene, stubMotion } from './scene-test-harness';
 
 const undo: (() => void)[] = [];
 const PICK = 'Phase';
@@ -52,7 +52,7 @@ describe('a size change in the middle of the selection\'s camera move (Q-1054)',
     expect(planeAt(SMALL.w, SMALL.h).zoom, 'the spec\'s sizes give the plane the same zoom, so it proves nothing').not.toBeCloseTo(planeAt(VIEW_W, VIEW_H).zoom, ZOOM_DIGITS);
     await vi.advanceTimersByTimeAsync(OPEN_MS * 2);
     fixture.detectChanges();
-    cardOf(el, PICK).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    clickBox(el, PICK);
     await vi.advanceTimersByTimeAsync(FOCUS_MS / 2);
     fixture.detectChanges();
     size.w = SMALL.w; size.h = SMALL.h;

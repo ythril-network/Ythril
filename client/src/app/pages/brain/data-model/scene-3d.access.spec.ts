@@ -2,9 +2,9 @@
  * The Data model scene can be used from the keyboard, speaks its words in the reader's language, keeps up with its own size and takes the pointer one
  * camera move per frame (D-96, the Q-1054 and Q-1053 reviews):
  *
- * - the scene takes focus and the boxes are one Tab stop (bundle-431, Q-1059; design 9.2): Tab enters at the selected box or the first drawn one in
- *   the list's order, plain arrows move between the drawn boxes in that order and leave the camera, Shift and an arrow still turn it;
- * - Enter or Space on a box selects it, the help says so, and no picture role holds a button;
+ * - the scene takes focus and is one Tab stop (bundle-431, Q-1059; design 9.2); since the scene is one picture (Q-1118, V5) the keyboard reaches
+ *   the boxes through the list after it, the box whose item holds focus is marked on the canvas, and Shift and an arrow still turn the camera;
+ * - a click selects a box, Escape leaves it, the pencil drawn on a box edits its type, the help says how, and no picture role holds a button;
  * - the "enum" mark and the required "*" are words in en, de and pl, and the "*" has a name a screen reader reads;
  * - a change of the scene's own size (the help opening, the sidebar collapsing) is measured once per frame, rebuilds a selection's plane, and the
  *   observer is let go when the scene goes;
@@ -20,11 +20,12 @@ import { getTranslocoModule } from '../../../testing/transloco-testing';
 import type { ErModel } from '../../../core/er-model.types';
 import { Scene3dComponent } from './scene-3d.component';
 import { yflowsErModel } from './er-model.fixture';
-import { DRAG_DEGREES_PER_PX } from './look-defaults';
+import { BOX_W, DRAG_DEGREES_PER_PX, HEAD_H } from './look-defaults';
+import { HALF } from './vec3';
 import { KIND_KEYS, kindId, sceneModelOf } from './er-scene-model';
 import { focusOf } from './selection';
 import { placeScene } from './scene-geometry';
-import { VIEW_H, VIEW_W, camOf, cardOf, cards, mountScene, stubFrames, stubMotion } from './scene-test-harness';
+import { VIEW_H, VIEW_W, camOf, cardOf, cards, clickAt, clickBox, faceTexts, hoverAt, installSceneGl, mountScene, stubFrames, stubMotion } from './scene-test-harness';
 
 const undo: (() => void)[] = [];
 const ANGLE_DIGITS = 2, ZOOM_DIGITS = 3;
@@ -54,9 +55,10 @@ function stubObserver(): () => void {
 const resized = (): void => observer.callbacks.forEach((cb) => cb());
 
 const key = (target: Element, k: string): void => { target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); };
-const selected = (el: HTMLElement): string[] => cards(el).filter((c) => c.classList.contains('sel')).map((c) => c.dataset['node']!);
-/** The boxes Tab stops on. */
-const stops = (el: HTMLElement): string[] => cards(el).filter((c) => c.getAttribute('tabindex') === '0').map((c) => c.dataset['node']!);
+const selected = (el: HTMLElement): string[] => cards(el).filter((c) => c.dataset['sel'] === '1').map((c) => c.dataset['node']!);
+/** Everything inside the scene that Tab reaches: a native control or a tabindex that is not -1, the scene's own element included (the shelf of unjoined kinds is a control of its own, as before). */
+const stops = (el: HTMLElement): HTMLElement[] => [...el.querySelectorAll<HTMLElement>('.scene, .scene button, .scene a[href], .scene input, .scene select, .scene textarea, .scene [tabindex]')]
+  .filter((n) => n.getAttribute('tabindex') !== '-1' && !n.closest('.scene-hook') && !n.closest('.shelf'));
 /**
  * The drawn boxes in the order of the tab's list (design 9.2, 9.10): types by their count, most first, then by name; then the kind boxes in their
  * placing order. Read from the fixture's model, not from the scene, so a scene that orders them otherwise fails.
@@ -73,56 +75,44 @@ describe('the scene from the keyboard', () => {
   beforeEach(() => { TestBed.resetTestingModule(); size.w = VIEW_W; size.h = VIEW_H; undo.push(stubSize(), stubMotion(true)); });
   afterEach(() => { while (undo.length) undo.pop()!(); });
 
-  it('the boxes are one Tab stop: Tab enters at the first drawn box in list order, every other box takes focus by the arrow keys', () => {
+  // The scene is one picture (Q-1118, V5): the keyboard reaches the boxes through the list after the scene (sr-list.component.spec.ts holds
+  // its Tab stop, arrows, Enter and the selection's stop), and the scene itself is one stop with nothing inside it that Tab reaches.
+  it('the scene is one Tab stop: no box, line or pencil inside it takes Tab, and the canvas is hidden from a screen reader', () => {
     const { el } = mountScene();
     expect(el.querySelector('.scene')!.getAttribute('tabindex'), 'the scene cannot be focused').toBe('0');
-    expect(stops(el), 'more or fewer than one box takes Tab').toEqual([listOrder(el)[0]]);
-    const loose = cards(el).filter((c) => c.getAttribute('tabindex') !== '0' && c.getAttribute('tabindex') !== '-1').map((c) => c.dataset['node']);
-    expect(loose, 'a box cannot be focused at all').toEqual([]);
+    expect(stops(el).map((n) => n.className), 'more or fewer than one stop in the scene').toEqual([el.querySelector('.scene')!.className]);
+    expect(cards(el).length, 'premise: no box is drawn').toBeGreaterThan(1);
+    expect(el.querySelector('canvas')!.getAttribute('aria-hidden'), 'the canvas is read out').toBe('true');
   });
 
-  it('an admin\'s boxes are still one Tab stop: the pencils inside the boxes take no Tab, the details panel\'s pencil is the keyboard way in (drive finding 2)', () => {
+  it('an admin\'s scene is still one Tab stop: the pencils drawn on the boxes take no Tab, the details panel\'s pencil is the keyboard way in (drive finding 2)', () => {
     const { fixture, el } = mountScene();
     fixture.componentRef.setInput('canEdit', true);
     fixture.detectChanges();
-    const pencils = [...el.querySelectorAll<HTMLElement>('.world .pen')];
-    expect(pencils.length, 'premise: an admin\'s boxes carry pencils').toBeGreaterThan(1);
-    for (const p of pencils) expect(p.getAttribute('tabindex'), `${p.getAttribute('aria-label')}: the pencil is a Tab stop`).toBe('-1');
-    // everything inside the world that Tab reaches: a native control or a tabindex that is not -1
-    const reached = [...el.querySelectorAll<HTMLElement>('.world button, .world a[href], .world input, .world select, .world textarea, .world [tabindex]')]
-      .filter((n) => n.getAttribute('tabindex') !== '-1');
-    expect(reached.map((n) => n.dataset['node'] ?? n.className), 'more or fewer than one stop among the boxes').toEqual([listOrder(el)[0]]);
+    expect(cards(el).filter((c) => c.dataset['pen']).length, 'premise: an admin\'s boxes carry pencils').toBeGreaterThan(1);
+    expect(stops(el).length, 'more or fewer than one stop in the scene').toBe(1);
   });
 
-  it('Tab enters at the selected box', () => {
+  it('the box whose list item holds focus is marked on the canvas, and only that one', () => {
     const { fixture, el } = mountScene();
-    const pick = listOrder(el)[2]!;
-    cardOf(el, pick).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const id = listOrder(el)[2]!;
+    fixture.componentRef.setInput('focused', id);
     fixture.detectChanges();
-    expect(selected(el), 'premise: the click selected the box').toEqual([pick]);
-    expect(stops(el), 'the Tab stop is not on the selected box').toEqual([pick]);
+    expect(cards(el).filter((c) => c.dataset['focused'] === '1').map((c) => c.dataset['node']), 'the focus ring is not on the list item\'s box').toEqual([id]);
+    fixture.componentRef.setInput('focused', null);
+    fixture.detectChanges();
+    expect(cards(el).filter((c) => c.dataset['focused'] === '1'), 'the focus ring stayed after the list let focus go').toEqual([]);
   });
 
-  it('every box takes focus by the arrow keys: plain arrows move between drawn boxes in list order and leave the camera, Shift and an arrow turn it', () => {
+  it('on the scene, plain arrows and Shift with an arrow turn the camera and select nothing', () => {
     const { fixture, el } = mountScene();
-    const order = listOrder(el), cam = (): string => JSON.stringify(camOf(el));
-    const at = (i: number, why: string): void => {
-      expect(document.activeElement, `${why}: the focus is not on ${order[i]}`).toBe(cardOf(el, order[i]!));
-      expect(stops(el), `${why}: the Tab stop did not follow the focus`).toEqual([order[i]]);
-    };
-    cardOf(el, order[0]!).focus();
-    const before = cam();
-    for (const [k, i] of [['ArrowRight', 1], ['ArrowDown', 2], ['ArrowLeft', 1], ['ArrowUp', 0]] as const) {
-      key(document.activeElement!, k);
-      fixture.detectChanges();
-      at(i, k);
-    }
-    expect(cam(), 'a plain arrow moved the camera').toBe(before);
-    expect(selected(el), 'a plain arrow selected a box').toEqual([]);
-    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true }));
+    const scene = el.querySelector<HTMLElement>('.scene')!;
+    scene.focus();
+    const before = camOf(el).turn;
+    scene.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true }));
     fixture.detectChanges();
-    expect(camOf(el).turn, 'Shift and an arrow no longer turn the camera').not.toBe(JSON.parse(before).turn);
-    at(0, 'Shift+ArrowRight');
+    expect(camOf(el).turn, 'Shift and an arrow no longer turn the camera').not.toBe(before);
+    expect(selected(el), 'an arrow selected a box').toEqual([]);
   });
 
   it('Alt with a camera key is the browser\'s, as it is on a focused box: Alt and + zoom nothing, plain + does (Q-1109 review B2)', () => {
@@ -138,26 +128,33 @@ describe('the scene from the keyboard', () => {
     expect(camOf(el).zoom, 'premise: plain + zooms').toBeGreaterThan(zoom0);
   });
 
-  it('Enter or Space on a focused box selects it, Escape leaves it', () => {
+  it('a click selects a box and Escape on the scene leaves it', () => {
     const { fixture, el } = mountScene();
-    key(cardOf(el, PICK), 'Enter');
+    clickBox(el, PICK);
     fixture.detectChanges();
-    expect(selected(el), 'Enter did not select the box').toEqual([PICK]);
-    key(cardOf(el, PICK), 'Escape');
+    expect(selected(el), 'the click did not select the box').toEqual([PICK]);
+    key(el.querySelector('.scene')!, 'Escape');
     fixture.detectChanges();
     expect(selected(el), 'Escape did not leave the selection').toEqual([]);
-    key(cardOf(el, PICK), ' ');
-    fixture.detectChanges();
-    expect(selected(el), 'Space did not select the box').toEqual([PICK]);
   });
 
-  it('Enter on the pencil inside a box edits the type and does not select the box', () => {
+  it('a click on the pencil drawn on a box edits the type and does not select the box', () => {
     const { fixture, el } = mountScene();
     fixture.componentRef.setInput('canEdit', true);
     fixture.detectChanges();
     const edited: string[] = [];
     fixture.componentInstance.editType.subscribe((t) => edited.push(t));
-    key(cardOf(el, PICK).querySelector('.pen')!, 'Enter');
+    const box = cardOf(el, PICK), canvas = el.querySelector('canvas')!;
+    const w = Number(box.dataset['w']), left = Number(box.dataset['sx']) - w / 2, y = Number(box.dataset['sy']) - Number(box.dataset['h']) / 2 + HEAD_H * HALF * (w / BOX_W);
+    // along the head row from the right edge in, to where the canvas's tooltip names the pencil
+    let x = NaN;
+    for (let u = 0.99; u > 0.6 && Number.isNaN(x); u -= 0.01) {
+      hoverAt(el, left + w * u, y);
+      fixture.detectChanges();
+      if (/schema/i.test(canvas.getAttribute('title') ?? '')) x = left + w * u;
+    }
+    expect(x, 'no pencil is drawn on the box\'s head').not.toBeNaN();
+    clickAt(el, x, y);
     fixture.detectChanges();
     expect(edited).toEqual([PICK]);
     expect(selected(el), 'the pencil selected its box').toEqual([]);
@@ -197,16 +194,23 @@ describe('the scene speaks the reader\'s language', () => {
     return m;
   };
 
-  it('the enum mark is a translated word and the required "*" has a name', () => {
+  // The marks are drawn into the box's face (Q-1118): the face atlas is given the translated word; the required field's name a screen reader
+  // reads stands in the details panel (details-panel.component.ts), as the canvas is hidden from it.
+  it('the enum mark drawn on the face is a translated word, not a literal', () => {
+    installSceneGl();
+    const frames = stubFrames();
+    undo.push(frames.undo);
     TestBed.configureTestingModule({ imports: [Scene3dComponent, getTranslocoModule()] });
     const fixture = TestBed.createComponent(Scene3dComponent);
+    const drawnBefore = faceTexts().length;
     fixture.componentRef.setInput('model', withEnum());
     fixture.detectChanges();
     fixture.detectChanges();
-    const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector('.row .en')!.textContent, 'the enum mark is a literal, not a key').toBe('brain.dataModel.enumMark');
-    const star = el.querySelector<HTMLElement>('.row .rq')!;
-    expect(star.getAttribute('aria-label'), 'the required "*" has no accessible name').toBe('brain.dataModel.requiredMark');
+    // the faces are drawn with the frame
+    for (let i = 0; i < 4; i++) { frames.flush(); fixture.detectChanges(); }
+    const marks = faceTexts().slice(drawnBefore).filter((t) => /enum/i.test(t));
+    expect(marks.length, 'the face draws no enum mark').toBeGreaterThan(0);
+    expect(marks, 'the enum mark is a literal, not a key').toEqual(marks.map(() => 'brain.dataModel.enumMark'));
   });
 
   it('both marks have words in en, de and pl', () => {
@@ -233,14 +237,14 @@ describe('the scene keeps up with its own size', () => {
     const frames = stubFrames();
     undo.push(frames.undo);
     const { fixture, el } = mountScene();
-    const before = el.querySelector<HTMLElement>('.world')!.style.transform, reads = size.reads;
+    const before = JSON.stringify(camOf(el)), reads = size.reads;
     size.w = 900; size.h = 500;
     for (let i = 0; i < BURST; i++) resized();
     expect(size.reads, 'the scene measured before the frame').toBe(reads);
     frames.flush();
     fixture.detectChanges();
     expect(size.reads - reads, 'a burst of size changes was not one measure').toBe(1);
-    expect(el.querySelector<HTMLElement>('.world')!.style.transform, 'the boxes were not framed again').not.toBe(before);
+    expect(JSON.stringify(camOf(el)), 'the boxes were not framed again').not.toBe(before);
   });
 
   it('a selection\'s plane is built again for the new size', () => {
@@ -251,7 +255,7 @@ describe('the scene keeps up with its own size', () => {
     const zoomAt = (w: number, h: number): number => focusOf(scene, home, sel, { width: w, height: h }).camera.zoom;
     const SMALL = { w: 700, h: 420 };
     expect(zoomAt(SMALL.w, SMALL.h), 'the spec\'s sizes give the plane the same zoom, so it proves nothing').not.toBeCloseTo(zoomAt(VIEW_W, VIEW_H), ZOOM_DIGITS);
-    cardOf(el, PICK).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    clickBox(el, PICK);
     fixture.detectChanges();
     expect(camOf(el).zoom).toBeCloseTo(zoomAt(VIEW_W, VIEW_H), ZOOM_DIGITS);
     size.w = SMALL.w; size.h = SMALL.h;
@@ -265,7 +269,7 @@ describe('the scene keeps up with its own size', () => {
     const frames = stubFrames();
     undo.push(frames.undo);
     const { fixture, el } = mountScene();
-    cardOf(el, PICK).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    clickBox(el, PICK);
     key(document.body, ']');
     fixture.detectChanges();
     const turned = camOf(el);

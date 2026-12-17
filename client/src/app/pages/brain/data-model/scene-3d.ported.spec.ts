@@ -10,7 +10,9 @@ import { getTranslocoModule } from '../../../testing/transloco-testing';
 import en from '../../../../../public/assets/i18n/en.json';
 import { Scene3dComponent } from './scene-3d.component';
 import { yflowsErModel } from './er-model.fixture';
-import { VIEW_H, VIEW_W, cardOf, mountScene, num, stubMotion, stubSceneSize, traces } from './scene-test-harness';
+import { VIEW_H, VIEW_W, cards, clickBox, frameOf, hoverAt, installSceneGl, mountScene, stubMotion, stubSceneSize, traces } from './scene-test-harness';
+import { BOX_W, HEAD_H } from './look-defaults';
+import { HALF } from './vec3';
 
 const undo: (() => void)[] = [];
 /** Route points are written to two digits and the count's place to three: within this, px. */
@@ -25,9 +27,10 @@ describe('mockup checks ported to the 3D scene (Q-1109)', () => {
 
   it('each routed line\'s count stands at the middle of the line\'s longest drawn piece (spec-3d6:70)', () => {
     const { fixture, el } = mountScene();
-    cardOf(el, PICK).click();
+    clickBox(el, PICK);
     fixture.detectChanges();
     const routed = traces(el).filter((t) => t.dataset['route'] === '1');
+    const f = frameOf(fixture);
     expect(routed.length, 'premise: the pick routed no line').toBeGreaterThan(2);
     let bent = 0;
     for (const t of routed) {
@@ -38,15 +41,19 @@ describe('mockup checks ported to the 3D scene (Q-1109)', () => {
         if (d > best) { best = d; at = i; }
       }
       if (pts.length > 2) bent++;
-      const lbl = [...el.querySelectorAll<HTMLElement>('.lbl')].find((l) => l.dataset['pair'] === key)!;
-      expect(lbl, `${key}: no count drawn`).toBeTruthy();
-      expect(Math.abs(num(lbl, 'mx') - (pts[at]![0] + pts[at + 1]![0]) / 2), `${key}: the count is off its longest piece across`).toBeLessThan(MID_SLACK);
-      expect(Math.abs(num(lbl, 'my') - (pts[at]![1] + pts[at + 1]![1]) / 2), `${key}: the count is off its longest piece down`).toBeLessThan(MID_SLACK);
+      // the count as the frame hands it to the painter
+      const li = f.lineKeys.indexOf(key);
+      let c = -1;
+      for (let k = 0; k < f.counts.count; k++) if (f.counts.line[k] === li) c = k;
+      expect(c, `${key}: no count drawn`).toBeGreaterThanOrEqual(0);
+      expect(Math.abs(f.counts.at[c * 3]! - (pts[at]![0] + pts[at + 1]![0]) / 2), `${key}: the count is off its longest piece across`).toBeLessThan(MID_SLACK);
+      expect(Math.abs(f.counts.at[c * 3 + 1]! - (pts[at]![1] + pts[at + 1]![1]) / 2), `${key}: the count is off its longest piece down`).toBeLessThan(MID_SLACK);
     }
     expect(bent, 'premise: no routed line has a corner, so no longest piece was told apart').toBeGreaterThan(0);
   });
 
   it('a declared type\'s pencil is named "Edit the schema for" the type, an undeclared one\'s "Declare a schema for" it (check.mjs:648,650)', () => {
+    installSceneGl();
     TestBed.configureTestingModule({ imports: [Scene3dComponent, getTranslocoModule({ translation: { en } })] });
     const fixture = TestBed.createComponent(Scene3dComponent);
     const model = yflowsErModel();
@@ -55,14 +62,30 @@ describe('mockup checks ported to the 3D scene (Q-1109)', () => {
     fixture.detectChanges();
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
-    const pens = [...el.querySelectorAll<HTMLElement>('.world .card[data-type] .pen')];
+    // the pencil is drawn on the box's face: the scene names what it does in the hook, and the canvas's tooltip says it with the pointer on it
+    const pens = cards(el).filter((c) => c.dataset['type'] && c.dataset['pen']);
     expect(pens.length, 'premise: an admin\'s type boxes carry no pencils').toBeGreaterThan(2);
-    for (const pen of pens) {
-      const type = pen.closest<HTMLElement>('.card')!.dataset['type']!;
-      const want = `${type === UNDECLARED ? 'Declare a schema for' : 'Edit the schema for'} ${type}`;
-      expect(pen.getAttribute('aria-label'), `${type}: the pencil's name`).toBe(want);
-      expect(pen.getAttribute('title'), `${type}: the pencil's tooltip`).toBe(want);
+    const rects = new Map((fixture.componentInstance as unknown as { snapshot(): { boxes: { id: string; x: number; y: number; w: number; h: number; visible: boolean }[] } })
+      .snapshot().boxes.map((b) => [b.id, b] as const));
+    const canvas = el.querySelector('canvas')!;
+    let hovered = 0;
+    for (const card of pens) {
+      const type = card.dataset['type']!, want = `${type === UNDECLARED ? 'Declare a schema for' : 'Edit the schema for'} ${type}`;
+      expect(card.dataset['pen'], `${type}: the pencil's action`).toBe(type === UNDECLARED ? 'declare' : 'edit');
+      const r = rects.get(type);
+      if (!r?.visible) continue;
+      // along the head row, from the right edge in: the first title the canvas shows there is the pencil's
+      const y = r.y + HEAD_H * HALF * (r.w / BOX_W);
+      let title: string | null = null;
+      for (let u = 0.99; u > 0.6 && !title?.includes('schema'); u -= 0.01) {
+        hoverAt(el, r.x + r.w * u, y);
+        fixture.detectChanges();
+        title = canvas.getAttribute('title');
+      }
+      expect(title, `${type}: the pencil's tooltip`).toBe(want);
+      hovered++;
     }
-    expect(pens.some((p) => p.closest<HTMLElement>('.card')!.dataset['type'] === UNDECLARED), `premise: ${UNDECLARED} carries no pencil`).toBe(true);
+    expect(hovered, 'premise: no pencil was in view to point at').toBeGreaterThan(2);
+    expect(pens.some((c) => c.dataset['type'] === UNDECLARED), `premise: ${UNDECLARED} carries no pencil`).toBe(true);
   });
 });
