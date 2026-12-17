@@ -23,6 +23,10 @@ export const LINE_END_PX = 2;
 export const LIT_CONTRAST = 3;
 /** The page's script time in one frame's animation-frame callbacks, 95th percentile, ms: one frame at the orbit budget of 50 fps. */
 export const CPU_FRAME_MS = 1000 / 50;
+/** A drawn front face is the hook's face of a box when its centre lies within this many CSS px of it, and each side within FACE_SIZE_PX (float32 corners, rounded text). */
+export const FACE_CENTRE_PX = 3, FACE_SIZE_PX = 6;
+/** The mid-motion rows (a pick, Escape) read the scene's counts this many ms after the press, and a read up to MID_MOTION_LATE_MS later still counts. */
+export const MID_MOTION_MS = 260, MID_MOTION_LATE_MS = 100;
 
 /** How many of the type boxes the hook lists (`ids`) the id pass drew at least one pixel of (`pixels`: id to pixel count). */
 export function typeBoxesDrawn(ids, pixels) {
@@ -160,24 +164,38 @@ export function oneCanvasHolds({ canvases, world, cards }) {
 /**
  * Names the id pass's box groups. The frame writes the boxes far to near (scene-gl/frame-writer.ts), so the groups, each read from its front
  * quad as drawn (`fronts`: centre and size), follow the hook's boxes in rising view depth (a larger depth is nearer the viewer). Each group
- * takes the nearest unused hook box among the next NAME_WINDOW in that order whose centre lies within half the group's diagonal (boxes of one
- * depth may come in either order). A hook box the GPU did not draw is passed over; a group no unused hook box stands for is a measurement not
- * taken, so one hook box never names two drawn boxes.
+ * takes the unused hook box whose front face (`face`: the rectangle the scene's frame holds for the box, top left and size) is the one drawn: its
+ * centre within FACE_CENTRE_PX and each side within FACE_SIZE_PX, the nearest centre first. The middle of a box (`sx`, `sy`) is not where its
+ * front is drawn: the front stands nearer the eye, so on a box close to it and off the view's axis the two lie further apart than the box is
+ * wide, and in a selected view (the plane brings the neighbourhood forward) they did: 17 of 120 boxes lined up with no hook box. A hook box
+ * the hook gives no face (not in the frame) is named as before: the nearest unused one among the next NAME_WINDOW in depth order whose middle
+ * lies within half the group's diagonal. A hook box the GPU did not draw is passed over; a group no unused hook box stands for is a measurement
+ * not taken, so one hook box never names two drawn boxes.
  */
 export function nameBoxGroups(hook, fronts) {
   const NAME_WINDOW = 8, order = [...hook].sort((a, b) => a.depth - b.depth), used = new Set(), names = [];
+  const hasFace = (b) => b.face !== undefined && b.face !== null && Number.isFinite(b.face.x) && Number.isFinite(b.face.y) && b.face.w > 0 && b.face.h > 0;
   for (const f of fronts) {
-    const reach = Math.hypot(f.w, f.h) / 2;
     let best = -1, bestD = Infinity;
+    for (let k = 0; k < order.length; k++) {
+      const face = order[k].face;
+      if (used.has(k) || !hasFace(order[k])) continue;
+      const d = Math.hypot(face.x + face.w / 2 - f.cx, face.y + face.h / 2 - f.cy);
+      if (d <= FACE_CENTRE_PX && Math.abs(face.w - f.w) <= FACE_SIZE_PX && Math.abs(face.h - f.h) <= FACE_SIZE_PX && d < bestD) { best = k; bestD = d; }
+    }
+    if (best >= 0) { used.add(best); names.push(order[best].id); continue; }
+    const reach = Math.hypot(f.w, f.h) / 2;
+    // a box with a face is named by its face alone: a front its face does not stand for is not named by the box's middle
+    const taken = (k) => used.has(k) || hasFace(order[k]);
     for (let k = 0, seen = 0; k < order.length && seen < NAME_WINDOW; k++) {
-      if (used.has(k)) continue;
+      if (taken(k)) continue;
       seen++;
       const d = Math.hypot(order[k].sx - f.cx, order[k].sy - f.cy);
       if (d <= reach && d < bestD) { best = k; bestD = d; }
     }
     // the window starts at the first unused box: a far box the GPU did not draw is passed over once a nearer one is named
     if (best < 0) {
-      for (let k = 0; k < order.length; k++) if (!used.has(k) && Math.hypot(order[k].sx - f.cx, order[k].sy - f.cy) <= reach) { best = k; break; }
+      for (let k = 0; k < order.length; k++) if (!taken(k) && Math.hypot(order[k].sx - f.cx, order[k].sy - f.cy) <= reach) { best = k; break; }
     }
     if (best < 0) throw new Unmeasured(`a box drawn at ${f.cx.toFixed(0)},${f.cy.toFixed(0)} lines up with no unused box of the scene's hook (${names.length} of ${fronts.length} named)`);
     used.add(best);
@@ -251,6 +269,21 @@ export function motionCountsOf(d) {
   if (!d) return null;
   const moving = Number(d.moving ?? NaN), undrawn = Number(d.undrawn ?? NaN), shown = Number(d.shown ?? NaN);
   return [moving, undrawn, shown].every(Number.isFinite) ? { moving, undrawn, shown } : null;
+}
+
+/**
+ * The counts of a mid-motion row, read `sinceMs` after the press that began a move of `motionMs`: the counts themselves, null when they were not
+ * read. A read outside the window [MID_MOTION_MS, MID_MOTION_MS + MID_MOTION_LATE_MS] after the press, or at or after the move's end, is a
+ * measurement not taken, never a count judged.
+ *
+ * What it prevents: the pick row clicked through a wait for the hook to list the selection, which the scene writes once its boxes have landed
+ * (the hook waits for stillness), then waited 260 ms: the read came 260 ms after the move ended and the row read 0 boxes moving on y-flows.
+ */
+export function midMotionCounts(counts, sinceMs, motionMs) {
+  if (sinceMs < MID_MOTION_MS || sinceMs > MID_MOTION_MS + MID_MOTION_LATE_MS || sinceMs >= motionMs) {
+    throw new Unmeasured(`the counts were read ${Math.round(sinceMs)} ms after the press, not within ${MID_MOTION_LATE_MS} ms of ${MID_MOTION_MS} ms and before the move's end at ${motionMs} ms: that read is no mid-motion sample`);
+  }
+  return counts;
 }
 
 /** "A pick is animated" and "Escape is animated": boxes were moving at the moment read. */
