@@ -736,7 +736,7 @@ async function recaptureHovered(page) {
 /** The per-channel median of colours ([r, g, b] each). */
 const medianRgb = (colours) => [0, 1, 2].map((k) => { const v = colours.map((c) => c[k]).sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; });
 
-/** The focus ring's probe offsets, CSS px outside the front face (focusProbes: the casing alone inside and outside the ring, the ring over its casing, the ground beyond). */
+/** The focus ring's probe offsets, CSS px outside the front face (focusProbes: the pixels across the casing inside and outside the ring, the ring over its casing, the ground beyond). */
 const FOCUS = focusProbes();
 /** A side whose ground colours differ more than this per channel has another box or a line beyond the band: its ground is not read (its casing still is). */
 const GROUND_SPREAD = 24;
@@ -755,10 +755,11 @@ async function focusBand(page, label) {
   await item.focus(); await settle(); await wait(400);
   const f = await drawnFrame(page), box = f.h.boxes.find((b) => b.focused), fr = box ? f.frontOf.get(box.id) : null;
   if (!box || !fr) { checkRow(name, box ? `${box.id} focused but not drawn` : 'no box focused', want, false); return; }
-  const probes = outwardProbes(fr.quad, [FOCUS.caseIn, ...FOCUS.ring, FOCUS.caseOut, ...FOCUS.ground]), sides = [];
+  const probes = outwardProbes(fr.quad, [...FOCUS.caseIn, ...FOCUS.ring, ...FOCUS.caseOut, ...FOCUS.ground]), sides = [];
+  const [nIn, nRing, nOut] = [FOCUS.caseIn.length, FOCUS.ring.length, FOCUS.caseOut.length];
   for (const pts of Object.values(probes)) {
     const read = await page.evaluate((p) => window.__dmGl.rgbAt(p), pts);
-    const [caseIn, ...rest] = read, ring = rest.slice(0, FOCUS.ring.length).filter((c) => c !== null), caseOut = rest[FOCUS.ring.length], ground = rest.slice(FOCUS.ring.length + 1);
+    const caseIn = read.slice(0, nIn), ring = read.slice(nIn, nIn + nRing).filter((c) => c !== null), caseOut = read.slice(nIn + nRing, nIn + nRing + nOut), ground = read.slice(nIn + nRing + nOut);
     const groundRead = ground.every((c) => c !== null) && ![0, 1, 2].some((k) => Math.max(...ground.map((c) => c[k])) - Math.min(...ground.map((c) => c[k])) > GROUND_SPREAD);
     const side = focusSideRead({ ring, ground: groundRead ? medianRgb(ground) : null, caseIn, caseOut });
     if (side) sides.push(side);

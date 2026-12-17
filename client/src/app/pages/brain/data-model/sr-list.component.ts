@@ -53,8 +53,18 @@ function relationshipEndsOf(model: ErModel): Map<string, Map<string, number>> {
   return ends;
 }
 
-/** One item: its box, the selection it picks, its name and what is said after it. */
-interface Item { readonly id: string; readonly pick: Selection; readonly name: string; readonly note: string | null; readonly words: string }
+/**
+ * The most other ends an item's words list before "+K more". The words are clamped to the overlay's height at a whole line, which gives a sighted reader
+ * no sign that more follows; an item with more ends than this shows this many and the count of the rest, in its text, so the cue is never clipped
+ * with the words past it.
+ */
+const ENDS_SHOWN = 6;
+
+/**
+ * One item: its box, the selection it picks, its name and what is said after it. `words` is what a sighted reader sees; `full` is every end, kept for
+ * a screen reader when `words` leaves ends out (null when it leaves none out).
+ */
+interface Item { readonly id: string; readonly pick: Selection; readonly name: string; readonly note: string | null; readonly words: string; readonly full: string | null }
 
 @Component({
   selector: 'app-data-model-sr-list',
@@ -86,12 +96,12 @@ interface Item { readonly id: string; readonly pick: Selection; readonly name: s
       background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm);
       box-shadow: 0 4px 12px rgb(0 0 0 / 0.25);
     }
-    li { scroll-margin: 4px; }
     /*
      * a button keeps its text on one line by its own sheet, so the words say they wrap: an item's relationships end inside the overlay, not past it.
      * An item is never taller than the overlay (D6-3: one of 63 relationships was, and a focused one scrolled to its middle showed neither edge of its
-     * ring): the words end at the last whole line that fits (the plain height first, for a browser with no round()), the rest stays in the button's
-     * text, which a clip does not remove from its accessible name.
+     * ring): the words end at the last whole line that fits (the plain height first, for a browser with no round()). An item with many ends shows
+     * the first few and "+K more" (a sighted reader's cue), and a copy of all of them that a screen reader reads (the shown words are aria-hidden).
+     * No scroll-margin on the item: focus scrolls the button, which a margin on the li does not reach; the overlay's scroll-padding keeps the ring in.
      */
     .dl-words {
       flex: 2; min-width: 0; color: var(--text-secondary); font-size: 11.5px; white-space: normal; overflow-wrap: anywhere; overflow: hidden;
@@ -106,7 +116,11 @@ interface Item { readonly id: string; readonly pick: Selection; readonly name: s
           (focusin)="onFocusIn($event)" (focusout)="onFocusOut($event)" (keydown)="onKey($event)">
         @for (it of items(); track it.id) {
           <li><app-pick-row [label]="it.name" [note]="it.note" [current]="isCurrent(it)" [roving]="it.id === stopId()" (press)="pick.emit(it.pick)">
-            &ngsp;<span class="dl-words">{{ it.words }}</span>
+            &ngsp;@if (it.full === null) {
+              <span class="dl-words">{{ it.words }}</span>
+            } @else {
+              <span class="dl-words" aria-hidden="true">{{ it.words }}</span><span class="sr-only">{{ it.full }}</span>
+            }
           </app-pick-row></li>
         }
       </ul>
@@ -236,6 +250,10 @@ export class DataModelSrListComponent {
   }
 
   private num(n: number): string { return formatCount(this.active.language() || 'en', n); }
+  /** The ends a sighted reader sees: the first ENDS_SHOWN, then "+K more" for the rest. */
+  private visibleEnds(ends: readonly string[]): readonly string[] {
+    return ends.length > ENDS_SHOWN ? [...ends.slice(0, ENDS_SHOWN), this.say('brain.dataModel.more', { count: this.num(ends.length - ENDS_SHOWN) })] : ends;
+  }
   private kindWord(k: KindKey): string { return this.say(kindWordKey(recordKindOfBox(k))); }
 
   /** A box's item: a type with its count, its relationships by the other end and the drawn kinds linking to it; a kind with the types it links to. */
@@ -244,19 +262,20 @@ export class DataModelSrListComponent {
     if (n.kind === 'kind' && n.kindKey) {
       const key = n.kindKey;
       const types = model.entityTypes.filter((t) => t.linkedFrom[key] > 0 && drawn.has(t.type)).map((t) => `${t.type} ${this.num(t.linkedFrom[key])}`);
-      const words = withEnds(this.plural.text('brain.dataModel.list.links', n.count), types);
-      return { id: n.id, pick: { kind: 'record-kind', key }, name: this.kindWord(key), note: null, words };
+      const phrase = this.plural.text('brain.dataModel.list.links', n.count);
+      return { id: n.id, pick: { kind: 'record-kind', key }, name: this.kindWord(key), note: null, words: withEnds(phrase, this.visibleEnds(types)), full: types.length > ENDS_SHOWN ? withEnds(phrase, types) : null };
     }
     const byEnd = endsOf.get(n.id) ?? new Map<string, number>();
     const total = [...byEnd.values()].reduce((s, c) => s + c, 0);
     const ends = [...byEnd].map(([other, c]) => `${other} ${this.num(c)}`);
     const type = model.entityTypes.find((t) => t.type === n.id);
     const kinds = KIND_KEYS.filter((k) => drawn.has(kindId(k)) && (type?.linkedFrom[k] ?? 0) > 0).map((k) => `${this.kindWord(k)} ${this.num(type!.linkedFrom[k])}`);
-    const words = [
+    const wordsOf = (listed: readonly string[]): string => [
       this.plural.text('brain.dataModel.list.records', n.count),
-      withEnds(this.plural.text('brain.dataModel.list.relationships', total), ends),
+      withEnds(this.plural.text('brain.dataModel.list.relationships', total), listed),
       ...(kinds.length ? [withEnds(this.say('brain.dataModel.list.linkedFrom'), kinds)] : []),
     ].join('; ');
-    return { id: n.id, pick: { kind: 'type', id: n.id }, name: n.id, note: n.kind === 'type' && !n.declared ? this.say('brain.dataModel.list.undeclared') : null, words };
+    const note = n.kind === 'type' && !n.declared ? this.say('brain.dataModel.list.undeclared') : null;
+    return { id: n.id, pick: { kind: 'type', id: n.id }, name: n.id, note, words: wordsOf(this.visibleEnds(ends)), full: ends.length > ENDS_SHOWN ? wordsOf(ends) : null };
   }
 }

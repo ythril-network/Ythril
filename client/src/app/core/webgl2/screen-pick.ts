@@ -47,7 +47,7 @@ export const PICK_DEPTH_EPS = 0.5;
  */
 const BOX_DEPTH_TIE = 1e-3;
 /** The line shader discards a fragment drawn under this alpha; float32, as the shader reads it. */
-const LINE_ALPHA_FLOOR = Math.fround(0.003);
+export const LINE_ALPHA_FLOOR = Math.fround(0.003);
 /** Where nothing is drawn at the pointer, a line within this many CSS px of it is picked (if it is on top at its own nearest point). */
 export const LINE_REACH_PX = 10;
 /** A line's band reaches half its drawn width plus this edge smoothing. */
@@ -55,7 +55,7 @@ export const LINE_EDGE_PX = 0.5;
 /** The painter's ribbon of a line piece reaches this many CSS px past each end along the piece (LINE_VERTEX in scene-gl/painter-shaders.ts). */
 export const LINE_CAP_PX = 0.5;
 /** A piece shorter than this (screen px) has no direction: the shader runs it along x. */
-const NO_LENGTH = 1e-4;
+export const NO_LENGTH = 1e-4;
 /** A selected line is drawn, and picked, this many CSS px wider than its rest width. */
 export const SELECTED_LINE_PAD_PX = 1;
 /** A line is never drawn thinner than this; a thinner one is drawn at it with less coverage. */
@@ -201,10 +201,12 @@ function segmentDepth(s: PickSegments, i: number, x: number, y: number, reach: n
   if (s.alpha && !(s.alpha[i] >= LINE_ALPHA_FLOOR)) return Number.NaN;
   const e = s.ends, o = i * SEGMENT;
   const r = reach < 0 ? halfBand(s, i) : reach;
+  // the box holds every point the ribbon draws: its square end reaches LINE_CAP_PX past the piece's end, and at a corner of that end the point lies past the end on both axes (R5-F1)
+  const pad = reach < 0 ? r + LINE_CAP_PX : r;
   const ax = e[o], bx = e[o + 3];
-  if (ax < bx ? !(x >= ax - r && x <= bx + r) : !(x >= bx - r && x <= ax + r)) return Number.NaN;
+  if (ax < bx ? !(x >= ax - pad && x <= bx + pad) : !(x >= bx - pad && x <= ax + pad)) return Number.NaN;
   const ay = e[o + 1], by = e[o + 4];
-  if (ay < by ? !(y >= ay - r && y <= by + r) : !(y >= by - r && y <= ay + r)) return Number.NaN;
+  if (ay < by ? !(y >= ay - pad && y <= by + pad) : !(y >= by - pad && y <= ay + pad)) return Number.NaN;
   const t = nearestOnSegment(ax, ay, bx, by, x, y);
   const px = ax + t * (bx - ax), py = ay + t * (by - ay), dx = px - x, dy = py - y;
   const distance = Math.sqrt(dx * dx + dy * dy);
