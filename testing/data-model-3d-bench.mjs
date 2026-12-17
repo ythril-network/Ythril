@@ -819,6 +819,7 @@ async function countsAfterPress(page, motionMs) {
     const t0 = window.__benchPressAt;
     if (t0 === null || t0 === undefined) return null;
     const left = at - (performance.now() - t0);
+    // waits-differently: the sample is taken at a fixed time after the press on the page's own clock, whatever the move has done by then; no condition marks that time
     if (left > 0) await new Promise((done) => setTimeout(done, left));
     const d = document.querySelector('app-scene-3d .scene-hook li[data-counts]')?.dataset;
     return { since: performance.now() - t0, counts: d ? { moving: d.moving, undrawn: d.undrawn, shown: d.shown } : null };
