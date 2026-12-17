@@ -39,7 +39,7 @@ on the cloud, or on the new error's **Retry**, when it ends.
 
 **When there is nothing to draw, it says that too.** A space with no records says so instead of showing an
 empty stage. A browser without WebGL2 says it cannot draw the graph and what to try (turn on hardware
-acceleration, or use another browser). If the browser takes the graphics context away while the cloud is on
+acceleration, or use another browser) and offers a **Retry** button. If the browser takes the graphics context away while the cloud is on
 screen, the stage says so with a **Retry** button that draws it again. Without WebGL2 only the picture is
 missing: search, the filters, the side panel's lists, the counts and the record panel all still work, and a
 **View in graph** link still opens its record.
