@@ -11,7 +11,11 @@ import { dirname, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = `${process.cwd()}/src/app/pages/brain`;
-const LAZY = ['data-model/scene-gl/painter.ts', 'data-model/scene-gl/painter-shaders.ts', 'data-model/scene-gl/face-texture.ts'].map((p) => resolve(ROOT, p));
+const LAZY = [
+  'painter.ts', 'painter-shaders.ts', 'face-texture.ts',
+  // what only a painted scene needs (L-A1 round: the tab chunk was 20 bytes under its budget): the numeric frame, the writer that fills it and the screen pick over it
+  'scene-frame.ts', 'frame-writer.ts', 'pick.ts',
+].map((p) => resolve(ROOT, 'data-model/scene-gl', p));
 
 /** The files `file` imports as values (an import of types only is erased by the compiler and carries nothing), as absolute `.ts` paths; local ones only. */
 function staticImports(file: string): string[] {
@@ -46,4 +50,8 @@ describe('the painter, its shaders and the face atlas are a lazy chunk (B1)', ()
     expect(bad, 'the tab chunk carries what the scene loads lazily').toEqual([]);
   });
 
+  it('the lazy chunk carries each of them: the modules the scene loads name the frame writer, the frame and the pick beside the painter and the atlas', () => {
+    const text = readFileSync(resolve(ROOT, 'data-model/scene-gl/scene-gl-modules.ts'), 'utf8');
+    for (const name of ['painter', 'face-texture', 'scene-frame', 'frame-writer', 'pick']) expect(text, `${name} is not imported by the lazy modules`).toMatch(new RegExp(`import\\('\\./${name}'\\)`));
+  });
 });
