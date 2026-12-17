@@ -85,6 +85,7 @@ import { Unmeasured, benchApi, browser as openBrowser, median, orbitFps as share
 import {
   CPU_FRAME_MS, LINE_END_PX, LIT_CONTRAST, boxesMovingHold, contrastRatio, cpuFrameRow, flyingThroughHold, foldRefitHolds, fullCoverPixel, hitsHold, hoverJudge,
   installGlRecorder, litContrastHolds, lineEndsHold, motionCountsOf, nameBoxGroups, nameLineRuns, offOutline, oneCanvasHolds, typeBoxesDrawn,
+  FOCUS_BAND_CONTRAST, TEXT_CONTRAST, bandHolds, faceTextHolds, faceTextRatios, outwardProbes, parseCssColour, worstLit, worstLitText,
 } from './standalone/_data-model-bench-pixels.mjs';
 
 /** The marks the scene writes, spelled as data-model-marks.ts spells them: a pick settled (its boxes landed, its first step drawn), and each routing step drawn. */
@@ -205,7 +206,7 @@ function hookRead() {
   const boxes = [...document.querySelectorAll('app-scene-3d .scene-hook li[data-box]')].map((e) => {
     const d = e.dataset;
     return { id: d.node, type: d.type ?? null, kind: d.kind ?? null, sx: +d.sx, sy: +d.sy, w: +d.w, h: +d.h, depth: +d.depth, op: +d.drawnOp,
-      visible: d.visible === '1', sel: d.sel === '1', end: d.end === '1', hover: d.hover === '1', atX: num(d.atX), atY: num(d.atY), pen: d.pen ?? null };
+      visible: d.visible === '1', sel: d.sel === '1', end: d.end === '1', hover: d.hover === '1', focused: d.focused === '1', atX: num(d.atX), atY: num(d.atY), pen: d.pen ?? null };
   });
   const lines = [...document.querySelectorAll('app-scene-3d .scene-hook li[data-line]')].map((e) => {
     const d = e.dataset, route = d.route === '1', x1 = +d.x1, y1 = +d.y1, x2 = +d.x2, y2 = +d.y2;
@@ -511,7 +512,7 @@ async function drawnFrame(page) {
   }
   const drawnGroups = groups.filter((g) => g.front);
   const rect = (q) => { const xs = [q.c[0], q.c[2], q.c[4], q.c[6]], ys = [q.c[1], q.c[3], q.c[5], q.c[7]]; return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) }; };
-  const fronts = drawnGroups.map((g) => { const r = rect(g.front); return { cx: (r.left + r.right) / 2, cy: (r.top + r.bottom) / 2, w: r.right - r.left, h: r.bottom - r.top, r, op: g.front.op }; });
+  const fronts = drawnGroups.map((g) => { const r = rect(g.front); return { cx: (r.left + r.right) / 2, cy: (r.top + r.bottom) / 2, w: r.right - r.left, h: r.bottom - r.top, r, op: g.front.op, quad: g.front.c }; });
   const names = nameBoxGroups(h.boxes.filter((b) => b.visible), fronts);
   const keyName = new Map(), frontOf = new Map();
   drawnGroups.forEach((g, i) => { for (const k of g.keys) keyName.set(k, `n:${names[i]}`); frontOf.set(names[i], fronts[i]); });
@@ -704,21 +705,90 @@ async function litColours(page, label) {
   const keysOf = (l) => (f.piecesOf.get(l.key) ?? []).map((s) => `${s.draw}:${s.i}`);
   const at = await Promise.all(joined(box.id).map((l) => page.evaluate(([k]) => window.__dmGl.pointsOf(k, 8), [keysOf(l)]).then((p) => ({ l, p }))));
   await page.mouse.move(f.h.canvas.left + box.atX, f.h.canvas.top + box.atY); await wait(400); await frames(page);
+  // the points were chosen on the resting frame; the ring is read round them on the hovered one, where the joined lines are lit and widened, so
+  // the id pass that tells line pixels from their surroundings is taken on that frame (D3-4)
+  await recaptureHovered(page);
   const hovered = hoveredOf(await hookOf(page));
-  const ratios = [];
-  for (const { p } of at) {
+  const ratios = [], entries = [];
+  for (const { l, p } of at) {
     const per = [];
     for (const q of p) {
       const c = await page.evaluate(([x, y, r]) => window.__dmGl.rgbRing(x, y, r), [q.x, q.y, RING_PX]);
       // the pixel the line fully covers, never a fringe of its anti-aliased width (D2-2)
       const full = fullCoverPixel(c.covered, c.ring);
-      if (full) per.push(contrastRatio(full, c.ring));
+      if (full) per.push({ line: l.key, full, ring: c.ring, ratio: contrastRatio(full, c.ring) });
     }
-    if (per.length) ratios.push(per.sort((a, b) => a - b)[Math.floor(per.length / 2)]);
+    if (per.length) { per.sort((a, b) => a.ratio - b.ratio); const mid = per[Math.floor(per.length / 2)]; ratios.push(mid.ratio); entries.push(mid); }
   }
   await page.mouse.move(1, 1);
+  const worst = worstLit(entries);
   checkRow(`${label}: ${box.id} hovered (${hovered ?? 'nothing hovered'}): its ${ratios.length} joined lines against their surroundings, lowest median (pixels; mockup round 5)`,
-    ratios.length ? `${Math.min(...ratios).toFixed(2)}:1` : 'no line read', `>= ${LIT_CONTRAST}:1`, hovered === `n:${box.id}` && litContrastHolds(ratios));
+    ratios.length ? `${Math.min(...ratios).toFixed(2)}:1${worst && !litContrastHolds(ratios) ? ` (${worstLitText(worst)})` : ''}` : 'no line read', `>= ${LIT_CONTRAST}:1`, hovered === `n:${box.id}` && litContrastHolds(ratios));
+}
+
+/** The id pass taken again in the frame the page shows now, the pointer where it is: for a row that reads the canvas after a hover lit and widened lines. */
+async function recaptureHovered(page) {
+  try { await page.evaluate(() => { window.__dmGl.capture(); }); } catch (e) { throw new Unmeasured(`the id pass could not be taken again with the pointer on the box: ${e.message}`); }
+}
+
+/** The per-channel median of colours ([r, g, b] each). */
+const medianRgb = (colours) => [0, 1, 2].map((k) => { const v = colours.map((c) => c[k]).sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; });
+
+/** The band's offsets outside the front face (scene-frame.ts BOX_BANDS.focus: 6 px out, 2 px wide) probed inside it, and the ground probed beyond it, CSS px. */
+const BAND_PROBES = [5.5, 6.5, 7.5, 8.5], GROUND_PROBES = [12, 13, 14, 15];
+/** A side whose ground colours differ more than this per channel has another box or a line beyond the band, and is not read. */
+const GROUND_SPREAD = 24;
+
+/**
+ * The canvas focus band (lens B, L-I2): a list item takes focus (not a click: nothing is picked), the scene rings its box, and on each side of
+ * the drawn front face the band's pixel (the one the band fully covers) is held against the colour beyond it: at least FOCUS_BAND_CONTRAST:1
+ * (WCAG 1.4.11). Axe cannot read a canvas, so this is the only check of the ring a keyboard reader follows.
+ */
+async function focusBand(page, label) {
+  const name = `${label}: the canvas focus band round a box whose list item is focused`, want = `>= ${FOCUS_BAND_CONTRAST}:1 on every side read`;
+  const item = page.locator('app-sr-list li button').first();
+  if (!(await item.count())) { checkRow(name, 'no list item to focus', want, false); return; }
+  await item.focus(); await settle(); await wait(400);
+  const f = await drawnFrame(page), box = f.h.boxes.find((b) => b.focused), fr = box ? f.frontOf.get(box.id) : null;
+  if (!box || !fr) { checkRow(name, box ? `${box.id} focused but not drawn` : 'no box focused', want, false); return; }
+  const probes = outwardProbes(fr.quad, [...BAND_PROBES, ...GROUND_PROBES]), ratios = [];
+  for (const pts of Object.values(probes)) {
+    const read = await page.evaluate((p) => window.__dmGl.rgbAt(p), pts);
+    if (read.some((c) => c === null)) continue;
+    const band = read.slice(0, BAND_PROBES.length), ground = read.slice(BAND_PROBES.length);
+    if ([0, 1, 2].some((k) => Math.max(...ground.map((c) => c[k])) - Math.min(...ground.map((c) => c[k])) > GROUND_SPREAD)) continue;
+    const beyond = medianRgb(ground), full = fullCoverPixel(band, beyond);
+    if (full) ratios.push(contrastRatio(full, beyond));
+  }
+  checkRow(`${name} (${box.id}; ${ratios.length} of 4 sides read, lowest)`, ratios.length ? `${Math.min(...ratios).toFixed(2)}:1` : 'no side read', want, bandHolds(ratios));
+}
+
+/**
+ * Name, row and muted text on the faces (lens B, L-I2): the page's text tokens drawn at a box's opacity over the canvas ground, against the face
+ * read from the canvas (its median pixel inside the drawn front), for the nearest face (held at TEXT_CONTRAST:1, WCAG 1.4.3) and for the face at the
+ * opacity floor (reported: a type box is drawn down to TYPE_MIN_OPACITY by design, where text and face both lie near the ground; whether such a
+ * face must read at 4.5:1 is a design question this row measures and does not decide).
+ */
+async function faceText(page, label) {
+  const f = await drawnFrame(page), boxes = f.h.boxes.filter((b) => b.type !== null && b.visible && f.frontOf.get(b.id));
+  if (!boxes.length) { checkRow(`${label}: text on the faces`, 'no type box drawn', `>= ${TEXT_CONTRAST}:1`, false); return; }
+  const css = await page.evaluate(() => { const s = getComputedStyle(document.documentElement); return ['--text-primary', '--text-secondary', '--text-muted'].map((n) => s.getPropertyValue(n)); });
+  const [primary, secondary, muted] = css.map(parseCssColour);
+  if (!primary || !secondary || !muted) throw new Unmeasured(`the page's text tokens were not read as colours: ${css.join(' | ')}`);
+  const W = f.h.canvas.width, H = f.h.canvas.height;
+  const ground = medianRgb((await page.evaluate((p) => window.__dmGl.rgbAt(p), [{ x: 2, y: 2 }, { x: W - 3, y: 2 }, { x: 2, y: H - 3 }, { x: W - 3, y: H - 3 }])).filter((c) => c !== null));
+  const faceOf = async (id) => {
+    const [x0, y0, x1, y1, x2, y2, x3, y3] = f.frontOf.get(id).quad, pts = [];
+    for (const v of [0.15, 0.35, 0.55, 0.75, 0.9]) for (const u of [0.1, 0.3, 0.5, 0.7, 0.9]) pts.push({ x: (x0 + (x1 - x0) * u) * (1 - v) + (x2 + (x3 - x2) * u) * v, y: (y0 + (y1 - y0) * u) * (1 - v) + (y2 + (y3 - y2) * u) * v });
+    const read = (await page.evaluate((p) => window.__dmGl.rgbAt(p), pts)).filter((c) => c !== null);
+    return read.length ? medianRgb(read) : null;
+  };
+  const ratiosOf = async (b) => { const face = await faceOf(b.id); return face ? faceTextRatios({ ground, opacity: b.op, tokens: { primary, secondary, muted }, face }) : null; };
+  const near = boxes.reduce((a, b) => (b.op > a.op ? b : a)), far = boxes.reduce((a, b) => (b.op < a.op ? b : a));
+  const show = (r) => (r ? `name ${r.name.toFixed(2)}:1, row ${r.row.toFixed(2)}:1, muted ${r.muted.toFixed(2)}:1` : 'no face read');
+  const nearR = await ratiosOf(near), farR = await ratiosOf(far);
+  checkRow(`${label}: name, row and muted text on the nearest face (${near.id}, drawn at ${near.op.toFixed(2)}) against the face (pixels; WCAG 1.4.3)`, show(nearR), `>= ${TEXT_CONTRAST}:1 each`, faceTextHolds(nearR));
+  reportRow(`${label}: name, row and muted text on the faintest face (${far.id}, drawn at ${far.op.toFixed(2)}, the depth fade's floor) against the face (pixels)`, show(farR));
 }
 
 /** Case 8 from the hook: farther lines dimmer; the scene on one canvas with no CSS 3D world left. */
@@ -952,7 +1022,14 @@ async function main() {
     await group('y-flows: the mockup\'s checks', () => mockupChecks(page));
     // the colour probe reads the canvas itself: the drawing buffer is kept on the page opened from here on
     await page.evaluate(() => sessionStorage.setItem('dmBenchPreserve', '1'));
-    for (const space of [SPACES.t120, SPACES.yflows]) await group(`${space}: colours`, async () => { await openTab(page, space); await litColours(page, `${space}: opening view`); });
+    for (const space of [SPACES.t120, SPACES.yflows]) {
+      await group(`${space}: colours`, async () => {
+        await openTab(page, space);
+        await litColours(page, `${space}: opening view`);
+        await focusBand(page, `${space}: opening view`);
+        await faceText(page, `${space}: opening view`);
+      });
+    }
     checkRow('no console errors across load, orbit, picks, Escape and each switch (check:621 and 32 more)', errors.length ? `${errors.length}: ${errors.slice(0, 3).join(' | ')}` : 0, '0', errors.length === 0);
   } finally { await context.close(); }
 
