@@ -285,8 +285,9 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
         }
       }
       // the state bands, each at its own offset; drawn even round a box faded out, so every marked box shows where it is
-      if (state & BOX_HOVER) band(f, b, c.hover, BOX_BANDS.hover.offset, BOX_BANDS.hover.width, false);
-      else if (state & BOX_JOINED) band(f, b, c.hover, BOX_BANDS.joined.offset, BOX_BANDS.joined.width, false);
+      // a box's hover marks are drawn in the colour of the lines joined to it (the lit token), as the mockup draws borders and lit lines in one hue (D5-6)
+      if (state & BOX_HOVER) band(f, b, c.lit, BOX_BANDS.hover.offset, BOX_BANDS.hover.width, false);
+      else if (state & BOX_JOINED) band(f, b, c.lit, BOX_BANDS.joined.offset, BOX_BANDS.joined.width, false);
       if (state & BOX_END) band(f, b, c.hover, BOX_BANDS.end.offset, BOX_BANDS.end.width, false);
       if (state & BOX_HIT_CURRENT) band(f, b, c.warning, BOX_BANDS.hitCurrent.offset, BOX_BANDS.hitCurrent.width, false);
       else if (state & BOX_HIT) band(f, b, c.warning, BOX_BANDS.hit.offset, BOX_BANDS.hit.width, true);
