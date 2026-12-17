@@ -10,14 +10,15 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GlRecord, fakeGl } from '../../../../core/graph-cloud/fake-webgl2.fixture';
+import { rgbOfHex } from './contrast.fixture';
 import { BOX_BANDS, BOX_HOVER, BOX_JOINED, FACE_FRONT, LIT_LINE_TOKEN, createSceneFrame, createScenePainter } from './painter';
 import { QUAD_LAYOUT, QI_BORDER, QI_BORDER_PX, QI_MODE } from './instance-layout';
 import { QUAD_ATTR, QUAD_RING } from './painter-shaders';
 
 /** The two tokens' values on the page, and the same colours as the painter reads them (0 to 1). */
 const HOVER = '#58a6ff', LIT = '#79c0ff';
-const BYTE = 255, HEX_BASE = 16, DIGITS = 4;
-const channels = (hex: string): number[] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), HEX_BASE) / BYTE);
+const BYTE = 255, DIGITS = 4;
+const channels = (hex: string): number[] => rgbOfHex(hex).map((v) => v / BYTE);
 const FLOATS = QUAD_LAYOUT.reduce((sum, [, n]) => sum + n, 0);
 const FRONT = [0, 0, 10, 100, 0, 10, 0, 40, 10, 100, 40, 10];
 

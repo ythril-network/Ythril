@@ -8,7 +8,7 @@
 export type Rgb = readonly [number, number, number];
 
 /** The sRGB threshold, the two powers, the flare WCAG adds to a luminance, and a channel's top value. */
-const SRGB_KNEE = 0.03928, SRGB_LOW_DIVISOR = 12.92, SRGB_OFFSET = 0.055, SRGB_OFFSET_DIVISOR = 1.055, SRGB_GAMMA = 2.4, FLARE = 0.05, BYTE = 255;
+const SRGB_KNEE = 0.03928, SRGB_LOW_DIVISOR = 12.92, SRGB_OFFSET = 0.055, SRGB_OFFSET_DIVISOR = 1.055, SRGB_GAMMA = 2.4, FLARE = 0.05, BYTE = 255, HEX_BASE = 16;
 /** The weights of red, green and blue in a luminance. */
 const LUMA = [0.2126, 0.7152, 0.0722] as const;
 
@@ -20,6 +20,13 @@ export function luminance(c: Rgb): number {
 export function contrast(a: Rgb, b: Rgb): number {
   const [hi, lo] = [luminance(a), luminance(b)].sort((p, q) => q - p);
   return (hi! + FLARE) / (lo! + FLARE);
+}
+
+/** A `#rrggbb` colour as its red, green and blue of 0 to 255. */
+export function rgbOfHex(hex: string): Rgb {
+  const pairs = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!pairs) throw new Error(`not a #rrggbb colour: ${hex}`);
+  return [parseInt(pairs[1]!, HEX_BASE), parseInt(pairs[2]!, HEX_BASE), parseInt(pairs[3]!, HEX_BASE)];
 }
 
 /** `fg` drawn at `alpha` over `bg`. */

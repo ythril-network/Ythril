@@ -12,14 +12,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GlRecord, fakeGl } from '../../../../core/graph-cloud/fake-webgl2.fixture';
-import { contrast, over, type Rgb } from './contrast.fixture';
+import { contrast, over, rgbOfHex, type Rgb } from './contrast.fixture';
 import { QI_BORDER, QI_BORDER_ALPHA, QI_BORDER_PX, QI_MODE, QI_RING, QUAD_LAYOUT } from './instance-layout';
 import { BOX_BANDS, BOX_FOCUSED, FACE_FRONT, createSceneFrame, createScenePainter } from './painter';
 import { QUAD_ATTR, QUAD_RING } from './painter-shaders';
 
 const ACCENT = '#ceff80', BG = '#0d1117';
-const BYTE = 255, HEX_BASE = 16;
-const rgbOf = (hex: string): Rgb => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), HEX_BASE)) as unknown as Rgb;
+const BYTE = 255;
 /** The bench's probes: the pixels of the band (CSS px outside the front face) the ring is read at, and the contrast the row holds. */
 const BAND_PROBES = [5.5, 6.5, 7.5, 8.5], RING_CONTRAST = 3, HALF = 0.5;
 /** The grounds tried: greys from black to white, every this many levels. */
@@ -75,7 +74,7 @@ describe('the focus band stands out from any ground by 3:1 (D5-5)', () => {
   it('is the accent at its band, the outermost of the box\'s bands', () => {
     const accent = ringsDrawn().filter((r) => r.offset === BOX_BANDS.focus.offset && r.width === BOX_BANDS.focus.width);
     expect(accent.length, 'no ring at the focus band\'s place and width was drawn').toBe(1);
-    expect(accent[0]!.rgb.map(Math.round), 'the focus band is not in the accent').toEqual(rgbOf(ACCENT));
+    expect(accent[0]!.rgb.map(Math.round), 'the focus band is not in the accent').toEqual([...rgbOfHex(ACCENT)]);
   });
 
   it(`reads at least ${RING_CONTRAST}:1 against every grey from black to white, as the bench reads it`, () => {
