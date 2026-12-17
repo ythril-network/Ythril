@@ -5,8 +5,9 @@
 import { describe, it, expect } from 'vitest';
 import { MIN_APART_CARDS, placeTypes3d, rotateToScene } from '../../../core/diagram-layout';
 import { sceneModelOf } from './er-scene-model';
-import { cloudOf, framing, openingView, placeScene, ribbonFrame } from './scene-geometry';
+import { cloudOf, framing, openingView, placeScene, ribbonFrame, type Cover, type CoverKey } from './scene-geometry';
 import { yflowsErModel } from './er-model.fixture';
+import { manyTypes } from './er-model-many.fixture';
 import { BOX_W, LOOK } from './look-defaults';
 import { cross, distance, dot, midpoint, sub, type Vec3 } from './vec3';
 
@@ -64,6 +65,40 @@ describe('framing nothing', () => {
     expect(cloudOf(scene)).toEqual([]);
     for (const [k, v] of Object.entries(openingView(scene, placeScene(scene), VIEW))) expect(Number.isFinite(v), `${k} is ${v}`).toBe(true);
   });
+
+  it('says null at a key for an empty model exactly when its cover (none) ranks at or above the key', () => {
+    const f = framing([], 20, 12, VIEW);
+    expect(f.coverBelow([0, 0]), 'an empty model covers nothing: it ranks at the lowest key, not below it').toBeNull();
+    expect(f.coverBelow([0, 1])).toEqual({ worst: 0, sum: 0 });
+    expect(f.coverBelow([1, 0])).toEqual({ worst: 0, sum: 0 });
+  });
+});
+
+describe('coverBelow (T-1)', () => {
+  const PERCENT = 100;
+  const keyOf = (c: Cover): CoverKey => [Math.round(c.worst * PERCENT), c.sum];
+  const ranksAtOrAbove = (c: Cover, key: CoverKey): boolean => { const k = keyOf(c); return k[0] > key[0] || (k[0] === key[0] && k[1] >= key[1]); };
+  const VIEWS: [number, number][] = [[-30, -10], [-20, 0], [-10, 10], [10, -10], [20, 5], [30, 15], [45, 0], [60, 20]];
+
+  for (const [name, model] of [['the many-types model', manyTypes()], ['the y-flows-sized model', yflowsErModel()]] as const) {
+    it(`is null exactly when cover() ranks at or above the key, and the full cover otherwise, on ${name}`, () => {
+      const scene = sceneModelOf(model), home = placeScene(scene);
+      const boxes = cloudOf(scene).map((n) => ({ p: home.get(n.id)!, h: n.height }));
+      const covers = VIEWS.map(([turn, tilt]) => framing(boxes, turn, tilt, VIEW).cover());
+      const keys: CoverKey[] = [[0, 0], [PERCENT, Number.POSITIVE_INFINITY], ...covers.map(keyOf), ...covers.map((c): CoverKey => [keyOf(c)[0], keyOf(c)[1] + 1e-6]), ...covers.map((c): CoverKey => [keyOf(c)[0] + 1, 0])];
+      let nulls = 0, answers = 0;
+      VIEWS.forEach(([turn, tilt], v) => {
+        const f = framing(boxes, turn, tilt, VIEW), full = covers[v]!;
+        for (const key of keys) {
+          const got = f.coverBelow(key);
+          if (ranksAtOrAbove(full, key)) { expect(got, `view ${turn}/${tilt}, key ${key.join(',')}: the cover ranks at or above it`).toBeNull(); nulls++; }
+          else { expect(got, `view ${turn}/${tilt}, key ${key.join(',')}: the cover ranks below it`).toEqual(full); answers++; }
+        }
+      });
+      expect(nulls, 'premise: some keys are met by a cover').toBeGreaterThan(0);
+      expect(answers, 'premise: some keys are not').toBeGreaterThan(0);
+    });
+  }
 });
 
 /** The engine keeps two centres at least `MIN_APART_CARDS` card widths apart; a kind box keeps the same distance from every box placed before it. */

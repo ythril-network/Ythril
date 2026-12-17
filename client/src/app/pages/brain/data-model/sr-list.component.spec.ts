@@ -255,6 +255,18 @@ describe('the Data model list: focusItem and focusedId (Q-1118 D5, V5)', () => {
     expect(list(el).classList.contains('sr-overlay'), 'focus landed on a hidden item with no canvas ring and no overlay (WCAG 2.4.7)').toBe(true);
   });
 
+  it('an item focused from the panel while the canvas drew keeps an indicator when the canvas then stops drawing (context lost, out of memory; WCAG 2.4.7, R4-F1)', () => {
+    const { fixture, el } = mount();
+    const c = fixture.componentInstance as unknown as Focusable;
+    c.focusItem!('Gate');
+    fixture.detectChanges();
+    expect(list(el).classList.contains('sr-overlay'), 'premise: with the canvas drawing, focusItem keeps the overlay closed (its ring shows the focus)').toBe(false);
+    fixture.componentRef.setInput('canvasRings', false);
+    fixture.detectChanges();
+    expect(document.activeElement, 'premise: focus stays on the item').toBe(buttonOf(el, 'Gate'));
+    expect(list(el).classList.contains('sr-overlay'), 'the canvas stopped drawing its ring and the focused item shows no overlay either').toBe(true);
+  });
+
   it('focusedId follows focusin and focusout: each item focused, then null when focus leaves the list', () => {
     const { fixture, el } = mount();
     const c = fixture.componentInstance as unknown as Focusable;

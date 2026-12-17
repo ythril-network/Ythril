@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { ScenePick } from './pick';
-import { FACE_FRONT, LINE_HOVER, LINE_LIT, LINE_SEL, createSceneFrame, type SceneFrame } from './scene-frame';
+import { FACE_FRONT, LINE_HOVER, LINE_LIT, LINE_SEL, createSceneFrame, lineLook, type LineLook, type SceneFrame } from './scene-frame';
 
 /** A box face from (100, 100) to (200, 160) at depth `depth`, opacity `opacity` with a fill of alpha `fillAlpha`; one line across it at y 130, depth 20. */
 function frameOf(opts: { depth?: number; opacity?: number; fillAlpha?: number; state?: number; rest?: number; lineOpacity?: number; y?: number }): SceneFrame {
@@ -56,5 +56,22 @@ describe('the pick reads the width a line is drawn at (U2)', () => {
   it('a selected line, 1 px wider (as before)', () => {
     expect(pickAt(frameOf({ depth: 80, rest: 4, state: LINE_SEL }), 150, 132.9)).toBe('line');
     expect(pickAt(frameOf({ depth: 80, rest: 4 }), 150, 132.9)).toBe('box');
+  });
+});
+
+describe('a thin selected line is picked as wide as it is drawn (R4-F2)', () => {
+  // a 1 px line at y 130.1, selected: drawn 2 px wide (rest plus the pad), so its band reaches 1 + 0.5 px of edge smoothing; the pointer's pixel centre (131.5) is 1.4 px off
+  it('a selected line at rest width 1, hovered or not', () => {
+    expect(pickAt(frameOf({ depth: 80, rest: 1, y: 130.1 }), 150, 131.9), 'premise: at rest the pointer is on the face').toBe('box');
+    expect(pickAt(frameOf({ depth: 80, rest: 1, y: 130.1, state: LINE_SEL }), 150, 131.9), 'the pointer is on the selected line\'s drawn 2 px').toBe('line');
+    expect(pickAt(frameOf({ depth: 80, rest: 1, y: 130.1, state: LINE_SEL | LINE_HOVER }), 150, 131.9), 'the pointer is on the hovered selected line\'s drawn band').toBe('line');
+  });
+
+  it('a hovered selected line is drawn at least as wide as the selected line not hovered, whatever its rest width', () => {
+    const out: LineLook = { width: 0, opacity: 0, colour: 'rest' };
+    for (const rest of [0.5, 1, 1.5, 2, 2.5, 3, 4]) {
+      const unhovered = lineLook(LINE_SEL, rest, 1, 1, out).width;
+      expect(lineLook(LINE_SEL | LINE_HOVER, rest, 1, 1, out).width, `at rest width ${rest} the hover draws the selected line narrower`).toBeGreaterThanOrEqual(unhovered);
+    }
   });
 });
