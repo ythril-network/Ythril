@@ -95,7 +95,8 @@ export class PainterLifecycle {
     if (modules) { this.begin(canvas, modules); return; }
     // the painter and the face atlas are a lazy chunk (scene-gl-modules.ts): the canvas waits for it, unless it was left, Retried or the scene went;
     // a load that never settles is given up on after the wait every other read gives up after, and a rejected one at once
-    const waiting = (): boolean => !this.host.destroyed && this.paintedOn === canvas && !this.painter;
+    // (a load that settles after the give-up, which left the canvas in `paintedOn`, starts nothing and tells nothing: the unavailable state stands)
+    const waiting = (): boolean => !this.host.destroyed && this.paintedOn === canvas && !this.painter && this.unavailable() === null;
     const timer = setTimeout(() => {
       if (this.giveUp === timer) this.giveUp = null;
       if (waiting()) this.showUnavailable('loadFailed', new Error('the scene\'s graphics code did not arrive in time'));
@@ -104,7 +105,7 @@ export class PainterLifecycle {
     const settled = (): void => { clearTimeout(timer); if (this.giveUp === timer) this.giveUp = null; };
     loadSceneGl().then(
       (m) => { settled(); if (waiting()) this.begin(canvas, m); },
-      (e: unknown) => { settled(); if (!this.host.destroyed && this.paintedOn === canvas) this.showUnavailable('loadFailed', e); },
+      (e: unknown) => { settled(); if (waiting()) this.showUnavailable('loadFailed', e); },
     );
   }
 

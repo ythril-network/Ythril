@@ -29,7 +29,7 @@ import { COLUMN_LOOK, columnPlane, draftFocusPlane, drawingBounds, type ColumnPl
 import { ROUTE_STEPS, holdRouteHost } from './route-steps-token';
 import { RoutePump, routeThroughPump } from './route-pump';
 import { RouteMotion, revealed, routeProgressOf, tipOf, type LineFrame, type MotionPoint, type MotionRoute } from './route-motion';
-import { noMotionNow } from './scene-media';
+import { watchSceneMedia } from './scene-media';
 import { HelpModeService } from '../../../core/help-mode.service';
 import { rovingIndex } from '../../../shared/roving-focus';
 import { kindId, type SceneNode, type SceneModel } from './er-scene-model';
@@ -250,7 +250,9 @@ export class PhoneViewComponent {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   /** The host the plane's lines are routed through, step by step (`routeInSteps`, Q-1114; a spec gives its own). */
   private readonly routeSteps = inject(ROUTE_STEPS);
-  private readonly noMotion = noMotionNow();
+  /** The reader's reduced-motion setting, followed live as the 3D scene follows it (scene-media.ts): the two never disagree on whether a line shoots. */
+  private readonly media = watchSceneMedia(() => undefined);
+  private get noMotion(): boolean { return this.media.reduced; }
   /** The lines of the steps drawn so far, and how each moves to the newest step (layout B, as the 3D scene). */
   private readonly motion = new RouteMotion();
   /** The newest step: its viewBox and its unrouted joins. */
@@ -356,6 +358,7 @@ export class PhoneViewComponent {
     const releaseHost = holdRouteHost();
     inject(DestroyRef).onDestroy(() => {
       this.routeAbort?.abort();
+      this.media.stop();
       releaseHost();
       if (this.raf) cancelAnimationFrame(this.raf);
     });

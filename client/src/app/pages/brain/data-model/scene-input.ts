@@ -224,6 +224,8 @@ export class SceneInput {
     // the drag is over, so the scene may be still: the frame that finds it so writes the hook
     host.kick();
     if (this.dragged || d.button !== 0) return;
+    // a picture not drawn (its chunk still loads, or it is unavailable) has nothing under the pointer: the click picks and clears nothing
+    if (!this.painting.drawing()) return;
     // a click: answered only when the press ends on what it began on (V4)
     const p = this.local(e), t = this.targetAt(p), was = this.downTarget;
     this.downTarget = null;

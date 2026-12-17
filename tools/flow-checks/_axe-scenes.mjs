@@ -62,10 +62,27 @@ async function selectDataModelType(page, { origin, timeoutMs }) {
   await page.locator('app-data-model-tab .dm-right app-details-panel').waitFor({ state: 'visible', timeout: timeoutMs });
 }
 
+/**
+ * The Data model tab where the scene cannot draw (Q-1118 lens D): the page itself refuses WebGL2, as a browser without it does, before any of the
+ * page's code runs, and the scan waits for the state with its Retry that covers the scene. The canvas is no part of axe's reach, so this is the one
+ * scan of the words, the buttons and the phone view that stand in its place. Other contexts (2D) are answered as the browser answers them.
+ */
+async function openDataModelUnavailable(page, { origin, timeoutMs }) {
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+      return kind === 'webgl2' ? null : getContext.call(this, kind, ...rest);
+    };
+  });
+  await page.goto(`${origin}/brain?tab=data-model`, { waitUntil: 'load', timeout: timeoutMs });
+  await page.locator('app-data-model-tab app-webgl2-unavailable .retry-btn').first().waitFor({ state: 'visible', timeout: timeoutMs });
+}
+
 /** Each scene: the route it starts from, its name, and the steps that bring its markup up. */
 export const SCENES = Object.freeze([
   Object.freeze({ route: 'brain', name: 'graph, record open', prepare: openGraphRecord }),
   Object.freeze({ route: 'brain', name: 'data model, type selected', prepare: selectDataModelType }),
+  Object.freeze({ route: 'brain', name: 'data model, unavailable', prepare: openDataModelUnavailable }),
 ]);
 
 /** How a scene's scan is reported: its route and its name, so a violation line says which state of the page it was found in. */

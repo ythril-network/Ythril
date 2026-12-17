@@ -2482,7 +2482,7 @@
   "webgl2.unavailable.noContext": "Ta przeglądarka nie może narysować {{subject}}: nie ma WebGL2. Włącz akcelerację sprzętową albo otwórz stronę w innej przeglądarce.",
   "webgl2.unavailable.lost": "Przeglądarka odebrała kontekst graficzny, więc rysunek {{subject}} zniknął z ekranu. Przycisk Ponów rysuje go od nowa.",
   "webgl2.unavailable.failed": "Rysowanie {{subject}} w grafice przeglądarki nie powiodło się, więc nie ma go na ekranie. Przycisk Ponów rysuje go od nowa.",
-  "webgl2.unavailable.loadFailed": "Kod, który rysuje {{subject}}, nie został pobrany, więc nie ma go na ekranie. Sprawdź połączenie; przycisk Ponów pobiera go ponownie.",
+  "webgl2.unavailable.loadFailed": "Kod do rysowania {{subject}} nie został pobrany, więc rysunku nie ma na ekranie. Sprawdź połączenie; przycisk Ponów pobiera kod ponownie.",
   "graph.cloud.focusMissing": "Rekordu, z którego przychodzisz, nie ma w tej chmurze.",
   "graph.cloud.focusAmbiguous": "Więcej niż jedna przestrzeń tego widoku ma rekord o tym identyfikatorze, więc żaden nie jest wybrany.",
   "graph.cloud.whole": "Cała chmura",
