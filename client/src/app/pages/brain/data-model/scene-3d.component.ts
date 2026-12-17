@@ -39,7 +39,7 @@ import { between, eased, fitCamera, keyed, limited, orbited, panned, towards, wh
 import {
   coreIdsOf, drawRoute, focusOf, joinsOfPlane, linePairs, planeJoinsKey, routeMiddle, routesOfPlane, sameRoutingPlan, sameSelection, selectionOfBox, type Focus, type Route, type Selection,
 } from './selection';
-import { BOX_W, FIT_MS, FOCUS_MS, HEAD_H, HOME_MS, LOOK, OPEN_MS, OTHER_LINE_SHARE, OUTSIDE_BOX_SHARE, ZOOM_MIN, DRAG_THRESHOLD } from './look-defaults';
+import { BOX_W, FIT_MS, FOCUS_MS, HEAD_H, HOME_MS, LOOK, OPEN_MS, OTHER_LINE_SHARE, OUTSIDE_BOX_SHARE, TYPE_MIN_OPACITY, ZOOM_MIN, DRAG_THRESHOLD } from './look-defaults';
 import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { oncePerFrame, prefersNoMotion } from './per-frame';
 import { clearDataModelMarks, markRouteProgress, markRouteStep, markSelectionSettled } from './data-model-marks';
@@ -59,9 +59,12 @@ import { Webgl2UnavailableComponent, type Webgl2Unavailable } from '../../../cor
 import { PhoneViewComponent } from './phone-view.component';
 import {
   BOX_END, BOX_FOCUSED, BOX_HIT, BOX_HIT_CURRENT, BOX_HOVER, BOX_JOINED, BOX_KIND, BOX_SEL, BOX_UNDECLARED, LINE_HOVER, LINE_LIT, LINE_PULSE, LINE_SEL,
-  boxLook, createSceneFrame, createScenePainter, hoverFadeShare, lineLook, pulseActive, pulseShare, type BoxLook, type LineLook, type SceneFrame, type ScenePainter,
-} from './scene-gl/painter';
-import { createFaceAtlas, penRectOf, rowAtY, type FaceAtlas, type FaceContent, type FaceEnv } from './scene-gl/face-texture';
+  boxLook, createSceneFrame, hoverFadeShare, lineLook, pulseActive, pulseShare, type BoxLook, type LineLook, type SceneFrame,
+} from './scene-gl/scene-frame';
+import type { ScenePainter } from './scene-gl/painter';
+import { NAME_FONT_PX, penRectOf, rowAtY } from './scene-gl/face-geometry';
+import type { FaceAtlas, FaceContent, FaceEnv } from './scene-gl/face-texture';
+import { loadSceneGl, sceneGlNow, type SceneGlModules } from './scene-gl/scene-gl-modules';
 import { ScenePick, type SceneTarget } from './scene-gl/pick';
 import { FrameWriter, frontRect } from './scene-gl/frame-writer';
 import { sceneHookOn } from './scene-hook';
@@ -155,6 +158,13 @@ type RouteRun = { readonly ctl: AbortController; readonly scene: SceneModel; pla
 
 /** A drawn box as the hook and the snapshot read it. */
 interface BoxRow { readonly b: DrawnBox; readonly state: number; readonly op: number }
+/** A box as the hook lists it: where the pick answers it, its front face's rectangle and the height of its name on the screen, CSS px. */
+interface HookBox extends BoxRow { readonly at: [number, number] | null; readonly face: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }; readonly nameH: number }
+interface HookLine { readonly v: LineDraw; readonly at: [number, number] | null }
+/** The camera the hook shows before it has been written. */
+const NOT_FLOWN_CAMERA: Camera = { turn: 0, tilt: 0, zoom: 1, px: 0, py: 0, fly: 0, fx: 0, fy: 0 };
+/** The face of a box that is not in the frame. */
+const NO_FACE = { x: 0, y: 0, w: 0, h: 0 };
 
 @Component({
   selector: 'app-scene-3d',
@@ -202,8 +212,8 @@ interface BoxRow { readonly b: DrawnBox; readonly state: number; readonly op: nu
       }
       @if (hookOn) {
         <ul class="scene-hook" aria-hidden="true">
-          <li data-camera [attr.data-turn]="cam().turn" [attr.data-tilt]="cam().tilt" [attr.data-zoom]="scaleText(cam().zoom)"
-              [attr.data-px]="fineText(cam().px)" [attr.data-py]="fineText(cam().py)" [attr.data-fly]="fineText(cam().fly)" [attr.data-fx]="fineText(cam().fx)" [attr.data-fy]="fineText(cam().fy)"></li>
+          <li data-camera [attr.data-turn]="hookCam().turn" [attr.data-tilt]="hookCam().tilt" [attr.data-zoom]="scaleText(hookCam().zoom)"
+              [attr.data-px]="fineText(hookCam().px)" [attr.data-py]="fineText(hookCam().py)" [attr.data-fly]="fineText(hookCam().fly)" [attr.data-fx]="fineText(hookCam().fx)" [attr.data-fy]="fineText(hookCam().fy)"></li>
           @for (r of hookBoxes(); track r.b.node.kind + ':' + r.b.node.id) {
             <li data-box [attr.data-node]="r.b.node.id" [attr.data-type]="r.b.node.kind === 'type' ? r.b.node.id : null" [attr.data-kind]="r.b.node.kindKey ?? null"
                 [attr.data-sx]="fineText(r.b.sx)" [attr.data-sy]="fineText(r.b.sy)" [attr.data-w]="fineText(r.b.w)" [attr.data-h]="fineText(r.b.h)"
@@ -213,6 +223,8 @@ interface BoxRow { readonly b: DrawnBox; readonly state: number; readonly op: nu
                 [attr.data-visible]="r.op >= invisible ? '1' : null" [attr.data-self]="r.b.selfCount || null"
                 [attr.data-wx]="fineText(r.b.p[0])" [attr.data-wy]="fineText(r.b.p[1])" [attr.data-wz]="fineText(r.b.p[2])"
                 [attr.data-at-x]="r.at ? fineText(r.at[0]) : null" [attr.data-at-y]="r.at ? fineText(r.at[1]) : null"
+                [attr.data-face-x]="fineText(r.face.x)" [attr.data-face-y]="fineText(r.face.y)" [attr.data-face-w]="fineText(r.face.w)" [attr.data-face-h]="fineText(r.face.h)"
+                [attr.data-name-h]="fineText(r.nameH)"
                 [attr.data-label]="labelOf(r.b.node)" [attr.data-pen]="canEdit() && r.b.node.kind === 'type' ? (r.b.node.declared ? 'edit' : 'declare') : null"></li>
           }
           @for (h of hookLines(); track h.v.line.key) {
@@ -506,10 +518,18 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const next = width >= MIN_SIDE && height >= MIN_SIDE ? { width, height } : UNMEASURED;
     const now = this.size();
     if (next.width === now.width && next.height === now.height) return;
+    // a box the reader could see that the new size pushes out of the view (the help's fold of the scene to its minimum height): read before the size changes
+    const pushedOut = this.applied === null && this.drawn().boxes.some((b) => this.within(b, now) && !this.within(b, next));
     this.size.set(next);
     this.sizePainter();
     this.dropHeld();
     this.refocus();
+    if (pushedOut) this.animateTo(this.open(), HOME_MS, true);
+  }
+
+  /** Whether the centre of box `b` is inside a view of `size`. */
+  private within(b: DrawnBox, size: Viewport): boolean {
+    return b.sx >= 0 && b.sx <= size.width && b.sy >= 0 && b.sy <= size.height;
   }
 
   /**
@@ -576,7 +596,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const b = this.drawn().boxes.find((x) => x.node.id === id);
     if (!b) return;
     const { width, height } = this.size(), inside = b.sx >= 0 && b.sx <= width && b.sy >= 0 && b.sy <= height;
-    if (inside && this.opOf(b) >= INVISIBLE_OPACITY) return;
+    if (inside && this.fadeOf(b) >= INVISIBLE_OPACITY) return;
     const c = this.cam(), { cx, cy } = screenCentre(c, this.size());
     this.animateTo({ ...c, px: c.px - (b.sx - cx), py: c.py - (b.sy - cy) }, FOCUS_MS);
   }
@@ -792,6 +812,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     if (this.pointer && !this.drag && (this.pickedCam !== this.cam() || this.pickedDrawn !== this.drawn() || this.pickedLines !== this.lineDraws())) this.updateHover();
     if (this.held && this.holdBusy()) busy = true;
     if (this.paint(now)) busy = true;
+    // the motion the hook was held back in has ended: the hook is written once, now (`hookRows`)
+    if (this.hookStale && this.isStill()) this.hookTick.update((n) => n + 1);
     if (busy) this.kick();
   }
 
@@ -881,10 +903,15 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const id = coreIdsOf(s)[0];
     return l.a === id || l.b === id;
   }
-  /** A box's opacity: its depth fade, less outside a selection's neighbourhood. */
-  private opOf(b: DrawnBox): number {
+  /** A box's look opacity: its depth fade, less outside a selection's neighbourhood (a box at nothing is faded out of sight). */
+  private fadeOf(b: DrawnBox): number {
     const f = this.focus();
     return f && !f.near.has(b.node.id) ? b.op * OUTSIDE_BOX_SHARE : b.op;
+  }
+  /** The opacity a box is drawn and picked at: its look opacity, but a type box is never drawn under TYPE_MIN_OPACITY, so none of the space is missing (B4). */
+  private opOf(b: DrawnBox): number {
+    const o = this.fadeOf(b);
+    return b.node.kind === 'kind' ? o : Math.max(o, TYPE_MIN_OPACITY);
   }
 
   // ---- input
@@ -980,7 +1007,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
       return;
     }
     // no button is down: the press was let go outside the scene and no release reached it, so it is no drag any more
-    if (e.buttons === 0) { this.dragFrame.flush(); this.drag = null; this.grabbing(false); this.pointer = this.local(e); this.updateHover(); return; }
+    if (e.buttons === 0) { this.dragFrame.flush(); this.drag = null; this.grabbing(false); this.kick(); this.pointer = this.local(e); this.updateHover(); return; }
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
     d.moved += Math.abs(dx) + Math.abs(dy);
     d.x = e.clientX;
@@ -1020,6 +1047,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.dragFrame.flush();
     this.drag = null;
     this.grabbing(false);
+    // the drag is over, so the scene may be still: the frame that finds it so writes the hook
+    this.kick();
     if (this.dragged || d.button !== 0) return;
     // a click: answered only when the press ends on what it began on (V4)
     const p = this.local(e), t = this.targetAt(p), was = this.downTarget;
@@ -1041,7 +1070,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
 
   /** The press was cancelled (a touch became a scroll, the window lost the pointer): no click, and nothing stays hovered. */
   protected onCancel(): void {
-    if (this.drag) { this.dragFrame.flush(); this.drag = null; this.grabbing(false); }
+    if (this.drag) { this.dragFrame.flush(); this.drag = null; this.grabbing(false); this.kick(); }
     this.downTarget = null;
     this.clearHover();
   }
@@ -1084,10 +1113,20 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private startPainter(canvas: HTMLCanvasElement): void {
     this.stopPainter();
     this.paintedOn = canvas;
+    const modules = sceneGlNow();
+    if (modules) { this.beginPainter(canvas, modules); return; }
+    // the painter and the face atlas are a lazy chunk (scene-gl-modules.ts): the canvas waits for it, unless it was left, Retried or the scene went
+    loadSceneGl().then(
+      (m) => { if (!this.destroyed && this.paintedOn === canvas && !this.painter) this.beginPainter(canvas, m); },
+      () => { if (!this.destroyed && this.paintedOn === canvas) this.failed('failed'); },
+    );
+  }
+
+  private beginPainter(canvas: HTMLCanvasElement, modules: SceneGlModules): void {
     try {
-      this.painter = createScenePainter(canvas, () => this.failed('lost'));
+      this.painter = modules.createScenePainter(canvas, () => this.failed('lost'));
       this.sizePainter();
-      this.atlas = createFaceAtlas(() => this.kick());
+      this.atlas = modules.createFaceAtlas(() => this.kick());
     } catch (e) {
       this.failed(this.whyUnavailable(e));
       return;
@@ -1188,22 +1227,67 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
       return { b, state, op: this.opOf(b) };
     });
   }
-  /** The hook's boxes (V8): each with a point where the pick answers it, so a spec can click it as a reader would; built only while the hook is on. */
-  protected readonly hookBoxes = computed(() => {
-    const rows = this.boxRows();
-    if (!this.hookOn) return [];
-    this.buildFrame(performance.now(), false);
-    return rows.map((r) => ({ ...r, at: this.boxAt(r.b.node.id) }));
+  /**
+   * Whether a camera move or a box move is running: one asked for in this turn has not run a frame yet, so what asked for it (a pick) is written,
+   * its travel is not.
+   */
+  private isAnimating(): boolean {
+    const now = performance.now();
+    return !!(this.camMove && now > this.camMove.t0) || !!(this.boxMove && now > this.boxMove.t0);
+  }
+  /**
+   * Whether the scene stands still: no camera move, no box move, no drag. The hook's boxes and lines (D8) are written only then, so orbiting, flying
+   * and the boxes' travel ask the pick nothing and write none of them; the frame that ends the motion writes them (`hookTick`). The lines of a
+   * route playing are not part of it: the route specs read their motion (shoot, crossfade) from the hook while they move (V8: current every frame).
+   */
+  private isStill(): boolean {
+    return !this.isAnimating() && !(this.drag && this.dragged);
+  }
+  /** Raised by the frame that ends a motion the hook was not written in: the hook's computeds read it, so they run again once the scene is still. */
+  private readonly hookTick = signal(0);
+  /** The hook was held back by a motion since it was last written: the frame that ends the motion raises `hookTick`. */
+  private hookStale = false;
+  private hookLast: { readonly boxes: readonly HookBox[]; readonly lines: readonly HookLine[] } = { boxes: [], lines: [] };
+  private hookLastCam: Camera = NOT_FLOWN_CAMERA;
+  /**
+   * The hook's camera: the camera as it stands, except while a camera or box move runs, when it is the one last written (a drag's camera is cheap
+   * and current at each frame; its boxes and lines wait for the drag's end).
+   */
+  protected readonly hookCam = computed(() => {
+    this.hookTick();
+    if (!this.hookOn) return this.hookLastCam;
+    if (this.isAnimating()) { this.hookStale = true; return this.hookLastCam; }
+    return (this.hookLastCam = this.cam());
   });
-  /** The hook's lines (V8): each with a point where it is drawn on top. */
-  protected readonly hookLines = computed(() => {
-    const draws = this.lineDraws();
-    this.boxRows();
-    if (!this.hookOn) return [];
+  /**
+   * The hook's boxes and lines (V8): each box with the point where the pick answers it (a spec clicks it as a reader would), its front face and its
+   * name's height, each line with a point where it is drawn on top. Built only while the hook is on, and only while the scene is still: in a motion
+   * this reads no frame signal, so a frame's change does not run it, and answers what it last wrote.
+   */
+  private readonly hookRows = computed(() => {
+    this.hookTick();
+    if (!this.hookOn) return this.hookLast;
+    if (!this.isStill()) { this.hookStale = true; return this.hookLast; }
+    this.hookStale = false;
+    const rows = this.boxRows(), draws = this.lineDraws();
     this.buildFrame(performance.now(), false);
-    const index = new Map(this.glFrame.lineKeys.map((k, i) => [k, i] as const));
-    return draws.map((v) => ({ v, at: v.hidden ? null : this.onTopAt(index.get(v.line.key) ?? -1, v.line.key) }));
+    const f = this.glFrame, byLine = this.segmentsByLine(), index = new Map(f.lineKeys.map((k, i) => [k, i] as const));
+    const boxes = rows.map((r) => {
+      const i = this.boxIndex.get(r.b.node.id), face = i === undefined ? NO_FACE : frontRect(f, i);
+      return { ...r, at: this.boxAt(r.b.node.id), face, nameH: NAME_FONT_PX * face.w / BOX_W };
+    });
+    const lines = draws.map((v) => ({ v, at: v.hidden ? null : this.onTopAt(byLine[index.get(v.line.key) ?? -1], v.line.key) }));
+    return (this.hookLast = { boxes, lines });
   });
+  protected readonly hookBoxes = computed(() => this.hookRows().boxes);
+  protected readonly hookLines = computed(() => this.hookRows().lines);
+
+  /** One pass over the frame's segments: each line's, by the line's index in the frame. */
+  private segmentsByLine(): (readonly number[] | undefined)[] {
+    const s = this.glFrame.segments, out: number[][] = [];
+    for (let j = 0; j < s.count; j++) (out[s.owner[j]!] ??= []).push(j);
+    return out;
+  }
 
   /** A point, at the centre of a device pixel, where the pick answers box `id` (its front face's centre or a quarter point); null where none does. */
   private boxAt(id: string): [number, number] | null {
@@ -1382,23 +1466,22 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
         focused: !!(r.state & BOX_FOCUSED), hover: !!(r.state & BOX_HOVER), visible: i >= 0 && look.opacity >= INVISIBLE_OPACITY,
       };
     });
-    const lineIndex = new Map(f.lineKeys.map((k, i) => [k, i] as const));
+    const lineIndex = new Map(f.lineKeys.map((k, i) => [k, i] as const)), byLine = this.segmentsByLine();
     const lines = this.lineDraws().filter((v) => !v.hidden && v.pts).map((v) => {
       const state = this.lineState(v.line, now), look = lineLook(state, this.lineWidth, v.op * v.k, pulse, this.lineLookOut);
       return {
         key: v.line.key, a: v.line.a, b: v.line.b, width: look.width, opacity: look.opacity, colour: look.colour, hover: !!(state & LINE_HOVER),
-        route: v.route !== null, pts: v.route ? routeText(v.route.pts) : '', motion: v.motion, at: this.onTopAt(lineIndex.get(v.line.key) ?? -1, v.line.key),
+        route: v.route !== null, pts: v.route ? routeText(v.route.pts) : '', motion: v.motion, at: this.onTopAt(byLine[lineIndex.get(v.line.key) ?? -1], v.line.key),
       };
     });
     return { boxes, lines, routing: this.routing(), held: this.held !== null };
   }
 
-  /** A point, at the centre of a device pixel, where line `key` (frame index `i`) is what the pick answers; null where it is drawn nowhere on top. */
-  private onTopAt(i: number, key: string): [number, number] | null {
-    if (i < 0) return null;
+  /** A point, at the centre of a device pixel, where line `key`, drawn as the frame's segments `own`, is what the pick answers; null where it is drawn nowhere on top. */
+  private onTopAt(own: readonly number[] | undefined, key: string): [number, number] | null {
+    if (!own) return null;
     const s = this.glFrame.segments, ratio = this.ratio();
-    for (let j = 0; j < s.count; j++) {
-      if (s.owner[j] !== i) continue;
+    for (const j of own) {
       const e = s.ends, o = j * 6;
       for (const t of [HALF, 0.25, 0.75, 0.1, 0.9]) {
         const x = (Math.floor((e[o]! + (e[o + 3]! - e[o]!) * t) * ratio) + HALF) / ratio, y = (Math.floor((e[o + 1]! + (e[o + 4]! - e[o + 1]!) * t) * ratio) + HALF) / ratio;

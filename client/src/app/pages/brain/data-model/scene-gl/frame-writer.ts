@@ -14,7 +14,7 @@ import { BOX_W, LOOK } from '../look-defaults';
 import { DIST, projectView as projectScene, screenCentre, viewOf, type Camera, type DrawnBox, type FaceName, type Viewport } from '../scene-geometry';
 import type { Vec3 } from '../vec3';
 import type { FaceSlot } from './face-texture';
-import { FACE_FRONT, FACE_PLANE, FACE_SELF, FACE_SIDE, type SceneFrame } from './painter';
+import { FACE_FRONT, FACE_PLANE, FACE_SELF, FACE_SIDE, type SceneFrame } from './scene-frame';
 
 /** The corner radius of the front glass and the body behind the text, in the box's own px (the CSS page's 6 px). */
 export const BOX_RADIUS = 6;

@@ -70,6 +70,11 @@ export const FIT_MARGIN = 28;
 export const FIT_PASSES = 6;
 /** A kind box never fades below this opacity: its colour tells the kinds apart and needs its contrast at the back of the volume too. */
 export const KIND_MIN_OPACITY = 0.85;
+/**
+ * A type box never fades below this opacity: the depth fade runs from `nearOpacity` to `farOpacity` (0 in look-defaults.json) and a box at nothing is
+ * neither drawn nor picked, so the farthest type of a space was on no canvas. At this a box is dim at the back of the volume and still there.
+ */
+export const TYPE_MIN_OPACITY = 0.1;
 /** A line keeps at least this share of its opacity for its count label. */
 export const LABEL_MIN_SHARE = 0.3;
 
