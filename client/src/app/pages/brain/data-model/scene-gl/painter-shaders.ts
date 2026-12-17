@@ -8,6 +8,8 @@
  * {@link LINE_ATTR}, {@link COUNT_ATTR}, {@link DOT_ATTR}), so no attribute is looked up by name.
  */
 
+import { LINE_CAP_PX } from '../../../../core/webgl2/screen-pick';
+
 /** Quad modes: a flat face (side), the face plane with its atlas text, the front glass (sheen and the state's border), a band outside the face. */
 export const QUAD_FLAT = 0, QUAD_PLANE = 1, QUAD_FRONT = 2, QUAD_RING = 3;
 
@@ -107,7 +109,7 @@ void main() {
   vec2 dir = len > 1e-4 ? dd / len : vec2(1.0, 0.0), nrm = vec2(-dir.y, dir.x);
   float t = aCorner.x, side = aCorner.y;
   float w = iWidth.x + iWidth.y, drawn = max(w, 1.0), hw = drawn * 0.5 + 1.0;
-  vec2 scr = mix(iA.xy, iB.xy, t) + dir * (t * 2.0 - 1.0) * 0.5 + nrm * side * hw;
+  vec2 scr = mix(iA.xy, iB.xy, t) + dir * (t * 2.0 - 1.0) * ${LINE_CAP_PX.toFixed(2)} + nrm * side * hw;
   gl_Position = clipOf(scr, mix(iA.z, iB.z, t), 0.0);
   vCol = iCol; vSide = side * hw; vHalf = drawn * 0.5; vCov = min(w, 1.0);
 }`;

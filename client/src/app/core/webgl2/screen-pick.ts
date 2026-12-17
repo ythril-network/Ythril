@@ -8,7 +8,8 @@
  * px, selected or not), and answers in the caller's out-buffer:
  * - the item nearest the viewer that draws at the pointer: a box wherever one of its quads covers the pointer, down to opacity
  *   {@link BOX_PICK_OPACITY}; a line wherever its drawn band covers it (half its width plus {@link LINE_EDGE_PX} of edge smoothing, a selected
- *   line {@link SELECTED_LINE_PAD_PX} wider, as the painter draws it);
+ *   line {@link SELECTED_LINE_PAD_PX} wider, as the painter draws it: the piece's ribbon, {@link LINE_CAP_PX} past each end and not as far as the
+ *   line shader discards it at its edge, so a pixel the picture shows no line on never names one);
  * - within {@link PICK_DEPTH_EPS} view px of the nearest depth the shorter cursor distance wins (a box under the pointer counts 0), then the
  *   lower id; of two boxes the nearer wins and, at one depth, the one drawn later (the higher index), which the painter shows on top;
  * - only where nothing is drawn at the pointer, the line within {@link LINE_REACH_PX} that is itself on top at its own nearest point, by the
@@ -51,6 +52,10 @@ const LINE_ALPHA_FLOOR = Math.fround(0.003);
 export const LINE_REACH_PX = 10;
 /** A line's band reaches half its drawn width plus this edge smoothing. */
 export const LINE_EDGE_PX = 0.5;
+/** The painter's ribbon of a line piece reaches this many CSS px past each end along the piece (LINE_VERTEX in scene-gl/painter-shaders.ts). */
+export const LINE_CAP_PX = 0.5;
+/** A piece shorter than this (screen px) has no direction: the shader runs it along x. */
+const NO_LENGTH = 1e-4;
 /** A selected line is drawn, and picked, this many CSS px wider than its rest width. */
 export const SELECTED_LINE_PAD_PX = 1;
 /** A line is never drawn thinner than this; a thinner one is drawn at it with less coverage. */
@@ -176,14 +181,20 @@ function quadDepth(q: PickQuads, i: number, x: number, y: number): number {
   return depth;
 }
 
-/** Half the band segment i is drawn with, CSS px: half its drawn width (1 px wider when selected) plus the edge smoothing. */
+/**
+ * Half the band segment i is drawn with, CSS px: half its drawn width (1 px wider when selected) plus the edge smoothing, less the edge the line
+ * shader discards: it discards a fragment under {@link LINE_ALPHA_FLOOR} of alpha, and the coverage of a fragment falls to 0 at the band's edge,
+ * so the outer sliver of the band, as wide as the floor is of the segment's alpha, is not drawn (a pixel there was named a line the picture lacks).
+ */
 function halfBand(s: PickSegments, i: number): number {
   const w = s.band ? s.band[i] : s.width[i] + (s.selected[i] ? SELECTED_LINE_PAD_PX : 0);
-  return (w > MIN_DRAWN_LINE_PX ? w : MIN_DRAWN_LINE_PX) * HALF + LINE_EDGE_PX;
+  const edge = (w > MIN_DRAWN_LINE_PX ? w : MIN_DRAWN_LINE_PX) * HALF + LINE_EDGE_PX;
+  return s.alpha ? edge - LINE_ALPHA_FLOOR / s.alpha[i] : edge;
 }
 
 /**
- * The depth of segment i at its point nearest (x, y) when that point is within `reach` (or, with reach < 0, within the drawn band), else NaN.
+ * The depth of segment i at its point nearest (x, y) when that point is within `reach` (or, with reach < 0, where the painter draws it: the piece's
+ * ribbon, the band wide and {@link LINE_CAP_PX} past each end along the piece, no round cap), else NaN.
  * Leaves the distance in lastDistance and the nearest point in lastX, lastY.
  */
 function segmentDepth(s: PickSegments, i: number, x: number, y: number, reach: number): number {
@@ -197,10 +208,22 @@ function segmentDepth(s: PickSegments, i: number, x: number, y: number, reach: n
   const t = nearestOnSegment(ax, ay, bx, by, x, y);
   const px = ax + t * (bx - ax), py = ay + t * (by - ay), dx = px - x, dy = py - y;
   const distance = Math.sqrt(dx * dx + dy * dy);
-  // the band's edge draws nothing (its coverage is 0 there); the reach includes its own edge
-  if (reach < 0 ? !(distance < r) : !(distance <= r)) return Number.NaN;
+  // the band is the piece's ribbon, whose edge draws nothing (its coverage is 0 there); the reach is round and includes its own edge
+  if (reach < 0 ? !inRibbon(ax, ay, bx, by, x, y, r) : !(distance <= r)) return Number.NaN;
   lastDistance = distance; lastX = px; lastY = py;
   return e[o + SEGMENT_DEPTH_A] + t * (e[o + SEGMENT_DEPTH_B] - e[o + SEGMENT_DEPTH_A]);
+}
+
+/**
+ * Whether (x, y) is on the ribbon the painter draws for piece a-b: less than `half` from its centre line and no further past either end along it
+ * than {@link LINE_CAP_PX} (a square end, where the nearest-point distance makes a round one: it reached further than the picture at the end of a
+ * piece and at the outer corner of a bend, and not as far into the square's corners). A piece of no length runs along x.
+ */
+function inRibbon(ax: number, ay: number, bx: number, by: number, x: number, y: number, half: number): boolean {
+  const dx = bx - ax, dy = by - ay, length = Math.sqrt(dx * dx + dy * dy);
+  const ux = length > NO_LENGTH ? dx / length : 1, uy = length > NO_LENGTH ? dy / length : 0;
+  const along = (x - ax) * ux + (y - ay) * uy, across = Math.abs((y - ay) * ux - (x - ax) * uy);
+  return along >= -LINE_CAP_PX && along <= length + LINE_CAP_PX && across < half;
 }
 
 /** The depth of the nearest quad drawn at (x, y), or Infinity; with `solidOnly`, of the nearest that writes depth (a face drawn under the lines hides nothing). */
