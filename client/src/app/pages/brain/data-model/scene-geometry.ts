@@ -276,7 +276,7 @@ export interface Framing {
  */
 export function framing(boxes: readonly { p: Vec3; h: number }[], turn: number, tilt: number, view: Viewport, zoomMin = OPEN_ZOOM_MIN, zoomMax = OPEN_ZOOM_MAX): Framing {
   // nothing drawn (every type on the shelf): no extent to fit, so the default camera, not the NaN a min over no box gives
-  if (!boxes.length) return { cam: { turn, tilt, zoom: clamp(1, zoomMin, zoomMax), px: 0, py: 0, ...NOT_FLOWN }, cover: () => ({ worst: 0, sum: 0 }), coverBelow: () => ({ worst: 0, sum: 0 }) };
+  if (!boxes.length) return { cam: { turn, tilt, zoom: clamp(1, zoomMin, zoomMax), px: 0, py: 0, ...NOT_FLOWN }, cover: () => ({ worst: 0, sum: 0 }), coverBelow: (key) => (ranksAtOrAbove(0, 0, key) ? null : { worst: 0, sum: 0 }) };
   const turned = turnBoxes(boxes, turn, tilt), R = new Float64Array(turned.n * RECT);
   // the extent at a zoom is a function of the zoom alone: a pass at the zoom of the pass before takes its answer
   let last: { zoom: number; extent: [number, number, number, number] } | null = null;

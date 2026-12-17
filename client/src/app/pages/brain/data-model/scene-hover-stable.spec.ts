@@ -19,7 +19,7 @@ import { sceneModelOf } from './er-scene-model';
 import { stepsOf } from './route-steps-harness';
 import { drawScene, placeScene, type Camera, type DrawnBox } from './scene-geometry';
 import { FrameWriter } from './scene-gl/frame-writer';
-import { HOVER_WIDTH, LINE_HOVER, LINE_SEL, createSceneFrame, type SceneFrame } from './scene-gl/painter';
+import { LINE_HOVER, LINE_SEL, SELECTED_PAD_PX, createSceneFrame, type SceneFrame } from './scene-gl/painter';
 import { ScenePick } from './scene-gl/pick';
 import { drawRoute, focusOf, linePairs, routesOfPlane, selectionOfBox } from './selection';
 
@@ -78,13 +78,13 @@ describe('a hovered line stays under the pointer that picked it (D5-4)', () => {
     expect(lost.length, `${lost.length} of ${onLine} picked lines were lost once hovered: ${lost.slice(0, 4).join(' | ')}`).toBe(0);
   }, 120_000);
 
-  it('measures a line of the selection at the narrower of its rest and its hovered width, so the hover never leaves the pointer', () => {
+  it('measures a line of the selection at the width it is drawn, which hovering never narrows, so the hover never leaves the pointer (R4-F2)', () => {
     const f = createSceneFrame(), rest = f.line('a', LINE_SEL, 0), hover = f.line('b', LINE_SEL | LINE_HOVER, 0), plain = f.line('c', 0, 0);
     for (const line of [rest, hover, plain]) f.segment(line, 0, 0, 1, 10, 0, 1, REST_PX, 1);
     const band = f.segments.band;
-    // the selected look is 1.9 px and the hovered look 1.26 px: a selected line is picked where it is drawn in both; an unselected one at its rest width
-    expect(band[0], 'a selected line at rest').toBeCloseTo(REST_PX * HOVER_WIDTH, 5);
-    expect(band[1], 'a selected line hovered').toBeCloseTo(REST_PX * HOVER_WIDTH, 5);
+    // the selected look is rest plus the pad (1.9 px) and the hovered look is never under it (1.4 times rest is 1.26 px): a selected line is picked at 1.9 px, hovered or not
+    expect(band[0], 'a selected line at rest').toBeCloseTo(REST_PX + SELECTED_PAD_PX, 5);
+    expect(band[1], 'a selected line hovered').toBeCloseTo(REST_PX + SELECTED_PAD_PX, 5);
     expect(band[2], 'a line at rest').toBeCloseTo(REST_PX, 5);
   });
 });
