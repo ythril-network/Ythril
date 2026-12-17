@@ -457,6 +457,26 @@ describe('the data model bench id pass follows the painter (Q-1118, drive 3, D3-
     assert.ok(again > move, 'litColours reads the ring of a frame whose id pass was taken before the hover lit and widened the lines');
   });
 
+  /**
+   * D9-3 (drive 9): the hover rows moved the pointer from point to point and read the id pass taken at rest. With the pointer first on a box its joined
+   * lines go lit (drawn last, layer 1), so the hook rightly named a lit line the rest id pass did not: the row judged the hook against another frame's
+   * picture. It is a source check because the row needs a page: the id pass (a whole `drawnFrame`, which names the draws too: a lit line is another
+   * draw than at rest) is taken again after each move, with the pointer where it is, and the point is read from that one.
+   */
+  it('D9-3: the hover rows take the id pass again after the pointer arrives at each point and read the point from that frame', () => {
+    const src = readFileSync(new URL('../data-model-3d-bench.mjs', import.meta.url), 'utf8');
+    const body = /async function hoverPoints\([\s\S]*?\r?\n}\r?\n/.exec(src)?.[0] ?? '';
+    const loop = /for \(const p of pts\) \{([\s\S]*?)\r?\n  \}\r?\n/.exec(body)?.[1] ?? '';
+    assert.ok(loop.length > 0, 'premise: hoverPoints loops over its points');
+    const move = loop.indexOf('mouse.move('), again = loop.search(/drawnFrame\(page, \{ atRest: false \}\)/), read = loop.indexOf('__dmGl.at(');
+    assert.ok(move >= 0 && read > move, 'premise: the row moves the pointer, then reads the id pass at the point');
+    assert.ok(again > move && again < read, 'the row reads the point from an id pass taken before the pointer moved to it, or after it was read: the hook names what is drawn now, the picture what was drawn at rest');
+    assert.ok(!/\bf\.nameOf\(/.test(loop), 'the row names the item on top by the rest frame\'s draws, which a lit line is not in');
+    const frame = /async function drawnFrame\(page(?:, \{ atRest = true \} = \{\})?\) \{\r?\n([^\r\n]*)/.exec(src);
+    assert.ok(frame && /atRest/.test(src.slice(src.indexOf('async function drawnFrame('), src.indexOf('async function drawnFrame(') + 400)), 'drawnFrame has no option to keep the pointer where it is');
+    assert.ok(/if \(atRest\)[^\r\n]*mouse\.move\(1, 1\)/.test(src.slice(src.indexOf('async function drawnFrame('), src.indexOf('async function drawnFrame(') + 400)), 'drawnFrame moves the pointer away whatever the option says');
+  });
+
   it('D3-4: the pixels read for a line are the line pixels of the frame, any lit line\'s, and the ring leaves out every line pixel', () => {
     const { dm } = recorderOnFakeGl();
     assert.equal(typeof dm.colourRing, 'function', 'the recorder exposes no colourRing');
@@ -568,6 +588,43 @@ describe('the data model bench reads the canvas focus band and the text on the f
       assert.equal(r.by, null, `a ring with no casing held at grid phase ${tenth / 10}: ground ${r.ground}, casing ${r.casing}`);
       assert.ok(r.ground < 3 && r.casing < 3, `ground ${r.ground}, casing ${r.casing}`);
       assert.equal(px.focusBandHolds([r]), false);
+    }
+  });
+
+  /**
+   * D9-2 (drive 9): a casing that equals the ground (the page background over the page background) leaves the pixel before it pure, so "the casing is the
+   * ground, the strip's share of the next pixel is f" and "the casing is that next pixel, f is 0" fit the three pixels alike; the solve took the second
+   * and read the ring blend as the casing (yflows' right side, (195,242,122): 1.12:1 though the casing was drawn and the ring read 16:1 against it).
+   * The pixels are drive 9's, read on the GPU at c0b230255; the ground is not read (a line lies there) so only the casing can hold the side.
+   */
+  const BG = [13, 17, 23], RING_BLEND = [195, 242, 122], BLEND_ROUNDED = [206, 255, 128];
+  it('D9-2: a casing equal to the ground holds by technique C40 and is solved as the ground, not as the ring blend beside it', () => {
+    const yflowsRight = { ring: [RING_BLEND, BLEND_ROUNDED], ground: null, caseIn: [BG, BG, BG, RING_BLEND], caseOut: [BLEND_ROUNDED, [24, 30, 29], BG, BG] };
+    const r = px.focusSideRead(yflowsRight);
+    assert.ok(r.casing >= px.FOCUS_CASING_CONTRAST, `the ring against its casing read ${r.casing}:1 (the casing is the ground, (13,17,23)); drive 8 read 1.12`);
+    assert.equal(r.by, 'casing');
+    const solved = px.casingColour(BG, [BG, BG, RING_BLEND], BLEND_ROUNDED, BG);
+    assert.ok(solved.every((v, k) => Math.abs(v - BG[k]) < 2), `the casing was solved as ${solved.map(Math.round)}, the ring blend beside it, not the ground ${BG}`);
+    // bench-dm-120's left side: the same pixels with the strip's share half a pixel in
+    const left = px.focusSideRead({ ring: [[206, 255, 128], [148, 184, 97]], ground: null, caseIn: [BG, BG, [71, 88, 54], [206, 255, 128]], caseOut: [[148, 184, 97], BG, BG, BG] });
+    assert.ok(left.casing >= px.FOCUS_CASING_CONTRAST && left.by === 'casing', `the left side read ${left.casing}:1 (drive 9 read 1.96)`);
+  });
+
+  it('D9-2: a side with no ring and no casing visible, as drive 9 read bench-dm-120\'s top and right under the lines, still fails', () => {
+    const top = { ring: [[65, 72, 77], [73, 85, 73]], ground: null, caseIn: [[33, 37, 43], [48, 52, 59], [50, 55, 62], [65, 72, 77]], caseOut: [[73, 85, 73], [55, 65, 53], [45, 50, 54], [67, 66, 58]] };
+    const right = { ring: [[43, 48, 55], [57, 63, 69]], ground: null, caseIn: [[43, 48, 55], [28, 33, 39], [29, 33, 39], [43, 48, 55]], caseOut: [[57, 63, 69], [76, 82, 90], [118, 126, 135], [137, 144, 152]] };
+    for (const [name, side] of [['top', top], ['right', right]]) {
+      const r = px.focusSideRead(side);
+      assert.equal(r.by, null, `${name}: a ring covered by lines held (casing ${r.casing})`);
+      assert.ok(r.casing < 3, `${name}: casing ${r.casing}`);
+    }
+  });
+
+  it('D9-2: a casing equal to the ground is no casing drawn when the ground is light: the ring against it is the ring against the ground, and fails', () => {
+    for (let tenth = 0; tenth < 10; tenth++) {
+      const r = px.focusSideRead({ ...acrossBand(LIGHT_GROUND, { delta: tenth / 10, casing: false }), ground: null });
+      assert.equal(r.by, null, `a ring with no casing held with no ground read, grid ${tenth / 10}: casing ${r.casing}`);
+      assert.ok(r.casing < 3, `casing ${r.casing}`);
     }
   });
 
