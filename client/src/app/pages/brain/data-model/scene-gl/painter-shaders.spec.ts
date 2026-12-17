@@ -9,7 +9,7 @@
  * - G-3: the numbers the shader shares with the pick (the alpha floor under which a fragment is discarded, the edge smoothing, the length under which
  *   a piece has no direction, the cap past each end) are the pick's exported constants written into the source, each exactly.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LINE_ALPHA_FLOOR, LINE_CAP_PX, LINE_EDGE_PX, NO_LENGTH } from '../../../../core/webgl2/screen-pick';
 import { LINE_FRAGMENT, LINE_VERTEX } from './painter-shaders';
 
@@ -40,5 +40,18 @@ describe('the line shaders write the pick\'s constants, exactly (G-3, a source c
   it('a fragment is discarded under LINE_ALPHA_FLOOR and the coverage reaches LINE_EDGE_PX past the half width', () => {
     expect(LINE_FRAGMENT).toMatch(written(LINE_ALPHA_FLOOR, 'a < '));
     expect(LINE_FRAGMENT).toMatch(new RegExp(`vHalf \\+ ${LINE_EDGE_PX.toString().replace(/\./g, '\\.')} - abs`));
+  });
+});
+
+describe('the shader holds no literal that stands for MIN_DRAWN_LINE_PX (lens H-4, a source check)', () => {
+  const PICK = '../../../../core/webgl2/screen-pick';
+  afterEach(() => { vi.doUnmock(PICK); vi.resetModules(); });
+
+  it('the drawn width floor and the coverage cap follow the pick\'s constant: with it changed, both numbers in the source change', async () => {
+    vi.resetModules();
+    vi.doMock(PICK, async () => ({ ...(await vi.importActual<object>(PICK)), MIN_DRAWN_LINE_PX: 2.5 }));
+    const { LINE_VERTEX: vertex } = await import('./painter-shaders');
+    expect(vertex, 'the drawn width floor is a literal, not MIN_DRAWN_LINE_PX').toMatch(/drawn = max\(w, 2\.5\)/);
+    expect(vertex, 'the coverage cap is a literal, not MIN_DRAWN_LINE_PX').toMatch(/vCov = min\(w, 2\.5\)/);
   });
 });
