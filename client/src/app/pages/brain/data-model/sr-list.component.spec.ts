@@ -33,6 +33,7 @@ const WORDS = {
   [kindWordKey('fact')]: 'Memories',
   [kindWordKey('chrono')]: 'Chrono',
   [kindWordKey('file')]: 'Files',
+  'brain.dataModel.more': '+{{count}} more',
 };
 
 function model(): ErModel {
@@ -247,13 +248,46 @@ describe('the Data model list: an item never outgrows the overlay (Q-1118 drive 
     return out.join(' ');
   }
 
-  it('an item keeps every relationship in its text, however many, so its accessible name is whole', () => {
+  /** The text a screen reader reads of a button: its content less every subtree marked aria-hidden. */
+  const nameOf = (b: HTMLElement): string => {
+    const read = (n: Node): string => n.nodeType === Node.TEXT_NODE ? (n.textContent ?? '')
+      : (n as Element).getAttribute?.('aria-hidden') === 'true' ? '' : [...n.childNodes].map(read).join('');
+    return read(b).replace(/\s+/g, ' ');
+  };
+
+  it('an item keeps every relationship in its accessible name, however many: the words a sighted reader sees are the first few, a hidden copy holds them all', () => {
     const { el } = hubMount();
     const hub = items(el).find((li) => (li.textContent ?? '').trim().startsWith('Hub'));
     expect(hub, 'the hub has an item').toBeDefined();
-    const text = (hub!.querySelector('button')!.textContent ?? '').replace(/\s+/g, ' ');
-    for (let i = 0; i < OTHERS; i++) expect(text, `relationship ${i} is missing from the item's text`).toContain(`Relationship-${String(i).padStart(2, '0')}`);
-    expect(hub!.querySelector('[aria-hidden="true"]:not(.pr-swatch)'), 'part of the item is hidden from a screen reader').toBeNull();
+    const name = nameOf(hub!.querySelector('button')!);
+    for (let i = 0; i < OTHERS; i++) expect(name, `relationship ${i} is missing from the item's accessible name`).toContain(`Relationship-${String(i).padStart(2, '0')}`);
+    expect(name, 'the name says "more" for relationships it lists in full').not.toContain('more');
+  });
+
+  /**
+   * G-1 (lens sweep of review 5): the clamp ended an item's words at a whole line with no sign that more follows. The words a sighted reader sees end
+   * with "+K more", K the relationships left out, translated; the accessible name keeps all of them.
+   */
+  it('the words a sighted reader sees end with "+K more" for the K relationships left out, and K is the number left out', () => {
+    const { el } = hubMount();
+    const hub = items(el).find((li) => (li.textContent ?? '').trim().startsWith('Hub'))!;
+    const visible = hub.querySelector<HTMLElement>('.dl-words');
+    expect(visible, 'the item holds its words').not.toBeNull();
+    expect(visible!.getAttribute('aria-hidden'), 'the shortened words are read twice by a screen reader').toBe('true');
+    const text = (visible!.textContent ?? '').replace(/\s+/g, ' ').trim();
+    const shown = OTHERS - Number(/\+(\d+) more$/.exec(text)?.[1] ?? Number.NaN);
+    expect(text, 'the visible words do not end with a translated "+K more"').toMatch(/\+\d+ more$/);
+    expect(shown, 'at least one relationship is shown, and some are left out').toBeGreaterThan(0);
+    expect(shown).toBeLessThan(OTHERS);
+    for (let i = 0; i < shown; i++) expect(text, `relationship ${i} is not among the first ${shown}`).toContain(`Relationship-${String(i).padStart(2, '0')}`);
+    expect(text, 'a relationship counted in "+K more" is also written out').not.toContain(`Relationship-${String(shown).padStart(2, '0')}`);
+  });
+
+  it('an item whose relationships all fit shows no "+K more" and keeps one copy of its words', () => {
+    const { el } = mount();
+    const phase = items(el).find((li) => (li.textContent ?? '').trim().startsWith('Phase'))!;
+    expect(phase.textContent, 'a short item says more follows').not.toMatch(/more/);
+    expect(phase.querySelector('[aria-hidden="true"]:not(.pr-swatch)'), 'a short item is read twice').toBeNull();
   });
 
   it('the overlay is held in a box of its own size, and an item\'s words are held to that box\'s height less what the overlay and the item spend', () => {
@@ -279,9 +313,8 @@ describe('the Data model list: an item never outgrows the overlay (Q-1118 drive 
     const padding = /scroll-padding:\s*(\d+)px/.exec(declared('.sr-only.sr-overlay'));
     expect(padding, 'the overlay does not keep room at its scrollport\'s edges for a scrolled-to item\'s ring').not.toBeNull();
     expect(Number(padding![1]), 'the overlay\'s room is less than the ring').toBeGreaterThanOrEqual(ring);
-    const margin = /scroll-margin:\s*(\d+)px/.exec(declared('li'));
-    expect(margin, 'an item does not keep room round it for its ring when it is scrolled to').not.toBeNull();
-    expect(Number(margin![1]), 'the item\'s room is less than the ring').toBeGreaterThanOrEqual(ring);
+    // a scroll-margin on the li would do nothing: focus() scrolls the button, which the margin does not reach (G-2); the ring inside the overlay is checked in the browser (tools/flow-checks/_axe-scenes.mjs)
+    expect(declared('li'), 'a scroll-margin on the item scrolls nothing: the button is what focus scrolls to').not.toMatch(/scroll-margin/);
   });
 });
 

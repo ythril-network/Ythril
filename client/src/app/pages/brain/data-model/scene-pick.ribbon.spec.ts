@@ -90,6 +90,22 @@ describe('the pick names the line the painter draws on top (D6-1)', () => {
     expect(lineAt(near, 10.5, 9.5)).toBe('ends');
   });
 
+  it('a pixel in the square corner a thin piece draws past its end, outside the box padded by half the band alone, is that piece drawn over the line that runs through it (R5-F1, trigger A)', () => {
+    const f = createSceneFrame(), through = f.line('through', 0, 0), diagonal = f.line('diagonal', 0, 0);
+    f.segment(through, 0, 9.67, 1, 30, 9.67, 1, REST_PX, 1);
+    // a 45 degree piece one px wide (half band 0.997): the point is 0.495 px past its end along it and 0.962 across, in the ribbon, past the box's x of 10 + 0.997
+    f.segment(diagonal, 0, 0, 1, 10, 10, 1, 1, 1);
+    expect(lineAt(f, 11.03, 9.67)).toBe('diagonal');
+  });
+
+  it('a pixel past the end of a faint piece, inside the cap, is that piece drawn over the line that runs through it (R5-F1, trigger B)', () => {
+    const f = createSceneFrame(), through = f.line('through', 0, 0), faint = f.line('faint', 0, 0);
+    f.segment(through, -5, 0, 1, 30, 0, 1, REST_PX, 1);
+    // alpha 0.00375: the half band is 0.5 + 0.5 - 0.003 / 0.00375 = 0.2, and the point is 0.4 past the end, inside the 0.5 px cap, where the shader draws it
+    f.segment(faint, 0, 0, 1, 10, 0, 1, 1, 0.00375);
+    expect(lineAt(f, 10.4, 0)).toBe('faint');
+  });
+
   it('a pixel in the outer edge of a later line, where its coverage is under what the shader discards, is the earlier line that runs through it', () => {
     const f = createSceneFrame(), through = f.line('through', 0, 0), edge = f.line('edge', 0, 0);
     f.segment(through, 0, 9.5, 1, 30, 9.5, 1, REST_PX, 1);
