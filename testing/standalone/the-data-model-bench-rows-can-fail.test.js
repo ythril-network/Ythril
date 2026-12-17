@@ -18,6 +18,7 @@ import * as bench from '../data-model-3d-bench.mjs';
 import { MOTION_REFUSAL, pickOnTop, picksHold, pencilsHold, requireReducedMotion, typeBoxesHold } from '../data-model-3d-bench.mjs';
 import { Unmeasured, reuseOf } from '../_shared/bench-browser.mjs';
 import * as px from './_data-model-bench-pixels.mjs';
+import { enclosingBlockFrom } from './_structural-window.mjs';
 
 describe('the data model bench rows can fail', () => {
   it('a pick is timed only when the page prefers reduced motion, and the refusal is a measurement not taken (exit 2)', () => {
@@ -521,6 +522,8 @@ describe('the data model bench reads the canvas focus band and the text on the f
     assert.match(src, /bandHolds\(/, 'the focus band row is not judged by bandHolds');
     assert.match(src, /async function faceText\(/, 'the bench has no face text probe');
     assert.match(src, /faceTextHolds\(/, 'the face text row is not judged by faceTextHolds');
-    assert.match(src, /litColours\(page[^)]*\);[\s\S]{0,400}focusBand\(page/, 'the focus band probe does not run on the page that keeps the drawing buffer');
+    const lit = src.search(/await litColours\(page/);
+    assert.ok(lit >= 0, 'the bench never reads the lit colours of a page');
+    assert.match(enclosingBlockFrom(src, lit, 'the block the lit colours are read in'), /focusBand\(page/, 'the focus band probe does not run on the page that keeps the drawing buffer');
   });
 });
