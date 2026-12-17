@@ -10,6 +10,8 @@
 import { BOX_PICK_OPACITY, SELECTED_LINE_PAD_PX } from '../../../../core/webgl2/screen-pick';
 import { ease } from '../../../../core/graph-cloud/camera';
 
+/** The theme token of a line joined to the hovered box: its own colour, so the Graph page and the phone view, which read the hover token, keep theirs (D4-5). */
+export const LIT_LINE_TOKEN = '--graph-edge-hover';
 /** A hovered line: its rest width times this (round 3). */
 export const HOVER_WIDTH = 1.4;
 /** A line joined to the hovered box (round 5): this times rest width, never under the floor, at least this opacity, over a dark casing. */

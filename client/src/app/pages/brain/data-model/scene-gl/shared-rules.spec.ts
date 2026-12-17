@@ -93,7 +93,7 @@ describe('D5: one table of system colours and one font reader', () => {
 
   it('each token takes the system colour the scene\'s styles give it under forced colours', () => {
     const want: Record<string, string> = {
-      '--accent': 'Highlight', '--graph-edge-hover': 'Highlight', '--warning': 'Highlight', '--text-primary': 'CanvasText', '--text-secondary': 'CanvasText',
+      '--accent': 'Highlight', '--graph-edge-hover': 'Highlight', '--graph-edge-lit': 'Highlight', '--warning': 'Highlight', '--text-primary': 'CanvasText', '--text-secondary': 'CanvasText',
       '--text-muted': 'GrayText', '--bg-primary': 'Canvas', '--bg-overlay': 'Canvas', '--border': 'CanvasText',
       '--kind-facts': 'CanvasText', '--kind-chrono': 'CanvasText', '--kind-files': 'CanvasText',
     };

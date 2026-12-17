@@ -100,11 +100,11 @@ describe('painter: box hover (round 6)', () => {
     }
     const want = Math.max(REST_LINE_PX * HOVER_LINE_FACTOR, HOVER_LINE_MIN_PX);
     for (const l of lines) {
-      expect(l.colour, `${l.key}: a line joined to the hovered box is not in the hover colour`).toBe('hover');
+      expect(l.colour, `${l.key}: a line joined to the hovered box is not in the lit colour`).toBe('lit');
       expect(l.width, `${l.key}: a line joined to the hovered box is not 1.25x rest width and at least 1.6 px`).toBeCloseTo(want, 3);
       expect(l.opacity, `${l.key}: a line joined to the hovered box is drawn under opacity 0.9`).toBeGreaterThanOrEqual(HOVER_LINE_MIN_OPACITY);
     }
-    for (const l of s.lines.filter((x) => !touches(x.key, h))) expect(l.colour, `${l.key}: a line not joined to the hovered box took the hover colour`).not.toBe('hover');
+    for (const l of s.lines.filter((x) => !touches(x.key, h))) expect(l.colour, `${l.key}: a line not joined to the hovered box took the lit colour`).not.toBe('lit');
   });
 });
 
