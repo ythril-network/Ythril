@@ -30,6 +30,7 @@
  * - a selected line picked at its rest width though drawn 1 px wider (green-light): the widening lives here, so no caller can drop it;
  * - a pointer move that allocates: a call reads the caller's buffers and writes the caller's out-buffer, and makes no array.
  */
+import { DEPTH_AT, QUAD_FLOATS, SEGMENT_END_B, SEGMENT_FLOATS, XYZ_FLOATS } from './frame-sizes';
 
 export const PICK_NONE = 0;
 export const PICK_BOX = 1;
@@ -58,7 +59,14 @@ export const MIN_DRAWN_LINE_PX = 1;
 /** Opacities arrive as float32: 0.005 stored is just under 0.005, and is still drawn. */
 const OPACITY_FLOOR = Math.fround(BOX_PICK_OPACITY);
 /** Corners per quad, numbers per corner (screen x, screen y, view depth), numbers per segment (two ends of three). */
-const CORNER = 3, QUAD = 12, SEGMENT = 6;
+const CORNER = XYZ_FLOATS, QUAD = QUAD_FLOATS, SEGMENT = SEGMENT_FLOATS;
+/** The depth of a corner, and of a segment's first end and its second end (which starts after the first). */
+const CORNER_DEPTH = DEPTH_AT, SEGMENT_DEPTH_A = DEPTH_AT, SEGMENT_DEPTH_B = SEGMENT_END_B + DEPTH_AT;
+/** The corners of a quad by their local place (x, y) in 0 and 1: the strip is the triangles (00, 10, 01) and (01, 10, 11). */
+const CORNER_00 = 0, CORNER_10 = 1, CORNER_01 = 2, CORNER_11 = 3;
+/** A triangle thinner than this area (screen px squared) has no barycentric place for a point: it covers nothing. */
+const TRIANGLE_AREA_FLOOR = 1e-12;
+const HALF = 0.5;
 /** A point this close outside a triangle's edge is on it: the two triangles of a strip share an edge, and a pointer on it is in the quad. */
 const EDGE_TOLERANCE = -1e-9;
 
@@ -129,7 +137,7 @@ function triangleDepth(c: Float32Array, o: number, i0: number, i1: number, i2: n
   const a = o + i0 * CORNER, b = o + i1 * CORNER, k = o + i2 * CORNER;
   const ax = c[a], ay = c[a + 1], bx = c[b], by = c[b + 1], cx = c[k], cy = c[k + 1];
   const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-  if (!(Math.abs(area) > 1e-12)) return Number.NaN;
+  if (!(Math.abs(area) > TRIANGLE_AREA_FLOOR)) return Number.NaN;
   const l0 = ((bx - x) * (cy - y) - (by - y) * (cx - x)) / area;
   const l1 = ((cx - x) * (ay - y) - (cy - y) * (ax - x)) / area;
   const l2 = 1 - l0 - l1;
@@ -137,7 +145,7 @@ function triangleDepth(c: Float32Array, o: number, i0: number, i1: number, i2: n
   // corner k sits at local (k & 1, k >> 1)
   lastX = l0 * (i0 & 1) + l1 * (i1 & 1) + l2 * (i2 & 1);
   lastY = l0 * (i0 >> 1) + l1 * (i1 >> 1) + l2 * (i2 >> 1);
-  return l0 * c[a + 2] + l1 * c[b + 2] + l2 * c[k + 2];
+  return l0 * c[a + CORNER_DEPTH] + l1 * c[b + CORNER_DEPTH] + l2 * c[k + CORNER_DEPTH];
 }
 
 /** Signed distance from local (px, py) to a rounded rectangle of half extents hx, hy and radius r centred on the origin. */
@@ -157,13 +165,13 @@ function quadDepth(q: PickQuads, i: number, x: number, y: number): number {
   const y0 = c[o + 1], y1 = c[o + 4], y2 = c[o + 7], y3 = c[o + 10];
   if (y < y0 && y < y1 && y < y2 && y < y3) return Number.NaN;
   if (y > y0 && y > y1 && y > y2 && y > y3) return Number.NaN;
-  let depth = triangleDepth(c, o, 0, 1, 2, x, y);
-  if (depth !== depth) depth = triangleDepth(c, o, 2, 1, 3, x, y);
+  let depth = triangleDepth(c, o, CORNER_00, CORNER_10, CORNER_01, x, y);
+  if (depth !== depth) depth = triangleDepth(c, o, CORNER_01, CORNER_10, CORNER_11, x, y);
   if (depth !== depth) return Number.NaN;
   const shape = q.shape;
   if (shape) {
     const s = i * 3, sx = shape[s], sy = shape[s + 1], r = shape[s + 2];
-    if (r > 0 && roundedDistance(lastX * sx - sx * 0.5, lastY * sy - sy * 0.5, sx * 0.5, sy * 0.5, r) > 0) return Number.NaN;
+    if (r > 0 && roundedDistance(lastX * sx - sx * HALF, lastY * sy - sy * HALF, sx * HALF, sy * HALF, r) > 0) return Number.NaN;
   }
   return depth;
 }
@@ -171,7 +179,7 @@ function quadDepth(q: PickQuads, i: number, x: number, y: number): number {
 /** Half the band segment i is drawn with, CSS px: half its drawn width (1 px wider when selected) plus the edge smoothing. */
 function halfBand(s: PickSegments, i: number): number {
   const w = s.band ? s.band[i] : s.width[i] + (s.selected[i] ? SELECTED_LINE_PAD_PX : 0);
-  return (w > MIN_DRAWN_LINE_PX ? w : MIN_DRAWN_LINE_PX) * 0.5 + LINE_EDGE_PX;
+  return (w > MIN_DRAWN_LINE_PX ? w : MIN_DRAWN_LINE_PX) * HALF + LINE_EDGE_PX;
 }
 
 /**
@@ -192,7 +200,7 @@ function segmentDepth(s: PickSegments, i: number, x: number, y: number, reach: n
   // the band's edge draws nothing (its coverage is 0 there); the reach includes its own edge
   if (reach < 0 ? !(distance < r) : !(distance <= r)) return Number.NaN;
   lastDistance = distance; lastX = px; lastY = py;
-  return e[o + 2] + t * (e[o + 5] - e[o + 2]);
+  return e[o + SEGMENT_DEPTH_A] + t * (e[o + SEGMENT_DEPTH_B] - e[o + SEGMENT_DEPTH_A]);
 }
 
 /** The depth of the nearest quad drawn at (x, y), or Infinity; with `solidOnly`, of the nearest that writes depth (a face drawn under the lines hides nothing). */

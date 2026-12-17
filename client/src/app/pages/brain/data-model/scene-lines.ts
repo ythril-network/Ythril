@@ -12,6 +12,9 @@ import { OTHER_LINE_SHARE } from './look-defaults';
 import { revealed, tipOf, type LineFrame } from './route-motion';
 import type { Fade, LineDraw, StillLine } from './scene-types';
 
+/** A line of fewer points than this has no piece to draw: it is hidden. */
+const MIN_LINE_POINTS = 2;
+
 /** The hold (D6, V6): a held route is applied by a crossfade this long. */
 export const CROSSFADE_MS = 600;
 
@@ -59,7 +62,7 @@ export class LineBuilder {
       const pts = shot ? revealed(r.pts, fr.share!, fr.fromEnd) : r.pts;
       const flying = fr.electron && shot && fr.share! > 0 && fr.share! < 1;
       return {
-        line: l, hidden: pts.length < 2, op, pts, route: fr.route,
+        line: l, hidden: pts.length < MIN_LINE_POINTS, op, pts, route: fr.route,
         x1: r.screen[0]![0], y1: r.screen[0]![1], x2: r.screen[n - 1]![0], y2: r.screen[n - 1]![1], mx: mid.x, my: mid.y, z1: r.z[0]!, z2: r.z[n - 1]!,
         screen: r.screen, motion: crossing || (fade && k < 1 && !was) ? 'crossfade' : fr.motion, delay: fr.delay,
         k: crossing || (fade && k < 1 && !was) ? k : 1, from: old ? old.pts : null,
