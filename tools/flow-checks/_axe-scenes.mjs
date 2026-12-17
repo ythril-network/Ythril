@@ -79,31 +79,38 @@ export function ringEdgesOutside(button, overlay, ring = FOCUS_RING_REACH_PX) {
 }
 
 /**
- * The unavailable state's list, with the item that has the most relationships focused by a script (the way `focusItem` and the arrow keys focus): the
- * browser scrolls the overlay to the button, and the button's box must lie inside the overlay's box inset by the ring (Q-1118 review 5, G-2: a
- * scroll-margin on the li is a no-op, since focus scrolls the button, so only a browser shows where the ring ends up). Throws when it does not, so the
- * scene answers "cannot answer" with the edges in its reason.
+ * The unavailable state's list, with the item that has the most relationships and then the last item, each focused by a script while the overlay is
+ * closed (the way `focusItem` and the arrow keys focus): the browser scrolls the item inside the closed 1 px box, the overlay opens, and the list
+ * scrolls the item into it. The button's box must lie inside the overlay's box inset by the ring (Q-1118 review 5, G-2: a scroll-margin on the li is a
+ * no-op, since focus scrolls the button, so only a browser shows where the ring ends up; D7-2: the last item is the one a stale scroll position puts off
+ * the overlay's top). Throws when it does not, so the scene answers "cannot answer" with the edges in its reason.
  */
 async function focusedItemKeepsItsRing(page) {
-  const measured = await page.evaluate(async () => {
-    const buttons = [...document.querySelectorAll('app-data-model-sr-list li button')];
-    if (!buttons.length) return null;
-    const longest = buttons.reduce((a, b) => ((b.textContent ?? '').length > (a.textContent ?? '').length ? b : a));
-    longest.focus();
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const box = (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };
-    return { button: box(longest), overlay: box(longest.closest('ul')) };
-  });
-  if (!measured) throw new Error('the unavailable Data model state lists no item to focus');
-  const outside = ringEdgesOutside(measured.button, measured.overlay);
-  if (outside.length) throw new Error(`the focused list item's ring does not lie inside the overlay at its ${outside.join(', ')} edge: the button's box ${JSON.stringify(measured.button)} against the overlay's ${JSON.stringify(measured.overlay)}, inset by the ${FOCUS_RING_REACH_PX} px ring`);
+  for (const which of ['longest', 'last']) {
+    const measured = await page.evaluate(async (item) => {
+      const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const buttons = [...document.querySelectorAll('app-data-model-sr-list li button')];
+      if (!buttons.length) return null;
+      // focus out first, so the overlay is closed when the item takes focus: the browser scrolls the item inside the closed 1 px box, then the overlay opens (D7-2)
+      document.activeElement?.blur();
+      await frames();
+      const target = item === 'last' ? buttons.at(-1) : buttons.reduce((a, b) => ((b.textContent ?? '').length > (a.textContent ?? '').length ? b : a));
+      target.focus();
+      await frames();
+      const box = (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };
+      return { button: box(target), overlay: box(target.closest('ul')) };
+    }, which);
+    if (!measured) throw new Error('the unavailable Data model state lists no item to focus');
+    const outside = ringEdgesOutside(measured.button, measured.overlay);
+    if (outside.length) throw new Error(`the ${which} list item, focused by a script while the overlay was closed, has its ring outside the overlay at its ${outside.join(', ')} edge: the button's box ${JSON.stringify(measured.button)} against the overlay's ${JSON.stringify(measured.overlay)}, inset by the ${FOCUS_RING_REACH_PX} px ring`);
+  }
 }
 
 /**
  * The Data model tab where the scene cannot draw (Q-1118 lens D): the page itself refuses WebGL2, as a browser without it does, before any of the
  * page's code runs, and the scan waits for the state with its Retry that covers the scene. The canvas is no part of axe's reach, so this is the one
  * scan of the words, the buttons and the phone view that stand in its place. Other contexts (2D) are answered as the browser answers them. The list's
- * longest item is then focused by a script and its ring measured against the overlay ({@link focusedItemKeepsItsRing}).
+ * longest and last items are then each focused by a script and their ring measured against the overlay ({@link focusedItemKeepsItsRing}).
  */
 async function openDataModelUnavailable(page, { origin, timeoutMs }) {
   await page.addInitScript(() => {

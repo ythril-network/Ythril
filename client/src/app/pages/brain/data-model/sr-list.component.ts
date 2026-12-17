@@ -178,6 +178,15 @@ export class DataModelSrListComponent {
     effect(() => { this.selection(); untracked(() => this.rover.set(null)); });
     // the canvas stopped drawing its rings (context lost, out of memory) while an item held focus that `focusItem` gave quietly: the overlay opens then
     effect(() => { if (!this.canvasRings()) untracked(() => { if (this.host.nativeElement.contains(this.host.nativeElement.ownerDocument.activeElement)) this.inside.set(true); }); });
+    // the one guard for every path that opens the overlay (D7-2): the item that holds focus was scrolled to inside the 1 px clipped box, so once the overlay box exists it is scrolled into view there
+    effect(() => { if (this.inside()) afterNextRender(() => this.scrollFocusedIntoView(), { injector: this.injector }); });
+  }
+
+  /** The item that holds focus, scrolled only as far as the overlay's scrollport needs (its scroll-padding keeps the ring in); nothing when focus is not on an item. */
+  private scrollFocusedIntoView(): void {
+    const focused = this.host.nativeElement.ownerDocument.activeElement;
+    const at = this.buttons().findIndex((b) => b === focused || b.contains(focused));
+    this.buttons()[at]?.scrollIntoView?.({ block: 'nearest' });
   }
 
   protected isCurrent(it: Item): boolean {

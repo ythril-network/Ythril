@@ -340,7 +340,9 @@ describe('the deep scan scans the Graph tab with a record open (R33)', () => {
       return measured;
     };
     const measured = await run({ x: 8 + ringPx, y: 8 + ringPx, width: 300 - 2 * ringPx, height: 200 - 2 * ringPx });
-    assert.equal(measured.length, 1, 'the scene did not measure the focused item against the overlay');
+    assert.equal(measured.length, 2, 'the scene did not measure both the longest and the last item against the overlay (D7-2)');
+    assert.match(measured[0], /\.blur\(\)[\s\S]*\.focus\(/, 'the scene does not close the overlay before it script-focuses the item (D7-2: the closed-then-open path)');
+    assert.match(measured[0], /\.at\(-1\)/, 'the scene does not pick the last item, the one a stale scroll position puts off the overlay (D7-2)');
     assert.match(measured[0], /\.focus\(/, 'the scene does not script-focus the item');
     assert.match(measured[0], /textContent/, 'the scene does not pick the item by the length of its text (the most relationships)');
     assert.match(measured[0], /getBoundingClientRect/, 'the scene does not read boxes');
