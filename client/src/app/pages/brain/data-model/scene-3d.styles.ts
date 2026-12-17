@@ -25,6 +25,7 @@ export const SCENE_3D_STYLES = `
   .scene.grabbing { cursor: grabbing; }
 
   /* the scene cannot draw: the shared state with Retry over the phone view, which draws the model and keeps the list and panels usable */
+  .scene-loading { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; margin: 0; color: var(--text-secondary); pointer-events: none; }
   .unavailable { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; overflow: auto; background: var(--bg-primary); cursor: default; }
   .unavailable app-data-model-phone-view { flex: 1 1 auto; }
 

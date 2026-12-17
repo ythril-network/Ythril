@@ -9,6 +9,7 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { getTranslocoModule } from '../../../testing/transloco-testing';
 import { rotateToScene, rotateToView, type Vec3 } from '../../../core/diagram-layout';
+import type { ErModel } from '../../../core/er-model.types';
 import { Scene3dComponent } from './scene-3d.component';
 import { yflowsErModel } from './er-model.fixture';
 import { sceneModelOf } from './er-scene-model';
@@ -20,11 +21,13 @@ import { GlRecord, fakeGl } from '../../../core/graph-cloud/fake-webgl2.fixture'
 import { install2d, type Ctx2dRecord } from '../../../core/graph-cloud/fake-2d.fixture';
 import { createScenePainter } from './scene-gl/painter';
 import { createFaceAtlas } from './scene-gl/face-texture';
+import { FrameWriter } from './scene-gl/frame-writer';
+import { ScenePick } from './scene-gl/pick';
 import { provideSceneGl } from './scene-gl/scene-gl-modules';
-import type { SceneFrame } from './scene-gl/scene-frame';
+import { createSceneFrame, type SceneFrame } from './scene-gl/scene-frame';
 
 // the painter and the face atlas are a lazy chunk in the app; a spec's scene starts on the same turn, so the specs hand it the modules they import
-provideSceneGl({ createScenePainter, createFaceAtlas });
+provideSceneGl({ createScenePainter, createFaceAtlas, createSceneFrame, FrameWriter, ScenePick });
 
 /** The size the specs give the scene, px. */
 export const VIEW_W = 1280, VIEW_H = 760;
@@ -63,11 +66,11 @@ export function stubFrames(): { flush: () => number; queued: () => number; undo:
 }
 
 /** The scene on the y-flows model, its lines routed by the real router at once (`syncRouteSteps`), so a pick's routes are read straight after it. */
-export function mountScene(): { fixture: ComponentFixture<Scene3dComponent>; el: HTMLElement } {
+export function mountScene(model: ErModel = yflowsErModel()): { fixture: ComponentFixture<Scene3dComponent>; el: HTMLElement } {
   installSceneGl();
   TestBed.configureTestingModule({ imports: [Scene3dComponent, getTranslocoModule()], providers: [routeStepsProvider(syncRouteSteps)] });
   const fixture = TestBed.createComponent(Scene3dComponent);
-  fixture.componentRef.setInput('model', yflowsErModel());
+  fixture.componentRef.setInput('model', model);
   fixture.detectChanges();
   fixture.detectChanges();
   return { fixture, el: fixture.nativeElement as HTMLElement };

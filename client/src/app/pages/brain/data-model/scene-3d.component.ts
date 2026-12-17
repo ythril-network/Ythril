@@ -41,7 +41,8 @@ import {
 } from './selection';
 import { BOX_W, FIT_MS, FOCUS_MS, HEAD_H, HOME_MS, LOOK, OPEN_MS, OTHER_LINE_SHARE, OUTSIDE_BOX_SHARE, TYPE_MIN_OPACITY, ZOOM_MIN, DRAG_THRESHOLD } from './look-defaults';
 import { SCENE_3D_STYLES } from './scene-3d.styles';
-import { oncePerFrame, prefersNoMotion } from './per-frame';
+import { oncePerFrame } from './per-frame';
+import { watchSceneMedia } from './scene-media';
 import { clearDataModelMarks, markRouteProgress, markRouteStep, markSelectionSettled } from './data-model-marks';
 import { RoutePump, routeThroughPump } from './route-pump';
 import { isTextField } from '../../../core/text-field';
@@ -51,22 +52,22 @@ import { ROUTE_STEPS, holdRouteHost } from './route-steps-token';
 import { RouteMotion, revealed, tipOf, type LineFrame, type MotionRoute } from './route-motion';
 import { ActiveLanguage } from '../../../core/active-language';
 import { ThemeService } from '../../../core/theme.service';
-import { watchMedia, type MediaWatch } from '../../../core/media-query';
+import { WAIT_GIVE_UP_MS } from '../../../core/wait-give-up';
 import { KIND_TOKEN_NAME, kindIndexOfKey, readTokenColours, type Rgba } from '../../../core/graph-cloud/kind-palette';
-import { clampedPixelRatio } from '../../../core/graph-cloud/renderer';
-import { WebGl2UnavailableError } from '../../../core/webgl2/gl-kit';
+import { WebGl2UnavailableError, clampedPixelRatio } from '../../../core/webgl2/gl-kit';
 import { Webgl2UnavailableComponent, type Webgl2Unavailable } from '../../../core/webgl2/unavailable-state.component';
 import { PhoneViewComponent } from './phone-view.component';
 import {
   BOX_END, BOX_FOCUSED, BOX_HIT, BOX_HIT_CURRENT, BOX_HOVER, BOX_JOINED, BOX_KIND, BOX_SEL, BOX_UNDECLARED, LINE_HOVER, LINE_LIT, LINE_PULSE, LINE_SEL,
-  boxLook, createSceneFrame, hoverFadeShare, lineLook, pulseActive, pulseShare, type BoxLook, type LineLook, type SceneFrame,
-} from './scene-gl/scene-frame';
+  boxLook, frontRect, hoverFadeShare, lineLook, pulseActive, pulseShare, type BoxLook, type LineLook,
+} from './scene-gl/scene-looks';
+import type { SceneFrame } from './scene-gl/scene-frame';
 import type { ScenePainter } from './scene-gl/painter';
 import { NAME_FONT_PX, penRectOf, rowAtY } from './scene-gl/face-geometry';
 import type { FaceAtlas, FaceContent, FaceEnv } from './scene-gl/face-texture';
 import { loadSceneGl, sceneGlNow, type SceneGlModules } from './scene-gl/scene-gl-modules';
-import { ScenePick, type SceneTarget } from './scene-gl/pick';
-import { FrameWriter, frontRect } from './scene-gl/frame-writer';
+import type { ScenePick, SceneTarget } from './scene-gl/pick';
+import type { FrameWriter } from './scene-gl/frame-writer';
 import { sceneHookOn } from './scene-hook';
 
 /** The size the scene assumes while it has none of its own (not laid out yet, or a test without layout), px. */
@@ -163,6 +164,8 @@ interface HookBox extends BoxRow { readonly at: [number, number] | null; readonl
 interface HookLine { readonly v: LineDraw; readonly at: [number, number] | null }
 /** The camera the hook shows before it has been written. */
 const NOT_FLOWN_CAMERA: Camera = { turn: 0, tilt: 0, zoom: 1, px: 0, py: 0, fly: 0, fx: 0, fy: 0 };
+/** What an error says, for the console. */
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 /** The face of a box that is not in the frame. */
 const NO_FACE = { x: 0, y: 0, w: 0, h: 0 };
 
@@ -198,7 +201,10 @@ const NO_FACE = { x: 0, y: 0, w: 0, h: 0 };
         </div>
       }
       <p class="sr-only route-status" role="status">{{ routing() ? ('brain.dataModel.routing' | transloco) : '' }}</p>
-      @if (shelf().length) {
+      @if (!drawing() && !unavailable()) {
+        <p class="scene-loading" role="status">{{ 'common.loading' | transloco }}</p>
+      }
+      @if (shelf().length && !unavailable()) {
         <div class="shelf">
           <button type="button" class="shelf-toggle" [attr.aria-expanded]="shelfOpen()" aria-controls="dm-shelf" (click)="shelfOpen.set(!shelfOpen())">
             {{ 'brain.dataModel.shelf' | transloco: { count: shelf().length } }}
@@ -376,7 +382,9 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private readonly linesFarToNear = computed(() => [...this.lineDraws()].sort((p, q) => p.z1 + p.z2 - (q.z1 + q.z2)));
   protected readonly shelf = computed(() => this.shown().shelf);
 
-  private readonly noMotion = prefersNoMotion();
+  /** The reader's reduced-motion and forced-colours settings, live; each change asks for a frame, and the frame carries both to the painter. */
+  private readonly media = watchSceneMedia(() => this.kick());
+  private get noMotion(): boolean { return this.media.reduced; }
   private camMove: CameraMove | null = null;
   private boxMove: BoxMove | null = null;
   /** The frame loop: asked for with `kick`, run at the next animation frame, once however often it is asked. */
@@ -406,21 +414,35 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private painter: ScenePainter | null = null;
   private atlas: FaceAtlas | null = null;
   private paintedOn: HTMLCanvasElement | null = null;
-  private readonly glFrame: SceneFrame = createSceneFrame();
-  private readonly writer = new FrameWriter();
-  private readonly pick = new ScenePick();
+  /** The painter has begun (a scene started once the modules were loaded has, at its first turn): until then the scene says it is loading. */
+  protected readonly drawing = signal(sceneGlNow() !== null);
+  /** The timer that gives up on the lazy chunk, while a load is waited for. */
+  private giveUp: ReturnType<typeof setTimeout> | null = null;
+  /** The frame, its writer and the pick: made from the lazy chunk (scene-gl-modules.ts) as soon as it is loaded; null until then, when nothing is drawn or picked. */
+  private gl: { readonly frame: SceneFrame; readonly writer: FrameWriter; readonly pick: ScenePick } | null = null;
+  private get glFrame(): SceneFrame { return this.glNow().frame; }
+  private get writer(): FrameWriter { return this.glNow().writer; }
+  private get pick(): ScenePick { return this.glNow().pick; }
+  private glNow(): NonNullable<typeof this.gl> {
+    if (!this.gl) throw new Error('the scene frame is read before the scene modules are loaded');
+    return this.gl;
+  }
+  private adopt(m: SceneGlModules): void {
+    this.gl ??= { frame: m.createSceneFrame(), writer: new m.FrameWriter(), pick: new m.ScenePick() };
+    this.hookTick.update((n) => n + 1);
+  }
   /** Each drawn box's index in the frame last built, by id. */
   private readonly boxIndex = new Map<string, number>();
   /** The pointer over the canvas, CSS px from its top left; null while it is elsewhere. */
   private pointer: { x: number; y: number } | null = null;
+  /** What the frame the pick reads was last built from (`pickRefs`): a pointer move over a scene that has not changed reads that frame again. */
+  private pickBuiltFrom: readonly unknown[] = [];
   /** What the press began on: a click is answered only when it ends on the same target. */
   private downTarget: SceneTarget | null = null;
   /** What the hover was last picked under (the camera, the drawn boxes, the drawn lines): when one changes under a still pointer the pick runs again. */
   private pickedCam: Camera | null = null;
   private pickedDrawn: unknown = null;
   private pickedLines: unknown = null;
-  private forced: MediaWatch | null = null;
-  private forcedColours = false;
   private readonly lineLookOut: LineLook = { width: 0, opacity: 0, colour: 'rest' };
   private readonly boxLookOut: BoxLook = { opacity: 0, border: 0 };
   /** Each box's face content in the page's language, by node: built again when the words or the pencil right change. */
@@ -456,6 +478,10 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private drawnRefs(): readonly unknown[] {
     return [this.drawn(), this.lineDraws(), this.focus(), this.hoverBox(), this.hoverPair(), this.marked(), this.current(), this.focused(), this.faceContents()];
   }
+  /** What the frame is built from, for the pick: what is drawn, the camera, the scene's size and what the hover and the rest mark. */
+  private pickRefs(): readonly unknown[] {
+    return [...this.drawnRefs(), this.cam(), this.size(), this.noMotion, this.theme.themeEpoch()];
+  }
   /** What the last paint drew: a frame is asked for only for a change it has not drawn (a step drawn in a frame is painted by that frame). */
   private paintedRefs: readonly unknown[] = [];
   /** Anything drawn changed since the last paint: the canvas is drawn again at the next frame. */
@@ -475,8 +501,6 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   });
 
   ngAfterViewInit(): void {
-    this.forced = watchMedia('(forced-colors: active)', (m) => { this.forcedColours = m; this.kick(); });
-    this.forcedColours = this.forced.matches;
     this.measure();
     if (typeof ResizeObserver === 'function') {
       // the observer runs after layout and before paint: the canvas sized here is drawn in this frame, one sized a frame later is drawn stretched (U4)
@@ -499,7 +523,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.measureFrame.cancel();
     this.dragFrame.cancel();
     this.watcher?.disconnect();
-    this.forced?.stop();
+    this.media.stop();
     this.stopPainter();
   }
 
@@ -887,13 +911,14 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
    * The selection's neighbourhood on the focus plane for the scene's size: its boxes move there, its lines are routed in steps, and the camera
    * faces it when `face` says so. A new pick (`fresh`) starts its lines afresh; the same selection brought forward again keeps them to glide on.
    */
-  private bringForward(sel: Selection, face: boolean, fresh = false): void {
+  private bringForward(sel: Selection, face: boolean, fresh = false, keepFlight = false): void {
     const f = focusOf(this.shown(), this.home(), sel, this.size());
     this.focus.set(f);
     // the routing that is running (or done) already holds this plane: it goes on and the lines stay drawn, so a pick routes once
     if (fresh || !this.keepsRouting(f)) { this.routesOn.set(false); this.startRouting(f, fresh); }
     this.moveBoxes(f.plan.positions, FOCUS_MS);
-    if (face) this.animateTo(f.camera, FOCUS_MS);
+    // a plane built again for a new size keeps the flight the reader made with the wheel: it is theirs, the plane's camera has none (D3-7)
+    if (face) { const c = this.cam(); this.animateTo(keepFlight ? { ...f.camera, fly: c.fly, fx: c.fx, fy: c.fy } : f.camera, FOCUS_MS); }
   }
 
   /**
@@ -906,7 +931,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const c = this.cam(), m = this.camMove;
     const faces = (at: Camera): boolean => sameAngle(at.turn, was.camera.turn) && sameAngle(at.tilt, was.camera.tilt);
     // a camera still on its way to the old plane's camera faces the plane as good as arrived: its move is retargeted to the new plane's camera
-    this.bringForward(sel, faces(c) || (!!m && !m.thenOpen && faces(m.to)));
+    this.bringForward(sel, faces(c) || (!!m && !m.thenOpen && faces(m.to)), false, true);
   }
 
   private isCore(id: string): boolean { return this.focus()?.core.has(id) ?? false; }
@@ -951,8 +976,13 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
 
   /** What is drawn at a point of the canvas: the one item nearest the viewer (the screen pick over the frame as it stands now). */
   private targetAt(p: { x: number; y: number }): SceneTarget | null {
-    if (this.unavailable()) return null;
-    this.buildFrame(performance.now(), false);
+    if (this.unavailable() || !this.gl) return null;
+    // pointer moves come faster than frames, and the frame is the same until something it is built from changes: it is built once for a burst (L-P2)
+    const from = this.pickRefs();
+    if (from.length !== this.pickBuiltFrom.length || from.some((r, i) => r !== this.pickBuiltFrom[i])) {
+      this.buildFrame(performance.now(), false);
+      this.pickBuiltFrom = from;
+    }
     return this.pick.at(this.glFrame, p.x, p.y, this.ratio());
   }
 
@@ -1132,22 +1162,32 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.paintedOn = canvas;
     const modules = sceneGlNow();
     if (modules) { this.beginPainter(canvas, modules); return; }
-    // the painter and the face atlas are a lazy chunk (scene-gl-modules.ts): the canvas waits for it, unless it was left, Retried or the scene went
+    // the painter and the face atlas are a lazy chunk (scene-gl-modules.ts): the canvas waits for it, unless it was left, Retried or the scene went;
+    // a load that never settles is given up on after the wait every other read gives up after, and a rejected one at once
+    const waiting = (): boolean => !this.destroyed && this.paintedOn === canvas && !this.painter;
+    const timer = setTimeout(() => {
+      if (this.giveUp === timer) this.giveUp = null;
+      if (waiting()) this.showUnavailable('loadFailed', new Error('the scene\'s graphics code did not arrive in time'));
+    }, WAIT_GIVE_UP_MS);
+    this.giveUp = timer;
+    const settled = (): void => { clearTimeout(timer); if (this.giveUp === timer) this.giveUp = null; };
     loadSceneGl().then(
-      (m) => { if (!this.destroyed && this.paintedOn === canvas && !this.painter) this.beginPainter(canvas, m); },
-      () => { if (!this.destroyed && this.paintedOn === canvas) this.failed('failed'); },
+      (m) => { settled(); if (waiting()) this.beginPainter(canvas, m); },
+      (e: unknown) => { settled(); if (!this.destroyed && this.paintedOn === canvas) this.showUnavailable('loadFailed', e); },
     );
   }
 
   private beginPainter(canvas: HTMLCanvasElement, modules: SceneGlModules): void {
     try {
-      this.painter = modules.createScenePainter(canvas, () => this.failed('lost'));
+      this.adopt(modules);
+      this.painter = modules.createScenePainter(canvas, () => this.showUnavailable('lost'));
       this.sizePainter();
       this.atlas = modules.createFaceAtlas(() => this.kick());
     } catch (e) {
-      this.failed(this.whyUnavailable(e));
+      this.showUnavailable(this.whyUnavailable(e), e);
       return;
     }
+    this.drawing.set(true);
     this.kick();
   }
 
@@ -1155,8 +1195,11 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const p = this.painter, a = this.atlas;
     this.painter = null;
     this.atlas = null;
-    try { p?.dispose(); } catch { /* the painter is dropped whatever it says */ }
-    try { a?.dispose(); } catch { /* likewise */ }
+    this.drawing.set(false);
+    if (this.giveUp !== null) { clearTimeout(this.giveUp); this.giveUp = null; }
+    // the painter is dropped whatever it says, and what it says is told once
+    try { p?.dispose(); } catch (e) { console.warn(`The Data model scene's painter did not release cleanly: ${messageOf(e)}`); }
+    try { a?.dispose(); } catch (e) { console.warn(`The Data model scene's face atlas did not release cleanly: ${messageOf(e)}`); }
   }
 
   /**
@@ -1170,13 +1213,17 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     return typeof gl?.isContextLost === 'function' && gl.isContextLost() ? 'lost' : 'failed';
   }
 
-  /** The scene cannot draw: what is held and the crossfade go, the painter is let go, and the state says why with Retry. */
-  private failed(why: Webgl2Unavailable): void {
+  /**
+   * The scene cannot draw: what is held and the crossfade go, the painter is let go, and the state says why with Retry. An error that caused it
+   * (the browser's refusal, a throw in a draw, a chunk that did not load) is told to the console once; a lost context says so itself.
+   */
+  private showUnavailable(why: Webgl2Unavailable, error?: unknown): void {
     this.held = null;
     this.fade.set(null);
     this.stopPainter();
     this.clearHover();
     this.unavailable.set(why);
+    if (error !== undefined) console.warn(`The Data model scene cannot draw: ${messageOf(error)}`);
   }
 
   /** Retry: a new canvas element (a lost one answers with its dead context), the state goes, and focus goes to the scene host. */
@@ -1201,7 +1248,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
       if (!more && !this.camMove && !this.boxMove && !this.linesMoving) this.checkMemory();
       return more;
     } catch (e) {
-      this.failed(this.whyUnavailable(e));
+      this.showUnavailable(this.whyUnavailable(e), e);
       return false;
     }
   }
@@ -1213,7 +1260,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     for (let i = 0; i < GL_ERROR_FLAGS; i++) {
       const err = gl.getError();
       if (err === GL_NO_ERROR) return;
-      if (err === GL_OUT_OF_MEMORY) { this.failed('failed'); return; }
+      if (err === GL_OUT_OF_MEMORY) { this.showUnavailable('failed', new Error('the graphics memory ran out')); return; }
     }
   }
 
@@ -1262,6 +1309,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   }
   /** Raised by the frame that ends a motion the hook was not written in: the hook's computeds read it, so they run again once the scene is still. */
   private readonly hookTick = signal(0);
+  /** A scene started after the first one finds the modules loaded and takes them now. */
+  constructor() { const m = sceneGlNow(); if (m) this.adopt(m); }
   /** The hook was held back by a motion since it was last written: the frame that ends the motion raises `hookTick`. */
   private hookStale = false;
   /**
@@ -1301,7 +1350,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
    */
   private readonly hookRows = computed(() => {
     this.hookTick();
-    if (!this.hookOn) return this.hookLast;
+    if (!this.hookOn || !this.gl) return this.hookLast;
     if (!this.isStill()) { this.hookStale = true; return this.hookLast; }
     this.hookStale = false;
     const rows = this.boxRows(), draws = this.lineDraws();
@@ -1357,6 +1406,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const f = this.glFrame, w = this.writer, cam = this.cam(), size = this.size();
     w.begin(f, cam, size);
     f.now = now;
+    f.reduced = this.noMotion;
+    f.forcedColours = this.media.forcedColours;
     f.pulseSince = this.noMotion ? Number.NaN : this.pulseSince;
     f.pulseStoppedAt = this.pulseStoppedAt;
     f.hoverSince = this.hoverSince;
@@ -1370,7 +1421,9 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     for (const r of rows) {
       const n = r.b.node, content = contents?.get(n);
       // a face is asked of the atlas only for a box drawn and in the view: a box off the screen takes no cell from one on it
-      const slot = atlas && env && content && r.op >= INVISIBLE_OPACITY && this.inView(r.b, size) ? atlas.face(content, { ...env, rasterStep: this.rasterStep(r.b) }) : null;
+      // one env for the frame, its raster step set per box: the atlas reads it inside the call and keeps nothing of it
+      if (env) env.rasterStep = this.rasterStep(r.b);
+      const slot = atlas && env && content && r.op >= INVISIBLE_OPACITY && this.inView(r.b, size) ? atlas.face(content, env) : null;
       this.boxIndex.set(n.id, w.box(f, r.b, n.id, r.state, kindIndexOfKey(n.kindKey), r.op, slot));
     }
     for (const v of this.linesFarToNear()) {
@@ -1390,8 +1443,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   }
 
   /** What a face is shown under, but its raster step (each box's own). */
-  private faceEnv(): FaceEnv {
-    return { language: this.language.language(), ratio: this.ratio(), rasterStep: 1, themeEpoch: this.theme.themeEpoch(), forcedColours: this.forcedColours, canEdit: this.canEdit() };
+  private faceEnv(): { -readonly [K in keyof FaceEnv]: FaceEnv[K] } {
+    return { language: this.language.language(), ratio: this.ratio(), rasterStep: 1, themeEpoch: this.theme.themeEpoch(), forcedColours: this.media.forcedColours, canEdit: this.canEdit() };
   }
 
   /** Whether box `b` is within the view, with room for the front face standing nearer the viewer than the box's middle plane. */

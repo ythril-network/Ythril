@@ -16,7 +16,7 @@ import { GlRecord, fakeGl } from '../../../../core/graph-cloud/fake-webgl2.fixtu
 import { install2d, type Ctx2dRecord } from '../../../../core/graph-cloud/fake-2d.fixture';
 import { ease } from '../../../../core/graph-cloud/camera';
 import { KIND_TOKEN, KIND_TOKEN_NAME, kindIndexOfKey, systemColourOf } from '../../../../core/graph-cloud/kind-palette';
-import { MAX_PIXEL_RATIO, clampedPixelRatio } from '../../../../core/graph-cloud/renderer';
+import { MAX_PIXEL_RATIO, clampedPixelRatio } from '../../../../core/webgl2/gl-kit';
 import { BODY_PAD_TOP, BOX_W, HEAD_H, ROW_H } from '../look-defaults';
 import * as motion from '../route-motion';
 import { DIST, screenOf, type Camera } from '../scene-geometry';

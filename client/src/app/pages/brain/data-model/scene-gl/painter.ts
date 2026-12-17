@@ -17,16 +17,16 @@
  * - The hover fade read by the pick: the frame's `opacity` stays the rest opacity the pick reads; the 0.82 fade is applied only to what is drawn.
  * - Per-frame garbage: the frame's arrays and the painter's instance arrays grow by doubling and are reused; no string is built per frame.
  * - A false lost state when the canvas leaves: `dispose` removes the context-lost listener before it calls WEBGL_lose_context (V1); it also
- *   stops following forced colours and reduced motion.
+ *   releases its GL objects.
  * - Blurred or oversized drawing buffers: the device pixel ratio is capped at {@link MAX_PIXEL_RATIO}.
  * - Hex copies of the theme: colours are the theme's tokens, read again when the frame's theme epoch or forced colours change; under forced
  *   colours the system colours.
+ * - A second reader of the reader's settings: reduced motion and forced colours come in the frame (scene-media.ts is their one reader), the
+ *   painter asks the browser for neither.
  */
-import { createGlKit, loseContext, watchContextLost, WebGl2UnavailableError } from '../../../../core/webgl2/gl-kit';
+import { clampedPixelRatio, createGlKit, loseContext, watchContextLost, WebGl2UnavailableError } from '../../../../core/webgl2/gl-kit';
 import { BOX_PICK_OPACITY } from '../../../../core/webgl2/screen-pick';
-import { clampedPixelRatio } from '../../../../core/graph-cloud/renderer';
 import { KIND_TOKEN_NAME, readFonts, readThemeColours, readTokenColours, systemColourOf, type Colour4 } from '../../../../core/graph-cloud/kind-palette';
-import { watchMedia } from '../../../../core/media-query';
 import type { FacePage } from './face-texture';
 import {
   BOX_BANDS, BOX_END, BOX_FOCUSED, BOX_HIT, BOX_HIT_CURRENT, BOX_HOVER, BOX_JOINED, BOX_KIND, BOX_SEL, BOX_UNDECLARED, FACE_FRONT, FACE_PLANE, FACE_SELF,
@@ -39,11 +39,11 @@ import {
 
 export * from './scene-frame';
 
-/** The selected box's front border, and a line end's front border, CSS px (scene-3d.styles.ts .card.sel, .card.end). */
+/** The selected box's front border, and a line end's front border, CSS px (the look the mockup rounds settled). */
 const SEL_BORDER_PX = 1.5, END_BORDER_PX = 1, DASHED_BORDER_PX = 1, SELF_RING_PX = 1;
-/** The undeclared and endpoint boxes' dashed border is the warning colour at this opacity (scene-3d.styles.ts:33). */
+/** The undeclared and endpoint boxes' dashed border is the warning colour at this opacity (the mockup's). */
 const DASHED_AMBER_OPACITY = 0.6;
-/** A count's plate is the background at this opacity (scene-3d.styles.ts .lbl). */
+/** A count's plate is the background at this opacity (the mockup's). */
 const COUNT_PLATE_OPACITY = 0.8;
 
 // ---- colours
@@ -95,10 +95,9 @@ const QUAD_LAYOUT: readonly (readonly [number, number])[] = [
 const LINE_LAYOUT: readonly (readonly [number, number])[] = [[LINE_ATTR.a, 3], [LINE_ATTR.b, 3], [LINE_ATTR.colour, 4], [LINE_ATTR.width, 2]];
 const COUNT_LAYOUT: readonly (readonly [number, number])[] = [[COUNT_ATTR.at, 3], [COUNT_ATTR.value, 4], [COUNT_ATTR.colour, 3]];
 const DOT_LAYOUT: readonly (readonly [number, number])[] = [[DOT_ATTR.at, 3], [DOT_ATTR.size, 2]];
-/** The digit strip: the count font (scene-3d.styles.ts .lbl, 11 px mono), the cell height, the scale it is drawn at, and the most digits drawn. */
+/** The digit strip: the count font (11 px mono), the cell height, the scale it is drawn at, and the most digits drawn. */
 const COUNT_FONT_PX = 11, COUNT_CELL_H = 15, DIGIT_SCALE = 3, MAX_DIGITS = 9;
 const DIGITS_UNIT = MAX_FACE_PAGES;
-const FORCED_QUERY = '(forced-colors: active)', REDUCED_QUERY = '(prefers-reduced-motion: reduce)';
 
 interface Batch { readonly vao: WebGLVertexArrayObject; readonly buffer: WebGLBuffer; readonly floats: number; data: Float32Array; count: number; bytes: number }
 
@@ -149,10 +148,8 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
   let cssW = Math.max(1, canvas.width), cssH = Math.max(1, canvas.height);
   // the browser took the context away: nothing more is drawn, and the scene is told (it shows the lost state)
   const unwatchLost = watchContextLost(canvas, () => { lost = true; onContextLost(); });
-  let forced = false, reduced = false, coloursFor = Number.NaN, colours: Colours | null = null;
-  const forcedWatch = watchMedia(FORCED_QUERY, (m) => { forced = m; coloursFor = Number.NaN; });
-  const reducedWatch = watchMedia(REDUCED_QUERY, (m) => { reduced = m; });
-  forced = forcedWatch.matches; reduced = reducedWatch.matches;
+  // the colours are read again when the frame's theme epoch or its forced colours differ from the ones they were read for
+  let coloursFor = Number.NaN, coloursForced = false, colours: Colours | null = null;
 
   // the atlas pages as uploaded: texture and version, by page index
   const pageTextures: (WebGLTexture | null)[] = new Array<WebGLTexture | null>(MAX_FACE_PAGES).fill(null);
@@ -342,12 +339,12 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
   return {
     draw(f: SceneFrame): boolean {
       if (destroyed || lost) return false;
-      if (!colours || coloursFor !== f.themeEpoch) { colours = readColours(forced); coloursFor = f.themeEpoch; }
+      if (!colours || coloursFor !== f.themeEpoch || coloursForced !== f.forcedColours) { colours = readColours(f.forcedColours); coloursFor = f.themeEpoch; coloursForced = f.forcedColours; }
       const c = colours;
       uploadPages(f.pages);
-      const pulse = pulseShare(f.now, f.pulseSince, f.pulseStoppedAt, reduced);
+      const pulse = pulseShare(f.now, f.pulseSince, f.pulseStoppedAt, f.reduced);
       const hovered = hoverIn(f);
-      fade = hovered ? hoverFadeShare(f.now, f.hoverSince, reduced) : 0;
+      fade = hovered ? hoverFadeShare(f.now, f.hoverSince, f.reduced) : 0;
       fillBoxes(f, c); fillLines(f, c, pulse); fillCounts(f, c); fillDots(f);
 
       gl.viewport(0, 0, canvas.width, canvas.height);
@@ -377,7 +374,7 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
       if (D.count) { gl.useProgram(dotProgram); common(U.dot, f); gl.uniform3f(U.dot.accent, c.accent[0], c.accent[1], c.accent[2]); drawBatch(D); }
       gl.bindVertexArray(null);
 
-      return pulseActive(f.now, f.pulseSince, f.pulseStoppedAt, reduced) || (hovered && fade < 1);
+      return pulseActive(f.now, f.pulseSince, f.pulseStoppedAt, f.reduced) || (hovered && fade < 1);
     },
     resize(view: { width: number; height: number }, ratio: number): void {
       if (destroyed) return;
@@ -392,8 +389,6 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
       // the listener goes first: losing the context ourselves must not read as the browser taking it (V1)
       unwatchLost();
       fontSet?.removeEventListener('loadingdone', onFonts);
-      forcedWatch.stop();
-      reducedWatch.stop();
       kit.release();
       loseContext(gl);
     },

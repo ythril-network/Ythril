@@ -17,14 +17,15 @@ import { ChangeDetectionStrategy, Component, computed, input, output } from '@an
 import { TranslocoPipe } from '@jsverse/transloco';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 
-/** Why the view cannot draw: no WebGL2 context at start, a lost context, or a throw inside a draw. */
-export type Webgl2Unavailable = 'noContext' | 'lost' | 'failed';
+/** Why the view cannot draw: no WebGL2 context at start, a lost context, a throw inside a draw, or the code that draws did not download. */
+export type Webgl2Unavailable = 'noContext' | 'lost' | 'failed' | 'loadFailed';
 
 /** The shared sentence for each reason; each takes {{subject}}. */
 const SENTENCE: Readonly<Record<Webgl2Unavailable, string>> = {
   noContext: 'webgl2.unavailable.noContext',
   lost: 'webgl2.unavailable.lost',
   failed: 'webgl2.unavailable.failed',
+  loadFailed: 'webgl2.unavailable.loadFailed',
 };
 
 @Component({

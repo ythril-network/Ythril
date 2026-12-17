@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { GlRecord, fakeGl } from '../../../../core/graph-cloud/fake-webgl2.fixture';
 import { SCENE_3D_STYLES } from '../scene-3d.styles';
+import { createScenePainter } from './painter';
 import { PICK, REST_LINE_PX, endScene, fakeClock, mountGl, pickType, pointerTo, snap, tick, touches, type SceneSnapshot } from './scene-gl.harness.fixture';
 
 /** The fade of the boxes a hovered box is not joined to (round 6). */
@@ -108,13 +109,7 @@ describe('painter: box hover (round 6)', () => {
 });
 
 describe('painter: dispose (V1)', () => {
-  it('dispose removes the context-lost listener before it calls WEBGL_lose_context, and a lost event after it tells no one', async () => {
-    // imported here through a computed name (vite resolves a literal one when it collects the file), so the cases above run and fail for their
-    // own rules while the painter module does not exist yet
-    const name = './painter';
-    const { createScenePainter } = (await import(/* @vite-ignore */ name)) as {
-      createScenePainter: (canvas: HTMLCanvasElement, onContextLost: () => void) => { draw(frame: unknown): void; resize(view: { width: number; height: number }, ratio: number): void; dispose(): void };
-    };
+  it('dispose removes the context-lost listener before it calls WEBGL_lose_context, and a lost event after it tells no one', () => {
     const order: string[] = [];
     const rec = new GlRecord();
     rec.extensions.set('WEBGL_lose_context', { loseContext: () => order.push('loseContext') });
