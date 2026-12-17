@@ -170,7 +170,9 @@ describe('the diagram layout imports nothing of the app', () => {
 describe('the graph cloud imports nothing of the app but the layout engine', () => {
   const CLOUD = 'client/src/app/core/graph-cloud';
   // The text-field test is a framework-free leaf (bundle-441, S1): the selection reducer and the data-model scene share it.
-  const ENGINE = [`${FOLDER}/`, 'client/src/app/core/text-field'];
+  // The WebGL2 kit's gl-kit and screen-pick import nothing at all (Q-1118: the cloud's renderer and its pick share them with the data-model
+  // scene): named one by one, so the kit's Angular component (unavailable-state.component) stays out of the cloud's folder.
+  const ENGINE = [`${FOLDER}/`, 'client/src/app/core/text-field', 'client/src/app/core/webgl2/gl-kit', 'client/src/app/core/webgl2/screen-pick'];
   const cloudTree = readTrackedSources(CLOUD, { ext: null, floor: 8 });
 
   it('names a planted import of Angular, rxjs, a page or a service, and lets the engine through', () => {
