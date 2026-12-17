@@ -57,7 +57,6 @@ import { BOX_W, HEAD_H } from './data-model/look-defaults';
 import { HALF } from './data-model/vec3';
 import { BOX_PICK_OPACITY } from '../../core/webgl2/screen-pick';
 
-
 const EN = dictionary('en');
 
 /** The pencil drawn on a type's box: its name (the canvas's tooltip on it), a click on it, and the keyboard's way in (the details panel's pencil). */
