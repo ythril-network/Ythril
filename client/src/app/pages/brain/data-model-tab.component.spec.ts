@@ -1334,6 +1334,7 @@ describe('the Data model tab from the keyboard and a screen reader (Q-1059)', ()
     const focusable = [...el.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]')]
       .filter((e) => e.getAttribute('tabindex') !== '-1' && !e.closest('[hidden], [inert]'));
     expect(focusable.filter((e) => Number(e.getAttribute('tabindex')) > 0), 'a positive tabindex reorders the page').toEqual([]);
+    expect(focusable.filter((e) => e.classList.contains('scene')), 'the scene itself is a Tab stop (decision 24)').toEqual([]);
     const parts = focusable.map((e) => PARTS.find(([sel]) => e.closest(sel))?.[1] ?? `other:${e.tagName.toLowerCase()}.${e.className}`);
     const walk = parts.filter((p, i) => i === 0 || p !== parts[i - 1]);
     expect(walk).toEqual(['search', 'switches', 'reset', 'fit', 'help', 'left', 'scene', 'list', 'right']);
