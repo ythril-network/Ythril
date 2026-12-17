@@ -20,6 +20,7 @@ import { WebGl2UnavailableError } from '../../../../core/graph-cloud/renderer';
 import { readFonts, readThemeColours, rgbaCss, systemColourOf, type Rgba } from '../../../../core/graph-cloud/kind-palette';
 import { ICONS } from '../../../../shared/ph-icon.component';
 import { BODY_PAD_TOP, BOX_W, HEAD_H, ROW_H, boxHeightOf } from '../look-defaults';
+import { FACE_PAD_RIGHT, NAME_FONT_PX, PEN_RIGHT, PEN_SIZE, penRectOf, rowAtY } from './face-geometry';
 
 /** One property row: its name, and the type, required mark and enum chip the template shows beside it. A bare string is a name alone. */
 export type FaceRow = string | { readonly name: string; readonly type?: string | null; readonly required?: boolean; readonly enumMark?: string | null };
@@ -121,18 +122,13 @@ const SLOT_PAD = 2;
 const SHELF_FILL = 0.7;
 
 /** The card's measures (scene-3d.styles.ts: .head, .rows, .row, .pen, .selfj), CSS px. */
-const PAD_LEFT = 14, PAD_RIGHT = 12, GAP = 6, ROW_GAP = 4, RADIUS = 8;
-/** The pencil's square and its distance from the face's right edge (the head's right padding): drawn here, and read by the scene's pointer, so a pencil is where it is drawn. */
-export const PEN_SIZE = 20, PEN_RIGHT = PAD_RIGHT;
-/** The pencil's rectangle on a face of `width`, in the face's own px: where {@link drawFace} draws it and where the scene's pointer reads it. */
-export const penRectOf = (width: number = BOX_W): { x: number; y: number; w: number; h: number } =>
-  ({ x: width - PEN_RIGHT - PEN_SIZE, y: (HEAD_H - PEN_SIZE) / 2, w: PEN_SIZE, h: PEN_SIZE });
-/** The row a face's own y is on (0 first; under 0 above the first row, and past the last row's count where there is none): rows start where {@link drawFace} puts the first. */
-export const rowAtY = (y: number): number => Math.floor((y - HEAD_H - BODY_PAD_TOP) / ROW_H);
+const PAD_LEFT = 14, PAD_RIGHT = FACE_PAD_RIGHT, GAP = 6, ROW_GAP = 4, RADIUS = 8;
+// the pencil's measures and the row at a y are shared with the scene's pointer (face-geometry.ts); re-exported so the atlas's callers keep one place
+export { PEN_RIGHT, PEN_SIZE, penRectOf, rowAtY };
 const PEN_ICON = 12, PEN_RADIUS = 4, CHIP_RADIUS = 3, CHIP_PAD = 4, CHIP_H = 15, ENUM_H = 13;
 const ROW_TEXT_Y = 11, TYPE_SHARE = 0.4;
 const ICON_VIEWBOX = 256;
-const FONT_NAME = '600 13px', FONT_COUNT = '12px', FONT_ROW = '11.5px', FONT_NOTE = 'italic 11.5px';
+const FONT_NAME = `600 ${NAME_FONT_PX}px`, FONT_COUNT = '12px', FONT_ROW = '11.5px', FONT_NOTE = 'italic 11.5px';
 const SHADOW_BLUR = 2, SHADOW_Y = 1;
 
 /** The colours a face takes that no theme token names (scene-3d.styles.ts :35, :39, :40, :52): named here, the only copy. */

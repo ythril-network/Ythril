@@ -18,7 +18,13 @@ import { routeStepsProvider, syncRouteSteps } from './route-steps-harness';
 import { setSceneHook } from './scene-hook';
 import { GlRecord, fakeGl } from '../../../core/graph-cloud/fake-webgl2.fixture';
 import { install2d, type Ctx2dRecord } from '../../../core/graph-cloud/fake-2d.fixture';
-import type { SceneFrame } from './scene-gl/painter';
+import { createScenePainter } from './scene-gl/painter';
+import { createFaceAtlas } from './scene-gl/face-texture';
+import { provideSceneGl } from './scene-gl/scene-gl-modules';
+import type { SceneFrame } from './scene-gl/scene-frame';
+
+// the painter and the face atlas are a lazy chunk in the app; a spec's scene starts on the same turn, so the specs hand it the modules they import
+provideSceneGl({ createScenePainter, createFaceAtlas });
 
 /** The size the specs give the scene, px. */
 export const VIEW_W = 1280, VIEW_H = 760;
