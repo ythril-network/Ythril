@@ -12,6 +12,7 @@ import { Scene3dComponent } from './scene-3d.component';
 import { yflowsErModel } from './er-model.fixture';
 import { VIEW_H, VIEW_W, cards, clickBox, frameOf, hoverAt, installSceneGl, mountScene, stubMotion, stubSceneSize, traces } from './scene-test-harness';
 import { BOX_W, HEAD_H } from './look-defaults';
+import { PEN_RIGHT, PEN_SIZE } from './scene-gl/face-texture';
 import { HALF } from './vec3';
 
 const undo: (() => void)[] = [];
@@ -68,7 +69,7 @@ describe('mockup checks ported to the 3D scene (Q-1109)', () => {
     const rects = new Map((fixture.componentInstance as unknown as { snapshot(): { boxes: { id: string; x: number; y: number; w: number; h: number; visible: boolean }[] } })
       .snapshot().boxes.map((b) => [b.id, b] as const));
     const canvas = el.querySelector('canvas')!;
-    let hovered = 0;
+    let hovered = 0, covered = 0;
     for (const card of pens) {
       const type = card.dataset['type']!, want = `${type === UNDECLARED ? 'Declare a schema for' : 'Edit the schema for'} ${type}`;
       expect(card.dataset['pen'], `${type}: the pencil's action`).toBe(type === UNDECLARED ? 'declare' : 'edit');
@@ -82,9 +83,16 @@ describe('mockup checks ported to the 3D scene (Q-1109)', () => {
         fixture.detectChanges();
         title = canvas.getAttribute('title');
       }
+      if (!title?.includes('schema')) {
+        // a pencil drawn under a box nearer the viewer is that box's to answer: the pointer there is on the nearer box, and no pencil is reachable
+        hoverAt(el, r.x + r.w * (BOX_W - PEN_RIGHT - PEN_SIZE * HALF) / BOX_W, y);
+        const here = (fixture.componentInstance as unknown as { snapshot(): { boxes: { id: string; hover: boolean }[] } }).snapshot().boxes;
+        if (!here.find((b) => b.id === type)?.hover) { covered++; continue; }
+      }
       expect(title, `${type}: the pencil's tooltip`).toBe(want);
       hovered++;
     }
+    expect(covered, `premise: every pencil was covered (${covered} of ${pens.length})`).toBeLessThan(pens.length);
     expect(hovered, 'premise: no pencil was in view to point at').toBeGreaterThan(2);
     expect(pens.some((c) => c.dataset['type'] === UNDECLARED), `premise: ${UNDECLARED} carries no pencil`).toBe(true);
   });

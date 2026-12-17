@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FOCUS_MS } from './look-defaults';
 import { SCENE_3D_STYLES } from './scene-3d.styles';
+import { CROSSFADE_MS, ROUTE_IDLE_MS } from './scene-3d.component';
 import { SETTLE_MS, FRAME_MS, SMALL_PLANE, STEP_MARK, SETTLED, marks, routedKeys, lastCall, tick, pickWithMotion, smallPlane, reportedErrors, sceneLifecycle } from './scene-route-steps-harness';
 
 /**
@@ -61,16 +62,20 @@ describe('a failed routing, a refocus and a burst of steps (Q-1115, round 5)', (
     expect(marks(log, PROGRESS), 'the first router step of the pick wrote no progress mark after a refocus').toBeGreaterThan(0);
   });
 
-  it('R4: two steps that arrive around one frame are drawn in two frames, not both before the one paint', async () => {
+  it('R4: two steps that arrive around one frame are taken in two frames, not both before the one paint, and the hold then draws the newest once', async () => {
     const { fixture, log, call } = await pickWithMotion();
     await tick(fixture, FOCUS_MS * 2);
     const final = call.final();
     call.step(smallPlane(final, SMALL_PLANE));
     call.step(final);
     await tick(fixture, FRAME_MS);
-    expect(marks(log, STEP_MARK), 'both steps were drawn before the first paint').toBe(1);
+    // a better route is held until the view is still (V6): what each frame takes is the router's progress, one step a frame
+    expect(marks(log, PROGRESS), 'both steps were taken before the first paint').toBe(1);
+    expect(marks(log, STEP_MARK), 'a step was drawn while the view was not still').toBe(0);
     await tick(fixture, FRAME_MS * 3);
-    expect(marks(log, STEP_MARK), 'the second step was never drawn').toBe(2);
+    expect(marks(log, PROGRESS), 'the second step was never taken').toBe(2);
+    await tick(fixture, ROUTE_IDLE_MS + CROSSFADE_MS + SETTLE_MS);
+    expect(marks(log, STEP_MARK), 'the newest step was not drawn once the view was still, or it was drawn more than once').toBe(1);
   });
 });
 

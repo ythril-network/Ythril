@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FOCUS_MS } from './look-defaults';
+import { CROSSFADE_MS, ROUTE_IDLE_MS } from './scene-3d.component';
 import { nudged } from './route-steps-harness';
 import { traceOf, traces } from './scene-test-harness';
 import { SETTLE_MS, FRAME_MS, ELECTRON_CAP, STEP_MARK, SETTLED, marks, routedKeys, moving, keysOf, lastCall, tick, pickWithMotion, resize, reportedErrors, viewsOf, sceneLifecycle } from './scene-route-steps-harness';
@@ -32,7 +33,7 @@ describe('a pick draws its lines while they are routed: the first review, F1 to 
     expect(reported, 'the failure was not reported').toHaveBeenCalledTimes(1);
   });
 
-  it('F1: after a resize the new plane\'s first step is drawn as a morph of the lines drawn before, not as a new shot', async () => {
+  it('F1: after a resize the new plane\'s first step is drawn as a crossfade from the lines drawn before, not as a new shot or a cut', async () => {
     const { fixture, el, held, call } = await pickWithMotion();
     call.step(call.final());
     await tick(fixture, FOCUS_MS + SETTLE_MS);
@@ -40,10 +41,17 @@ describe('a pick draws its lines while they are routed: the first review, F1 to 
     await tick(fixture, FOCUS_MS * 2);
     const again = lastCall(held), final = again.final(), kMorph = keysOf(final).find((k) => (final.paths.get(k)?.length ?? 0) >= 3)!;
     again.step(nudged(final, kMorph, 6), true);
-    await tick(fixture, FRAME_MS * 2);
-    expect(traceOf(el, kMorph).dataset['motion'], `${kMorph}, changed in the new plane's first step, does not morph`).toBe('morph');
-    expect(traces(el).filter((t) => t.dataset['motion'] === 'shoot').map((t) => t.dataset['pair']), 'a line that was drawn before shoots again').toEqual([]);
-    await tick(fixture, SETTLE_MS);
+    // the better route is held until the view is still (V6), then fades in over the lines drawn before: every frame up to its end is a
+    // crossfade or the lines as they stood, and none is a shot of a line that was drawn before
+    const motions = new Set<string | undefined>(), shot: string[] = [];
+    for (let t = 0; t < ROUTE_IDLE_MS + CROSSFADE_MS + SETTLE_MS; t += FRAME_MS) {
+      await tick(fixture, FRAME_MS);
+      motions.add(traceOf(el, kMorph).dataset['motion']);
+      shot.push(...traces(el).filter((x) => x.dataset['motion'] === 'shoot').map((x) => x.dataset['pair']!));
+    }
+    expect(motions.has('crossfade'), `${kMorph}, changed in the new plane's first step, is never crossfaded (frames showed ${[...motions]})`).toBe(true);
+    expect(motions.has('morph'), 'a changed line glides: after a pick settles a better route fades in').toBe(false);
+    expect(shot, 'a line that was drawn before shoots again').toEqual([]);
     expect(routedKeys(el)).toEqual(keysOf(final));
   });
 

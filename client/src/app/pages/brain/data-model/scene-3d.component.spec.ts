@@ -88,7 +88,11 @@ describe('the 3D scene (C2)', () => {
       expect(parts.some((p) => p !== FACE_FRONT && p !== FACE_PLANE && p !== FACE_SIDE), `${name} has no ring for its self-join in the drawn frame`).toBe(true);
     }
     const EPS = 0.6;
-    for (const t of lines) {
+    // a pair whose two boxes touch has no room for a line: the hook lists it as hidden, and the frame holds nothing of it
+    const hidden = lines.filter((t) => t.dataset['hidden'] === '1');
+    for (const t of hidden) expect(f.lineKeys.indexOf(t.dataset['pair']!), `the hidden line ${t.dataset['pair']} is in the drawn frame`).toBe(-1);
+    expect(hidden.length, 'premise: every line is hidden, so none was checked').toBeLessThan(lines.length);
+    for (const t of lines.filter((x) => x.dataset['hidden'] !== '1')) {
       // by dataset, not a selector: a kind box's id holds a NUL, which a CSS attribute selector turns into another character
       const li = f.lineKeys.indexOf(t.dataset['pair']!);
       expect(li, `the line ${t.dataset['pair']} is not in the drawn frame`).toBeGreaterThanOrEqual(0);
