@@ -479,7 +479,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.forcedColours = this.forced.matches;
     this.measure();
     if (typeof ResizeObserver === 'function') {
-      this.watcher = new ResizeObserver(() => this.measureSoon());
+      // the observer runs after layout and before paint: the canvas sized here is drawn in this frame, one sized a frame later is drawn stretched (U4)
+      this.watcher = new ResizeObserver(() => this.measure());
       this.watcher.observe(this.sceneEl().nativeElement);
     }
     if (!this.noMotion) {
@@ -503,6 +504,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   }
 
   private readonly measureFrame = oncePerFrame(() => this.measure());
+  /** The window's size at the last measure: a size change with the window the same is the page's own content moving (the help's fold). */
+  private windowAt = '';
 
   /** Read the scene's size at the next frame, however many times it is asked before then (the observer and the tab's window resize ask). */
   measureSoon(): void { this.measureFrame.ask(); }
@@ -520,15 +523,18 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   measure(): void {
     const el = this.sceneEl().nativeElement, width = el.clientWidth, height = el.clientHeight;
     const next = width >= MIN_SIDE && height >= MIN_SIDE ? { width, height } : UNMEASURED;
-    const now = this.size();
+    const now = this.size(), win = `${window.innerWidth}x${window.innerHeight}`, windowMoved = win !== this.windowAt;
+    this.windowAt = win;
     if (next.width === now.width && next.height === now.height) {
       // the size the tab expected when it opened a panel (`expectWidthChange`) is the size the layout gave: the canvas, last sized for the width
       // before the panel, is sized now, and drawn again (V1: the picture was stretched to the new element, and the pick disagreed with it)
       if (this.painter && (this.paintedSize.width !== now.width || this.paintedSize.height !== now.height)) { this.sizePainter(); this.kick(); }
       return;
     }
-    // a box the reader could see that the new size pushes out of the view (the help's fold of the scene to its minimum height): read before the size changes
-    const pushedOut = this.applied === null && this.drawn().boxes.some((b) => this.within(b, now) && !this.within(b, next));
+    // a box the reader could see that the new size pushes out of the view by the help's fold of the scene (the page's content grew above it: the window
+    // and the scene's width the same, its height less), read before the size changes; a window resize or a narrower scene keeps the reader's camera (F1)
+    const folded = !windowMoved && next.width === now.width && next.height < now.height;
+    const pushedOut = folded && this.applied === null && this.drawn().boxes.some((b) => this.within(b, now) && !this.within(b, next));
     this.size.set(next);
     this.sizePainter();
     this.dropHeld();
@@ -605,7 +611,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const b = this.drawn().boxes.find((x) => x.node.id === id);
     if (!b) return;
     const { width, height } = this.size(), inside = b.sx >= 0 && b.sx <= width && b.sy >= 0 && b.sy <= height;
-    if (inside && this.fadeOf(b) >= INVISIBLE_OPACITY) return;
+    if (inside && this.opOf(b) >= INVISIBLE_OPACITY) return;
     const c = this.cam(), { cx, cy } = screenCentre(c, this.size());
     this.animateTo({ ...c, px: c.px - (b.sx - cx), py: c.py - (b.sy - cy) }, FOCUS_MS);
   }

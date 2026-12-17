@@ -236,13 +236,13 @@ describe('the scene keeps up with its own size', () => {
     expect(observer.disconnected, 'the observer outlives the scene').toBe(1);
   });
 
-  it('a burst of size changes is measured once, at the next frame, and the boxes are framed again', () => {
+  it('a burst of size asks (the tab\'s window resize events) is measured once, at the next frame, and the boxes are framed again; the observer, which a browser calls once a frame, measures in its own frame (U4)', () => {
     const frames = stubFrames();
     undo.push(frames.undo);
     const { fixture, el } = mountScene();
     const before = JSON.stringify(camOf(el)), reads = size.reads;
     size.w = 900; size.h = 500;
-    for (let i = 0; i < BURST; i++) resized();
+    for (let i = 0; i < BURST; i++) (fixture.componentInstance as unknown as { measureSoon(): void }).measureSoon();
     expect(size.reads, 'the scene measured before the frame').toBe(reads);
     frames.flush();
     fixture.detectChanges();
