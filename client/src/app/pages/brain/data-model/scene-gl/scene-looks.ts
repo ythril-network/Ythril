@@ -9,7 +9,6 @@
  */
 import { BOX_PICK_OPACITY, SELECTED_LINE_PAD_PX } from '../../../../core/webgl2/screen-pick';
 import { ease } from '../../../../core/graph-cloud/camera';
-import type { SceneFrame } from './scene-frame';
 
 /** A hovered line: its rest width times this (round 3). */
 export const HOVER_WIDTH = 1.4;
@@ -97,8 +96,11 @@ export function pulseActive(now: number, since: number, stoppedAt: number, reduc
   return !reduced && Number.isFinite(since) && (!Number.isFinite(stoppedAt) || now - stoppedAt < PULSE_OUT_MS);
 }
 
-/** The rectangle a box's front face covers on the scene, CSS px, read from the frame's corners for box `b`. */
-export function frontRect(f: SceneFrame, b: number): { x: number; y: number; w: number; h: number } {
+/**
+ * The rectangle a box's front face covers on the scene, CSS px, read from the frame's corners for box `b`. It asks of the frame only its front
+ * corners, so this module names no type of scene-frame.ts, which imports it (an import each way is a cycle).
+ */
+export function frontRect(f: { readonly boxes: { readonly front: Float32Array } }, b: number): { x: number; y: number; w: number; h: number } {
   const c = f.boxes.front, o = b * 12;
   const xs = [c[o]!, c[o + 3]!, c[o + 6]!, c[o + 9]!], ys = [c[o + 1]!, c[o + 4]!, c[o + 7]!, c[o + 10]!];
   const x = Math.min(...xs), y = Math.min(...ys);
