@@ -43,6 +43,18 @@ describe('the line shaders write the pick\'s constants, exactly (G-3, a source c
   });
 });
 
+describe('the shader holds no literal that stands for LINE_EDGE_PX (lens I-3, a source check)', () => {
+  const PICK = '../../../../core/webgl2/screen-pick';
+  afterEach(() => { vi.doUnmock(PICK); vi.resetModules(); });
+
+  it('the quad is padded by two edge widths: with LINE_EDGE_PX changed, the pad in the source changes with it', async () => {
+    vi.resetModules();
+    vi.doMock(PICK, async () => ({ ...(await vi.importActual<object>(PICK)), LINE_EDGE_PX: 0.75 }));
+    const { LINE_VERTEX: vertex } = await import('./painter-shaders');
+    expect(vertex, 'the quad pad is a literal, not twice LINE_EDGE_PX').toMatch(/hw = drawn \* 0\.5 \+ 1\.5;/);
+  });
+});
+
 describe('the shader holds no literal that stands for MIN_DRAWN_LINE_PX (lens H-4, a source check)', () => {
   const PICK = '../../../../core/webgl2/screen-pick';
   afterEach(() => { vi.doUnmock(PICK); vi.resetModules(); });

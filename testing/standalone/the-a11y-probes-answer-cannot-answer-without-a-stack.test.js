@@ -363,14 +363,19 @@ describe('the deep scan scans the Graph tab with a record open (R33)', () => {
   describe('the unavailable scene measures the overlay\'s padding box and the longest item\'s words in the browser (R6-1, H-2)', () => {
     const BORDER = 1, RING = 3;
     const rect = (x, y, width, height) => ({ getBoundingClientRect: () => ({ x, y, width, height }) });
-    /** A fake document: the overlay's border box at (8, 8), 300 x 200, with a 1 px border; two items, the longer one's button at `buttonY`. */
-    const fakeDocument = ({ buttonY, words }) => {
+    const fits = { scrollHeight: 40, clientHeight: 40 };
+    /**
+     * A fake document: the overlay's border box at (8, 8), 300 x 200, with a 1 px border; two items, the longer one's button at `buttonY`. An item has a
+     * "+K more" cue when the page gives its shown words aria-hidden (a screen reader's copy follows them): `longWords` / `shortWords` are the words of
+     * an item that has the cue, null for an item with none.
+     */
+    const fakeDocument = ({ buttonY, words = fits, longWords = words, shortWords = null }) => {
       const ul = { ...rect(8, 8, 300, 200), clientTop: BORDER, clientLeft: BORDER, clientWidth: 300 - 2 * BORDER, clientHeight: 200 - 2 * BORDER };
-      const item = (text, y) => ({
+      const item = (text, y, cueWords) => ({
         textContent: text, ...rect(20, y, 100, 100), closest: () => ul, focus() {},
-        querySelector: (sel) => (sel === '.dl-words' ? words : null),
+        querySelector: (sel) => (sel === '.dl-words[aria-hidden="true"]' ? cueWords : sel === '.dl-words' ? (cueWords ?? fits) : null),
       });
-      const buttons = [item('Short 1 record', 20), item('Long-named type 9 records; 40 relationships', buttonY)];
+      const buttons = [item('Short 1 record', 20, shortWords), item('Long-named type 9 records; 40 relationships', buttonY, longWords)];
       return { activeElement: { blur() {} }, querySelectorAll: () => buttons };
     };
     const runIn = async (doc) => {
@@ -387,8 +392,6 @@ describe('the deep scan scans the Graph tab with a record open (R33)', () => {
         for (const [name, d] of [['document', had.document], ['requestAnimationFrame', had.raf]]) { if (d) Object.defineProperty(globalThis, name, d); else delete globalThis[name]; }
       }
     };
-    const fits = { scrollHeight: 40, clientHeight: 40 };
-
     it('a button 3 px inside the border box, so its ring is clipped by the 1 px border, fails at its top edge; 4 px inside passes (R6-1)', async () => {
       await assert.rejects(runIn(fakeDocument({ buttonY: 8 + RING, words: fits })), /top edge/, 'a ring clipped by the overlay\'s border passed: the check measured from the border box');
       await runIn(fakeDocument({ buttonY: 8 + BORDER + RING, words: fits }));
@@ -397,6 +400,20 @@ describe('the deep scan scans the Graph tab with a record open (R33)', () => {
     it('the longest item\'s words fail when they overflow, so the "+K more" is cut, naming the item; words that fit pass (H-2)', async () => {
       await assert.rejects(runIn(fakeDocument({ buttonY: 20, words: { scrollHeight: 60, clientHeight: 40 } })), /Long-named type[\s\S]*\+K more|\+K more[\s\S]*Long-named type/, 'words that overflow their clamp passed');
       await runIn(fakeDocument({ buttonY: 20, words: fits }));
+    });
+
+    it('the cue is measured on the item that has one, not on the longest text: a longest item with no "+K more" does not stand in for it (lens I-1)', async () => {
+      const overflow = { scrollHeight: 60, clientHeight: 40 };
+      // the longest item has 6 or fewer ends (no cue, its words fit); the short-named one has more (a cue, its words overflow): its "+K more" is cut
+      await assert.rejects(runIn(fakeDocument({ buttonY: 20, longWords: null, shortWords: overflow })), /Short 1 record[\s\S]*\+K more/, 'the cue of the item that has one was never measured');
+      await runIn(fakeDocument({ buttonY: 20, longWords: null, shortWords: fits }));
+    });
+
+    it('when no item has a cue the check says so in its output instead of passing silently (lens I-1)', async () => {
+      const said = [], write = process.stderr.write;
+      process.stderr.write = (chunk) => { said.push(String(chunk)); return true; };
+      try { await runIn(fakeDocument({ buttonY: 20, longWords: null })); } finally { process.stderr.write = write; }
+      assert.match(said.join(''), /no list item[\s\S]*\+K more/, `the check printed: ${JSON.stringify(said)}`);
     });
   });
 
