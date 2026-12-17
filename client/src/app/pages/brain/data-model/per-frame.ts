@@ -12,19 +12,6 @@
  * Each caller scheduling its own frame, and one of them forgetting to cancel it on destroy. A page with no `requestAnimationFrame` (nothing to wait
  * for) runs the work at once, so a call is never lost.
  */
-const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
-
-/**
- * Whether every move of the Data model's drawings should jump: the reader asks for reduced motion, or the page cannot animate or cannot tell (no
- * `matchMedia` or no `requestAnimationFrame`), which is then no motion rather than a move that never ends. The 3D scene and the phone view read it
- * (Q-1115), so the two never disagree on whether a line shoots; core/prefers-reduced-motion.ts answers only the reader's wish and animates where
- * it cannot ask, which a frame-driven drawing cannot do.
- */
-export function prefersNoMotion(): boolean {
-  const w = globalThis as { matchMedia?: (q: string) => { matches: boolean }; requestAnimationFrame?: unknown };
-  return typeof w.matchMedia !== 'function' || typeof w.requestAnimationFrame !== 'function' || w.matchMedia(REDUCED_MOTION).matches;
-}
-
 export interface PerFrame {
   /** Do the work at the next frame; a second ask before then changes nothing. */
   ask(): void;

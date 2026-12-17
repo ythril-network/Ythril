@@ -25,6 +25,11 @@ export class WebGl2UnavailableError extends Error {
   }
 }
 
+/** Device pixels per CSS pixel are capped here: a 3x screen draws at 2x, which looks the same on a cloud of soft dots and costs less than half. */
+export const MAX_PIXEL_RATIO = 2;
+/** The ratio a canvas is drawn at: `ratio` capped at {@link MAX_PIXEL_RATIO}, and 1 for one that is no positive number (an unknown one, 0 or NaN). */
+export const clampedPixelRatio = (ratio: number): number => (ratio > 0 ? Math.min(ratio, MAX_PIXEL_RATIO) : 1);
+
 export interface GlKit {
   /** A compiled shader of `type` (VERTEX_SHADER or FRAGMENT_SHADER); deleted by `release` unless a program took it. */
   shader(type: GLenum, source: string): WebGLShader;

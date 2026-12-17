@@ -1,41 +1,19 @@
 /**
- * The Data model scene painter's numbers (Q-1118): the box and line state bits, the looks every drawn width, opacity and band comes from, the
- * pulse and hover-fade clocks, and the numeric frame the scene writes, the painter draws and the pick reads.
+ * The Data model scene painter's numbers (Q-1118): the numeric frame the scene writes, the painter draws and the pick reads, with the looks
+ * (scene-looks.ts) re-exported beside it.
  *
- * What it prevents: the scene's main chunk carrying the GL painter. The scene writes frames and reads looks and states from these alone, and
- * answers its hook and snapshot from them; the painter (painter.ts, with its shaders) and the face atlas are one lazy chunk loaded when the scene
+ * What it prevents: the scene's main chunk carrying what only a painted scene runs. The scene reads looks and states from scene-looks.ts alone;
+ * this frame, its writer, the pick, the painter (painter.ts, with its shaders) and the face atlas are one lazy chunk loaded when the scene
  * starts (scene-gl-modules.ts), so the data-model-tab chunk stays under its budget (client/angular.json). painter.ts re-exports all of this, so
  * the painter's callers and specs keep one place to import from.
  */
-import { BOX_PICK_OPACITY, MIN_DRAWN_LINE_PX, SELECTED_LINE_PAD_PX, type PickQuads, type PickSegments } from '../../../../core/webgl2/screen-pick';
-import { ease } from '../../../../core/graph-cloud/camera';
+import { MIN_DRAWN_LINE_PX, type PickQuads, type PickSegments } from '../../../../core/webgl2/screen-pick';
 import type { FacePage, FaceSlot } from './face-texture';
 import type { ScenePickFrame } from './pick';
+import { LINE_LIT, LINE_SEL, MARK_JOINED_PX, MARK_SELF_PX, lineLayer, lineLook, type LineLook } from './scene-looks';
 
-// ---- the looks (mockup rounds 3-7 and the green-light)
+export * from './scene-looks';
 
-/** A hovered line: its rest width times this (round 3). */
-export const HOVER_WIDTH = 1.4;
-/** A line joined to the hovered box (round 5): this times rest width, never under the floor, at least this opacity, over a dark casing. */
-export const LIT_WIDTH = 1.25, LIT_MIN_PX = 1.6, LIT_MIN_OPACITY = 0.9, LIT_CASE_PX = 2, LIT_CASE_OPACITY = 0.85;
-/** Box hover (round 6): the hovered box's band and its joined boxes' band, CSS px; the rest fade to this share of their opacity over the time. */
-export const MARK_SELF_PX = 2, MARK_JOINED_PX = 1, HOVER_FADE = 0.82, HOVER_FADE_MS = 150;
-/** The pulse of the picked box's lines until the first routed result is drawn (round 7): period, depth, ease back. */
-export const PULSE_MS = 1000, PULSE_DEPTH = 0.3, PULSE_OUT_MS = 200;
-/** The selection's lines are drawn this much wider (green-light); the screen pick measures them at the same width. */
-export const SELECTED_PAD_PX = SELECTED_LINE_PAD_PX;
-
-/** Box states: the frame's `boxes.state` bits. */
-export const BOX_SEL = 1, BOX_END = 2, BOX_HIT = 4, BOX_HIT_CURRENT = 8, BOX_FOCUSED = 16, BOX_HOVER = 32, BOX_JOINED = 64, BOX_UNDECLARED = 128,
-  BOX_KIND = 256;
-/** Line states: the frame's `lines.state` bits. SEL: joined to the selected box, or the selected line. LIT: joined to the hovered box. */
-export const LINE_SEL = 1, LINE_HOVER = 2, LINE_LIT = 4, LINE_PULSE = 8;
-/**
- * The layer a line is drawn in: a resting line 0, the hovered line 1 over it, a line joined to the hovered box 2 over both. The painter draws the
- * layers in this order and the segments of one layer in the frame's order, and the pick answers the last one drawn where lines overlap (V2): one
- * rule, read by both.
- */
-export const lineLayer = (state: number): number => (state & LINE_HOVER ? 1 : state & LINE_LIT ? 2 : 0);
 /** A face writes depth, so a line behind it is hidden, where it is at least this opaque (its fill's alpha times its opacity); a fainter face is drawn under the lines. */
 export const DEPTH_ALPHA = 0.5;
 /** A box quad's part, as the scene writes it: a side face, the face plane with its atlas text, the front glass, the self-join ring. */
@@ -49,69 +27,6 @@ export const BOX_BANDS = {
   hover: { offset: 0, width: MARK_SELF_PX }, joined: { offset: 0, width: MARK_JOINED_PX }, end: { offset: 1, width: 2 },
   hit: { offset: 3, width: 1 }, hitCurrent: { offset: 3, width: 2 }, focus: { offset: 6, width: 2 },
 } as const;
-
-/** How a line is drawn now. */
-export interface LineLook { width: number; opacity: number; colour: 'rest' | 'accent' | 'hover' }
-/** How a box is drawn now: its opacity (the hover fade included) and its hover band, CSS px (0 for none). */
-export interface BoxLook { opacity: number; border: number }
-
-/**
- * The look of a line in `state` at rest width `restPx` and opacity `opacity`, the pulse at `pulse` (1 when none): written into `out`.
- * A hovered line: the hover colour, 1.4x. A line joined to the hovered box: the hover colour, 1.25x and at least 1.6 px, at least 0.9 opaque,
- * not pulsing. A line of the selection: the accent, 1 px wider. A line of the picked box pulses.
- */
-export function lineLook(state: number, restPx: number, opacity: number, pulse: number, out: LineLook): LineLook {
-  if (state & LINE_HOVER) { out.width = restPx * HOVER_WIDTH; out.opacity = opacity; out.colour = 'hover'; return out; }
-  if (state & LINE_LIT) { out.width = Math.max(restPx * LIT_WIDTH, LIT_MIN_PX); out.opacity = Math.max(opacity, LIT_MIN_OPACITY); out.colour = 'hover'; return out; }
-  const sel = (state & LINE_SEL) !== 0;
-  out.width = restPx + (sel ? SELECTED_PAD_PX : 0);
-  out.opacity = opacity * (state & LINE_PULSE ? pulse : 1);
-  out.colour = sel ? 'accent' : 'rest';
-  return out;
-}
-
-/**
- * The look of a box in `state` at rest opacity `opacity`, `fade` the share of the hover fade run (0 while no box is hovered): written into `out`.
- * The hovered box gets the 2 px band, a box joined to it 1 px; every other box fades toward 0.82 of its opacity, never below the pick floor if
- * it was drawn at rest.
- */
-export function boxLook(state: number, opacity: number, fade: number, out: BoxLook): BoxLook {
-  if (state & BOX_HOVER) { out.opacity = opacity; out.border = MARK_SELF_PX; return out; }
-  if (state & BOX_JOINED) { out.opacity = opacity; out.border = MARK_JOINED_PX; return out; }
-  out.border = 0;
-  const f = 1 - (1 - HOVER_FADE) * fade;
-  out.opacity = f < 1 && opacity >= BOX_PICK_OPACITY ? Math.max(opacity * f, BOX_PICK_OPACITY) : opacity;
-  return out;
-}
-
-/**
- * The share of their opacity the picked box's lines are drawn at, `now`: 1 with no pulse (`since` NaN) or under reduced motion; a sine between
- * 1 and 0.7 from `since`; after `stoppedAt` it eases back to 1 over 200 ms.
- */
-export function pulseShare(now: number, since: number, stoppedAt: number, reduced: boolean): number {
-  if (reduced || !Number.isFinite(since)) return 1;
-  const wave = (t: number): number => 1 - PULSE_DEPTH * (1 - Math.cos(2 * Math.PI * (t - since) / PULSE_MS)) / 2;
-  if (!Number.isFinite(stoppedAt)) return wave(now);
-  const u = (now - stoppedAt) / PULSE_OUT_MS;
-  if (u >= 1) return 1;
-  const from = wave(stoppedAt);
-  return from + (1 - from) * (1 - (1 - Math.max(u, 0)) ** 3);
-}
-
-/**
- * The hover fade's share of the other boxes' fade at `now` (0 to 1) for a hover that began at `since`: it runs over HOVER_FADE_MS, eased, and is
- * whole at once under reduced motion or with no start time. The one rule the painter draws by and the scene's snapshot reports by; a caller adds
- * only whether a box is hovered at all.
- */
-export function hoverFadeShare(now: number, since: number, reduced: boolean): number {
-  if (reduced || !Number.isFinite(since)) return 1;
-  return ease(Math.min(1, Math.max(0, (now - since) / HOVER_FADE_MS)));
-}
-
-/** Whether the picked box's lines pulse at `now`: from `since` until the first routed result stopped it at `stoppedAt`, and for the ease back after. */
-export function pulseActive(now: number, since: number, stoppedAt: number, reduced: boolean): boolean {
-  return !reduced && Number.isFinite(since) && (!Number.isFinite(stoppedAt) || now - stoppedAt < PULSE_OUT_MS);
-}
 
 // ---- the frame
 
@@ -177,6 +92,9 @@ export interface SceneFrame extends ScenePickFrame {
   /** The front glass's sheen (the look's light strength); `ThemeService.themeEpoch()`; the face atlas's pages. */
   sheen: number;
   themeEpoch: number;
+  /** The reader's settings as the scene read them for this frame: reduced motion (no pulse, no fade) and forced colours (system colours). */
+  reduced: boolean;
+  forcedColours: boolean;
   pages: readonly FacePage[];
   /** Empty every list; the arrays are kept for the next frame. */
   reset(): void;
@@ -208,7 +126,7 @@ export function createSceneFrame(): SceneFrame {
   const electrons: FrameDots = { count: 0, at: new Float32Array(START * 3), radius: new Float32Array(START) };
   const frame: SceneFrame = {
     quads, segments, boxes, lines, counts, electrons, boxIds: [], lineKeys: [],
-    dist: 1, depthFar: 1, now: 0, pulseSince: Number.NaN, pulseStoppedAt: Number.NaN, hoverSince: Number.NaN, sheen: 0, themeEpoch: 0, pages: [],
+    dist: 1, depthFar: 1, now: 0, pulseSince: Number.NaN, pulseStoppedAt: Number.NaN, hoverSince: Number.NaN, sheen: 0, themeEpoch: 0, reduced: false, forcedColours: false, pages: [],
     reset() {
       quads.count = 0; segments.count = 0; boxes.count = 0; lines.count = 0; counts.count = 0; electrons.count = 0;
       frame.boxIds.length = 0; frame.lineKeys.length = 0;

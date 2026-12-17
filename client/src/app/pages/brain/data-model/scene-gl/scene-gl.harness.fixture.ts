@@ -3,12 +3,9 @@
  * the scene mounted on the y-flows model with a held routing host, and the reader of what the scene draws.
  *
  * The reader is the scene's `snapshot()` (V8: a synchronous report of every drawn box and line with its states and the painter's own measures,
- * current every frame). Its shape below is the contract these specs hold the build to; the plan names the method and its contents (states sel,
- * end, hit, hit-current, focused, hover, visible; each box's front-face rectangle), and these specs add the drawn line look (width, opacity,
- * colour role) and a point on each line where it is drawn on top, so a spec can hover it.
- *
- * `linesNow` falls back to the CSS 3D page's own line elements while no snapshot exists, so a spec of a routing rule fails on the unchanged scene
- * for that rule (its lines move at once), not only for the missing reader.
+ * current every frame). Its shape below is the shape the scene's `snapshot()` answers (states sel, end, hit, hit-current, focused, hover,
+ * visible; each box's front-face rectangle, the drawn line look (width, opacity, colour role) and a point on each line where it is drawn on top,
+ * so a spec can hover it).
  */
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { readFileSync } from 'node:fs';
@@ -136,15 +133,11 @@ export function wheel(el: HTMLElement): void {
   sceneOf(el).dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 40, clientX: VIEW_W / 2, clientY: VIEW_H / 2 }));
 }
 
-/** The lines drawn now, by key: from the snapshot, else (the unchanged scene) from its line elements. */
-export function linesNow(fixture: ComponentFixture<Scene3dComponent>, el: HTMLElement): Map<string, { route: boolean; pts: string; motion: string | null; opacity: number }> {
+/** The lines drawn now, by key, from the snapshot. */
+export function linesNow(fixture: ComponentFixture<Scene3dComponent>, _el?: HTMLElement): Map<string, { route: boolean; pts: string; motion: string | null; opacity: number }> {
   const s = snap(fixture);
-  if (s) return new Map(s.lines.map((l) => [l.key, { route: l.route, pts: l.pts, motion: l.motion, opacity: l.opacity }] as const));
-  return new Map([...el.querySelectorAll<HTMLElement>('.trace[data-pair]:not(.self)')].map((t) => {
-    const seg = t.querySelector<HTMLElement>('.seg');
-    const op = Number(t.style.opacity || seg?.style.opacity || '1');
-    return [t.dataset['pair']!, { route: t.dataset['route'] === '1', pts: t.dataset['pts'] ?? '', motion: t.dataset['motion'] ?? null, opacity: op }] as const;
-  }));
+  if (!s) throw new Error('the scene has no snapshot');
+  return new Map(s.lines.map((l) => [l.key, { route: l.route, pts: l.pts, motion: l.motion, opacity: l.opacity }] as const));
 }
 
 /** The routed lines' points now, by key. */

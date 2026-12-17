@@ -13,6 +13,7 @@ import { BOX_W, LOOK } from './look-defaults';
 import { cloudOf } from './scene-geometry';
 import { kindId, type SceneNode } from './er-scene-model';
 import { longestPieceOf, selectionOfBox } from './selection';
+import { frontRect } from './scene-gl/scene-looks';
 import { VIEW, VIEW_H, VIEW_W, atOf, camOf, cardOf, cards, clickBox, clickLine, expectedScene, frameOf, hoverAt, mountScene, num, pointOf, stubMotion, stubSceneSize, traceOf, traces } from './scene-test-harness';
 import type { ComponentFixture } from '@angular/core/testing';
 import type { Scene3dComponent } from './scene-3d.component';
@@ -63,7 +64,8 @@ function expectRouted(fixture: ComponentFixture<Scene3dComponent>, el: HTMLEleme
       expect(Math.min(Math.abs(x1 - x0), Math.abs(y1 - y0)), `${k} has a slanted piece`).toBeLessThan(AXIS_SLACK);
     }
     for (const [p, id] of [[pts[0]!, t.dataset['a']!], [pts[pts.length - 1]!, t.dataset['b']!]] as const) {
-      const box = cardOf(el, id), dx = Math.abs(p[0] - num(box, 'sx')) - num(box, 'w') / 2, dy = Math.abs(p[1] - num(box, 'sy')) - num(box, 'h') / 2;
+      // the front face the painter draws, a half depth nearer than the box's middle plane (D3-5), not the middle plane's rectangle
+      const r = frontRect(f, f.boxIds.indexOf(id)), dx = Math.abs(p[0] - (r.x + r.w / 2)) - r.w / 2, dy = Math.abs(p[1] - (r.y + r.h / 2)) - r.h / 2;
       expect(Math.abs(Math.max(dx, dy)), `${k} does not end on the drawn box ${id}`).toBeLessThan(END_SLACK);
     }
   }

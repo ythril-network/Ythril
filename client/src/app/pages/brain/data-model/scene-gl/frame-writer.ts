@@ -139,10 +139,4 @@ export class FrameWriter {
 
 const NO_FILL = [0, 0, 0, 0] as const;
 
-/** The rectangle a box's front face covers on the scene, CSS px, read from the frame's corners for box `b`. */
-export function frontRect(f: SceneFrame, b: number): { x: number; y: number; w: number; h: number } {
-  const c = f.boxes.front, o = b * 12;
-  const xs = [c[o]!, c[o + 3]!, c[o + 6]!, c[o + 9]!], ys = [c[o + 1]!, c[o + 4]!, c[o + 7]!, c[o + 10]!];
-  const x = Math.min(...xs), y = Math.min(...ys);
-  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
-}
+export { frontRect } from './scene-looks';

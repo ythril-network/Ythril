@@ -20,7 +20,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { install2d, type Ctx2dRecord } from '../../../../core/graph-cloud/fake-2d.fixture';
 import { WebGl2UnavailableError } from '../../../../core/graph-cloud/renderer';
-import type { createFaceAtlas as CreateFaceAtlas, FaceContent, FaceEnv } from './face-texture';
+import { createFaceAtlas, type FaceContent, type FaceEnv } from './face-texture';
 
 const NAME = 'Phase';
 const content = (id = NAME, name = id): FaceContent => ({ id, name, count: '17', selfJoin: false, rows: ['title', 'status'], more: null, pencil: true, declared: true }) as FaceContent;
@@ -32,11 +32,7 @@ let fonts: EventTarget;
 let ctx: Ctx2dRecord;
 const undo: (() => void)[] = [];
 
-async function atlas(onStale: () => void = () => undefined) {
-  // imported per case through a computed name (vite resolves a literal one when it collects the file), so the file collects and each case fails
-  // while the module does not exist yet
-  const name = './face-texture';
-  const { createFaceAtlas } = (await import(/* @vite-ignore */ name)) as { createFaceAtlas: typeof CreateFaceAtlas };
+function atlas(onStale: () => void = () => undefined) {
   return createFaceAtlas(onStale);
 }
 
@@ -62,8 +58,8 @@ afterEach(() => {
 const resolutionListeners = (): ((e: unknown) => void)[] => [...mediaListeners].filter(([q]) => /resolution/.test(q)).flatMap(([, s]) => [...s]);
 
 describe('face-texture: drawn once per state (D3, V3)', () => {
-  it('a face asked twice under the same state is drawn once', async () => {
-    const a = await atlas();
+  it('a face asked twice under the same state is drawn once', () => {
+    const a = atlas();
     a.face(content(), ENV);
     a.face(content(), ENV);
     expect(ctx.drawsOf(NAME), 'the face was not drawn exactly once for one state').toBe(1);
@@ -78,8 +74,8 @@ describe('face-texture: each redraw trigger draws the face again (D3, V3)', () =
     ['the language', { language: 'de' }],
   ];
   for (const [what, change] of envChanges) {
-    it(`a change of ${what} draws the face again`, async () => {
-      const a = await atlas();
+    it(`a change of ${what} draws the face again`, () => {
+      const a = atlas();
       a.face(content(), ENV);
       a.face(content(), ENV);
       a.face(content(), { ...ENV, ...change } as FaceEnv);
@@ -123,10 +119,10 @@ describe('face-texture: each redraw trigger draws the face again (D3, V3)', () =
 });
 
 describe('face-texture: no 2D context, and names that are object keys (V3)', () => {
-  it('a browser that gives no 2D context raises WebGl2UnavailableError', async () => {
+  it('a browser that gives no 2D context raises WebGl2UnavailableError', () => {
     ctx.refuse = true;
     let thrown: unknown;
-    try { (await atlas()).face(content(), ENV); } catch (e) { thrown = e; }
+    try { atlas().face(content(), ENV); } catch (e) { thrown = e; }
     expect(thrown, 'no 2D context was not refused with WebGl2UnavailableError').toBeInstanceOf(WebGl2UnavailableError);
   });
 

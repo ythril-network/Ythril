@@ -16,7 +16,7 @@
  * held to a byte budget, and the face used longest ago is evicted first, but never one asked for in the current frame (its cell would show
  * the next face's text on its box): when every cell is held by such a face, `face` answers null and the box is drawn with its plain fill.
  */
-import { WebGl2UnavailableError } from '../../../../core/graph-cloud/renderer';
+import { WebGl2UnavailableError } from '../../../../core/webgl2/gl-kit';
 import { readFonts, readThemeColours, rgbaCss, systemColourOf, type Rgba } from '../../../../core/graph-cloud/kind-palette';
 import { ICONS } from '../../../../shared/ph-icon.component';
 import { BODY_PAD_TOP, BOX_W, HEAD_H, ROW_H, boxHeightOf } from '../look-defaults';
@@ -121,7 +121,7 @@ const SLOT_PAD = 2;
 /** A shelf takes a face whose height is at least this share of its own, so one short face does not spend a tall shelf. */
 const SHELF_FILL = 0.7;
 
-/** The card's measures (scene-3d.styles.ts: .head, .rows, .row, .pen, .selfj), CSS px. */
+/** The card's measures (the mockup's head, rows, row, pen and self-join chip), CSS px. */
 const PAD_LEFT = 14, PAD_RIGHT = FACE_PAD_RIGHT, GAP = 6, ROW_GAP = 4, RADIUS = 8;
 // the pencil's measures and the row at a y are shared with the scene's pointer (face-geometry.ts); re-exported so the atlas's callers keep one place
 export { PEN_RIGHT, PEN_SIZE, penRectOf, rowAtY };
@@ -131,7 +131,7 @@ const ICON_VIEWBOX = 256;
 const FONT_NAME = `600 ${NAME_FONT_PX}px`, FONT_COUNT = '12px', FONT_ROW = '11.5px', FONT_NOTE = 'italic 11.5px';
 const SHADOW_BLUR = 2, SHADOW_Y = 1;
 
-/** The colours a face takes that no theme token names (scene-3d.styles.ts :35, :39, :40, :52): named here, the only copy. */
+/** The colours a face takes that no theme token names (the mockup's): named here, the only copy. */
 const HEAD_TINT: Rgba = { r: 1, g: 1, b: 1, a: 0.06 };
 const TEXT_SHADOW: Rgba = { r: 0, g: 0, b: 0, a: 0.55 };
 const ENUM_FILL: Rgba = { r: 33 / 255, g: 38 / 255, b: 45 / 255, a: 0.7 };
@@ -145,7 +145,7 @@ const TOKENS = {
 type Role = keyof typeof TOKENS;
 type Palette = Record<Role, string> & { headTint: string; enumFill: string; shadow: string | null };
 
-/** Forced colours: the system colours of the tokens (kind-palette.ts `systemColourOf`), as scene-3d.styles.ts does under `forced-colors: active`. */
+/** Forced colours: the system colours of the tokens (kind-palette.ts `systemColourOf`), as the CSS `forced-colors: active` mapping does. */
 const FORCED: Palette = {
   primary: systemColourOf(TOKENS.primary), secondary: systemColourOf(TOKENS.secondary), muted: systemColourOf(TOKENS.muted), accent: systemColourOf(TOKENS.accent),
   warning: systemColourOf(TOKENS.warning), border: systemColourOf(TOKENS.border), overlay: systemColourOf(TOKENS.overlay),
@@ -222,7 +222,7 @@ function heightOf(content: FaceContent): number {
 
 /**
  * The face's drawing, at `k` device px per CSS px, into the rectangle at (x, y) of `ctx`'s canvas (scene-3d.component.ts's face template and
- * scene-3d.styles.ts's measures: head with name, self-join chip, count and pen; then the rows, or the note; then the more line).
+ * the card's measures: head with name, self-join chip, count and pen; then the rows, or the note; then the more line).
  */
 function drawFace(ctx: CanvasRenderingContext2D, c: FaceContent, env: FaceEnv, pal: Palette, fonts: { sans: string; mono: string }, k: number): void {
   const w = c.width ?? BOX_W, h = heightOf(c);
@@ -434,11 +434,18 @@ export function createFaceAtlas(onStale: () => void, options: FaceAtlasOptions =
     }
   }
 
+  /** What the content says, as text: made once per content object (the scene hands the same object until the words change), not per box per frame. */
+  const contentKeys = new WeakMap<FaceContent, string>();
+  function contentKey(c: FaceContent): string {
+    let k = contentKeys.get(c);
+    if (k === undefined) {
+      k = JSON.stringify([c.name, String(c.count), c.selfJoin || 0, c.rows, c.more, c.pencil, c.declared, c.note ?? null, c.kindColour ?? null, c.width ?? null, heightOf(c)]);
+      contentKeys.set(c, k);
+    }
+    return k;
+  }
   function keyOf(c: FaceContent, env: FaceEnv, scale: number): string {
-    return JSON.stringify([
-      c.name, String(c.count), c.selfJoin || 0, c.rows, c.more, c.pencil, c.declared, c.note ?? null, c.kindColour ?? null, c.width ?? null, heightOf(c),
-      env.language, scale, env.themeEpoch, env.forcedColours, env.canEdit, fontEpoch, ratioEpoch,
-    ]);
+    return `${contentKey(c)}|${env.language}|${scale}|${env.themeEpoch}|${env.forcedColours ? 1 : 0}|${env.canEdit ? 1 : 0}|${fontEpoch}|${ratioEpoch}`;
   }
 
   return {

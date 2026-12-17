@@ -38,7 +38,7 @@ export interface Rgba { readonly r: number; readonly g: number; readonly b: numb
 export type Colour4 = readonly [number, number, number, number];
 
 /**
- * The system colour each theme token takes under forced colours (scene-3d.styles.ts `forced-colors: active`), and where the page does not resolve
+ * The system colour each theme token takes under forced colours (the CSS `forced-colors: active` mapping), and where the page does not resolve
  * it. One table for the scene's painter and its face atlas.
  */
 const SYSTEM_COLOUR_OF: Readonly<Record<string, string>> = {

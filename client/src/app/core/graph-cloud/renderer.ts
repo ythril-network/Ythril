@@ -26,7 +26,7 @@ import { KIND_HEX, parseCssColour } from './kind-palette';
 import {
   LINE_ATTRIBUTES, LINE_FRAGMENT_SHADER, LINE_VERTEX_SHADER, POINT_ATTRIBUTES, POINT_FRAGMENT_SHADER, POINT_VERTEX_SHADER, UNIFORMS,
 } from './shaders';
-import { WebGl2UnavailableError, createGlKit, watchContextLost, type ContextLostSource } from '../webgl2/gl-kit';
+import { MAX_PIXEL_RATIO, WebGl2UnavailableError, clampedPixelRatio, createGlKit, watchContextLost, type ContextLostSource } from '../webgl2/gl-kit';
 
 /**
  * The type colours, by the type's index in the cloud: the Graph tab's palette. It repeats, because WebGL cannot read a CSS variable, the ten
@@ -51,10 +51,6 @@ export const HOT_EDGE_ALPHA = 0.3;
 export const DOT_BASE_SIZE = 6;
 export const DOT_SIZE_PER_ROOT_DEGREE = 4.2;
 export const DOT_DEGREE_CAP = 80;
-/** Device pixels per CSS pixel are capped here: a 3x screen draws at 2x, which looks the same on a cloud of soft dots and costs less than half. */
-export const MAX_PIXEL_RATIO = 2;
-/** The ratio a canvas is drawn at: `ratio` capped at {@link MAX_PIXEL_RATIO}, and 1 for one that is no positive number (an unknown one, 0 or NaN). */
-export const clampedPixelRatio = (ratio: number): number => (ratio > 0 ? Math.min(ratio, MAX_PIXEL_RATIO) : 1);
 
 const RGB = 3, RGBA = 4, ENDS = 2;
 const HALF = 0.5;
@@ -82,7 +78,7 @@ const ACCENT_RGB = rgbOf(ACCENT_COLOUR);
 const OTHER_RGB = rgbOf(OTHER_TYPE_COLOUR);
 
 /** Re-exported where the Graph tab and its specs have always found it; the kit raises it (core/webgl2/gl-kit.ts). */
-export { WebGl2UnavailableError };
+export { MAX_PIXEL_RATIO, WebGl2UnavailableError, clampedPixelRatio };
 
 /**
  * What the renderer needs of a canvas: its pixel size and a WebGL2 context. An `HTMLCanvasElement` is one. An `HTMLCanvasElement` also has the

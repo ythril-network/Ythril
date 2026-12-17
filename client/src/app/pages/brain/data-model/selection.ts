@@ -167,9 +167,12 @@ export function routesOfPlane(scene: SceneModel, plan: FocusPlan, routed: Routed
 /** A routed line as drawn: its points on the screen and in the volume, cut where it leaves its two drawn boxes; null when it never leaves them. */
 export interface DrawnRoute { readonly screen: readonly [number, number][]; readonly pts: readonly Vec3[]; readonly z: readonly number[] }
 
-/** The share of the way from `p` (inside the box's drawn rectangle) toward `q` where the segment leaves it: 0 when `p` is outside, null when `q` is inside too. */
+/**
+ * The share of the way from `p` (inside the box's drawn front face) toward `q` where the segment leaves it: 0 when `p` is outside, null when `q` is
+ * inside too. The face the painter draws, a half depth nearer than the middle plane, so a routed line ends on the edge the reader sees (D3-5).
+ */
 function leaves(p: { x: number; y: number }, q: { x: number; y: number }, box: DrawnBox): number | null {
-  const x0 = box.sx - box.w * HALF, x1 = box.sx + box.w * HALF, y0 = box.sy - box.h * HALF, y1 = box.sy + box.h * HALF;
+  const x0 = box.face.x - box.face.hw, x1 = box.face.x + box.face.hw, y0 = box.face.y - box.face.hh, y1 = box.face.y + box.face.hh;
   const inside = (x: number, y: number): boolean => x >= x0 && x <= x1 && y >= y0 && y <= y1;
   if (!inside(p.x, p.y)) return 0;
   if (inside(q.x, q.y)) return null;
