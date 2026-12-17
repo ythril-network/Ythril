@@ -269,6 +269,26 @@ describe('the data model bench rows measure what they name (Q-1118, drive 2)', (
     assert.deepEqual(px.nameLineRuns([piece(1, 300, 300, 340, 300)], hook), [null], 'a run on no line was named');
   });
 
+  it('R7-1: a lit line is drawn twice in the hover frame (its casing, then itself, one draw); the lit pieces are named the line, and a box hovered where it lies on top is wrong', () => {
+    // box B is hovered: its joined line X goes in the lit batch as a casing run and a lit run with the same ends (painter.ts, PASS_CASE then lit); Y likewise
+    const hook = [{ key: 'X', pts: [[0, 0], [50, 0], [50, 40]] }, { key: 'Y', pts: [[0, 60], [100, 60]] }];
+    const pieces = (draw) => [piece(draw, 0, 0, 50, 0), piece(draw, 50, 0, 50, 40)], y = (draw) => piece(draw, 0, 60, 100, 60);
+    const segments = [...pieces(1), y(1), ...pieces(1), y(1)];
+    const names = px.nameLineRuns(segments, hook);
+    assert.deepEqual(names.slice(3), ['X', 'X', 'Y'], `the lit pieces of a line drawn with its casing were left unnamed: ${names.join(', ')}`);
+    assert.deepEqual(names.slice(0, 3), [null, null, null], 'the casing pieces were named as the line, over its lit pieces');
+    // the hook answers B where X is on top: the pick is wrong, and the row counts it (it skipped the point before, with top unnamed)
+    const top = `p:${names[3]}`;
+    assert.equal(px.hoverJudge({ top, hovered: 'n:B' }).ok, false, 'a box hovered where the lit line is on top held');
+    assert.equal(px.hoverJudge({ top, hovered: 'p:X' }).ok, true);
+  });
+
+  it('R7-1: two runs of one draw that differ are still no one line\'s (the casing rule does not name an ambiguous pair)', () => {
+    const hook = [{ key: 'X|Z', pts: [[0, 0], [100, 0]] }];
+    const names = px.nameLineRuns([piece(1, 0, 0, 100, 0), piece(1, 0, 0, 50, 0), piece(1, 50, 0, 100, 0)], hook);
+    assert.deepEqual(names, [null, null, null], `an ambiguous pair was named: ${names.join(', ')}`);
+  });
+
   it('D2-5: the motion rows read the counts the scene writes while it moves: a missing count, or no box moving, fails', () => {
     assert.equal(typeof px.boxesMovingHold, 'function', 'the pixel rules export no boxesMovingHold');
     assert.equal(px.boxesMovingHold(null), false, 'no counts read held');
