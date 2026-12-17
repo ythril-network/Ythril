@@ -10,8 +10,7 @@
  * - under reduced motion the result is applied at once, with no idle wait and no crossfade;
  * - a pass that moves no line more than 1 CSS px is kept as data and not crossfaded.
  *
- * Read through the scene's `snapshot()` (V8; `linesNow` falls back to the unchanged scene's line elements, so the hold's cases fail there on
- * the hold itself: its lines move at once).
+ * Read through the scene's `snapshot()` (V8; `linesNow` reads it), so the hold's cases fail on the hold itself: the lines it draws move at once.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TestBed } from '@angular/core/testing';
