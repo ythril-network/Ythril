@@ -15,6 +15,8 @@ export const GL_KINDS: readonly GlKind[] = ['Buffer', 'Program', 'Shader', 'Vert
 const THIRD_ARG = 2;
 /** Where `drawArraysInstanced` and `drawElementsInstanced` take their instance count. */
 const FOURTH_ARG = 3;
+/** Where `drawElementsInstanced` takes its instance count (mode, count, type, offset, instance count). */
+const INSTANCE_COUNT_ARG = 4;
 /** Where `texImage2D` takes its source in the six-argument form (target, level, internal format, format, type, source). */
 const TEX_SOURCE_ARG = 5;
 
@@ -98,7 +100,7 @@ export class GlRecord {
       case 'texSubImage2D': { const t = this.texture ? this.textures.get(this.texture) : undefined; if (t) t.subUploads++; return undefined; }
       case 'drawArrays': this.draws.push({ mode: args[0] as number, count: args[THIRD_ARG] as number, vao: this.vao, instances: 1, program: this.program }); return undefined;
       case 'drawArraysInstanced': this.draws.push({ mode: args[0] as number, count: args[THIRD_ARG] as number, vao: this.vao, instances: args[FOURTH_ARG] as number, program: this.program }); return undefined;
-      case 'drawElementsInstanced': this.draws.push({ mode: args[0] as number, count: args[1] as number, vao: this.vao, instances: args[4] as number, program: this.program }); return undefined;
+      case 'drawElementsInstanced': this.draws.push({ mode: args[0] as number, count: args[1] as number, vao: this.vao, instances: args[INSTANCE_COUNT_ARG] as number, program: this.program }); return undefined;
       case 'viewport': this.viewports.push(args as number[]); return undefined;
       case 'getShaderParameter': case 'getProgramParameter': return this.compiles;
       case 'getShaderInfoLog': case 'getProgramInfoLog': return 'fake: does not compile';

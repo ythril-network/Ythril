@@ -20,6 +20,7 @@ import { WebGl2UnavailableError } from '../../../../core/webgl2/gl-kit';
 import { readFonts, readThemeColours, rgbaCss, systemColourOf, type Rgba } from '../../../../core/graph-cloud/kind-palette';
 import { ICONS } from '../../../../shared/ph-icon.component';
 import { BODY_PAD_TOP, BOX_W, HEAD_H, ROW_H, boxHeightOf } from '../look-defaults';
+import { HALF } from '../vec3';
 import { FACE_PAD_RIGHT, NAME_FONT_PX, PEN_RIGHT, PEN_SIZE, penRectOf, rowAtY } from './face-geometry';
 
 /** One property row: its name, and the type, required mark and enum chip the template shows beside it. A bare string is a name alone. */
@@ -130,6 +131,10 @@ const ROW_TEXT_Y = 11, TYPE_SHARE = 0.4;
 const ICON_VIEWBOX = 256;
 const FONT_NAME = `600 ${NAME_FONT_PX}px`, FONT_COUNT = '12px', FONT_ROW = '11.5px', FONT_NOTE = 'italic 11.5px';
 const SHADOW_BLUR = 2, SHADOW_Y = 1;
+/** A one px stroke is drawn this far in from the rectangle's edge, on a pixel's middle, so it is sharp; a middle-baseline text sits this far low to look centred. */
+const HAIRLINE_INSET = 0.5, BASELINE_NUDGE = 0.5;
+/** An enum chip's top, below the row's top (CSS px). */
+const ENUM_CHIP_TOP = 1.5;
 
 /** The colours a face takes that no theme token names (the mockup's): named here, the only copy. */
 const HEAD_TINT: Rgba = { r: 1, g: 1, b: 1, a: 0.06 };
@@ -238,12 +243,12 @@ function drawFace(ctx: CanvasRenderingContext2D, c: FaceContent, env: FaceEnv, p
     ctx.shadowBlur = SHADOW_BLUR * k;
   }
   let right = w - PAD_RIGHT;
-  const mid = HEAD_H / 2;
+  const mid = HEAD_H * HALF;
   if (c.pencil && env.canEdit) {
     ctx.save();
     ctx.shadowColor = 'transparent';
     const pen = penRectOf(w);
-    roundRect(ctx, pen.x + 0.5, pen.y + 0.5, pen.w - 1, pen.h - 1, PEN_RADIUS);
+    roundRect(ctx, pen.x + HAIRLINE_INSET, pen.y + HAIRLINE_INSET, pen.w - 1, pen.h - 1, PEN_RADIUS);
     ctx.fillStyle = pal.overlay;
     ctx.fill();
     ctx.strokeStyle = pal.border;
@@ -251,7 +256,7 @@ function drawFace(ctx: CanvasRenderingContext2D, c: FaceContent, env: FaceEnv, p
     ctx.stroke();
     // drawn now from the icon's own path (V3: no wait for an icon to load)
     if (typeof Path2D === 'function') {
-      ctx.translate(pen.x + pen.w / 2 - PEN_ICON / 2, mid - PEN_ICON / 2);
+      ctx.translate(pen.x + pen.w * HALF - PEN_ICON * HALF, mid - PEN_ICON * HALF);
       ctx.scale(PEN_ICON / ICON_VIEWBOX, PEN_ICON / ICON_VIEWBOX);
       ctx.fillStyle = pal.secondary;
       for (const d of pencilPath(c.declared ? 'pencil-simple' : 'plus')) ctx.fill(new Path2D(d));
@@ -264,7 +269,7 @@ function drawFace(ctx: CanvasRenderingContext2D, c: FaceContent, env: FaceEnv, p
   ctx.fillStyle = pal.secondary;
   const count = String(c.count);
   const cw = ctx.measureText(count).width;
-  ctx.fillText(count, right - cw, mid + 0.5);
+  ctx.fillText(count, right - cw, mid + BASELINE_NUDGE);
   right -= cw + GAP;
   if (c.selfJoin) {
     ctx.font = `${FONT_ROW} ${fonts.mono}`;
@@ -272,17 +277,17 @@ function drawFace(ctx: CanvasRenderingContext2D, c: FaceContent, env: FaceEnv, p
     const sw = ctx.measureText(s).width + 2 * CHIP_PAD;
     ctx.save();
     ctx.shadowColor = 'transparent';
-    roundRect(ctx, right - sw + 0.5, (HEAD_H - CHIP_H) / 2 + 0.5, sw - 1, CHIP_H, CHIP_RADIUS);
+    roundRect(ctx, right - sw + HAIRLINE_INSET, (HEAD_H - CHIP_H) * HALF + HAIRLINE_INSET, sw - 1, CHIP_H, CHIP_RADIUS);
     ctx.strokeStyle = pal.border;
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.restore();
-    ctx.fillText(s, right - sw + CHIP_PAD, mid + 0.5);
+    ctx.fillText(s, right - sw + CHIP_PAD, mid + BASELINE_NUDGE);
     right -= sw + GAP;
   }
   ctx.font = `${FONT_NAME} ${fonts.sans}`;
   ctx.fillStyle = c.kindColour && !env.forcedColours ? rgbaCss(c.kindColour) : pal.primary;
-  ctx.fillText(fitText(ctx, c.name, right - PAD_LEFT), PAD_LEFT, mid + 0.5);
+  ctx.fillText(fitText(ctx, c.name, right - PAD_LEFT), PAD_LEFT, mid + BASELINE_NUDGE);
 
   const x0 = PAD_LEFT, x1 = w - PAD_RIGHT;
   let y = HEAD_H + BODY_PAD_TOP;
@@ -307,7 +312,7 @@ function drawFace(ctx: CanvasRenderingContext2D, c: FaceContent, env: FaceEnv, p
       const sw = ctx.measureText(r.enumMark).width + 2 * CHIP_PAD + 2;
       ctx.save();
       ctx.shadowColor = 'transparent';
-      roundRect(ctx, rx - sw + 0.5, y + 1.5, sw - 1, ENUM_H, CHIP_RADIUS);
+      roundRect(ctx, rx - sw + HAIRLINE_INSET, y + ENUM_CHIP_TOP, sw - 1, ENUM_H, CHIP_RADIUS);
       ctx.fillStyle = pal.enumFill;
       ctx.fill();
       ctx.strokeStyle = pal.border;

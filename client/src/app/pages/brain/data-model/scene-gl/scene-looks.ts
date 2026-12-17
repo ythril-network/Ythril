@@ -16,8 +16,8 @@ export const HOVER_WIDTH = 1.4;
 export const LIT_WIDTH = 1.25, LIT_MIN_PX = 1.6, LIT_MIN_OPACITY = 0.9, LIT_CASE_PX = 2, LIT_CASE_OPACITY = 0.85;
 /** Box hover (round 6): the hovered box's band and its joined boxes' band, CSS px; the rest fade to this share of their opacity over the time. */
 export const MARK_SELF_PX = 2, MARK_JOINED_PX = 1, HOVER_FADE = 0.82, HOVER_FADE_MS = 150;
-/** The pulse of the picked box's lines until the first routed result is drawn (round 7): period, depth, ease back. */
-export const PULSE_MS = 1000, PULSE_DEPTH = 0.3, PULSE_OUT_MS = 200;
+/** The pulse of the picked box's lines until the first routed result is drawn (round 7): period, depth, ease back (over PULSE_OUT_MS, as an ease-out of this power). */
+export const PULSE_MS = 1000, PULSE_DEPTH = 0.3, PULSE_OUT_MS = 200, PULSE_OUT_POWER = 3;
 /** The selection's lines are drawn this much wider (green-light); the screen pick measures them at the same width. */
 export const SELECTED_PAD_PX = SELECTED_LINE_PAD_PX;
 
@@ -31,7 +31,9 @@ export const LINE_SEL = 1, LINE_HOVER = 2, LINE_LIT = 4, LINE_PULSE = 8;
  * layers in this order and the segments of one layer in the frame's order, and the pick answers the last one drawn where lines overlap (V2): one
  * rule, read by both.
  */
-export const lineLayer = (state: number): number => (state & LINE_HOVER ? 1 : state & LINE_LIT ? 2 : 0);
+export const lineLayer = (state: number): number => (state & LINE_HOVER ? LAYER_HOVER : state & LINE_LIT ? LAYER_LIT : LAYER_REST);
+/** The layers of {@link lineLayer}, in drawing order. */
+export const LAYER_REST = 0, LAYER_HOVER = 1, LAYER_LIT = 2;
 
 /** How a line is drawn now. */
 export interface LineLook { width: number; opacity: number; colour: 'rest' | 'accent' | 'hover' }
@@ -78,7 +80,7 @@ export function pulseShare(now: number, since: number, stoppedAt: number, reduce
   const u = (now - stoppedAt) / PULSE_OUT_MS;
   if (u >= 1) return 1;
   const from = wave(stoppedAt);
-  return from + (1 - from) * (1 - (1 - Math.max(u, 0)) ** 3);
+  return from + (1 - from) * (1 - (1 - Math.max(u, 0)) ** PULSE_OUT_POWER);
 }
 
 /**

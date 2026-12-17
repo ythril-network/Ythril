@@ -19,6 +19,10 @@ import { yflowsErModel } from '../er-model.fixture';
 import { LOOK } from '../look-defaults';
 import { heldRouteSteps, routeStepsProvider } from '../route-steps-harness';
 import { stubMotion, stubSceneSize, VIEW_H, VIEW_W } from '../scene-test-harness';
+import { HALF } from '../vec3';
+
+/** How far the harness's wheel turns the camera: a notch (CSS px of wheel delta) that moves it. */
+const WHEEL_DELTA_Y = 40;
 
 export const EN = JSON.parse(readFileSync(`${process.cwd()}/public/assets/i18n/en.json`, 'utf8')) as Record<string, string>;
 export const words = (lang: string): Record<string, string> =>
@@ -130,7 +134,7 @@ export function pointerLeave(el: HTMLElement): void {
 }
 /** The wheel turns once over the scene: the camera moves. */
 export function wheel(el: HTMLElement): void {
-  sceneOf(el).dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 40, clientX: VIEW_W / 2, clientY: VIEW_H / 2 }));
+  sceneOf(el).dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: WHEEL_DELTA_Y, clientX: VIEW_W * HALF, clientY: VIEW_H * HALF }));
 }
 
 /** The lines drawn now, by key, from the snapshot. */

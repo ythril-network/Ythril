@@ -6,6 +6,7 @@
  * painter as a lazy chunk (scene-gl-modules.ts) and re-exports these.
  */
 import { BODY_PAD_TOP, BOX_W, HEAD_H, ROW_H } from '../look-defaults';
+import { HALF } from '../vec3';
 
 /** The size a box's name is written at on its face, CSS px at the face's own scale: the hook reports a name's height on the screen from it. */
 export const NAME_FONT_PX = 13;
@@ -15,6 +16,6 @@ export const FACE_PAD_RIGHT = 12;
 export const PEN_SIZE = 20, PEN_RIGHT = FACE_PAD_RIGHT;
 /** The pencil's rectangle on a face of `width`, in the face's own px: where the atlas draws it and where the scene's pointer reads it. */
 export const penRectOf = (width: number = BOX_W): { x: number; y: number; w: number; h: number } =>
-  ({ x: width - PEN_RIGHT - PEN_SIZE, y: (HEAD_H - PEN_SIZE) / 2, w: PEN_SIZE, h: PEN_SIZE });
+  ({ x: width - PEN_RIGHT - PEN_SIZE, y: (HEAD_H - PEN_SIZE) * HALF, w: PEN_SIZE, h: PEN_SIZE });
 /** The row a face's own y is on (0 first; under 0 above the first row, and past the last row's count where there is none): rows start where the atlas puts the first. */
 export const rowAtY = (y: number): number => Math.floor((y - HEAD_H - BODY_PAD_TOP) / ROW_H);

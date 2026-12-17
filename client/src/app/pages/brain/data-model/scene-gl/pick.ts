@@ -23,12 +23,15 @@ export interface ScenePickFrame {
   readonly lineKeys: readonly string[];
 }
 
+/** The lines a pick keeps in its ties unless the caller says: the winner and the lines tied with it. */
+const DEFAULT_MAX_TIES = 16;
+
 /** The pick of one scene: it keeps its out-buffer, so a pointer move makes no buffer. */
 export class ScenePick {
   private readonly out: PickOut;
   private frame: ScenePickFrame | null = null;
 
-  constructor(maxTies = 16) {
+  constructor(maxTies = DEFAULT_MAX_TIES) {
     this.out = createPickOut(maxTies);
   }
 

@@ -10,6 +10,8 @@
 /** The width a character takes at a 10 px font. */
 export const ADVANCE_PX = 6;
 const DEFAULT_FONT_PX = 10;
+/** What a measured text reports of its font size above and below the baseline, and the bytes of one pixel of an image the fake hands out (r, g, b, a). */
+const ASCENT_SHARE = 0.8, DESCENT_SHARE = 0.2, PIXEL_BYTES = 4;
 
 /** One call on a 2D context: its name, its arguments, and the state it ran under. */
 export interface Ctx2dCall { name: string; args: unknown[]; font: string; fillStyle: unknown; strokeStyle: unknown; canvas: unknown }
@@ -48,11 +50,11 @@ export function fake2d(rec: Ctx2dRecord, canvas: unknown): CanvasRenderingContex
         rec.calls.push({ name, args, font: String(state['font']), fillStyle: state['fillStyle'], strokeStyle: state['strokeStyle'], canvas });
         if (name === 'measureText') {
           const w = String(args[0]).length * ADVANCE_PX * fontPx(String(state['font'])) / DEFAULT_FONT_PX;
-          return { width: w, actualBoundingBoxAscent: fontPx(String(state['font'])) * 0.8, actualBoundingBoxDescent: fontPx(String(state['font'])) * 0.2 };
+          return { width: w, actualBoundingBoxAscent: fontPx(String(state['font'])) * ASCENT_SHARE, actualBoundingBoxDescent: fontPx(String(state['font'])) * DESCENT_SHARE };
         }
         if (name === 'save') stack.push({ ...state });
         if (name === 'restore') Object.assign(state, stack.pop() ?? {});
-        if (name === 'getImageData' || name === 'createImageData') return { data: new Uint8ClampedArray(4), width: 1, height: 1 };
+        if (name === 'getImageData' || name === 'createImageData') return { data: new Uint8ClampedArray(PIXEL_BYTES), width: 1, height: 1 };
         return undefined;
       };
     },

@@ -25,15 +25,24 @@
  *   painter asks the browser for neither.
  */
 import { clampedPixelRatio, createGlKit, loseContext, watchContextLost, WebGl2UnavailableError } from '../../../../core/webgl2/gl-kit';
+import { ALPHA, BLUE, DEPTH_AT, GREEN, QUAD_CORNERS, QUAD_FLOATS, RED, RGBA_FLOATS, RGB_FLOATS, SEGMENT_FLOATS, SHAPE_FLOATS, SHAPE_HEIGHT, SHAPE_RADIUS, SHAPE_WIDTH, UV_FLOATS, XYZ_FLOATS } from '../../../../core/webgl2/frame-sizes';
 import { BOX_PICK_OPACITY } from '../../../../core/webgl2/screen-pick';
+import { RECORD_KINDS } from '../../../../core/graph-cloud/record-kinds';
 import { KIND_TOKEN_NAME, readFonts, readThemeColours, readTokenColours, systemColourOf, type Colour4 } from '../../../../core/graph-cloud/kind-palette';
+import { HALF } from '../vec3';
 import type { FacePage } from './face-texture';
 import {
+  CI_AT, CI_COLOUR, CI_DIGITS, CI_OPACITY, CI_SCALE, CI_VALUE, CORNER_FLOATS, COUNT_LAYOUT, DI_AT, DI_OPACITY, DI_RADIUS, DOT_LAYOUT, LI_ALPHA, LI_COLOUR, LI_ENDS, LI_PAD, LI_WIDTH,
+  LINE_LAYOUT, QI_BORDER, QI_BORDER_ALPHA, QI_BORDER_PX, QI_CORNERS, QI_DASHED, QI_FILL, QI_HEIGHT, QI_MODE, QI_OPACITY, QI_PAGE, QI_RADIUS, QI_RING, QI_SHEEN, QI_SOLID, QI_UV,
+  QI_WIDTH, QUAD_LAYOUT, type InstanceLayout,
+} from './instance-layout';
+import {
   BOX_BANDS, BOX_END, BOX_FOCUSED, BOX_HIT, BOX_HIT_CURRENT, BOX_HOVER, BOX_JOINED, BOX_KIND, BOX_SEL, BOX_UNDECLARED, FACE_FRONT, FACE_PLANE, FACE_SELF,
-  LINE_HOVER, LINE_LIT, LIT_CASE_OPACITY, LIT_CASE_PX, START, boxLook, growF32, hoverFadeShare, lineLayer, lineLook, pulseActive, pulseShare, type BoxLook, type LineLook, type SceneFrame,
+  LAYER_LIT, LINE_HOVER, LINE_LIT, LIT_CASE_OPACITY, LIT_CASE_PX, START, boxLook, growF32, hoverFadeShare, lineLayer, lineLook, pulseActive, pulseShare,
+  type BoxLook, type LineLook, type SceneFrame,
 } from './scene-frame';
 import {
-  COUNT_ATTR, COUNT_FRAGMENT, COUNT_VERTEX, DOT_ATTR, DOT_FRAGMENT, DOT_VERTEX, LINE_ATTR, LINE_FRAGMENT, LINE_VERTEX, MAX_FACE_PAGES,
+  COUNT_FRAGMENT, COUNT_VERTEX, DOT_FRAGMENT, DOT_VERTEX, LINE_FRAGMENT, LINE_VERTEX, MAX_FACE_PAGES,
   QUAD_ATTR, QUAD_FLAT, QUAD_FRAGMENT, QUAD_FRONT, QUAD_PLANE, QUAD_RING, QUAD_VERTEX,
 } from './painter-shaders';
 
@@ -50,10 +59,12 @@ const COUNT_PLATE_OPACITY = 0.8;
 
 interface Colours { accent: Colour4; hover: Colour4; warning: Colour4; text: Colour4; muted: Colour4; bg: Colour4; kinds: Colour4[] }
 
+/** The kinds that have a token, by their index in `RECORD_KINDS` (the box's and the line's `kind`; the entity has none). */
+const FACT_KIND = RECORD_KINDS.indexOf('fact'), CHRONO_KIND = RECORD_KINDS.indexOf('chrono'), FILE_KIND = RECORD_KINDS.indexOf('file');
 /** The theme tokens by role; the system colour each takes under forced colours or when the page does not resolve it is kind-palette.ts's `systemColourOf`. */
 const ROLES: readonly (readonly [role: string, token: string])[] = [
   ['accent', '--accent'], ['hover', '--graph-edge-hover'], ['warning', '--warning'], ['text', '--text-secondary'], ['muted', '--text-muted'],
-  ['bg', '--bg-primary'], ['facts', KIND_TOKEN_NAME[1]!], ['chrono', KIND_TOKEN_NAME[2]!], ['files', KIND_TOKEN_NAME[3]!],
+  ['bg', '--bg-primary'], ['facts', KIND_TOKEN_NAME[FACT_KIND]!], ['chrono', KIND_TOKEN_NAME[CHRONO_KIND]!], ['files', KIND_TOKEN_NAME[FILE_KIND]!],
 ];
 /** What a colour is when neither the token nor the system colour resolves (a page with no styles): light text on a dark ground. */
 const UNRESOLVED_TEXT: Colour4 = [0.6, 0.6, 0.6, 1], UNRESOLVED_GROUND: Colour4 = [0, 0, 0, 1];
@@ -85,19 +96,22 @@ export interface ScenePainter {
 }
 
 const CONTEXT_OPTIONS: WebGLContextAttributes = Object.freeze({ antialias: true, premultipliedAlpha: false, alpha: false, powerPreference: 'high-performance' });
-const QUAD_CORNERS = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
+const UNIT_CORNERS = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
 const RIBBON_CORNERS = new Float32Array([0, -1, 1, -1, 0, 1, 1, 1]);
-/** Floats per instance of each batch, and each attribute's location and size, in the order they lie in an instance. */
-const QUAD_LAYOUT: readonly (readonly [number, number])[] = [
-  [QUAD_ATTR.c0, 3], [QUAD_ATTR.c1, 3], [QUAD_ATTR.c2, 3], [QUAD_ATTR.c3, 3], [QUAD_ATTR.fill, 4], [QUAD_ATTR.border, 4], [QUAD_ATTR.look, 4],
-  [QUAD_ATTR.shape, 4], [QUAD_ATTR.uv, 4], [QUAD_ATTR.ring, 2], [QUAD_ATTR.solid, 1],
-];
-const LINE_LAYOUT: readonly (readonly [number, number])[] = [[LINE_ATTR.a, 3], [LINE_ATTR.b, 3], [LINE_ATTR.colour, 4], [LINE_ATTR.width, 2]];
-const COUNT_LAYOUT: readonly (readonly [number, number])[] = [[COUNT_ATTR.at, 3], [COUNT_ATTR.value, 4], [COUNT_ATTR.colour, 3]];
-const DOT_LAYOUT: readonly (readonly [number, number])[] = [[DOT_ATTR.at, 3], [DOT_ATTR.size, 2]];
-/** The digit strip: the count font (11 px mono), the cell height, the scale it is drawn at, and the most digits drawn. */
-const COUNT_FONT_PX = 11, COUNT_CELL_H = 15, DIGIT_SCALE = 3, MAX_DIGITS = 9;
+/** The digit strip: the count font (11 px mono), the cell height, the scale it is drawn at, the most digits drawn, and the digits 0-9 it holds with the gap kept either side of each. */
+const COUNT_FONT_PX = 11, COUNT_CELL_H = 15, DIGIT_SCALE = 3, MAX_DIGITS = 9, DIGIT_CELLS = 10, DIGIT_GAP_PX = 2;
 const DIGITS_UNIT = MAX_FACE_PAGES;
+/** A float's bytes, for the strides and offsets of the instance attributes. */
+const FLOAT_BYTES = Float32Array.BYTES_PER_ELEMENT;
+/**
+ * The line passes of a frame, in drawing order: the resting lines (pass 0, the layer of the same number), the hovered line (pass 1, its layer), the
+ * casing of every lit line, then the lit lines; the casing and the lit lines are both the lit layer.
+ */
+const PASS_REST = 0, PASS_CASE = 2, PASS_LIT = 3, LINE_PASSES = 4;
+/** The casing of a lit line reaches this far beyond it on both sides, so its pad is twice {@link LIT_CASE_PX}. */
+const CASE_SIDES = 2;
+/** The floor of the distance and the far depth the shaders divide by, so a degenerate frame draws nothing rather than a division by zero. */
+const DEGENERATE_SPAN = 1e-3;
 
 interface Batch { readonly vao: WebGLVertexArrayObject; readonly buffer: WebGLBuffer; readonly floats: number; data: Float32Array; count: number; bytes: number }
 
@@ -107,17 +121,17 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
   if (!gl) throw new WebGl2UnavailableError('no-context', 'the canvas gave no webgl2 context');
   const kit = createGlKit(gl);
 
-  const batch = (layout: readonly (readonly [number, number])[], corners: Float32Array): Batch => {
+  const batch = (layout: InstanceLayout, corners: Float32Array): Batch => {
     const floats = layout.reduce((s, [, n]) => s + n, 0);
     const vao = kit.vertexArray();
-    kit.buffer(QUAD_ATTR.corner, corners, 2);
+    kit.buffer(QUAD_ATTR.corner, corners, CORNER_FLOATS);
     const data = new Float32Array(START * floats);
     const first = layout[0]!;
     const buffer = kit.buffer(first[0], data, first[1], 1);
     let off = 0;
     for (const [loc, n] of layout) {
       gl.enableVertexAttribArray(loc);
-      gl.vertexAttribPointer(loc, n, gl.FLOAT, false, floats * 4, off * 4);
+      gl.vertexAttribPointer(loc, n, gl.FLOAT, false, floats * FLOAT_BYTES, off * FLOAT_BYTES);
       gl.vertexAttribDivisor(loc, 1);
       off += n;
     }
@@ -129,8 +143,8 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
     const countProgram = kit.program(COUNT_VERTEX, COUNT_FRAGMENT), dotProgram = kit.program(DOT_VERTEX, DOT_FRAGMENT);
     return {
       quadProgram, lineProgram, countProgram, dotProgram,
-      quads: batch(QUAD_LAYOUT, QUAD_CORNERS), rest: batch(LINE_LAYOUT, RIBBON_CORNERS), lit: batch(LINE_LAYOUT, RIBBON_CORNERS),
-      restCounts: batch(COUNT_LAYOUT, QUAD_CORNERS), litCounts: batch(COUNT_LAYOUT, QUAD_CORNERS), dots: batch(DOT_LAYOUT, QUAD_CORNERS),
+      quads: batch(QUAD_LAYOUT, UNIT_CORNERS), rest: batch(LINE_LAYOUT, RIBBON_CORNERS), lit: batch(LINE_LAYOUT, RIBBON_CORNERS),
+      restCounts: batch(COUNT_LAYOUT, UNIT_CORNERS), litCounts: batch(COUNT_LAYOUT, UNIT_CORNERS), dots: batch(DOT_LAYOUT, UNIT_CORNERS),
     };
   };
   let built: ReturnType<typeof build>;
@@ -138,7 +152,7 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
   const { quadProgram, lineProgram, countProgram, dotProgram, quads: Q, rest: L, lit: L2, restCounts: C, litCounts: C2, dots: D } = built;
   const uniform = (p: WebGLProgram, name: string): WebGLUniformLocation | null => gl.getUniformLocation(p, name);
   const U = {
-    quad: { view: uniform(quadProgram, 'uView'), dist: uniform(quadProgram, 'uDist'), depth: uniform(quadProgram, 'uDepthScale'), depthPass: uniform(quadProgram, 'uDepthPass'), pages: [0, 1, 2, 3].map((p) => uniform(quadProgram, `uPage${p}`)) },
+    quad: { view: uniform(quadProgram, 'uView'), dist: uniform(quadProgram, 'uDist'), depth: uniform(quadProgram, 'uDepthScale'), depthPass: uniform(quadProgram, 'uDepthPass'), pages: Array.from({ length: MAX_FACE_PAGES }, (_, p) => uniform(quadProgram, `uPage${p}`)) },
     line: { view: uniform(lineProgram, 'uView'), dist: uniform(lineProgram, 'uDist'), depth: uniform(lineProgram, 'uDepthScale') },
     count: { view: uniform(countProgram, 'uView'), dist: uniform(countProgram, 'uDist'), depth: uniform(countProgram, 'uDepthScale'), cell: uniform(countProgram, 'uCell'), digits: uniform(countProgram, 'uDigits'), digU: uniform(countProgram, 'uDigU'), plate: uniform(countProgram, 'uPlate') },
     dot: { view: uniform(dotProgram, 'uView'), dist: uniform(dotProgram, 'uDist'), depth: uniform(dotProgram, 'uDepthScale'), accent: uniform(dotProgram, 'uAccent') },
@@ -205,10 +219,10 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
     const mono = readFonts().mono;
     ctx.font = `${COUNT_FONT_PX}px ${mono}`;
     const cellW = Math.ceil((ctx.measureText('0').width || COUNT_FONT_PX * 0.6) * 100) / 100;
-    strip.width = Math.ceil((cellW + 2) * DIGIT_SCALE * 10); strip.height = Math.ceil(COUNT_CELL_H * DIGIT_SCALE);
-    const cellPx = strip.width / 10;
+    strip.width = Math.ceil((cellW + DIGIT_GAP_PX) * DIGIT_SCALE * DIGIT_CELLS); strip.height = Math.ceil(COUNT_CELL_H * DIGIT_SCALE);
+    const cellPx = strip.width / DIGIT_CELLS;
     ctx.font = `${COUNT_FONT_PX * DIGIT_SCALE}px ${mono}`; ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle';
-    for (let d = 0; d < 10; d++) ctx.fillText(String(d), d * cellPx + DIGIT_SCALE, strip.height / 2 + 0.5 * DIGIT_SCALE);
+    for (let d = 0; d < DIGIT_CELLS; d++) ctx.fillText(String(d), d * cellPx + DIGIT_SCALE, strip.height * HALF + HALF * DIGIT_SCALE);
     gl.activeTexture(gl.TEXTURE0 + DIGITS_UNIT);
     let texture = digits?.texture;
     if (texture) gl.bindTexture(gl.TEXTURE_2D, texture); else texture = kit.texture();
@@ -220,22 +234,30 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
   const colourOf = (role: LineLook['colour'], kind: number, c: Colours): Colour4 => (role === 'hover' ? c.hover : role === 'accent' ? c.accent : c.kinds[kind] ?? c.text);
   const digitCount = (v: number): number => { let n = 1, p = 10; while (n < MAX_DIGITS && v >= p) { n++; p *= 10; } return n; };
 
+  /** Point `i` of `from` (x, y, depth) written to `d` at `o`. */
+  const putPoint = (d: Float32Array, o: number, from: Float32Array, i: number): void => {
+    const k = i * XYZ_FLOATS;
+    d[o] = from[k]!; d[o + 1] = from[k + 1]!; d[o + DEPTH_AT] = from[k + DEPTH_AT]!;
+  };
+  /** The colour's red, green and blue written to `d` at `o`. */
+  const putRgb = (d: Float32Array, o: number, c: Colour4): void => { d[o + RED] = c[RED]; d[o + GREEN] = c[GREEN]; d[o + BLUE] = c[BLUE]; };
+
   /** A quad instance of the box batch. */
   const putQuad = (corners: Float32Array, at: number, fill: Colour4 | null, fillAt: Float32Array | null, fillI: number, border: Colour4 | null, borderAlpha: number,
     radius: number, borderPx: number, sheen: number, mode: number, w: number, h: number, opacity: number, dashed: boolean, uv: Float32Array | null, uvI: number, ring: number, page: number, solid: number): void => {
     const o = slot(Q), d = Q.data;
-    for (let k = 0; k < 12; k++) d[o + k] = corners[at + k]!;
-    for (let k = 0; k < 4; k++) d[o + 12 + k] = fillAt ? fillAt[fillI + k]! : fill ? fill[k]! : 0;
-    for (let k = 0; k < 3; k++) d[o + 16 + k] = border ? border[k]! : 0;
-    d[o + 19] = border ? borderAlpha : 0;
-    d[o + 20] = radius; d[o + 21] = borderPx; d[o + 22] = sheen; d[o + 23] = mode;
-    d[o + 24] = w; d[o + 25] = h; d[o + 26] = opacity; d[o + 27] = dashed ? 1 : 0;
-    for (let k = 0; k < 4; k++) d[o + 28 + k] = uv ? uv[uvI + k]! : 0;
-    d[o + 32] = ring; d[o + 33] = page; d[o + 34] = solid;
+    for (let k = 0; k < QUAD_FLOATS; k++) d[o + QI_CORNERS + k] = corners[at + k]!;
+    for (let k = 0; k < RGBA_FLOATS; k++) d[o + QI_FILL + k] = fillAt ? fillAt[fillI + k]! : fill ? fill[k]! : 0;
+    for (let k = 0; k < RGB_FLOATS; k++) d[o + QI_BORDER + k] = border ? border[k]! : 0;
+    d[o + QI_BORDER_ALPHA] = border ? borderAlpha : 0;
+    d[o + QI_RADIUS] = radius; d[o + QI_BORDER_PX] = borderPx; d[o + QI_SHEEN] = sheen; d[o + QI_MODE] = mode;
+    d[o + QI_WIDTH] = w; d[o + QI_HEIGHT] = h; d[o + QI_OPACITY] = opacity; d[o + QI_DASHED] = dashed ? 1 : 0;
+    for (let k = 0; k < UV_FLOATS; k++) d[o + QI_UV + k] = uv ? uv[uvI + k]! : 0;
+    d[o + QI_RING] = ring; d[o + QI_PAGE] = page; d[o + QI_SOLID] = solid;
   };
   const band = (f: SceneFrame, b: number, colour: Colour4, offset: number, width: number, dashed: boolean): void => {
-    const s = f.boxes.size;
-    putQuad(f.boxes.front, b * 12, null, null, 0, colour, colour[3], s[b * 3 + 2]!, width, 0, QUAD_RING, s[b * 3]!, s[b * 3 + 1]!, 1, dashed, null, 0, offset, 0, 0);
+    const s = f.boxes.size, at = b * SHAPE_FLOATS;
+    putQuad(f.boxes.front, b * QUAD_FLOATS, null, null, 0, colour, colour[ALPHA], s[at + SHAPE_RADIUS]!, width, 0, QUAD_RING, s[at + SHAPE_WIDTH]!, s[at + SHAPE_HEIGHT]!, 1, dashed, null, 0, offset, 0, 0);
   };
 
   const fillBoxes = (f: SceneFrame, c: Colours): void => {
@@ -246,19 +268,20 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
       for (let i = bx.first[b]!; i < bx.end[b]!; i++) {
         const shown = boxLook(state, q.opacity[i]!, fade, boxL).opacity;
         if (shown < BOX_PICK_OPACITY) continue;
-        const part = q.part[i]!, w = q.shape[i * 3]!, h = q.shape[i * 3 + 1]!, r = q.shape[i * 3 + 2]!;
+        const part = q.part[i]!, shapeAt = i * SHAPE_FLOATS, w = q.shape[shapeAt + SHAPE_WIDTH]!, h = q.shape[shapeAt + SHAPE_HEIGHT]!, r = q.shape[shapeAt + SHAPE_RADIUS]!;
+        const cornersAt = i * QUAD_FLOATS, fillAt = i * RGBA_FLOATS, uvAt = i * UV_FLOATS;
         if (part === FACE_PLANE) {
-          putQuad(q.corners, i * 12, null, q.fill, i * 4, null, 0, r, 0, 0, QUAD_PLANE, w, h, shown, false, q.uv, i * 4, 0, q.page[i]!, q.solid[i]!);
+          putQuad(q.corners, cornersAt, null, q.fill, fillAt, null, 0, r, 0, 0, QUAD_PLANE, w, h, shown, false, q.uv, uvAt, 0, q.page[i]!, q.solid[i]!);
         } else if (part === FACE_FRONT) {
           const sel = (state & BOX_SEL) !== 0, end = (state & BOX_END) !== 0, kind = (state & BOX_KIND) !== 0, amber = (state & BOX_UNDECLARED) !== 0;
           const border = sel ? c.accent : end ? c.hover : amber ? c.warning : kind ? kindColour : null;
           const alpha = sel || end || kind ? 1 : DASHED_AMBER_OPACITY;
           const px = sel ? SEL_BORDER_PX : end ? END_BORDER_PX : border ? DASHED_BORDER_PX : 0;
-          putQuad(q.corners, i * 12, null, q.fill, i * 4, border, alpha, r, px, kind ? 0 : f.sheen, QUAD_FRONT, w, h, shown, !sel && !end && border !== null, null, 0, 0, 0, q.solid[i]!);
+          putQuad(q.corners, cornersAt, null, q.fill, fillAt, border, alpha, r, px, kind ? 0 : f.sheen, QUAD_FRONT, w, h, shown, !sel && !end && border !== null, null, 0, 0, 0, q.solid[i]!);
         } else if (part === FACE_SELF) {
-          putQuad(q.corners, i * 12, null, null, 0, state & BOX_SEL ? c.accent : c.text, 1, r, SELF_RING_PX, 0, QUAD_FRONT, w, h, shown, false, null, 0, 0, 0, q.solid[i]!);
+          putQuad(q.corners, cornersAt, null, null, 0, state & BOX_SEL ? c.accent : c.text, 1, r, SELF_RING_PX, 0, QUAD_FRONT, w, h, shown, false, null, 0, 0, 0, q.solid[i]!);
         } else {
-          putQuad(q.corners, i * 12, null, q.fill, i * 4, null, 0, r, 0, 0, QUAD_FLAT, w, h, shown, false, null, 0, 0, 0, q.solid[i]!);
+          putQuad(q.corners, cornersAt, null, q.fill, fillAt, null, 0, r, 0, 0, QUAD_FLAT, w, h, shown, false, null, 0, 0, 0, q.solid[i]!);
         }
       }
       // the state bands, each at its own offset; drawn even round a box faded out, so every marked box shows where it is
@@ -273,21 +296,22 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
 
   const putLine = (b: Batch, e: Float32Array, i: number, col: Colour4, alpha: number, width: number, pad: number): void => {
     const o = slot(b), d = b.data;
-    for (let k = 0; k < 6; k++) d[o + k] = e[i * 6 + k]!;
-    d[o + 6] = col[0]; d[o + 7] = col[1]; d[o + 8] = col[2]; d[o + 9] = alpha; d[o + 10] = width; d[o + 11] = pad;
+    for (let k = 0; k < SEGMENT_FLOATS; k++) d[o + LI_ENDS + k] = e[i * SEGMENT_FLOATS + k]!;
+    putRgb(d, o + LI_COLOUR, col);
+    d[o + LI_ALPHA] = alpha; d[o + LI_WIDTH] = width; d[o + LI_PAD] = pad;
   };
   const fillLines = (f: SceneFrame, c: Colours, pulse: number): void => {
     const s = f.segments, lines = f.lines;
     L.count = 0; L2.count = 0;
     // resting lines, then the hovered line over them; the casing of every lit line, then the lit lines, in their own later batch (the layers
     // of lineLayer, which the screen pick reads to answer the line drawn last)
-    for (let pass = 0; pass < 4; pass++) {
+    for (let pass = PASS_REST; pass < LINE_PASSES; pass++) {
       for (let i = 0; i < s.count; i++) {
         const l = s.owner[i]!, state = lines.state[l]!;
-        if (lineLayer(state) !== (pass < 2 ? pass : 2)) continue;
+        if (lineLayer(state) !== (pass < PASS_CASE ? pass : LAYER_LIT)) continue;
         lineLook(state, s.width[i]!, s.opacity[i]!, pulse, look);
-        if (pass === 2) putLine(L2, s.ends, i, c.bg, LIT_CASE_OPACITY * look.opacity, look.width, 2 * LIT_CASE_PX);
-        else putLine(pass === 3 ? L2 : L, s.ends, i, colourOf(look.colour, lines.kind[l]!, c), look.opacity, look.width, 0);
+        if (pass === PASS_CASE) putLine(L2, s.ends, i, c.bg, LIT_CASE_OPACITY * look.opacity, look.width, CASE_SIDES * LIT_CASE_PX);
+        else putLine(pass === PASS_LIT ? L2 : L, s.ends, i, colourOf(look.colour, lines.kind[l]!, c), look.opacity, look.width, 0);
       }
     }
   };
@@ -299,9 +323,9 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
       lineLook(state, 1, n.opacity[i]!, 1, look);
       const col = colourOf(look.colour, f.lines.kind[l] ?? 0, c), b = lit ? C2 : C;
       const o = slot(b), d = b.data, v = Math.max(0, Math.round(n.value[i]!));
-      d[o] = n.at[i * 3]!; d[o + 1] = n.at[i * 3 + 1]!; d[o + 2] = n.at[i * 3 + 2]!;
-      d[o + 3] = v; d[o + 4] = digitCount(v); d[o + 5] = n.scale[i]!; d[o + 6] = look.opacity;
-      d[o + 7] = col[0]; d[o + 8] = col[1]; d[o + 9] = col[2];
+      putPoint(d, o + CI_AT, n.at, i);
+      d[o + CI_VALUE] = v; d[o + CI_DIGITS] = digitCount(v); d[o + CI_SCALE] = n.scale[i]!; d[o + CI_OPACITY] = look.opacity;
+      putRgb(d, o + CI_COLOUR, col);
     }
   };
   const fillDots = (f: SceneFrame): void => {
@@ -309,7 +333,8 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
     D.count = 0;
     for (let i = 0; i < e.count; i++) {
       const o = slot(D), d = D.data;
-      d[o] = e.at[i * 3]!; d[o + 1] = e.at[i * 3 + 1]!; d[o + 2] = e.at[i * 3 + 2]!; d[o + 3] = e.radius[i]!; d[o + 4] = 1;
+      putPoint(d, o + DI_AT, e.at, i);
+      d[o + DI_RADIUS] = e.radius[i]!; d[o + DI_OPACITY] = 1;
     }
   };
 
@@ -320,9 +345,9 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
   };
 
   const common = (u: { view: WebGLUniformLocation | null; dist: WebGLUniformLocation | null; depth: WebGLUniformLocation | null }, f: SceneFrame): void => {
-    gl.uniform2f(u.view, cssW, cssH); gl.uniform1f(u.dist, Math.max(f.dist, 1e-3)); gl.uniform1f(u.depth, 1 / Math.max(f.depthFar, 1e-3));
+    gl.uniform2f(u.view, cssW, cssH); gl.uniform1f(u.dist, Math.max(f.dist, DEGENERATE_SPAN)); gl.uniform1f(u.depth, 1 / Math.max(f.depthFar, DEGENERATE_SPAN));
   };
-  const drawBatch = (b: Batch): void => { upload(b); gl.bindVertexArray(b.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, b.count); };
+  const drawBatch = (b: Batch): void => { upload(b); gl.bindVertexArray(b.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, QUAD_CORNERS, b.count); };
   const drawCounts = (b: Batch, f: SceneFrame, c: Colours): void => {
     if (!b.count) return;
     const strip = digitStrip();
@@ -330,9 +355,9 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
     gl.activeTexture(gl.TEXTURE0 + DIGITS_UNIT); gl.bindTexture(gl.TEXTURE_2D, strip.texture);
     gl.uniform1i(U.count.digits, DIGITS_UNIT);
     gl.uniform2f(U.count.cell, strip.cellW, COUNT_CELL_H);
-    const cellPx = strip.width / 10;
+    const cellPx = strip.width / DIGIT_CELLS;
     gl.uniform3f(U.count.digU, cellPx / strip.width, DIGIT_SCALE / strip.width, (strip.cellW * DIGIT_SCALE) / strip.width);
-    gl.uniform4f(U.count.plate, c.bg[0], c.bg[1], c.bg[2], COUNT_PLATE_OPACITY);
+    gl.uniform4f(U.count.plate, c.bg[RED], c.bg[GREEN], c.bg[BLUE], COUNT_PLATE_OPACITY);
     drawBatch(b);
   };
 
@@ -348,7 +373,7 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
       fillBoxes(f, c); fillLines(f, c, pulse); fillCounts(f, c); fillDots(f);
 
       gl.viewport(0, 0, canvas.width, canvas.height);
-      gl.clearColor(c.bg[0], c.bg[1], c.bg[2], 1); gl.clearDepth(1); gl.depthMask(true);
+      gl.clearColor(c.bg[RED], c.bg[GREEN], c.bg[BLUE], 1); gl.clearDepth(1); gl.depthMask(true);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       if (Q.count) {
@@ -362,7 +387,7 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
         drawBatch(Q);
         gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true); gl.colorMask(false, false, false, false);
         gl.uniform1f(U.quad.depthPass, 1);
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Q.count);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, QUAD_CORNERS, Q.count);
         gl.colorMask(true, true, true, true);
       }
       // 3. lines, 4. their counts, 5. the hovered box's lines and counts over every resting count, 6. electrons: depth tested against the boxes
@@ -371,7 +396,7 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
       drawCounts(C, f, c);
       if (L2.count) { gl.useProgram(lineProgram); common(U.line, f); drawBatch(L2); }
       drawCounts(C2, f, c);
-      if (D.count) { gl.useProgram(dotProgram); common(U.dot, f); gl.uniform3f(U.dot.accent, c.accent[0], c.accent[1], c.accent[2]); drawBatch(D); }
+      if (D.count) { gl.useProgram(dotProgram); common(U.dot, f); gl.uniform3f(U.dot.accent, c.accent[RED], c.accent[GREEN], c.accent[BLUE]); drawBatch(D); }
       gl.bindVertexArray(null);
 
       return pulseActive(f.now, f.pulseSince, f.pulseStoppedAt, f.reduced) || (hovered && fade < 1);

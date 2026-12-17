@@ -18,6 +18,7 @@
  */
 import { MIN_APART_CARDS, MIN_APART_SLACK, placeTypes3d, rotateToScene, rotateToView } from '../../../core/diagram-layout';
 import type { Colour4 } from '../../../core/graph-cloud/kind-palette';
+import { BLUE, DEPTH_AT, GREEN, RED } from '../../../core/webgl2/frame-sizes';
 import { HALF, clamp, cross, distance, dot, lerp3, midpoint, scaled, sub, unit, type Vec3 } from './vec3';
 import {
   AWAY_ALPHA, AWAY_DARKER, BOX_W, FIT_MARGIN, FIT_PASSES, FRONT_ALPHA_BASE, FRONT_ALPHA_GLASS, GLASS_TO_ALPHA, KIND_MIN_OPACITY, LABEL_MIN_SHARE,
@@ -294,7 +295,7 @@ export function projectView(x: number, y: number, z: number, cx: number, cy: num
   const s = perspectiveScale(z);
   out[o] = cx + x * s * zoom;
   out[o + 1] = cy + y * s * zoom;
-  out[o + 2] = DIST / s;
+  out[o + DEPTH_AT] = DIST / s;
   return s;
 }
 
@@ -358,7 +359,7 @@ function faceColours(v: Vec3, height: number, comp: number, kind: boolean): Reco
     // slab beside the box); the front and the body behind the text always are.
     if (!facing && name !== 'front' && name !== 'fill') { out[name] = null; continue; }
     const channel = (c: number): number => Math.round(Math.min(c * b, FULL_CHANNEL)) / FULL_CHANNEL;
-    out[name] = [channel(TINT[0]), channel(TINT[1]), channel(TINT[2]), a];
+    out[name] = [channel(TINT[RED]), channel(TINT[GREEN]), channel(TINT[BLUE]), a];
   }
   return out;
 }

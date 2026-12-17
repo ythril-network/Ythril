@@ -7,6 +7,7 @@
  * starts (scene-gl-modules.ts), so the data-model-tab chunk stays under its budget (client/angular.json). painter.ts re-exports all of this, so
  * the painter's callers and specs keep one place to import from.
  */
+import { ALPHA, DEPTH_AT, QUAD_FLOATS, RGBA_FLOATS, SEGMENT_END_B, SEGMENT_FLOATS, SHAPE_FLOATS, SHAPE_HEIGHT, SHAPE_RADIUS, SHAPE_WIDTH, UV_FLOATS, UV_U0, UV_U1, UV_V0, UV_V1, XYZ_FLOATS } from '../../../../core/webgl2/frame-sizes';
 import { MIN_DRAWN_LINE_PX, type PickQuads, type PickSegments } from '../../../../core/webgl2/screen-pick';
 import type { FacePage, FaceSlot } from './face-texture';
 import type { ScenePickFrame } from './pick';
@@ -19,13 +20,15 @@ export const DEPTH_ALPHA = 0.5;
 /** A box quad's part, as the scene writes it: a side face, the face plane with its atlas text, the front glass, the self-join ring. */
 export const FACE_SIDE = 0, FACE_PLANE = 1, FACE_FRONT = 2, FACE_SELF = 3;
 
+/** Where each band starts outside the front face (CSS px from its edge), and how wide the thin and the heavy bands are. */
+const INNER_BAND_AT = 0, END_BAND_AT = 1, HIT_BAND_AT = 3, FOCUS_BAND_AT = 6, LIGHT_BAND_PX = 1, HEAVY_BAND_PX = 2;
 /**
  * The bands outside the front face, CSS px from its edge: each state its own offset, so none hides another (V2). Box hover and a line end
  * share the inner place, as one pointer target never makes a box both; the focus ring is outermost and always drawn.
  */
 export const BOX_BANDS = {
-  hover: { offset: 0, width: MARK_SELF_PX }, joined: { offset: 0, width: MARK_JOINED_PX }, end: { offset: 1, width: 2 },
-  hit: { offset: 3, width: 1 }, hitCurrent: { offset: 3, width: 2 }, focus: { offset: 6, width: 2 },
+  hover: { offset: INNER_BAND_AT, width: MARK_SELF_PX }, joined: { offset: INNER_BAND_AT, width: MARK_JOINED_PX }, end: { offset: END_BAND_AT, width: HEAVY_BAND_PX },
+  hit: { offset: HIT_BAND_AT, width: LIGHT_BAND_PX }, hitCurrent: { offset: HIT_BAND_AT, width: HEAVY_BAND_PX }, focus: { offset: FOCUS_BAND_AT, width: HEAVY_BAND_PX },
 } as const;
 
 // ---- the frame
@@ -118,12 +121,12 @@ const drawnLook: LineLook = { width: 0, opacity: 0, colour: 'rest' };
 
 /** An empty frame whose arrays grow as it is written and are kept between frames. */
 export function createSceneFrame(): SceneFrame {
-  const quads: FrameQuads = { count: 0, owner: new Int32Array(START), corners: new Float32Array(START * 12), opacity: new Float32Array(START), shape: new Float32Array(START * 3), solid: new Uint8Array(START), part: new Uint8Array(START), fill: new Float32Array(START * 4), uv: new Float32Array(START * 4), page: new Uint8Array(START) };
-  const segments: FrameSegments = { count: 0, owner: new Int32Array(START), ends: new Float32Array(START * 6), width: new Float32Array(START), selected: new Uint8Array(START), layer: new Uint8Array(START), opacity: new Float32Array(START), alpha: new Float32Array(START), band: new Float32Array(START) };
-  const boxes: FrameBoxes = { count: 0, state: new Uint16Array(START), kind: new Uint8Array(START), front: new Float32Array(START * 12), size: new Float32Array(START * 3), first: new Int32Array(START), end: new Int32Array(START) };
+  const quads: FrameQuads = { count: 0, owner: new Int32Array(START), corners: new Float32Array(START * QUAD_FLOATS), opacity: new Float32Array(START), shape: new Float32Array(START * SHAPE_FLOATS), solid: new Uint8Array(START), part: new Uint8Array(START), fill: new Float32Array(START * RGBA_FLOATS), uv: new Float32Array(START * UV_FLOATS), page: new Uint8Array(START) };
+  const segments: FrameSegments = { count: 0, owner: new Int32Array(START), ends: new Float32Array(START * SEGMENT_FLOATS), width: new Float32Array(START), selected: new Uint8Array(START), layer: new Uint8Array(START), opacity: new Float32Array(START), alpha: new Float32Array(START), band: new Float32Array(START) };
+  const boxes: FrameBoxes = { count: 0, state: new Uint16Array(START), kind: new Uint8Array(START), front: new Float32Array(START * QUAD_FLOATS), size: new Float32Array(START * SHAPE_FLOATS), first: new Int32Array(START), end: new Int32Array(START) };
   const lines: FrameLines = { count: 0, state: new Uint8Array(START), kind: new Uint8Array(START) };
-  const counts: FrameCounts = { count: 0, line: new Int32Array(START), at: new Float32Array(START * 3), value: new Float32Array(START), scale: new Float32Array(START), opacity: new Float32Array(START) };
-  const electrons: FrameDots = { count: 0, at: new Float32Array(START * 3), radius: new Float32Array(START) };
+  const counts: FrameCounts = { count: 0, line: new Int32Array(START), at: new Float32Array(START * XYZ_FLOATS), value: new Float32Array(START), scale: new Float32Array(START), opacity: new Float32Array(START) };
+  const electrons: FrameDots = { count: 0, at: new Float32Array(START * XYZ_FLOATS), radius: new Float32Array(START) };
   const frame: SceneFrame = {
     quads, segments, boxes, lines, counts, electrons, boxIds: [], lineKeys: [],
     dist: 1, depthFar: 1, now: 0, pulseSince: Number.NaN, pulseStoppedAt: Number.NaN, hoverSince: Number.NaN, sheen: 0, themeEpoch: 0, reduced: false, forcedColours: false, pages: [],
@@ -133,11 +136,12 @@ export function createSceneFrame(): SceneFrame {
     },
     box(id, state, kind, front, frontAt, width, height, radius) {
       const b = boxes.count++, n = boxes.count;
-      boxes.state = growU16(boxes.state, n); boxes.kind = growU8(boxes.kind, n); boxes.front = growF32(boxes.front, n * 12);
-      boxes.size = growF32(boxes.size, n * 3); boxes.first = growI32(boxes.first, n); boxes.end = growI32(boxes.end, n);
+      boxes.state = growU16(boxes.state, n); boxes.kind = growU8(boxes.kind, n); boxes.front = growF32(boxes.front, n * QUAD_FLOATS);
+      boxes.size = growF32(boxes.size, n * SHAPE_FLOATS); boxes.first = growI32(boxes.first, n); boxes.end = growI32(boxes.end, n);
       boxes.state[b] = state; boxes.kind[b] = kind;
-      for (let k = 0; k < 12; k++) boxes.front[b * 12 + k] = front[frontAt + k] ?? 0;
-      boxes.size[b * 3] = width; boxes.size[b * 3 + 1] = height; boxes.size[b * 3 + 2] = radius;
+      for (let k = 0; k < QUAD_FLOATS; k++) boxes.front[b * QUAD_FLOATS + k] = front[frontAt + k] ?? 0;
+      const sizeAt = b * SHAPE_FLOATS;
+      boxes.size[sizeAt + SHAPE_WIDTH] = width; boxes.size[sizeAt + SHAPE_HEIGHT] = height; boxes.size[sizeAt + SHAPE_RADIUS] = radius;
       boxes.first[b] = quads.count; boxes.end[b] = quads.count;
       frame.boxIds[b] = id;
       return b;
@@ -146,19 +150,20 @@ export function createSceneFrame(): SceneFrame {
       const b = boxes.count - 1;
       if (b < 0) throw new Error('a quad was written before its box');
       const i = quads.count++, n = quads.count;
-      quads.owner = growI32(quads.owner, n); quads.corners = growF32(quads.corners, n * 12); quads.opacity = growF32(quads.opacity, n);
-      quads.shape = growF32(quads.shape, n * 3); quads.solid = growU8(quads.solid, n); quads.part = growU8(quads.part, n); quads.fill = growF32(quads.fill, n * 4);
-      quads.uv = growF32(quads.uv, n * 4); quads.page = growU8(quads.page, n);
+      quads.owner = growI32(quads.owner, n); quads.corners = growF32(quads.corners, n * QUAD_FLOATS); quads.opacity = growF32(quads.opacity, n);
+      quads.shape = growF32(quads.shape, n * SHAPE_FLOATS); quads.solid = growU8(quads.solid, n); quads.part = growU8(quads.part, n); quads.fill = growF32(quads.fill, n * RGBA_FLOATS);
+      quads.uv = growF32(quads.uv, n * UV_FLOATS); quads.page = growU8(quads.page, n);
       quads.owner[i] = b;
-      for (let k = 0; k < 12; k++) quads.corners[i * 12 + k] = corners[at + k] ?? 0;
+      for (let k = 0; k < QUAD_FLOATS; k++) quads.corners[i * QUAD_FLOATS + k] = corners[at + k] ?? 0;
       quads.opacity[i] = opacity;
-      quads.shape[i * 3] = width; quads.shape[i * 3 + 1] = height; quads.shape[i * 3 + 2] = radius;
+      const shapeAt = i * SHAPE_FLOATS, uvAt = i * UV_FLOATS;
+      quads.shape[shapeAt + SHAPE_WIDTH] = width; quads.shape[shapeAt + SHAPE_HEIGHT] = height; quads.shape[shapeAt + SHAPE_RADIUS] = radius;
       quads.part[i] = part;
-      for (let k = 0; k < 4; k++) quads.fill[i * 4 + k] = fill[k] ?? 0;
-      quads.uv[i * 4] = slot?.u0 ?? 0; quads.uv[i * 4 + 1] = slot?.v0 ?? 0; quads.uv[i * 4 + 2] = slot?.u1 ?? 0; quads.uv[i * 4 + 3] = slot?.v1 ?? 0;
+      for (let k = 0; k < RGBA_FLOATS; k++) quads.fill[i * RGBA_FLOATS + k] = fill[k] ?? 0;
+      quads.uv[uvAt + UV_U0] = slot?.u0 ?? 0; quads.uv[uvAt + UV_V0] = slot?.v0 ?? 0; quads.uv[uvAt + UV_U1] = slot?.u1 ?? 0; quads.uv[uvAt + UV_V1] = slot?.v1 ?? 0;
       quads.page[i] = slot?.page ?? 0;
       // the painter's depth pass and the screen pick read this one flag, so what hides a line in the picture hides it for the pointer
-      quads.solid[i] = opacity * (fill[3] ?? 0) >= DEPTH_ALPHA ? 1 : 0;
+      quads.solid[i] = opacity * (fill[ALPHA] ?? 0) >= DEPTH_ALPHA ? 1 : 0;
       boxes.end[b] = n;
     },
     line(key, state, kind) {
@@ -170,13 +175,13 @@ export function createSceneFrame(): SceneFrame {
     },
     segment(line, ax, ay, ad, bx, by, bd, restPx, opacity) {
       const i = segments.count++, n = segments.count;
-      segments.owner = growI32(segments.owner, n); segments.ends = growF32(segments.ends, n * 6); segments.width = growF32(segments.width, n);
+      segments.owner = growI32(segments.owner, n); segments.ends = growF32(segments.ends, n * SEGMENT_FLOATS); segments.width = growF32(segments.width, n);
       segments.selected = growU8(segments.selected, n); segments.layer = growU8(segments.layer, n); segments.opacity = growF32(segments.opacity, n);
       segments.alpha = growF32(segments.alpha, n); segments.band = growF32(segments.band, n);
       segments.owner[i] = line;
       segments.layer[i] = lineLayer(lines.state[line] ?? 0);
-      const e = segments.ends, o = i * 6;
-      e[o] = ax; e[o + 1] = ay; e[o + 2] = ad; e[o + 3] = bx; e[o + 4] = by; e[o + 5] = bd;
+      const e = segments.ends, o = i * SEGMENT_FLOATS, ob = o + SEGMENT_END_B;
+      e[o] = ax; e[o + 1] = ay; e[o + DEPTH_AT] = ad; e[ob] = bx; e[ob + 1] = by; e[ob + DEPTH_AT] = bd;
       segments.width[i] = restPx;
       // the screen pick widens a selected segment as the painter draws it: the bit follows the line's state, so no caller can drop it
       segments.selected[i] = (lines.state[line] ?? 0) & LINE_SEL ? 1 : 0;
@@ -190,15 +195,17 @@ export function createSceneFrame(): SceneFrame {
     },
     count(line, x, y, depth, value, scale, opacity) {
       const i = counts.count++, n = counts.count;
-      counts.line = growI32(counts.line, n); counts.at = growF32(counts.at, n * 3); counts.value = growF32(counts.value, n);
+      counts.line = growI32(counts.line, n); counts.at = growF32(counts.at, n * XYZ_FLOATS); counts.value = growF32(counts.value, n);
       counts.scale = growF32(counts.scale, n); counts.opacity = growF32(counts.opacity, n);
-      counts.line[i] = line; counts.at[i * 3] = x; counts.at[i * 3 + 1] = y; counts.at[i * 3 + 2] = depth;
+      const at = i * XYZ_FLOATS;
+      counts.line[i] = line; counts.at[at] = x; counts.at[at + 1] = y; counts.at[at + DEPTH_AT] = depth;
       counts.value[i] = value; counts.scale[i] = scale; counts.opacity[i] = opacity;
     },
     electron(x, y, depth, radius) {
       const i = electrons.count++, n = electrons.count;
-      electrons.at = growF32(electrons.at, n * 3); electrons.radius = growF32(electrons.radius, n);
-      electrons.at[i * 3] = x; electrons.at[i * 3 + 1] = y; electrons.at[i * 3 + 2] = depth; electrons.radius[i] = radius;
+      electrons.at = growF32(electrons.at, n * XYZ_FLOATS); electrons.radius = growF32(electrons.radius, n);
+      const at = i * XYZ_FLOATS;
+      electrons.at[at] = x; electrons.at[at + 1] = y; electrons.at[at + DEPTH_AT] = depth; electrons.radius[i] = radius;
     },
   };
   return frame;

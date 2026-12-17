@@ -10,9 +10,10 @@
  * What it prevents: a picture and a pick that disagree (both read these corners), a quad written in another corner order than the screen
  * pick's (local (0,0), (1,0), (0,1), (1,1)), and per-frame garbage (corner scratch is kept; nothing is allocated per box or per piece).
  */
+import { DEPTH_AT, QUAD_FLOATS, XYZ_FLOATS } from '../../../../core/webgl2/frame-sizes';
 import { BOX_W, LOOK } from '../look-defaults';
 import { DIST, projectView as projectScene, screenCentre, viewOf, type Camera, type DrawnBox, type FaceName, type Viewport } from '../scene-geometry';
-import type { Vec3 } from '../vec3';
+import { HALF, type Vec3 } from '../vec3';
 import type { FaceSlot } from './face-texture';
 import { FACE_FRONT, FACE_PLANE, FACE_SELF, FACE_SIDE, type SceneFrame } from './scene-frame';
 
@@ -28,14 +29,17 @@ const ELECTRON_PX = 3.5;
 const NEAR_PX = 1;
 /** The depth range is padded by this share beyond the farthest point written, so nothing drawn lies on the far plane. */
 const FAR_PAD = 1.05;
-const HALF = 0.5;
+/** A full extent in units of the half extent: an axis of a side face runs the box's whole width, height or depth. */
+const FULL = 2;
+/** Where the corners (1,0), (0,1) and (1,1) of a quad start in its corners' numbers, the corner (0,0) being the first. */
+const CORNER_10_AT = XYZ_FLOATS, CORNER_01_AT = 2 * XYZ_FLOATS, CORNER_11_AT = 3 * XYZ_FLOATS;
 /** The side faces the eye may see, with the corner each starts at and its two axes, in units of the half extents. */
 const SIDES: readonly (readonly [FaceName, Vec3, Vec3, Vec3])[] = [
   // name, origin (x, y, z in half extents), first axis, second axis (in full extents)
-  ['right', [1, -1, -1], [0, 0, 2], [0, 2, 0]],
-  ['left', [-1, -1, -1], [0, 0, 2], [0, 2, 0]],
-  ['top', [-1, -1, -1], [2, 0, 0], [0, 0, 2]],
-  ['bottom', [-1, 1, -1], [2, 0, 0], [0, 0, 2]],
+  ['right', [1, -1, -1], [0, 0, FULL], [0, FULL, 0]],
+  ['left', [-1, -1, -1], [0, 0, FULL], [0, FULL, 0]],
+  ['top', [-1, -1, -1], [FULL, 0, 0], [0, 0, FULL]],
+  ['bottom', [-1, 1, -1], [FULL, 0, 0], [0, 0, FULL]],
 ];
 
 /** Writes one frame: `begin`, then boxes far to near, lines, counts and electrons, then `end`. */
@@ -45,8 +49,8 @@ export class FrameWriter {
   private zoom = 1;
   private cam: Camera | null = null;
   private far = 1;
-  private readonly corners = new Float32Array(12);
-  private readonly front = new Float32Array(12);
+  private readonly corners = new Float32Array(QUAD_FLOATS);
+  private readonly front = new Float32Array(QUAD_FLOATS);
   /** The last projected point: screen x, y and view depth (distance from the viewer). */
   readonly at = new Float64Array(3);
 
@@ -70,16 +74,16 @@ export class FrameWriter {
 
   /** Project a scene point into `at`; false when it is at or behind the eye. */
   project(p: Vec3): boolean {
-    const v = viewOf(p, this.cam!);
-    return this.projectView(v[0], v[1], v[2], this.at, 0);
+    const [x, y, z] = viewOf(p, this.cam!);
+    return this.projectView(x, y, z, this.at, 0);
   }
 
   /** The quad from view-space origin `o` along axes `u` and `v`, projected into `corners`; false when a corner is at or behind the eye. */
   private quadOf(out: Float32Array, ox: number, oy: number, oz: number, ux: number, uy: number, uz: number, vx: number, vy: number, vz: number): boolean {
     let ok = this.projectView(ox, oy, oz, out, 0);
-    ok = this.projectView(ox + ux, oy + uy, oz + uz, out, 3) && ok;
-    ok = this.projectView(ox + vx, oy + vy, oz + vz, out, 6) && ok;
-    return this.projectView(ox + ux + vx, oy + uy + vy, oz + uz + vz, out, 9) && ok;
+    ok = this.projectView(ox + ux, oy + uy, oz + uz, out, CORNER_10_AT) && ok;
+    ok = this.projectView(ox + vx, oy + vy, oz + vz, out, CORNER_01_AT) && ok;
+    return this.projectView(ox + ux + vx, oy + uy + vy, oz + uz + vz, out, CORNER_11_AT) && ok;
   }
 
   /**
@@ -89,24 +93,24 @@ export class FrameWriter {
   box(f: SceneFrame, b: DrawnBox, id: string, state: number, kind: number, opacity: number, slot: FaceSlot | null): number {
     const v = viewOf(b.p, this.cam!), k = b.comp, h = b.node.height;
     const hw = BOX_W * HALF * k, hh = h * HALF * k, hd = LOOK.depth * HALF * k, [x, y, z] = v;
-    if (!this.quadOf(this.front, x - hw, y - hh, z + hd, 2 * hw, 0, 0, 0, 2 * hh, 0)) return -1;
+    if (!this.quadOf(this.front, x - hw, y - hh, z + hd, FULL * hw, 0, 0, 0, FULL * hh, 0)) return -1;
     const index = f.box(id, state, kind, this.front, 0, BOX_W, h, BOX_RADIUS);
     for (const [name, o, a, c] of SIDES) {
       const fill = b.faces[name];
       if (!fill) continue;
-      const ex = [hw, hh, hd] as const;
-      this.quadOf(this.corners, x + o[0] * ex[0], y + o[1] * ex[1], z + o[2] * ex[2], a[0] * ex[0], a[1] * ex[1], a[2] * ex[2], c[0] * ex[0], c[1] * ex[1], c[2] * ex[2]);
+      const [ox, oy, oz] = o, [ax, ay, az] = a, [cx, cy, cz] = c;
+      this.quadOf(this.corners, x + ox * hw, y + oy * hh, z + oz * hd, ax * hw, ay * hh, az * hd, cx * hw, cy * hh, cz * hd);
       const across = name === 'top' || name === 'bottom' ? BOX_W : LOOK.depth, down = name === 'top' || name === 'bottom' ? LOOK.depth : h;
       f.quad(FACE_SIDE, this.corners, 0, across, down, 0, opacity, fill, null);
     }
     const inset = Math.min(PLANE_INSET_MAX, LOOK.depth * PLANE_INSET_SHARE), zp = z + (LOOK.depth * HALF - inset) * k;
-    this.quadOf(this.corners, x - hw, y - hh, zp, 2 * hw, 0, 0, 0, 2 * hh, 0);
+    this.quadOf(this.corners, x - hw, y - hh, zp, FULL * hw, 0, 0, 0, FULL * hh, 0);
     f.quad(FACE_PLANE, this.corners, 0, BOX_W, h, BOX_RADIUS, opacity, b.faces.fill ?? NO_FILL, slot);
     f.quad(FACE_FRONT, this.front, 0, BOX_W, h, BOX_RADIUS, opacity, b.faces.front ?? NO_FILL, null);
     if (b.selfCount) {
       const r = SELF_RING * k;
-      this.quadOf(this.corners, x + hw - r, y - hh - r, z + (LOOK.depth * HALF + SELF_LIFT) * k, 2 * r, 0, 0, 0, 2 * r, 0);
-      f.quad(FACE_SELF, this.corners, 0, 2 * SELF_RING, 2 * SELF_RING, SELF_RING, opacity, NO_FILL, null);
+      this.quadOf(this.corners, x + hw - r, y - hh - r, z + (LOOK.depth * HALF + SELF_LIFT) * k, FULL * r, 0, 0, 0, FULL * r, 0);
+      f.quad(FACE_SELF, this.corners, 0, FULL * SELF_RING, FULL * SELF_RING, SELF_RING, opacity, NO_FILL, null);
     }
     return index;
   }
@@ -114,9 +118,9 @@ export class FrameWriter {
   /** A piece of line `line` between scene points `a` and `b`; false when an end is at or behind the eye (nothing is written). */
   segment(f: SceneFrame, line: number, a: Vec3, b: Vec3, restPx: number, opacity: number): boolean {
     if (!this.project(a)) return false;
-    const ax = this.at[0]!, ay = this.at[1]!, ad = this.at[2]!;
+    const ax = this.at[0]!, ay = this.at[1]!, ad = this.at[DEPTH_AT]!;
     if (!this.project(b)) return false;
-    f.segment(line, ax, ay, ad, this.at[0]!, this.at[1]!, this.at[2]!, restPx, opacity);
+    f.segment(line, ax, ay, ad, this.at[0]!, this.at[1]!, this.at[DEPTH_AT]!, restPx, opacity);
     return true;
   }
 
@@ -126,14 +130,14 @@ export class FrameWriter {
    */
   count(f: SceneFrame, line: number, p: Vec3, value: number, scale: number, opacity: number, to?: Vec3): void {
     if (!this.project(p)) return;
-    if (!to) { f.count(line, this.at[0]!, this.at[1]!, this.at[2]!, value, scale, opacity); return; }
-    const x = this.at[0]!, y = this.at[1]!, d = this.at[2]!;
-    if (this.project(to)) f.count(line, (x + this.at[0]!) * HALF, (y + this.at[1]!) * HALF, (d + this.at[2]!) * HALF, value, scale, opacity);
+    if (!to) { f.count(line, this.at[0]!, this.at[1]!, this.at[DEPTH_AT]!, value, scale, opacity); return; }
+    const x = this.at[0]!, y = this.at[1]!, d = this.at[DEPTH_AT]!;
+    if (this.project(to)) f.count(line, (x + this.at[0]!) * HALF, (y + this.at[1]!) * HALF, (d + this.at[DEPTH_AT]!) * HALF, value, scale, opacity);
   }
 
   /** An electron at scene point `p`. */
   electron(f: SceneFrame, p: Vec3): void {
-    if (this.project(p)) f.electron(this.at[0]!, this.at[1]!, this.at[2]!, ELECTRON_PX);
+    if (this.project(p)) f.electron(this.at[0]!, this.at[1]!, this.at[DEPTH_AT]!, ELECTRON_PX);
   }
 }
 

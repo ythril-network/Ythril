@@ -1,7 +1,7 @@
 /**
  * A space of many types that the Data model specs share when a rule is only seen at the size the bench measures (Q-1118): `MANY_TYPES` types of varying
- * height, most of them joined to about two fifths of the others, by a fixed rule so the model is the same on every run. The bench's `bench-dm-120`
- * space has the same shape (2,856 lines drawn).
+ * height, most of them joined to about two fifths of the others, by a fixed rule so the model is the same on every run. The bench's `bench-dm-`
+ * space of `MANY_TYPES` types has the same shape.
  *
  * What it prevents: one spec's idea of "a large model" differing from another's, so one passes where the other fails on the same code.
  */

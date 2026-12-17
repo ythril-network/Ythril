@@ -47,6 +47,10 @@ export const routeText = (pts: readonly (readonly number[])[]): string => JSON.s
 
 /** Where on a box's front face the hook looks for a point the pick answers: the centre, then the middle of the body, then the quarters. */
 const BOX_PROBES: readonly (readonly [number, number])[] = [[0.5, 0.5], [0.5, 0.7], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.25, 0.75], [0.75, 0.75], [0.25, 0.25], [0.75, 0.25]];
+/** Where along a line's piece (0 at its first end, 1 at its second) the hook looks for a point the pick answers: the middle, the quarters, then near the ends. */
+const SEGMENT_PROBES: readonly number[] = [HALF, 0.25, 0.75, 0.1, 0.9];
+/** A box whose scene position differs from its goal by more than this (summed over x, y and z, px) is still moving. */
+const MOVING_EPSILON = 1e-6;
 /** The camera the hook shows before it has been written. */
 const NOT_FLOWN_CAMERA: Camera = { turn: 0, tilt: 0, zoom: 1, px: 0, py: 0, fly: 0, fx: 0, fy: 0 };
 /** The face of a box that is not in the frame. */
@@ -158,7 +162,10 @@ export class SceneHook {
       const i = this.frames.boxIndex.get(b.node.id);
       if (i === undefined || i < 0 || this.frames.opOf(b) < INVISIBLE_OPACITY) undrawn++; else shown++;
       const goal = to?.get(b.node.id), now = at.get(b.node.id);
-      if (goal && now && Math.abs(goal[0] - now[0]) + Math.abs(goal[1] - now[1]) + Math.abs(goal[2] - now[2]) > 1e-6) moving++;
+      if (goal && now) {
+        const [gx, gy, gz] = goal, [nx, ny, nz] = now;
+        if (Math.abs(gx - nx) + Math.abs(gy - ny) + Math.abs(gz - nz) > MOVING_EPSILON) moving++;
+      }
     }
     const c = this.counts();
     if (c.moving !== moving || c.undrawn !== undrawn || c.shown !== shown) this.counts.set({ moving, undrawn, shown });
@@ -190,7 +197,7 @@ export class SceneHook {
     const f = this.painting.frame, s = f.segments, ratio = this.painting.ratio();
     for (const j of own) {
       const e = s.ends, o = j * 6;
-      for (const t of [HALF, 0.25, 0.75, 0.1, 0.9]) {
+      for (const t of SEGMENT_PROBES) {
         const x = (Math.floor((e[o]! + (e[o + 3]! - e[o]!) * t) * ratio) + HALF) / ratio, y = (Math.floor((e[o + 1]! + (e[o + 4]! - e[o + 1]!) * t) * ratio) + HALF) / ratio;
         const hit = this.painting.pick.at(f, x, y, ratio);
         if (hit?.kind === 'line' && hit.key === key) return [x, y];
