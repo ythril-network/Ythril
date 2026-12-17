@@ -107,10 +107,13 @@ describe('a pick draws its lines while they are routed: the first review, F5 to 
     const { fixture, call } = await pickWithMotion();
     call.step(smallPlane(call.final(), SMALL_PLANE));
     await tick(fixture, FOCUS_MS + FRAME_MS * 4);
-    const asked = vi.spyOn(globalThis, 'requestAnimationFrame');
     fixture.destroy();
+    // Angular's own scheduler asks a frame while the view is torn down (its queries go dirty): what the scene asks from here on is counted
+    const asked = vi.spyOn(globalThis, 'requestAnimationFrame');
     expect(call.signal?.aborted, 'the routing was not ended').toBe(true);
     call.step(call.final(), true);
+    // a late ask (a face page settling, a media change, a signal written after the teardown) is no frame either
+    (fixture.componentInstance as unknown as { kick(): void }).kick();
     await vi.advanceTimersByTimeAsync(SETTLE_MS);
     expect(asked, 'a frame was asked for after the scene was destroyed').not.toHaveBeenCalled();
   });

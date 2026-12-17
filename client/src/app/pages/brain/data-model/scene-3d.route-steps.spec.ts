@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HelpModeService } from '../../../core/help-mode.service';
 import { FOCUS_MS } from './look-defaults';
+import { CROSSFADE_MS, ROUTE_IDLE_MS } from './scene-3d.component';
 import { focusOf, linePairs, routesOfPlane } from './selection';
 import { nudged, withoutKeys } from './route-steps-harness';
 import { VIEW, VIEW_H, VIEW_W, cards, clickBox, expectedScene, stubFrames, stubSceneSize, traceOf, traces } from './scene-test-harness';
@@ -150,7 +151,8 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     a.call.step(nudged(final, kMorph, 6));
     await tick(a.fixture, FRAME_MS * 3);
     a.call.step(final, true);
-    await tick(a.fixture, SETTLE_MS);
+    // the newest step is held until the view is still, then crossfaded in (V6): settled is after both
+    await tick(a.fixture, ROUTE_IDLE_MS + CROSSFADE_MS + SETTLE_MS);
     expect(moving(a.el), 'a step is still being played after the newest one settled').toEqual([]);
     expect(electrons(a.el), 'an electron is left').toEqual([]);
     const drawn = new Map(traces(a.el).filter((t) => t.dataset['route'] === '1').map((t) => [t.dataset['pair']!, t.dataset['pts']!]));
@@ -161,7 +163,7 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     undo.push(stubSceneSize(VIEW_W, VIEW_H));
     const b = await pickWithMotion();
     b.call.step(final, true);
-    await tick(b.fixture, FOCUS_MS + SETTLE_MS);
+    await tick(b.fixture, FOCUS_MS + ROUTE_IDLE_MS + CROSSFADE_MS + SETTLE_MS);
     const only = new Map(traces(b.el).filter((t) => t.dataset['route'] === '1').map((t) => [t.dataset['pair']!, t.dataset['pts']!]));
     expect([...drawn.keys()].sort(), 'the lines drawn are not the newest step\'s').toEqual(keys);
     expect(drawn, 'the lines did not end where the newest step alone draws them').toEqual(only);

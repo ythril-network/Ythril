@@ -127,9 +127,9 @@ export function reportedErrors(): ReturnType<typeof vi.fn> {
   return spy;
 }
 
-/** What the scene draws for each line now: the views its template reads, by line key. */
+/** What the scene draws for each line now: the data it writes into the frame (its drawn route), by line key. */
 export const viewsOf = (fixture: { componentInstance: unknown }): Map<string, unknown> =>
-  new Map((fixture.componentInstance as { lineViews(): { line: { key: string } }[] }).lineViews().map((v) => [v.line.key, v] as const));
+  new Map((fixture.componentInstance as { lineDraws(): { line: { key: string } }[] }).lineDraws().map((v) => [v.line.key, v] as const));
 
 /** The pick's types other than `PICK`, in the scene's order. */
 export const otherTypes = (el: HTMLElement): string[] => cards(el).map((c) => c.dataset['type']).filter((t): t is string => !!t && t !== PICK);

@@ -52,9 +52,11 @@ import { getTranslocoModule } from '../../testing/transloco-testing';
 import { instanceAdminRights, listAnswer, okResult, openGroup, refused, rightsWith, unconvertedRow } from '../../testing/review-unconverted-fixtures';
 import type { TokenRights } from '../settings/rights-glyph.component';
 import { BrainComponent } from './brain.component';
-import { VIEW_H, VIEW_W, installSceneGl, stubSceneSize } from './data-model/scene-test-harness';
+import { VIEW_H, VIEW_W, installSceneGl, stubMotion, stubSceneSize } from './data-model/scene-test-harness';
 import { BOX_W, HEAD_H } from './data-model/look-defaults';
 import { HALF } from './data-model/vec3';
+import { BOX_PICK_OPACITY } from '../../core/webgl2/screen-pick';
+
 
 const EN = dictionary('en');
 
@@ -62,9 +64,10 @@ const EN = dictionary('en');
 interface Pencil { name(): string; press(): void; keyboard(): HTMLButtonElement }
 
 // The Data model scene draws on a WebGL2 canvas (Q-1118): the fake context, the scene's hook, and a scene of a size to draw in (jsdom lays nothing out).
-let unsize: (() => void) | null = null;
-beforeEach(() => { installSceneGl(); unsize = stubSceneSize(VIEW_W, VIEW_H); });
-afterEach(() => { unsize?.(); unsize = null; });
+// Its motion is off (reduced motion): the boxes stand drawn at once, not faded in over the scene's opening.
+let unsize: (() => void) | null = null, unmotion: (() => void) | null = null;
+beforeEach(() => { installSceneGl(); unsize = stubSceneSize(VIEW_W, VIEW_H); unmotion = stubMotion(true); });
+afterEach(() => { unsize?.(); unsize = null; unmotion?.(); unmotion = null; });
 
 const WORK = {
   id: 'work', label: 'work',
@@ -74,6 +77,9 @@ const WORK = {
 const MODEL = {
   spaceId: 'work',
   entityTypes: [
+    // The scene fades its boxes by depth down to nothing at the farthest, and a box drawn at nothing is not pointed at: the layout (by the sorted names) places
+    // this one the farthest, so the two the specs point at are drawn; `pen` says so by name when a layout change fades one of them.
+    { type: 'zz', count: 1, declared: true, properties: [], linkedFrom: { facts: 0, chrono: 0, files: 0 } },
     { type: 'person', count: 3, declared: true, properties: [], linkedFrom: { facts: 0, chrono: 0, files: 0 } },
     { type: 'ghost', count: 2, declared: false, properties: [], linkedFrom: { facts: 0, chrono: 0, files: 0 } },
   ],
@@ -163,6 +169,11 @@ function mount(over: Setup = {}) {
       await fixture.whenStable();
       fixture.detectChanges();
       if (!card()) throw new Error(`the Data model tab never drew the box of ${type}`);
+      // the pick answers a box only where it is drawn: a box faded out by depth (the farthest is) has no pencil to point at
+      if (!(Number(card()!.dataset['drawnOp']) > BOX_PICK_OPACITY)) {
+        const all = [...el.querySelectorAll<HTMLElement>('.scene-hook [data-box]')].map((c) => `${c.dataset['node']} ${c.dataset['depth']} ${c.dataset['drawnOp']}`).join('; ');
+        throw new Error(`the box of ${type} is drawn at nothing (opacity ${card()!.dataset['drawnOp']}), so nothing on it can be pointed at: ${all}`);
+      }
     }, { timeout: 5_000, interval: 50 });
     if (!card()?.dataset['pen']) return null;
     const canvas = (): HTMLElement => el.querySelector<HTMLElement>('app-data-model-tab app-scene-3d canvas')!;
