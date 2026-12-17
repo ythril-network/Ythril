@@ -237,7 +237,7 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
     return digits;
   };
 
-  const colourOf = (role: LineLook['colour'], kind: number, c: Colours): Colour4 => (role === 'hover' || role === 'lit' ? c.lit : role === 'accent' ? c.accent : c.kinds[kind] ?? c.text);
+  const colourOf = (role: LineLook['colour'], kind: number, c: Colours): Colour4 => (role === 'lit' ? c.lit : role === 'accent' ? c.accent : c.kinds[kind] ?? c.text);
   const digitCount = (v: number): number => { let n = 1, p = 10; while (n < MAX_DIGITS && v >= p) { n++; p *= 10; } return n; };
 
   /** Point `i` of `from` (x, y, depth) written to `d` at `o`. */

@@ -11,7 +11,7 @@ import { ALPHA, DEPTH_AT, QUAD_FLOATS, RGBA_FLOATS, SEGMENT_END_B, SEGMENT_FLOAT
 import { MIN_DRAWN_LINE_PX, type PickQuads, type PickSegments } from '../../../../core/webgl2/screen-pick';
 import type { FacePage, FaceSlot } from './face-texture';
 import type { ScenePickFrame } from './pick';
-import { LINE_HOVER, LINE_LIT, LINE_SEL, MARK_JOINED_PX, MARK_SELF_PX, lineLayer, lineLook, type LineLook } from './scene-looks';
+import { LINE_LIT, LINE_SEL, MARK_JOINED_PX, MARK_SELF_PX, lineLayer, lineLook, type LineLook } from './scene-looks';
 
 export * from './scene-looks';
 
@@ -121,7 +121,7 @@ export interface SceneFrame extends ScenePickFrame {
 
 export const START = 64;
 /** The look `segment()` reads a segment's drawn alpha and band from: kept, so a segment makes no object. */
-const drawnLook: LineLook = { width: 0, opacity: 0, colour: 'rest' }, hoveredLook: LineLook = { width: 0, opacity: 0, colour: 'hover' };
+const drawnLook: LineLook = { width: 0, opacity: 0, colour: 'rest' };
 
 /** An empty frame whose arrays grow as it is written and are kept between frames. */
 export function createSceneFrame(): SceneFrame {
@@ -193,11 +193,10 @@ export function createSceneFrame(): SceneFrame {
       // what the painter draws the segment with (its look, the pulse aside): the pick discards what the line shader discards and measures the band drawn.
       // Not the widening of a line joined to the hovered box (LINE_LIT): that look follows the hover, and the hover follows the pick, so a pointer on the
       // lit band would hover the line, unlight it and be off the band again, frame after frame. A hovered line's own widening holds: the pointer stays on it.
-      // The same for a line of the selection, which hovering draws narrower (1.4 times rest is under rest plus the selection's pad): it is measured at the
-      // narrower of the two looks, so a pointer that picks it is still on it once the hover is drawn (D5-4).
-      const state = (lines.state[line] ?? 0) & ~LINE_LIT, look = lineLook(state, restPx, opacity, 1, drawnLook), hovered = lineLook(state | LINE_HOVER, restPx, opacity, 1, hoveredLook);
-      segments.alpha[i] = Math.min(look.opacity * Math.min(look.width, MIN_DRAWN_LINE_PX), hovered.opacity * Math.min(hovered.width, MIN_DRAWN_LINE_PX));
-      segments.band[i] = Math.min(look.width, hovered.width);
+      // A hover never draws a line narrower than it is drawn unhovered (lineLook), so the band measured here is still under the pointer once the hover is drawn (D5-4).
+      const look = lineLook((lines.state[line] ?? 0) & ~LINE_LIT, restPx, opacity, 1, drawnLook);
+      segments.alpha[i] = look.opacity * Math.min(look.width, MIN_DRAWN_LINE_PX);
+      segments.band[i] = look.width;
     },
     count(line, x, y, depth, value, scale, opacity) {
       const i = counts.count++, n = counts.count;

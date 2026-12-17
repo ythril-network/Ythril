@@ -38,19 +38,21 @@ export const lineLayer = (state: number): number => (state & LINE_HOVER ? LAYER_
 export const LAYER_REST = 0, LAYER_HOVER = 1, LAYER_LIT = 2;
 
 /** How a line is drawn now. */
-export interface LineLook { width: number; opacity: number; colour: 'rest' | 'accent' | 'hover' | 'lit' }
+export interface LineLook { width: number; opacity: number; colour: 'rest' | 'accent' | 'lit' }
 /** How a box is drawn now: its opacity (the hover fade included) and its hover band, CSS px (0 for none). */
 export interface BoxLook { opacity: number; border: number }
 
 /**
  * The look of a line in `state` at rest width `restPx` and opacity `opacity`, the pulse at `pulse` (1 when none): written into `out`.
- * A hovered line: the hover colour, 1.4x. A line joined to the hovered box: the lit colour, 1.25x and at least 1.6 px, at least 0.9 opaque,
- * not pulsing. A line of the selection: the accent, 1 px wider. A line of the picked box pulses.
+ * A hovered line: the lit colour, 1.4x, and never narrower than it is drawn unhovered (a line of the selection is 1 px wider there, so a thin one is
+ * drawn at rest plus that pad when it is hovered: the screen pick measures the drawn width, and hovering must not leave the pointer off the line).
+ * A line joined to the hovered box: the lit colour, 1.25x and at least 1.6 px, at least 0.9 opaque, not pulsing. A line of the selection: the accent,
+ * 1 px wider. A line of the picked box pulses.
  */
 export function lineLook(state: number, restPx: number, opacity: number, pulse: number, out: LineLook): LineLook {
-  if (state & LINE_HOVER) { out.width = restPx * HOVER_WIDTH; out.opacity = opacity; out.colour = 'hover'; return out; }
-  if (state & LINE_LIT) { out.width = Math.max(restPx * LIT_WIDTH, LIT_MIN_PX); out.opacity = Math.max(opacity, LIT_MIN_OPACITY); out.colour = 'lit'; return out; }
   const sel = (state & LINE_SEL) !== 0;
+  if (state & LINE_HOVER) { out.width = Math.max(restPx * HOVER_WIDTH, sel ? restPx + SELECTED_PAD_PX : 0); out.opacity = opacity; out.colour = 'lit'; return out; }
+  if (state & LINE_LIT) { out.width = Math.max(restPx * LIT_WIDTH, LIT_MIN_PX); out.opacity = Math.max(opacity, LIT_MIN_OPACITY); out.colour = 'lit'; return out; }
   out.width = restPx + (sel ? SELECTED_PAD_PX : 0);
   out.opacity = opacity * (state & LINE_PULSE ? pulse : 1);
   out.colour = sel ? 'accent' : 'rest';

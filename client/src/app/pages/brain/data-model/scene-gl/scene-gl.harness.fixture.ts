@@ -49,8 +49,8 @@ export interface SnapLine {
   readonly key: string; readonly a: string; readonly b: string;
   /** Drawn width, CSS px, and opacity now (a pulse included). */
   readonly width: number; readonly opacity: number;
-  /** The colour it is drawn in, by role: the rest colour, the selection's accent, or the hover colour. */
-  readonly colour: 'rest' | 'accent' | 'hover' | 'lit';
+  /** The colour it is drawn in, by role: the rest colour, the selection's accent, or the lit colour (a hovered line and a line joined to the hovered box). */
+  readonly colour: 'rest' | 'accent' | 'lit';
   readonly hover: boolean;
   /** Drawn as a route (not a straight line), its points as today's `data-pts`, and its motion (shoot, morph, crossfade) or null. */
   readonly route: boolean; readonly pts: string; readonly motion: string | null;
