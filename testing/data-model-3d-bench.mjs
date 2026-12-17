@@ -83,8 +83,8 @@ import { BULK_BATCH, SYNTHETIC_LABELS, seedSyntheticGraph, syntheticTypeNames } 
 import { unsafeBase } from './_shared/scratch-base.mjs';
 import { Unmeasured, benchApi, browser as openBrowser, median, orbitFps as sharedOrbitFps } from './_shared/bench-browser.mjs';
 import {
-  CPU_FRAME_MS, LINE_END_PX, LIT_CONTRAST, boxesMovingHold, contrastRatio, cpuFrameRow, flyingThroughHold, foldRefitHolds, fullCoverPixel, hitsHold, hoverJudge,
-  installGlRecorder, litContrastHolds, lineEndsHold, motionCountsOf, nameBoxGroups, nameLineRuns, offOutline, oneCanvasHolds, typeBoxesDrawn,
+  CPU_FRAME_MS, LINE_END_PX, LIT_CONTRAST, MID_MOTION_MS, boxesMovingHold, contrastRatio, cpuFrameRow, flyingThroughHold, foldRefitHolds, fullCoverPixel, hitsHold, hoverJudge,
+  installGlRecorder, litContrastHolds, lineEndsHold, midMotionCounts, motionCountsOf, nameBoxGroups, nameLineRuns, offOutline, oneCanvasHolds, typeBoxesDrawn,
   FOCUS_BAND_CONTRAST, TEXT_CONTRAST, bandHolds, faceTextHolds, faceTextRatios, outwardProbes, parseCssColour, worstLit, worstLitText,
 } from './standalone/_data-model-bench-pixels.mjs';
 
@@ -206,7 +206,8 @@ function hookRead() {
   const boxes = [...document.querySelectorAll('app-scene-3d .scene-hook li[data-box]')].map((e) => {
     const d = e.dataset;
     return { id: d.node, type: d.type ?? null, kind: d.kind ?? null, sx: +d.sx, sy: +d.sy, w: +d.w, h: +d.h, depth: +d.depth, op: +d.drawnOp,
-      visible: d.visible === '1', sel: d.sel === '1', end: d.end === '1', hover: d.hover === '1', focused: d.focused === '1', atX: num(d.atX), atY: num(d.atY), pen: d.pen ?? null };
+      visible: d.visible === '1', sel: d.sel === '1', end: d.end === '1', hover: d.hover === '1', focused: d.focused === '1', atX: num(d.atX), atY: num(d.atY), pen: d.pen ?? null,
+      face: { x: +d.faceX, y: +d.faceY, w: +d.faceW, h: +d.faceH } };
   });
   const lines = [...document.querySelectorAll('app-scene-3d .scene-hook li[data-line]')].map((e) => {
     const d = e.dataset, route = d.route === '1', x1 = +d.x1, y1 = +d.y1, x2 = +d.x2, y2 = +d.y2;
@@ -746,7 +747,7 @@ const GROUND_SPREAD = 24;
  */
 async function focusBand(page, label) {
   const name = `${label}: the canvas focus band round a box whose list item is focused`, want = `>= ${FOCUS_BAND_CONTRAST}:1 on every side read`;
-  const item = page.locator('app-sr-list li button').first();
+  const item = page.locator('app-data-model-sr-list li button').first();
   if (!(await item.count())) { checkRow(name, 'no list item to focus', want, false); return; }
   await item.focus(); await settle(); await wait(400);
   const f = await drawnFrame(page), box = f.h.boxes.find((b) => b.focused), fr = box ? f.frontOf.get(box.id) : null;
@@ -802,14 +803,40 @@ async function depthAndCanvas(page) {
   checkRow('the scene draws on one canvas: no CSS 3D world or card (check:95, Q-1118)', `${c.canvases} canvas, ${c.world} world, ${c.cards} cards`, '1, 0, 0', oneCanvasHolds(c));
 }
 
+/** In the page: stamps the page's clock when the next `arg.type` event reaches `arg.on` (the document when null), for `countsAfterPress`. */
+function armPressClock(arg) {
+  window.__benchPressAt = null;
+  (arg.on ? document.querySelector(arg.on) : document).addEventListener(arg.type, () => { window.__benchPressAt = performance.now(); }, { once: true, capture: true });
+}
+
+/**
+ * The scene's counts item, read MID_MOTION_MS after the press `armPressClock` stamped, on the page's clock; `motionMs` is the move's own length.
+ * The hook's boxes wait for the scene to stand still (D8), so a box in motion is counted from the counts item the scene writes each frame (D2-5),
+ * and a click that waits for the hook to list the selection returns after the move has ended: the sample is timed from the press, not from that return.
+ */
+async function countsAfterPress(page, motionMs) {
+  const r = await page.evaluate(async (at) => {
+    const t0 = window.__benchPressAt;
+    if (t0 === null || t0 === undefined) return null;
+    const left = at - (performance.now() - t0);
+    if (left > 0) await new Promise((done) => setTimeout(done, left));
+    const d = document.querySelector('app-scene-3d .scene-hook li[data-counts]')?.dataset;
+    return { since: performance.now() - t0, counts: d ? { moving: d.moving, undrawn: d.undrawn, shown: d.shown } : null };
+  }, MID_MOTION_MS);
+  if (r === null) throw new Unmeasured('the press the counts are timed from reached no listener: no mid-motion sample was taken');
+  return midMotionCounts(motionCountsOf(r.counts), r.since, motionMs);
+}
+
 /** Case 9: a pick's opacities; Case 10: the move there and back is animated (the hook's screen centres). */
 async function focusAndMotion(page, pick) {
-  // the hook's boxes wait for the scene to stand still (D8), so a box in motion is counted from the counts item the scene writes each frame (D2-5)
-  const countsNow = async () => motionCountsOf((await hookOf(page)).counts);
-  await clickBox(page, pick.id);
-  await wait(260);
-  const mid = await countsNow();
+  // the pick is clicked without the wait for the hook (it lists the selection after the move): the sample is timed from the press itself
+  const driver = pageDriver(page, armPressClock, { type: 'pointerdown', on: 'app-scene-3d .scene' });
+  const onCanvas = async () => ((await page.evaluate(() => window.__benchPressOn ?? null)) === 'canvas' ? pick.id : 'something other than the canvas');
+  await pickOnTop({ ...driver, pressedOn: onCanvas }, pick.id);
+  const mid = await countsAfterPress(page, FOCUS_MS);
   await settle();
+  const selected = (await hookOf(page)).boxes.filter((b) => b.sel).map((b) => b.id);
+  if (!selected.includes(pick.id)) throw new Unmeasured(`the press on ${pick.id} selected ${selected.join(', ') || 'no box'}`);
   checkRow('a pick is animated: boxes still moving between home and the plane at 260 ms (check:464; the scene\'s counts)', mid ? mid.moving : 'no counts read', '> 0 boxes', boxesMovingHold(mid));
   const h = await hookOf(page), lines = h.lines.filter((l) => !l.hidden);
   const other = lines.filter((l) => !l.focused).map((l) => l.op), focused = lines.filter((l) => l.focused).map((l) => l.op);
@@ -817,9 +844,9 @@ async function focusAndMotion(page, pick) {
   checkRow('a pick: other lines at most 0.15 (check:386)', Math.max(0, ...other).toFixed(3), '<= 0.15', Math.max(0, ...other) <= 0.15 + 1e-3);
   reportRow('a pick: the selection\'s lines, least opacity (check:385)', Math.min(1, ...focused).toFixed(3));
   reportRow('a pick: boxes outside the neighbourhood, least opacity (check:387, shipped share 0.35 of the depth fade)', Math.min(1, ...outside).toFixed(3));
+  await page.evaluate(armPressClock, { type: 'keydown', on: null });
   await page.keyboard.press('Escape');
-  await wait(260);
-  const back = await countsNow();
+  const back = await countsAfterPress(page, FOCUS_MS);
   await settle();
   checkRow('Escape is animated: boxes still on their way home at 260 ms (check:475; the scene\'s counts)', back ? back.moving : 'no counts read', '> 0 boxes', boxesMovingHold(back));
 }
