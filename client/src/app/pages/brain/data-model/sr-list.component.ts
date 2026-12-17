@@ -259,9 +259,13 @@ export class DataModelSrListComponent {
   }
 
   private num(n: number): string { return formatCount(this.active.language() || 'en', n); }
-  /** The ends a sighted reader sees: the first ENDS_SHOWN, then "+K more" for the rest. */
-  private visibleEnds(ends: readonly string[]): readonly string[] {
-    return ends.length > ENDS_SHOWN ? [...ends.slice(0, ENDS_SHOWN), this.say('brain.dataModel.more', { count: this.num(ends.length - ENDS_SHOWN) })] : ends;
+  /**
+   * The one place the "more than ENDS_SHOWN" rule is applied. `shown` is the ends a sighted reader sees: the first ENDS_SHOWN, then "+K more" for the rest.
+   * `full` is every end, kept for a screen reader, or null when `shown` leaves none out.
+   */
+  private visibleEnds(ends: readonly string[]): { readonly shown: readonly string[]; readonly full: readonly string[] | null } {
+    if (ends.length <= ENDS_SHOWN) return { shown: ends, full: null };
+    return { shown: [...ends.slice(0, ENDS_SHOWN), this.say('brain.dataModel.more', { count: this.num(ends.length - ENDS_SHOWN) })], full: ends };
   }
   private kindWord(k: KindKey): string { return this.say(kindWordKey(recordKindOfBox(k))); }
 
@@ -272,7 +276,8 @@ export class DataModelSrListComponent {
       const key = n.kindKey;
       const types = model.entityTypes.filter((t) => t.linkedFrom[key] > 0 && drawn.has(t.type)).map((t) => `${t.type} ${this.num(t.linkedFrom[key])}`);
       const phrase = this.plural.text('brain.dataModel.list.links', n.count);
-      return { id: n.id, pick: { kind: 'record-kind', key }, name: this.kindWord(key), note: null, words: withEnds(phrase, this.visibleEnds(types)), full: types.length > ENDS_SHOWN ? withEnds(phrase, types) : null };
+      const { shown, full } = this.visibleEnds(types);
+      return { id: n.id, pick: { kind: 'record-kind', key }, name: this.kindWord(key), note: null, words: withEnds(phrase, shown), full: full && withEnds(phrase, full) };
     }
     const byEnd = endsOf.get(n.id) ?? new Map<string, number>();
     const total = [...byEnd.values()].reduce((s, c) => s + c, 0);
@@ -285,6 +290,7 @@ export class DataModelSrListComponent {
       ...(kinds.length ? [withEnds(this.say('brain.dataModel.list.linkedFrom'), kinds)] : []),
     ].join('; ');
     const note = n.kind === 'type' && !n.declared ? this.say('brain.dataModel.list.undeclared') : null;
-    return { id: n.id, pick: { kind: 'type', id: n.id }, name: n.id, note, words: wordsOf(this.visibleEnds(ends)), full: ends.length > ENDS_SHOWN ? wordsOf(ends) : null };
+    const { shown, full } = this.visibleEnds(ends);
+    return { id: n.id, pick: { kind: 'type', id: n.id }, name: n.id, note, words: wordsOf(shown), full: full && wordsOf(full) };
   }
 }

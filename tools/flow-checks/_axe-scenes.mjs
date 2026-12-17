@@ -66,8 +66,8 @@ async function selectDataModelType(page, { origin, timeoutMs }) {
 const FOCUS_RING_REACH_PX = 3;
 
 /**
- * Whether a focused item's button (`button`, a box: x, y, width, height) lies inside the overlay (`overlay`, a box) inset by the ring, so the whole ring
- * is drawn inside it. Returns the edges where it does not, [] when it does.
+ * Whether a focused item's button (`button`, a box: x, y, width, height) lies inside the overlay's scrollport (`overlay`, its padding box, inside its
+ * border) inset by the ring, so the whole ring is drawn inside it. Returns the edges where it does not, [] when it does.
  */
 export function ringEdgesOutside(button, overlay, ring = FOCUS_RING_REACH_PX) {
   const out = [];
@@ -83,7 +83,8 @@ export function ringEdgesOutside(button, overlay, ring = FOCUS_RING_REACH_PX) {
  * closed (the way `focusItem` and the arrow keys focus): the browser scrolls the item inside the closed 1 px box, the overlay opens, and the list
  * scrolls the item into it. The button's box must lie inside the overlay's box inset by the ring (Q-1118 review 5, G-2: a scroll-margin on the li is a
  * no-op, since focus scrolls the button, so only a browser shows where the ring ends up; D7-2: the last item is the one a stale scroll position puts off
- * the overlay's top). Throws when it does not, so the scene answers "cannot answer" with the edges in its reason.
+ * the overlay's top). The overlay's box here is its padding box (R6-1: its 1 px border is outside the scrollport that clips a ring), and the longest item's
+ * words must show whole, their "+K more" included (lens H-2). Throws when they do not, so the scene answers "cannot answer" with the edges in its reason.
  */
 async function focusedItemKeepsItsRing(page) {
   for (const which of ['longest', 'last']) {
@@ -98,11 +99,23 @@ async function focusedItemKeepsItsRing(page) {
       target.focus();
       await frames();
       const box = (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };
-      return { button: box(target), overlay: box(target.closest('ul')) };
+      // the overlay's scrollport is its padding box, inside its border: that is the edge a ring is clipped at (R6-1)
+      const paddingBox = (el) => { const r = el.getBoundingClientRect(); return { x: r.x + el.clientLeft, y: r.y + el.clientTop, width: el.clientWidth, height: el.clientHeight }; };
+      const words = target.querySelector('.dl-words');
+      return {
+        name: (target.textContent ?? '').trim().slice(0, 80),
+        button: box(target),
+        overlay: paddingBox(target.closest('ul')),
+        words: words ? { scrollHeight: words.scrollHeight, clientHeight: words.clientHeight } : null,
+      };
     }, which);
     if (!measured) throw new Error('the unavailable Data model state lists no item to focus');
     const outside = ringEdgesOutside(measured.button, measured.overlay);
-    if (outside.length) throw new Error(`the ${which} list item, focused by a script while the overlay was closed, has its ring outside the overlay at its ${outside.join(', ')} edge: the button's box ${JSON.stringify(measured.button)} against the overlay's ${JSON.stringify(measured.overlay)}, inset by the ${FOCUS_RING_REACH_PX} px ring`);
+    if (outside.length) throw new Error(`the ${which} list item, focused by a script while the overlay was closed, has its ring outside the overlay at its ${outside.join(', ')} edge: the button's box ${JSON.stringify(measured.button)} against the overlay's padding box ${JSON.stringify(measured.overlay)}, inset by the ${FOCUS_RING_REACH_PX} px ring`);
+    if (which !== 'longest') continue;
+    // the item with the most relationships ends its words with "+K more": the words must show whole, or the cue is cut with what follows it (lens H-2)
+    if (!measured.words) throw new Error(`the longest list item "${measured.name}" has no .dl-words, so its "+K more" cannot be measured`);
+    if (measured.words.scrollHeight > measured.words.clientHeight) throw new Error(`the longest list item "${measured.name}" does not show its whole words, "+K more" included: they are ${measured.words.scrollHeight} px tall in a ${measured.words.clientHeight} px box`);
   }
 }
 
