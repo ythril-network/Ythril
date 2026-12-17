@@ -262,6 +262,8 @@ export interface DrawnBox {
   readonly faces: Readonly<Record<FaceName, Colour4 | null>>;
   /** Relationships of the type with itself, 0 when none. */
   readonly selfCount: number;
+  /** The front face as the painter draws it (a half depth nearer the viewer than the middle plane): its centre and half sizes on the screen, px. */
+  readonly face: { readonly x: number; readonly y: number; readonly hw: number; readonly hh: number };
 }
 export interface DrawnLine {
   readonly key: string; readonly a: string; readonly b: string; readonly count: number; readonly link?: string;
@@ -370,7 +372,10 @@ export function drawScene(scene: SceneModel, home: ReadonlyMap<string, Vec3>, ca
   const self = new Map(scene.pairs.filter((p) => p.self).map((p) => [p.a, p.count]));
   const placed = cloudOf(scene).map((node) => {
     const p = home.get(node.id)!, v = viewOf(p, cam), s = perspectiveScale(v[Z]), comp = textFloorScale(cam.zoom, s);
-    return { node, p, v, s, comp, sx: cx + v[X] * s * cam.zoom, sy: cy + v[Y] * s * cam.zoom, z: v[Z], w: BOX_W * comp * s * cam.zoom, h: node.height * comp * s * cam.zoom };
+    // the front glass stands a half depth nearer than the middle plane: larger, and shifted outward from the screen's centre (FrameWriter.box)
+    const sf = perspectiveScale(v[Z] + LOOK.depth * HALF * comp) * cam.zoom;
+    const face = { x: cx + v[X] * sf, y: cy + v[Y] * sf, hw: BOX_W * HALF * comp * sf, hh: node.height * HALF * comp * sf };
+    return { node, p, v, s, comp, face, sx: cx + v[X] * s * cam.zoom, sy: cy + v[Y] * s * cam.zoom, z: v[Z], w: BOX_W * comp * s * cam.zoom, h: node.height * comp * s * cam.zoom };
   });
   const typeDepths = placed.filter((b) => b.node.kind !== 'kind').map((b) => b.z);
   const zmin = typeDepths.length ? Math.min(...typeDepths) : 0, span = Math.max((typeDepths.length ? Math.max(...typeDepths) : 1) - zmin, 1);
@@ -378,7 +383,7 @@ export function drawScene(scene: SceneModel, home: ReadonlyMap<string, Vec3>, ca
   const boxes: DrawnBox[] = placed.map((b) => {
     const fade = LOOK.farOpacity + (LOOK.nearOpacity - LOOK.farOpacity) * depthShare(b.z);
     return {
-      node: b.node, p: b.p, sx: b.sx, sy: b.sy, z: b.z, s: b.s, comp: b.comp, w: b.w, h: b.h,
+      node: b.node, p: b.p, sx: b.sx, sy: b.sy, z: b.z, s: b.s, comp: b.comp, w: b.w, h: b.h, face: b.face,
       op: b.node.kind === 'kind' ? Math.max(fade, KIND_MIN_OPACITY) : fade,
       faces: faceColours(b.v, b.node.height, b.comp, b.node.kind === 'kind'), selfCount: self.get(b.node.id) ?? 0,
     };
@@ -389,8 +394,13 @@ export function drawScene(scene: SceneModel, home: ReadonlyMap<string, Vec3>, ca
     const A = byId.get(pair.a), B = byId.get(pair.b);
     if (pair.self || !A || !B) continue;
     const dx = B.sx - A.sx, dy = B.sy - A.sy;
-    const cut = (box: DrawnBox): number => Math.min(Math.abs(dx) > 0 ? box.w * HALF / Math.abs(dx) : Infinity, Math.abs(dy) > 0 ? box.h * HALF / Math.abs(dy) : Infinity);
-    const ta = cut(A), tb = cut(B), hidden = ta + tb >= 1;
+    // where the line, from the box's middle toward the other, leaves the front face as it is drawn (D2-4: cut at the middle plane's edge it ended
+    // inside the drawn face by up to 3 px, away from the screen's centre); `ux`, `uy` point away from the box, as shares of the line's length
+    const cut = (box: DrawnBox, ux: number, uy: number): number => {
+      const f = box.face, tx = ux > 0 ? (f.x + f.hw - box.sx) / ux : ux < 0 ? (f.x - f.hw - box.sx) / ux : Infinity, ty = uy > 0 ? (f.y + f.hh - box.sy) / uy : uy < 0 ? (f.y - f.hh - box.sy) / uy : Infinity;
+      return Math.max(0, Math.min(tx, ty));
+    };
+    const ta = cut(A, dx, dy), tb = cut(B, -dx, -dy), hidden = ta + tb >= 1;
     const x1 = A.sx + dx * ta, y1 = A.sy + dy * ta, x2 = B.sx - dx * tb, y2 = B.sy - dy * tb;
     const zMid = (A.z + B.z) * HALF, o = 1 - LOOK.lineFade + LOOK.lineFade * depthShare(zMid);
     const e1 = lerp3(A.p, B.p, shareInDepth(ta, A.z, B.z)), e2 = lerp3(A.p, B.p, shareInDepth(1 - tb, A.z, B.z));

@@ -214,6 +214,7 @@ const NO_FACE = { x: 0, y: 0, w: 0, h: 0 };
         <ul class="scene-hook" aria-hidden="true">
           <li data-camera [attr.data-turn]="hookCam().turn" [attr.data-tilt]="hookCam().tilt" [attr.data-zoom]="scaleText(hookCam().zoom)"
               [attr.data-px]="fineText(hookCam().px)" [attr.data-py]="fineText(hookCam().py)" [attr.data-fly]="fineText(hookCam().fly)" [attr.data-fx]="fineText(hookCam().fx)" [attr.data-fy]="fineText(hookCam().fy)"></li>
+          <li data-counts [attr.data-moving]="hookCounts().moving" [attr.data-undrawn]="hookCounts().undrawn" [attr.data-shown]="hookCounts().shown"></li>
           @for (r of hookBoxes(); track r.b.node.kind + ':' + r.b.node.id) {
             <li data-box [attr.data-node]="r.b.node.id" [attr.data-type]="r.b.node.kind === 'type' ? r.b.node.id : null" [attr.data-kind]="r.b.node.kindKey ?? null"
                 [attr.data-sx]="fineText(r.b.sx)" [attr.data-sy]="fineText(r.b.sy)" [attr.data-w]="fineText(r.b.w)" [attr.data-h]="fineText(r.b.h)"
@@ -820,6 +821,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     if (this.pointer && !this.drag && (this.pickedCam !== this.cam() || this.pickedDrawn !== this.drawn() || this.pickedLines !== this.lineDraws())) this.updateHover();
     if (this.held && this.holdBusy()) busy = true;
     if (this.paint(now)) busy = true;
+    if (this.hookOn) this.countHook();
     // the motion the hook was held back in has ended: the hook is written once, now (`hookRows`)
     if (this.hookStale && this.isStill()) this.hookTick.update((n) => n + 1);
     if (busy) this.kick();
@@ -1256,6 +1258,24 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private readonly hookTick = signal(0);
   /** The hook was held back by a motion since it was last written: the frame that ends the motion raises `hookTick`. */
   private hookStale = false;
+  /**
+   * What the hook says while the scene moves (D2-5): how many boxes are between where they were and where a pick or Escape sends them, how many are
+   * not drawn (behind the camera, or at nothing), how many are. Written each frame from the frame just painted, by counting: no pick, no point lookup,
+   * so it is current in the motion the hook's boxes and lines wait out (D8).
+   */
+  protected readonly hookCounts = signal({ moving: 0, undrawn: 0, shown: 0 });
+  private countHook(): void {
+    const move = this.boxMove, to = move ? move.to ?? this.home() : null, at = this.positions();
+    let moving = 0, undrawn = 0, shown = 0;
+    for (const b of this.drawn().boxes) {
+      const i = this.boxIndex.get(b.node.id);
+      if (i === undefined || i < 0 || this.opOf(b) < INVISIBLE_OPACITY) undrawn++; else shown++;
+      const goal = to?.get(b.node.id), now = at.get(b.node.id);
+      if (goal && now && Math.abs(goal[0] - now[0]) + Math.abs(goal[1] - now[1]) + Math.abs(goal[2] - now[2]) > 1e-6) moving++;
+    }
+    const c = this.hookCounts();
+    if (c.moving !== moving || c.undrawn !== undrawn || c.shown !== shown) this.hookCounts.set({ moving, undrawn, shown });
+  }
   private hookLast: { readonly boxes: readonly HookBox[]; readonly lines: readonly HookLine[] } = { boxes: [], lines: [] };
   private hookLastCam: Camera = NOT_FLOWN_CAMERA;
   /**

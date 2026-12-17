@@ -83,8 +83,8 @@ import { BULK_BATCH, SYNTHETIC_LABELS, seedSyntheticGraph, syntheticTypeNames } 
 import { unsafeBase } from './_shared/scratch-base.mjs';
 import { Unmeasured, benchApi, browser as openBrowser, median, orbitFps as sharedOrbitFps } from './_shared/bench-browser.mjs';
 import {
-  CPU_FRAME_MS, LINE_END_PX, LIT_CONTRAST, contrastRatio, cpuFrameRow, foldRefitHolds, hitsHold, hoverJudge, installGlRecorder, litContrastHolds,
-  lineEndsHold, nameBoxGroups, nameLineRuns, offOutline, oneCanvasHolds, typeBoxesDrawn,
+  CPU_FRAME_MS, LINE_END_PX, LIT_CONTRAST, boxesMovingHold, contrastRatio, cpuFrameRow, flyingThroughHold, foldRefitHolds, fullCoverPixel, hitsHold, hoverJudge,
+  installGlRecorder, litContrastHolds, lineEndsHold, motionCountsOf, nameBoxGroups, nameLineRuns, offOutline, oneCanvasHolds, typeBoxesDrawn,
 } from './standalone/_data-model-bench-pixels.mjs';
 
 /** The marks the scene writes, spelled as data-model-marks.ts spells them: a pick settled (its boxes landed, its first step drawn), and each routing step drawn. */
@@ -124,6 +124,19 @@ export const MOTION_REFUSAL = 'the page does not prefer reduced motion, so a tim
 /** Throws (exit 2) with MOTION_REFUSAL unless the page's `matchMedia('(prefers-reduced-motion: reduce)').matches` is true. */
 export function requireReducedMotion(matches) {
   if (matches !== true) throw new Unmeasured(MOTION_REFUSAL);
+}
+
+/**
+ * The page must render no hook before routing is timed (Q-1118 drive 2, D2-6). The hook is a display:none list of every box and line, rebuilt
+ * while a route plays (a frame's lines are the one thing it is written for in motion, scene-3d.component.ts `hookRows`): on 120 types that is 2,800
+ * list items and a point lookup for each, 14 to 24 times in one pick, in the page's own frames. A reader's page has none of it, so a frame timed
+ * with it measures the bench; the orbit rows are timed with the hook off for the same reason (`openTabWithoutHook`).
+ */
+export const HOOK_REFUSAL = 'the page renders the scene\'s test hook, so a timed routing would measure the hook\'s upkeep (thousands of list items rewritten in the page\'s own frames), not the scene: routing is timed only with the hook off';
+
+/** Throws (exit 2) with HOOK_REFUSAL unless `rendered` (is a `.scene-hook` in the page) is false. */
+export function requireHookOff(rendered) {
+  if (rendered !== false) throw new Unmeasured(HOOK_REFUSAL);
 }
 
 /** The picks row holds when `samples` picks were timed, each of a different box: a box picked twice, or a pick short, fails it. */
@@ -199,7 +212,10 @@ function hookRead() {
     return { key: d.pair, a: d.a, b: d.b, link: d.link ?? null, x1, y1, x2, y2, z1: +d.z1, z2: +d.z2, op: +d.op, hidden: d.hidden === '1', route,
       pts: route && d.pts ? JSON.parse(d.pts) : [[x1, y1], [x2, y2]], broken: route && !d.pts, hover: d.hover === '1', focused: d.focused === '1', atX: num(d.atX), atY: num(d.atY) };
   });
-  return { canvas: { left: c.left, top: c.top, width: c.width, height: c.height }, cam: { turn: +cd.turn, tilt: +cd.tilt, zoom: +cd.zoom, px: +cd.px, py: +cd.py, fly: +cd.fly }, boxes, lines };
+  // the counts item is written each frame the scene moves, where the boxes and lines above wait for it to stand still (D8)
+  const mc = document.querySelector('app-scene-3d .scene-hook li[data-counts]')?.dataset;
+  const counts = mc ? { moving: mc.moving, undrawn: mc.undrawn, shown: mc.shown } : null;
+  return { canvas: { left: c.left, top: c.top, width: c.width, height: c.height }, cam: { turn: +cd.turn, tilt: +cd.tilt, zoom: +cd.zoom, px: +cd.px, py: +cd.py, fly: +cd.fly }, boxes, lines, counts };
 }
 const hookOf = (page) => page.evaluate(hookRead);
 /** What the hook says is hovered: `n:<box>`, `p:<line>` or null. */
@@ -357,21 +373,36 @@ async function timedPick(page, box) {
 }
 
 /**
+ * Waits until a pick of `box` has written its settled mark and the scene's status no longer says it routes (the hairline went with Q-1118): the
+ * router's first state has arrived. Unmeasured when that takes more than ROUTING_LIMIT_MS.
+ */
+async function routingEnded(page, box, space) {
+  try {
+    await page.waitForFunction((mark) => performance.getEntriesByName(mark, 'mark').length > 0 && !document.querySelector('app-scene-3d .route-status')?.textContent?.trim(), SETTLED_MARK, { timeout: ROUTING_LIMIT_MS, polling: 100 });
+  } catch {
+    throw new Unmeasured(`a pick of ${box.id} on ${space} did not finish routing within ${ROUTING_LIMIT_MS} ms`);
+  }
+}
+
+/**
  * A pick with motion on, watched until its routing ends (Q-1115): the time from the press to the settled mark (the boxes landed and the first
  * routing step drawn), the gaps between the route-step marks, and the longest animation frame from the press to the last step's mark. The
  * owner asked for progress seen each second or less: the longest gap between progress marks (BUDGET.progressGapMs) and the longest frame
  * (BUDGET.frameMs) are held checks (`routingRowsHold`); the first step's time and the gaps between route steps are reported.
+ *
+ * The tab is opened with the hook off and the box clicked where `box` (read from a page with the hook on, the opening view being the same) stands:
+ * the frames timed are the reader's (D2-6). The status that ends the watch goes empty when the router's first state arrives, not when its
+ * progress ends; the window the frames are cut at is the last progress mark.
  */
 async function routeStepTimes(page, box, space) {
-  await clickBox(page, box.id, ({ settled, step, progress }) => {
+  await openTabWithoutHook(page, space);
+  requireHookOff(await page.evaluate(() => !!document.querySelector('app-scene-3d .scene-hook')));
+  await page.evaluate(({ settled, step, progress }) => {
     performance.clearMarks(settled);
     performance.clearMarks(step);
     performance.clearMarks(progress);
-    // each try's watch is its own: a watch of a try whose press went elsewhere starts no second frame count
-    const tryNo = (window.__benchTry ?? 0) + 1;
-    Object.assign(window, { __benchPress: null, __benchFrames: [], __benchStop: false, __benchTry: tryNo });
+    Object.assign(window, { __benchPress: null, __benchFrames: [], __benchStop: false });
     document.querySelector('app-scene-3d .scene').addEventListener('pointerdown', () => {
-      if (window.__benchTry !== tryNo) return;
       window.__benchPress = performance.now();
       let last = window.__benchPress;
       // each frame with the moment it ended (the page's own clock, the marks' clock), so the window can be cut at the last step's mark
@@ -379,12 +410,8 @@ async function routeStepTimes(page, box, space) {
       requestAnimationFrame(tick);
     }, { once: true, capture: true });
   }, { settled: SETTLED_MARK, step: STEP_MARK, progress: PROGRESS_MARK });
-  try {
-    // the routing has ended once the scene's status no longer says it routes (the hairline went with Q-1118), after the first step was drawn
-    await page.waitForFunction((mark) => performance.getEntriesByName(mark, 'mark').length > 0 && !document.querySelector('app-scene-3d .route-status')?.textContent?.trim(), SETTLED_MARK, { timeout: ROUTING_LIMIT_MS, polling: 100 });
-  } catch {
-    throw new Unmeasured(`a pick of ${box.id} on ${space} did not finish routing within ${ROUTING_LIMIT_MS} ms`);
-  }
+  await page.mouse.click(box.x, box.y);
+  await routingEnded(page, box, space);
   const t = await page.evaluate(({ settled, step, progress }) => {
     window.__benchStop = true;
     const marks = (name) => performance.getEntriesByName(name, 'mark').map((e) => e.startTime);
@@ -683,7 +710,9 @@ async function litColours(page, label) {
     const per = [];
     for (const q of p) {
       const c = await page.evaluate(([x, y, r]) => window.__dmGl.rgbRing(x, y, r), [q.x, q.y, RING_PX]);
-      if (c.ring) per.push(contrastRatio(c.at, c.ring));
+      // the pixel the line fully covers, never a fringe of its anti-aliased width (D2-2)
+      const full = fullCoverPixel(c.covered, c.ring);
+      if (full) per.push(contrastRatio(full, c.ring));
     }
     if (per.length) ratios.push(per.sort((a, b) => a - b)[Math.floor(per.length / 2)]);
   }
@@ -705,15 +734,13 @@ async function depthAndCanvas(page) {
 
 /** Case 9: a pick's opacities; Case 10: the move there and back is animated (the hook's screen centres). */
 async function focusAndMotion(page, pick) {
-  const at = async () => Object.fromEntries((await hookOf(page)).boxes.map((b) => [b.id, `${b.sx.toFixed(1)},${b.sy.toFixed(1)}`]));
-  const home = await at();
+  // the hook's boxes wait for the scene to stand still (D8), so a box in motion is counted from the counts item the scene writes each frame (D2-5)
+  const countsNow = async () => motionCountsOf((await hookOf(page)).counts);
   await clickBox(page, pick.id);
   await wait(260);
-  const mid = await at();
+  const mid = await countsNow();
   await settle();
-  const end = await at();
-  const moving = Object.keys(end).filter((id) => mid[id] !== end[id] && mid[id] !== home[id]).length;
-  checkRow('a pick is animated: boxes still between home and the plane at 260 ms (check:464)', moving, '> 0 boxes', moving > 0);
+  checkRow('a pick is animated: boxes still moving between home and the plane at 260 ms (check:464; the scene\'s counts)', mid ? mid.moving : 'no counts read', '> 0 boxes', boxesMovingHold(mid));
   const h = await hookOf(page), lines = h.lines.filter((l) => !l.hidden);
   const other = lines.filter((l) => !l.focused).map((l) => l.op), focused = lines.filter((l) => l.focused).map((l) => l.op);
   const outside = h.boxes.filter((b) => b.visible && !b.sel).map((b) => b.op);
@@ -722,11 +749,9 @@ async function focusAndMotion(page, pick) {
   reportRow('a pick: boxes outside the neighbourhood, least opacity (check:387, shipped share 0.35 of the depth fade)', Math.min(1, ...outside).toFixed(3));
   await page.keyboard.press('Escape');
   await wait(260);
-  const back = await at();
+  const back = await countsNow();
   await settle();
-  const home2 = await at();
-  const returning = Object.keys(home2).filter((id) => back[id] !== home2[id]).length;
-  checkRow('Escape is animated: boxes still on their way home at 260 ms (check:475)', returning, '> 0 boxes', returning > 0);
+  checkRow('Escape is animated: boxes still on their way home at 260 ms (check:475; the scene\'s counts)', back ? back.moving : 'no counts read', '> 0 boxes', boxesMovingHold(back));
 }
 
 /** Case 11: flying through the boxes; the wheel never scrolls the page. */
@@ -737,8 +762,9 @@ async function flyThrough(page) {
   const s0 = await scrolled();
   for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, -WHEEL_NOTCH); await wait(30); }
   await wait(200);
-  const h = await hookOf(page), hidden = h.boxes.filter((b) => !b.visible).length, drawn = h.boxes.length - hidden;
-  checkRow('flying forward: boxes behind the camera not drawn, others still drawn (check:520-521)', `${hidden} hidden, ${drawn} drawn`, 'both > 0', hidden > 0 && drawn > 0);
+  // the boxes behind the camera, counted by the scene each frame it moves (the hook's boxes wait for it to stand still, D8; D2-5)
+  const h = await hookOf(page), counts = motionCountsOf(h.counts);
+  checkRow('flying forward: boxes behind the camera not drawn, others still drawn (check:520-521; the scene\'s counts)', counts ? `${counts.undrawn} not drawn, ${counts.shown} drawn` : 'no counts read', 'both > 0', flyingThroughHold(counts));
   checkRow('flying forward: the camera well inside (check:522)', `${h.cam.fly.toFixed(0)} px flown`, '> 0', h.cam.fly > 0);
   await page.keyboard.down('Control');
   for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -WHEEL_NOTCH);
@@ -913,6 +939,11 @@ async function main() {
         const first = (await boxesOf(page)).find((b) => b.clickable && !b.hidden);
         if (!first) throw new Unmeasured(`no box of ${space} can be clicked in the opening view`);
         await routeStepTimes(page, first, space);
+        // the pixel rows judge the same selected view on a page with the hook on (they read the hook's names): picked again, untimed
+        await openTab(page, space);
+        await clickBox(page, first.id);
+        await routingEnded(page, first, space);
+        await settle();
         await geometry(page, `${space}: a selected view, routed`);
         await hoverPoints(page, `${space}: a selected view, routed`);
         await escape(page);

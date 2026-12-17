@@ -37,12 +37,13 @@ import { SearchWait } from '../../core/search-wait';
 import { isFindKey, isSearchKey, isTextField } from '../../core/text-field';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
-import { VIEW_BAR, ViewBarSearchComponent, type PillIcon } from '../../shared/view-bar';
+import { VIEW_BAR, VIEW_BAR_MIN_HEIGHT, ViewBarSearchComponent, type PillIcon } from '../../shared/view-bar';
 import { boxLabelOf, recordKindOf, shownScene, switchColourOf, switchWordKey } from './data-model/categories';
 import { sceneModelOf, type SceneNode } from './data-model/er-scene-model';
 import { findInScene } from './data-model/scene-search';
 import { INITIAL_VIEW, viewStep, type ViewCtx, type ViewEvent, type ViewState } from './data-model/view-state';
 import { Scene3dComponent } from './data-model/scene-3d.component';
+import { SCENE_MIN_HEIGHT } from './data-model/scene-3d.styles';
 import { PhoneViewComponent } from './data-model/phone-view.component';
 import { PHONE_QUERY } from './data-model/phone';
 import { StatsPanelComponent } from './data-model/stats-panel.component';
@@ -57,8 +58,12 @@ import { watchPlace } from './data-model/layout-watch';
 import { oncePerFrame } from './data-model/per-frame';
 import { cloudOf } from './data-model/scene-geometry';
 
-/** The tab is never shorter than this, px: on a window too small for it the page scrolls rather than squashing the scene to nothing. */
-const MIN_TAB_HEIGHT = 320;
+/**
+ * The tab is never shorter than its content's least, px: the view bar and the scene's own minimum height. On a window too small for that the page
+ * scrolls rather than squashing the scene to nothing; a floor above it only makes a page scroll that the content would have fitted (drive 2, D2-1: a
+ * 320 px floor on a 700 px window with the tab 382 px down, where 290 px were free, overflowed `main` by 30 px).
+ */
+const MIN_TAB_HEIGHT = VIEW_BAR_MIN_HEIGHT + SCENE_MIN_HEIGHT;
 /** The side panels' open widths, px (design 9.5; the tab's styles set them), and the window width from which the left panel starts open (the window's, as design 9.5 states it: the tab has no width yet when it is made). */
 const LEFT_W = 264, RIGHT_W = 330, LEFT_OPEN_FROM = 1500;
 /** The query under which the right panel is drawn over the scene (the styles' own). */
