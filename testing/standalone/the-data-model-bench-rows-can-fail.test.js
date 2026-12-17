@@ -501,7 +501,24 @@ describe('the data model bench reads the canvas focus band and the text on the f
    */
   const ACCENT = [206, 255, 128], PAGE_BG = [13, 17, 23], CASE_ALPHA = 0.85, LIGHT_GROUND = [190, 190, 190];
   const casingOver = (ground) => px.compositeOver(PAGE_BG, CASE_ALPHA, ground);
-  const drawnSide = (ground) => ({ ring: [ACCENT, ACCENT], ground, caseIn: casingOver(ground), caseOut: casingOver(ground) });
+  /**
+   * What the device pixels read across the focus band on one side of a box (R5-F2): the profile as the painter draws it, ground | casing | ring |
+   * casing | ground by offset from the face's edge (CSS px, one device px at devicePixelRatio 1), seen through a pixel: each pixel is the area-weighted
+   * blend of what it covers, 8-bit. `delta` is where the pixel grid falls: a face edge at x 100.6 puts a pixel boundary 0.6 px into every strip,
+   * and a read of a point floors to the pixel holding it. `casing` false draws no casing (the ring meets the ground), a colour draws that casing.
+   */
+  function acrossBand(ground, { delta = 0, casing = true, groundIn = ground } = {}) {
+    const at = px.FOCUS_RING_AT, ringEnd = at + px.FOCUS_RING_PX, c = px.FOCUS_CASE_PX;
+    const strip = (g) => (casing === true ? casingOver(g) : casing === false ? g : casing);
+    const profile = [[-1e3, at - c, groundIn], [at - c, at, strip(groundIn)], [at, ringEnd, ACCENT], [ringEnd, ringEnd + c, strip(ground)], [ringEnd + c, 1e3, ground]];
+    const read = (s) => {
+      const lo = s - delta, hi = lo + 1;
+      return [0, 1, 2].map((k) => Math.round(profile.reduce((sum, [from, to, col]) => sum + Math.max(0, Math.min(hi, to) - Math.max(lo, from)) * col[k], 0)));
+    };
+    const p = px.focusProbes();
+    return { ring: p.ring.map(read), ground, caseIn: p.caseIn.map(read), caseOut: p.caseOut.map(read) };
+  }
+  const drawnSide = (ground, delta = 0) => acrossBand(ground, { delta });
 
   it('the focus probes sit where the painter draws the casing alone and the ring, and every number comes from scene-frame.ts', () => {
     const src = readFileSync(new URL('../../client/src/app/pages/brain/data-model/scene-gl/scene-frame.ts', import.meta.url), 'utf8');
@@ -514,10 +531,10 @@ describe('the data model bench reads the canvas focus band and the text on the f
     const looks = readFileSync(new URL('../../client/src/app/pages/brain/data-model/scene-gl/scene-looks.ts', import.meta.url), 'utf8');
     assert.equal(Number(/LIT_CASE_OPACITY = (\d+(?:\.\d+)?)/.exec(looks)?.[1]), CASE_ALPHA, 'the casing is drawn at another alpha than this test composites');
     const p = px.focusProbes();
-    assert.equal(p.caseIn, 5.5, 'the inner casing pixel is not the middle of the 5 to 6 px strip');
+    assert.deepEqual(p.caseIn, [3.5, 4.5, 5.5, 6.5], 'the inner casing is not read as the ground pixel before the 5 to 6 px strip and the three pixels across it');
     assert.deepEqual(p.ring, [6.5, 7.5], 'the ring pixels are not the two it fully covers');
-    assert.equal(p.caseOut, 8.5, 'the outer casing pixel is not the middle of the 8 to 9 px strip');
-    assert.ok(p.ground.every((g) => g > p.caseOut + 1), 'a ground probe lies inside the casing');
+    assert.deepEqual(p.caseOut, [7.5, 8.5, 9.5, 10.5], 'the outer casing is not read as the three pixels across the 8 to 9 px strip and the ground pixel after it');
+    assert.ok(p.ground.every((g) => g > p.caseOut.at(-1) + 1), 'a ground probe lies inside the casing');
   });
 
   it('a ring that is 1.56:1 against a light ground holds by technique C40 when it sits on a casing in the page background at the drawn alpha, read on both sides of it', () => {
@@ -529,18 +546,39 @@ describe('the data model bench reads the canvas focus band and the text on the f
     assert.equal(px.focusBandHolds([r]), true);
   });
 
-  it('a ring with no casing under it fails at the 1.56:1 it has against the ground', () => {
-    const r = px.focusSideRead({ ring: [ACCENT, ACCENT], ground: LIGHT_GROUND, caseIn: LIGHT_GROUND, caseOut: LIGHT_GROUND });
-    assert.equal(r.by, null);
-    assert.ok(r.ground < 3 && r.casing < 3, `ground ${r.ground}, casing ${r.casing}`);
-    assert.equal(px.focusBandHolds([r]), false);
+  /**
+   * R5-F2: the casing is one device px wide, so a face edge off the pixel grid puts no pixel wholly in it: at x 100.6 the pixel the old probe read
+   * (the point 5.5 out, floored) was 0.6 casing and 0.4 ring, 3.8:1 against the ring, and a sound ring failed C40 by where the box sat. The casing's
+   * colour is read through the pixels across the strip (the casing mixed with what lies each side of it), whatever the grid's phase.
+   */
+  it('a ring on its casing holds by technique C40 wherever the pixel grid falls, a face edge at x 100.6 included (R5-F2)', () => {
+    for (let tenth = 0; tenth < 10; tenth++) {
+      const delta = tenth / 10, r = px.focusSideRead(drawnSide(LIGHT_GROUND, delta));
+      assert.equal(r.by, 'casing', `a sound ring failed with the pixel grid ${delta} px off the edge: ground ${r.ground}, casing ${r.casing}`);
+      assert.ok(r.casing >= px.FOCUS_CASING_CONTRAST, `casing ${r.casing} at ${delta}`);
+    }
+    // the face edge at x 100.6 puts the pixel boundaries 0.4 px past each strip's start: the pixel read at 5.5 spans 5.4 to 6.4 out, 0.6 casing and 0.4 ring
+    const trigger = drawnSide(LIGHT_GROUND, 0.1);
+    assert.ok(px.contrastRatio(ACCENT, trigger.caseIn[2]) < px.FOCUS_CASING_CONTRAST / 2, 'the trigger is not a casing pixel that is a blend of casing and ring, under half the 9:1 it needs');
+  });
+
+  it('a ring over the ground with no casing between fails at every grid phase, at the 1.56:1 it has against the ground', () => {
+    for (let tenth = 0; tenth < 10; tenth++) {
+      const r = px.focusSideRead(acrossBand(LIGHT_GROUND, { delta: tenth / 10, casing: false }));
+      assert.equal(r.by, null, `a ring with no casing held at grid phase ${tenth / 10}: ground ${r.ground}, casing ${r.casing}`);
+      assert.ok(r.ground < 3 && r.casing < 3, `ground ${r.ground}, casing ${r.casing}`);
+      assert.equal(px.focusBandHolds([r]), false);
+    }
   });
 
   it('a ring and a casing under 9:1 apart fail, and so does a casing read on one side of the ring only', () => {
-    const grey = [120, 120, 120], r = px.focusSideRead({ ring: [ACCENT, ACCENT], ground: LIGHT_GROUND, caseIn: grey, caseOut: grey });
-    assert.ok(r.casing > 3 && r.casing < 9, `the trigger is not a casing between 3:1 and 9:1 from the ring: ${r.casing}`);
-    assert.equal(r.by, null);
-    assert.equal(px.focusBandHolds([r]), false);
+    const grey = [120, 120, 120];
+    for (const delta of [0, 0.6]) {
+      const r = px.focusSideRead(acrossBand(LIGHT_GROUND, { delta, casing: grey }));
+      assert.ok(r.casing > 3 && r.casing < 9, `the trigger is not a casing between 3:1 and 9:1 from the ring (grid ${delta}): ${r.casing}`);
+      assert.equal(r.by, null);
+      assert.equal(px.focusBandHolds([r]), false);
+    }
     const one = px.focusSideRead({ ...drawnSide(LIGHT_GROUND), caseOut: null });
     assert.equal(one.casing, null, 'a casing read on one side only gave a ratio');
     assert.equal(one.by, null);
@@ -548,20 +586,21 @@ describe('the data model bench reads the canvas focus band and the text on the f
   });
 
   it('a ring that stands out 3:1 from the ground holds by the ground, a side whose ground was not read can hold by the casing, and a row needs every side', () => {
-    const dark = px.focusSideRead({ ring: [ACCENT, ACCENT], ground: PAGE_BG, caseIn: casingOver(PAGE_BG), caseOut: casingOver(PAGE_BG) });
+    const dark = px.focusSideRead(drawnSide(PAGE_BG));
     assert.equal(dark.by, 'ground');
     const noGround = px.focusSideRead({ ...drawnSide(LIGHT_GROUND), ground: null });
     assert.equal(noGround.by, 'casing');
     assert.equal(noGround.ground, null);
-    const bad = px.focusSideRead({ ring: [ACCENT], ground: LIGHT_GROUND, caseIn: LIGHT_GROUND, caseOut: LIGHT_GROUND });
+    const bad = px.focusSideRead(acrossBand(LIGHT_GROUND, { casing: false }));
     assert.equal(px.focusBandHolds([dark, noGround]), true);
     assert.equal(px.focusBandHolds([dark, bad]), false, 'one side that fails held the row');
     assert.equal(px.focusBandHolds([]), false, 'no side read held');
     assert.equal(px.focusSideRead({ ring: [], ground: PAGE_BG, caseIn: null, caseOut: null }), null, 'a side with no ring pixel read answered a reading');
+    assert.equal(px.focusSideRead({ ...drawnSide(LIGHT_GROUND), caseIn: [null, ...drawnSide(LIGHT_GROUND).caseIn.slice(1)] }).casing, null, 'a casing with a pixel of it not read gave a ratio');
   });
 
   it('the focus band row text names which reading held and the lowest ratio of each', () => {
-    const a = px.focusSideRead(drawnSide(LIGHT_GROUND)), b = px.focusSideRead({ ring: [ACCENT], ground: PAGE_BG, caseIn: casingOver(PAGE_BG), caseOut: casingOver(PAGE_BG) });
+    const a = px.focusSideRead(drawnSide(LIGHT_GROUND)), b = px.focusSideRead({ ...drawnSide(PAGE_BG), ring: [ACCENT] });
     const text = px.focusBandText([a, b]);
     assert.match(text, /1 by ring against casing/);
     assert.match(text, /1 by ring against ground/);

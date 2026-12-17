@@ -300,6 +300,7 @@ describe('the deep scan scans the Graph tab with a record open (R33)', () => {
       addInitScript: async (fn) => { steps.push(['init', fn]); },
       goto: async (url) => { steps.push(['goto', url]); },
       locator,
+      evaluate: async () => ({ button: { x: 12, y: 12, width: 280, height: 150 }, overlay: { x: 8, y: 8, width: 300, height: 200 } }),
     };
     await scene.prepare(page, { origin: 'http://probe.invalid', timeoutMs: 1 });
     const order = steps.map((s) => s[0]);
@@ -318,6 +319,37 @@ describe('the deep scan scans the Graph tab with a record open (R33)', () => {
     } finally {
       if (had) Object.defineProperty(globalThis, 'HTMLCanvasElement', had); else delete globalThis.HTMLCanvasElement;
     }
+  });
+
+  /**
+   * Q-1118 review 5, G-2: a list item scrolled to by a script focus (the canvas gives focus quietly, then the overlay opens) must show its whole ring
+   * inside the overlay. A li scroll-margin does nothing (focus scrolls the button), so the browser is what shows it: the unavailable scene script-focuses
+   * the item with the most relationships and measures. The page here is a stub that answers the measurement; the scene throws when the focused
+   * button's box lies outside the overlay's box inset by the ring (2 px at 1 px out, 3 px).
+   */
+  it('the unavailable scene script-focuses the item with the most relationships and fails when its button lies outside the overlay inset by the ring (G-2)', async () => {
+    const { SCENES } = await scenesModule();
+    const scene = SCENES.find((s) => s.route === 'brain' && s.name === 'data model, unavailable');
+    assert.ok(scene, 'the unavailable scene is not listed');
+    const overlay = { x: 8, y: 8, width: 300, height: 200 }, ringPx = 3;
+    const run = async (button) => {
+      const measured = [];
+      const locator = () => { const l = { first: () => l, waitFor: async () => {} }; return l; };
+      const page = { addInitScript: async () => {}, goto: async () => {}, locator, evaluate: async (fn) => { measured.push(String(fn)); return { button, overlay }; } };
+      await scene.prepare(page, { origin: 'http://probe.invalid', timeoutMs: 1 });
+      return measured;
+    };
+    const measured = await run({ x: 8 + ringPx, y: 8 + ringPx, width: 300 - 2 * ringPx, height: 200 - 2 * ringPx });
+    assert.equal(measured.length, 1, 'the scene did not measure the focused item against the overlay');
+    assert.match(measured[0], /\.focus\(/, 'the scene does not script-focus the item');
+    assert.match(measured[0], /textContent/, 'the scene does not pick the item by the length of its text (the most relationships)');
+    assert.match(measured[0], /getBoundingClientRect/, 'the scene does not read boxes');
+    for (const [edge, button] of Object.entries({
+      top: { x: 20, y: 8 + ringPx - 1, width: 100, height: 100 },
+      bottom: { x: 20, y: 20, width: 100, height: 200 - 20 + 8 - ringPx + 1 },
+      left: { x: 8 + ringPx - 1, y: 20, width: 100, height: 100 },
+      right: { x: 20, y: 20, width: 300 + 8 - ringPx + 1 - 20, height: 100 },
+    })) await assert.rejects(run(button), /ring/, `a button whose ${edge} edge is inside the ring's reach of the overlay's edge passed`);
   });
 
   it('the verdict counts the scenes: a scene not scanned is a scan missing, never a pass', async () => {
