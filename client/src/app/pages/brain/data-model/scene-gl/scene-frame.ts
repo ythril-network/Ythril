@@ -22,13 +22,17 @@ export const FACE_SIDE = 0, FACE_PLANE = 1, FACE_FRONT = 2, FACE_SELF = 3;
 
 /** Where each band starts outside the front face (CSS px from its edge), and how wide the thin and the heavy bands are. */
 const INNER_BAND_AT = 0, END_BAND_AT = 1, HIT_BAND_AT = 3, FOCUS_BAND_AT = 6, LIGHT_BAND_PX = 1, HEAVY_BAND_PX = 2;
+/** How far the focus ring's background casing reaches past the accent on each side (CSS px), as a lit line's casing keeps it apart from the lines beside it (D5-5). */
+const FOCUS_CASE_PX = 1;
 /**
  * The bands outside the front face, CSS px from its edge: each state its own offset, so none hides another (V2). Box hover and a line end
- * share the inner place, as one pointer target never makes a box both; the focus ring is outermost and always drawn.
+ * share the inner place, as one pointer target never makes a box both; the focus ring is outermost and always drawn, in the accent over a casing
+ * in the page's background colour (`focusCase`, drawn first) so it reads against a light ground as well as a dark one (D5-5).
  */
 export const BOX_BANDS = {
   hover: { offset: INNER_BAND_AT, width: MARK_SELF_PX }, joined: { offset: INNER_BAND_AT, width: MARK_JOINED_PX }, end: { offset: END_BAND_AT, width: HEAVY_BAND_PX },
   hit: { offset: HIT_BAND_AT, width: LIGHT_BAND_PX }, hitCurrent: { offset: HIT_BAND_AT, width: HEAVY_BAND_PX }, focus: { offset: FOCUS_BAND_AT, width: HEAVY_BAND_PX },
+  focusCase: { offset: FOCUS_BAND_AT - FOCUS_CASE_PX, width: HEAVY_BAND_PX + FOCUS_CASE_PX + FOCUS_CASE_PX },
 } as const;
 
 // ---- the frame
