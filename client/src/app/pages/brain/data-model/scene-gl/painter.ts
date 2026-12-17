@@ -30,7 +30,7 @@ import { watchMedia } from '../../../../core/media-query';
 import type { FacePage } from './face-texture';
 import {
   BOX_BANDS, BOX_END, BOX_FOCUSED, BOX_HIT, BOX_HIT_CURRENT, BOX_HOVER, BOX_JOINED, BOX_KIND, BOX_SEL, BOX_UNDECLARED, FACE_FRONT, FACE_PLANE, FACE_SELF,
-  LINE_HOVER, LINE_LIT, LIT_CASE_OPACITY, LIT_CASE_PX, START, boxLook, growF32, hoverFadeShare, lineLook, pulseActive, pulseShare, type BoxLook, type LineLook, type SceneFrame,
+  LINE_HOVER, LINE_LIT, LIT_CASE_OPACITY, LIT_CASE_PX, START, boxLook, growF32, hoverFadeShare, lineLayer, lineLook, pulseActive, pulseShare, type BoxLook, type LineLook, type SceneFrame,
 } from './scene-frame';
 import {
   COUNT_ATTR, COUNT_FRAGMENT, COUNT_VERTEX, DOT_ATTR, DOT_FRAGMENT, DOT_VERTEX, LINE_ATTR, LINE_FRAGMENT, LINE_VERTEX, MAX_FACE_PAGES,
@@ -90,7 +90,7 @@ const RIBBON_CORNERS = new Float32Array([0, -1, 1, -1, 0, 1, 1, 1]);
 /** Floats per instance of each batch, and each attribute's location and size, in the order they lie in an instance. */
 const QUAD_LAYOUT: readonly (readonly [number, number])[] = [
   [QUAD_ATTR.c0, 3], [QUAD_ATTR.c1, 3], [QUAD_ATTR.c2, 3], [QUAD_ATTR.c3, 3], [QUAD_ATTR.fill, 4], [QUAD_ATTR.border, 4], [QUAD_ATTR.look, 4],
-  [QUAD_ATTR.shape, 4], [QUAD_ATTR.uv, 4], [QUAD_ATTR.ring, 2],
+  [QUAD_ATTR.shape, 4], [QUAD_ATTR.uv, 4], [QUAD_ATTR.ring, 2], [QUAD_ATTR.solid, 1],
 ];
 const LINE_LAYOUT: readonly (readonly [number, number])[] = [[LINE_ATTR.a, 3], [LINE_ATTR.b, 3], [LINE_ATTR.colour, 4], [LINE_ATTR.width, 2]];
 const COUNT_LAYOUT: readonly (readonly [number, number])[] = [[COUNT_ATTR.at, 3], [COUNT_ATTR.value, 4], [COUNT_ATTR.colour, 3]];
@@ -225,7 +225,7 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
 
   /** A quad instance of the box batch. */
   const putQuad = (corners: Float32Array, at: number, fill: Colour4 | null, fillAt: Float32Array | null, fillI: number, border: Colour4 | null, borderAlpha: number,
-    radius: number, borderPx: number, sheen: number, mode: number, w: number, h: number, opacity: number, dashed: boolean, uv: Float32Array | null, uvI: number, ring: number, page: number): void => {
+    radius: number, borderPx: number, sheen: number, mode: number, w: number, h: number, opacity: number, dashed: boolean, uv: Float32Array | null, uvI: number, ring: number, page: number, solid: number): void => {
     const o = slot(Q), d = Q.data;
     for (let k = 0; k < 12; k++) d[o + k] = corners[at + k]!;
     for (let k = 0; k < 4; k++) d[o + 12 + k] = fillAt ? fillAt[fillI + k]! : fill ? fill[k]! : 0;
@@ -234,11 +234,11 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
     d[o + 20] = radius; d[o + 21] = borderPx; d[o + 22] = sheen; d[o + 23] = mode;
     d[o + 24] = w; d[o + 25] = h; d[o + 26] = opacity; d[o + 27] = dashed ? 1 : 0;
     for (let k = 0; k < 4; k++) d[o + 28 + k] = uv ? uv[uvI + k]! : 0;
-    d[o + 32] = ring; d[o + 33] = page;
+    d[o + 32] = ring; d[o + 33] = page; d[o + 34] = solid;
   };
   const band = (f: SceneFrame, b: number, colour: Colour4, offset: number, width: number, dashed: boolean): void => {
     const s = f.boxes.size;
-    putQuad(f.boxes.front, b * 12, null, null, 0, colour, colour[3], s[b * 3 + 2]!, width, 0, QUAD_RING, s[b * 3]!, s[b * 3 + 1]!, 1, dashed, null, 0, offset, 0);
+    putQuad(f.boxes.front, b * 12, null, null, 0, colour, colour[3], s[b * 3 + 2]!, width, 0, QUAD_RING, s[b * 3]!, s[b * 3 + 1]!, 1, dashed, null, 0, offset, 0, 0);
   };
 
   const fillBoxes = (f: SceneFrame, c: Colours): void => {
@@ -251,17 +251,17 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
         if (shown < BOX_PICK_OPACITY) continue;
         const part = q.part[i]!, w = q.shape[i * 3]!, h = q.shape[i * 3 + 1]!, r = q.shape[i * 3 + 2]!;
         if (part === FACE_PLANE) {
-          putQuad(q.corners, i * 12, null, q.fill, i * 4, null, 0, r, 0, 0, QUAD_PLANE, w, h, shown, false, q.uv, i * 4, 0, q.page[i]!);
+          putQuad(q.corners, i * 12, null, q.fill, i * 4, null, 0, r, 0, 0, QUAD_PLANE, w, h, shown, false, q.uv, i * 4, 0, q.page[i]!, q.solid[i]!);
         } else if (part === FACE_FRONT) {
           const sel = (state & BOX_SEL) !== 0, end = (state & BOX_END) !== 0, kind = (state & BOX_KIND) !== 0, amber = (state & BOX_UNDECLARED) !== 0;
           const border = sel ? c.accent : end ? c.hover : amber ? c.warning : kind ? kindColour : null;
           const alpha = sel || end || kind ? 1 : DASHED_AMBER_OPACITY;
           const px = sel ? SEL_BORDER_PX : end ? END_BORDER_PX : border ? DASHED_BORDER_PX : 0;
-          putQuad(q.corners, i * 12, null, q.fill, i * 4, border, alpha, r, px, kind ? 0 : f.sheen, QUAD_FRONT, w, h, shown, !sel && !end && border !== null, null, 0, 0, 0);
+          putQuad(q.corners, i * 12, null, q.fill, i * 4, border, alpha, r, px, kind ? 0 : f.sheen, QUAD_FRONT, w, h, shown, !sel && !end && border !== null, null, 0, 0, 0, q.solid[i]!);
         } else if (part === FACE_SELF) {
-          putQuad(q.corners, i * 12, null, null, 0, state & BOX_SEL ? c.accent : c.text, 1, r, SELF_RING_PX, 0, QUAD_FRONT, w, h, shown, false, null, 0, 0, 0);
+          putQuad(q.corners, i * 12, null, null, 0, state & BOX_SEL ? c.accent : c.text, 1, r, SELF_RING_PX, 0, QUAD_FRONT, w, h, shown, false, null, 0, 0, 0, q.solid[i]!);
         } else {
-          putQuad(q.corners, i * 12, null, q.fill, i * 4, null, 0, r, 0, 0, QUAD_FLAT, w, h, shown, false, null, 0, 0, 0);
+          putQuad(q.corners, i * 12, null, q.fill, i * 4, null, 0, r, 0, 0, QUAD_FLAT, w, h, shown, false, null, 0, 0, 0, q.solid[i]!);
         }
       }
       // the state bands, each at its own offset; drawn even round a box faded out, so every marked box shows where it is
@@ -282,12 +282,12 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
   const fillLines = (f: SceneFrame, c: Colours, pulse: number): void => {
     const s = f.segments, lines = f.lines;
     L.count = 0; L2.count = 0;
-    // resting lines, then the hovered line over them; the casing of every lit line, then the lit lines, in their own later batch
+    // resting lines, then the hovered line over them; the casing of every lit line, then the lit lines, in their own later batch (the layers
+    // of lineLayer, which the screen pick reads to answer the line drawn last)
     for (let pass = 0; pass < 4; pass++) {
       for (let i = 0; i < s.count; i++) {
         const l = s.owner[i]!, state = lines.state[l]!;
-        const hovered = (state & LINE_HOVER) !== 0, lit = !hovered && (state & LINE_LIT) !== 0;
-        if ((pass === 0 && (hovered || lit)) || (pass === 1 && !hovered) || (pass >= 2 && !lit)) continue;
+        if (lineLayer(state) !== (pass < 2 ? pass : 2)) continue;
         lineLook(state, s.width[i]!, s.opacity[i]!, pulse, look);
         if (pass === 2) putLine(L2, s.ends, i, c.bg, LIT_CASE_OPACITY * look.opacity, look.width, 2 * LIT_CASE_PX);
         else putLine(pass === 3 ? L2 : L, s.ends, i, colourOf(look.colour, lines.kind[l]!, c), look.opacity, look.width, 0);

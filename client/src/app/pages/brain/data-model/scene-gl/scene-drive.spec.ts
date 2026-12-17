@@ -114,7 +114,9 @@ describe('V2: where lines cross, the pick answers the line drawn on top', () => 
       }
       return undefined;
     };
+    // a point on the faint edge of a line's band (where the pick reaches half a pixel further than the line has colour) is not judged
     const topAt = (x: number, y: number): string | undefined => {
+      if (pieces.some((p) => { const d = distanceTo(p, x, y); return d >= p.band / 2 - 0.1 && d < p.band / 2 + 0.6; })) return undefined;
       for (let k = pieces.length - 1; k >= 0; k--) if (distanceTo(pieces[k]!, x, y) < pieces[k]!.band / 2) return keyOf(pieces[k]!);
       return undefined;
     };

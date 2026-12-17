@@ -14,7 +14,7 @@ export const QUAD_FLAT = 0, QUAD_PLANE = 1, QUAD_FRONT = 2, QUAD_RING = 3;
 /** The atlas pages one draw samples (one sampler each; GLSL ES 3.0 indexes samplers only by constant, so the page is chosen by branch). */
 export const MAX_FACE_PAGES = 4;
 
-export const QUAD_ATTR = { corner: 0, c0: 1, c1: 2, c2: 3, c3: 4, fill: 5, border: 6, look: 7, shape: 8, uv: 9, ring: 10 } as const;
+export const QUAD_ATTR = { corner: 0, c0: 1, c1: 2, c2: 3, c3: 4, fill: 5, border: 6, look: 7, shape: 8, uv: 9, ring: 10, solid: 11 } as const;
 export const LINE_ATTR = { corner: 0, a: 1, b: 2, colour: 3, width: 4 } as const;
 export const COUNT_ATTR = { corner: 0, at: 1, value: 2, colour: 3 } as const;
 export const DOT_ATTR = { corner: 0, at: 1, size: 2 } as const;
@@ -40,9 +40,9 @@ precision highp float;
 layout(location = 0) in vec2 aCorner;
 layout(location = 1) in vec3 iC0; layout(location = 2) in vec3 iC1; layout(location = 3) in vec3 iC2; layout(location = 4) in vec3 iC3;
 layout(location = 5) in vec4 iFill; layout(location = 6) in vec4 iBorder; layout(location = 7) in vec4 iLook; layout(location = 8) in vec4 iShape;
-layout(location = 9) in vec4 iUV; layout(location = 10) in vec2 iRing;
+layout(location = 9) in vec4 iUV; layout(location = 10) in vec2 iRing; layout(location = 11) in float iSolid;
 ${PROJECT}
-out vec2 vLocal; out vec4 vFill; out vec4 vBorder; out vec4 vLook; out vec4 vShape; out vec4 vUV; out vec2 vRing; out float vLpp;
+out vec2 vLocal; out vec4 vFill; out vec4 vBorder; out vec4 vLook; out vec4 vShape; out vec4 vUV; out vec2 vRing; out float vLpp; out float vSolid;
 void main() {
   float across = max(length(iC1.xy - iC0.xy), 1e-3), down = max(length(iC2.xy - iC0.xy), 1e-3);
   float grow = iLook.w > 2.5 ? iRing.x + iLook.y + 1.5 : 0.0;
@@ -52,11 +52,12 @@ void main() {
   gl_Position = clipOf(p.xy, p.z, 0.0);
   vLocal = uv; vFill = iFill; vBorder = iBorder; vLook = iLook; vShape = iShape; vUV = iUV; vRing = iRing;
   vLpp = 0.5 * (iShape.x / across + iShape.y / down);
+  vSolid = iSolid;
 }`;
 
 export const QUAD_FRAGMENT = `#version 300 es
 precision highp float;
-in vec2 vLocal; in vec4 vFill; in vec4 vBorder; in vec4 vLook; in vec4 vShape; in vec4 vUV; in vec2 vRing; in float vLpp;
+in vec2 vLocal; in vec4 vFill; in vec4 vBorder; in vec4 vLook; in vec4 vShape; in vec4 vUV; in vec2 vRing; in float vLpp; in float vSolid;
 uniform sampler2D uPage0; uniform sampler2D uPage1; uniform sampler2D uPage2; uniform sampler2D uPage3; uniform float uDepthPass;
 out vec4 o;
 ${SD_ROUND}
@@ -70,6 +71,7 @@ void main() {
   vec2 size = vShape.xy; vec2 p = vLocal * size - size * 0.5;
   float r = vLook.x, bw = vLook.y * vLpp, sheen = vLook.z, mode = vLook.w;
   float d = sdRound(p, size * 0.5, r), aa = max(fwidth(d), 1e-4);
+  float inside = clamp(0.5 - d / aa, 0.0, 1.0);
   vec4 c;
   if (mode > 2.5) {
     if (uDepthPass > 0.5) discard;
@@ -77,7 +79,6 @@ void main() {
     float band = clamp(0.5 + (d - inner) / aa, 0.0, 1.0) * clamp(0.5 - (d - outer) / aa, 0.0, 1.0);
     c = vec4(vBorder.rgb, vBorder.a * band * (vShape.w > 0.5 ? dash(p, size * 0.5) : 1.0));
   } else {
-    float inside = clamp(0.5 - d / aa, 0.0, 1.0);
     c = vFill;
     if (mode > 0.5 && mode < 1.5) { vec4 t = page(mix(vUV.xy, vUV.zw, vLocal)); c = over(t.a > 0.0 ? vec4(t.rgb / t.a, t.a) : vec4(0.0), c); }
     if (sheen > 0.0) { float tt = dot(vLocal * size, vec2(0.70710678)) / ((size.x + size.y) * 0.70710678); c = over(vec4(1.0, 1.0, 1.0, sheen * clamp(1.0 - tt / 0.45, 0.0, 1.0)), c); }
@@ -88,7 +89,8 @@ void main() {
     c.a *= inside;
   }
   c.a *= vShape.z;
-  if (uDepthPass > 0.5) { if (c.a < 0.5) discard; o = vec4(0.0); return; }
+  // a face writes depth where the frame marks it solid (its fill's alpha times its opacity at rest, the flag the screen pick reads too), inside its rounded shape
+  if (uDepthPass > 0.5) { if (vSolid < 0.5 || inside < 0.5) discard; o = vec4(0.0); return; }
   if (c.a < 0.002) discard;
   o = c;
 }`;
