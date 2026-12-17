@@ -209,6 +209,83 @@ describe('the Data model list', () => {
 });
 
 /**
+ * Q-1118, drive 6 (D6-3): on the bench's 120 types an item listed all 63 relationships of its type and was taller than the overlay (max-height the
+ * scene's height less 16 px); a script-focused item scrolled to its middle and no edge of its ring showed, a Tab-focused one showed its top. An item
+ * is never taller than the overlay: its words end at the last whole line that fits, the full text stays in the button's text (its accessible name),
+ * and a focused item is scrolled to with its ring inside the overlay.
+ *
+ * jsdom measures no layout, so the rules are read where they are declared (the component's own style text, as the drive-finding-3 case above reads
+ * the wrap): what only a browser shows (the heights, the scroll) is a drive's to see.
+ */
+describe('the Data model list: an item never outgrows the overlay (Q-1118 drive 6, D6-3)', () => {
+  const OTHERS = 63;
+
+  function hubMount(): { fixture: ComponentFixture<DataModelSrListComponent>; el: HTMLElement } {
+    const t = (type: string, count: number) => ({ type, count, declared: true, properties: [], linkedFrom: { facts: 0, chrono: 0, files: 0 } });
+    const others = Array.from({ length: OTHERS }, (_, i) => `Relationship-${String(i).padStart(2, '0')}`);
+    const m: ErModel = {
+      spaceId: 's', danglingEdges: 0, truncated: null, totals: { entities: 0, edges: 0 },
+      entityTypes: [t('Hub', 100), ...others.map((o) => t(o, 1))],
+      relationships: others.map((o) => ({ from: 'Hub', to: o, label: 'joins', count: 1 })),
+    };
+    TestBed.configureTestingModule({ imports: [DataModelSrListComponent, getTranslocoModule({ translation: { en: WORDS } })] });
+    const fixture = TestBed.createComponent(DataModelSrListComponent);
+    fixture.componentRef.setInput('model', m);
+    fixture.componentRef.setInput('shown', sceneModelOf(m));
+    fixture.detectChanges();
+    return { fixture, el: fixture.nativeElement as HTMLElement };
+  }
+
+  /** The declarations of every rule of the component's style text whose selector holds `selector`, as one string ('' when none). */
+  function declared(selector: string): string {
+    const text = [...document.querySelectorAll('style')].map((s) => s.textContent ?? '').join('\n');
+    const out: string[] = [];
+    for (const m of text.matchAll(/(?:^|[}\s])([^{}@]*)\{([^{}]*)\}/g)) {
+      // the emulated encapsulation adds an attribute to each compound selector: the rule is read by the selector it was written with
+      if (m[1]!.split(',').some((s) => s.replace(/\[[^\]]*\]/g, '').trim() === selector)) out.push(m[2]!);
+    }
+    return out.join(' ');
+  }
+
+  it('an item keeps every relationship in its text, however many, so its accessible name is whole', () => {
+    const { el } = hubMount();
+    const hub = items(el).find((li) => (li.textContent ?? '').trim().startsWith('Hub'));
+    expect(hub, 'the hub has an item').toBeDefined();
+    const text = (hub!.querySelector('button')!.textContent ?? '').replace(/\s+/g, ' ');
+    for (let i = 0; i < OTHERS; i++) expect(text, `relationship ${i} is missing from the item's text`).toContain(`Relationship-${String(i).padStart(2, '0')}`);
+    expect(hub!.querySelector('[aria-hidden="true"]:not(.pr-swatch)'), 'part of the item is hidden from a screen reader').toBeNull();
+  });
+
+  it('the overlay is held in a box of its own size, and an item\'s words are held to that box\'s height less what the overlay and the item spend', () => {
+    const { fixture, el } = hubMount();
+    buttonOf(el, 'Hub').focus();
+    fixture.detectChanges();
+    const frame = list(el).closest('.sr-frame');
+    expect(frame, 'the list is not inside a box that gives the overlay its room').not.toBeNull();
+    expect(declared('.sr-frame'), 'the box is not a size container: an item cannot be held to its height').toMatch(/container-type:\s*size/);
+    expect(declared('.sr-frame'), 'the box takes the pointer from the scene').toMatch(/pointer-events:\s*none/);
+    expect(declared('.sr-only.sr-overlay'), 'the overlay can be taller than its box').toMatch(/max-height:\s*100%/);
+    const words = declared('.dl-words');
+    expect(words, 'the words of an item can be taller than the overlay: they are not held to its height').toMatch(/max-height:\s*calc\(100cqh\s*-\s*var\(--sr-chrome\)\)/);
+    expect(words, 'the words past the last line that fits are not cut').toMatch(/overflow:\s*hidden/);
+    expect(words, 'the cut is not at a whole line').toMatch(/max-height:\s*round\(down,\s*calc\(100cqh\s*-\s*var\(--sr-chrome\)\),\s*1lh\)/);
+  });
+
+  it('a focused item is scrolled to with its whole ring inside the overlay: the overlay\'s scrollport and the item keep room for the ring (2 px at 1 px out)', () => {
+    const { fixture, el } = hubMount();
+    buttonOf(el, 'Hub').focus();
+    fixture.detectChanges();
+    const ring = 2 + 1;
+    const padding = /scroll-padding:\s*(\d+)px/.exec(declared('.sr-only.sr-overlay'));
+    expect(padding, 'the overlay does not keep room at its scrollport\'s edges for a scrolled-to item\'s ring').not.toBeNull();
+    expect(Number(padding![1]), 'the overlay\'s room is less than the ring').toBeGreaterThanOrEqual(ring);
+    const margin = /scroll-margin:\s*(\d+)px/.exec(declared('li'));
+    expect(margin, 'an item does not keep room round it for its ring when it is scrolled to').not.toBeNull();
+    expect(Number(margin![1]), 'the item\'s room is less than the ring').toBeGreaterThanOrEqual(ring);
+  });
+});
+
+/**
  * Q-1118 (D5 as amended by V5): the scene's boxes are drawn on a canvas, so the list is the keyboard route to a box and the scene draws the focus
  * ring on the box whose item holds focus. The list gains `focusItem(id)` (the tab focuses a box's item after a panel pick and after the 600 px
  * flip) and a `focusedId` output, which follows focusin and focusout, null when focus leaves the list (not the arrow keys' private stop, which the
