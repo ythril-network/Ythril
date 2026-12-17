@@ -55,7 +55,8 @@ describe('framing nothing', () => {
     const f = framing([], 20, 12, VIEW);
     for (const [k, v] of Object.entries(f.cam)) expect(Number.isFinite(v), `${k} is ${v}`).toBe(true);
     expect([f.cam.turn, f.cam.tilt]).toEqual([20, 12]);
-    expect(Number.isFinite(f.worst) && Number.isFinite(f.sum)).toBe(true);
+    const cover = f.cover();
+    expect(Number.isFinite(cover.worst) && Number.isFinite(cover.sum)).toBe(true);
   });
 
   it('opens an empty scene on a camera with a number in every field', () => {
