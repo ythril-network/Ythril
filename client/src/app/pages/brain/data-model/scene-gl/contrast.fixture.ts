@@ -26,7 +26,8 @@ export function contrast(a: Rgb, b: Rgb): number {
 export function rgbOfHex(hex: string): Rgb {
   const pairs = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
   if (!pairs) throw new Error(`not a #rrggbb colour: ${hex}`);
-  return [parseInt(pairs[1]!, HEX_BASE), parseInt(pairs[2]!, HEX_BASE), parseInt(pairs[3]!, HEX_BASE)];
+  const [, red, green, blue] = pairs;
+  return [parseInt(red!, HEX_BASE), parseInt(green!, HEX_BASE), parseInt(blue!, HEX_BASE)];
 }
 
 /** `fg` drawn at `alpha` over `bg`. */
