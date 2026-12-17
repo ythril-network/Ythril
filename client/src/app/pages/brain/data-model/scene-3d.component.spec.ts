@@ -105,7 +105,9 @@ describe('the 3D scene (C2)', () => {
       expect(Math.abs(f.counts.at[at * 3 + 1]! - (num(t, 'y1') + num(t, 'y2')) / 2), `the count of ${t.dataset['pair']} is off its middle`).toBeLessThan(1);
       for (const [end, id] of [['1', t.dataset['a']!], ['2', t.dataset['b']!]] as const) {
         const box = cardOf(el, id), x = num(t, 'x' + end), y = num(t, 'y' + end);
-        const dx = Math.abs(x - num(box, 'sx')) - num(box, 'w') / 2, dy = Math.abs(y - num(box, 'sy')) - num(box, 'h') / 2;
+        // against the front face as it is drawn (a half depth nearer than the middle plane, so larger and shifted outward from the centre: D2-4), not the middle plane's rectangle
+        const fw = num(box, 'faceW'), fh = num(box, 'faceH');
+        const dx = Math.abs(x - (num(box, 'faceX') + fw / 2)) - fw / 2, dy = Math.abs(y - (num(box, 'faceY') + fh / 2)) - fh / 2;
         expect(Math.max(dx, dy), `the line ${t.dataset['pair']} does not end on the drawn box ${id}`).toBeLessThan(EPS);
         expect(Math.max(dx, dy), `the line ${t.dataset['pair']} ends inside the drawn box ${id}`).toBeGreaterThan(-EPS);
       }

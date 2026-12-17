@@ -129,24 +129,69 @@ export function offPolyline([x, y], pts) {
 }
 
 /**
- * Names the id pass's line pieces: consecutive pieces that join end to start are one run, and a run is the hook line whose screen polyline
- * holds every end of the run within 1.5 px (the nearest such); a run no hook line holds stays unnamed (null), and is not judged.
+ * Names the id pass's line pieces: consecutive pieces that join end to start are one run, and a run is the hook line it spans: the run's first
+ * start and last end lie within 1.5 px of the line's two ends (either way round) and every end of the run lies within 1.5 px of its screen
+ * polyline (the nearest such). A run no hook line spans stays unnamed (null), and is not judged.
+ *
+ * What it prevents (Q-1118 drive 2, D2-3): a short line lying on the path of a longer one has its ends on that path too, so a run held within
+ * 1.5 px of the polyline alone was named the longer line when the longer line came later in the hook: one line then owned the pieces of two, and
+ * its last piece, another line's, ended 168 px from its box. Two runs that both span one line (a line drawn once, and two lines that meet end to
+ * end on its path) are not told apart by any geometry, so neither is named: a line never takes two runs.
  */
 export function nameLineRuns(segments, hookLines) {
-  const names = new Array(segments.length).fill(null), JOIN = 0.75, HOLD = 1.5;
+  const names = new Array(segments.length).fill(null), JOIN = 0.75, HOLD = 1.5, runs = [];
+  const near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) <= HOLD;
   for (let s = 0; s < segments.length;) {
     let e = s + 1;
     while (e < segments.length && segments[e].draw === segments[s].draw && Math.hypot(segments[e].ax - segments[e - 1].bx, segments[e].ay - segments[e - 1].by) < JOIN) e++;
-    const ends = segments.slice(s, e).flatMap((g) => [[g.ax, g.ay], [g.bx, g.by]]);
+    const ends = segments.slice(s, e).flatMap((g) => [[g.ax, g.ay], [g.bx, g.by]]), first = ends[0], last = ends[ends.length - 1];
     let best = null, bestOff = HOLD;
     for (const l of hookLines) {
+      const from = l.pts[0], to = l.pts[l.pts.length - 1];
+      if (!((near(first, from) && near(last, to)) || (near(first, to) && near(last, from)))) continue;
       const off = Math.max(...ends.map((p) => offPolyline(p, l.pts)));
       if (off <= bestOff) { best = l.key; bestOff = off; }
     }
-    for (let i = s; i < e; i++) names[i] = best;
+    runs.push({ s, e, line: best });
     s = e;
   }
+  const claims = new Map();
+  for (const r of runs) if (r.line !== null) claims.set(r.line, (claims.get(r.line) ?? 0) + 1);
+  for (const r of runs) if (r.line !== null && claims.get(r.line) === 1) for (let i = r.s; i < r.e; i++) names[i] = r.line;
   return names;
+}
+
+/**
+ * The pixel of a line the line fully covers, from the pixels the id pass drew the line on (`covered`: [r, g, b] each): the one that stands out most
+ * from the ground round it (`ring`), as WCAG contrast. A line 1.6 px wide has fringe pixels that blend with its ground, and one of those read as the
+ * line gave 1.31:1 on lines whose colour against that ground is 7.49:1 (Q-1118 drive 2, D2-2). Null where no pixel or no ground was read.
+ */
+export function fullCoverPixel(covered, ring) {
+  if (!ring || !covered.length) return null;
+  let best = covered[0], bestRatio = -1;
+  for (const p of covered) { const r = contrastRatio(p, ring); if (r > bestRatio) { best = p; bestRatio = r; } }
+  return best;
+}
+
+/**
+ * The counts the scene's hook carries while the scene moves (`li[data-counts]`, written each frame at a cost of counting, never a pick): boxes
+ * moving between where they were and where they go, boxes not drawn (behind the camera or at nothing), boxes drawn. `d` is the item's dataset, or
+ * null; null again where an attribute is missing, so a hook without them is a count not read, never zeros that read as measured.
+ */
+export function motionCountsOf(d) {
+  if (!d) return null;
+  const moving = Number(d.moving ?? NaN), undrawn = Number(d.undrawn ?? NaN), shown = Number(d.shown ?? NaN);
+  return [moving, undrawn, shown].every(Number.isFinite) ? { moving, undrawn, shown } : null;
+}
+
+/** "A pick is animated" and "Escape is animated": boxes were moving at the moment read. */
+export function boxesMovingHold(counts) {
+  return counts !== null && counts.moving > 0;
+}
+
+/** "Flying forward": some boxes were not drawn (behind the camera) while others still were. */
+export function flyingThroughHold(counts) {
+  return counts !== null && counts.undrawn > 0 && counts.shown > 0;
 }
 
 /**
@@ -332,19 +377,24 @@ export function installGlRecorder() {
       const step = Math.max(1, Math.floor(hits.length / max));
       return hits.filter((_, j) => j % step === 0).slice(0, max).map((i) => ({ x: ((i % W) + 0.5) / ratio, y: (Math.floor(i / W) + 0.5) / ratio }));
     },
-    /** The drawn colour at CSS point (x, y) and the median colour of the ring `radius` device px round it, from the canvas (drawing buffer kept). */
+    /**
+     * The colours at CSS point (x, y) of the pixels within 2 device px that the id pass drew the same item on (`covered`: the line's own pixels,
+     * its anti-aliased fringe among them; the caller picks the one the line fully covers, `fullCoverPixel`), and the median colour of the ring
+     * `radius` device px round it, from the canvas (drawing buffer kept).
+     */
     rgbRing(x, y, radius) {
       const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, px = Math.floor(x * T.ratio), py = Math.floor(y * T.ratio), r = Math.ceil(radius), n = 2 * r + 1;
       const buf = new Uint8Array(n * n * 4);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(px - r, H - 1 - (py + r), n, n, gl.RGBA, gl.UNSIGNED_BYTE, buf);
       const at = (dx, dy) => { const o = ((r - dy) * n + (dx + r)) * 4; return [buf[o], buf[o + 1], buf[o + 2]]; };
-      const ring = [];
+      const ring = [], covered = [], own = T.A[py * W + px];
       for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
         const d = Math.hypot(dx, dy), i = (py + dy) * W + (px + dx);
         if (Math.abs(d - radius) <= 0.5 && !(T.Lo[i] && T.A[i] === T.Lo[i])) ring.push(at(dx, dy));
+        if (own && Math.abs(dx) <= 2 && Math.abs(dy) <= 2 && T.A[i] === own) covered.push(at(dx, dy));
       }
       const med = (k) => { const v = ring.map((c) => c[k]).sort((p, q) => p - q); return v[Math.floor(v.length / 2)] ?? 0; };
-      return { at: at(0, 0), ring: ring.length ? [med(0), med(1), med(2)] : null };
+      return { covered, ring: ring.length ? [med(0), med(1), med(2)] : null };
     },
   };
 }
