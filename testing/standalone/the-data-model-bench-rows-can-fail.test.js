@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import * as bench from '../data-model-3d-bench.mjs';
 import { MOTION_REFUSAL, pickOnTop, picksHold, pencilsHold, requireReducedMotion, typeBoxesHold } from '../data-model-3d-bench.mjs';
 import { Unmeasured, reuseOf } from '../_shared/bench-browser.mjs';
+import * as px from './_data-model-bench-pixels.mjs';
 
 describe('the data model bench rows can fail', () => {
   it('a pick is timed only when the page prefers reduced motion, and the refusal is a measurement not taken (exit 2)', () => {
@@ -133,5 +134,88 @@ describe('the data model bench clicks a box only when it is on top at the click'
     await assert.rejects(pickOnTop(page, 'Phase-6', 4), (e) => e instanceof Unmeasured && /Phase-6/.test(e.message) && /dp-schema-unavailable/.test(e.message),
       'a box that was never on top did not stop the bench as unmeasured');
     assert.equal(page.calls.filter((c) => c === 'settled').length, 4, 'the helper did not wait for the panel before each try');
+  });
+});
+
+/**
+ * The rows rewritten onto the WebGL2 canvas (Q-1118, C6, D8, V8, V10, V11). The CSS 3D page's boxes (.world .card), lines (.trace) and
+ * elementFromPoint are gone: the bench reads the scene's display:none hook for what the scene says it drew, and judges what is drawn and what
+ * is hit from the rendered pixels (an id pass replayed from the page's own GPU buffers), never from the pick's own geometry (round 4 passed
+ * every point by measuring the pick with itself while the owner saw failures). Each case below is the trigger that makes its row fail.
+ */
+describe('the data model bench canvas rows can fail', () => {
+  it('the type boxes row counts a box only where the id pass drew pixels of it: a box the hook lists but the GPU never drew is not drawn', () => {
+    assert.equal(px.typeBoxesDrawn(['A', 'B', 'C'], new Map([['A', 40], ['B', 0], ['C', 12]])), 2, 'a listed box with no pixel counted as drawn');
+    assert.equal(px.typeBoxesDrawn(['A', 'B'], new Map([['A', 3]])), 1, 'a listed box missing from the id pass counted as drawn');
+    assert.equal(px.typeBoxesDrawn(['A', 'B'], new Map([['A', 3], ['B', 1]])), 2);
+  });
+
+  it('the line-ends row measures each drawn end against its box\'s drawn front face, fails an end over 2 px off, and fails on no end measured', () => {
+    const r = { left: 10, top: 10, right: 110, bottom: 60 };
+    assert.equal(px.offOutline(10, 30, r), 0, 'a point on the left edge is off the outline');
+    assert.equal(px.offOutline(7, 30, r), 3, 'a point 3 px outside');
+    assert.equal(px.offOutline(60, 35, r), 25, 'a point deep inside the face is on its outline');
+    assert.equal(px.lineEndsHold([]), false, 'no end measured held');
+    assert.equal(px.lineEndsHold([0.4, 2.5]), false, 'an end 2.5 px off held');
+    assert.equal(px.lineEndsHold([0.4, 1.9]), true);
+  });
+
+  it('the hover judge takes the pixel truth: a box on top must be the hovered box, a line on top the hovered line, open space never a box', () => {
+    assert.equal(px.hoverJudge({ top: 'n:A', hovered: 'p:A|B' }).ok, false, 'a line hovered over a box on top held');
+    assert.equal(px.hoverJudge({ top: 'n:A', hovered: 'n:B' }).ok, false, 'another box hovered held');
+    assert.equal(px.hoverJudge({ top: 'p:A|B', hovered: 'n:A' }).ok, false, 'a box hovered where a line is on top held');
+    assert.equal(px.hoverJudge({ top: 'p:A|B', hovered: null }).ok, false, 'nothing hovered where a line is on top held');
+    assert.equal(px.hoverJudge({ top: null, hovered: 'n:A' }).ok, false, 'open space hovering a box held');
+    assert.equal(px.hoverJudge({ top: 'n:A', hovered: 'n:A' }).ok, true);
+    assert.equal(px.hoverJudge({ top: 'p:A|B', hovered: 'p:A|B' }).ok, true);
+    assert.equal(px.hoverJudge({ top: 'p:A|B', ties: ['p:A|C'], hovered: 'p:A|C' }).ok, true, 'either line of a tie on one trunk');
+    assert.equal(px.hoverJudge({ top: null, hovered: 'p:A|B' }).ok, true, 'a line within reach of open space');
+  });
+
+  it('a hit row fails on one wrong point and on no point judged', () => {
+    assert.equal(px.hitsHold({ right: 0, wrong: 0 }), false, 'no point judged held');
+    assert.equal(px.hitsHold({ right: 40, wrong: 1 }), false, 'one wrong hit held');
+    assert.equal(px.hitsHold({ right: 40, wrong: 0 }), true);
+  });
+
+  it('the colour row reads the drawn pixels: a hovered box\'s joined line under 3:1 against its surroundings fails, and so does no line read', () => {
+    assert.equal(Math.round(px.contrastRatio([255, 255, 255], [0, 0, 0])), 21);
+    assert.equal(px.contrastRatio([10, 20, 30], [10, 20, 30]), 1);
+    assert.equal(px.litContrastHolds([]), false, 'no lit line read held');
+    assert.equal(px.litContrastHolds([4.1, 2.9]), false, 'a 2.9:1 line held');
+    assert.equal(px.litContrastHolds([4.1, 3.2]), true);
+  });
+
+  it('the CPU row fails with no frame timed and when the 95th percentile frame costs the page more than a 50 fps frame', () => {
+    assert.equal(px.cpuFrameRow([]).holds, false, 'no frame timed held');
+    assert.equal(px.cpuFrameRow([...Array(19).fill(4), 30, 30]).holds, false, 'a p95 of 30 ms held');
+    assert.equal(px.cpuFrameRow([...Array(40).fill(4), 30]).holds, true, 'one slow frame in 41 failed the p95');
+    assert.equal(px.cpuFrameRow([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 100]).p95, 19);
+  });
+
+  it('the help fold row fails when the canvas does not follow the scene\'s height, or a box is left outside it, or no box is read', () => {
+    const ok = { sceneH: 500, canvasCssH: 500, canvasPxH: 750, ratio: 1.5, boxes: 20, outside: 0 };
+    assert.equal(px.foldRefitHolds(ok), true);
+    assert.equal(px.foldRefitHolds({ ...ok, canvasCssH: 640 }), false, 'a canvas taller than the folded scene held');
+    assert.equal(px.foldRefitHolds({ ...ok, canvasPxH: 960 }), false, 'a drawing buffer not resized with the fold held');
+    assert.equal(px.foldRefitHolds({ ...ok, outside: 1 }), false, 'a box left outside the scene held');
+    assert.equal(px.foldRefitHolds({ ...ok, boxes: 0 }), false, 'no box read held');
+  });
+
+  it('the scene row fails unless the scene draws on one canvas with no CSS 3D world', () => {
+    assert.equal(px.oneCanvasHolds({ canvases: 1, world: 0, cards: 0 }), true);
+    assert.equal(px.oneCanvasHolds({ canvases: 0, world: 0, cards: 0 }), false, 'no canvas held');
+    assert.equal(px.oneCanvasHolds({ canvases: 2, world: 0, cards: 0 }), false, 'two canvases held');
+    assert.equal(px.oneCanvasHolds({ canvases: 1, world: 1, cards: 0 }), false, 'a CSS 3D world left held');
+    assert.equal(px.oneCanvasHolds({ canvases: 1, world: 0, cards: 3 }), false, 'CSS 3D cards left held');
+  });
+
+  it('an id pass whose drawn boxes do not line up with the hook\'s boxes is a measurement not taken, never a guess', () => {
+    const hook = [{ id: 'B', depth: 20, sx: 400, sy: 300 }, { id: 'A', depth: -50, sx: 100, sy: 100 }];
+    const fronts = [{ cx: 101, cy: 99, w: 120, h: 60 }, { cx: 405, cy: 302, w: 140, h: 70 }];
+    assert.deepEqual(px.nameBoxGroups(hook, fronts), ['A', 'B'], 'the far-to-near order did not name the groups');
+    assert.throws(() => px.nameBoxGroups(hook, [fronts[0], fronts[0]]), Unmeasured, 'one hook box named two drawn boxes');
+    assert.throws(() => px.nameBoxGroups(hook, [...fronts, { cx: 900, cy: 900, w: 100, h: 50 }]), Unmeasured, 'a drawn box no hook box stands for was named anyway');
+    assert.deepEqual(px.nameBoxGroups(hook, fronts.slice(1)), ['B'], 'a hook box the GPU did not draw was not passed over');
   });
 });
