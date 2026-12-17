@@ -7,7 +7,7 @@
  * starts (scene-gl-modules.ts), so the data-model-tab chunk stays under its budget (client/angular.json). painter.ts re-exports all of this, so
  * the painter's callers and specs keep one place to import from.
  */
-import { BOX_PICK_OPACITY, SELECTED_LINE_PAD_PX, type PickQuads, type PickSegments } from '../../../../core/webgl2/screen-pick';
+import { BOX_PICK_OPACITY, MIN_DRAWN_LINE_PX, SELECTED_LINE_PAD_PX, type PickQuads, type PickSegments } from '../../../../core/webgl2/screen-pick';
 import { ease } from '../../../../core/graph-cloud/camera';
 import type { FacePage, FaceSlot } from './face-texture';
 import type { ScenePickFrame } from './pick';
@@ -147,7 +147,7 @@ export interface FrameBoxes {
   end: Int32Array;
 }
 /** The line segments: the screen pick's (owner = line index, ends, rest width, selected, layer) plus the opacity each is drawn at. */
-export interface FrameSegments extends PickSegments { layer: Uint8Array; opacity: Float32Array }
+export interface FrameSegments extends PickSegments { layer: Uint8Array; opacity: Float32Array; alpha: Float32Array; band: Float32Array }
 export interface FrameLines { count: number; state: Uint8Array; kind: Uint8Array }
 export interface FrameCounts { count: number; line: Int32Array; at: Float32Array; value: Float32Array; scale: Float32Array; opacity: Float32Array }
 export interface FrameDots { count: number; at: Float32Array; radius: Float32Array }
@@ -195,11 +195,13 @@ export interface SceneFrame extends ScenePickFrame {
 }
 
 export const START = 64;
+/** The look `segment()` reads a segment's drawn alpha and band from: kept, so a segment makes no object. */
+const drawnLook: LineLook = { width: 0, opacity: 0, colour: 'rest' };
 
 /** An empty frame whose arrays grow as it is written and are kept between frames. */
 export function createSceneFrame(): SceneFrame {
   const quads: FrameQuads = { count: 0, owner: new Int32Array(START), corners: new Float32Array(START * 12), opacity: new Float32Array(START), shape: new Float32Array(START * 3), solid: new Uint8Array(START), part: new Uint8Array(START), fill: new Float32Array(START * 4), uv: new Float32Array(START * 4), page: new Uint8Array(START) };
-  const segments: FrameSegments = { count: 0, owner: new Int32Array(START), ends: new Float32Array(START * 6), width: new Float32Array(START), selected: new Uint8Array(START), layer: new Uint8Array(START), opacity: new Float32Array(START) };
+  const segments: FrameSegments = { count: 0, owner: new Int32Array(START), ends: new Float32Array(START * 6), width: new Float32Array(START), selected: new Uint8Array(START), layer: new Uint8Array(START), opacity: new Float32Array(START), alpha: new Float32Array(START), band: new Float32Array(START) };
   const boxes: FrameBoxes = { count: 0, state: new Uint16Array(START), kind: new Uint8Array(START), front: new Float32Array(START * 12), size: new Float32Array(START * 3), first: new Int32Array(START), end: new Int32Array(START) };
   const lines: FrameLines = { count: 0, state: new Uint8Array(START), kind: new Uint8Array(START) };
   const counts: FrameCounts = { count: 0, line: new Int32Array(START), at: new Float32Array(START * 3), value: new Float32Array(START), scale: new Float32Array(START), opacity: new Float32Array(START) };
@@ -252,6 +254,7 @@ export function createSceneFrame(): SceneFrame {
       const i = segments.count++, n = segments.count;
       segments.owner = growI32(segments.owner, n); segments.ends = growF32(segments.ends, n * 6); segments.width = growF32(segments.width, n);
       segments.selected = growU8(segments.selected, n); segments.layer = growU8(segments.layer, n); segments.opacity = growF32(segments.opacity, n);
+      segments.alpha = growF32(segments.alpha, n); segments.band = growF32(segments.band, n);
       segments.owner[i] = line;
       segments.layer[i] = lineLayer(lines.state[line] ?? 0);
       const e = segments.ends, o = i * 6;
@@ -260,6 +263,12 @@ export function createSceneFrame(): SceneFrame {
       // the screen pick widens a selected segment as the painter draws it: the bit follows the line's state, so no caller can drop it
       segments.selected[i] = (lines.state[line] ?? 0) & LINE_SEL ? 1 : 0;
       segments.opacity[i] = opacity;
+      // what the painter draws the segment with (its look, the pulse aside): the pick discards what the line shader discards and measures the band drawn.
+      // Not the widening of a line joined to the hovered box (LINE_LIT): that look follows the hover, and the hover follows the pick, so a pointer on the
+      // lit band would hover the line, unlight it and be off the band again, frame after frame. A hovered line's own widening holds: the pointer stays on it.
+      const look = lineLook((lines.state[line] ?? 0) & ~LINE_LIT, restPx, opacity, 1, drawnLook);
+      segments.alpha[i] = look.opacity * Math.min(look.width, MIN_DRAWN_LINE_PX);
+      segments.band[i] = look.width;
     },
     count(line, x, y, depth, value, scale, opacity) {
       const i = counts.count++, n = counts.count;

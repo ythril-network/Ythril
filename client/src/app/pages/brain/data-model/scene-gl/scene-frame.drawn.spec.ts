@@ -4,8 +4,8 @@
  *
  * - F3: a segment whose drawn alpha (its opacity, as the look gives it, times min(drawn width, 1)) is under 0.003 is discarded by the shader: the
  *   crossfade's old path at its last frames, over a faint box, is not what the pointer is on;
- * - U2: a hovered line is drawn 1.4x wide, a line joined to the hovered box 1.25x (at least 1.6 px) inside a 2 px casing, a selected line 1 px
- *   wider: the pick's band is the drawn one.
+ * - U2: a hovered line is drawn 1.4x wide and a selected line 1 px wider: the pick's band is the drawn one. A line joined to the hovered box is
+ *   drawn 1.25x wide in a casing, but its look follows the hover and the hover follows the pick, so the pick reads it at rest.
  */
 import { describe, expect, it } from 'vitest';
 import { ScenePick } from './pick';
@@ -41,15 +41,16 @@ describe('a line the shader discards is not picked (F3)', () => {
 });
 
 describe('the pick reads the width a line is drawn at (U2)', () => {
-  // a 4 px line at y 130 over a face behind it; the pointer 3 px off its centre: past the rest band (2 + 0.5), inside the drawn one when it is wider
+  // a 4 px line at y 130 over a face behind it; the pointer (the centre of its pixel, 132.5) 2.5 px off its centre: past the rest band (2 + 0.5), inside the drawn one when it is wider
   it('a hovered line, drawn 1.4x wide', () => {
-    expect(pickAt(frameOf({ depth: 80, rest: 4 }), 150, 133), 'at rest the pointer is on the face').toBe('box');
-    expect(pickAt(frameOf({ depth: 80, rest: 4, state: LINE_HOVER }), 150, 133), 'the pointer is on the hovered line\'s drawn band').toBe('line');
+    expect(pickAt(frameOf({ depth: 80, rest: 4 }), 150, 132.9), 'at rest the pointer is on the face').toBe('box');
+    expect(pickAt(frameOf({ depth: 80, rest: 4, state: LINE_HOVER }), 150, 132.9), 'the pointer is on the hovered line\'s drawn band').toBe('line');
   });
 
-  it('a line joined to the hovered box, drawn 1.25x wide inside its casing', () => {
-    expect(pickAt(frameOf({ depth: 80, rest: 2, state: LINE_LIT }), 150, 133), 'the pointer is on the lit line\'s casing').toBe('line');
-    expect(pickAt(frameOf({ depth: 80, rest: 2 }), 150, 133)).toBe('box');
+  it('a line joined to the hovered box is picked at its rest width: its widening and casing follow the hover, which follows the pick', () => {
+    expect(pickAt(frameOf({ depth: 80, rest: 2, state: LINE_LIT }), 150, 133), 'the pointer on the lit casing would hover the line and unlight it').toBe('box');
+    expect(pickAt(frameOf({ depth: 80, rest: 2, state: LINE_LIT }), 150, 130.9), 'a lit line is picked within its rest band').toBe('line');
+    expect(pickAt(frameOf({ depth: 80, rest: 2, state: LINE_LIT, lineOpacity: 0.001 }), 150, 130), 'a lit line is as faint to the pick as at rest').toBe('box');
   });
 
   it('a selected line, 1 px wider (as before)', () => {

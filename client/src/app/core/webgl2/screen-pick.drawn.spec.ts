@@ -97,7 +97,8 @@ describe('a line over a face that is not solid (V2)', () => {
   });
 
   it('a box with no line at the pointer is picked as before, the nearest of its faces', () => {
-    expect(pick(faces([{ owner: 7, depth: 20, opacity: 0.3, solid: false }, { owner: 8, depth: 50, solid: true }]), NO_LINES, 150, 130)).toMatchObject({ kind: PICK_BOX, id: 7 });
+    // (the frame lists the boxes far to near, as the painter draws them, so the nearer face is drawn last, and the pick answers the quad drawn last: F2)
+    expect(pick(faces([{ owner: 8, depth: 50, solid: true }, { owner: 7, depth: 20, opacity: 0.3, solid: false }]), NO_LINES, 150, 130)).toMatchObject({ kind: PICK_BOX, id: 7 });
   });
 });
 
