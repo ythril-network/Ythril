@@ -157,64 +157,165 @@ export function placeScene(scene: SceneModel): Map<string, Vec3> {
   return new Map(cloud.map((n) => [n.id, placed.get(n.id)!.map((v) => v * LOOK.spread) as Vec3]));
 }
 
-interface Rect { x: number; y: number; w: number; h: number }
+/**
+ * The boxes of a view turned once: each box's place in view space for one turn and tilt, and the perspective scale at its depth. Neither depends on the
+ * zoom, so every fitting pass of `framing` takes them from here instead of turning every box again.
+ *
+ * What it prevents (Q-1118, D5-1): the opening view's search turned every box about a dozen times per candidate view (once per extent of each fitting
+ * pass): most of a pick's pointer-up handler on a 120-type model.
+ */
+interface Turned { readonly n: number; readonly x: Float64Array; readonly y: Float64Array; readonly z: Float64Array; readonly s: Float64Array; readonly h: Float64Array }
 
-/** The screen rectangle, relative to the view centre without pan, of a box seen from (turn, tilt) at a zoom: the bounds of its corners (its middle plane only, with `mid`). */
-function rectOf(p: Vec3, height: number, turn: number, tilt: number, zoom: number, mid: boolean): Rect {
-  const v0 = rotateToView(p, turn, tilt), comp = textFloorScale(zoom, perspectiveScale(v0[Z]));
-  const hw = BOX_W * HALF * comp, hh = height * HALF * comp, hd = LOOK.depth * HALF * comp;
-  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of mid ? [0] : [-1, 1]) {
-    const z = v0[Z] + sz * hd, s = perspectiveScale(z), x = (v0[X] + sx * hw) * s * zoom, y = (v0[Y] + sy * hh) * s * zoom;
-    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+function turnBoxes(boxes: readonly { p: Vec3; h: number }[], turn: number, tilt: number): Turned {
+  const n = boxes.length, out = { n, x: new Float64Array(n), y: new Float64Array(n), z: new Float64Array(n), s: new Float64Array(n), h: new Float64Array(n) };
+  for (let i = 0; i < n; i++) {
+    const v = rotateToView(boxes[i]!.p, turn, tilt);
+    out.x[i] = v[X]; out.y[i] = v[Y]; out.z[i] = v[Z]; out.s[i] = perspectiveScale(v[Z]); out.h[i] = boxes[i]!.h;
   }
-  return { x: (x0 + x1) * HALF, y: (y0 + y1) * HALF, w: x1 - x0, h: y1 - y0 };
+  return out;
 }
 
-const coverOf = (a: Rect, b: Rect): number => {
-  const ox = Math.min(a.x + a.w * HALF, b.x + b.w * HALF) - Math.max(a.x - a.w * HALF, b.x - b.w * HALF);
-  const oy = Math.min(a.y + a.h * HALF, b.y + b.h * HALF) - Math.max(a.y - a.h * HALF, b.y - b.h * HALF);
-  return ox > 0 && oy > 0 ? ox * oy / Math.min(a.w * a.h, b.w * b.h) : 0;
-};
+/** The numbers a screen rectangle is kept as: its centre x and y, its width and its height. */
+const RECT = 4, RX = 0, RY = 1, RW = 2, RH = 3;
+
+/**
+ * The screen rectangle, relative to the view centre without pan, of every box seen at a zoom, written into `out` (`RECT` numbers a box): the bounds of
+ * the box's corners (its middle plane only, with `mid`).
+ */
+function rectsOf(t: Turned, zoom: number, mid: boolean, out: Float64Array): void {
+  const layers = mid ? 1 : 2;
+  for (let i = 0; i < t.n; i++) {
+    const vx = t.x[i]!, vy = t.y[i]!, vz = t.z[i]!, comp = textFloorScale(zoom, t.s[i]!);
+    const hw = BOX_W * HALF * comp, hh = t.h[i]! * HALF * comp, hd = LOOK.depth * HALF * comp;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let layer = 0; layer < layers; layer++) {
+      const s = perspectiveScale(vz + (mid ? 0 : layer * 2 - 1) * hd);
+      // the corners of a layer reach the same two x and the same two y: the bounds need no pairing of them
+      const xa = (vx - hw) * s * zoom, xb = (vx + hw) * s * zoom, ya = (vy - hh) * s * zoom, yb = (vy + hh) * s * zoom;
+      const xl = xa < xb ? xa : xb, xh = xa < xb ? xb : xa, yl = ya < yb ? ya : yb, yh = ya < yb ? yb : ya;
+      if (xl < x0) x0 = xl;
+      if (xh > x1) x1 = xh;
+      if (yl < y0) y0 = yl;
+      if (yh > y1) y1 = yh;
+    }
+    out[i * RECT + RX] = (x0 + x1) * HALF; out[i * RECT + RY] = (y0 + y1) * HALF; out[i * RECT + RW] = x1 - x0; out[i * RECT + RH] = y1 - y0;
+  }
+}
+
+/** The extent of rectangles: lowest x, highest x, lowest y, highest y. */
+function extentOf(R: Float64Array, n: number): [number, number, number, number] {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const x = R[i * RECT + RX]!, y = R[i * RECT + RY]!, w = R[i * RECT + RW]! * HALF, h = R[i * RECT + RH]! * HALF;
+    if (x - w < x0) x0 = x - w;
+    if (x + w > x1) x1 = x + w;
+    if (y - h < y0) y0 = y - h;
+    if (y + h > y1) y1 = y + h;
+  }
+  return [x0, x1, y0, y1];
+}
+
+/** How much boxes cover each other: the worst overlap of a pair, and the sum over the pairs. */
+export interface Cover { readonly worst: number; readonly sum: number }
+/** The order two covers are ranked in: the worst overlap in whole percent, then the sum; the first is the lesser. */
+export type CoverKey = readonly [percent: number, sum: number];
+const PERCENT = 100;
+const keyOf = (c: Cover): CoverKey => [Math.round(c.worst * PERCENT), c.sum];
+/** Whether a cover with this worst overlap and sum ranks `key` or higher. */
+const ranksAtOrAbove = (worst: number, sum: number, key: CoverKey): boolean => { const p = Math.round(worst * PERCENT); return p > key[0] || (p === key[0] && sum >= key[1]); };
+
+/**
+ * How much boxes cover each other: of every pair, the overlap's area over the smaller box's area. The worst pair, and the sum over the pairs in order
+ * (first box, then the boxes after it): a pair that does not overlap in x is passed before its y is read. With `below`, the reading stops at the first
+ * row after which the worst and the sum so far (neither ever falls) rank `below` or higher, and answers null.
+ */
+function coverage(R: Float64Array, n: number): Cover;
+function coverage(R: Float64Array, n: number, below: CoverKey): Cover | null;
+function coverage(R: Float64Array, n: number, below?: CoverKey): Cover | null {
+  // each box's sides and area once, so a pair reads five numbers and compares them
+  const x0 = new Float64Array(n), x1 = new Float64Array(n), y0 = new Float64Array(n), y1 = new Float64Array(n), area = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = R[i * RECT + RX]!, y = R[i * RECT + RY]!, w = R[i * RECT + RW]!, h = R[i * RECT + RH]!;
+    x0[i] = x - w * HALF; x1[i] = x + w * HALF; y0[i] = y - h * HALF; y1[i] = y + h * HALF; area[i] = w * h;
+  }
+  let worst = 0, sum = 0;
+  for (let i = 0; i < n; i++) {
+    if (below && ranksAtOrAbove(worst, sum, below)) return null;
+    const ax0 = x0[i]!, ax1 = x1[i]!, ay0 = y0[i]!, ay1 = y1[i]!, aa = area[i]!;
+    for (let k = i + 1; k < n; k++) {
+      const bx0 = x0[k]!, bx1 = x1[k]!, ox = (ax1 < bx1 ? ax1 : bx1) - (ax0 > bx0 ? ax0 : bx0);
+      if (!(ox > 0)) continue;
+      const by0 = y0[k]!, by1 = y1[k]!, oy = (ay1 < by1 ? ay1 : by1) - (ay0 > by0 ? ay0 : by0);
+      if (!(oy > 0)) continue;
+      const ba = area[k]!, f = ox * oy / (aa < ba ? aa : ba);
+      if (f > worst) worst = f;
+      sum += f;
+    }
+  }
+  return below && ranksAtOrAbove(worst, sum, below) ? null : { worst, sum };
+}
+
+/** The framing of a view: the camera that fits every box, and the cover of the boxes at that zoom, read only when it is asked for. */
+export interface Framing {
+  readonly cam: Camera;
+  /** How much the boxes cover each other. */
+  cover(): Cover;
+  /**
+   * The cover, unless it can no longer rank below `key`: the pairs are read row by row and the reading stops, answering null, at the first row after
+   * which the worst overlap or the sum so far (neither ever falls) already ranks `key` or higher. A cover answered ranks as the full reading's.
+   */
+  coverBelow(key: CoverKey): Cover | null;
+}
 
 /**
  * The framing of a view: the zoom that fits every box with the margin (within the zoom bounds: the opening view's, or the camera's for Zoom to
- * fit), the pan that centres them, and how much boxes cover each other. With no box the camera is the default one (zoom 1, no pan) at that turn and tilt.
+ * fit) and the pan that centres them. With no box the camera is the default one (zoom 1, no pan) at that turn and tilt.
+ *
+ * What it prevents (Q-1118, D5-1): Zoom to fit paying for the overlap of every pair of boxes it never reads, and a pass at a zoom already measured
+ * (the zoom held at its bound) measuring every box again.
  */
-export function framing(boxes: readonly { p: Vec3; h: number }[], turn: number, tilt: number, view: Viewport, zoomMin = OPEN_ZOOM_MIN, zoomMax = OPEN_ZOOM_MAX): { cam: Camera; worst: number; sum: number } {
+export function framing(boxes: readonly { p: Vec3; h: number }[], turn: number, tilt: number, view: Viewport, zoomMin = OPEN_ZOOM_MIN, zoomMax = OPEN_ZOOM_MAX): Framing {
   // nothing drawn (every type on the shelf): no extent to fit, so the default camera, not the NaN a min over no box gives
-  if (!boxes.length) return { cam: { turn, tilt, zoom: clamp(1, zoomMin, zoomMax), px: 0, py: 0, ...NOT_FLOWN }, worst: 0, sum: 0 };
-  const bounds = (zoom: number, mid: boolean): Rect[] => boxes.map((b) => rectOf(b.p, b.h, turn, tilt, zoom, mid));
-  const extent = (R: Rect[]): [number, number, number, number] => [
-    Math.min(...R.map((r) => r.x - r.w * HALF)), Math.max(...R.map((r) => r.x + r.w * HALF)), Math.min(...R.map((r) => r.y - r.h * HALF)), Math.max(...R.map((r) => r.y + r.h * HALF)),
-  ];
+  if (!boxes.length) return { cam: { turn, tilt, zoom: clamp(1, zoomMin, zoomMax), px: 0, py: 0, ...NOT_FLOWN }, cover: () => ({ worst: 0, sum: 0 }), coverBelow: () => ({ worst: 0, sum: 0 }) };
+  const turned = turnBoxes(boxes, turn, tilt), R = new Float64Array(turned.n * RECT);
+  // the extent at a zoom is a function of the zoom alone: a pass at the zoom of the pass before takes its answer
+  let last: { zoom: number; extent: [number, number, number, number] } | null = null;
+  const extent = (zoom: number): [number, number, number, number] => {
+    if (last?.zoom === zoom) return last.extent;
+    rectsOf(turned, zoom, false, R);
+    return (last = { zoom, extent: extentOf(R, turned.n) }).extent;
+  };
   const room = { w: Math.max(1, view.width - 2 * FIT_MARGIN), h: Math.max(1, view.height - 2 * FIT_MARGIN) };
   let zoom = 1;
   for (let i = 0; i < FIT_PASSES; i++) {
-    const [x0, x1, y0, y1] = extent(bounds(zoom, false));
+    const [x0, x1, y0, y1] = extent(zoom);
     zoom = clamp(zoom * Math.min(room.w / Math.max(x1 - x0, 1), room.h / Math.max(y1 - y0, 1)), zoomMin, zoomMax);
   }
   // the last pass can still overflow by the text floor's scale, which changes with the zoom: shrink until every box is inside
-  let [x0, x1, y0, y1] = extent(bounds(zoom, false));
+  let [x0, x1, y0, y1] = extent(zoom);
   for (let i = 0; i < FIT_PASSES && (x1 - x0 > room.w || y1 - y0 > room.h); i++) {
     zoom *= Math.min(room.w / (x1 - x0), room.h / (y1 - y0));
-    [x0, x1, y0, y1] = extent(bounds(zoom, false));
+    [x0, x1, y0, y1] = extent(zoom);
   }
-  const M = bounds(zoom, true);
-  let worst = 0, sum = 0;
-  for (let i = 0; i < M.length; i++) for (let k = i + 1; k < M.length; k++) { const f = coverOf(M[i]!, M[k]!); worst = Math.max(worst, f); sum += f; }
-  return { cam: { turn, tilt, zoom, px: -(x0 + x1) * HALF, py: -(y0 + y1) * HALF, ...NOT_FLOWN }, worst, sum };
+  const middle = (): Float64Array => { rectsOf(turned, zoom, true, R); return R; };
+  return {
+    cam: { turn, tilt, zoom, px: -(x0 + x1) * HALF, py: -(y0 + y1) * HALF, ...NOT_FLOWN },
+    cover: () => coverage(middle(), turned.n),
+    coverBelow: (key) => coverage(middle(), turned.n, key),
+  };
 }
 
 /** The opening view: of the candidate turns and tilts, the one whose boxes cover each other least (worst overlap in whole percent, then the sum), framed to fit. */
 export function openingView(scene: SceneModel, home: ReadonlyMap<string, Vec3>, view: Viewport): Camera {
   const boxes = cloudOf(scene).map((n) => ({ p: home.get(n.id)!, h: n.height }));
-  const PERCENT = 100;
-  let best: { cam: Camera; key: [number, number] } | null = null;
+  let best: { cam: Camera; key: CoverKey } | null = null;
   for (let turn = OPEN_TURN_FROM; turn <= OPEN_TURN_TO; turn += OPEN_TURN_STEP) {
     if (Math.abs(turn) < OPEN_MIN_TURN) continue;
     for (let tilt = OPEN_TILT_FROM; tilt <= OPEN_TILT_TO; tilt += OPEN_TILT_STEP) {
-      const f = framing(boxes, turn, tilt, view), key: [number, number] = [Math.round(f.worst * PERCENT), f.sum];
+      const f = framing(boxes, turn, tilt, view), cover = best ? f.coverBelow(best.key) : f.cover();
+      // a framing whose cover cannot rank below the best so far is no candidate: the reading stopped before the end of its pairs
+      if (!cover) continue;
+      const key = keyOf(cover);
       if (!best || key[0] < best.key[0] || (key[0] === best.key[0] && key[1] < best.key[1])) best = { cam: f.cam, key };
     }
   }
