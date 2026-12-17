@@ -9,7 +9,7 @@
  * What it prevents: a line that visibly stops short of its box, or reaches into it, by more than the bench allows.
  */
 import { describe, expect, it } from 'vitest';
-import type { ErModel, ErProperty } from '../../../core/er-model.types';
+import { manyTypes, offOutline } from './er-model-many.fixture';
 import { sceneModelOf } from './er-scene-model';
 import { drawScene, openingView, placeScene, type Camera } from './scene-geometry';
 import { FrameWriter, frontRect } from './scene-gl/frame-writer';
@@ -17,28 +17,7 @@ import { createSceneFrame } from './scene-gl/painter';
 
 /** The bench's rule (testing/standalone/_data-model-bench-pixels.mjs, LINE_END_PX): an end lies within this many CSS px of its box's front face. */
 const LINE_END_PX = 2;
-/** The bench's 120-type space: this many types, each joined to about two fifths of the others (2,856 lines drawn on the bench). */
-const TYPES = 120;
 const VIEW = { width: 958, height: 441 };
-
-const props = (n: number): ErProperty[] => Array.from({ length: n }, (_, i) => ({ name: `field${i}`, type: 'string', required: i === 0 }));
-
-/** 120 types of varying height and a join between most pairs, by a fixed rule so the model is the same on every run. */
-function manyTypes(): ErModel {
-  const names = Array.from({ length: TYPES }, (_, i) => `Type-${i}`);
-  const relationships = [];
-  for (let a = 0; a < TYPES; a++) for (let b = a + 1; b < TYPES; b++) if ((a * 31 + b * 17) % 5 < 2) relationships.push({ from: names[a]!, to: names[b]!, label: 'joins', count: 1 });
-  return {
-    spaceId: 'many', entityTypes: names.map((type, i) => ({ type, count: i + 1, declared: true, properties: props(1 + (i % 6)), linkedFrom: { facts: 0, chrono: 0, files: 0 } })),
-    relationships, danglingEdges: 0, truncated: null, totals: { entities: 0, edges: 0 },
-  };
-}
-
-/** How far point (x, y) lies from the outline of the rectangle: outside to the rectangle, inside to its nearest edge (the bench's `offOutline`). */
-function offOutline(x: number, y: number, r: { x: number; y: number; w: number; h: number }): number {
-  const dx = Math.max(r.x - x, 0, x - (r.x + r.w)), dy = Math.max(r.y - y, 0, y - (r.y + r.h)), out = Math.hypot(dx, dy);
-  return out > 0 ? out : Math.min(x - r.x, r.x + r.w - x, y - r.y, r.y + r.h - y);
-}
 
 /** Each drawn straight line's two ends, as the painter is handed them, against the front face of the box at each end: the worse of the two, per line. */
 function endOffsets(cam: Camera): number[] {

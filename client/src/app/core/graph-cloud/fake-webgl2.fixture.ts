@@ -18,6 +18,9 @@ const FOURTH_ARG = 3;
 /** Where `texImage2D` takes its source in the six-argument form (target, level, internal format, format, type, source). */
 const TEX_SOURCE_ARG = 5;
 
+/** The calls kept with their arguments in `stateCalls`: the depth, colour-write and blend state, the clear, the uniforms a pass is told, and the draws. */
+const STATE_CALLS: ReadonlySet<string> = new Set(['enable', 'disable', 'depthMask', 'depthFunc', 'colorMask', 'clear', 'uniform1f', 'drawArraysInstanced']);
+
 /** One draw: its mode, vertex count, vertex array, and instance count (1 for a draw that is not instanced). */
 export interface GlDraw { mode: number; count: number; vao: object | null; instances: number; program: object | null }
 
@@ -41,6 +44,8 @@ export class GlRecord {
   readonly extensionAsks: string[] = [];
   /** Every call, by name, in order. */
   readonly log: string[] = [];
+  /** The calls that set the pipeline's state or draw, with their arguments, in order: what a spec reads to see that a pass runs its states in order. */
+  readonly stateCalls: { name: string; args: unknown[] }[] = [];
   /** Method names that throw when called. */
   readonly throwOn = new Set<string>();
   /** Method names that answer null (a `create*` of a context that was lost, or is out of memory). */
@@ -61,6 +66,7 @@ export class GlRecord {
 
   call(name: string, args: unknown[]): unknown {
     this.log.push(name);
+    if (STATE_CALLS.has(name)) this.stateCalls.push({ name, args });
     if (this.throwOn.has(name)) throw new Error(`fake: ${name} failed`);
     if (this.nullOn.has(name)) return null;
     const made = /^create(Buffer|Program|Shader|VertexArray|Texture)$/.exec(name);
