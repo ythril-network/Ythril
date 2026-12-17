@@ -85,7 +85,8 @@ import { Unmeasured, benchApi, browser as openBrowser, median, orbitFps as share
 import {
   CPU_FRAME_MS, LINE_END_PX, LIT_CONTRAST, MID_MOTION_MS, boxesMovingHold, contrastRatio, cpuFrameRow, flyingThroughHold, foldRefitHolds, fullCoverPixel, hitsHold, hoverJudge,
   installGlRecorder, litContrastHolds, lineEndsHold, midMotionCounts, motionCountsOf, nameBoxGroups, nameLineRuns, offOutline, oneCanvasHolds, typeBoxesDrawn,
-  FOCUS_BAND_CONTRAST, TEXT_CONTRAST, bandHolds, faceTextHolds, faceTextRatios, outwardProbes, parseCssColour, worstLit, worstLitText,
+  FOCUS_BAND_CONTRAST, FOCUS_CASING_CONTRAST, TEXT_CONTRAST, faceTextHolds, faceTextRatios, focusBandHolds, focusBandText, focusProbes, focusSideRead, outwardProbes, parseCssColour,
+  worstLit, worstLitText,
 } from './standalone/_data-model-bench-pixels.mjs';
 
 /** The marks the scene writes, spelled as data-model-marks.ts spells them: a pick settled (its boxes landed, its first step drawn), and each routing step drawn. */
@@ -735,33 +736,34 @@ async function recaptureHovered(page) {
 /** The per-channel median of colours ([r, g, b] each). */
 const medianRgb = (colours) => [0, 1, 2].map((k) => { const v = colours.map((c) => c[k]).sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; });
 
-/** The band's offsets outside the front face (scene-frame.ts BOX_BANDS.focus: 6 px out, 2 px wide) probed inside it, and the ground probed beyond it, CSS px. */
-const BAND_PROBES = [5.5, 6.5, 7.5, 8.5], GROUND_PROBES = [12, 13, 14, 15];
-/** A side whose ground colours differ more than this per channel has another box or a line beyond the band, and is not read. */
+/** The focus ring's probe offsets, CSS px outside the front face (focusProbes: the casing alone inside and outside the ring, the ring over its casing, the ground beyond). */
+const FOCUS = focusProbes();
+/** A side whose ground colours differ more than this per channel has another box or a line beyond the band: its ground is not read (its casing still is). */
 const GROUND_SPREAD = 24;
 
 /**
- * The canvas focus band (lens B, L-I2): a list item takes focus (not a click: nothing is picked), the scene rings its box, and on each side of
- * the drawn front face the band's pixel (the one the band fully covers) is held against the colour beyond it: at least FOCUS_BAND_CONTRAST:1
- * (WCAG 1.4.11). Axe cannot read a canvas, so this is the only check of the ring a keyboard reader follows.
+ * The canvas focus ring (lens B, L-I2): a list item takes focus (not a click: nothing is picked), the scene rings its box, and the ring is the accent
+ * over a casing in the page's background (scene-frame.ts BOX_BANDS.focus, focusCase). On each side of the drawn front face the ring's pixel (the one
+ * it fully covers) holds when it stands out from the colour beyond the casing by FOCUS_BAND_CONTRAST:1 (WCAG 1.4.11), or by technique C40 for a
+ * two-colour indicator: ring against the casing's pixels inside and outside it at FOCUS_CASING_CONTRAST:1, the casing read on both sides of the ring.
+ * The row says which reading held and the lowest ratio of each. Axe cannot read a canvas, so this is the only check of the ring a keyboard reader follows.
  */
 async function focusBand(page, label) {
-  const name = `${label}: the canvas focus band round a box whose list item is focused`, want = `>= ${FOCUS_BAND_CONTRAST}:1 on every side read`;
+  const name = `${label}: the canvas focus band round a box whose list item is focused`, want = `>= ${FOCUS_BAND_CONTRAST}:1 against the ground or >= ${FOCUS_CASING_CONTRAST}:1 against the casing (C40), on every side read`;
   const item = page.locator('app-data-model-sr-list li button').first();
   if (!(await item.count())) { checkRow(name, 'no list item to focus', want, false); return; }
   await item.focus(); await settle(); await wait(400);
   const f = await drawnFrame(page), box = f.h.boxes.find((b) => b.focused), fr = box ? f.frontOf.get(box.id) : null;
   if (!box || !fr) { checkRow(name, box ? `${box.id} focused but not drawn` : 'no box focused', want, false); return; }
-  const probes = outwardProbes(fr.quad, [...BAND_PROBES, ...GROUND_PROBES]), ratios = [];
+  const probes = outwardProbes(fr.quad, [FOCUS.caseIn, ...FOCUS.ring, FOCUS.caseOut, ...FOCUS.ground]), sides = [];
   for (const pts of Object.values(probes)) {
     const read = await page.evaluate((p) => window.__dmGl.rgbAt(p), pts);
-    if (read.some((c) => c === null)) continue;
-    const band = read.slice(0, BAND_PROBES.length), ground = read.slice(BAND_PROBES.length);
-    if ([0, 1, 2].some((k) => Math.max(...ground.map((c) => c[k])) - Math.min(...ground.map((c) => c[k])) > GROUND_SPREAD)) continue;
-    const beyond = medianRgb(ground), full = fullCoverPixel(band, beyond);
-    if (full) ratios.push(contrastRatio(full, beyond));
+    const [caseIn, ...rest] = read, ring = rest.slice(0, FOCUS.ring.length).filter((c) => c !== null), caseOut = rest[FOCUS.ring.length], ground = rest.slice(FOCUS.ring.length + 1);
+    const groundRead = ground.every((c) => c !== null) && ![0, 1, 2].some((k) => Math.max(...ground.map((c) => c[k])) - Math.min(...ground.map((c) => c[k])) > GROUND_SPREAD);
+    const side = focusSideRead({ ring, ground: groundRead ? medianRgb(ground) : null, caseIn, caseOut });
+    if (side) sides.push(side);
   }
-  checkRow(`${name} (${box.id}; ${ratios.length} of 4 sides read, lowest)`, ratios.length ? `${Math.min(...ratios).toFixed(2)}:1` : 'no side read', want, bandHolds(ratios));
+  checkRow(`${name} (${box.id}; ${sides.length} of 4 sides read)`, focusBandText(sides), want, focusBandHolds(sides));
 }
 
 /**

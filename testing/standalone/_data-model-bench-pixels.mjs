@@ -95,6 +95,58 @@ export function bandHolds(ratios) {
   return ratios.length > 0 && Math.min(...ratios) >= FOCUS_BAND_CONTRAST;
 }
 
+/** Technique C40 (WCAG 1.4.11, a two-colour focus indicator): the two colours differ by at least this contrast. */
+export const FOCUS_CASING_CONTRAST = 9;
+/**
+ * Where the focus ring lies outside the front face and how far its casing reaches past it on each side (CSS px), as scene-frame.ts BOX_BANDS.focus
+ * (FOCUS_BAND_AT, HEAVY_BAND_PX) and focusCase (FOCUS_CASE_PX) draw them; a test reads those constants from the source and holds these to them.
+ * The ring covers [AT, AT + PX] and the casing, drawn first, [AT - CASE, AT + PX + CASE].
+ */
+export const FOCUS_RING_AT = 6, FOCUS_RING_PX = 2, FOCUS_CASE_PX = 1;
+/** The ground is read this far beyond the casing's outer edge, over four one-pixel steps (CSS px). */
+const FOCUS_GROUND_GAP_PX = 3, FOCUS_GROUND_STEPS = 4;
+
+/**
+ * The offsets (CSS px outside the front face) the focus ring is read at, each the middle of a one-pixel strip a single drawn band covers whole:
+ * `caseIn` and `caseOut` the casing's strips inside and outside the ring (the casing alone), `ring` the strips the ring covers (over the casing),
+ * `ground` the colour beyond the casing.
+ */
+export function focusProbes() {
+  const ringEnd = FOCUS_RING_AT + FOCUS_RING_PX, ring = [];
+  for (let at = FOCUS_RING_AT + 0.5; at < ringEnd; at++) ring.push(at);
+  const groundAt = ringEnd + FOCUS_CASE_PX + FOCUS_GROUND_GAP_PX;
+  return { caseIn: FOCUS_RING_AT - FOCUS_CASE_PX / 2, ring, caseOut: ringEnd + FOCUS_CASE_PX / 2, ground: Array.from({ length: FOCUS_GROUND_STEPS }, (_, k) => groundAt + k) };
+}
+
+/**
+ * One side of the focus ring read two ways (D6-2). `ring` the ring's pixels (the ones it fully covers), `ground` the colour beyond the casing (null where
+ * it was not read: another box or a line lies there), `caseIn` and `caseOut` the casing's pixel inside and outside the ring (null where not read).
+ * The ring held against the ground by FOCUS_BAND_CONTRAST, or by technique C40: ring against casing at FOCUS_CASING_CONTRAST with the casing read on
+ * both sides of the ring; the lower of its two pixels counts. A casing not read on a side is no reading of it, never a pass. Null where no ring pixel was read.
+ * `by` is 'ground', 'casing' or null.
+ */
+export function focusSideRead({ ring, ground, caseIn, caseOut }) {
+  if (!ring.length) return null;
+  const against = (to) => contrastRatio(fullCoverPixel(ring, to), to);
+  const groundRatio = ground ? against(ground) : null;
+  const casingRatio = caseIn && caseOut ? Math.min(against(caseIn), against(caseOut)) : null;
+  const by = groundRatio !== null && bandHolds([groundRatio]) ? 'ground' : casingRatio !== null && casingRatio >= FOCUS_CASING_CONTRAST ? 'casing' : null;
+  return { ground: groundRatio, casing: casingRatio, by };
+}
+
+/** The focus band row holds when a side was read and every side read held by one of the two readings. */
+export function focusBandHolds(sides) {
+  return sides.length > 0 && sides.every((s) => s.by !== null);
+}
+
+/** The focus band row's value: how many sides held by each reading and the lowest ratio of each over the sides read. */
+export function focusBandText(sides) {
+  if (!sides.length) return 'no side read';
+  const lowest = (key) => { const v = sides.map((s) => s[key]).filter((r) => r !== null); return v.length ? `${Math.min(...v).toFixed(2)}:1` : 'not read'; };
+  const held = (by) => sides.filter((s) => s.by === by).length;
+  return `${held('ground')} by ring against ground, ${held('casing')} by ring against casing, ${sides.filter((s) => s.by === null).length} by neither; lowest ring against ground ${lowest('ground')}, lowest ring against casing ${lowest('casing')}`;
+}
+
 /**
  * Points outward from the middle of each edge of a drawn quad (`c`: its four corners as the painter draws them, x y for top left, top right,
  * bottom left, bottom right), at each offset in CSS px along the edge's normal: where a band outside the face lies, whatever the view's tilt.
