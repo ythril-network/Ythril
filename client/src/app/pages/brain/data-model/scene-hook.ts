@@ -63,7 +63,7 @@ export interface HookLine { readonly v: LineDraw; readonly at: [number, number] 
 /** What the scene draws now, for the specs and the bench (see `SceneHook.snapshot`). */
 export interface SceneSnapshot {
   boxes: { id: string; x: number; y: number; w: number; h: number; opacity: number; border: number; sel: boolean; end: boolean; hit: boolean; hitCurrent: boolean; focused: boolean; hover: boolean; visible: boolean }[];
-  lines: { key: string; a: string; b: string; width: number; opacity: number; colour: 'rest' | 'accent' | 'hover'; hover: boolean; route: boolean; pts: string; motion: string | null; at: [number, number] | null }[];
+  lines: { key: string; a: string; b: string; width: number; opacity: number; colour: LineLook['colour']; hover: boolean; route: boolean; pts: string; motion: string | null; at: [number, number] | null }[];
   routing: boolean; held: boolean;
 }
 

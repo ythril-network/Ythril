@@ -25,8 +25,8 @@
   },
   {
     "id": "unnamed-literals:client/src/app",
-    "max": 399,
-    "reason": "the client carries 399 number literals other than 0 and 1 outside a named declaration (timeouts, widths, limits in templates and handlers); the count may not grow while they are named",
+    "max": 392,
+    "reason": "the client carries 392 number literals other than 0 and 1 outside a named declaration (timeouts, widths, limits in templates and handlers); the count may not grow while they are named. Lowered from 399 to its measure by Q-1118 fix round 10, where the WebGL scene named its strides, attribute slots, channels and offsets, and held there by fix round 11",
     "reviewBy": "2027-02-18"
   },
   {
