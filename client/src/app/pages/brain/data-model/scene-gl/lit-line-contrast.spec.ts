@@ -44,9 +44,9 @@ describe('a lit line against the face beside a hovered hub (D4-5)', () => {
     expect(tokenColour('--graph-edge-hover'), '--graph-edge-hover changed for the other pages').toEqual(HOVER_BLUE);
   });
 
-  it('is the role a line joined to the hovered box is drawn in, and a hovered line keeps the hover role', () => {
+  it('is the role a line joined to the hovered box is drawn in, and a hovered line is drawn in it too (the scene has no role of its own for the hover token)', () => {
     const out: LineLook = { width: 0, opacity: 0, colour: 'rest' };
     expect(lineLook(LINE_LIT, 1, 1, 1, out).colour, 'a lit line is not in the lit role').toBe('lit');
-    expect(lineLook(LINE_HOVER, 1, 1, 1, out).colour, 'a hovered line left the hover role').toBe('hover');
+    expect(lineLook(LINE_HOVER, 1, 1, 1, out).colour, 'a hovered line is not in the lit role').toBe('lit');
   });
 });
