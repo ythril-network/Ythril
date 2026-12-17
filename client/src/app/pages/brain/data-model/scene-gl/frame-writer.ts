@@ -124,9 +124,15 @@ export class FrameWriter {
     return true;
   }
 
-  /** The count of line `line` at scene point `p`. */
-  count(f: SceneFrame, line: number, p: Vec3, value: number, scale: number, opacity: number): void {
-    if (this.project(p)) f.count(line, this.at[0]!, this.at[1]!, this.at[2]!, value, scale, opacity);
+  /**
+   * The count of line `line` at scene point `p`; with `to`, at the middle of the screen piece from `p` to `to` (the middle a reader sees: the
+   * perspective carries the volume's middle off it), at the two ends' mean depth.
+   */
+  count(f: SceneFrame, line: number, p: Vec3, value: number, scale: number, opacity: number, to?: Vec3): void {
+    if (!this.project(p)) return;
+    if (!to) { f.count(line, this.at[0]!, this.at[1]!, this.at[2]!, value, scale, opacity); return; }
+    const x = this.at[0]!, y = this.at[1]!, d = this.at[2]!;
+    if (this.project(to)) f.count(line, (x + this.at[0]!) * HALF, (y + this.at[1]!) * HALF, (d + this.at[2]!) * HALF, value, scale, opacity);
   }
 
   /** An electron at scene point `p`. */

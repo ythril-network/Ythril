@@ -26,7 +26,7 @@ import {
   type AfterViewInit, type OnDestroy,
 } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
-import { HALF, lerp3, midpoint, type Vec3 } from './vec3';
+import { HALF, lerp3, type Vec3 } from './vec3';
 import { pageTranslator } from '../../../core/page-translator';
 import type { ErModel } from '../../../core/er-model.types';
 import { sceneModelOf, type SceneModel, type SceneNode } from './er-scene-model';
@@ -48,7 +48,7 @@ import { isTextField } from '../../../core/text-field';
 import { HelpModeService } from '../../../core/help-mode.service';
 import { draftFocusPlane, type RoutedPlane } from '../../../core/diagram-layout';
 import { ROUTE_STEPS, holdRouteHost } from './route-steps-token';
-import { RouteMotion, easeInOut, revealed, tipOf, type MotionRoute } from './route-motion';
+import { RouteMotion, easeInOut, revealed, tipOf, type LineFrame, type MotionRoute } from './route-motion';
 import { ActiveLanguage } from '../../../core/active-language';
 import { ThemeService } from '../../../core/theme.service';
 import { watchMedia, type MediaWatch } from '../../../core/media-query';
@@ -61,7 +61,7 @@ import {
   BOX_END, BOX_FOCUSED, BOX_HIT, BOX_HIT_CURRENT, BOX_HOVER, BOX_JOINED, BOX_KIND, BOX_SEL, BOX_UNDECLARED, HOVER_FADE_MS, LINE_HOVER, LINE_LIT, LINE_PULSE, LINE_SEL,
   PULSE_OUT_MS, boxLook, createSceneFrame, createScenePainter, lineLook, pulseShare, type BoxLook, type LineLook, type SceneFrame, type ScenePainter,
 } from './scene-gl/painter';
-import { createFaceAtlas, type FaceAtlas, type FaceContent, type FaceEnv } from './scene-gl/face-texture';
+import { PEN_RIGHT, PEN_SIZE, createFaceAtlas, type FaceAtlas, type FaceContent, type FaceEnv } from './scene-gl/face-texture';
 import { ScenePick, type SceneTarget } from './scene-gl/pick';
 import { FrameWriter, frontRect } from './scene-gl/frame-writer';
 import { sceneHookOn } from './scene-hook';
@@ -95,8 +95,6 @@ const RIGHT_BUTTON = 2;
 export const ROUTE_IDLE_MS = 1000, CROSSFADE_MS = 600;
 /** A routed pass that moves no line further than this on the screen, CSS px, is kept as data and not drawn (mockup round 7). */
 export const ROUTE_SAME_PX = 1;
-/** The pencil on a type's face (face-texture.ts's measures: 20 px square, 12 px from the right edge, centred in the head). */
-const PEN_SIZE = 20, PEN_RIGHT = 12;
 /** Faces are rastered at the box's screen scale rounded up to this step, so text stays sharp when the camera is close. */
 const RASTER_STEP = 0.5;
 /** The GL out-of-memory error is read only once the scene is still (a read is a round trip to the GPU process). */
@@ -114,6 +112,12 @@ const KIND_INDEX: ReadonlyMap<string, number> = new Map([['facts', 1], ['chrono'
 const KIND_TOKENS = ['--kind-facts', '--kind-chrono', '--kind-files'] as const;
 /** Where on a box's front face the hook looks for a point the pick answers: the centre, then the middle of the body, then the quarters. */
 const BOX_PROBES: readonly (readonly [number, number])[] = [[0.5, 0.5], [0.5, 0.7], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.25, 0.75], [0.75, 0.75], [0.25, 0.25], [0.75, 0.25]];
+
+/** A line that stands still, with everything its drawn data was made from: the same inputs draw the same data, so it is kept as it is. */
+interface StillLine {
+  readonly fr: LineFrame<Vec3> | undefined; readonly l: DrawnLine; readonly A: DrawnBox | undefined; readonly B: DrawnBox | undefined; readonly cam: Camera; readonly size: Viewport;
+  readonly op: number; readonly out: LineDraw;
+}
 
 /** One drawn line: straight between its two boxes, or on its route at its moment of the motion, with what the hook and snapshot read. */
 interface LineDraw {
@@ -134,8 +138,11 @@ interface LineDraw {
   /** The share of the new path in a crossfade (1 outside one), and the old path fading out. */
   readonly k: number;
   readonly from: readonly Vec3[] | null;
-  /** Where its count stands in the volume, and its view depth; null while it shoots. */
-  readonly count: { readonly p: Vec3; readonly z: number } | null;
+  /**
+   * Where its count stands in the volume, and its view depth; null while it shoots. With `to` it stands at the middle of the drawn piece from `p`
+   * to `to` as the screen shows it, not at the volume's middle seen through the perspective.
+   */
+  readonly count: { readonly p: Vec3; readonly to?: Vec3; readonly z: number } | null;
   readonly electron: Vec3 | null;
 }
 
@@ -294,6 +301,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private readonly language = inject(ActiveLanguage);
   /** The lines of the steps drawn so far, and how each moves to the newest step (layout B). */
   private readonly motion = new RouteMotion<Vec3>();
+  /** The lines that stood still at the last build, by key (buildLines). */
+  private stillLines = new Map<string, StillLine>();
   /** The clock the lines are drawn at: set when a step is drawn and at each frame while a line moves. */
   private readonly lineClock = signal(0);
   /** A line is moving, so the frame loop keeps running for it. */
@@ -417,10 +426,18 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.marked(); this.current(); this.model(); this.shelfOpen();
     untracked(() => this.dropHeld());
   });
-  /** Anything drawn changed: the canvas is drawn again at the next frame. */
+  /** Set when the scene is destroyed: no frame is asked for after it. */
+  private destroyed = false;
+  /** What the canvas shows, as the signals hold it now. */
+  private drawnRefs(): readonly unknown[] {
+    return [this.drawn(), this.lineDraws(), this.focus(), this.hoverBox(), this.hoverPair(), this.marked(), this.current(), this.focused(), this.faceContents()];
+  }
+  /** What the last paint drew: a frame is asked for only for a change it has not drawn (a step drawn in a frame is painted by that frame). */
+  private paintedRefs: readonly unknown[] = [];
+  /** Anything drawn changed since the last paint: the canvas is drawn again at the next frame. */
   protected readonly repaint = effect(() => {
-    this.drawn(); this.lineDraws(); this.focus(); this.hoverBox(); this.hoverPair(); this.marked(); this.current(); this.focused(); this.faceContents();
-    untracked(() => this.kick());
+    const refs = this.drawnRefs();
+    untracked(() => { if (refs.length !== this.paintedRefs.length || refs.some((r, i) => r !== this.paintedRefs[i])) this.kick(); });
   });
   /** A box focused in the keyboard list that is out of view brings the camera to it (V5). */
   protected readonly focusInView = effect(() => {
@@ -449,6 +466,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
     this.routeAbort?.abort();
     this.releaseHost();
     if (this.raf) cancelAnimationFrame(this.raf);
@@ -721,7 +739,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     return false;
   }
 
-  private kick(): void { if (!this.raf) this.raf = requestAnimationFrame(() => this.frame()); }
+  /** Ask for a frame; never once the scene is destroyed (a late step, a settling atlas or a media change still calls here). */
+  private kick(): void { if (!this.raf && !this.destroyed) this.raf = requestAnimationFrame(() => this.frame()); }
 
   private frame(): void {
     this.raf = 0;
@@ -1084,6 +1103,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const painter = this.painter;
     if (!painter || this.unavailable()) return false;
     try {
+      this.paintedRefs = this.drawnRefs();
       this.buildFrame(now, true);
       const more = painter.draw(this.glFrame);
       if (!more && !this.camMove && !this.boxMove && !this.linesMoving) this.checkMemory();
@@ -1208,7 +1228,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
       const i = f.line(v.line.key, this.lineState(v.line, now), KIND_INDEX.get(v.line.link ?? '') ?? 0);
       if (v.from && v.k < 1) this.writePath(f, i, v.from, v.op * (1 - v.k));
       this.writePath(f, i, v.pts, v.op * v.k);
-      if (v.count) w.count(f, i, v.count.p, v.line.count, labelScaleAt(cam.zoom, v.count.z), v.op * v.k);
+      if (v.count) w.count(f, i, v.count.p, v.line.count, labelScaleAt(cam.zoom, v.count.z), v.op * v.k, v.count.to);
       if (v.electron) w.electron(f, v.electron);
     }
     f.pages = atlas?.pages() ?? f.pages;
@@ -1253,34 +1273,52 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const f = this.focus(), clock = this.lineClock(), cam = this.cam(), size = this.size();
     const frames = this.routesOn() && this.stepDrawn() && f ? this.motion.frame(clock) : null;
     const fade = this.fade(), k = fade ? Math.min(1, Math.max(0, (clock - fade.t0) / CROSSFADE_MS)) : 1;
-    return lines.map((l): LineDraw => {
+    const kept = new Map<string, StillLine>();
+    const out = lines.map((l): LineDraw => {
       const op = f && !f.core.has(l.a) && !f.core.has(l.b) ? l.op * OTHER_LINE_SHARE : l.op;
       const fr = frames?.get(l.key), A = byId.get(l.a), B = byId.get(l.b);
-      if (fr && A && B) {
-        const r = drawRoute(fr.route, A, B, cam, size);
-        const hiddenRoute = { line: l, hidden: true, op, pts: null, route: fr.route, x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, mx: l.mx, my: l.my, z1: l.z1, z2: l.z2, screen: null, motion: null, delay: 0, k: 1, from: null, count: null, electron: null } as const;
-        if (!r) return hiddenRoute;
-        const n = r.screen.length, mid = routeMiddle(r);
-        const was = fade && k < 1 ? fade.from.get(l.key) : undefined;
-        const crossing = !!was && was !== fr.route;
-        const old = crossing ? drawRoute(was, A, B, cam, size) : null;
-        const shot = fr.share !== null;
-        const pts = shot ? revealed(r.pts, fr.share!, fr.fromEnd) : r.pts;
-        const flying = fr.electron && shot && fr.share! > 0 && fr.share! < 1;
-        return {
-          line: l, hidden: pts.length < 2, op, pts, route: fr.route,
-          x1: r.screen[0]![0], y1: r.screen[0]![1], x2: r.screen[n - 1]![0], y2: r.screen[n - 1]![1], mx: mid.x, my: mid.y, z1: r.z[0]!, z2: r.z[n - 1]!,
-          screen: r.screen, motion: crossing || (fade && k < 1 && !was) ? 'crossfade' : fr.motion, delay: fr.delay,
-          k: crossing || (fade && k < 1 && !was) ? k : 1, from: old ? old.pts : null,
-          count: fr.motion === 'shoot' ? null : { p: mid.p, z: mid.z }, electron: flying ? tipOf(r.pts, fr.share!, fr.fromEnd) : null,
-        };
-      }
-      return {
-        line: l, hidden: l.hidden, op, pts: l.hidden ? null : [l.e1, l.e2], route: null,
-        x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, mx: l.mx, my: l.my, z1: l.z1, z2: l.z2, screen: null, motion: null, delay: 0, k: 1, from: null,
-        count: { p: midpoint(l.e1, l.e2), z: (l.z1 + l.z2) * HALF }, electron: null,
-      };
+      // a line standing still (not moving, not crossfading) is drawn from the same data as long as nothing it is made of changed: the route's
+      // frame object stays the same while it stands, so a wave on a large plane converts only the lines that move
+      // (a crossfade fades only the lines whose route changed: a line whose route is the one it fades from stands still in it)
+      const standing = !fr || (fr.motion === null && !(fade && k < 1 && fade.from.get(l.key) !== fr.route)), was = standing ? this.stillLines.get(l.key) : undefined;
+      if (was && was.fr === fr && was.l === l && was.A === A && was.B === B && was.cam === cam && was.size === size && was.op === op) { kept.set(l.key, was); return was.out; }
+      const built = this.buildLine(l, op, fr, A, B, cam, size, fade, k);
+      if (standing) kept.set(l.key, { fr, l, A, B, cam, size, op, out: built });
+      return built;
     });
+    this.stillLines = kept;
+    return out;
+  }
+
+  /** One line as it is drawn now: on its route at its moment of the motion when it has one, else straight between its boxes. */
+  private buildLine(
+    l: DrawnLine, op: number, fr: LineFrame<Vec3> | undefined, A: DrawnBox | undefined, B: DrawnBox | undefined, cam: Camera, size: Viewport,
+    fade: { readonly from: ReadonlyMap<string, MotionRoute<Vec3>>; readonly t0: number } | null, k: number,
+  ): LineDraw {
+    if (fr && A && B) {
+      const r = drawRoute(fr.route, A, B, cam, size);
+      const hiddenRoute = { line: l, hidden: true, op, pts: null, route: fr.route, x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, mx: l.mx, my: l.my, z1: l.z1, z2: l.z2, screen: null, motion: null, delay: 0, k: 1, from: null, count: null, electron: null } as const;
+      if (!r) return hiddenRoute;
+      const n = r.screen.length, mid = routeMiddle(r);
+      const was = fade && k < 1 ? fade.from.get(l.key) : undefined;
+      const crossing = !!was && was !== fr.route;
+      const old = crossing ? drawRoute(was, A, B, cam, size) : null;
+      const shot = fr.share !== null;
+      const pts = shot ? revealed(r.pts, fr.share!, fr.fromEnd) : r.pts;
+      const flying = fr.electron && shot && fr.share! > 0 && fr.share! < 1;
+      return {
+        line: l, hidden: pts.length < 2, op, pts, route: fr.route,
+        x1: r.screen[0]![0], y1: r.screen[0]![1], x2: r.screen[n - 1]![0], y2: r.screen[n - 1]![1], mx: mid.x, my: mid.y, z1: r.z[0]!, z2: r.z[n - 1]!,
+        screen: r.screen, motion: crossing || (fade && k < 1 && !was) ? 'crossfade' : fr.motion, delay: fr.delay,
+        k: crossing || (fade && k < 1 && !was) ? k : 1, from: old ? old.pts : null,
+        count: fr.motion === 'shoot' ? null : { p: mid.p, z: mid.z }, electron: flying ? tipOf(r.pts, fr.share!, fr.fromEnd) : null,
+      };
+    }
+    return {
+      line: l, hidden: l.hidden, op, pts: l.hidden ? null : [l.e1, l.e2], route: null,
+      x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, mx: l.mx, my: l.my, z1: l.z1, z2: l.z2, screen: null, motion: null, delay: 0, k: 1, from: null,
+      count: { p: l.e1, to: l.e2, z: (l.z1 + l.z2) * HALF }, electron: null,
+    };
   }
 
   // ---- the report (V8)
