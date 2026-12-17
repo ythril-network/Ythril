@@ -24,8 +24,9 @@
  */
 import { createGlKit, loseContext, watchContextLost, WebGl2UnavailableError } from '../../../../core/webgl2/gl-kit';
 import { BOX_PICK_OPACITY, SELECTED_LINE_PAD_PX, type PickQuads, type PickSegments } from '../../../../core/webgl2/screen-pick';
-import { MAX_PIXEL_RATIO } from '../../../../core/graph-cloud/renderer';
-import { readTokenColours, type Rgba } from '../../../../core/graph-cloud/kind-palette';
+import { clampedPixelRatio } from '../../../../core/graph-cloud/renderer';
+import { ease } from '../../../../core/graph-cloud/camera';
+import { KIND_TOKEN_NAME, readFonts, readThemeColours, readTokenColours, systemColourOf, type Colour4 } from '../../../../core/graph-cloud/kind-palette';
 import { watchMedia } from '../../../../core/media-query';
 import type { FacePage, FaceSlot } from './face-texture';
 import type { ScenePickFrame } from './pick';
@@ -118,14 +119,34 @@ export function pulseShare(now: number, since: number, stoppedAt: number, reduce
   return from + (1 - from) * (1 - (1 - Math.max(u, 0)) ** 3);
 }
 
-const easeInOut = (u: number): number => (u < 0.5 ? 2 * u * u : 1 - ((-2 * u + 2) ** 2) / 2);
+/**
+ * The hover fade's share of the other boxes' fade at `now` (0 to 1) for a hover that began at `since`: it runs over HOVER_FADE_MS, eased, and is
+ * whole at once under reduced motion or with no start time. The one rule the painter draws by and the scene's snapshot reports by; a caller adds
+ * only whether a box is hovered at all.
+ */
+export function hoverFadeShare(now: number, since: number, reduced: boolean): number {
+  if (reduced || !Number.isFinite(since)) return 1;
+  return ease(Math.min(1, Math.max(0, (now - since) / HOVER_FADE_MS)));
+}
+
+/** Whether the picked box's lines pulse at `now`: from `since` until the first routed result stopped it at `stoppedAt`, and for the ease back after. */
+export function pulseActive(now: number, since: number, stoppedAt: number, reduced: boolean): boolean {
+  return !reduced && Number.isFinite(since) && (!Number.isFinite(stoppedAt) || now - stoppedAt < PULSE_OUT_MS);
+}
 
 // ---- the frame
 
-const growF32 = (a: Float32Array, need: number): Float32Array => { if (need <= a.length) return a; const n = new Float32Array(Math.max(need, a.length * 2)); n.set(a); return n; };
-const growI32 = (a: Int32Array, need: number): Int32Array => { if (need <= a.length) return a; const n = new Int32Array(Math.max(need, a.length * 2)); n.set(a); return n; };
-const growU8 = (a: Uint8Array, need: number): Uint8Array => { if (need <= a.length) return a; const n = new Uint8Array(Math.max(need, a.length * 2)); n.set(a); return n; };
-const growU16 = (a: Uint16Array, need: number): Uint16Array => { if (need <= a.length) return a; const n = new Uint16Array(Math.max(need, a.length * 2)); n.set(a); return n; };
+/** `a` itself when it holds `need` numbers, else a copy of it made by `make`, at least twice as long: a list written to each frame grows by doubling and is kept. */
+export function grown<T extends { readonly length: number; set(from: ArrayLike<number>): void }>(a: T, need: number, make: (length: number) => T): T {
+  if (need <= a.length) return a;
+  const next = make(Math.max(need, a.length * 2));
+  next.set(a as unknown as ArrayLike<number>);
+  return next;
+}
+const growF32 = (a: Float32Array, need: number): Float32Array => grown(a, need, (n) => new Float32Array(n));
+const growI32 = (a: Int32Array, need: number): Int32Array => grown(a, need, (n) => new Int32Array(n));
+const growU8 = (a: Uint8Array, need: number): Uint8Array => grown(a, need, (n) => new Uint8Array(n));
+const growU16 = (a: Uint16Array, need: number): Uint16Array => grown(a, need, (n) => new Uint16Array(n));
 
 /** The box quads: the screen pick's (owner = box index, 12 corner numbers, rest opacity, size and radius) plus their part, fill and atlas slot. */
 export interface FrameQuads extends PickQuads {
@@ -171,6 +192,8 @@ export interface SceneFrame extends ScenePickFrame {
   /** When the picked box's lines began to pulse, and when the first routed result stopped it; NaN for none. */
   pulseSince: number;
   pulseStoppedAt: number;
+  /** When the hovered box began to be hovered (the others' fade runs from then); NaN for no start time. */
+  hoverSince: number;
   /** The front glass's sheen (the look's light strength); `ThemeService.themeEpoch()`; the face atlas's pages. */
   sheen: number;
   themeEpoch: number;
@@ -203,7 +226,7 @@ export function createSceneFrame(): SceneFrame {
   const electrons: FrameDots = { count: 0, at: new Float32Array(START * 3), radius: new Float32Array(START) };
   const frame: SceneFrame = {
     quads, segments, boxes, lines, counts, electrons, boxIds: [], lineKeys: [],
-    dist: 1, depthFar: 1, now: 0, pulseSince: Number.NaN, pulseStoppedAt: Number.NaN, sheen: 0, themeEpoch: 0, pages: [],
+    dist: 1, depthFar: 1, now: 0, pulseSince: Number.NaN, pulseStoppedAt: Number.NaN, hoverSince: Number.NaN, sheen: 0, themeEpoch: 0, pages: [],
     reset() {
       quads.count = 0; segments.count = 0; boxes.count = 0; lines.count = 0; counts.count = 0; electrons.count = 0;
       frame.boxIds.length = 0; frame.lineKeys.length = 0;
@@ -273,29 +296,28 @@ export function createSceneFrame(): SceneFrame {
 
 // ---- colours
 
-type Colour = [number, number, number, number];
-interface Colours { accent: Colour; hover: Colour; warning: Colour; text: Colour; muted: Colour; bg: Colour; kinds: Colour[] }
+interface Colours { accent: Colour4; hover: Colour4; warning: Colour4; text: Colour4; muted: Colour4; bg: Colour4; kinds: Colour4[] }
 
-/** The theme tokens by role, and the system colour each takes under forced colours or when the page does not resolve the token. */
-const ROLES = [
-  ['accent', '--accent', 'Highlight'], ['hover', '--graph-edge-hover', 'Highlight'], ['warning', '--warning', 'Highlight'],
-  ['text', '--text-secondary', 'CanvasText'], ['muted', '--text-muted', 'GrayText'], ['bg', '--bg-primary', 'Canvas'],
-  ['facts', '--kind-facts', 'CanvasText'], ['chrono', '--kind-chrono', 'CanvasText'], ['files', '--kind-files', 'CanvasText'],
-] as const;
+/** The theme tokens by role; the system colour each takes under forced colours or when the page does not resolve it is kind-palette.ts's `systemColourOf`. */
+const ROLES: readonly (readonly [role: string, token: string])[] = [
+  ['accent', '--accent'], ['hover', '--graph-edge-hover'], ['warning', '--warning'], ['text', '--text-secondary'], ['muted', '--text-muted'],
+  ['bg', '--bg-primary'], ['facts', KIND_TOKEN_NAME[1]!], ['chrono', KIND_TOKEN_NAME[2]!], ['files', KIND_TOKEN_NAME[3]!],
+];
 /** What a colour is when neither the token nor the system colour resolves (a page with no styles): light text on a dark ground. */
-const UNRESOLVED_TEXT: Colour = [0.6, 0.6, 0.6, 1], UNRESOLVED_GROUND: Colour = [0, 0, 0, 1];
+const UNRESOLVED_TEXT: Colour4 = [0.6, 0.6, 0.6, 1], UNRESOLVED_GROUND: Colour4 = [0, 0, 0, 1];
 /** A custom property no page defines: `var(<it>, Highlight)` resolves to the system colour through readTokenColours's own probe. */
 const SYSTEM_VIA = '--ythril-scene-system-colour';
+const systemVia = (token: string): string => `${SYSTEM_VIA}, ${systemColourOf(token)}`;
 
 function readColours(forced: boolean): Colours {
-  const tokens = readTokenColours(forced ? [] : ROLES.map((r) => r[1]));
-  const system = readTokenColours([...new Set(ROLES.map((r) => `${SYSTEM_VIA}, ${r[2]}`))]);
-  const of = (role: (typeof ROLES)[number]): Colour => {
-    const c: Rgba | null = (forced ? null : tokens.get(role[1]) ?? null) ?? system.get(`${SYSTEM_VIA}, ${role[2]}`) ?? null;
+  const tokens = readThemeColours(ROLES.map((r) => r[1]), forced);
+  const system = readTokenColours([...new Set(ROLES.map((r) => systemVia(r[1])))]);
+  const of = (role: readonly [string, string]): Colour4 => {
+    const c = tokens.get(role[1]) ?? system.get(systemVia(role[1])) ?? null;
     if (c) return [c.r, c.g, c.b, c.a];
     return role[0] === 'bg' ? UNRESOLVED_GROUND : UNRESOLVED_TEXT;
   };
-  const [accent, hover, warning, text, muted, bg, facts, chrono, files] = ROLES.map(of) as Colour[];
+  const [accent, hover, warning, text, muted, bg, facts, chrono, files] = ROLES.map(of) as Colour4[];
   return { accent: accent!, hover: hover!, warning: warning!, text: text!, muted: muted!, bg: bg!, kinds: [text!, facts!, chrono!, files!] };
 }
 
@@ -304,10 +326,8 @@ function readColours(forced: boolean): Colours {
 export interface ScenePainter {
   /** Draw `frame`; true while the painter needs another frame (the pulse or the hover fade still moving). */
   draw(frame: SceneFrame): boolean;
-  /** The scene's size in CSS px and the device pixel ratio (capped at {@link MAX_PIXEL_RATIO}). */
+  /** The scene's size in CSS px and the device pixel ratio (capped by `clampedPixelRatio`). */
   resize(view: { width: number; height: number }, ratio: number): void;
-  /** The hover fade's share in the last frame drawn (0 while no box is hovered), for the scene's snapshot. */
-  fadeShare(): number;
   /** Stop listening, release every GPU object and give the context back. */
   dispose(): void;
 }
@@ -387,8 +407,13 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
   const pageVersions = new Float64Array(MAX_FACE_PAGES).fill(-1);
   const pageCanvases: (HTMLCanvasElement | null)[] = new Array<HTMLCanvasElement | null>(MAX_FACE_PAGES).fill(null);
   let digits: { texture: WebGLTexture; cellW: number; width: number } | null = null;
-  // the hover fade: the box it runs for and when it began
-  let fadeFor: string | null = null, fadeT0 = 0, fade = 0;
+  // the digit strip is drawn in the mono font as it is when the first count is drawn: the fonts finishing loading make it stale (drawn again, on the same texture)
+  let digitsStale = false;
+  const onFonts = (): void => { digitsStale = true; };
+  const fontSet = (document as Document & { fonts?: EventTarget }).fonts;
+  fontSet?.addEventListener('loadingdone', onFonts);
+  // the share of the hover fade run in the frame being drawn
+  let fade = 0;
   const look: LineLook = { width: 0, opacity: 0, colour: 'rest' };
   const boxL: BoxLook = { opacity: 0, border: 0 };
 
@@ -424,10 +449,11 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
   };
   /** The digits 0-9 in one strip, drawn once by a 2D context when the first count is drawn. */
   const digitStrip = (): { texture: WebGLTexture; cellW: number; width: number } => {
-    if (digits) return digits;
+    if (digits && !digitsStale) return digits;
+    digitsStale = false;
     const strip = document.createElement('canvas'), ctx = strip.getContext('2d');
-    if (!ctx) throw new WebGl2UnavailableError('no-context', 'the browser gave no 2D context to draw the line counts with');
-    const mono = getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim() || 'monospace';
+    if (!ctx) throw new WebGl2UnavailableError('no-2d', 'the browser gave no 2D context to draw the line counts with');
+    const mono = readFonts().mono;
     ctx.font = `${COUNT_FONT_PX}px ${mono}`;
     const cellW = Math.ceil((ctx.measureText('0').width || COUNT_FONT_PX * 0.6) * 100) / 100;
     strip.width = Math.ceil((cellW + 2) * DIGIT_SCALE * 10); strip.height = Math.ceil(COUNT_CELL_H * DIGIT_SCALE);
@@ -435,17 +461,18 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
     ctx.font = `${COUNT_FONT_PX * DIGIT_SCALE}px ${mono}`; ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle';
     for (let d = 0; d < 10; d++) ctx.fillText(String(d), d * cellPx + DIGIT_SCALE, strip.height / 2 + 0.5 * DIGIT_SCALE);
     gl.activeTexture(gl.TEXTURE0 + DIGITS_UNIT);
-    const texture = kit.texture();
+    let texture = digits?.texture;
+    if (texture) gl.bindTexture(gl.TEXTURE_2D, texture); else texture = kit.texture();
     uploadImage(strip);
     digits = { texture, cellW, width: strip.width };
     return digits;
   };
 
-  const colourOf = (role: LineLook['colour'], kind: number, c: Colours): Colour => (role === 'hover' ? c.hover : role === 'accent' ? c.accent : c.kinds[kind] ?? c.text);
+  const colourOf = (role: LineLook['colour'], kind: number, c: Colours): Colour4 => (role === 'hover' ? c.hover : role === 'accent' ? c.accent : c.kinds[kind] ?? c.text);
   const digitCount = (v: number): number => { let n = 1, p = 10; while (n < MAX_DIGITS && v >= p) { n++; p *= 10; } return n; };
 
   /** A quad instance of the box batch. */
-  const putQuad = (corners: Float32Array, at: number, fill: Colour | null, fillAt: Float32Array | null, fillI: number, border: Colour | null, borderAlpha: number,
+  const putQuad = (corners: Float32Array, at: number, fill: Colour4 | null, fillAt: Float32Array | null, fillI: number, border: Colour4 | null, borderAlpha: number,
     radius: number, borderPx: number, sheen: number, mode: number, w: number, h: number, opacity: number, dashed: boolean, uv: Float32Array | null, uvI: number, ring: number, page: number): void => {
     const o = slot(Q), d = Q.data;
     for (let k = 0; k < 12; k++) d[o + k] = corners[at + k]!;
@@ -457,7 +484,7 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
     for (let k = 0; k < 4; k++) d[o + 28 + k] = uv ? uv[uvI + k]! : 0;
     d[o + 32] = ring; d[o + 33] = page;
   };
-  const band = (f: SceneFrame, b: number, colour: Colour, offset: number, width: number, dashed: boolean): void => {
+  const band = (f: SceneFrame, b: number, colour: Colour4, offset: number, width: number, dashed: boolean): void => {
     const s = f.boxes.size;
     putQuad(f.boxes.front, b * 12, null, null, 0, colour, colour[3], s[b * 3 + 2]!, width, 0, QUAD_RING, s[b * 3]!, s[b * 3 + 1]!, 1, dashed, null, 0, offset, 0);
   };
@@ -495,7 +522,7 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
     }
   };
 
-  const putLine = (b: Batch, e: Float32Array, i: number, col: Colour, alpha: number, width: number, pad: number): void => {
+  const putLine = (b: Batch, e: Float32Array, i: number, col: Colour4, alpha: number, width: number, pad: number): void => {
     const o = slot(b), d = b.data;
     for (let k = 0; k < 6; k++) d[o + k] = e[i * 6 + k]!;
     d[o + 6] = col[0]; d[o + 7] = col[1]; d[o + 8] = col[2]; d[o + 9] = alpha; d[o + 10] = width; d[o + 11] = pad;
@@ -537,13 +564,10 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
     }
   };
 
-  /** The hover fade's share now: it runs from 0 to 1 over HOVER_FADE_MS from the moment a box is hovered (at once under reduced motion). */
-  const hoverFade = (f: SceneFrame): number => {
-    let hovered: string | null = null;
-    for (let b = 0; b < f.boxes.count; b++) if (f.boxes.state[b]! & BOX_HOVER) { hovered = f.boxIds[b] ?? null; break; }
-    if (hovered !== fadeFor) { fadeFor = hovered; fadeT0 = f.now; }
-    if (hovered === null) return 0;
-    return reduced ? 1 : easeInOut(Math.min(1, Math.max(0, (f.now - fadeT0) / HOVER_FADE_MS)));
+  /** Whether a box of the frame is hovered: the others' fade runs while one is. */
+  const hoverIn = (f: SceneFrame): boolean => {
+    for (let b = 0; b < f.boxes.count; b++) if (f.boxes.state[b]! & BOX_HOVER) return true;
+    return false;
   };
 
   const common = (u: { view: WebGLUniformLocation | null; dist: WebGLUniformLocation | null; depth: WebGLUniformLocation | null }, f: SceneFrame): void => {
@@ -570,7 +594,8 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
       const c = colours;
       uploadPages(f.pages);
       const pulse = pulseShare(f.now, f.pulseSince, f.pulseStoppedAt, reduced);
-      fade = hoverFade(f);
+      const hovered = hoverIn(f);
+      fade = hovered ? hoverFadeShare(f.now, f.hoverSince, reduced) : 0;
       fillBoxes(f, c); fillLines(f, c, pulse); fillCounts(f, c); fillDots(f);
 
       gl.viewport(0, 0, canvas.width, canvas.height);
@@ -600,22 +625,21 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
       if (D.count) { gl.useProgram(dotProgram); common(U.dot, f); gl.uniform3f(U.dot.accent, c.accent[0], c.accent[1], c.accent[2]); drawBatch(D); }
       gl.bindVertexArray(null);
 
-      const pulsing = !reduced && Number.isFinite(f.pulseSince) && (!Number.isFinite(f.pulseStoppedAt) || f.now - f.pulseStoppedAt < PULSE_OUT_MS);
-      return pulsing || (fadeFor !== null && fade < 1);
+      return pulseActive(f.now, f.pulseSince, f.pulseStoppedAt, reduced) || (hovered && fade < 1);
     },
     resize(view: { width: number; height: number }, ratio: number): void {
       if (destroyed) return;
-      const r = ratio > 0 ? Math.min(ratio, MAX_PIXEL_RATIO) : 1;
+      const r = clampedPixelRatio(ratio);
       cssW = Math.max(1, view.width); cssH = Math.max(1, view.height);
       canvas.width = Math.round(cssW * r); canvas.height = Math.round(cssH * r);
       gl.viewport(0, 0, canvas.width, canvas.height);
     },
-    fadeShare: () => fade,
     dispose(): void {
       if (destroyed) return;
       destroyed = true;
       // the listener goes first: losing the context ourselves must not read as the browser taking it (V1)
       unwatchLost();
+      fontSet?.removeEventListener('loadingdone', onFonts);
       forcedWatch.stop();
       reducedWatch.stop();
       kit.release();

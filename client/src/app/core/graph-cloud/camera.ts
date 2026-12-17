@@ -188,7 +188,10 @@ export interface Flight {
   done(elapsedMs: number): boolean;
 }
 
-/** Ease in and out over `t` from 0 to 1 (slow off, fast between, slow on): the camera's flight and the tab's pull forward move by it. */
+/**
+ * Ease in and out over `t` from 0 to 1 (slow off, fast between, slow on): the camera's flight, the tab's pull forward, and the Data model's
+ * route motion, hover fade and crossfade move by it.
+ */
 export const ease = (t: number): number => (t < HALF ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 const lerp = (a: number, b: number, k: number): number => a + (b - a) * k;
 

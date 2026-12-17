@@ -13,10 +13,11 @@
  * Colours are the theme's tokens, read as numbers (`readTokenColours`) once per theme epoch; under forced colours the system colours.
  * A browser that gives no 2D context raises `WebGl2UnavailableError`, so the scene shows its unavailable state, not blank boxes. Faces are
  * held in a `Map` by id, so a type named `__proto__` is a face like any other. Pages are at most `MAX_TEXTURE_SIZE` square, their total is
- * held to a byte budget, and the face used longest ago is evicted first.
+ * held to a byte budget, and the face used longest ago is evicted first, but never one asked for in the current frame (its cell would show
+ * the next face's text on its box): when every cell is held by such a face, `face` answers null and the box is drawn with its plain fill.
  */
 import { WebGl2UnavailableError } from '../../../../core/graph-cloud/renderer';
-import { readTokenColours, rgbaCss, type Rgba } from '../../../../core/graph-cloud/kind-palette';
+import { readFonts, readThemeColours, rgbaCss, systemColourOf, type Rgba } from '../../../../core/graph-cloud/kind-palette';
 import { ICONS } from '../../../../shared/ph-icon.component';
 import { BODY_PAD_TOP, BOX_W, HEAD_H, ROW_H, boxHeightOf } from '../look-defaults';
 
@@ -82,8 +83,11 @@ export interface FacePage {
 }
 
 export interface FaceAtlas {
-  /** The slot holding this face as it shows under `env`, drawn now when the atlas has no current drawing of it. */
-  face(content: FaceContent, env: FaceEnv): FaceSlot;
+  /**
+   * The slot holding this face as it shows under `env`, drawn now when the atlas has no current drawing of it; null when every cell is held by a
+   * face asked for in this frame (the box is drawn with its plain fill). A face asked for in a frame keeps its slot to the frame's end.
+   */
+  face(content: FaceContent, env: FaceEnv): FaceSlot | null;
   /** The pages, by the index a slot names. */
   pages(): readonly FacePage[];
   /** Start a new frame: the redraw budget (`maxRedrawsPerFrame`) is counted per frame. */
@@ -120,6 +124,11 @@ const SHELF_FILL = 0.7;
 const PAD_LEFT = 14, PAD_RIGHT = 12, GAP = 6, ROW_GAP = 4, RADIUS = 8;
 /** The pencil's square and its distance from the face's right edge (the head's right padding): drawn here, and read by the scene's pointer, so a pencil is where it is drawn. */
 export const PEN_SIZE = 20, PEN_RIGHT = PAD_RIGHT;
+/** The pencil's rectangle on a face of `width`, in the face's own px: where {@link drawFace} draws it and where the scene's pointer reads it. */
+export const penRectOf = (width: number = BOX_W): { x: number; y: number; w: number; h: number } =>
+  ({ x: width - PEN_RIGHT - PEN_SIZE, y: (HEAD_H - PEN_SIZE) / 2, w: PEN_SIZE, h: PEN_SIZE });
+/** The row a face's own y is on (0 first; under 0 above the first row, and past the last row's count where there is none): rows start where {@link drawFace} puts the first. */
+export const rowAtY = (y: number): number => Math.floor((y - HEAD_H - BODY_PAD_TOP) / ROW_H);
 const PEN_ICON = 12, PEN_RADIUS = 4, CHIP_RADIUS = 3, CHIP_PAD = 4, CHIP_H = 15, ENUM_H = 13;
 const ROW_TEXT_Y = 11, TYPE_SHARE = 0.4;
 const ICON_VIEWBOX = 256;
@@ -140,9 +149,10 @@ const TOKENS = {
 type Role = keyof typeof TOKENS;
 type Palette = Record<Role, string> & { headTint: string; enumFill: string; shadow: string | null };
 
-/** Forced colours: the system colours, as scene-3d.styles.ts does under `forced-colors: active`. */
+/** Forced colours: the system colours of the tokens (kind-palette.ts `systemColourOf`), as scene-3d.styles.ts does under `forced-colors: active`. */
 const FORCED: Palette = {
-  primary: 'CanvasText', secondary: 'CanvasText', muted: 'GrayText', accent: 'Highlight', warning: 'Highlight', border: 'CanvasText', overlay: 'Canvas',
+  primary: systemColourOf(TOKENS.primary), secondary: systemColourOf(TOKENS.secondary), muted: systemColourOf(TOKENS.muted), accent: systemColourOf(TOKENS.accent),
+  warning: systemColourOf(TOKENS.warning), border: systemColourOf(TOKENS.border), overlay: systemColourOf(TOKENS.overlay),
   headTint: 'Canvas', enumFill: 'Canvas', shadow: null,
 };
 
@@ -154,14 +164,15 @@ const pencilPath = (name: string): readonly string[] => [...(ICONS[name] ?? '').
 interface Shelf { readonly y: number; readonly h: number; readonly cellW: number; readonly free: number[]; next: number }
 interface Page { readonly canvas: HTMLCanvasElement; readonly ctx: CanvasRenderingContext2D; readonly side: number; version: number; shelves: Shelf[]; nextY: number; used: number }
 interface Cell { readonly page: number; readonly shelf: Shelf; readonly index: number }
-interface Entry { key: string; slot: FaceSlot; cell: Cell }
+/** `frame` is the atlas frame the face was last asked for in: a face asked for in the current frame is never evicted. */
+interface Entry { key: string; slot: FaceSlot; cell: Cell; frame: number }
 
 function newPage(side: number): Page {
   const canvas = document.createElement('canvas');
   canvas.width = side;
   canvas.height = side;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new WebGl2UnavailableError('no-context', 'the browser gave no 2D context to draw the box faces with');
+  if (!ctx) throw new WebGl2UnavailableError('no-2d', 'the browser gave no 2D context to draw the box faces with');
   return { canvas, ctx, side, version: 0, shelves: [], nextY: 0, used: 0 };
 }
 
@@ -235,7 +246,8 @@ function drawFace(ctx: CanvasRenderingContext2D, c: FaceContent, env: FaceEnv, p
   if (c.pencil && env.canEdit) {
     ctx.save();
     ctx.shadowColor = 'transparent';
-    roundRect(ctx, right - PEN_SIZE + 0.5, (HEAD_H - PEN_SIZE) / 2 + 0.5, PEN_SIZE - 1, PEN_SIZE - 1, PEN_RADIUS);
+    const pen = penRectOf(w);
+    roundRect(ctx, pen.x + 0.5, pen.y + 0.5, pen.w - 1, pen.h - 1, PEN_RADIUS);
     ctx.fillStyle = pal.overlay;
     ctx.fill();
     ctx.strokeStyle = pal.border;
@@ -243,7 +255,7 @@ function drawFace(ctx: CanvasRenderingContext2D, c: FaceContent, env: FaceEnv, p
     ctx.stroke();
     // drawn now from the icon's own path (V3: no wait for an icon to load)
     if (typeof Path2D === 'function') {
-      ctx.translate(right - PEN_SIZE / 2 - PEN_ICON / 2, mid - PEN_ICON / 2);
+      ctx.translate(pen.x + pen.w / 2 - PEN_ICON / 2, mid - PEN_ICON / 2);
       ctx.scale(PEN_ICON / ICON_VIEWBOX, PEN_ICON / ICON_VIEWBOX);
       ctx.fillStyle = pal.secondary;
       for (const d of pencilPath(c.declared ? 'pencil-simple' : 'plus')) ctx.fill(new Path2D(d));
@@ -330,11 +342,9 @@ function drawFace(ctx: CanvasRenderingContext2D, c: FaceContent, env: FaceEnv, p
 
 /** The theme's palette and fonts, read now from the page's tokens. */
 function readTheme(forced: boolean): { pal: Palette; fonts: { sans: string; mono: string } } {
-  const root = document.documentElement;
-  const style = getComputedStyle(root);
-  const fonts = { sans: style.getPropertyValue('--font').trim() || 'sans-serif', mono: style.getPropertyValue('--font-mono').trim() || 'monospace' };
+  const fonts = readFonts();
   if (forced) return { pal: FORCED, fonts };
-  const read = readTokenColours(Object.values(TOKENS), root);
+  const read = readThemeColours(Object.values(TOKENS), forced);
   const css = (role: Role): string => {
     const c = read.get(TOKENS[role]);
     return c ? rgbaCss(c) : UNRESOLVED;
@@ -357,7 +367,7 @@ export function createFaceAtlas(onStale: () => void, options: FaceAtlasOptions =
   /** By box id; the Map's order is the use order, least recent first. */
   const entries = new Map<string, Entry>();
   const pages: Page[] = [];
-  let fontEpoch = 0, ratioEpoch = 0, redraws = 0, disposed = false;
+  let fontEpoch = 0, ratioEpoch = 0, redraws = 0, frameNo = 0, disposed = false;
   let theme: { epoch: number; forced: boolean; pal: Palette; fonts: { sans: string; mono: string } } | null = null;
 
   const stale = (bump: () => void) => () => {
@@ -395,8 +405,10 @@ export function createFaceAtlas(onStale: () => void, options: FaceAtlasOptions =
     }
   }
 
+  /** The least recently used face that was not asked for in this frame (the Map's order is the use order): its cell goes. False when none is. */
   function evictOldest(except: string): boolean {
     for (const [id, e] of entries) {
+      if (e.frame === frameNo) return false;
       if (id === except) continue;
       entries.delete(id);
       release(e.cell);
@@ -405,7 +417,8 @@ export function createFaceAtlas(onStale: () => void, options: FaceAtlasOptions =
     return false;
   }
 
-  function alloc(w: number, h: number, id: string): Cell {
+  /** A cell for a `w` by `h` face, or null when every cell is held by a face of this frame: a cell given away would show the wrong face. */
+  function alloc(w: number, h: number, id: string): Cell | null {
     for (;;) {
       for (let i = 0; i < pages.length; i++) {
         const cell = allocOn(pages[i]!, i, w, h);
@@ -421,7 +434,7 @@ export function createFaceAtlas(onStale: () => void, options: FaceAtlasOptions =
         release(own.cell);
         continue;
       }
-      if (!evictOldest(id)) throw new RangeError(`face atlas: a ${w}x${h} face does not fit an empty ${side} px page`);
+      if (!evictOldest(id)) return null;
     }
   }
 
@@ -443,6 +456,7 @@ export function createFaceAtlas(onStale: () => void, options: FaceAtlasOptions =
       if (had) {
         entries.delete(content.id);
         entries.set(content.id, had);
+        had.frame = frameNo;
         if (had.key === key) return had.slot;
         if (redraws >= redrawBudget) {
           onStale();
@@ -454,6 +468,8 @@ export function createFaceAtlas(onStale: () => void, options: FaceAtlasOptions =
       }
       const pw = Math.ceil(w * scale), ph = Math.ceil(h * scale);
       const cell = alloc(pw, ph, content.id);
+      // every cell is held by a face of this frame: the face this one replaces keeps its old drawing (null once its cell was given up)
+      if (!cell) return entries.get(content.id)?.slot ?? null;
       const page = pages[cell.page]!;
       const x = cell.index * cell.shelf.cellW + SLOT_PAD, y = cell.shelf.y + SLOT_PAD;
       const ctx = page.ctx;
@@ -468,12 +484,13 @@ export function createFaceAtlas(onStale: () => void, options: FaceAtlasOptions =
       if (old) release(old.cell);
       const slot: FaceSlot = { page: cell.page, x, y, w: pw, h: ph, u0: x / side, v0: y / side, u1: (x + pw) / side, v1: (y + ph) / side, scale };
       entries.delete(content.id);
-      entries.set(content.id, { key, slot, cell });
+      entries.set(content.id, { key, slot, cell, frame: frameNo });
       return slot;
     },
     pages: () => pages.map((p) => ({ canvas: p.canvas, side: p.side, version: p.version })),
     frame() {
       redraws = 0;
+      frameNo++;
     },
     dispose() {
       if (disposed) return;

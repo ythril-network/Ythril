@@ -33,13 +33,13 @@ import { sceneModelOf, type SceneModel, type SceneNode } from './er-scene-model'
 import { boxLabelOf, shownScene } from './categories';
 import type { RecordKind } from '../../../core/graph-cloud/record-kinds';
 import {
-  cloudOf, drawScene, labelScaleAt, openingViewCache, placeScene, screenOf, widthAfterPanel, type Camera, type DrawnBox, type DrawnLine, type Viewport,
+  cloudOf, drawScene, labelScaleAt, openingViewCache, placeScene, screenCentre, screenOf, widthAfterPanel, type Camera, type DrawnBox, type DrawnLine, type Viewport,
 } from './scene-geometry';
 import { between, eased, fitCamera, keyed, limited, orbited, panned, towards, wheeled } from './camera';
 import {
   coreIdsOf, drawRoute, focusOf, joinsOfPlane, linePairs, planeJoinsKey, routeMiddle, routesOfPlane, sameRoutingPlan, sameSelection, selectionOfBox, type Focus, type Route, type Selection,
 } from './selection';
-import { BOX_W, FIT_MS, FOCUS_MS, HEAD_H, BODY_PAD_TOP, HOME_MS, LOOK, OPEN_MS, OTHER_LINE_SHARE, OUTSIDE_BOX_SHARE, ROW_H, ZOOM_MIN, DRAG_THRESHOLD } from './look-defaults';
+import { BOX_W, FIT_MS, FOCUS_MS, HEAD_H, HOME_MS, LOOK, OPEN_MS, OTHER_LINE_SHARE, OUTSIDE_BOX_SHARE, ZOOM_MIN, DRAG_THRESHOLD } from './look-defaults';
 import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { oncePerFrame, prefersNoMotion } from './per-frame';
 import { clearDataModelMarks, markRouteProgress, markRouteStep, markSelectionSettled } from './data-model-marks';
@@ -48,20 +48,20 @@ import { isTextField } from '../../../core/text-field';
 import { HelpModeService } from '../../../core/help-mode.service';
 import { draftFocusPlane, type RoutedPlane } from '../../../core/diagram-layout';
 import { ROUTE_STEPS, holdRouteHost } from './route-steps-token';
-import { RouteMotion, easeInOut, revealed, tipOf, type LineFrame, type MotionRoute } from './route-motion';
+import { RouteMotion, revealed, tipOf, type LineFrame, type MotionRoute } from './route-motion';
 import { ActiveLanguage } from '../../../core/active-language';
 import { ThemeService } from '../../../core/theme.service';
 import { watchMedia, type MediaWatch } from '../../../core/media-query';
-import { readTokenColours, type Rgba } from '../../../core/graph-cloud/kind-palette';
-import { MAX_PIXEL_RATIO } from '../../../core/graph-cloud/renderer';
+import { KIND_TOKEN_NAME, kindIndexOfKey, readTokenColours, type Rgba } from '../../../core/graph-cloud/kind-palette';
+import { clampedPixelRatio } from '../../../core/graph-cloud/renderer';
 import { WebGl2UnavailableError } from '../../../core/webgl2/gl-kit';
 import { Webgl2UnavailableComponent, type Webgl2Unavailable } from '../../../core/webgl2/unavailable-state.component';
 import { PhoneViewComponent } from './phone-view.component';
 import {
-  BOX_END, BOX_FOCUSED, BOX_HIT, BOX_HIT_CURRENT, BOX_HOVER, BOX_JOINED, BOX_KIND, BOX_SEL, BOX_UNDECLARED, HOVER_FADE_MS, LINE_HOVER, LINE_LIT, LINE_PULSE, LINE_SEL,
-  PULSE_OUT_MS, boxLook, createSceneFrame, createScenePainter, lineLook, pulseShare, type BoxLook, type LineLook, type SceneFrame, type ScenePainter,
+  BOX_END, BOX_FOCUSED, BOX_HIT, BOX_HIT_CURRENT, BOX_HOVER, BOX_JOINED, BOX_KIND, BOX_SEL, BOX_UNDECLARED, LINE_HOVER, LINE_LIT, LINE_PULSE, LINE_SEL,
+  boxLook, createSceneFrame, createScenePainter, hoverFadeShare, lineLook, pulseActive, pulseShare, type BoxLook, type LineLook, type SceneFrame, type ScenePainter,
 } from './scene-gl/painter';
-import { PEN_RIGHT, PEN_SIZE, createFaceAtlas, type FaceAtlas, type FaceContent, type FaceEnv } from './scene-gl/face-texture';
+import { createFaceAtlas, penRectOf, rowAtY, type FaceAtlas, type FaceContent, type FaceEnv } from './scene-gl/face-texture';
 import { ScenePick, type SceneTarget } from './scene-gl/pick';
 import { FrameWriter, frontRect } from './scene-gl/frame-writer';
 import { sceneHookOn } from './scene-hook';
@@ -107,9 +107,12 @@ const routeText = (pts: readonly (readonly number[])[]): string => JSON.stringif
 const sameAngle = (a: number, b: number): boolean => { const d = Math.abs(a - b) % FULL_TURN; return Math.min(d, FULL_TURN - d) < TINY_AXIS; };
 /** The scene's own routing channel: the phone view routes on its own, so neither ends the other's routing (route-steps.ts). */
 const ROUTE_CHANNEL = 'data-model-scene';
-/** A box's or line's kind of record as the painter numbers it: 0 none, 1 facts, 2 chrono, 3 files. */
-const KIND_INDEX: ReadonlyMap<string, number> = new Map([['facts', 1], ['chrono', 2], ['files', 3]]);
-const KIND_TOKENS = ['--kind-facts', '--kind-chrono', '--kind-files'] as const;
+/** The kinds' tokens as the face atlas and the painter number the kinds: 1 facts, 2 chrono, 3 files (kind-palette.ts). */
+const KIND_TOKENS = KIND_TOKEN_NAME.filter((n): n is string => n !== null);
+/** A face is asked of the atlas for a box within this many box sizes of the view: its perspective plane may stand a little off its front rectangle. */
+const FACE_VIEW_MARGIN = 0.6;
+/** A GL context keeps one error flag for each kind of error; reading this many clears them all. */
+const GL_ERROR_FLAGS = 6, GL_NO_ERROR = 0;
 /** Where on a box's front face the hook looks for a point the pick answers: the centre, then the middle of the body, then the quarters. */
 const BOX_PROBES: readonly (readonly [number, number])[] = [[0.5, 0.5], [0.5, 0.7], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.25, 0.75], [0.75, 0.75], [0.25, 0.25], [0.75, 0.25]];
 
@@ -361,7 +364,10 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private readonly noMotion = prefersNoMotion();
   private camMove: CameraMove | null = null;
   private boxMove: BoxMove | null = null;
-  private raf = 0;
+  /** The frame loop: asked for with `kick`, run at the next animation frame, once however often it is asked. */
+  private readonly framePump = oncePerFrame(() => this.frame());
+  /** The device pixel ratio the painter's canvas was last sized for. */
+  private paintedRatio = 0;
   /** The press being dragged: where the pointer was last, how far it has travelled, and the moves not yet applied to the camera (one update per frame). */
   private drag: { x: number; y: number; moved: number; button: number; pan: boolean; dx: number; dy: number } | null = null;
   private readonly dragFrame = oncePerFrame(() => this.applyDrag());
@@ -393,8 +399,10 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private pointer: { x: number; y: number } | null = null;
   /** What the press began on: a click is answered only when it ends on the same target. */
   private downTarget: SceneTarget | null = null;
-  /** The camera the hover was last picked under: when it moves under a still pointer the pick runs again. */
+  /** What the hover was last picked under (the camera, the drawn boxes, the drawn lines): when one changes under a still pointer the pick runs again. */
   private pickedCam: Camera | null = null;
+  private pickedDrawn: unknown = null;
+  private pickedLines: unknown = null;
   private forced: MediaWatch | null = null;
   private forcedColours = false;
   private readonly lineLookOut: LineLook = { width: 0, opacity: 0, colour: 'rest' };
@@ -469,8 +477,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.destroyed = true;
     this.routeAbort?.abort();
     this.releaseHost();
-    if (this.raf) cancelAnimationFrame(this.raf);
-    this.raf = 0;
+    this.framePump.cancel();
     this.held = null;
     this.measureFrame.cancel();
     this.dragFrame.cancel();
@@ -500,7 +507,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const now = this.size();
     if (next.width === now.width && next.height === now.height) return;
     this.size.set(next);
-    this.painter?.resize(next, this.ratio());
+    this.sizePainter();
     this.dropHeld();
     this.refocus();
   }
@@ -570,7 +577,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     if (!b) return;
     const { width, height } = this.size(), inside = b.sx >= 0 && b.sx <= width && b.sy >= 0 && b.sy <= height;
     if (inside && this.opOf(b) >= INVISIBLE_OPACITY) return;
-    const c = this.cam(), cx = width * HALF + c.px, cy = height * HALF + c.py;
+    const c = this.cam(), { cx, cy } = screenCentre(c, this.size());
     this.animateTo({ ...c, px: c.px - (b.sx - cx), py: c.py - (b.sy - cy) }, FOCUS_MS);
   }
 
@@ -740,10 +747,18 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   }
 
   /** Ask for a frame; never once the scene is destroyed (a late step, a settling atlas or a media change still calls here). */
-  private kick(): void { if (!this.raf && !this.destroyed) this.raf = requestAnimationFrame(() => this.frame()); }
+  private kick(): void { if (!this.destroyed) this.framePump.ask(); }
+
+  /**
+   * Whether a held route needs the next frame: it does while it can be applied (frames apply it the moment the view is still, and the idle time
+   * passes with the frames), but not while a line is hovered: that holds it back until the hover ends, and the hover ending is itself a change
+   * that asks for a frame, so frames drawing nothing new are not asked for meanwhile.
+   */
+  private holdBusy(): boolean {
+    return !this.hoverPair();
+  }
 
   private frame(): void {
-    this.raf = 0;
     // the host's newest step and progress of this frame: at most one step is drawn per frame
     this.pump.frame();
     if (this.pump.pending()) this.takeStep();
@@ -773,9 +788,9 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
       this.linesMoving = this.motion.busy(now) || this.fade() !== null;
       busy ||= this.linesMoving;
     }
-    // the camera moved under a still pointer: what it is on is picked again
-    if (this.pointer && !this.drag && this.pickedCam !== this.cam()) this.updateHover();
-    if (this.held) busy = true;
+    // the camera, the boxes or the lines moved under a still pointer: what it is on is picked again
+    if (this.pointer && !this.drag && (this.pickedCam !== this.cam() || this.pickedDrawn !== this.drawn() || this.pickedLines !== this.lineDraws())) this.updateHover();
+    if (this.held && this.holdBusy()) busy = true;
     if (this.paint(now)) busy = true;
     if (busy) this.kick();
   }
@@ -881,9 +896,13 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   }
 
   /** The device pixel ratio the canvas is drawn at (capped, as the painter caps it). */
-  private ratio(): number {
-    const r = typeof devicePixelRatio === 'number' && devicePixelRatio > 0 ? devicePixelRatio : 1;
-    return Math.min(r, MAX_PIXEL_RATIO);
+  private ratio(): number { return clampedPixelRatio(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1); }
+
+  /** The painter's canvas is sized for the scene's size and the ratio now: at the start, at a resize and when the ratio changed at one size (a window moved to another screen). */
+  private sizePainter(): void {
+    const ratio = this.ratio();
+    this.painter?.resize(this.size(), ratio);
+    this.paintedRatio = ratio;
   }
 
   /** What is drawn at a point of the canvas: the one item nearest the viewer (the screen pick over the frame as it stands now). */
@@ -897,8 +916,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private onPencil(id: string, p: { x: number; y: number }): boolean {
     const local = this.faceLocal(id, p);
     if (!local || !this.canEdit() || local.node.kind !== 'type') return false;
-    const x0 = BOX_W - PEN_RIGHT - PEN_SIZE, y0 = (HEAD_H - PEN_SIZE) * HALF;
-    return local.x >= x0 && local.x <= x0 + PEN_SIZE && local.y >= y0 && local.y <= y0 + PEN_SIZE;
+    const pen = penRectOf();
+    return local.x >= pen.x && local.x <= pen.x + pen.w && local.y >= pen.y && local.y <= pen.y + pen.h;
   }
 
   /** Where `p` falls on box `id`'s front face, in the face's own px; null when the box is not drawn. */
@@ -913,6 +932,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   /** The pointer moved, or the camera moved under it: the hover, the cursor and the canvas's title follow the pick. */
   private updateHover(): void {
     this.pickedCam = this.cam();
+    this.pickedDrawn = this.drawn();
+    this.pickedLines = this.lineDraws();
     const p = this.pointer, t = p ? this.targetAt(p) : null;
     const box = t?.kind === 'box' ? t.id : null, pair = t?.kind === 'line' ? t.key : null;
     if (box !== this.hoverBox()) { this.hoverBox.set(box); this.hoverSince = performance.now(); }
@@ -927,7 +948,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     if (!local) return null;
     const n = local.node;
     if (this.onPencil(id, p)) return `${this.say(n.declared ? 'brain.dataModel.editSchema' : 'brain.dataModel.declareSchema')} ${n.id}`;
-    const row = Math.floor((local.y - HEAD_H - BODY_PAD_TOP) / ROW_H);
+    const row = rowAtY(local.y);
     if (local.y > HEAD_H && row >= 0 && row < n.props.length) return n.props[row]!.name;
     return this.labelOf(n);
   }
@@ -935,6 +956,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private clearHover(): void {
     this.pointer = null;
     this.pickedCam = null;
+    this.pickedDrawn = null;
+    this.pickedLines = null;
     if (this.hoverBox() !== null) this.hoverBox.set(null);
     if (this.hoverPair() !== null) this.hoverPair.set(null);
     this.onTarget.set(false);
@@ -1063,10 +1086,10 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.paintedOn = canvas;
     try {
       this.painter = createScenePainter(canvas, () => this.failed('lost'));
-      this.painter.resize(this.size(), this.ratio());
+      this.sizePainter();
       this.atlas = createFaceAtlas(() => this.kick());
     } catch (e) {
-      this.failed(e instanceof WebGl2UnavailableError ? 'noContext' : 'failed');
+      this.failed(this.whyUnavailable(e));
       return;
     }
     this.kick();
@@ -1078,6 +1101,17 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.atlas = null;
     try { p?.dispose(); } catch { /* the painter is dropped whatever it says */ }
     try { a?.dispose(); } catch { /* likewise */ }
+  }
+
+  /**
+   * Which state a failure inside the painter, the atlas or a draw shows: "no WebGL2" only where the canvas gave no context or the GPU would not
+   * build the shaders; a lost context is "lost" (an object it would not make, as a lost context answers); everything else (a null 2D context, a
+   * throw in a draw) is "failed".
+   */
+  private whyUnavailable(e: unknown): Webgl2Unavailable {
+    if (e instanceof WebGl2UnavailableError && (e.reason === 'no-context' || e.reason === 'shader')) return 'noContext';
+    const gl = this.paintedOn?.getContext('webgl2') as WebGL2RenderingContext | null | undefined;
+    return typeof gl?.isContextLost === 'function' && gl.isContextLost() ? 'lost' : 'failed';
   }
 
   /** The scene cannot draw: what is held and the crossfade go, the painter is let go, and the state says why with Retry. */
@@ -1103,33 +1137,28 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const painter = this.painter;
     if (!painter || this.unavailable()) return false;
     try {
+      // the canvas is sized for the ratio of this frame: a window moved to a screen of another ratio keeps its size, so no resize says so
+      if (this.ratio() !== this.paintedRatio) this.sizePainter();
       this.paintedRefs = this.drawnRefs();
       this.buildFrame(now, true);
       const more = painter.draw(this.glFrame);
       if (!more && !this.camMove && !this.boxMove && !this.linesMoving) this.checkMemory();
       return more;
     } catch (e) {
-      this.failed(e instanceof WebGl2UnavailableError ? 'noContext' : 'failed');
+      this.failed(this.whyUnavailable(e));
       return false;
     }
   }
 
-  /** A GL out-of-memory error leaves the picture incomplete: shown as the failed state (the Graph tab's frame pattern). */
+  /** A GL out-of-memory error leaves the picture incomplete: shown as the failed state (the Graph tab's frame pattern). Every error flag is read, an earlier one hides none. */
   private checkMemory(): void {
     const gl = this.paintedOn?.getContext('webgl2') as WebGL2RenderingContext | null | undefined;
-    const err = typeof gl?.getError === 'function' ? gl.getError() : 0;
-    if (err === GL_OUT_OF_MEMORY) this.failed('failed');
-  }
-
-  /** The hover fade's share now: 0 with no box hovered; from the hover's start it runs to 1 over HOVER_FADE_MS, at once under reduced motion. */
-  private fadeShare(now: number): number {
-    if (this.hoverBox() === null) return 0;
-    return this.noMotion ? 1 : easeInOut(Math.min(1, Math.max(0, (now - this.hoverSince) / HOVER_FADE_MS)));
-  }
-
-  /** Whether the picked box's lines pulse at `now` (the pulse, or its ease back). */
-  private pulsing(now: number): boolean {
-    return !this.noMotion && Number.isFinite(this.pulseSince) && (!Number.isFinite(this.pulseStoppedAt) || now - this.pulseStoppedAt < PULSE_OUT_MS);
+    if (typeof gl?.getError !== 'function') return;
+    for (let i = 0; i < GL_ERROR_FLAGS; i++) {
+      const err = gl.getError();
+      if (err === GL_NO_ERROR) return;
+      if (err === GL_OUT_OF_MEMORY) { this.failed('failed'); return; }
+    }
   }
 
   /** Each drawn box with its state bits and its rest opacity, far to near. */
@@ -1197,7 +1226,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     if (this.hoverPair() === l.key) state |= LINE_HOVER;
     else if (hoverBox !== null && (l.a === hoverBox || l.b === hoverBox)) state |= LINE_LIT;
     const f = this.focus();
-    if (f && this.pulsing(now) && (f.core.has(l.a) || f.core.has(l.b))) state |= LINE_PULSE;
+    if (f && pulseActive(now, this.pulseSince, this.pulseStoppedAt, this.noMotion) && (f.core.has(l.a) || f.core.has(l.b))) state |= LINE_PULSE;
     return state;
   }
 
@@ -1211,6 +1240,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     f.now = now;
     f.pulseSince = this.noMotion ? Number.NaN : this.pulseSince;
     f.pulseStoppedAt = this.pulseStoppedAt;
+    f.hoverSince = this.hoverSince;
     f.sheen = this.sheen;
     f.themeEpoch = this.theme.themeEpoch();
     const atlas = faces ? this.atlas : null;
@@ -1220,12 +1250,13 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const rows = this.boxRows().sort((p, q) => p.b.z - q.b.z);
     for (const r of rows) {
       const n = r.b.node, content = contents?.get(n);
-      const slot = atlas && env && content && r.op >= INVISIBLE_OPACITY ? atlas.face(content, { ...env, rasterStep: this.rasterStep(r.b) }) : null;
-      this.boxIndex.set(n.id, w.box(f, r.b, n.id, r.state, KIND_INDEX.get(n.kindKey ?? '') ?? 0, r.op, slot));
+      // a face is asked of the atlas only for a box drawn and in the view: a box off the screen takes no cell from one on it
+      const slot = atlas && env && content && r.op >= INVISIBLE_OPACITY && this.inView(r.b, size) ? atlas.face(content, { ...env, rasterStep: this.rasterStep(r.b) }) : null;
+      this.boxIndex.set(n.id, w.box(f, r.b, n.id, r.state, kindIndexOfKey(n.kindKey), r.op, slot));
     }
     for (const v of this.lineDraws()) {
       if (v.hidden || !v.pts) continue;
-      const i = f.line(v.line.key, this.lineState(v.line, now), KIND_INDEX.get(v.line.link ?? '') ?? 0);
+      const i = f.line(v.line.key, this.lineState(v.line, now), kindIndexOfKey(v.line.link));
       if (v.from && v.k < 1) this.writePath(f, i, v.from, v.op * (1 - v.k));
       this.writePath(f, i, v.pts, v.op * v.k);
       if (v.count) w.count(f, i, v.count.p, v.line.count, labelScaleAt(cam.zoom, v.count.z), v.op * v.k, v.count.to);
@@ -1244,6 +1275,12 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     return { language: this.language.language(), ratio: this.ratio(), rasterStep: 1, themeEpoch: this.theme.themeEpoch(), forcedColours: this.forcedColours, canEdit: this.canEdit() };
   }
 
+  /** Whether box `b` is within the view, with room for the front face standing nearer the viewer than the box's middle plane. */
+  private inView(b: DrawnBox, size: Viewport): boolean {
+    const hw = b.w * FACE_VIEW_MARGIN, hh = b.h * FACE_VIEW_MARGIN;
+    return b.sx + hw >= 0 && b.sx - hw <= size.width && b.sy + hh >= 0 && b.sy - hh <= size.height;
+  }
+
   /** The raster step of a box's face: its scale on the screen, rounded up to RASTER_STEP, never under 1. */
   private rasterStep(b: DrawnBox): number {
     const scale = b.comp * b.s * this.cam().zoom;
@@ -1260,7 +1297,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
       rows: n.props.map((r) => ({ name: r.name, type: r.type ?? null, required: r.required, enumMark: r.enumValues ? this.say('brain.dataModel.enumMark') : null })),
       more: n.more ? this.say('brain.dataModel.more', { count: n.more }) : null,
       pencil: canEdit && n.kind === 'type', declared: n.declared, note,
-      kindColour: n.kindKey ? kinds.get(KIND_INDEX.get(n.kindKey) ?? 0) ?? null : null, height: n.height,
+      kindColour: n.kindKey ? kinds.get(kindIndexOfKey(n.kindKey)) ?? null : null, height: n.height,
     };
   }
 
@@ -1335,7 +1372,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   } {
     const now = performance.now(), f = this.glFrame;
     this.buildFrame(now, false);
-    const fade = this.fadeShare(now), pulse = pulseShare(now, this.pulseSince, this.pulseStoppedAt, this.noMotion);
+    const fade = this.hoverBox() === null ? 0 : hoverFadeShare(now, this.hoverSince, this.noMotion), pulse = pulseShare(now, this.pulseSince, this.pulseStoppedAt, this.noMotion);
     const boxes = this.boxRows().map((r) => {
       const i = this.boxIndex.get(r.b.node.id) ?? -1, rect = i >= 0 ? frontRect(f, i) : { x: 0, y: 0, w: 0, h: 0 };
       const look = boxLook(r.state, r.op, fade, this.boxLookOut);

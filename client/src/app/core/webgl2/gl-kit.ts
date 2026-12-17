@@ -13,9 +13,13 @@
  */
 export { loseContext, watchContextLost, type ContextLostSource } from './context-lost';
 
-/** The canvas has no WebGL2 context (`no-context`), or the GPU would not compile or link a view's shaders (`shader`). */
+/**
+ * The canvas has no WebGL2 context (`no-context`); the GPU would not compile or link a view's shaders (`shader`); the context would not make an
+ * object (`no-object`: a buffer, texture or vertex array, as a lost context or one out of memory answers); or the browser gave no 2D context to
+ * draw text with (`no-2d`). Only `no-context` means the browser has no WebGL2: a view says "no WebGL2" for that and for nothing else.
+ */
 export class WebGl2UnavailableError extends Error {
-  constructor(readonly reason: 'no-context' | 'shader', detail: string) {
+  constructor(readonly reason: 'no-context' | 'shader' | 'no-object' | 'no-2d', detail: string) {
     super(`no WebGL2 to draw with (${reason}): ${detail}`);
     this.name = 'WebGl2UnavailableError';
   }
@@ -74,7 +78,7 @@ export function createGlKit(gl: WebGL2RenderingContext): GlKit {
   };
   const buffer = (location: number, data: Float32Array, components: number, divisor?: number): WebGLBuffer => {
     const b = gl.createBuffer();
-    if (!b) throw new WebGl2UnavailableError('no-context', 'no buffer could be made');
+    if (!b) throw new WebGl2UnavailableError('no-object', 'no buffer could be made');
     buffers.push(b);
     gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
@@ -85,14 +89,14 @@ export function createGlKit(gl: WebGL2RenderingContext): GlKit {
   };
   const texture = (): WebGLTexture => {
     const t = gl.createTexture();
-    if (!t) throw new WebGl2UnavailableError('no-context', 'no texture could be made');
+    if (!t) throw new WebGl2UnavailableError('no-object', 'no texture could be made');
     textures.push(t);
     gl.bindTexture(gl.TEXTURE_2D, t);
     return t;
   };
   const vertexArray = (): WebGLVertexArrayObject => {
     const a = gl.createVertexArray();
-    if (!a) throw new WebGl2UnavailableError('no-context', 'no vertex array could be made');
+    if (!a) throw new WebGl2UnavailableError('no-object', 'no vertex array could be made');
     arrays.push(a);
     gl.bindVertexArray(a);
     return a;

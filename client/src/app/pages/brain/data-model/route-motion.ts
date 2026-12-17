@@ -17,6 +17,7 @@
  * The scene and the phone view each deciding what a step changes: a final plane handed over twice that shoots every line again, a slow old shot
  * that keeps playing under a newer step, or one view with electrons above the cap.
  */
+import { ease } from '../../../core/graph-cloud/camera';
 
 /** A point in the caller's space: [x, y] on the phone, [x, y, z] in the scene's volume. */
 export type MotionPoint = readonly number[];
@@ -63,10 +64,7 @@ const HAIR_PER_STEP = 0.5;
 /** How far the hairline stands after step `index` (`last` marks the end): the one rule the scene's and the phone view's hairlines share. */
 export const routeProgressOf = (index: number, last: boolean): number => (last ? 1 : 1 - HAIR_PER_STEP ** (index + 1));
 
-const HALF = 0.5;
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
-/** Ease in and out, as the mockup's morph (the scene's hover fade and crossfade ease by it too). */
-export const easeInOut =(u: number): number => (u < HALF ? 2 * u * u : 1 - ((-2 * u + 2) ** 2) / 2);
 const distance = (p: MotionPoint, q: MotionPoint): number => Math.hypot(...p.map((v, i) => v - (q[i] ?? 0)));
 const samePoints = (p: readonly MotionPoint[], q: readonly MotionPoint[]): boolean =>
   p.length === q.length && p.every((a, i) => a.length === q[i]!.length && a.every((v, k) => v === q[i]![k]));
@@ -191,7 +189,7 @@ export class RouteMotion<P extends MotionPoint = MotionPoint> {
       if (m?.kind === 'shoot' && now < endOf(m)) {
         out.set(k, { route: r, motion: 'shoot', share: clamp01((now - m.t0 - m.delay) / SHOT_MS), fromEnd: m.fromEnd, electron: m.electron, delay: m.delay });
       } else if (m?.kind === 'morph' && now < endOf(m)) {
-        const e = easeInOut(clamp01((now - m.t0) / MORPH_MS));
+        const e = ease(clamp01((now - m.t0) / MORPH_MS));
         out.set(k, { route: { a: r.a, b: r.b, pts: m.from.map((p, i) => lerp(p, m.to[i]!, e)) }, motion: 'morph', share: null, fromEnd: false, electron: false, delay: 0 });
       } else {
         // one frame object per standing route: a caller that caches by it (the scene's line views) sees the same object while the line stands still

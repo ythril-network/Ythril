@@ -11,7 +11,7 @@
  * pick's (local (0,0), (1,0), (0,1), (1,1)), and per-frame garbage (corner scratch is kept; nothing is allocated per box or per piece).
  */
 import { BOX_W, LOOK } from '../look-defaults';
-import { DIST, perspectiveScale, viewOf, type Camera, type DrawnBox, type FaceName, type Viewport } from '../scene-geometry';
+import { DIST, projectView as projectScene, screenCentre, viewOf, type Camera, type DrawnBox, type FaceName, type Viewport } from '../scene-geometry';
 import type { Vec3 } from '../vec3';
 import type { FaceSlot } from './face-texture';
 import { FACE_FRONT, FACE_PLANE, FACE_SELF, FACE_SIDE, type SceneFrame } from './painter';
@@ -53,8 +53,7 @@ export class FrameWriter {
   begin(f: SceneFrame, cam: Camera, view: Viewport): void {
     f.reset();
     this.cam = cam;
-    this.cx = view.width * HALF + cam.px;
-    this.cy = view.height * HALF + cam.py;
+    ({ cx: this.cx, cy: this.cy } = screenCentre(cam, view));
     this.zoom = cam.zoom;
     this.far = 1;
     f.dist = DIST;
@@ -64,10 +63,7 @@ export class FrameWriter {
 
   /** Project a point in view space into `out` at `o` (x, y, distance from the viewer); false when it is at or behind the eye. */
   private projectView(x: number, y: number, z: number, out: Float32Array | Float64Array, o: number): boolean {
-    const s = perspectiveScale(z), d = DIST / s;
-    out[o] = this.cx + x * s * this.zoom;
-    out[o + 1] = this.cy + y * s * this.zoom;
-    out[o + 2] = d;
+    const d = DIST / projectScene(x, y, z, this.cx, this.cy, this.zoom, out, o);
     if (d > this.far) this.far = d;
     return DIST - z > NEAR_PX;
   }
