@@ -246,6 +246,8 @@ export function openingViewCache(compute: typeof openingView = openingView): (sc
 const OPENING_VIEWS_KEPT = 4;
 
 export type FaceName = 'front' | 'fill' | 'back' | 'left' | 'right' | 'top' | 'bottom';
+/** A face's colour: red, green, blue and alpha, each 0 to 1. */
+export type FaceRgba = readonly [number, number, number, number];
 /** Each face of a box and its outward normal; `fill` is the slab's body behind the text, facing the viewer like the front. */
 export const FACES: readonly (readonly [FaceName, Vec3])[] = [
   ['front', [0, 0, 1]], ['fill', [0, 0, 1]], ['back', [0, 0, -1]], ['left', [-1, 0, 0]], ['right', [1, 0, 0]], ['top', [0, -1, 0]], ['bottom', [0, 1, 0]],
@@ -257,8 +259,8 @@ export interface DrawnBox {
   readonly p: Vec3; readonly sx: number; readonly sy: number; readonly z: number; readonly s: number; readonly comp: number;
   /** The drawn size on screen (the box's middle plane), px, and its opacity. */
   readonly w: number; readonly h: number; readonly op: number;
-  /** The colour of each face, as CSS; null for a face that looks away from the eye and is not drawn. */
-  readonly faces: Readonly<Record<FaceName, string | null>>;
+  /** The colour of each face, as red, green, blue and alpha from 0 to 1 (the painter's numbers); null for a face that looks away from the eye and is not drawn. */
+  readonly faces: Readonly<Record<FaceName, FaceRgba | null>>;
   /** Relationships of the type with itself, 0 when none. */
   readonly selfCount: number;
 }
@@ -324,10 +326,10 @@ const TINT = hslToRgb(LOOK.tint, TINT_SATURATION, TINT_LIGHTNESS);
 const LIGHT: Vec3 = [Math.sin(LOOK.lightAround * RAD) * Math.cos(LOOK.lightUp * RAD), -Math.sin(LOOK.lightUp * RAD), Math.cos(LOOK.lightAround * RAD) * Math.cos(LOOK.lightUp * RAD)];
 
 /** The colour of each face of a box at view position v: lit by the one light, darker and clearer where the face looks away from the eye; a kind box is unfilled. */
-function faceColours(v: Vec3, height: number, comp: number, kind: boolean): Record<FaceName, string | null> {
+function faceColours(v: Vec3, height: number, comp: number, kind: boolean): Record<FaceName, FaceRgba | null> {
   const eye: Vec3 = [-v[X], -v[Y], DIST - v[Z]], base = 1 - LOOK.glass * GLASS_TO_ALPHA;
   const half: Record<FaceName, number> = { front: LOOK.depth * HALF, fill: LOOK.depth * HALF, back: LOOK.depth * HALF, left: BOX_W * HALF, right: BOX_W * HALF, top: height * HALF, bottom: height * HALF };
-  const out = {} as Record<FaceName, string | null>;
+  const out = {} as Record<FaceName, FaceRgba | null>;
   const ALPHA_STEPS = 50;
   for (const [name, n] of FACES) {
     const facing = dot(n, eye) > half[name] * comp, lit = name === 'fill' ? 0 : Math.max(0, dot(n, LIGHT));
@@ -336,8 +338,8 @@ function faceColours(v: Vec3, height: number, comp: number, kind: boolean): Reco
     // As the mockup draws them: a side or back face that looks away from the eye is not drawn (through near-opaque glass it would show as a pale
     // slab beside the box); the front and the body behind the text always are.
     if (!facing && name !== 'front' && name !== 'fill') { out[name] = null; continue; }
-    const channel = (c: number): number => Math.round(Math.min(c * b, FULL_CHANNEL));
-    out[name] = `rgba(${TINT.map(channel).join(', ')}, ${a})`;
+    const channel = (c: number): number => Math.round(Math.min(c * b, FULL_CHANNEL)) / FULL_CHANNEL;
+    out[name] = [channel(TINT[0]), channel(TINT[1]), channel(TINT[2]), a];
   }
   return out;
 }

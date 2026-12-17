@@ -173,7 +173,7 @@ describe('the phone view draws a pick\'s lines while they are routed (Q-1115)', 
     await tick(fixture, FRAME_MS * 2);
     expect(Number(hair(el)!.dataset['progress']), 'the hairline did not grow with the step').toBeGreaterThan(p0);
     expect(el.querySelector('.route-state')?.textContent?.trim(), 'help mode shows no words for the routing').toBe(WORDS['brain.dataModel.routing']);
-    expect(el.querySelector('.route-help')?.textContent?.trim(), 'help mode shows no help line for the routing').toBe(WORDS['brain.dataModel.routingHelp']);
+    expect(el.querySelector('.route-help')?.textContent?.trim(), 'help mode shows no help line for the routing').toBe(WORDS['brain.dataModel.phoneRoutingHelp']);
     call.step(final, true);
     await tick(fixture, SETTLE_MS);
     expect(hair(el), 'the hairline is left after the last step').toBeNull();

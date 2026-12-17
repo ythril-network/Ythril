@@ -1,13 +1,25 @@
 /**
- * The Data model tab's 3D scene (D-96, rows C2 to C4): the space's types as glass boxes in a volume, facing the camera, farther ones smaller and
- * dimmer, one line per pair with its count at its middle, the kinds of record as dashed boxes in their colours, and a shelf for what has nothing
- * to draw. The camera turns, pans and flies without limit (C3, `camera.ts`); a selected box or line brings its neighbourhood forward onto the
- * focus plane with routed lines (C4, `selection.ts`).
+ * The Data model tab's 3D scene (D-96, rows C2 to C4; Q-1118): the space's types as glass boxes in a volume, facing the camera, farther ones
+ * smaller and dimmer, one line per pair with its count at its middle, the kinds of record as dashed boxes in their colours, and a shelf for what
+ * has nothing to draw. The camera turns, pans and flies without limit (C3, `camera.ts`); a selected box or line brings its neighbourhood forward
+ * onto the focus plane with routed lines (C4, `selection.ts`).
  *
- * The browser does the 3D drawing: the scene carries the perspective, the world carries the camera as one transform, and each box turns back
- * exactly what the camera turned, so it always faces the viewer. The lines stand in the same 3D space as flat ribbons turned to the viewer, so
- * the browser draws a line behind a nearer box below it. Where everything lands is computed in `scene-geometry.ts`, and each element carries
- * those numbers as data attributes (screen centre, drawn size, depth, scale, opacity; a line's two ends), which is what the specs read.
+ * Q-1118 draws the picture on one WebGL2 canvas. Where everything lands is still computed in numbers (`scene-geometry.ts` drawScene,
+ * `selection.ts` drawRoute, `route-motion.ts` RouteMotion); at the end of each of the component's frames those numbers are written into the
+ * painter's numeric frame (`scene-gl/frame-writer.ts`) and drawn (`scene-gl/painter.ts`). The pointer is answered by the screen pick over the
+ * same frame (`scene-gl/pick.ts`), the keyboard reaches a box through the keyboard list (`sr-list.component.ts`), and the canvas is hidden from
+ * assistive technology: the picture's name and the list speak for it.
+ *
+ * ## What it prevents
+ *
+ * - Lines that change under the reader (the owner's review of mockup round 1): a refined route that arrives while the camera moves or a line is
+ *   hovered is held, and applied only once the view has been still for 1 s, by a 600 ms crossfade (D6, V6). A pass that moves no line more than
+ *   1 CSS px is kept as data and never animated. A new pick, a search, a filter, a resize, a panel, a model reload, the shelf or an aborted run
+ *   drops what is held.
+ * - A blank or frozen canvas: no WebGL2, a lost context, a throw in a draw, a null 2D context or a GL out-of-memory error shows the shared
+ *   unavailable state with Retry, which draws on a new canvas; the phone view draws the model under it (D7, V7).
+ * - A test hook in the user's page: `snapshot()` reports what is drawn, current each frame, and the display:none list is rendered from the
+ *   same numbers only under the test or bench switch (`scene-hook.ts`, V8).
  */
 import {
   ChangeDetectionStrategy, Component, ElementRef, HostListener, afterRenderEffect, computed, effect, inject, input, model, output, signal, untracked, viewChild,
@@ -17,34 +29,42 @@ import { TranslocoPipe } from '@jsverse/transloco';
 import { HALF, lerp3, midpoint, type Vec3 } from './vec3';
 import { pageTranslator } from '../../../core/page-translator';
 import type { ErModel } from '../../../core/er-model.types';
-import { PluralPipe } from '../../../core/plural.pipe';
-import { PhIconComponent } from '../../../shared/ph-icon.component';
 import { sceneModelOf, type SceneModel, type SceneNode } from './er-scene-model';
 import { boxLabelOf, shownScene } from './categories';
 import type { RecordKind } from '../../../core/graph-cloud/record-kinds';
 import {
-  DIST, cloudOf, drawScene, labelScaleAt, listOrderOf, openingViewCache, perspectiveScale, placeScene, ribbonFrame, widthAfterPanel, type Camera, type DrawnBox, type DrawnLine, type FaceName, type Viewport,
+  cloudOf, drawScene, labelScaleAt, openingViewCache, placeScene, screenOf, widthAfterPanel, type Camera, type DrawnBox, type DrawnLine, type Viewport,
 } from './scene-geometry';
 import { between, eased, fitCamera, keyed, limited, orbited, panned, towards, wheeled } from './camera';
 import {
   coreIdsOf, drawRoute, focusOf, joinsOfPlane, linePairs, planeJoinsKey, routeMiddle, routesOfPlane, sameRoutingPlan, sameSelection, selectionOfBox, type Focus, type Route, type Selection,
 } from './selection';
-import {
-  BOX_W, DRAG_THRESHOLD, FIT_MS, FOCUS_MS, HOME_MS, KIND_COLOUR, LOOK, OPEN_MS, OTHER_LINE_SHARE, OUTSIDE_BOX_SHARE, ZOOM_MIN,
-} from './look-defaults';
+import { BOX_W, FIT_MS, FOCUS_MS, HEAD_H, BODY_PAD_TOP, HOME_MS, LOOK, OPEN_MS, OTHER_LINE_SHARE, OUTSIDE_BOX_SHARE, ROW_H, ZOOM_MIN, DRAG_THRESHOLD } from './look-defaults';
 import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { oncePerFrame, prefersNoMotion } from './per-frame';
 import { clearDataModelMarks, markRouteProgress, markRouteStep, markSelectionSettled } from './data-model-marks';
 import { RoutePump, routeThroughPump } from './route-pump';
 import { isTextField } from '../../../core/text-field';
-import { rovingIndex } from '../../../shared/roving-focus';
 import { HelpModeService } from '../../../core/help-mode.service';
-import { draftFocusPlane } from '../../../core/diagram-layout';
+import { draftFocusPlane, type RoutedPlane } from '../../../core/diagram-layout';
 import { ROUTE_STEPS, holdRouteHost } from './route-steps-token';
-import { RouteMotion, revealShares, routeProgressOf, tipOf, type LineFrame, type MotionRoute } from './route-motion';
-
-/** The arrows that move between the boxes, by the axis `rovingIndex` reads them on: Right and Down to the next box, Left and Up to the previous. */
-const BOX_ARROWS: Readonly<Record<string, 'horizontal' | 'vertical'>> = { ArrowRight: 'horizontal', ArrowLeft: 'horizontal', ArrowDown: 'vertical', ArrowUp: 'vertical' };
+import { RouteMotion, easeInOut, revealed, tipOf, type MotionRoute } from './route-motion';
+import { ActiveLanguage } from '../../../core/active-language';
+import { ThemeService } from '../../../core/theme.service';
+import { watchMedia, type MediaWatch } from '../../../core/media-query';
+import { readTokenColours, type Rgba } from '../../../core/graph-cloud/kind-palette';
+import { MAX_PIXEL_RATIO } from '../../../core/graph-cloud/renderer';
+import { WebGl2UnavailableError } from '../../../core/webgl2/gl-kit';
+import { Webgl2UnavailableComponent, type Webgl2Unavailable } from '../../../core/webgl2/unavailable-state.component';
+import { PhoneViewComponent } from './phone-view.component';
+import {
+  BOX_END, BOX_FOCUSED, BOX_HIT, BOX_HIT_CURRENT, BOX_HOVER, BOX_JOINED, BOX_KIND, BOX_SEL, BOX_UNDECLARED, HOVER_FADE_MS, LINE_HOVER, LINE_LIT, LINE_PULSE, LINE_SEL,
+  PULSE_OUT_MS, boxLook, createSceneFrame, createScenePainter, lineLook, pulseShare, type BoxLook, type LineLook, type SceneFrame, type ScenePainter,
+} from './scene-gl/painter';
+import { createFaceAtlas, type FaceAtlas, type FaceContent, type FaceEnv } from './scene-gl/face-texture';
+import { ScenePick, type SceneTarget } from './scene-gl/pick';
+import { FrameWriter, frontRect } from './scene-gl/frame-writer';
+import { sceneHookOn } from './scene-hook';
 
 /** The size the scene assumes while it has none of its own (not laid out yet, or a test without layout), px. */
 const UNMEASURED: Viewport = { width: 960, height: 600 };
@@ -56,164 +76,106 @@ const MIN_SIDE = 40;
  */
 const KEEPS_KEYS = '[data-keeps-keys]';
 /** The sheen on the front pane grows with the light, up to this strength. */
-const SHEEN_BASE = 0.04, SHEEN_PER_LIGHT = 0.08, SHEEN_LIGHT_MAX = 1.5;
+const SHEEN_BASE = 0.04, SHEEN_PER_LIGHT = 0.08, SHEEN_LIGHT_MAX = 1.5, SHEEN_STEPS = 100;
 /** A line is never drawn thinner than this, px. */
 const MIN_LINE_PX = 0.9;
 /** Digits written for a position (px), an angle or opacity, a scale, and a perspective scale (the specs compare its order across boxes). */
-const POS_DIGITS = 1, FINE_DIGITS = 3, SCALE_DIGITS = 4, PERSPECTIVE_DIGITS = 5;
-/** A route's screen points are written to two digits. */
+const FINE_DIGITS = 3, SCALE_DIGITS = 4, PERSPECTIVE_DIGITS = 5;
+/** A route's points are written to two digits. */
 const ROUTE_DIGITS = 2;
-/** Below this opacity a box is hidden outright (see `invisible`). */
+/** Below this opacity a box is not drawn, and not picked (main's INVISIBLE_OPACITY; the screen pick's BOX_PICK_OPACITY). */
 const INVISIBLE_OPACITY = 0.005;
-/** The sheen is rounded to hundredths. */
-const SHEEN_STEPS = 100;
 /** Two angles (or zooms) this close are the same, degrees. */
 const TINY_AXIS = 1e-3;
 /** A full turn, degrees. */
 const FULL_TURN = 360;
 /** A mouse button: the right one pans. */
 const RIGHT_BUTTON = 2;
-/** The digits written for a ribbon's matrix. */
-const MATRIX_DIGITS = 5;
-const posText = (v: number): string => v.toFixed(POS_DIGITS);
+/** The hold (D6, V6): the view must be still this long before a held route is applied, by a crossfade this long. */
+export const ROUTE_IDLE_MS = 1000, CROSSFADE_MS = 600;
+/** A routed pass that moves no line further than this on the screen, CSS px, is kept as data and not drawn (mockup round 7). */
+export const ROUTE_SAME_PX = 1;
+/** The pencil on a type's face (face-texture.ts's measures: 20 px square, 12 px from the right edge, centred in the head). */
+const PEN_SIZE = 20, PEN_RIGHT = 12;
+/** Faces are rastered at the box's screen scale rounded up to this step, so text stays sharp when the camera is close. */
+const RASTER_STEP = 0.5;
+/** The GL out-of-memory error is read only once the scene is still (a read is a round trip to the GPU process). */
+const GL_OUT_OF_MEMORY = 0x0505;
 const fineText = (v: number): string => v.toFixed(FINE_DIGITS);
 const scaleText = (v: number): string => v.toFixed(SCALE_DIGITS);
 const perspectiveText = (v: number): string => v.toFixed(PERSPECTIVE_DIGITS);
-const matrixText = (v: number): string => v.toFixed(MATRIX_DIGITS);
+const routeText = (pts: readonly (readonly number[])[]): string => JSON.stringify(pts.map((p) => p.map((v) => Number(v.toFixed(ROUTE_DIGITS)))));
 /** Whether two angles, in degrees, are the same up to whole turns. */
 const sameAngle = (a: number, b: number): boolean => { const d = Math.abs(a - b) % FULL_TURN; return Math.min(d, FULL_TURN - d) < TINY_AXIS; };
 /** The scene's own routing channel: the phone view routes on its own, so neither ends the other's routing (route-steps.ts). */
 const ROUTE_CHANNEL = 'data-model-scene';
+/** A box's or line's kind of record as the painter numbers it: 0 none, 1 facts, 2 chrono, 3 files. */
+const KIND_INDEX: ReadonlyMap<string, number> = new Map([['facts', 1], ['chrono', 2], ['files', 3]]);
+const KIND_TOKENS = ['--kind-facts', '--kind-chrono', '--kind-files'] as const;
+/** Where on a box's front face the hook looks for a point the pick answers: the centre, then the middle of the body, then the quarters. */
+const BOX_PROBES: readonly (readonly [number, number])[] = [[0.5, 0.5], [0.5, 0.7], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.25, 0.75], [0.75, 0.75], [0.25, 0.25], [0.75, 0.25]];
 
-/** The world's transform: the camera as one CSS transform (to the view centre and pan, zoom on x and y, the flight, tilt, turn). */
-function cameraTransform(c: Camera, size: Viewport): string {
-  const cx = size.width * HALF + c.px, cy = size.height * HALF + c.py;
-  return `translate(${posText(cx)}px, ${posText(cy)}px) scale3d(${scaleText(c.zoom)}, ${scaleText(c.zoom)}, 1) translate3d(${posText(c.fx)}px, ${posText(c.fy)}px, ${posText(c.fly)}px) rotateX(${fineText(-c.tilt)}deg) rotateY(${fineText(c.turn)}deg)`;
-}
-
-/** One flat ribbon of a line in the world as the template draws it: its length and its matrix (the frame is `ribbonFrame`'s, in scene-geometry.ts). */
-interface Ribbon { readonly width: number; readonly transform: string }
-
-/** A line as the template draws it: its straight ribbon, or the ribbons of its route, and its count. */
-interface LineView {
+/** One drawn line: straight between its two boxes, or on its route at its moment of the motion, with what the hook and snapshot read. */
+interface LineDraw {
   readonly line: DrawnLine;
   readonly hidden: boolean;
-  readonly ribbon: Ribbon | null;
-  readonly segs: readonly Ribbon[];
-  /** The line's ends, its count's place and their depths, as the template writes them (data attributes, to a fine digit): written once, with the view. */
-  readonly x1: string; readonly y1: string; readonly x2: string; readonly y2: string; readonly mx: string; readonly my: string;
-  readonly z1: string; readonly z2: string;
-  readonly route: string | null;
-  /** The line's opacity as written. */
-  readonly opText: string;
-  readonly labelTransform: string;
-  /** A routed line's motion while a step is played (Q-1115): `shoot` (new) or `morph` (changed); null when it stands still. */
-  readonly motion: 'shoot' | 'morph' | null;
-  /** When the shot leaves after its step was drawn, ms. */
+  /** Its rest opacity: the depth fade, less outside a selection's lines. */
+  readonly op: number;
+  /** The drawn polyline in the volume; null when hidden. */
+  readonly pts: readonly Vec3[] | null;
+  /** The route the motion holds for it (uncut), or null for a straight line. */
+  readonly route: MotionRoute<Vec3> | null;
+  /** Its screen ends, its count's place and depths, as the hook writes them, and its routed screen points. */
+  readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number; readonly mx: number; readonly my: number;
+  readonly z1: number; readonly z2: number;
+  readonly screen: readonly (readonly [number, number])[] | null;
+  readonly motion: 'shoot' | 'morph' | 'crossfade' | null;
   readonly delay: number;
-  /** The electron at the shot's tip, as its transform; null when none flies on this line. */
-  readonly electron: string | null;
+  /** The share of the new path in a crossfade (1 outside one), and the old path fading out. */
+  readonly k: number;
+  readonly from: readonly Vec3[] | null;
+  /** Where its count stands in the volume, and its view depth; null while it shoots. */
+  readonly count: { readonly p: Vec3; readonly z: number } | null;
+  readonly electron: Vec3 | null;
 }
 
 interface CameraMove { readonly from: Camera; readonly to: Camera; readonly t0: number; readonly ms: number; readonly thenOpen: boolean }
 interface BoxMove { readonly from: ReadonlyMap<string, Vec3>; readonly to: ReadonlyMap<string, Vec3> | null; readonly t0: number; readonly ms: number }
+type RouteRun = { readonly ctl: AbortController; readonly scene: SceneModel; plan: Focus['plan']; readonly joins: string; failed: boolean };
+
+/** A drawn box as the hook and the snapshot read it. */
+interface BoxRow { readonly b: DrawnBox; readonly state: number; readonly op: number }
 
 @Component({
   selector: 'app-scene-3d',
   standalone: true,
-  imports: [TranslocoPipe, PluralPipe, PhIconComponent],
+  imports: [TranslocoPipe, Webgl2UnavailableComponent, PhoneViewComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [SCENE_3D_STYLES],
   template: `
-    <div class="scene" #scene tabindex="0" role="group" [attr.aria-label]="'brain.dataModel.sceneKeys' | transloco"
-         [style.perspective.px]="dist" [style.perspective-origin]="origin()"
-         (pointerdown)="onDown($event)" (pointermove)="onMove($event)" (pointerup)="onUp($event)" (pointercancel)="onUp($event)"
+    <div class="scene" #scene tabindex="0" role="group" [attr.aria-label]="'brain.dataModel.sceneKeys' | transloco" [class.on-target]="onTarget()"
+         (pointerdown)="onDown($event)" (pointermove)="onMove($event)" (pointerup)="onUp($event)" (pointercancel)="onCancel()"
          (wheel)="onWheel($event)" (scroll)="keepStill()" (contextmenu)="$event.preventDefault()">
-      <!-- the picture's own name: on an element of its own, because an image role makes everything inside it presentational, buttons included -->
+      <!-- the picture's own name: on an element of its own, because an image role makes everything inside it presentational -->
       <div class="picture" role="img" [attr.aria-label]="'brain.dataModel.sceneLabel' | transloco"></div>
-      <div class="world" [style.transform]="worldTransform()" [attr.data-turn]="cam().turn" [attr.data-tilt]="cam().tilt" [attr.data-zoom]="scaleText(cam().zoom)"
-           [attr.data-px]="fineText(cam().px)" [attr.data-py]="fineText(cam().py)" [attr.data-fly]="fineText(cam().fly)" [attr.data-fx]="fineText(cam().fx)" [attr.data-fy]="fineText(cam().fy)"
-           [style.--d.px]="depth" [style.--sheen]="sheen" [style.--lw.px]="lineWidth">
-        @for (b of drawn().boxes; track b.node.kind + ':' + b.node.id) {
-          <div class="card" [class.kindbox]="b.node.kind === 'kind'" [class.endpoint]="b.node.kind === 'endpoint'" [class.undeclared]="b.node.kind === 'type' && !b.node.declared"
-               [class.sel]="isCore(b.node.id)" [class.end]="isHoverEnd(b.node.id)" [class.hit]="marked().has(b.node.id)" [class.hit-current]="current() === b.node.id"
-               [attr.data-node]="b.node.id" [attr.data-type]="b.node.kind === 'type' ? b.node.id : null" [attr.data-kind]="b.node.kindKey ?? null"
-               [attr.data-sx]="fineText(b.sx)" [attr.data-sy]="fineText(b.sy)" [attr.data-w]="fineText(b.w)" [attr.data-h]="fineText(b.h)"
-               [attr.data-depth]="fineText(b.z)" [attr.data-s]="perspectiveText(b.s)" [attr.data-op]="scaleText(b.op)" [attr.data-comp]="scaleText(b.comp)"
-               [style.width.px]="boxW" [style.height.px]="b.node.height" [style.left.px]="-boxW / 2" [style.top.px]="-b.node.height / 2"
-               [style.visibility]="b.op < invisible ? 'hidden' : null" [style.transform]="cardTransform(b)" [style.--kc]="b.node.kindKey ? kindColour[b.node.kindKey] : null"
-               [attr.tabindex]="b.node.id === stopId() ? 0 : -1" (focus)="rover.set(b.node.id)" role="group" [attr.aria-current]="isCore(b.node.id) ? 'true' : null"
-               [attr.aria-label]="b.node.count | plural:'brain.dataModel.records':{ name: labelOf(b.node) }"
-               (click)="onBoxClick(b.node, $event)" (keydown.enter)="onBoxKey(b.node, $event)" (keydown.space)="onBoxKey(b.node, $event)">
-            <div class="fc" data-face="front" aria-hidden="true" [style.--fc]="b.faces.front" [style.opacity]="opOf(b)"></div>
-            @for (f of sideFaces; track f) {
-              <div class="fc" [attr.data-face]="f" aria-hidden="true" [style.--fc]="b.faces[f]" [style.display]="b.faces[f] ? null : 'none'" [style.opacity]="opOf(b)"></div>
-            }
-            @if (b.selfCount) { <span class="trace self" aria-hidden="true" [attr.data-pair]="b.node.id + '|' + b.node.id" [style.opacity]="opOf(b)"></span> }
-            <div class="plane fc" data-face="fill" [style.--fc]="b.faces.fill" [style.opacity]="opOf(b)">
-              <div class="face">
-                <span class="head">
-                  <span class="nm" [attr.title]="labelOf(b.node)">{{ labelOf(b.node) }}</span>
-                  @if (b.selfCount) {
-                    <span class="selfj" aria-hidden="true" [attr.title]="b.selfCount | plural:'brain.dataModel.selfJoin'">↻{{ b.selfCount }}</span>
-                  }
-                  <span class="cnt">{{ b.node.count }}</span>
-                  @if (canEdit() && b.node.kind === 'type') {
-                    <!-- tabindex -1: the boxes are one Tab stop (design 9.2); a keyboard user edits through the details panel's pencil -->
-                    <button type="button" class="pen" tabindex="-1" (click)="editType.emit(b.node.id)" (keydown.enter)="$event.preventDefault(); editType.emit(b.node.id)"
-                            [attr.aria-label]="((b.node.declared ? 'brain.dataModel.editSchema' : 'brain.dataModel.declareSchema') | transloco) + ' ' + b.node.id"
-                            [attr.title]="((b.node.declared ? 'brain.dataModel.editSchema' : 'brain.dataModel.declareSchema') | transloco) + ' ' + b.node.id">
-                      <ph-icon [name]="b.node.declared ? 'pencil-simple' : 'plus'" [size]="12" />
-                    </button>
-                  }
-                </span>
-                <span class="rows">
-                  @if (b.node.kind === 'kind') {
-                    <span class="note">{{ 'brain.dataModel.linkedRecords' | transloco }}</span>
-                  } @else if (!b.node.props.length) {
-                    <span class="note" [class.warn]="!b.node.declared">{{ (b.node.declared ? 'brain.dataModel.noProps' : 'brain.dataModel.notDeclared') | transloco }}</span>
-                  }
-                  @for (r of b.node.props; track r.name) {
-                    <span class="row"><span class="pn" [attr.title]="r.name">{{ r.name }}</span>@if (r.required) {<span class="rq" role="img" [attr.aria-label]="'brain.dataModel.requiredMark' | transloco" [attr.title]="'brain.dataModel.requiredMark' | transloco">*</span>}@if (r.enumValues) {<span class="en">{{ 'brain.dataModel.enumMark' | transloco }}</span>}<span class="pt">{{ r.type ?? '' }}</span></span>
-                  }
-                  @if (b.node.more) { <span class="more">{{ 'brain.dataModel.more' | transloco: { count: b.node.more } }}</span> }
-                </span>
-              </div>
-            </div>
-          </div>
-        }
-        @for (v of lineViews(); track v.line.key) {
-          <div class="trace" aria-hidden="true" [class.routed]="!!v.route" [class.hover]="hoverPair() === v.line.key" [class.focused]="isFocusedLine(v.line)"
-               [attr.data-pair]="v.line.key" [attr.data-a]="v.line.a" [attr.data-b]="v.line.b" [attr.data-link]="v.line.link ?? null" [attr.data-count]="v.line.count"
-               [attr.data-x1]="v.x1" [attr.data-y1]="v.y1" [attr.data-x2]="v.x2" [attr.data-y2]="v.y2" [attr.data-z1]="v.z1" [attr.data-z2]="v.z2"
-               [attr.data-hidden]="v.hidden ? '1' : '0'" [attr.data-route]="v.route ? '1' : null" [attr.data-pts]="v.route"
-               [attr.data-motion]="v.motion" [attr.data-delay]="v.motion === 'shoot' ? v.delay : null"
-               [style.display]="v.hidden ? 'none' : null" [style.width.px]="v.ribbon?.width ?? null" [style.left.px]="v.ribbon ? -v.ribbon.width / 2 : null"
-               [style.transform]="v.ribbon?.transform ?? null" [style.opacity]="v.route ? null : v.opText"
-               (pointerenter)="hoverPair.set(v.line.key)" (pointerleave)="hoverPair.set(null)" (click)="onLineClick(v.line, $event)">
-            @for (s of v.segs; track $index) {
-              <!-- the opacity sits on each piece: on the route's holder it would flatten the pieces into its own plane -->
-              <div class="seg" [style.width.px]="s.width" [style.left.px]="-s.width / 2" [style.transform]="s.transform" [style.opacity]="v.opText"></div>
-            }
-            @if (v.electron) { <div class="electron" [attr.data-pair]="v.line.key" [style.transform]="v.electron"></div> }
-          </div>
-          <div class="lbl" aria-hidden="true" [class.hover]="hoverPair() === v.line.key" [class.focused]="isFocusedLine(v.line)"
-               [attr.data-pair]="v.line.key" [attr.data-link]="v.line.link ?? null" [attr.data-mx]="v.mx" [attr.data-my]="v.my"
-               [style.display]="v.hidden || v.motion === 'shoot' ? 'none' : null" [style.opacity]="v.opText" [style.transform]="v.labelTransform">{{ v.line.count }}</div>
-        }
-      </div>
-      <!-- while the pick's lines are still routed (Q-1115): a hairline that grows with the steps; the status stays on the page so a change is read.
-           The phone view spells the same three parts in its own template and styles on purpose, not through a shared component: there the hairline is a
-           flow element under the drawing and the words are notes in the page's column, here they are absolute at the scene's foot and beside the panel
-           (--dm-over), so a component would carry two layouts and a flag. The one rule they share, the hairline's progress, is route-motion.ts's routeProgressOf. -->
-      @if (routing()) {
-        <div class="route-hair" aria-hidden="true" [attr.data-progress]="fineText(routeProgress())"><i [style.transform]="'scaleX(' + fineText(routeProgress()) + ')'"></i></div>
-        @if (helpShown()) {
-          <div class="route-words">
-            <p class="route-state">{{ 'brain.dataModel.routing' | transloco }}</p>
-            <p class="route-help">{{ 'brain.dataModel.routingHelp' | transloco }}</p>
-          </div>
-        }
+      <!-- one canvas; Retry makes a new one (a lost canvas answers with its dead context) -->
+      @for (gen of canvasGen(); track gen) {
+        <canvas #canvas class="gl" aria-hidden="true" [attr.title]="title()" (pointerleave)="onLeave()" (pointercancel)="onLeave()"></canvas>
+      }
+      @if (unavailable(); as why) {
+        <div class="unavailable">
+          <app-webgl2-unavailable [reason]="why" [subject]="'brain.dataModel.glSubject' | transloco" (retry)="retry()" />
+          <app-data-model-phone-view [shown]="shown()" [selection]="selection()" [marked]="marked()" [current]="current()"
+            (pick)="select($event)" (leave)="select(null)" />
+        </div>
+      }
+      <!-- while the pick's lines are still routed (Q-1115, Q-1118): the picked box's lines pulse on the canvas, the status stays on the page so a
+           change is read, and in help mode the words say what happens -->
+      @if (routing() && helpShown()) {
+        <div class="route-words">
+          <p class="route-state">{{ 'brain.dataModel.routing' | transloco }}</p>
+          <p class="route-help">{{ 'brain.dataModel.routingHelp' | transloco }}</p>
+        </div>
       }
       <p class="sr-only route-status" role="status">{{ routing() ? ('brain.dataModel.routing' | transloco) : '' }}</p>
       @if (shelf().length) {
@@ -227,6 +189,33 @@ interface BoxMove { readonly from: ReadonlyMap<string, Vec3>; readonly to: Reado
             </ul>
           </div>
         </div>
+      }
+      @if (hookOn) {
+        <ul class="scene-hook" aria-hidden="true">
+          <li data-camera [attr.data-turn]="cam().turn" [attr.data-tilt]="cam().tilt" [attr.data-zoom]="scaleText(cam().zoom)"
+              [attr.data-px]="fineText(cam().px)" [attr.data-py]="fineText(cam().py)" [attr.data-fly]="fineText(cam().fly)" [attr.data-fx]="fineText(cam().fx)" [attr.data-fy]="fineText(cam().fy)"></li>
+          @for (r of hookBoxes(); track r.b.node.kind + ':' + r.b.node.id) {
+            <li data-box [attr.data-node]="r.b.node.id" [attr.data-type]="r.b.node.kind === 'type' ? r.b.node.id : null" [attr.data-kind]="r.b.node.kindKey ?? null"
+                [attr.data-sx]="fineText(r.b.sx)" [attr.data-sy]="fineText(r.b.sy)" [attr.data-w]="fineText(r.b.w)" [attr.data-h]="fineText(r.b.h)"
+                [attr.data-depth]="fineText(r.b.z)" [attr.data-s]="perspectiveText(r.b.s)" [attr.data-op]="scaleText(r.b.op)" [attr.data-comp]="scaleText(r.b.comp)"
+                [attr.data-drawn-op]="scaleText(r.op)" [attr.data-sel]="flag(r.state, BOX_SEL)" [attr.data-end]="flag(r.state, BOX_END)" [attr.data-hit]="flag(r.state, BOX_HIT)"
+                [attr.data-hit-current]="flag(r.state, BOX_HIT_CURRENT)" [attr.data-focused]="flag(r.state, BOX_FOCUSED)" [attr.data-hover]="flag(r.state, BOX_HOVER)"
+                [attr.data-visible]="r.op >= invisible ? '1' : null" [attr.data-self]="r.b.selfCount || null"
+                [attr.data-wx]="fineText(r.b.p[0])" [attr.data-wy]="fineText(r.b.p[1])" [attr.data-wz]="fineText(r.b.p[2])"
+                [attr.data-at-x]="r.at ? fineText(r.at[0]) : null" [attr.data-at-y]="r.at ? fineText(r.at[1]) : null"
+                [attr.data-label]="labelOf(r.b.node)" [attr.data-pen]="canEdit() && r.b.node.kind === 'type' ? (r.b.node.declared ? 'edit' : 'declare') : null"></li>
+          }
+          @for (h of hookLines(); track h.v.line.key) {
+            @let v = h.v;
+            <li data-line [attr.data-at-x]="h.at ? fineText(h.at[0]) : null" [attr.data-at-y]="h.at ? fineText(h.at[1]) : null" [attr.data-pair]="v.line.key" [attr.data-a]="v.line.a" [attr.data-b]="v.line.b" [attr.data-link]="v.line.link ?? null" [attr.data-count]="v.line.count"
+                [attr.data-x1]="fineText(v.x1)" [attr.data-y1]="fineText(v.y1)" [attr.data-x2]="fineText(v.x2)" [attr.data-y2]="fineText(v.y2)"
+                [attr.data-mx]="fineText(v.mx)" [attr.data-my]="fineText(v.my)" [attr.data-z1]="fineText(v.z1)" [attr.data-z2]="fineText(v.z2)"
+                [attr.data-hidden]="v.hidden ? '1' : '0'" [attr.data-route]="v.route ? '1' : null" [attr.data-pts]="v.screen ? routeText(v.screen) : null"
+                [attr.data-motion]="v.motion" [attr.data-delay]="v.motion === 'shoot' ? v.delay : null" [attr.data-op]="fineText(v.op)"
+                [attr.data-electron]="v.electron ? '1' : null" [attr.data-hover]="hoverPair() === v.line.key ? '1' : null"
+                [attr.data-focused]="isFocusedLine(v.line) ? '1' : null"></li>
+          }
+        </ul>
       }
     </div>
   `,
@@ -243,9 +232,11 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   readonly keyRoot = input<HTMLElement | null>(null);
   /** The kinds of record switched off in the bar (bundle-431, Q-1056): their boxes and lines are not drawn, framed or brought forward. */
   readonly hidden = input<ReadonlySet<RecordKind>>(new Set());
-  /** The search's hits, drawn with an outline, and the current one, drawn stronger. */
+  /** The search's hits, drawn with a ring, and the current one, drawn stronger. */
   readonly marked = input<ReadonlySet<string>>(new Set());
   readonly current = input<string | null>(null);
+  /** The box whose item in the keyboard list holds focus (sr-list `focusedId`): the canvas draws its focus ring, and brings it into view. */
+  readonly focused = input<string | null>(null);
   /**
    * The selection, two-way (design 8.3): a click, a key, Escape or a click beside the boxes writes it, and the tab may write it. A selection of
    * anything the shown scene does not draw is written back as null, so neither side can leave one standing on a box that is gone.
@@ -253,26 +244,27 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   readonly selection = model<Selection | null>(null);
 
   private readonly sceneEl = viewChild.required<ElementRef<HTMLElement>>('scene');
+  private readonly canvasEl = viewChild<ElementRef<HTMLCanvasElement>>('canvas');
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly size = signal<Viewport>(UNMEASURED);
   protected readonly shelfOpen = signal(false);
 
-  protected readonly dist = DIST;
-  protected readonly depth = LOOK.depth;
-  protected readonly boxW = BOX_W;
-  protected readonly kindColour = KIND_COLOUR;
-  protected readonly lineWidth = Math.max(LOOK.lineWidth, MIN_LINE_PX);
-  protected readonly sheen = String(Math.round((SHEEN_BASE + SHEEN_PER_LIGHT * Math.min(SHEEN_LIGHT_MAX, LOOK.lightStrength)) * SHEEN_STEPS) / SHEEN_STEPS);
-  /** The faces of the slab besides the front and the body behind the text, each drawn only while it faces the eye. */
-  protected readonly sideFaces: readonly FaceName[] = ['back', 'left', 'right', 'top', 'bottom'];
-  /**
-   * A box faded below this opacity is hidden outright: Edge drew the farthest box (opacity 0, the look's far opacity) as a pale slab, its faces'
-   * opacity 0 not honoured inside the 3D context.
-   */
   protected readonly invisible = INVISIBLE_OPACITY;
+  protected readonly lineWidth = Math.max(LOOK.lineWidth, MIN_LINE_PX);
+  private readonly sheen = Math.round((SHEEN_BASE + SHEEN_PER_LIGHT * Math.min(SHEEN_LIGHT_MAX, LOOK.lightStrength)) * SHEEN_STEPS) / SHEEN_STEPS;
   protected readonly fineText = fineText;
   protected readonly scaleText = scaleText;
   protected readonly perspectiveText = perspectiveText;
+  protected readonly routeText = routeText;
+  protected readonly BOX_SEL = BOX_SEL;
+  protected readonly BOX_END = BOX_END;
+  protected readonly BOX_HIT = BOX_HIT;
+  protected readonly BOX_HIT_CURRENT = BOX_HIT_CURRENT;
+  protected readonly BOX_FOCUSED = BOX_FOCUSED;
+  protected readonly BOX_HOVER = BOX_HOVER;
+  protected readonly flag = (state: number, bit: number): string | null => (state & bit ? '1' : null);
+  /** The test hook is rendered (`scene-hook.ts`): read once, as the scene opens. */
+  protected readonly hookOn = sceneHookOn();
 
   private readonly scene = computed(() => sceneModelOf(this.model()));
   private readonly home = computed(() => placeScene(this.scene()));
@@ -280,7 +272,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private readonly openingOf = openingViewCache();
   private readonly open = computed(() => this.openingOf(this.scene(), this.home(), this.size()));
   /** The scene without the switched-off kinds: what is drawn, framed, focused and kept on the shelf. `home` and `open` stay on the whole model. */
-  private readonly shown = computed(() => shownScene(this.scene(), this.hidden()));
+  protected readonly shown = computed(() => shownScene(this.scene(), this.hidden()));
   /** The camera the reader moved to; null while it is the opening view, which then follows the scene's size. */
   private readonly userCam = signal<Camera | null>(null);
   protected readonly cam = computed(() => this.userCam() ?? this.open());
@@ -298,6 +290,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private readonly routeSteps = inject(ROUTE_STEPS);
   /** The app's Help switch: the routing's words and help line show only while it is on. */
   protected readonly helpShown = inject(HelpModeService).openByDefault;
+  private readonly theme = inject(ThemeService);
+  private readonly language = inject(ActiveLanguage);
   /** The lines of the steps drawn so far, and how each moves to the newest step (layout B). */
   private readonly motion = new RouteMotion<Vec3>();
   /** The clock the lines are drawn at: set when a step is drawn and at each frame while a line moves. */
@@ -321,34 +315,39 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private awaitingStep = false;
   /** How many lines the plane's routing holds (`joinsOfPlane`): the electron cap goes by it. */
   private planeLines = 0;
-  /** What each drawn line was last built as, by the drawn line: a line that stands still is built once, not once per frame. */
-  private readonly viewCache = new WeakMap<DrawnLine, { readonly f: Focus | null; readonly route: MotionRoute<Vec3> | null; readonly view: LineView }>();
   /** Ends the routing of the selection now routed: a new pick, Escape, or the scene going away. */
   private routeAbort: AbortController | null = null;
   /** The routing now running or done for the selection: what a step is turned into routes with, and what a refocus compares its plane with. */
-  private routeRun: { readonly ctl: AbortController; readonly scene: SceneModel; plan: Focus['plan']; readonly joins: string; failed: boolean } | null = null;
+  private routeRun: RouteRun | null = null;
   /** What the host hands over, held for the next animation frame: one step drawn per frame, the newest, and only a step drawn is converted into routes. */
   private readonly pump = new RoutePump(() => this.kick());
+  /** A router step that arrived while the view moved or a line was hovered (D6): its raw plane, converted with the run's plan when applied. */
+  private held: { readonly plane: RoutedPlane; readonly run: RouteRun } | null = null;
+  /** The crossfade running: the routes it fades out, and when it began; its share is a signal so the lines are built again each frame. */
+  private readonly fade = signal<{ readonly from: ReadonlyMap<string, MotionRoute<Vec3>>; readonly t0: number } | null>(null);
+  /** The last moment the camera moved or the reader moved it (the hold's idle clock, performance.now()). */
+  private camMovedAt = Number.NEGATIVE_INFINITY;
+  /** The pulse of the picked box's lines (round 7): since the pick, until the first routed result was applied; NaN for none. */
+  private pulseSince = Number.NaN;
+  private pulseStoppedAt = Number.NaN;
 
   // the routing host's chunk is loaded as the scene opens, so a pick does not wait for it (a failed load is the pick's own error when it needs it); its spare worker ends with the last view
   private readonly releaseHost = holdRouteHost();
-  /** The steps are still coming: the hairline and the status show. */
+  /** The router has not handed over its first state yet: the status says routing and the picked box's lines pulse. */
   protected readonly routing = signal(false);
-  protected readonly routeProgress = signal(0);
   protected readonly hoverPair = signal<string | null>(null);
-
-  /** The drawn boxes in the tab's list order (design 9.2): the plain arrow keys move between them in this order. */
-  private readonly order = computed(() => listOrderOf(this.shown()).map((n) => n.id));
-  /** The box the boxes' one Tab stop was last moved to (a focus, an arrow, a selection); null until then. */
-  protected readonly rover = signal<string | null>(null);
-  /** The one box that takes Tab: the last one moved to while it is drawn, else the first in list order. */
-  protected readonly stopId = computed(() => { const ids = this.order(), r = this.rover(); return r !== null && ids.includes(r) ? r : ids[0] ?? null; });
+  /** The box under the pointer (one target at a time, the item nearest the viewer). */
+  private readonly hoverBox = signal<string | null>(null);
+  /** When the hovered box began to be hovered: the fade of the other boxes runs from then. */
+  private hoverSince = 0;
+  /** The pointer is over a box, a line or a pencil: the cursor says it can be clicked. */
+  protected readonly onTarget = signal(false);
+  /** The canvas's title, following the pick: a box's name, a field row's name, the pencil's action. */
+  protected readonly title = signal<string | null>(null);
 
   protected readonly drawn = computed(() => drawScene(this.shown(), this.positions(), this.cam(), this.size()));
-  protected readonly lineViews = computed(() => this.viewLines());
+  protected readonly lineDraws = computed(() => this.buildLines());
   protected readonly shelf = computed(() => this.shown().shelf);
-  protected readonly origin = computed(() => `${posText(this.size().width * HALF + this.cam().px)}px ${posText(this.size().height * HALF + this.cam().py)}px`);
-  protected readonly worldTransform = computed(() => cameraTransform(this.cam(), this.size()));
 
   private readonly noMotion = prefersNoMotion();
   private camMove: CameraMove | null = null;
@@ -368,14 +367,41 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   /** A new selection not yet drawn: set by `apply`, taken by `drawStep` (boxes landed and a step there), which alone writes the settled mark. */
   private pickPending = false;
 
-  /**
-   * A box the camera fades out of sight is hidden outright (see `invisible`), and a browser drops focus from a hidden element to the page's body:
-   * focus that was on it (or on its pencil) goes to the scene, which the keyboard reader can still move the camera from.
-   */
-  protected readonly keepFocusInView = afterRenderEffect(() => {
-    this.drawn();
-    const card = (document.activeElement as HTMLElement | null)?.closest?.<HTMLElement>('.card');
-    if (card && this.host.nativeElement.contains(card) && card.style.visibility === 'hidden') this.sceneEl().nativeElement.focus({ preventScroll: true });
+  // ---- the canvas
+  /** The canvas generations: Retry draws on a new element. */
+  protected readonly canvasGen = signal<readonly number[]>([0]);
+  /** Why the scene cannot draw, or null while it draws. */
+  protected readonly unavailable = signal<Webgl2Unavailable | null>(null);
+  private painter: ScenePainter | null = null;
+  private atlas: FaceAtlas | null = null;
+  private paintedOn: HTMLCanvasElement | null = null;
+  private readonly glFrame: SceneFrame = createSceneFrame();
+  private readonly writer = new FrameWriter();
+  private readonly pick = new ScenePick();
+  /** Each drawn box's index in the frame last built, by id. */
+  private readonly boxIndex = new Map<string, number>();
+  /** The pointer over the canvas, CSS px from its top left; null while it is elsewhere. */
+  private pointer: { x: number; y: number } | null = null;
+  /** What the press began on: a click is answered only when it ends on the same target. */
+  private downTarget: SceneTarget | null = null;
+  /** The camera the hover was last picked under: when it moves under a still pointer the pick runs again. */
+  private pickedCam: Camera | null = null;
+  private forced: MediaWatch | null = null;
+  private forcedColours = false;
+  private readonly lineLookOut: LineLook = { width: 0, opacity: 0, colour: 'rest' };
+  private readonly boxLookOut: BoxLook = { opacity: 0, border: 0 };
+  /** Each box's face content in the page's language, by node: built again when the words or the pencil right change. */
+  private readonly faceContents = computed(() => {
+    this.language.language();
+    const canEdit = this.canEdit(), kinds = this.kindColours(), out = new Map<SceneNode, FaceContent>();
+    for (const n of cloudOf(this.shown())) out.set(n, this.contentOf(n, canEdit, kinds));
+    return out;
+  });
+  /** The kinds' colours in the theme, read again when the theme changes. */
+  private readonly kindColours = computed(() => {
+    this.theme.themeEpoch();
+    const read = readTokenColours(KIND_TOKENS);
+    return new Map(KIND_TOKENS.map((t, i) => [i + 1, read.get(t) ?? null] as const));
   });
 
   /**
@@ -386,8 +412,30 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const sel = this.selection(), shown = this.shown();
     untracked(() => this.followSelection(sel, shown));
   });
+  /** A search, a model reload or the shelf drops a held route (D6). */
+  protected readonly dropOnChange = effect(() => {
+    this.marked(); this.current(); this.model(); this.shelfOpen();
+    untracked(() => this.dropHeld());
+  });
+  /** Anything drawn changed: the canvas is drawn again at the next frame. */
+  protected readonly repaint = effect(() => {
+    this.drawn(); this.lineDraws(); this.focus(); this.hoverBox(); this.hoverPair(); this.marked(); this.current(); this.focused(); this.faceContents();
+    untracked(() => this.kick());
+  });
+  /** A box focused in the keyboard list that is out of view brings the camera to it (V5). */
+  protected readonly focusInView = effect(() => {
+    const id = this.focused();
+    untracked(() => { if (id !== null) this.bringIntoView(id); });
+  });
+  /** A new canvas element (the first, or Retry's): the painter is made on it once it is in the page. */
+  protected readonly painterOnCanvas = afterRenderEffect(() => {
+    const el = this.canvasEl()?.nativeElement ?? null;
+    if (el && el !== this.paintedOn) untracked(() => this.startPainter(el));
+  });
 
   ngAfterViewInit(): void {
+    this.forced = watchMedia('(forced-colors: active)', (m) => { this.forcedColours = m; this.kick(); });
+    this.forcedColours = this.forced.matches;
     this.measure();
     if (typeof ResizeObserver === 'function') {
       this.watcher = new ResizeObserver(() => this.measureSoon());
@@ -404,9 +452,13 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.routeAbort?.abort();
     this.releaseHost();
     if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.held = null;
     this.measureFrame.cancel();
     this.dragFrame.cancel();
     this.watcher?.disconnect();
+    this.forced?.stop();
+    this.stopPainter();
   }
 
   private readonly measureFrame = oncePerFrame(() => this.measure());
@@ -418,7 +470,10 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
    * The tab opens a panel beside the scene in this turn, taking `dx` px of its width (a pick opens the details panel): the selection applied in this
    * turn is planned for the width the scene is left, which the measure after the panel opened then finds, so the pick routes once (Q-1115 S1).
    */
-  expectWidthChange(dx: number): void { this.size.set(widthAfterPanel(this.size(), dx, UNMEASURED, MIN_SIDE)); }
+  expectWidthChange(dx: number): void {
+    if (dx) this.dropHeld();
+    this.size.set(widthAfterPanel(this.size(), dx, UNMEASURED, MIN_SIDE));
+  }
 
   /** Read the scene's own size and frame the opening view in it; a selection's plane is built again for the new size. */
   measure(): void {
@@ -427,6 +482,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const now = this.size();
     if (next.width === now.width && next.height === now.height) return;
     this.size.set(next);
+    this.painter?.resize(next, this.ratio());
+    this.dropHeld();
     this.refocus();
   }
 
@@ -456,14 +513,18 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
    */
   private zoomFloor(): number { return Math.min(ZOOM_MIN, this.open().zoom, this.fitZoom, this.focus()?.camera.zoom ?? ZOOM_MIN); }
 
+  /** The reader moved the camera (a drag, the wheel, a key): the hold's idle clock starts again, whether or not a bound kept the camera still. */
   private setCam(c: Camera): void {
     this.camMove = null;
+    this.camMovedAt = performance.now();
     this.userCam.set(limited(c, this.zoomFloor()));
+    this.kick();
   }
 
   /** Move the camera to `to`: eased over `ms` by the shorter way round, or at once under reduced motion; `thenOpen` hands back to the opening view on arrival. */
   private animateTo(target: Camera, ms: number, thenOpen = false): void {
     const from = this.cam(), to = towards(from, limited(target, this.zoomFloor()));
+    this.camMovedAt = performance.now();
     if (this.noMotion) { this.camMove = null; this.userCam.set(thenOpen ? null : to); return; }
     this.camMove = { from, to, t0: performance.now(), ms, thenOpen };
     this.kick();
@@ -485,6 +546,16 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.drawStep();
   }
 
+  /** A box focused in the keyboard list but out of view (faded out, or off the scene) brings the camera to it: centred, at once under reduced motion. */
+  private bringIntoView(id: string): void {
+    const b = this.drawn().boxes.find((x) => x.node.id === id);
+    if (!b) return;
+    const { width, height } = this.size(), inside = b.sx >= 0 && b.sx <= width && b.sy >= 0 && b.sy <= height;
+    if (inside && this.opOf(b) >= INVISIBLE_OPACITY) return;
+    const c = this.cam(), cx = width * HALF + c.px, cy = height * HALF + c.py;
+    this.animateTo({ ...c, px: c.px - (b.sx - cx), py: c.py - (b.sy - cy) }, FOCUS_MS);
+  }
+
   // ---- the routing (Q-1115)
 
   /**
@@ -496,25 +567,32 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.routeAbort?.abort();
     const ctl = new AbortController(), scene = this.shown();
     this.routeAbort = ctl;
-    if (fresh) this.motion.clear();
+    this.held = null;
+    if (fresh) { this.motion.clear(); this.fade.set(null); }
     const pairs = linePairs(scene);
-    // a plane that joins nothing has nothing to wait for: no hairline, no status
+    // a plane that joins nothing has nothing to wait for: no pulse, no status
     this.planeLines = joinsOfPlane(f.plan.plane, pairs);
     this.markSteps = fresh || this.pickPending || this.awaitingStep;
     this.awaitingStep ||= fresh;
-    // draw then refine (Q-1115): a pick not yet settled draws its own first lines as its boxes land, and the router's first state glides them
+    // draw then refine (Q-1115): a pick not yet settled draws its own first lines as its boxes land, and the router's first state replaces them
     this.latestStep = this.markSteps ? { routes: routesOfPlane(scene, f.plan, draftFocusPlane(f.plan, pairs)), draft: true } : null;
     this.pump.reset();
-    const run = (this.routeRun = { ctl, scene, plan: f.plan, joins: planeJoinsKey(f.plan.plane, pairs), failed: false as boolean });
+    const run: RouteRun = (this.routeRun = { ctl, scene, plan: f.plan, joins: planeJoinsKey(f.plan.plane, pairs), failed: false });
     this.stepDrawn.set(false);
     this.routing.set(this.planeLines > 0);
-    this.routeProgress.set(0);
+    if (fresh) {
+      this.pulseSince = !this.noMotion && this.planeLines > 0 ? performance.now() : Number.NaN;
+      this.pulseStoppedAt = Number.NaN;
+    }
     // the host's steps are held for the frame (route-pump.ts): the first one is drawn as it arrives, the rest one a frame, the newest
     routeThroughPump({
       host: this.routeSteps, plan: f.plan, pairs, pump: this.pump, ctl, channel: ROUTE_CHANNEL, takeStep: () => this.takeStep(),
       // a routing that failed draws no step and leaves no trace: the lines stay straight (the draft goes; a pick still waiting for its boxes is
       // settled as they land, drawStep), and a later resize's step is no pick's
-      onFailed: () => { run.failed = true; this.routing.set(false); this.awaitingStep = false; if (this.latestStep?.draft) this.latestStep = null; },
+      onFailed: () => {
+        run.failed = true; this.routing.set(false); this.awaitingStep = false; this.held = null; this.stopPulse(performance.now());
+        if (this.latestStep?.draft) this.latestStep = null;
+      },
     });
   }
 
@@ -531,19 +609,25 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
-   * Take what the host handed over for this frame (route-pump.ts): the newest step is turned into routes (the only one that is) and drawn once the
-   * boxes have landed, and the router's progress moves the hairline and writes a route-progress mark, whether the step brought a new state or not.
+   * Take what the host handed over for this frame (route-pump.ts): the newest step is turned into routes and drawn once the boxes have landed,
+   * or held while lines are drawn and the view is not still (D6); the router's progress writes a route-progress mark either way.
    */
   private takeStep(): void {
     const run = this.routeRun, t = this.pump.takeFor(run);
     if (!run || !t) return;
     if (t.step) {
-      this.latestStep = { routes: routesOfPlane(run.scene, run.plan, t.step.plane) };
-      this.routing.set(!t.step.last && this.planeLines > 0);
-      if (this.routesOn()) this.drawStep();
+      // the router's first state ends the routing as the reader sees it: a later refinement is quiet (V6)
+      this.routing.set(false);
+      if (this.routesOn() && this.stepDrawn() && !this.noMotion) {
+        this.held = { plane: t.step.plane, run };
+        this.kick();
+      } else {
+        this.held = null;
+        this.latestStep = { routes: routesOfPlane(run.scene, run.plan, t.step.plane) };
+        if (this.routesOn()) this.drawStep();
+      }
     }
     if (t.index === null) return;
-    this.routeProgress.set(routeProgressOf(t.index, t.step?.last ?? false));
     if (this.markSteps) markRouteProgress();
   }
 
@@ -553,11 +637,23 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.routeAbort = null;
     this.routeRun = null;
     this.awaitingStep = false;
+    this.held = null;
+    this.fade.set(null);
     this.pump.reset();
     this.motion.clear();
     this.latestStep = null;
     this.stepDrawn.set(false);
     this.routing.set(false);
+    this.pulseSince = Number.NaN;
+    this.pulseStoppedAt = Number.NaN;
+  }
+
+  /** What is held is dropped: a search, a filter, a resize, a panel, a model reload or the shelf changed what it was routed for (V6). */
+  private dropHeld(): void { this.held = null; }
+
+  /** The pulse ends (eased back over PULSE_OUT_MS): the first routed result is drawn, or the routing ended without one. */
+  private stopPulse(now: number): void {
+    if (Number.isFinite(this.pulseSince) && !Number.isFinite(this.pulseStoppedAt)) this.pulseStoppedAt = now;
   }
 
   /**
@@ -569,8 +665,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const s = this.latestStep, f = this.focus();
     if (f && !s && this.pickPending && this.routeRun?.failed) { this.pickPending = false; markSelectionSettled(); }
     if (!s || !f) return;
-    if (!s.draft) this.awaitingStep = false;
     const now = performance.now(), picked = [...f.core][0];
+    if (!s.draft) { this.awaitingStep = false; this.stopPulse(now); }
     const changed = this.motion.step(s.routes, now, {
       motion: !this.noMotion, core: f.core, lines: this.planeLines, origin: (picked !== undefined ? f.plan.positions.get(picked) : undefined) ?? null,
     });
@@ -580,6 +676,49 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     if (changed && this.markSteps && !s.draft) markRouteStep();
     if (this.pickPending) { this.pickPending = false; markSelectionSettled(); }
     if (!this.noMotion && this.motion.busy(now)) { this.linesMoving = true; this.kick(); }
+  }
+
+  /** The view is still: no camera move for ROUTE_IDLE_MS, no camera or box animation, no drag, and no line hovered. */
+  private idle(now: number): boolean {
+    return !this.hoverPair() && !this.camMove && !this.boxMove && !(this.drag && this.dragged) && now - this.camMovedAt >= ROUTE_IDLE_MS;
+  }
+
+  /**
+   * A held route is applied once the view is still (D6): converted with the run's plan as it is now, kept as data when no line would move more than
+   * ROUTE_SAME_PX on the screen, else crossfaded in over CROSSFADE_MS. A held step of a run that ended or was replaced is dropped.
+   */
+  private applyHeld(now: number): void {
+    const h = this.held, f = this.focus();
+    if (!h) return;
+    if (h.run !== this.routeRun || h.run.failed || h.run.ctl.signal.aborted || !f) { this.held = null; return; }
+    if (!this.idle(now) || this.motion.busy(now) || this.fade()) return;
+    this.held = null;
+    const routes = routesOfPlane(h.run.scene, h.run.plan, h.plane);
+    this.latestStep = { routes };
+    this.awaitingStep = false;
+    this.stopPulse(now);
+    if (!this.linesMove(routes)) return;
+    const from = new Map(this.motion.routes());
+    this.motion.step(routes, now, { motion: false, core: f.core, lines: this.planeLines, origin: null });
+    this.fade.set({ from, t0: now });
+    if (this.markSteps) markRouteStep();
+    this.lineClock.set(now);
+    this.linesMoving = true;
+  }
+
+  /** Whether drawing `next` would move a line more than ROUTE_SAME_PX on the screen from where it is drawn now (a line new or gone counts). */
+  private linesMove(next: ReadonlyMap<string, Route>): boolean {
+    const was = this.motion.routes(), cam = this.cam(), size = this.size();
+    if (was.size !== next.size) return true;
+    for (const [k, r] of next) {
+      const w = was.get(k);
+      if (!w || w.pts.length !== r.pts.length) return true;
+      for (let i = 0; i < r.pts.length; i++) {
+        const p = screenOf(w.pts[i]!, cam, size), q = screenOf(r.pts[i]!, cam, size);
+        if (Math.hypot(p.x - q.x, p.y - q.y) > ROUTE_SAME_PX) return true;
+      }
+    }
+    return false;
   }
 
   private kick(): void { if (!this.raf) this.raf = requestAnimationFrame(() => this.frame()); }
@@ -594,6 +733,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     const m = this.camMove;
     if (m) {
       const u = (now - m.t0) / m.ms;
+      this.camMovedAt = now;
       if (u >= 1) { this.camMove = null; this.userCam.set(m.thenOpen ? null : m.to); } else { this.userCam.set(between(m.from, m.to, u)); busy = true; }
     }
     const b = this.boxMove;
@@ -605,12 +745,19 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
         busy = true;
       }
     }
+    this.applyHeld(now);
+    const fade = this.fade();
+    if (fade && now - fade.t0 >= CROSSFADE_MS) this.fade.set(null);
     if (this.linesMoving) {
       this.lineClock.set(now);
       this.motion.prune(now);
-      this.linesMoving = this.motion.busy(now);
+      this.linesMoving = this.motion.busy(now) || this.fade() !== null;
       busy ||= this.linesMoving;
     }
+    // the camera moved under a still pointer: what it is on is picked again
+    if (this.pointer && !this.drag && this.pickedCam !== this.cam()) this.updateHover();
+    if (this.held) busy = true;
+    if (this.paint(now)) busy = true;
     if (busy) this.kick();
   }
 
@@ -624,8 +771,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     return ids.every(has);
   }
 
-  /** A selection made in the scene (a click, a key, Escape, Reset view): written to the model and applied at once. */
-  private select(sel: Selection | null): void {
+  /** A selection made in the scene (a click, a key, Escape, Reset view, the phone view under the unavailable state): written to the model and applied at once. */
+  protected select(sel: Selection | null): void {
     if (sel && !this.isDrawn(sel, this.shown())) return;
     this.selection.set(sel);
     this.apply(sel);
@@ -634,6 +781,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
   private followSelection(sel: Selection | null, shown: SceneModel): void {
     const shownChanged = shown !== this.appliedShown;
     this.appliedShown = shown;
+    if (shownChanged) this.dropHeld();
     if (sel && !this.isDrawn(sel, shown)) {
       this.selection.set(null);
       sel = null;
@@ -650,8 +798,6 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.routesOn.set(false);
     clearDataModelMarks();
     this.pickPending = sel !== null;
-    // Tab enters the boxes at the selected one (design 9.2)
-    if (sel && sel.kind !== 'pair') this.rover.set(coreIdsOf(sel)[0] ?? null);
     if (sel) {
       if (!prev) this.preZoom = this.cam().zoom;
       this.bringForward(sel, true, true);
@@ -691,16 +837,10 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.bringForward(sel, faces(c) || (!!m && !m.thenOpen && faces(m.to)));
   }
 
-  protected isCore(id: string): boolean { return this.focus()?.core.has(id) ?? false; }
-  /** The two end boxes of the hovered line. */
-  private readonly hoverEnds = computed(() => {
-    const k = this.hoverPair(), l = k ? this.drawn().lines.find((x) => x.key === k) : undefined;
-    return new Set(l ? [l.a, l.b] : []);
-  });
-  protected isHoverEnd(id: string): boolean { return this.hoverEnds().has(id); }
+  private isCore(id: string): boolean { return this.focus()?.core.has(id) ?? false; }
   protected isFocusedLine(l: DrawnLine): boolean {
     const s = this.applied;
-    // `applied` is no signal: reading `focus()` (which follows the selection) makes the template's call re-run when the selection changes
+    // `applied` is no signal: reading `focus()` (which follows the selection) makes a caller re-run when the selection changes
     this.focus();
     if (!s) return false;
     if (s.kind === 'pair') return s.key === l.key;
@@ -708,43 +848,97 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     return l.a === id || l.b === id;
   }
   /** A box's opacity: its depth fade, less outside a selection's neighbourhood. */
-  protected opOf(b: DrawnBox): number {
+  private opOf(b: DrawnBox): number {
     const f = this.focus();
     return f && !f.near.has(b.node.id) ? b.op * OUTSIDE_BOX_SHARE : b.op;
   }
 
-  protected onBoxClick(node: SceneNode, e: Event): void {
-    if (this.dragged || (e.target as Element | null)?.closest?.('.pen')) return;
-    this.select(selectionOfBox(node));
-  }
-
-  /** Enter or Space on a focused box selects it (not on a button inside it, which has its own Enter). */
-  protected onBoxKey(node: SceneNode, e: Event): void {
-    if (e.target !== e.currentTarget) return;
-    e.preventDefault();
-    this.select(selectionOfBox(node));
-  }
-
-  protected onLineClick(l: DrawnLine, e: Event): void {
-    e.stopPropagation();
-    if (this.dragged) return;
-    const s = this.applied;
-    this.select(s?.kind === 'pair' && s.key === l.key ? null : { kind: 'pair', key: l.key, a: l.a, b: l.b });
-  }
-
   // ---- input
 
+  /** The pointer's place on the canvas, CSS px from its top left. */
+  private local(e: { clientX: number; clientY: number }): { x: number; y: number } {
+    const r = (this.canvasEl()?.nativeElement ?? this.sceneEl().nativeElement).getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  /** The device pixel ratio the canvas is drawn at (capped, as the painter caps it). */
+  private ratio(): number {
+    const r = typeof devicePixelRatio === 'number' && devicePixelRatio > 0 ? devicePixelRatio : 1;
+    return Math.min(r, MAX_PIXEL_RATIO);
+  }
+
+  /** What is drawn at a point of the canvas: the one item nearest the viewer (the screen pick over the frame as it stands now). */
+  private targetAt(p: { x: number; y: number }): SceneTarget | null {
+    if (this.unavailable()) return null;
+    this.buildFrame(performance.now(), false);
+    return this.pick.at(this.glFrame, p.x, p.y, this.ratio());
+  }
+
+  /** Whether `p` is on the pencil of type box `id` (only where the box offers it). */
+  private onPencil(id: string, p: { x: number; y: number }): boolean {
+    const local = this.faceLocal(id, p);
+    if (!local || !this.canEdit() || local.node.kind !== 'type') return false;
+    const x0 = BOX_W - PEN_RIGHT - PEN_SIZE, y0 = (HEAD_H - PEN_SIZE) * HALF;
+    return local.x >= x0 && local.x <= x0 + PEN_SIZE && local.y >= y0 && local.y <= y0 + PEN_SIZE;
+  }
+
+  /** Where `p` falls on box `id`'s front face, in the face's own px; null when the box is not drawn. */
+  private faceLocal(id: string, p: { x: number; y: number }): { x: number; y: number; node: SceneNode } | null {
+    const i = this.boxIndex.get(id), node = this.drawn().boxes.find((b) => b.node.id === id)?.node;
+    if (i === undefined || i < 0 || !node) return null;
+    const r = frontRect(this.glFrame, i);
+    if (r.w <= 0 || r.h <= 0) return null;
+    return { x: ((p.x - r.x) / r.w) * BOX_W, y: ((p.y - r.y) / r.h) * node.height, node };
+  }
+
+  /** The pointer moved, or the camera moved under it: the hover, the cursor and the canvas's title follow the pick. */
+  private updateHover(): void {
+    this.pickedCam = this.cam();
+    const p = this.pointer, t = p ? this.targetAt(p) : null;
+    const box = t?.kind === 'box' ? t.id : null, pair = t?.kind === 'line' ? t.key : null;
+    if (box !== this.hoverBox()) { this.hoverBox.set(box); this.hoverSince = performance.now(); }
+    if (pair !== this.hoverPair()) this.hoverPair.set(pair);
+    this.onTarget.set(t !== null);
+    this.title.set(box && p ? this.titleAt(box, p) : null);
+  }
+
+  /** The canvas's title on box `id` at `p`: the pencil's action, a field row's name, else the box's name (the CSS page's tooltips). */
+  private titleAt(id: string, p: { x: number; y: number }): string | null {
+    const local = this.faceLocal(id, p);
+    if (!local) return null;
+    const n = local.node;
+    if (this.onPencil(id, p)) return `${this.say(n.declared ? 'brain.dataModel.editSchema' : 'brain.dataModel.declareSchema')} ${n.id}`;
+    const row = Math.floor((local.y - HEAD_H - BODY_PAD_TOP) / ROW_H);
+    if (local.y > HEAD_H && row >= 0 && row < n.props.length) return n.props[row]!.name;
+    return this.labelOf(n);
+  }
+
+  private clearHover(): void {
+    this.pointer = null;
+    this.pickedCam = null;
+    if (this.hoverBox() !== null) this.hoverBox.set(null);
+    if (this.hoverPair() !== null) this.hoverPair.set(null);
+    this.onTarget.set(false);
+    this.title.set(null);
+  }
+
   protected onDown(e: PointerEvent | MouseEvent): void {
-    if ((e.target as Element | null)?.closest?.('.pen, .shelf')) return;
+    if ((e.target as Element | null)?.closest?.('.shelf, .unavailable')) return;
     this.drag = { x: e.clientX, y: e.clientY, moved: 0, button: e.button, pan: e.button === RIGHT_BUTTON || e.shiftKey, dx: 0, dy: 0 };
     this.dragged = false;
+    this.downTarget = this.targetAt(this.local(e));
   }
 
   protected onMove(e: PointerEvent | MouseEvent): void {
     const d = this.drag;
-    if (!d) return;
+    if (!d) {
+      if ((e.target as Element | null)?.closest?.('.shelf, .unavailable')) { this.clearHover(); return; }
+      this.pointer = this.local(e);
+      this.updateHover();
+      return;
+    }
     // no button is down: the press was let go outside the scene and no release reached it, so it is no drag any more
-    if (e.buttons === 0) { this.dragFrame.flush(); this.drag = null; this.grabbing(false); return; }
+    if (e.buttons === 0) { this.dragFrame.flush(); this.drag = null; this.grabbing(false); this.pointer = this.local(e); this.updateHover(); return; }
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
     d.moved += Math.abs(dx) + Math.abs(dy);
     d.x = e.clientX;
@@ -753,6 +947,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     if (!this.dragged) {
       this.dragged = true;
       this.grabbing(true);
+      this.clearHover();
       const id = (e as PointerEvent).pointerId;
       if (id !== undefined) try { this.sceneEl().nativeElement.setPointerCapture(id); } catch { /* a synthetic pointer has nothing to capture */ }
     }
@@ -763,7 +958,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
 
   /**
    * The grabbing cursor, on the scene only while a drag moves: set on the element itself, so a press that is a click restyles nothing (a state rule
-   * changed an inherited property on the root of every box and line at each press, before the click was handled: Q-1115).
+   * changed an inherited property at each press, before the click was handled: Q-1115).
    */
   private grabbing(on: boolean): void { this.sceneEl().nativeElement.classList.toggle('grabbing', on); }
 
@@ -783,16 +978,41 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     this.dragFrame.flush();
     this.drag = null;
     this.grabbing(false);
-    // only a left click on empty space leaves the selection
-    if (!this.dragged && d.button === 0 && !(e.target as Element | null)?.closest?.('.card, .trace, .shelf')) { this.hoverPair.set(null); this.select(null); }
+    if (this.dragged || d.button !== 0) return;
+    // a click: answered only when the press ends on what it began on (V4)
+    const p = this.local(e), t = this.targetAt(p), was = this.downTarget;
+    this.downTarget = null;
+    const same = (t === null && was === null) || (t !== null && was !== null && (t.kind === 'box' ? was.kind === 'box' && was.id === t.id : was.kind === 'line' && was.key === t.key));
+    if (!same) return;
+    if (t === null) { this.hoverPair.set(null); this.select(null); return; }
+    if (t.kind === 'box') {
+      if (this.onPencil(t.id, p)) { this.editType.emit(t.id); return; }
+      const node = this.drawn().boxes.find((b) => b.node.id === t.id)?.node;
+      if (node) this.select(selectionOfBox(node));
+      return;
+    }
+    const l = this.drawn().lines.find((x) => x.key === t.key);
+    if (!l) return;
+    const s = this.applied;
+    this.select(s?.kind === 'pair' && s.key === l.key ? null : { kind: 'pair', key: l.key, a: l.a, b: l.b });
   }
+
+  /** The press was cancelled (a touch became a scroll, the window lost the pointer): no click, and nothing stays hovered. */
+  protected onCancel(): void {
+    if (this.drag) { this.dragFrame.flush(); this.drag = null; this.grabbing(false); }
+    this.downTarget = null;
+    this.clearHover();
+  }
+
+  /** The pointer left the canvas: nothing stays hovered, so a hover cannot hold a route for ever. */
+  protected onLeave(): void { if (!this.drag) this.clearHover(); }
 
   protected onWheel(e: WheelEvent): void {
     e.preventDefault();
     this.setCam(wheeled(this.cam(), e, this.zoomFloor()));
   }
 
-  /** The scene never scrolls: a focus move onto a box outside its box may scroll the hidden overflow, and the world would stand shifted with no way back. */
+  /** The scene never scrolls: a focus move inside it may scroll the hidden overflow, and the picture would stand shifted with no way back. */
   protected keepStill(): void {
     const s = this.sceneEl().nativeElement;
     if (s.scrollTop || s.scrollLeft) { s.scrollTop = 0; s.scrollLeft = 0; }
@@ -806,104 +1026,312 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     // a key a field took (the search's Escape that emptied it) or one sent to a field is the field's, wherever the focus stands
     if (isTextField(a) || e.defaultPrevented || (e.target instanceof HTMLElement && isTextField(e.target))) return;
     if (e.key === 'Escape') { if (this.selection() || this.hoverPair()) { this.hoverPair.set(null); this.select(null); e.preventDefault(); } return; }
-    if (a?.classList.contains('card') && this.stepBox(a, e)) return;
     // the camera keys stay with a part of the page that scrolls by them (a side panel, design 8.5 m8): PageUp, PageDown and Home scroll it
     if (a?.closest(KEEPS_KEYS)) return;
     if (e.key === 'Home') { e.preventDefault(); this.animateTo(this.open(), HOME_MS, true); return; }
-    // a key with Ctrl, Cmd or Alt is a browser shortcut (Ctrl and + zooms the page; Alt and an arrow goes back): never the camera's, as `stepBox` leaves them
+    // a key with Ctrl, Cmd or Alt is a browser shortcut (Ctrl and + zooms the page; Alt and an arrow goes back): never the camera's
     const next = e.ctrlKey || e.metaKey || e.altKey ? null : keyed(this.cam(), e.key, e.shiftKey, this.zoomFloor());
     if (!next) return;
     e.preventDefault();
     this.setCam(next);
   }
 
+  // ---- the canvas
+
+  /** Make the painter and the face atlas on `canvas`; a browser that cannot draw shows the unavailable state. */
+  private startPainter(canvas: HTMLCanvasElement): void {
+    this.stopPainter();
+    this.paintedOn = canvas;
+    try {
+      this.painter = createScenePainter(canvas, () => this.failed('lost'));
+      this.painter.resize(this.size(), this.ratio());
+      this.atlas = createFaceAtlas(() => this.kick());
+    } catch (e) {
+      this.failed(e instanceof WebGl2UnavailableError ? 'noContext' : 'failed');
+      return;
+    }
+    this.kick();
+  }
+
+  private stopPainter(): void {
+    const p = this.painter, a = this.atlas;
+    this.painter = null;
+    this.atlas = null;
+    try { p?.dispose(); } catch { /* the painter is dropped whatever it says */ }
+    try { a?.dispose(); } catch { /* likewise */ }
+  }
+
+  /** The scene cannot draw: what is held and the crossfade go, the painter is let go, and the state says why with Retry. */
+  private failed(why: Webgl2Unavailable): void {
+    this.held = null;
+    this.fade.set(null);
+    this.stopPainter();
+    this.clearHover();
+    this.unavailable.set(why);
+  }
+
+  /** Retry: a new canvas element (a lost one answers with its dead context), the state goes, and focus goes to the scene host. */
+  protected retry(): void {
+    this.unavailable.set(null);
+    this.paintedOn = null;
+    const gen = this.canvasGen();
+    this.canvasGen.set([(gen[0] ?? 0) + 1]);
+    this.sceneEl().nativeElement.focus({ preventScroll: true });
+  }
+
+  /** Draw the frame now; true while the painter needs another frame (the pulse or the hover fade still moving). A throw shows the failed state. */
+  private paint(now: number): boolean {
+    const painter = this.painter;
+    if (!painter || this.unavailable()) return false;
+    try {
+      this.buildFrame(now, true);
+      const more = painter.draw(this.glFrame);
+      if (!more && !this.camMove && !this.boxMove && !this.linesMoving) this.checkMemory();
+      return more;
+    } catch (e) {
+      this.failed(e instanceof WebGl2UnavailableError ? 'noContext' : 'failed');
+      return false;
+    }
+  }
+
+  /** A GL out-of-memory error leaves the picture incomplete: shown as the failed state (the Graph tab's frame pattern). */
+  private checkMemory(): void {
+    const gl = this.paintedOn?.getContext('webgl2') as WebGL2RenderingContext | null | undefined;
+    const err = typeof gl?.getError === 'function' ? gl.getError() : 0;
+    if (err === GL_OUT_OF_MEMORY) this.failed('failed');
+  }
+
+  /** The hover fade's share now: 0 with no box hovered; from the hover's start it runs to 1 over HOVER_FADE_MS, at once under reduced motion. */
+  private fadeShare(now: number): number {
+    if (this.hoverBox() === null) return 0;
+    return this.noMotion ? 1 : easeInOut(Math.min(1, Math.max(0, (now - this.hoverSince) / HOVER_FADE_MS)));
+  }
+
+  /** Whether the picked box's lines pulse at `now` (the pulse, or its ease back). */
+  private pulsing(now: number): boolean {
+    return !this.noMotion && Number.isFinite(this.pulseSince) && (!Number.isFinite(this.pulseStoppedAt) || now - this.pulseStoppedAt < PULSE_OUT_MS);
+  }
+
+  /** Each drawn box with its state bits and its rest opacity, far to near. */
+  private boxRows(): BoxRow[] {
+    const hoverBox = this.hoverBox(), pair = this.hoverPair(), marked = this.marked(), current = this.current(), focused = this.focused();
+    const ends = new Set<string>(), joined = new Set<string>();
+    // a box is joined to the hovered one by a line drawn now: two boxes that touch draw no line between them
+    for (const v of this.lineDraws()) {
+      if (v.hidden || !v.pts) continue;
+      const l = v.line;
+      if (pair !== null && l.key === pair) { ends.add(l.a); ends.add(l.b); }
+      if (hoverBox !== null && (l.a === hoverBox || l.b === hoverBox)) { joined.add(l.a); joined.add(l.b); }
+    }
+    joined.delete(hoverBox ?? '');
+    return this.drawn().boxes.map((b) => {
+      const n = b.node, id = n.id;
+      let state = 0;
+      if (this.isCore(id)) state |= BOX_SEL;
+      if (ends.has(id)) state |= BOX_END;
+      if (marked.has(id)) state |= BOX_HIT;
+      if (current === id) state |= BOX_HIT_CURRENT;
+      if (focused === id) state |= BOX_FOCUSED;
+      if (hoverBox === id) state |= BOX_HOVER;
+      else if (joined.has(id)) state |= BOX_JOINED;
+      if ((n.kind === 'type' && !n.declared) || n.kind === 'endpoint') state |= BOX_UNDECLARED;
+      if (n.kind === 'kind') state |= BOX_KIND;
+      return { b, state, op: this.opOf(b) };
+    });
+  }
+  /** The hook's boxes (V8): each with a point where the pick answers it, so a spec can click it as a reader would; built only while the hook is on. */
+  protected readonly hookBoxes = computed(() => {
+    const rows = this.boxRows();
+    if (!this.hookOn) return [];
+    this.buildFrame(performance.now(), false);
+    return rows.map((r) => ({ ...r, at: this.boxAt(r.b.node.id) }));
+  });
+  /** The hook's lines (V8): each with a point where it is drawn on top. */
+  protected readonly hookLines = computed(() => {
+    const draws = this.lineDraws();
+    this.boxRows();
+    if (!this.hookOn) return [];
+    this.buildFrame(performance.now(), false);
+    const index = new Map(this.glFrame.lineKeys.map((k, i) => [k, i] as const));
+    return draws.map((v) => ({ v, at: v.hidden ? null : this.onTopAt(index.get(v.line.key) ?? -1, v.line.key) }));
+  });
+
+  /** A point, at the centre of a device pixel, where the pick answers box `id` (its front face's centre or a quarter point); null where none does. */
+  private boxAt(id: string): [number, number] | null {
+    const i = this.boxIndex.get(id);
+    if (i === undefined || i < 0) return null;
+    const r = frontRect(this.glFrame, i), ratio = this.ratio();
+    for (const [u, v] of BOX_PROBES) {
+      const x = (Math.floor((r.x + r.w * u) * ratio) + HALF) / ratio, y = (Math.floor((r.y + r.h * v) * ratio) + HALF) / ratio;
+      const hit = this.pick.at(this.glFrame, x, y, ratio);
+      if (hit?.kind === 'box' && hit.id === id) return [x, y];
+    }
+    return null;
+  }
+
+  /** A line's state bits now. */
+  private lineState(l: DrawnLine, now: number): number {
+    const hoverBox = this.hoverBox();
+    let state = 0;
+    if (this.isFocusedLine(l)) state |= LINE_SEL;
+    if (this.hoverPair() === l.key) state |= LINE_HOVER;
+    else if (hoverBox !== null && (l.a === hoverBox || l.b === hoverBox)) state |= LINE_LIT;
+    const f = this.focus();
+    if (f && this.pulsing(now) && (f.core.has(l.a) || f.core.has(l.b))) state |= LINE_PULSE;
+    return state;
+  }
+
   /**
-   * A plain arrow on a focused box moves the focus and the Tab stop to the next drawn box in list order (Right and Down) or the previous one
-   * (Left and Up), and leaves the camera; with Shift (or another modifier) the arrow is the camera's. True when the key was taken.
+   * Write the frame as everything stands at `now`: the boxes far to near (with their faces from the atlas when `faces`), then each line's pieces
+   * (a crossfade's old path under its new one), counts and electrons.
    */
-  private stepBox(card: HTMLElement, e: KeyboardEvent): boolean {
-    const axis = BOX_ARROWS[e.key];
-    if (!axis || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return false;
-    const ids = this.order(), to = ids[rovingIndex(e.key, ids.indexOf(card.dataset['node'] ?? ''), ids.length, { axis, wrap: false })];
-    if (to === undefined) return false;
-    e.preventDefault();
-    this.rover.set(to);
-    Array.from(this.host.nativeElement.querySelectorAll<HTMLElement>('.world .card')).find((c) => c.dataset['node'] === to)?.focus({ preventScroll: true });
-    return true;
+  private buildFrame(now: number, faces: boolean): void {
+    const f = this.glFrame, w = this.writer, cam = this.cam(), size = this.size();
+    w.begin(f, cam, size);
+    f.now = now;
+    f.pulseSince = this.noMotion ? Number.NaN : this.pulseSince;
+    f.pulseStoppedAt = this.pulseStoppedAt;
+    f.sheen = this.sheen;
+    f.themeEpoch = this.theme.themeEpoch();
+    const atlas = faces ? this.atlas : null;
+    atlas?.frame();
+    const env = atlas ? this.faceEnv() : null, contents = atlas ? this.faceContents() : null;
+    this.boxIndex.clear();
+    const rows = this.boxRows().sort((p, q) => p.b.z - q.b.z);
+    for (const r of rows) {
+      const n = r.b.node, content = contents?.get(n);
+      const slot = atlas && env && content && r.op >= INVISIBLE_OPACITY ? atlas.face(content, { ...env, rasterStep: this.rasterStep(r.b) }) : null;
+      this.boxIndex.set(n.id, w.box(f, r.b, n.id, r.state, KIND_INDEX.get(n.kindKey ?? '') ?? 0, r.op, slot));
+    }
+    for (const v of this.lineDraws()) {
+      if (v.hidden || !v.pts) continue;
+      const i = f.line(v.line.key, this.lineState(v.line, now), KIND_INDEX.get(v.line.link ?? '') ?? 0);
+      if (v.from && v.k < 1) this.writePath(f, i, v.from, v.op * (1 - v.k));
+      this.writePath(f, i, v.pts, v.op * v.k);
+      if (v.count) w.count(f, i, v.count.p, v.line.count, labelScaleAt(cam.zoom, v.count.z), v.op * v.k);
+      if (v.electron) w.electron(f, v.electron);
+    }
+    f.pages = atlas?.pages() ?? f.pages;
+    w.end(f);
   }
 
-  // ---- drawing
+  private writePath(f: SceneFrame, line: number, pts: readonly Vec3[], opacity: number): void {
+    for (let j = 0; j + 1 < pts.length; j++) this.writer.segment(f, line, pts[j]!, pts[j + 1]!, this.lineWidth, opacity);
+  }
 
-  /** A box in the world: at its point, turned back by the camera's turn and tilt so it faces the viewer, scaled up by the text floor. */
-  protected cardTransform(b: DrawnBox): string {
-    const c = this.cam();
-    const [x, y, z] = b.p, k = scaleText(b.comp);
-    return `translate3d(${posText(x)}px, ${posText(y)}px, ${posText(z)}px) rotateY(${fineText(-c.turn)}deg) rotateX(${fineText(c.tilt)}deg) scale3d(${k}, ${k}, ${k})`;
+  /** What a face is shown under, but its raster step (each box's own). */
+  private faceEnv(): FaceEnv {
+    return { language: this.language.language(), ratio: this.ratio(), rasterStep: 1, themeEpoch: this.theme.themeEpoch(), forcedColours: this.forcedColours, canEdit: this.canEdit() };
+  }
+
+  /** The raster step of a box's face: its scale on the screen, rounded up to RASTER_STEP, never under 1. */
+  private rasterStep(b: DrawnBox): number {
+    const scale = b.comp * b.s * this.cam().zoom;
+    return Math.max(1, Math.ceil(scale / RASTER_STEP) * RASTER_STEP);
+  }
+
+  /** A box's face content in the page's language: its name, count, self-join count, rows, more line, pencil and note. */
+  private contentOf(n: SceneNode, canEdit: boolean, kinds: ReadonlyMap<number, Rgba | null>): FaceContent {
+    const selfJoin = this.shown().pairs.find((p) => p.self && p.a === n.id)?.count ?? 0;
+    const note = n.kind === 'kind' ? { text: this.say('brain.dataModel.linkedRecords'), warn: false }
+      : !n.props.length ? { text: this.say(n.declared ? 'brain.dataModel.noProps' : 'brain.dataModel.notDeclared'), warn: !n.declared } : null;
+    return {
+      id: n.id, name: this.labelOf(n), count: n.count, selfJoin,
+      rows: n.props.map((r) => ({ name: r.name, type: r.type ?? null, required: r.required, enumMark: r.enumValues ? this.say('brain.dataModel.enumMark') : null })),
+      more: n.more ? this.say('brain.dataModel.more', { count: n.more }) : null,
+      pencil: canEdit && n.kind === 'type', declared: n.declared, note,
+      kindColour: n.kindKey ? kinds.get(KIND_INDEX.get(n.kindKey) ?? 0) ?? null : null, height: n.height,
+    };
   }
 
   /**
-   * A flat ribbon from a to b in the world, turned about its own axis toward the viewer. While a shot reveals it, only `shown` of it is drawn,
-   * from a (or from b, `fromEnd`): the ribbon keeps its whole length and the share is a scale in its transform, so the reveal moves no layout.
+   * Every drawn line: straight between its two boxes, or on its route at its moment of the motion (a shot revealing it, a morph, the hold's
+   * crossfade from its old route). A routed line whose route never leaves its boxes is hidden.
    */
-  private ribbon(a: Vec3, b: Vec3, shown = 1, fromEnd = false): Ribbon {
-    const { width, ex, ey, ez, at } = ribbonFrame(a, b, this.cam()), g = matrixText, k = Math.max(0, Math.min(1, shown));
-    const c = k === 1 ? at : fromEnd ? lerp3(b, a, k * HALF) : lerp3(a, b, k * HALF);
-    return { width, transform: `matrix3d(${g(ex[0] * k)}, ${g(ex[1] * k)}, ${g(ex[2] * k)}, 0, ${g(ey[0])}, ${g(ey[1])}, ${g(ey[2])}, 0, ${g(ez[0])}, ${g(ez[1])}, ${g(ez[2])}, 0, ${posText(c[0])}, ${posText(c[1])}, ${posText(c[2])}, 1)` };
-  }
-
-  /** The electron at a point of the world, facing the viewer as a box does. */
-  private electronAt(p: Vec3): string {
-    const c = this.cam();
-    return `translate3d(${posText(p[0])}px, ${posText(p[1])}px, ${posText(p[2])}px) rotateY(${fineText(-c.turn)}deg) rotateX(${fineText(c.tilt)}deg)`;
-  }
-
-  /** A count label in the world at its point, facing the viewer, drawn at its line's label scale. */
-  private labelAt(p: Vec3, z: number): string {
-    const c = this.cam(), k = labelScaleAt(c.zoom, z) / (c.zoom * perspectiveScale(z));
-    return `translate3d(${posText(p[0])}px, ${posText(p[1])}px, ${posText(p[2])}px) rotateY(${fineText(-c.turn)}deg) rotateX(${fineText(c.tilt)}deg) scale(${fineText(k)}) translate(-50%, -50%)`;
-  }
-
-  /**
-   * Every drawn line as the template draws it. A line that stands still (straight, or on a route that is not moving) is built once and handed back
-   * as the same view while the drawn line, the focus and its route are the same: the frame loop runs this each frame while any line moves, and a
-   * frame must cost what moves, not the whole plane (the 120-type model has 300 lines).
-   */
-  private viewLines(): LineView[] {
+  private buildLines(): LineDraw[] {
     const { boxes, lines } = this.drawn(), byId = new Map(boxes.map((b) => [b.node.id, b]));
-    const f = this.focus(), frames = this.routesOn() && this.stepDrawn() && f ? this.motion.frame(this.lineClock()) : null;
-    return lines.map((l) => {
-      const fr = frames?.get(l.key), A = byId.get(l.a), B = byId.get(l.b), routed = fr && A && B ? fr : null;
-      const route = routed ? routed.route : null, stands = !routed || routed.motion === null, hit = this.viewCache.get(l);
-      if (stands && hit && hit.f === f && hit.route === route) return hit.view;
-      const view = this.lineView(l, f, routed, A, B);
-      if (stands) this.viewCache.set(l, { f, route, view });
-      return view;
+    const f = this.focus(), clock = this.lineClock(), cam = this.cam(), size = this.size();
+    const frames = this.routesOn() && this.stepDrawn() && f ? this.motion.frame(clock) : null;
+    const fade = this.fade(), k = fade ? Math.min(1, Math.max(0, (clock - fade.t0) / CROSSFADE_MS)) : 1;
+    return lines.map((l): LineDraw => {
+      const op = f && !f.core.has(l.a) && !f.core.has(l.b) ? l.op * OTHER_LINE_SHARE : l.op;
+      const fr = frames?.get(l.key), A = byId.get(l.a), B = byId.get(l.b);
+      if (fr && A && B) {
+        const r = drawRoute(fr.route, A, B, cam, size);
+        const hiddenRoute = { line: l, hidden: true, op, pts: null, route: fr.route, x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, mx: l.mx, my: l.my, z1: l.z1, z2: l.z2, screen: null, motion: null, delay: 0, k: 1, from: null, count: null, electron: null } as const;
+        if (!r) return hiddenRoute;
+        const n = r.screen.length, mid = routeMiddle(r);
+        const was = fade && k < 1 ? fade.from.get(l.key) : undefined;
+        const crossing = !!was && was !== fr.route;
+        const old = crossing ? drawRoute(was, A, B, cam, size) : null;
+        const shot = fr.share !== null;
+        const pts = shot ? revealed(r.pts, fr.share!, fr.fromEnd) : r.pts;
+        const flying = fr.electron && shot && fr.share! > 0 && fr.share! < 1;
+        return {
+          line: l, hidden: pts.length < 2, op, pts, route: fr.route,
+          x1: r.screen[0]![0], y1: r.screen[0]![1], x2: r.screen[n - 1]![0], y2: r.screen[n - 1]![1], mx: mid.x, my: mid.y, z1: r.z[0]!, z2: r.z[n - 1]!,
+          screen: r.screen, motion: crossing || (fade && k < 1 && !was) ? 'crossfade' : fr.motion, delay: fr.delay,
+          k: crossing || (fade && k < 1 && !was) ? k : 1, from: old ? old.pts : null,
+          count: fr.motion === 'shoot' ? null : { p: mid.p, z: mid.z }, electron: flying ? tipOf(r.pts, fr.share!, fr.fromEnd) : null,
+        };
+      }
+      return {
+        line: l, hidden: l.hidden, op, pts: l.hidden ? null : [l.e1, l.e2], route: null,
+        x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, mx: l.mx, my: l.my, z1: l.z1, z2: l.z2, screen: null, motion: null, delay: 0, k: 1, from: null,
+        count: { p: midpoint(l.e1, l.e2), z: (l.z1 + l.z2) * HALF }, electron: null,
+      };
     });
   }
 
-  /** One drawn line as the template draws it: on its route (`fr`, at its moment of the motion) between its two boxes, or straight. */
-  private lineView(l: DrawnLine, f: Focus | null, fr: LineFrame<Vec3> | null, A: DrawnBox | undefined, B: DrawnBox | undefined): LineView {
-    const cam = this.cam(), size = this.size(), op = f && !f.core.has(l.a) && !f.core.has(l.b) ? l.op * OTHER_LINE_SHARE : l.op, opText = fineText(op);
-    const still = { motion: null, delay: 0, electron: null } as const, f1 = fineText;
-    /** The straight line's own numbers, written. */
-    const ends = (): Pick<LineView, 'x1' | 'y1' | 'x2' | 'y2' | 'mx' | 'my' | 'z1' | 'z2'> => ({ x1: f1(l.x1), y1: f1(l.y1), x2: f1(l.x2), y2: f1(l.y2), mx: f1(l.mx), my: f1(l.my), z1: f1(l.z1), z2: f1(l.z2) });
-    if (fr && A && B) {
-      const r = drawRoute(fr.route, A, B, cam, size);
-      if (!r) return { line: l, hidden: true, ribbon: null, segs: [], ...ends(), route: null, opText, labelTransform: '', ...still };
-      const n = r.screen.length, mid = routeMiddle(r), q = (v: number): number => Number(v.toFixed(ROUTE_DIGITS));
-      const shares = fr.share === null ? null : revealShares(r.pts, fr.share, fr.fromEnd);
-      const flying = fr.electron && fr.share !== null && fr.share > 0 && fr.share < 1;
+  // ---- the report (V8)
+
+  /**
+   * What the scene draws now, for the specs and the bench (V8): each box with its front face's rectangle, drawn opacity, hover band and states;
+   * each drawn line with its drawn width, opacity, colour role, route points (in the volume, so a camera move does not change them), motion and
+   * a point where it is drawn on top; whether the routing is still drawing its first lines, and whether a route is held. Current at each call.
+   */
+  snapshot(): {
+    boxes: { id: string; x: number; y: number; w: number; h: number; opacity: number; border: number; sel: boolean; end: boolean; hit: boolean; hitCurrent: boolean; focused: boolean; hover: boolean; visible: boolean }[];
+    lines: { key: string; a: string; b: string; width: number; opacity: number; colour: 'rest' | 'accent' | 'hover'; hover: boolean; route: boolean; pts: string; motion: string | null; at: [number, number] | null }[];
+    routing: boolean; held: boolean;
+  } {
+    const now = performance.now(), f = this.glFrame;
+    this.buildFrame(now, false);
+    const fade = this.fadeShare(now), pulse = pulseShare(now, this.pulseSince, this.pulseStoppedAt, this.noMotion);
+    const boxes = this.boxRows().map((r) => {
+      const i = this.boxIndex.get(r.b.node.id) ?? -1, rect = i >= 0 ? frontRect(f, i) : { x: 0, y: 0, w: 0, h: 0 };
+      const look = boxLook(r.state, r.op, fade, this.boxLookOut);
       return {
-        line: l, hidden: false, ribbon: null, segs: r.pts.slice(1).map((p, i) => this.ribbon(r.pts[i]!, p, shares?.[i] ?? 1, fr.fromEnd)),
-        x1: f1(r.screen[0]![0]), y1: f1(r.screen[0]![1]), x2: f1(r.screen[n - 1]![0]), y2: f1(r.screen[n - 1]![1]), mx: f1(mid.x), my: f1(mid.y), z1: f1(r.z[0]!), z2: f1(r.z[n - 1]!),
-        route: JSON.stringify(r.screen.map(([x, y]) => [q(x), q(y)])), opText, labelTransform: this.labelAt(mid.p, mid.z),
-        motion: fr.motion, delay: fr.delay, electron: flying ? this.electronAt(tipOf(r.pts, fr.share!, fr.fromEnd)) : null,
+        id: r.b.node.id, ...rect, opacity: look.opacity, border: look.border,
+        sel: !!(r.state & BOX_SEL), end: !!(r.state & BOX_END), hit: !!(r.state & BOX_HIT), hitCurrent: !!(r.state & BOX_HIT_CURRENT),
+        focused: !!(r.state & BOX_FOCUSED), hover: !!(r.state & BOX_HOVER), visible: i >= 0 && look.opacity >= INVISIBLE_OPACITY,
       };
+    });
+    const lineIndex = new Map(f.lineKeys.map((k, i) => [k, i] as const));
+    const lines = this.lineDraws().filter((v) => !v.hidden && v.pts).map((v) => {
+      const state = this.lineState(v.line, now), look = lineLook(state, this.lineWidth, v.op * v.k, pulse, this.lineLookOut);
+      return {
+        key: v.line.key, a: v.line.a, b: v.line.b, width: look.width, opacity: look.opacity, colour: look.colour, hover: !!(state & LINE_HOVER),
+        route: v.route !== null, pts: v.route ? routeText(v.route.pts) : '', motion: v.motion, at: this.onTopAt(lineIndex.get(v.line.key) ?? -1, v.line.key),
+      };
+    });
+    return { boxes, lines, routing: this.routing(), held: this.held !== null };
+  }
+
+  /** A point, at the centre of a device pixel, where line `key` (frame index `i`) is what the pick answers; null where it is drawn nowhere on top. */
+  private onTopAt(i: number, key: string): [number, number] | null {
+    if (i < 0) return null;
+    const s = this.glFrame.segments, ratio = this.ratio();
+    for (let j = 0; j < s.count; j++) {
+      if (s.owner[j] !== i) continue;
+      const e = s.ends, o = j * 6;
+      for (const t of [HALF, 0.25, 0.75, 0.1, 0.9]) {
+        const x = (Math.floor((e[o]! + (e[o + 3]! - e[o]!) * t) * ratio) + HALF) / ratio, y = (Math.floor((e[o + 1]! + (e[o + 4]! - e[o + 1]!) * t) * ratio) + HALF) / ratio;
+        const hit = this.pick.at(this.glFrame, x, y, ratio);
+        if (hit?.kind === 'line' && hit.key === key) return [x, y];
+      }
     }
-    return {
-      line: l, hidden: l.hidden, ribbon: this.ribbon(l.e1, l.e2), segs: [], ...ends(),
-      route: null, opText, labelTransform: this.labelAt(midpoint(l.e1, l.e2), (l.z1 + l.z2) * HALF), ...still,
-    };
+    return null;
   }
 
   private readonly say = pageTranslator();
@@ -913,4 +1341,3 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy {
     return this.labelOf(this.scene().nodes.find((n) => n.id === id) ?? { id });
   }
 }
-
