@@ -57,13 +57,17 @@ const COUNT_PLATE_OPACITY = 0.8;
 
 // ---- colours
 
-interface Colours { accent: Colour4; hover: Colour4; lit: Colour4; warning: Colour4; text: Colour4; muted: Colour4; bg: Colour4; kinds: Colour4[] }
+interface Colours { accent: Colour4; lit: Colour4; warning: Colour4; text: Colour4; muted: Colour4; bg: Colour4; kinds: Colour4[] }
 
 /** The kinds that have a token, by their index in `RECORD_KINDS` (the box's and the line's `kind`; the entity has none). */
 const FACT_KIND = RECORD_KINDS.indexOf('fact'), CHRONO_KIND = RECORD_KINDS.indexOf('chrono'), FILE_KIND = RECORD_KINDS.indexOf('file');
-/** The theme tokens by role; the system colour each takes under forced colours or when the page does not resolve it is kind-palette.ts's `systemColourOf`. */
+/**
+ * The theme tokens by role; the system colour each takes under forced colours or when the page does not resolve it is kind-palette.ts's `systemColourOf`.
+ * Every hover mark (a hovered box, a joined box, a hovered line, a line's end box) is the `lit` role: the scene has no colour of its own for `--graph-edge-hover`,
+ * which the Graph page and the phone view read.
+ */
 const ROLES: readonly (readonly [role: string, token: string])[] = [
-  ['accent', '--accent'], ['hover', '--graph-edge-hover'], ['lit', LIT_LINE_TOKEN], ['warning', '--warning'], ['text', '--text-secondary'], ['muted', '--text-muted'],
+  ['accent', '--accent'], ['lit', LIT_LINE_TOKEN], ['warning', '--warning'], ['text', '--text-secondary'], ['muted', '--text-muted'],
   ['bg', '--bg-primary'], ['facts', KIND_TOKEN_NAME[FACT_KIND]!], ['chrono', KIND_TOKEN_NAME[CHRONO_KIND]!], ['files', KIND_TOKEN_NAME[FILE_KIND]!],
 ];
 /** What a colour is when neither the token nor the system colour resolves (a page with no styles): light text on a dark ground. */
@@ -82,8 +86,8 @@ function readColours(forced: boolean): Colours {
     if (c) return [c.r, c.g, c.b, c.a];
     return role[0] === 'bg' ? UNRESOLVED_GROUND : UNRESOLVED_TEXT;
   };
-  const [accent, hover, lit, warning, text, muted, bg, facts, chrono, files] = ROLES.map(of) as Colour4[];
-  return { accent: accent!, hover: hover!, lit: lit!, warning: warning!, text: text!, muted: muted!, bg: bg!, kinds: [text!, facts!, chrono!, files!] };
+  const [accent, lit, warning, text, muted, bg, facts, chrono, files] = ROLES.map(of) as Colour4[];
+  return { accent: accent!, lit: lit!, warning: warning!, text: text!, muted: muted!, bg: bg!, kinds: [text!, facts!, chrono!, files!] };
 }
 
 // ---- the painter
@@ -233,7 +237,7 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
     return digits;
   };
 
-  const colourOf = (role: LineLook['colour'], kind: number, c: Colours): Colour4 => (role === 'hover' ? c.hover : role === 'lit' ? c.lit : role === 'accent' ? c.accent : c.kinds[kind] ?? c.text);
+  const colourOf = (role: LineLook['colour'], kind: number, c: Colours): Colour4 => (role === 'hover' || role === 'lit' ? c.lit : role === 'accent' ? c.accent : c.kinds[kind] ?? c.text);
   const digitCount = (v: number): number => { let n = 1, p = 10; while (n < MAX_DIGITS && v >= p) { n++; p *= 10; } return n; };
 
   /** Point `i` of `from` (x, y, depth) written to `d` at `o`. */
@@ -276,7 +280,7 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
           putQuad(q.corners, cornersAt, null, q.fill, fillAt, null, 0, r, 0, 0, QUAD_PLANE, w, h, shown, false, q.uv, uvAt, 0, q.page[i]!, q.solid[i]!);
         } else if (part === FACE_FRONT) {
           const sel = (state & BOX_SEL) !== 0, end = (state & BOX_END) !== 0, kind = (state & BOX_KIND) !== 0, amber = (state & BOX_UNDECLARED) !== 0;
-          const border = sel ? c.accent : end ? c.hover : amber ? c.warning : kind ? kindColour : null;
+          const border = sel ? c.accent : end ? c.lit : amber ? c.warning : kind ? kindColour : null;
           const alpha = sel || end || kind ? 1 : DASHED_AMBER_OPACITY;
           const px = sel ? SEL_BORDER_PX : end ? END_BORDER_PX : border ? DASHED_BORDER_PX : 0;
           putQuad(q.corners, cornersAt, null, q.fill, fillAt, border, alpha, r, px, kind ? 0 : f.sheen, QUAD_FRONT, w, h, shown, !sel && !end && border !== null, null, 0, 0, 0, q.solid[i]!);
@@ -287,10 +291,10 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
         }
       }
       // the state bands, each at its own offset; drawn even round a box faded out, so every marked box shows where it is
-      // a box's hover marks are drawn in the colour of the lines joined to it (the lit token), as the mockup draws borders and lit lines in one hue (D5-6)
+      // every hover mark (the box's, the joined boxes', a line end's) is drawn in the lit token, as the mockup draws borders and lines in one hue (D5-6)
       if (state & BOX_HOVER) band(f, b, c.lit, BOX_BANDS.hover.offset, BOX_BANDS.hover.width, false);
       else if (state & BOX_JOINED) band(f, b, c.lit, BOX_BANDS.joined.offset, BOX_BANDS.joined.width, false);
-      if (state & BOX_END) band(f, b, c.hover, BOX_BANDS.end.offset, BOX_BANDS.end.width, false);
+      if (state & BOX_END) band(f, b, c.lit, BOX_BANDS.end.offset, BOX_BANDS.end.width, false);
       if (state & BOX_HIT_CURRENT) band(f, b, c.warning, BOX_BANDS.hitCurrent.offset, BOX_BANDS.hitCurrent.width, false);
       else if (state & BOX_HIT) band(f, b, c.warning, BOX_BANDS.hit.offset, BOX_BANDS.hit.width, true);
       if (state & BOX_FOCUSED) {
