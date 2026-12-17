@@ -82,54 +82,54 @@ describe('V2: where lines cross, the pick answers the line drawn on top', () => 
     let judged = 0;
     // the opening view and two more, so the lines cross in different places and at different depths
     for (const cam of [null, { turn: 0, tilt: 0, zoom: 0.8, px: 0, py: 0, fly: 0, fx: 0, fy: 0 }, { turn: 35, tilt: -15, zoom: 0.8, px: 0, py: 0, fly: 0, fx: 0, fy: 0 }, { turn: -50, tilt: 20, zoom: 0.7, px: 0, py: 0, fly: 0, fx: 0, fy: 0 }]) {
-    (fixture.componentInstance as unknown as { userCam: WritableSignal<Camera | null> }).userCam.set(cam);
-    await settle(fixture);
-    const f = frameOf(fixture), seg = f.segments, canvas = canvasOf(el)!;
-    // the crossings of the frame's segments, each snapped to the centre of its pixel, and kept where no box face is
-    const faces = f.boxes, rects = Array.from({ length: faces.count }, (_, b) => {
-      const c = faces.front, o = b * 12, xs = [c[o]!, c[o + 3]!, c[o + 6]!, c[o + 9]!], ys = [c[o + 1]!, c[o + 4]!, c[o + 7]!, c[o + 10]!];
-      return { x0: Math.min(...xs) - 12, x1: Math.max(...xs) + 12, y0: Math.min(...ys) - 12, y1: Math.max(...ys) + 12 };
-    });
-    const points: { x: number; y: number }[] = [];
-    for (let i = 0; i < seg.count; i++) {
-      for (let j = i + 1; j < seg.count; j++) {
-        if (seg.owner[i] === seg.owner[j]) continue;
-        const e = seg.ends, p = i * 6, q = j * 6;
-        const rx = e[p + 3]! - e[p]!, ry = e[p + 4]! - e[p + 1]!, sx = e[q + 3]! - e[q]!, sy = e[q + 4]! - e[q + 1]!, den = rx * sy - ry * sx;
-        if (Math.abs(den) < 1e-6) continue;
-        const t = ((e[q]! - e[p]!) * sy - (e[q + 1]! - e[p + 1]!) * sx) / den, u = ((e[q]! - e[p]!) * ry - (e[q + 1]! - e[p + 1]!) * rx) / den;
-        if (t < 0.05 || t > 0.95 || u < 0.05 || u > 0.95) continue;
-        const x = Math.floor(e[p]! + t * rx) + 0.5, y = Math.floor(e[p + 1]! + t * ry) + 0.5;
-        if (rects.some((r) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1)) continue;
-        if (x < 1 || y < 1 || x > VIEW_W - 1 || y > VIEW_H - 1) continue;
-        if (!points.some((o) => Math.hypot(o.x - x, o.y - y) < 6)) points.push({ x, y });
-      }
-    }
-    // the painter's own order, read from what it drew: the last piece of a line whose band holds the point, by its ends in the frame
-    const pieces = drawnPieces(gpu, canvas).filter((p) => !p.casing);
-    const keyOf = (p: Piece): string | undefined => {
+      (fixture.componentInstance as unknown as { userCam: WritableSignal<Camera | null> }).userCam.set(cam);
+      await settle(fixture);
+      const f = frameOf(fixture), seg = f.segments, canvas = canvasOf(el)!;
+      // the crossings of the frame's segments, each snapped to the centre of its pixel, and kept where no box face is
+      const faces = f.boxes, rects = Array.from({ length: faces.count }, (_, b) => {
+        const c = faces.front, o = b * 12, xs = [c[o]!, c[o + 3]!, c[o + 6]!, c[o + 9]!], ys = [c[o + 1]!, c[o + 4]!, c[o + 7]!, c[o + 10]!];
+        return { x0: Math.min(...xs) - 12, x1: Math.max(...xs) + 12, y0: Math.min(...ys) - 12, y1: Math.max(...ys) + 12 };
+      });
+      const points: { x: number; y: number }[] = [];
       for (let i = 0; i < seg.count; i++) {
-        const e = seg.ends, o = i * 6;
-        if (e[o] === p.ax && e[o + 1] === p.ay && e[o + 3] === p.bx && e[o + 4] === p.by) return f.lineKeys[seg.owner[i]!];
+        for (let j = i + 1; j < seg.count; j++) {
+          if (seg.owner[i] === seg.owner[j]) continue;
+          const e = seg.ends, p = i * 6, q = j * 6;
+          const rx = e[p + 3]! - e[p]!, ry = e[p + 4]! - e[p + 1]!, sx = e[q + 3]! - e[q]!, sy = e[q + 4]! - e[q + 1]!, den = rx * sy - ry * sx;
+          if (Math.abs(den) < 1e-6) continue;
+          const t = ((e[q]! - e[p]!) * sy - (e[q + 1]! - e[p + 1]!) * sx) / den, u = ((e[q]! - e[p]!) * ry - (e[q + 1]! - e[p + 1]!) * rx) / den;
+          if (t < 0.05 || t > 0.95 || u < 0.05 || u > 0.95) continue;
+          const x = Math.floor(e[p]! + t * rx) + 0.5, y = Math.floor(e[p + 1]! + t * ry) + 0.5;
+          if (rects.some((r) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1)) continue;
+          if (x < 1 || y < 1 || x > VIEW_W - 1 || y > VIEW_H - 1) continue;
+          if (!points.some((o) => Math.hypot(o.x - x, o.y - y) < 6)) points.push({ x, y });
+        }
       }
-      return undefined;
-    };
-    // a point on the faint edge of a line's band (where the pick reaches half a pixel further than the line has colour) is not judged
-    const topAt = (x: number, y: number): string | undefined => {
-      if (pieces.some((p) => { const d = distanceTo(p, x, y); return d >= p.band / 2 - 0.1 && d < p.band / 2 + 0.6; })) return undefined;
-      for (let k = pieces.length - 1; k >= 0; k--) if (distanceTo(pieces[k]!, x, y) < pieces[k]!.band / 2) return keyOf(pieces[k]!);
-      return undefined;
-    };
-    const wanted = points.map((p) => ({ ...p, key: topAt(p.x, p.y) })).filter((p) => p.key !== undefined);
-    for (const p of wanted) {
-      pointerTo(el, p.x, p.y);
-      await settle(fixture);
-      const hovered = snap(fixture)!.lines.filter((l) => l.hover).map((l) => l.key);
-      if (hovered.length !== 1 || hovered[0] !== p.key) wrong.push(`${JSON.stringify(cam)} (${p.x}, ${p.y}) drawn on top: ${p.key}, hovered: ${hovered.join(' ') || 'none'}`);
-      judged++;
-      pointerLeave(el);
-      await settle(fixture);
-    }
+      // the painter's own order, read from what it drew: the last piece of a line whose band holds the point, by its ends in the frame
+      const pieces = drawnPieces(gpu, canvas).filter((p) => !p.casing);
+      const keyOf = (p: Piece): string | undefined => {
+        for (let i = 0; i < seg.count; i++) {
+          const e = seg.ends, o = i * 6;
+          if (e[o] === p.ax && e[o + 1] === p.ay && e[o + 3] === p.bx && e[o + 4] === p.by) return f.lineKeys[seg.owner[i]!];
+        }
+        return undefined;
+      };
+      // a point on the faint edge of a line's band (where the pick reaches half a pixel further than the line has colour) is not judged
+      const topAt = (x: number, y: number): string | undefined => {
+        if (pieces.some((p) => { const d = distanceTo(p, x, y); return d >= p.band / 2 - 0.1 && d < p.band / 2 + 0.6; })) return undefined;
+        for (let k = pieces.length - 1; k >= 0; k--) if (distanceTo(pieces[k]!, x, y) < pieces[k]!.band / 2) return keyOf(pieces[k]!);
+        return undefined;
+      };
+      const wanted = points.map((p) => ({ ...p, key: topAt(p.x, p.y) })).filter((p) => p.key !== undefined);
+      for (const p of wanted) {
+        pointerTo(el, p.x, p.y);
+        await settle(fixture);
+        const hovered = snap(fixture)!.lines.filter((l) => l.hover).map((l) => l.key);
+        if (hovered.length !== 1 || hovered[0] !== p.key) wrong.push(`${JSON.stringify(cam)} (${p.x}, ${p.y}) drawn on top: ${p.key}, hovered: ${hovered.join(' ') || 'none'}`);
+        judged++;
+        pointerLeave(el);
+        await settle(fixture);
+      }
     }
     expect(judged, 'premise: the painter drew a line at fewer than four crossings clear of the boxes').toBeGreaterThan(3);
     expect(wrong, 'the pick answered a line the painter draws under another').toEqual([]);

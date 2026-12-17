@@ -13,6 +13,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as bench from '../data-model-3d-bench.mjs';
 import { MOTION_REFUSAL, pickOnTop, picksHold, pencilsHold, requireReducedMotion, typeBoxesHold } from '../data-model-3d-bench.mjs';
 import { Unmeasured, reuseOf } from '../_shared/bench-browser.mjs';
@@ -217,5 +218,90 @@ describe('the data model bench canvas rows can fail', () => {
     assert.throws(() => px.nameBoxGroups(hook, [fronts[0], fronts[0]]), Unmeasured, 'one hook box named two drawn boxes');
     assert.throws(() => px.nameBoxGroups(hook, [...fronts, { cx: 900, cy: 900, w: 100, h: 50 }]), Unmeasured, 'a drawn box no hook box stands for was named anyway');
     assert.deepEqual(px.nameBoxGroups(hook, fronts.slice(1)), ['B'], 'a hook box the GPU did not draw was not passed over');
+  });
+});
+
+/**
+ * Drive 2 of Q-1118 (f4212f1fd, Edge on the host GPU): rows that cried wolf, and rows that read a hook the scene does not write while it moves. A row
+ * that fails for a defect of the bench hides the rows that are real (line ends at 2.26 px against a 2 px rule), so each case below is the trigger that
+ * made a row measure the wrong thing.
+ */
+describe('the data model bench rows measure what they name (Q-1118, drive 2)', () => {
+  const piece = (draw, ax, ay, bx, by) => ({ draw, ax, ay, bx, by });
+
+  it('D2-2: the colour row reads a pixel the line fully covers, never the anti-aliased fringe of its 1.6 px width', () => {
+    // a lit line on the ground #0d1117: the centre pixel of the line is the line's colour, its neighbours blend with the ground
+    const ground = [13, 17, 23], line = [240, 246, 252], fringe = [72, 78, 87], edge = [31, 36, 44];
+    assert.equal(typeof px.fullCoverPixel, 'function', 'the pixel rules export no fullCoverPixel');
+    assert.deepEqual(px.fullCoverPixel([fringe, edge, line, fringe], ground), line, 'a fringe pixel was taken for the line');
+    assert.equal(px.litContrastHolds([px.contrastRatio(fringe, ground)]), false, 'premise: the fringe is under 3:1 against the ground');
+    assert.equal(px.litContrastHolds([px.contrastRatio(px.fullCoverPixel([fringe, edge, line], ground), ground)]), true, 'the covered pixel is over 3:1 against the ground');
+    assert.equal(px.fullCoverPixel([], ground), null, 'no pixel read answered a colour');
+    assert.equal(px.fullCoverPixel([line], null), null, 'no ring read answered a colour');
+  });
+
+  it('D2-2: a pixel is chosen by its contrast against the ground, so a line darker than its ground is read as well as a lighter one', () => {
+    const ground = [240, 246, 252], dark = [20, 30, 40], fringe = [180, 190, 200];
+    assert.deepEqual(px.fullCoverPixel([fringe, dark, fringe], ground), dark);
+  });
+
+  it('D2-3: a short line lying on the path of a longer one is not named the longer one (one hook line took the pieces of two)', () => {
+    // sus.json: Check-Item-12|Jev-Decision-5 was given two pieces by the bench and has one. A piece whose ends lie on another line's path is
+    // that line's only if it spans the line, end to end.
+    const hook = [{ key: 'W', pts: [[40, 0], [60, 0]] }, { key: 'L', pts: [[0, 0], [100, 0]] }];
+    assert.deepEqual(px.nameLineRuns([piece(1, 40, 0, 60, 0), piece(2, 100, 0, 0, 0)], hook), ['W', 'L'], 'the short line\'s piece was named the long line');
+    assert.deepEqual(px.nameLineRuns([piece(1, 0, 0, 100, 0), piece(2, 60, 0, 40, 0)], [...hook].reverse()), ['L', 'W'], 'the order of the hook\'s lines changed the naming');
+  });
+
+  it('D2-3: two runs that both span one hook line are a measurement not taken for that line, never one line with two runs', () => {
+    // X|Z is drawn once; X|Y then Y|Z meet end to end on its path and read as one run from X to Z
+    const hook = [{ key: 'X|Z', pts: [[0, 0], [100, 0]] }];
+    const names = px.nameLineRuns([piece(1, 0, 0, 100, 0), piece(2, 0, 0, 50, 0), piece(2, 50, 0, 100, 0)], hook);
+    assert.ok(names.filter((n) => n === 'X|Z').length <= 1, `two runs were named X|Z: ${names.join(', ')}`);
+    assert.deepEqual(names.slice(1), [null, null], 'a run of two other lines was named the line it lies on');
+  });
+
+  it('D2-3: a run is still named the line it follows, and a run no line spans stays unnamed', () => {
+    const hook = [{ key: 'A|B', pts: [[0, 0], [50, 0], [50, 40]] }];
+    assert.deepEqual(px.nameLineRuns([piece(1, 0.3, 0, 50, 0.4), piece(1, 50, 0.4, 50.2, 40)], hook), ['A|B', 'A|B'], 'a routed line\'s two pieces were not named');
+    assert.deepEqual(px.nameLineRuns([piece(1, 300, 300, 340, 300)], hook), [null], 'a run on no line was named');
+  });
+
+  it('D2-5: the motion rows read the counts the scene writes while it moves: a missing count, or no box moving, fails', () => {
+    assert.equal(typeof px.boxesMovingHold, 'function', 'the pixel rules export no boxesMovingHold');
+    assert.equal(px.boxesMovingHold(null), false, 'no counts read held');
+    assert.equal(px.boxesMovingHold({ moving: 0, undrawn: 0, shown: 30 }), false, 'no box moving held');
+    assert.equal(px.boxesMovingHold({ moving: 12, undrawn: 0, shown: 30 }), true);
+    assert.equal(px.flyingThroughHold(null), false, 'no counts read held');
+    assert.equal(px.flyingThroughHold({ moving: 0, undrawn: 0, shown: 30 }), false, 'no box behind the camera held');
+    assert.equal(px.flyingThroughHold({ moving: 0, undrawn: 30, shown: 0 }), false, 'every box behind the camera held');
+    assert.equal(px.flyingThroughHold({ moving: 0, undrawn: 4, shown: 26 }), true);
+  });
+
+  it('D2-5: the counts are read from the hook\'s one counts item, and are null where the hook has none or it lacks a count', () => {
+    assert.equal(typeof px.motionCountsOf, 'function', 'the pixel rules export no motionCountsOf');
+    assert.deepEqual(px.motionCountsOf({ moving: '12', undrawn: '3', shown: '27' }), { moving: 12, undrawn: 3, shown: 27 });
+    assert.equal(px.motionCountsOf(null), null, 'a hook with no counts item read as counts');
+    assert.equal(px.motionCountsOf({ moving: '1' }), null, 'a counts item missing an attribute read as counts');
+  });
+
+  it('D2-6: routing is timed only on a page that renders no hook (the hook\'s upkeep is the bench\'s, not the reader\'s)', () => {
+    assert.equal(typeof bench.requireHookOff, 'function', 'the bench exports no requireHookOff');
+    assert.throws(() => bench.requireHookOff(true), (e) => e instanceof Unmeasured && e.message === bench.HOOK_REFUSAL, 'a page with the hook rendered was let through to time routing');
+    assert.throws(() => bench.requireHookOff(undefined), Unmeasured, 'a page that answered nothing was let through');
+    assert.doesNotThrow(() => bench.requireHookOff(false));
+  });
+
+  it('D2-6: the routing rows refuse a page that renders the hook, and the pick is made on the page opened with it off', () => {
+    const src = readFileSync(new URL('../data-model-3d-bench.mjs', import.meta.url), 'utf8');
+    const body = /async function routeStepTimes\([\s\S]*?\r?\n}\r?\n/.exec(src)?.[0] ?? '';
+    assert.match(body, /requireHookOff\(/, 'routeStepTimes does not refuse a page that renders the hook');
+    assert.match(body, /openTabWithoutHook\(page, space\)/, 'routeStepTimes does not open the tab with the hook off before it times the pick');
+  });
+
+  it('D2-6: the routing rows are not loosened: a 2.2 s first frame and a 2.2 s gap still fail them', () => {
+    const r = bench.routingRowsHold({ press: 100, progress: [160, 190, 2400], frames: [16, 16, 2218] });
+    assert.equal(r.frameHolds, false, 'a 2218 ms frame held');
+    assert.equal(r.progressHolds, false, 'a 2210 ms gap held');
   });
 });

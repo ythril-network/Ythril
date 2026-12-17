@@ -13,6 +13,7 @@ import type { ErModel } from '../../core/er-model.types';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { DataModelTabComponent } from './data-model-tab.component';
 import { Scene3dComponent } from './data-model/scene-3d.component';
+import { SCENE_MIN_HEIGHT } from './data-model/scene-3d.styles';
 import { yflowsErModel } from './data-model/er-model.fixture';
 import { BOX_W, FIT_MARGIN, HEAD_H, OPEN_ZOOM_MAX } from './data-model/look-defaults';
 import { HALF } from './data-model/vec3';
@@ -187,6 +188,21 @@ describe('the Data model tab fills the window (C2)', () => {
       expectFramed(el, w, h - TAB_TOP - BELOW - BAR_H);
     });
   }
+
+  it('D2-1: at 1100x700 with the tab starting where the bench page has it (382 px) the tab ends at the window\'s bottom, so the page does not scroll', () => {
+    // drive 2 (f4212f1fd): about 290 px were free, and the tab took the 320 px floor, so `main` overflowed by 30 px
+    windowOf(...NARROW);
+    place.top = 382;
+    const el = mount().nativeElement as HTMLElement;
+    expect(parseFloat(el.style.height), 'the tab is taller than the room under it').toBe(NARROW[1] - 382 - BELOW);
+    expect(document.documentElement.scrollHeight, 'the page scrolls').toBeLessThanOrEqual(NARROW[1]);
+  });
+
+  it('D2-1: the least height of the tab is what its content needs (the bar and the scene\'s own minimum), never more: a floor above it is a page that scrolls for nothing', () => {
+    windowOf(1100, 400);
+    const el = mount().nativeElement as HTMLElement;
+    expect(parseFloat(el.style.height), 'a window too short for the scene gave a tab of another height than its content\'s least').toBe(BAR_H + SCENE_MIN_HEIGHT);
+  });
 
   it('refits on resize: a smaller window gives a shorter tab and the boxes framed again', () => {
     windowOf(...WIDE);
