@@ -156,30 +156,42 @@ export function focusPlane(input: FocusInput): FocusPlan {
     return out.map((col) => col.sort((a, b) => a.y - b.y));
   };
   interface Placed { e: Entry; x: number; y: number }
+  // The split of a side into columns depends on the column count alone, never on the zoom: it is made once per count, not once per zoom the
+  // bisection tries (D4-3: each layout is built about 20 times, and a pick waited on every sort).
+  interface Column { side: number; index: number; list: Entry[]; tallest: number }
+  const splits = new Map<number, Column[]>();
+  const columnsOf = (c: number): Column[] => {
+    let out = splits.get(c);
+    if (!out) {
+      out = sides.flatMap((side, si) => colsOf(side, c).map((list, index) => ({ side: si, index, list, tallest: Math.max(...list.map((e) => e.h)) })));
+      splits.set(c, out);
+    }
+    return out;
+  };
+  const hd = L.depth / 2;
   const build = (c: number, zoom: number) => {
     const cs = compOf(zoom, ss), cn = compOf(zoom, sp), BW = BOX_W * cn, g = L.focusGap, pad = (L.depth * 600) / Math.max(D - zp, 200);
     const pg = Math.max(g + pad, 100); // a pair: the gap between its two boxes, room for the line and its count
     const innerX = isPair ? BW + pg / 2 + BW / 2 + g + pad : (BOX_W / 2) * cn + ((BOX_W / 2) * cs * ss) / sp + g + pad;
     const out: Placed[] = [];
     pairBoxes.forEach((e, i) => out.push({ e, x: (i ? 1 : -1) * (BW * HALF + pg * HALF), y: 0 }));
-    sides.forEach((side, si) => {
-      colsOf(side, c).forEach((col, ci) => {
-        const x = ci === 0 ? innerX : innerX + ci * (BW + g + pad);
-        const hmax = Math.max(...col.map((e) => e.h)) * cn, pitch = hmax + g + pad;
-        col.forEach((e, i) => out.push({ e, x: si === 0 ? -x : x, y: (i - (col.length - 1) * HALF) * pitch }));
-      });
-    });
-    // the zoom at which this layout fits: the 8 corners of the selected box and of every plane box, in perspective, against the view less the margin
+    for (const { side, index, list, tallest } of columnsOf(c)) {
+      const x = index === 0 ? innerX : innerX + index * (BW + g + pad), pitch = tallest * cn + g + pad;
+      list.forEach((e, i) => out.push({ e, x: side === 0 ? -x : x, y: (i - (list.length - 1) * HALF) * pitch }));
+    }
+    // The zoom at which this layout fits: the 8 corners of the selected box and of every plane box, in perspective, against the view less the margin.
+    // A box's corners lie at two depths, front and back, and every plane box shares them: their perspective scales are taken once per layout, and
+    // a box is its two x and two y extents scaled by them (the same 8 corners as before, without an array or a perspective per corner).
     let ex = 0, ey0 = 0, ey1 = 0;
-    const hd = L.depth / 2;
-    const corners = (cx: number, cy: number, cz: number, hw: number, hh: number, k: number) => {
-      for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
-        const qz = cz + sz * hd * k, s = persp(qz), x = (cx + sx * hw * k) * s, y = (cy + sy * hh * k) * s;
-        ex = Math.max(ex, Math.abs(x)); ey0 = Math.min(ey0, y); ey1 = Math.max(ey1, y);
-      }
+    const corners = (cx: number, cy: number, hw: number, hh: number, k: number, near: number, far: number) => {
+      const xl = Math.abs(cx - hw * k), xr = Math.abs(cx + hw * k), yl = cy - hh * k, yh = cy + hh * k;
+      ex = Math.max(ex, xl * near, xr * near, xl * far, xr * far);
+      ey0 = Math.min(ey0, yl * near, yh * near, yl * far, yh * far);
+      ey1 = Math.max(ey1, yl * near, yh * near, yl * far, yh * far);
     };
-    if (!isPair) corners(vs[AXIS_X], vs[AXIS_Y], vs[AXIS_Z], BOX_W * HALF, selH * HALF, cs);
-    for (const o of out) corners(vs[0] + o.x, vs[1] + o.y, zp, BOX_W * HALF, o.e.h * HALF, cn);
+    if (!isPair) corners(vs[AXIS_X], vs[AXIS_Y], BOX_W * HALF, selH * HALF, cs, persp(vs[AXIS_Z] - hd * cs), persp(vs[AXIS_Z] + hd * cs));
+    const near = persp(zp - hd * cn), far = persp(zp + hd * cn);
+    for (const o of out) corners(vs[0] + o.x, vs[1] + o.y, BOX_W * HALF, o.e.h * HALF, cn, near, far);
     const mx = (L.focusMargin / 100) * VW, my = (L.focusMargin / 100) * VH;
     const zf = Math.min((VW / 2 - mx - 1) / ex, ey0 < 0 ? (VH / 2 - my - 1) / -ey0 : Infinity, ey1 > 0 ? (VH / 2 - my - 1) / ey1 : Infinity);
     return { out, zoom: zf, cn, cs };
