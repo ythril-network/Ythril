@@ -493,13 +493,15 @@ const checkRow = (measure, value, expected, holds) => rows.push({ measure, value
 const reportRow = (measure, value) => rows.push({ measure, value, expected: 'none yet', unit: '', verdict: 'reported' });
 
 /**
- * The frame as the GPU drew it (pixels.mjs `installGlRecorder`): the pointer is moved off the canvas first so nothing is hovered, the last
- * frame's id passes are taken, and each drawn item is named: a box group (its quads, read far to near) by the hook's box it lines up with, a
- * line's pieces by the hook line whose screen path holds them. Answers the hook, the drawn fronts by box, the line pieces by line, and
+ * The frame as the GPU drew it (pixels.mjs `installGlRecorder`): the pointer is moved off the canvas first so nothing is hovered (`atRest`; with
+ * `atRest: false` it stays where it is, for a row that reads a frame the pointer's hover has changed: the lines a hovered box joins are lit, drawn
+ * last, and are other draws than at rest), the last frame's id passes are taken, and each drawn item is named: a box group (its quads, read far
+ * to near) by the hook's box it lines up with, a line's pieces by the hook line whose screen path holds them. Answers the hook, the drawn fronts by box, the line pieces by line, and
  * `nameOf(key)` for an id pass key.
  */
-async function drawnFrame(page) {
-  await page.mouse.move(1, 1); await wait(250); await frames(page);
+async function drawnFrame(page, { atRest = true } = {}) {
+  if (atRest) { await page.mouse.move(1, 1); await wait(250); }
+  await frames(page);
   const h = await hookOf(page);
   let cap;
   try { cap = await page.evaluate(() => window.__dmGl.capture()); } catch (e) { throw new Unmeasured(`the id pass could not be taken: ${e.message}`); }
@@ -678,10 +680,13 @@ async function hoverPoints(page, label) {
   const tally = { cross: { right: 0, wrong: 0, why: [] }, single: { right: 0, wrong: 0, why: [] } };
   for (const p of pts) {
     await page.mouse.move(f.h.canvas.left + p.x, f.h.canvas.top + p.y); await frames(page);
+    // the pointer resting on a box lights its joined lines (drawn last, another draw than at rest): the hook names what is drawn now, so the id pass
+    // and the names of its draws are taken again on this frame, never read from the rest frame's (D9-3)
+    const g = await drawnFrame(page, { atRest: false });
     const raw = await page.evaluate(([x, y]) => window.__dmGl.at(x, y), [p.x, p.y]);
-    const top = f.nameOf(raw.top), tie = f.nameOf(raw.tie);
+    const top = g.nameOf(raw.top), tie = g.nameOf(raw.tie);
     if (top?.startsWith('unnamed')) continue;
-    const j = hoverJudge({ top, ties: tie ? [tie] : [], hovered: hoveredOf(await hookOf(page)) });
+    const j = hoverJudge({ top, ties: tie ? [tie] : [], hovered: hoveredOf(g.h) });
     const t = p.kind === 'boxOverLine' || p.kind === 'lineOverBox' ? tally.cross : tally.single;
     if (j.ok) t.right++; else { t.wrong++; if (t.why.length < 3) t.why.push(`${p.kind} at ${p.x.toFixed(1)},${p.y.toFixed(1)}: ${j.why}`); }
   }

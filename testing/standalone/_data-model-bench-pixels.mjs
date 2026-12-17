@@ -123,6 +123,8 @@ export function focusProbes() {
 
 /** The pixels read for one casing strip (see focusProbes), and the steps the strip's share of a pixel is searched in (a hundredth of a pixel). */
 const CASING_READ_PX = 4, CASING_PHASE_STEPS = 100;
+/** Fits within this squared 8-bit error of the best fit are the same fit: the pixels are rounded, so a casing equal to the ground fits as well as the ring blend (D9-2). */
+const CASING_FIT_SLACK = 16;
 
 /**
  * The colour of a casing strip one device px wide, from the pixels across it (R5-F2). The pixel grid falls anywhere on the strip, so two adjacent pixels
@@ -131,23 +133,33 @@ const CASING_READ_PX = 4, CASING_PHASE_STEPS = 100;
  * `after` the pure colours each side of it. The phase and the casing's colour are solved from the pair that fits best, the pixel left over counted as
  * the pure colour it must then be. A casing not drawn reads as the colour it lies on, so the ring against it fails, never as a casing. Null where a
  * pixel was not read.
+ * `ground` is the pure pixel of `before` and `after` that lies beyond the casing. A casing equal to the ground leaves the pixel before it pure, so "the casing
+ * is the ground and the strip's share is f" and "the casing is the next pixel and f is 0" fit alike (D9-2: yflows' right side, where the ring blend beside the
+ * casing was read as the casing, 1.12:1). Of the fits as good as the best, the one nearest the ground is the casing: a casing that differs from the ground
+ * has no fit as good as that, and one not drawn reads as the ground.
  */
-export function casingColour(before, across, after) {
+export function casingColour(before, across, after, ground) {
   if (!before || !after || across.length !== 3 || !across.every(Boolean)) return null;
   const [a, b, c] = across;
   const diff = (x, y) => x.map((v, k) => v - y[k]), norm = (v) => v.reduce((s, x) => s + x * x, 0), span = diff(after, before);
-  let best = null;
+  const fits = [];
   for (const { p, q, spare, spareIs } of [{ p: a, q: b, spare: c, spareIs: after }, { p: b, q: c, spare: a, spareIs: before }]) {
     const x = diff(p, before), y = diff(q, after);
     for (let step = 0; step <= CASING_PHASE_STEPS; step++) {
       const f = step / CASING_PHASE_STEPS;
       const error = norm(x.map((v, k) => v * (1 - f) - y[k] * f - span[k] * f * (1 - f))) + norm(diff(spare, spareIs));
-      if (best === null || error < best.error) best = { error, f, p, q };
+      fits.push({ error, f, p, q });
     }
   }
-  const { f, p, q } = best;
-  const colour = f >= 0.5 ? p.map((v, k) => before[k] + (v - before[k]) / f) : q.map((v, k) => after[k] + (v - after[k]) / (1 - f));
-  return colour.map((v) => Math.min(255, Math.max(0, v)));
+  const colourOf = ({ f, p, q }) => (f >= 0.5 ? p.map((v, k) => before[k] + (v - before[k]) / f) : q.map((v, k) => after[k] + (v - after[k]) / (1 - f))).map((v) => Math.min(255, Math.max(0, v)));
+  const least = Math.min(...fits.map((fit) => fit.error));
+  let nearest = null;
+  for (const fit of fits) {
+    if (fit.error > least + CASING_FIT_SLACK) continue;
+    const colour = colourOf(fit), away = norm(diff(colour, ground));
+    if (nearest === null || away < nearest.away) nearest = { colour, away };
+  }
+  return nearest.colour;
 }
 
 /**
@@ -165,8 +177,8 @@ export function focusSideRead({ ring, ground, caseIn, caseOut }) {
   // the ring's pure pixel is the one that stands furthest from a pixel of the casing (the other may be the ring mixed with the casing)
   const pureRing = (read) => ring.reduce((best, p) => (Math.max(...read.map((r) => contrastRatio(p, r))) > Math.max(...read.map((r) => contrastRatio(best, r))) ? p : best));
   const readable = (read) => Array.isArray(read) && read.length === CASING_READ_PX && read.every(Boolean);
-  const caseInColour = readable(caseIn) ? casingColour(caseIn[0], caseIn.slice(1), pureRing(caseIn)) : null;
-  const caseOutColour = readable(caseOut) ? casingColour(pureRing(caseOut), caseOut.slice(0, 3), caseOut[3]) : null;
+  const caseInColour = readable(caseIn) ? casingColour(caseIn[0], caseIn.slice(1), pureRing(caseIn), caseIn[0]) : null;
+  const caseOutColour = readable(caseOut) ? casingColour(pureRing(caseOut), caseOut.slice(0, 3), caseOut[3], caseOut[3]) : null;
   const casingRatio = caseInColour && caseOutColour ? Math.min(against(caseInColour), against(caseOutColour)) : null;
   const by = groundRatio !== null && bandHolds([groundRatio]) ? 'ground' : casingRatio !== null && casingRatio >= FOCUS_CASING_CONTRAST ? 'casing' : null;
   return { ground: groundRatio, casing: casingRatio, by };

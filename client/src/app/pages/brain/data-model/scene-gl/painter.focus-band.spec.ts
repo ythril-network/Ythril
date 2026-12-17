@@ -39,12 +39,17 @@ function ringsDrawn(): Ring[] {
   f.box('focused', BOX_FOCUSED, 0, FRONT, 0, 100, 40, 6);
   f.quad(FACE_FRONT, FRONT, 0, 100, 40, 6, 1, [0, 0, 0, 0], null);
   painter.draw(f);
-  const draw = rec.draws.find((d) => d.instances > 0)!, data = rec.contents.get(rec.attributes.get(draw.vao)!.get(QUAD_ATTR.c0)!)!;
-  const out: Ring[] = [];
-  for (let i = 0; i < draw.instances; i++) {
-    const o = i * FLOATS;
-    if (data[o + QI_MODE] !== QUAD_RING) continue;
-    out.push({ offset: data[o + QI_RING]!, width: data[o + QI_BORDER_PX]!, rgb: [data[o + QI_BORDER]! * BYTE, data[o + QI_BORDER + 1]! * BYTE, data[o + QI_BORDER + 2]! * BYTE], alpha: data[o + QI_BORDER_ALPHA]! });
+  // the focus casing and ring are a batch of their own, drawn after the box batch (D9-1): the rings of every quad-program batch, each read once (the depth pass draws the box batch again)
+  const quadProgram = rec.made.get('Program')![0], seen = new Set<object>(), out: Ring[] = [];
+  for (const draw of rec.draws) {
+    if (draw.program !== quadProgram || draw.instances === 0 || seen.has(draw.vao as object)) continue;
+    seen.add(draw.vao as object);
+    const data = rec.contents.get(rec.attributes.get(draw.vao)!.get(QUAD_ATTR.c0)!)!;
+    for (let i = 0; i < draw.instances; i++) {
+      const o = i * FLOATS;
+      if (data[o + QI_MODE] !== QUAD_RING) continue;
+      out.push({ offset: data[o + QI_RING]!, width: data[o + QI_BORDER_PX]!, rgb: [data[o + QI_BORDER]! * BYTE, data[o + QI_BORDER + 1]! * BYTE, data[o + QI_BORDER + 2]! * BYTE], alpha: data[o + QI_BORDER_ALPHA]! });
+    }
   }
   painter.dispose();
   return out;
