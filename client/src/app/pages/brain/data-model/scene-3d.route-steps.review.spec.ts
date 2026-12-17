@@ -27,7 +27,7 @@ describe('a pick draws its lines while they are routed: the first review, F1 to 
     lastCall(held).fail(new Error('the routing failed'));
     await tick(fixture, SETTLE_MS);
     expect(routedKeys(el), 'lines of the old plane are drawn after the new routing failed').toEqual([]);
-    expect(el.querySelector('.route-hair'), 'the hairline stays after the routing failed').toBeNull();
+    expect(fixture.componentInstance.snapshot().routing, 'the scene still says routing (the pulse, Q-1118) after the routing failed').toBe(false);
     expect(el.querySelector('[role="status"].route-status')?.textContent?.trim(), 'the status still says routing after the failure').toBe('');
     expect(reported, 'the failure was not reported').toHaveBeenCalledTimes(1);
   });

@@ -14,8 +14,9 @@ import { getTranslocoModule } from '../../testing/transloco-testing';
 import { DataModelTabComponent } from './data-model-tab.component';
 import { Scene3dComponent } from './data-model/scene-3d.component';
 import { yflowsErModel } from './data-model/er-model.fixture';
-import { FIT_MARGIN, OPEN_ZOOM_MAX } from './data-model/look-defaults';
-import { stubFrames } from './data-model/scene-test-harness';
+import { BOX_W, FIT_MARGIN, HEAD_H, OPEN_ZOOM_MAX } from './data-model/look-defaults';
+import { HALF } from './data-model/vec3';
+import { installSceneGl, stubFrames } from './data-model/scene-test-harness';
 import { VIEW_BAR_MIN_HEIGHT } from '../../shared/view-bar';
 import { kindWordKey } from '../../core/graph-cloud/record-kinds';
 import { kindId } from './data-model/er-scene-model';
@@ -27,6 +28,46 @@ import { BrainStore } from './brain-store.service';
 import { PHONE_QUERY } from './data-model/phone';
 import { heldRouteSteps } from './data-model/route-steps-harness';
 import { ROUTE_STEPS } from './data-model/route-steps-token';
+
+// The scene draws on a WebGL2 canvas (Q-1118): every case gets the fake context and the scene's test hook, which the readers below read.
+beforeEach(() => installSceneGl());
+
+/** The scene's test hook (scene-hook.ts): one item per drawn box and line, and the camera's. */
+const BOX = '.scene-hook [data-box]', LINE = '.scene-hook [data-line]';
+const boxesOf = (el: HTMLElement): HTMLElement[] => [...el.querySelectorAll<HTMLElement>(BOX)];
+const linesOf = (el: HTMLElement): HTMLElement[] => [...el.querySelectorAll<HTMLElement>(LINE)];
+/** A drawn box by its id, read from its dataset: a kind box's id holds a NUL, which a CSS attribute selector turns into another character. */
+const boxOf = (el: HTMLElement, id: string): HTMLElement | undefined => boxesOf(el).find((c) => c.dataset['node'] === id);
+const cameraOf = (el: HTMLElement): HTMLElement => el.querySelector<HTMLElement>('.scene-hook [data-camera]')!;
+/** The whole camera as the scene reports it, to compare two moments. */
+const camText = (el: HTMLElement): string => JSON.stringify({ ...cameraOf(el).dataset });
+/** Where the pick answers a hook item, on its scene's canvas; fails by name when it is drawn nowhere on top. */
+function canvasPoint(item: HTMLElement): { canvas: HTMLElement; x: number; y: number } {
+  const x = item.dataset['atX'], y = item.dataset['atY'];
+  if (x === undefined || y === undefined) throw new Error(`${item.dataset['node'] ?? item.dataset['pair']} is drawn nowhere the pick answers it: ${JSON.stringify({ ...item.dataset })}`);
+  return { canvas: item.closest('app-scene-3d')!.querySelector<HTMLElement>('canvas')!, x: Number(x), y: Number(y) };
+}
+/** A reader's click on `target`: a drawn box or line is clicked on the canvas where the pick answers it, anything else as itself. */
+function press(target: HTMLElement): void {
+  if (target.dataset['box'] === undefined && target.dataset['line'] === undefined) { target.click(); return; }
+  // a box drawn too faint to take the pointer (painter.ts BOX_PICK_OPACITY) is picked the other way a reader picks it: its item in the list
+  if (target.dataset['box'] !== undefined && target.dataset['atX'] === undefined) {
+    const label = target.dataset['label'] ?? '';
+    const item = [...target.ownerDocument.querySelectorAll<HTMLElement>('app-data-model-sr-list li')]
+      .find((li) => (li.textContent ?? '').trim().startsWith(label) && !/^[\w-]/.test((li.textContent ?? '').trim().slice(label.length)));
+    if (!item) throw new Error(`${label} is drawn nowhere the pick answers it, and the list has no item for it`);
+    item.querySelector<HTMLElement>('button')!.click();
+    return;
+  }
+  const { canvas, x, y } = canvasPoint(target);
+  canvas.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, buttons: 1, clientX: x, clientY: y }));
+  canvas.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0, buttons: 0, clientX: x, clientY: y }));
+}
+/** The pointer comes to rest on a drawn box or line. */
+function pointAt(target: HTMLElement): void {
+  const { canvas, x, y } = canvasPoint(target);
+  canvas.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, buttons: 0, clientX: x, clientY: y }));
+}
 
 /** Where the tab starts on the page (the app's header, the Brain's space chips and tab strip), and what the page puts below it, px. */
 const TAB_TOP = 150, BELOW = 16;
@@ -117,7 +158,7 @@ const BAR_H = VIEW_BAR_MIN_HEIGHT;
 
 /** Every drawn box lies inside the scene, with the fit margin on each side (half a pixel of rounding allowed). */
 function expectFramed(el: HTMLElement, w: number, h: number): void {
-  const boxes = [...el.querySelectorAll<HTMLElement>('.world .card')];
+  const boxes = boxesOf(el);
   expect(boxes.length, 'no box is drawn').toBeGreaterThan(0);
   const n = (b: HTMLElement, k: string): number => Number(b.dataset[k]);
   const left = Math.min(...boxes.map((b) => n(b, 'sx') - n(b, 'w') / 2)), right = Math.max(...boxes.map((b) => n(b, 'sx') + n(b, 'w') / 2));
@@ -128,7 +169,7 @@ function expectFramed(el: HTMLElement, w: number, h: number): void {
   expect(bottom, 'a box sticks out at the bottom').toBeLessThanOrEqual(h - FIT_MARGIN + ROUNDING);
   // fills: the boxes span the scene on one axis up to the margins, unless the zoom stopped at its upper bound
   const spanX = (right - left) / (w - 2 * FIT_MARGIN), spanY = (bottom - top) / (h - 2 * FIT_MARGIN);
-  const zoom = Number(el.querySelector<HTMLElement>('.world')!.dataset['zoom']);
+  const zoom = Number(cameraOf(el).dataset['zoom']);
   if (zoom < OPEN_ZOOM_MAX - ZOOM_SLACK) expect(Math.max(spanX, spanY), 'the boxes do not fill the scene').toBeGreaterThan(FILLS);
 }
 
@@ -151,20 +192,20 @@ describe('the Data model tab fills the window (C2)', () => {
     windowOf(...WIDE);
     const fixture = mount();
     const el = fixture.nativeElement as HTMLElement;
-    const before = el.querySelector<HTMLElement>('.world')!.style.transform;
+    const before = camText(el);
     const frames = stubFrames();
     undo.push(frames.undo);
     windowOf(...NARROW);
     window.dispatchEvent(new Event('resize'));
     window.dispatchEvent(new Event('resize'));
     fixture.detectChanges();
-    expect(el.querySelector<HTMLElement>('.world')!.style.transform, 'the scene measured on the resize event, not at the next frame').toBe(before);
+    expect(camText(el), 'the scene measured on the resize event, not at the next frame').toBe(before);
     frames.flush();
     fixture.detectChanges();
     fixture.detectChanges();
     const [w, h] = NARROW;
     expect(parseFloat(el.style.height)).toBe(h - TAB_TOP - BELOW);
-    expect(el.querySelector<HTMLElement>('.world')!.style.transform, 'the camera did not refit').not.toBe(before);
+    expect(camText(el), 'the camera did not refit').not.toBe(before);
     expectFramed(el, w, h - TAB_TOP - BELOW - BAR_H);
   });
 });
@@ -290,14 +331,14 @@ describe('the Data model tab\'s camera buttons (C3)', () => {
     windowOf(...WIDE);
     const fixture = mount();
     const el = fixture.nativeElement as HTMLElement;
-    const opening = el.querySelector<HTMLElement>('.world')!.style.transform;
+    const opening = camText(el);
     moveAway(el);
     fixture.detectChanges();
-    expect(el.querySelector<HTMLElement>('.world')!.style.transform, 'the camera did not move').not.toBe(opening);
+    expect(camText(el), 'the camera did not move').not.toBe(opening);
     expect(button(el, 'dm-reset'), 'the bar has no Reset view').not.toBeNull();
     button(el, 'dm-reset').click();
     fixture.detectChanges();
-    expect(el.querySelector<HTMLElement>('.world')!.style.transform, 'Reset view did not bring back the opening view').toBe(opening);
+    expect(camText(el), 'Reset view did not bring back the opening view').toBe(opening);
   });
 
   it('Zoom to fit frames the drawn boxes with the fit margin from where the camera is turned', () => {
@@ -306,11 +347,11 @@ describe('the Data model tab\'s camera buttons (C3)', () => {
     const el = fixture.nativeElement as HTMLElement;
     moveAway(el);
     fixture.detectChanges();
-    const turned = el.querySelector<HTMLElement>('.world')!.dataset['turn'];
+    const turned = cameraOf(el).dataset['turn'];
     expect(button(el, 'dm-fit'), 'the bar has no Zoom to fit').not.toBeNull();
     button(el, 'dm-fit').click();
     fixture.detectChanges();
-    expect(el.querySelector<HTMLElement>('.world')!.dataset['turn'], 'Zoom to fit turned the camera').toBe(turned);
+    expect(cameraOf(el).dataset['turn'], 'Zoom to fit turned the camera').toBe(turned);
     const [w, h] = WIDE;
     expectFramed(el, w, h - TAB_TOP - BELOW - BAR_H);
   });
@@ -342,7 +383,7 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
     settle();
     return { fixture, el, reads, show: (id) => { fixture.componentRef.setInput('spaceId', id); settle(); } };
   }
-  const typesDrawn = (el: HTMLElement): string[] => [...el.querySelectorAll<HTMLElement>('.world .card')].map((c) => c.dataset['type'] ?? '');
+  const typesDrawn = (el: HTMLElement): string[] => boxesOf(el).map((c) => c.dataset['type'] ?? '');
 
   it('a slow answer for the space left is not shown under the space switched to', () => {
     const { fixture, el, reads, show } = mountReading();
@@ -417,9 +458,8 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
     expect(typesDrawn(el)).toEqual([]);
     expect(el.querySelector('.shelf-chip'), 'the type is not on the shelf').not.toBeNull();
     expect(el.querySelector('.dm-tools'), 'Reset view and Zoom to fit are offered with nothing drawn').toBeNull();
-    const world = el.querySelector<HTMLElement>('.world')!;
-    expect(world.style.transform, 'the camera has no number').not.toMatch(/NaN/);
-    expect(world.dataset['px'] ?? '', 'the pan has no number').not.toMatch(/NaN/);
+    expect(camText(el), 'the camera has no number').not.toMatch(/NaN|null/);
+    expect(cameraOf(el).dataset['px'] ?? '', 'the pan has no number').not.toMatch(/NaN/);
   });
 
   it("the \"?\" is the shared help toggle: it starts as the reader's help setting says", () => {
@@ -436,7 +476,7 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
     reads[0]!.answer.next(modelOf('a', 'OnlyA', 2));
     fixture.detectChanges();
     fixture.detectChanges();
-    const turn = (): number => Number(el.querySelector<HTMLElement>('.world')!.dataset['turn']);
+    const turn = (): number => Number(cameraOf(el).dataset['turn']);
     const reset = el.querySelector<HTMLButtonElement>('.dm-reset button')!;
     reset.focus();
     expect(document.activeElement).toBe(reset);
@@ -460,7 +500,7 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
  * - Reset view is offered while the whole model draws a box, Zoom to fit while the shown model does;
  * - the query runs 120 ms after the last keystroke.
  *
- * The hits are drawn as `.card.hit`, the current one also `.card.hit-current`; the selection as `.card.sel`.
+ * The scene's hook marks the hits `data-hit`, the current one also `data-hit-current`, and the selection `data-sel`.
  */
 describe('the Data model bar\'s switches and search (Q-1056)', () => {
   /** The search runs this long after the last keystroke (design 10.2). */
@@ -492,11 +532,14 @@ describe('the Data model bar\'s switches and search (Q-1056)', () => {
     expect(f, 'the bar has no search field').not.toBeNull();
     return f!;
   };
-  const ids = (el: HTMLElement, sel: string): string[] => [...el.querySelectorAll<HTMLElement>(`.world .card${sel}`)].map((c) => c.dataset['node'] ?? '').sort();
-  const lineEnds = (el: HTMLElement): string[] => [...el.querySelectorAll<HTMLElement>('.world .trace[data-pair]:not(.self)')].flatMap((t) => [t.dataset['a'] ?? '', t.dataset['b'] ?? '']);
-  const centres = (el: HTMLElement): Map<string, string> => new Map([...el.querySelectorAll<HTMLElement>('.world .card')].map((c) => [c.dataset['node'] ?? '', `${c.dataset['sx']},${c.dataset['sy']}`]));
-  /** A box by its id, read from its dataset: a kind box's id holds a NUL, which a CSS attribute selector turns into another character. */
-  const cardOf = (el: HTMLElement, id: string): HTMLElement => [...el.querySelectorAll<HTMLElement>('.world .card')].find((c) => c.dataset['node'] === id)!;
+  /** The drawn boxes in state `state` ('' every box; '.hit', '.hit-current', '.sel' as the hook's data-hit, data-hit-current, data-sel). */
+  const ids = (el: HTMLElement, state: string): string[] => {
+    const key = state.replace(/^\./, '').replace(/-(\w)/g, (_, c: string) => c.toUpperCase());
+    return boxesOf(el).filter((c) => !key || c.dataset[key] === '1').map((c) => c.dataset['node'] ?? '').sort();
+  };
+  const lineEnds = (el: HTMLElement): string[] => linesOf(el).filter((t) => t.dataset['hidden'] !== '1').flatMap((t) => [t.dataset['a'] ?? '', t.dataset['b'] ?? '']);
+  const centres = (el: HTMLElement): Map<string, string> => new Map(boxesOf(el).map((c) => [c.dataset['node'] ?? '', `${c.dataset['sx']},${c.dataset['sy']}`]));
+  const cardOf = (el: HTMLElement, id: string): HTMLElement => boxOf(el, id)!;
 
   function typeQuery(fixture: ComponentFixture<DataModelTabComponent>, el: HTMLElement, text: string, wait = QUERY_WAIT_MS): void {
     const f = field(el);
@@ -512,7 +555,7 @@ describe('the Data model bar\'s switches and search (Q-1056)', () => {
     return e;
   }
   function click(fixture: ComponentFixture<DataModelTabComponent>, target: HTMLElement): void {
-    target.click();
+    press(target);
     fixture.detectChanges();
   }
 
@@ -566,12 +609,13 @@ describe('the Data model bar\'s switches and search (Q-1056)', () => {
     expect(el.querySelector('app-details-panel .dp-count'), 'the details panel is not the type\'s').not.toBeNull();
   });
 
-  it('Ctrl+F, Cmd+F and "/" put the focus in the search, from a box of the scene', () => {
+  it('Ctrl+F, Cmd+F and "/" put the focus in the search, from the scene', () => {
     for (const init of [{ key: 'f', ctrlKey: true }, { key: 'f', metaKey: true }, { key: '/' }]) {
       TestBed.resetTestingModule();
       tabEl?.parentElement?.remove();
       const fixture = mount(), el = fixture.nativeElement as HTMLElement;
-      const box = cardOf(el, 'Phase');
+      // the scene is one picture (Q-1118): its own element holds the focus a box held
+      const box = el.querySelector<HTMLElement>('app-scene-3d .scene')!;
       box.focus();
       const e = keyOn(fixture, box, init);
       expect(document.activeElement, `${JSON.stringify(init)}: the focus`).toBe(field(el));
@@ -695,9 +739,9 @@ describe('the Data model tab\'s statistics panel (Q-1057)', () => {
     return (p!.textContent ?? '').replace(/\s+/g, ' ').trim();
   };
   const pickCard = (fixture: ComponentFixture<DataModelTabComponent>, el: HTMLElement, id: string): void => {
-    const card = el.querySelector<HTMLElement>(`.world .card[data-node="${id}"]`);
-    expect(card, `no box of ${id}`).not.toBeNull();
-    card!.click();
+    const card = boxOf(el, id);
+    expect(card, `no box of ${id}`).toBeDefined();
+    press(card!);
     fixture.detectChanges();
   };
   const wait = (fixture: ComponentFixture<DataModelTabComponent>, ms: number): void => { vi.advanceTimersByTime(ms); fixture.detectChanges(); };
@@ -708,11 +752,13 @@ describe('the Data model tab\'s statistics panel (Q-1057)', () => {
     wait(fixture, STATS_WAIT_MS);
     const before = panelText(el);
     expect(before, 'the panel says nothing about the selected type').toContain('Phase');
-    const trace = el.querySelector<HTMLElement>('.world .trace[data-pair]:not(.self):not(.focused)') ?? el.querySelector<HTMLElement>('.world .trace[data-pair]:not(.self)');
-    expect(trace, 'premise: a line is drawn').not.toBeNull();
-    trace!.dispatchEvent(new Event('pointerenter'));
+    const shown = linesOf(el).filter((t) => t.dataset['atX'] !== undefined);
+    const trace = shown.find((t) => t.dataset['focused'] !== '1') ?? shown[0];
+    expect(trace, 'premise: a line is drawn').toBeDefined();
+    const key = trace!.dataset['pair'];
+    pointAt(trace!);
     fixture.detectChanges();
-    expect(trace!.classList.contains('hover'), 'premise: the scene took the pointer as hover').toBe(true);
+    expect(linesOf(el).find((t) => t.dataset['pair'] === key)?.dataset['hover'], 'premise: the scene took the pointer as hover').toBe('1');
     expect(panelText(el), 'the panel followed the hover').toBe(before);
   });
 
@@ -809,19 +855,37 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
   afterEach(() => { while (undo.length) undo.pop()!(); tabEl?.parentElement?.remove(); tabEl = null; });
 
   const cardOf = (el: HTMLElement, id: string): HTMLElement => {
-    const c = el.querySelector<HTMLElement>(`.world .card[data-node="${id}"]`);
-    expect(c, `no box of ${id}`).not.toBeNull();
+    const c = boxOf(el, id);
+    expect(c, `no box of ${id}`).toBeDefined();
     return c!;
   };
-  const pick = (fixture: ComponentFixture<DataModelTabComponent>, el: HTMLElement, id: string): void => { cardOf(el, id).click(); fixture.detectChanges(); };
+  const pick = (fixture: ComponentFixture<DataModelTabComponent>, el: HTMLElement, id: string): void => { press(cardOf(el, id)); fixture.detectChanges(); };
+  /** The keyboard list's item for box `id` (the scene is one picture: the list holds the focus a box held, Q-1118 V5). */
+  const listItemOf = (el: HTMLElement, id: string): HTMLElement | undefined =>
+    [...el.querySelectorAll<HTMLElement>('app-data-model-sr-list li')].find((li) => (li.textContent ?? '').trim().startsWith(id) && !/^[\w-]/.test((li.textContent ?? '').trim().slice(id.length)));
+  const focusedIn = (item: HTMLElement | undefined): boolean => !!item && item.contains(document.activeElement);
+  /** Press the pencil drawn on box `id`'s head: along the head row from the right edge in, where the canvas's tooltip names the pencil. */
+  function pressPencil(fixture: ComponentFixture<DataModelTabComponent>, el: HTMLElement, id: string): boolean {
+    const box = cardOf(el, id), canvas = box.closest('app-scene-3d')!.querySelector<HTMLElement>('canvas')!;
+    const n = (k: string): number => Number(box.dataset[k]), w = n('w'), left = n('sx') - w / 2, y = n('sy') - n('h') / 2 + HEAD_H * HALF * (w / BOX_W);
+    for (let u = 0.99; u > 0.6; u -= 0.01) {
+      const x = left + w * u;
+      canvas.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, buttons: 0, clientX: x, clientY: y }));
+      fixture.detectChanges();
+      if (!/schema/i.test(canvas.getAttribute('title') ?? '')) continue;
+      canvas.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, buttons: 1, clientX: x, clientY: y }));
+      canvas.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0, buttons: 0, clientX: x, clientY: y }));
+      return true;
+    }
+    return false;
+  }
   const details = (el: HTMLElement): HTMLElement | null => el.querySelector<HTMLElement>('app-details-panel');
   const openDetails = (el: HTMLElement): HTMLElement => {
     const d = details(el);
     expect(d, 'no details panel while a type is selected').not.toBeNull();
     return d!;
   };
-  const world = (el: HTMLElement): HTMLElement => el.querySelector<HTMLElement>('.world')!;
-  const selected = (el: HTMLElement): string[] => [...el.querySelectorAll<HTMLElement>('.world .card.sel')].map((c) => c.dataset['node'] ?? '');
+  const selected = (el: HTMLElement): string[] => boxesOf(el).filter((c) => c.dataset['sel'] === '1').map((c) => c.dataset['node'] ?? '');
   function keyOn(fixture: ComponentFixture<DataModelTabComponent>, target: Element, key: string): KeyboardEvent {
     const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
     target.dispatchEvent(e);
@@ -852,9 +916,8 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
     fixture.detectChanges();
     const edits: string[] = [];
     fixture.componentInstance.editSchemaType.subscribe((t) => edits.push(t));
-    const boxPen = cardOf(el, 'Phase').querySelector<HTMLButtonElement>('button.pen');
-    expect(boxPen, 'premise: the box carries its pencil').not.toBeNull();
-    boxPen!.click();
+    expect(cardOf(el, 'Phase').dataset['pen'], 'premise: the box carries its pencil').toBe('edit');
+    expect(pressPencil(fixture, el, 'Phase'), 'the canvas names no pencil on the box\'s head').toBe(true);
     fixture.detectChanges();
     expect(edits).toEqual(['Phase']);
     if (!selected(el).includes('Phase')) pick(fixture, el, 'Phase');
@@ -876,7 +939,7 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
     fixture.detectChanges();
     expect(details(el), 'Escape did not close the right panel').toBeNull();
     const landed = document.activeElement;
-    expect([cardOf(el, 'Phase'), el.querySelector('.scene')].includes(landed as HTMLElement), `the focus fell to ${landed?.tagName ?? 'nothing'}`).toBe(true);
+    expect(focusedIn(listItemOf(el, 'Phase')) || landed === el.querySelector('.scene'), `the focus fell to ${landed?.tagName ?? 'nothing'}`).toBe(true);
   });
 
   describe('a pick from inside a panel that re-renders it keeps the focus in the page, not on the body', () => {
@@ -909,7 +972,7 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
 
     it('a type picked from a line in the details panel: the focus stays inside the panel', () => {
       const fixture = mount(), el = fixture.nativeElement as HTMLElement;
-      el.querySelector<HTMLElement>('.world .trace[data-pair]:not(.self)')!.click();
+      press(linesOf(el).find((t) => t.dataset['atX'] !== undefined)!);
       fixture.detectChanges();
       const name = el.querySelector<HTMLButtonElement>('.dm-right .dp-pair button.dp-name');
       expect(name, 'premise: the details panel lists the line\'s relationships').not.toBeNull();
@@ -932,7 +995,7 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
       name!.click();
       fixture.detectChanges();
       expect(el.querySelector('.dm-left.collapsed'), 'premise: the pick collapsed the left panel').not.toBeNull();
-      expect(document.activeElement, 'the focus is not on the picked type\'s box').toBe(cardOf(el, type));
+      expect(focusedIn(listItemOf(el, type)), 'the focus is not on the picked type\'s box (its item in the keyboard list)').toBe(true);
     });
 
     it('whether both panels fit is judged from the tab\'s own width, not the window\'s: a 1000 px tab in a 1280 px window turns the left panel to a rail on a pick (drive finding 5)', () => {
@@ -1082,7 +1145,7 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
 
   it('PageUp, PageDown and Home inside a panel do not move the camera, in the left panel and in the right', () => {
     const fixture = mount(), el = fixture.nativeElement as HTMLElement;
-    const camera = (): string => `${world(el).dataset['turn']} ${world(el).dataset['tilt']} ${world(el).style.transform}`;
+    const camera = (): string => camText(el);
     // the camera turned away from the opening view, so Home would have somewhere to go
     document.body.focus();
     for (let i = 0; i < 3; i++) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true }));
@@ -1118,21 +1181,21 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
     const fixture = mount(), el = fixture.nativeElement as HTMLElement;
     settleFrames(frames);
     fixture.detectChanges();
-    const opening = world(el).style.transform;
+    const opening = camText(el);
     const remeasure = (): void => { window.dispatchEvent(new Event('resize')); settleFrames(frames); fixture.detectChanges(); };
     narrowed = RIGHT_W;
     remeasure();
-    expect(world(el).style.transform, 'premise: the opening view does not depend on the scene\'s width').not.toBe(opening);
+    expect(camText(el), 'premise: the opening view does not depend on the scene\'s width').not.toBe(opening);
     narrowed = 0;
     remeasure();
-    expect(world(el).style.transform, 'premise: the full width does not frame the opening view again').toBe(opening);
+    expect(camText(el), 'premise: the full width does not frame the opening view again').toBe(opening);
     pick(fixture, el, 'Phase');
     openDetails(el);
     remeasure();
     el.querySelector<HTMLButtonElement>('.dm-bar .dm-reset button')!.click();
     fixture.detectChanges();
     expect(details(el), 'Reset view left the right panel open').toBeNull();
-    expect(world(el).style.transform, 'the camera moved to the opening view of the scene with the panel still in it').toBe(opening);
+    expect(camText(el), 'the camera moved to the opening view of the scene with the panel still in it').toBe(opening);
   });
 
   /**
@@ -1202,11 +1265,11 @@ describe('the Data model tab from the keyboard and a screen reader (Q-1059)', ()
   afterEach(() => { while (undo.length) undo.pop()!(); tabEl?.parentElement?.remove(); tabEl = null; });
 
   const cardOf = (el: HTMLElement, id: string): HTMLElement => {
-    const c = el.querySelector<HTMLElement>(`.world .card[data-node="${id}"]`);
-    expect(c, `no box of ${id}`).not.toBeNull();
+    const c = boxOf(el, id);
+    expect(c, `no box of ${id}`).toBeDefined();
     return c!;
   };
-  const pick = (fixture: ComponentFixture<DataModelTabComponent>, el: HTMLElement, id: string): void => { cardOf(el, id).click(); fixture.detectChanges(); };
+  const pick = (fixture: ComponentFixture<DataModelTabComponent>, el: HTMLElement, id: string): void => { press(cardOf(el, id)); fixture.detectChanges(); };
   const live = (el: HTMLElement): HTMLElement => {
     const regions = el.querySelectorAll<HTMLElement>('.dm-live');
     expect(regions, 'the tab has not exactly one live region').toHaveLength(1);
@@ -1233,7 +1296,8 @@ describe('the Data model tab from the keyboard and a screen reader (Q-1059)', ()
     const first = (): string => { pick(fixture, el, 'Phase'); return said(el); };
     const sentence = first();
     expect(sentence, 'premise: the first selection is said').toContain('Phase selected');
-    const box = cardOf(el, 'Phase');
+    // the scene is one picture (Q-1118): Escape from the scene's own element, which holds the focus a box held
+    const box = el.querySelector<HTMLElement>('app-scene-3d .scene')!;
     box.focus();
     box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     fixture.detectChanges();
@@ -1253,7 +1317,7 @@ describe('the Data model tab from the keyboard and a screen reader (Q-1059)', ()
     f.dispatchEvent(new Event('input', { bubbles: true }));
     vi.advanceTimersByTime(QUERY_WAIT_MS);
     fixture.detectChanges();
-    expect(el.querySelectorAll('.world .card.hit'), 'premise: three hits').toHaveLength(3);
+    expect(boxesOf(el).filter((c) => c.dataset['hit'] === '1'), 'premise: three hits').toHaveLength(3);
     for (const n of [2, 3]) {
       f.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
       fixture.detectChanges();
@@ -1312,7 +1376,7 @@ describe('the Data model tab below 600 px: the phone view (Q-1060)', () => {
     let reads = 0;
     const fixture = mount(yflowsErModel(), { getErModel: () => { reads++; return of(yflowsErModel()); } });
     const el = fixture.nativeElement as HTMLElement;
-    el.querySelector<HTMLElement>('.world .card[data-node="Phase"]')!.click();
+    press(boxOf(el, 'Phase')!);
     fixture.detectChanges();
     fire(fixture, true);
     expect(el.querySelector('app-scene-3d'), 'the 3D scene is mounted on a phone').toBeNull();
@@ -1321,7 +1385,7 @@ describe('the Data model tab below 600 px: the phone view (Q-1060)', () => {
     expect(centreOf(el)?.querySelector('title')?.textContent, 'the selection was lost going narrow').toBe('Phase');
     fire(fixture, false);
     expect(el.querySelector('app-data-model-phone-view')).toBeNull();
-    expect(el.querySelector('.world .card.sel[data-node="Phase"]'), 'the selection was lost going wide').not.toBeNull();
+    expect(boxOf(el, 'Phase')?.dataset['sel'], 'the selection was lost going wide').toBe('1');
     expect(reads, 'a width change read the model again').toBe(1);
   });
 
@@ -1367,9 +1431,9 @@ describe('the Data model tab below 600 px: the phone view (Q-1060)', () => {
     it('going narrow with a box selected and focused: the phone view\'s selected box', () => {
       const fixture = mount();
       const el = fixture.nativeElement as HTMLElement;
-      const card = el.querySelector<HTMLElement>('.world .card[data-node="Phase"]')!;
-      card.click(); fixture.detectChanges();
-      el.querySelector<HTMLElement>('.world .card[data-node="Phase"]')!.focus();
+      press(boxOf(el, 'Phase')!); fixture.detectChanges();
+      // the scene is one picture (Q-1118): the box's focus is its item in the keyboard list
+      (el.querySelector<HTMLElement>('app-data-model-sr-list [aria-current="true"]') ?? el.querySelector<HTMLElement>('app-data-model-sr-list button'))!.focus();
       expect(el.contains(document.activeElement), 'premise: the focus is in the tab').toBe(true);
       fire(fixture, true);
       fixture.detectChanges();
@@ -1395,7 +1459,8 @@ describe('the Data model tab below 600 px: the phone view (Q-1060)', () => {
       expect(document.activeElement, 'premise: the focus is on the phone view\'s box').toBe(centreOf(el));
       fire(fixture, false);
       fixture.detectChanges();
-      expect(document.activeElement, 'the focus fell to the body going wide').toBe(el.querySelector('.world .card[data-node="Phase"]'));
+      const item = [...el.querySelectorAll<HTMLElement>('app-data-model-sr-list li')].find((li) => /^Phase(?![\w-])/.test((li.textContent ?? '').trim()));
+      expect(!!item && item.contains(document.activeElement), `the focus fell to ${document.activeElement?.tagName} going wide, not the selected box's item in the list`).toBe(true);
     });
 
     it('a focus outside the tab stays where it is', () => {
@@ -1421,7 +1486,7 @@ describe('the Data model tab below 600 px: the phone view (Q-1060)', () => {
       });
       const el = fixture.nativeElement as HTMLElement;
       const http = TestBed.inject(HttpTestingController);
-      el.querySelector<HTMLElement>('.world .card[data-node="Phase"]')!.click();
+      press(boxOf(el, 'Phase')!);
       fixture.detectChanges();
       vi.advanceTimersByTime(5_000);
       const before = [...calls];

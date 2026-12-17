@@ -15,7 +15,7 @@ describe('a failed routing, a refocus and a burst of steps (Q-1115, round 5)', (
   const PROGRESS = 'data-model:route-progress';
   sceneLifecycle(beforeEach, afterEach);
 
-  it('R1: a step held for the frame when the routing fails brings back no hairline, no status words and no progress mark', async () => {
+  it('R1: a step held for the frame when the routing fails brings back no routing (no pulse), no status words and no progress mark', async () => {
     const { fixture, el, log, call } = await pickWithMotion();
     reportedErrors();
     await tick(fixture, FOCUS_MS * 2);
@@ -28,7 +28,7 @@ describe('a failed routing, a refocus and a burst of steps (Q-1115, round 5)', (
     await Promise.resolve();
     const progressBefore = marks(log, PROGRESS);
     await tick(fixture, FRAME_MS * 4);
-    expect(el.querySelector('.route-hair'), 'the hairline came back after the routing failed').toBeNull();
+    expect(fixture.componentInstance.snapshot().routing, 'the routing (the pulse, Q-1118) came back after the routing failed').toBe(false);
     expect(el.querySelector('[role="status"].route-status')?.textContent?.trim(), 'the status words came back after the routing failed').toBe('');
     expect(marks(log, PROGRESS), 'a progress mark was written after the routing failed').toBe(progressBefore);
   });
@@ -75,21 +75,18 @@ describe('a failed routing, a refocus and a burst of steps (Q-1115, round 5)', (
 });
 
 /**
- * F-UX1 (the pre-ship sweep): at 999 px and below the tab's right panel lies over the scene's right side, so the hairline and the help-mode words,
- * placed at the scene's right edge, ran under it. The tab tells the stage its right inset (`--dm-over`, per panel state: data-model-tab.component.spec.ts)
- * and the two stand clear of it. jsdom lays nothing out, so the rule is read where the styles state it.
+ * F-UX1 (the pre-ship sweep): at 999 px and below the tab's right panel lies over the scene's right side, so the help-mode words, placed at the
+ * scene's right edge, ran under it. The tab tells the stage its right inset (`--dm-over`, per panel state: data-model-tab.component.spec.ts) and
+ * the words stand clear of it. jsdom lays nothing out, so the rule is read where the styles state it. (The hairline that stood there too is gone:
+ * the picked box's lines pulse instead, Q-1118.)
  */
-describe('the hairline and the routing words stand clear of the panel lying over the scene (F-UX1)', () => {
+describe('the routing words stand clear of the panel lying over the scene (F-UX1)', () => {
   const rule = (selector: string): string => {
     const css = SCENE_3D_STYLES.replace(/\s+/g, ' ');
     const at = css.indexOf(`${selector} {`);
     expect(at, `the scene's styles have no ${selector} rule`).toBeGreaterThanOrEqual(0);
     return css.slice(at, css.indexOf('}', at));
   };
-
-  it('the hairline ends where the panel begins', () => {
-    expect(rule('.route-hair'), 'the hairline still runs to the scene\'s right edge, under the panel').toMatch(/right: var\(--dm-over, 0px\)/);
-  });
 
   it('the routing words stand 12 px left of where the panel begins', () => {
     expect(rule('.route-words'), 'the words stay behind the panel at the scene\'s right edge').toMatch(/right: calc\(12px \+ var\(--dm-over, 0px\)\)/);

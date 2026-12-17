@@ -1,8 +1,9 @@
 /**
  * A pick's lines are drawn while they are routed (Q-1115, layout B as the owner green-lit it): the first lines as soon as the boxes have landed and
  * the router's first step is there, each later step as the host hands it over. New lines leave the picked box first and ripple outward, each shot
- * by an electron (only the picked box's own lines above 40 lines); a changed line glides to its new path; a line gone is dropped; the newest step
- * wins. A 2 px hairline and a status say the lines are still being routed. Under reduced motion each step replaces the last at once.
+ * by an electron (only the picked box's own lines above 40 lines); once lines are drawn, a later step waits until the view is still and then
+ * crossfades in (Q-1118, V6); a line gone is dropped; the newest step wins. Until the router's first result a status says the lines are still
+ * being routed (and the picked box's lines pulse). Under reduced motion each step replaces the last at once.
  *
  * The scene is given a held host through the `ROUTE_STEPS` token (route-steps-harness.ts), so each step arrives when the spec says; the steps are
  * the real router's planes, or one with a line left out or moved.
@@ -14,7 +15,7 @@ import { HelpModeService } from '../../../core/help-mode.service';
 import { FOCUS_MS } from './look-defaults';
 import { focusOf, linePairs, routesOfPlane } from './selection';
 import { nudged, withoutKeys } from './route-steps-harness';
-import { VIEW, VIEW_H, VIEW_W, cardOf, cards, expectedScene, stubFrames, stubSceneSize, traceOf, traces } from './scene-test-harness';
+import { VIEW, VIEW_H, VIEW_W, cards, clickBox, expectedScene, stubFrames, stubSceneSize, traceOf, traces } from './scene-test-harness';
 import { undo, PICK, SHOT_MS, SETTLE_MS, FRAME_MS, ELECTRON_CAP, SMALL_PLANE, EN, LANGS, STEP_MARK, SETTLED, SOLO, soloModel, mount, recordMarks, marks, routedKeys, moving, electrons, keysOf, touchesPick, lastCall, tick, pickWithMotion, smallPlane, drawnPts, settledWith, WAVE_MAX_MS, sceneLifecycle } from './scene-route-steps-harness';
 
 describe('a pick draws its lines while they are routed (Q-1115)', () => {
@@ -49,7 +50,8 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     await tick(fixture, FRAME_MS * 2);
     const glides = traces(el).filter((t) => t.dataset['motion']).map((t) => t.dataset['motion']);
     expect(glides.length, 'the router\'s first step moved no first line').toBeGreaterThan(0);
-    expect(glides.every((m) => m === 'morph'), 'a first line was shot again, not glided, when the router\'s first step came').toBe(true);
+    // lines stand and the view is still: the router's result crossfades in (Q-1118, V6), it never shoots them again
+    expect(glides.every((m) => m === 'crossfade'), 'a first line was shot again, not crossfaded, when the router\'s first step came').toBe(true);
     await tick(fixture, SETTLE_MS);
     expect(marks(log, SETTLED), 'the router\'s first step wrote a second settled mark').toBe(1);
     expect(marks(log, STEP_MARK), 'the router\'s step wrote no route-step mark').toBe(1);
@@ -59,7 +61,7 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
   it('reduced motion: the first lines stand as the boxes land, before any step, with the settled mark; the first step replaces them', () => {
     const { fixture, el, held } = mount(true);
     const log = recordMarks();
-    cardOf(el, PICK).click();
+    clickBox(el, PICK);
     fixture.detectChanges();
     const call = lastCall(held), final = call.final();
     expect(routedKeys(el), 'no first lines stand as the boxes land').toEqual(keysOf(final));
@@ -76,7 +78,7 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
   it('a pick on a box with no joins draws no line and is settled as its box lands', () => {
     const { fixture, el, held } = mount(true, soloModel());
     const log = recordMarks();
-    cardOf(el, SOLO).click();
+    clickBox(el, SOLO);
     fixture.detectChanges();
     expect(held.calls.length, 'premise: the pick started a routing').toBe(1);
     expect(routedKeys(el), 'a line was drawn for a plane with no joins').toEqual([]);
@@ -111,7 +113,8 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     expect(routedKeys(el)).toEqual(keys);
   });
 
-  it('a line new in a later step shoots, a changed line morphs with no electron, a line gone is dropped', async () => {
+  // A later step with lines standing is held until the view is still, then crossfades in, new and changed lines alike (Q-1118, V6).
+  it('a line new in a later step and a changed line crossfade in with no electron, a line gone is dropped', async () => {
     const { fixture, el, call } = await pickWithMotion();
     const final = call.final(), keys = keysOf(final);
     const kNew = keys.find(touchesPick)!;
@@ -123,13 +126,13 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     const second = withoutKeys(nudged(final, kMorph, 6), [kGone]);
     call.step(second);
     await tick(fixture, FRAME_MS * 2);
-    expect(traceOf(el, kNew).dataset['motion'], `${kNew}, new in the step, does not shoot`).toBe('shoot');
-    expect(traceOf(el, kMorph).dataset['motion'], `${kMorph}, changed in the step, does not morph`).toBe('morph');
+    expect(traceOf(el, kNew).dataset['motion'], `${kNew}, new in the step, does not crossfade in`).toBe('crossfade');
+    expect(traceOf(el, kMorph).dataset['motion'], `${kMorph}, changed in the step, does not crossfade`).toBe('crossfade');
     expect(traceOf(el, kGone).dataset['route'], `${kGone}, gone from the step, is still drawn as a route`).toBeUndefined();
     const seen = new Set<string>();
     for (let t = 0; t < SHOT_MS; t += FRAME_MS) { electrons(el).forEach((k) => seen.add(k)); await tick(fixture, FRAME_MS); }
-    expect(seen.has(kNew), `${kNew} was shot without an electron`).toBe(true);
-    expect(seen.has(kMorph), `${kMorph} morphed with an electron`).toBe(false);
+    expect(seen.has(kNew), `${kNew} crossfaded in with an electron`).toBe(false);
+    expect(seen.has(kMorph), `${kMorph} crossfaded with an electron`).toBe(false);
     await tick(fixture, SETTLE_MS);
     expect(moving(el), 'a line still moves').toEqual([]);
     expect(traceOf(el, kMorph).dataset['pts'], `${kMorph} did not end on its new path`).not.toBe(before);
@@ -166,11 +169,11 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
 
   it('a new pick aborts the old routing: a late step of the old pick draws nothing', () => {
     const { fixture, el, held } = mount(true);
-    cardOf(el, PICK).click();
+    clickBox(el, PICK);
     fixture.detectChanges();
     const old = lastCall(held);
     const other = cards(el).map((c) => c.dataset['type']).find((t): t is string => !!t && t !== PICK)!;
-    cardOf(el, other).click();
+    clickBox(el, other);
     fixture.detectChanges();
     expect(held.calls.length, 'the second pick started no routing').toBe(2);
     expect(old.signal?.aborted, 'the old pick\'s routing was not aborted').toBe(true);
@@ -188,7 +191,7 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     const frames = stubFrames();
     undo.push(frames.undo);
     const { fixture, el, held } = mount(true);
-    cardOf(el, PICK).click();
+    clickBox(el, PICK);
     fixture.detectChanges();
     const call = lastCall(held), final = call.final(), keys = keysOf(final);
     const kMorph = keys.find((k) => (final.paths.get(k)?.length ?? 0) >= 3)!;
@@ -230,30 +233,33 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
     expect([...seen].sort(), 'a line of the picked box was shot without an electron').toEqual(keys.filter(touchesPick));
   });
 
-  it('a hairline and a status say the lines are still routed; the visible words and help line only in help mode; gone after the last step', async () => {
+  // No hairline (Q-1118, V6): the routing is said until the router's first result (the picked box's lines pulse meanwhile: route-pulse.spec.ts),
+  // and a later, better result is a quiet state, never shown as routing.
+  it('a status says the lines are still routed until the router\'s first result; the visible words and help line only in help mode; gone after it', async () => {
     const { fixture, el, call } = await pickWithMotion();
     const final = call.final(), status = (): HTMLElement | null => el.querySelector<HTMLElement>('[role="status"].route-status');
-    call.step(smallPlane(final, SMALL_PLANE));
     await tick(fixture, FOCUS_MS + FRAME_MS * 2);
-    const hair = (): HTMLElement | null => el.querySelector<HTMLElement>('.route-hair');
-    expect(hair(), 'no hairline while steps still come').not.toBeNull();
-    const p0 = Number(hair()!.dataset['progress']);
+    expect(fixture.componentInstance.snapshot().routing, 'the scene does not say routing before the router\'s first result').toBe(true);
     expect(EN['brain.dataModel.routing'], 'en.json has no brain.dataModel.routing').toBeTruthy();
     expect(status()?.textContent?.trim(), 'the status does not say the lines are being routed').toBe(EN['brain.dataModel.routing']);
     expect(el.querySelector('.route-state'), 'the visible words show with help off').toBeNull();
     expect(el.querySelector('.route-help'), 'the help line shows with help off').toBeNull();
-    call.step(nudged(final, keysOf(final).find((k) => (final.paths.get(k)?.length ?? 0) >= 3)!, 6));
     TestBed.inject(HelpModeService).setPreference('shown');
     await tick(fixture, FRAME_MS * 2);
-    expect(Number(hair()!.dataset['progress']), 'the hairline did not grow with the step').toBeGreaterThan(p0);
     expect(el.querySelector('.route-state')?.textContent?.trim(), 'help mode shows no words for the routing').toBe(EN['brain.dataModel.routing']);
     expect(el.querySelector('.route-help')?.textContent?.trim(), 'help mode shows no help line for the routing').toBe(EN['brain.dataModel.routingHelp']);
+    call.step(smallPlane(final, SMALL_PLANE));
+    await tick(fixture, FRAME_MS * 2);
+    expect(fixture.componentInstance.snapshot().routing, 'the scene still says routing after the router\'s first result').toBe(false);
+    expect(status(), 'the status region went away: a live region must stay to be read').not.toBeNull();
+    expect(status()!.textContent?.trim(), 'the status still says routing after the first result').toBe('');
+    expect(el.querySelector('.route-state'), 'the routing words are left after the first result').toBeNull();
+    call.step(nudged(final, keysOf(final).find((k) => (final.paths.get(k)?.length ?? 0) >= 3)!, 6));
+    await tick(fixture, FRAME_MS * 2);
+    expect(status()!.textContent?.trim(), 'a later result was said as routing').toBe('');
     call.step(final, true);
     await tick(fixture, SETTLE_MS);
-    expect(hair(), 'the hairline is left after the last step').toBeNull();
-    expect(status(), 'the status region went away: a live region must stay to be read').not.toBeNull();
-    expect(status()!.textContent?.trim(), 'the status still says routing after the last step').toBe('');
-    expect(el.querySelector('.route-state'), 'the routing words are left after the last step').toBeNull();
+    expect(status()!.textContent?.trim(), 'the status says routing after the last step').toBe('');
   });
 
   it('the routing words are in every language', () => {
@@ -265,7 +271,7 @@ describe('a pick draws its lines while they are routed (Q-1115)', () => {
 
   it('the scene routes the pick\'s line pairs', () => {
     const { fixture, el, held } = mount(true);
-    cardOf(el, PICK).click();
+    clickBox(el, PICK);
     fixture.detectChanges();
     expect(held.calls.length, 'a pick asked the host for no routing').toBe(1);
     expect(lastCall(held).pairs, 'the routing was not asked for the scene\'s line pairs').toEqual(linePairs(expectedScene().scene));

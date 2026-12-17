@@ -10,7 +10,7 @@ import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FOCUS_MS, OPEN_MS } from './look-defaults';
 import { DATA_MODEL_MARKS } from './data-model-marks';
-import { VIEW_H, VIEW_W, cardOf, cards, mountScene, stubMotion, stubSceneSize, traces } from './scene-test-harness';
+import { VIEW_H, VIEW_W, cards, clickBox, mountScene, stubMotion, stubSceneSize, traces } from './scene-test-harness';
 
 const undo: (() => void)[] = [];
 const PICK = 'Phase';
@@ -48,11 +48,11 @@ describe('the scene marks a settled pick (Q-1061)', () => {
     undo.push(stubMotion(true));
     const { fixture, el } = mountScene();
     const log = recordMarks();
-    cardOf(el, PICK).click();
+    clickBox(el, PICK);
     fixture.detectChanges();
     expect(settledOnly(log), 'the first pick did not clear and then mark').toEqual([`clear ${SETTLED}`, `mark ${SETTLED}`]);
     const second = otherType(el, PICK);
-    cardOf(el, second).click();
+    clickBox(el, second);
     fixture.detectChanges();
     expect(settledOnly(log).slice(2), `the pick of ${second} did not clear and then mark once`).toEqual([`clear ${SETTLED}`, `mark ${SETTLED}`]);
     escape();
@@ -67,7 +67,7 @@ describe('the scene marks a settled pick (Q-1061)', () => {
     await vi.advanceTimersByTimeAsync(OPEN_MS * 2);
     fixture.detectChanges();
     const log = recordMarks();
-    cardOf(el, PICK).click();
+    clickBox(el, PICK);
     fixture.detectChanges();
     await vi.advanceTimersByTimeAsync(FOCUS_MS / 2);
     fixture.detectChanges();
@@ -90,7 +90,7 @@ describe('the scene marks a settled pick (Q-1061)', () => {
     undo.push(stubMotion(true));
     const { fixture, el } = mountScene();
     const log = recordMarks();
-    cardOf(el, PICK).click();
+    clickBox(el, PICK);
     fixture.detectChanges();
     expect(settledMarks(log), 'premise: the pick wrote no mark').toBe(1);
     fixture.componentRef.setInput('hidden', new Set(['chrono']));
@@ -105,7 +105,7 @@ describe('the scene marks a settled pick (Q-1061)', () => {
     undo.push(stubMotion(true));
     const { fixture, el } = mountScene();
     const log = recordMarks();
-    cardOf(el, PICK).click();
+    clickBox(el, PICK);
     fixture.detectChanges();
     expect(settledMarks(log), 'premise: the pick wrote no mark').toBe(1);
     undo.push(stubSceneSize(VIEW_W - 300, VIEW_H));
@@ -119,7 +119,7 @@ describe('the scene marks a settled pick (Q-1061)', () => {
     undo.push(stubMotion(true));
     const { fixture, el } = mountScene();
     const log = recordMarks();
-    cardOf(el, PICK).click();
+    clickBox(el, PICK);
     // the details panel opens beside a scene wider than 999 px and narrows it before the next frame is drawn
     undo.push(stubSceneSize(VIEW_W - 320, VIEW_H));
     fixture.componentInstance.measure();
@@ -135,7 +135,7 @@ describe('the scene marks a settled pick (Q-1061)', () => {
     await vi.advanceTimersByTimeAsync(OPEN_MS * 2);
     fixture.detectChanges();
     const log = recordMarks();
-    cardOf(el, PICK).click();
+    clickBox(el, PICK);
     fixture.detectChanges();
     await vi.advanceTimersByTimeAsync(FOCUS_MS / 2);
     undo.push(stubSceneSize(VIEW_W - 300, VIEW_H));

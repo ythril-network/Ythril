@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HelpModeService } from '../../../core/help-mode.service';
 import { FOCUS_MS, OPEN_MS } from './look-defaults';
 import { nudged, withoutKeys } from './route-steps-harness';
-import { cardOf, traceOf } from './scene-test-harness';
+import { cardOf, clickBox, traceOf } from './scene-test-harness';
 import { SHOT_MS, SETTLE_MS, FRAME_MS, ELECTRON_CAP, HALF_STEP, SMALL_PLANE, SOLO, soloModel, mount, routedKeys, moving, electrons, keysOf, touchesPick, lastCall, tick, pickWithMotion, smallPlane, drawnPts, settledWith, otherTypes, WAVE_MAX_MS, sceneLifecycle } from './scene-route-steps-harness';
 
 describe('a pick draws its lines while they are routed: the first review, F5 to F9 (Q-1115, round 2)', () => {
@@ -33,15 +33,15 @@ describe('a pick draws its lines while they are routed: the first review, F5 to 
     expect(ended.get(waiting), `${waiting} did not end on the changed route`).toBe(alone.get(waiting));
   });
 
-  it('F6: a pick on a box with no joins shows no hairline and no status', async () => {
+  it('F6: a pick on a box with no joins shows no routing (no pulse) and no status', async () => {
     vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
     const { fixture, el, held } = mount(false, soloModel());
     await tick(fixture, OPEN_MS * 2);
     expect(cardOf(el, SOLO), 'premise: the box with no joins is drawn').toBeTruthy();
-    cardOf(el, SOLO).click();
+    clickBox(el, SOLO);
     fixture.detectChanges();
     expect(held.calls.length, 'premise: the pick started a routing').toBe(1);
-    expect(el.querySelector('.route-hair'), 'a hairline for a plane with no joins').toBeNull();
+    expect(fixture.componentInstance.snapshot().routing, 'the scene says routing (the pulse, Q-1118) for a plane with no joins').toBe(false);
     expect(el.querySelector('[role="status"].route-status')?.textContent?.trim(), 'a status for a plane with no joins').toBe('');
     TestBed.inject(HelpModeService).setPreference('shown');
     await tick(fixture, FOCUS_MS * 2);
@@ -67,7 +67,7 @@ describe('a pick draws its lines while they are routed: the first review, F5 to 
     call.step(smallPlane(call.final(), SMALL_PLANE));
     await tick(fixture, FOCUS_MS + FRAME_MS * 4);
     expect(moving(el).length, 'premise: the wave is running').toBeGreaterThan(0);
-    cardOf(el, otherTypes(el)[0]!).click();
+    clickBox(el, otherTypes(el)[0]!);
     fixture.detectChanges();
     expect([routedKeys(el), electrons(el), moving(el)], 'the old pick\'s lines still stand after the new pick').toEqual([[], [], []]);
     call.step(call.final(), true);
@@ -86,9 +86,9 @@ describe('a pick draws its lines while they are routed: the first review, F5 to 
     call.step(smallPlane(call.final(), SMALL_PLANE));
     await tick(fixture, FOCUS_MS + FRAME_MS * 2);
     const [second, third] = otherTypes(el) as [string, string];
-    cardOf(el, second).click();
+    clickBox(el, second);
     fixture.detectChanges();
-    cardOf(el, third).click();
+    clickBox(el, third);
     fixture.detectChanges();
     expect(held.calls.length, 'three picks started three routings').toBe(3);
     expect(held.calls.slice(0, 2).map((c) => c.signal?.aborted), 'an older pick\'s routing was not ended').toEqual([true, true]);

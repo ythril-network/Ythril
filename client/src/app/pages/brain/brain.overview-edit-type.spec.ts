@@ -52,8 +52,19 @@ import { getTranslocoModule } from '../../testing/transloco-testing';
 import { instanceAdminRights, listAnswer, okResult, openGroup, refused, rightsWith, unconvertedRow } from '../../testing/review-unconverted-fixtures';
 import type { TokenRights } from '../settings/rights-glyph.component';
 import { BrainComponent } from './brain.component';
+import { VIEW_H, VIEW_W, installSceneGl, stubSceneSize } from './data-model/scene-test-harness';
+import { BOX_W, HEAD_H } from './data-model/look-defaults';
+import { HALF } from './data-model/vec3';
 
 const EN = dictionary('en');
+
+/** The pencil drawn on a type's box: its name (the canvas's tooltip on it), a click on it, and the keyboard's way in (the details panel's pencil). */
+interface Pencil { name(): string; press(): void; keyboard(): HTMLButtonElement }
+
+// The Data model scene draws on a WebGL2 canvas (Q-1118): the fake context, the scene's hook, and a scene of a size to draw in (jsdom lays nothing out).
+let unsize: (() => void) | null = null;
+beforeEach(() => { installSceneGl(); unsize = stubSceneSize(VIEW_W, VIEW_H); });
+afterEach(() => { unsize?.(); unsize = null; });
 
 const WORK = {
   id: 'work', label: 'work',
@@ -142,16 +153,47 @@ function mount(over: Setup = {}) {
   const el = fixture.nativeElement as HTMLElement;
   // The pencil sits on each type's box in the Data model tab (D-96 moved the data model out of the Overview); it opens that tab first.
   // The tab sits in a deferred block (Playthrough resolves it in real time): render until its box for the type is drawn.
-  const pen = async (type: string): Promise<HTMLButtonElement | null> => {
+  // The scene draws the pencil on the box's face (Q-1118): the scene's hook names it (data-pen), the canvas's tooltip says what it does with the
+  // pointer on it, a click there opens the editor, and the keyboard way in is the details panel's pencil of the selected type (drive finding 2).
+  const pen = async (type: string): Promise<Pencil | null> => {
     if (fixture.componentInstance.activeTab() !== 'data-model') { fixture.componentInstance.activeTab.set('data-model'); fixture.detectChanges(); fixture.detectChanges(); }
-    const card = (): HTMLElement | null => el.querySelector<HTMLElement>(`app-data-model-tab .card[data-type="${type}"]`);
+    const card = (): HTMLElement | undefined => [...el.querySelectorAll<HTMLElement>('app-data-model-tab .scene-hook [data-box]')].find((c) => c.dataset['type'] === type);
     await vi.waitFor(async () => {
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
       if (!card()) throw new Error(`the Data model tab never drew the box of ${type}`);
     }, { timeout: 5_000, interval: 50 });
-    return card()?.querySelector<HTMLButtonElement>('button.pen') ?? null;
+    if (!card()?.dataset['pen']) return null;
+    const canvas = (): HTMLElement => el.querySelector<HTMLElement>('app-data-model-tab app-scene-3d canvas')!;
+    const send = (name: string, x: number, y: number, buttons: number): void => {
+      canvas().dispatchEvent(new MouseEvent(name, { bubbles: true, button: 0, buttons, clientX: x, clientY: y }));
+    };
+    /** Along the head row from the right edge in, to where the canvas's tooltip names the pencil; that point and the tooltip. */
+    const find = (): { x: number; y: number; title: string } => {
+      const b = card()!, n = (k: string): number => Number(b.dataset[k]), w = n('w'), left = n('sx') - w / 2, y = n('sy') - n('h') / 2 + HEAD_H * HALF * (w / BOX_W);
+      for (let u = 0.99; u > 0.6; u -= 0.01) {
+        send('pointermove', left + w * u, y, 0);
+        fixture.detectChanges();
+        const title = canvas().getAttribute('title') ?? '';
+        if (title.startsWith(EN['brain.dataModel.editSchema']!) || title.startsWith(EN['brain.dataModel.declareSchema']!)) return { x: left + w * u, y, title };
+      }
+      throw new Error(`no pencil is drawn on the box of ${type}`);
+    };
+    return {
+      name: () => find().title,
+      press: () => { const p = find(); send('pointerdown', p.x, p.y, 1); send('pointerup', p.x, p.y, 0); },
+      keyboard: () => {
+        // select the type the keyboard's way: its item in the list after the scene
+        const item = [...el.querySelectorAll<HTMLElement>('app-data-model-sr-list li')].find((li) => new RegExp(`^${type}(?![\\w-])`).test((li.textContent ?? '').trim()));
+        if (!item) throw new Error(`the keyboard list has no item for ${type}`);
+        item.querySelector<HTMLElement>('button')!.click();
+        fixture.detectChanges();
+        const edit = el.querySelector<HTMLButtonElement>('app-details-panel button.dp-edit');
+        if (!edit) throw new Error(`the details panel of ${type} has no pencil`);
+        return edit;
+      },
+    };
   };
   const reviewCount = (): HTMLElement | null => el.querySelector<HTMLElement>('[data-testid="review-unconverted-open"]');
   return { fixture, c: fixture.componentInstance, el, listUnconverted, dismissOne, dismissShown, pen, reviewCount };
@@ -168,7 +210,7 @@ describe('the Overview pencil on a type of the data model', () => {
 
   it('has its own accessible name on every type, naming the type, so a screen reader can tell a thousand pens apart', async () => {
     const m = mount();
-    const nameOf = async (type: string): Promise<string> => (await m.pen(type))!.getAttribute('aria-label') ?? '';
+    const nameOf = async (type: string): Promise<string> => (await m.pen(type))!.name();
     expect(await nameOf('person')).toContain('person');
     expect(await nameOf('ghost')).toContain('ghost');
     expect(await nameOf('person')).not.toBe(await nameOf('ghost'));
@@ -179,7 +221,7 @@ describe('the Overview pencil on a type of the data model', () => {
   it('clicking it opens the settings pop-up on the Schema tab with that type selected (it was dead)', async () => {
     const m = mount();
     expect(m.c.spaceSettings.settingsSpace()).toBeNull();
-    (await m.pen('person'))!.dispatchEvent(new Event('click'));
+    (await m.pen('person'))!.press();
     m.fixture.detectChanges();
     expect(m.c.spaceSettings.settingsSpace()?.id).toBe('work');
     expect(m.c.spaceSettings.settingsTab()).toBe('schema');
@@ -188,16 +230,17 @@ describe('the Overview pencil on a type of the data model', () => {
     expect(m.c.spaceSettings.isDirty(), 'opening it edits nothing').toBe(false);
   });
 
-  it('Enter on the pencil does the same, for a keyboard', async () => {
+  it('the keyboard\'s pencil, the details panel\'s on the selected type, does the same', async () => {
     const m = mount();
-    (await m.pen('person'))!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    // a native button: the browser turns Enter on it into a click
+    (await m.pen('person'))!.keyboard().click();
     m.fixture.detectChanges();
     expect(m.c.spaceSettings.isTypeSelected('entity', 'person')).toBe(true);
   });
 
   it('on a type the schema does not declare yet (the "+"), declares it and selects it', async () => {
     const m = mount();
-    (await m.pen('ghost'))!.dispatchEvent(new Event('click'));
+    (await m.pen('ghost'))!.press();
     m.fixture.detectChanges();
     expect(m.c.spaceSettings.typeNames('entity')).toContain('ghost');
     expect(m.c.spaceSettings.isTypeSelected('entity', 'ghost')).toBe(true);
@@ -328,10 +371,11 @@ describe('the Overview pencil lands on the type (S12, Q-747: the fifth drive saw
     try {
       const m = mount();
       document.body.appendChild(m.el);
-      const pen = (await m.pen('person'))!;
-      (pen as unknown as HTMLElement).focus();
+      // the keyboard's pencil (the details panel's, Q-1118): the one focus can stand on and come back to
+      const pen = (await m.pen('person'))!.keyboard();
+      pen.focus();
       expect(document.activeElement, 'the pencil holds focus before the press').toBe(pen);
-      pen.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      pen.click();
       await until(m, () => !!m.el.querySelector('.sch-detail-head app-schema-type-name'), 'the type head in the pop-up');
       const head = m.el.querySelector<HTMLElement>('.sch-detail-head')!;
       expect(head.textContent).toContain('person');
