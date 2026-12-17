@@ -11,7 +11,7 @@ import { BOX_PICK_OPACITY, SELECTED_LINE_PAD_PX } from '../../../../core/webgl2/
 import { ease } from '../../../../core/graph-cloud/camera';
 
 /** The theme token of a line joined to the hovered box: its own colour, so the Graph page and the phone view, which read the hover token, keep theirs (D4-5). */
-export const LIT_LINE_TOKEN = '--graph-edge-hover';
+export const LIT_LINE_TOKEN = '--graph-edge-lit';
 /** A hovered line: its rest width times this (round 3). */
 export const HOVER_WIDTH = 1.4;
 /** A line joined to the hovered box (round 5): this times rest width, never under the floor, at least this opacity, over a dark casing. */
@@ -38,18 +38,18 @@ export const lineLayer = (state: number): number => (state & LINE_HOVER ? LAYER_
 export const LAYER_REST = 0, LAYER_HOVER = 1, LAYER_LIT = 2;
 
 /** How a line is drawn now. */
-export interface LineLook { width: number; opacity: number; colour: 'rest' | 'accent' | 'hover' }
+export interface LineLook { width: number; opacity: number; colour: 'rest' | 'accent' | 'hover' | 'lit' }
 /** How a box is drawn now: its opacity (the hover fade included) and its hover band, CSS px (0 for none). */
 export interface BoxLook { opacity: number; border: number }
 
 /**
  * The look of a line in `state` at rest width `restPx` and opacity `opacity`, the pulse at `pulse` (1 when none): written into `out`.
- * A hovered line: the hover colour, 1.4x. A line joined to the hovered box: the hover colour, 1.25x and at least 1.6 px, at least 0.9 opaque,
+ * A hovered line: the hover colour, 1.4x. A line joined to the hovered box: the lit colour, 1.25x and at least 1.6 px, at least 0.9 opaque,
  * not pulsing. A line of the selection: the accent, 1 px wider. A line of the picked box pulses.
  */
 export function lineLook(state: number, restPx: number, opacity: number, pulse: number, out: LineLook): LineLook {
   if (state & LINE_HOVER) { out.width = restPx * HOVER_WIDTH; out.opacity = opacity; out.colour = 'hover'; return out; }
-  if (state & LINE_LIT) { out.width = Math.max(restPx * LIT_WIDTH, LIT_MIN_PX); out.opacity = Math.max(opacity, LIT_MIN_OPACITY); out.colour = 'hover'; return out; }
+  if (state & LINE_LIT) { out.width = Math.max(restPx * LIT_WIDTH, LIT_MIN_PX); out.opacity = Math.max(opacity, LIT_MIN_OPACITY); out.colour = 'lit'; return out; }
   const sel = (state & LINE_SEL) !== 0;
   out.width = restPx + (sel ? SELECTED_PAD_PX : 0);
   out.opacity = opacity * (state & LINE_PULSE ? pulse : 1);

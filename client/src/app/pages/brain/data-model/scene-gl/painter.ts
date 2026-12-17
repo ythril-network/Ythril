@@ -38,7 +38,7 @@ import {
 } from './instance-layout';
 import {
   BOX_BANDS, BOX_END, BOX_FOCUSED, BOX_HIT, BOX_HIT_CURRENT, BOX_HOVER, BOX_JOINED, BOX_KIND, BOX_SEL, BOX_UNDECLARED, FACE_FRONT, FACE_PLANE, FACE_SELF,
-  LAYER_LIT, LINE_HOVER, LINE_LIT, LIT_CASE_OPACITY, LIT_CASE_PX, START, boxLook, growF32, hoverFadeShare, lineLayer, lineLook, pulseActive, pulseShare,
+  LAYER_LIT, LINE_HOVER, LINE_LIT, LIT_CASE_OPACITY, LIT_CASE_PX, LIT_LINE_TOKEN, START, boxLook, growF32, hoverFadeShare, lineLayer, lineLook, pulseActive, pulseShare,
   type BoxLook, type LineLook, type SceneFrame,
 } from './scene-frame';
 import {
@@ -57,13 +57,13 @@ const COUNT_PLATE_OPACITY = 0.8;
 
 // ---- colours
 
-interface Colours { accent: Colour4; hover: Colour4; warning: Colour4; text: Colour4; muted: Colour4; bg: Colour4; kinds: Colour4[] }
+interface Colours { accent: Colour4; hover: Colour4; lit: Colour4; warning: Colour4; text: Colour4; muted: Colour4; bg: Colour4; kinds: Colour4[] }
 
 /** The kinds that have a token, by their index in `RECORD_KINDS` (the box's and the line's `kind`; the entity has none). */
 const FACT_KIND = RECORD_KINDS.indexOf('fact'), CHRONO_KIND = RECORD_KINDS.indexOf('chrono'), FILE_KIND = RECORD_KINDS.indexOf('file');
 /** The theme tokens by role; the system colour each takes under forced colours or when the page does not resolve it is kind-palette.ts's `systemColourOf`. */
 const ROLES: readonly (readonly [role: string, token: string])[] = [
-  ['accent', '--accent'], ['hover', '--graph-edge-hover'], ['warning', '--warning'], ['text', '--text-secondary'], ['muted', '--text-muted'],
+  ['accent', '--accent'], ['hover', '--graph-edge-hover'], ['lit', LIT_LINE_TOKEN], ['warning', '--warning'], ['text', '--text-secondary'], ['muted', '--text-muted'],
   ['bg', '--bg-primary'], ['facts', KIND_TOKEN_NAME[FACT_KIND]!], ['chrono', KIND_TOKEN_NAME[CHRONO_KIND]!], ['files', KIND_TOKEN_NAME[FILE_KIND]!],
 ];
 /** What a colour is when neither the token nor the system colour resolves (a page with no styles): light text on a dark ground. */
@@ -80,8 +80,8 @@ function readColours(forced: boolean): Colours {
     if (c) return [c.r, c.g, c.b, c.a];
     return role[0] === 'bg' ? UNRESOLVED_GROUND : UNRESOLVED_TEXT;
   };
-  const [accent, hover, warning, text, muted, bg, facts, chrono, files] = ROLES.map(of) as Colour4[];
-  return { accent: accent!, hover: hover!, warning: warning!, text: text!, muted: muted!, bg: bg!, kinds: [text!, facts!, chrono!, files!] };
+  const [accent, hover, lit, warning, text, muted, bg, facts, chrono, files] = ROLES.map(of) as Colour4[];
+  return { accent: accent!, hover: hover!, lit: lit!, warning: warning!, text: text!, muted: muted!, bg: bg!, kinds: [text!, facts!, chrono!, files!] };
 }
 
 // ---- the painter
@@ -231,7 +231,7 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
     return digits;
   };
 
-  const colourOf = (role: LineLook['colour'], kind: number, c: Colours): Colour4 => (role === 'hover' ? c.hover : role === 'accent' ? c.accent : c.kinds[kind] ?? c.text);
+  const colourOf = (role: LineLook['colour'], kind: number, c: Colours): Colour4 => (role === 'hover' ? c.hover : role === 'lit' ? c.lit : role === 'accent' ? c.accent : c.kinds[kind] ?? c.text);
   const digitCount = (v: number): number => { let n = 1, p = 10; while (n < MAX_DIGITS && v >= p) { n++; p *= 10; } return n; };
 
   /** Point `i` of `from` (x, y, depth) written to `d` at `o`. */

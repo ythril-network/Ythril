@@ -161,6 +161,8 @@
   --graph-edge:        #3d444d;
   --graph-edge-label:  #6e7681;
   --graph-edge-hover:  #58a6ff;
+  /* The data model scene's line joined to a hovered or selected box: lighter than the hover blue so it stands out by 3:1 from a face faded beside a hovered hub (lit-line-contrast.spec.ts) */
+  --graph-edge-lit:    #79c0ff;
 
   --radius-sm: 4px;
   --radius-md: 8px;

@@ -42,7 +42,7 @@ export type Colour4 = readonly [number, number, number, number];
  * it. One table for the scene's painter and its face atlas.
  */
 const SYSTEM_COLOUR_OF: Readonly<Record<string, string>> = {
-  '--accent': 'Highlight', '--graph-edge-hover': 'Highlight', '--warning': 'Highlight', '--text-primary': 'CanvasText', '--text-secondary': 'CanvasText',
+  '--accent': 'Highlight', '--graph-edge-hover': 'Highlight', '--graph-edge-lit': 'Highlight', '--warning': 'Highlight', '--text-primary': 'CanvasText', '--text-secondary': 'CanvasText',
   '--text-muted': 'GrayText', '--bg-primary': 'Canvas', '--bg-overlay': 'Canvas', '--border': 'CanvasText',
   ...Object.fromEntries(KIND_TOKEN_NAME.filter((n): n is string => n !== null).map((n) => [n, 'CanvasText'])),
 };
