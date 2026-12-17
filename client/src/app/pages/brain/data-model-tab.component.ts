@@ -182,7 +182,7 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
             <div class="dm-stage" [style.--dm-over]="overInset() + 'px'">
               <app-scene-3d [model]="m" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
                 [hidden]="state().hidden" [marked]="marked()" [current]="currentHit()" [focused]="listFocus()" [selection]="state().selection" (selectionChange)="step({ type: 'pick', selection: $event })" />
-              <app-data-model-sr-list [shown]="sh" [model]="m" [selection]="state().selection" (pick)="step({ type: 'pick', selection: $event })" (focusedId)="listFocus.set($event)" />
+              <app-data-model-sr-list [shown]="sh" [model]="m" [selection]="state().selection" [canvasRings]="scene()?.drawing() ?? true" (pick)="step({ type: 'pick', selection: $event })" (focusedId)="listFocus.set($event)" />
             </div>
             <ng-container [ngTemplateOutlet]="rightPanel" />
           }

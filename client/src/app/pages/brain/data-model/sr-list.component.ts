@@ -10,7 +10,7 @@
  * The scene's boxes are drawn on a canvas (Q-1118, D5 as amended by V5), so the list is the keyboard route to a box: `focusedId` tells the scene
  * which box's item holds focus (it draws the focus ring there), and `focusItem(id)` moves focus to a box's item (after a panel pick and after
  * the 600 px flip). The overlay opens when focus comes into the list by the keyboard or a click (where the browser's `:focus-visible` would show
- * a ring), never when `focusItem` moves focus there: the ring on the canvas is the indicator then. The rule is not read from `:focus-visible`
+ * a ring), never when `focusItem` moves focus there while the canvas draws (`canvasRings`): the ring on the canvas is the indicator then. The rule is not read from `:focus-visible`
  * itself: the arrow keys move focus by script, and jsdom answers false for a script's `focus()`, so the matcher would differ from the browser.
  *
  * What it prevents: a screen reader or keyboard reader who cannot reach the scene's boxes, and a second, different order of the boxes (the
@@ -96,6 +96,11 @@ export class DataModelSrListComponent {
   readonly model = input.required<ErModel>();
   /** The selected type, kind or line, marked with `aria-current`. */
   readonly selection = input<Selection | null>(null);
+  /**
+   * The canvas draws the focus ring on the box whose item holds focus. False while the scene draws nothing (its chunk still loads, or it is
+   * unavailable): `focusItem` then opens the overlay, as the keyboard does, so a focused item is never one with no indicator at all.
+   */
+  readonly canvasRings = input(true);
   /** An item was picked (Enter or a click). */
   readonly pick = output<Selection>();
   /**
@@ -180,7 +185,7 @@ export class DataModelSrListComponent {
   }
 
   private focusQuietly(b: HTMLButtonElement): void {
-    this.quiet = true;
+    this.quiet = this.canvasRings();
     try { b.focus(); } finally { this.quiet = false; }
   }
 

@@ -327,6 +327,9 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, 
   protected readonly input = new SceneInput(this, this.painting, this.frames);
   readonly say = pageTranslator();
 
+  /** Whether the canvas draws the picture (the tab reads it: a box's focus ring is drawn only then). */
+  readonly drawing = computed(() => this.painting.drawing() && this.painting.unavailable() === null);
+
   get glFrame(): SceneFrame { return this.painting.frame; }
   get pick(): ScenePick { return this.painting.pick; }
   ratio(): number { return this.painting.ratio(); }

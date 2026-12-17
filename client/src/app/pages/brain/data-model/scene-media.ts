@@ -4,7 +4,7 @@
  *
  * - `noMotionNow()`: whether every move of the drawings should jump: the reader asks for reduced motion, or the page cannot animate or cannot tell
  *   (no `matchMedia` or no `requestAnimationFrame`), which is then no motion rather than a move that never ends. The 3D scene and the phone view
- *   read it (Q-1115), so the two never disagree on whether a line shoots; core/prefers-reduced-motion.ts answers only the reader's wish and
+ *   both follow it live through `watchSceneMedia` (Q-1115), so the two never disagree on whether a line shoots; core/prefers-reduced-motion.ts answers only the reader's wish and
  *   animates where it cannot ask, which a frame-driven drawing cannot do.
  * - `watchSceneMedia(onChange)`: both settings, live: `reduced` and `forcedColours` are current at each read, `onChange` runs after each change,
  *   `stop()` ends it.
