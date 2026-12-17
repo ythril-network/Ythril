@@ -118,7 +118,9 @@ const SHELF_FILL = 0.7;
 
 /** The card's measures (scene-3d.styles.ts: .head, .rows, .row, .pen, .selfj), CSS px. */
 const PAD_LEFT = 14, PAD_RIGHT = 12, GAP = 6, ROW_GAP = 4, RADIUS = 8;
-const PEN_SIZE = 20, PEN_ICON = 12, PEN_RADIUS = 4, CHIP_RADIUS = 3, CHIP_PAD = 4, CHIP_H = 15, ENUM_H = 13;
+/** The pencil's square and its distance from the face's right edge (the head's right padding): drawn here, and read by the scene's pointer, so a pencil is where it is drawn. */
+export const PEN_SIZE = 20, PEN_RIGHT = PAD_RIGHT;
+const PEN_ICON = 12, PEN_RADIUS = 4, CHIP_RADIUS = 3, CHIP_PAD = 4, CHIP_H = 15, ENUM_H = 13;
 const ROW_TEXT_Y = 11, TYPE_SHARE = 0.4;
 const ICON_VIEWBOX = 256;
 const FONT_NAME = '600 13px', FONT_COUNT = '12px', FONT_ROW = '11.5px', FONT_NOTE = 'italic 11.5px';
