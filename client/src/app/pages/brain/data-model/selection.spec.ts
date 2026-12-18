@@ -10,6 +10,7 @@ import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { DEFAULT_FOCUS_LOOK, focusPlane, routeFocusPlane, type FocusSelection } from '../../../core/diagram-layout';
 import { BOX_W, LOOK } from './look-defaults';
+import { towards } from './camera';
 import { cloudOf } from './scene-geometry';
 import { kindId, type SceneNode } from './er-scene-model';
 import { longestPieceOf, selectionOfBox } from './selection';
@@ -83,8 +84,11 @@ describe('the selection (C4)', () => {
     expect(cardOf(el, PICK).dataset['sel'], 'the box is not marked selected').toBe('1');
     expectAt(el, plan.positions);
     const c = camOf(el);
-    expect(c.turn).toBeCloseTo(plan.camera.turn, ANGLE_DIGITS);
-    expect(c.tilt).toBeCloseTo(plan.camera.tilt, ANGLE_DIGITS);
+    // the camera keeps unwrapped angles and a move reaches the plan's by the shorter way round (`towards`, camera.ts), so the turn is the plan's
+    // up to whole turns: the equivalent of the plan's angles nearest the camera's own must be the camera's
+    const target = towards(c, { ...c, turn: plan.camera.turn, tilt: plan.camera.tilt });
+    expect(c.turn).toBeCloseTo(target.turn, ANGLE_DIGITS);
+    expect(c.tilt).toBeCloseTo(target.tilt, ANGLE_DIGITS);
     expect(c.zoom).toBeCloseTo(plan.zoom, ZOOM_DIGITS);
     expectRouted(fixture, el, routed.edges.map((e) => e.key));
   });
