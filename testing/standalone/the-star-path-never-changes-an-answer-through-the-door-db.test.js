@@ -30,6 +30,9 @@
  * for the row bound, as off does: 413 ... sparql_too_much_read` (the star path bound the whole answer and met the cap first). The S11b1
  * case (odd terms, an unbound cell, the byte meter and the row bound, answered from term ids) on 3f408cc27: fails at its first line, `the
  * door counts the answers it metered and wrote from term ids (sparqlStarIdCounts)`; the other cases pass with the odd terms planted.
+ * The S11b2 case (plain stars answered by the columnar loop, counted by `columnarAnswers` around each request; a filter, OPTIONAL, UNION,
+ * ORDER BY and a hop off it; the row bound, the read cap and the files right alike) on b6091c66f: fails at its first line, `the evaluator
+ * counts the answers its columnar loop gave (columnarAnswers)`.
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-path-never-changes-an-answer-through-the-door-db.test.js
@@ -363,6 +366,62 @@ describe('the star path never changes an answer through the door', { skip }, () 
     // The wait for a current snapshot asks star queries of its own, so these are at least the cases' eight answers and five bodies.
     assert.ok(after.metered - before.metered >= 8, `every answer of the star path was metered on term ids (${after.metered - before.metered})`);
     assert.ok(after.written - before.written >= 5, `every body the star path answered was written from term ids (${after.written - before.written})`);
+  });
+
+  it('S11b2: the columnar loop answers plain stars through the door as the existing engine does; every other shape stays off it', async () => {
+    const i = sp.iri;
+    const columnar = await import('../../server/dist/rdf/star/columnar.js').catch(() => null);
+    assert.equal(typeof columnar?.columnarAnswers, 'function', 'the evaluator counts the answers its columnar loop gave (columnarAnswers)');
+    const pairs = `SELECT ?p ?f WHERE { ?p <${i.feature}> ?f }`;
+    setStarPath(sp.d, 'off');
+    const size = (await sp.d.sparqlPost(sp.readKey, S, pairs)).body.results.bindings.length;
+    assert.ok(size > 20, `the answer holds over 20 rows (${size})`);
+    assert.ok(sp.fileRows.length > 0, 'the space has statements only file records state');
+    const fileOnly = `SELECT ?f ?v WHERE { ?f <${sp.keyOf(sp.fileRows[0].p).slice(1)}> ?v }`;
+    const plain = [
+      { label: 'a bag', text: `SELECT ?p WHERE { ?p <${i.feature}> ?f }` },
+      { label: 'DISTINCT over two columns', text: `SELECT DISTINCT ?t ?f WHERE { ?p <${i.productType}> ?t . ?p <${i.feature}> ?f }` },
+      { label: `row bound ${size}`, text: pairs, opts: { params: { limit: size } } },
+      { label: `row bound ${size - 1}`, text: pairs, opts: { params: { limit: size - 1 } } },
+      { label: 'without the files right', text: fileOnly, key: sp.readKey },
+      { label: 'with the files right', text: fileOnly, key: sp.filesKey },
+    ];
+    const outside = [
+      { label: 'a filter', text: `SELECT ?r ?d WHERE { ?r <${i.reviewDay}> ?d FILTER (?d > 10) }` },
+      { label: 'OPTIONAL', text: `SELECT ?r ?d ?x WHERE { ?r <${i.reviewDay}> ?d OPTIONAL { ?r <${i.rating1}> ?x } }` },
+      { label: 'UNION', text: `SELECT ?p ?v WHERE { { ?p <${i.num1}> ?v } UNION { ?p <${i.num2}> ?v } }` },
+      { label: 'ORDER BY', text: `SELECT ?r ?d WHERE { ?r <${i.reviewDay}> ?d } ORDER BY ?d` },
+      { label: 'a hop', text: `SELECT ?r ?who ?friend WHERE { ?r <${i.reviewer}> ?who . ?who <${i.knows}> ?friend }` },
+    ];
+    // The counter is read around each request alone, after the wait for a current snapshot (which asks star queries of its own).
+    setStarPath(sp.d, 'on');
+    await untilSnapshotCurrent(sp.d, S, ask);
+    for (const [items, want] of [[plain, 1], [outside, 0]]) {
+      for (const it of items) {
+        const before = columnar.columnarAnswers();
+        const r = await sp.d.sparqlPost(it.key ?? sp.readKey, S, it.text, it.opts);
+        assert.ok(answeredByStar(r), `${it.label}: the star path answers (${r.status}): ${r.headers['server-timing']}`);
+        assert.equal(columnar.columnarAnswers() - before, want, `${it.label}: answers of the columnar loop`);
+      }
+    }
+    const res = await differential([...plain, ...outside]);
+    assert.equal(res.refused, 1, `the answer past its row bound refused alike (${res.refused})`);
+    const capped = refusalCases(i).find(c => c.code === 'sparql_too_much_read');
+    try {
+      setStarPath(sp.d, 'on');
+      await untilSnapshotCurrent(sp.d, S, ask);
+      setSparql(sp.d, capped.sparql);
+      const before = columnar.columnarAnswers();
+      const on = await sp.d.sparqlPost(sp.readKey, S, capped.text, capped.opts);
+      assert.ok(answeredByStar(on), `the read cap: the star path took the query: ${on.status} ${on.headers['server-timing']}`);
+      assert.equal(columnar.columnarAnswers(), before, 'a refused answer is no answer of the loop');
+      setStarPath(sp.d, 'off');
+      const off = await sp.d.sparqlPost(sp.readKey, S, capped.text, capped.opts);
+      assert.equal(on.body?.code, 'sparql_too_much_read', `the read cap: refused ${on.status} ${on.text.slice(0, 200)}`);
+      assert.deepEqual(on.body, off.body, 'the read cap: the refusal\'s body');
+    } finally {
+      setSparql(sp.d, Object.fromEntries(Object.keys(capped.sparql).map(k => [k, undefined])));
+    }
   });
 
   it('a row cap, the index read cap and the deadline refuse with the same status, body and Retry-After', async () => {

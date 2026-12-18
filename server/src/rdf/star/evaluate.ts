@@ -35,7 +35,9 @@
  *    `datatype`, `isIRI`, `isLiteral` or `isBlank` a stand-in of its kind, language and datatype (S4b); every other term is decoded in
  *    one batched dictionary read per chunk of rows. A compiled filter is kept per snapshot by its text and the slots of its variables,
  *    at most {@link FILTERS_KEPT}, so a repeated query compiles nothing. When no filter reads a decoded term, each row is tested as it is
- *    bound and only a test that answers with a promise is awaited: the walk awaits nothing per subject (S11a).
+ *    bound and only a test that answers with a promise is awaited: the walk awaits nothing per subject (S11a). A plain star (one branch,
+ *    star patterns alone, no filter, OPTIONAL or ORDER BY: `columnarShape`) is bound by the columnar loop (`columnar.ts`, S11b2) straight
+ *    into projected term ids, with the same rows, reads, work and stop as the walk below, and no row array per row.
  * 5. **ORDER BY.** A rank plan (one key, a star pattern's object, LIMIT) reads the predicate's rank column (`rank.ts`): when the walk is
  *    cheaper than binding every candidate, it walks the column in rank order and stops after OFFSET plus LIMIT rows that pass every filter;
  *    else it binds every candidate and sorts by rank. Any other ORDER BY decodes its key terms and sorts with Comunica's comparator.
@@ -44,7 +46,8 @@
  *    stops at bound + 1 rows, so an answer past both the row bound and the read cap is refused for its rows on both paths (S11a).
  * 6. **Answer.** Projection, DISTINCT, OFFSET and LIMIT; then the names of the returned rows' terms in one batched dictionary read, or,
  *    asked with `ids` (the door, S11b1), the rows as term ids beside the snapshot's dictionary, no name read (`answer-bytes.ts`).
- *    DISTINCT compares a term's canonical id, so a plain string and its `xsd:string` form are one term, as Comunica has them.
+ *    DISTINCT compares a term's canonical id, so a plain string and its `xsd:string` form are one term, as Comunica has them. Either loop
+ *    hands its rows over as projected term ids (`answerOf`); the distinct ids they name are counted by one bit per id.
  *
  * ## Bounds
  *
@@ -68,6 +71,7 @@ import { starExpressions, type StarExpressions } from './expressions.js';
 import { rankColumn, type RankColumn } from './rank.js';
 import type { StarDictionary } from './dictionary.js';
 import type { StarIds } from './answer-bytes.js';
+import { columnarShape, columnarRows, has, STAR_COLUMN, UNBOUND_COLUMN, type ColumnarJob } from './columnar.js';
 import { filterOf, anchoredRanges, variablesOf, idComparison, rebuilt, standsIn, type CFilter, type FilterScope, type Row, type TermSource } from './filters.js';
 import { keysOfTerm } from '../triple-index/read.js';
 import { indexReadCapRefusal, timeoutRefusal } from '../sparql-refusal.js';
@@ -149,6 +153,8 @@ export interface StarStats {
   hopForward: number;
   /** Whether a rank column was walked in rank order. */
   walked: boolean;
+  /** Whether the columnar loop answered (`columnar.ts`, S11b2): a plain star, bound straight into term ids. */
+  columnar: boolean;
 }
 
 export interface StarAnswer {
@@ -227,13 +233,6 @@ const termKeyOf = (t: PlanTerm): string[] => {
     return keysOfTerm({ termType: 'Literal', value: t.value, language: t.language, datatype: { termType: 'NamedNode', value: t.datatype } } as Parameters<typeof keysOfTerm>[0]);
   }
   return [];
-};
-
-const has = (sorted: Uint32Array, x: number): boolean => {
-  let a = 0;
-  let b = sorted.length;
-  while (a < b) { const m = (a + b) >>> 1; if (sorted[m]! < x) a = m + 1; else b = m; }
-  return a < sorted.length && sorted[a] === x;
 };
 
 /** The range of a pushed filter: [lo, hi] of the value column, a superset of the subjects whose value passes. */
@@ -613,7 +612,7 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
   const bounds = new Bounds(opts.cap, opts.deadline, opts.now ?? Date.now);
   bounds.check();
   if (plan.order !== null && plan.order.keys.some(k => k.variable === null)) throw new StarUnsupported('order-expression');
-  const stats: StarStats = { examined: 0, rows: 0, flushes: 0, read: 0, work: 0, decoded: 0, filterDecoded: 0, hopColumn: 0, hopForward: 0, walked: false };
+  const stats: StarStats = { examined: 0, rows: 0, flushes: 0, read: 0, work: 0, decoded: 0, filterDecoded: 0, hopColumn: 0, hopForward: 0, walked: false, columnar: false };
   const dictionary = opts.dictionary ?? snapshot.dictionary;
   const constants = await dictionary.idsOf(constantKeys(plan));
   const slots = slotsOf(plan);
@@ -697,6 +696,7 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
   let column: RankColumn | null = null;
   if (rank !== null && rankPredicate >= 0) column = await rankColumn(snapshot, opts.files, rankPredicate, dictionary);
   bounds.check();
+  const job = columnarShape(plan) ? columnarJobOf(ctx, branches[0]!, projected, canonical, needed) : null;
 
   const everyCandidate = function* (): Generator<[number, number, number]> {
     for (let bi = 0; bi < branches.length; bi++) for (const sid of branches[bi]!.candidates.toArray()) yield [bi, sid, UNBOUND];
@@ -721,6 +721,14 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
       }
     };
     await walk(inRankOrder(), needed);
+  } else if (job !== null) {
+    // S11b2: a plain star, bound straight into term ids, sliced as the general loop's rows are.
+    stats.columnar = true;
+    const found = await columnarRows(job);
+    const width = projected.length;
+    const first = Math.min(plan.offset, found.rows);
+    const end = plan.limit === null ? found.rows : Math.min(found.rows, plan.offset + plan.limit);
+    return answerOf(found.cells.slice(first * width, end * width), end - first);
   } else {
     dedupeAsTheyCome = order === null;
     await walk(everyCandidate(), order === null ? needed : Infinity);
@@ -734,28 +742,76 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
     }
   }
 
-  const sliced = plan.form === 'ask' ? out : out.slice(plan.offset, plan.limit === null ? undefined : plan.offset + plan.limit);
-  stats.read = bounds.read;
-  stats.work = bounds.bound;
-  if (plan.form === 'ask') return { variables: [], rows: [], ids: null, boolean: sliced.length > 0, stats };
-  const ids = new Set<number>();
-  for (const r of sliced) for (const s of projected) if (r[s]! >= 0) ids.add(r[s]!);
-  stats.decoded = ids.size;
-  if (opts.ids === true) {
-    // The door's ask (S11b1): the rows as term ids beside the snapshot's own dictionary, which the door meters and writes from; no name read.
-    const width = projected.length;
-    const cells = new Int32Array(sliced.length * width);
-    sliced.forEach((r, i) => { for (let c = 0; c < width; c++) cells[i * width + c] = r[projected[c]!]!; });
-    return { variables: plan.variables, rows: [], ids: { cells, rows: sliced.length, dictionary: snapshot.dictionary }, boolean: null, stats };
+  if (plan.form === 'ask') {
+    stats.read = bounds.read;
+    stats.work = bounds.bound;
+    return { variables: [], rows: [], ids: null, boolean: out.length > 0, stats };
   }
-  const names = ids.size > 0 ? await dictionary.termsOf([...ids]) : new Map<number, RDF.Term>();
-  const termOf = (id: number): RDF.Term | undefined => {
-    if (id < 0) return undefined;
-    const t = names.get(id);
-    if (t === undefined) throw new Error(`term ${id} of the answer is in no dictionary row: the snapshot and the dictionary disagree`);
-    return t;
+  const sliced = out.slice(plan.offset, plan.limit === null ? undefined : plan.offset + plan.limit);
+  const width = projected.length;
+  const cells = new Int32Array(sliced.length * width);
+  sliced.forEach((r, i) => { for (let c = 0; c < width; c++) cells[i * width + c] = r[projected[c]!]!; });
+  return answerOf(cells, sliced.length);
+
+  /**
+   * The answer of `rows` projected rows of term ids (`cells`, row after row): as ids beside the snapshot's own dictionary when the door
+   * asks (S11b1: it meters and writes from them, no name read), else decoded in one batched read of the distinct ids they name.
+   */
+  async function answerOf(cells: Int32Array, rows: number): Promise<StarAnswer> {
+    stats.read = bounds.read;
+    stats.work = bounds.bound;
+    const named = distinctIds(cells);
+    stats.decoded = named.length;
+    if (opts.ids === true) return { variables: plan.variables, rows: [], ids: { cells, rows, dictionary: snapshot.dictionary }, boolean: null, stats };
+    const names = named.length > 0 ? await dictionary.termsOf(named) : new Map<number, RDF.Term>();
+    const termOf = (id: number): RDF.Term | undefined => {
+      if (id < 0) return undefined;
+      const t = names.get(id);
+      if (t === undefined) throw new Error(`term ${id} of the answer is in no dictionary row: the snapshot and the dictionary disagree`);
+      return t;
+    };
+    // `projected.length`, not the tail's `width`: the columnar branch answers before the tail declares it.
+    const w = projected.length;
+    return { variables: plan.variables, rows: Array.from({ length: rows }, (_, r) => Array.from({ length: w }, (_, c) => termOf(cells[r * w + c]!))), ids: null, boolean: null, stats };
+  }
+}
+
+/**
+ * The columnar loop's job for branch `b` of a plain star (`columnarShape`): its constant patterns, then its binding ones, in the order the
+ * general loop extends them, and each projected slot's column. `null` when the compiled branch is not that (the general loop answers).
+ */
+function columnarJobOf(ctx: Context, b: CBranch, projected: number[], canonical: (id: number) => number, stopAt: number): ColumnarJob | null {
+  const checks = b.required.slice(0, b.checks).flatMap(c => (c.kind === 'const' ? [{ p: c.p, ids: c.ids }] : []));
+  const binds = b.required.slice(b.checks).flatMap(c => (c.kind === 'var' ? [c] : []));
+  if (checks.length + binds.length !== b.required.length || b.anchorRows.length !== 1) return null;
+  const starSlot = slotOf(ctx, ctx.plan.star);
+  const columns = projected.map(s => {
+    if (s === starSlot) return STAR_COLUMN;
+    const k = binds.findIndex(x => x.slot === s);
+    return k >= 0 ? k : UNBOUND_COLUMN;
+  });
+  return {
+    candidates: b.candidates, checks, binds: binds.map(x => x.p), columns,
+    objects: (sid, p) => ctx.read.objectsView(sid, p), termOf: sid => ctx.snapshot.termOf(sid),
+    distinct: ctx.plan.distinct, canonical, stopAt, bounds: ctx.bounds, stats: ctx.stats,
   };
-  return { variables: plan.variables, rows: sliced.map(r => projected.map(s => termOf(r[s]!))), ids: null, boolean: null, stats };
+}
+
+/** The distinct ids at or above 0 of `cells`, in the order of first sight: one bit per id up to the highest, no set of numbers. */
+function distinctIds(cells: Int32Array): number[] {
+  let top = -1;
+  for (let i = 0; i < cells.length; i++) if (cells[i]! > top) top = cells[i]!;
+  const seen = new Uint32Array(top < 0 ? 0 : (top >>> WORD_SHIFT) + 1);
+  const out: number[] = [];
+  for (let i = 0; i < cells.length; i++) {
+    const id = cells[i]!;
+    if (id < 0) continue;
+    const bit = 1 << (id & WORD_MASK);
+    if ((seen[id >>> WORD_SHIFT]! & bit) !== 0) continue;
+    seen[id >>> WORD_SHIFT]! |= bit;
+    out.push(id);
+  }
+  return out;
 }
 
 /** Sort `rows` in place by the plan's ORDER BY: by rank when a rank column is given, else by Comunica's comparator over decoded keys. */
