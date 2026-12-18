@@ -15,7 +15,7 @@ export async function assertIndexEqualsRecords(assert, d, space) {
   const state = await d.col(`${space}_rdf_state`).findOne({ _id: 'state' });
   assert.equal(state?.status, 'ready', `the index of ${space} is ready: ${JSON.stringify(state)}`);
   assert.equal(typeof state.buildId, 'string', `the index of ${space} names the build it came from: ${JSON.stringify(state)}`);
-  const { RDF_KIND_COLLECTIONS } = await import('../../server/dist/rdf/rdf-members.js');
+  const { RDF_KIND_COLLECTIONS } = await import('../../server/dist/rdf/rdf-kind-collections.js');
   const stored = new Set();
   for (const { kind, collection } of RDF_KIND_COLLECTIONS) {
     const docs = await d.col(d.spaceCollection(space, collection)).find({}, { projection: { _id: 1 } }).toArray();

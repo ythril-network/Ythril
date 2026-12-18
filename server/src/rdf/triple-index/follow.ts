@@ -49,7 +49,7 @@ import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
 import { inChunks } from '../../util/chunks.js';
 import { RDF_READ_FIELDS, recordTriples, type RdfRecordKind } from '../record-triples.js';
 import { rdfEraReader, type RecordEra } from '../record-era.js';
-import { rdfKindCollection } from '../rdf-members.js';
+import { rdfKindCollection } from '../rdf-kind-collections.js';
 import { rdfSpaceState } from '../rdf-space-state.js';
 import { settledPositionCap } from '../../util/position-clock.js';
 import { recordPositions } from '../../sync/record-position-stream.js';
@@ -182,10 +182,14 @@ async function followOnce(spaceId: string, settledCap: () => Promise<number>, go
   }
 }
 
+/** The store's error codes for a snapshot time it no longer serves (`SnapshotTooOld`) and one it does not serve yet (`SnapshotUnavailable`). */
+const SNAPSHOT_TOO_OLD = 239;
+const SNAPSHOT_UNAVAILABLE = 246;
+
 /** A snapshot read whose time the store no longer (or not yet) serves: the run reads again at a newer time. */
 function isSnapshotUnserved(err: unknown): boolean {
   const e = err as { code?: unknown; codeName?: unknown } | null;
-  return e?.code === 239 || e?.code === 246 || e?.codeName === 'SnapshotTooOld' || e?.codeName === 'SnapshotUnavailable';
+  return e?.code === SNAPSHOT_TOO_OLD || e?.code === SNAPSHOT_UNAVAILABLE || e?.codeName === 'SnapshotTooOld' || e?.codeName === 'SnapshotUnavailable';
 }
 
 const replayRefused = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });

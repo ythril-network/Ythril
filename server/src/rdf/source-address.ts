@@ -23,7 +23,7 @@ import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
 import { col } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { MAX_SOURCE_ADDRESS_LENGTH } from '../util/request-bounds.js';
-import { rdfKindCollection } from './rdf-members.js';
+import { rdfKindCollection } from './rdf-kind-collections.js';
 import { SOURCE_ADDRESSES_FIELD, storedSourceAddresses, writableSourceAddress } from './source-address-values.js';
 
 /** The kinds that hold source addresses. */

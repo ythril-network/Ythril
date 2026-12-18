@@ -21,10 +21,9 @@ import { mayReadArea } from '../auth/reachable-spaces.js';
 import { LIVE_FILE_ROW, NOT_A_FEED_MARKER } from '../files/live-file-row.js';
 import { schemaFingerprintOf } from '../spaces/schema-stamp.js';
 import { timePhase } from '../http/phase-timer.js';
-import { RDF_RECORD_KINDS, type RdfRecordKind } from './record-triples.js';
+import type { RdfRecordKind } from './record-triples.js';
 import { rdfSpaceState, RDF_NOT_ENABLED, type RdfCaller, type FingerprintOf } from './rdf-space-state.js';
 import type { EXPORT_CONFLICT } from '../export/export-statuses.js';
-import type { BrainCollection } from '../config/types-knowledge.js';
 
 /** One member read as RDF: its space, its resolved meta, its schema fingerprint, and whether the caller reads its files. */
 export interface RdfMember {
@@ -135,20 +134,6 @@ export function splitLeftOut(leftOut: readonly RdfMemberLeftOut[]): { withoutRdf
     withoutRdf: leftOut.filter(l => l.code === RDF_NOT_ENABLED).map(l => l.space),
     inConflict: leftOut.filter(l => l.code !== RDF_NOT_ENABLED).map(l => l.space),
   };
-}
-
-/** The collection each kind lives in: keyed by kind, so a kind the mapper adds is a compile error here until it names its collection. */
-const COLLECTION_OF: Readonly<Record<RdfRecordKind, BrainCollection>> = Object.freeze({
-  entity: 'entities', fact: 'facts', chrono: 'chrono', edge: 'edges', link: 'links', file: 'files',
-});
-
-/** The kinds a member's records are read in, in walk order (the mapper's `RDF_RECORD_KINDS`), each with its collection. */
-export const RDF_KIND_COLLECTIONS: ReadonlyArray<{ readonly kind: RdfRecordKind; readonly collection: BrainCollection }> = Object.freeze(
-  RDF_RECORD_KINDS.map(kind => Object.freeze({ kind, collection: COLLECTION_OF[kind] })));
-
-/** The collection the records of `kind` live in. */
-export function rdfKindCollection(kind: RdfRecordKind): BrainCollection {
-  return RDF_KIND_COLLECTIONS.find(w => w.kind === kind)!.collection;
 }
 
 /** The filter every reader applies to the collection of `kind`: a file row must be a live file, not a chunk, a deleted file or a feed marker. */
