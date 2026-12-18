@@ -5,8 +5,8 @@
  *
  * ## What it holds
  *
- * A child process gets the heap limit V8 gives a container of that size (524, 1 048 and 2 096 MiB, measured in the design probe,
- * `log/q983/design/probe-results.md`) and fills, to the room the instance computes for that container (`importMemoryRoom`, the container's size
+ * A child process gets the heap limit V8 gives a container of that size (560, 1 120 and 2 240 MiB on Node 24, measured in the S13k probe; 524, 1 048 and 2 096 on
+ * Node 22, in the design probe `log/q983/design/probe-results.md`) and fills, to the room the instance computes for that container (`importMemoryRoom`, the container's size
  * injected), the holders of the worst moment: the door's inference of a schema from the data (its subject maps), the act's first phase (the index with
  * its subjects and bare edges, the two digest sets, a window of groups at its share), and then, the first phase gone, the act's second phase (the
  * minted ends and their copy). Each holder ends by the room's refusal just past its bound, and the process lives through all of it with the heap
@@ -31,12 +31,20 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const GiB = 2 ** 30;
 const MiB = 2 ** 20;
-/** The heap limit V8 picks for a container of each size (design probe, node 22): the figure `v8.getHeapStatistics()` reports there. */
-const HEAP_LIMIT_MIB = { 1: 524, 2: 1048, 4: 2096 };
+/**
+ * The heap limit V8 picks for a container of each size on Node 24 (S13k probe, `docker run --memory <n>g node:24-slim`, no flag: 560, 1 120 and
+ * 2 240 MiB; Node 22 gave 524, 1 048 and 2 096): the figure `v8.getHeapStatistics()` reports there.
+ */
+const HEAP_LIMIT_MIB = { 1: 560, 2: 1120, 4: 2240 };
 /** The container sizes, GiB, each with its own test file. */
 export const ALIVE_SIZES = Object.keys(HEAP_LIMIT_MIB).map(Number);
-/** `--max-old-space-size` sets the old generation: the reported limit adds the young generation's three semi-spaces of 16 MiB. */
-const YOUNG_MIB = 48;
+/**
+ * `--max-old-space-size` sets the old generation: the reported limit adds the young generation's three semi-spaces. Node 24 sizes a semi-space
+ * from the machine's memory (64 MiB on the 6 GiB runner: a reported limit of 668 MiB where 524 was asked), so the child pins it at 16 MiB, the
+ * size a container of 1 to 4 GiB gets, and the young generation is 48 MiB wherever the test runs.
+ */
+const SEMI_SPACE_MIB = 16;
+const YOUNG_MIB = 3 * SEMI_SPACE_MIB;
 const MOST_OF_THE_HEAP = 0.85;
 /** The longest the child may fill for, ms: the file's own timeout is above it. */
 export const ALIVE_CHILD_MS = 270_000;
@@ -50,7 +58,7 @@ export async function assertAliveAtBound(gib) {
   if (heap === undefined) throw new Error(`no heap limit is measured for a ${gib} GiB container: measure it and add it to HEAP_LIMIT_MIB`);
   let line;
   try {
-    const { stdout } = await promisify(execFile)(process.execPath, [`--max-old-space-size=${heap - YOUNG_MIB}`, '--expose-gc', path.join(here, '_import-memory-fill.mjs'), String(gib * GiB)],
+    const { stdout } = await promisify(execFile)(process.execPath, [`--max-old-space-size=${heap - YOUNG_MIB}`, `--max-semi-space-size=${SEMI_SPACE_MIB}`, '--expose-gc', path.join(here, '_import-memory-fill.mjs'), String(gib * GiB)],
       { maxBuffer: 1 << 20, timeout: ALIVE_CHILD_MS });
     line = stdout.trim().split('\n').pop();
   } catch (err) {
