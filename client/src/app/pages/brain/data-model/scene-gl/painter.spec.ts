@@ -7,7 +7,7 @@
  *   hidden from assistive technology (the picture's name and the keyboard list speak for it, V2);
  * - while a box is selected, its joined lines are drawn 1 px wider than rest; while a line is selected, it is; every other line stays at rest;
  * - box hover (round 6): the hovered box gets a 2 px border, the boxes joined to it 1 px, every other box fades to 0.82 of its opacity; its
- *   joined lines are drawn in the hover colour at 1.25x rest width and at least 1.6 px, at opacity 0.9 or more; no other line takes the colour;
+ *   joined lines are drawn in the hover colour at 1.25x rest width and at least 1.6 px, at full opacity (`LIT_MIN_OPACITY`, scene-looks.ts); no other line takes the colour;
  * - dispose removes the context-lost listener before it calls WEBGL_lose_context, so leaving (the 600 px flip) never shows a false lost state.
  *
  * Signatures: `createScenePainter(canvas, onContextLost)` -> { draw(frame), resize(view, ratio), dispose() } (D2); the scene's `snapshot()` (V8,
@@ -22,7 +22,7 @@ import { PICK, REST_LINE_PX, endScene, fakeClock, mountGl, pickType, pointerTo, 
 
 /** The fade of the boxes a hovered box is not joined to (round 6). */
 const HOVER_FADE = 0.82;
-const HOVER_LINE_FACTOR = 1.25, HOVER_LINE_MIN_PX = 1.6, HOVER_LINE_MIN_OPACITY = 0.9;
+const HOVER_LINE_FACTOR = 1.25, HOVER_LINE_MIN_PX = 1.6, HOVER_LINE_MIN_OPACITY = 1;
 const SELECTED_PAD_PX = 1;
 
 describe('painter: one canvas, no CSS 3D left (D2, D5)', () => {
@@ -75,7 +75,7 @@ describe('painter: box hover (round 6)', () => {
   beforeEach(() => TestBed.resetTestingModule());
   afterEach(endScene);
 
-  it('the hovered box 2 px, its joined boxes 1 px, the rest faded to 0.82; its lines in the hover colour, 1.25x and at least 1.6 px, opacity 0.9 or more', async () => {
+  it('the hovered box 2 px, its joined boxes 1 px, the rest faded to 0.82; its lines in the hover colour, 1.25x and at least 1.6 px, full opacity', async () => {
     fakeClock();
     const { fixture, el } = mountGl(true);
     await tick(fixture, 50);
@@ -102,7 +102,7 @@ describe('painter: box hover (round 6)', () => {
     for (const l of lines) {
       expect(l.colour, `${l.key}: a line joined to the hovered box is not in the lit colour`).toBe('lit');
       expect(l.width, `${l.key}: a line joined to the hovered box is not 1.25x rest width and at least 1.6 px`).toBeCloseTo(want, 3);
-      expect(l.opacity, `${l.key}: a line joined to the hovered box is drawn under opacity 0.9`).toBeGreaterThanOrEqual(HOVER_LINE_MIN_OPACITY);
+      expect(l.opacity, `${l.key}: a line joined to the hovered box is not drawn at full opacity`).toBeGreaterThanOrEqual(HOVER_LINE_MIN_OPACITY);
     }
     for (const l of s.lines.filter((x) => !touches(x.key, h))) expect(l.colour, `${l.key}: a line not joined to the hovered box took the lit colour`).not.toBe('lit');
   });

@@ -90,7 +90,7 @@ import { BULK_BATCH, SYNTHETIC_LABELS, seedSyntheticGraph, syntheticTypeNames } 
 import { unsafeBase } from './_shared/scratch-base.mjs';
 import { Unmeasured, benchApi, browser as openBrowser, median, orbitFps as sharedOrbitFps } from './_shared/bench-browser.mjs';
 import {
-  CPU_FRAME_MS, HOVER_JUDGED_MIN, LINE_END_PX, LIT_CONTRAST, MID_MOTION_MS, boxesMovingHold, contrastRatio, cpuFrameRow, flyingThroughHold, foldRefitHolds, fullCoverPixel, hitsHold, hoverJudge,
+  CPU_FRAME_MS, HOVER_JUDGED_MIN, LINE_END_PX, LIT_CONTRAST, MID_MOTION_MS, boxesMovingHold, contrastRatio, cpuFrameRow, flyingThroughHold, foldRefitHolds, fullCoverPixel, hitsHold, hoverJudge, hoverRowText,
   installGlRecorder, litContrastHolds, lineEndsHold, midMotionCounts, motionCountsOf, nameBoxGroups, nameLineRuns, offOutline, oneCanvasHolds, pointReachesScene, typeBoxesDrawn,
   NAME_MIN_PX, OPEN_COVER_MAX, openingRowsOf, zoomNameHolds, zoomOverlapHolds, zoomStepDecision, zoomWalkNote,
   FOCUS_BAND_CONTRAST, FOCUS_CASING_CONTRAST, TEXT_CONTRAST, faceTextHolds, faceTextRatios, focusBandHolds, focusBandText, focusProbes, focusSideRead, outwardProbes, parseCssColour,
@@ -715,14 +715,13 @@ const HOVER_POINTS = 12;
 async function hoverPoints(page, label) {
   const f = await drawnFrame(page);
   const pts = await page.evaluate(([seed, n]) => window.__dmGl.sample(seed, n), [label, HOVER_POINTS]);
-  const tally = { cross: { right: 0, wrong: 0, points: 0, why: [] }, single: { right: 0, wrong: 0, points: 0, why: [] } };
-  let underControl = 0;
+  const tally = { cross: { right: 0, wrong: 0, points: 0, why: [], underControl: 0 }, single: { right: 0, wrong: 0, points: 0, why: [], underControl: 0 } };
   for (const p of pts) {
     const t = p.kind === 'boxOverLine' || p.kind === 'lineOverBox' ? tally.cross : tally.single;
     t.points++;
     const at = [f.h.canvas.left + p.x, f.h.canvas.top + p.y];
     // a point under a page control over the canvas is left out and counted: no hover reaches the scene there (pointReachesScene)
-    if (!pointReachesScene(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName, at))) { underControl++; continue; }
+    if (!pointReachesScene(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName, at))) { t.underControl++; continue; }
     await page.mouse.move(at[0], at[1]); await frames(page);
     // the pointer resting on a box lights its joined lines (drawn last, another draw than at rest): the hook names what is drawn now, so the id pass
     // and the names of its draws are taken again on this frame, never read from the rest frame's (D9-3)
@@ -734,10 +733,9 @@ async function hoverPoints(page, label) {
     if (j.ok) t.right++; else { t.wrong++; if (t.why.length < 3) t.why.push(`${p.kind} at ${p.x.toFixed(1)},${p.y.toFixed(1)}: ${j.why}`); }
   }
   await page.mouse.move(1, 1);
-  const show = (t) => `${t.right} right, ${t.wrong} wrong of ${t.points} sampled${underControl ? ` (${underControl} under a page control left out)` : ''}${t.why.length ? `: ${t.why.join(' | ')}` : ''}`;
   const wanted = `0 wrong, at least ${HOVER_JUDGED_MIN * 100} % of the points judged`;
-  checkRow(`${label}: where a line and a box cross, the one drawn on top is hovered (pixels; check:186-189,353)`, show(tally.cross), wanted, hitsHold(tally.cross));
-  checkRow(`${label}: one hover target, the item drawn on top at the pointer (pixels; mockup round 5)`, show(tally.single), wanted, hitsHold(tally.single));
+  checkRow(`${label}: where a line and a box cross, the one drawn on top is hovered (pixels; check:186-189,353)`, hoverRowText(tally.cross), wanted, hitsHold(tally.cross));
+  checkRow(`${label}: one hover target, the item drawn on top at the pointer (pixels; mockup round 5)`, hoverRowText(tally.single), wanted, hitsHold(tally.single));
   return f;
 }
 
