@@ -263,8 +263,9 @@ export const ZOOM_BOUND_EPS = 1e-3;
 
 /**
  * Whether a box is on screen: its front face (centre x, y and half sizes hw, hh, CSS px) reaches strictly into the scene; one whose edge only
- * touches the scene's edge is not. The scene's own rule (scene-geometry.ts `onScreen`), repeated because the bench is plain JavaScript; the
- * trigger test holds both to the same cases.
+ * touches the scene's edge is not. This is a stricter rule than the scene's own test for asking the face atlas for a face (scene-frame-assembly.ts
+ * `FrameAssembler.inView`, which keeps a face a margin beyond the edge, FACE_VIEW_MARGIN, because the front stands nearer the viewer than the box's
+ * middle): a face is on screen for the bench when some of it is on the pixels, and `openingRowsOf` takes what lies on them.
  */
 export function onScreen(face, view) {
   return face.x + face.hw > 0 && face.x - face.hw < view.width && face.y + face.hh > 0 && face.y - face.hh < view.height;
@@ -272,17 +273,19 @@ export function onScreen(face, view) {
 
 /**
  * Q-1120's rows over hook boxes (`face` as the hook writes it: left, top, width, height; `nameH`, the drawn name's height, the hook's data-name-h;
- * `visible`, whether the box is drawn, the hook's data-visible: a box that is not drawn has no face on the pixels)
- * in a scene of `view`: of the drawn boxes on screen, the worst overlap of two front faces over the smaller one's area (0 with fewer than two) and the
- * smallest name (NaN with no box, so a row on nothing read fails).
+ * `visible`, whether the box is drawn, the hook's data-visible: a box that is not drawn has no face on the pixels) in a scene of `view`: of the drawn
+ * boxes on screen, the worst overlap of two front faces over the smaller one's area, each face cut to the view first so the overlap and the area are
+ * what the pixels show (0 with fewer than two), and the smallest name (NaN with no box, so a row on nothing read fails).
  */
 export function openingRowsOf(boxes, view) {
-  const shown = boxes.filter((b) => b.visible === true).map((b) =>({ ...b, f: { x: b.face.x + b.face.w / 2, y: b.face.y + b.face.h / 2, hw: b.face.w / 2, hh: b.face.h / 2 } })).filter((b) => onScreen(b.f, view));
+  const shown = boxes.filter((b) => b.visible === true)
+    .map((b) => ({ ...b, f: { x: b.face.x + b.face.w / 2, y: b.face.y + b.face.h / 2, hw: b.face.w / 2, hh: b.face.h / 2 } })).filter((b) => onScreen(b.f, view))
+    .map((b) => ({ ...b, c: { l: Math.max(0, b.face.x), t: Math.max(0, b.face.y), r: Math.min(view.width, b.face.x + b.face.w), b: Math.min(view.height, b.face.y + b.face.h) } }));
   let worst = 0;
   for (let i = 0; i < shown.length; i++) for (let k = i + 1; k < shown.length; k++) {
-    const a = shown[i].f, c = shown[k].f;
-    const ox = Math.min(a.x + a.hw, c.x + c.hw) - Math.max(a.x - a.hw, c.x - c.hw), oy = Math.min(a.y + a.hh, c.y + c.hh) - Math.max(a.y - a.hh, c.y - c.hh);
-    if (ox > 0 && oy > 0) worst = Math.max(worst, (ox * oy) / Math.min(4 * a.hw * a.hh, 4 * c.hw * c.hh));
+    const a = shown[i].c, c = shown[k].c;
+    const ox = Math.min(a.r, c.r) - Math.max(a.l, c.l), oy = Math.min(a.b, c.b) - Math.max(a.t, c.t);
+    if (ox > 0 && oy > 0) worst = Math.max(worst, (ox * oy) / Math.min((a.r - a.l) * (a.b - a.t), (c.r - c.l) * (c.b - c.t)));
   }
   return { worst, minName: shown.length ? Math.min(...shown.map((b) => b.nameH)) : Number.NaN, onScreen: shown.length };
 }
