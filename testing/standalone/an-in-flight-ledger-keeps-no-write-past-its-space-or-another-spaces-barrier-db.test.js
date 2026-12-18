@@ -23,6 +23,11 @@
  *    the command still open.
  *  - **(3)** (fourth review, finding 3) Two commands are open, a write is released, the older command ends: the write is kept for the one
  *    still open (a query that started before the release may count it as unacknowledged), and gone once that one ends.
+ *  - **(4)** (fifth review, finding 3) A write is released between the opens of two commands: the older command opened before it, the younger
+ *    after it. The write is kept for the older one only, so it is kept while the older is open (whatever else is released meanwhile), and
+ *    dropped once the older ends, though the younger is still open: the younger started after the release and counts the write as
+ *    acknowledged. Fails when the oldest open command is taken as the newest (`Math.min` of the open steps replaced by `Math.max`):
+ *    the write is then dropped while the older command, which may still count it as unacknowledged, is open.
  *
  * Needs a MongoDB (`npm run test:up`).
  *
@@ -106,6 +111,25 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
     } finally { second.release(); }
     await second.ended;
     assert.equal(ledger.heldWrites('keeper'), 0, 'both commands ended: the write is gone');
+  });
+
+  it('(4) a write released between the opens of two commands is kept while the older is open, whatever else is released meanwhile, and dropped when the older ends', async () => {
+    const older = openCommand('barrier-space');
+    let younger;
+    try {
+      await writeOnce('keeper', 'leak-4a');
+      assert.equal(ledger.heldWrites('keeper'), 1, 'a write released while the older command is open is kept');
+      // The younger command opens after the release: its step is the release's, the older's is below it.
+      younger = openCommand('barrier-space');
+      // Another release, with both commands open: the ledger is cleaned and the first write, released after the older command started, must stay for it.
+      await writeOnce('keeper', 'leak-4b');
+      assert.equal(ledger.heldWrites('keeper'), 2, 'the first write was released after the older command started: it stays while that command is open, though the younger opened after the release (the oldest open step decides, not the newest)');
+    } finally { older.release(); }
+    await older.ended;
+    assert.equal(ledger.heldWrites('keeper'), 1, 'the older command ended: the first write is dropped (the younger started after its release and counts it acknowledged), the second stays for the younger');
+    younger.release();
+    await younger.ended;
+    assert.equal(ledger.heldWrites('keeper'), 0, 'both commands ended: both writes are gone');
   });
 
   it('(2) a deleted space leaves no entry in the ledger, though a command of another space is still open', async () => {

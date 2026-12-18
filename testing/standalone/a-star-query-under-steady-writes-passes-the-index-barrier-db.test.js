@@ -28,6 +28,18 @@
  *    engine each answer none of it. The same write with its follower stopped after applying some of its positions: each answers none or
  *    all N.
  *
+ * 10. **A draw asked at any moment of the write cycle** (S13h fix 5, fifth review finding 1). Case (8) asks each draw right after an
+ *    acknowledgement, so it never meets an apply; this case asks each draw at a random moment of the cycle, with the follower's commit
+ *    answering 100 ms late (a loaded store: the commit has landed and its event is announced 100 ms later), so about a third of the draws
+ *    meet an apply whose commit the barrier reads and the star snapshot does not yet hold. Bar: the star path answers 90 % of the draws,
+ *    the bar case (8) claims. Reason it holds: the verdict passes a write whose apply is running (the ledger knows its position), and a
+ *    read whose snapshot is one apply behind waits for the event (`STAR_AHEAD_WAIT_MS`, 250 ms, S13i) and is then answered at the barrier's
+ *    counter; the latency is below that wait, so a draw that waits is served and the bar is not lowered. The case fails when the verdict
+ *    refuses a write whose apply is running (`passes()` false for an applied entry with `running !== null`: about a third of the draws
+ *    go to the engine), and when the star path has no wait for an ahead overlay. It also asserts that some draw was answered by the star
+ *    path while a write stood committed and unapplied above `appliedPos` throughout the draw (so the barrier passed rows above, not an
+ *    idle space). The star share, each fallback's reason and the S13i waits' outcomes are printed.
+ *
  * Fallbacks and catch-up waits are read from `/metrics` (`ythril_sparql_star_fallbacks_total{reason}`,
  * `ythril_rdf_index_catch_up_waits_total{outcome}`).
  *
@@ -86,6 +98,13 @@ async function counts(reason) {
     fallbacks: sentOrZero(text, 'ythril_sparql_star_fallbacks_total', { reason }),
     waits: ['index', 'records'].reduce((n, outcome) => n + sentOrZero(text, 'ythril_rdf_index_catch_up_waits_total', { outcome }), 0),
   };
+}
+
+/** The fallbacks the star door counted so far, by reason: what a draw it did not answer was sent to the existing engine for. */
+async function fallbackReasons() {
+  const text = await metricsText();
+  return Object.fromEntries(['refused', 'none', 'behind', 'ahead', 'older', 'index:lagging', 'index:journal', 'index:catching-up', 'index:stale', 'error']
+    .map(reason => [reason, sentOrZero(text, 'ythril_sparql_star_fallbacks_total', { reason })]));
 }
 
 /** A promise and its resolver: a gate a held write waits on. */
@@ -262,11 +281,7 @@ describe('a star query under steady writes passes the index barrier, and a write
     let total = 0;
     /** What each draw the star path did not answer was sent to the existing engine for: the reasons its fallbacks were counted under. */
     const sentBack = [];
-    const reasons = async () => {
-      const text = await metricsText();
-      return Object.fromEntries(['refused', 'none', 'behind', 'ahead', 'older', 'index:lagging', 'index:journal', 'index:catching-up', 'index:stale', 'error']
-        .map(reason => [reason, sentOrZero(text, 'ythril_sparql_star_fallbacks_total', { reason })]));
-    };
+    const reasons = fallbackReasons;
     try {
       // Q1 and Q3 read no statement the spec space plants in its index alone (the tagged texts Q8 reads), so the records answer them alike.
       for (const name of ['Q1', 'Q3']) {
@@ -297,6 +312,77 @@ describe('a star query under steady writes passes the index barrier, and a write
     // The share is printed whatever it is, so a run on a busy host can be read against the host's load (the run's log says how many CPUs were booked).
     t.diagnostic(`star share ${star} of ${total} draws; sent back: ${sentBack.join('; ') || 'none'}`);
     assert.ok(star >= 0.9 * total, `the star path answered ${star} of ${total} draws asked right after a write's acknowledgement, under the writer; the others went to the existing engine for: ${sentBack.join('; ')}`);
+  });
+
+  it('(10) draws asked at a random moment of the write cycle, some meeting an apply whose commit landed and whose event is late, are answered by the star path 90 % of the time', async (t) => {
+    const DRAWS = 40;
+    const PERIOD_MS = 200;
+    const COMMIT_LATENCY_MS = 100;
+    const { ClientSession } = await import('mongodb');
+    const commit = ClientSession.prototype.commitTransaction;
+    // A loaded store: the follower's commit has landed, and it answers (so its event is announced) COMMIT_LATENCY_MS later. Process-wide: restored below.
+    ClientSession.prototype.commitTransaction = async function commitTransaction(...args) {
+      const done = await commit.apply(this, args);
+      await elapse(COMMIT_LATENCY_MS, 'simulated latency: the follower\'s commit answers this late, so its event is announced this long after the commit landed');
+      return done;
+    };
+    let stop = false;
+    let n = 0;
+    let failed = null;
+    /** Whether a write stands committed and unapplied now (its rows are in, its stamp is held), and how many such holds have begun. */
+    let holding = false;
+    let holds = 0;
+    const waitOutcomes = ['served', 'timeout', 'closed'];
+    const waitsOf = async () => {
+      const text = await metricsText();
+      return Object.fromEntries(waitOutcomes.map(outcome => [outcome, sentOrZero(text, 'ythril_sparql_star_ahead_waits_total', { outcome })]));
+    };
+    const aheadWas = await waitsOf();
+    const writer = (async () => {
+      while (!stop) {
+        try {
+          await landHeld(sp.d, S, tagged(`v${n++}`, 1), async (step) => {
+            if (step !== 'after') return;
+            holds++;
+            holding = true;
+            await elapse(PERIOD_MS, 'simulated latency: the write stays in flight for one period before it is acknowledged');
+            holding = false;
+          });
+        } catch (e) { failed = e; return; }
+      }
+    })();
+    let star = 0;
+    let heldDraws = 0;
+    let heldStar = 0;
+    const sentBack = [];
+    const rnd = seeded(961_510);
+    try {
+      for (let i = 0; i < DRAWS; i++) {
+        const name = i % 2 === 0 ? 'Q1' : 'Q3';
+        const text = bsbmTemplates(sp.iri)[name].text(bsbmDraw(rnd, facts, sp.iri.types));
+        // A moment of the cycle: a wait of up to two periods, longer than the cycle (a period of hold, then the apply), whatever the cycle's length.
+        await elapse(Math.floor(rnd() * 2 * PERIOD_MS), 'pacing: each draw starts at a random moment of the write cycle');
+        const was = await fallbackReasons();
+        const holdAtStart = holding ? holds : -1;
+        const r = await answered(sp.d, sp.readKey, S, text);
+        const heldThroughout = holdAtStart !== -1 && holding && holds === holdAtStart;
+        const byStar = answeredByStar(r);
+        if (byStar) star++;
+        else { const now = await fallbackReasons(); sentBack.push(`${name} draw ${i}: ${Object.keys(now).filter(k => now[k] > was[k]).join(',') || 'no reason counted'}`); }
+        if (heldThroughout) { heldDraws++; if (byStar) heldStar++; }
+      }
+    } finally {
+      stop = true;
+      await writer;
+      ClientSession.prototype.commitTransaction = commit;
+    }
+    assert.equal(failed, null, `the writer wrote throughout: ${failed}`);
+    assert.ok(n >= 5, `the writer wrote while the draws were asked (${n} writes)`);
+    const aheadNow = await waitsOf();
+    const aheadDuring = Object.fromEntries(waitOutcomes.map(outcome => [outcome, aheadNow[outcome] - aheadWas[outcome]]));
+    t.diagnostic(`star share ${star} of ${DRAWS} draws; asked with a write held throughout: ${heldDraws}, star ${heldStar}; ahead waits ${JSON.stringify(aheadDuring)}; sent back: ${sentBack.join('; ') || 'none'}`);
+    assert.ok(heldDraws > 0 && heldStar > 0, `some draw was asked while a write stood committed and unapplied above appliedPos, and answered by the star path (${heldStar} of ${heldDraws}): the barrier passed rows above, not an idle space`);
+    assert.ok(star >= 0.9 * DRAWS, `the star path answered ${star} of ${DRAWS} draws asked at a random moment under the writer, ahead waits ${JSON.stringify(aheadDuring)}; the others went to the existing engine for: ${sentBack.join('; ')}`);
   });
 
   it('(9) a bulk write is seen whole or not at all: none while it is held, none or all once its follower applied part of it', async () => {
