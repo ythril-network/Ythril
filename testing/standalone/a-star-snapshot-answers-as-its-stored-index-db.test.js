@@ -60,6 +60,26 @@
  * filled from an iterator in one go: server/src/rdf/star/snapshot.ts:269: const ids = Uint32Array.from(values.keys()).sort();` and three
  * sites more (748, 789, 810).
  *
+ * S13d3 (the engine's delay, the collector's apart): the two load cases measure with `loopHeldByEngine` (`_star-path.mjs`), which leaves
+ * out the part of each event-loop delay that a garbage-collector pause covers and prints the largest pause beside it; with
+ * `monitorEventLoopDelay` the 1.3 M-statement case failed on a loaded host for collector pauses alone (54.8, 75.1, 75.6 ms on b3c4ecc69).
+ * A control holds one load step 60 ms with a busy loop and expects an engine delay over the bound, so the measurement still sees an
+ * engine step that blocks; on b3c4ecc69 it fails at `the star helpers measure how long the engine held the event loop (loopHeldByEngine)`.
+ *
+ * S13d4 (the engine's delay, the not-running time apart): with all 16 host CPUs booked the 1.3 M-statement case still saw 60.9 and
+ * 60.0 ms of "engine" delay on b250d52bd (101.2 ms on its red run here), while CPU-profiled runs found no engine step over 19 ms: the
+ * process waited for a CPU. `loopHeldByEngine` now counts of each delay at most the main thread's own CPU time over it
+ * (`process.threadCpuUsage`) and prints the largest stall left out as not running. A second control sleeps one load step 60 ms with
+ * `Atomics.wait`, no CPU spent, and expects no engine delay over the bound; on b250d52bd it fails at `a 60 ms stall that spends no CPU
+ * is not counted as engine delay (largest engine delay 62.0 ms, ...)`. The busy-loop control now spins on CPU time, and on b250d52bd
+ * fails at `the measurement reports the largest stall it left out as not running (notRunningMs)`.
+ *
+ * S13d5 (the step named): a CPU-profiled run of the 1.3 M-statement case with all host CPUs booked caught a 66.9 ms delay, 65.0 ms of it
+ * the main thread's CPU, inside the dictionary's placing: 36.3 ms of self time in `DictionaryBuilder`'s table (copies of its byte, id
+ * and kind arrays and the fill of its key slots, all at once) and 21.4 ms in the first chunk of placing, run before the first pause.
+ * A case builds a dictionary of {@link DICTIONARY_SCALE} times that case's terms, so the one-go table stands well past the bound on an
+ * idle runner too, and expects its placing to hold the event loop at most {@link LOOP_DELAY_BOUND_MS} ms of the engine's CPU at a time.
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/a-star-snapshot-answers-as-its-stored-index-db.test.js
  */
@@ -90,6 +110,8 @@ const HUGE = 'q961-snap-huge';
 const HUGE_SUBJECTS = 260_000;
 const HUGE_PER_SUBJECT = 5;
 const HUGE_INSERT_ROWS = 20_000;
+/** S13d3: how long the control's load step blocks the event loop, past {@link LOOP_DELAY_BOUND_MS}, so the measurement must see it. */
+const BLOCKED_STEP_MS = 60;
 /** S13d: the changed statements past which an overlay is folded (design s13 §3c, `fold.ts`). */
 const FOLD_PAST = 8_192;
 let d, cache, snap, rows, keyOf;
@@ -710,8 +732,7 @@ describe('a star snapshot answers as its stored index', { skip }, () => {
   });
 
   it('S13c: a load over a large predicate never holds the event loop for more than a slice while it builds its lists', async (t) => {
-    const { applyRecords } = await import('./_star-path.mjs');
-    const { monitorEventLoopDelay } = await import('node:perf_hooks');
+    const { applyRecords, loopHeldByEngine } = await import('./_star-path.mjs');
     await (await import('../../server/dist/brain/links-conversion.js')).convertAndMarkSpaces([{ id: BIG }]);
     await landAll(d, BIG, [['entities', entityDoc(BIG, 'big-0', 'Big 0', 'thing')]]);
     await followUntilReady(d, BIG);
@@ -726,15 +747,13 @@ describe('a star snapshot answers as its stored index', { skip }, () => {
       }));
     }
     assert.ok(await d.col(`${BIG}_rdf_quads`).estimatedDocumentCount() >= BIG_RECORDS * BIG_PER_RECORD, 'the large predicate is stored');
-    const delay = monitorEventLoopDelay({ resolution: 1 });
-    // Small pages, so the largest delay is the list building's and not one page's decoding.
-    delay.enable();
-    const big = await cache.load(BIG, { pageRows: 2_000 });
-    delay.disable();
+    // Small pages, so the largest delay is the list building's and not one page's decoding; the collector's pauses apart (S13d3).
+    const { result: big, engineMs, collectorMs, notRunningMs, rawMs } = await loopHeldByEngine(() => cache.load(BIG, { pageRows: 2_000 }));
     assert.ok(big.statements(false) >= BIG_RECORDS * BIG_PER_RECORD, 'the load holds the large predicate');
-    const maxMs = delay.max / 1e6;
-    t.diagnostic(`the event loop's largest delay during the load: ${maxMs.toFixed(1)} ms (load ${big.loadMs} ms)`);
-    assert.ok(maxMs <= LOOP_DELAY_BOUND_MS, `the event loop was held at most ${LOOP_DELAY_BOUND_MS} ms at a time during the load (${maxMs.toFixed(1)} ms)`);
+    const figures = `largest engine delay ${engineMs.toFixed(1)} ms, largest collector pause ${collectorMs.toFixed(1)} ms, `
+      + `largest stall not running ${notRunningMs.toFixed(1)} ms`;
+    t.diagnostic(`during the load: ${figures}, largest delay with the collector in ${rawMs.toFixed(1)} ms (load ${big.loadMs} ms)`);
+    assert.ok(engineMs <= LOOP_DELAY_BOUND_MS, `the engine held the event loop at most ${LOOP_DELAY_BOUND_MS} ms at a time during the load (${figures})`);
     cache.drop(BIG);
   });
 
@@ -943,8 +962,41 @@ describe('a star snapshot answers as its stored index', { skip }, () => {
     fed = null;
   });
 
+  it('S13d3: the load measurement still sees a load step that holds the event loop for 60 ms, the collector left out', async (t) => {
+    const { loopHeldByEngine, holdLoop } = await import('./_star-path.mjs');
+    assert.equal(typeof loopHeldByEngine, 'function', 'the star helpers measure how long the engine held the event loop (loopHeldByEngine)');
+    await listening;
+    const { SnapshotCache } = await import('../../server/dist/rdf/star/limits.js');
+    const own = new SnapshotCache(() => ({ spaceBytes: 256 * 1024 * 1024, totalBytes: 1024 * 1024 * 1024 }));
+    let held = 0;
+    // One step of the load, between its first and second page, holds the event loop BLOCKED_STEP_MS: an engine step that blocks too long.
+    const hold = await loopHeldByEngine(() => own.load(S, { pageRows: PAGE, betweenPages: async (pages) => { if (pages === 1) held = holdLoop(BLOCKED_STEP_MS); } }));
+    assert.equal(typeof hold.notRunningMs, 'number', 'the measurement reports the largest stall it left out as not running (notRunningMs)');
+    assert.ok(held >= BLOCKED_STEP_MS, `the load's step spent ${held.toFixed(1)} ms of the main thread's CPU holding the event loop`);
+    t.diagnostic(`a step blocked ${held.toFixed(1)} ms: largest engine delay ${hold.engineMs.toFixed(1)} ms, largest collector pause ${hold.collectorMs.toFixed(1)} ms, `
+      + `largest stall not running ${hold.notRunningMs.toFixed(1)} ms`);
+    assert.ok(hold.engineMs > LOOP_DELAY_BOUND_MS, `a load step that blocks ${BLOCKED_STEP_MS} ms is measured as an engine delay over ${LOOP_DELAY_BOUND_MS} ms `
+      + `(largest engine delay ${hold.engineMs.toFixed(1)} ms, largest collector pause ${hold.collectorMs.toFixed(1)} ms)`);
+  });
+
+  it('S13d4: the load measurement leaves out a 60 ms stall the process does not run through', async (t) => {
+    const { loopHeldByEngine } = await import('./_star-path.mjs');
+    await listening;
+    const { SnapshotCache } = await import('../../server/dist/rdf/star/limits.js');
+    const own = new SnapshotCache(() => ({ spaceBytes: 256 * 1024 * 1024, totalBytes: 1024 * 1024 * 1024 }));
+    // One step of the load sleeps BLOCKED_STEP_MS on Atomics.wait: the loop is held, but the main thread spends no CPU, as when the
+    // container waits for a CPU on a full host or is throttled. Such a stall is not the engine holding the loop.
+    const slept = new Int32Array(new SharedArrayBuffer(4));
+    const stall = await loopHeldByEngine(() => own.load(S, { pageRows: PAGE, betweenPages: async (pages) => { if (pages === 1) Atomics.wait(slept, 0, 0, BLOCKED_STEP_MS); } }));
+    const figures = `largest engine delay ${stall.engineMs.toFixed(1)} ms, largest collector pause ${stall.collectorMs.toFixed(1)} ms, `
+      + `largest stall not running ${stall.notRunningMs?.toFixed(1)} ms, largest delay ${stall.rawMs.toFixed(1)} ms`;
+    t.diagnostic(`a step slept ${BLOCKED_STEP_MS} ms: ${figures}`);
+    assert.ok(stall.rawMs >= BLOCKED_STEP_MS - 5, `the measurement saw the loop held for the ${BLOCKED_STEP_MS} ms stall (${figures})`);
+    assert.ok(stall.engineMs <= LOOP_DELAY_BOUND_MS, `a ${BLOCKED_STEP_MS} ms stall that spends no CPU is not counted as engine delay (${figures})`);
+  });
+
   it('S13d: a load of a space of 1.3 M statements never holds the event loop for more than 50 ms at a time', async (t) => {
-    const { monitorEventLoopDelay } = await import('node:perf_hooks');
+    const { loopHeldByEngine } = await import('./_star-path.mjs');
     const { Binary } = await import('mongodb');
     await (await import('../../server/dist/brain/links-conversion.js')).convertAndMarkSpaces([{ id: HUGE }]);
     await landAll(d, HUGE, [['entities', entityDoc(HUGE, 'huge-0', 'Huge 0', 'thing')]]);
@@ -986,14 +1038,13 @@ describe('a star snapshot answers as its stored index', { skip }, () => {
     ids.clear();
     const stored = await d.col(`${HUGE}_rdf_quads`).estimatedDocumentCount();
     assert.ok(stored >= HUGE_SUBJECTS * HUGE_PER_SUBJECT, `the space holds ${stored} statements`);
-    const delay = monitorEventLoopDelay({ resolution: 1 });
-    delay.enable();
-    const huge = await cache.load(HUGE);
-    delay.disable();
+    // The engine's own delays: the collector's pauses, which no slicing of a load step removes, are measured apart (S13d3).
+    const { result: huge, engineMs, collectorMs, notRunningMs, rawMs } = await loopHeldByEngine(() => cache.load(HUGE));
     assert.ok(huge.statements(false) >= HUGE_SUBJECTS * HUGE_PER_SUBJECT, 'the load holds every statement');
-    const maxMs = delay.max / 1e6;
-    t.diagnostic(`the event loop's largest delay during the load of ${stored} statements: ${maxMs.toFixed(1)} ms (load ${huge.loadMs} ms)`);
-    assert.ok(maxMs <= LOOP_DELAY_BOUND_MS, `the event loop was held at most ${LOOP_DELAY_BOUND_MS} ms at a time during the load (${maxMs.toFixed(1)} ms)`);
+    const figures = `largest engine delay ${engineMs.toFixed(1)} ms, largest collector pause ${collectorMs.toFixed(1)} ms, `
+      + `largest stall not running ${notRunningMs.toFixed(1)} ms`;
+    t.diagnostic(`during the load of ${stored} statements: ${figures}, largest delay with the collector in ${rawMs.toFixed(1)} ms (load ${huge.loadMs} ms)`);
+    assert.ok(engineMs <= LOOP_DELAY_BOUND_MS, `the engine held the event loop at most ${LOOP_DELAY_BOUND_MS} ms at a time during the load (${figures})`);
     cache.drop(HUGE);
   });
 });
@@ -1014,5 +1065,40 @@ describe('a star load or fold fills no typed array from an iterator', () => {
       lines.forEach((line, i) => { if (fromIterator().test(line)) sites.push(`${file}:${i + 1}: ${line.trim()}`); });
     }
     assert.deepEqual(sites, [], `a typed array filled from an iterator in one go:\n${sites.join('\n')}`);
+  });
+});
+
+/** S13d5: how many times the 1.3 M-statement case's terms the dictionary case places. */
+const DICTIONARY_SCALE = 6;
+
+// S13d5: the dictionary of a load is placed a slice at a time, its table's copies and fills included. Needs server/dist, no Mongo.
+describe('a star load places its dictionary a slice at a time', () => {
+  it('S13d5: placing a dictionary of six times the 1.3 M-statement case\'s terms holds the event loop at most 50 ms of the engine\'s CPU at a time', async (t) => {
+    const { loopHeldByEngine } = await import('./_star-path.mjs');
+    const { DictionaryBuilder } = await import('../../server/dist/rdf/star/dictionary.js');
+    const { yieldToEventLoop } = await import('../../server/dist/util/yield-to-event-loop.js');
+    // The terms of the 1.3 M-statement case, in its shapes: subjects, names, e-mail addresses (every other subject), courses, departments.
+    const builder = new DictionaryBuilder();
+    let id = 0;
+    const probes = new Map();
+    for (let r = 0; r < DICTIONARY_SCALE; r++) {
+      const U = `http://example.org/q961-s13d5/univ${r}#`;
+      const add = (key) => { builder.add(++id, key); if (id % 99_991 === 0) probes.set(key, id); };
+      for (let i = 0; i < HUGE_SUBJECTS; i++) {
+        add(`I${U}person${i}`);
+        // Each round's literals differ, so every key is once in the dictionary and a probe's id is its own.
+        add(`L${JSON.stringify([`Person ${i} of ${r}`, '', ''])}`);
+        if (i % 2 === 0) add(`L${JSON.stringify([`person${i}@univ${r}.example.org`, '', ''])}`);
+      }
+      for (let i = 0; i < 20_000; i++) add(`I${U}course${i}`);
+      for (let i = 0; i < 1_000; i++) add(`I${U}dept${i}`);
+    }
+    const { result: dictionary, engineMs, collectorMs, notRunningMs, rawMs } = await loopHeldByEngine(() => builder.doneYielding(yieldToEventLoop));
+    const figures = `largest engine delay ${engineMs.toFixed(1)} ms, largest collector pause ${collectorMs.toFixed(1)} ms, `
+      + `largest stall not running ${notRunningMs.toFixed(1)} ms, largest delay ${rawMs.toFixed(1)} ms`;
+    t.diagnostic(`placing ${id} terms: ${figures}`);
+    assert.ok(probes.size > 0, 'the case probes some of its terms');
+    for (const [key, at] of probes) assert.equal(dictionary.idOf(key), at, `the placed dictionary finds ${key} at its id`);
+    assert.ok(engineMs <= LOOP_DELAY_BOUND_MS, `placing the dictionary held the event loop at most ${LOOP_DELAY_BOUND_MS} ms of the engine's CPU at a time (${figures})`);
   });
 });
