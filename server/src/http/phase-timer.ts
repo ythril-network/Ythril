@@ -37,8 +37,9 @@
  *
  * A record save's (S3), in the shared write path every record door and kind passes: `links` the door's check and write of the relationships
  * a body names, `read` the planner's read set, `decide` the planner, `version` the versions the write takes, `write` the write itself under
- * its landing hold, `index` the triple index's follower that runs after the hold settles, and `after` the work after the write lands (the
- * link rows, the embedding enqueue, the duplicate rules), which runs beside `index`.
+ * its landing hold, `index` the follower a stream registers to run after the hold settles (the records stream registers none since the triple index
+ * follows the change stream, so a record save names no `index`), and `after` the work after the write lands (the link rows, the embedding enqueue,
+ * the duplicate rules).
  *
  * ## Where MCP cannot carry it
  *

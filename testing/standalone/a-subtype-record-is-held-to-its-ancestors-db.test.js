@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openPushDoor, build } from './_push-door.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 import { openViewDoors } from './_view-doors.mjs';
 import { rdfMeta, baseOf } from './_rdf-export-doors.mjs';
 
@@ -163,7 +164,8 @@ describe('a subtype record is held to its ancestors on every door (real routes, 
   describe('the dry run reports a stored Cat a proposed subTypeOf breaks, and rewrites nothing', () => {
     it('validate-schema with Cat subTypeOf Animal names the stored Cat\'s legs, and the record is byte-identical', async () => {
       const id = randomUUID();
-      await d.door.coll(DRY, 'entities').insertOne(build.entity(DRY, id, 3, { name: 'Stored Tom', type: 'Cat', properties: { colour: 'black' } }));
+      // The seed is a write of its own, held in a request as a door's write is (strict mode refuses one no request holds).
+      await inOwnRequest(() => d.door.coll(DRY, 'entities').insertOne(build.entity(DRY, id, 3, { name: 'Stored Tom', type: 'Cat', properties: { colour: 'black' } })));
       const before_ = JSON.stringify(await d.door.coll(DRY, 'entities').findOne({ _id: id }));
       const proposed = metaOf(DRY, 'strict', 'related');
       const a = await d.rest(admin.key, 'POST', `/api/spaces/${DRY}/validate-schema`, { meta: proposed });
@@ -188,7 +190,9 @@ describe('a subtype record is held to its ancestors on every door (real routes, 
       const sent = async (space, name) => (await d.door.commandsDuring(async () => {
         const a = await write(space, name);
         assert.equal(a.isError, false, a.text.slice(0, 300));
-      })).map(c => c.replace(space, 'SPACE')).sort();
+      // The triple index's own collections are left out: its follower follows the change stream on its own time (S15), so its reads and its state writes (of
+      // either space's earlier write) land in whichever window is open. The claim is about the write's own reads: the hierarchy's fold adds none.
+      })).filter(c => !/ \S+_rdf_\w+$/.test(c)).map(c => c.replace(space, 'SPACE')).sort();
       const related = await sent(STRICT, 'Counted one');
       const flat = await sent(FLAT, 'Counted two');
       assert.ok(related.length > 0, 'monitoring saw no command: the count proves nothing');

@@ -5,12 +5,17 @@
  *
  * A save took about 110 to 125 ms at BSBM 1 000 while a read took 3 to 8 ms, and its answer named only `auth`, `rate` and `door`: where
  * the time went could not be read from the answer. The phases are timed in the shared write path every record door passes
- * (`planAndCommit`, `commitPlans`, the position clock's settled hook, `assertConnections` and `applyConnections`), so a save of any kind,
- * on REST or MCP, names them:
+ * (`planAndCommit`, `commitPlans`, `assertConnections` and `applyConnections`), so a save of any kind, on REST or MCP, names them:
  *
  *  - `read` the planner's read set, `decide` the planner, `version` the versions the write takes, `write` the write under its landing hold,
- *    `index` the triple index's follower after the hold settles, `after` the work after the write lands, `links` the door's relationships;
+ *    `after` the work after the write lands, `links` the door's relationships;
  *  - REST in its `Server-Timing` header, MCP in the tool result's `_meta` (`ythril/server-timing`).
+ *
+ * ## No `index` phase since S15 (Q-961)
+ *
+ * The triple index's follower no longer runs after a write settles: it follows the store's change stream (`rdf/triple-index/follow.ts` registers no settled hook with
+ * the position clock), and a read waits for the stream at the barrier instead. A save therefore times no `index` phase, and the Full run (48936802343) read its absence
+ * as a missing phase. The phase stays a name a request may carry (`phase-timer.ts`) for a stream that registers a hook.
  *
  * ## Seen red
  *
@@ -27,7 +32,7 @@ import { serverTimingOf, mcpTimingOf, mcpCallResult } from './_server-timing.mjs
 
 const skip = await mongoSkipReason();
 const A = 'q976-save-phases';
-const SAVE_PHASES = ['links', 'read', 'decide', 'version', 'write', 'index', 'after'];
+const SAVE_PHASES = ['links', 'read', 'decide', 'version', 'write', 'after'];
 /** An edge IS a relationship: its body names no links or inline edges, so it has no `links` phase of its own. */
 const phasesOf = kind => (kind === 'edge' ? SAVE_PHASES.filter(p => p !== 'links') : SAVE_PHASES);
 const JSON_TYPE = { 'Content-Type': 'application/json' };

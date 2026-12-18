@@ -47,6 +47,7 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openPushDoor, build } from './_push-door.mjs';
 import { bare } from './_bare.mjs';
+import { eachInOwnRequest } from './_own-request.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -86,12 +87,16 @@ before(async () => {
       suppressEmbeddings: true, validationMode: s.mode, typeSchemas: typeSchemas(s.rdf), ...(s.rdf ? { rdf: rdf(s.id) } : {}),
     } })),
   });
-  ({ callTool } = await import('../../server/dist/mcp/call-tool.js'));
+  // Each write below is called where a door calls it, so each call is one write request, as each REST request and each MCP tool call is (strict mode refuses
+  // a write no request holds): the doors open it (`writeRequestMiddleware`, `mcp/router.ts`), and these functions are what the doors call.
+  callTool = eachInOwnRequest((await import('../../server/dist/mcp/call-tool.js')).callTool);
   const { SPACE_AREAS } = await import('../../server/dist/config/rights-shape.js');
   ADMIN = { instanceAdmin: true, createSpaces: true, perSpace: {}, floor: Object.fromEntries(SPACE_AREAS.map(a => [a, 'admin'])) };
   ({ edgeIdFor } = await import('../../server/dist/brain/edge-id.js'));
-  ({ upsertEdge, updateEdgeById } = await import('../../server/dist/brain/edges.js'));
-  ({ bulkWrite } = await import('../../server/dist/brain/bulk.js'));
+  const edges = await import('../../server/dist/brain/edges.js');
+  upsertEdge = eachInOwnRequest(edges.upsertEdge);
+  updateEdgeById = eachInOwnRequest(edges.updateEdgeById);
+  bulkWrite = eachInOwnRequest((await import('../../server/dist/brain/bulk.js')).bulkWrite);
   ({ getSpaceMeta } = await import('../../server/dist/spaces/schema-validation.js'));
 });
 
@@ -541,10 +546,10 @@ describe('S1: the doors that relink an edge onto a record say what the relink br
   let log, resolveFork, forkIdFor, authoredContentHash, settle;
   before(async () => {
     ({ log } = await import('../../server/dist/util/log.js'));
-    ({ resolveFork } = await import('../../server/dist/brain/forks.js'));
+    resolveFork = eachInOwnRequest((await import('../../server/dist/brain/forks.js')).resolveFork);
     ({ forkIdFor } = await import('../../server/dist/sync/upsert-plan.js'));
     ({ authoredContentHash } = await import('../../server/dist/sync/authored-content.js'));
-    ({ settleReferencesToRemovedEntity: settle } = await import('../../server/dist/brain/gone-entity-references.js'));
+    settle = eachInOwnRequest((await import('../../server/dist/brain/gone-entity-references.js')).settleReferencesToRemovedEntity);
   });
 
   async function warned(run) {
@@ -816,7 +821,7 @@ describe('S1 and S4 (final review): what the write checks cannot see is stated, 
   it('S4: a record re-typed after it was joined by sameAs is stored unjudged, and the dry run names the pair', async () => {
     await seed(STRICT);
     await stored(STRICT, [P1, 'sameAs', P2]);
-    const { updateEntityById } = await import('../../server/dist/brain/entities.js');
+    const updateEntityById = eachInOwnRequest((await import('../../server/dist/brain/entities.js')).updateEntityById);
     await updateEntityById(STRICT, P1, { type: 'Company' });
     assert.equal((await door.coll(STRICT, 'entities').findOne({ _id: P1 })).type, 'Company', 'the re-type was refused: the doc and the spec disagree');
     const answer = (await mcp('schema_validate', { space: STRICT })).body;
