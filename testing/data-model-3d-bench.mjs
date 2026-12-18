@@ -56,7 +56,13 @@
  * then names hovered against the item on top at that pixel, never against the pick's own geometry (mockup round 4 passed every point that way
  * while lines behind a box took the hover); the colour row reads the canvas (its drawing buffer kept) round a hovered box's lines. Speed rows
  * add the page's script ms per frame in its animation-frame callbacks while orbiting; the help-mode fold rows hold the canvas to the folded
- * scene at 900 and 700 px high. The opening view's box overlap and name height are the opening layout's rows (Q-1120), not this bench's.
+ * scene at 900 and 700 px high. The tab opens on the whole model, where no layout can draw
+ * 120 names readable, so Q-1120's readability rows are read where a reader zooms to: from the opening view (Home pressed, so an earlier row's
+ * camera is not the start) the bench presses `+` one step at a time (1.15x, camera.ts KEY_ZOOM_STEP) until the smallest drawn name of the boxes
+ * on screen (the hook's data-name-h, the scene's `onScreen` rule) is at least 7 px high (`zoomStepDecision`), with no step count of its own: a
+ * step that leaves the hook's data-zoom as it was means the scene's bound is reached (look-defaults.ts ZOOM_MAX), and a walk that ends there
+ * without a 7 px name fails the name row. At the view the walk ends on, the worst overlap of two front faces on screen is held to 25 %, on both
+ * spaces, and the steps taken and the final zoom are reported.
  * testing/standalone/the-data-model-bench-reads-the-mark-the-scene-writes.test.js holds every hook attribute the bench reads to one the scene
  * writes; testing/standalone/the-data-model-bench-rows-can-fail.test.js holds a trigger case for each row's rule.
  *
@@ -85,6 +91,7 @@ import { Unmeasured, benchApi, browser as openBrowser, median, orbitFps as share
 import {
   CPU_FRAME_MS, LINE_END_PX, LIT_CONTRAST, MID_MOTION_MS, boxesMovingHold, contrastRatio, cpuFrameRow, flyingThroughHold, foldRefitHolds, fullCoverPixel, hitsHold, hoverJudge,
   installGlRecorder, litContrastHolds, lineEndsHold, midMotionCounts, motionCountsOf, nameBoxGroups, nameLineRuns, offOutline, oneCanvasHolds, typeBoxesDrawn,
+  NAME_MIN_PX, OPEN_COVER_MAX, openingRowsOf, zoomNameHolds, zoomOverlapHolds, zoomStepDecision, zoomWalkNote,
   FOCUS_BAND_CONTRAST, FOCUS_CASING_CONTRAST, TEXT_CONTRAST, faceTextHolds, faceTextRatios, focusBandHolds, focusBandText, focusProbes, focusSideRead, outwardProbes, parseCssColour,
   worstLit, worstLitText,
 } from './standalone/_data-model-bench-pixels.mjs';
@@ -109,8 +116,8 @@ const ORBIT_MS = 5_000;
 const PICK_SAMPLES = 5;
 /** How long a pick may take to write its mark before the bench gives up on it, ms. */
 const PICK_LIMIT_MS = 5_000;
-/** The scene's own move times (look-defaults.ts: OPEN_MS, FOCUS_MS) and a margin, so a read after a move reads where it ended, ms. */
-const OPEN_MS = 1200, FOCUS_MS = 700, SETTLE_MARGIN_MS = 300;
+/** The scene's own move times (look-defaults.ts: OPEN_MS, HOME_MS, FOCUS_MS) and a margin, so a read after a move reads where it ended, ms. */
+const OPEN_MS = 1200, HOME_MS = 400, FOCUS_MS = 700, SETTLE_MARGIN_MS = 300;
 /** The mockup's sizes for the page-fits case. */
 const FIT_SIZES = [[1280, 900], [1600, 1000], [1100, 700]];
 /** The window heights the help-mode fold is measured at (V11), at VIEW's width. */
@@ -208,7 +215,7 @@ function hookRead() {
     const d = e.dataset;
     return { id: d.node, type: d.type ?? null, kind: d.kind ?? null, sx: +d.sx, sy: +d.sy, w: +d.w, h: +d.h, depth: +d.depth, op: +d.drawnOp,
       visible: d.visible === '1', sel: d.sel === '1', end: d.end === '1', hover: d.hover === '1', focused: d.focused === '1', atX: num(d.atX), atY: num(d.atY), pen: d.pen ?? null,
-      face: { x: +d.faceX, y: +d.faceY, w: +d.faceW, h: +d.faceH } };
+      face: { x: +d.faceX, y: +d.faceY, w: +d.faceW, h: +d.faceH }, nameH: +d.nameH };
   });
   const lines = [...document.querySelectorAll('app-scene-3d .scene-hook li[data-line]')].map((e) => {
     const d = e.dataset, route = d.route === '1', x1 = +d.x1, y1 = +d.y1, x2 = +d.x2, y2 = +d.y2;
@@ -221,6 +228,7 @@ function hookRead() {
   return { canvas: { left: c.left, top: c.top, width: c.width, height: c.height }, cam: { turn: +cd.turn, tilt: +cd.tilt, zoom: +cd.zoom, px: +cd.px, py: +cd.py, fly: +cd.fly }, boxes, lines, counts };
 }
 const hookOf = (page) => page.evaluate(hookRead);
+// hookRead's boxes carry `nameH`: the hook's data-name-h, the drawn name's height in CSS px (the zoomed rows' name row)
 /** What the hook says is hovered: `n:<box>`, `p:<line>` or null. */
 const hoveredOf = (h) => { const b = h.boxes.find((x) => x.hover); if (b) return `n:${b.id}`; const l = h.lines.find((x) => x.hover); return l ? `p:${l.key}` : null; };
 
@@ -655,6 +663,25 @@ async function helpFold(page) {
 }
 
 /**
+ * Q-1120's two rows where a reader zooms to: Home, then one `+` per step while the step decision says go on (no step count of its own), each step
+ * waited out and the hook read again. Holds the name row (it fails when the walk ends at the scene's zoom bound) and the worst overlap of two boxes
+ * on screen at the view the walk ended on, and reports the steps taken and the final zoom.
+ */
+async function zoomedRows(page, label) {
+  await page.keyboard.press('Home'); await wait(HOME_MS + SETTLE_MARGIN_MS);
+  let h = await hookOf(page), read = openingRowsOf(h.boxes, h.canvas), steps = 0, changed = true, decision = zoomStepDecision(read.minName, changed);
+  while (decision === 'go on') {
+    const before = h.cam.zoom;
+    await page.keyboard.press('+'); await wait(FOCUS_MS + SETTLE_MARGIN_MS);
+    h = await hookOf(page); read = openingRowsOf(h.boxes, h.canvas); steps++; changed = h.cam.zoom !== before;
+    decision = zoomStepDecision(read.minName, changed);
+  }
+  reportRow(`${label}: zoom steps (+, 1.15x each) from the opening view to a ${NAME_MIN_PX} px name (Q-1120)`, zoomWalkNote({ outcome: decision, steps, zoom: h.cam.zoom, minName: read.minName }));
+  checkRow(`${label}: smallest name on screen after zooming in (Q-1120)`, Number.isFinite(read.minName) ? `${read.minName.toFixed(2)} px after ${steps} steps, ${decision}` : `no box, ${decision}`, `>= ${NAME_MIN_PX} px before the zoom bound`, zoomNameHolds({ outcome: decision, minName: read.minName }));
+  checkRow(`${label}: worst overlap of two boxes on screen after zooming in (Q-1120)`, `${(read.worst * 100).toFixed(1)} % over ${read.onScreen} boxes`, `<= ${OPEN_COVER_MAX * 100} %`, zoomOverlapHolds(read));
+}
+
+/**
  * Case 6 on the drawn frame: each line's drawn ends (its first and last piece as the GPU holds them) against the drawn front face of the box at
  * each end, in the opening, a turned and a selected view. The rest of the frame is read with it: answers the drawn frame.
  */
@@ -1049,6 +1076,7 @@ async function main() {
         await openTab(page, space);
         await geometry(page, `${space}: opening view`);
         await hoverPoints(page, `${space}: opening view`);
+        await zoomedRows(page, `${space}: zoomed in from the opening view`);
       });
       await group(`${space}: routing and a selected view`, async () => {
         await openTab(page, space);
