@@ -248,6 +248,20 @@ describe('the data model bench canvas rows can fail', () => {
     assert.equal(px.zoomNameHolds({ outcome: 'done', minName: Number.NaN }), false, 'a name height not measured held');
   });
 
+  it('the bench\'s move times are the scene\'s, and its two Q-1120 bars are the reading-view spec\'s (Q-1120 finding 5)', () => {
+    const dir = '../../client/src/app/pages/brain/data-model/';
+    const look = readFileSync(new URL(`${dir}look-defaults.ts`, import.meta.url), 'utf8');
+    const benchSrc = readFileSync(new URL('../data-model-3d-bench.mjs', import.meta.url), 'utf8');
+    const spec = readFileSync(new URL(`${dir}scene-geometry.reading-view.spec.ts`, import.meta.url), 'utf8');
+    const num = (src, name) => Number(new RegExp(`\\b${name} = ([\\d.]+)`).exec(src)?.[1]);
+    for (const name of ['OPEN_MS', 'HOME_MS', 'FOCUS_MS']) {
+      assert.ok(Number.isFinite(num(look, name)), `${name} was not found in look-defaults.ts`);
+      assert.equal(num(benchSrc, name), num(look, name), `the bench waits ${name} = ${num(benchSrc, name)} ms for a move the scene makes in ${num(look, name)} ms`);
+    }
+    assert.equal(num(spec, 'NAME_PX'), px.NAME_MIN_PX, 'the reading-view spec\'s name bar is not the bench\'s');
+    assert.equal(num(spec, 'COVER_MAX'), px.OPEN_COVER_MAX, 'the reading-view spec\'s overlap bar is not the bench\'s');
+  });
+
   it('the step decision goes on under 7 px, is done at 7 px, and names the bound when a step did not change the zoom (Q-1120)', () => {
     assert.equal(px.zoomStepDecision(2.9, true), 'go on');
     assert.equal(px.zoomStepDecision(6.9, true), 'go on', '6.9 px was taken as enough');

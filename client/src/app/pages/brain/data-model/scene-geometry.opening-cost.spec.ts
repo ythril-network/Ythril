@@ -8,13 +8,14 @@
  * - the work is counted, never timed: `rotateToView` runs once per box per extent computed, whatever the machine, so the calls of it during one
  *   `openingView` are the number of box extents it computed; a box's turned and tilted position does not depend on the zoom, so one turn of each box
  *   per candidate view is all the search needs;
+ * - the unstack's work is counted too: see the last describe;
  * - the cameras are held to what they were before the search was made cheaper: a hash of the opening view at four sizes is pinned, so a cheaper
  *   search cannot move a camera.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { manyTypes } from './er-model-many.fixture';
 import { sceneModelOf } from './er-scene-model';
-import { cloudOf, openingView, openingViewCache, placeScene } from './scene-geometry';
+import { cloudOf, openingView, openingViewCache, placeScene, placeSceneCounted } from './scene-geometry';
 import { OPEN_MIN_TURN, OPEN_TILT_FROM, OPEN_TILT_STEP, OPEN_TILT_TO, OPEN_TURN_FROM, OPEN_TURN_STEP, OPEN_TURN_TO } from './look-defaults';
 
 const turned = vi.hoisted(() => ({ calls: 0 }));
@@ -68,4 +69,21 @@ describe('the opening view a pick searches for (D5-1, D5-2)', () => {
   it('gives the cameras it gave before the search was made cheaper', () => {
     expect(SIZES.map((size) => hashOf(openingView(scene, home, size)))).toEqual(CAMERA_HASHES);
   });
+});
+
+/**
+ * What the unstack (Q-1120) costs the tab's first paint: `placeScene` runs in a computed on the main thread, so its work is bounded and counted, never
+ * timed. The count is pair visits (every pair the sorted sweeps look at, overlap and minimum-distance sweeps alike); the unstack stops, keeping the best
+ * state it reached, when its budget of visits is spent. The bars below are this spec's own: a budget raised in the code to pass fails here.
+ */
+describe('the unstack\'s work (Q-1120, finding 4)', () => {
+  /** Pair visits the unstack may count, by the number of types; at 2,000 types the budget is what stops it. */
+  const VISITS_MAX: readonly (readonly [number, number])[] = [[120, 1_500_000], [2000, 12_000_000]];
+  for (const [types, bar] of VISITS_MAX) {
+    it(`counts at most ${bar.toLocaleString('en-US')} pair visits on ${types} types, and says why it stopped`, () => {
+      const { work } = placeSceneCounted(sceneModelOf(manyTypes(types)));
+      expect(work.visits, `the unstack looked at ${work.visits} pairs on ${types} types (stopped: ${work.stop}, ${work.overlapping} overlapping and ${work.near} too near left)`).toBeLessThanOrEqual(bar);
+      expect(work.visits, 'premise: the unstack did work').toBeGreaterThan(0);
+    }, 300_000);
+  }
 });

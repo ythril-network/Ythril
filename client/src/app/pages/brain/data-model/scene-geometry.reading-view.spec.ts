@@ -3,9 +3,9 @@
  * smallest name drawn is 7 px high, and there no two box fronts cover more than a quarter of the smaller one.
  *
  * - the walk is the bench's: `keyed('+')` from the opening view with the floor the scene gives it, until the smallest name of the boxes on screen
- *   (13 px of name at the card's width, as the text floor scales the card) reaches 7 px, or a step leaves the zoom where it was (the bound);
+ *   (the name as it is painted, on the plane behind the front glass: `nameHeightPx`) reaches 7 px, or a step leaves the zoom where it was (the bound);
  * - the overlap is the bench's: of the boxes on screen (every box is drawn: the scene never fades a type under TYPE_MIN_OPACITY), the worst overlap of two front faces, each cut to the view, over the smaller one;
- * - both models the bench measures, at four viewports; the opening's angle is the same at all four, and a second placement is the same as the first.
+ * - both models the bench measures, at six viewports (the bench's four, 600x440 with a side panel open, 800x1000 tall); the opening's angle is the same at all six, and a second placement is the same as the first.
  *
  * What it prevents: boxes standing behind one another in depth, which the placement judges in its own preliminary view and the opening's angle
  * then shows covering each other (62 % and 28 % at the 7 px zoom on the bench's 120-type and y-flows spaces).
@@ -16,13 +16,16 @@ import { bench120Model } from '../../../core/diagram-layout/bench-120-model.fixt
 import { keyed } from './camera';
 import { yflowsErModel } from './er-model.fixture';
 import { sceneModelOf, type SceneModel } from './er-scene-model';
-import { BOX_W, OPEN_ZOOM_MIN, ZOOM_MAX } from './look-defaults';
-import { drawScene, openingView, placeScene, type Camera, type Viewport } from './scene-geometry';
+import { OPEN_ZOOM_MIN, ZOOM_MAX } from './look-defaults';
+import { drawScene, nameHeightPx, openingView, placeScene, type Camera, type Viewport } from './scene-geometry';
 import type { Vec3 } from './vec3';
 
-/** The bars of Q-1120: the smallest name a reader zooms to, px, the most two box fronts may cover, and the name's size at the card's width. */
-const NAME_PX = 7, COVER_MAX = 0.25, NAME_FONT = 13;
-const VIEWPORTS: readonly Viewport[] = [{ width: 958, height: 440 }, { width: 1300, height: 700 }, { width: 700, height: 440 }, { width: 1600, height: 900 }];
+/** The bars of Q-1120: the smallest name a reader zooms to, px, and the most two box fronts may cover. */
+const NAME_PX = 7, COVER_MAX = 0.25;
+/** The bench's four viewports, then 600x440 (a side panel open) and 800x1000 (a tall view). */
+const VIEWPORTS: readonly Viewport[] = [
+  { width: 958, height: 440 }, { width: 1300, height: 700 }, { width: 700, height: 440 }, { width: 1600, height: 900 }, { width: 600, height: 440 }, { width: 800, height: 1000 },
+];
 const SLOW = 180_000;
 
 /** The bench's 120-type space as the server would answer it: undeclared types of 20 records (one row each) and one relationship per pair. */
@@ -44,13 +47,13 @@ function walk(scene: SceneModel, home: ReadonlyMap<string, Vec3>, view: Viewport
   const read = (cam: Camera): { minName: number; worst: number } => {
     const drawn = drawScene(scene, home, cam, view).boxes
       .filter((b) => b.face.x + b.face.hw > 0 && b.face.x - b.face.hw < view.width && b.face.y + b.face.hh > 0 && b.face.y - b.face.hh < view.height)
-      .map((b) => ({ hw: b.face.hw, c: { l: Math.max(0, b.face.x - b.face.hw), r: Math.min(view.width, b.face.x + b.face.hw), t: Math.max(0, b.face.y - b.face.hh), b: Math.min(view.height, b.face.y + b.face.hh) } }));
+      .map((b) => ({ z: b.z, comp: b.comp, c: { l: Math.max(0, b.face.x - b.face.hw), r: Math.min(view.width, b.face.x + b.face.hw), t: Math.max(0, b.face.y - b.face.hh), b: Math.min(view.height, b.face.y + b.face.hh) } }));
     let worst = 0;
     for (let i = 0; i < drawn.length; i++) for (let k = i + 1; k < drawn.length; k++) {
       const a = drawn[i]!.c, c = drawn[k]!.c, ox = Math.min(a.r, c.r) - Math.max(a.l, c.l), oy = Math.min(a.b, c.b) - Math.max(a.t, c.t);
       if (ox > 0 && oy > 0) worst = Math.max(worst, (ox * oy) / Math.min((a.r - a.l) * (a.b - a.t), (c.r - c.l) * (c.b - c.t)));
     }
-    return { minName: Math.min(...drawn.map((b) => NAME_FONT * 2 * b.hw / BOX_W)), worst };
+    return { minName: Math.min(...drawn.map((b) => nameHeightPx(b.z, b.comp, cam.zoom))), worst };
   };
   let cam = open, steps = 0, r = read(cam);
   for (;;) {
@@ -74,7 +77,7 @@ describe('where a reader zooms to (Q-1120)', () => {
       }, SLOW);
     }
 
-    it(`${name}: the opening's angle is the same at all four viewports`, () => {
+    it(`${name}: the opening's angle is the same at all six viewports`, () => {
       const angles = readings.map(({ view, reading }) => `${view.width}x${view.height}: turn ${reading.open.turn}, tilt ${reading.open.tilt}`);
       expect(new Set(readings.map(({ reading }) => `${reading.open.turn},${reading.open.tilt}`)).size, angles.join('; ')).toBe(1);
     }, SLOW);

@@ -1,11 +1,17 @@
 /**
- * The kind boxes are placed after the types, as the green-lit mockup places them (D-96, row C2): the types stand where the layout engine puts the
- * types alone, so a kind of record linking to a type never moves a type; each kind box then stands clear of every box placed before it.
+ * The kind boxes are placed after the types, as the green-lit mockup places them (D-96, row C2): a kind of record linking to a type never moves a
+ * type (the types stand where they stand with no kind box drawn: the layout engine's own, then moved only by each other where they cover in the
+ * opening's view); each kind box then stands clear of every box placed before it.
  */
 import { describe, it, expect } from 'vitest';
-import { MIN_APART_CARDS, placeTypes3d, rotateToScene, rotateToView } from '../../../core/diagram-layout';
+import { MIN_APART_CARDS, MIN_APART_SLACK, placeTypes3d, rotateToScene, rotateToView } from '../../../core/diagram-layout';
 import { sceneModelOf } from './er-scene-model';
-import { cloudOf, framing, openingView, placeScene, ribbonFrame, type Cover, type CoverKey } from './scene-geometry';
+import { cloudOf, drawScene, framing, nameHeightPx, openingView, placeScene, ribbonFrame, type Cover, type CoverKey } from './scene-geometry';
+import { FrameWriter } from './scene-gl/frame-writer';
+import { NAME_FONT_PX } from './scene-gl/face-geometry';
+import { FACE_PLANE } from './scene-gl/scene-frame';
+import { createSceneFrame } from './scene-gl/painter';
+import { QUAD_FLOATS } from '../../../core/webgl2/frame-sizes';
 import { yflowsErModel } from './er-model.fixture';
 import { manyTypes } from './er-model-many.fixture';
 import { BOX_W, LOOK } from './look-defaults';
@@ -101,10 +107,39 @@ describe('coverBelow (T-1)', () => {
   }
 });
 
+describe('nameHeightPx (Q-1120, finding 3)', () => {
+  it('is the height of the name the painter writes: the font size across the width of the plane the face is painted on, not across the front glass', () => {
+    const scene = sceneModelOf(yflowsErModel()), home = placeScene(scene), view = { width: 958, height: 440 }, cam = openingView(scene, home, view);
+    const { boxes } = drawScene(scene, home, cam, view), f = createSceneFrame(), w = new FrameWriter();
+    w.begin(f, cam, view);
+    let checked = 0;
+    for (const b of [...boxes].sort((p, q) => p.z - q.z)) {
+      const i = w.box(f, b, b.node.id, 0, 0, b.op, null);
+      if (i < 0) continue;
+      const q = [...Array(f.boxes.end[i]! - f.boxes.first[i]!).keys()].map((k) => f.boxes.first[i]! + k).find((k) => f.quads.part[k] === FACE_PLANE)!;
+      const xs = [0, 3, 6, 9].map((o) => f.quads.corners[q * QUAD_FLOATS + o]!), planeW = Math.max(...xs) - Math.min(...xs);
+      expect(nameHeightPx(b.z, b.comp, cam.zoom), `${b.node.id}: the name's height`).toBeCloseTo(NAME_FONT_PX * planeW / BOX_W, 3);
+      expect(nameHeightPx(b.z, b.comp, cam.zoom), `${b.node.id}: the name is read off the front glass`).toBeLessThan(NAME_FONT_PX * 2 * b.face.hw / BOX_W);
+      checked++;
+    }
+    expect(checked, 'premise: boxes were measured').toBeGreaterThan(10);
+  });
+});
+
 /** The engine keeps two centres at least `MIN_APART_CARDS` card widths apart; a kind box keeps the same distance from every box placed before it. */
 const MIN_APART = MIN_APART_CARDS * BOX_W;
+/** The unstack's own bar for two centres: the engine's minimum with the slack its last push leaves. */
+const UNSTACK_MIN_APART = MIN_APART * MIN_APART_SLACK;
 
 describe('placeScene', () => {
+  // D-96, row C2, held in Q-1120's unstack: a kind box is pushed clear of a type, never the type of the kind box
+  it('adding the kind boxes moves no type: the types stand where they stand with every kind box left out, on the y-flows model', () => {
+    const scene = sceneModelOf(yflowsErModel()), kindIds = cloudOf(scene).filter((n) => n.kind === 'kind').map((n) => n.id);
+    expect(kindIds.length, 'premise: the y-flows model draws kind boxes').toBeGreaterThan(0);
+    const withKinds = placeScene(scene), without = placeScene({ ...scene, shelf: [...scene.shelf, ...kindIds] });
+    for (const n of cloudOf(scene).filter((m) => m.kind !== 'kind')) expect(withKinds.get(n.id), `${n.id} moved for a kind box`).toEqual(without.get(n.id));
+  });
+
   // Q-1120: the boxes that cover each other where a reader zooms to are moved across the opening's view, so a type no longer stands where the engine alone
   // put it; what stays is the depth it has in that view, and the engine's minimum between every two boxes.
   it('moves a type only across the opening\'s view: its depth there is the depth the engine gave it, and a kind box never moves a type in depth', () => {
@@ -126,6 +161,16 @@ describe('placeScene', () => {
     });
     expect(moved, 'no type moved: the y-flows model has boxes in a line of sight that the unstack is for').toBeGreaterThan(0);
   });
+
+  // Q-1120 finding 2: the unstack's rounds end after a round's pushes, so a model whose rounds stop early (300 types: 2 pairs, 600: 22) was left with centres nearer than the minimum
+  it('keeps every two centres at least the minimum apart after the last round, on 300 types, where the rounds stop with pushes still to make', () => {
+    const scene = sceneModelOf(manyTypes(300)), home = placeScene(scene), cloud = cloudOf(scene), near: string[] = [];
+    for (let i = 0; i < cloud.length; i++) for (let k = i + 1; k < cloud.length; k++) {
+      const p = home.get(cloud[i]!.id)!, q = home.get(cloud[k]!.id)!, d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) / LOOK.spread;
+      if (d < UNSTACK_MIN_APART - 1e-6) near.push(`${cloud[i]!.id} and ${cloud[k]!.id} at ${d.toFixed(2)} of ${UNSTACK_MIN_APART.toFixed(2)}`);
+    }
+    expect(near, 'pairs of centres nearer than the placement\'s minimum').toEqual([]);
+  }, 60_000);
 
   for (const [name, model, kinds] of [['the y-flows model', yflowsErModel(), true], ['the many-types model', manyTypes(), false]] as const) {
     it(`keeps every two boxes, kind boxes among them, at least the engine's minimum apart, on ${name}`, () => {
