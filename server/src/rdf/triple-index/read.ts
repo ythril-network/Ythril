@@ -306,11 +306,37 @@ async function stateNow(spaceId: string, readAt: bigint): Promise<BarrierRead | 
   return state === null ? null : { state, journal: await hasOutstandingJournalRows(spaceId), readAt };
 }
 
+/** The spaces whose queries read the index whatever the barrier says ({@link pinIndexReads}): each pin counted, so two pins of one space nest. */
+const pinnedToIndex = new Map<string, number>();
+
+/**
+ * For the specs that write into a space's index alone (Q-961 S13, `testing/standalone/_star-path.mjs` `applyRecords`): until the returned
+ * function is called, every verdict of `spaceId` answers `index` at the build and write counter its state row holds now, without the barrier,
+ * so the existing engine reads the index those writes are in. What it prevents: a spec comparing the star path's answer with an existing-engine
+ * answer the records gave (a verdict of `lagging` on a loaded host), which holds none of the index-only writes. Nothing in the server pins:
+ * a query of a pinned space reads an index that may not hold every acknowledged write.
+ */
+export function pinIndexReads(spaceId: string): () => void {
+  pinnedToIndex.set(spaceId, (pinnedToIndex.get(spaceId) ?? 0) + 1);
+  let unpinned = false;
+  return () => {
+    if (unpinned) return;
+    unpinned = true;
+    const left = (pinnedToIndex.get(spaceId) ?? 1) - 1;
+    if (left > 0) pinnedToIndex.set(spaceId, left); else pinnedToIndex.delete(spaceId);
+  };
+}
+
 /**
  * Whether a query with `deadline` may read `spaceId` (of form `meta`) from its index now (the module docblock gives the rule). Never throws
- * for the index's sake: a store error is the caller's, as any read's.
+ * for the index's sake: a store error is the caller's, as any read's. `signal`: the caller went away; the verdict stops waiting for a follower
+ * run and reads the store no more for the query (the run goes on: it is the space's, not the query's).
  */
-export async function indexVerdict(spaceId: string, meta: SpaceMeta, deadline: number): Promise<IndexVerdict> {
+export async function indexVerdict(spaceId: string, meta: SpaceMeta, deadline: number, signal?: AbortSignal): Promise<IndexVerdict> {
+  if (pinnedToIndex.has(spaceId)) {
+    const stamp = await indexStampOf(spaceId);
+    if (stamp !== null) return { read: 'index', ...stamp };
+  }
   const first = await verdictNow(spaceId, meta, deadline);
   if (first.verdict.read === 'index') return first.verdict;
   const why = first.verdict.why;
@@ -318,13 +344,19 @@ export async function indexVerdict(spaceId: string, meta: SpaceMeta, deadline: n
     if (why !== 'stale' && why !== 'unbuilt') followInBackground(spaceId);
     return first.verdict;
   }
+  if (signal?.aborted) return first.verdict;
   const wait = Math.max(0, (deadline - Date.now()) * CATCH_UP_SHARE);
   let timer: NodeJS.Timeout | undefined;
+  let onAbort: (() => void) | undefined;
   const caughtUp = await Promise.race([
     caughtUpNow(spaceId).then(() => true, () => false),
     new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), wait); timer.unref(); }),
+    // The caller went away: the query reads nothing more, so neither the second look nor its records count (the run goes on, the space's own).
+    new Promise<boolean>((resolve) => { onAbort = () => resolve(false); signal?.addEventListener('abort', onAbort, { once: true }); }),
   ]);
   if (timer) clearTimeout(timer);
+  if (onAbort) signal?.removeEventListener('abort', onAbort);
+  if (signal?.aborted) return first.verdict;
   // S13h0: one per wait, by what the query reads after it (a wait the follower did not end in time reads the records).
   if (!caughtUp) {
     rdfIndexCatchUpWaitsTotal.inc({ outcome: 'records' });

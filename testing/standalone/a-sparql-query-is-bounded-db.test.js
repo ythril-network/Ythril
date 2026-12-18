@@ -44,8 +44,14 @@ const STAMP = '2026-03-04T05:06:07.000Z';
 let d, tok, slots;
 const fmt = (a) => `${a.status} ${(a.text ?? '').slice(0, 300)}`;
 const setLimits = (sparql) => d.loader.mutateConfig(cfg => { cfg.sparql = sparql; });
-/** The store commands that read the big space's records. */
-const readsOfBig = (commands) => commands.filter(c => /^(find|getMore) /.test(c) && c.includes(BIG));
+/**
+ * The store commands a query reads the big space with: its records and its index's rows. A find of the index's state row is not one: the space's
+ * follower reads it (`follow.ts` `followOnce`, its state and its open-write markers) whenever the stream wakes it, with no query asking (Q-961
+ * fix r14: Full run 48982774239 shard 1 counted two such finds of a follower run that started 1.6 s after the client went away, seen with their
+ * stacks in a probe). A verdict that reads the state row after its caller went away is held by
+ * `the-triple-index-verdict-reads-the-store-once-db.test.js`.
+ */
+const readsOfBig = (commands) => commands.filter(c => /^(find|getMore) /.test(c) && c.includes(BIG) && !c.endsWith(`${BIG}_rdf_state`));
 
 describe('a SPARQL query is bounded', { skip }, () => {
   before(async () => {

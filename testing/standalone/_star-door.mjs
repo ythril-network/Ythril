@@ -16,7 +16,7 @@ import { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openStarSpace, plantStringTwins, STRING_TWINS, plantOddTerms, ODD_TERMS, ODD_NOTE, LINE_SEPARATOR, bindingBytes, RDFS_LABEL, RDF_TYPE, termText, sameAnswer, unsliced, seeded, bsbmTemplates, bsbmDraw, bsbmFacts } from './_star-evaluator.mjs';
-import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, refusalCases, starEngine, writesOf, applyRecords, rewriteRecord, recordStatements } from './_star-path.mjs';
+import { setStarPath, setSparql, answeredByStar, readFromIndex, untilSnapshotCurrent, refusalCases, starEngine, writesOf, applyRecords, rewriteRecord, recordStatements } from './_star-path.mjs';
 import { starQueries, vocabularyOf } from '../../benchmarks/rdf/star-queries.mjs';
 
 /** Why the files that use this module skip, or `undefined` (no Mongo the harness accepts). */
@@ -101,24 +101,44 @@ export const hasRows = (r) => (typeof r.body.boolean === 'boolean' ? r.body.bool
  */
 export async function differential(items) {
   const key = (it) => it.key ?? sp.readKey;
+  const indexStateOf = async () => { const row = await sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' }); return { buildId: row?.buildId ?? null, status: row?.status ?? null }; };
   setStarPath(sp.d, 'on');
   await current();
+  const stateBefore = await indexStateOf();
+  // Every apply between the two phases: one that changed a statement or a term makes the comparison one of two states. The write counter alone
+  // is no such sign: every follower run for "now" (a lagging verdict's catch-up, the drift verify) raises it with no change, moving `appliedPos`
+  // to the space's position cap, which grows with the clock on an idle space (`follow.ts` `markPositionReached`; three runs, three raises, in a
+  // probe of fix r14). r13's check of the counter read that as a moved index (Full run 48982774239, shards 0, 3 and 6: 7 to 10, no write).
+  const changes = [];
+  const stopListening = (await import('../../server/dist/rdf/triple-index/applied.js')).onTripleIndexApplied((a) => {
+    if (a.spaceId === S && (a.quads.length > 0 || a.terms.length > 0)) changes.push(`at counter ${a.writes}: ${a.quads.length} quad row(s), ${a.terms.length} term(s)`);
+  });
   const counted = overlay === null ? null : (await starEngine()).starOverlayAnswers;
   const on = [];
-  for (const it of items) {
-    const before = counted?.() ?? NaN;
-    const r = await sp.d.sparqlPost(key(it), S, it.text, it.opts);
-    assert.ok(answeredByStar(r), `${it.label}: the star path answers (${r.status}): ${r.headers['server-timing']}\n${it.text}`);
-    if (overlay !== null) assert.equal((counted?.() ?? NaN) - before, 1, `${it.label}: answered from the snapshot and its overlay (starOverlayAnswers)`);
-    on.push(r);
-  }
-  setStarPath(sp.d, 'off');
   const off = [];
   const whole = [];
-  for (const it of items) {
-    off.push(await sp.d.sparqlPost(key(it), S, it.text, it.opts));
-    whole.push(it.order ? await sp.d.sparqlPost(key(it), S, unsliced(it.text)) : null);
-  }
+  // The existing engine's answer is read from the index, pinned (`readFromIndex`): after writes into the index alone, the records it falls back
+  // to on a loaded host (a verdict of `lagging`) hold the state before them (Full run 48971537772, the S13d files).
+  const fromIndex = (it, text) => readFromIndex(S, () => sp.d.sparqlPost(key(it), S, text, it.opts));
+  try {
+    for (const it of items) {
+      const before = counted?.() ?? NaN;
+      const r = await sp.d.sparqlPost(key(it), S, it.text, it.opts);
+      assert.ok(answeredByStar(r), `${it.label}: the star path answers (${r.status}): ${r.headers['server-timing']}\n${it.text}`);
+      if (overlay !== null) assert.equal((counted?.() ?? NaN) - before, 1, `${it.label}: answered from the snapshot and its overlay (starOverlayAnswers)`);
+      on.push(r);
+    }
+    setStarPath(sp.d, 'off');
+    for (const it of items) {
+      off.push(await fromIndex(it, it.text));
+      whole.push(it.order ? await fromIndex({ key: it.key }, unsliced(it.text)) : null);
+    }
+  } finally { stopListening(); }
+  // The two phases ran minutes apart: an index that changed between them (an apply of a statement or a term, a swap, a stale mark) makes the
+  // comparison one of two states.
+  const stateAfter = await indexStateOf();
+  assert.deepEqual(stateAfter, stateBefore, `the index was swapped or marked between the star path's answers and the existing engine's (before ${JSON.stringify(stateBefore)}, after ${JSON.stringify(stateAfter)})`);
+  assert.deepEqual(changes, [], 'an apply changed the index between the star path\'s answers and the existing engine\'s');
   let refused = 0;
   let rows = 0;
   items.forEach((it, i) => {

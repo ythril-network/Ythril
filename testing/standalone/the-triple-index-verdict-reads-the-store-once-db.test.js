@@ -21,6 +21,9 @@
  * On d97660409 the verdict sends nine commands (the state row, seven counts of the record collections and tombstones, the journal count).
  * The barrier cases hold there: they are the guarantee the cut must not lose.
  *
+ * Q-961 fix r14: on 68d4a458c the verdict takes no caller's signal (`the verdict still waits for the follower after its caller went away`) and
+ * no space can be pinned to its index (`the engine pins a space's reads to its index for the specs (pinIndexReads)`).
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-triple-index-verdict-reads-the-store-once-db.test.js
  */
@@ -30,6 +33,8 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openSparqlDoors, rdfMeta, rowTexts } from './_sparql-doors.mjs';
 import { landAll, followUntilReady, holdLease, entityDoc } from './_triple-index-read.mjs';
 import { rebuildModule } from './_triple-index-rebuild.mjs';
+import { elapse } from '../_shared/sleep.mjs';
+import { waitFor } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'tixv-verdict';
@@ -44,12 +49,12 @@ async function labels() {
   return rowTexts(r.body).join(' | ');
 }
 
-/** The verdict a query starting now gets for the space. */
-async function verdict() {
+/** The verdict a query starting now gets for the space, with `ms` left to it and the caller's `signal`. */
+async function verdict(signal, ms = 30_000) {
   const config = await import('../../server/dist/config/loader.js');
   const meta = (await import('../../server/dist/rdf/rdf-space-state.js')).rdfSpaceState(config.getConfig(), S, undefined, () => '');
   assert.ok(meta.ok, 'the space reads as RDF');
-  return read.indexVerdict(S, meta.meta, Date.now() + 30_000);
+  return read.indexVerdict(S, meta.meta, Date.now() + ms, signal);
 }
 
 /** Give the lease back and run the follower until the index is ready again. */
@@ -109,6 +114,54 @@ describe('the triple index verdict reads the store once', { skip }, () => {
       assert.match(await labels(), /Held rename/, 'the answer holds the committed write');
     } finally { await release(); }
     assert.match(await labels(), /Held rename/, 'the index answers the write once applied');
+  });
+
+  // Q-961 fix r14, F3: Full run 48982774239 shard 1, `a SPARQL query is bounded`: two finds of the big space's state row after its client went
+  // away. The verdict took no signal: a query whose caller left while it waited for the follower's catch-up (a quarter of the time it had left)
+  // kept waiting, then looked again at the store for nobody.
+  it('a verdict whose caller goes away stops waiting for the follower at once and reads the store no more', async () => {
+    const { pauseFollower } = await import('./_star-path.mjs');
+    const paused = await pauseFollower(S);
+    try {
+      await landAll(d, S, [['entities', entityDoc(S, 'g1', 'Gone caller', 'thing')]]);
+      await paused.reached;
+      const ctl = new AbortController();
+      let settled = null;
+      // Two minutes left: the catch-up wait is a quarter of them, so a verdict that does not hear the caller leave waits half a minute more.
+      const pending = verdict(ctl.signal, 120_000).then((v) => { settled = v; });
+      await elapse(2_500, 'absence window: the verdict, past its first look, waits for the held follower and does not settle');
+      assert.equal(settled, null, 'the verdict waits for the held follower (the case under test stands)');
+      const late = await d.door.commandsDuring(async () => {
+        ctl.abort();
+        await waitFor(() => settled !== null, 2_000, 20, () => 'the verdict still waits for the follower after its caller went away');
+      });
+      await pending;
+      assert.deepEqual(settled, { read: 'records', why: 'lagging' }, 'a verdict whose caller left answers what its first look found');
+      assert.deepEqual(late.filter(c => c.includes(`${S}_`)), [], 'the verdict read the space\'s store after its caller went away');
+    } finally {
+      paused.open();
+      await release();
+    }
+  });
+
+  // Q-961 fix r14, F1 and F2: the star door's specs write into the index alone, and compare the star path's answer with the existing engine's.
+  // Full run 48982774239 shards 1 and 4: on a loaded host the verdict was `lagging` for every ask of a minute (each ask waited its second of
+  // certification, then a quarter of its time for the follower), and the existing engine read the records, which hold none of those writes.
+  it('a space pinned to its index is read from it whatever the barrier says, until the pin ends', async () => {
+    assert.equal(typeof read.pinIndexReads, 'function', 'the engine pins a space\'s reads to its index for the specs (pinIndexReads)');
+    await holdLease(d, S);
+    try {
+      await landAll(d, S, [['entities', entityDoc(S, 'p1', 'Pinned lag', 'thing')]]);
+      assert.deepEqual(await verdict(), { read: 'records', why: 'lagging' }, 'unpinned, the write the index lacks sends the member to its records');
+      const unpin = read.pinIndexReads(S);
+      try {
+        const state = await d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
+        assert.deepEqual(await verdict(), { read: 'index', buildId: state.buildId, writes: state.writes }, 'pinned, the member is read from its index at the counter it stands at');
+        assert.doesNotMatch(await labels(), /Pinned lag/, 'pinned, the door answers from the index, which lacks the write');
+      } finally { unpin(); }
+      assert.deepEqual(await verdict(), { read: 'records', why: 'lagging' }, 'the pin ended: the member is read from its records again');
+      assert.match(await labels(), /Pinned lag/, 'unpinned, the answer holds the acknowledged write');
+    } finally { await release(); }
   });
 
   it('two overlapping writes, both acknowledged, are both in the answer', async () => {

@@ -34,6 +34,40 @@ export const phasesOf = (r) => serverTimingOf(r.headers['server-timing']) ?? new
 /** Whether the star path answered `r` (its phase `star`), else the existing engine did. */
 export const answeredByStar = (r) => phasesOf(r).has('star');
 
+/**
+ * How many spaces the existing engine has read from the records, not the index, since the process started
+ * (`ythril_rdf_index_reads_total{source="records"}`): a query reads the records when the index could not serve it (a verdict of `lagging`
+ * after the certification wait of a loaded host, a stale mark).
+ */
+export async function recordsReads() {
+  const { rdfIndexReadsTotal } = await import('../../server/dist/metrics/rdf-index-metrics.js');
+  return (await rdfIndexReadsTotal.get()).values.find(v => v.labels.source === 'records')?.value ?? 0;
+}
+
+/**
+ * Ask `ask()` (one request the existing engine answers over `space`) once, with `space`'s reads pinned to its index (`pinIndexReads`,
+ * `triple-index/read.ts`), and fail at once when it read the records all the same: the records counter rose. The specs that write straight
+ * into the index (`applyRecords`, which no record write stands behind) compare the existing engine's answer with the star path's, and the
+ * records know none of those writes: an answer the engine read from them holds the state before the writes. Full run 48971537772 compared
+ * such answers at S13d (`L:Tix` against `ember basil`); r13's retry until the verdict said `index` never got one in a minute on Full run
+ * 48982774239's loaded hosts (the barrier's one second of certification wait passed for every ask). The pin decides the source, not the
+ * host's load. The counter is the process's, so `ask` is the only request running meanwhile. Answers the answer.
+ */
+export async function readFromIndex(space, ask) {
+  const { pinIndexReads } = await import('../../server/dist/rdf/triple-index/read.js');
+  assert.equal(typeof pinIndexReads, 'function', 'the engine pins a space\'s reads to its index for the specs (pinIndexReads)');
+  const unpin = pinIndexReads(space);
+  try {
+    const before = await recordsReads();
+    const answer = await ask();
+    const after = await recordsReads();
+    assert.equal(after, before, `the existing engine read the records of ${space} under the pin (${after - before} read(s)): its answer would hold none of the spec's writes into the index`);
+    return answer;
+  } finally {
+    unpin();
+  }
+}
+
 /** The index's write counter of `space` now. */
 export async function writesOf(d, space) {
   return (await d.col(`${space}_rdf_state`).findOne({ _id: 'state' }))?.writes ?? null;

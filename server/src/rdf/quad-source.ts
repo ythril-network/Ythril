@@ -469,7 +469,7 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
     if (p === undefined) {
       const handed = opts.verdicts?.get(member.space);
       const verdict = mayReadIndex && !toRecords.has(member.space)
-        ? (handed !== undefined ? Promise.resolve(handed) : timePhase('verdict', () => indexVerdict(member.space, member.meta, opts.deadline))).then((v) => {
+        ? (handed !== undefined ? Promise.resolve(handed) : timePhase('verdict', () => indexVerdict(member.space, member.meta, opts.deadline, opts.signal))).then((v) => {
           if (v.read === 'index') { pinned.set(member.space, { buildId: v.buildId, writes: v.writes }); return 'index' as const; }
           return 'records' as const;
         })
