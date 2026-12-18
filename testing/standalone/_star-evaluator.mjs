@@ -157,6 +157,43 @@ export async function openStarSpace(suite, space) {
   return { d, space, iri, at, keyOf, readKey, filesKey, fileRows, products: [...Array(90).keys()].map(i => `prod-${i}`) };
 }
 
+/** The string `text` stated in the plain form on the textual side and the typed form on the label side, and the other way round. */
+export const STRING_TWINS = Object.freeze([
+  // [subject, predicate, text, form]
+  ['prod-0', 'textual1', 's4c one', 'plain'], ['prod-1', 'label', 's4c one', 'typed'],
+  ['prod-2', 'textual1', 's4c two', 'typed'], ['prod-3', 'label', 's4c two', 'plain'],
+  ['prod-4', 'textual1', 's4c three', 'plain'], ['prod-4', 'textual1', 's4c three', 'typed'], ['prod-5', 'label', 's4c three', 'plain'],
+  ['prod-6', 'label', 's4c three', 'plain'], ['prod-6', 'label', 's4c three', 'typed'],
+  // One subject states the string in the plain form under one predicate and the typed form under the other.
+  ['prod-7', 'textual1', 's4c four', 'plain'], ['prod-7', 'label', 's4c four', 'typed'],
+  ['prod-8', 'textual1', 's4c five', 'typed'], ['prod-8', 'label', 's4c five', 'plain'],
+]);
+
+/**
+ * Write plain-string and `xsd:string` statements straight into the index, as an import of foreign RDF would hold them: each of
+ * `statements` is `[record id, predicate name in iri, text, 'plain' | 'typed']`. The index's write counter stays as it is, so a snapshot
+ * loaded after this holds them and one loaded before does not.
+ */
+export async function plantStringTwins(sp, statements) {
+  const terms = sp.d.col(`${sp.space}_rdf_terms`);
+  const quads = sp.d.col(`${sp.space}_rdf_quads`);
+  const store = await import('../../server/dist/rdf/triple-index/store.js');
+  let top = (await terms.findOne({ _id: -1 })).top;
+  const idOfKey = async (key) => {
+    const have = await terms.findOne({ k: key });
+    if (have) return have._id;
+    await terms.insertOne({ _id: ++top, k: key });
+    return top;
+  };
+  for (const [subject, predicate, text, form] of statements) {
+    const s = await idOfKey(`I${sp.at(subject)}`);
+    const p = await idOfKey(`I${sp.iri[predicate]}`);
+    const o = await idOfKey(`L${JSON.stringify([text, form === 'typed' ? XSD_STRING : '', ''])}`);
+    await quads.insertOne({ _id: new Binary(store.packStatement(s, p, o)), s, p, o, nK: 1, nF: 0 });
+  }
+  await terms.updateOne({ _id: -1 }, { $set: { top } });
+}
+
 /** The star snapshot of `space`, loaded under limits that admit it. */
 export async function snapshotOf(space) {
   const { SnapshotCache } = await import('../../server/dist/rdf/star/limits.js');

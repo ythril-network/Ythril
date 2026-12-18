@@ -1,0 +1,237 @@
+/**
+ * Turning `sparql.starPath` on never changes what the SPARQL door answers to a query the star router accepts (Q-961, slice S5; the door's
+ * answer is what a user gets: `server/src/rdf/star/engine.ts`, `server/src/rdf/sparql-answer.ts`).
+ *
+ * ## The rule
+ *
+ * One seeded space, every query asked of the real door twice, once with `sparql.starPath` `on` and once `off`. For each query:
+ *
+ * 1. **The star path answered.** Under `on` the answer's `Server-Timing` names the phase `star`, for every query the router accepts, so a
+ *    silent fallback to the existing engine cannot make the comparison pass.
+ * 2. **The same status.** And, for a refusal, the same body (so the same code) and `Retry-After`.
+ * 3. **The same rows.** Same variables and same rows as bags; an ordered, sliced query tie-aware: the order key at every position is the
+ *    key `off`'s whole ordered answer (the query without its LIMIT and OFFSET) has there, and each row is one `off` gives with that key.
+ *
+ * The queries: 200 seeded draws of each BSBM star template (Q1, Q3, Q4, Q5, Q8); the seeded corpus of generated stars
+ * (`benchmarks/rdf/star-queries.mjs`) over the space's own vocabulary; and fixed edge cases: OPTIONAL, UNION, a leaf hop with one and with
+ * two objects, FILTERs and constants over a plain literal and an `xsd:string` literal of the same text, ordered queries with ties under
+ * LIMIT and OFFSET, the row cap, the index read cap and the deadline, and a reader without the files right beside one with it.
+ *
+ * ## Seen red
+ *
+ * On 88800eb29 no query differs, so the spec was proven able to fail by a planted mutation: with the evaluator's join of a bound term to its
+ * `xsd:string` twin dropped from the built `server/dist/rdf/star/evaluate.js` (`twin >= 0 && has(allowed, twin)` made `false`), the twin case
+ * fails at its first line, `twin join: the rows as bags`. The mutation is removed again.
+ *
+ * Run: a Mongo the harness accepts, npm run build:server, then
+ *      node --test testing/standalone/the-star-path-never-changes-an-answer-through-the-door-db.test.js
+ */
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mongoSkipReason } from './_mongo-harness.mjs';
+import { openStarSpace, plantStringTwins, STRING_TWINS, RDFS_LABEL, RDF_TYPE, termText, sameAnswer, unsliced, seeded, bsbmTemplates, bsbmDraw, bsbmFacts } from './_star-evaluator.mjs';
+import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, refusalCases } from './_star-path.mjs';
+import { starQueries, vocabularyOf } from '../../benchmarks/rdf/star-queries.mjs';
+
+const skip = await mongoSkipReason();
+const S = 'q961-differential';
+const DRAWS = 200;
+const CORPUS = 300;
+const CORPUS_SEED = 961_005;
+const XSD_STRING = 'http://www.w3.org/2001/XMLSchema#string';
+const LANG_STRING = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString';
+/** The star templates the specs draw from (Q8 as BSBM writes it, with its `langMatches` filter). */
+const TEMPLATES = ['Q1', 'Q3', 'Q4', 'Q5', 'Q8'];
+let sp, facts;
+
+const ask = () => sp.d.sparqlPost(sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
+/** An answer as `sameAnswer` reads one: the variables, and each row's terms as text. */
+const asRows = (r) => ({ variables: r.body.head.vars, rows: r.body.results.bindings.map(b => r.body.head.vars.map(v => termText(b[v]))) });
+
+/**
+ * Ask each query of `items` (`{ label, text, order, key }`; `order` is `{ key, offset, limit }` of an ordered, sliced query, `key` the
+ * reader's token, default the knowledge reader) of the door with the star path `on`, then `off`, and compare. Answers `{ star, refused, rows }`:
+ * how many the star path answered, how many were refused (the same either way) and how many answered rows.
+ */
+async function differential(items) {
+  const key = (it) => it.key ?? sp.readKey;
+  setStarPath(sp.d, 'on');
+  await untilSnapshotCurrent(sp.d, S, ask);
+  const on = [];
+  for (const it of items) {
+    const r = await sp.d.sparqlPost(key(it), S, it.text);
+    assert.ok(answeredByStar(r), `${it.label}: the star path answers (${r.status}): ${r.headers['server-timing']}\n${it.text}`);
+    on.push(r);
+  }
+  setStarPath(sp.d, 'off');
+  const off = [];
+  const whole = [];
+  for (const it of items) {
+    off.push(await sp.d.sparqlPost(key(it), S, it.text));
+    whole.push(it.order ? await sp.d.sparqlPost(key(it), S, unsliced(it.text)) : null);
+  }
+  let refused = 0;
+  let rows = 0;
+  items.forEach((it, i) => {
+    const [a, b] = [on[i], off[i]];
+    assert.equal(a.status, b.status, `${it.label}: the status (on ${a.status}, off ${b.status})\n${it.text}`);
+    if (b.status !== 200) {
+      assert.deepEqual(a.body, b.body, `${it.label}: the refusal's body\n${it.text}`);
+      assert.equal(a.headers['retry-after'], b.headers['retry-after'], `${it.label}: Retry-After`);
+      refused++;
+      return;
+    }
+    assert.equal(a.headers['content-type'], b.headers['content-type'], `${it.label}: the Content-Type`);
+    if (it.order) assert.equal(whole[i].status, 200, `${it.label}: off answers the query without its slice (${whole[i].status})\n${it.text}`);
+    try {
+      sameAnswer(asRows(a), asRows(b), it.label, it.order ?? null, it.order ? asRows(whole[i]) : null);
+    } catch (e) {
+      e.message = `${e.message}\n${it.text}`;
+      throw e;
+    }
+    if (b.body.results.bindings.length > 0) rows++;
+  });
+  return { star: items.length, refused, rows };
+}
+
+/** The statements of the space as RDF/JS quads, in the order of the index, read as the benchmark's loader reads a file. */
+async function statementsOf() {
+  const terms = new Map();
+  for (const t of await sp.d.col(`${S}_rdf_terms`).find({ _id: { $gte: 0 } }).toArray()) terms.set(t._id, t.v ?? t.k);
+  const named = (value) => ({ termType: 'NamedNode', value });
+  const termOf = (id) => {
+    const key = terms.get(id);
+    if (key === undefined || key[0] === 'T') return null;
+    if (key[0] === 'I') return named(key.slice(1));
+    if (key[0] === 'B') return { termType: 'BlankNode', value: key.slice(1) };
+    const [value, datatype, language] = JSON.parse(key.slice(1));
+    return { termType: 'Literal', value, language, datatype: named(language ? LANG_STRING : datatype || XSD_STRING) };
+  };
+  const out = [];
+  for (const q of await sp.d.col(`${S}_rdf_quads`).find({}).sort({ _id: 1 }).toArray()) {
+    const [subject, predicate, object] = [q.s, q.p, q.o].map(termOf);
+    if (subject && predicate && object) out.push({ subject, predicate, object });
+  }
+  return out;
+}
+
+describe('the star path never changes an answer through the door', { skip }, () => {
+  before(async () => {
+    sp = await openStarSpace('q961-differential', S);
+    // Planted before any snapshot loads, so the snapshot holds them as the existing engine reads them.
+    await plantStringTwins(sp, STRING_TWINS);
+    facts = await bsbmFacts(sp, S);
+  });
+  after(async () => { await sp?.d.close(); });
+
+  for (const name of TEMPLATES) {
+    it(`${name}: ${DRAWS} seeded draws answer alike with the star path on and off`, async () => {
+      const t = bsbmTemplates(sp.iri)[name];
+      const rnd = seeded(CORPUS_SEED + name.charCodeAt(1));
+      const items = Array.from({ length: DRAWS }, (_, i) => ({
+        label: `${name} draw ${i}`, text: t.text(bsbmDraw(rnd, facts, sp.iri.types)), order: { key: t.key, offset: t.offset, limit: t.limit },
+      }));
+      const res = await differential(items);
+      assert.equal(res.star, DRAWS, `${name}: every draw answered by the star path`);
+      // Q4's OFFSET 5 leaves rows to fewer draws than the other templates.
+      assert.ok(res.rows >= DRAWS / 8, `${name}: at least an eighth of the draws have rows (${res.rows})`);
+    });
+  }
+
+  it(`the seeded corpus of ${CORPUS} generated stars answers alike with the star path on and off`, async () => {
+    const vocabulary = vocabularyOf(await statementsOf());
+    const corpus = starQueries({ seed: CORPUS_SEED, count: CORPUS, vocabulary });
+    const items = corpus.map(q => ({ label: q.id, text: q.text, order: q.order === null ? null : { key: q.order.key, offset: q.order.offset, limit: q.order.limit } }));
+    const res = await differential(items);
+    assert.equal(res.star, CORPUS, 'every generated query answered by the star path');
+    assert.ok(res.rows >= CORPUS / 4, `a quarter of the generated queries have rows (${res.rows}, ${res.refused} refused)`);
+    for (const f of ['optional', 'orderLimit', 'anchored', 'hop', 'distinct', 'range']) {
+      assert.ok(corpus.some(q => q.features[f]), `the corpus holds a query with ${f}`);
+    }
+  });
+
+  it('the edge cases answer alike: OPTIONAL, UNION, leaf hops, ties under a slice', async () => {
+    const i = sp.iri;
+    const ordered = (label, text, key, offset, limit) => ({ label, text, order: { key, offset, limit } });
+    const items = [
+      { label: 'optional', text: `SELECT ?review ?d ?r1 WHERE { ?review <${i.reviewDay}> ?d . OPTIONAL { ?review <${i.rating1}> ?r1 } }` },
+      { label: 'two optional groups', text: `SELECT ?review ?r1 ?r2 ?d WHERE { ?review <${i.reviewDay}> ?d .
+        OPTIONAL { ?review <${i.rating1}> ?r1 } OPTIONAL { ?review <${i.rating2}> ?r2 . ?review <${i.rating3}> ?r3 } }` },
+      { label: '!bound over an optional', text: `SELECT ?product ?n1 WHERE { ?product <${i.num1}> ?n1 . OPTIONAL { ?product <${i.num3}> ?n3 } FILTER (!bound(?n3)) }` },
+      { label: 'union', text: `SELECT ?product WHERE { { ?product <${i.productType}> <${i.types[0]}> . ?product <${i.num1}> ?a . FILTER (?a > 100) }
+        UNION { ?product <${i.productType}> <${i.types[0]}> . ?product <${i.num2}> ?b . FILTER (?b > 100) } }` },
+      { label: 'leaf hop, one object', text: `SELECT ?review ?name WHERE { ?review <${i.reviewer}> ?who . ?who <${i.label}> ?name }` },
+      { label: 'leaf hop, two objects', text: `SELECT ?review ?friend WHERE { ?review <${i.reviewer}> ?who . ?who <${i.knows}> ?friend }` },
+      { label: 'langMatches', text: `SELECT ?review ?text WHERE { ?review <${i.text}> ?text . FILTER langMatches(lang(?text), "EN") }` },
+      ordered('ties, ascending, slice with an offset', `SELECT ?product ?label WHERE { ?product <${i.label}> ?label . ?product <${i.productType}> <${i.types[0]}> } ORDER BY ?label OFFSET 3 LIMIT 7`, 1, 3, 7),
+      ordered('ties, descending, slice with an offset', `SELECT ?product ?label WHERE { ?product <${i.label}> ?label . ?product <${i.productType}> <${i.types[1]}> } ORDER BY DESC(?label) OFFSET 2 LIMIT 5`, 1, 2, 5),
+      ordered('ties on a number, no offset', `SELECT ?product ?d WHERE { ?review <${i.reviewFor}> ?product . ?review <${i.reviewDay}> ?d } ORDER BY ?d LIMIT 9`, 1, 0, 9),
+      ordered('ties, a slice past the end', `SELECT ?product ?label WHERE { ?product <${i.label}> ?label . ?product <${i.productType}> <${i.types[2]}> } ORDER BY ?label OFFSET 25 LIMIT 40`, 1, 25, 40),
+    ];
+    const res = await differential(items);
+    assert.ok(res.rows >= items.length - 2, `the edge cases answer rows (${res.rows} of ${items.length})`);
+  });
+
+  it('a plain literal and an xsd:string literal of the same text answer alike in FILTERs, constants and joins', async () => {
+    const i = sp.iri;
+    const typed = (text) => `"${text}"^^<${XSD_STRING}>`;
+    const items = [];
+    for (const text of ['s4c one', 's4c two', 's4c three', 's4c four', 's4c five']) {
+      for (const [form, literal] of [['plain', `"${text}"`], ['typed', typed(text)]]) {
+        items.push({ label: `${text}: FILTER = ${form}`, text: `SELECT ?s ?v WHERE { ?s <${i.textual1}> ?v . FILTER (?v = ${literal}) }` });
+        items.push({ label: `${text}: FILTER = ${form} on the label`, text: `SELECT ?s ?v WHERE { ?s <${i.label}> ?v . FILTER (?v = ${literal}) }` });
+        items.push({ label: `${text}: constant ${form}`, text: `SELECT ?s WHERE { ?s <${i.textual1}> ${literal} }` });
+        items.push({ label: `${text}: constant ${form} on the label`, text: `SELECT ?s WHERE { ?s <${i.label}> ${literal} }` });
+        items.push({ label: `${text}: constant ${form} and a variable`, text: `SELECT ?s ?v WHERE { ?s <${i.label}> ${literal} . ?s <${i.textual1}> ?v }` });
+      }
+    }
+    items.push(
+      { label: 'twin join', text: `SELECT ?s ?v WHERE { ?s <${i.textual1}> ?v . ?s <${i.label}> ?v }` },
+      { label: 'twin FILTER of two variables', text: `SELECT ?s ?v ?w WHERE { ?s <${i.textual1}> ?v . ?s <${i.label}> ?w . FILTER (?v = ?w) }` },
+      { label: 'twin sameTerm', text: `SELECT ?s ?v ?w WHERE { ?s <${i.textual1}> ?v . ?s <${i.label}> ?w . FILTER (sameTerm(?v, ?w)) }` },
+      { label: 'twin anchored, a subject stating both forms', text: `SELECT ?s WHERE { <${sp.at('prod-6')}> <${i.label}> ?v . ?s <${i.label}> ?v }` },
+      { label: 'twin anchored, a subject stating the plain form', text: `SELECT ?s WHERE { <${sp.at('prod-5')}> <${i.label}> ?v . ?s <${i.label}> ?v }` },
+      { label: 'twin in an OPTIONAL group', text: `SELECT ?s ?v ?w WHERE { ?s <${i.textual1}> ?v . OPTIONAL { ?s <${i.label}> ?v . ?s <${i.label}> ?w } }` },
+    );
+    const res = await differential(items);
+    assert.ok(res.rows >= 20, `the twin cases answer rows (${res.rows} of ${items.length})`);
+  });
+
+  it('a reader without the files right and one with it are answered alike by both paths', async () => {
+    assert.ok(sp.fileRows.length > 0, 'the space has statements only file records state');
+    const p = sp.keyOf(sp.fileRows[0].p).slice(1);
+    const text = `SELECT ?f ?v WHERE { ?f <${p}> ?v }`;
+    const without = { label: 'without the files right', text, key: sp.readKey };
+    const withFiles = { label: 'with the files right', text, key: sp.filesKey };
+    await differential([without]);
+    await differential([withFiles]);
+    setStarPath(sp.d, 'on');
+    const [a, b] = [await sp.d.sparqlPost(sp.readKey, S, text), await sp.d.sparqlPost(sp.filesKey, S, text)];
+    assert.equal(a.body.results.bindings.length, 0, 'a reader without the files right reads none of it');
+    assert.ok(b.body.results.bindings.length > 0, 'a reader with the files right reads it');
+  });
+
+  it('a row cap, the index read cap and the deadline refuse with the same status, body and Retry-After', async () => {
+    const typed = await sp.d.col(`${S}_rdf_terms`).findOne({ $or: [{ k: `I${RDF_TYPE}` }, { v: `I${RDF_TYPE}` }] });
+    assert.ok(await sp.d.col(`${S}_rdf_quads`).countDocuments({ p: typed._id }) > 1_000, 'the space states rdf:type more than a thousand times');
+    for (const c of refusalCases(sp.iri)) {
+      const undo = Object.fromEntries(Object.keys(c.sparql).map(k => [k, undefined]));
+      try {
+        setStarPath(sp.d, 'on');
+        await untilSnapshotCurrent(sp.d, S, ask);
+        setSparql(sp.d, c.sparql);
+        const on = await sp.d.sparqlPost(sp.readKey, S, c.text, c.opts);
+        assert.ok(answeredByStar(on), `${c.label}: the star path took the query: ${on.status} ${on.headers['server-timing']}`);
+        setStarPath(sp.d, 'off');
+        const off = await sp.d.sparqlPost(sp.readKey, S, c.text, c.opts);
+        assert.equal(off.status, c.status, `${c.label}: off refuses ${c.status}: ${off.text.slice(0, 300)}`);
+        assert.equal(on.status, off.status, `${c.label}: the status`);
+        assert.equal(on.body?.code, c.code, `${c.label}: the star path refuses ${c.code}`);
+        assert.deepEqual(on.body, off.body, `${c.label}: the refusal's body`);
+        assert.equal(on.headers['retry-after'], off.headers['retry-after'], `${c.label}: Retry-After`);
+      } finally {
+        setSparql(sp.d, undo);
+      }
+    }
+  });
+});

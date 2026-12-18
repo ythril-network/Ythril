@@ -20,49 +20,18 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { openStarSpace, snapshotOf, comunica, evaluated, sameAnswer } from './_star-evaluator.mjs';
+import { openStarSpace, snapshotOf, comunica, evaluated, sameAnswer, plantStringTwins, STRING_TWINS } from './_star-evaluator.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-eval-twins';
-const XSD_STRING = 'http://www.w3.org/2001/XMLSchema#string';
-const { Binary } = createRequire(new URL('../../server/package.json', import.meta.url))('mongodb');
 let sp, snap, iri;
-
-/** The string `text` stated in the plain form on the textual side and the typed form on the label side, and the other way round. */
-const STATEMENTS = [
-  // [subject, predicate, text, form]
-  ['prod-0', 'textual1', 's4c one', 'plain'], ['prod-1', 'label', 's4c one', 'typed'],
-  ['prod-2', 'textual1', 's4c two', 'typed'], ['prod-3', 'label', 's4c two', 'plain'],
-  ['prod-4', 'textual1', 's4c three', 'plain'], ['prod-4', 'textual1', 's4c three', 'typed'], ['prod-5', 'label', 's4c three', 'plain'],
-  ['prod-6', 'label', 's4c three', 'plain'], ['prod-6', 'label', 's4c three', 'typed'],
-  // One subject states the string in the plain form under one predicate and the typed form under the other.
-  ['prod-7', 'textual1', 's4c four', 'plain'], ['prod-7', 'label', 's4c four', 'typed'],
-  ['prod-8', 'textual1', 's4c five', 'typed'], ['prod-8', 'label', 's4c five', 'plain'],
-];
 
 describe('the star evaluator joins a plain string and its xsd:string form as Comunica does', { skip }, () => {
   before(async () => {
     sp = await openStarSpace('q961-eval-twins', S);
     iri = sp.iri;
-    const terms = sp.d.col(`${S}_rdf_terms`);
-    const quads = sp.d.col(`${S}_rdf_quads`);
-    const store = await import('../../server/dist/rdf/triple-index/store.js');
-    let top = (await terms.findOne({ _id: -1 })).top;
-    const idOfKey = async (key) => {
-      const have = await terms.findOne({ k: key });
-      if (have) return have._id;
-      await terms.insertOne({ _id: ++top, k: key });
-      return top;
-    };
-    for (const [subject, predicate, text, form] of STATEMENTS) {
-      const s = await idOfKey(`I${sp.at(subject)}`);
-      const p = await idOfKey(`I${iri[predicate]}`);
-      const o = await idOfKey(`L${JSON.stringify([text, form === 'typed' ? XSD_STRING : '', ''])}`);
-      await quads.insertOne({ _id: new Binary(store.packStatement(s, p, o)), s, p, o, nK: 1, nF: 0 });
-    }
-    await terms.updateOne({ _id: -1 }, { $set: { top } });
+    await plantStringTwins(sp, STRING_TWINS);
     snap = await snapshotOf(S);
   });
   after(async () => { await sp?.d.close(); });
