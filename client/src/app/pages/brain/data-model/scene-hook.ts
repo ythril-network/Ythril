@@ -12,11 +12,11 @@
  */
 import { computed, signal } from '@angular/core';
 import { HALF, type Vec3 } from './vec3';
-import { frontRect, hoverFadeShare, boxLook, lineLook, pulseShare, BOX_END, BOX_FOCUSED, BOX_HIT, BOX_HIT_CURRENT, BOX_HOVER, BOX_SEL, LINE_HOVER, type BoxLook, type LineLook } from './scene-gl/scene-looks';
+import { frontRect, hoverFadeShare, boxLook, lineLook, pulseShare, BOX_END, FACE_PLANE, BOX_FOCUSED, BOX_HIT, BOX_HIT_CURRENT, BOX_HOVER, BOX_SEL, LINE_HOVER, type BoxLook, type LineLook } from './scene-gl/scene-looks';
 import { NAME_FONT_PX } from './scene-gl/face-geometry';
 import { BOX_W } from './look-defaults';
 import type { Camera, DrawnBox } from './scene-geometry';
-import { FACE_PLANE, type SceneFrame } from './scene-gl/scene-frame';
+import type { SceneFrame } from './scene-gl/scene-frame';
 import { QUAD_FLOATS } from '../../../core/webgl2/frame-sizes';
 import type { ScenePick } from './scene-gl/pick';
 import type { FrameAssembler } from './scene-frame-assembly';

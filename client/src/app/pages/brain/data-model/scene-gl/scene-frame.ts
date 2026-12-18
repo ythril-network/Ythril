@@ -17,8 +17,6 @@ export * from './scene-looks';
 
 /** A face writes depth, so a line behind it is hidden, where it is at least this opaque (its fill's alpha times its opacity); a fainter face is drawn under the lines. */
 export const DEPTH_ALPHA = 0.5;
-/** A box quad's part, as the scene writes it: a side face, the face plane with its atlas text, the front glass, the self-join ring. */
-export const FACE_SIDE = 0, FACE_PLANE = 1, FACE_FRONT = 2, FACE_SELF = 3;
 
 /** Where each band starts outside the front face (CSS px from its edge), and how wide the thin and the heavy bands are. */
 const INNER_BAND_AT = 0, END_BAND_AT = 1, HIT_BAND_AT = 3, FOCUS_BAND_AT = 6, LIGHT_BAND_PX = 1, HEAVY_BAND_PX = 2;
