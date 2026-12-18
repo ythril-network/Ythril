@@ -697,7 +697,7 @@ export async function writeArrivals(
     try {
       // The chunk's block of positions, held below every position-paged reader until the chunk's writes have settled. Only the WRITES are
       // inside: the read-back of a duplicate is not, because everything awaited under the hold holds every reader of the space.
-      await withLandingStamp(spaceId, chunk.map(d => arrivalRow(d.seq ?? 0)), async (patches) => {
+      await withLandingStamp(spaceId, chunk.map(d => arrivalRow(d.seq ?? 0, d._id)), async (patches) => {
         chunk.forEach((d, k) => Object.assign(landingRef(d), patches[k]!));
         if (fillOnly) {
           for (const d of chunk) {

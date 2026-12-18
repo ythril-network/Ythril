@@ -864,7 +864,7 @@ async function resolveOrphan(
   if (kind !== 'edge') {
     const [at] = await versionsFor(spaceId, [fork._id], { parts: [family] });
     const unsetConverted = '$unset' in converted ? { [CONVERTED]: '' } : {};
-    const done = await admitSpaceWrite(spaceId, family, () => withLandingStamp(spaceId, [localRow(at!.version)], ([patch]) => coll.updateOne(
+    const done = await admitSpaceWrite(spaceId, family, () => withLandingStamp(spaceId, [localRow(at!.version, at!.id)], ([patch]) => coll.updateOne(
       asFilter<{ _id: string }>({ _id: fork._id, seq: fork.seq }),
       { $set: { updatedAt: now, ...unitsSet, ...convertedSetOf(converted), ...patch! }, $unset: { forkOf: '', forkAt: '', [RESOLVED_ELSEWHERE]: '', ...unsetConverted } } as never,
     ), 'fork.resolve.orphan'));
@@ -884,7 +884,7 @@ async function resolveOrphan(
       const tombVersions = await stampTombstones(spaceId, tomb, { session });
       const [at] = await versionsFor(spaceId, [keptId], { parts: [family], known: new Map(tombVersions.map(v => [v.id, v.version] as const)), session });
       await removeWithTombstones(spaceId, family, tomb, { session, versions: tombVersions });
-      await withLandingStamp(spaceId, [localRow(at!.version)], async ([patch]) => {
+      await withLandingStamp(spaceId, [localRow(at!.version, at!.id)], async ([patch]) => {
         const { forkOf: _f, forkAt: _a, [RESOLVED_ELSEWHERE]: _m, ...plain } = fork;
         // A new row under the identity's own id, WITHOUT `forkOf` and without any write guard (`_functionalGuard`): an orphan kept is never stamped here.
         await coll.insertOne(asDoc<Record<string, unknown> & { _id: string }>(withoutFields(WRITE_GUARD_FIELDS, rekeyedRow(plain, { _id: keptId, updatedAt: now, ...unitsSet, ...convertedSetOf(converted), ...patch! })) as Record<string, unknown> & { _id: string }), { session });

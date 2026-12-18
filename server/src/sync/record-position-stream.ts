@@ -82,13 +82,20 @@ export function oldestRecordPositionHoldSeconds(spaceId: string): number {
   return oldestPositionHoldSeconds(recordPositions, spaceId);
 }
 
-/** A row about to land: the version it carries, and whether this instance wrote it (a local write) or it arrived (the issuer's version). */
-export type LandingRow = { readonly local: true; readonly version: number } | { readonly local: false; readonly version: number };
+/**
+ * A row about to land: the version it carries, and whether this instance wrote it (a local write) or it arrived (the issuer's version); and
+ * the `_id` of its record when the caller says it (`id`): the in-flight ledger (`rdf/triple-index/in-flight.ts`) ties a row to the write
+ * only by position, version AND record, so a row of another record at that position and version is read, never passed. A row without an `id`
+ * is tied to no write: the query reads it from the records, which is correct and slower.
+ */
+export type LandingRow = { readonly local: true; readonly version: number; readonly id?: string } | { readonly local: false; readonly version: number; readonly id?: string };
 
-/** The row of a local write: its version comes from `versionsFor` (`util/version-stamp.ts`). */
-export const localRow = (version: number): { readonly local: true; readonly version: number } => ({ local: true, version });
-/** The row of an arrival: its version is the issuer's, and is never changed here. */
-export const arrivalRow = (version: number): { readonly local: false; readonly version: number } => ({ local: false, version });
+/** The row of a local write: its version comes from `versionsFor` (`util/version-stamp.ts`); `id` the `_id` of its record. */
+export const localRow = (version: number, id?: string): { readonly local: true; readonly version: number; readonly id?: string } =>
+  (id === undefined ? { local: true, version } : { local: true, version, id });
+/** The row of an arrival: its version is the issuer's, and is never changed here; `id` the `_id` of its record. */
+export const arrivalRow = (version: number, id?: string): { readonly local: false; readonly version: number; readonly id?: string } =>
+  (id === undefined ? { local: false, version } : { local: false, version, id });
 
 /** What a local write sets on its row: the version, the position it took it at, the version that position is for, and that it was written here. */
 export interface LocalLanding { readonly seq: number; readonly pos: number; readonly posAtSeq: number; readonly writtenHere: true }
@@ -117,5 +124,5 @@ export function withLandingStamp<R extends LandingRow, T>(
     return (row.local
       ? { seq: row.version, pos, posAtSeq: row.version, writtenHere: true }
       : { pos, posAtSeq: row.version }) as PatchOf<R>;
-  })), holder, { count: rows.length, atSeq: rows.map(r => r.version), ...(opts.settleInto ? { settleInto: opts.settleInto } : {}) });
+  })), holder, { count: rows.length, atSeq: rows.map(r => r.version), ids: rows.map(r => r.id), ...(opts.settleInto ? { settleInto: opts.settleInto } : {}) });
 }

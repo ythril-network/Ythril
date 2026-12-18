@@ -108,11 +108,13 @@ export type IndexVerdict = { read: 'index'; buildId: string; writes: number; inF
 export interface IndexStamp { buildId: string; writes: number }
 
 /**
- * The build `spaceId`'s index is now (`null`: none, or a state no rebuild wrote). A query pins it in its verdict and
- * asks again at its end (design-r2 R5): another answer means a rebuild swapped the collections it read.
+ * The build and the write counter `spaceId`'s index is at now (`null`: no state, or one no rebuild wrote). A query that reads a member from
+ * its index find by find pins both in its verdict and asks again at its end (design-r2 R5; Q-961 S13h): another build means a rebuild
+ * swapped the collections it read, another counter means a write was applied between two of its finds, and the answer may hold a part of it.
  */
-export async function indexBuildOf(spaceId: string): Promise<string | null> {
-  return (await readTripleIndexState(spaceId))?.buildId ?? null;
+export async function indexStampOf(spaceId: string): Promise<IndexStamp | null> {
+  const state = await readTripleIndexState(spaceId);
+  return typeof state?.buildId === 'string' ? { buildId: state.buildId, writes: state.writes ?? 0 } : null;
 }
 
 /**
@@ -201,7 +203,7 @@ async function barrierRead(spaceId: string, deadline: number): Promise<BarrierRe
   // The rows are named (their `_id` and stated version) only when something stands above: the covered read above stays what a quiet space pays.
   const named = trusted && above && typeof state.buildId === 'string' ? await rowsAt(spaceId, positionsOf, deadline) : null;
   const judged = trusted && typeof state.buildId === 'string' && (!above || named !== null)
-    ? { appliedPos: state.appliedPos, writes: state.writes ?? 0, buildId: state.buildId, rows: named ?? [] } : null;
+    ? { appliedPos: state.appliedPos, writes: state.writes ?? 0, buildId: state.buildId, positions: [...new Set(positionsOf.flat())], rows: named ?? [] } : null;
   return { state, above, rows: judged, journal: (row['journal'] as unknown[] | undefined ?? []).length > 0 };
 }
 
@@ -332,10 +334,11 @@ async function lagBehind(answer: BarrierAnswer, spaceId: string, appliedPos: num
     counted = own;
   }
   try {
-    return await counted;
+    // A count another query started carries ITS deadline: this query waits for it no longer than its own.
+    return await withinDeadline(counted, deadline);
   } catch (err) {
     // A count another query started failed on ITS deadline or store error: this query counts it again with its own, and fails only on its own.
-    if (mine) throw err;
+    if (mine || err instanceof OwnDeadline) throw err;
     return await lagOf(spaceId, appliedPos, deadline);
   }
 }

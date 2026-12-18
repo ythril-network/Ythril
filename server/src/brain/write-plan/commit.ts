@@ -182,7 +182,7 @@ export async function writeStage(
   let inserted = 0;
   let writeError: { error: unknown } | undefined;
   if (sent.length > 0) {
-    await withLandingStamp(spaceId, stamps.map(s => localRow(s.version)), async (patches) => {
+    await withLandingStamp(spaceId, stamps.map(s => localRow(s.version, s.id)), async (patches) => {
       // Under the position just taken, and outside the write's own failure handling (a table that cannot load refuses the commit, as it refused the plan):
       // each plan whose meta is not the one in force now states its converted value from the one that is.
       const inForce = convertedInForce(spaceId);
@@ -552,7 +552,7 @@ export async function reconcileLinkRows(
     if (additions.length > 0) {
       // Each row's version above any tombstone held for its id (a re-created link clears the one that retired it, below).
       const versions = await versionsFor(spaceId, additions.map(a => a._id), { parts: ['links'], ...inSession });
-      await withLandingStamp(spaceId, versions.map(v => localRow(v.version)), async (patches) => {
+      await withLandingStamp(spaceId, versions.map(v => localRow(v.version, v.id)), async (patches) => {
         await linksColl.bulkWrite(asBulk(additions.map(({ _id, r, to, toKind }, i) => ({
           replaceOne: {
             filter: { _id, spaceId },

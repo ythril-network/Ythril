@@ -173,4 +173,39 @@ describe('queries of one space share their barrier reads', { skip }, () => {
       await Promise.all([running, long]);
     } finally { barrier.stop(); }
   });
+
+  it('(3b) a query that joins another query\'s lag count answers or fails within its own deadline, not behind a count that takes long', async () => {
+    const { indexVerdict } = await import('../../server/dist/rdf/triple-index/read.js');
+    const { Collection } = await import('mongodb');
+    const SHORT_MS = 800;
+    const SLOW_COUNT_MS = 6_000;
+    // The write answered and its follower failed: its row stands above appliedPos and nothing applied it, so the rows do not pass and each
+    // verdict needs the lag. The lag counts of the entities (the part the row stands in) take long, as a store under load does.
+    const failing = await pauseFollower(S, { fail: true });
+    const original = Collection.prototype.countDocuments;
+    let slowed = 0;
+    Collection.prototype.countDocuments = async function countDocuments(filter, ...rest) {
+      if (this.collectionName === `${S}_entities` && filter?.pos?.$gt !== undefined) {
+        slowed++;
+        await elapse(SLOW_COUNT_MS, 'simulated latency: a lag count of the entities takes long');
+      }
+      return original.call(this, filter, ...rest);
+    };
+    const barrier = await holdBarrier(S);
+    try {
+      await landHeld(sp.d, S, tagged('share-join'));
+      // Command 1 is held. The long query and then the short one arrive while it runs and share command 2: the long one counts the lag
+      // (and its count is slow), the short one joins that count.
+      const running = indexVerdict(S, rdfMeta(S), Date.now() + 60_000);
+      await raceDeadline(barrier.reached, 30_000, 'race timeout: the first verdict starts a barrier command', () => assert.fail('no barrier command started'));
+      const long = indexVerdict(S, rdfMeta(S), Date.now() + 60_000);
+      const short = indexVerdict(S, rdfMeta(S), Date.now() + SHORT_MS).then((verdict) => ({ verdict }), (error) => ({ error }));
+      barrier.release();
+      const settled = await raceDeadline(short, SHORT_MS + 2_200, 'race timeout: the verdict with a short deadline is still waiting for the lag count of the long one',
+        () => assert.fail(`a verdict with a deadline in ${SHORT_MS} ms was still waiting ${SHORT_MS + 2_200} ms after its start, behind the lag count another query started`));
+      assert.ok(slowed >= 1, 'a lag count was started, and the short query joined it or counted its own');
+      assert.ok(settled.verdict !== undefined || settled.error?.code === 50, `it answered, or failed with the time limit of its own: ${settled.error}`);
+      await Promise.all([running, long]);
+    } finally { barrier.stop(); Collection.prototype.countDocuments = original; failing.open(); }
+  });
 });

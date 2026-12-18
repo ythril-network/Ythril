@@ -296,7 +296,7 @@ describe('a star query under steady writes passes the index barrier, and a write
     const docs = tagged('nine-b', N);
     const entities = sp.d.col(sp.d.spaceCollection(S, 'entities'));
     let paused = null;
-    const y = stream.withLandingStamp(S, docs.map(() => stream.localRow(1)), async (patches) => {
+    const y = stream.withLandingStamp(S, docs.map(([, doc]) => stream.localRow(1, doc._id)), async (patches) => {
       const rows = docs.map(([, doc], i) => ({ ...doc, ...patches[i] }));
       await entities.insertMany(rows.slice(0, N / 2));
       await followTripleIndexNow(S);
