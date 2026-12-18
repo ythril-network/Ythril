@@ -193,10 +193,14 @@ async function followPositions(spaceId: string, appliedPos: number, settledCap: 
     }
     const lastPos = rows.length > 0 ? rows[rows.length - 1]!.pos : after;
     const more = full && batch < BATCHES_PER_RUN;
+    const upTo = full ? Math.min(lastPos, cap - 1) : cap - 1;
     const outcome = await applyTripleIndexBatch(spaceId, {
       formKey: formKeyOf(meta), owner: OWNER,
       changes: await currentForms(spaceId, meta, rows),
-      appliedPos: full ? Math.min(lastPos, cap - 1) : cap - 1,
+      // Every row above `after` was read up to `upTo` (a full batch ends at its last row, a short one at the cap): a position there with no change
+      // is one the batch found no row at, which the ledger keeps (`in-flight.ts` `BatchRange`).
+      covers: { after, upTo },
+      appliedPos: upTo,
       status: full ? 'catching-up' : 'ready',
     });
     if (outcome !== 'applied') return false;
