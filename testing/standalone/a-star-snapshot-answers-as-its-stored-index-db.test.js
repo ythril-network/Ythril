@@ -55,6 +55,11 @@
  * event loop at most {@link LOOP_DELAY_BOUND_MS} ms at a time: on 7886be650 at `the event loop was held at most 50 ms at a time during
  * the load (97.1 ms)`.
  *
+ * S13d2 (a LUBM 10 load's spikes traced): no module of `rdf/star` fills a typed array from an iterator in one go (`Uint32Array.from(sids.keys())`
+ * held the event loop 55.7 ms during a load, 120 of its 147 profile samples in `listsFromOrdered`). On 65c1b0efc it fails at `a typed array
+ * filled from an iterator in one go: server/src/rdf/star/snapshot.ts:269: const ids = Uint32Array.from(values.keys()).sort();` and three
+ * sites more (748, 789, 810).
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/a-star-snapshot-answers-as-its-stored-index-db.test.js
  */
@@ -990,5 +995,24 @@ describe('a star snapshot answers as its stored index', { skip }, () => {
     t.diagnostic(`the event loop's largest delay during the load of ${stored} statements: ${maxMs.toFixed(1)} ms (load ${huge.loadMs} ms)`);
     assert.ok(maxMs <= LOOP_DELAY_BOUND_MS, `the event loop was held at most ${LOOP_DELAY_BOUND_MS} ms at a time during the load (${maxMs.toFixed(1)} ms)`);
     cache.drop(HUGE);
+  });
+});
+
+// S13d2: a typed array filled from an iterator (`.keys()`, `.values()`, `.entries()`) is walked in one go, which no slice can cut: the
+// positional order `Uint32Array.from(sids.keys())` of LUBM 10's largest predicate held the event loop 55.7 ms during a load (59 ms for
+// 500 000 rows, a counted loop 2.5 ms). Source only, so it needs no Mongo.
+describe('a star load or fold fills no typed array from an iterator', () => {
+  it('S13d2: no module of rdf/star builds a typed array from .keys(), .values() or .entries() in one go', async () => {
+    const { readTrackedSources } = await import('./_sources.mjs');
+    const { blankComments } = await import('./_strip-comments.mjs');
+    const sources = readTrackedSources('server/src/rdf/star', { floor: 10 });
+    const sites = [];
+    for (const { file, text } of sources) {
+      // Comments blanked in place, so a hit's line is the original's.
+      const lines = blankComments(text).split('\n');
+      const fromIterator = () => /\b(?:Uint8|Int8|Uint16|Int16|Uint32|Int32|Float32|Float64|BigInt64|BigUint64)Array\.from\(\s*[\w.$[\]!]+\.(?:keys|values|entries)\(\)/;
+      lines.forEach((line, i) => { if (fromIterator().test(line)) sites.push(`${file}:${i + 1}: ${line.trim()}`); });
+    }
+    assert.deepEqual(sites, [], `a typed array filled from an iterator in one go:\n${sites.join('\n')}`);
   });
 });

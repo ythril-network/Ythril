@@ -266,7 +266,11 @@ export class LiteralTable {
 
   /** The table of `values`, for term ids below `size`. */
   static of(values: ReadonlyMap<number, ColumnLiteral>, size: number): LiteralTable {
-    const ids = Uint32Array.from(values.keys()).sort();
+    // A counted fill: a typed array made from an iterator walks it through the iterator protocol, far slower (S13d2).
+    const ids = new Uint32Array(values.size);
+    let filled = 0;
+    for (const id of values.keys()) ids[filled++] = id;
+    ids.sort();
     const at = new Int32Array(size).fill(NO_LITERAL);
     const vs = new Float64Array(ids.length);
     const dts = new Uint8Array(ids.length);
@@ -592,6 +596,19 @@ export class Slicer {
 }
 
 /**
+ * The positions 0 .. `m` - 1 in order, filled a slice at a time. `Uint32Array.from(x.keys())` walks an iterator in one go, which no slice
+ * cuts: the order of LUBM 10's largest predicate held the event loop 55.7 ms that way during a load (S13d2).
+ */
+async function identityOrder(m: number, slicer: Slicer): Promise<Uint32Array> {
+  const out = new Uint32Array(m);
+  for (let i = 0; i < m; i++) {
+    out[i] = i;
+    if (slicer.due()) await slicer.pause();
+  }
+  return out;
+}
+
+/**
  * `order` (positions) sorted by `key[position]`, ascending, ties kept in their order: a radix sort of {@link RADIX_BITS} bits a pass, a
  * pass only while the largest key has bits left, yielding a slice at a time. `order` is left as it was.
  */
@@ -745,7 +762,7 @@ async function loadHearing(spaceId: string, admit: SnapshotAdmission, pageRows: 
 
   /** The subjects (indexes into `subjects`) by characteristic set, then first type, then term id. */
   async function subjectOrder(): Promise<Uint32Array> {
-    const byTerm = Uint32Array.from(subjects.keys());
+    const byTerm = await identityOrder(subjects.length, slicer);
     const rank = new Uint32Array(subjects.length);
     for (let j = 0; j < subjects.length; j++) {
       rank[j] = csRankOf[signatureOf[j]!]!;
@@ -786,7 +803,7 @@ async function loadHearing(spaceId: string, admit: SnapshotAdmission, pageRows: 
       objAt[at] = o.data[rows[at]!]!;
       if (slicer.due()) await slicer.pause();
     }
-    const positions = Uint32Array.from(rows.keys());
+    const positions = await identityOrder(m, slicer);
     // In `_id` order a subject's rows are together with their objects ascending: ordered by subject number, they are in (sid, o) order.
     const fwd = m < RADIX_MIN_ROWS ? positions.sort((a, b) => sidAt[a]! - sidAt[b]! || objAt[a]! - objAt[b]!) : await sortedByKey(positions, sidAt, slicer);
     const sids = new Uint32Array(m);
@@ -807,7 +824,7 @@ async function loadHearing(spaceId: string, admit: SnapshotAdmission, pageRows: 
  */
 export async function listsFromOrdered(sids: Uint32Array, objects: Uint32Array, literalOf: (o: number) => LiteralValue | null, slicer: Slicer): Promise<PredicateLists> {
   const m = sids.length;
-  const positions = Uint32Array.from(sids.keys());
+  const positions = await identityOrder(m, slicer);
   // The (sid, o) order ordered by object, ties kept, is (o, sid). Each statement is once in a layer, so the order is total.
   const back = m < RADIX_MIN_ROWS ? positions.sort((a, b) => objects[a]! - objects[b]! || sids[a]! - sids[b]!) : await sortedByKey(positions, objects, slicer);
   // Forward: by (sid, o).
