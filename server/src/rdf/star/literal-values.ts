@@ -35,6 +35,9 @@ const MINUTES_PER_HOUR = 60;
 const MS_PER_MINUTE = 60_000;
 const MS_PER_SECOND = 1_000;
 
+/** The integer datatype and those derived from it (S4b: the evaluator computes with these itself). */
+export const INTEGER_DATATYPES: ReadonlySet<string> = new Set(INTEGER_TYPES.map(t => XSD + t));
+
 /** Whether `datatype` is one whose literals a value column holds. */
 export const isColumnDatatype = (datatype: string): boolean => NUMERIC_GRAMMAR.has(datatype) || TEMPORAL_TYPES.has(datatype);
 

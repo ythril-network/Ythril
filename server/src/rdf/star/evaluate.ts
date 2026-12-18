@@ -5,7 +5,8 @@
  *
  * ## How a plan is answered
  *
- * 1. **Constants** (predicates, constant objects, anchored subjects, IRIs a filter compares with) are looked up in one dictionary read.
+ * 1. **Constants** (predicates, constant objects, anchored subjects, IRIs a filter compares with) are looked up in the snapshot's own
+ *    dictionary (`dictionary.ts`, S4b): a warm query sends nothing to the database.
  * 2. **Candidates** per branch: the AND of the posting bitmaps of its star patterns with a constant object, of the subjects of each star
  *    pattern whose object an anchored pattern binds, and of the value-column ranges of its pushed filters (a temporal range widened by
  *    XSD's 14 hours on both columns). This only prunes to a superset; without any, the subjects of its first star pattern.
@@ -13,16 +14,24 @@
  *    the row once per stored object it matches; a variable object already bound must be among the subject's objects; an unbound one
  *    multiplies the row by them. Anchored patterns are bound once per branch. A leaf hop reads the predicate's single-valued column when
  *    every subject has at most one object of it, else its forward list. OPTIONAL groups are left joins, in order. UNION branches are
- *    concatenated, the first branch's rows first.
+ *    concatenated, the first branch's rows first. Patterns that only test (a constant object, an object an anchored pattern binds) run
+ *    first, on the shared anchored rows; a filter the evaluator answers itself (a pushed range, `=` by id, numbers alone) also runs as
+ *    soon as a required pattern has bound every variable it reads, so a row it drops is never extended (S4b). It runs again after the
+ *    OPTIONAL groups, so its answer is the one its scope gives.
  * 4. **Filters** run per row after the OPTIONAL groups (a FILTER's scope is its whole group): a pushed numeric comparison and `=` or `!=`
- *    against a constant IRI are tested here (by value, by id); every other filter is Comunica's own evaluator (`expressions.ts`). Its
- *    terms come from the snapshot's literal table when the filter only compares or computes values and the term is a number; a variable
- *    read only by `bound` gets a stand-in term; every other term is decoded in one batched dictionary read per chunk of rows.
+ *    against a constant IRI are tested here (by value, by id); so is a filter over integers and decimals alone (arithmetic, comparisons,
+ *    `&&`, `||`, `!`), with SPARQL's error rules, and a row whose operand is any other term goes to Comunica. Every other filter is
+ *    Comunica's own evaluator (`expressions.ts`). Its terms come from the snapshot's literal table when the filter only compares or
+ *    computes values and the term is a number; a variable read only by `bound` gets a stand-in term, one read only by `lang`,
+ *    `datatype`, `isIRI`, `isLiteral` or `isBlank` a stand-in of its kind, language and datatype (S4b); every other term is decoded in
+ *    one batched dictionary read per chunk of rows. A compiled filter is kept per snapshot by its text and the slots of its variables,
+ *    at most {@link FILTERS_KEPT}, so a repeated query compiles nothing.
  * 5. **ORDER BY.** A rank plan (one key, a star pattern's object, LIMIT) reads the predicate's rank column (`rank.ts`): when the walk is
  *    cheaper than binding every candidate, it walks the column in rank order and stops after OFFSET plus LIMIT rows that pass every filter;
  *    else it binds every candidate and sorts by rank. Any other ORDER BY decodes its key terms and sorts with Comunica's comparator.
  *    Without ORDER BY, a LIMIT stops the walk after OFFSET plus LIMIT rows.
  * 6. **Answer.** Projection, DISTINCT, OFFSET and LIMIT; then the names of the returned rows' terms in one batched dictionary read.
+ *    DISTINCT compares a term's canonical id, so a plain string and its `xsd:string` form are one term, as Comunica has them.
  *
  * ## Bounds
  *
@@ -38,19 +47,20 @@
  * - **A decode per row**: names are read once per answer, for the returned rows only.
  */
 import type * as RDF from '@rdfjs/types';
-import { DataFactory } from 'n3';
-import type { StarPlan, PlanBranch, PlanPattern, PlanTerm, PlanFilter, FilterPushed } from './plan.js';
-import type { StarSnapshot, SnapshotRead, ColumnLiteral } from './snapshot.js';
+import type { StarPlan, PlanBranch, PlanPattern, PlanTerm, FilterPushed } from './plan.js';
+import type { StarSnapshot, SnapshotRead } from './snapshot.js';
 import { Bitmap } from './bitmap.js';
 import { literalValueOf, UNZONED_SPREAD_MS } from './literal-values.js';
-import { starExpressions, type StarExpressions, type ExpressionRow } from './expressions.js';
+import { starExpressions, type StarExpressions } from './expressions.js';
 import { rankColumn, type RankColumn } from './rank.js';
 import type { StarDictionary } from './dictionary.js';
+import { filterOf, variablesOf, idComparison, rebuilt, standsIn, type CFilter, type FilterScope, type Row, type TermSource } from './filters.js';
 import { keysOfTerm } from '../triple-index/read.js';
 import { SparqlRefusal, SPARQL_TOO_LARGE, SPARQL_TOO_MUCH_READ, timeoutRefusal } from '../sparql-refusal.js';
 import { yieldToEventLoop } from '../../util/yield-to-event-loop.js';
 
-export { spaceDictionary, type StarDictionary } from './dictionary.js';
+export type { StarDictionary } from './dictionary.js';
+export { FILTERS_KEPT } from './filters.js';
 
 /** Units of work (statements read, rows bound) between two readings of the deadline. */
 export const CHECK_EVERY = 256;
@@ -62,12 +72,13 @@ const LAST_CHUNK = 1_024;
 const CHUNK_GROWTH = 2;
 /** How much cheaper a column entry is to skip than a candidate is to bind: the rank walk is taken when it scans less than this buys. */
 const WALK_GAIN = 16;
+/** A pushed range wider than this many times the candidates already held is not made a bitmap (its filter tests each row anyway). */
+const RANGE_GAIN = 8;
+/** A flat bitset's word: 32 sids. */
+const WORD_BITS = 32;
+const WORD_SHIFT = 5;
+const WORD_MASK = 31;
 const UNBOUND = -1;
-/** Operators that read only a term's value, so a number rebuilt from the literal table answers as its stored form would. */
-const VALUE_ONLY = new Set(['=', '!=', '<', '<=', '>', '>=', '+', '-', '*', '/', '&&', '||', '!', 'bound', 'in', 'notin']);
-const XSD = 'http://www.w3.org/2001/XMLSchema#';
-const INTEGER_FAMILY = /#(?:integer|long|int|short|byte|nonNegativeInteger|positiveInteger|nonPositiveInteger|negativeInteger|unsignedLong|unsignedInt|unsignedShort|unsignedByte)$/;
-const STAND_IN = DataFactory.namedNode('urn:x-ythril:star:bound');
 
 /** A plan the evaluator cannot answer exactly (the wiring sends it to Comunica). */
 export class StarUnsupported extends Error {
@@ -80,7 +91,8 @@ export class StarUnsupported extends Error {
 export interface EvaluateOptions {
   /** Whether the reader holds the files right: without it the snapshot's F layer is never read. */
   files: boolean;
-  dictionary: StarDictionary;
+  /** The dictionary constants and names are read from: the snapshot's own when absent (a test wraps it to count its reads). */
+  dictionary?: StarDictionary;
   /** Epoch milliseconds. */
   deadline: number;
   /** The most statements the answer may read; the next one refuses with `sparql_too_much_read`. */
@@ -115,8 +127,6 @@ export interface StarAnswer {
   boolean: boolean | null;
   stats: StarStats;
 }
-
-type Row = number[];
 
 /** The statement count, the cap and the deadline of one answer. */
 class Bounds {
@@ -162,20 +172,17 @@ type CPattern =
   | { kind: 'var'; p: number; slot: number; rankSite: boolean }
   | { kind: 'hop'; p: number; from: number; slot: number; single: Uint32Array | null };
 
-type Test = (row: Row, terms: TermSource) => boolean | Promise<boolean>;
-/** A compiled filter: its test, the slots whose terms it reads, and whether a number rebuilt from the literal table may stand for one. */
-interface CFilter { test: Test; decodes: number[]; rebuilds: boolean }
-
 interface CBranch {
   anchorRows: Row[];
   required: CPattern[];
+  /** How many leading patterns of `required` only test (bind nothing): run on the anchored rows before they are copied. */
+  checks: number;
   optionals: CPattern[][];
   filters: CFilter[];
+  /** The early tests ready before the first required pattern (index 0) and after each (index i + 1): see {@link CFilter.early}. */
+  earlyAt: CFilter[][];
   candidates: Bitmap;
 }
-
-/** The terms a Comunica filter reads: decoded ones by id, numbers rebuilt from the literal table. */
-interface TermSource { decoded: Map<number, RDF.Term> }
 
 const termKeyOf = (t: PlanTerm): string[] => {
   if (t.kind === 'iri') return [`I${t.value}`];
@@ -185,73 +192,12 @@ const termKeyOf = (t: PlanTerm): string[] => {
   return [];
 };
 
-type Expr = Record<string, unknown>;
-const isExpr = (e: unknown): e is Expr => e !== null && typeof e === 'object' && !Array.isArray(e);
-const argsOf = (e: Expr): unknown[] => (Array.isArray(e['args']) ? e['args'] : []);
-const termOfExpr = (e: unknown): Expr | null => (isExpr(e) && e['subType'] === 'term' && isExpr(e['term']) ? e['term'] : null);
-
-/** Every variable an expression reads, and those it reads only as the direct argument of `bound`. */
-function variablesOf(e: unknown): { all: Set<string>; presence: Set<string> } {
-  const all = new Set<string>();
-  const valued = new Set<string>();
-  const walk = (x: unknown, inBound: boolean): void => {
-    const t = termOfExpr(x);
-    if (t !== null) {
-      if (t['termType'] === 'Variable') { all.add(String(t['value'])); if (!inBound) valued.add(String(t['value'])); }
-      return;
-    }
-    if (!isExpr(x)) return;
-    const bound = x['subType'] === 'operator' && x['operator'] === 'bound';
-    for (const a of argsOf(x)) walk(a, bound);
-  };
-  walk(e, false);
-  return { all, presence: new Set([...all].filter(v => !valued.has(v))) };
-}
-
-/** Whether `e` uses only operators that read values (the literal table can stand in for the dictionary). */
-function valueOnly(e: unknown): boolean {
-  if (termOfExpr(e) !== null) return true;
-  if (!isExpr(e) || e['subType'] !== 'operator' || typeof e['operator'] !== 'string' || !VALUE_ONLY.has(e['operator'].toLowerCase())) return false;
-  return argsOf(e).every(valueOnly);
-}
-
-/** The constant IRIs of `=` and `!=` against a variable (the tests by id), in every filter of the plan. */
-function idComparison(e: unknown): { op: '=' | '!='; variable: string; iri: string } | null {
-  if (!isExpr(e) || e['subType'] !== 'operator' || (e['operator'] !== '=' && e['operator'] !== '!=')) return null;
-  const [a, b] = argsOf(e).map(termOfExpr);
-  if (!a || !b) return null;
-  const op = e['operator'] as '=' | '!=';
-  if (a['termType'] === 'Variable' && b['termType'] === 'NamedNode') return { op, variable: String(a['value']), iri: String(b['value']) };
-  if (b['termType'] === 'Variable' && a['termType'] === 'NamedNode') return { op, variable: String(b['value']), iri: String(a['value']) };
-  return null;
-}
-
-/** A number of the literal table as a term, when its text can be rebuilt from its value (an integer in range, a finite plain decimal). */
-function rebuilt(l: ColumnLiteral | null): RDF.Term | null {
-  if (l === null || l.kind !== 'numeric' || !Number.isFinite(l.value)) return null;
-  const text = String(l.value);
-  if (INTEGER_FAMILY.test(l.datatype) && !Number.isSafeInteger(l.value)) return null;
-  if (l.datatype === `${XSD}decimal` && /e/i.test(text)) return null;
-  return DataFactory.literal(text, DataFactory.namedNode(l.datatype));
-}
-
 const has = (sorted: Uint32Array, x: number): boolean => {
   let a = 0;
   let b = sorted.length;
   while (a < b) { const m = (a + b) >>> 1; if (sorted[m]! < x) a = m + 1; else b = m; }
   return a < sorted.length && sorted[a] === x;
 };
-
-/** The comparison of a pushed numeric filter, tested on the literal table's value. */
-function numericTest(op: FilterPushed['op'], bound: number): (v: number) => boolean {
-  switch (op) {
-    case '<': return v => v < bound;
-    case '<=': return v => v <= bound;
-    case '>': return v => v > bound;
-    case '>=': return v => v >= bound;
-    default: return v => v === bound;
-  }
-}
 
 /** The range of a pushed filter: [lo, hi] of the value column, a superset of the subjects whose value passes. */
 function rangeOf(f: FilterPushed): [number, number] | null {
@@ -272,54 +218,14 @@ interface Context {
   ids: Map<string, number>;
   slots: Map<string, number>;
   expressions: StarExpressions;
+  /** What the filters are compiled against (`filters.ts`). */
+  scope: FilterScope;
   bounds: Bounds;
   stats: StarStats;
 }
 
 const idOf = (ctx: Context, key: string): number => ctx.ids.get(key) ?? UNBOUND;
 const slotOf = (ctx: Context, name: string): number => ctx.slots.get(name)!;
-
-async function compileFilter(ctx: Context, f: PlanFilter): Promise<CFilter> {
-  const pushed = f.pushed;
-  if (pushed !== null && pushed.column === 'numeric') {
-    const slot = slotOf(ctx, pushed.variable);
-    const v = literalValueOf(pushed.value.value, pushed.value.datatype);
-    const passes = numericTest(pushed.op, v?.value ?? NaN);
-    return {
-      decodes: [], rebuilds: true,
-      test: (row) => {
-        const l = row[slot]! >= 0 ? ctx.snapshot.literalOf(row[slot]!) : null;
-        return l !== null && l.kind === 'numeric' && passes(l.value);
-      },
-    };
-  }
-  const byId = idComparison(f.expression);
-  if (byId !== null) {
-    const slot = slotOf(ctx, byId.variable);
-    const id = idOf(ctx, `I${byId.iri}`);
-    // An unbound variable is a type error, so false; a bound one equals the IRI only by its id (an IRI is one key).
-    return { decodes: [], rebuilds: true, test: (row) => row[slot]! >= 0 && (byId.op === '=' ? row[slot] === id : row[slot] !== id) };
-  }
-  const { all, presence } = variablesOf(f.expression);
-  const values = valueOnly(f.expression);
-  const vars = [...all].map(name => ({ name, slot: slotOf(ctx, name), presence: presence.has(name) }));
-  const evaluate = await ctx.expressions.test(f.expression);
-  const termAt = (id: number, terms: TermSource): RDF.Term | null => (values ? rebuilt(ctx.snapshot.literalOf(id)) : null) ?? terms.decoded.get(id) ?? null;
-  return {
-    decodes: vars.filter(v => !v.presence).map(v => v.slot), rebuilds: values,
-    test: (row, terms) => {
-      const bindings = new Map<string, RDF.Term>();
-      for (const v of vars) {
-        const id = row[v.slot]!;
-        if (id < 0) continue;
-        const term = v.presence ? STAND_IN : termAt(id, terms);
-        if (term === null) throw new Error(`term ${id} of ?${v.name} was not decoded for its filter`);
-        bindings.set(v.name, term);
-      }
-      return evaluate(bindings as ExpressionRow);
-    },
-  };
-}
 
 function compilePattern(ctx: Context, pat: PlanPattern): CPattern {
   const p = idOf(ctx, `I${pat.predicate}`);
@@ -348,12 +254,32 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
     const slot = slotOf(ctx, name);
     anchorRows = anchorRows.flatMap(r => objects.map(o => { const x = r.slice(); x[slot] = o; return x; }));
   }
+  // Checks first: a star pattern with a constant object, or whose object an anchored pattern binds, binds nothing new, so it is tested
+  // on the anchored rows before they are copied for the subject; then the patterns that bind, then the leaf hops.
+  const stars = b.patterns.filter(x => x.kind === 'star');
+  const isCheck = (x: PlanPattern): boolean => x.object.kind !== 'var' || (anchoredValues.has(x.object.name) && x.object.name !== ctx.plan.star);
+  const checks = stars.filter(isCheck);
   const required = [
-    ...b.patterns.filter(x => x.kind === 'star').map(x => compilePattern(ctx, x)),
+    ...checks.map(x => compilePattern(ctx, x)),
+    ...stars.filter(x => !isCheck(x)).map(x => compilePattern(ctx, x)),
     ...b.patterns.filter(x => x.kind === 'hop').map(x => compilePattern(ctx, x)),
   ];
   const optionals = b.optionals.map(g => g.map(x => compilePattern(ctx, x)));
-  const filters = await Promise.all(b.filters.map(f => compileFilter(ctx, f)));
+  const filters = await Promise.all(b.filters.map(f => filterOf(ctx.scope, f)));
+  // Each early test at the first point where every slot it reads is bound: by an anchored pattern or the star, or by a required pattern.
+  const bound = new Set<number>([starSlot, ...[...anchoredValues.keys()].map(name => slotOf(ctx, name))]);
+  const earlyAt: CFilter[][] = [];
+  const waiting = filters.filter(f => f.early !== undefined);
+  const settle = (): void => {
+    const ready = waiting.filter(f => f.reads.every(s => bound.has(s)));
+    earlyAt.push(ready);
+    for (const f of ready) waiting.splice(waiting.indexOf(f), 1);
+  };
+  settle();
+  for (const pat of required) {
+    if (pat.kind !== 'const') bound.add(pat.slot);
+    settle();
+  }
 
   // Candidates: the AND of every constraint the snapshot answers.
   const held: { bm: Bitmap | null } = { bm: null };
@@ -374,11 +300,13 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
     const p = idOf(ctx, `I${pat.predicate}`);
     const range = rangeOf(f.pushed);
     if (p < 0 || range === null) { and(new Bitmap()); continue; }
-    if (f.pushed.column === 'numeric') and(ctx.read.numeric(p)?.between(range[0], range[1]) ?? new Bitmap());
-    else {
-      const t = ctx.read.temporal(p);
-      and(t === null ? new Bitmap() : t.zoned.between(range[0], range[1]).or(t.unzoned.between(range[0], range[1])));
-    }
+    const [lo, hi] = range;
+    const columns = f.pushed.column === 'numeric' ? [ctx.read.numeric(p)] : (() => { const t = ctx.read.temporal(p); return t === null ? [null] : [t.zoned, t.unzoned]; })();
+    if (columns.every(c => c === null)) { and(new Bitmap()); continue; }
+    // A range far wider than the candidates already held prunes little and costs its whole width: its filter tests each row anyway.
+    const width = columns.reduce((n, c) => n + (c?.count(lo, hi) ?? 0), 0);
+    if (held.bm !== null && width > RANGE_GAIN * held.bm.cardinality()) continue;
+    and(columns.map(c => c?.between(lo, hi) ?? new Bitmap()).reduce((x, y) => x.or(y)));
   }
   if (held.bm === null) {
     const first = b.patterns.find(x => x.kind === 'star')!;
@@ -387,7 +315,7 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
   }
   const candidates = anchorRows.length === 0 ? new Bitmap() : held.bm;
   for (const r of anchorRows) r[starSlot] = UNBOUND;
-  return { anchorRows, required, optionals, filters, candidates };
+  return { anchorRows, required, checks: checks.length, optionals, filters, earlyAt, candidates };
 }
 
 // -------------------------------------------------------------------------------------------------------------------------------------
@@ -408,14 +336,14 @@ function extend(ctx: Context, rows: Row[], pat: CPattern, sid: number, key: numb
         objects = v === 0 ? [] : [v - 1];
       } else {
         ctx.stats.hopForward++;
-        objects = ctx.read.objects(hs, pat.p);
+        objects = ctx.read.objectsView(hs, pat.p);
       }
       ctx.bounds.count(objects.length);
       for (let i = 0; i < objects.length; i++) { const x = row.slice(); x[pat.slot] = objects[i]!; out.push(x); }
     }
     return out;
   }
-  const objects = ctx.read.objects(sid, pat.p);
+  const objects = ctx.read.objectsView(sid, pat.p);
   ctx.bounds.count(objects.length);
   if (pat.kind === 'const') {
     // Once per stored object the constant matches (a plain string is stored with and without xsd:string).
@@ -433,12 +361,21 @@ function extend(ctx: Context, rows: Row[], pat: CPattern, sid: number, key: numb
   return out;
 }
 
-/** The rows of branch `b` for star subject `sid` before its filters. */
+/** The rows of `rows` no early test of `tests` drops (each row keeps its full test for later). */
+function earlyKept(rows: Row[], tests: CFilter[]): Row[] {
+  if (tests.length === 0 || rows.length === 0) return rows;
+  return rows.filter(r => tests.every(f => f.early!(r)));
+}
+
+/** The rows of branch `b` for star subject `sid` before its filters (rows an early test drops are never extended). */
 function bindSubject(ctx: Context, b: CBranch, sid: number, key: number): Row[] {
   const starSlot = slotOf(ctx, ctx.plan.star);
   const term = ctx.snapshot.termOf(sid);
-  let rows = b.anchorRows.map(r => { const x = r.slice(); x[starSlot] = term; return x; });
-  for (const pat of b.required) rows = extend(ctx, rows, pat, sid, key);
+  // The checks keep or drop the shared anchored rows (never written); the survivors are copied with the subject.
+  let rows = b.anchorRows;
+  for (let i = 0; i < b.checks; i++) rows = earlyKept(extend(ctx, rows, b.required[i]!, sid, key), b.earlyAt[i + 1]!);
+  rows = earlyKept(rows.map(r => { const x = r.slice(); x[starSlot] = term; return x; }), b.earlyAt[0]!);
+  for (let i = b.checks; i < b.required.length; i++) rows = earlyKept(extend(ctx, rows, b.required[i]!, sid, key), b.earlyAt[i + 1]!);
   for (const group of b.optionals) {
     const next: Row[] = [];
     for (const row of rows) {
@@ -457,10 +394,13 @@ async function passing(ctx: Context, rows: Array<[Row, CFilter[]]>, outer: CFilt
   const terms: TermSource = { decoded: new Map() };
   const need = new Set<number>();
   for (const [row, filters] of rows) {
-    for (const f of [...filters, ...outer]) {
-      for (const slot of f.decodes) {
-        const id = row[slot]!;
-        if (id >= 0 && !(f.rebuilds && rebuilt(ctx.snapshot.literalOf(id)) !== null)) need.add(id);
+    for (const list of [filters, outer]) {
+      for (const f of list) {
+        if (f.settled?.(row)) continue;
+        for (const v of f.vars) {
+          const id = row[v.slot]!;
+          if (id >= 0 && !standsIn(ctx.snapshot, v.need, id)) need.add(id);
+        }
       }
     }
   }
@@ -469,12 +409,17 @@ async function passing(ctx: Context, rows: Array<[Row, CFilter[]]>, outer: CFilt
     ctx.stats.filterDecoded += need.size;
   }
   const out: Row[] = [];
-  for (const [row, filters] of rows) {
-    let ok = true;
-    for (const f of [...filters, ...outer]) if (!(await f.test(row, terms))) { ok = false; break; }
-    if (ok) out.push(row);
-  }
+  for (const [row, filters] of rows) if (await passes(row, filters, terms) && await passes(row, outer, terms)) out.push(row);
   return out;
+}
+
+/** Whether `row` passes every filter of `filters`; a test answered at once is not awaited. */
+async function passes(row: Row, filters: CFilter[], terms: TermSource): Promise<boolean> {
+  for (const f of filters) {
+    const r = f.test(row, terms);
+    if (!(typeof r === 'boolean' ? r : await r)) return false;
+  }
+  return true;
 }
 
 // -------------------------------------------------------------------------------------------------------------------------------------
@@ -515,16 +460,20 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
   bounds.check();
   if (plan.order !== null && plan.order.keys.some(k => k.variable === null)) throw new StarUnsupported('order-expression');
   const stats: StarStats = { examined: 0, read: 0, work: 0, decoded: 0, filterDecoded: 0, hopColumn: 0, hopForward: 0, walked: false };
-  const ctx: Context = {
-    plan, snapshot, read: snapshot.read(opts.files), ids: await opts.dictionary.idsOf(constantKeys(plan)), slots: slotsOf(plan),
-    expressions: await starExpressions(), bounds, stats,
-  };
+  const dictionary = opts.dictionary ?? snapshot.dictionary;
+  const constants = await dictionary.idsOf(constantKeys(plan));
+  const slots = slotsOf(plan);
+  const expressions = await starExpressions();
+  const scope: FilterScope = { snapshot, expressions, slotOf: name => slots.get(name)!, idOf: key => constants.get(key) ?? UNBOUND };
+  const ctx: Context = { plan, snapshot, read: snapshot.read(opts.files), ids: constants, slots, expressions, scope, bounds, stats };
   bounds.check();
   const branches = await Promise.all(plan.branches.map(b => compileBranch(ctx, b)));
-  const outer = await Promise.all(plan.filters.map(f => compileFilter(ctx, f)));
+  const outer = await Promise.all(plan.filters.map(f => filterOf(ctx.scope, f)));
   const projected = plan.variables.map(v => slotOf(ctx, v));
   const needed = plan.form === 'ask' ? 1 : plan.limit === null ? Infinity : plan.offset + plan.limit;
-  const decodes = branches.some(b => b.filters.some(f => f.decodes.length > 0)) || outer.some(f => f.decodes.length > 0);
+  const decodes = [...branches.flatMap(b => b.filters), ...outer].some(f => f.vars.some(v => v.need !== 'presence'));
+  /** A term's canonical id: DISTINCT counts one term stored in two forms once. */
+  const canonical = (id: number): number => (id < 0 ? id : snapshot.dictionary.canonicalOf(id));
 
   // Rows that passed, in answer order. DISTINCT keeps the first of each projection: as they come when they come in answer order (no
   // ORDER BY, or the rank walk), else after the sort.
@@ -534,7 +483,7 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
   const keep = (rows: Row[]): void => {
     for (const r of rows) {
       if (plan.distinct && dedupeAsTheyCome) {
-        const k = projected.map(s => r[s]).join(',');
+        const k = projected.map(s => canonical(r[s]!)).join(',');
         if (seen.has(k)) continue;
         seen.add(k);
       }
@@ -547,7 +496,7 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
     let chunk = decodes ? FIRST_CHUNK : 1;
     let inChunk = 0;
     const flush = async (): Promise<void> => {
-      keep(await passing(ctx, pending, outer, opts.dictionary));
+      keep(await passing(ctx, pending, outer, dictionary));
       pending = [];
       inChunk = 0;
       if (decodes) chunk = Math.min(LAST_CHUNK, chunk * CHUNK_GROWTH);
@@ -568,7 +517,7 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
   const starKey = rank !== null && plan.branches.every(b => b.patterns.some(p => p.uses.rank && p.kind === 'star'));
   const candidateCount = branches.reduce((n, b) => n + b.candidates.cardinality(), 0);
   let column: RankColumn | null = null;
-  if (rank !== null && rankPredicate >= 0) column = await rankColumn(snapshot, opts.files, rankPredicate, opts.dictionary);
+  if (rank !== null && rankPredicate >= 0) column = await rankColumn(snapshot, opts.files, rankPredicate, dictionary);
   bounds.check();
 
   const everyCandidate = function* (): Generator<[number, number, number]> {
@@ -579,12 +528,18 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
     stats.walked = true;
     const descending = rank!.keys[0]!.descending;
     const col = column;
+    // Each branch's candidates as a flat bitset over the sids: the walk asks it once per column entry, most of which it skips.
+    const members = branches.map(b => {
+      const words = new Uint32Array(Math.ceil(snapshot.subjectCount / WORD_BITS));
+      b.candidates.forEach(sid => { words[sid >>> WORD_SHIFT]! |= 1 << (sid & WORD_MASK); });
+      return words;
+    });
     const inRankOrder = function* (): Generator<[number, number, number]> {
       for (let n = 0; n < col.length; n++) {
         const i = descending ? col.length - 1 - n : n;
         const sid = col.sids[i]!;
         bounds.count(1);
-        for (let bi = 0; bi < branches.length; bi++) if (branches[bi]!.candidates.has(sid)) yield [bi, sid, col.objects[i]!];
+        for (let bi = 0; bi < members.length; bi++) if ((members[bi]![sid >>> WORD_SHIFT]! & (1 << (sid & WORD_MASK))) !== 0) yield [bi, sid, col.objects[i]!];
       }
     };
     await walk(inRankOrder(), needed);
@@ -592,7 +547,7 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
     dedupeAsTheyCome = order === null;
     await walk(everyCandidate(), order === null ? needed : Infinity);
     if (order !== null) {
-      await sortRows(ctx, out, column, opts.dictionary);
+      await sortRows(ctx, out, column, dictionary);
       if (plan.distinct) {
         const sorted = out.splice(0, out.length);
         dedupeAsTheyCome = true;
@@ -607,7 +562,7 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
   if (plan.form === 'ask') return { variables: [], rows: [], boolean: sliced.length > 0, stats };
   const ids = new Set<number>();
   for (const r of sliced) for (const s of projected) if (r[s]! >= 0) ids.add(r[s]!);
-  const names = ids.size > 0 ? await opts.dictionary.termsOf([...ids]) : new Map<number, RDF.Term>();
+  const names = ids.size > 0 ? await dictionary.termsOf([...ids]) : new Map<number, RDF.Term>();
   stats.decoded = ids.size;
   const termOf = (id: number): RDF.Term | undefined => {
     if (id < 0) return undefined;

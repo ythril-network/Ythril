@@ -164,7 +164,7 @@ export async function snapshotOf(space) {
   return cache.load(space);
 }
 
-/** The evaluator module (S4): `evaluateStar`, `spaceDictionary`. */
+/** The evaluator module (S4): `evaluateStar`, `FILTERS_KEPT`, `YIELD_EVERY`. */
 export const evaluatorModule = () => import('../../server/dist/rdf/star/evaluate.js');
 
 /** A term as one string: kind, value, language or datatype (a plain string and an xsd:string are one term). */
@@ -202,14 +202,12 @@ export async function planOf(text) {
 
 /**
  * The evaluator's answer to `text` over `snap`: variables and rows as `comunica` gives them, and the answer's own counts. `opts` passes to
- * `evaluateStar` (files, dictionary, deadline, cap, now); the dictionary is the space's own unless given.
+ * `evaluateStar` (files, dictionary, deadline, cap, now); without a dictionary the evaluator reads the snapshot's own (S4b).
  */
 export async function evaluated(snap, text, opts = {}) {
-  const { evaluateStar, spaceDictionary } = await evaluatorModule();
+  const { evaluateStar } = await evaluatorModule();
   const deadline = opts.deadline ?? Date.now() + 60_000;
-  const answer = await evaluateStar(await planOf(text), snap, {
-    files: false, cap: 1_000_000, ...opts, deadline, dictionary: opts.dictionary ?? spaceDictionary(snap.spaceId, deadline),
-  });
+  const answer = await evaluateStar(await planOf(text), snap, { files: false, cap: 1_000_000, ...opts, deadline });
   return { ...answer, rows: answer.rows.map(r => r.map(termText)) };
 }
 
