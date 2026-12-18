@@ -1,7 +1,7 @@
 /**
  * The star evaluator: a star plan (`plan.ts`, S3) answered from a star snapshot (`snapshot.ts`, S1) with exactly the rows Comunica gives
- * over the same data (Q-961, slice S4; design "Evaluation" and pick e; ideas picks B and C). Not yet called from the query path: the wiring
- * is the next slice, after the write counter lands.
+ * over the same data (Q-961, slice S4; design "Evaluation" and pick e; ideas picks B and C). Called from the query path by `engine.ts`
+ * (S2), only over a snapshot at the index's write counter.
  *
  * ## How a plan is answered
  *
@@ -59,7 +59,7 @@ import { rankColumn, type RankColumn } from './rank.js';
 import type { StarDictionary } from './dictionary.js';
 import { filterOf, anchoredRanges, variablesOf, idComparison, rebuilt, standsIn, type CFilter, type FilterScope, type Row, type TermSource } from './filters.js';
 import { keysOfTerm } from '../triple-index/read.js';
-import { SparqlRefusal, SPARQL_TOO_LARGE, SPARQL_TOO_MUCH_READ, timeoutRefusal } from '../sparql-refusal.js';
+import { indexReadCapRefusal, timeoutRefusal } from '../sparql-refusal.js';
 import { yieldToEventLoop } from '../../util/yield-to-event-loop.js';
 
 export type { StarDictionary } from './dictionary.js';
@@ -146,10 +146,8 @@ class Bounds {
   /** `n` statements read: counted toward the cap, and as work. */
   count(n: number): void {
     this.read += n;
-    if (this.read > this.cap) {
-      throw new SparqlRefusal(SPARQL_TOO_LARGE, SPARQL_TOO_MUCH_READ,
-        `The query reads more than ${this.cap} statements of its space's index (sparql.maxIndexRowsRead), so nothing of it is answered: bind more of its patterns`);
-    }
+    // The stored index's own refusal (S2): a query refused on either path is refused with the same body.
+    if (this.read > this.cap) throw indexReadCapRefusal(this.cap);
     this.work(n);
   }
 

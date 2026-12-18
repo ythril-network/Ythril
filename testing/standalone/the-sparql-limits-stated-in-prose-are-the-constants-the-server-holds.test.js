@@ -21,7 +21,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { SPARQL_LIMIT_DEFAULTS, SPARQL_LIMIT_BOUNDS } = await import('../../server/dist/config/sparql-limits.js');
+const { SPARQL_LIMIT_DEFAULTS, SPARQL_LIMIT_BOUNDS, SPARQL_STAR_PATH_DEFAULT } = await import('../../server/dist/config/sparql-limits.js');
 const { SPARQL_QUERY_MAX_BYTES } = await import('../../server/dist/rdf/sparql-engine.js');
 const { SLOT_FAMILIES } = await import('../../server/dist/util/slots.js');
 const { ALL_TOOLS } = await import('../../server/dist/mcp/tools/index.js');
@@ -55,7 +55,8 @@ describe('the limits the docs state are the constants the server holds', () => {
   });
 
   it('config.example.json states the defaults, every key', () => {
-    assert.deepEqual(exampleConfig.sparql, { ...SPARQL_LIMIT_DEFAULTS });
+    // Q-961 S2: `starPath` is the block's one key that is no bound; the example states its default too.
+    assert.deepEqual(exampleConfig.sparql, { ...SPARQL_LIMIT_DEFAULTS, starPath: SPARQL_STAR_PATH_DEFAULT });
   });
 
   it('the slot counts are the family\'s, in the SPARQL guide, the MCP guide and the CHANGELOG', () => {

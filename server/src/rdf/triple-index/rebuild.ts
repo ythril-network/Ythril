@@ -64,6 +64,7 @@ import {
 import { formMetaOf, projectionOf, statementsOf } from './follow.js';
 import { rdfEraReader } from '../record-era.js';
 import { journalRowAbandonedMs } from './journal.js';
+import { tripleIndexReplaced } from './index-replaced.js';
 
 export { RebuildFenced };
 
@@ -223,6 +224,8 @@ export async function swapTripleIndexBuild(build: TripleIndexBuild): Promise<voi
       await col<Document>(spaceCollection(spaceId, 'rdfDirty')).deleteMany(asFilter<Document>({ seenBy: buildId }), { session });
     });
     stated = true;
+    // Q-961 S2: from here the live collections are being replaced, so a copy of the old index held in memory is dropped now.
+    tripleIndexReplaced(spaceId);
     const live = liveCollections(spaceId);
     for (const part of ['terms', 'quads', 'records'] as const) {
       await stillHeld();

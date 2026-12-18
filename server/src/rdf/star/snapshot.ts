@@ -33,8 +33,9 @@
  * a yield to the event loop between pages. Before the first page the caller's admission is asked with the row count (`limits.ts`, the
  * memory limit). Then `<space>_rdf_terms` is read the same way, after the admission was asked again with the dictionary's estimated
  * bytes; read after the statements, it holds every id they name (a term is written before the statements that use it). After the last
- * page, the state row is read again and a load that a rebuild swapped under is refused. The snapshot records the
- * build id and the write counter (`seq`) of the state it read; a state without a counter records `null`.
+ * page, the state row is read again and a load that a rebuild swapped under, or whose write counter moved (S2: a change applied between
+ * two pages), is refused. The snapshot records the build id and the write counter (`seq`, the state's `writes`) of the state it read; a
+ * state without a counter records `null`.
  *
  * ## What it prevents
  *
@@ -442,7 +443,8 @@ export interface SnapshotLoadOptions {
 
 /**
  * Load the star snapshot of `spaceId` from its stored triple index, after `admit` accepted its row count. Throws {@link NoTripleIndex}
- * for a space with no index state, {@link SnapshotMoved} when a rebuild swapped the index during the load, and whatever `admit` throws.
+ * for a space with no index state, {@link SnapshotMoved} when a rebuild swapped the index or its write counter moved during the load, and
+ * whatever `admit` throws.
  */
 export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission, opts: SnapshotLoadOptions = {}): Promise<StarSnapshot> {
   const started = Date.now();
@@ -470,7 +472,9 @@ export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission
   admit.dictionary(await dictionaryEstimate(spaceId));
   const dictionary = await loadDictionary(spaceId, pageRows);
   const after = await readTripleIndexState(spaceId);
-  if ((after?.buildId ?? null) !== (state.buildId ?? null)) throw new SnapshotMoved(spaceId);
+  // S2: the write counter too. A change applied while the pages were read may sit in some of them and not others, so the snapshot would
+  // be of no one state; one whose counter moved is refused, and the next load reads a state that holds still.
+  if ((after?.buildId ?? null) !== (state.buildId ?? null) || (after?.writes ?? null) !== (state.writes ?? null)) throw new SnapshotMoved(spaceId);
 
   const typeId = dictionary.idOf(`I${RDF_TYPE}`);
   const values = literalValues(dictionary);
@@ -511,8 +515,8 @@ export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission
   for (const l of layerOf) if (l === 1) counts.k++; else counts.f++;
   const k = await buildLayer(1);
   const f = await buildLayer(2);
-  // A state row without a write counter (one written before the counter existed) records null, never a number.
-  const seq: unknown = (state as { seq?: unknown }).seq;
+  // The state's write counter (`writes`, bundle-378): a row without one (written before the counter existed) records null, never a number.
+  const seq: unknown = state.writes;
   return new StarSnapshot(spaceId, state.buildId ?? null, typeof seq === 'number' ? seq : null, rowsRead, Date.now() - started,
     sidOfTerm, termOfSid, k, f, counts, LiteralTable.of(values, dictionary.size), dictionary);
 

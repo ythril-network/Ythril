@@ -247,3 +247,101 @@ export function sameAnswer(ours, theirs, label, order = null, whole = null) {
   // Comunica's own sliced answer is held to the same rule, so the rule cannot pass an answer Comunica would not give.
   assert.deepEqual(theirs.rows.map(r => r[key]), want.map(r => r[key]), `${label}: Comunica's own slice keeps the key order`);
 }
+
+/** The names of the BSBM star queries {@link bsbmTemplates} writes, in the order the specs run them. */
+export const BSBM_STAR_QUERIES = Object.freeze(['Q1', 'Q3', 'Q4', 'Q5', 'Q8', 'Q8 without langMatches']);
+
+/**
+ * The BSBM star queries in the space's addresses (`iri`, {@link openStarSpace}), each a function of its parameters: `key` is the ORDER BY
+ * column, `offset` and `limit` the slice. Q8 is written twice: as BSBM writes it, and without its `langMatches` filter.
+ */
+export function bsbmTemplates(iri) {
+  const q1 = (p) => `SELECT DISTINCT ?product ?label WHERE {
+  ?product <${iri.label}> ?label .
+  ?product <${iri.productType}> <${p.type}> .
+  ?product <${iri.feature}> <${p.f1}> .
+  ?product <${iri.feature}> <${p.f2}> .
+  ?product <${iri.num1}> ?value1 .
+  FILTER (?value1 > ${p.x})
+} ORDER BY ?label LIMIT 10`;
+  const q3 = (p) => `SELECT ?product ?label WHERE {
+  ?product <${iri.label}> ?label .
+  ?product <${iri.productType}> <${p.type}> .
+  ?product <${iri.feature}> <${p.f1}> .
+  ?product <${iri.num1}> ?p1 .
+  FILTER ( ?p1 > ${p.x} )
+  ?product <${iri.num3}> ?p3 .
+  FILTER (?p3 < ${p.y} )
+  OPTIONAL { ?product <${iri.feature}> <${p.f2}> . ?product <${iri.label}> ?testVar }
+  FILTER (!bound(?testVar))
+} ORDER BY ?label LIMIT 10`;
+  const q4 = (p) => `SELECT DISTINCT ?product ?label ?propertyTextual WHERE {
+  { ?product <${iri.label}> ?label . ?product <${iri.productType}> <${p.type}> . ?product <${iri.feature}> <${p.f1}> . ?product <${iri.feature}> <${p.f2}> .
+    ?product <${iri.textual1}> ?propertyTextual . ?product <${iri.num1}> ?p1 . FILTER ( ?p1 > ${p.x} ) }
+  UNION
+  { ?product <${iri.label}> ?label . ?product <${iri.productType}> <${p.type}> . ?product <${iri.feature}> <${p.f1}> . ?product <${iri.feature}> <${p.f3}> .
+    ?product <${iri.textual1}> ?propertyTextual . ?product <${iri.num2}> ?p2 . FILTER ( ?p2 > ${p.y} ) }
+} ORDER BY ?label OFFSET 5 LIMIT 10`;
+  const q5 = (p) => `SELECT DISTINCT ?product ?productLabel WHERE {
+  ?product <${iri.label}> ?productLabel .
+  FILTER (<${p.product}> != ?product)
+  <${p.product}> <${iri.feature}> ?prodFeature .
+  ?product <${iri.feature}> ?prodFeature .
+  <${p.product}> <${iri.num1}> ?origProperty1 .
+  ?product <${iri.num1}> ?simProperty1 .
+  FILTER (?simProperty1 < (?origProperty1 + 120) && ?simProperty1 > (?origProperty1 - 120))
+  <${p.product}> <${iri.num2}> ?origProperty2 .
+  ?product <${iri.num2}> ?simProperty2 .
+  FILTER (?simProperty2 < (?origProperty2 + 170) && ?simProperty2 > (?origProperty2 - 170))
+} ORDER BY ?productLabel LIMIT 5`;
+  const q8 = (lang) => (p) => `SELECT ?title ?text ?reviewDate ?reviewer ?reviewerName ?rating1 ?rating2 ?rating3 ?rating4 WHERE {
+  ?review <${iri.reviewFor}> <${p.product}> .
+  ?review <${iri.title}> ?title .
+  ?review <${iri.text}> ?text .
+  ${lang ? 'FILTER langMatches( lang(?text), "EN" )' : ''}
+  ?review <${iri.reviewDay}> ?reviewDate .
+  ?review <${iri.reviewer}> ?reviewer .
+  ?reviewer <${iri.label}> ?reviewerName .
+  OPTIONAL { ?review <${iri.rating1}> ?rating1 . }
+  OPTIONAL { ?review <${iri.rating2}> ?rating2 . }
+  OPTIONAL { ?review <${iri.rating3}> ?rating3 . }
+  OPTIONAL { ?review <${iri.rating4}> ?rating4 . }
+} ORDER BY DESC(?reviewDate) LIMIT 20`;
+  return {
+    Q1: { text: q1, key: 1, offset: 0, limit: 10 },
+    Q3: { text: q3, key: 1, offset: 0, limit: 10 },
+    Q4: { text: q4, key: 1, offset: 5, limit: 10 },
+    Q5: { text: q5, key: 1, offset: 0, limit: 5 },
+    Q8: { text: q8(true), key: 2, offset: 0, limit: 20 },
+    'Q8 without langMatches': { text: q8(false), key: 2, offset: 0, limit: 20 },
+  };
+}
+
+/** What the BSBM draws read, from Comunica's answer over the door: each product's type and features, every feature, the products with features. */
+export async function bsbmFacts(sp, space) {
+  const all = await comunica(sp.d, sp.readKey, space, `SELECT ?p ?t ?f WHERE { ?p <${sp.iri.productType}> ?t . ?p <${sp.iri.feature}> ?f }`);
+  const facts = { type: new Map(), features: new Map(), allFeatures: new Set(), products: [] };
+  for (const [p, t, f] of all.rows) {
+    const [product, type, feature] = [p, t, f].map(x => x.slice(2));
+    if (!sp.iri.types.includes(type)) continue;
+    facts.type.set(product, type);
+    facts.features.set(product, [...(facts.features.get(product) ?? []), feature]);
+    facts.allFeatures.add(feature);
+  }
+  facts.products = sp.products.map(sp.at).filter(p => facts.features.has(p));
+  assert.ok(facts.products.length >= 60, 'the space holds the products the draws read');
+  return facts;
+}
+
+/** One draw of every placeholder from `facts` ({@link bsbmFacts}): a type (else one of `types`) and features of one product, so most draws find rows. */
+export function bsbmDraw(rnd, facts, types) {
+  const pick = (xs) => xs[Math.floor(rnd() * xs.length)];
+  const product = pick(facts.products.slice(0, 30));
+  const own = facts.features.get(product);
+  const anyFeature = () => pick([...facts.allFeatures]);
+  return {
+    product, type: rnd() < 0.85 ? facts.type.get(product) : pick(types),
+    f1: pick(own), f2: rnd() < 0.7 ? pick(own) : anyFeature(), f3: rnd() < 0.7 ? pick(own) : anyFeature(),
+    x: Math.floor(rnd() * 400), y: 100 + Math.floor(rnd() * 400),
+  };
+}

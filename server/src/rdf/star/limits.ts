@@ -86,6 +86,9 @@ export class SnapshotCache {
   /** Drop the snapshot of `spaceId`, if one is held. */
   drop(spaceId: string): void { this.held.delete(spaceId); }
 
+  /** The load of `spaceId` running now, or `undefined` (S2: the star path starts at most one, and a spec waits on it). */
+  loadingOf(spaceId: string): Promise<StarSnapshot> | undefined { return this.loading.get(spaceId); }
+
   /** The spaces whose snapshots are held, least recently read first. */
   spaces(): IterableIterator<string> { return this.held.keys(); }
 

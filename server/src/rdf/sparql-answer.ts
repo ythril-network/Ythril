@@ -20,6 +20,7 @@
  * - **The query in a trace.** No refusal, log line or audit field carries the text: a log line names the code and the member count, the audit
  *   row the form, length, members, records read, rows and outcome.
  */
+import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 import { getConfig } from '../config/loader.js';
 import { queryInt } from '../brain/result-budget.js';
@@ -38,7 +39,10 @@ import { createQuadSource } from './quad-source.js';
 import { entailingQuadSource } from './entailing-quad-source.js';
 import { readAcrossSwaps } from './read-across-swaps.js';
 import { rdfMembers, type RdfMembers } from './rdf-members.js';
-import { beginPhase, timePhase } from '../http/phase-timer.js';
+import { beginPhase, timePhase, currentPhaseTimer } from '../http/phase-timer.js';
+import { ByteMeter, rowBytes } from './answer-size.js';
+import { readyStar, answerStar, shadowCompared, starPathMode, type StarReady } from './star/engine.js';
+import type { StarAnswer } from './star/evaluate.js';
 import { fromRdfJs, type RdfJsLike } from './rdf-js-terms.js';
 import type { RdfFormat } from './serialize.js';
 import { chooseRdfFormat, rdfContentType, RDF_FORMAT_NOT_ACCEPTABLE } from './export-format.js';
@@ -323,9 +327,22 @@ export async function answerSparql(input: SparqlQueryInput, p: PreparedSparql): 
   let result: SparqlResult | null = null;
   let onAbort: (() => void) | null = null;
   let canonical: Promise<SparqlAlgebra> | null = null;
+  const tooMany = (): SparqlAnswerRefusal => refuseRun(refusal(SPARQL_TOO_LARGE, SPARQL_TOO_MANY_RESULTS,
+    `The answer holds more than ${p.bound} ${p.form === 'select' ? 'rows' : 'statements'} (sparql.maxResults, or the limit you sent), so none of it is answered: narrow the query or add LIMIT`));
   try {
-    const { timeoutMs, maxResultBytes } = sparqlLimits(getConfig());
+    const { timeoutMs, maxResultBytes, maxIndexRowsRead } = sparqlLimits(getConfig());
     const deadline = Date.now() + timeoutMs;
+    // Q-961 S2: `sparql.starPath` (`star/engine.ts`). `off` asks nothing; `on` answers from a current snapshot when one may answer;
+    // `shadow` answers from the engine below and compares the snapshot's answer after it.
+    const mode = starPathMode();
+    // A failure of the path's own verdict leaves the query to the engine (which meets the same store); only `on`'s deadline ends it here.
+    const star = mode === 'off' ? null
+      : await readyStar({ algebra: p.algebra, members: p.scope.members, constructView: input.construct !== undefined, deadline }, mode === 'on')
+        .catch((err: unknown) => { if (mode === 'on' && sparqlRefusalOf(err)) throw err; return null; });
+    if (mode === 'on' && star !== null && !('fallback' in star)) {
+      const fromStar = await answerFromStar(star, deadline, maxIndexRowsRead, maxResultBytes);
+      if (fromStar !== null) return fromStar;
+    }
     // R5 (design-r2): a member read from an index that a rebuild swapped while the query ran is read again from its records.
     const open = (recordsFor: readonly string[]): ReturnType<typeof createQuadSource> => {
       startOver();
@@ -338,7 +355,9 @@ export async function answerSparql(input: SparqlQueryInput, p: PreparedSparql): 
       source = input.construct === undefined ? entailingQuadSource(stored) : stored;
       return source;
     };
-    return await readAcrossSwaps(open, made => answerOnce(made, deadline, maxResultBytes), err => err instanceof CallerGone);
+    const answered = await readAcrossSwaps(open, made => answerOnce(made, deadline, maxResultBytes), err => err instanceof CallerGone);
+    if (mode === 'shadow' && star !== null && !('fallback' in star) && !isSparqlRefusal(answered)) await shadowOf(star, answered.collected, deadline, maxIndexRowsRead);
+    return answered;
   } catch (err) {
     if (err instanceof CallerGone) throw err;
     const named = sparqlRefusalOf(err);
@@ -394,8 +413,6 @@ export async function answerSparql(input: SparqlQueryInput, p: PreparedSparql): 
       if (input.signal?.aborted) onAbort(); else input.signal?.addEventListener('abort', onAbort, { once: true });
     });
     gone.catch(() => { /* raced below */ });
-    const tooMany = (): SparqlAnswerRefusal => refuseRun(refusal(SPARQL_TOO_LARGE, SPARQL_TOO_MANY_RESULTS,
-      `The answer holds more than ${p.bound} ${p.form === 'select' ? 'rows' : 'statements'} (sparql.maxResults, or the limit you sent), so none of it is answered: narrow the query or add LIMIT`));
     let collected: SparqlCollected;
     let rows: number;
     if (running.kind === 'boolean') {
@@ -422,6 +439,67 @@ export async function answerSparql(input: SparqlQueryInput, p: PreparedSparql): 
     const recordsRead = made.recordsRead();
     return { prepared: p, collected, rows, recordsRead, auditChanges: auditChangesOf(countsOf(p), recordsRead, rows, SPARQL_OUTCOME_ANSWERED) };
   }
+
+  /**
+   * The snapshot's answer (`on`), collected as {@link collect} collects the engine's: the same bound and byte meter, the same refusals, no
+   * record read. Timed as the request's `run`, and as `star` when the snapshot answered or refused (the phase that names the path); `null`
+   * when the evaluator cannot answer exactly, and the engine answers.
+   */
+  async function answerFromStar(ready: StarReady, deadline: number, cap: number, maxResultBytes: number): Promise<SparqlAnswer | SparqlAnswerRefusal | null> {
+    const began = performance.now();
+    const endRun = beginPhase('run');
+    /** The snapshot answered or refused: the path decided the query, and says so in the `star` phase. */
+    let decided = false;
+    try {
+      const answer = await answerStar(ready, deadline, cap).catch((err: unknown) => { decided = true; throw err; });
+      if (answer === null) return null;
+      decided = true;
+      if (input.signal?.aborted) throw new CallerGone();
+      if (answer.boolean !== null) return answeredWith({ form: 'ask', boolean: answer.boolean }, 1);
+      const meter = new ByteMeter(maxResultBytes);
+      const rows: JsonRow[] = [];
+      for (const r of answer.rows) {
+        if (rows.length > p.bound) break;
+        const row = starRow(answer.variables, r);
+        meter.add(rowBytes(row));
+        rows.push(Object.fromEntries(Object.entries(row).map(([k, t]) => [k, jsonTerm(t)])));
+      }
+      if (rows.length > p.bound) return tooMany();
+      return answeredWith({ form: 'select', vars: p.vars.length > 0 ? p.vars : answer.variables, rows }, rows.length);
+    } finally {
+      endRun();
+      if (decided) currentPhaseTimer()?.add('star', performance.now() - began);
+    }
+  }
+
+  /** An answer the snapshot gave, with the audit changes of one that read no record. */
+  function answeredWith(collected: SparqlCollected, rows: number): SparqlAnswer {
+    return { prepared: p, collected, rows, recordsRead: 0, auditChanges: auditChangesOf(countsOf(p), 0, rows, SPARQL_OUTCOME_ANSWERED) };
+  }
+
+  /** `shadow`: the snapshot's answer beside the engine's `theirs`, compared (`star/engine.ts`); nothing of it reaches the caller. */
+  async function shadowOf(ready: StarReady, theirs: SparqlCollected, deadline: number, cap: number): Promise<void> {
+    if ('quads' in theirs) return;
+    let ours: StarAnswer | null;
+    try {
+      ours = await answerStar(ready, deadline, cap);
+    } catch {
+      return; // a refusal of the shadow run (its deadline, its cap) is no answer to compare; the engine's stands
+    }
+    if (ours === null) return;
+    const mine = ours;
+    const compared = mine.boolean !== null ? { boolean: mine.boolean }
+      : { vars: p.vars.length > 0 ? p.vars : mine.variables, rows: mine.rows.map(r => Object.fromEntries(Object.entries(starRow(mine.variables, r)).map(([k, t]) => [k, jsonTerm(t)]))) };
+    await shadowCompared(ready, compared, theirs.form === 'ask' ? { boolean: theirs.boolean } : { vars: theirs.vars, rows: theirs.rows }, deadline);
+  }
+}
+
+/** A row of the snapshot's answer as the engine hands one over: each bound variable's term by name (an unbound one absent). */
+function starRow(variables: readonly string[], terms: StarAnswer['rows'][number]): Record<string, RdfJsLike> {
+  const row: Record<string, RdfJsLike> = {};
+  // An RDF/JS term the evaluator built is one the engine hands over (`RdfJsLike` reads its fields loosely; a literal's direction is typed narrower there).
+  variables.forEach((v, i) => { const t = terms[i]; if (t !== undefined) row[v] = t as unknown as RdfJsLike; });
+  return row;
 }
 
 /** The most of an error class's name a failure repeats: a class name is an identifier, and anything else is not one. */
