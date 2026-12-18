@@ -54,6 +54,14 @@ describe('the limits the docs state are the constants the server holds', () => {
     }
   });
 
+  it('no bounds row says the server ignores a key it holds a bound for', () => {
+    // Every key with a bound is read by the server (the memory keys by the star path since Q-961 S1); a row left saying otherwise misleads an operator.
+    for (const key of KEYS) {
+      const line = new RegExp(`^\\| \`sparql\\.${key}\` \\|.*$`, 'm').exec(sparqlGuide)?.[0] ?? '';
+      assert.doesNotMatch(line, /no query reads it/i, `04j says nothing reads sparql.${key}`);
+    }
+  });
+
   it('config.example.json states the defaults, every key', () => {
     // Q-961 S2: `starPath` is the block's one key that is no bound; the example states its default too.
     assert.deepEqual(exampleConfig.sparql, { ...SPARQL_LIMIT_DEFAULTS, starPath: SPARQL_STAR_PATH_DEFAULT });
