@@ -314,8 +314,16 @@ async function pageSettled(page) {
   } catch { /* a page that never goes quiet: the check at the click still guards */ }
 }
 
-/** How long a press on the canvas may take to show as a selection in the hook, ms (on 120 types one frame of a pick took over a second). */
-const PRESS_SHOWN_MS = 5_000;
+/**
+ * How long a press on the canvas may take to show as a selection in the hook, ms. The hook is written only once the scene stands still, and each
+ * write asks the pick for every box: on 120 types it showed a press 1.7 to 2.2 s later on an idle machine, and the wait for it ran 3.3 to 9.0 s
+ * while the page was busy (Q-1061 diagnosis). At 5 s a machine with a third of that CPU counted a press that did select its box as a miss, undid
+ * it with Escape, and stopped with "only 1 of 5 boxes could be picked". The pick's time is read from the marks, never from this wait.
+ */
+const PRESS_SHOWN_MS = 30_000;
+
+/** How often the press wait asks the page whether the hook shows a selection, ms: not each frame, on a page whose frames are already busy. */
+const PRESS_POLL_MS = 100;
 
 /**
  * pickOnTop's driver on a page. `prepare`, a function run in the page with `arg`, sets up before each arm what a caller watches (a timed pick's
@@ -334,7 +342,7 @@ export const pageDriver = (page, prepare, arg) => ({
     const on = await page.evaluate(() => window.__benchPressOn ?? null);
     if (on !== 'canvas') return on;
     try {
-      await page.waitForFunction(() => !!document.querySelector('app-scene-3d .scene-hook li[data-box][data-sel]'), null, { timeout: PRESS_SHOWN_MS, polling: 'raf' });
+      await page.waitForFunction(() => !!document.querySelector('app-scene-3d .scene-hook li[data-box][data-sel]'), null, { timeout: PRESS_SHOWN_MS, polling: PRESS_POLL_MS });
     } catch { return 'the canvas, with no box selected'; }
     const sel = await page.evaluate(() => [...document.querySelectorAll('app-scene-3d .scene-hook li[data-box][data-sel]')].map((e) => e.dataset.node));
     return id !== undefined && sel.includes(id) ? id : sel[0];
