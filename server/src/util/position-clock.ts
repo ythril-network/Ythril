@@ -89,8 +89,15 @@ export interface SettledHook<P extends number | string> { after(spaceId: string,
  * that takes them, each with the version its row states beside its position (`atSeq[i]` for position `first + i`; none when the caller does
  * not say, and a row is then never tied to the write) and the id of its record (`ids[i]`, likewise); when its write landed; and its release, after the settled hook and before the write
  * answers.
+ *
+ * `previous[i]` (S13h fix 13): where the row or tombstone of record `ids[i]` stood when the write read it, before it took it: its position, `null` when
+ * none stood (an insert), absent (`undefined`) when the caller does not say. A record whose previous row is above everything the process knows applied and
+ * is no position of a write the ledger keeps was written by a write the ledger never heard of (another process's), whose row this write replaced.
  */
-export interface WriteInFlight { add(first: number, count: number, atSeq?: readonly number[], ids?: ReadonlyArray<string | undefined>): void; landed(): void; release(): void }
+export interface WriteInFlight {
+  add(first: number, count: number, atSeq?: readonly number[], ids?: ReadonlyArray<string | undefined>, previous?: ReadonlyArray<number | null | undefined>): void;
+  landed(): void; release(): void;
+}
 /**
  * What a microsecond stream tells about every write it holds: the triple index's in-flight ledger (`rdf/triple-index/in-flight.ts`). `clockBefore` is
  * the highest position the space's clock had handed out before this write's first stamp (S13h fix 12): every position at or below it belongs to a
@@ -301,7 +308,7 @@ function assertUsable(stream: PositionStream): void {
 export async function withPositionHeld<P extends number | string, T>(
   stream: PositionStream<P>, spaceId: string, write: (first: P) => Promise<T>, holder: string,
   /** `settleInto`: let the settled hook run on and hold it there, for a caller that joins it before it answers ({@link SettlesOwed}). */
-  opts: { count?: number; settleInto?: SettlesOwed; atSeq?: readonly number[]; ids?: ReadonlyArray<string | undefined> } = {},
+  opts: { count?: number; settleInto?: SettlesOwed; atSeq?: readonly number[]; ids?: ReadonlyArray<string | undefined>; previous?: ReadonlyArray<number | null | undefined> } = {},
 ): Promise<T> {
   const count = opts.count ?? 1;
   if (!Number.isInteger(count) || count < 1) throw new Error(`withPositionHeld: count must be a positive integer, got ${count}`);
@@ -319,7 +326,7 @@ export async function withPositionHeld<P extends number | string, T>(
   // S13h1: the write in flight is entered in the same tick as the hold; inside a floor of its space, on the floor's write (it commits later).
   const floor = floorOf(stream as PositionStream, spaceId);
   const own = floor === undefined ? stream.stamped?.opened(spaceId, before) : undefined;
-  (floor?.write ?? own)?.add(first, count, opts.atSeq, opts.ids);
+  (floor?.write ?? own)?.add(first, count, opts.atSeq, opts.ids, opts.previous);
   const close = (): void => { own?.release(); };
   let releaseHere = true;
   try {

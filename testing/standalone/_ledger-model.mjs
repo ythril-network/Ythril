@@ -30,6 +30,15 @@
  *    never ended with its commit unknown); `extra` re-applies a standing record at its own position (a re-read). A run is of one process:
  *    `p: 2` is a second server process on the same database, whose follower applies into the same index by turns (one run holds the lease
  *    from its start to its end, `follow.ts`) and whose applies the ledger of process 1 is never told of (the sequences of `twoProc`);
+ *  - a writer of another process (S13h fix 13, review 12 F1; the `twoProc` sequences): a `stamp` with `p: 2` is a write of the second process, which has a clock,
+ *    a follower and writes of its own and tells this process's ledger nothing (`hooks.opened` is never called for it). Its positions come from the shared
+ *    counter, so they may fall below or above those of this process, and the position this process's clock handed out last (`own.last`, what the hook's
+ *    `clockBefore` is) knows none of them. A record this process writes takes the row of the other's write, and the writer says which position it took
+ *    it from (`previous`: the row or tombstone that stood at the record, `null` when none stood, as `version-stamp.ts` reads it with the version);
+ *  - a swap by another process (S13h fix 13, review 12 F2; the `swap` sequences, one seed in four of the plain ones): `snap` (a rebuild of another
+ *    process reads every record: the versions the records hold now, and the cap it starts from) and `swap` (it installs that build: the index holds the
+ *    snapshot's versions, `appliedPos` is the cap it started from, the counter rises, the build and the writer are another's) without a word to this
+ *    process's ledger, which `onTripleIndexReplaced` reaches only in the process that swaps;
  *  - `unknown` (`stampedSoFarIsUnknown`), `bump` (the counter rises by a commit the ledger never heard of: another process's), `raise` (the
  *    counter rises by this process's own commit that applies no rows, `setBuiltStatus`, which tells the ledger), `flood` (more than
  *    `APPLIED_KEPT_MAX` positions applied at once: the ledger forgets them all);
@@ -63,11 +72,11 @@
  * that read, and the checker fails with {@link REASONS}.live. A verdict with no row above `appliedPos` passes before the ledger is asked, so the
  * share of verdicts that pass cannot show this; the probe has a row above, and asks the ledger.
  *
- * Not expressed: a build swap or a stale index (`onTripleIndexReplaced`), the journal, more than one barrier command open, more
+ * Not expressed: a stale index (`onTripleIndexReplaced` in this process), a swap with an apply open, the journal, more than one barrier command open, more
  * than 64 rows above `appliedPos`. Not expressed because the server cannot do it: an apply of an older version of a record (an apply runs
  * under the lease, which `applyInTransaction` checks inside its transaction, `store.ts`, so applies never overlap and the index only rises),
  * and a second process whose follower moves `appliedPos` past a position another process still holds (its cap is its own holds, so it
- * loses the row for the strict path as well; the model gives process 2 the cap of every uncommitted write).
+ * loses the row for the strict path as well; the model gives every follower the cap of every uncommitted write, a write of the other process included).
  */
 
 /** The records of the space: the part (a record collection) each stands in. `initial`: stored and in the index before the first step. */
@@ -98,6 +107,8 @@ const BUILD = 'build-a';
 const PROBE_WRITE = 9_000;
 /** The write number a `standing` step takes, plus its index in the sequence: above every number a sequence names, below the probe's. */
 const STANDING_WRITE = 5_000;
+/** The write number of the setting a `swap` sequence starts with (a write of this process the other process's build lacks): above every number a sequence names. */
+const SCAFFOLD_WRITE = 4_000;
 /** The record the probe writes: free once every write is settled. */
 const PROBE_RECORD = 3;
 
@@ -135,14 +146,19 @@ export function generate(seed) {
   const quiet = restartSeed && seed % 2 === 0;
   // A `steady` sequence (S13h fix 12): a restart one, not quiet, in which a write is left in flight after every step that follows the restart.
   const steady = restartSeed && !quiet && !twoProc && seed % 5 < 3;
+  // A `swap` sequence (S13h fix 13): a plain one (no second process, no restart, no lost commit) in which another process swaps a build in, one in four.
+  const swapSeed = !mute && !twoProc && !restartSeed && !lossSeed && rngOf(seed ^ 0x7f4a7c15)() < 0.25;
   const restartAt = restartSeed ? 4 + Math.floor(rngOf(seed ^ 0x5bd1e995)() * (length - 8)) : -1;
   const lossAt = lossSeed ? 4 + Math.floor(rngOf(seed ^ 0x2545f491)() * (length - 8)) : -1;
   let restarted = false;
   let lossed = false;
+  let snapped = false;
   const steps = [];
   const stage = new Map();
   const heldRecords = new Set();
   const recordsOf = new Map();
+  /** The process each write is of (S13h fix 13: in a `twoProc` sequence a write may be the other process's). */
+  const procOf = new Map();
   /** The records each write deletes: its tombstones are a part of their own. */
   const delsOf = new Map();
   let nextWrite = 1;
@@ -152,11 +168,27 @@ export function generate(seed) {
   /** How a writer says its rows: every version and id (nothing here), versions and no ids, or neither. */
   const idMode = () => { const r = rng(); return r < 0.08 ? { noIds: true } : r < 0.15 ? { noIds: 'idless' } : {}; };
   const deletes = (recs) => { const dels = recs.filter(() => rng() < 0.2); return dels.length > 0 ? { dels } : {}; };
+  // A swap sequence starts with the setting of review 12 F2, so the random steps that follow can meet the hole: another process's rebuild reads the records, a
+  // write of this process lands after it, is acknowledged and applied (so `appliedPos` passes it and the ledger drops it as settled), and the build is swapped in.
+  if (swapSeed) {
+    const r = int(0, RECORDS.length - 1);
+    steps.push({ k: 'snap' }, { k: 'stamp', w: SCAFFOLD_WRITE, recs: [r], gap: int(0, 1) }, { k: 'commit', w: SCAFFOLD_WRITE }, { k: 'land', w: SCAFFOLD_WRITE },
+      { k: 'run' }, { k: 'mark' }, { k: 'end', how: 'commit' }, { k: 'release', w: SCAFFOLD_WRITE }, { k: 'swap' }, { k: 'bStart' }, { k: 'bEnd' });
+    // Half of them go on with a write of another record committed after one that takes the record of the first (its row moves above the other's), a batch that
+    // applies the other, and a read: the follower passes the position of the first write without applying its record, which the new build lacks. The records,
+    // the gaps and everything after are the seed's.
+    if (seed % 2 === 0) {
+      const o = (r + int(1, RECORDS.length - 1)) % RECORDS.length;
+      const [ow, tw] = [SCAFFOLD_WRITE + 1, SCAFFOLD_WRITE + 2];
+      steps.push({ k: 'stamp', w: ow, recs: [o], gap: int(0, 1) }, { k: 'stamp', w: tw, recs: [r], gap: int(0, 1) }, { k: 'commit', w: ow }, { k: 'commit', w: tw },
+        { k: 'land', w: ow }, { k: 'land', w: tw }, { k: 'release', w: ow }, { k: 'run' }, { k: 'mark' }, { k: 'end', how: 'commit' }, { k: 'bStart' }, { k: 'bEnd' });
+    }
+  }
   while (steps.length < length) {
     if (steps.length === restartAt) {
       // The old process's writes are settled by `play` (committed whole or gone) and none is named again; its run, apply and barrier command are over.
       steps.push({ k: 'restart' });
-      stage.clear(); heldRecords.clear(); recordsOf.clear(); delsOf.clear();
+      stage.clear(); heldRecords.clear(); recordsOf.clear(); delsOf.clear(); procOf.clear();
       marked = false; barrier = false; restarted = true;
       continue;
     }
@@ -176,7 +208,9 @@ export function generate(seed) {
       stage.set(w, 'stamped'); recordsOf.set(w, recs); for (const r of recs) heldRecords.add(r);
       const dels = deletes(recs);
       delsOf.set(w, new Set(dels.dels ?? []));
-      return { k: 'stamp', w, recs, ...dels, gap: int(0, 2), ...idMode() };
+      const who = twoProc && rng() < 0.3 ? 2 : 1;
+      procOf.set(w, who);
+      return { k: 'stamp', w, recs, ...dels, gap: int(0, 2), ...idMode(), ...(who === 2 ? { p: 2 } : {}) };
     }]);
     if (free.length > 0 && writesAt('stamped').length > 0) options.push([3, () => {
       const w = pick(writesAt('stamped'));
@@ -185,7 +219,7 @@ export function generate(seed) {
       recordsOf.get(w).push(...recs);
       const dels = deletes(recs);
       for (const r of dels.dels ?? []) delsOf.get(w).add(r);
-      return { k: 'stampMore', w, recs, ...dels, gap: int(0, 2), ...idMode() };
+      return { k: 'stampMore', w, recs, ...dels, gap: int(0, 2), ...idMode(), ...(procOf.get(w) === 2 ? { p: 2 } : {}) };
     }]);
     const done = (w) => { for (const r of recordsOf.get(w)) heldRecords.delete(r); };
     if (writesAt('stamped').length > 0) {
@@ -206,6 +240,8 @@ export function generate(seed) {
     options.push([9, () => ({ k: 'readPart', part: pick(PARTS), p: proc() })]);
     if (!marked) options.push([9, () => { marked = true; return { k: 'mark', p: proc(), ...(rng() < 0.25 ? { extra: int(0, RECORDS.length - 1) } : {}) }; }]);
     if (marked) options.push([12, () => { marked = false; return { k: 'end', how: pick(['commit', 'commit', 'commit', 'commit', 'nothing', 'lostCommit', 'lostRollback']) }; }]);
+    if (swapSeed && !marked && !snapped) options.push([6, () => { snapped = true; return { k: 'snap' }; }]);
+    if (swapSeed && !marked && snapped) options.push([6, () => { snapped = false; return { k: 'swap' }; }]);
     options.push([2.5, () => ({ k: 'unknown', up: rng() < 0.3 ? 'high' : 'none' })]);
     options.push([1.5, () => (twoProc ? { k: 'bump' } : { k: 'raise' })]);
     if (!barrier) options.push([6, () => { barrier = true; return { k: 'bStart' }; }]);
@@ -221,19 +257,21 @@ export function generate(seed) {
   if (seed % 200 === 0 && !mute) steps.splice(int(0, steps.length), 0, { k: 'flood' });
   // A quiet sequence ends the way read-heavy use does: the follower catches up and two reads, with no write.
   if (quiet) steps.push({ k: 'catchUp' }, { k: 'bStart' }, { k: 'bEnd' }, { k: 'bStart' }, { k: 'bEnd' });
-  return { seed, batch: steady ? STEADY_BATCH : batch, ...(twoProc ? { twoProc: true } : {}), ...(mute ? { mute: true } : {}), ...(restartSeed ? { restart: true } : {}),
-    ...(quiet ? { quiet: true } : {}), ...(steady ? { steady: true } : {}), ...(lossSeed ? { loss: true } : {}), steps };
+  // A swap sequence applies in batches of one or two rows: a follower that passes the position of a write whose row moved needs rows between it and the row it left unread.
+  return { seed, batch: steady ? STEADY_BATCH : swapSeed ? 1 + (seed % 2) : batch, ...(twoProc ? { twoProc: true } : {}), ...(mute ? { mute: true } : {}), ...(restartSeed ? { restart: true } : {}),
+    ...(quiet ? { quiet: true } : {}), ...(steady ? { steady: true } : {}), ...(lossSeed ? { loss: true } : {}), ...(swapSeed ? { swap: true } : {}), steps };
 }
 
 /** One step as a line a person reads. */
 export function describeStep(s) {
   const recs = (xs, dels = []) => xs.map(i => `${dels.includes(i) ? 'delete ' : ''}${RECORDS[i].id}`).join(',');
   const who = s.p === 2 ? ' [process 2]' : '';
+  const by = s.p === 2 ? ' BY PROCESS 2 (its ledger is never told)' : '';
   const ids = s.noIds === true ? ', gives no versions or ids' : s.noIds === 'idless' ? ', gives versions and no ids' : '';
   const when = s.pre === true ? ' BEFORE the ledger followed' : '';
   switch (s.k) {
-    case 'stamp': return `stamp W${s.w}${when} touches [${recs(s.recs, s.dels)}] (gap ${s.gap}${ids})`;
-    case 'stampMore': return `stampMore W${s.w} touches [${recs(s.recs, s.dels)}] (a second block, gap ${s.gap}${ids})`;
+    case 'stamp': return `stamp W${s.w}${when}${by} touches [${recs(s.recs, s.dels)}] (gap ${s.gap}${ids})`;
+    case 'stampMore': return `stampMore W${s.w}${by} touches [${recs(s.recs, s.dels)}] (a second block, gap ${s.gap}${ids})`;
     case 'commit': return s.part === undefined ? `commit W${s.w}` : `commit W${s.w}: its ${s.part} rows only`;
     case 'land': case 'release': case 'abort': return `${s.k} W${s.w}`;
     case 'run': return `run${who}`;
@@ -249,6 +287,8 @@ export function describeStep(s) {
     case 'standing': return 'standing: when no write of the new process stands landed and unreleased, one is stamped, committed and landed and left so (steady writes)';
     case 'settle': return 'settle: every write is committed, landed and released';
     case 'probe': return 'probe: the read of a write left in flight, which must pass';
+    case 'snap': return 'snap: another process\'s rebuild reads every record and the cap it starts from';
+    case 'swap': return 'swap: another process installs that build (the index holds the snapshot\'s versions, appliedPos is its cap - 1, another build, another writer)';
     case 'restart': return 'restart: a new server process over the same database (a fresh ledger; the old process\'s writes are committed whole or gone)';
     default: return s.k;
   }
@@ -264,6 +304,8 @@ let spaces = 0;
 
 /** The counters of the verdicts after an event: how many, how many passed, how many had a row above `appliedPos`, how many of those passed. */
 const tally = () => ({ barriers: 0, passed: 0, withRows: 0, withRowsPassed: 0 });
+/** The hook of a write of the other process: this process's ledger is never told of it. */
+const NOOP_HOOK = { add() {}, landed() {}, release() {} };
 
 /**
  * Play `sequence` ({ seed, batch, steps, twoProc?, mute? }) against the ledger. `mods` is `{ ledger, stream, keptMax, clock }`: the built in-flight
@@ -280,8 +322,10 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
   const mute = sequence.mute === true;
   // `afterRestart` and `afterLoss`: the verdicts read after the event step, and the part of them that had a row above `appliedPos` (a verdict with
   // none passes at once, whatever the ledger knows, so only the second measures what the ledger lets through). `probe`: the tail's read.
-  const out = { failure: null, barriers: 0, passed: 0, withRows: 0, withRowsPassed: 0, afterRestart: tally(), afterLoss: tally(), probe: null, reads: [], trace: [] };
+  const out = { failure: null, barriers: 0, passed: 0, withRows: 0, withRowsPassed: 0, afterRestart: tally(), afterLoss: tally(), afterSwap: tally(), probe: null, reads: [], trace: [] };
   let event = null;
+  let snapshot = null;
+  let swaps = 0;
   const store = RECORDS.map((r, i) => (r.initial ? { pos: BASE - 10 + i, at: 0, w: 0 } : null));
   /** The tombstone of each record, one at most (a later delete replaces it). */
   const tomb = RECORDS.map(() => null);
@@ -291,7 +335,9 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
   // process of a restart are others. The index starts as another process's.
   const ME = ledger.INDEX_WRITER;
   const WRITER = { 1: ME, 2: 'process-2' };
-  const S = { counter: 10, appliedPos: BASE - 1, nextPos: BASE, nextAt: 1, by: 'process-before' };
+  const S = { counter: 10, appliedPos: BASE - 1, nextPos: BASE, nextAt: 1, by: 'process-before', build: BUILD };
+  /** The clock of this process (`position-clock.ts` `clock.last`): the highest position it handed out. A write of the other process does not move it. */
+  const own = { last: BASE - 1 };
   let run = null;
   let apply = null;
   let barrier = null;
@@ -317,14 +363,21 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
   const heldRecords = () => new Set(uncommitted().flatMap(w => w.blocks.flatMap(b => b.items.map(i => i.rec))));
   /** A run of `proc` takes the cap below every uncommitted write and starts above where `appliedPos` stands, as the follower does. */
   const openRun = (proc) => ({ cap: Math.min(S.nextPos, ...uncommitted().flatMap(w => w.blocks.map(b => b.first))), after: S.appliedPos, batches: 1, read: new Map(), proc });
+  /** Where the record's latest row or tombstone stands now (what the writer's read of the record says with its version), or `null` when nothing stands. */
+  const previousOf = (rec) => {
+    const at = [store[rec]?.pos, tomb[rec]?.pos].filter(p => p !== undefined);
+    return at.length === 0 ? null : Math.max(...at);
+  };
   const block = (w, recs, gap, noIds, dels) => {
     const first = S.nextPos;
+    const previous = recs.map(previousOf);
     const items = recs.map((rec, i) => ({ rec, pos: first + i, at: S.nextAt++, visible: false, del: dels.includes(rec) }));
     S.nextPos += recs.length + gap;
+    if (w.foreign !== true) own.last = S.nextPos - 1;
     w.blocks.push({ first, items });
     if (noIds === true) w.hook.add(first, items.length);
     else if (noIds === 'idless') w.hook.add(first, items.length, items.map(i => i.at), items.map(() => undefined));
-    else w.hook.add(first, items.length, items.map(i => i.at), items.map(i => RECORDS[i.rec].id));
+    else w.hook.add(first, items.length, items.map(i => i.at), items.map(i => RECORDS[i.rec].id), previous);
   };
   /** The part a touch's row stands in: its record's collection, or the tombstones for a delete. */
   const partOf = (it) => (it.del ? 'tombstones' : RECORDS[it.rec].part);
@@ -352,7 +405,7 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
     out.reads.push({ rows: snap.positions.length, passed });
     if (snap.positions.length > 0) { out.withRows++; if (passed) out.withRowsPassed++; }
     if (snap.event !== null) {
-      const a = snap.event === 'restart' ? out.afterRestart : out.afterLoss;
+      const a = snap.event === 'restart' ? out.afterRestart : snap.event === 'swap' ? out.afterSwap : out.afterLoss;
       a.barriers++; if (passed) a.passed++;
       if (snap.positions.length > 0) { a.withRows++; if (passed) a.withRowsPassed++; }
     }
@@ -368,7 +421,9 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
       if (snap.acked.has(w.id) && missing.length > 0) {
         if (only !== null && only !== REASONS.missing) continue;
         out.failure ??= { reason: REASONS.missing, detail: `W${w.id} was acknowledged when the command started; the index misses ${name(missing)}. ${where}` };
-      } else if (!snap.acked.has(w.id) && held.length > 0 && missing.length > 0) {
+      } else if (!snap.acked.has(w.id) && w.foreign !== true && held.length > 0 && missing.length > 0) {
+        // A write of the other process is no write this ledger can judge in part, and the records path shows it in part as well while its collections
+        // commit one after the other: only an acknowledged one is owed whole (above).
         if (only !== null && only !== REASONS.part) continue;
         out.failure ??= { reason: REASONS.part, detail: `W${w.id} is held in the index for ${name(held)} and missing for ${name(missing)}. ${where}` };
       }
@@ -415,7 +470,7 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
       // The commit finds the state as it stands and says who wrote it (`store.ts`: the state row read before the apply's update).
       const before = { by: S.by, counter: S.counter };
       commitCounter(a.changes, a.target, a.by);
-      a.mark?.ended({ counter: S.counter, buildId: BUILD, before }, a.target);
+      a.mark?.ended({ counter: S.counter, buildId: S.build, before }, a.target);
       if (a.full && run !== null && run.batches < BATCHES_PER_RUN) { run.after = a.lastPos; run.batches++; run.read = new Map(); } else run = null;
     } else if (how === 'nothing') {
       a.mark?.ended(null, a.target);
@@ -441,14 +496,14 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
   /** A barrier command starts: it reads W, `appliedPos` and the positions above it now, and the rows it names when its gate opens. */
   const startRead = () => {
     const snap = {
-      appliedPos: S.appliedPos, counter: S.counter, by: S.by, index: [...index], event,
+      appliedPos: S.appliedPos, counter: S.counter, by: S.by, build: S.build, index: [...index], event,
       acked: new Set([...writes.values()].filter(w => w.released).map(w => w.id)),
       positions: positionsAbove(),
     };
     const gate = deferred();
     const verdict = ledger.judgedAbove(space, async () => {
       await gate.shut;
-      return { appliedPos: snap.appliedPos, writes: snap.counter, buildId: BUILD, by: snap.by, positions: snap.positions, rows: rowsAt(snap.positions) };
+      return { appliedPos: snap.appliedPos, writes: snap.counter, buildId: snap.build, by: snap.by, positions: snap.positions, rows: rowsAt(snap.positions) };
     }, r => r);
     return { gate, verdict, snap };
   };
@@ -492,8 +547,9 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
         case 'stamp': {
           if (writes.has(s.w) || s.recs.some(r => heldRecords().has(r))) break;
           // The clock's last position before the stamp (`position-clock.ts` `withPositionHeld`): the model's next position is one above it.
-          const hook = s.pre === true ? await openUnhooked() : hooks.opened(space, S.nextPos - 1);
-          const w = { id: s.w, hook, blocks: [], committed: false, landed: false, released: false, aborted: false };
+          const foreign = s.p === 2;
+          const hook = foreign ? NOOP_HOOK : s.pre === true ? await openUnhooked() : hooks.opened(space, own.last);
+          const w = { id: s.w, hook, blocks: [], committed: false, landed: false, released: false, aborted: false, foreign };
           writes.set(s.w, w);
           block(w, s.recs, s.gap, s.noIds ?? false, s.dels ?? []);
           break;
@@ -518,7 +574,7 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
           const rec = turn.find(r => !heldRecords().has(r));
           if (rec === undefined) break;
           const id = STANDING_WRITE + i;
-          const w = { id, hook: hooks.opened(space, S.nextPos - 1), blocks: [], committed: false, landed: false, released: false, aborted: false };
+          const w = { id, hook: hooks.opened(space, own.last), blocks: [], committed: false, landed: false, released: false, aborted: false, foreign: false };
           writes.set(id, w);
           block(w, [rec], 0, false, []);
           commitRows(w, undefined);
@@ -616,10 +672,12 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
           // The old process is gone: a write of it that never answered stands whole (it had written every collection) or is no write any more (the
           // oracle skips it: a write it left standing in part is in part in the records too, and no row of it ever appears later).
           for (const w of writes.values()) {
-            if (w.released || w.aborted || w.dead) continue;
+            if (w.released || w.aborted || w.dead || w.foreign) continue;
             if (!w.committed) w.aborted = true;
             w.dead = true;
           }
+          // The new process's clock is seeded from what the store holds (`position-clock.ts` `clockOf`).
+          own.last = S.nextPos - 1;
           // Its query is gone with it (the command it had open is read, its verdict not judged), and so are its run and its marked apply.
           if (barrier !== null) { barrier.gate.open(); await barrier.verdict; barrier = null; }
           run = null; apply = null;
@@ -627,6 +685,24 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
           // The new process is another writer than the one that applied last.
           S.by = 'process-before';
           event = 'restart';
+          break;
+        }
+        case 'snap': {
+          if (mute) break;
+          // A rebuild of another process: every record as it stands now, and the cap it starts from (below every uncommitted write).
+          const version = (rec) => (store[rec] !== null ? store[rec].at : tomb[rec] !== null ? tomb[rec].at : (RECORDS[rec].initial ? 0 : -1));
+          snapshot = { index: RECORDS.map((_r, rec) => version(rec)), cap: Math.min(S.nextPos, ...uncommitted().flatMap(w => w.blocks.map(b => b.first))) };
+          break;
+        }
+        case 'swap': {
+          if (snapshot === null || apply !== null || mute) break;
+          // The swap installs the build in one transaction: another build, the counter raised by one, another writer, `appliedPos` where the build started.
+          run = null;
+          S.build = `build-swap-${++swaps}`; S.counter++; S.by = WRITER[2];
+          snapshot.index.forEach((v, rec) => { index[rec] = v; });
+          S.appliedPos = snapshot.cap - 1;
+          snapshot = null;
+          event ??= 'swap';
           break;
         }
         case 'unknown': {
@@ -637,7 +713,7 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
         case 'raise': {
           S.counter++;
           // The ledger's own call for a commit of this process that raises the counter and applies no row (`setBuiltStatus`); a ledger built before it has none.
-          ledger.countedByThisProcess?.(space, { counter: S.counter, buildId: BUILD });
+          ledger.countedByThisProcess?.(space, { counter: S.counter, buildId: S.build });
           break;
         }
         case 'flood': {
@@ -647,7 +723,7 @@ export async function play(mods, sequence, { trace = false, only = null, tail: w
           S.nextPos += keptMax + 2;
           const before = { by: S.by, counter: S.counter };
           S.counter++; S.by = ME;
-          ledger.applyingPositions(space, ghosts).ended({ counter: S.counter, buildId: BUILD, before }, S.appliedPos);
+          ledger.applyingPositions(space, ghosts).ended({ counter: S.counter, buildId: S.build, before }, S.appliedPos);
           break;
         }
         case 'bStart': {

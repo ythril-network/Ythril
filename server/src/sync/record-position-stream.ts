@@ -88,14 +88,26 @@ export function oldestRecordPositionHoldSeconds(spaceId: string): number {
  * only by position, version AND record, so a row of another record at that position and version is read, never passed. A row without an `id`
  * is tied to no write: the query reads it from the records, which is correct and slower.
  */
-export type LandingRow = { readonly local: true; readonly version: number; readonly id?: string } | { readonly local: false; readonly version: number; readonly id?: string };
+export type LandingRow =
+  | { readonly local: true; readonly version: number; readonly id?: string; readonly previous?: number | null }
+  | { readonly local: false; readonly version: number; readonly id?: string; readonly previous?: number | null };
 
-/** The row of a local write: its version comes from `versionsFor` (`util/version-stamp.ts`); `id` the `_id` of its record. */
-export const localRow = (version: number, id?: string): { readonly local: true; readonly version: number; readonly id?: string } =>
-  (id === undefined ? { local: true, version } : { local: true, version, id });
-/** The row of an arrival: its version is the issuer's, and is never changed here; `id` the `_id` of its record. */
-export const arrivalRow = (version: number, id?: string): { readonly local: false; readonly version: number; readonly id?: string } =>
-  (id === undefined ? { local: false, version } : { local: false, version, id });
+/**
+ * `previous`, with a row that names its record (S13h fix 13, review 12 F1): the position of the row or tombstone that stood at the record when the
+ * writer read it (`VersionAllocation.previous`, `util/version-stamp.ts`), `null` when none stood. The in-flight ledger needs it: a write that takes a
+ * record whose previous row is a write the ledger never heard of (another process's, in an overlap of two processes) leaves a row that stands alone above
+ * `appliedPos`, and the index lacks the write it replaced. A row that names its record and says no `previous` is read as "unknown": the ledger blocks
+ * every verdict until `appliedPos` passes it.
+ */
+const withPrevious = <R extends { readonly local: boolean; readonly version: number; readonly id?: string }>(row: R, previous: number | null | undefined): R & { readonly previous?: number | null } =>
+  (previous === undefined ? row : { ...row, previous });
+
+/** The row of a local write: its version comes from `versionsFor` (`util/version-stamp.ts`); `id` the `_id` of its record, `previous` where its row stood (above). */
+export const localRow = (version: number, id?: string, previous?: number | null): { readonly local: true; readonly version: number; readonly id?: string; readonly previous?: number | null } =>
+  withPrevious(id === undefined ? { local: true as const, version } : { local: true as const, version, id }, previous);
+/** The row of an arrival: its version is the issuer's, and is never changed here; `id` the `_id` of its record, `previous` where its row stood (above). */
+export const arrivalRow = (version: number, id?: string, previous?: number | null): { readonly local: false; readonly version: number; readonly id?: string; readonly previous?: number | null } =>
+  withPrevious(id === undefined ? { local: false as const, version } : { local: false as const, version, id }, previous);
 
 /** What a local write sets on its row: the version, the position it took it at, the version that position is for, and that it was written here. */
 export interface LocalLanding { readonly seq: number; readonly pos: number; readonly posAtSeq: number; readonly writtenHere: true }
@@ -124,5 +136,5 @@ export function withLandingStamp<R extends LandingRow, T>(
     return (row.local
       ? { seq: row.version, pos, posAtSeq: row.version, writtenHere: true }
       : { pos, posAtSeq: row.version }) as PatchOf<R>;
-  })), holder, { count: rows.length, atSeq: rows.map(r => r.version), ids: rows.map(r => r.id), ...(opts.settleInto ? { settleInto: opts.settleInto } : {}) });
+  })), holder, { count: rows.length, atSeq: rows.map(r => r.version), ids: rows.map(r => r.id), previous: rows.map(r => r.previous), ...(opts.settleInto ? { settleInto: opts.settleInto } : {}) });
 }
