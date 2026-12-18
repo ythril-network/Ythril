@@ -58,10 +58,16 @@
  *    the strict rule holds.
  *  - **Bounded**: applied positions are forgotten once `appliedPos` passes them, or all at once past {@link APPLIED_KEPT_MAX}; the writes kept
  *    are at most {@link WRITES_KEPT_MAX}, past which the oldest are forgotten and every verdict is the strict path until `appliedPos` passes
- *    what was stamped. A forgotten position is unknown, never "not applied".
- *
- * A write of this process applied in part by another process's follower is not seen here (one follower per space, by lease; a second
- * process following the same space is the case this does not cover).
+ *    what was stamped. A forgotten position is unknown, never "not applied". A space in which no apply of this process moved `appliedPos`
+ *    (its follower never applies: RDF off, no build yet, a stale index) keeps no released write at all ({@link dropReleased}). A write dropped
+ *    before `appliedPos` settled it, in that space or at the cap, can no longer say that a later write took its record: a batch that reads any
+ *    position at or below the highest of them blocks every verdict until `appliedPos` passes what is stamped then ({@link forgetUnsettled}).
+ *  - **One process's applies are all it hears** (S13h fix 9, review 9 F3). `follow.ts` holds its lease for one run, not for ever, so a
+ *    second process following the same database applies by turns, and a write of this process may stand in the index in part by its
+ *    batch (one collection read before the write's row stood, the next after). This ledger is told of its own applies only. It therefore
+ *    passes a verdict only at a counter between its own first and last commit of the build with no counter between them raised by another
+ *    writer ({@link ownCountersCover}); otherwise the strict path decides. Nothing enforces one process per database (the deployment runs one
+ *    replica, `kubernetes/manifests/ythril-deployment.yaml`), so the ledger falls back whenever it cannot tell.
  */
 import { onStamped, type StampedHook, type WriteInFlight } from '../../util/position-clock.js';
 import { recordPositions } from '../../sync/record-position-stream.js';
@@ -107,7 +113,22 @@ export interface RowAbove extends PositionAbove { readonly id: string; readonly 
  */
 interface SpaceLedger {
   writes: Set<Write>; applied: Map<string, Applied>; atPos: Map<number, Applied[]>; gone: Map<number, Gone>; passed: Applied[];
+  /** The writes that stamped a position, by position: a row is tied to its write by one lookup, not by a scan of every write (`rowIsOwned`). */
+  byPos: Map<number, Write[]>;
   forgotten: number; highest: number; top: number; blocked: number;
+  /**
+   * The highest position of a write this ledger dropped before `appliedPos` settled it ({@link forgetUnsettled}). Such a write can no longer be
+   * judged, and a later write may have taken a record of it: the batch that finds no row at its position says so only for a write the ledger
+   * keeps. So a batch that reads any position at or below `lossy` blocks every verdict until `appliedPos` passes what was stamped by then:
+   * a write that took the record is stamped before the batch read, and applied once `appliedPos` is there, which supersedes the missing row.
+   */
+  lossy: number;
+  /**
+   * The counters of this process's own commits to the index (S13h fix 9, review 9 F3). A write counter is raised by exactly one per commit, so
+   * `ownFirst` to `ownTop` are all this process's when no gap was seen, and `foreign` says one was: another process applied (or a counter
+   * moved that this ledger was never told of). `ownBuild`: the build those counters belong to. All `null` / false until a commit is heard.
+   */
+  ownFirst: number | null; ownTop: number | null; ownBuild: string | null; foreign: boolean;
 }
 
 /**
@@ -129,10 +150,47 @@ let marks = 0;
 function ledgerOf(spaceId: string): SpaceLedger {
   let l = spaces.get(spaceId);
   if (l === undefined) {
-    l = { writes: new Set(), applied: new Map(), atPos: new Map(), gone: new Map(), passed: [], forgotten: 0, highest: 0, top: 0, blocked: 0 };
+    l = { writes: new Set(), applied: new Map(), atPos: new Map(), gone: new Map(), passed: [], byPos: new Map(), forgotten: 0, highest: 0, top: 0, blocked: 0, lossy: 0,
+      ownFirst: null, ownTop: null, ownBuild: null, foreign: false };
     spaces.set(spaceId, l);
   }
   return l;
+}
+
+/** Forget write `w`: out of the set and out of the position index. The one place that removes a write, so the two never disagree. */
+function removeWrite(l: SpaceLedger, w: Write): void {
+  l.writes.delete(w);
+  for (const [first, count] of w.ranges) {
+    for (let p = first; p < first + count; p++) {
+      const at = l.byPos.get(p);
+      if (at === undefined) continue;
+      const rest = at.filter(x => x !== w);
+      if (rest.length === 0) l.byPos.delete(p); else l.byPos.set(p, rest);
+    }
+  }
+}
+
+/**
+ * Record a commit of THIS process to the space's index at `committed.counter` of its build: the follower's apply (`ended`) and any other
+ * write of the state this process makes that raises the counter (`setBuiltStatus`, through {@link countedByThisProcess}). Each commit raises the
+ * counter by one, so a counter that is not the one after the last own commit says another writer raised it: another process applied, and this
+ * ledger was never told which rows. A counter of another build starts the record again. The one place that decides what is "own".
+ */
+function noteOwnCommit(l: SpaceLedger, committed: { counter: number; buildId: string }): void {
+  if (l.ownTop === null || l.ownBuild !== committed.buildId) {
+    l.ownBuild = committed.buildId; l.ownFirst = committed.counter; l.ownTop = committed.counter; l.foreign = false;
+    return;
+  }
+  if (committed.counter !== l.ownTop + 1) l.foreign = true;
+  l.ownTop = Math.max(l.ownTop, committed.counter);
+}
+
+/**
+ * Tell the ledger of a commit this process made to `spaceId`'s index that applied no row of a write (a status write that raised the counter):
+ * without it the counter looks raised by another process. Called where such a write commits.
+ */
+export function countedByThisProcess(spaceId: string, committed: { counter: number; buildId: string }): void {
+  noteOwnCommit(ledgerOf(spaceId), committed);
 }
 
 /** Enter `a` by its part and position, and by its position. */
@@ -200,17 +258,35 @@ function sweepPassed(l: SpaceLedger, oldest: number | undefined): void {
 function dropReleased(l: SpaceLedger): void {
   const oldest = oldestOpen();
   sweepPassed(l, oldest);
+  // No apply of this process moved `appliedPos` in the space since the last replace (`top` is 0): its follower never applies (RDF off, an index
+  // with no build yet or a stale one: `follow.ts` returns before any apply), so nothing will ever settle a write, and keeping them is a leak
+  // every barrier command of every space scans (S13h fix 9, review 9 F1). A released write is dropped and every verdict is the strict path
+  // until `appliedPos` passes what was stamped, the safe path the cap below takes too. (A status write of this process that raised the counter,
+  // `countedByThisProcess`, is no apply.)
+  const idle = l.top === 0;
   for (const w of l.writes) {
     if (w.released === null || (oldest !== undefined && w.released > oldest)) continue;
-    if (w.landed === null) { l.writes.delete(w); continue; }
+    if (w.landed === null) { removeWrite(l, w); continue; }
+    if (idle) { forgetUnsettled(l, w); continue; }
     // Settled for a command only when `appliedPos` passed it BEFORE that command started (`markSettled`).
-    if (w.settledAt !== null && (oldest === undefined || w.settledAt <= oldest)) l.writes.delete(w);
+    if (w.settledAt !== null && (oldest === undefined || w.settledAt <= oldest)) removeWrite(l, w);
   }
   if (l.writes.size <= WRITES_KEPT_MAX) return;
   for (const w of l.writes) {
     if (l.writes.size <= WRITES_KEPT_MAX) break;
-    if (w.released !== null && (oldest === undefined || w.released <= oldest)) { l.writes.delete(w); l.blocked = Math.max(l.blocked, l.highest); }
+    if (w.released !== null && (oldest === undefined || w.released <= oldest)) forgetUnsettled(l, w);
   }
+}
+
+/**
+ * Drop released write `w` that `appliedPos` has not settled: nothing is left to judge it by, so every verdict is the strict path until
+ * `appliedPos` passes what was stamped, and a later batch over its positions blocks again (`lossy`). The one place that forgets a write
+ * unjudged (the idle space and the cap), so neither can drop the second part.
+ */
+function forgetUnsettled(l: SpaceLedger, w: Write): void {
+  for (const [first, count] of w.ranges) l.lossy = Math.max(l.lossy, first + count - 1);
+  l.blocked = Math.max(l.blocked, l.highest);
+  removeWrite(l, w);
 }
 
 const HOOK: StampedHook = {
@@ -219,7 +295,11 @@ const HOOK: StampedHook = {
     const w: Write = { ranges: [], landed: null, released: null, settledAt: null };
     l.writes.add(w);
     return {
-      add(first, count, atSeq, ids) { w.ranges.push([first, count, atSeq, ids]); l.highest = Math.max(l.highest, first + count - 1); },
+      add(first, count, atSeq, ids) {
+        w.ranges.push([first, count, atSeq, ids]);
+        l.highest = Math.max(l.highest, first + count - 1);
+        for (let p = first; p < first + count; p++) { const at = l.byPos.get(p); if (at === undefined) l.byPos.set(p, [w]); else at.push(w); }
+      },
       landed() { if (w.landed === null) w.landed = ++step; },
       release() { if (w.released === null) { markSettled(l); w.released = ++step; dropReleased(l); } },
     };
@@ -244,6 +324,8 @@ onTripleIndexReplaced((spaceId) => {
   l.gone.clear();
   l.passed.length = 0;
   l.top = 0;
+  l.lossy = 0;
+  l.ownFirst = null; l.ownTop = null; l.ownBuild = null; l.foreign = false;
   for (const w of l.writes) w.settledAt = null;
   l.forgotten = Math.max(l.forgotten, l.highest);
 });
@@ -291,6 +373,9 @@ export function applyingPositions(spaceId: string, changes: ReadonlyArray<{ pos:
   let partless = -1;
   for (const c of changes) if (typeof c.part !== 'string') partless = Math.max(partless, c.pos);
   if (partless >= 0) stampedSoFarIsUnknown(spaceId, partless);
+  // A batch over positions of a write forgotten unjudged may leave its record missing with nothing to say so (`lossy`): nothing passes until
+  // `appliedPos` passes what is stamped now.
+  if (covers !== undefined && covers.after < l.lossy) l.blocked = Math.max(l.blocked, l.highest);
   const named = changes.filter(c => typeof c.part === 'string');
   const mine = [...named, ...noRowChanges(l, named, covers)].filter(c => c.pos > Math.max(l.forgotten, l.top));
   for (const { pos, part, id: record } of mine) {
@@ -316,7 +401,8 @@ export function applyingPositions(spaceId: string, changes: ReadonlyArray<{ pos:
         if (a.counter === null && !a.lost) dropApplied(l, a);
       }
       const counter = committed?.counter ?? null;
-      if (counter === null) return;
+      if (committed === null || counter === null) return;
+      noteOwnCommit(l, committed);
       // At or below `appliedPos` every row is applied (`follow.ts` R1): the ledger forgets those entries, and a position at or below it is held.
       if (appliedPos > l.top) {
         l.top = appliedPos;
@@ -411,6 +497,20 @@ const ownedBy = (w: Write, row: RowAbove): boolean =>
 /** What the command read: W, the build, and where `appliedPos` stood, all from one command. */
 interface Read { appliedPos: number; writes: number; buildId: string }
 
+/**
+ * Whether the index at W is one this ledger knows the history of (S13h fix 9, review 9 F3: a second process following the same space, which
+ * `follow.ts` allows by turns, applies rows this ledger is never told of, so a write of this process may be in the index in part where no
+ * entry says so). It is when W is a counter between this process's first and last commit of the build and no counter between them was
+ * raised by another writer ({@link noteOwnCommit}); a counter above the last own commit may be another process's (or an own commit not
+ * recorded yet), one below the first is a history this ledger has no part in. Otherwise the strict path decides. The one place that says it.
+ *
+ * `foreign` is for the life of the index: positions at or below `appliedPos` are taken as applied whole, and a batch of another process that
+ * found no row at one (a later write moved it) tells this ledger nothing, so no verdict is trusted again until the index is replaced.
+ */
+function ownCountersCover(l: SpaceLedger, read: Read): boolean {
+  return !l.foreign && l.ownTop !== null && l.ownFirst !== null && l.ownBuild === read.buildId && read.writes >= l.ownFirst && read.writes <= l.ownTop;
+}
+
 /** How a position of a write stands in the index at W: `by` is the apply that runs it. */
 type Hold = { kind: 'held' } | { kind: 'not' } | { kind: 'unknown' } | { kind: 'running'; by: number };
 const HELD: Hold = { kind: 'held' };
@@ -483,10 +583,10 @@ function passes(spaceId: string, since: number, rows: RowsAbove): boolean {
   if (l === undefined) return false;
   const read: Read = { appliedPos: rows.appliedPos, writes: rows.writes, buildId: rows.buildId };
   if (read.appliedPos < l.blocked) return false;
-  // The writes not acknowledged when the command started: held now, or released after it started.
-  const unacknowledged = [...l.writes].filter(w => w.released === null || w.released > since);
+  if (!ownCountersCover(l, read)) return false;
   for (const r of rows.rows) {
-    if (unacknowledged.some(w => ownedBy(w, r))) continue;
+    // A row of a write not acknowledged when the command started (held now, or released after it started).
+    if ((l.byPos.get(r.pos) ?? []).some(w => (w.released === null || w.released > since) && ownedBy(w, r))) continue;
     // Any other row passes only when this process applied that record at that position, at a counter at most W, of the build the state names now.
     const a = l.applied.get(appliedKey(r.part, r.pos));
     if (!(a !== undefined && !a.lost && a.counter !== null && a.counter <= read.writes && a.buildId === read.buildId && a.id === r.id)) return false;

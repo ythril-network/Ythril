@@ -27,10 +27,15 @@
  *  - **(2d)** (checker class 3, seed 25) W1 is acknowledged; W2, held, took every row of W1 before any follower run: the index holds nothing of
  *    W1, and the barrier reads W2's rows alone. An acknowledged write must not be missing from a passed answer.
  *  - **(2e)** (cost) one verdict over 20 000 positions of 2 000 held writes is decided in a few milliseconds: each position is looked up by key.
+ *  - **(2f)** (review 9, F4) a verdict over 64 rows owned by 2 000 held writes costs about what one row does (CPU time): each row is tied to
+ *    its write by position, not by a scan of every write.
+ *  - **(2g)** (review 9, F3) a second process applied one row of a write of this process: the ledger, told of its own applies only, must not pass.
+ *  - **(2h)** (review 9, F1) a space whose follower never applies keeps no released write.
  *  - **(3)** a fixed list of seeds, each a random sequence of 20 to 60 steps: no verdict "passed" while a write is in part. A failure prints
  *    the seed and the sequence shrunk by dropping steps while it still fails. `FUZZ_SEED=<n>` replays one seed with the model's state after
  *    each step.
  *  - **(3b)** the same seeds: no verdict "passed" while a write acknowledged when the command started is missing from the index.
+ *  - **(3c)** the same seeds: a space whose follower never applies (every fifth seed) keeps no released write once nothing is open.
  *  - **(4)** the seeds pass enough verdicts for (3) to mean something.
  *
  * Run: node --test testing/standalone/the-in-flight-ledger-passes-no-answer-that-shows-a-write-in-part-under-random-interleavings.test.js
@@ -123,6 +128,8 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
     const space = 'fuzz-cost';
     const writes = 2000;
     const per = 10;
+    // This process's follower applied a position of the space (a verdict passes only for a counter this process's own applies reached).
+    mods.ledger.applyingPositions(space, [{ pos: 4_999_000, id: 'primer', part: 'entities' }]).ended({ counter: 10, buildId: 'build-a' }, 4_999_999);
     for (let w = 0; w < writes; w++) {
       const hook = mods.stream.stamped.opened(space);
       const first = 5_000_000 + w * per;
@@ -140,6 +147,83 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
     console.log(`verdict over ${writes * per} positions of ${writes} held writes: ${passed ? 'passed' : 'refused'} in ${ms.toFixed(2)} ms`);
     assert.equal(passed, true, 'held writes with nothing applied are none of the index: the verdict passes');
     assert.ok(ms < 250, `the verdict over ${writes * per} positions took ${ms.toFixed(1)} ms: it must look each position up by key`);
+  });
+
+  it('(2f) a verdict over 64 rows above appliedPos costs no more than over one row, with 2 000 writes held (review 9, F4)', async () => {
+    // Each row is owned by a write of the ledger; deciding that by a scan of every held write for each row is rows times writes. The writes
+    // of one position each keep the rest of the verdict small, so the scan is what is timed. CPU time of this process, not the wall clock.
+    const space = 'fuzz-cost-rows';
+    const writes = 2000;
+    mods.ledger.applyingPositions(space, [{ pos: 4_999_000, id: 'primer', part: 'entities' }]).ended({ counter: 10, buildId: 'build-a' }, 4_999_999);
+    const rowOf = (w) => ({ part: 'entities', pos: 5_000_000 + w, id: `r${w}`, at: w + 1 });
+    for (let w = 0; w < writes; w++) mods.stream.stamped.opened(space).add(5_000_000 + w, 1, [w + 1], [`r${w}`]);
+    const verdict = async (rows) => (await mods.ledger.judgedAbove(space, async () => null, () => ({
+      appliedPos: 4_999_999, writes: 10, buildId: 'build-a', positions: rows.map(r => ({ part: r.part, pos: r.pos })), rows,
+    }))).passed;
+    // The last writes: the scan for each of their rows runs through nearly every held write.
+    const one = [rowOf(writes - 1)];
+    const many = Array.from({ length: 64 }, (_, k) => rowOf(writes - 64 + k));
+    // The least of five rounds of five verdicts: a garbage collection or a compile inside one round is not the verdict's cost.
+    const cpu = async (rows) => {
+      let least = Infinity;
+      for (let round = 0; round < 5; round++) {
+        let passed = true;
+        const started = process.cpuUsage();
+        for (let n = 0; n < 5; n++) passed = (await verdict(rows)) && passed;
+        const used = process.cpuUsage(started);
+        assert.equal(passed, true, 'the rows are of held writes nothing applied: the verdict passes');
+        least = Math.min(least, (used.user + used.system) / 1000 / 5);
+      }
+      return least;
+    };
+    const oneMs = await cpu(one);
+    const manyMs = await cpu(many);
+    mods.ledger.forgetInFlightLedger(space);
+    console.log(`verdict over ${writes} held writes, CPU time: ${oneMs.toFixed(3)} ms for 1 row, ${manyMs.toFixed(3)} ms for 64 rows`);
+    assert.ok(manyMs < 4 * oneMs + 1, `64 rows took ${manyMs.toFixed(3)} ms of CPU against ${oneMs.toFixed(3)} ms for one: each row scans the held writes`);
+  });
+
+  it('(2g) a write another process applied in part is not passed by a ledger that heard only its own applies (review 9, F3)', async () => {
+    // e0 (entities) and f1 (facts) are W1's. Process 2's run reads the entities before W1's row stands and the facts after it does, and applies
+    // f1: the index holds a part of W1. Process 1's ledger holds no entry for either position of it, and W1 is not acknowledged.
+    const steps = [
+      { k: 'stamp', w: 0, recs: [1], gap: 0 }, { k: 'commit', w: 0 }, { k: 'land', w: 0 }, { k: 'release', w: 0 },
+      { k: 'run', p: 1 }, { k: 'readPart', part: 'entities' }, { k: 'mark' }, { k: 'end', how: 'commit' },
+      { k: 'stamp', w: 1, recs: [0, 3], gap: 0 },
+      { k: 'run', p: 2 }, { k: 'readPart', part: 'entities' }, { k: 'commit', w: 1, part: 'facts' }, { k: 'readPart', part: 'facts' }, { k: 'mark' }, { k: 'end', how: 'commit' },
+      { k: 'commit', w: 1 }, { k: 'land', w: 1 },
+      { k: 'bStart' }, { k: 'bEnd' },
+    ];
+    const played = await play(mods, { seed: 0, batch: 4, twoProc: true, steps });
+    assert.equal(played.failure, null, `${played.failure?.reason}: ${played.failure?.detail}`);
+  });
+
+  it('(2h) a space whose follower never applies keeps no released write (review 9, F1)', async () => {
+    const steps = [
+      { k: 'stamp', w: 1, recs: [0], gap: 0 }, { k: 'commit', w: 1 }, { k: 'land', w: 1 }, { k: 'release', w: 1 },
+      { k: 'stamp', w: 2, recs: [3, 4], gap: 1 }, { k: 'commit', w: 2 }, { k: 'land', w: 2 }, { k: 'release', w: 2 },
+      { k: 'bStart' }, { k: 'bEnd' },
+    ];
+    const played = await play(mods, { seed: 0, batch: 4, mute: true, steps });
+    assert.equal(played.failure, null, `${played.failure?.reason}: ${played.failure?.detail}`);
+  });
+
+  it('(2i) a write acknowledged before any apply, whose record a later write took, is not passed over once a batch crossed it (seeds 6807 and 29985 of the first idle-space fix)', async () => {
+    // The follower of this process had applied nothing when W1 was acknowledged. Dropping W1 at once (a space that "never applies") lost what
+    // the batch that crossed its positions found: its record e0 or e1 was taken by W2, whose row is above appliedPos and is all the barrier reads.
+    const single = [
+      { k: 'stamp', w: 1, recs: [0, 1, 3], gap: 2, noIds: true }, { k: 'readPart', part: 'entities' }, { k: 'commit', w: 1 }, { k: 'land', w: 1 }, { k: 'release', w: 1 },
+      { k: 'stamp', w: 2, recs: [0, 4], gap: 0 }, { k: 'readPart', part: 'links' }, { k: 'commit', w: 2 },
+      { k: 'mark' }, { k: 'end', how: 'commit' }, { k: 'mark' }, { k: 'end', how: 'commit' }, { k: 'bStart' },
+    ];
+    const played = await play(mods, { seed: 29985, batch: 2, steps: single });
+    assert.equal(played.failure, null, `${played.failure?.reason}: ${played.failure?.detail}`);
+    const two = [
+      { k: 'stamp', w: 1, recs: [2, 4, 3, 1, 0], gap: 1 }, { k: 'commit', w: 1 }, { k: 'readPart', part: 'links' }, { k: 'land', w: 1 }, { k: 'release', w: 1 },
+      { k: 'stamp', w: 2, recs: [2, 1], gap: 2 }, { k: 'mark' }, { k: 'commit', w: 2 }, { k: 'end', how: 'commit' }, { k: 'mark', extra: 4 }, { k: 'end', how: 'commit' }, { k: 'bStart' },
+    ];
+    const again = await play(mods, { seed: 6807, batch: 2, steps: two });
+    assert.equal(again.failure, null, `${again.failure?.reason}: ${again.failure?.detail}`);
   });
 
   /**
@@ -178,6 +262,8 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
   it('(3) no verdict passed shows a write in part', () => hunt(REASONS.part));
 
   it('(3b) no verdict passed lacks a write acknowledged when the command started', () => hunt(REASONS.missing));
+
+  it('(3c) a space whose follower never applies keeps no released write', () => hunt(REASONS.leak));
 
   it('(4) the seeds pass enough verdicts to mean something', async () => {
     let barriers = 0;
