@@ -177,6 +177,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **RDF:** a SPARQL or Linked Data answer holds every write acknowledged before the query began, and a write request (one save, one bulk write, one import page) is in it whole or not at all. The database must be a replica set with an oplog window ([Hosting](docs/integration-guide/02-hosting.md)).
+- **RDF:** while another database on the same MongoDB takes writes at a high rate, SPARQL queries keep reading the stored index instead of falling back to the records (`index:lagging`), and a query's answer is the same either way.
 - **Metrics:** `ythril_rdf_index_markers_total{outcome}` counts writes of a space given up on (`abandoned`) or removed while their request still ran (`swept-live`, which refuses that request's next write with a retryable 503); `ythril_rdf_index_stream_restarts_total` counts change feed reopenings.
 - **Metrics:** the sync tombstone metrics are declared in a module of their own, and the help text of `ythril_embedding_queue_depth` says it counts embedding calls in flight, not a backlog of jobs; no name, label or value changes.
 - **Graph:** "View in graph" from a table opens that record picked at depth 2. Escape, the panel's close or Whole cloud clears a pick, as a click on empty space does; below 700 px the record is a bottom sheet and the controls fold behind View controls.

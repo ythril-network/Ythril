@@ -87,6 +87,9 @@ const KIND_OF_SUFFIX: ReadonlyMap<string, RdfRecordKind> = new Map(RDF_KIND_COLL
 /** A space's record collection, by name: `<space>_<suffix>` (a space id holds no `_`). */
 const RECORD_COLLECTION = new RegExp(`^[^_]+_(${[...KIND_OF_SUFFIX.keys()].map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`);
 
+/** Every collection the commit stream reads: a record collection, a space's state row (its open-write markers), and the tick's. */
+const STREAM_COLLECTIONS = new RegExp(`^(?:${RECORD_COLLECTION.source.slice(1, -1)}|${MARKER_COLLECTION.source.slice(1, -1)}|${TICK_COLLECTION})$`);
+
 /** The space and record key (`<kind>:<id>`) an event's collection and document key name, or `null` for a collection of no record. */
 function recordOf(collection: string, id: unknown): { spaceId: string; key: string } | null {
   const parsed = parseSpaceCollection(collection);
@@ -163,11 +166,11 @@ export class CommitStream {
   private async loop(): Promise<void> {
     try {
       this.stream = getDb().watch([
+        // ONE branch for every collection the stream reads (the records', the tick, and the space's state row where an open-write marker ends, `take` tells
+        // them apart), then the drops: with the tick and the marker as branches of their own (a literal `ns.coll`, and a `documentKey._id` regex) a stream
+        // beside another database's 100 000 oplog entries a second never advanced its position, and no read was certified (Q-961 rule 3, probe in the commit).
         { $match: { $or: [
-          { operationType: { $in: ['insert', 'update', 'replace', 'delete'] }, 'ns.coll': { $regex: RECORD_COLLECTION.source } },
-          // The tick, and the end of an open-write marker (`open-writes.ts`: the one update a marker gets): the follower cut back by it runs again.
-          { operationType: { $in: ['insert', 'update', 'replace'] }, 'ns.coll': TICK_COLLECTION },
-          { operationType: 'update', 'ns.coll': { $regex: MARKER_COLLECTION.source }, 'documentKey._id': { $regex: `^${OPEN_WRITE_PREFIX}` } },
+          { operationType: { $in: ['insert', 'update', 'replace', 'delete'] }, 'ns.coll': { $regex: STREAM_COLLECTIONS.source } },
           { operationType: { $in: ['drop', 'rename', 'dropDatabase', 'invalidate'] } },
         ] } },
         { $project: { operationType: 1, ns: 1, to: 1, documentKey: 1, clusterTime: 1 } },
@@ -346,10 +349,9 @@ export async function replayChanges(spaceId: string, after: bigint, upTo: bigint
   try {
     // The tick is read too: `upTo` may be the time of a tick the process's stream delivered ({@link CommitStream.certified}), and a replay that stood one tick
     // below it would wait for an oplog entry after it (an idle store writes one every ten seconds).
-    stream = getDb().watch([{ $match: { $or: [
-      { 'ns.coll': { $in: collections }, operationType: { $in: ['insert', 'update', 'replace', 'delete', 'drop', 'rename'] } },
-      { 'ns.coll': TICK_COLLECTION, operationType: { $in: ['insert', 'update', 'replace'] } },
-    ] } },
+    // One branch, as the process's stream has (`loop`): the tick's own branch left a stream beside another database's traffic without a position. The tick's
+    // drop or rename is told from a record collection's below.
+    stream = getDb().watch([{ $match: { 'ns.coll': { $in: [...collections, TICK_COLLECTION] }, operationType: { $in: ['insert', 'update', 'replace', 'delete', 'drop', 'rename'] } } },
     { $project: { operationType: 1, ns: 1, documentKey: 1, clusterTime: 1 } }], { startAtOperationTime: timestampOf(after + 1n), maxAwaitTimeMS: AWAIT_MS });
     const until = Date.now() + replayBudget.ms;
     let ticked = 0n;
@@ -358,8 +360,8 @@ export async function replayChanges(spaceId: string, after: bigint, upTo: bigint
       if (ev !== null) {
         const time = ev.clusterTime instanceof Timestamp ? timeOf(ev.clusterTime) : 0n;
         if (time > upTo) break;
-        if (ev.operationType === 'drop' || ev.operationType === 'rename') return 'replaced';
         const coll = 'ns' in ev ? (ev.ns as { coll?: string }).coll : undefined;
+        if ((ev.operationType === 'drop' || ev.operationType === 'rename') && coll !== TICK_COLLECTION) return 'replaced';
         if (coll === TICK_COLLECTION) ticked = time > ticked ? time : ticked;
         const record = coll !== undefined && coll !== TICK_COLLECTION && 'documentKey' in ev ? recordOf(coll, (ev.documentKey as { _id?: unknown })._id) : null;
         if (record !== null && time > after) keys.add(record.key);
