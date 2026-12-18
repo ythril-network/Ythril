@@ -692,6 +692,25 @@ describe('the data model bench id pass follows the painter (Q-1118, drive 3, D3-
     assert.ok(r.ring.length > 0 && r.ring.every((c) => c === ground), 'a lit line beside the ring was read as its surroundings');
   });
 
+  /**
+   * Q-1120 drive 6: the lit row's line pixel is the lit line as drawn, its colour over its casing (lit-line-contrast.spec.ts: "the line is composited
+   * as the painter draws it: its colour at the lit opacity over its casing ... the ring is the face past the line's half width and its casing").
+   * Drive 5 held Gate-10|Phase-9 at 2.33:1 on the pixel 25,36,48: a count plate drawn over the lit lines (no id pass draws the plates, so its pixels
+   * were the line's), and on Phase-9|Question-2 the casing pixel 16,20,26 stood in for the line at 3.19:1 where the line itself read 2.50:1.
+   */
+  it('Q-1120 drive 6: the pixels read for a line leave out a lit line\'s casing and a count plate drawn over the line', () => {
+    const { dm } = recorderOnFakeGl();
+    const W = 24, H = 24, A = grid(W, H), Lo = grid(W, H), LC = grid(W, H), lit = [111, 176, 233], casing = [16, 20, 26], plate = [25, 36, 48], face = [106, 102, 81];
+    const CORE = (5 << 20) | 8, CASE = (5 << 20) | 3, PLATE = (6 << 20) | 1;
+    for (const g of [A, Lo, LC]) { g.put(0, 9, W - 1, 13, CASE); g.put(0, 10, W - 1, 12, CORE); }
+    LC.put(12, 9, 14, 13, PLATE);
+    const at = (dx, dy) => { const x = 12 + dx, y = 11 + dy; return x >= 12 && x <= 14 && y >= 9 && y <= 13 ? plate : y >= 10 && y <= 12 ? lit : y === 9 || y === 13 ? casing : face; };
+    const r = dm.colourRing({ A: A.a, Lo: Lo.a, LC: LC.a, cased: new Set([CASE]), W }, 12, 11, 4, at);
+    assert.ok(!r.covered.some((c) => c === plate), 'a pixel of a count plate drawn over the line was read as the line');
+    assert.ok(!r.covered.some((c) => c === casing), 'a pixel of the line\'s casing was read as the line');
+    assert.deepEqual(px.fullCoverPixel(r.covered, r.ring), lit, 'the line read is not the lit line as drawn');
+  });
+
   it('D3-4: a failing colour row names its worst line and the two colours it compared, so the next drive reads the cause', () => {
     assert.equal(typeof px.worstLit, 'function', 'the pixel rules export no worstLit');
     assert.equal(px.worstLit([]), null);
@@ -784,6 +803,25 @@ describe('the data model bench reads the canvas focus band and the text on the f
     // the face edge at x 100.6 puts the pixel boundaries 0.4 px past each strip's start: the pixel read at 5.5 spans 5.4 to 6.4 out, 0.6 casing and 0.4 ring
     const trigger = drawnSide(LIGHT_GROUND, 0.1);
     assert.ok(px.contrastRatio(ACCENT, trigger.caseIn[2]) < px.FOCUS_CASING_CONTRAST / 2, 'the trigger is not a casing pixel that is a blend of casing and ring, under half the 9:1 it needs');
+  });
+
+  /**
+   * Q-1120 drive 6: under the focused box's bottom side lay another box's face with text, so the colour beyond the outer casing changed from the
+   * pixel beside the strip (130,138,146) to the one read after it (104,111,117). The strip's colour was solved against that far pixel and came out
+   * light, 7.45:1 against the ring, where the casing the pixels show (about 39,47,48 on both sides of the ring) is 12:1. The pure colour beyond a
+   * casing strip is the pixel beside it.
+   */
+  it('Q-1120 drive 6: a ring on its casing holds by technique C40 when the face beyond the casing changes colour a pixel past it, at every grid phase', () => {
+    const drive6Bottom = { ring: [[206, 255, 128], [123, 152, 87]], ground: null, caseIn: [[106, 113, 122], [72, 79, 86], [112, 138, 82], [206, 255, 128]], caseOut: [[123, 152, 87], [84, 91, 98], [130, 138, 146], [104, 111, 117]] };
+    const r6 = px.focusSideRead(drive6Bottom);
+    assert.ok(r6.casing >= px.FOCUS_CASING_CONTRAST && r6.by === 'casing', `drive 6's bottom side read ${r6.casing}:1 against its casing`);
+    const at = px.FOCUS_RING_AT, ringEnd = at + px.FOCUS_RING_PX, c = px.FOCUS_CASE_PX, near = [141, 150, 159], far = [60, 66, 72];
+    const profile = [[-1e3, at - c, near], [at - c, at, casingOver(near)], [at, ringEnd, ACCENT], [ringEnd, ringEnd + c, casingOver(near)], [ringEnd + c, ringEnd + c + 2, near], [ringEnd + c + 2, 1e3, far]];
+    for (let tenth = 0; tenth < 10; tenth++) {
+      const delta = tenth / 10, read = (s) => [0, 1, 2].map((k) => Math.round(profile.reduce((sum, [from, to, col]) => sum + Math.max(0, Math.min(s - delta + 1, to) - Math.max(s - delta, from)) * col[k], 0)));
+      const p = px.focusProbes(), r = px.focusSideRead({ ring: p.ring.map(read), ground: null, caseIn: p.caseIn.map(read), caseOut: p.caseOut.map(read) });
+      assert.equal(r.by, 'casing', `a sound ring failed with the face beyond its casing changing a pixel out, grid phase ${delta}: casing ${r.casing}`);
+    }
   });
 
   it('a ring over the ground with no casing between fails at every grid phase, at the 1.56:1 it has against the ground', () => {
