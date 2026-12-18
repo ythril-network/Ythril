@@ -46,9 +46,11 @@
  *      node --test testing/standalone/the-star-path-never-changes-an-answer-through-the-door-db.test.js
  */
 import { describe, it } from 'node:test';
-import { skip, openDoorSpace, defineCases } from './_star-door.mjs';
+import { skip, openDoorSpace, defineCases, cases } from './_star-door.mjs';
 
 describe('the star path never changes an answer through the door', { skip }, () => {
   openDoorSpace('q961-door-base');
-  defineCases(it);
+  defineCases();
+  // Declared here, not in the helper: node records a test under the file that calls `it`, and CI's gate that every test file ran reads that.
+  for (const [name, fn] of cases) it(name, fn);
 });

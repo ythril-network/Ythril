@@ -188,11 +188,12 @@ async function statementsOf() {
 }
 
 /**
- * Define the cases: `register(name, fn)` is called for each (a file that runs them as tests passes `it`; a file that only runs them again
- * after its writes passes nothing), and each is kept in `cases`.
+ * Define the cases: each is kept in `cases` as `[name, fn]`. A file that runs them as tests declares each itself with `it`, since node
+ * records a test under the file that calls `it` (`a-test-is-declared-where-it-runs`); a file that only runs them again after its writes
+ * reads them through `rerunCases`.
  */
-export function defineCases(register = () => {}) {
-  const kase = (name, fn) => { cases.push([name, fn]); register(name, fn); };
+export function defineCases() {
+  const kase = (name, fn) => { cases.push([name, fn]); };
   for (const name of TEMPLATES) {
     kase(`${name}: ${DRAWS} seeded draws answer alike with the star path on and off`, async () => {
       const t = bsbmTemplates(sp.iri)[name];
