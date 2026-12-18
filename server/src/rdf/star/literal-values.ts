@@ -47,6 +47,12 @@ export const COLUMN_DATATYPES: readonly string[] = Object.freeze([...NUMERIC_GRA
 /** A literal's sort value: a number, or an instant with whether its text carries a zone. */
 export type LiteralValue = { kind: 'numeric'; value: number } | { kind: 'temporal'; value: number; zoned: boolean };
 
+/**
+ * A numeric or temporal literal of the dictionary, with its datatype: what a filter over it reads without the dictionary. Spelled here, not
+ * in `snapshot.ts` (which re-exports it), so the dictionary tail (`view-dictionary.ts`) names it without importing the snapshot (S13h3).
+ */
+export type ColumnLiteral = LiteralValue & { datatype: string };
+
 /** The sort value of the literal `value`^^`datatype`, or `null` when it has none (another datatype, or a form outside the grammar). */
 export function literalValueOf(value: string, datatype: string): LiteralValue | null {
   const grammar = NUMERIC_GRAMMAR.get(datatype);

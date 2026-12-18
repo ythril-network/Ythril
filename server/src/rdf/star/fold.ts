@@ -20,12 +20,17 @@
  *   again on its first ORDER BY (a new snapshot has no rank column yet, `rank.ts`).
  * - **The numbers new subjects had.** A subject the overlay numbered past the snapshot's keeps its number, so the ids of a view taken
  *   before the swap stay valid; a subject whose statements all went keeps its number too (it states nothing).
+ * - **The dictionary carried, compacted past an eighth (S13h3, design s13h §3 a).** The new snapshot's dictionary is the old base with
+ *   the tail up to H (`view-dictionary.ts`), shared, not rebuilt: a fold's dictionary work is its new terms' literals alone. Once the tail
+ *   holds more than one {@link COMPACT_TAIL_SHARE}th of the base's terms ({@link compactionDue}), the fold builds a new base from every term
+ *   and the next overlay starts a new tail. A load builds a whole dictionary.
  * - **In slices.** Each step that loops over rows yields every few milliseconds (`snapshot.ts` `Slicer`), so reads go on during a fold.
  * - **Swapped by one assignment, or abandoned.** When the overlay closed (a gap, its bound) or more applies were heard than an overlay
  *   holds while the fold ran, the fold is abandoned ({@link FoldAbandoned}) and the next read starts the reload as before. Else the cache's
  *   swap installs the new snapshot and its overlay synchronously, so no apply falls between the window and the new overlay.
  */
 import { DictionaryBuilder, type TermDictionary } from './dictionary.js';
+import type { ViewDictionary } from './view-dictionary.js';
 import { LAYER, type StatementLayer } from './layer.js';
 import { LoadWindow } from './load-window.js';
 import type { StarOverlay } from './overlay.js';
@@ -40,6 +45,8 @@ export const FOLD_MIN_STATEMENTS = 8_192;
 export const FOLD_BASE_SHARE = 16;
 /** ...once it holds at least this many changed statements: a small space does not fold at every few writes. */
 export const FOLD_FLOOR_STATEMENTS = 1_024;
+/** S13h3: the share of the base dictionary's terms past which a fold compacts the carried tail into a new base (one eighth, design s13h §3 a). */
+export const COMPACT_TAIL_SHARE = 8;
 /** The bytes a subject index entry takes (`Int32Array` by term id, `Uint32Array` by number). */
 const SUBJECT_INDEX_BYTES = 4;
 
@@ -62,6 +69,15 @@ export interface FoldRun {
   swap(snapshot: StarSnapshot): void;
   /** For the specs: awaited before each step, so a read or a write can land during the fold. */
   betweenSteps?: (step: FoldStep) => Promise<void>;
+}
+
+/**
+ * S13h3: whether a fold compacts the dictionary tail it carries (`tailTerms` past a base of `baseTerms` ids) into a new base: once the tail
+ * holds more than one {@link COMPACT_TAIL_SHARE}th of the base's terms. Asked by {@link foldSnapshot} alone, so no caller can carry a tail
+ * past its bound; a load always builds a whole dictionary.
+ */
+export function compactionDue(tailTerms: number, baseTerms: number): boolean {
+  return tailTerms * COMPACT_TAIL_SHARE > baseTerms;
 }
 
 /** Whether `overlay` is to be folded now (the module docblock gives the rule). */
@@ -118,17 +134,24 @@ export async function foldSnapshot(overlay: StarOverlay, run: FoldRun): Promise<
 
     await run.betweenSteps?.('dictionary');
     abandoned();
-    let dictionary: TermDictionary = base.dictionary;
+    // S13h3: the tail at the head is carried as it is; only past its bound is it compacted into a new base, from every term.
+    let dictionary: TermDictionary | ViewDictionary = base.dictionary;
     let literals = parts.literals;
-    if (input.terms.length > 0) {
+    const carried = input.dictionary;
+    if (carried.n > 0 && compactionDue(carried.n, carried.tail.base.size)) {
       const builder = new DictionaryBuilder();
-      for (let id = 0; id < base.dictionary.size; id++) {
-        const key = base.dictionary.keyOf(id);
+      const whole = carried.tail.base;
+      for (let id = 0; id < whole.size; id++) {
+        const key = whole.keyOf(id);
         if (key !== null) builder.add(id, key);
         if (slicer.due()) await slicer.pause();
       }
-      for (const t of input.terms) builder.add(t.id, t.key);
+      for (const t of carried.tail.termsBetween(0, carried.n)) builder.add(t.id, t.key);
       dictionary = await builder.doneYielding(() => slicer.pause());
+    } else if (carried.n > 0) {
+      dictionary = carried;
+    }
+    if (input.terms.length > 0) {
       literals = literals.extended(input.terms.filter(t => t.literal !== null).map(t => [t.id, t.literal!] as [number, ColumnLiteral]), dictionary.size);
       await slicer.pause();
     }

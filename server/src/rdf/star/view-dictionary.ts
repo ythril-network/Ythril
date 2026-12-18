@@ -21,6 +21,10 @@
  *   over it would read no number and drop it.
  * - **Pinned.** A dictionary at W reads the tail's first entries up to W alone; later entries never reach it. The tail only grows: the
  *   overlay replaces it when it closes, never truncates it, so a dictionary already handed out stays whole.
+ * - **Carried across folds (S13h3, design s13h §3 a).** A fold hands its snapshot the tail at its head ({@link DictionaryTail.at}) instead
+ *   of building a dictionary from every term; the overlay over that snapshot goes on adding to the same tail. It replays the applies the
+ *   fold heard, which the overlay folded already added: a row the tail holds at its own id is skipped, as a row the base holds is. Only a
+ *   compaction (`fold.ts`) or a load starts a new base and a new tail.
  *
  * ## What it prevents
  *
@@ -33,8 +37,7 @@ import type { TermRow } from '../triple-index/terms.js';
 import { termOfKey } from '../triple-index/read.js';
 import { toRdfJsTerm } from '../rdf-js-terms.js';
 import { TERM_NONE, TERM_IRI, TERM_LITERAL, TERM_TRIPLE, literalParts, type TermDictionary, type TermNames, type KeySpan } from './dictionary.js';
-import { COLUMN_DATATYPES, literalValueOf } from './literal-values.js';
-import type { ColumnLiteral } from './snapshot.js';
+import { COLUMN_DATATYPES, literalValueOf, type ColumnLiteral } from './literal-values.js';
 
 const XSD_STRING = 'http://www.w3.org/2001/XMLSchema#string';
 const RDF_LANG_STRING = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString';
@@ -56,6 +59,8 @@ interface TailTerm {
   /** The id of the term's other stored form held before it arrived (the base's or an earlier tail term's), or -1. */
   twin: number;
   writes: number;
+  /** The key bytes the tail counted before this term ({@link DictionaryTail.bytesBetween}). */
+  keyBytesBefore: number;
 }
 
 /** The literal key of `value` with `datatype` and `language`, as `termKey` writes one. */
@@ -81,12 +86,19 @@ export class DictionaryTail {
   get length(): number { return this.terms.length; }
 
   /** S13d: the bytes the tail holds, estimated (each key twice, as a string and its bytes, and a record and two map entries). */
-  get bytes(): number { return this.keyBytes + this.terms.length * TAIL_BYTES_PER_TERM; }
+  get bytes(): number { return this.bytesBetween(0, this.terms.length); }
   private keyBytes = 0;
 
-  /** S13d: the first `n` terms' ids, keys and values, in id order: what a fold adds to the dictionary it builds (`fold.ts`). */
-  termsUpTo(n: number): Array<{ id: number; key: string; literal: ColumnLiteral | null }> {
-    return this.terms.slice(0, n).map(t => ({ id: t.id, key: t.key, literal: t.literal }));
+  /** S13h3: the bytes of the terms from index `a` to `b` (a snapshot counts its carried part, an overlay the part past it). */
+  bytesBetween(a: number, b: number): number {
+    if (b <= a) return 0;
+    const end = b < this.terms.length ? this.terms[b]!.keyBytesBefore : this.keyBytes;
+    return end - this.terms[a]!.keyBytesBefore + (b - a) * TAIL_BYTES_PER_TERM;
+  }
+
+  /** S13d: the terms from index `a` to `b`, ids, keys and values, in id order: what a fold adds to its dictionary or literal table (`fold.ts`). */
+  termsBetween(a: number, b: number): Array<{ id: number; key: string; literal: ColumnLiteral | null }> {
+    return this.terms.slice(a, b).map(t => ({ id: t.id, key: t.key, literal: t.literal }));
   }
 
   /** Take the term rows one apply at counter `writes` inserted, in order; false when one breaks a rule (the overlay closes). */
@@ -94,6 +106,9 @@ export class DictionaryTail {
     for (const row of rows) {
       const last = this.terms[this.terms.length - 1];
       const key = row.v ?? row.k;
+      // S13h3: a row the carried tail already holds at its own id was added by the overlay a fold took it from.
+      const held = this.byKey.get(key);
+      if (held !== undefined && this.terms[held]!.id === row._id) continue;
       if (!(Number.isSafeInteger(row._id) && row._id > (last?.id ?? this.base.size - 1))) return false;
       if (this.base.idOf(key) >= 0 || this.byKey.has(key)) return false;
       const first = key[0];
@@ -117,8 +132,9 @@ export class DictionaryTail {
       }
       const at = this.terms.length;
       const bytes = Buffer.from(key, 'utf8');
+      const keyBytesBefore = this.keyBytes;
       this.keyBytes += key.length * UTF16_BYTES + bytes.length;
-      this.terms.push({ id: row._id, key, bytes, kind, language, datatype, literal, twin, writes });
+      this.terms.push({ id: row._id, key, bytes, kind, language, datatype, literal, twin, writes, keyBytesBefore });
       this.byKey.set(key, at);
       if (twin >= 0 && !this.laterTwin.has(twin)) this.laterTwin.set(twin, at);
     }
@@ -220,11 +236,15 @@ export class NewSubjects {
 
 /** The dictionary of a view at one counter: the base's for an id it holds, the tail's first `n` terms past it. */
 export class ViewDictionary implements TermNames {
-  constructor(private readonly tail: DictionaryTail, private readonly n: number) {}
+  /** `n`: how many of the tail's terms it reads (S13h3: a folded snapshot's carried tail terms, `tailTerms`). */
+  constructor(readonly tail: DictionaryTail, readonly n: number) {}
 
   private get base(): TermDictionary { return this.tail.base; }
 
   get size(): number { return this.tail.sizeAt(this.n); }
+
+  /** S13h3: the bytes of the base and of the tail's first `n` terms (a folded snapshot counts them). */
+  get memoryBytes(): number { return this.base.memoryBytes + this.tail.bytesBetween(0, this.n); }
 
   keyOf(id: number): string | null { return id < this.base.size ? this.base.keyOf(id) : this.tail.termAt(id, this.n)?.key ?? null; }
 
