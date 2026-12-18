@@ -14,8 +14,12 @@ import { ease } from '../../../../core/graph-cloud/camera';
 export const LIT_LINE_TOKEN = '--graph-edge-lit';
 /** A hovered line: its rest width times this (round 3). */
 export const HOVER_WIDTH = 1.4;
-/** A line joined to the hovered box (round 5): this times rest width, never under the floor, at least this opacity, over a dark casing. */
-export const LIT_WIDTH = 1.25, LIT_MIN_PX = 1.6, LIT_MIN_OPACITY = 0.9, LIT_CASE_PX = 2, LIT_CASE_OPACITY = 0.85;
+/**
+ * A line joined to the hovered box (round 5): this times rest width, never under the floor, at least this opacity, over a dark casing. The core is
+ * drawn at full strength: at 0.9 it read 2.98:1 against a bluish face beside a hovered hub, and the owner chose full strength over a lighter blue
+ * (Q-1120, 2026-12-18).
+ */
+export const LIT_WIDTH = 1.25, LIT_MIN_PX = 1.6, LIT_MIN_OPACITY = 1, LIT_CASE_PX = 2, LIT_CASE_OPACITY = 0.85;
 /** Box hover (round 6): the hovered box's band and its joined boxes' band, CSS px; the rest fade to this share of their opacity over the time. */
 export const MARK_SELF_PX = 2, MARK_JOINED_PX = 1, HOVER_FADE = 0.82, HOVER_FADE_MS = 150;
 /** The pulse of the picked box's lines until the first routed result is drawn (round 7): period, depth, ease back (over PULSE_OUT_MS, as an ease-out of this power). */
@@ -49,7 +53,7 @@ export interface BoxLook { opacity: number; border: number }
  * The look of a line in `state` at rest width `restPx` and opacity `opacity`, the pulse at `pulse` (1 when none): written into `out`.
  * A hovered line: the lit colour, 1.4x, and never narrower than it is drawn unhovered (a line of the selection is 1 px wider there, so a thin one is
  * drawn at rest plus that pad when it is hovered: the screen pick measures the drawn width, and hovering must not leave the pointer off the line).
- * A line joined to the hovered box: the lit colour, 1.25x and at least 1.6 px, at least 0.9 opaque, not pulsing. A line of the selection: the accent,
+ * A line joined to the hovered box: the lit colour, 1.25x and at least 1.6 px, fully opaque, not pulsing. A line of the selection: the accent,
  * 1 px wider. A line of the picked box pulses.
  */
 export function lineLook(state: number, restPx: number, opacity: number, pulse: number, out: LineLook): LineLook {
