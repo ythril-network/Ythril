@@ -7,7 +7,10 @@
     "",
     "Verified 2026-11-25: the archive was downloaded twice (sourceforge redirect and the direct mirror URL) and",
     "both copies hash alike; the temurin and oxigraph digests were read from `docker image inspect` after a",
-    "pull of the tag named in `tag`; oxigraph 0.5.13 prints `oxigraph 0.5.13`."
+    "pull of the tag named in `tag`; oxigraph 0.5.13 prints `oxigraph 0.5.13`.",
+    "",
+    "Verified 2026-11-27: the LUBM generator (UBA 1.7) and its 14 SPARQL queries were fetched from",
+    "http://swat.cse.lehigh.edu/projects/lubm/ and hashed (lubm.mjs, Q-961)."
   ],
   "datasets": {
     "bsbmtools": {
@@ -16,6 +19,20 @@
       "bytes": 2492911,
       "cachePath": "dl/bsbmtools-v0.2.zip",
       "licence": "Apache-2.0 per the project page https://sourceforge.net/projects/bsbmtools/ (the archive carries no licence file)"
+    },
+    "lubm-uba": {
+      "url": "http://swat.cse.lehigh.edu/projects/lubm/uba1.7.zip",
+      "sha256": "3d44f468e36b7f3cd532f0f5693a019d020877846397b1fa657367cbd53f380a",
+      "bytes": 35075,
+      "cachePath": "dl/uba1.7.zip",
+      "licence": "GPL-2.0-or-later per the header of every source file in the archive (Copyright (C) 2004 Yuanbo Guo, Lehigh University); run only to make data, never vendored; the archive ships its compiled classes, so nothing is compiled"
+    },
+    "lubm-queries": {
+      "url": "http://swat.cse.lehigh.edu/projects/lubm/queries-sparql.txt",
+      "sha256": "c34fd26ecb6fb9f0a2f185d73b72505ef0abf25705d831e6eed3c896557cd104",
+      "bytes": 7195,
+      "cachePath": "dl/lubm-queries-sparql.txt",
+      "licence": "none stated on the project page or in the file; read at run time from the pinned download, never copied into the repository"
     }
   },
   "images": {
