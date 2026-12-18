@@ -33,7 +33,7 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openStarSpace } from './_star-evaluator.mjs';
 import { entityDoc, followUntilReady } from './_triple-index-read.mjs';
-import { setStarPath, setSparql, untilSnapshotCurrent, answered, rowsOf, landHeld, rawCollection, recordStatements } from './_star-path.mjs';
+import { setStarPath, setSparql, untilSnapshotCurrent, answeredByStar, answered, rowsOf, landHeld, rawCollection, recordStatements } from './_star-path.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-s13h6-part';
@@ -87,7 +87,7 @@ async function seen(door, newTag, text, X, Y) {
   setStarPath(sp.d, door);
   const x = await answered(sp.d, sp.readKey, S, `SELECT ?s WHERE { ?s <${sp.iri.textual1}> "${newTag}" }`);
   const y = await answered(sp.d, sp.readKey, S, `SELECT ?s WHERE { ?s <${textIri}> "${text}" }`);
-  return { x: idsOf(x).includes(X), y: idsOf(y).includes(Y), timing: `${x.headers['server-timing']}; ${y.headers['server-timing']}` };
+  return { x: idsOf(x).includes(X), y: idsOf(y).includes(Y), star: answeredByStar(x) && answeredByStar(y), timing: `${x.headers['server-timing']}; ${y.headers['server-timing']}` };
 }
 
 /**
@@ -121,12 +121,18 @@ async function scenario({ tag, w3Fact }) {
     }
     hold.open();
     await followUntilReady(sp.d, S);
+    // The loop above left the star path off (`seen` sets the door it asks): with it off no query loads a snapshot, and no wait for one can end (this case
+    // once dropped that wait for it; its probe, 12 asks after the released follower, counted no fallback and no load). Switch it on, and the snapshot loads.
+    setStarPath(sp.d, 'on');
+    await current();
     const stated = JSON.stringify(await recordStatements(sp.d, S, 'entity', X));
     assert.ok(stated.includes(newTag), `the index holds X as W2 wrote it once the follower applied: ${stated}`);
     assert.ok(await sp.d.col(`${S}_rdf_records`).findOne({ _id: `fact:${Y}` }), 'the index holds Y of W2 once the follower applied');
     for (const door of ['on', 'off']) {
       const after = await seen(door, newTag, text, X, Y);
       assert.deepEqual([after.x, after.y], [true, true], `star path ${door}, follower applied: the answer holds X as W2 wrote it and Y (${after.timing})`);
+      // The released follower leaves a snapshot the star path loads and answers from, with both rows (the wait above is for that snapshot).
+      if (door === 'on') assert.equal(after.star, true, `the star path answers once the follower applied and its snapshot is current (${after.timing})`);
     }
   } finally {
     setStarPath(sp.d, 'on');

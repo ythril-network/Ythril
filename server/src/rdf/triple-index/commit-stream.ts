@@ -9,8 +9,10 @@
  *    {@link CommitFeed}; {@link replayChanges} reads them again from the store's history when the feed does not reach back to `A`).
  *  - "Has the stream read past the read time `T_q`?" ({@link CommitStream.untilCertified}): a barrier read in an explicit session gives `T_q` (its
  *    `operationTime`, at or after the commit time of every write acknowledged before it: the probe spec's case 2). The stream certifies `T_q` once its
- *    resume position stands past it; an idle store is made to move past it by a tick write into the space's own `rdf_state` (a collection the stream does
- *    not watch, so the tick moves the position and wakes nothing: probe case 3).
+ *    resume position stands past it, or it delivered a tick at or after it. An idle store is made to move past it by a tick write ({@link TICK_COLLECTION}:
+ *    one instance-wide collection, which the stream delivers: the tick is one oplog entry of its own, so the stream has handed over every event before and at
+ *    it, and a read time that stands at the tick is certified without a second one). A tick is no write of any space's collection, so what the star path
+ *    holds between two queries is kept, and a read-only run on an idle store waits for the stream once, not per query (S15 fix round, F5 and F6).
  *  - "Which spaces have commits the follower has not applied?" The stream wakes the follower (`follow.ts`) for every space whose events it read.
  *
  * ## How
@@ -29,10 +31,15 @@
  *  - **A transaction shown in part.** The feed's certified time is one tick below the stream's position, so no batch ends inside a commit time
  *    (`commit-feed.ts`).
  *  - **A barrier held by a quiet store.** A wait for a time the stream has not passed writes one tick after {@link TICK_AFTER_MS}, shared by every waiter.
+ *  - **A feed that grows for a space nothing applies to.** An event of a space with no index to follow (RDF off, a space the configuration no longer has) is
+ *    not kept: the feed learns that it lost track up to its time (`commit-feed.ts` `forgetUpTo`).
+ *  - **A stream that outlives the client.** `stopCommitStream` is called by the shutdown before the database closes (`shutdown.ts`), and no later call opens another.
  */
 import { Timestamp, type ChangeStream, type ChangeStreamDocument, type MongoClient } from 'mongodb';
 import { getDb, getMongo, isCurrentClient, col, asFilter, asUpdate } from '../../db/mongo.js';
 import { parseSpaceCollection, spaceCollection, SPACE_COLLECTIONS } from '../../db/space-collection.js';
+import { timeOf, timestampOf } from './cluster-time.js';
+import { OPEN_WRITE_PREFIX, rdfOn } from './open-writes.js';
 import { log, peerText } from '../../util/log.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
 import { isShuttingDown } from '../../lifecycle.js';
@@ -46,13 +53,19 @@ const AWAIT_MS = 100;
 export const TICK_AFTER_MS = 20;
 /** The most record keys a replay reads before it gives up and the index is rebuilt instead. */
 export const REPLAY_KEYS_MAX = 100_000;
-/** The longest a replay reads the store's history. */
-const REPLAY_MS = 30_000;
+/**
+ * The longest a replay reads the store's history: one object, so a spec shortens it (`replayBudget.ms`). A replay that does not reach its end within it gives
+ * up as {@link ReplayRefusal} `too-slow`, and the index is rebuilt.
+ */
+export const replayBudget = { ms: 30_000 };
+/**
+ * The one collection the tick writes: instance-wide, so a wait for a space that is deleted or renamed meanwhile leaves no collection of it behind. The
+ * stream delivers its events (and so certifies their time, {@link CommitStream.certified}); no space's collection is written, so what the star path holds
+ * between two queries (`star/verdict-mirror.ts`) is not dropped by it.
+ */
+export const TICK_COLLECTION = 'ythril_commit_ticks';
 
-/** A cluster time as an unsigned 64-bit integer: seconds in the high half, the increment in the low. */
-export const timeOf = (ts: Timestamp): bigint => (BigInt(ts.high >>> 0) << 32n) | BigInt(ts.low >>> 0);
-/** The cluster time of `t` ({@link timeOf}'s inverse). */
-export const timestampOf = (t: bigint): Timestamp => new Timestamp({ t: Number(t >> 32n), i: Number(t & 0xffff_ffffn) });
+export { timeOf, timestampOf };
 
 /** A resume token's cluster time: the first component of its `_data` key string (the type byte 0x82, then 8 bytes big-endian); `null` when unreadable. */
 export function tokenTime(token: unknown): bigint | null {
@@ -60,6 +73,9 @@ export function tokenTime(token: unknown): bigint | null {
   if (typeof hex !== 'string' || hex.length < 18 || !hex.startsWith('82')) return null;
   return BigInt(`0x${hex.slice(2, 18)}`);
 }
+
+/** A space's `rdf_state` collection, where its open-write markers are. */
+const MARKER_COLLECTION = new RegExp(`^[^_]+_${SPACE_COLLECTIONS.rdfState}$`);
 
 /** The record kind of each record collection's suffix. */
 const KIND_OF_SUFFIX: ReadonlyMap<string, RdfRecordKind> = new Map(RDF_KIND_COLLECTIONS.map(({ kind, collection }) => [SPACE_COLLECTIONS[collection], kind]));
@@ -108,6 +124,10 @@ export class CommitStream {
   /** The spaces that hold events the follower has not applied, and the oldest event each was last woken for ({@link CommitStream.wakeCertified}). */
   private readonly pending = new Set<string>();
   private readonly wokenFor = new Map<string, bigint>();
+  /** The spaces a write ended its open-write marker of (`open-writes.ts`), and the time of the removal: the follower, cut back by the marker, runs again once the stream certified it. */
+  private readonly markerRemoved = new Map<string, bigint>();
+  /** The commit time of the last tick the stream delivered (the tick is one oplog entry of its own, so the stream has read every event before and at it). */
+  private ticked = 0n;
   private ticking: Promise<void> | null = null;
   /** The loop's end: resolves when the stream stopped (stopped, failed, or the client closed). */
   readonly ended: Promise<void>;
@@ -124,8 +144,14 @@ export class CommitStream {
     return new CommitStream(getMongo(), startedAt, hooks);
   }
 
-  /** The last commit time every event of which the stream has read. */
-  get certified(): bigint { return certifiedBelow(this.position); }
+  /**
+   * The last commit time every event of which the stream has read: one below the position (the position's own time may be cut inside a transaction), or
+   * the time of the last tick it delivered (a tick is one oplog entry of no transaction, so everything up to it was handed over before it).
+   */
+  get certified(): bigint {
+    const below = certifiedBelow(this.position);
+    return this.ticked > below ? this.ticked : below;
+  }
 
   /** Whether the stream still runs over the client the process uses now. */
   get live(): boolean { return !this.stopped && isCurrentClient(this.client); }
@@ -135,6 +161,9 @@ export class CommitStream {
       this.stream = getDb().watch([
         { $match: { $or: [
           { operationType: { $in: ['insert', 'update', 'replace', 'delete'] }, 'ns.coll': { $regex: RECORD_COLLECTION.source } },
+          // The tick, and the end of an open-write marker (`open-writes.ts`: the one update a marker gets): the follower cut back by it runs again.
+          { operationType: { $in: ['insert', 'update', 'replace'] }, 'ns.coll': TICK_COLLECTION },
+          { operationType: 'update', 'ns.coll': { $regex: MARKER_COLLECTION.source }, 'documentKey._id': { $regex: `^${OPEN_WRITE_PREFIX}` } },
           { operationType: { $in: ['drop', 'rename', 'dropDatabase', 'invalidate'] } },
         ] } },
         { $project: { operationType: 1, ns: 1, to: 1, documentKey: 1, clusterTime: 1 } },
@@ -177,6 +206,12 @@ export class CommitStream {
       this.wokenFor.set(spaceId, oldest);
       (hooksOf ?? this.hooks).wake(spaceId);
     }
+    // A write that ended its open-write marker: the follower, cut back by the marker, applies the write's commits now.
+    for (const [spaceId, removedAt] of this.markerRemoved) {
+      if (removedAt > certified) continue;
+      this.markerRemoved.delete(spaceId);
+      (hooksOf ?? this.hooks).wake(spaceId);
+    }
   }
 
   private take(ev: ChangeStreamDocument & { clusterTime?: Timestamp; to?: { coll?: string } }): void {
@@ -191,8 +226,19 @@ export class CommitStream {
       return;
     }
     if (coll === undefined || !('documentKey' in ev)) return;
-    const record = recordOf(coll, (ev.documentKey as { _id?: unknown })._id);
+    const key = (ev.documentKey as { _id?: unknown })._id;
+    // The tick is one oplog entry of its own: the stream has handed over every event before it and at it.
+    if (coll === TICK_COLLECTION) { if (time > this.ticked) this.ticked = time; return; }
+    if (ev.operationType === 'update' && typeof key === 'string' && key.startsWith(OPEN_WRITE_PREFIX)) {
+      const spaceId = parseSpaceCollection(coll)?.spaceId;
+      if (spaceId !== undefined) this.markerRemoved.set(spaceId, time);
+      return;
+    }
+    const record = recordOf(coll, key);
     if (record === null) return;
+    // A space with no index to follow (RDF off, or a space the configuration no longer has) keeps no event: its feed only learns that it lost track up to
+    // this time, so an index started later replays from the store's history (`commit-feed.ts` `forgetUpTo`).
+    if (!rdfOn(record.spaceId)) { this.feed.forgetUpTo(record.spaceId, time); return; }
     this.feed.noteEvent(record.spaceId, time, record.key);
     this.pending.add(record.spaceId);
   }
@@ -204,25 +250,25 @@ export class CommitStream {
 
   /**
    * Resolve true once the stream has read every event of a commit time at or before `at`, false at `until` (epoch ms) or when the stream stops. A wait
-   * not answered within {@link TICK_AFTER_MS} writes a tick into `tickSpace`'s `rdf_state`, so an idle store moves the stream past `at`.
+   * not answered within {@link TICK_AFTER_MS} writes a tick into {@link TICK_COLLECTION}, so an idle store moves the stream past `at`.
    */
-  untilCertified(at: bigint, until: number, tickSpace: string): Promise<boolean> {
+  untilCertified(at: bigint, until: number): Promise<boolean> {
     if (this.certified >= at) return Promise.resolve(true);
     if (this.stopped) return Promise.resolve(false);
     return new Promise<boolean>((resolve) => {
       const waiter = { at, resolve: (ok: boolean) => { clearTimeout(timer); clearTimeout(tick); resolve(ok); } };
       const timer = setTimeout(() => { if (this.waiters.delete(waiter)) resolve(false); }, Math.max(0, until - Date.now()));
-      const tick = setTimeout(() => { if (this.waiters.has(waiter)) this.tick(tickSpace); }, TICK_AFTER_MS);
+      const tick = setTimeout(() => { if (this.waiters.has(waiter)) this.tick(); }, TICK_AFTER_MS);
       timer.unref();
       tick.unref();
       this.waiters.add(waiter);
     });
   }
 
-  /** One tick at a time per process: an upsert of `{_id: 'tick'}` in the space's `rdf_state`, which the stream does not watch. */
-  private tick(spaceId: string): void {
+  /** One tick at a time per process: an upsert of `{_id: 'tick'}` in {@link TICK_COLLECTION}, which the stream delivers (and so certifies up to). */
+  private tick(): void {
     if (this.ticking !== null) return;
-    this.ticking = col<{ _id: string; n?: number }>(spaceCollection(spaceId, 'rdfState'))
+    this.ticking = col<{ _id: string; n?: number }>(TICK_COLLECTION)
       .updateOne(asFilter<{ _id: string; n?: number }>({ _id: 'tick' }), asUpdate<{ _id: string; n?: number }>({ $inc: { n: 1 } }), { upsert: true })
       .then(() => undefined, () => undefined)
       .finally(() => { this.ticking = null; });
@@ -249,6 +295,8 @@ export function commitStreamHooks(hooks: CommitStreamHooks): void { hooksOf = ho
  */
 export async function commitStream(): Promise<CommitStream | null> {
   if (current !== null && current.live) return current;
+  // A shutdown stopped the stream (`stopCommitStream`): a late wake or verdict does not open another under the closing client.
+  if (isShuttingDown() && current === null && opening === null) return null;
   if (opening === null) {
     // A process with no follower registered (a store without the application) still reads the stream when a follower run or a verdict asks: it only
     // wakes no follower and marks nothing stale by itself.
@@ -278,8 +326,8 @@ export function forgetCommitFeedOf(spaceId: string): void {
   current?.feed.forget(spaceId);
 }
 
-/** Why a replay gave up: its history is gone, a collection of the space was replaced, or it named too many records. */
-export type ReplayRefusal = 'history-lost' | 'replaced' | 'too-many';
+/** Why a replay gave up: its history is gone, a collection of the space was replaced, it named too many records, or it did not reach its end in time. */
+export type ReplayRefusal = 'history-lost' | 'replaced' | 'too-many' | 'too-slow';
 
 /**
  * The record keys of `spaceId` that changed in `(after, upTo]`, read from the store's history with a stream of the space's record collections opened at
@@ -290,9 +338,15 @@ export async function replayChanges(spaceId: string, after: bigint, upTo: bigint
   const keys = new Set<string>();
   let stream: ChangeStream | null = null;
   try {
-    stream = getDb().watch([{ $match: { 'ns.coll': { $in: collections }, operationType: { $in: ['insert', 'update', 'replace', 'delete', 'drop', 'rename'] } } },
-      { $project: { operationType: 1, ns: 1, documentKey: 1, clusterTime: 1 } }], { startAtOperationTime: timestampOf(after + 1n), maxAwaitTimeMS: AWAIT_MS });
-    const until = Date.now() + REPLAY_MS;
+    // The tick is read too: `upTo` may be the time of a tick the process's stream delivered ({@link CommitStream.certified}), and a replay that stood one tick
+    // below it would wait for an oplog entry after it (an idle store writes one every ten seconds).
+    stream = getDb().watch([{ $match: { $or: [
+      { 'ns.coll': { $in: collections }, operationType: { $in: ['insert', 'update', 'replace', 'delete', 'drop', 'rename'] } },
+      { 'ns.coll': TICK_COLLECTION, operationType: { $in: ['insert', 'update', 'replace'] } },
+    ] } },
+    { $project: { operationType: 1, ns: 1, documentKey: 1, clusterTime: 1 } }], { startAtOperationTime: timestampOf(after + 1n), maxAwaitTimeMS: AWAIT_MS });
+    const until = Date.now() + replayBudget.ms;
+    let ticked = 0n;
     for (;;) {
       const ev = await stream.tryNext() as (ChangeStreamDocument & { clusterTime?: Timestamp }) | null;
       if (ev !== null) {
@@ -300,13 +354,17 @@ export async function replayChanges(spaceId: string, after: bigint, upTo: bigint
         if (time > upTo) break;
         if (ev.operationType === 'drop' || ev.operationType === 'rename') return 'replaced';
         const coll = 'ns' in ev ? (ev.ns as { coll?: string }).coll : undefined;
-        const record = coll !== undefined && 'documentKey' in ev ? recordOf(coll, (ev.documentKey as { _id?: unknown })._id) : null;
+        if (coll === TICK_COLLECTION) ticked = time > ticked ? time : ticked;
+        const record = coll !== undefined && coll !== TICK_COLLECTION && 'documentKey' in ev ? recordOf(coll, (ev.documentKey as { _id?: unknown })._id) : null;
         if (record !== null && time > after) keys.add(record.key);
         if (keys.size > REPLAY_KEYS_MAX) return 'too-many';
       }
       const at = tokenTime(stream.resumeToken);
-      if (at !== null && certifiedBelow(at) >= upTo && (ev === null || stream.bufferedCount() === 0)) break;
-      if (Date.now() > until) throw new Error(`the replay of space '${spaceId}' did not reach its end time within ${REPLAY_MS} ms`);
+      const readTo = at === null ? ticked : (ticked > certifiedBelow(at) ? ticked : certifiedBelow(at));
+      if (readTo >= upTo && (at !== null || ticked > 0n) && (ev === null || stream.bufferedCount() === 0)) break;
+      // Not a throw: a replay that never reaches its end (a long downtime under heavy writes elsewhere) would be tried again by every run, each for its whole
+      // budget, and the index would never be marked stale. It is refused as every other replay that cannot answer is, and the upkeep rebuilds.
+      if (Date.now() > until) return 'too-slow';
     }
     return [...keys];
   } catch (err) {

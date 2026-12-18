@@ -25,7 +25,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openSparqlDoors, rdfMeta, baseOf, rowTexts } from './_sparql-doors.mjs';
-import { landAll, followUntilReady, collectionsOf, readsOn, bendState, holdLease, restore, entityDoc } from './_triple-index-read.mjs';
+import { landAll, followUntilReady, collectionsOf, readsOn, bendState, bendToLagging, holdLease, restore, entityDoc } from './_triple-index-read.mjs';
 import { rebuildModule } from './_triple-index-rebuild.mjs';
 
 const skip = await mongoSkipReason();
@@ -81,7 +81,7 @@ describe('a SPARQL query reads a caught-up member from its triple index', { skip
     const want = rowTexts((await d.sparqlPost(admin.key, S, NAMES)).body);
     assert.equal(want.length, 150);
 
-    let was = await bendState(d, S, { appliedPos: 0 });
+    let was = await bendToLagging(d, S);
     await holdLease(d, S);
     try { await readsRecords('a lagging member whose follower another process holds', want); } finally { await restore(d, S, was); }
 

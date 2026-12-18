@@ -276,6 +276,11 @@ export async function runShutdown(opts: ShutdownOptions): Promise<void> {
   const { stopSpaceActivityFlush } = await import('./metrics/space-activity-store.js');
   await stopSpaceActivityFlush().catch(err =>
     log.debug(`Shutdown: space activity flush failed: ${err instanceof Error ? err.message : String(err)}`));
+  // The change stream the triple index follows is one cursor over the database: ended here, before the client closes under it (which ended its loop in the
+  // error path, with a warning about a stream that stopped, at every planned shutdown). The background work above has drained, so no follower run waits on it.
+  const { stopCommitStream } = await import('./rdf/triple-index/commit-stream.js');
+  await stopCommitStream().catch(err =>
+    log.debug(`Shutdown: stopping the change stream failed: ${err instanceof Error ? err.message : String(err)}`));
   await closeMongo();
   exit(0);
 }

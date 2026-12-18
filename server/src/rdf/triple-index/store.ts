@@ -343,8 +343,14 @@ export interface TripleIndexBatch {
   /** The follower's lease owner. */
   owner: string;
   changes: readonly PositionedChange[];
-  /** The commit times the batch covers (a follower batch); absent on a journal batch, which reads by name. */
+  /** The commit times the batch covers (a follower batch); absent on a journal batch, which clears rows and writes no form. */
   commits?: CommitRange;
+  /**
+   * The build the batch's changes were read for (the state the run read): the batch applies only while the stored index is still that build. A swap another
+   * process made between the run's read and its apply is another index, which the changes were not read for and which the apply would mark `ready` below the time
+   * its fill ended by (S15 fix round, F2); the batch answers `moved`. Absent: any build (a spec's apply).
+   */
+  buildId?: string;
   /** Where `appliedPos` moves to (never backwards), and the status after the batch (left as it is when omitted: a journal batch). */
   appliedPos: number;
   status?: Exclude<TripleIndexStatus, 'stale'>;
@@ -390,14 +396,16 @@ async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Pro
     const range = batch.commits;
     const moved = await stateCollection(spaceId).findOneAndUpdate(asFilter<TripleIndexState>({
       _id: 'state', formKey: batch.formKey, status: { $ne: 'stale' }, ...(range ? { appliedTs: { $gte: range.from, $lt: range.to } } : {}),
+      ...(batch.buildId !== undefined ? { buildId: batch.buildId } : {}),
     }), asUpdate<TripleIndexState>({
       $max: { appliedPos: batch.appliedPos, ...(range?.move ? { appliedTs: range.to } : {}) }, ...RAISE_WRITES,
       ...(batch.status !== undefined ? { $set: { status: batch.status } } : {}),
     }), { session, returnDocument: 'before', projection: { writes: 1, buildId: 1 } });
     if (moved === null) {
-      const stored = await stateCollection(spaceId).findOne(asFilter<TripleIndexState>({ _id: 'state' }), { session, projection: { status: 1, formKey: 1 } }) as TripleIndexState | null;
+      const stored = await stateCollection(spaceId).findOne(asFilter<TripleIndexState>({ _id: 'state' }), { session, projection: { status: 1, formKey: 1, buildId: 1 } }) as TripleIndexState | null;
       if (stored === null) return { outcome: 'not-started' };
-      return { outcome: stored.status !== 'stale' && stored.formKey === batch.formKey && range ? 'moved' : 'stale' };
+      const otherBuild = batch.buildId !== undefined && stored.buildId !== batch.buildId;
+      return { outcome: stored.status !== 'stale' && stored.formKey === batch.formKey && (range || otherBuild) ? 'moved' : 'stale' };
     }
     // A journal row is cleared only while no rebuild runs: a build swaps in what it read, and a row cleared after it read that record would
     // take the record's change with it. The build row is written here, so a build that starts meanwhile conflicts with this transaction.

@@ -201,6 +201,10 @@ async function assemblePushDoor({ suite, spaces, monitorCommands, mongo, tmpDir,
     mongo._resetDbName?.();
     await mongo.connectMongo();
     mongo.getMongo().on('commandStarted', (ev) => {
+      // The process's own change stream (`rdf/triple-index/commit-stream.ts`, one per process over the whole database since S15) is no command of the
+      // code under test: its aggregate (`aggregate: 1`) and every getMore of its cursor (namespace `$cmd.aggregate`) are left out, or a spec that counts
+      // the `getMore`s of a read finds the stream's.
+      if (ev.command?.aggregate === 1 || (ev.commandName === 'getMore' && ev.command?.collection === '$cmd.aggregate')) return;
       if (counting && ev.databaseName === DB) commands.push(`${ev.commandName} ${ev.command?.[ev.commandName] ?? ''}`);
     });
   }
