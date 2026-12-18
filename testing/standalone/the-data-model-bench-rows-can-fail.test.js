@@ -214,7 +214,7 @@ describe('the data model bench canvas rows can fail', () => {
   });
 
   it('the zoomed rows read the worst overlap of two boxes on screen and the smallest name on screen, and a box off screen counts for neither (Q-1120)', () => {
-    const view = { width: 400, height: 300 }, box = (x, y, nameH = 8) => ({ face: { x, y, w: 100, h: 40 }, nameH });
+    const view = { width: 400, height: 300 }, box = (x, y, nameH = 8) => ({ visible: true, face: { x, y, w: 100, h: 40 }, nameH });
     assert.deepEqual(px.openingRowsOf([box(10, 10), box(200, 10)], view), { worst: 0, minName: 8, onScreen: 2 });
     const crowded = px.openingRowsOf([box(10, 10), box(50, 10)], view);
     assert.ok(Math.abs(crowded.worst - 0.6) < 1e-9, `two faces sharing 60 % read ${crowded.worst}`);
@@ -227,7 +227,7 @@ describe('the data model bench canvas rows can fail', () => {
   });
 
   it('the overlap row fails when two boxes on screen overlap by 30 %, and when no box on screen was read (Q-1120)', () => {
-    const view = { width: 400, height: 300 }, box = (x) => ({ face: { x, y: 10, w: 100, h: 40 }, nameH: 8 });
+    const view = { width: 400, height: 300 }, box = (x) => ({ visible: true, face: { x, y: 10, w: 100, h: 40 }, nameH: 8 });
     const at30 = px.openingRowsOf([box(10), box(80)], view);
     assert.ok(Math.abs(at30.worst - 0.3) < 1e-9, `two faces sharing 30 % read ${at30.worst}`);
     assert.equal(px.zoomOverlapHolds(at30), false, 'two boxes on screen overlapping by 30 % held');
@@ -253,11 +253,68 @@ describe('the data model bench canvas rows can fail', () => {
     assert.equal(px.zoomStepDecision(6.9, true), 'go on', '6.9 px was taken as enough');
     assert.equal(px.zoomStepDecision(7, true), 'done');
     assert.equal(px.zoomStepDecision(12, true), 'done');
-    assert.equal(px.zoomStepDecision(6.9, false), 'bound reached', 'a step that left the zoom alone went on');
-    assert.equal(px.zoomStepDecision(2.9, false), 'bound reached');
-    assert.equal(px.zoomStepDecision(7, false), 'done', 'a name already 7 px was refused for a step that did not change the zoom');
-    assert.equal(px.zoomStepDecision(Number.NaN, true), 'go on', 'no box on screen read as enough');
-    assert.equal(px.zoomStepDecision(Number.NaN, false), 'bound reached');
+    // Q-1120 finding 3: the zoom bound is named only at the scene's ZOOM_MAX, so a step passes the zoom it left
+    assert.equal(px.zoomStepDecision(6.9, false, px.ZOOM_MAX), 'bound reached', 'a step that left the zoom at the bound went on');
+    assert.equal(px.zoomStepDecision(2.9, false, px.ZOOM_MAX), 'bound reached');
+    assert.equal(px.zoomStepDecision(7, false, px.ZOOM_MAX), 'done', 'a name already 7 px was refused for a step that did not change the zoom');
+    assert.equal(px.zoomStepDecision(Number.NaN, true, 1.5), 'go on', 'no box on screen read as enough');
+    assert.equal(px.zoomStepDecision(Number.NaN, false, px.ZOOM_MAX), 'bound reached');
+  });
+
+  it('a + that left the zoom under the scene\'s bound is unmeasured, never the bound, and an unmeasured walk fails both zoomed rows and says why (Q-1120 finding 3)', () => {
+    const src = readFileSync(new URL('../../client/src/app/pages/brain/data-model/look-defaults.ts', import.meta.url), 'utf8');
+    assert.equal(px.ZOOM_MAX, Number(/export const ZOOM_MIN = [\d.]+, ZOOM_MAX = ([\d.]+);/.exec(src)?.[1]), 'the bench\'s bound is not the scene\'s ZOOM_MAX');
+    assert.equal(px.zoomStepDecision(6.9, false, 1.15), 'unmeasured', 'a + dropped while focus was in a field (the opening zoom) was taken as the bound');
+    assert.equal(px.zoomStepDecision(2.9, false, 2.4), 'unmeasured', 'a zoom that stopped under the bound was taken as the bound');
+    assert.equal(px.zoomStepDecision(6.9, false, px.ZOOM_MAX - 2e-3), 'unmeasured', 'a zoom 2e-3 under the bound was taken as the bound');
+    assert.equal(px.zoomStepDecision(6.9, false, px.ZOOM_MAX - 5e-4), 'bound reached', 'a zoom within 1e-3 of the bound was refused as the bound');
+    assert.equal(px.zoomStepDecision(Number.NaN, false, 1), 'unmeasured');
+    assert.equal(px.zoomStepDecision(6.9, false, Number.NaN), 'unmeasured', 'a zoom not read was taken as the bound');
+    assert.equal(px.zoomStepDecision(7, false, 1.15), 'done', 'a name already 7 px was refused for an unmoved zoom');
+    assert.equal(px.zoomStepDecision(6.9, true, 1.3), 'go on');
+    assert.equal(px.zoomNameHolds({ outcome: 'unmeasured', minName: 9 }), false, 'an unmeasured walk held the name row');
+    assert.equal(px.zoomOverlapHolds({ outcome: 'unmeasured', worst: 0, onScreen: 4 }), false, 'an unmeasured walk held the overlap row');
+    assert.equal(px.zoomOverlapHolds({ outcome: 'bound reached', worst: 0.1, onScreen: 4 }), true, 'the overlap row at the bound was refused');
+    assert.equal(px.zoomOverlapHolds({ outcome: 'done', worst: 0.1, onScreen: 4 }), true);
+    assert.match(px.zoomWalkNote({ outcome: 'unmeasured', steps: 0, zoom: 1.15, minName: 3.2 }), /unmeasured after 0 steps at zoom 1\.15.*3\.20 px.*under the bound 2\.5.*\+ did not reach the scene/);
+    const bench = readFileSync(new URL('../data-model-3d-bench.mjs', import.meta.url), 'utf8');
+    assert.match(bench, /zoomStepDecision\(read\.minName, changed, h\.cam\.zoom\)/, 'the walk does not pass the zoom to the step decision');
+    assert.match(bench, /zoomOverlapHolds\(\{ \.\.\.read, outcome: decision \}\)/, 'the overlap row does not read how the walk ended');
+  });
+
+  it('a small box half covered by a big one reads 50 %, over the smaller box\'s area and not the larger (Q-1120 finding 2)', () => {
+    const view = { width: 600, height: 400 };
+    const big = { visible: true, face: { x: 10, y: 10, w: 200, h: 100 }, nameH: 9 }, small = { visible: true, face: { x: 185, y: 20, w: 50, h: 40 }, nameH: 9 };
+    for (const order of [[big, small], [small, big]]) {
+      const read = px.openingRowsOf(order, view);
+      assert.ok(Math.abs(read.worst - 0.5) < 1e-9, `a small box half covered by a big one read ${read.worst}`);
+      assert.equal(px.zoomOverlapHolds(read), false, 'half of a small box covered held');
+    }
+    const inside = px.openingRowsOf([big, { visible: true, face: { x: 50, y: 30, w: 50, h: 40 }, nameH: 9 }], view);
+    assert.ok(Math.abs(inside.worst - 1) < 1e-9, `a small box wholly inside a big one read ${inside.worst}`);
+  });
+
+  it('only the part of a face inside the view counts, for the overlap and for the area it is taken over (Q-1120 finding 4)', () => {
+    const view = { width: 400, height: 300 }, at = (x, y, w, h) => ({ visible: true, face: { x, y, w, h }, nameH: 9 });
+    // two wide faces each cut by the left edge, overlapping 20 % as laid out but 100 % of the little each shows there
+    const hugging = px.openingRowsOf([at(-90, 0, 100, 40), at(-10, 0, 100, 40)], view);
+    assert.ok(Math.abs(hugging.worst - 1) < 1e-9, `two faces overlapping wholly where they are on screen read ${hugging.worst}`);
+    assert.equal(px.zoomOverlapHolds(hugging), false, 'an overlap that is all of what one face shows held');
+    // a tall face cut by the top edge laid over a wide one: 53 % as laid out, 20 % of the area on screen
+    const cut = px.openingRowsOf([at(0, -40, 100, 45), at(10, -35, 20, 75)], view);
+    assert.ok(Math.abs(cut.worst - 0.2) < 1e-9, `an overlap mostly above the view read ${cut.worst}`);
+    assert.equal(px.zoomOverlapHolds(cut), true, 'an overlap that is mostly off screen failed the row');
+    const src = readFileSync(new URL('./_data-model-bench-pixels.mjs', import.meta.url), 'utf8');
+    assert.doesNotMatch(src, /scene-geometry\.ts `onScreen`/, 'the docblock names a rule the scene does not have');
+    assert.match(src, /FrameAssembler\.inView/, 'the docblock does not name the scene\'s own rule');
+  });
+
+  it('a box the hook does not say is drawn is not counted for the overlap, the name or the boxes on screen (Q-1120 finding 5)', () => {
+    const view = { width: 400, height: 300 }, at = (x, visible, nameH) => ({ visible, face: { x, y: 10, w: 100, h: 40 }, nameH });
+    const read = px.openingRowsOf([at(10, true, 8), at(50, false, 2), at(200, true, 9)], view);
+    assert.deepEqual(read, { worst: 0, minName: 8, onScreen: 2 }, 'a box under INVISIBLE_OPACITY was counted');
+    assert.equal(px.openingRowsOf([at(10, false, 2)], view).onScreen, 0, 'a lone box that is not drawn was counted');
+    assert.equal(px.openingRowsOf([{ face: { x: 10, y: 10, w: 100, h: 40 }, nameH: 8 }], view).onScreen, 0, 'a box the hook gave no drawn flag was counted');
   });
 
   it('a zoom walk that reached the bound fails the name row, even with a name close to 7 px, and a walk that ended done holds it (Q-1120)', () => {
