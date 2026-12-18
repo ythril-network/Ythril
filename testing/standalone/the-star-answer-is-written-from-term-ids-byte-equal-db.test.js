@@ -9,17 +9,24 @@
  *    header and the same rows (lines, or JSON bindings as `JSON.stringify` writes them) in any order. The terms: a plain, a typed and a
  *    tagged literal, a tag with a region, a quote, a backslash, control characters, non-ASCII text, a lone surrogate, a custom datatype, an
  *    IRI every TSV escape meets, and an unbound cell (OPTIONAL). A blank node is left out: no stored key names one (`termKey` writes none),
- *    so the star path binds none. The door counts each answer it metered and each body it wrote from ids (`sparqlStarIdCounts`).
+ *    so the star path binds none. The door counts each answer it metered and each body it wrote from ids (`sparqlStarIdCounts`). Since
+ *    S11b3 the id writer builds the body as bytes the door sends as they are, and the door counts each such body (`bytes`), so an edit
+ *    back to a string body fails here; the terms add the cells the byte writer copies or escapes: characters of two, three and four UTF-8
+ *    bytes and U+2028 in plain and typed literals, an IRI with a quote, a backslash and a tab, an IRI with a comma, a value with a comma,
+ *    a quote and a line break, and a tag n3 rewrites (`en-GB`), whose term is decoded.
  * 2. **The byte meter on ids.** With `sparql.maxResultBytes` at the exact bytes of an answer over plain, typed, tagged and twin literals
  *    (counted from its bindings, and checked against `termBytes` over the evaluator's decoded terms) the star path answers it; one byte
- *    less is `413 sparql_answer_too_large`, as the existing engine refuses it.
+ *    less is `413 sparql_answer_too_large`, as the existing engine refuses it. Since S11b3 the answer holds escaped, multi-byte and
+ *    decoded cells.
  * 3. **The row bound on ids.** At a bound of the answer's size it is answered whole; at one less it is `413 sparql_too_many_results` with
  *    no row, with and without DISTINCT, as the existing engine refuses it.
  *
  * ## Seen red
  *
  * On 3f408cc27 (terms decoded per cell, then JSON term objects): every case fails at its first line, `the door counts the answers it
- * metered and wrote from term ids (sparqlStarIdCounts)`: the counter does not exist.
+ * metered and wrote from term ids (sparqlStarIdCounts)`: the counter does not exist. The S11b3 lines on 9f6ff3e48 (bodies written as
+ * strings): the bodies case fails at `odd terms, ordered, json: the door sent the bytes the id writer built, no string`, the meter case at
+ * `at 1202201 bytes: the body was sent as the id writer's bytes` (its `termBytes` line, over the new terms, passes before it).
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-answer-is-written-from-term-ids-byte-equal-db.test.js
@@ -27,7 +34,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { openStarSpace, plantOddTerms, ODD_TERMS, ODD_NOTE, bindingBytes, snapshotOf, planOf, evaluatorModule } from './_star-evaluator.mjs';
+import { openStarSpace, plantOddTerms, ODD_TERMS, ODD_NOTE, LINE_SEPARATOR, bindingBytes, snapshotOf, planOf, evaluatorModule } from './_star-evaluator.mjs';
 import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent } from './_star-path.mjs';
 
 const skip = await mongoSkipReason();
@@ -54,7 +61,7 @@ async function asked(mode, text, type, opts = {}) {
   const r = await sp.d.sparqlPost(sp.readKey, S, text, { ...opts, headers: { Accept: TYPES[type] } });
   const after = await idCounts();
   if (mode === 'on') assert.ok(answeredByStar(r), `${type}: the star path answers (${r.status}): ${r.headers['server-timing']}\n${text}`);
-  r.ids = { metered: after.metered - before.metered, written: after.written - before.written };
+  r.ids = { metered: after.metered - before.metered, written: after.written - before.written, bytes: after.bytes - before.bytes };
   return r;
 }
 
@@ -76,6 +83,7 @@ async function sameBodies(label, text, ordered) {
   for (const type of Object.keys(TYPES)) {
     const on = await asked('on', text, type);
     assert.equal(on.ids.written, 1, `${label}, ${type}: the body was written from term ids`);
+    assert.equal(on.ids.bytes, 1, `${label}, ${type}: the door sent the bytes the id writer built, no string (sparqlStarIdCounts().bytes)`);
     const off = await asked('off', text, type);
     assert.equal(on.status, 200, `${label}, ${type}: answered (${on.status}) ${on.text.slice(0, 300)}`);
     assert.equal(off.status, 200, `${label}, ${type}: off answered (${off.status})`);
@@ -106,7 +114,11 @@ describe('the star answer is written from term ids, byte-equal', { skip }, () =>
     for (const [what, test] of [['a typed literal', v => v.datatype === 'http://www.w3.org/2001/XMLSchema#integer'], ['a tagged literal', v => v['xml:lang'] === 'en'],
       ['a tag with a region', v => v['xml:lang'] === 'en-gb'], ['a quote and a backslash', v => v.value.includes('"') && v.value.includes('\\')],
       ['a control character', v => v.value.includes('\u0000')], ['non-ASCII text', v => v.value.includes('日本')], ['an IRI', v => v.type === 'uri'],
-      ['a custom datatype', v => v.datatype === 'http://example.org/dt#custom']]) {
+      ['a custom datatype', v => v.datatype === 'http://example.org/dt#custom'], ['U+2028 beside four-byte text', v => v.value.includes(`😀${LINE_SEPARATOR}`)],
+      ['an IRI JSON escapes', v => v.type === 'uri' && v.value.includes('"') && v.value.includes('\\') && v.value.includes('\t')],
+      ['an IRI CSV quotes, in non-ASCII text', v => v.type === 'uri' && v.value.includes('é,日😀')],
+      ['a value with a comma, a quote and a line break', v => v.value === 'one, "two"\r\nthree'],
+      ['a tag n3 rewrites, so a decoded term', v => v['xml:lang'] === 'en-gb' && v.value === 'an upper region']]) {
       assert.ok(values.some(test), `the answer holds ${what}`);
     }
     const optional = await sameBodies('an OPTIONAL with unbound cells',
@@ -128,6 +140,7 @@ describe('the star answer is written from term ids, byte-equal', { skip }, () =>
         setSparql(sp.d, { maxResultBytes: max });
         const on = await asked('on', text, 'json');
         assert.equal(on.ids.metered, 1, `at ${max} bytes: the answer was metered on term ids`);
+        assert.equal(on.ids.bytes, status === 200 ? 1 : 0, `at ${max} bytes: ${status === 200 ? 'the body was sent as the id writer\'s bytes' : 'no body was written'}`);
         const offAt = await asked('off', text, 'json');
         assert.equal(on.status, status, `at ${max} of ${bytes} bytes: ${on.status} ${on.text.slice(0, 300)}`);
         assert.equal(offAt.status, status, `at ${max} of ${bytes} bytes, off: ${offAt.status}`);

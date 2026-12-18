@@ -32,7 +32,9 @@
  * door counts the answers it metered and wrote from term ids (sparqlStarIdCounts)`; the other cases pass with the odd terms planted.
  * The S11b2 case (plain stars answered by the columnar loop, counted by `columnarAnswers` around each request; a filter, OPTIONAL, UNION,
  * ORDER BY and a hop off it; the row bound, the read cap and the files right alike) on b6091c66f: fails at its first line, `the evaluator
- * counts the answers its columnar loop gave (columnarAnswers)`.
+ * counts the answers its columnar loop gave (columnarAnswers)`. The S11b3 case (escaped and multi-byte values, the body sent as the id
+ * writer's bytes) on 9f6ff3e48: fails at `the star path's body was sent as the bytes the id writer built (NaN)`; its rows answer alike
+ * before it, and the S11b1 case passes with the S11b3 terms planted.
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-path-never-changes-an-answer-through-the-door-db.test.js
@@ -40,7 +42,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { openStarSpace, plantStringTwins, STRING_TWINS, plantOddTerms, ODD_TERMS, ODD_NOTE, bindingBytes, RDFS_LABEL, RDF_TYPE, termText, sameAnswer, unsliced, seeded, bsbmTemplates, bsbmDraw, bsbmFacts } from './_star-evaluator.mjs';
+import { openStarSpace, plantStringTwins, STRING_TWINS, plantOddTerms, ODD_TERMS, ODD_NOTE, LINE_SEPARATOR, bindingBytes, RDFS_LABEL, RDF_TYPE, termText, sameAnswer, unsliced, seeded, bsbmTemplates, bsbmDraw, bsbmFacts } from './_star-evaluator.mjs';
 import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, refusalCases } from './_star-path.mjs';
 import { starQueries, vocabularyOf } from '../../benchmarks/rdf/star-queries.mjs';
 
@@ -366,6 +368,22 @@ describe('the star path never changes an answer through the door', { skip }, () 
     // The wait for a current snapshot asks star queries of its own, so these are at least the cases' eight answers and five bodies.
     assert.ok(after.metered - before.metered >= 8, `every answer of the star path was metered on term ids (${after.metered - before.metered})`);
     assert.ok(after.written - before.written >= 5, `every body the star path answered was written from term ids (${after.written - before.written})`);
+  });
+
+  it('S11b3: escaped and multi-byte values written as bytes from term ids answer alike', async () => {
+    const { sparqlStarIdCounts } = await import('../../server/dist/rdf/sparql-answer.js');
+    const before = sparqlStarIdCounts().bytes;
+    const res = await differential([{ label: 'escaped and multi-byte values', text: `SELECT ?v WHERE { ?s <${ODD_NOTE}> ?v }` }]);
+    assert.equal(res.rows, 1, 'the answer has rows');
+    const values = res.on[0].body.results.bindings.map(b => b.v.value);
+    // The odd terms JSON escapes, CSV quotes or that hold characters of two, three and four UTF-8 bytes (S11b1 and S11b3).
+    for (const [what, test] of [['a quote and a backslash', v => v.includes('"') && v.includes('\\')], ['a lone surrogate', v => v.includes('lone')],
+      ['U+2028 beside four-byte text', v => v.includes(`😀${LINE_SEPARATOR}`)], ['an IRI with a tab', v => v.includes('\t') && v.startsWith('http')],
+      ['non-ASCII text with a comma', v => v.includes('é,日😀')]]) {
+      assert.ok(values.some(test), `the answer holds ${what}`);
+    }
+    const sent = sparqlStarIdCounts().bytes - before;
+    assert.ok(sent >= 1, `the star path's body was sent as the bytes the id writer built (${sent})`);
   });
 
   it('S11b2: the columnar loop answers plain stars through the door as the existing engine does; every other shape stays off it', async () => {
