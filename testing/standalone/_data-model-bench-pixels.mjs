@@ -271,12 +271,13 @@ export function onScreen(face, view) {
 }
 
 /**
- * Q-1120's rows over hook boxes (`face` as the hook writes it: left, top, width, height; `nameH`, the drawn name's height, the hook's data-name-h)
- * in a scene of `view`: of the boxes on screen, the worst overlap of two front faces over the smaller one's area (0 with fewer than two) and the
+ * Q-1120's rows over hook boxes (`face` as the hook writes it: left, top, width, height; `nameH`, the drawn name's height, the hook's data-name-h;
+ * `visible`, whether the box is drawn, the hook's data-visible: a box that is not drawn has no face on the pixels)
+ * in a scene of `view`: of the drawn boxes on screen, the worst overlap of two front faces over the smaller one's area (0 with fewer than two) and the
  * smallest name (NaN with no box, so a row on nothing read fails).
  */
 export function openingRowsOf(boxes, view) {
-  const shown = boxes.map((b) => ({ ...b, f: { x: b.face.x + b.face.w / 2, y: b.face.y + b.face.h / 2, hw: b.face.w / 2, hh: b.face.h / 2 } })).filter((b) => onScreen(b.f, view));
+  const shown = boxes.filter((b) => b.visible === true).map((b) =>({ ...b, f: { x: b.face.x + b.face.w / 2, y: b.face.y + b.face.h / 2, hw: b.face.w / 2, hh: b.face.h / 2 } })).filter((b) => onScreen(b.f, view));
   let worst = 0;
   for (let i = 0; i < shown.length; i++) for (let k = i + 1; k < shown.length; k++) {
     const a = shown[i].f, c = shown[k].f;
