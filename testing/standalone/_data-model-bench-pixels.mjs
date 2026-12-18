@@ -154,27 +154,55 @@ const CASING_FIT_SLACK = 16;
  * has no fit as good as that, and one not drawn reads as the ground.
  */
 export function casingColour(before, across, after, ground) {
+  const fits = casingFits(before, across, after, ground);
+  return fits && nearestOf(fits, fits.map((fit) => fit.error));
+}
+
+/**
+ * Both casing strips of a side solved with one phase (Q-1120 drive 6): the strips lie a whole number of px apart (focusProbes), so the pixel grid
+ * falls on both alike, and a fit one strip allows but the other's pixels refuse (the inner strip's pixel beyond it taken as the casing, the ring
+ * pixel beside it then pure) is no fit. Each strip's colour is the one nearest its own ground among the joint fits as good as the best. `inner` and
+ * `outer` are casingColour's arguments for each strip. Null where a pixel of either was not read.
+ */
+export function casingColours(inner, outer) {
+  const a = casingFits(...inner), b = casingFits(...outer);
+  if (!a || !b) return null;
+  const errors = a.map((fit, i) => fit.error + b[i].error);
+  return [nearestOf(a, errors), nearestOf(b, errors)];
+}
+
+/** Of `fits`, the colour nearest its ground among those whose error (`errors`, by index) is within CASING_FIT_SLACK of the least (D9-2). */
+function nearestOf(fits, errors) {
+  const least = Math.min(...errors);
+  let nearest = null;
+  fits.forEach((fit, i) => { if (errors[i] <= least + CASING_FIT_SLACK && (nearest === null || fit.away < nearest.away)) nearest = fit; });
+  return nearest.colour;
+}
+
+/**
+ * Every fit of one casing strip (casingColour), in one order for every strip: the pair of pixels the strip lies across, then the phase. The pixel left
+ * over lies wholly on one side of the strip. On the ring's side it must be the ring (`before` or `after` as given); on the side beyond the casing (the
+ * one `ground` names) it is that side's pure colour itself: a face with text there changes colour from pixel to pixel, and the strip solved against
+ * the pixel read one further out came out light (Q-1120 drive 6: 7.45:1 where the casing the pixels show is 12:1). Null where a pixel was not read.
+ */
+function casingFits(before, across, after, ground) {
   if (!before || !after || across.length !== 3 || !across.every(Boolean)) return null;
   const [a, b, c] = across;
-  const diff = (x, y) => x.map((v, k) => v - y[k]), norm = (v) => v.reduce((s, x) => s + x * x, 0), span = diff(after, before);
+  const diff = (x, y) => x.map((v, k) => v - y[k]), norm = (v) => v.reduce((s, x) => s + x * x, 0);
+  const same = (x, y) => x.every((v, k) => v === y[k]), beyondAfter = same(after, ground) && !same(before, ground);
   const fits = [];
-  for (const { p, q, spare, spareIs } of [{ p: a, q: b, spare: c, spareIs: after }, { p: b, q: c, spare: a, spareIs: before }]) {
-    const x = diff(p, before), y = diff(q, after);
+  for (const { p, q, spare, side } of [{ p: a, q: b, spare: c, side: 'after' }, { p: b, q: c, spare: a, side: 'before' }]) {
+    const beyond = side === 'after' ? beyondAfter : !beyondAfter;
+    const from = side === 'before' && beyond ? spare : before, to = side === 'after' && beyond ? spare : after;
+    const x = diff(p, from), y = diff(q, to), span = diff(to, from), check = beyond ? 0 : norm(diff(spare, side === 'after' ? after : before));
     for (let step = 0; step <= CASING_PHASE_STEPS; step++) {
       const f = step / CASING_PHASE_STEPS;
-      const error = norm(x.map((v, k) => v * (1 - f) - y[k] * f - span[k] * f * (1 - f))) + norm(diff(spare, spareIs));
-      fits.push({ error, f, p, q });
+      const error = norm(x.map((v, k) => v * (1 - f) - y[k] * f - span[k] * f * (1 - f))) + check;
+      const colour = (f >= 0.5 ? p.map((v, k) => from[k] + (v - from[k]) / f) : q.map((v, k) => to[k] + (v - to[k]) / (1 - f))).map((v) => Math.min(255, Math.max(0, v)));
+      fits.push({ error, colour, away: norm(diff(colour, ground)) });
     }
   }
-  const colourOf = ({ f, p, q }) => (f >= 0.5 ? p.map((v, k) => before[k] + (v - before[k]) / f) : q.map((v, k) => after[k] + (v - after[k]) / (1 - f))).map((v) => Math.min(255, Math.max(0, v)));
-  const least = Math.min(...fits.map((fit) => fit.error));
-  let nearest = null;
-  for (const fit of fits) {
-    if (fit.error > least + CASING_FIT_SLACK) continue;
-    const colour = colourOf(fit), away = norm(diff(colour, ground));
-    if (nearest === null || away < nearest.away) nearest = { colour, away };
-  }
-  return nearest.colour;
+  return fits;
 }
 
 /**
@@ -192,8 +220,9 @@ export function focusSideRead({ ring, ground, caseIn, caseOut }) {
   // the ring's pure pixel is the one that stands furthest from a pixel of the casing (the other may be the ring mixed with the casing)
   const pureRing = (read) => ring.reduce((best, p) => (Math.max(...read.map((r) => contrastRatio(p, r))) > Math.max(...read.map((r) => contrastRatio(best, r))) ? p : best));
   const readable = (read) => Array.isArray(read) && read.length === CASING_READ_PX && read.every(Boolean);
-  const caseInColour = readable(caseIn) ? casingColour(caseIn[0], caseIn.slice(1), pureRing(caseIn), caseIn[0]) : null;
-  const caseOutColour = readable(caseOut) ? casingColour(pureRing(caseOut), caseOut.slice(0, 3), caseOut[3], caseOut[3]) : null;
+  // the two strips solved with one phase (casingColours)
+  const [caseInColour, caseOutColour] = (readable(caseIn) && readable(caseOut)
+    ? casingColours([caseIn[0], caseIn.slice(1), pureRing(caseIn), caseIn[0]], [pureRing(caseOut), caseOut.slice(0, 3), caseOut[3], caseOut[3]]) : null) ?? [null, null];
   const casingRatio = caseInColour && caseOutColour ? Math.min(against(caseInColour), against(caseOutColour)) : null;
   const by = groundRatio !== null && bandHolds([groundRatio]) ? 'ground' : casingRatio !== null && casingRatio >= FOCUS_CASING_CONTRAST ? 'casing' : null;
   return { ground: groundRatio, casing: casingRatio, by };
@@ -538,7 +567,8 @@ export function installGlRecorder() {
   const variantOf = (p) => {
     if (variants.has(p)) return variants.get(p);
     const [vsSrc, fsSrc] = (shadersOf.get(p) ?? []).map((s) => src.get(s) ?? '').sort((a, b) => Number(b.includes('gl_Position')) - Number(a.includes('gl_Position')));
-    const kind = vsSrc?.includes('iC0') ? 'quad' : vsSrc?.includes('iWidth') ? 'line' : null;
+    // a line's count plate (iValue) is drawn over the lines: its own pass marks where it covers them (colourRing), never an item of the others
+    const kind = vsSrc?.includes('iC0') ? 'quad' : vsSrc?.includes('iWidth') ? 'line' : vsSrc?.includes('iValue') ? 'count' : null;
     let v = null;
     if (kind) {
       const vs = swap(vsSrc, 'void main() {', 'flat out int vId;\nvoid main() {\n  vId = gl_InstanceID;', 'vertex shader');
@@ -548,7 +578,8 @@ export function installGlRecorder() {
         fs = swap(fs, /\bo = c;/, ID_OUT, 'quad output');
         // a state band (QUAD_RING) is drawn round a box, not part of it: never an item
         fs = swap(fs, /void main\(\) \{\n/, 'void main() {\n  if (vLook.w > 2.5) discard;\n', 'quad main');
-      } else fs = swap(fs, 'o = vec4(vCol.rgb, a);', ID_OUT, 'line output');
+      } else if (kind === 'count') fs = swap(fs, /\bo = c;/, ID_OUT, 'count output');
+      else fs = swap(fs, 'o = vec4(vCol.rgb, a);', ID_OUT, 'line output');
       const sh = (t, s) => { const x = gl.createShader(t); O.shaderSource.call(gl, x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
       const q = gl.createProgram();
       gl.attachShader(q, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(q, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(q);
@@ -612,7 +643,7 @@ export function installGlRecorder() {
         continue;
       }
       O.useProgram.call(gl, d.v.prog); copyUniforms(d.prog, d.v.prog); gl.uniform1i(gl.getUniformLocation(d.v.prog, 'uDraw'), d.k);
-      if (d.v.kind === 'line') { gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(nearest); } else { gl.disable(gl.DEPTH_TEST); gl.depthMask(false); }
+      if (d.v.kind !== 'quad') { gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(nearest && d.v.kind === 'line'); } else { gl.disable(gl.DEPTH_TEST); gl.depthMask(false); }
       O.bindVertexArray.call(gl, d.vao); O.drawArraysInstanced.call(gl, d.mode, d.first, d.count, d.n);
     }
     const buf = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, buf);
@@ -628,10 +659,12 @@ export function installGlRecorder() {
     /** The last frame's id passes (all as the picture shows them, with lines at their nearest depth, lines alone) and its instances as drawn: quads with mode, size, opacity and corners; line pieces with their ends. */
     capture() {
       if (!gl || !frame.length) throw new Error('no frame of the scene was recorded');
-      const draws = frame.map((d, i) => ({ ...d, k: i + 1, v: variantOf(d.prog) })).filter((d) => d.v);
+      const all = frame.map((d, i) => ({ ...d, k: i + 1, v: variantOf(d.prog) })).filter((d) => d.v), draws = all.filter((d) => d.v.kind !== 'count');
       const A = idPass(draws, false), B = idPass(draws, true), Lo = idPass(draws.filter((d) => d.v.kind === 'line'), false);
+      // the top of the lines and count plates in their drawing order, behind the faces' depth: where a plate is drawn over a line (colourRing)
+      const LC = idPass(all.filter((d) => d.depthOnly || d.v.kind !== 'quad'), false);
       const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, ratio = W / canvas().clientWidth;
-      const quads = [], segments = [];
+      const quads = [], segments = [], cased = new Set();
       for (const d of draws) {
         if (d.depthOnly) continue;
         if (d.v.kind === 'quad') {
@@ -641,12 +674,17 @@ export function installGlRecorder() {
             quads.push({ draw: d.k, i, mode: data[o + offs[4] + 3], w: data[o + offs[5]], h: data[o + offs[5] + 1], op: data[o + offs[5] + 2], c });
           }
         } else {
-          const { data, stride, offs } = instances(d, [1, 2]);
-          for (let i = 0; i < d.n; i++) { const o = i * stride; segments.push({ draw: d.k, i, ax: data[o + offs[0]], ay: data[o + offs[0] + 1], bx: data[o + offs[1]], by: data[o + offs[1] + 1] }); }
+          // iWidth (location 4) is (width, pad): a lit line's casing is the piece drawn with a pad (painter.ts PASS_CASE), every other piece with none
+          const { data, stride, offs } = instances(d, [1, 2, 4]);
+          for (let i = 0; i < d.n; i++) {
+            const o = i * stride;
+            segments.push({ draw: d.k, i, ax: data[o + offs[0]], ay: data[o + offs[0] + 1], bx: data[o + offs[1]], by: data[o + offs[1] + 1] });
+            if (data[o + offs[2] + 1] > 0) cased.add((d.k << 20) | (i + 1));
+          }
         }
       }
       O.bindVertexArray.call(gl, null);
-      T = { A, B, Lo, W, H, ratio, segs: new Map(segments.map((s) => [`${s.draw}:${s.i}`, s])) };
+      T = { A, B, Lo, LC, cased, W, H, ratio, segs: new Map(segments.map((s) => [`${s.draw}:${s.i}`, s])) };
       return { W, H, ratio, quads, segments };
     },
     /** Pixels of each item on top in the last capture: key to count. */
@@ -714,16 +752,19 @@ export function installGlRecorder() {
       return hits.filter((_, j) => j % step === 0).slice(0, max).map((i) => ({ x: ((i % W) + 0.5) / ratio, y: (Math.floor(i / W) + 0.5) / ratio }));
     },
     /**
-     * The colours round device pixel (px, py) of a capture (`S`: A, Lo, W) read with `at(dx, dy)`: `covered`, the pixels within 2 device px a line
-     * is on top of (any line's: in a hovered frame the joined lines lie side by side, widened), its anti-aliased fringe among them; and `ring`,
+     * The colours round device pixel (px, py) of a capture (`S`: A, Lo, W; LC the lines and count plates, `cased` the ids of lit lines' casings) read
+     * with `at(dx, dy)`: `covered`, the pixels within 2 device px a line is on top of and shown (any line's: in a hovered frame the joined lines lie
+     * side by side, widened), its anti-aliased fringe among them, never a count plate drawn over it or a casing; and `ring`,
      * the pixels `radius` device px away, leaving out every pixel a line is on top of, so a neighbouring lit line is never the line's surroundings.
      */
-    colourRing({ A, Lo, W }, px, py, radius, at) {
+    colourRing({ A, Lo, LC, cased, W }, px, py, radius, at) {
       const r = Math.ceil(radius), ring = [], covered = [], lineTop = (i) => Lo[i] !== 0 && A[i] === Lo[i];
+      // the line as drawn: not a pixel a count plate is drawn over (LC), not a lit line's casing (Q-1120 drive 6: both stood in for the line)
+      const lineShown = (i) => lineTop(i) && (!LC || LC[i] === A[i]) && !cased?.has(A[i]);
       for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
         const d = Math.hypot(dx, dy), i = (py + dy) * W + (px + dx);
         if (Math.abs(d - radius) <= 0.5 && !lineTop(i)) ring.push(at(dx, dy));
-        if (Math.abs(dx) <= 2 && Math.abs(dy) <= 2 && lineTop(i)) covered.push(at(dx, dy));
+        if (Math.abs(dx) <= 2 && Math.abs(dy) <= 2 && lineShown(i)) covered.push(at(dx, dy));
       }
       return { covered, ring };
     },
