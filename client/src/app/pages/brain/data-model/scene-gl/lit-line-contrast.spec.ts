@@ -18,6 +18,8 @@ import { LINE_HOVER, LINE_LIT, LIT_CASE_OPACITY, LIT_MIN_OPACITY, LIT_LINE_TOKEN
 /** The face beside a hovered hub on bench-dm-120 as the bench's ring read it (drive 4, Phase-9 hovered), and the contrast a lit line holds there. */
 const RING_FACE: Rgb = [83, 89, 92];
 const LIT_CONTRAST = 3;
+/** A line drawn faint at rest (a far one), which the hover lights. */
+const FAINT_REST_OPACITY = 0.3;
 /** The hover token's value, which the Graph page and the phone view read too. */
 const HOVER_BLUE: Rgb = [0x58, 0xa6, 0xff];
 const HEX_PAIRS = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i, HEX_BASE = 16;
@@ -37,6 +39,16 @@ describe('a lit line against the face beside a hovered hub (D4-5)', () => {
     const line = over(tokenColour(LIT_LINE_TOKEN), LIT_MIN_OPACITY, casing);
     const ratio = contrast(line, RING_FACE);
     expect(ratio, `a lit line (${LIT_LINE_TOKEN}) reads ${ratio.toFixed(2)}:1 against the face ${RING_FACE.join(',')}: line ${line.map(Math.round).join(',')}`).toBeGreaterThanOrEqual(LIT_CONTRAST);
+  });
+
+  it('stands out by 3:1 against the bluish face beside a hovered hub, its core drawn at full strength whatever its rest opacity (owner, 2026-12-18)', () => {
+    // drive 6 at 2374a24c1 (Phase-9 hovered, Phase-9|Question-2): the core as drawn read 111,175,232 against the face 67,93,106, 2.98:1; the owner
+    // chose to draw the lit core at full strength over a lighter blue again (Q-1120)
+    const face: Rgb = [67, 93, 106];
+    const look = lineLook(LINE_LIT, 1, FAINT_REST_OPACITY, 1, { width: 0, opacity: 0, colour: 'rest' });
+    const line = over(tokenColour(LIT_LINE_TOKEN), look.opacity, over(tokenColour('--bg-primary'), LIT_CASE_OPACITY, face));
+    const ratio = contrast(line, face);
+    expect(ratio, `a lit line from rest opacity ${FAINT_REST_OPACITY} reads ${ratio.toFixed(2)}:1 against the face ${face.join(',')}: line ${line.map(Math.round).join(',')}`).toBeGreaterThanOrEqual(LIT_CONTRAST);
   });
 
   it('is a colour of its own: the hover token, which the Graph page and the phone view read, keeps its value', () => {
