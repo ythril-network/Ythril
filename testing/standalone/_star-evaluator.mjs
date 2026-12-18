@@ -94,10 +94,10 @@ function recordsOf(space) {
  * tokens `readKey` (knowledge) and `filesKey` (knowledge and files), the addresses `iri`, the subject addresses by record id `at`, and
  * `keyOf` over the dictionary. `monitorCommands`: the doors count the store's commands (`d.door.commandsDuring`).
  */
-export async function openStarSpace(suite, space, { monitorCommands = false } = {}) {
-  const d = await openSparqlDoors({ suite, spaces: [{ id: space, meta: rdfMeta(space) }], monitorCommands });
+export async function openStarSpace(suite, space, { monitorCommands = false, meta = {}, extraDocs = [] } = {}) {
+  const d = await openSparqlDoors({ suite, spaces: [{ id: space, meta: rdfMeta(space, meta) }], monitorCommands });
   await (await import('../../server/dist/brain/links-conversion.js')).convertAndMarkSpaces([{ id: space }]);
-  await landAll(d, space, recordsOf(space));
+  await landAll(d, space, [...recordsOf(space), ...extraDocs]);
   await followUntilReady(d, space);
   const { beginTripleIndexBuild, fillTripleIndexBuild, swapTripleIndexBuild } = await rebuildModule();
   const build = await beginTripleIndexBuild(space);
