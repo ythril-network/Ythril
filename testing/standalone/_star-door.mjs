@@ -7,9 +7,10 @@
  *
  * The one spec ran its cases and then ran them all again after each of four kinds of write, 978 s in one file, and CI's job limit
  * (30 minutes) cut the shard that held it. The cases are defined here once, so each file that answers them again after its writes
- * (`...-after-writes-over-held-subjects-db`, `...-after-writes-of-new-terms-db`, `...-after-a-load-under-writes-db`,
- * `...-after-a-fold-for-the-refusals-edge-cases-and-first-q1-draws-db`, `...-after-a-fold-for-q1-draws-100-to-199-db`,
- * `...-after-a-fold-for-the-first-q5-draws-db`, `...-after-a-fold-for-the-last-q5-draws-db`; the names of the files after a fold and
+ * (`...-after-writes-over-held-subjects-for-the-bsbm-q1-draws-db`, `...-for-the-bsbm-q3-and-q4-draws-db`, `...-for-the-bsbm-q5-and-q8-draws-db`,
+ * `...-for-the-seeded-corpus-and-the-named-cases-db`, `...-after-writes-of-new-terms-db`, `...-after-a-load-under-writes-db`,
+ * `...-after-a-fold-for-the-refusals-edge-cases-and-first-q1-draws-db`, `...-after-a-fold-for-q1-draws-50-to-99-db`, `...-after-a-fold-for-q1-draws-100-to-149-db`,
+ * `...-after-a-fold-for-q1-draws-150-to-199-db`, `...-after-a-fold-for-the-first-q5-draws-db`, `...-after-a-fold-for-the-last-q5-draws-db`; the names of the files after a fold and
  * after writes over held subjects carry `at-the-door`, which is what puts each on a shard with room: a database file's shard is a function of its name) runs its own share and no case is left out or written twice. A file runs in one process, so the space, the
  * facts and the overlay below are that file's own.
  */
@@ -565,4 +566,41 @@ export async function writesThatFoldThenCases(keep, draws = {}) {
   await rewriteRecord(sp.d, S, 'entity', 'prod-77', sts => sts.map(st => (st[1] === num1 ? [st[0], st[1], values[9]] : st)));
   await rerunCases(folded, 'after the S13d fold', keep, draws);
   assert.equal(heldStarSnapshot(S) === folded, true, 'no load or fold ran while the cases were answered again');
+}
+
+/**
+ * S13b1: load the snapshot, write over subjects and terms it holds through the store's own apply (a number changed to one the dictionary
+ * holds, a label changed to another product's, a feature edge deleted, a statement removed, a statement moved from K to F), then run the
+ * cases `keep` takes again: each must be answered by the star path from the snapshot loaded before the writes (still held, so a silent
+ * reload cannot pass). The writes take a second; the cases take minutes, so the files that hold this claim take them in parts.
+ */
+export async function writesOverHeldSubjectsThenCases(keep) {
+  const i = sp.iri;
+  const LABEL = `I${RDFS_LABEL}`;
+  const objectOf = async (id, predicate) => (await recordStatements(sp.d, S, 'entity', id)).find(st => st[1] === `I${predicate}`)?.[2]
+    ?? assert.fail(`prod ${id} states ${predicate}`);
+  // Before the snapshot loads: one statement stated by a knowledge record and a file record (in K), which a write below moves to F.
+  const shared = [`I${sp.at('prod-12')}`, LABEL, await objectOf('prod-13', RDFS_LABEL)];
+  await applyRecords(sp.d, S, [{ kind: 'entity', id: 'q961-s13b1-kf', statements: [shared] }, { kind: 'file', id: 'q961-s13b1-kf', statements: [shared] }]);
+  setStarPath(sp.d, 'on');
+  const base = await untilSnapshotCurrent(sp.d, S, ask);
+
+  // The writes, each one apply: a number changed to one the dictionary holds; a label (the ORDER BY key the rank walk reads) changed to
+  // another product's, a tie; a feature edge deleted (its subjects stay); a statement removed; the shared statement moved from K to F.
+  const value = await objectOf('prod-50', i.num1);
+  assert.notEqual(await objectOf('prod-3', i.num1), value, 'the number changes');
+  await rewriteRecord(sp.d, S, 'entity', 'prod-3', sts => sts.map(st => (st[1] === `I${i.num1}` ? [st[0], st[1], value] : st)));
+  const label = await objectOf('prod-8', RDFS_LABEL);
+  await rewriteRecord(sp.d, S, 'entity', 'prod-7', sts => sts.map(st => (st[1] === LABEL && st[0] === `I${sp.at('prod-7')}` ? [st[0], st[1], label] : st)));
+  const edge = await sp.d.col(`${S}_rdf_records`).findOne({ _id: /^edge:pf-2-/ });
+  assert.ok(edge, 'prod-2 has a feature edge');
+  await applyRecords(sp.d, S, [{ kind: 'edge', id: edge._id.slice('edge:'.length), statements: [] }]);
+  await rewriteRecord(sp.d, S, 'entity', 'prod-11', sts => sts.filter(st => st[1] !== `I${i.textual1}`));
+  await applyRecords(sp.d, S, [{ kind: 'entity', id: 'q961-s13b1-kf', statements: [] }]);
+
+  const first = await sp.d.sparqlPost(sp.readKey, S, `SELECT ?p ?v WHERE { ?p <${i.num1}> ?v }`);
+  assert.ok(answeredByStar(first), `after the writes the star path answers from the snapshot loaded before them: ${first.headers['server-timing']}`);
+  await rerunCases(base, 'after the S13b1 writes', keep);
+  const { heldStarSnapshot } = await starEngine();
+  assert.equal(heldStarSnapshot(S) === base, true, 'no load ran while the cases were answered again');
 }

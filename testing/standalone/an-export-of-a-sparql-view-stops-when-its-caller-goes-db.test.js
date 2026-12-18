@@ -28,7 +28,13 @@ const STAMP = '2026-03-04T05:06:07.000Z';
 const SLOW = 'CONSTRUCT { ?s <urn:q762k:p> ?o } WHERE { ?s ?p ?o . FILTER(STRLEN(STR(?o)) < 0) }';
 
 let d, tok, slots;
-const readsOfBig = (commands) => commands.filter(c => /^(find|getMore) /.test(c) && c.includes(BIG));
+/**
+ * The reads of the big space's data. Its `rdf_state` rows (the triple index's state, its follower's lease and the open-write markers,
+ * `rdf/triple-index/store.ts`) are left out: a query's verdict may start a follower run of the space, and that run goes on when the caller
+ * goes away, being the space's and not the query's (`rdf/triple-index/read.ts` `indexVerdict`); on a loaded host it read `state` twice
+ * in the window after the export stopped.
+ */
+const readsOfBig = (commands) => commands.filter(c => /^(find|getMore) /.test(c) && c.includes(BIG) && !c.includes(`${BIG}_rdf_state`));
 const slotIsFree = () => { const s = slots.takeSlot('export', tok.id); s?.release(); return s !== null; };
 
 describe('the export of a SPARQL view stops when its caller goes away', { skip }, () => {

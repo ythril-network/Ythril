@@ -3,7 +3,9 @@
  * S13d, design e10 through the door; the cases are `_star-door.mjs`'s, the rule is in
  * `the-star-path-never-changes-an-answer-through-the-door-db.test.js`). Q5's draws 0 to 99 are
  * `the-star-path-answers-alike-at-the-door-after-a-fold-for-the-first-q5-draws-db.test.js`; Q1's are
- * `...-after-a-fold-for-the-refusals-edge-cases-and-first-q1-draws-db` and `...-after-a-fold-for-q1-draws-100-to-199-db`. One file held all
+ * `...-after-a-fold-for-the-refusals-edge-cases-and-first-q1-draws-db`, `...-after-a-fold-for-q1-draws-50-to-99-db`,
+ * `...-after-a-fold-for-q1-draws-100-to-149-db` and
+ * `...-after-a-fold-for-q1-draws-150-to-199-db`. One file held all
  * of Q5's draws and Q1's last hundred until Full run 48998900651, where it ran past its unit's 900 s time bound in CI.
  *
  * The same writes and fold as those files (over 8 192 statements; a second of the run); Q5's draws 100 to 199 then run again from the
