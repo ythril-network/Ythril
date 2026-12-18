@@ -23,6 +23,9 @@ export const PULSE_MS = 1000, PULSE_DEPTH = 0.3, PULSE_OUT_MS = 200, PULSE_OUT_P
 /** The selection's lines are drawn this much wider (green-light); the screen pick measures them at the same width. */
 export const SELECTED_PAD_PX = SELECTED_LINE_PAD_PX;
 
+/** A box quad's part, as the scene writes it: a side face, the face plane with its atlas text, the front glass, the self-join ring (here, not in scene-frame.ts, so the hook reads a plane's width without the lazy chunk). */
+export const FACE_SIDE = 0, FACE_PLANE = 1, FACE_FRONT = 2, FACE_SELF = 3;
+
 /** Box states: the frame's `boxes.state` bits. */
 export const BOX_SEL = 1, BOX_END = 2, BOX_HIT = 4, BOX_HIT_CURRENT = 8, BOX_FOCUSED = 16, BOX_HOVER = 32, BOX_JOINED = 64, BOX_UNDECLARED = 128,
   BOX_KIND = 256;
