@@ -251,6 +251,61 @@ export function cpuFrameRow(ms) {
 }
 
 /**
+ * Q-1120's two bars where a reader zooms to: of the boxes on screen no two overlap past this share of the smaller one, and the smallest drawn
+ * name is at least this many CSS px high (look-defaults.ts OPEN_COVER_MAX, NAME_MIN_PX). Never lowered to make a walk pass.
+ */
+export const OPEN_COVER_MAX = 0.25, NAME_MIN_PX = 7;
+
+/**
+ * Whether a box is on screen: its front face (centre x, y and half sizes hw, hh, CSS px) reaches strictly into the scene; one whose edge only
+ * touches the scene's edge is not. The scene's own rule (scene-geometry.ts `onScreen`), repeated because the bench is plain JavaScript; the
+ * trigger test holds both to the same cases.
+ */
+export function onScreen(face, view) {
+  return face.x + face.hw > 0 && face.x - face.hw < view.width && face.y + face.hh > 0 && face.y - face.hh < view.height;
+}
+
+/**
+ * Q-1120's rows over hook boxes (`face` as the hook writes it: left, top, width, height; `nameH`, the drawn name's height, the hook's data-name-h)
+ * in a scene of `view`: of the boxes on screen, the worst overlap of two front faces over the smaller one's area (0 with fewer than two) and the
+ * smallest name (NaN with no box, so a row on nothing read fails).
+ */
+export function openingRowsOf(boxes, view) {
+  const shown = boxes.map((b) => ({ ...b, f: { x: b.face.x + b.face.w / 2, y: b.face.y + b.face.h / 2, hw: b.face.w / 2, hh: b.face.h / 2 } })).filter((b) => onScreen(b.f, view));
+  let worst = 0;
+  for (let i = 0; i < shown.length; i++) for (let k = i + 1; k < shown.length; k++) {
+    const a = shown[i].f, c = shown[k].f;
+    const ox = Math.min(a.x + a.hw, c.x + c.hw) - Math.max(a.x - a.hw, c.x - c.hw), oy = Math.min(a.y + a.hh, c.y + c.hh) - Math.max(a.y - a.hh, c.y - c.hh);
+    if (ox > 0 && oy > 0) worst = Math.max(worst, (ox * oy) / Math.min(4 * a.hw * a.hh, 4 * c.hw * c.hh));
+  }
+  return { worst, minName: shown.length ? Math.min(...shown.map((b) => b.nameH)) : Number.NaN, onScreen: shown.length };
+}
+
+/**
+ * What the zoom walk does after a read: press `+` again ('go on'), stop because the smallest name is drawn NAME_MIN_PX high ('done'), or stop
+ * because the last step left the camera's zoom as it was ('bound reached', the scene's ZOOM_MAX). `zoomChanged` is whether the last `+` changed the
+ * hook's data-zoom (true at the first read, before any step). A name that is big enough wins over an unchanged zoom, and a name not measured (NaN)
+ * is never big enough. The walk has no step count of its own: the bound is the only end it can reach without a 7 px name.
+ */
+export function zoomStepDecision(minName, zoomChanged) {
+  if (minName >= NAME_MIN_PX) return 'done';
+  return zoomChanged ? 'go on' : 'bound reached';
+}
+
+/** The overlap row at the zoomed view: boxes were on screen and the worst overlap of two of them is at most OPEN_COVER_MAX (NaN fails). */
+export const zoomOverlapHolds = ({ worst, onScreen: shown }) => shown > 0 && worst <= OPEN_COVER_MAX;
+
+/**
+ * The name row at the zoomed view: the walk ended `done` (a step decision of its own, never a walk that ran out at the bound) and the smallest name
+ * on screen is at least NAME_MIN_PX. A walk that reached the bound fails it whatever the name read.
+ */
+export const zoomNameHolds = ({ outcome, minName }) => outcome === 'done' && minName >= NAME_MIN_PX;
+
+/** The reported row's value: how the walk ended, in how many `+` steps, at which zoom, and the smallest name there. */
+export const zoomWalkNote = ({ outcome, steps, zoom, minName }) =>
+  `${outcome} after ${steps} step${steps === 1 ? '' : 's'} at zoom ${zoom}, smallest name ${Number.isFinite(minName) ? `${minName.toFixed(2)} px` : 'not measured'}${outcome === 'done' ? '' : `, no ${NAME_MIN_PX} px name reached`}`;
+
+/**
  * The help fold row (V11): the canvas follows the scene's height (CSS px within 1), its drawing buffer follows the canvas at the page's ratio,
  * boxes were read, and none of them is left outside the scene.
  */
