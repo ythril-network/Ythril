@@ -31,7 +31,7 @@
  * clash) is not followed until it is settled. Nor does it start an index: a space whose index has no state row, or one no rebuild wrote, is
  * left alone until the rebuild's swap writes the state (the upkeep builds it), so a write in it does no index work meanwhile (P2).
  */
-import { randomUUID } from 'node:crypto';
+import { INDEX_WRITER } from './writer-id.js';
 import type { SpaceMeta } from '@ythril-network/schema';
 import { getConfig } from '../../config/loader.js';
 import { col, asFilter } from '../../db/mongo.js';
@@ -61,8 +61,8 @@ export const BATCH_RECORDS = 500;
 export const BATCHES_PER_RUN = 8;
 /** How long a follower's lease lasts; renewed each batch. */
 const LEASE_MS = 60_000;
-/** This process's name as a lease owner. */
-const OWNER = randomUUID();
+/** This process's name as a lease owner: the one writer id of the process (`writer-id.ts`), which the apply commit also states and the ledger compares. */
+const OWNER = INDEX_WRITER;
 
 /**
  * The resolved meta of `spaceId` when its records have an RDF form now (`rdfSpaceState`, the one rule the exports ask); `null` when RDF is

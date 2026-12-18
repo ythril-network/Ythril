@@ -174,8 +174,14 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
     assert.equal(ledger.heldWrites('keeper'), 0, 'both commands ended: both writes are gone');
   });
 
-  /** A barrier command of `spaceId` that read nothing above `appliedPos` at counter `counter`: the index whole there, the start of the ledger's counters (`in-flight.ts` `noteQuiet`). */
-  const quietAt = (spaceId, counter) => ledger.judgedAbove(spaceId, async () => null, () => ({ appliedPos: 0, writes: counter, buildId: 'build-a', positions: [], rows: [] }));
+  /**
+   * A barrier command of `spaceId` that read nothing above `appliedPos` at counter `counter`, of a state another process wrote, with the follower standing above
+   * every position stamped so far: what the ledger of a restarted process hears first (S13h fix 12: `in-flight.ts` `noteForeign` and `reached`), so a write stamped
+   * after it is not blocked by the positions of an earlier process, and the first own apply of a case commits counter `counter + 1`.
+   */
+  const quietAt = (spaceId, counter) => ledger.judgedAbove(spaceId, async () => null, () => ({ appliedPos: Number.MAX_SAFE_INTEGER, writes: counter, buildId: 'build-a', by: 'process-before', positions: [], rows: [] }));
+  /** The state this process's follower wrote, as a barrier command reads it above `appliedPos` 0: the fields every such read states. */
+  const OWN = (writes) => ({ appliedPos: 0, writes, buildId: 'build-a', by: ledger.INDEX_WRITER });
 
   /**
    * W2 (two positions, ids `<tag>-x` and `<tag>-y`) landed and held in its settled hook, and W3 (one position, `<tag>-x3`) written and held
@@ -200,7 +206,7 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
     try {
       await w3Started;
       apply(first);
-      return await ledger.judgedAbove('keeper', async () => null, () => ({ appliedPos: 0, writes: 5, buildId: 'build-a', ...read(first, third) }));
+      return await ledger.judgedAbove('keeper', async () => null, () => ({ ...OWN(5), ...read(first, third) }));
     } finally {
       w3Hold.open();
       hold.open();
@@ -278,13 +284,13 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
     const heldWrite = stream.withLandingStamp('keeper', [stream.localRow(1, 'ten-y')], async (patches) => { held.pos = patches[0].pos; stamped.open(); await held.shut; }, 'q961.s13h.fix8');
     await stamped.shut;
     const { passed } = await ledger.judgedAbove('keeper', async () => null, () => ({
-      appliedPos: 0, writes: 5, buildId: 'build-a', positions: [{ part: 'entities', pos: held.pos }], rows: [{ part: 'entities', pos: held.pos, id: 'ten-y', at: 1 }],
+      ...OWN(5), positions: [{ part: 'entities', pos: held.pos }], rows: [{ part: 'entities', pos: held.pos, id: 'ten-y', at: 1 }],
     }));
     assert.equal(passed, false, 'the index lacks the acknowledged write ten-x: the row of the held write alone must not pass');
     // The control (review 10): the same read once the index holds ten-x passes, so the refusal above is the missing write's, not a verdict that always refuses.
     ledger.applyingPositions('keeper', [{ pos: first, id: 'ten-x', part: 'entities' }]).ended({ counter: 6, buildId: 'build-a' }, 0);
     const control = await ledger.judgedAbove('keeper', async () => null, () => ({
-      appliedPos: 0, writes: 6, buildId: 'build-a', positions: [{ part: 'entities', pos: held.pos }], rows: [{ part: 'entities', pos: held.pos, id: 'ten-y', at: 1 }],
+      ...OWN(6), positions: [{ part: 'entities', pos: held.pos }], rows: [{ part: 'entities', pos: held.pos, id: 'ten-y', at: 1 }],
     }));
     assert.equal(control.passed, true, 'ten-x is in the index at W = 6: the row of the held write passes');
     held.open();

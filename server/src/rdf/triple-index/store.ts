@@ -49,6 +49,7 @@ import { RAISE_WRITES } from './write-counter.js';
 import { tripleIndexReplaced } from './index-replaced.js';
 import { tripleIndexApplied, tripleIndexApplyHeard, type AppliedQuad, type TripleIndexApplied } from './applied.js';
 import { applyingPositions, countedByThisProcess, type BatchRange } from './in-flight.js';
+import { INDEX_WRITER } from './writer-id.js';
 
 /** The space collections the index is: a backup leaves them out, since they are derived from the records and a restore drops them. */
 export const TRIPLE_INDEX_PARTS: readonly SpacePart[] = Object.freeze(['rdfTerms', 'rdfQuads', 'rdfRecords', 'rdfState', 'rdfDirty'] satisfies SpacePart[]);
@@ -137,7 +138,12 @@ export type TripleIndexStatus = 'catching-up' | 'ready' | 'stale';
  * `buildId`: the rebuild the live collections came from (`rebuild.ts`); absent on an index the follower started and nobody built whole.
  * `writes`: the count of the index's changes (the module docblock); absent on a row written before bundle-378, read as 0.
  */
-export interface TripleIndexState { _id: 'state'; appliedPos: number; formKey: string; status: TripleIndexStatus; buildId?: string; writes?: number }
+export interface TripleIndexState { _id: 'state'; appliedPos: number; formKey: string; status: TripleIndexStatus; buildId?: string; writes?: number;
+  /**
+   * The process that last applied rows to the index or swapped it in ({@link INDEX_WRITER}), written in the same transaction as the counter it raised
+   * (S13h fix 12). A status write and a stale mark apply no row and leave it. Absent on a state written before it: no process of this one.
+   */
+  by?: string }
 
 interface LeaseRow { _id: 'lease'; owner: string; until: number }
 /**
@@ -206,9 +212,10 @@ export async function runningTripleIndexBuild(spaceId: string): Promise<{ buildI
 export async function writeBuiltState(spaceId: string, state: Omit<TripleIndexState, '_id' | 'writes'>, session: ClientSession): Promise<void> {
   // Every field of the row is set (a row holds no other), but the write counter carries on, raised by one: a swap is a change of the index,
   // and a counter that went back could read as an earlier index again (`read.ts` keeps counts under it).
+  // The swap is this process's write of the index (`by`, S13h fix 12): the in-flight ledger starts again at it (`tripleIndexReplaced`).
   const { buildId, ...rest } = state;
   await stateCollection(spaceId).updateOne(asFilter<TripleIndexState>({ _id: 'state' }),
-    asUpdate<TripleIndexState>({ $set: buildId === undefined ? rest : { ...rest, buildId }, ...RAISE_WRITES, ...(buildId === undefined ? { $unset: { buildId: '' } } : {}) }),
+    asUpdate<TripleIndexState>({ $set: { ...(buildId === undefined ? rest : { ...rest, buildId }), by: INDEX_WRITER }, ...RAISE_WRITES, ...(buildId === undefined ? { $unset: { buildId: '' } } : {}) }),
     { upsert: true, session });
   // The verify's cursors (`verify.ts`) count the old dictionary's ids and the old record rows: the new index starts them from the first
   // (finding F10). Here, so no swap can state a new index and keep the old cursors.
@@ -344,9 +351,9 @@ export async function applyTripleIndexBatch(spaceId: string, batch: TripleIndexB
   // commit the query barrier saw is never taken for "not applied". A throw leaves them marked running: unknown, never "not applied".
   const mark = applyingPositions(spaceId, batch.changes, batch.covers);
   try {
-    const { outcome, applied, writes, buildId } = await applyInTransaction(spaceId, batch);
+    const { outcome, applied, writes, buildId, by } = await applyInTransaction(spaceId, batch);
     if (outcome !== 'applied') mark.ended(null, batch.appliedPos);
-    else if (writes !== undefined && buildId !== undefined) mark.ended({ counter: writes, buildId }, batch.appliedPos);
+    else if (writes !== undefined && buildId !== undefined) mark.ended({ counter: writes, buildId, before: { by, counter: writes - 1 } }, batch.appliedPos);
     // A commit whose state row names no build or counter (a state no rebuild wrote) is no counter the barrier can compare: ended as wrote nothing.
     else mark.ended(null, batch.appliedPos);
     // Q-961 S2: a batch that found the index of another form marked it stale; a copy held in memory is dropped now.
@@ -361,7 +368,9 @@ export async function applyTripleIndexBatch(spaceId: string, batch: TripleIndexB
 }
 
 /** One attempt's outcome, the counter it committed when it applied, and what it applied when something listens (`applied.ts`). */
-interface Attempt { outcome: BatchOutcome; writes?: number; buildId?: string; applied?: TripleIndexApplied }
+interface Attempt { outcome: BatchOutcome; writes?: number; buildId?: string;
+  /** The writer of the state the apply found (`TripleIndexState.by`): the commit that raised the counter to `writes - 1`. */
+  by?: string; applied?: TripleIndexApplied }
 
 async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Promise<Attempt> {
   return inBoundedTransaction(async (session): Promise<Attempt> => {
@@ -374,11 +383,12 @@ async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Pro
       asUpdate<TripleIndexState>({ $set: { status: 'stale' }, ...RAISE_WRITES }), { session });
     if (staled.matchedCount === 1) return { outcome: 'stale' };
     // The state moves first, on the condition that it is this form's and not stale; the statements follow in the same transaction, so either
-    // both land or neither does, and no read of the state stands before a write of it. `$max`: appliedPos never moves back. The row after it
-    // is the counter value this transaction wrote, which the announcement carries.
+    // both land or neither does, and no read of the state stands before a write of it. `$max`: appliedPos never moves back. The row BEFORE it
+    // names who applied last (`by`, S13h fix 12: the ledger takes a write another process may have applied in part for its own only through this)
+    // and the counter this transaction raised from, so the counter it wrote is one more, which the announcement carries. This process is the writer from now on.
     const moved = await stateCollection(spaceId).findOneAndUpdate(asFilter<TripleIndexState>({ _id: 'state', formKey: batch.formKey, status: { $ne: 'stale' } }),
-      asUpdate<TripleIndexState>({ $max: { appliedPos: batch.appliedPos }, ...RAISE_WRITES, ...(batch.status !== undefined ? { $set: { status: batch.status } } : {}) }),
-      { session, returnDocument: 'after', projection: { writes: 1, buildId: 1 } });
+      asUpdate<TripleIndexState>({ $max: { appliedPos: batch.appliedPos }, ...RAISE_WRITES, $set: { by: INDEX_WRITER, ...(batch.status !== undefined ? { status: batch.status } : {}) } }),
+      { session, returnDocument: 'before', projection: { writes: 1, buildId: 1, by: 1 } });
     if (moved === null) {
       return { outcome: await stateCollection(spaceId).countDocuments(asFilter<TripleIndexState>({ _id: 'state' }), { session, limit: 1 }) === 0 ? 'not-started' : 'stale' };
     }
@@ -393,11 +403,13 @@ async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Pro
     for (const chunk of inChunks([...batch.clearJournal ?? []], ROWS_PER_COMMAND)) {
       await journalCollection(spaceId).deleteMany(asFilter<{ _id: string }>({ _id: { $in: chunk } }), { session });
     }
-    if (typeof moved.writes !== 'number') return { outcome: 'applied' };
+    // A state written before the counter existed reads as 0 (`TripleIndexState.writes`), and this transaction raised it by one.
+    const writes = (typeof moved.writes === 'number' ? moved.writes : 0) + 1;
     // The build the counter belongs to: the ledger keeps it with the counter (`in-flight.ts`), as another process's swap restarts the counters' meaning.
     const buildId = typeof moved.buildId === 'string' ? { buildId: moved.buildId } : {};
-    if (!heard) return { outcome: 'applied', writes: moved.writes, ...buildId };
-    return { outcome: 'applied', writes: moved.writes, ...buildId, applied: { spaceId, writes: moved.writes, quads: await rowsAfter(spaceId, changed.touched, session), terms: changed.terms } };
+    const by = typeof moved.by === 'string' ? { by: moved.by } : {};
+    if (!heard) return { outcome: 'applied', writes, ...buildId, ...by };
+    return { outcome: 'applied', writes, ...buildId, ...by, applied: { spaceId, writes, quads: await rowsAfter(spaceId, changed.touched, session), terms: changed.terms } };
   });
 }
 

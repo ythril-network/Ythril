@@ -91,8 +91,12 @@ export interface SettledHook<P extends number | string> { after(spaceId: string,
  * answers.
  */
 export interface WriteInFlight { add(first: number, count: number, atSeq?: readonly number[], ids?: ReadonlyArray<string | undefined>): void; landed(): void; release(): void }
-/** What a microsecond stream tells about every write it holds: the triple index's in-flight ledger (`rdf/triple-index/in-flight.ts`). */
-export interface StampedHook { opened(spaceId: string): WriteInFlight }
+/**
+ * What a microsecond stream tells about every write it holds: the triple index's in-flight ledger (`rdf/triple-index/in-flight.ts`). `clockBefore` is
+ * the highest position the space's clock had handed out before this write's first stamp (S13h fix 12): every position at or below it belongs to a
+ * write the ledger was not told of (an earlier process, or one stamped before the hook was registered: the boot's services run before `createApp`).
+ */
+export interface StampedHook { opened(spaceId: string, clockBefore: number): WriteInFlight }
 /** This instance's clock for one space: the last position it handed out, in the stream's unit. */
 interface Clock { last: number }
 
@@ -128,8 +132,6 @@ export class PositionStream<P extends number | string = number | string> {
   settle: SettledHook<P> | undefined = undefined;
   /** @internal What is told about each write the stream holds: set once, by {@link onStamped}. */
   stamped: StampedHook | undefined = undefined;
-  /** @internal The writes stamped while no hook was set ({@link onStamped}) that have not ended, per space: {@link unhookedWritesOpen}. */
-  readonly unhooked = new Map<string, number>();
 
   constructor(
     readonly name: string,
@@ -196,25 +198,6 @@ export function onStamped(stream: PositionStream<number>, hook: StampedHook): vo
   if (stream.unit !== 'microseconds') throw new Error(`${stream.name}: only a microsecond stream tells its writes in flight`);
   if (stream.stamped !== undefined && stream.stamped !== hook) throw new Error(`${stream.name}: a hook for writes in flight is registered already`);
   stream.stamped = hook;
-}
-
-/**
- * How many writes of `spaceId` on `stream` were stamped while the stream had no in-flight hook ({@link onStamped}) and have not ended (Q-961
- * S13h fix 11, startup). The hook cannot tell the ledger of them, and the application registers it only when it builds its app, after the boot's
- * services started: such a write can only end, never begin once a hook is set, so a count of none is none for good. The ledger asks it before it
- * lets a read start its range of counters (`rdf/triple-index/in-flight.ts` `noteQuiet`).
- */
-export function unhookedWritesOpen(stream: PositionStream, spaceId: string): number {
-  return stream.unhooked.get(spaceId) ?? 0;
-}
-
-/** Whether a write stamped now on `stream` would be unknown to a ledger: a microsecond stream (the only one that tells its writes) with no hook set yet. */
-const isUnhooked = (stream: PositionStream): boolean => stream.unit === 'microseconds' && stream.stamped === undefined;
-
-/** One write of `spaceId` stamped with no hook has begun (`by` +1) or ended (-1). The one place that moves the count. */
-function countUnhooked(stream: PositionStream, spaceId: string, by: 1 | -1): void {
-  const now = (stream.unhooked.get(spaceId) ?? 0) + by;
-  if (now > 0) stream.unhooked.set(spaceId, now); else stream.unhooked.delete(spaceId);
 }
 
 /** A floor held in an async context, and the write its stamps are entered on ({@link onStamped}). */
@@ -328,17 +311,16 @@ export async function withPositionHeld<P extends number | string, T>(
   assertUsable(stream as PositionStream);
   // Synchronous from here to the hold's registration: nothing is awaited between the stamp and the hold.
   const first = stream.next(clock);
+  // The highest position handed out before this stamp (S13h fix 12): what the ledger takes as the end of everything it never heard of.
+  const before = clock.last;
   clock.last = first + count - 1;
   const holds = stream.holds;
   const hold = holds.enter(spaceId, stream.encode(first), holder);
   // S13h1: the write in flight is entered in the same tick as the hold; inside a floor of its space, on the floor's write (it commits later).
   const floor = floorOf(stream as PositionStream, spaceId);
-  const own = floor === undefined ? stream.stamped?.opened(spaceId) : undefined;
+  const own = floor === undefined ? stream.stamped?.opened(spaceId, before) : undefined;
   (floor?.write ?? own)?.add(first, count, opts.atSeq, opts.ids);
-  // A write stamped before any hook is set is unknown to the ledger: counted until it ends (S13h fix 11, startup). Inside a floor, the floor is the write.
-  const unhooked = floor === undefined && isUnhooked(stream as PositionStream);
-  if (unhooked) countUnhooked(stream as PositionStream, spaceId, 1);
-  const close = (): void => { own?.release(); if (unhooked) countUnhooked(stream as PositionStream, spaceId, -1); };
+  const close = (): void => { own?.release(); };
   let releaseHere = true;
   try {
     const result = await heldWhile(holds, spaceId, hold, () => write(stream.encode(first)));
@@ -347,7 +329,7 @@ export async function withPositionHeld<P extends number | string, T>(
     if (opts.settleInto) {
       // The caller joins the hook before it answers: the release goes with the hook, so it still comes before the answer.
       releaseHere = false;
-      opts.settleInto.owe(own === undefined && !unhooked ? settling : settling.finally(close));
+      opts.settleInto.owe(own === undefined ? settling : settling.finally(close));
     } else await settling;
     return result;
   } finally {
@@ -394,12 +376,11 @@ export async function withPositionFloorHeld<P extends number | string, T>(
   const clock = await clockForWrite(stream as PositionStream, spaceId);
   assertUsable(stream as PositionStream);
   const floor = stream.next(clock);
+  const before = clock.last;
   clock.last = Math.max(clock.last, floor - 1);
   const holds = stream.holds;
   // S13h1: one write in flight for the whole transaction; its stamps are entered on it, and it lands at the commit.
-  const write = stream.stamped?.opened(spaceId);
-  const unhooked = isUnhooked(stream as PositionStream);
-  if (unhooked) countUnhooked(stream as PositionStream, spaceId, 1);
+  const write = stream.stamped?.opened(spaceId, before);
   const inside: HeldFloor[] = [...(floorsHeld.getStore() ?? []), { stream: stream as PositionStream, spaceId, ...(write ? { write } : {}) }];
   try {
     const result = await floorsHeld.run(inside, () => heldWhile(holds, spaceId, holds.enter(spaceId, stream.encode(floor), holder), fn));
@@ -408,7 +389,6 @@ export async function withPositionFloorHeld<P extends number | string, T>(
     return result;
   } finally {
     write?.release();
-    if (unhooked) countUnhooked(stream as PositionStream, spaceId, -1);
   }
 }
 

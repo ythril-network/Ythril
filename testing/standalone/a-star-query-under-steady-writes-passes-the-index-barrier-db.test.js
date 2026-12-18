@@ -42,7 +42,9 @@
  *
  * 11. **After a restart of the ledger** (S13h fix 11, review 10 suspicion). The space's ledger is dropped (a restart: a fresh one over the same index)
  *    and writers run at 20 and at 50 writes a second, several writes in flight at once, with draws asked throughout; the star share is printed per
- *    rate and bounded by nothing. `STAR_SOAK_MS` sets each rate's run (60 000 for the measurement, 5 000 by default).
+ *    rate and bounded from below (S13h fix 12): at least 80 % over a 60 s run (`STAR_SOAK_MS=60000`, the measurement), at least 50 % over the default
+ *    5 s. Fix 11 started the ledger's counters only at a read that found nothing above `appliedPos`, which a space with a write always in flight never
+ *    makes: 0 of 104 draws at 20 a second and 0 of 107 at 50 were answered by the star path (all `index:lagging`). `STAR_SOAK_MS` sets each rate's run.
  *
  * Fallbacks and catch-up waits are read from `/metrics` (`ythril_sparql_star_fallbacks_total{reason}`,
  * `ythril_rdf_index_catch_up_waits_total{outcome}`).
@@ -389,11 +391,11 @@ describe('a star query under steady writes passes the index barrier, and a write
     assert.ok(star >= 0.9 * DRAWS, `the star path answered ${star} of ${DRAWS} draws asked at a random moment under the writer, ahead waits ${JSON.stringify(aheadDuring)}; the others went to the existing engine for: ${sentBack.join('; ')}`);
   });
 
-  it('(11) after a restart of the ledger, under writers at 20 and at 50 a second, the BSBM draws are answered by the star path: the share is measured per rate (S13h fix 11, review 10 suspicion)', async (t) => {
+  it('(11) after a restart of the ledger, under writers at 20 and at 50 a second, the BSBM draws are answered by the star path: at least 80 % over 60 s and 50 % over 5 s, per rate (S13h fix 12; fix 11, review 10 suspicion)', async (t) => {
     // Review 10: a range of counters starts only at a quiet read, so after a restart a space whose writes never leave a gap longer than the follower's lag
     // might never start one, and every draw would take the existing engine. The space is restarted here (a fresh ledger over the same index) and written
-    // to at each rate with several writes in flight at once (each stays in flight HOLD_MS), draws asked throughout. No bound: the share is printed per
-    // rate (the run's log says how many CPUs were booked). `STAR_SOAK_MS` is the length of each rate's run: 60 000 for the measurement, a few seconds by default.
+    // to at each rate with several writes in flight at once (each stays in flight HOLD_MS), draws asked throughout. The share is printed per
+    // rate (the run's log says how many CPUs were booked) and bounded from below (fix 12). `STAR_SOAK_MS` is the length of each rate's run: 60 000 for the measurement, a few seconds by default.
     const ledger = await import('../../server/dist/rdf/triple-index/in-flight.js');
     const RUN_MS = Number(process.env['STAR_SOAK_MS'] ?? 5_000);
     const HOLD_MS = 40;
@@ -413,7 +415,7 @@ describe('a star query under steady writes passes the index barrier, and a write
             .catch((e) => { failed ??= e; })
             .finally(() => inFlight.delete(write));
           inFlight.add(write);
-          await elapse(Math.max(0, started + (n * 1000) / rate - Date.now()), `pacing: the writer keeps to ${rate} writes a second`);
+          await elapse(Math.max(0, started + (n * 1000) / rate - Date.now()), 'pacing: the writer keeps to the rate of writes a second it was given');
         }
       })();
       const rnd = seeded(961_511 + rate);
@@ -449,11 +451,22 @@ describe('a star query under steady writes passes the index barrier, and a write
       console.log(line);
       t.diagnostic(line);
     }
+    // The bound (fix 12): a write is always in flight at these rates, so only a rule that does not wait for a quiet moment answers the draws.
+    const bound = RUN_MS >= 60_000 ? 0.8 : 0.5;
+    for (const f of figures) {
+      assert.ok(f.star >= bound * f.draws, `after a restart of the ledger, writers at ${f.rate} writes a second: the star path answered ${f.star} of ${f.draws} draws (at least ${100 * bound} % must); sent back: ${JSON.stringify(f.sentBack)}`);
+    }
   });
 
   it('(9) a bulk write is seen whole or not at all: none while it is held, none or all once its follower applied part of it', async () => {
     const N = 20;
-    // (9a) N records committed, the write held before it answers: none of it is applied, so each engine answers none.
+    // Case (11) left a ledger dropped (a restart) over an index whose records stand at many positions: a write stamped before any read has seen the
+    // follower above them is blocked until it passes it (S13h fix 12, `in-flight.ts` `bootHigh`), so the follower catches up and a read says so first.
+    await followUntilReady(sp.d, S);
+    await current();
+    // (9a) N records committed, the write held before it answers: a write not yet acknowledged may be missing, and is then seen whole or not at
+    // all. The follower may apply all of it before the read (a write that settles runs it), and the ledger passes a write whose positions are all
+    // held (`in-flight.ts`, "Any other write"), so the star path answers none or all of it, never part.
     const held = gate();
     let landed;
     const inserted = new Promise((resolve) => { landed = resolve; });
@@ -462,7 +475,9 @@ describe('a star query under steady writes passes the index barrier, and a write
       await inserted;
       const { on, off } = await onAndOff(byTag('nine-a'));
       assert.ok(answeredByStar(on), `the star path answers while the bulk write is held: ${on.headers['server-timing']}`);
-      assert.deepEqual(idsOf(on), [], 'the star path answers none of the held write');
+      const starIds = idsOf(on);
+      assert.ok(starIds.length === 0 || starIds.length === N, `the star path answers none or all ${N} of the held write, not ${starIds.length}`);
+      if (starIds.length === N) assert.deepEqual(starIds, allOf('nine-a', N), 'the star path answers the held write\'s records');
       // The existing engine reads the records for a write in flight (S13h fix, finding 5): all of the write, never part of it.
       assert.ok(idsOf(off).length === 0 || idsOf(off).length === N, `the existing engine answers none or all ${N} of the held write, not ${idsOf(off).length}`);
     } finally {
