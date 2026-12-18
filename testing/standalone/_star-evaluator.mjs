@@ -1,0 +1,251 @@
+/**
+ * What the star evaluator's specs share (Q-961, slice S4): one BSBM-shaped space seeded through the records stream and indexed, its star
+ * snapshot, Comunica's answer over the SPARQL door, the evaluator's answer over the snapshot, and the comparison of the two.
+ *
+ * ## The space
+ *
+ * A seeded generator (mulberry32) lands BSBM's shapes as Ythril records: products of three types with a label drawn from a small pool (so
+ * ORDER BY meets ties), two to six features each (edges `productFeature`), numeric properties `productPropertyNumeric1..3` (the third left
+ * out of some products, for `!bound`) and `productPropertyTextual1`; reviews with a title, a text, a day, ratings left out of some, an edge
+ * `reviewFor` to a product and an edge `reviewer` to a person; persons with a name (one label each) and edges `knows` (none, one or two:
+ * the leaf hop with one and with two objects); files (statements only file records state). A record states no language-tagged literal, so
+ * a few review texts tagged `en` and `de` are written straight into the index (its dictionary and `rdf_quads`, beside what the follower
+ * wrote), as an import of foreign RDF would hold them; both engines read the same rows.
+ *
+ * Predicate and class addresses are read from the index (an address ending in the property key or type name), never typed here.
+ *
+ * ## The comparison
+ *
+ * `sameAnswer` compares as bags; for an ordered query it compares tie-aware against Comunica's whole ordered answer without its slice: the
+ * order key at every position of the evaluator's answer must be the key Comunica's whole answer has at that position after OFFSET, and
+ * the rows of each key must be a sub-bag of Comunica's rows of that key. Any answer Comunica could give passes; no other does.
+ */
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { openSparqlDoors, rdfMeta } from './_sparql-doors.mjs';
+import { landAll, followUntilReady, entityDoc, edgeDoc } from './_triple-index-read.mjs';
+import { rebuildModule } from './_triple-index-rebuild.mjs';
+
+const requireServer = createRequire(new URL('../../server/package.json', import.meta.url));
+const { Binary } = requireServer('mongodb');
+
+export const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
+export const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+const XSD_STRING = 'http://www.w3.org/2001/XMLSchema#string';
+const LANG_STRING = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString';
+const WORDS = ['amber', 'basil', 'cedar', 'delta', 'ember', 'fjord', 'grove', 'harbor', 'iris', 'juniper', 'kelp', 'lumen', 'maple', 'nectar',
+  'onyx', 'pearl', 'quartz', 'raven', 'sage', 'tundra'];
+
+/** A seeded generator (mulberry32). */
+export function seeded(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const pick = (rnd, xs) => xs[Math.floor(rnd() * xs.length)];
+
+const file = (space, path, size) => ({ _id: path, spaceId: space, path, sizeBytes: size, sha256: 'cd'.repeat(32), createdAt: '2026-03-04T05:06:07.000Z',
+  updatedAt: '2026-03-04T05:06:07.000Z', tags: [], seq: 1 });
+
+/** The records of the space: products, features, persons, reviews, files. */
+function recordsOf(space) {
+  const rnd = seeded(961_004);
+  const docs = [];
+  const products = [];
+  for (let i = 0; i < 18; i++) docs.push(['entities', entityDoc(space, `feat-${i}`, `Feature ${i}`, 'feature')]);
+  // BSBM's product types are classes; a record's own type is one class per property address, so the product type is an edge here.
+  for (let i = 0; i < 3; i++) docs.push(['entities', entityDoc(space, `ptype-${i}`, `Type ${i}`, 'producttype')]);
+  for (let i = 0; i < 90; i++) {
+    const props = { productPropertyNumeric1: 1 + Math.floor(rnd() * 500), productPropertyNumeric2: 1 + Math.floor(rnd() * 500),
+      productPropertyTextual1: `${pick(rnd, WORDS)} text` };
+    if (rnd() < 0.7) props.productPropertyNumeric3 = 1 + Math.floor(rnd() * 500);
+    const id = `prod-${i}`;
+    products.push(id);
+    docs.push(['entities', entityDoc(space, id, `${pick(rnd, WORDS)} ${pick(rnd, WORDS.slice(0, 4))}`, 'product', props)]);
+    docs.push(['edges', edgeDoc(space, `pt-${i}`, id, `ptype-${i % 3}`, 'productType')]);
+    const n = 2 + Math.floor(rnd() * 5);
+    const feats = new Set();
+    while (feats.size < n) feats.add(Math.floor(rnd() * 18));
+    for (const f of feats) docs.push(['edges', edgeDoc(space, `pf-${i}-${f}`, id, `feat-${f}`, 'productFeature')]);
+  }
+  for (let i = 0; i < 24; i++) {
+    docs.push(['entities', entityDoc(space, `person-${i}`, `${pick(rnd, WORDS)} person`, 'person')]);
+    const knows = i % 3;
+    for (let k = 0; k < knows; k++) docs.push(['edges', edgeDoc(space, `kn-${i}-${k}`, `person-${i}`, `person-${(i + 1 + k * 5) % 24}`, 'knows')]);
+  }
+  for (let i = 0; i < 160; i++) {
+    const props = { title: `${pick(rnd, WORDS)} title`, text: `${pick(rnd, WORDS)} words`, reviewDay: 1 + Math.floor(rnd() * 60) };
+    for (const r of [1, 2, 3, 4]) if (rnd() < 0.6) props[`rating${r}`] = 1 + Math.floor(rnd() * 10);
+    docs.push(['entities', entityDoc(space, `rev-${i}`, `Review ${i}`, 'review', props)]);
+    docs.push(['edges', edgeDoc(space, `rf-${i}`, `rev-${i}`, pick(rnd, products.slice(0, 30)), 'reviewFor')]);
+    docs.push(['edges', edgeDoc(space, `rr-${i}`, `rev-${i}`, `person-${Math.floor(rnd() * 24)}`, 'reviewer')]);
+  }
+  for (let i = 0; i < 6; i++) docs.push(['files', file(space, `docs/f${i}.txt`, 100 + i * 10)]);
+  return docs;
+}
+
+/**
+ * Open the doors, seed and index the space `space`, add the language-tagged texts, and answer what the specs read: the doors `d`, the
+ * tokens `readKey` (knowledge) and `filesKey` (knowledge and files), the addresses `iri`, the subject addresses by record id `at`, and
+ * `keyOf` over the dictionary.
+ */
+export async function openStarSpace(suite, space) {
+  const d = await openSparqlDoors({ suite, spaces: [{ id: space, meta: rdfMeta(space) }] });
+  await (await import('../../server/dist/brain/links-conversion.js')).convertAndMarkSpaces([{ id: space }]);
+  await landAll(d, space, recordsOf(space));
+  await followUntilReady(d, space);
+  const { beginTripleIndexBuild, fillTripleIndexBuild, swapTripleIndexBuild } = await rebuildModule();
+  const build = await beginTripleIndexBuild(space);
+  assert.ok(build, 'the build row was free');
+  await fillTripleIndexBuild(build);
+  await swapTripleIndexBuild(build);
+  await followUntilReady(d, space);
+
+  const quads = () => d.col(`${space}_rdf_quads`);
+  const termsCol = () => d.col(`${space}_rdf_terms`);
+  const terms = await termsCol().find({ _id: { $gte: 0 } }).toArray();
+  const keys = new Map(terms.map(t => [t._id, t.v ?? t.k]));
+  const idOfKey = new Map(terms.map(t => [t.v ?? t.k, t._id]));
+  const rows = await quads().find({}).toArray();
+  const predicates = [...new Set(rows.map(r => r.p))].map(p => keys.get(p).slice(1));
+  const predicate = (suffix) => {
+    const hits = predicates.filter(p => p.endsWith(`#${suffix}`) || p.endsWith(`/${suffix}`));
+    assert.equal(hits.length, 1, `exactly one predicate ends in ${suffix}: ${hits.join(', ')}`);
+    return hits[0];
+  };
+  const subjects = [...new Set(rows.map(r => r.s))].map(s => keys.get(s).slice(1));
+  const at = (id) => {
+    const hits = subjects.filter(s => s.endsWith(`/${id}`));
+    assert.equal(hits.length, 1, `exactly one subject address ends in /${id}: ${hits.join(', ')}`);
+    return hits[0];
+  };
+  const iri = {
+    label: RDFS_LABEL, type: RDF_TYPE, productType: predicate('productType'), feature: predicate('productFeature'), num1: predicate('productPropertyNumeric1'),
+    num2: predicate('productPropertyNumeric2'), num3: predicate('productPropertyNumeric3'), textual1: predicate('productPropertyTextual1'),
+    reviewFor: predicate('reviewFor'), reviewer: predicate('reviewer'), title: predicate('title'), text: predicate('text'),
+    reviewDay: predicate('reviewDay'), rating1: predicate('rating1'), rating2: predicate('rating2'), rating3: predicate('rating3'),
+    rating4: predicate('rating4'), knows: predicate('knows'), types: [0, 1, 2].map(t => at(`ptype-${t}`)),
+  };
+  assert.ok(predicates.includes(RDFS_LABEL), 'a record name is an rdfs:label');
+
+  // Language-tagged texts on the first reviews, written into the dictionary and the index as foreign RDF holds them.
+  const counter = await termsCol().findOne({ _id: -1 });
+  let top = counter.top;
+  const store = await import('../../server/dist/rdf/triple-index/store.js');
+  const textP = idOfKey.get(`I${iri.text}`);
+  for (let i = 0; i < 40; i++) {
+    const key = `L${JSON.stringify([`${WORDS[i % WORDS.length]} ${i} ${i % 2 ? 'tagged' : 'getaggt'}`, '', i % 2 ? 'en' : 'de'])}`;
+    const id = ++top;
+    await termsCol().insertOne({ _id: id, k: key });
+    keys.set(id, key);
+    const s = idOfKey.get(`I${at(`rev-${i * 3}`)}`);
+    await quads().insertOne({ _id: new Binary(store.packStatement(s, textP, id)), s, p: textP, o: id, nK: 1, nF: 0 });
+  }
+  await termsCol().updateOne({ _id: -1 }, { $set: { top } });
+
+  const readKey = (await d.mint(`${suite}-read`, { [space]: d.row({ knowledge: 'read' }) })).key;
+  const filesKey = (await d.mint(`${suite}-files`, { [space]: d.row({ knowledge: 'read', files: 'read' }) })).key;
+  const keyOf = (id) => keys.get(id) ?? assert.fail(`term ${id} is in no dictionary row`);
+  // The statements of predicates only file records state: a reader without the files right reads none of them.
+  const knowledgePredicates = new Set(rows.filter(r => r.nK > 0).map(r => r.p));
+  const fileRows = rows.filter(r => r.nK === 0 && r.nF > 0 && !knowledgePredicates.has(r.p));
+  return { d, space, iri, at, keyOf, readKey, filesKey, fileRows, products: [...Array(90).keys()].map(i => `prod-${i}`) };
+}
+
+/** The star snapshot of `space`, loaded under limits that admit it. */
+export async function snapshotOf(space) {
+  const { SnapshotCache } = await import('../../server/dist/rdf/star/limits.js');
+  const cache = new SnapshotCache(() => ({ spaceBytes: 256 * 1024 * 1024, totalBytes: 1024 * 1024 * 1024 }));
+  return cache.load(space);
+}
+
+/** The evaluator module (S4): `evaluateStar`, `spaceDictionary`. */
+export const evaluatorModule = () => import('../../server/dist/rdf/star/evaluate.js');
+
+/** A term as one string: kind, value, language or datatype (a plain string and an xsd:string are one term). */
+export function termText(t) {
+  if (t === undefined || t === null) return '-';
+  if (t.type !== undefined) { // a SPARQL results JSON binding
+    if (t.type === 'uri') return `I:${t.value}`;
+    if (t.type === 'bnode') return `B:${t.value}`;
+    const dt = t.datatype && t.datatype !== XSD_STRING && t.datatype !== LANG_STRING ? `^^${t.datatype}` : '';
+    return `L:${t.value}${t['xml:lang'] ? `@${t['xml:lang']}` : ''}${dt}`;
+  }
+  if (t.termType === 'NamedNode') return `I:${t.value}`;
+  if (t.termType === 'BlankNode') return `B:${t.value}`;
+  const dt = t.datatype && t.datatype.value !== XSD_STRING && t.datatype.value !== LANG_STRING ? `^^${t.datatype.value}` : '';
+  return `L:${t.value}${t.language ? `@${t.language}` : ''}${dt}`;
+}
+
+/** Comunica's answer over the SPARQL door: the variables and the rows, each row its terms as text in the variables' order. */
+export async function comunica(d, key, space, text) {
+  const r = await d.sparqlPost(key, space, text);
+  assert.equal(r.status, 200, `the SPARQL door answered ${r.status}: ${r.text.slice(0, 300)}`);
+  if (typeof r.body?.boolean === 'boolean') return { variables: [], rows: [], boolean: r.body.boolean };
+  const variables = r.body.head.vars;
+  return { variables, rows: r.body.results.bindings.map(b => variables.map(v => termText(b[v]))) };
+}
+
+/** The star plan of `text` (the router of S3), which must accept it. */
+export async function planOf(text) {
+  // Imported here, after the doors set the configuration's path: the router's module loads the engine, which reads it.
+  const { algebraOf, starPlanOf, ONE_MEMBER } = await import('./_star-router.mjs');
+  const decided = starPlanOf(await algebraOf(text), ONE_MEMBER);
+  assert.ok('plan' in decided, `the router refused the query: ${decided.refused}`);
+  return decided.plan;
+}
+
+/**
+ * The evaluator's answer to `text` over `snap`: variables and rows as `comunica` gives them, and the answer's own counts. `opts` passes to
+ * `evaluateStar` (files, dictionary, deadline, cap, now); the dictionary is the space's own unless given.
+ */
+export async function evaluated(snap, text, opts = {}) {
+  const { evaluateStar, spaceDictionary } = await evaluatorModule();
+  const deadline = opts.deadline ?? Date.now() + 60_000;
+  const answer = await evaluateStar(await planOf(text), snap, {
+    files: false, cap: 1_000_000, ...opts, deadline, dictionary: opts.dictionary ?? spaceDictionary(snap.spaceId, deadline),
+  });
+  return { ...answer, rows: answer.rows.map(r => r.map(termText)) };
+}
+
+const sortedRows = (rows) => rows.map(r => JSON.stringify(r)).sort();
+
+/** The query text without its LIMIT and OFFSET: Comunica's whole ordered answer, which a tie-aware comparison reads. */
+export const unsliced = (text) => text.replace(/\bLIMIT\s+\d+/gi, '').replace(/\bOFFSET\s+\d+/gi, '');
+
+/**
+ * Assert the evaluator's answer `ours` is one Comunica could give: as bags for an unordered query; for an ordered one (`order`: the key
+ * column's index and the OFFSET and LIMIT), tie-aware against `whole`, Comunica's answer without the slice.
+ */
+export function sameAnswer(ours, theirs, label, order = null, whole = null) {
+  assert.deepEqual(ours.variables, theirs.variables, `${label}: the variables`);
+  if (order === null) {
+    assert.deepEqual(sortedRows(ours.rows), sortedRows(theirs.rows), `${label}: the rows as bags`);
+    return;
+  }
+  const { key, offset, limit } = order;
+  const want = whole.rows.slice(offset, limit === null ? undefined : offset + limit);
+  assert.equal(ours.rows.length, want.length, `${label}: the number of rows`);
+  assert.deepEqual(ours.rows.map(r => r[key]), want.map(r => r[key]), `${label}: the order key at each position`);
+  const byKey = (rows) => {
+    const m = new Map();
+    for (const r of rows) m.set(r[key], [...(m.get(r[key]) ?? []), JSON.stringify(r)]);
+    return m;
+  };
+  const all = byKey(whole.rows);
+  for (const [k, rows] of byKey(ours.rows)) {
+    const pool = [...all.get(k)];
+    for (const r of rows) {
+      const i = pool.indexOf(r);
+      assert.ok(i >= 0, `${label}: the row ${r} is one Comunica gives with the key ${k}`);
+      pool.splice(i, 1);
+    }
+  }
+  // Comunica's own sliced answer is held to the same rule, so the rule cannot pass an answer Comunica would not give.
+  assert.deepEqual(theirs.rows.map(r => r[key]), want.map(r => r[key]), `${label}: Comunica's own slice keeps the key order`);
+}

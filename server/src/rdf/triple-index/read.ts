@@ -242,8 +242,8 @@ function isGround(t: PatternTerm): boolean {
   return [t.subject, t.predicate, t.object].every(x => x !== undefined && isGround(x));
 }
 
-/** The record term a stored key stands for. */
-function termOfKey(key: string): Term {
+/** The record term a stored key stands for (the star evaluator decodes its answer by it too). */
+export function termOfKey(key: string): Term {
   const body = key.slice(1);
   switch (key[0]) {
     case 'I': return { kind: 'iri', value: body };
