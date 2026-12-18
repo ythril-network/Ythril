@@ -45,6 +45,16 @@
  * refused` (the same missing hook). A load of one predicate of 200 000 rows holds the event loop at most {@link LOOP_DELAY_BOUND_MS} ms
  * at a time: on 5d355e083 at `the event loop was held at most 50 ms at a time during the load (73.6 ms)`.
  *
+ * S13d (the in-memory fold, design s13 §3e cases 6 and 10): past {@link FOLD_PAST} changed statements a fold is due, and the folded
+ * snapshot answers every read as a fresh load at its counter, keeps the numbers the overlay gave new subjects, shares the lists of every
+ * predicate no change touched and rebuilds the others; a view taken before the swap answers the same after it; reads during a fold are
+ * the old snapshot's and its overlay's, a write during it reaches the new overlay, and a counter below the folded snapshot's has no view.
+ * A fold is admitted before its first step; one over either limit is refused with nothing built, the overlay serving on; the overlay's
+ * bytes count in the cache's. After a fold of a write to the ORDER BY predicate the rank column is walked again. On 7886be650 these three
+ * fail at `rdf/star/fold.js says when an overlay is folded (foldDue)`. A load of a space of 1.3 M statements (LUBM 10's size) holds the
+ * event loop at most {@link LOOP_DELAY_BOUND_MS} ms at a time: on 7886be650 at `the event loop was held at most 50 ms at a time during
+ * the load (97.1 ms)`.
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/a-star-snapshot-answers-as-its-stored-index-db.test.js
  */
@@ -70,6 +80,13 @@ const BIG_OBJECTS = 800;
 const BIG_BATCH = 100;
 /** A slice of list building (a few ms) plus the slack of a loaded test machine: far below the unsliced build of 200 000 rows. */
 const LOOP_DELAY_BOUND_MS = 50;
+/** S13d: a space of LUBM 10's size (1.3 M statements), whose load holds the event loop at most {@link LOOP_DELAY_BOUND_MS} ms at a time. */
+const HUGE = 'q961-snap-huge';
+const HUGE_SUBJECTS = 260_000;
+const HUGE_PER_SUBJECT = 5;
+const HUGE_INSERT_ROWS = 20_000;
+/** S13d: the changed statements past which an overlay is folded (design s13 §3c, `fold.ts`). */
+const FOLD_PAST = 8_192;
 let d, cache, snap, rows, keyOf;
 
 /** A seeded generator (mulberry32). */
@@ -119,7 +136,7 @@ const readable = (files) => rows.filter(r => r.nK > 0 || (files && r.nF > 0));
 
 describe('a star snapshot answers as its stored index', { skip }, () => {
   before(async () => {
-    d = await openSparqlDoors({ suite: 'q961-snap', spaces: [{ id: S, meta: rdfMeta(S) }, { id: BIG, meta: rdfMeta(BIG) }], monitorCommands: true });
+    d = await openSparqlDoors({ suite: 'q961-snap', spaces: [{ id: S, meta: rdfMeta(S) }, { id: BIG, meta: rdfMeta(BIG) }, { id: HUGE, meta: rdfMeta(HUGE) }], monitorCommands: true });
     await (await import('../../server/dist/brain/links-conversion.js')).convertAndMarkSpaces([{ id: S }]);
     const docs = [];
     for (let i = 0; i < 60; i++) {
@@ -714,5 +731,264 @@ describe('a star snapshot answers as its stored index', { skip }, () => {
     t.diagnostic(`the event loop's largest delay during the load: ${maxMs.toFixed(1)} ms (load ${big.loadMs} ms)`);
     assert.ok(maxMs <= LOOP_DELAY_BOUND_MS, `the event loop was held at most ${LOOP_DELAY_BOUND_MS} ms at a time during the load (${maxMs.toFixed(1)} ms)`);
     cache.drop(BIG);
+  });
+
+  // ---------------------------------------------------------------------------------------------------------------------------------
+  // S13d: the in-memory fold of a snapshot and its overlay into a new snapshot (design s13 §3c row c2, §3e cases 6 and 10).
+
+  /**
+   * A fresh load held by a cache of its own under `limits` (read live; each read is logged in `asked` as `limits`), with an overlay held
+   * beside it that takes every apply from here: after a fold's swap, the overlay the cache holds over the folded snapshot.
+   */
+  async function heldOverlay(limits = { spaceBytes: 256 * 1024 * 1024, totalBytes: 1024 * 1024 * 1024 }) {
+    await listening;
+    const { SnapshotCache } = await import('../../server/dist/rdf/star/limits.js');
+    const { StarOverlay } = await import('../../server/dist/rdf/star/overlay.js');
+    const asked = [];
+    const own = new SnapshotCache(() => { asked.push('limits'); return limits; });
+    const base = await own.load(S, { pageRows: 5_000 });
+    const overlay = new StarOverlay(base);
+    assert.equal(typeof own.holdOverlay, 'function', 'the cache holds a snapshot\'s overlay beside it (holdOverlay)');
+    own.holdOverlay(S, overlay);
+    fed = { ingest: (event) => own.overlayOf(S)?.ingest(event) };
+    asked.length = 0;
+    return { own, base, overlay, limits, asked };
+  }
+
+  /** The fold module (`fold.ts`), which must exist. */
+  async function foldModule() {
+    const mod = await import('../../server/dist/rdf/star/fold.js').catch(() => null);
+    assert.equal(typeof mod?.foldDue, 'function', 'rdf/star/fold.js says when an overlay is folded (foldDue)');
+    return mod;
+  }
+
+  /**
+   * `count` new records over `S` named `<prefix>-<n>`, from `rand`: a new subject each, with a class, a new number, now and then a time, a
+   * label in a new tag or the xsd:string twin of a base label, and now and then a link to an earlier one; a fifth are file records.
+   */
+  async function newRecords(prefix, count, rand) {
+    const { termKeys } = await import('./_star-path.mjs');
+    const { keyOf: k } = await termKeys(d, S);
+    const predicateOf = (suffix) => k.get(rows.find(r => k.get(r.p).endsWith(suffix)).p);
+    const [weight, created, label, type] = [predicateOf('weight'), predicateOf('/created'), predicateOf('#label'), predicateOf('rdf-syntax-ns#type')];
+    const plainLabels = rows.filter(r => k.get(r.p) === label).map(r => k.get(r.o)).filter(key => JSON.parse(key.slice(1))[1] === '');
+    const subjectBase = k.get(rows.find(r => k.get(r.s).endsWith('/e0')).s).replace(/\/e0$/, '');
+    const pick = (xs) => xs[Math.floor(rand() * xs.length)];
+    return Array.from({ length: count }, (_, n) => {
+      const s = `I${subjectBase}/${prefix}-${n}`;
+      const sts = [[s, type, `I${XSD}${prefix}-class-${n % 4}`], [s, weight, `L${JSON.stringify([(rand() * 14).toFixed(4), `${XSD}decimal`, ''])}`]];
+      if (rand() < 0.6) sts.push([s, created, `L${JSON.stringify([`2026-02-${String(1 + Math.floor(rand() * 27)).padStart(2, '0')}T${String(Math.floor(rand() * 24)).padStart(2, '0')}:09:00${rand() < 0.5 ? 'Z' : ''}`, `${XSD}dateTime`, ''])}`]);
+      if (rand() < 0.5) sts.push([s, label, `L${JSON.stringify([JSON.parse(pick(plainLabels).slice(1))[0], `${XSD}string`, ''])}`]);
+      else sts.push([s, label, `L${JSON.stringify([`${prefix} thing ${n}`, '', pick(['', 'it-ch', 'nl-be'])])}`]);
+      if (n > 0 && rand() < 0.3) sts.push([s, `I${subjectBase}/${prefix}#next`, `I${subjectBase}/${prefix}-${Math.floor(rand() * n)}`]);
+      return { kind: rand() < 0.2 ? 'file' : 'entity', id: `${prefix}-${n}`, statements: sts };
+    });
+  }
+
+  /** The predicates of each layer (`k p`, `f p`) whose statements differ between the rows `a` and `b` of `rdf_quads`. */
+  function touchedBetween(a, b) {
+    const layer = (r) => (r.nK > 0 ? 'k' : r.nF > 0 ? 'f' : '');
+    const of = (xs) => new Map(xs.map(r => [`${r.s} ${r.p} ${r.o}`, layer(r)]));
+    const [x, y] = [of(a), of(b)];
+    const out = new Set();
+    for (const r of [...a, ...b]) {
+      const [was, now] = [x.get(`${r.s} ${r.p} ${r.o}`) ?? '', y.get(`${r.s} ${r.p} ${r.o}`) ?? ''];
+      if (was === now) continue;
+      for (const l of [was, now]) if (l !== '') out.add(`${l} ${r.p}`);
+    }
+    return out;
+  }
+
+  const quietLoad = async () => new (await import('../../server/dist/rdf/star/limits.js')).SnapshotCache(() => ({ spaceBytes: 256 * 1024 * 1024, totalBytes: 1024 * 1024 * 1024 })).load(S, { pageRows: 5_000 });
+
+  it('S13d: past 8 192 changed statements a fold is due; the folded snapshot answers every read as a fresh load at its counter, keeps the numbers new subjects had, shares the lists of untouched predicates, and reads and writes during a fold go to the old snapshot and its overlay', async () => {
+    const { applyRecords, recordStatements, termKeys } = await import('./_star-path.mjs');
+    const { foldDue } = await foldModule();
+    const rand = seeded(13_963);
+    const earlier = await d.col(`${S}_rdf_quads`).find({}).toArray();
+    const { own, base, overlay, asked } = await heldOverlay();
+    assert.equal(foldDue(overlay), false, 'an overlay with no change is not folded');
+    const records = await newRecords('q961-s13d', 2_400, rand);
+    await applyRecords(d, S, records.slice(0, 40));
+    assert.equal(foldDue(overlay), false, `a small overlay is not folded (${overlay.statements} statements)`);
+    for (let from = 40; from < records.length; from += 240) await applyRecords(d, S, records.slice(from, Math.min(records.length, from + 240)));
+    // Changes to records the base holds: values changed, a record deleted.
+    const { keyOf: k } = await termKeys(d, S);
+    const weightP = k.get(earlier.find(r => k.get(r.p).endsWith('weight')).p);
+    for (const [id, to] of [['e20', 'e30'], ['e21', 'e31'], ['e22', 'e32']]) {
+      const w = (await recordStatements(d, S, 'entity', to)).find(st => st[1] === weightP);
+      const now = await recordStatements(d, S, 'entity', id);
+      if (w) await applyRecords(d, S, [{ kind: 'entity', id, statements: [...now.filter(st => st[1] !== weightP), [now[0][0], weightP, w[2]]] }]);
+    }
+    const h = await applyRecords(d, S, [{ kind: 'entity', id: 'e44', statements: [] }]);
+    assert.ok(overlay.statements > FOLD_PAST, `the overlay holds more than ${FOLD_PAST} changed statements (${overlay.statements})`);
+    assert.equal(foldDue(overlay), true, 'past it, a fold is due');
+    const pinned = viewOf(overlay, h);
+    const rowsAtH = await d.col(`${S}_rdf_quads`).find({}).toArray();
+    const universe = await universeOf(earlier);
+    const ranges = { numeric: [[0, 3], [2, 9], [-1, 20], [4.5, 4.5]], temporal: [[0, Date.parse('2027-01-01T00:00:00Z')], [Date.parse('2026-02-03T00:00:00Z'), Date.parse('2026-02-11T00:00:00Z')]] };
+    const atH = answersOf(pinned, universe, ranges);
+
+    const steps = [];
+    const folded = await own.fold(S, { betweenSteps: async (step) => { steps.push(step); asked.push(step); } });
+    assert.ok(steps.length >= 2, `the fold builds in steps (${steps.join(', ')})`);
+    assert.equal(asked[0], 'limits', `the fold asked its admission before its first step (${asked.slice(0, 4).join(', ')})`);
+    assert.equal(folded.seq, h, 'the folded snapshot stands at the overlay\'s head');
+    assert.equal(folded.foldedFrom, base.seq, 'it names the counter of the snapshot it folded');
+    assert.equal(folded.buildId, base.buildId);
+    assert.equal(own.get(S), folded, 'the fold swapped the folded snapshot in');
+    assert.equal(own.overlayOf(S).base, folded, 'beside an overlay of its own');
+    const fresh = await quietLoad();
+    assert.equal(fresh.seq, h, 'the fresh load is at the same counter');
+    assert.deepEqual(answersOf(folded, universe, ranges), answersOf(fresh, universe, ranges), `at ${h}: the folded snapshot answers as a fresh load`);
+    assert.deepEqual(answersOf(pinned, universe, ranges), atH, 'a view taken before the swap answers the same after it');
+    const baseSubjects = new Set(earlier.map(r => r.s));
+    const added = [...new Set(rowsAtH.map(r => r.s).filter(s => !baseSubjects.has(s)))];
+    assert.ok(added.length >= 1_000, `the writes brought new subjects (${added.length})`);
+    for (const s of added) assert.equal(folded.sidOf(s), pinned.sidOf(s), `new subject ${s} keeps the number the overlay gave it`);
+    assert.equal(folded.subjectCount, pinned.subjectCount, 'the folded snapshot numbers the subjects the view did');
+    for (const r of rowsAtH.filter(q => !baseSubjects.has(q.s)).slice(0, 60)) {
+      assert.equal(folded.dictionary.keyOf(r.o), fresh.dictionary.keyOf(r.o), `term ${r.o}: named as a fresh load names it`);
+      assert.equal(folded.dictionary.twinOf(r.o), fresh.dictionary.twinOf(r.o), `term ${r.o}: its twin`);
+      assert.equal(folded.dictionary.canonicalOf(r.o), fresh.dictionary.canonicalOf(r.o), `term ${r.o}: its canonical id`);
+      assert.deepEqual(folded.literalOf(r.o), fresh.literalOf(r.o), `term ${r.o}: its literal value`);
+    }
+    // Only touched predicates are rebuilt: an untouched predicate's lists are the base's own objects.
+    const touched = touchedBetween(earlier, rowsAtH);
+    let shared = 0;
+    for (const layer of ['k', 'f']) {
+      for (const p of new Set(earlier.map(r => r.p))) {
+        const was = base.listsAt(layer, p);
+        if (was === undefined) continue;
+        if (touched.has(`${layer} ${p}`)) assert.notEqual(folded.listsAt(layer, p), was, `touched predicate ${p} (${layer}) was rebuilt`);
+        else { assert.equal(folded.listsAt(layer, p), was, `untouched predicate ${p} (${layer}) is shared by reference`); shared++; }
+      }
+    }
+    assert.ok(shared >= 1 && touched.size >= 3, `untouched predicates shared (${shared}), touched rebuilt (${touched.size})`);
+
+    // A second fold: reads during it are answered by the old snapshot and its overlay; a write during it reaches the new overlay.
+    const more = await newRecords('q961-s13d-more', 120, rand);
+    const h2 = await applyRecords(d, S, more);
+    const before = answersOf(viewOf(own.overlayOf(S), h2), universe, ranges);
+    let during = null;
+    const folded2 = await own.fold(S, { betweenSteps: async () => {
+      if (during !== null) return;
+      assert.equal(own.get(S), folded, 'during the fold the old snapshot is held');
+      assert.deepEqual(answersOf(viewOf(own.overlayOf(S), h2), universe, ranges), before, 'a read during the fold answers from the old snapshot and its overlay');
+      const e9 = await recordStatements(d, S, 'entity', 'e9');
+      during = await applyRecords(d, S, [{ kind: 'entity', id: 'e9', statements: e9.filter(st => st[1] !== weightP) }]);
+    } });
+    assert.equal(during, h2 + 1, 'a write landed during the fold');
+    assert.equal(folded2.seq, h2, 'the second fold stands at the head it started from');
+    assert.equal(own.get(S), folded2);
+    assert.equal(own.overlayOf(S).viewAt(h2 - 1), 'older', 'a counter below the folded snapshot\'s has no view: the read falls back');
+    const fresh3 = await quietLoad();
+    assert.equal(fresh3.seq, during);
+    const universe3 = await universeOf(earlier);
+    assert.deepEqual(answersOf(viewOf(own.overlayOf(S), during), universe3, ranges), answersOf(fresh3, universe3, ranges), `at ${during}: the write during the fold is in the new overlay`);
+    fed = null;
+  });
+
+  it('S13d: a fold is admitted against the memory limits before it builds anything; one over a limit is refused while the snapshot and its overlay keep serving, and the overlay\'s bytes count in what the cache holds', async () => {
+    const { applyRecords } = await import('./_star-path.mjs');
+    await foldModule();
+    const { own, base, overlay, limits, asked } = await heldOverlay();
+    assert.equal(own.residentBytes(), base.bytes + overlay.bytes, 'the cache counts the snapshot and its overlay');
+    const w = await applyRecords(d, S, await newRecords('q961-s13d-admit', 300, seeded(13_964)));
+    assert.ok(overlay.bytes > 0, `the overlay holds bytes once it holds changes (${overlay.bytes})`);
+    assert.equal(own.residentBytes(), base.bytes + overlay.bytes, 'the overlay\'s bytes count in what the cache holds');
+    for (const [over, reason] of [['spaceBytes', 'space-limit'], ['totalBytes', 'total-limit']]) {
+      const was = limits[over];
+      // The snapshot fits; the snapshot and its overlay folded together do not.
+      limits[over] = base.bytes + Math.floor(overlay.bytes / 2);
+      asked.length = 0;
+      try {
+        await assert.rejects(own.fold(S, { betweenSteps: async (step) => { asked.push(step); } }), (e) => e.name === 'SnapshotRefused' && e.reason === reason,
+          `a fold over the ${over} limit is refused (${reason})`);
+      } finally { limits[over] = was; }
+      assert.deepEqual(asked.filter(x => x !== 'limits'), [], `refused before any step was built (${asked.join(', ')})`);
+      assert.equal(own.get(S), base, 'the snapshot stays held');
+      assert.equal(own.overlayOf(S), overlay, 'beside its overlay');
+      assert.equal(typeof overlay.viewAt(w), 'object', 'which keeps serving');
+    }
+    const w2 = await applyRecords(d, S, await newRecords('q961-s13d-admit-more', 20, seeded(13_965)));
+    const fresh = await quietLoad();
+    const universe = await universeOf([]);
+    assert.deepEqual(answersOf(viewOf(overlay, w2), universe, { numeric: [[0, 20]], temporal: [] }), answersOf(fresh, universe, { numeric: [[0, 20]], temporal: [] }),
+      'after a refused fold the overlay takes later writes and answers as a fresh load');
+    fed = null;
+  });
+
+  it('S13d: after a fold of a write to the ORDER BY predicate, the rank column is walked again and the slice answers as a fresh load', async () => {
+    const { applyRecords, recordStatements } = await import('./_star-path.mjs');
+    const { evaluated, sameAnswer, unsliced } = await import('./_star-evaluator.mjs');
+    await foldModule();
+    const { own, overlay } = await heldOverlay();
+    const rankP = keyOf(rows.find(r => keyOf(r.p).endsWith('/rank') || keyOf(r.p).endsWith('#rank')).p).slice(1);
+    const text = `SELECT ?s ?r WHERE { ?s <${rankP}> ?r } ORDER BY ?r LIMIT 4`;
+    const e3 = await recordStatements(d, S, 'entity', 'e3');
+    const lowest = (await recordStatements(d, S, 'entity', 'e0')).find(st => st[1] === `I${rankP}`)[2];
+    const writes = await applyRecords(d, S, [{ kind: 'entity', id: 'e3', statements: e3.map(st => (st[1] === `I${rankP}` ? [st[0], st[1], lowest] : st)) }]);
+    assert.equal((await evaluated(viewOf(overlay, writes), text)).stats.walked, false, 'before the fold no rank column is walked');
+    const folded = await own.fold(S);
+    const ours = await evaluated(folded, text);
+    assert.equal(ours.stats.walked, true, 'after the fold the rank column is walked again');
+    const fresh = await quietLoad();
+    sameAnswer(ours, await evaluated(fresh, text), 'rank after a fold', { key: 1, offset: 0, limit: 4 }, await evaluated(fresh, unsliced(text)));
+    fed = null;
+  });
+
+  it('S13d: a load of a space of 1.3 M statements never holds the event loop for more than 50 ms at a time', async (t) => {
+    const { monitorEventLoopDelay } = await import('node:perf_hooks');
+    const { Binary } = await import('mongodb');
+    await (await import('../../server/dist/brain/links-conversion.js')).convertAndMarkSpaces([{ id: HUGE }]);
+    await landAll(d, HUGE, [['entities', entityDoc(HUGE, 'huge-0', 'Huge 0', 'thing')]]);
+    await followUntilReady(d, HUGE);
+    // LUBM 10's shape and size, written straight into the index: HUGE_SUBJECTS subjects of six classes, each with a name, a department
+    // (of 1 000), a course (of 20 000), an advisor (of 10 000 of the subjects) and, for every other one, an e-mail address.
+    const terms = d.col(`${HUGE}_rdf_terms`);
+    let next = ((await terms.find({}).sort({ _id: -1 }).limit(1).toArray())[0]?._id ?? 0) + 1;
+    // The terms the seed entity wrote are held already: their ids are the stored ones.
+    const ids = new Map((await terms.find({ _id: { $gte: 0 } }).toArray()).map(t => [t.v ?? t.k, t._id]));
+    const pendingTerms = [];
+    const idOf = (key) => { let id = ids.get(key); if (id === undefined) { id = next++; ids.set(key, id); pendingTerms.push({ _id: id, k: key }); } return id; };
+    const U = 'http://example.org/q961-s13d/univ#';
+    const [type, name, member, course, advisor, email] = ['http://www.w3.org/1999/02/22-rdf-syntax-ns#type', `${U}name`, `${U}memberOf`, `${U}takesCourse`, `${U}advisor`, `${U}email`].map(x => idOf(`I${x}`));
+    const subject = (i) => idOf(`I${U}person${i}`);
+    for (let i = 0; i < HUGE_SUBJECTS; i++) subject(i);
+    const quads = [];
+    const flush = async (all) => {
+      if (pendingTerms.length >= HUGE_INSERT_ROWS || (all && pendingTerms.length > 0)) await terms.insertMany(pendingTerms.splice(0), { ordered: false });
+      if (quads.length >= HUGE_INSERT_ROWS || (all && quads.length > 0)) await d.col(`${HUGE}_rdf_quads`).insertMany(quads.splice(0), { ordered: false });
+    };
+    const quad = (s, p, o) => {
+      const buf = Buffer.alloc(12);
+      buf.writeUInt32BE(s, 0); buf.writeUInt32BE(p, 4); buf.writeUInt32BE(o, 8);
+      quads.push({ _id: new Binary(buf), s, p, o, nK: 1, nF: 0 });
+    };
+    for (let i = 0; i < HUGE_SUBJECTS; i++) {
+      const s = subject(i);
+      quad(s, type, idOf(`I${U}Class${i % 6}`));
+      quad(s, name, idOf(`L${JSON.stringify([`Person ${i}`, '', ''])}`));
+      quad(s, member, idOf(`I${U}dept${i % 1_000}`));
+      quad(s, course, idOf(`I${U}course${(i * 7) % 20_000}`));
+      if (i % 2 === 0) quad(s, email, idOf(`L${JSON.stringify([`person${i}@example.org`, '', ''])}`));
+      else quad(s, advisor, subject((i * 13) % 10_000));
+      await flush(false);
+    }
+    await flush(true);
+    // The writer's own term map goes before the load, so the delay measured is the load's and not a collection of the spec's heap.
+    ids.clear();
+    const stored = await d.col(`${HUGE}_rdf_quads`).estimatedDocumentCount();
+    assert.ok(stored >= HUGE_SUBJECTS * HUGE_PER_SUBJECT, `the space holds ${stored} statements`);
+    const delay = monitorEventLoopDelay({ resolution: 1 });
+    delay.enable();
+    const huge = await cache.load(HUGE);
+    delay.disable();
+    assert.ok(huge.statements(false) >= HUGE_SUBJECTS * HUGE_PER_SUBJECT, 'the load holds every statement');
+    const maxMs = delay.max / 1e6;
+    t.diagnostic(`the event loop's largest delay during the load of ${stored} statements: ${maxMs.toFixed(1)} ms (load ${huge.loadMs} ms)`);
+    assert.ok(maxMs <= LOOP_DELAY_BOUND_MS, `the event loop was held at most ${LOOP_DELAY_BOUND_MS} ms at a time during the load (${maxMs.toFixed(1)} ms)`);
+    cache.drop(HUGE);
   });
 });

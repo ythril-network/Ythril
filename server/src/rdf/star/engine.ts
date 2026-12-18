@@ -40,6 +40,14 @@
  * engine answers: the overlay closed (a gap in the counters, a term neither the snapshot nor the overlay's tail holds, its bound; since S13b2 new subjects and terms are served), which starts a load as
  * above; or W past its head (the commit landed and its event has not), which starts nothing until it lasts {@link STAR_OVERLAY_AHEAD_MS}.
  *
+ * ## Folding the writes in (S13d)
+ *
+ * After each apply its overlay takes, an overlay past its threshold (`fold.ts` `foldDue`) is folded into a new snapshot in the background
+ * (`limits.ts` `SnapshotCache.fold`): admitted against the memory limits first, built in slices, swapped in by one assignment with a new
+ * overlay. Reads meanwhile answer from the old snapshot and overlay; a view a read pinned keeps its snapshot. A read whose verdict is
+ * below the held snapshot's counter (a fold swapped in between) falls back and starts nothing. A refused fold is tried again once the
+ * overlay took {@link FOLD_MIN_STATEMENTS} more or a limit changed; an abandoned one (a gap, the bound) leaves the reload to the next read.
+ *
  * ## The modes (`sparql.starPath`, row 4)
  *
  * - `off` (the default): nothing here is called.
@@ -72,11 +80,13 @@ import { nominalBackoffMs } from '../../util/backoff.js';
 import { onTripleIndexApplied, type TripleIndexApplied } from '../triple-index/applied.js';
 import { StarOverlay } from './overlay.js';
 import type { StarSnapshot, StarView } from './snapshot.js';
+import { foldDue, FoldAbandoned, FOLD_MIN_STATEMENTS } from './fold.js';
 
-/** The snapshots this process holds, under the configured memory limits. */
+/**
+ * The snapshots this process holds, under the configured memory limits, each with its write overlay (S13b1; held beside it since S13d),
+ * made at the first apply after it (S13b2) or the first query that finds the index past its counter.
+ */
 const snapshots = new SnapshotCache();
-/** The write overlay of each held snapshot (S13b1), made at the first apply after it (S13b2) or the first query that finds the index past its counter. */
-const overlays = new Map<string, StarOverlay>();
 /** The last applies of each space, so an overlay made after its snapshot loaded takes the ones that landed meanwhile. */
 const recent = new Map<string, { events: TripleIndexApplied[]; quads: number }>();
 /** How many applies, and how many touched rows over them, {@link recent} keeps per space; older ones are dropped (a gap, never a guess). */
@@ -86,7 +96,6 @@ export const STAR_RECENT_QUADS = 16_384;
 export const STAR_OVERLAY_AHEAD_MS = 2_000;
 onTripleIndexReplaced((spaceId) => {
   snapshots.drop(spaceId);
-  overlays.delete(spaceId);
   recent.delete(spaceId);
 });
 
@@ -104,20 +113,52 @@ function listen(): void {
     // S13b2: the overlay of a held snapshot is made at its first apply, not at the first read after it: more applies than `recent` keeps
     // may land before that read (a burst of writes), and the overlay would open on a gap.
     const snapshot = snapshots.get(event.spaceId);
-    const held = overlays.get(event.spaceId);
-    if (snapshot !== undefined && held?.base !== snapshot) overlayOf(event.spaceId, snapshot);
-    else held?.ingest(event);
+    const held = snapshots.overlayOf(event.spaceId);
+    if (snapshot === undefined) return;
+    if (held?.base !== snapshot) overlayOf(event.spaceId, snapshot);
+    else held.ingest(event);
+    // S13d: an overlay past its fold threshold is folded into a new snapshot in the background.
+    maybeFold(event.spaceId);
   });
 }
 
 /** The overlay of `snapshot`: the one held, or a new one that takes the applies heard since the snapshot's counter. */
 function overlayOf(spaceId: string, snapshot: StarSnapshot): StarOverlay {
-  const held = overlays.get(spaceId);
+  const held = snapshots.overlayOf(spaceId);
   if (held !== undefined && held.base === snapshot) return held;
   const overlay = new StarOverlay(snapshot);
   for (const event of recent.get(spaceId)?.events ?? []) overlay.ingest(event);
-  overlays.set(spaceId, overlay);
+  snapshots.holdOverlay(spaceId, overlay);
   return overlay;
+}
+
+/** How many folds the engine ran to their swap since the process started (S13d, for the specs and the measurement). */
+let foldsDone = 0;
+export const starFolds = (): number => foldsDone;
+/** A fold refused by a memory limit: tried again on the same overlay only once it took {@link FOLD_MIN_STATEMENTS} more, or a limit changed. */
+const foldRefused = new Map<string, { overlay: StarOverlay; statements: number; limits: string }>();
+const foldFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
+
+/**
+ * Start a fold of `spaceId`'s snapshot and overlay when the overlay is past its threshold (`fold.ts` `foldDue`) and no load or fold of it
+ * runs. A refused fold leaves the overlay serving until its hard bound; an abandoned one (a gap, the bound) leaves the reload to the next read.
+ */
+function maybeFold(spaceId: string): void {
+  const overlay = snapshots.overlayOf(spaceId);
+  if (overlay === undefined || snapshots.loadingOf(spaceId) !== undefined || !foldDue(overlay)) return;
+  const limits = limitsNow();
+  const refused = foldRefused.get(spaceId);
+  if (refused !== undefined && refused.overlay === overlay && refused.limits === limits && overlay.statements < refused.statements + FOLD_MIN_STATEMENTS) return;
+  const statements = overlay.statements;
+  snapshots.fold(spaceId).then(
+    () => { foldsDone++; foldRefused.delete(spaceId); },
+    (err: unknown) => {
+      if (err instanceof FoldAbandoned) return;
+      foldRefused.set(spaceId, { overlay, statements, limits });
+      foldFailed(spaceId, () => log.warn(`SPARQL: the in-memory copy of space '${peerText(spaceId)}' could not take in its recent writes; `
+        + `they are answered from its write overlay until it is full and the copy is loaded again: ${peerText(String(err))}`));
+    },
+  );
 }
 
 /** How many answers (and refusals) the star path gave from a snapshot and its write overlay since the process started (for the specs). */
@@ -133,7 +174,10 @@ export const starPathMode = (): SparqlStarPath => sparqlStarPath(getConfig());
 /** The snapshot of `spaceId` held now, or `undefined`. */
 export const heldStarSnapshot = (spaceId: string): StarSnapshot | undefined => snapshots.get(spaceId);
 
-/** The load of `spaceId`'s snapshot running now, or `undefined`. */
+/** S13d: the write overlay held beside `spaceId`'s snapshot now, or `undefined` (for the specs and the measurement). */
+export const heldStarOverlay = (spaceId: string): StarOverlay | undefined => snapshots.overlayOf(spaceId);
+
+/** The load (or, since S13d, the fold) of `spaceId`'s snapshot running now, or `undefined`. */
 export const starSnapshotLoading = (spaceId: string): Promise<StarSnapshot> | undefined => snapshots.loadingOf(spaceId);
 
 /** What the path reads of a judged query. */
@@ -191,6 +235,9 @@ export async function readyStar(q: StarQuery, timedAs: boolean): Promise<StarRea
   const now = Date.now();
   const view = overlay.viewAt(verdict.writes, now);
   if (typeof view === 'object') return { plan: decided.plan, snapshot: view, member, stamp, overlay: true };
+  // S13d: a snapshot newer than the verdict (a fold swapped in between the verdict and here, or a load the writes landed under): this read
+  // falls back, and nothing is started: the snapshot is current.
+  if (view === 'older') return { fallback: 'behind' };
   // The commit landed and its event has not: this read falls back and starts nothing, unless the event is overdue (a write no event names).
   if (view === 'ahead' && overlay.aheadFor(now) <= STAR_OVERLAY_AHEAD_MS) return { fallback: 'behind' };
   if (view === 'ahead') overlay.close('silent');

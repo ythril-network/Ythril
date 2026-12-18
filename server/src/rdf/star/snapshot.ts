@@ -41,7 +41,10 @@
  * counter records `null`, and one whose counter appeared or went while it loaded is refused.
  *
  * Building the lists yields to the event loop every {@link LOAD_SLICE_MS} inside a predicate too (S13c): a large predicate's two orders
- * are radix sorts in slices, so a load in flight holds a query back by one slice, not by a predicate's whole sort.
+ * are radix sorts in slices, so a load in flight holds a query back by one slice, not by a predicate's whole sort. S13d: the subjects'
+ * numbering, the dictionary's rows and the layer counts yield too, and a page arrives in batches of {@link PAGE_BATCH_ROWS} rows, so a
+ * load of LUBM 10's size holds the event loop about 30 ms at most (111 ms before). A fold (`fold.ts`) builds its lists here too
+ * ({@link listsFromOrdered}).
  *
  * ## What it prevents
  *
@@ -67,6 +70,8 @@ import { performance } from 'node:perf_hooks';
 
 /** Rows of `rdf_quads` one page reads. */
 export const PAGE_ROWS = 10_000;
+/** Rows of one page the store sends in one batch (S13d): the driver decodes a batch in one go. */
+const PAGE_BATCH_ROWS = 2_000;
 /** Subjects of one (p, o) from which its subjects are kept as a bitmap; fewer are kept as pairs. */
 export const BITMAP_MIN_SUBJECTS = 8;
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
@@ -151,7 +156,7 @@ const unionColumn = (a: RangeColumn | null, b: RangeColumn | null): RangeColumn 
 };
 
 /** One predicate of one layer. */
-class PredicateLists {
+export class PredicateLists {
   constructor(
     /** CSR: the subjects that have p (sorted), each one's objects at `objects[offsets[i] .. offsets[i + 1])`, sorted. */
     readonly fwdSids: Uint32Array, readonly fwdOffsets: Uint32Array, readonly fwdObjects: Uint32Array,
@@ -193,7 +198,8 @@ class PredicateLists {
   }
 }
 
-type Layer = Map<number, PredicateLists>;
+/** The lists of one layer, by predicate. */
+export type Layer = Map<number, PredicateLists>;
 
 /** What a reader with or without the files right reads of a snapshot. */
 export interface SnapshotRead {
@@ -254,7 +260,7 @@ export type ColumnLiteral = LiteralValue & { datatype: string };
  * The numeric and temporal literals of the dictionary by term id, as parallel arrays, with each term id's place in them (S4b: a filter
  * reads a literal per row, so the lookup is one array read, not a search).
  */
-class LiteralTable {
+export class LiteralTable {
   private constructor(private readonly at: Int32Array, private readonly values: Float64Array, private readonly datatypes: Uint8Array,
     private readonly kinds: Uint8Array) {}
 
@@ -271,6 +277,27 @@ class LiteralTable {
       vs[i] = v.value;
       dts[i] = COLUMN_DATATYPES.indexOf(v.datatype);
       kinds[i] = v.kind === 'numeric' ? LITERAL_NUMERIC : v.zoned ? LITERAL_ZONED : LITERAL_UNZONED;
+    });
+    return new LiteralTable(at, vs, dts, kinds);
+  }
+
+  /** S13d: this table and the literals `more` (term ids past its own), for term ids below `size`; itself when `more` is empty. */
+  extended(more: ReadonlyArray<readonly [number, ColumnLiteral]>, size: number): LiteralTable {
+    if (more.length === 0) return this;
+    const n = this.values.length;
+    const at = new Int32Array(Math.max(size, this.at.length)).fill(NO_LITERAL);
+    at.set(this.at);
+    const vs = new Float64Array(n + more.length);
+    vs.set(this.values);
+    const dts = new Uint8Array(n + more.length);
+    dts.set(this.datatypes);
+    const kinds = new Uint8Array(n + more.length);
+    kinds.set(this.kinds);
+    more.forEach(([id, v], i) => {
+      at[id] = n + i;
+      vs[n + i] = v.value;
+      dts[n + i] = COLUMN_DATATYPES.indexOf(v.datatype);
+      kinds[n + i] = v.kind === 'numeric' ? LITERAL_NUMERIC : v.zoned ? LITERAL_ZONED : LITERAL_UNZONED;
     });
     return new LiteralTable(at, vs, dts, kinds);
   }
@@ -344,6 +371,8 @@ export class StarSnapshot implements StarView {
     readonly from: number | null = seq,
     /** S13c: the committed applies the load heard past {@link StarSnapshot.from}, in order: the overlay takes them first. */
     readonly window: readonly TripleIndexApplied[] = [],
+    /** S13d: the counter of the snapshot this one was folded from (`fold.ts`), or `null` for a load. */
+    readonly foldedFrom: number | null = null,
   ) {
     let n = sidOfTerm.byteLength + termOfSid.byteLength + literals.bytes() + dictionary.memoryBytes;
     for (const layer of [k, f]) for (const lists of layer.values()) n += MAP_ENTRY_BYTES + lists.bytes();
@@ -377,6 +406,18 @@ export class StarSnapshot implements StarView {
   /** One line: an assertion or a log that prints a snapshot never prints its structures. */
   [inspect.custom](): string {
     return `StarSnapshot(${this.spaceId} at ${String(this.seq)}${this.from === this.seq ? '' : ` from ${String(this.from)}`}, ${this.subjectCount} subjects, ${this.counts.k + this.counts.f} statements, ${this.bytes} bytes)`;
+  }
+
+  /** S13d: how many term ids the subject index covers (one past the highest subject's term id). */
+  get subjectIndexSize(): number { return this.sidOfTerm.length; }
+
+  /** S13d: the lists of predicate `p` in layer `layer` (`k` or `f`), or `undefined`: what a fold shares or rebuilds; never written. */
+  listsAt(layer: 'k' | 'f', p: number): PredicateLists | undefined { return (layer === 'k' ? this.k : this.f).get(p); }
+
+  /** S13d: the structures a fold builds the next snapshot from (`fold.ts`); shared, never written. */
+  foldParts(): { sidOfTerm: Int32Array; termOfSid: Uint32Array; k: ReadonlyMap<number, PredicateLists>; f: ReadonlyMap<number, PredicateLists>;
+    counts: { readonly k: number; readonly f: number }; literals: LiteralTable } {
+    return { sidOfTerm: this.sidOfTerm, termOfSid: this.termOfSid, k: this.k, f: this.f, counts: this.counts, literals: this.literals };
   }
 
   /** Every rank column of a snapshot holds at its own counter. */
@@ -530,8 +571,11 @@ const RADIX_BITS = 16;
 const KEY_BITS = 32;
 const RADIX_MIN_ROWS = 16_384;
 
-/** The time a load has run since it last yielded: each loop counts its steps, and awaits {@link Slicer.pause} when {@link Slicer.due}. */
-class Slicer {
+/**
+ * The time a load (or a fold, `fold.ts`) has run since it last yielded: each loop counts its steps, and awaits {@link Slicer.pause} when
+ * {@link Slicer.due}.
+ */
+export class Slicer {
   private since = performance.now();
   private steps = 0;
   /** Count `n` steps; true when the slice is spent. */
@@ -622,7 +666,8 @@ async function loadHearing(spaceId: string, admit: SnapshotAdmission, pageRows: 
     await opts.betweenPages?.(++pages);
   });
   admit.dictionary(await dictionaryEstimate(spaceId));
-  const dictionary = await loadDictionary(spaceId, pageRows);
+  const slicer = new Slicer();
+  const dictionary = await loadDictionary(spaceId, pageRows, slicer);
   const after = await readTripleIndexState(spaceId);
   if ((after?.buildId ?? null) !== (state.buildId ?? null)) throw new SnapshotMoved(spaceId);
   // S13c: a counter that moved is no refusal by itself. The rows then mix the states of (S0, S1]; the snapshot is accepted only when the
@@ -635,17 +680,23 @@ async function loadHearing(spaceId: string, admit: SnapshotAdmission, pageRows: 
     throw new SnapshotMoved(spaceId, `moved from write ${s0} to ${s1} past the applies this process heard`);
   }
 
-  const slicer = new Slicer();
   const typeId = dictionary.idOf(`I${RDF_TYPE}`);
   const values = literalValues(dictionary);
   const n = s.length;
 
+  // S13d: every loop over the rows or the subjects below yields within a slice (LUBM 10's load held the event loop 111 ms between its
+  // last page and its first list, numbering its subjects in one go).
   // Subjects in `_id` order, each with its rows [start, end): its characteristic set and first type.
   const subjects: number[] = [];
   const starts: number[] = [];
-  for (let i = 0; i < n; i++) if (i === 0 || s.data[i] !== s.data[i - 1]) { subjects.push(s.data[i]!); starts.push(i); }
+  for (let i = 0; i < n; i++) {
+    if (i === 0 || s.data[i] !== s.data[i - 1]) { subjects.push(s.data[i]!); starts.push(i); }
+    if (slicer.due()) await slicer.pause();
+  }
   starts.push(n);
-  const signatures: string[] = [];
+  // Each subject's characteristic set, as the index of its text among the distinct ones.
+  const signatureOf = new Uint32Array(subjects.length);
+  const distinct = new Map<string, number>();
   const firstType = new Uint32Array(subjects.length).fill(NO_TYPE);
   for (let j = 0; j < subjects.length; j++) {
     const preds: number[] = [];
@@ -654,24 +705,37 @@ async function loadHearing(spaceId: string, admit: SnapshotAdmission, pageRows: 
       if (preds[preds.length - 1] !== pi) preds.push(pi);
       if (pi === typeId && o.data[i]! < firstType[j]!) firstType[j] = o.data[i]!;
     }
-    signatures.push(preds.join(','));
+    const sig = preds.join(',');
+    let at = distinct.get(sig);
+    if (at === undefined) { at = distinct.size; distinct.set(sig, at); }
+    signatureOf[j] = at;
     if (slicer.due(starts[j + 1]! - starts[j]!)) await slicer.pause();
   }
-  const csRank = new Map<string, number>();
   const compareSignature = (a: string, b: string): number => {
     const x = a.split(',').map(Number);
     const y = b.split(',').map(Number);
     for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i]! - y[i]!;
     return x.length - y.length;
   };
-  [...new Set(signatures)].sort(compareSignature).forEach((sig, i) => csRank.set(sig, i));
-  const termOfSid = Uint32Array.from(await subjectOrder(), j => subjects[j]!);
+  // The rank of each distinct characteristic set in signature order, by its index.
+  const csRankOf = new Uint32Array(distinct.size);
+  [...distinct.keys()].sort(compareSignature).forEach((sig, rank) => { csRankOf[distinct.get(sig)!] = rank; });
+  const order = await subjectOrder();
+  const termOfSid = new Uint32Array(order.length);
   const maxSubject = subjects.length === 0 ? -1 : subjects[subjects.length - 1]!;
   const sidOfTerm = new Int32Array(maxSubject + 1).fill(NO_SID);
-  termOfSid.forEach((term, sid) => { sidOfTerm[term] = sid; });
+  for (let sid = 0; sid < order.length; sid++) {
+    const term = subjects[order[sid]!]!;
+    termOfSid[sid] = term;
+    sidOfTerm[term] = sid;
+    if (slicer.due()) await slicer.pause();
+  }
 
   const counts = { k: 0, f: 0 };
-  for (const l of layerOf) if (l === LAYER.K) counts.k++; else counts.f++;
+  for (let i = 0; i < layerOf.length; i++) {
+    if (layerOf[i] === LAYER.K) counts.k++; else counts.f++;
+    if (slicer.due()) await slicer.pause();
+  }
   const k = await buildLayer(LAYER.K);
   const f = await buildLayer(LAYER.F);
   // Taken last: the applies heard while the lists were built are the overlay's too (more than the engine's recent list keeps).
@@ -682,11 +746,13 @@ async function loadHearing(spaceId: string, admit: SnapshotAdmission, pageRows: 
   /** The subjects (indexes into `subjects`) by characteristic set, then first type, then term id. */
   async function subjectOrder(): Promise<Uint32Array> {
     const byTerm = Uint32Array.from(subjects.keys());
-    if (subjects.length < RADIX_MIN_ROWS) {
-      return byTerm.sort((a, b) => csRank.get(signatures[a]!)! - csRank.get(signatures[b]!)! || firstType[a]! - firstType[b]! || subjects[a]! - subjects[b]!);
+    const rank = new Uint32Array(subjects.length);
+    for (let j = 0; j < subjects.length; j++) {
+      rank[j] = csRankOf[signatureOf[j]!]!;
+      if (slicer.due()) await slicer.pause();
     }
+    if (subjects.length < RADIX_MIN_ROWS) return byTerm.sort((a, b) => rank[a]! - rank[b]! || firstType[a]! - firstType[b]! || subjects[a]! - subjects[b]!);
     // `subjects` is in term order already: two sorts that keep ties' order, the last by the first key.
-    const rank = Uint32Array.from(signatures, sig => csRank.get(sig)!);
     return sortedByKey(await sortedByKey(byTerm, firstType, slicer), rank, slicer);
   }
 
@@ -721,54 +787,62 @@ async function loadHearing(spaceId: string, admit: SnapshotAdmission, pageRows: 
       if (slicer.due()) await slicer.pause();
     }
     const positions = Uint32Array.from(rows.keys());
-    let fwd: Uint32Array;
-    let back: Uint32Array;
-    if (m < RADIX_MIN_ROWS) {
-      fwd = positions.slice().sort((a, b) => sidAt[a]! - sidAt[b]! || objAt[a]! - objAt[b]!);
-      back = positions.sort((a, b) => objAt[a]! - objAt[b]! || sidAt[a]! - sidAt[b]!);
-    } else {
-      // In `_id` order a subject's rows are together with their objects ascending: ordered by subject number, they are in (sid, o)
-      // order; that order ordered by object is (o, sid). Each statement is once in a layer, so both orders are total.
-      fwd = await sortedByKey(positions, sidAt, slicer);
-      back = await sortedByKey(fwd, objAt, slicer);
-    }
-    // Forward: by (sid, o).
-    const fwdSids: number[] = [];
-    const fwdOffsets: number[] = [];
-    const fwdObjects = new Uint32Array(m);
+    // In `_id` order a subject's rows are together with their objects ascending: ordered by subject number, they are in (sid, o) order.
+    const fwd = m < RADIX_MIN_ROWS ? positions.sort((a, b) => sidAt[a]! - sidAt[b]! || objAt[a]! - objAt[b]!) : await sortedByKey(positions, sidAt, slicer);
+    const sids = new Uint32Array(m);
+    const objects = new Uint32Array(m);
     for (let at = 0; at < m; at++) {
-      const sid = sidAt[fwd[at]!]!;
-      if (fwdSids[fwdSids.length - 1] !== sid) { fwdSids.push(sid); fwdOffsets.push(at); }
-      fwdObjects[at] = objAt[fwd[at]!]!;
+      sids[at] = sidAt[fwd[at]!]!;
+      objects[at] = objAt[fwd[at]!]!;
       if (slicer.due()) await slicer.pause();
     }
-    fwdOffsets.push(m);
-    // Backward: by (o, sid); a run of many subjects is a bitmap, a short one stays pairs.
-    const bitmaps = new Map<number, Bitmap>();
-    const smallObjects: number[] = [];
-    const smallSids: number[] = [];
-    const numeric: Array<[number, number]> = [];
-    const zoned: Array<[number, number]> = [];
-    const unzoned: Array<[number, number]> = [];
-    for (let at = 0; at < m;) {
-      const obj = objAt[back[at]!]!;
-      let end = at;
-      while (end < m && objAt[back[end]!] === obj) end++;
-      const sids = new Uint32Array(end - at);
-      for (let x = at; x < end; x++) sids[x - at] = sidAt[back[x]!]!;
-      if (sids.length >= BITMAP_MIN_SUBJECTS) bitmaps.set(obj, Bitmap.fromSorted(sids).freeze());
-      else for (const sid of sids) { smallObjects.push(obj); smallSids.push(sid); }
-      const v: LiteralValue | undefined = values.get(obj);
-      if (v !== undefined) {
-        const into = v.kind === 'numeric' ? numeric : v.zoned ? zoned : unzoned;
-        for (const sid of sids) into.push([v.value, sid]);
-      }
-      if (slicer.due(end - at)) await slicer.pause();
-      at = end;
-    }
-    return new PredicateLists(Uint32Array.from(fwdSids), Uint32Array.from(fwdOffsets), fwdObjects, bitmaps,
-      Uint32Array.from(smallObjects), Uint32Array.from(smallSids), ValueColumn.of(numeric), ValueColumn.of(zoned), ValueColumn.of(unzoned));
+    return listsFromOrdered(sids, objects, (obj) => values.get(obj) ?? null, slicer);
   }
+}
+
+/**
+ * One predicate's lists over its statements given in (sid, o) order, each once (`sids[i]`, `objects[i]`): the forward list as they come,
+ * the (p, o) subjects and value columns from their (o, sid) order. `literalOf` answers an object's number or time. The load and the
+ * fold (`fold.ts`) build every list here, so a list has one shape whichever made it.
+ */
+export async function listsFromOrdered(sids: Uint32Array, objects: Uint32Array, literalOf: (o: number) => LiteralValue | null, slicer: Slicer): Promise<PredicateLists> {
+  const m = sids.length;
+  const positions = Uint32Array.from(sids.keys());
+  // The (sid, o) order ordered by object, ties kept, is (o, sid). Each statement is once in a layer, so the order is total.
+  const back = m < RADIX_MIN_ROWS ? positions.sort((a, b) => objects[a]! - objects[b]! || sids[a]! - sids[b]!) : await sortedByKey(positions, objects, slicer);
+  // Forward: by (sid, o).
+  const fwdSids: number[] = [];
+  const fwdOffsets: number[] = [];
+  for (let at = 0; at < m; at++) {
+    if (fwdSids[fwdSids.length - 1] !== sids[at]) { fwdSids.push(sids[at]!); fwdOffsets.push(at); }
+    if (slicer.due()) await slicer.pause();
+  }
+  fwdOffsets.push(m);
+  // Backward: by (o, sid); a run of many subjects is a bitmap, a short one stays pairs.
+  const bitmaps = new Map<number, Bitmap>();
+  const smallObjects: number[] = [];
+  const smallSids: number[] = [];
+  const numeric: Array<[number, number]> = [];
+  const zoned: Array<[number, number]> = [];
+  const unzoned: Array<[number, number]> = [];
+  for (let at = 0; at < m;) {
+    const obj = objects[back[at]!]!;
+    let end = at;
+    while (end < m && objects[back[end]!] === obj) end++;
+    const run = new Uint32Array(end - at);
+    for (let x = at; x < end; x++) run[x - at] = sids[back[x]!]!;
+    if (run.length >= BITMAP_MIN_SUBJECTS) bitmaps.set(obj, Bitmap.fromSorted(run).freeze());
+    else for (const sid of run) { smallObjects.push(obj); smallSids.push(sid); }
+    const v = literalOf(obj);
+    if (v !== null) {
+      const into = v.kind === 'numeric' ? numeric : v.zoned ? zoned : unzoned;
+      for (const sid of run) into.push([v.value, sid]);
+    }
+    if (slicer.due(end - at)) await slicer.pause();
+    at = end;
+  }
+  return new PredicateLists(Uint32Array.from(fwdSids), Uint32Array.from(fwdOffsets), objects, bitmaps,
+    Uint32Array.from(smallObjects), Uint32Array.from(smallSids), ValueColumn.of(numeric), ValueColumn.of(zoned), ValueColumn.of(unzoned));
 }
 
 /** The estimated bytes of `spaceId`'s dictionary in memory: its stored size (every key, and more) and the arrays per term. */
@@ -781,12 +855,15 @@ async function dictionaryEstimate(spaceId: string): Promise<number> {
 }
 
 /** The dictionary of `spaceId`: every row of `<space>_rdf_terms` but the counter, in pages by `_id`; a key stored by its hash is held whole. */
-async function loadDictionary(spaceId: string, pageRows: number): Promise<TermDictionary> {
+async function loadDictionary(spaceId: string, pageRows: number, slicer: Slicer): Promise<TermDictionary> {
   const builder = new DictionaryBuilder();
-  await eachPageByRawId<TermRow>(spaceCollection(spaceId, 'rdfTerms'), { _id: { $gte: 0 } }, { _id: 1, k: 1, v: 1 }, pageRows, (page) => {
-    for (const row of page) builder.add(row._id, row.v ?? row.k);
+  await eachPageByRawId<TermRow>(spaceCollection(spaceId, 'rdfTerms'), { _id: { $gte: 0 } }, { _id: 1, k: 1, v: 1 }, pageRows, async (page) => {
+    for (const row of page) {
+      builder.add(row._id, row.v ?? row.k);
+      if (slicer.due()) await slicer.pause();
+    }
   });
-  return builder.done();
+  return builder.doneYielding(() => slicer.pause());
 }
 
 /** The sort value of every numeric and temporal literal of the dictionary, by term id. */
@@ -811,7 +888,9 @@ async function eachPageByRawId<T extends { _id: unknown }>(collection: string, f
   let first = true;
   for (;;) {
     const where = first ? { ...filter } : { $and: [filter, { _id: { $gt: last } }] };
-    const page = await col<Document>(collection).find(asFilter<Document>(where), { sort: { _id: 1 }, limit: size, batchSize: size, projection })
+    // S13d: a page arrives in batches of at most PAGE_BATCH_ROWS, each decoded between two reads of the socket: a whole page of
+    // LUBM 10 decoded at once held the event loop 40 to 70 ms.
+    const page = await col<Document>(collection).find(asFilter<Document>(where), { sort: { _id: 1 }, limit: size, batchSize: Math.min(size, PAGE_BATCH_ROWS), projection })
       .toArray() as unknown as T[];
     await onPage(page);
     if (page.length < size) return;
