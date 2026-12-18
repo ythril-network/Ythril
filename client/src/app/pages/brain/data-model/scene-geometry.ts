@@ -424,6 +424,9 @@ function turnBoxes(boxes: readonly { p: Vec3; h: number }[], turn: number, tilt:
 /** The numbers a screen rectangle is kept as: its centre x and y, its width and its height. */
 const RECT = 4, RX = 0, RY = 1, RW = 2, RH = 3;
 
+/** A whole size is this many of its halves (the front rectangle keeps its half sizes as the sweep read them, so its sides come out bit for bit as before). */
+const WHOLE_OF_HALF = 2;
+
 /** Which part of a box a rectangle bounds: all its corners, its middle plane only, or its front face (the plane the unstack's overlap is judged on). */
 type RectPlane = 'outline' | 'middle' | 'front';
 
@@ -438,7 +441,7 @@ function rectsOf(t: Turned, zoom: number, plane: RectPlane, out: Float64Array): 
     const hw = BOX_W * HALF * comp, hh = t.h[i]! * HALF * comp, hd = LOOK.depth * HALF * comp;
     if (plane === 'front') {
       const sf = perspectiveScale(vz + hd) * zoom, w = hw * sf, h = hh * sf;
-      out[i * RECT + RX] = vx * sf; out[i * RECT + RY] = vy * sf; out[i * RECT + RW] = w * 2; out[i * RECT + RH] = h * 2;
+      out[i * RECT + RX] = vx * sf; out[i * RECT + RY] = vy * sf; out[i * RECT + RW] = w * WHOLE_OF_HALF; out[i * RECT + RH] = h * WHOLE_OF_HALF;
       continue;
     }
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
