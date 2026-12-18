@@ -313,6 +313,22 @@ export function patternEntails(member: RdfMember, _s: PatternSlot, p: PatternSlo
   return reading.entailed.has(p.value) || (p.value === RDF_TYPE && typeEntails(reading, o));
 }
 
+/**
+ * The addresses of the types `?x a <o>` matches in `member` (o itself, its sub-types and its equivalents), for a door that answers a type pattern from
+ * a union of postings (the star path, q961). `null`: `o` is no type the closure relates to another, so the pattern entails nothing. `'too-many'`: the
+ * plan of the pattern would hold more than {@link ENTAILED_PATTERNS_MAX} patterns, so the query door refuses it too-large and the other door must hand
+ * it on to be refused alike. Asks {@link relatedTypes} and counts as {@link planOf} counts (the asked pattern itself, then each matched type once), so
+ * the matched types and the refusal cannot drift from the plan's.
+ */
+export function matchedTypeIris(member: RdfMember, o: PatternSlot): string[] | 'too-many' | null {
+  const reading = readingOf(member.meta);
+  const related = relatedTypes(reading, o);
+  if (related.length === 0) return null;
+  const iris = new Set<string>([(o as PatternTerm).value]);
+  for (const { kind, matched } of related) for (const t of matched) iris.add(reading.classIri(kind, t));
+  return iris.size > ENTAILED_PATTERNS_MAX ? 'too-many' : [...iris];
+}
+
 /** The matched types of a read of `rdf:type` statements, as sub-patterns: true when they are read in one batch call (a bound object the closure relates). */
 function typeRead(reading: MemberReading, subs: SubPatterns, s: PatternSlot, o: PatternSlot): boolean {
   return reading.classes.size > 0 && isBound(o) && addMatchedTypes(reading, subs, s, o);

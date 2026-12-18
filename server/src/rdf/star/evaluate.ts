@@ -71,7 +71,7 @@ import { starExpressions, type StarExpressions } from './expressions.js';
 import { rankColumn, type RankColumn } from './rank.js';
 import type { StarDictionary } from './dictionary.js';
 import type { StarIds } from './answer-bytes.js';
-import { columnarShape, columnarRows, has, STAR_COLUMN, UNBOUND_COLUMN, type ColumnarJob } from './columnar.js';
+import { columnarShape, columnarRows, has, copiesOf, STAR_COLUMN, UNBOUND_COLUMN, type ColumnarJob } from './columnar.js';
 import { filterOf, anchoredRanges, variablesOf, idComparison, rebuilt, standsIn, type CFilter, type FilterScope, type Row, type TermSource } from './filters.js';
 import { keysOfTerm } from '../triple-index/read.js';
 import { indexReadCapRefusal, timeoutRefusal } from '../sparql-refusal.js';
@@ -209,11 +209,11 @@ class Bounds {
 // Compiling a plan against the dictionary and the snapshot.
 
 type CPattern =
-  | { kind: 'const'; p: number; ids: number[] }
+  | { kind: 'const'; p: number; ids: number[]; once: boolean }
   | { kind: 'var'; p: number; slot: number; rankSite: boolean }
   | { kind: 'hop'; p: number; from: number; slot: number; single: Uint32Array | null }
   /** A hop with a constant object (S10): tests the hop subject's forward list, once per stored form of the constant it holds. */
-  | { kind: 'hop-const'; p: number; from: number; ids: number[] };
+  | { kind: 'hop-const'; p: number; from: number; ids: number[]; once: boolean };
 
 interface CBranch {
   anchorRows: Row[];
@@ -264,20 +264,23 @@ interface Context {
 const idOf = (ctx: Context, key: string): number => ctx.ids.get(key) ?? UNBOUND;
 const slotOf = (ctx: Context, name: string): number => ctx.slots.get(name)!;
 
-/** The ids of a constant's stored forms the dictionary holds (a plain string and its `xsd:string` form are two); none for an unknown one. */
-const idsOfConstant = (ctx: Context, t: PlanTerm): number[] => termKeyOf(t).map(k => idOf(ctx, k)).filter(id => id >= 0);
+/** The keys a pattern's constant object is looked up by: its stored forms, or, for a type that entails, the address of each type it matches. */
+const objectKeysOf = (pat: PlanPattern): string[] => (pat.matched !== undefined ? pat.matched.map(iri => `I${iri}`) : termKeyOf(pat.object));
+
+/** The ids of a pattern's constant object the dictionary holds (a plain string and its `xsd:string` form are two; a type that entails, each matched type); none for an unknown one. */
+const idsOfConstant = (ctx: Context, pat: PlanPattern): number[] => objectKeysOf(pat).map(k => idOf(ctx, k)).filter(id => id >= 0);
 
 /** A star or hop pattern compiled; any other kind is a plan this evaluator does not answer. */
 function compilePattern(ctx: Context, pat: PlanPattern): CPattern {
   const p = idOf(ctx, `I${pat.predicate}`);
   if (pat.kind === 'hop' && pat.subject.kind === 'var') {
     const from = slotOf(ctx, pat.subject.name);
-    if (pat.object.kind !== 'var') return { kind: 'hop-const', p, from, ids: idsOfConstant(ctx, pat.object) };
+    if (pat.object.kind !== 'var') return { kind: 'hop-const', p, from, ids: idsOfConstant(ctx, pat), once: pat.matched !== undefined };
     return { kind: 'hop', p, from, slot: slotOf(ctx, pat.object.name), single: p >= 0 ? ctx.read.single(p) : null };
   }
   if (pat.kind !== 'star') throw new StarUnsupported('plan-pattern');
   if (pat.object.kind === 'var') return { kind: 'var', p, slot: slotOf(ctx, pat.object.name), rankSite: pat.uses.rank };
-  return { kind: 'const', p, ids: idsOfConstant(ctx, pat.object) };
+  return { kind: 'const', p, ids: idsOfConstant(ctx, pat), once: pat.matched !== undefined };
 }
 
 async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
@@ -297,7 +300,7 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
     const objects = s >= 0 && p >= 0 ? ctx.read.objects(s, p) : new Uint32Array(0);
     ctx.bounds.count(objects.length);
     if (pat.object.kind !== 'var') {
-      const n = idsOfConstant(ctx, pat.object).filter(id => has(objects, id)).length;
+      const n = copiesOf(objects, idsOfConstant(ctx, pat), pat.matched !== undefined);
       anchorRows = n === 0 ? [] : n === 1 ? anchorRows : anchorRows.flatMap(r => Array.from({ length: n }, () => r.slice()));
       continue;
     }
@@ -362,7 +365,7 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
     const p = idOf(ctx, `I${pat.predicate}`);
     if (p < 0) { and(new Bitmap()); continue; }
     if (pat.object.kind !== 'var') {
-      const ids = termKeyOf(pat.object).map(k => idOf(ctx, k)).filter(id => id >= 0);
+      const ids = idsOfConstant(ctx, pat);
       and(ids.map(id => ctx.read.subjects(p, id)).reduce((x, y) => x.or(y), new Bitmap()));
     } else if (anchoredValues.has(pat.object.name)) {
       // Each value by both of its stored forms.
@@ -402,7 +405,7 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
   // holders of (:b, :K) are far more than the candidates already held, as a wide range is; each row is tested exactly anyway.
   for (const pat of constHops) {
     const p = idOf(ctx, `I${pat.predicate}`);
-    const holders = p < 0 ? new Bitmap() : idsOfConstant(ctx, pat.object).map(id => ctx.read.subjects(p, id)).reduce((x, y) => x.or(y), new Bitmap());
+    const holders = p < 0 ? new Bitmap() : idsOfConstant(ctx, pat).map(id => ctx.read.subjects(p, id)).reduce((x, y) => x.or(y), new Bitmap());
     const width = holders.cardinality();
     if (held.bm !== null && width > RANGE_GAIN * held.bm.cardinality() && width > WIDE_RANGE) continue;
     const from = (pat.subject as { name: string }).name;
@@ -436,8 +439,7 @@ function extend(ctx: Context, rows: Row[], pat: CPattern, sid: number, key: numb
       if (hs < 0) continue;
       const objects = ctx.read.objectsView(hs, pat.p);
       ctx.bounds.count(objects.length);
-      let n = 0;
-      for (const id of pat.ids) if (has(objects, id)) n++;
+      const n = copiesOf(objects, pat.ids, pat.once);
       for (let k = 0; k < n; k++) out.push(k === 0 ? row : row.slice());
     }
     return out;
@@ -465,7 +467,7 @@ function extend(ctx: Context, rows: Row[], pat: CPattern, sid: number, key: numb
   ctx.bounds.count(objects.length);
   if (pat.kind === 'const') {
     // Once per stored object the constant matches (a plain string is stored with and without xsd:string).
-    const n = pat.ids.filter(id => has(objects, id)).length;
+    const n = copiesOf(objects, pat.ids, pat.once);
     if (n === 0) return [];
     return n === 1 ? rows : rows.flatMap(r => Array.from({ length: n }, () => r.slice()));
   }
@@ -600,7 +602,7 @@ function constantKeys(plan: StarPlan): string[] {
     for (const p of [...b.patterns, ...b.optionals.flat()]) {
       keys.add(`I${p.predicate}`);
       if (p.subject.kind === 'iri') keys.add(`I${p.subject.value}`);
-      for (const k of termKeyOf(p.object)) keys.add(k);
+      for (const k of objectKeysOf(p)) keys.add(k);
     }
     for (const f of b.filters) filterIris(f.expression);
   }
@@ -786,7 +788,7 @@ export async function evaluateStar(plan: StarPlan, view: StarView, opts: Evaluat
  * general loop extends them, and each projected slot's column. `null` when the compiled branch is not that (the general loop answers).
  */
 function columnarJobOf(ctx: Context, b: CBranch, projected: number[], canonical: (id: number) => number, stopAt: number): ColumnarJob | null {
-  const checks = b.required.slice(0, b.checks).flatMap(c => (c.kind === 'const' ? [{ p: c.p, ids: c.ids }] : []));
+  const checks = b.required.slice(0, b.checks).flatMap(c => (c.kind === 'const' ? [{ p: c.p, ids: c.ids, once: c.once }] : []));
   const binds = b.required.slice(b.checks).flatMap(c => (c.kind === 'var' ? [c] : []));
   if (checks.length + binds.length !== b.required.length || b.anchorRows.length !== 1) return null;
   const starSlot = slotOf(ctx, ctx.plan.star);

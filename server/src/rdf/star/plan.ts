@@ -82,7 +82,15 @@ export interface PatternUses {
   rank: boolean;
 }
 
-export interface PlanPattern { kind: 'star' | 'anchored' | 'hop'; subject: PlanTerm; predicate: string; object: PlanTerm; uses: PatternUses }
+export interface PlanPattern {
+  kind: 'star' | 'anchored' | 'hop'; subject: PlanTerm; predicate: string; object: PlanTerm; uses: PatternUses;
+  /**
+   * Set only by `entailment.ts`, never by the router: the addresses of the types a `rdf:type` pattern with a constant object matches once the
+   * member's schema is read (the object itself, its sub-types and equivalents), so the pattern is the OR of their postings and a record
+   * that holds several of them answers once. Absent: the object alone, once per stored form of it.
+   */
+  matched?: readonly string[];
+}
 
 export type FilterKept =
   | 'not-a-comparison' | 'not-a-range-operator' | 'not-a-constant' | 'not-a-column-type' | 'variable-not-single' | 'variable-optional'
