@@ -15,6 +15,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { manyTypes } from './er-model-many.fixture';
 import { sceneModelOf } from './er-scene-model';
+import type { ErModel } from '../../../core/er-model.types';
 import { cloudOf, openingView, openingViewCache, placeScene, placeSceneCounted } from './scene-geometry';
 import { OPEN_MIN_TURN, OPEN_TILT_FROM, OPEN_TILT_STEP, OPEN_TILT_TO, OPEN_TURN_FROM, OPEN_TURN_STEP, OPEN_TURN_TO } from './look-defaults';
 
@@ -75,20 +76,69 @@ describe('the opening view a pick searches for (D5-1, D5-2)', () => {
   });
 });
 
+/** The many-types model with kind boxes: a fixed share of its types are linked from facts, from chrono and from files. */
+function manyTypesWithKinds(count: number): ErModel {
+  const m = manyTypes(count);
+  return { ...m, entityTypes: m.entityTypes.map((t, i) => ({ ...t, linkedFrom: { facts: i % 4 === 0 ? 2 : 0, chrono: i % 7 === 0 ? 1 : 0, files: i % 5 === 0 ? 3 : 0 } })) };
+}
+
 /**
  * What the unstack (Q-1120) costs the tab's first paint: `placeScene` runs in a computed on the main thread, so its work is bounded and counted, never
- * timed. The count is pair visits (every pair the sorted sweeps look at, overlap and minimum-distance sweeps alike); the unstack stops, keeping the best
- * state it reached, when its budget of visits is spent. The bars below are this spec's own: a budget raised in the code to pass fails here.
+ * timed. The count is pair visits (every pair the sorted sweeps look at, overlap and minimum-distance sweeps alike, and every pair the angle search's
+ * cover reads); the unstack stops, keeping the best state it reached, when its budget of visits is spent. The bars below are this spec's own: a budget
+ * raised in the code to pass fails here.
  */
 describe('the unstack\'s work (Q-1120, finding 4)', () => {
-  /** Pair visits the unstack may count, by the number of types, and whether its budget is what stops it: it is not at 120 types, and is at 2,000. */
-  const VISITS_MAX: readonly (readonly [number, number, boolean])[] = [[120, 500_000, false], [2000, 8_000_000, true]];
-  for (const [types, bar, spent] of VISITS_MAX) {
-    it(`counts at most ${bar.toLocaleString('en-US')} pair visits on ${types} types, and ${spent ? 'is stopped by its budget' : 'is not stopped by it'}`, () => {
-      const { work } = placeSceneCounted(sceneModelOf(manyTypes(types)));
+  /** Pair visits the unstack may count, by the number of types, whether the model draws kind boxes, and whether its budget is what stops it: it is not at 120 types, and is at 2,000. */
+  const VISITS_MAX: readonly (readonly [number, boolean, number, boolean])[] = [[120, false, 500_000, false], [2000, false, 8_000_000, true], [2000, true, 8_000_000, true]];
+  for (const [types, kinds, bar, spent] of VISITS_MAX) {
+    it(`counts at most ${bar.toLocaleString('en-US')} pair visits on ${types} types${kinds ? ' with kind boxes' : ''}, and ${spent ? 'is stopped by its budget' : 'is not stopped by it'}`, () => {
+      const { work } = placeSceneCounted(sceneModelOf(kinds ? manyTypesWithKinds(types) : manyTypes(types)));
       expect(work.visits, `the unstack looked at ${work.visits} pairs on ${types} types (stopped: ${work.stop}, ${work.overlapping} overlapping and ${work.near} too near left)`).toBeLessThanOrEqual(bar);
       expect(work.visits, 'premise: the unstack did work').toBeGreaterThan(0);
+      // adversarial round, finding 3: the angle search is counted, and bounded by every view reading every pair
+      const drawn = cloudOf(sceneModelOf(kinds ? manyTypesWithKinds(types) : manyTypes(types))).length;
+      expect(work.angle, 'the angle search read no pair, or was not counted').toBeGreaterThan(0);
+      expect(work.angle, 'the angle search read more pairs than every view reading every pair').toBeLessThanOrEqual(views * drawn * (drawn - 1) / 2);
       expect(work.stop === 'budget', `the unstack stopped: ${work.stop}`).toBe(spent);
+      // adversarial round, finding 5: the state a budget stop leaves is the best round's, not the half-pushed round the budget cut
+      if (spent) expect(work.overlapping, `${work.overlapping} pairs overlapping left against the ${work.first.overlapping} the first round found`).toBeLessThanOrEqual(work.first.overlapping);
     }, 300_000);
   }
+});
+
+/** The visits of the whole unstack, whatever the model: one budget, shared out between the angle search, each pass and the counting sweeps (adversarial round, findings 1 to 3). */
+describe('the unstack\'s budget holds for the whole of its work (Q-1120)', () => {
+  const BUDGET = 2_000_000;
+
+  // finding 1: the kind pass's visits were checked against the same absolute budget as the type pass's, so a type pass that spent it left the kind boxes unpushed
+  it('gives the kind pass its own budget: where the type pass spends its budget, the kind boxes are still pushed clear, and the stop names the budget', () => {
+    const { work } = placeSceneCounted(sceneModelOf(manyTypesWithKinds(300)), BUDGET);
+    expect(work.stops.types, 'premise: the type pass is stopped by its budget').toBe('budget');
+    expect(work.stops.kinds, 'the kind pass ran out of budget before it pushed a kind box: it was counted against the type pass\'s visits').not.toBe('budget');
+    expect(work.stop, 'the stop reason names the budget the type pass spent').toBe('budget');
+  }, 60_000);
+
+  // findings 2 and 3: the finishing sweep's exit never fired at the limit, and the angle search and the counting sweeps were outside the budget
+  for (const [name, model, budget] of [['300 types with kind boxes', manyTypesWithKinds(300), BUDGET], ['120 types', manyTypes(), 300_000], ['300 types', manyTypes(300), BUDGET]] as const) {
+    it(`counts no more than its budget of ${budget.toLocaleString('en-US')} pair visits on ${name}, the angle search and the counting sweeps included`, () => {
+      const { work } = placeSceneCounted(sceneModelOf(model), budget);
+      expect(work.visits, `the unstack counted ${work.visits} sweep visits against a budget of ${budget} (stopped: ${work.stop})`).toBeLessThanOrEqual(budget);
+    }, 60_000);
+  }
+
+  // findings 4 and 5: the round kept is the one with the fewest overlapping pairs counted on its own start, and a budget stop puts that round back
+  it('leaves, where the budget stops the rounds, no more pairs overlapping than the first round found', () => {
+    const { work } = placeSceneCounted(sceneModelOf(manyTypes(300)), BUDGET);
+    expect(work.stop, 'premise: the budget stops the rounds').toBe('budget');
+    expect(work.overlapping, `${work.overlapping} pairs overlapping left against the ${work.first.overlapping} the first round found`).toBeLessThanOrEqual(work.first.overlapping);
+    expect(work.overlapping, 'premise: the rounds made progress before the budget cut them').toBeLessThan(work.first.overlapping);
+  }, 60_000);
+
+  it('counts the pairs its angle search reads, and reads fewer than every view reading every pair', () => {
+    const tally = { visits: 0 };
+    openingView(scene, home, NARROW, tally);
+    expect(tally.visits, 'the search counted no pair').toBeGreaterThan(0);
+    expect(tally.visits, 'the search read more pairs than every view reading every pair').toBeLessThanOrEqual(views * boxes * (boxes - 1) / 2);
+  });
 });
