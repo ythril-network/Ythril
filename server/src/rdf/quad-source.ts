@@ -105,7 +105,7 @@ export interface QuadSourceOptions {
   index?: boolean;
   /**
    * Members read from their records whatever their index says: the members a first run of the same query read from an index that was
-   * swapped while it ran ({@link QuadSource.indexesSwapped}, design-r2 R5).
+   * swapped while it ran ({@link QuadSource.indexesMoved}, design-r2 R5).
    */
   recordsFor?: readonly string[];
   /**
@@ -144,21 +144,19 @@ export interface QuadSource {
   /** Statement rows read from the triple indexes so far, every match together (bounded by `sparql.maxIndexRowsRead`). */
   indexRowsRead(): number;
   /**
-   * The members read from an index whose build is no longer the one the query pinned when it decided to read it (a rebuild swapped it in
-   * meanwhile, design-r2 R5): what such a member answered may mix two builds, so the query is asked again with them in `recordsFor`.
+   * What moved under the members read from an index since the query pinned them, each member classified from ONE reading of its index
+   * state (Q-961 S13h fix 4, fourth review finding 1: two readings let a write and a swap each hide behind the other):
+   *  - `swapped`: the build is no longer the pinned one (a rebuild swapped it in meanwhile, design-r2 R5): what such a member answered may
+   *    mix two builds, so the query is asked again with them in `recordsFor`;
+   *  - `written`: the build is the pinned one and the write counter is not (a write was applied between two finds, Q-961 S13h): what such a
+   *    member answered may hold a part of that write, so the query is asked again, over the index first (`read-across-swaps.ts`).
    */
-  indexesSwapped(): Promise<string[]>;
+  indexesMoved(): Promise<{ swapped: string[]; written: string[] }>;
   /**
    * The members this source resolved and reads, each with its resolved meta (Q-1099, amendment A22): a wrapper reads these and never resolves
    * the scope again, so a space the caller cannot read, which resolution left out, is never touched.
    */
   members(): readonly RdfMember[];
-  /**
-   * The members read from an index whose build is the pinned one and whose write counter is not (a write was applied between two finds,
-   * Q-961 S13h): what such a member answered may hold a part of that write, so the query is asked again, over the index first
-   * (`read-across-swaps.ts`).
-   */
-  indexesWritten(): Promise<string[]>;
 }
 
 /** A pattern of a join's right side with one binding of its left side put in: subject, predicate, object, graph. */
@@ -462,7 +460,7 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
   /** Where each member is read from, decided once per query (`triple-index/read.ts` gives the rule). */
   const verdicts = new Map<string, Promise<'index' | 'records'>>();
   const paths = new Map<string, 'index' | 'records'>();
-  /** The build and write counter each member read from its index was pinned at (R5): both are checked again, the build by `indexesSwapped` and the counter by `indexesWritten` (a build swap, an apply between two finds), the pair keys its planning counts. */
+  /** The build and write counter each member read from its index was pinned at (R5): both are checked again in one reading by `indexesMoved` (a build swap, an apply between two finds), the pair keys its planning counts. */
   const pinned = new Map<string, IndexStamp>();
   const toRecords = new Set(opts.recordsFor ?? []);
   const pathOf = (member: RdfMember): Promise<'index' | 'records'> => {
@@ -720,24 +718,20 @@ export function createQuadSource(scope: QuadScope, opts: QuadSourceOptions): Qua
     lostRace: () => (lost ? { ...lost, seqs: [lost.seqs[0], lost.seqs[1]] } : null),
     readPaths: () => [...paths].map(([space, path]) => ({ space, path })),
     indexRowsRead: () => indexRead.rowsRead(),
-    async indexesSwapped() {
+    members: () => members,
+    async indexesMoved() {
       const swapped: string[] = [];
+      const written: string[] = [];
       for (const [space, stamp] of pinned) {
+        // One reading of the member's state, classified here: a second reading (the check of the write counter after the check of the build)
+        // let a swap that committed between them hide a write the first reading had seen.
         const now = await indexStampOf(space);
         if (now === null || now.buildId !== stamp.buildId) swapped.push(space);
+        // The build is the pinned one and the write counter is another: a write the follower applied between two finds, and a query that read
+        // the index find by find may hold a part of it (the records see a write whole or not at all).
+        else if (now.writes !== stamp.writes) written.push(space);
       }
-      return swapped;
-    },
-    members: () => members,
-    async indexesWritten() {
-      const written: string[] = [];
-      // The build is the pinned one and the write counter is another: a write the follower applied between two finds, and a query that read
-      // the index find by find may hold a part of it (the records see a write whole or not at all).
-      for (const [space, stamp] of pinned) {
-        const now = await indexStampOf(space);
-        if (now !== null && now.buildId === stamp.buildId && now.writes !== stamp.writes) written.push(space);
-      }
-      return written;
+      return { swapped, written };
     },
   };
   return withBatchMatcher(source, { matchBatch, streamBatch });

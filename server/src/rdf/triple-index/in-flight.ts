@@ -35,7 +35,9 @@
  *    that swapped in a build, or a row of its own that falls on a position of this process, is read, never passed. A row is tied to a write
  *    of this process by its position AND the version AND the record id the write stamped there (`util/position-clock.ts` `atSeq`, `ids`:
  *    an arrival of another process may state the same version at the same position); a row the writer did not say them of ties to no write.
- *    A position that another record takes starts its counter again (the counter kept was the old record's).
+ *    A position that another record takes starts its counter again (the counter kept was the old record's). An applied position is kept by
+ *    its part AND its position: a tombstone (its `_id` is its record's) of another process that stands at the position this process applied
+ *    the same record at is a row of another part, and is read, never passed.
  *  - **Every position the command saw is named.** A row that moved or went (its record updated or deleted) between the command and the
  *    naming of its rows is a row nobody judged: the rows do not pass.
  *  - **An apply that never ended is unknown for good.** The next apply that marks a position still running keeps it `lost` until
@@ -69,12 +71,19 @@ interface Write {
  * build that counter belongs to, the apply running over it now, and whether an apply of it never ended (`lost`: part of a write may be in
  * the index, unknown for good until `appliedPos` passes it).
  */
-interface Applied { counter: number | null; buildId: string | null; id: string; by: number | null; running: number | null; lost: boolean }
+interface Applied { part: string; pos: number; counter: number | null; buildId: string | null; id: string; by: number | null; running: number | null; lost: boolean }
 /** A position the barrier saw above `appliedPos` in one part (a record collection or the tombstones): positions are the part's own, two parts may stand at one. */
 export interface PositionAbove { readonly part: string; readonly pos: number }
 /** A row the barrier read above `appliedPos`: its part, its position, its record's `_id`, and the version it states beside the position. */
 export interface RowAbove extends PositionAbove { readonly id: string; readonly at: number | null }
-interface SpaceLedger { writes: Set<Write>; applied: Map<number, Applied>; forgotten: number; highest: number }
+interface SpaceLedger { writes: Set<Write>; applied: Map<string, Applied>; forgotten: number; highest: number }
+
+/**
+ * The key of an applied position: its part AND its position, as the rows the barrier names are tied (`passes`). A record row and a
+ * tombstone (whose `_id` is its record's) of two processes' clocks may stand at one position; keyed by position alone, the tombstone of a
+ * record this process applied at that position was taken for the apply (fourth review, finding 2). The one place that spells it.
+ */
+const appliedKey = (part: string, pos: number): string => `${part}\u0000${pos}`;
 
 let followed = false;
 /** The ledger's step: raised at every landing and release, so a command's start is ordered against both. */
@@ -139,18 +148,19 @@ onTripleIndexReplaced((spaceId) => {
 export interface ApplyMark { ended(committed: { counter: number; buildId: string } | null, appliedPos: number): void }
 
 /**
- * Mark `changes` (each record applied, at its position) as being applied to `spaceId`'s index now, before the transaction that applies them
+ * Mark `changes` (each record applied, at its position in its part: the record collection or the tombstones it was read from) as being applied to `spaceId`'s index now, before the transaction that applies them
  * starts (`store.ts`). A mark never ended (the transaction threw, so it may or may not have committed) leaves them running; the next apply
  * to mark the same position finds that and keeps it unknown for good (`lost`), until `appliedPos` passes it: an apply that never ended may
  * hold a part of a write that the next one does not make whole, so no later apply may take its place.
  */
-export function applyingPositions(spaceId: string, changes: ReadonlyArray<{ pos: number; id: string }>): ApplyMark {
+export function applyingPositions(spaceId: string, changes: ReadonlyArray<{ pos: number; id: string; part?: string }>): ApplyMark {
   const l = ledgerOf(spaceId);
   const id = ++applies;
-  const mine = changes.filter(c => c.pos > l.forgotten);
-  for (const { pos, id: record } of mine) {
-    const a = l.applied.get(pos);
-    if (a === undefined) l.applied.set(pos, { counter: null, buildId: null, id: record, by: null, running: id, lost: false });
+  // A change that names no part is no row the barrier can name at a position: nothing is entered for it, so no row passes by it.
+  const mine = changes.filter((c): c is { pos: number; id: string; part: string } => c.part !== undefined && c.pos > l.forgotten);
+  for (const { pos, part, id: record } of mine) {
+    const a = l.applied.get(appliedKey(part, pos));
+    if (a === undefined) l.applied.set(appliedKey(part, pos), { part, pos, counter: null, buildId: null, id: record, by: null, running: id, lost: false });
     else if (a.running !== null) a.lost = true;
     else {
       a.running = id;
@@ -160,25 +170,25 @@ export function applyingPositions(spaceId: string, changes: ReadonlyArray<{ pos:
   }
   return {
     ended(committed, appliedPos) {
-      for (const { pos } of mine) {
-        const a = l.applied.get(pos);
+      for (const { pos, part } of mine) {
+        const a = l.applied.get(appliedKey(part, pos));
         if (a === undefined || a.running !== id) continue;
         a.running = null;
         // The first counter of a build is the one the position is in the index from; another build starts it again (another record did at the mark).
         if (committed !== null && (a.counter === null || a.buildId !== committed.buildId)) {
           a.counter = committed.counter; a.buildId = committed.buildId; a.by = id;
         }
-        if (a.counter === null && !a.lost) l.applied.delete(pos);
+        if (a.counter === null && !a.lost) l.applied.delete(appliedKey(part, pos));
       }
       const counter = committed?.counter ?? null;
       if (counter === null) return;
       // At or below `appliedPos` every row is applied (`follow.ts` R1): the ledger forgets those positions and answers unknown for them.
       if (appliedPos > l.forgotten) {
         l.forgotten = appliedPos;
-        for (const p of l.applied.keys()) if (p <= appliedPos) l.applied.delete(p);
+        for (const [key, a] of l.applied) if (a.pos <= appliedPos) l.applied.delete(key);
       }
       if (l.applied.size > APPLIED_KEPT_MAX) {
-        for (const p of l.applied.keys()) if (p > l.forgotten) l.forgotten = p;
+        for (const a of l.applied.values()) if (a.pos > l.forgotten) l.forgotten = a.pos;
         l.applied.clear();
       }
     },
@@ -247,7 +257,7 @@ function passes(spaceId: string, since: number, rows: RowsAbove): boolean {
   if (l === undefined) return false;
   // The row is in the index at W: this process applied that record at that position, at a counter at most W, of the build the state names now.
   const inIndexAtW = (r: RowAbove): boolean => {
-    const a = l.applied.get(r.pos);
+    const a = l.applied.get(appliedKey(r.part, r.pos));
     return a !== undefined && !a.lost && a.counter !== null && a.counter <= rows.writes && a.buildId === rows.buildId && a.id === r.id;
   };
   // The writes not acknowledged when the command started: held now, or released after it started.
@@ -271,15 +281,15 @@ function wholeOrNone(l: SpaceLedger, w: Write, seen: readonly RowAbove[], since:
   if (first <= rows.appliedPos || first <= l.forgotten) return landed && seen.every(inIndexAtW);
   // The applies that may have put a row of it into the index at W: committed at most W (of the build the state names), or running. An
   // apply of one of its positions that never ended (`lost`) may hold a part of it that nothing here can count: never passed.
-  const touching: Array<{ p: number; by: number; known: boolean }> = [];
-  for (const [p, a] of l.applied) {
-    if (!inBlocks(w, p)) continue;
+  const touching: Array<{ part: string; p: number; by: number; known: boolean }> = [];
+  for (const a of l.applied.values()) {
+    if (!inBlocks(w, a.pos)) continue;
     if (a.lost) return false;
-    if (a.counter !== null && (a.buildId !== rows.buildId || a.counter <= W)) touching.push({ p, by: a.by!, known: true });
-    if (a.running !== null) touching.push({ p, by: a.running, known: false });
+    if (a.counter !== null && (a.buildId !== rows.buildId || a.counter <= W)) touching.push({ part: a.part, p: a.pos, by: a.by!, known: true });
+    if (a.running !== null) touching.push({ part: a.part, p: a.pos, by: a.running, known: false });
   }
   if (touching.length === 0) return true;
-  if (!landed || !seen.every(r => touching.some(t => t.p === r.pos))) return false;
+  if (!landed || !seen.every(r => touching.some(t => t.part === r.part && t.p === r.pos))) return false;
   if (touching.every(t => t.known)) return seen.every(inIndexAtW);
   return new Set(touching.map(t => t.by)).size === 1;
 }

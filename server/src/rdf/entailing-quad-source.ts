@@ -523,8 +523,7 @@ export function entailingQuadSource(inner: QuadSource): QuadSource {
     lostRace: () => inner.lostRace(),
     readPaths: () => inner.readPaths(),
     indexRowsRead: () => inner.indexRowsRead(),
-    indexesSwapped: () => inner.indexesSwapped(),
-    indexesWritten: () => inner.indexesWritten(),
+    indexesMoved: () => inner.indexesMoved(),
     members: () => inner.members(),
   };
   return withBatchMatcher(source, { matchBatch });

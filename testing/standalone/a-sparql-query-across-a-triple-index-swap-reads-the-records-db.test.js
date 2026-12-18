@@ -5,7 +5,7 @@
  * ## The rules
  *
  * 1. **The pin is checked.** A quad source that read a member from its index answers no swapped member while the build is the same, and
- *    names the member once a rebuild swapped its index (`indexesSwapped`). A source told to read that member from its records
+ *    names the member once a rebuild swapped its index (`indexesMoved`). A source told to read that member from its records
  *    (`recordsFor`) reads its records and answers alike.
  * 2. **The door answers the records' answer across swaps.** Queries asked while the index is rebuilt and swapped again and again all
  *    answer 200 with the answer the records give.
@@ -19,7 +19,7 @@
  * On 65080cae3 (no rebuild, no pin): both cases fail at the import of `server/dist/rdf/triple-index/rebuild.js` (ERR_MODULE_NOT_FOUND).
  *
  * Finding F8 (review of S4, base 42c51f330): the case that asks queries while the index is swapped again and again passed there whatever
- * the read did, so the pin check was planted away by hand (`read-across-swaps.ts` stopped asking `indexesSwapped`): that case still
+ * the read did, so the pin check was planted away by hand (`read-across-swaps.ts` stopped asking `indexesMoved`, then `indexesSwapped`): that case still
  * passed (a query seldom meets a swap), and the case that holds a query's read of the statements across a swap failed at its answer (`[]`
  * against the 120 names of the records): that case is what fails a mixed read. The last case plants the mixed read in the data and needs the
  * comparison to tell it from the records' answer.
@@ -76,9 +76,9 @@ describe('a SPARQL query across a triple index swap reads the records', { skip }
     const first = await runOn(NAMES);
     assert.deepEqual(first.source.readPaths(), [{ space: S, path: 'index' }], 'the member is read from its index');
     assert.equal(first.texts.length, 120);
-    assert.deepEqual(await first.source.indexesSwapped(), [], 'no swap while the build is the same');
+    assert.deepEqual((await first.source.indexesMoved()).swapped, [], 'no swap while the build is the same');
     assert.equal((await rebuildTripleIndex(S)).outcome, 'built');
-    assert.deepEqual(await first.source.indexesSwapped(), [S], 'the member whose index was swapped is named');
+    assert.deepEqual((await first.source.indexesMoved()).swapped, [S], 'the member whose index was swapped is named');
     const again = await runOn(NAMES, { recordsFor: [S] });
     assert.deepEqual(again.source.readPaths(), [{ space: S, path: 'records' }], 'the member named is read from its records');
     assert.deepEqual(again.texts, first.texts, 'and answers alike');

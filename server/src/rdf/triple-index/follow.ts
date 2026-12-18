@@ -271,7 +271,8 @@ async function currentForms(spaceId: string, meta: SpaceMeta, rows: readonly Pos
     eraOf.set(kind, await eras.eraOf(kind, docs.filter(d => d.row.kind === kind && d.doc !== null).map(d => d.doc!)));
   }
   return docs.map(({ row, doc }) => ({
-    kind: row.kind, id: row.id, pos: row.pos, statements: doc === null ? [] : statementsOf(meta, row.kind, doc, eraOf.get(row.kind)!(doc)),
+    kind: row.kind, id: row.id, pos: row.pos, part: row.tombstone ? 'tombstones' : rdfKindCollection(row.kind),
+    statements: doc === null ? [] : statementsOf(meta, row.kind, doc, eraOf.get(row.kind)!(doc)),
   }));
 }
 
