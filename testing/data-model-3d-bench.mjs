@@ -321,7 +321,7 @@ const PRESS_SHOWN_MS = 5_000;
  * pickOnTop's driver on a page. `prepare`, a function run in the page with `arg`, sets up before each arm what a caller watches (a timed pick's
  * press and marks). A press on the canvas reached the box the hook then lists as selected; elsewhere, the element's first class or tag.
  */
-const pageDriver = (page, prepare, arg) => ({
+export const pageDriver = (page, prepare, arg) => ({
   settled: () => pageSettled(page),
   arm: async (id) => {
     if (prepare) await page.evaluate(prepare, arg);
