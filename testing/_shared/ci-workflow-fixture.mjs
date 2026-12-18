@@ -329,6 +329,7 @@ ${verdictLines}
           HEAD_SHA: @{{ github.event.pull_request.head.sha }}
         run: node scripts/full-run-reuse.mjs verify
       - name: Download every job's test results
+        id: download
         uses: actions/download-artifact@v4
         with:
           run-id: @{{ steps.results.outputs.run_id }}
@@ -337,8 +338,10 @@ ${verdictLines}
           path: test-results
           merge-multiple: true
       - name: Every tracked test file produced a test event
+        if: @{{ !cancelled() && steps.download.outcome == 'success' }}
         run: node scripts/executed-tests.mjs --results test-results
       - name: No skip nobody expected
+        if: @{{ !cancelled() && steps.download.outcome == 'success' }}
         run: node scripts/unexpected-skips.mjs --results test-results
 `.replaceAll('@{{', '${{');
 

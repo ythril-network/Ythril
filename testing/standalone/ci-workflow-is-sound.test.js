@@ -771,8 +771,18 @@ const EVIDENCE_SCRIPTS = ['executed-tests', 'unexpected-skips'];
 const runsOnlyOnSuccess = (s) => s.if == null || expressionOf(s.if) === 'success()';
 
 /**
+ * The one condition a results check carries: it runs once the download (step id `downloadId`) succeeded, whatever an earlier
+ * check said. Without it, GitHub skips a check after an earlier one failed, and each hidden failure costs another Full run:
+ * Full run 50386141238 failed on executed-tests and skipped unexpected-skips, whose own failure then took Full run
+ * 50396363868 (Q-961). A failed needed job still stops it: the verdict step fails, the download is skipped, and its outcome
+ * is not `success`.
+ */
+const resultsCheckCondition = (downloadId) => `!cancelled() && steps.${downloadId}.outcome == 'success'`;
+
+/**
  * Past the verdict, the gate's remaining steps must run ONLY when every needed job succeeded (the default of a step
- * that follows a failed one), read the artifacts of THIS attempt, and fail the job when a check does. A check that can
+ * that follows a failed one; a results check reaches it through the download's outcome, `resultsCheckCondition`, so it
+ * also runs after an earlier check failed), read the artifacts of THIS attempt, and fail the job when a check does. A check that can
  * run when a job failed prints a verdict about a partial results set; a check that cannot fail the job is a log line.
  */
 function gateEvidenceViolations(doc) {
@@ -837,7 +847,10 @@ function gateEvidenceViolations(doc) {
     const arg = text.match(/--results[ =]("[^"]+"|'[^']+'|\S+)/)?.[1]?.replace(/^["']|["']$/g, '').replace(/^\.\//, '');
     if (!arg || arg !== dir) v.push(`${name} reads \`${arg ?? '(no --results)'}\`, not the downloaded folder \`${dir}\``);
     if (isTrue(s['continue-on-error'])) v.push(`${name} is continue-on-error: it cannot fail the gate`);
-    if (!runsOnlyOnSuccess(s)) v.push(`${name} has \`if: ${s.if}\`: it must not run when a needed job failed`);
+    if (!download.id) v.push(`the download has no \`id\`: ${name} cannot name it in its condition`);
+    else if (s.if == null || expressionOf(s.if) !== resultsCheckCondition(download.id)) {
+      v.push(`${name} has \`if: ${s.if ?? '(none)'}\`; it must be \${{ ${resultsCheckCondition(download.id)} }}, so it runs whatever an earlier check said and never when a needed job failed`);
+    }
     if (/\|\|\s*(true|:)\b/.test(text) || /;\s*(true|exit\s+0)\b/.test(text)) v.push(`${name} ends a failing path in \`|| true\``);
   }
   return v;
@@ -1811,7 +1824,13 @@ const BREAKAGES = [
   }, 'gate evidence', /\|\| true/],
   ['a check runs even when a needed job failed', (d) => {
     stepWhere(job(d, 'test'), (x) => /executed-tests/.test(x.run ?? '')).if = 'always()';
-  }, 'gate evidence', /must not run when a needed job failed/],
+  }, 'gate evidence', /never when a needed job failed/],
+  ['a check is skipped once an earlier check failed', (d) => {
+    delete stepWhere(job(d, 'test'), (x) => /unexpected-skips/.test(x.run ?? '')).if;
+  }, 'gate evidence', /unexpected-skips has `if: \(none\)`/],
+  ['the download has no id for the checks to name', (d) => {
+    delete stepWhere(job(d, 'test'), (s) => usesOf(s)?.action === 'actions/download-artifact').id;
+  }, 'gate evidence', /the download has no `id`/],
   ['the download runs even when a needed job failed', (d) => {
     stepWhere(job(d, 'test'), (s) => usesOf(s)?.action === 'actions/download-artifact').if = '${{ always() }}';
   }, 'gate evidence', /must not run when a needed job failed/],
