@@ -12,7 +12,7 @@
  */
 import { DEPTH_AT, QUAD_FLOATS, XYZ_FLOATS } from '../../../../core/webgl2/frame-sizes';
 import { BOX_W, LOOK } from '../look-defaults';
-import { DIST, projectView as projectScene, screenCentre, viewOf, type Camera, type DrawnBox, type FaceName, type Viewport } from '../scene-geometry';
+import { DIST, planeDepth, projectView as projectScene, screenCentre, viewOf, type Camera, type DrawnBox, type FaceName, type Viewport } from '../scene-geometry';
 import { HALF, type Vec3 } from '../vec3';
 import type { FaceSlot } from './face-texture';
 import { FACE_FRONT, FACE_PLANE, FACE_SELF, FACE_SIDE, type SceneFrame } from './scene-frame';
@@ -21,8 +21,6 @@ import { FACE_FRONT, FACE_PLANE, FACE_SELF, FACE_SIDE, type SceneFrame } from '.
 export const BOX_RADIUS = 6;
 /** The self-join ring: its radius in the box's own px, and how far in front of the front glass it stands. */
 const SELF_RING = 14, SELF_LIFT = 2;
-/** The body with the text stands this far behind the front glass: a share of the depth, at most so many px (the CSS page's .plane). */
-const PLANE_INSET_MAX = 10, PLANE_INSET_SHARE = 0.3;
 /** An electron's radius, CSS px (the CSS page's 7 px dot). */
 const ELECTRON_PX = 3.5;
 /** A point nearer the viewer than this many px of view depth is not drawn (behind or at the eye). */
@@ -103,8 +101,7 @@ export class FrameWriter {
       const across = name === 'top' || name === 'bottom' ? BOX_W : LOOK.depth, down = name === 'top' || name === 'bottom' ? LOOK.depth : h;
       f.quad(FACE_SIDE, this.corners, 0, across, down, 0, opacity, fill, null);
     }
-    const inset = Math.min(PLANE_INSET_MAX, LOOK.depth * PLANE_INSET_SHARE), zp = z + (LOOK.depth * HALF - inset) * k;
-    this.quadOf(this.corners, x - hw, y - hh, zp, FULL * hw, 0, 0, 0, FULL * hh, 0);
+    this.quadOf(this.corners, x - hw, y - hh, planeDepth(z, k), FULL * hw, 0, 0, 0, FULL * hh, 0);
     f.quad(FACE_PLANE, this.corners, 0, BOX_W, h, BOX_RADIUS, opacity, b.faces.fill ?? NO_FILL, slot);
     f.quad(FACE_FRONT, this.front, 0, BOX_W, h, BOX_RADIUS, opacity, b.faces.front ?? NO_FILL, null);
     if (b.selfCount) {

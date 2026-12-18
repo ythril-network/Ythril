@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { MIN_APART_CARDS, MIN_APART_SLACK, placeTypes3d, rotateToScene, rotateToView } from '../../../core/diagram-layout';
 import { sceneModelOf } from './er-scene-model';
-import { cloudOf, drawScene, framing, nameHeightPx, openingView, placeScene, ribbonFrame, type Cover, type CoverKey } from './scene-geometry';
+import { cloudOf, drawScene, framing, nameHeightPx, openingView, placeScene, placeSceneCounted, ribbonFrame, type Cover, type CoverKey } from './scene-geometry';
 import { FrameWriter } from './scene-gl/frame-writer';
 import { NAME_FONT_PX } from './scene-gl/face-geometry';
 import { FACE_PLANE } from './scene-gl/scene-frame';
@@ -164,7 +164,8 @@ describe('placeScene', () => {
 
   // Q-1120 finding 2: the unstack's rounds end after a round's pushes, so a model whose rounds stop early (300 types: 2 pairs, 600: 22) was left with centres nearer than the minimum
   it('keeps every two centres at least the minimum apart after the last round, on 300 types, where the rounds stop with pushes still to make', () => {
-    const scene = sceneModelOf(manyTypes(300)), home = placeScene(scene), cloud = cloudOf(scene), near: string[] = [];
+    const scene = sceneModelOf(manyTypes(300)), { points: home, work } = placeSceneCounted(scene), cloud = cloudOf(scene), near: string[] = [];
+    expect(work.stop, 'premise: the rounds stop on a stall, with boxes still covering').toBe('stall');
     for (let i = 0; i < cloud.length; i++) for (let k = i + 1; k < cloud.length; k++) {
       const p = home.get(cloud[i]!.id)!, q = home.get(cloud[k]!.id)!, d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) / LOOK.spread;
       if (d < UNSTACK_MIN_APART - 1e-6) near.push(`${cloud[i]!.id} and ${cloud[k]!.id} at ${d.toFixed(2)} of ${UNSTACK_MIN_APART.toFixed(2)}`);

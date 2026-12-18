@@ -252,7 +252,8 @@ export function cpuFrameRow(ms) {
 
 /**
  * Q-1120's two bars where a reader zooms to: of the boxes on screen no two overlap past this share of the smaller one, and the smallest drawn
- * name is at least this many CSS px high (look-defaults.ts OPEN_COVER_MAX, NAME_MIN_PX). Never lowered to make a walk pass.
+ * name is at least this many CSS px high. They are the bench's own bars, and the same two numbers as scene-geometry.reading-view.spec.ts's COVER_MAX and
+ * NAME_PX (the bench-rows test pins both against that spec). Never lowered to make a walk pass.
  */
 export const OPEN_COVER_MAX = 0.25, NAME_MIN_PX = 7;
 

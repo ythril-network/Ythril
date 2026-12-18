@@ -26,6 +26,7 @@ import {
   OPEN_ZOOM_MIN, PERSPECTIVE_BASE, TEXT_FLOOR_AIM, TEXT_FLOOR_MAX, TINT_LIGHTNESS, TINT_SATURATION,
 } from './look-defaults';
 import { KIND_KEYS, type SceneModel, type SceneNode } from './er-scene-model';
+import { NAME_FONT_PX } from './scene-gl/face-geometry';
 
 /**
  * The camera: turn about the vertical axis and tilt, degrees; zoom; pan of the view centre, px; and the flight along the view's centre line (row
@@ -144,9 +145,12 @@ function placeKinds(types: ReadonlyMap<string, Vec3>, kinds: readonly { id: stri
 /**
  * A point for every node of the cloud, times the spread: the types (and placeholder endpoints) by the layout engine alone, then the kind boxes
  * around them, then every box that covers another in the opening's view moved clear of it across that view (`unstackInView`). Deterministic: the
- * same model gives the same points.
+ * same model gives the same points. `placeSceneCounted` also answers what the unstack did and left (`UnstackWork`), and takes the budget of pair visits
+ * its rounds may make.
  */
-export function placeScene(scene: SceneModel): Map<string, Vec3> {
+export const placeScene = (scene: SceneModel): Map<string, Vec3> => placeSceneCounted(scene).points;
+
+export function placeSceneCounted(scene: SceneModel, budget: number = UNSTACK_VISIT_BUDGET): { points: Map<string, Vec3>; work: UnstackWork } {
   const cloud = cloudOf(scene), types = cloud.filter((n) => n.kind !== 'kind'), ids = new Set(types.map((n) => n.id));
   const pairs = scene.pairs.filter((p) => !p.self && ids.has(p.a) && ids.has(p.b)).map((p) => [p.a, p.b] as const);
   const points = placeTypes3d({ names: types.map((n) => n.id), pairs, heights: types.map((n) => n.height) }, { cardWidth: BOX_W });
@@ -155,107 +159,210 @@ export function placeScene(scene: SceneModel): Map<string, Vec3> {
     id: n.id, linked: scene.pairs.filter((p) => p.link && (p.a === n.id || p.b === n.id)).map((p) => (p.a === n.id ? p.b : p.a)),
   }));
   for (const [id, p] of placeKinds(placed, kinds)) placed.set(id, p);
-  return unstackInView(scene, new Map(cloud.map((n) => [n.id, placed.get(n.id)!.map((v) => v * LOOK.spread) as Vec3])));
+  return unstackInView(scene, new Map(cloud.map((n) => [n.id, placed.get(n.id)!.map((v) => v * LOOK.spread) as Vec3])), budget);
 }
 
 /**
- * Q-1120: the zoom a reader zooms to is the one where the smallest name drawn reaches `READ_NAME_PX` (a name is `READ_NAME_FONT` px at the card's width); the
- * angle is the one the opening picks, searched for the reference viewport `UNSTACK_VIEW`. Boxes whose fronts overlap there are pushed apart across the view's
- * plane, `UNSTACK_NUDGE` px more than clears them, in at most `UNSTACK_ROUNDS` rounds. Rounds stop when `UNSTACK_STALL` of them in a row do not bring the
- * count of pairs still to move down by 1 % (`UNSTACK_STALL_PROGRESS`), as the placement's finishing rounds stop. Two centres nearer than the placement's
- * minimum are pushed apart in the same plane, each `APART_STRENGTH` of the shortfall.
+ * Q-1120: the zoom a reader zooms to is the one where the smallest name drawn reaches `READ_NAME_PX` (a name is `NAME_FONT_PX` px at the card's width, read
+ * on the plane it is painted on: `nameHeightPx`); the angle is the one the opening picks for the types alone, searched for the reference viewport
+ * `UNSTACK_VIEW`. Boxes whose fronts overlap there are pushed apart across the view's plane, `UNSTACK_NUDGE` px more than clears them, in at most
+ * `UNSTACK_ROUNDS` rounds. Rounds stop when `UNSTACK_STALL` of them in a row do not bring the count of pairs still to move down by 1 %
+ * (`UNSTACK_STALL_PROGRESS`), as the placement's finishing rounds stop, or when the sweeps have looked at `UNSTACK_VISIT_BUDGET` pairs (the state of the
+ * best round is kept). Two centres nearer than the placement's minimum are pushed apart in the same plane, each `APART_STRENGTH` of the shortfall, and
+ * after the rounds that is run on its own, at most `APART_ROUNDS` times, each push `APART_RAMP` of the shortfall stronger than the one before (a crowd of
+ * boxes that push one another back and forth gives way to a stronger push), until no pair is left under the minimum.
+ *
+ * The types are moved first and by each other alone; the kind boxes then, each pushed clear of every box (D-96, row C2: a type never moves for a kind box).
  *
  * Why every overlap goes, not only one over the 25 % the bench allows: the bench counts a box by the part of it on screen, and a box whose front is mostly
  * off screen shows an edge that any neighbour touching it covers whole.
  */
-const READ_NAME_PX = 7, READ_NAME_FONT = 13;
+const READ_NAME_PX = 7;
 const UNSTACK_VIEW: Viewport = { width: 958, height: 440 };
-const UNSTACK_NUDGE = 2;
+/** A pair that overlaps is moved apart this much more than clears it, px, each box by its half of it; a box with an unmovable neighbour by all of it. */
+const UNSTACK_NUDGE = 2, UNSTACK_NUDGE_ALONE = 2 * UNSTACK_NUDGE;
 const UNSTACK_ROUNDS = 300, UNSTACK_STALL = 20, UNSTACK_STALL_PROGRESS = 0.99;
-const APART_STRENGTH = 1.05;
+const APART_STRENGTH = 1.05, APART_ROUNDS = 80, APART_RAMP = 0.1;
+/**
+ * The most pair visits the unstack's rounds make (the sorted sweeps count one for each pair they look at): the work a first paint may spend on it, whatever the
+ * machine. The finishing minimum-distance sweeps of a pass have `UNSTACK_FINISH_VISITS` more.
+ */
+export const UNSTACK_VISIT_BUDGET = 4_000_000, UNSTACK_FINISH_VISITS = 3_000_000;
+
+/** The depth a box's name plane stands at, in view space, for the box's text-floor scale `comp`: behind the front glass by a share of the depth, at most `PLANE_INSET_MAX` px. */
+export const PLANE_INSET_MAX = 10, PLANE_INSET_SHARE = 0.3;
+export const planeDepth = (z: number, comp: number): number => z + (LOOK.depth * HALF - Math.min(PLANE_INSET_MAX, LOOK.depth * PLANE_INSET_SHARE)) * comp;
+
+/**
+ * The height, CSS px, a box's name is drawn at: `NAME_FONT_PX` across the width of the plane the face is painted on (`planeDepth`), which the painter draws
+ * smaller than the front glass in front of it, for a box at view depth `z` with text-floor scale `comp` seen at `zoom`.
+ *
+ * What it prevents: a name read off the front glass, one plane too near, so a name drawn 6.9 px high reads 7 and a zoom stops a step early.
+ */
+export const nameHeightPx = (z: number, comp: number, zoom: number): number => NAME_FONT_PX * comp * perspectiveScale(planeDepth(z, comp)) * zoom;
+
+/** Why the unstack stopped: nothing left to move, the rounds made no more progress, the rounds ran out, or the work budget was spent. */
+export type UnstackStop = 'clear' | 'stall' | 'rounds' | 'budget';
+
+/**
+ * What the unstack did and left: `visits`, the pairs its sweeps looked at (the work, counted and never timed), `overlapping`, the pairs of box fronts still
+ * covering at the zoom a reader zooms to, and `near`, the pairs of centres still under the placement's minimum, both measured on the placement it answers.
+ */
+export interface UnstackWork { readonly visits: number; readonly overlapping: number; readonly near: number; readonly stop: UnstackStop }
 
 /**
  * The placement with the boxes that stand behind one another in depth moved apart in the opening's view, each along that view's screen plane (so no box
  * changes its depth), until no two front faces overlap at the zoom a reader zooms to, and no two centres stand nearer than the placement's minimum
  * (`MIN_APART_CARDS` card widths with `MIN_APART_SLACK`, times the look's spread: a push can bring a third box under it).
  *
+ * The types move first, by each other alone and at an angle searched for the types alone, so a kind box never moves a type (D-96, row C2); the kind
+ * boxes then move clear of every box, never the box they clear. A pass ends with the minimum-distance sweep run on its own until it finds nothing to
+ * push (at most `APART_ROUNDS` times, `UNSTACK_FINISH_VISITS` pair visits), so the last round's pushes are checked; what is left is counted in the answer.
+ *
  * What it prevents: the placement keeps the cover at or under 12 % only in its own preliminary view (turn 22, tilt 18, at card size); the opening picks
  * another angle, and there boxes in a line of sight, which the placement judged far apart, cover each other (62 % and 28 % at a 7 px name on the bench's
  * 120-type and y-flows spaces). Deterministic: every loop runs in the order of the data, the sweeps in the order of a sort whose ties go to the data's order,
- * and nothing is random. The sorted sweep keeps a round to the pairs that touch in x, so 2,000 types stay within reach.
+ * and nothing is random. The sorted sweep keeps a round to the pairs that touch in x. The rounds run in a computed on the main thread, so their work is
+ * bounded by `budget` pair visits (never by time): where it is spent, the state of the best round is kept.
  */
-function unstackInView(scene: SceneModel, placed: ReadonlyMap<string, Vec3>): Map<string, Vec3> {
-  const nodes = cloudOf(scene), n = nodes.length, heights = nodes.map((node) => node.height);
-  const P = nodes.map((node) => [...placed.get(node.id)!] as Vec3);
-  if (n <= 1) return new Map(nodes.map((node, i) => [node.id, P[i]!]));
-  const { turn, tilt } = openingView(scene, placed, UNSTACK_VIEW);
-  const left = new Float64Array(n), right = new Float64Array(n), top = new Float64Array(n), bottom = new Float64Array(n), px = new Float64Array(n), py = new Float64Array(n);
-  const scale = new Float64Array(n);
-  for (let round = 0, best = Infinity, since = 0; round < UNSTACK_ROUNDS; round++) {
-    const V = P.map((p) => rotateToView(p, turn, tilt));
-    for (let i = 0; i < n; i++) scale[i] = perspectiveScale(V[i]![Z]);
-    // the zoom at which the farthest name (the smallest scale, text floor at its most) reads READ_NAME_PX
-    const zoom = READ_NAME_PX / (READ_NAME_FONT * TEXT_FLOOR_MAX * Math.min(...scale));
-    for (let i = 0; i < n; i++) {
-      const comp = textFloorScale(zoom, scale[i]!), sf = perspectiveScale(V[i]![Z] + LOOK.depth * HALF * comp) * zoom;
-      const x = V[i]![X] * sf, y = V[i]![Y] * sf, hw = BOX_W * HALF * comp * sf, hh = heights[i]! * HALF * comp * sf;
-      px[i] = x; py[i] = y; left[i] = x - hw; right[i] = x + hw; top[i] = y - hh; bottom[i] = y + hh;
+function unstackInView(scene: SceneModel, placed: ReadonlyMap<string, Vec3>, budget: number): { points: Map<string, Vec3>; work: UnstackWork } {
+  const nodes = cloudOf(scene), n = nodes.length, P = nodes.map((node) => [...placed.get(node.id)!] as Vec3);
+  const points = (): Map<string, Vec3> => new Map(nodes.map((node, i) => [node.id, P[i]!]));
+  if (n <= 1) return { points: points(), work: { visits: 0, overlapping: 0, near: 0, stop: 'clear' } };
+  const all = nodes.map((_, i) => i), types = all.filter((i) => nodes[i]!.kind !== 'kind'), kinds = all.filter((i) => nodes[i]!.kind === 'kind');
+  const kindIds = new Set(kinds.map((i) => nodes[i]!.id)), isKind = new Uint8Array(n);
+  for (const i of kinds) isKind[i] = 1;
+  const { turn, tilt } = openingView(kinds.length ? { ...scene, shelf: [...scene.shelf, ...kindIds] } : scene, placed, UNSTACK_VIEW);
+  const c: Unstacking = {
+    P, turn, tilt, visits: 0, heights: nodes.map((node) => node.height),
+    left: new Float64Array(n), right: new Float64Array(n), top: new Float64Array(n), bottom: new Float64Array(n), px: new Float64Array(n), py: new Float64Array(n), scale: new Float64Array(n),
+  };
+  const first = settle(c, types, null, budget);
+  finish(c, types, null);
+  const second = kinds.length ? settle(c, all, isKind, budget) : 'clear';
+  if (kinds.length) finish(c, all, isKind);
+  const overlapping = coverSweep(c, all, null, false, Infinity), near = keepApart(c, all, null, false, Infinity);
+  return { points: points(), work: { visits: c.visits, overlapping, near, stop: first !== 'clear' ? first : second } };
+}
+
+/** What `unstackInView` keeps between its sweeps: the centres it moves, the angle, the visits counted, and the boxes' screen rectangles of the sweep in hand. */
+interface Unstacking {
+  readonly P: Vec3[]; readonly turn: number; readonly tilt: number; visits: number; readonly heights: readonly number[];
+  readonly left: Float64Array; readonly right: Float64Array; readonly top: Float64Array; readonly bottom: Float64Array; readonly px: Float64Array; readonly py: Float64Array; readonly scale: Float64Array;
+}
+
+/** A sweep that ran out of visits answers this, not a count. */
+const NO_ROOM = -1;
+
+/**
+ * Rounds of cover and minimum-distance pushes for the boxes `act`, only the `movable` ones moving (null: all of them; a pair with none is not looked at), until
+ * nothing is left to move, progress stalls, the rounds run out, or the visits reach `budget`: then the state of the best round (fewest pairs left to move)
+ * is put back. Answers why it stopped.
+ */
+function settle(c: Unstacking, act: readonly number[], movable: Uint8Array | null, budget: number): UnstackStop {
+  const { P } = c, kept = new Float64Array(act.length * DIM), start = new Float64Array(act.length * DIM);
+  const save = (into: Float64Array): void => act.forEach((i, a) => into.set(P[i]!, a * DIM));
+  save(kept);
+  let stop: UnstackStop = 'rounds';
+  for (let round = 0, best = Infinity, fewest = Infinity, since = 0; round < UNSTACK_ROUNDS; round++) {
+    save(start);
+    const over = coverSweep(c, act, movable, true, budget), near = over === NO_ROOM ? NO_ROOM : keepApart(c, act, movable, true, budget);
+    if (near === NO_ROOM) {
+      act.forEach((i, a) => { for (let d = 0; d < DIM; d++) P[i]![d] = kept[a * DIM + d]!; });
+      return 'budget';
     }
-    const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => left[a]! - left[b]! || a - b);
-    let over = 0;
-    for (let a = 0; a < n; a++) {
-      const i = order[a]!;
-      for (let b = a + 1; b < n; b++) {
-        const k = order[b]!;
-        // sorted by left side: from here on no box reaches into box i
-        if (left[k]! >= right[i]!) break;
-        const oy = Math.min(bottom[i]!, bottom[k]!) - Math.max(top[i]!, top[k]!);
-        if (oy <= 0) continue;
-        over++;
-        // the pair moves apart along x, or along y, whichever is the shorter way by the pair's size
-        const ox = Math.min(right[i]!, right[k]!) - left[k]!, hwSum = (right[i]! - left[i]! + right[k]! - left[k]!) * HALF, hhSum = (bottom[i]! - top[i]! + bottom[k]! - top[k]!) * HALF;
-        const acrossX = ox / hwSum < oy / hhSum, m = (acrossX ? ox : oy) * HALF + UNSTACK_NUDGE;
-        const sign = Math.sign((acrossX ? px[i]! - px[k]! : py[i]! - py[k]!) || 1);
-        // screen px to the units of each box's own depth scale, then back into the scene
-        for (const [at, dir] of [[i, 1], [k, -1]] as const) {
-          const d = rotateToScene(acrossX ? [sign * m / (scale[at]! * zoom), 0, 0] : [0, sign * m / (scale[at]! * zoom), 0], turn, tilt);
-          for (let c = 0; c < DIM; c++) P[at]![c] = P[at]![c]! + dir * d[c]!;
-        }
-      }
-    }
-    const pending = over + keepApart(P, turn, tilt);
-    if (!pending) break;
-    if (pending < UNSTACK_STALL_PROGRESS * best) { best = pending; since = 0; } else if (++since >= UNSTACK_STALL) break;
+    const pending = over + near;
+    if (pending < fewest) { fewest = pending; kept.set(start); }
+    if (!pending) { stop = 'clear'; break; }
+    if (pending < UNSTACK_STALL_PROGRESS * best) { best = pending; since = 0; } else if (++since >= UNSTACK_STALL) { stop = 'stall'; break; }
   }
-  return new Map(nodes.map((node, i) => [node.id, P[i]!]));
+  return stop;
+}
+
+/** The minimum-distance sweep alone, run on `act` until it finds no pair to push, at most `APART_ROUNDS` times and `UNSTACK_FINISH_VISITS` visits. */
+function finish(c: Unstacking, act: readonly number[], movable: Uint8Array | null): void {
+  const limit = c.visits + UNSTACK_FINISH_VISITS;
+  for (let round = 0; round < APART_ROUNDS; round++) if (!keepApart(c, act, movable, true, limit, APART_STRENGTH + round * APART_RAMP)) break;
 }
 
 /**
- * Pushes, in place, every two centres nearer than the placement's minimum apart across the view's plane, as far as the minimum needs given their distance in
- * depth (which stays), and answers how many pairs were too near. Every pair is read from the centres of the round's start and the pushes are added up, so the
- * answer does not depend on the order the pairs are read in; the sweep is along the view's x, in the order of a sort whose ties go to the data's order.
+ * One sweep over the boxes `act` at the zoom a reader zooms to: counts the pairs whose front faces overlap and, with `push`, moves each such pair apart (its
+ * movable boxes only; `movable` null: all). Answers the count, or `NO_ROOM` when the visits passed `limit` first (what was pushed till then stays).
  */
-function keepApart(P: Vec3[], turn: number, tilt: number): number {
-  const n = P.length, min = MIN_APART_CARDS * BOX_W * MIN_APART_SLACK * LOOK.spread, V = P.map((p) => rotateToView(p, turn, tilt)), pushX = new Float64Array(n), pushY = new Float64Array(n);
-  const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => V[a]![X] - V[b]![X] || a - b);
-  let near = 0;
-  for (let a = 0; a < n; a++) {
+function coverSweep(c: Unstacking, act: readonly number[], movable: Uint8Array | null, push: boolean, limit: number): number {
+  const { P, turn, tilt, left, right, top, bottom, px, py, scale } = c, V = P.map((p) => rotateToView(p, turn, tilt));
+  let smallest = Infinity;
+  for (const i of act) {
+    scale[i] = perspectiveScale(V[i]![Z]);
+    smallest = Math.min(smallest, perspectiveScale(planeDepth(V[i]![Z], TEXT_FLOOR_MAX)));
+  }
+  // the zoom at which the farthest name, read on its painted plane (the smallest scale, text floor at its most), reaches READ_NAME_PX
+  const zoom = READ_NAME_PX / (NAME_FONT_PX * TEXT_FLOOR_MAX * smallest);
+  for (const i of act) {
+    const comp = textFloorScale(zoom, scale[i]!), sf = perspectiveScale(V[i]![Z] + LOOK.depth * HALF * comp) * zoom;
+    const x = V[i]![X] * sf, y = V[i]![Y] * sf, hw = BOX_W * HALF * comp * sf, hh = c.heights[i]! * HALF * comp * sf;
+    px[i] = x; py[i] = y; left[i] = x - hw; right[i] = x + hw; top[i] = y - hh; bottom[i] = y + hh;
+  }
+  const order = [...act].sort((a, b) => left[a]! - left[b]! || a - b);
+  let over = 0;
+  for (let a = 0; a < order.length; a++) {
     const i = order[a]!;
-    for (let b = a + 1; b < n; b++) {
+    for (let b = a + 1; b < order.length; b++) {
+      const k = order[b]!;
+      // sorted by left side: from here on no box reaches into box i
+      if (left[k]! >= right[i]!) break;
+      if (++c.visits > limit) return NO_ROOM;
+      const moves = !movable || movable[i] === 1 || movable[k] === 1;
+      const oy = Math.min(bottom[i]!, bottom[k]!) - Math.max(top[i]!, top[k]!);
+      if (oy <= 0 || !moves) continue;
+      over++;
+      if (!push) continue;
+      // the pair moves apart along x, or along y, whichever is the shorter way by the pair's size
+      const ox = Math.min(right[i]!, right[k]!) - left[k]!, hwSum = (right[i]! - left[i]! + right[k]! - left[k]!) * HALF, hhSum = (bottom[i]! - top[i]! + bottom[k]! - top[k]!) * HALF;
+      const both = !movable || (movable[i] === 1 && movable[k] === 1), acrossX = ox / hwSum < oy / hhSum, gap = acrossX ? ox : oy;
+      const m = both ? gap * HALF + UNSTACK_NUDGE : gap + UNSTACK_NUDGE_ALONE;
+      const sign = Math.sign((acrossX ? px[i]! - px[k]! : py[i]! - py[k]!) || 1);
+      // screen px to the units of each box's own depth scale, then back into the scene
+      for (const [at, dir] of [[i, 1], [k, -1]] as const) {
+        if (movable && movable[at] !== 1) continue;
+        const d = rotateToScene(acrossX ? [sign * m / (scale[at]! * zoom), 0, 0] : [0, sign * m / (scale[at]! * zoom), 0], turn, tilt);
+        for (let e = 0; e < DIM; e++) P[at]![e] = P[at]![e]! + dir * d[e]!;
+      }
+    }
+  }
+  return over;
+}
+
+/**
+ * Counts every two of the centres `act` nearer than the placement's minimum and, with `push`, pushes them apart across the view's plane, as far as the minimum
+ * needs given their distance in depth (which stays); only the `movable` ones move (null: all; a pair with none is not looked at). Every pair is read from the
+ * centres of the sweep's start and the pushes are added up, so the answer does not depend on the order the pairs are read in; the sweep is along the view's x,
+ * in the order of a sort whose ties go to the data's order. Answers the count, or `NO_ROOM` when the visits passed `limit` first (nothing is pushed then).
+ */
+function keepApart(c: Unstacking, act: readonly number[], movable: Uint8Array | null, push: boolean, limit: number, strength = APART_STRENGTH): number {
+  const { P, turn, tilt } = c, n = P.length, min = MIN_APART_CARDS * BOX_W * MIN_APART_SLACK * LOOK.spread, V = P.map((p) => rotateToView(p, turn, tilt)), pushX = new Float64Array(n), pushY = new Float64Array(n);
+  const order = [...act].sort((a, b) => V[a]![X] - V[b]![X] || a - b);
+  let near = 0;
+  for (let a = 0; a < order.length; a++) {
+    const i = order[a]!;
+    for (let b = a + 1; b < order.length; b++) {
       const k = order[b]!, dx = V[k]![X] - V[i]![X], dy = V[k]![Y] - V[i]![Y], dz = V[k]![Z] - V[i]![Z];
       if (dx >= min) break;
-      const across = Math.hypot(dx, dy);
-      if (Math.hypot(across, dz) >= min) continue;
+      if (++c.visits > limit) return NO_ROOM;
+      const across = Math.hypot(dx, dy), moves = !movable || movable[i] === 1 || movable[k] === 1;
+      if (Math.hypot(across, dz) >= min || !moves) continue;
       near++;
-      const ux = across > NEARLY_ZERO ? dx / across : 1, uy = across > NEARLY_ZERO ? dy / across : 0, m = (Math.sqrt(min * min - dz * dz) - across) * APART_STRENGTH * HALF;
-      pushX[i] = pushX[i]! - ux * m; pushY[i] = pushY[i]! - uy * m;
-      pushX[k] = pushX[k]! + ux * m; pushY[k] = pushY[k]! + uy * m;
+      if (!push) continue;
+      const both = !movable || (movable[i] === 1 && movable[k] === 1), ux = across > NEARLY_ZERO ? dx / across : 1, uy = across > NEARLY_ZERO ? dy / across : 0;
+      const m = (Math.sqrt(min * min - dz * dz) - across) * strength * (both ? HALF : 1);
+      if (!movable || movable[i] === 1) { pushX[i] = pushX[i]! - ux * m; pushY[i] = pushY[i]! - uy * m; }
+      if (!movable || movable[k] === 1) { pushX[k] = pushX[k]! + ux * m; pushY[k] = pushY[k]! + uy * m; }
     }
   }
   for (let i = 0; i < n; i++) {
     if (!pushX[i] && !pushY[i]) continue;
     const d = rotateToScene([pushX[i]!, pushY[i]!, 0], turn, tilt);
-    for (let c = 0; c < DIM; c++) P[i]![c] = P[i]![c]! + d[c]!;
+    for (let e = 0; e < DIM; e++) P[i]![e] = P[i]![e]! + d[e]!;
   }
   return near;
 }

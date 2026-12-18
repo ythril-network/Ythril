@@ -29,8 +29,12 @@ const WIDE = { width: 1280, height: 720 }, NARROW = { width: 920, height: 720 };
 /** The sizes whose opening views are held; FNV-1a: its basis, its prime, the radix of the hash text. */
 const SIZES = [WIDE, NARROW, { width: 800, height: 600 }, { width: 1920, height: 1080 }];
 const FNV_BASIS = 0x811c9dc5, FNV_PRIME = 0x01000193, RADIX = 16;
-/** The cameras of `SIZES` the search gave before it was made cheaper, on the placement as it then was: the hashes of the boxes where Q-1120's unstack has since put them. */
-const CAMERA_HASHES = ['dc0fa0fe', 'dc0fa0fe', '5b0f0b74', '9d0f7a50'];
+/**
+ * The cameras of `SIZES` the search gave before it was made cheaper, on the placement as it then was: the hashes of the boxes where Q-1120's unstack has since
+ * put them. Q-1120 finding 3 moved the hashes (dc0fa0fe, dc0fa0fe, 5b0f0b74, 9d0f7a50 before): the unstack now reads the smallest name where it is painted, on the
+ * plane behind the front glass, so it zooms a little further and the boxes stand a little further apart.
+ */
+const CAMERA_HASHES = ['5454753e', '5454753e', '9c696302', '19ba96c5'];
 
 const scene = sceneModelOf(manyTypes());
 const home = placeScene(scene);
@@ -77,13 +81,14 @@ describe('the opening view a pick searches for (D5-1, D5-2)', () => {
  * state it reached, when its budget of visits is spent. The bars below are this spec's own: a budget raised in the code to pass fails here.
  */
 describe('the unstack\'s work (Q-1120, finding 4)', () => {
-  /** Pair visits the unstack may count, by the number of types; at 2,000 types the budget is what stops it. */
-  const VISITS_MAX: readonly (readonly [number, number])[] = [[120, 1_500_000], [2000, 12_000_000]];
-  for (const [types, bar] of VISITS_MAX) {
-    it(`counts at most ${bar.toLocaleString('en-US')} pair visits on ${types} types, and says why it stopped`, () => {
+  /** Pair visits the unstack may count, by the number of types, and whether its budget is what stops it: it is not at 120 types, and is at 2,000. */
+  const VISITS_MAX: readonly (readonly [number, number, boolean])[] = [[120, 500_000, false], [2000, 8_000_000, true]];
+  for (const [types, bar, spent] of VISITS_MAX) {
+    it(`counts at most ${bar.toLocaleString('en-US')} pair visits on ${types} types, and ${spent ? 'is stopped by its budget' : 'is not stopped by it'}`, () => {
       const { work } = placeSceneCounted(sceneModelOf(manyTypes(types)));
       expect(work.visits, `the unstack looked at ${work.visits} pairs on ${types} types (stopped: ${work.stop}, ${work.overlapping} overlapping and ${work.near} too near left)`).toBeLessThanOrEqual(bar);
       expect(work.visits, 'premise: the unstack did work').toBeGreaterThan(0);
+      expect(work.stop === 'budget', `the unstack stopped: ${work.stop}`).toBe(spent);
     }, 300_000);
   }
 });
