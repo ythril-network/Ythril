@@ -175,6 +175,21 @@ describe('the data model bench canvas rows can fail', () => {
     assert.equal(px.hoverJudge({ top: null, hovered: 'p:A|B' }).ok, true, 'a line within reach of open space');
   });
 
+  // Q-1120 drive 4: the routed view's hover row failed on a line at 295.5,400.5 that lay under the unjoined-kinds shelf button, an HTML control
+  // over the canvas that takes the pointer there, so no hover could reach the scene; the row judged the page's control, not the pick
+  it('a hover point under a page control is left out of the hover rows, and the bench asks before it moves the pointer (Q-1120 drive 4)', () => {
+    assert.equal(px.pointReachesScene('CANVAS'), true, 'a point on the canvas was left out');
+    assert.equal(px.pointReachesScene('BUTTON'), false, 'a point under the shelf button was judged');
+    assert.equal(px.pointReachesScene('DIV'), false, 'a point under a page element was judged');
+    assert.equal(px.pointReachesScene(undefined), false, 'a point outside the page was judged');
+    const src = readFileSync(new URL('../data-model-3d-bench.mjs', import.meta.url), 'utf8');
+    const loop = src.search(/for \(const p of pts\)/);
+    assert.ok(loop >= 0, 'the bench has no hover point loop');
+    const body = enclosingBlockFrom(src, src.indexOf('{', loop) + 1, 'the hover point loop');
+    const asks = body.search(/pointReachesScene\(/), moves = body.search(/page\.mouse\.move\(/);
+    assert.ok(asks >= 0 && moves >= 0 && asks < moves, 'the hover loop moves the pointer to a point it never asked pointReachesScene about');
+  });
+
   it('a hit row fails on one wrong point and on no point judged', () => {
     assert.equal(px.hitsHold({ right: 0, wrong: 0 }), false, 'no point judged held');
     assert.equal(px.hitsHold({ right: 40, wrong: 1 }), false, 'one wrong hit held');
