@@ -41,7 +41,7 @@ export interface SparqlLimitsConfig {
      * 413 `sparql_too_much_read`. Default {@link INDEX_ROWS_PER_RECORD} times the `maxRecordsRead` in effect (a record states about that many).
      */
     maxIndexRowsRead?: number;
-    /** The most bytes of memory one space's in-memory copy of its triple index may hold (Q-961). Default 256 MiB. */
+    /** The most bytes of memory one space's in-memory copy of its triple index may hold (Q-961). Default 768 MiB. */
     memoryPerSpaceBytes?: number;
     /** The most bytes of memory the in-memory copies of every space may hold together (Q-961). Default 1 GiB. */
     memoryTotalBytes?: number;
@@ -78,8 +78,11 @@ export interface SparqlLimits {
 const RECORDS_READ_DEFAULT = 200_000;
 const MIB = 1024 * 1024;
 const GIB = 1024 * MIB;
-/** The default memory of one space's in-memory index copy: a quarter of the default total. */
-const MEMORY_PER_SPACE_DEFAULT = GIB / 4;
+/**
+ * The default memory of one space's in-memory index copy: three quarters of the default total. A quarter refused the BSBM 4 641 copy
+ * (Q-961 S6: its estimate with the dictionary was 556 MB), and the refusal held until the index next changed.
+ */
+const MEMORY_PER_SPACE_DEFAULT = (GIB / 4) * 3;
 export const SPARQL_LIMIT_DEFAULTS: Readonly<SparqlLimits> = Object.freeze({ timeoutMs: 30_000, maxRecordsRead: RECORDS_READ_DEFAULT, maxResults: 10_000, maxResultBytes: 64 * MIB, maxRecordsChanged: 1_000, maxIndexRowsRead: INDEX_ROWS_PER_RECORD * RECORDS_READ_DEFAULT,
   memoryPerSpaceBytes: MEMORY_PER_SPACE_DEFAULT, memoryTotalBytes: GIB });
 

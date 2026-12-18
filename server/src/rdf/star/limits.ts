@@ -9,7 +9,7 @@
  * ## The rules
  *
  * - **Estimate before loading.** The estimate is {@link SNAPSHOT_BASE_BYTES} plus the rows of `rdf_quads` times {@link BYTES_PER_ROW}. An
- *   estimate over the per-space limit (`sparql.memoryPerSpaceBytes`, default 256 MiB) is refused as `space-limit`, one over the total limit
+ *   estimate over the per-space limit (`sparql.memoryPerSpaceBytes`, default 768 MiB) is refused as `space-limit`, one over the total limit
  *   (`sparql.memoryTotalBytes`, default 1 GiB) as `total-limit`, before any row is read.
  * - **The dictionary too** (S4b). Before the dictionary is read, the estimate grows by its stored size and its arrays per term
  *   (`snapshot.ts`, `dictionary.ts`) and is held to both limits again; the snapshot's measured size counts the dictionary.

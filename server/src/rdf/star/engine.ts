@@ -10,7 +10,8 @@
  * ## When a snapshot answers (contract rows 1, 3 and 7)
  *
  * All of: the router (`plan.ts`) accepts the query (one member, no CONSTRUCT view, a star form); the member's index verdict
- * (`triple-index/read.ts` `indexVerdict`, one store command) says the index may be read now, which is the barrier: every write acknowledged
+ * (`triple-index/read.ts` `indexVerdict`, one store command, or the one held while the store took no write since: `verdict-mirror.ts`)
+ * says the index may be read now, which is the barrier: every write acknowledged
  * before the query started is applied to the index; and the held snapshot was loaded from that build at that write counter. The index's
  * counter rises in the same transaction as every apply, swap and stale mark (`store.ts`), so an equal counter means the snapshot holds what
  * the index holds, and the barrier means the index holds every acknowledged write. The member's rights are the ones `rdfMembers` resolved
@@ -20,8 +21,10 @@
  *
  * By a reload, in the background, never inside a query: a query that finds no snapshot, or one behind the verdict's counter, is answered by
  * the existing engine and starts a load of the whole snapshot (`limits.ts` `SnapshotCache.load`, which shares a running load and is held
- * to the memory limits). A load is started at most once per build and counter: one refused by a memory limit is tried again only when the
- * index changed. A load that the counter moved under is refused (`snapshot.ts`), and the next query starts the next. A swap, a stale mark
+ * to the memory limits). A load is started at most once per build, counter and memory limits ({@link starLoadMayStart}): one that failed
+ * (a memory limit refused it, the store failed under it) is started again at once when the index or a limit changed, else after a back-off
+ * that doubles with each failure at that state, so a refusal never lasts until the index next changes and a failing load is not retried
+ * per query. A load that the counter moved under is refused (`snapshot.ts`), and the next query starts the next. A swap, a stale mark
  * and a batch that met another form drop the snapshot at once (`triple-index/index-replaced.ts`); a verdict that finds the index stale, of
  * another form, unbuilt or gone drops it too, which covers a change this process did not make.
  *
@@ -51,7 +54,9 @@ import { indexVerdict, type IndexStamp, type IndexVerdict } from '../triple-inde
 import { onTripleIndexReplaced } from '../triple-index/index-replaced.js';
 import { starPlanOf, type StarPlan } from './plan.js';
 import { evaluateStar, StarUnsupported, type StarAnswer } from './evaluate.js';
-import { SnapshotCache } from './limits.js';
+import { SnapshotCache, configuredSnapshotLimits } from './limits.js';
+import { starVerdict } from './verdict-mirror.js';
+import { nominalBackoffMs } from '../../util/backoff.js';
 import type { StarSnapshot } from './snapshot.js';
 
 /** The snapshots this process holds, under the configured memory limits. */
@@ -101,7 +106,7 @@ export async function readyStar(q: StarQuery, timedAs: boolean): Promise<StarRea
   const decided = timed(timedAs, 'plan', () => starPlanOf(q.algebra, { members: q.members.length, constructView: q.constructView }));
   if ('refused' in decided) return { fallback: 'refused' };
   const member = q.members[0]!;
-  const verdict = await timed(timedAs, 'verdict', () => indexVerdict(member.space, member.meta, q.deadline));
+  const verdict = await timed(timedAs, 'verdict', () => starVerdict(member.space, member.meta, q.deadline));
   if (verdict.read !== 'index') {
     if (GONE.has(verdict.why)) snapshots.drop(member.space);
     return { fallback: 'index' };
@@ -114,20 +119,52 @@ export async function readyStar(q: StarQuery, timedAs: boolean): Promise<StarRea
   return { plan: decided.plan, snapshot, member, stamp: { buildId: verdict.buildId, writes: verdict.writes } };
 }
 
-/** The build and counter a load of each space was last started at: one load per index state (the module docblock). */
-const started = new Map<string, string>();
+/** The first wait before a load that failed at one index state and limits is started again; it doubles per failure. */
+export const STAR_LOAD_RETRY_MS = 30_000;
+/** The longest such wait. */
+export const STAR_LOAD_RETRY_MAX_MS = 15 * 60_000;
+
+/**
+ * The last load started for a space: the build and counter (`at`) and the memory limits (`limits`) it was started at, and, once it failed,
+ * how many times in a row at that state and limits and when it last did (`failedAt`, epoch ms).
+ */
+export interface StartedLoad { at: string; limits: string; failures: number; failedAt: number | null }
+
+/**
+ * Whether a load may start at index state `at` and limits `limits` at `now`, after `prev` (the module docblock): at once when nothing was
+ * started, or the index or a limit changed since; never again while the one started there has not failed; after it failed, once the
+ * back-off of its failures has passed (from {@link STAR_LOAD_RETRY_MS}, doubling, at most {@link STAR_LOAD_RETRY_MAX_MS}).
+ */
+export function starLoadMayStart(prev: StartedLoad | undefined, at: string, limits: string, now: number): boolean {
+  if (prev === undefined || prev.at !== at || prev.limits !== limits) return true;
+  if (prev.failedAt === null) return false;
+  return now >= prev.failedAt + nominalBackoffMs(prev.failures - 1, STAR_LOAD_RETRY_MS, STAR_LOAD_RETRY_MAX_MS);
+}
+
+/** The loads started per space: one per index state and limits, again after a back-off when it failed (the module docblock). */
+const started = new Map<string, StartedLoad>();
 const loadFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
 
-/** Start a load of `spaceId`'s snapshot in the background, unless one runs or one was started at this verdict's build and counter. */
+/** The memory limits in effect, as one text: a change of either is a new chance for a refused load. */
+const limitsNow = (): string => { const l = configuredSnapshotLimits(); return `${l.spaceBytes}:${l.totalBytes}`; };
+
+/** Start a load of `spaceId`'s snapshot in the background, unless one runs or {@link starLoadMayStart} says not yet. */
 function bringCurrent(spaceId: string, verdict: Extract<IndexVerdict, { read: 'index' }>): void {
   if (snapshots.loadingOf(spaceId) !== undefined) return;
   const at = `${verdict.buildId}:${verdict.writes}`;
-  if (started.get(spaceId) === at) return;
-  started.set(spaceId, at);
+  const limits = limitsNow();
+  const prev = started.get(spaceId);
+  if (!starLoadMayStart(prev, at, limits, Date.now())) return;
+  const failures = prev !== undefined && prev.at === at && prev.limits === limits ? prev.failures : 0;
+  const mine: StartedLoad = { at, limits, failures, failedAt: null };
+  started.set(spaceId, mine);
   snapshots.load(spaceId).then(
-    () => { started.delete(spaceId); },
-    (err: unknown) => loadFailed(spaceId, () => log.warn(`SPARQL: the in-memory copy of space '${peerText(spaceId)}' could not be loaded; `
-      + `its queries are answered from the index: ${peerText(String(err))}`)),
+    () => { if (started.get(spaceId) === mine) started.delete(spaceId); },
+    (err: unknown) => {
+      if (started.get(spaceId) === mine) started.set(spaceId, { ...mine, failures: failures + 1, failedAt: Date.now() });
+      loadFailed(spaceId, () => log.warn(`SPARQL: the in-memory copy of space '${peerText(spaceId)}' could not be loaded; `
+        + `its queries are answered from the index until a later load succeeds: ${peerText(String(err))}`));
+    },
   );
 }
 
