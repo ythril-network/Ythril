@@ -10,8 +10,12 @@
  * member of the first run swapped during the second would answer from two builds, unchecked), and a run that reads a member from its index
  * is asked again whether it was swapped.
  *
- * The sources here are stubs of the one surface the function reads (`readPaths`, `indexesSwapped`): the swap is a scripted event, so no
- * timing decides the case.
+ * A member whose build stayed and whose write counter moved (a follower apply between two finds) is read again over the index, a bounded
+ * number of times, and then from the records (Q-961 S13h fix 3, third review finding 1): an apply of an unrelated record must not send a
+ * query that the index answers to the records on every run.
+ *
+ * The sources here are stubs of the one surface the function reads (`readPaths`, `indexesSwapped`, `indexesWritten`): the swap and the
+ * write are scripted events, so no timing decides the case.
  *
  * ## Seen red
  *
@@ -29,16 +33,18 @@ const { readAcrossSwaps } = await import('../../server/dist/rdf/read-across-swap
  * A world of members `members`; `pins[n]` are the members run n decides to read from their index (when not told to read their records), and
  * `swaps[n]` the members swapped while run n runs. Answers `open`, and the runs it opened.
  */
-function world(pins, swaps) {
+function world(pins, swaps, writes = {}) {
   const runs = [];
-  const open = (recordsFor) => {
-    const run = { n: runs.length + 1, recordsFor: [...recordsFor].sort() };
+  const open = (recordsFor, attempt) => {
+    const run = { n: runs.length + 1, attempt, recordsFor: [...recordsFor].sort() };
     run.indexed = (pins[run.n] ?? []).filter(m => !recordsFor.includes(m)).sort();
     runs.push(run);
     return {
       n: run.n,
       readPaths: () => [...run.indexed.map(space => ({ space, path: 'index' })), ...run.recordsFor.map(space => ({ space, path: 'records' }))],
       indexesSwapped: async () => run.indexed.filter(m => (swaps[run.n] ?? []).includes(m)),
+      // Q-961 S13h fix 3: a member whose build is the one pinned and whose write counter moved (an apply of the follower between two finds).
+      indexesWritten: async () => run.indexed.filter(m => (writes[run.n] ?? []).includes(m)),
     };
   };
   return { open, runs };
@@ -70,6 +76,31 @@ describe('a read across swaps answers from no swapped index', () => {
     const steady = world({ 1: ['A'] }, {});
     await assert.rejects(readAcrossSwaps(steady.open, async () => { throw new Error('a real failure'); }), /a real failure/);
     assert.equal(steady.runs.length, 1, 'a throw no swap explains is not read again');
+  });
+
+  it('a write applied during a run, the build the same, is read again over the index (attempt 1), not from the records (third review, finding 1)', async () => {
+    const { open, runs } = world({ 1: ['A'], 2: ['A'] }, {}, { 1: ['A'] });
+    const answered = await readAcrossSwaps(open, async source => source.n);
+    assert.equal(answered, 2, 'the second run answered: the first run read two finds apart of an index a write moved');
+    assert.deepEqual(runs[1].recordsFor, [], 'the second run reads A from its index: an apply of an unrelated record must not send the query to the records');
+    assert.equal(runs[1].attempt, 1, 'the run says it is a rerun, so a verdict read for the first run is not handed to it');
+    assert.equal(runs[0].attempt, 0, 'the first run is attempt 0');
+  });
+
+  it('a write during every run ends in the records, after a bounded number of runs over the index', async () => {
+    const everyRun = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [i + 1, ['A']]));
+    const { open, runs } = world(everyRun, {}, everyRun);
+    const answered = await readAcrossSwaps(open, async source => source.n);
+    const last = runs[answered - 1];
+    assert.deepEqual(last.recordsFor, ['A'], 'the answer is one from the records: a read that a write moves every time ends, it is not asked again for ever');
+    assert.ok(runs.length <= 10, `the reruns are bounded: ${runs.length} runs`);
+  });
+
+  it('a build swapped during a rerun over the index goes to the records, as a swap does in the first run', async () => {
+    const { open, runs } = world({ 1: ['A'], 2: ['A'], 3: ['A'] }, { 2: ['A'] }, { 1: ['A'] });
+    const answered = await readAcrossSwaps(open, async source => source.n);
+    assert.deepEqual(runs[answered - 1].recordsFor, ['A'], 'the run answered reads A from its records');
+    assert.equal(runs[1].recordsFor.length, 0, 'the second run was a rerun over the index');
   });
 
   it('a read no swap touched is answered by its first run', async () => {

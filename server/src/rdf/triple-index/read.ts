@@ -203,7 +203,8 @@ async function barrierRead(spaceId: string, deadline: number): Promise<BarrierRe
   // The rows are named (their `_id` and stated version) only when something stands above: the covered read above stays what a quiet space pays.
   const named = trusted && above && typeof state.buildId === 'string' ? await rowsAt(spaceId, positionsOf, deadline) : null;
   const judged = trusted && typeof state.buildId === 'string' && (!above || named !== null)
-    ? { appliedPos: state.appliedPos, writes: state.writes ?? 0, buildId: state.buildId, positions: [...new Set(positionsOf.flat())], rows: named ?? [] } : null;
+    ? { appliedPos: state.appliedPos, writes: state.writes ?? 0, buildId: state.buildId,
+      positions: positionsOf.flatMap((positions, i) => [...new Set(positions)].map(pos => ({ part: POSITIONED_PARTS[i]!, pos }))), rows: named ?? [] } : null;
   return { state, above, rows: judged, journal: (row['journal'] as unknown[] | undefined ?? []).length > 0 };
 }
 
@@ -220,7 +221,7 @@ async function rowsAt(spaceId: string, positionsOf: readonly (readonly number[])
     const found = await col<Document>(spaceCollection(spaceId, POSITIONED_PARTS[i]!)).find(asFilter({ pos: { $in: positions } }),
       { projection: { _id: 1, pos: 1, posAtSeq: 1 }, limit: positions.length * ROWS_PER_POSITION_MAX + 1, maxTimeMS: msLeft(deadline) }).toArray();
     if (found.length > positions.length * ROWS_PER_POSITION_MAX) return null;
-    for (const d of found) rows.push({ pos: d['pos'] as number, id: String(d._id), at: typeof d['posAtSeq'] === 'number' ? d['posAtSeq'] : null });
+    for (const d of found) rows.push({ part: POSITIONED_PARTS[i]!, pos: d['pos'] as number, id: String(d._id), at: typeof d['posAtSeq'] === 'number' ? d['posAtSeq'] : null });
   }
   return rows;
 }

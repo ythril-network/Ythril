@@ -70,8 +70,10 @@ interface Write {
  * the index, unknown for good until `appliedPos` passes it).
  */
 interface Applied { counter: number | null; buildId: string | null; id: string; by: number | null; running: number | null; lost: boolean }
-/** A row the barrier read above `appliedPos`: its position, its record's `_id`, and the version it states beside the position. */
-export interface RowAbove { readonly pos: number; readonly id: string; readonly at: number | null }
+/** A position the barrier saw above `appliedPos` in one part (a record collection or the tombstones): positions are the part's own, two parts may stand at one. */
+export interface PositionAbove { readonly part: string; readonly pos: number }
+/** A row the barrier read above `appliedPos`: its part, its position, its record's `_id`, and the version it states beside the position. */
+export interface RowAbove extends PositionAbove { readonly id: string; readonly at: number | null }
 interface SpaceLedger { writes: Set<Write>; applied: Map<number, Applied>; forgotten: number; highest: number }
 
 let followed = false;
@@ -88,6 +90,9 @@ function ledgerOf(spaceId: string): SpaceLedger {
   if (l === undefined) { l = { writes: new Set(), applied: new Map(), forgotten: 0, highest: 0 }; spaces.set(spaceId, l); }
   return l;
 }
+
+/** How many writes `spaceId`'s ledger holds now (released ones nobody can still count included): what the leak specs and a diagnosis read. */
+export const heldWrites = (spaceId: string): number => spaces.get(spaceId)?.writes.size ?? 0;
 
 const oldestOpen = (): number | undefined => (open.size === 0 ? undefined : Math.min(...open.values()));
 
@@ -185,7 +190,7 @@ export function applyingPositions(spaceId: string, changes: ReadonlyArray<{ pos:
  * rows named at those positions afterwards (a row may have moved or gone between the command and the naming), W, and the build the state
  * row named in the same command (a counter is only a counter of its own build).
  */
-export interface RowsAbove { appliedPos: number; writes: number; buildId: string; positions: readonly number[]; rows: readonly RowAbove[] }
+export interface RowsAbove { appliedPos: number; writes: number; buildId: string; positions: readonly PositionAbove[]; rows: readonly RowAbove[] }
 
 /**
  * Run the barrier `command`, then judge the rows above `appliedPos` it read (`rowsOf`: `null` when the strict path must decide) against the
@@ -200,9 +205,18 @@ export async function judgedAbove<R>(spaceId: string, command: () => Promise<R>,
     return { read, passed: rows !== null && passes(spaceId, open.get(mark)!, rows) };
   } finally {
     open.delete(mark);
-    const l = spaces.get(spaceId);
-    if (l !== undefined) dropReleased(l);
+    // The commands in flight are every space's, so a write of ANOTHER space released while this command was open was kept for it: every
+    // ledger is cleaned here, or a quiet space keeps its writes for the life of the process.
+    for (const l of spaces.values()) dropReleased(l);
   }
+}
+
+/**
+ * Forget the ledger of a deleted space: its writes and applied positions mean nothing to a space created later under the id, and a deleted
+ * space has no release or barrier of its own to clean them. Called where the space's other per-space state is forgotten (`lifecycle.ts`).
+ */
+export function forgetInFlightLedger(spaceId: string): void {
+  spaces.delete(spaceId);
 }
 
 const inBlocks = (w: Write, p: number): boolean => w.ranges.some(([first, count]) => p >= first && p < first + count);
@@ -219,13 +233,15 @@ const ownedBy = (w: Write, row: RowAbove): boolean =>
 
 /**
  * Whether every row of `rows` passes, judged with the ledger now, for a command started at ledger step `since`. Every position the command
- * saw above `appliedPos` must have a row named: a row that moved or went before it was named (its record was updated or deleted) is a row
- * nobody judged, and the verdict is not passed. The one place that decides it, so no caller can drop it.
+ * saw above `appliedPos` must have a row named IN THE PART it saw it in: a row that moved or went before it was named (its record was
+ * updated or deleted) is a row nobody judged, and the verdict is not passed, though another part's row stands at the same position
+ * (positions of two processes' clocks may collide). The one place that decides it, so no caller can drop it.
  */
 function passes(spaceId: string, since: number, rows: RowsAbove): boolean {
   if (rows.positions.length === 0) return true;
-  const named = new Set(rows.rows.map(r => r.pos));
-  if (!rows.positions.every(p => named.has(p))) return false;
+  const at = (p: PositionAbove): string => `${p.part}\u0000${p.pos}`;
+  const named = new Set(rows.rows.map(at));
+  if (!rows.positions.every(p => named.has(at(p)))) return false;
   if (!followed) return false;
   const l = spaces.get(spaceId);
   if (l === undefined) return false;

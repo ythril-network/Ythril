@@ -38,6 +38,13 @@
  * 9. **A row of another process that states the version of a held write.** Its position and version equal the held write's, its record
  *    id does not. The row does not pass; a row of the held write's own record does.
  *
+ * 10. **An unrelated apply during a plain index read** (S13h fix 3, finding 1). The follower applies a write that states nothing the query
+ *    asks for, between two finds. The answer is the index's, read again over the index; no space of the query is read from its records.
+ * 11. **Two parts, one position** (S13h fix 3, suspicion 1). A held write's row in one part passes; a foreign acknowledged row of another
+ *    part stands at the same position and moves before the rows are named. The answer holds it.
+ * 7 also reads which predicate each of the first two finds of the quad rows serves (S13h fix 3, suspicion 2): the write lands before the
+ * second find only tears the read when the second find is the label branch.
+ *
  * ## Seen red
  *
  * On a6c4d899b (the head after S13h3): see the fix round's return; each case's first failing line is kept there.
@@ -51,8 +58,8 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { raceDeadline } from '../_shared/sleep.mjs';
 import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
 import { rdfMeta } from './_sparql-doors.mjs';
-import { entityDoc, followUntilReady } from './_triple-index-read.mjs';
-import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, pauseFollower, landHeld, holdBarrier } from './_star-path.mjs';
+import { entityDoc, edgeDoc, followUntilReady } from './_triple-index-read.mjs';
+import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, pauseFollower, landHeld, holdBarrier, termKeys, metricsText, sampleOf } from './_star-path.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-s13h-fix';
@@ -197,12 +204,15 @@ describe('the index barrier holds every acknowledged write in its answer and see
     const quads = `${S}_rdf_quads`;
     const base = Collection.prototype.find;
     let quadFinds = 0;
+    /** The filter of each find of the index's quad rows, in the order they ran (third review: which pattern each one serves is read, not assumed). */
+    const quadFilters = [];
     let write;
     try {
       // Nothing stands above appliedPos when the query starts. Before the second find of the index's quad rows, a write lands and its
       // follower applies it: the first find read the index without the write, the next reads it with the write.
       Collection.prototype.find = function find(filter, ...rest) {
         const cursor = base.call(this, filter, ...rest);
+        if (this.collectionName === quads) quadFilters.push(JSON.stringify(filter));
         if (this.collectionName !== quads || ++quadFinds !== 2) return cursor;
         const next = cursor.next.bind(cursor);
         const toArray = cursor.toArray.bind(cursor);
@@ -216,11 +226,103 @@ describe('the index barrier holds every acknowledged write in its answer and see
       const mine = rowsOf(r).filter(([s]) => s.endsWith('/s13hfix-seven-0'));
       assert.equal(rowsOf(r).filter(([s]) => s.endsWith('/s13hfix-seven-shown')).length, 2, 'the record that was there states both values');
       assert.ok(quadFinds >= 2, `the query read the index's quad rows twice (${quadFinds}), so the write landed between two finds`);
+      // Third review, suspicion 2: the write lands before the SECOND find, so the mutation this case guards (the write counter no longer
+      // asked again) is only caught when the first find serves one branch of the UNION and the second the other. Which predicate each
+      // of the first two finds asked for is read from its filter, so a plan that runs them differently fails here, not silently.
+      const { keyOf } = await termKeys(sp.d, S);
+      const idsOf = (iri) => [...keyOf].filter(([, key]) => String(key).includes(iri)).map(([id]) => id);
+      const predicateOf = (filter) => { const id = /"p":(\d+)/.exec(filter ?? '')?.[1]; return id === undefined ? undefined : Number(id); };
+      const [first, second] = [predicateOf(quadFilters[0]), predicateOf(quadFilters[1])];
+      const serves = (id, iri) => id !== undefined && idsOf(iri).includes(id);
+      assert.ok((serves(first, sp.iri.textual1) && serves(second, RDFS_LABEL)) || (serves(first, RDFS_LABEL) && serves(second, sp.iri.textual1)),
+        `the first two finds of the quad rows serve the two branches of the UNION, one each, so the write that lands before the second tears the read: finds ${quadFilters.join(' | ')}; textual1 ids ${idsOf(sp.iri.textual1)}, label ids ${idsOf(RDFS_LABEL)}`);
       assert.ok(mine.length === 0 || mine.length === 2, `the answer holds both statements of the write or neither, not ${mine.length}: ${JSON.stringify(rowsOf(r))} (${r.headers['server-timing']})`);
     } finally {
       Collection.prototype.find = base;
       await write;
       setStarPath(sp.d, 'on');
+    }
+  });
+
+  it('(10) a plain index answer during which the follower applies a write to an unrelated record is answered from the index again, never from the records (third review, finding 1)', async () => {
+    const { Collection } = await import('mongodb');
+    setStarPath(sp.d, 'off');
+    const [[, shown]] = tagged('ten', 1);
+    await landHeld(sp.d, S, [['entities', { ...shown, _id: 's13hfix-ten-shown' }]]);
+    await followUntilReady(sp.d, S);
+    const quads = `${S}_rdf_quads`;
+    const base = Collection.prototype.find;
+    /** The spaces a query read from the records, by the series every query counts them in. */
+    const readsFrom = async (source) => sampleOf(await metricsText(), 'ythril_rdf_index_reads_total', { source }) ?? 0;
+    let quadFinds = 0;
+    let write;
+    try {
+      // The record that lands states nothing the query asks for: the first run's rows are the answer's rows, whatever the follower does.
+      Collection.prototype.find = function find(filter, ...rest) {
+        const cursor = base.call(this, filter, ...rest);
+        if (this.collectionName !== quads || ++quadFinds !== 2) return cursor;
+        const next = cursor.next.bind(cursor);
+        const toArray = cursor.toArray.bind(cursor);
+        const afterWrite = async () => {
+          write ??= landHeld(sp.d, S, [['entities', entityDoc(S, 's13hfix-ten-unrelated', 'S13hfix ten unrelated', 'product', { productPropertyTextual1: 'unrelated' })]]);
+          await write;
+        };
+        cursor.next = async () => { await afterWrite(); return next(); };
+        cursor.toArray = async () => { await afterWrite(); return toArray(); };
+        return cursor;
+      };
+      const text = `SELECT ?s ?b WHERE { { ?s <${sp.iri.textual1}> "ten" BIND("textual" AS ?b) } UNION { ?s <${RDFS_LABEL}> "S13hfix ten 0" BIND("label" AS ?b) } }`;
+      const fromRecords = await readsFrom('records');
+      const fromIndex = await readsFrom('index');
+      const r = await answered(sp.d, sp.readKey, S, text);
+      assert.ok(quadFinds >= 2, `the query read the index's quad rows twice (${quadFinds}), so the write was applied during the read`);
+      assert.equal(rowsOf(r).filter(([s]) => s.endsWith('/s13hfix-ten-shown')).length, 2, 'the record that was there states both values');
+      assert.equal(rowsOf(r).filter(([s]) => s.endsWith('/s13hfix-ten-unrelated')).length, 0, 'the unrelated record is no part of the answer');
+      assert.equal(await readsFrom('records') - fromRecords, 0,
+        `an apply of an unrelated record during an index read sends the query to the records (${await readsFrom('records') - fromRecords} read of them): under steady writes every plain index query reads twice (${r.headers['server-timing']})`);
+      assert.ok(await readsFrom('index') - fromIndex >= 2, 'the query ran again over the index, whose write counter it pinned again');
+    } finally {
+      Collection.prototype.find = base;
+      await write;
+      setStarPath(sp.d, 'on');
+    }
+  });
+
+  it('(11) a record row and a row of another part at one position, the record row moved before the rows were named: the verdict does not pass (third review, suspicion 1)', async () => {
+    const stream = await import('../../server/dist/sync/record-position-stream.js');
+    const entities = sp.d.col(sp.d.spaceCollection(S, 'entities'));
+    const paused = await pauseFollower(S);
+    const barrier = await holdBarrier(S);
+    let write;
+    let update;
+    let query;
+    try {
+      // W, a write of this process held in flight, is one edge at position p. Its row passes: the index holds none of it.
+      write = landHeld(sp.d, S, [['edges', edgeDoc(S, 's13hfix-eleven-e', 's13hfix-eleven-a', 's13hfix-eleven-b', 'related')]]);
+      await paused.reached;
+      const edge = await sp.d.col(sp.d.spaceCollection(S, 'edges')).findOne({ _id: 's13hfix-eleven-e' });
+      // X, a row of another process (acknowledged, nothing applied it), stands in another part at the same position.
+      const [[, x]] = tagged('eleven', 1);
+      await entities.insertOne({ ...x, _id: 's13hfix-eleven-x', pos: edge.pos, posAtSeq: edge.posAtSeq + 1000 });
+      query = answered(sp.d, sp.readKey, S, byTag('eleven'));
+      await raceDeadline(barrier.reached, 30_000, 'race timeout: the query starts a barrier command', () => assert.fail('no barrier command started'));
+      // The command has read both rows at p. X is updated: its row moves to another position before the rows at p are named.
+      // The update answers only after its follower ran, and the follower waits for W: its row is moved, its answer is not awaited here.
+      const moved = gate();
+      update = stream.withLandingStamp(S, [stream.localRow(2, 's13hfix-eleven-x')], async ([patch]) => {
+        await entities.updateOne({ _id: 's13hfix-eleven-x' }, { $set: { ...patch } });
+        moved.open();
+      }, 'q961.s13h.fix3');
+      await raceDeadline(moved.shut, 30_000, 'race timeout: the row of X moves', () => assert.fail('the row of X never moved'));
+      barrier.release();
+      const r = await query;
+      assert.deepEqual(idsOf(r), ['s13hfix-eleven-x'], `the answer holds the acknowledged X, whose row at p nobody judged: W's edge row named at p is not X's (${r.headers['server-timing']})`);
+    } finally {
+      barrier.stop();
+      paused.open();
+      await write;
+      await update;
+      await query?.catch(() => undefined);
     }
   });
 
@@ -233,7 +335,7 @@ describe('the index barrier holds every acknowledged write in its answer and see
     ledger.applyingPositions(L, [{ pos: P, id: 'X' }]).ended({ counter: 5, buildId: 'b' }, 0);
     ledger.applyingPositions(L, [{ pos: P, id: 'Y' }]).ended({ counter: 9, buildId: 'b' }, 0);
     // The barrier read W = 6 and the row of Y above appliedPos: the index at 6 does not hold Y.
-    const { passed } = await ledger.judgedAbove(L, async () => ({ appliedPos: 0, writes: 6, buildId: 'b', positions: [P], rows: [{ pos: P, id: 'Y', at: null }] }), r => r);
+    const { passed } = await ledger.judgedAbove(L, async () => ({ appliedPos: 0, writes: 6, buildId: 'b', positions: [{ part: 'entities', pos: P }], rows: [{ part: 'entities', pos: P, id: 'Y', at: null }] }), r => r);
     assert.equal(passed, false, 'the row of Y is not in the index at counter 6 (X was applied there at 5, Y at 9), so it does not pass');
   });
 
@@ -243,7 +345,7 @@ describe('the index barrier holds every acknowledged write in its answer and see
     ledger.followInFlightWrites();
     const VERSION = 7_777;
     await stream.withLandingStamp(S, [stream.localRow(VERSION, 'ours')], async ([patch]) => {
-      const read = (id) => ({ appliedPos: 0, writes: 1, buildId: 'b', positions: [patch.pos], rows: [{ pos: patch.pos, id, at: VERSION }] });
+      const read = (id) => ({ appliedPos: 0, writes: 1, buildId: 'b', positions: [{ part: 'entities', pos: patch.pos }], rows: [{ part: 'entities', pos: patch.pos, id, at: VERSION }] });
       const own = await ledger.judgedAbove(S, async () => read('ours'), r => r);
       assert.equal(own.passed, true, 'the row of the held write\'s own record passes: it is in the index or not at all');
       const foreign = await ledger.judgedAbove(S, async () => read('theirs'), r => r);
