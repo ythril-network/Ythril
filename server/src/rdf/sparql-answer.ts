@@ -9,6 +9,8 @@
  * - **A short answer that looks whole.** An answer is collected in full before anything is answered, at most `maxResults + 1` rows (a lower
  *   `limit` lowers the bound): one more than the bound is `413 sparql_too_many_results` with no row of it, so every refusal is a clean status.
  *   Each query runs once: the answer is written here from the rows the engine handed over, never by asking the engine to serialise it again.
+ *   A SELECT the star path answers is handed over as term ids and metered and written from each id's stored key (`star/answer-bytes.ts`,
+ *   Q-961 S11b1), byte for byte the body and the refusal the decoded rows would give.
  * - **A graph answer that writes what the query never constructed.** CONSTRUCT and DESCRIBE statements are written by the export's writer
  *   (`createRdfWriter`, its IRIREF guard and its `VERSION "1.2"` rule) in a format chosen by the export's chooser; a TSV term is written with
  *   every character an IRI cannot hold escaped. A term no document can carry is `409 rdf_unwritable`, naming no part of it.
@@ -46,6 +48,7 @@ import { ByteMeter, rowBytes } from './answer-size.js';
 import { readyStar, answerStar, shadowCompared, starPathMode, type StarReady } from './star/engine.js';
 import { storeJudgement, heldHoldersReader, type StoreJudgement } from './star/verdict-mirror.js';
 import type { StarAnswer } from './star/evaluate.js';
+import { IdTerms, meteredRows, CELL_IRI, CELL_PLAIN, CELL_TAGGED, CELL_TYPED, type StarIds } from './star/answer-bytes.js';
 import { fromRdfJs, type RdfJsLike } from './rdf-js-terms.js';
 import type { RdfFormat } from './serialize.js';
 import { chooseRdfFormat, rdfContentType, RDF_FORMAT_NOT_ACCEPTABLE } from './export-format.js';
@@ -159,9 +162,15 @@ export type JsonTerm =
   | { type: 'triple'; value: { subject: JsonTerm; predicate: JsonTerm; object: JsonTerm } };
 export type JsonRow = Record<string, JsonTerm>;
 
+/**
+ * A SELECT the star path answered, as term ids (S11b1): the evaluator's variables (each row's cells in their order), its id rows and the
+ * terms they name, metered. The door writes the body from these; `rows` is made from them only when a door reads it (MCP).
+ */
+export interface SparqlIdRows { variables: readonly string[]; ids: StarIds; terms: IdTerms }
+
 /** A collected answer, before it is written. */
 export type SparqlCollected =
-  | { form: 'select'; vars: string[]; rows: JsonRow[] }
+  | { form: 'select'; vars: string[]; rows: JsonRow[]; fromIds?: SparqlIdRows }
   | { form: 'ask'; boolean: boolean }
   | { form: 'construct' | 'describe'; quads: Quad[] };
 
@@ -245,6 +254,11 @@ const parsedQueries = new LruMap<string, { algebra: SparqlAlgebra; bytes: number
   { weigh: v => v.bytes, maxWeight: PARSED_TEXT_BYTES });
 let parsedCount = 0;
 let reusedCount = 0;
+
+let idMetered = 0;
+let idWritten = 0;
+/** How many star answers the door metered on term ids, and how many bodies it wrote from them, since the process started (for the specs). */
+export const sparqlStarIdCounts = (): { metered: number; written: number } => ({ metered: idMetered, written: idWritten });
 
 /** How many texts the door has parsed and how many asks it answered from a held parse, since the process started (for the specs). */
 export const sparqlParseCounts = (): { parsed: number; reused: number } => ({ parsed: parsedCount, reused: reusedCount });
@@ -513,14 +527,25 @@ export async function answerSparql(input: SparqlQueryInput, p: PreparedSparql): 
     /** The snapshot answered or refused: the path decided the query, and says so in the `star` phase. */
     let decided = false;
     try {
-      const answer = await answerStar(ready, deadline, cap, p.bound).catch((err: unknown) => { decided = true; throw err; });
+      const answer = await answerStar(ready, deadline, cap, p.bound, true).catch((err: unknown) => { decided = true; throw err; });
       if (answer === null) return null;
       decided = true;
       if (input.signal?.aborted) throw new CallerGone();
       if (answer.boolean !== null) return answeredWith({ form: 'ask', boolean: answer.boolean }, 1);
+      const vars = p.vars.length > 0 ? p.vars : answer.variables;
+      const ids = answer.ids;
+      // S11b1: metered and written from the ids. A variable named as an array index or `__proto__` keys a row object in another order or
+      // not at all; such an answer is decoded and collected as before, so its body stays the one the door wrote.
+      if (ids !== null && [...vars, ...answer.variables].every(v => !ODD_KEY.test(v))) {
+        idMetered++;
+        const terms = new IdTerms(ids.dictionary);
+        meteredRows(ids, answer.variables.length, terms, p.bound, maxResultBytes);
+        if (ids.rows > p.bound) return tooMany();
+        return answeredWith(idCollected(vars, { variables: answer.variables, ids, terms }), ids.rows);
+      }
       const meter = new ByteMeter(maxResultBytes);
       const rows: JsonRow[] = [];
-      for (const r of answer.rows) {
+      for (const r of ids === null ? answer.rows : decodedRows(answer.variables.length, ids)) {
         if (rows.length > p.bound) break;
         const row = starRow(answer.variables, r);
         meter.add(rowBytes(row));
@@ -564,6 +589,109 @@ function starRow(variables: readonly string[], terms: StarAnswer['rows'][number]
   return row;
 }
 
+/** A variable name an object keys apart: an array index comes first whatever its place, and `__proto__` sets no key. */
+const ODD_KEY = /^(?:\d+|__proto__)$/;
+
+/** The rows of `ids` (each `width` cells) as RDF/JS terms, each id decoded once: the decoding path's rows, for an answer it must collect. */
+function decodedRows(width: number, ids: StarIds): StarAnswer['rows'] {
+  const terms = new Map<number, StarAnswer['rows'][number][number]>();
+  const termOf = (id: number): StarAnswer['rows'][number][number] => {
+    if (id < 0) return undefined;
+    let t = terms.get(id);
+    if (t === undefined) { t = ids.dictionary.termOf(id); terms.set(id, t); }
+    return t;
+  };
+  return Array.from({ length: ids.rows }, (_, r) => Array.from({ length: width }, (_, c) => termOf(ids.cells[r * width + c]!)));
+}
+
+/** A SELECT collected as term ids: its `rows` are made from them, once, only when a door reads them (MCP); REST writes from the ids. */
+function idCollected(vars: string[], fromIds: SparqlIdRows): SparqlCollected {
+  let rows: JsonRow[] | null = null;
+  return {
+    form: 'select', vars, fromIds,
+    get rows(): JsonRow[] {
+      rows ??= decodedRows(fromIds.variables.length, fromIds.ids)
+        .map(r => Object.fromEntries(Object.entries(starRow(fromIds.variables, r)).map(([k, t]) => [k, jsonTerm(t)])));
+      return rows;
+    },
+  };
+}
+
+/** A value as `JSON.stringify` writes it: written as it is unless it holds a character the writer escapes (then by the writer). */
+const JSON_ESCAPED = /["\\\u0000-\u001f\ud800-\udfff]/;
+const jsonText = (s: string): string => (JSON_ESCAPED.test(s) ? JSON.stringify(s) : `"${s}"`);
+
+/** One cell's term as `jsonTerm` and `JSON.stringify` write it, from its slot. */
+function jsonCell(terms: IdTerms, slot: number): string {
+  const value = jsonText(terms.values[slot]!);
+  switch (terms.shapes[slot]) {
+    case CELL_IRI: return `{"type":"uri","value":${value}}`;
+    case CELL_PLAIN: return `{"type":"literal","value":${value}}`;
+    case CELL_TAGGED: return `{"type":"literal","value":${value},"xml:lang":${JSON.stringify(terms.tags[slot])}}`;
+    case CELL_TYPED: return `{"type":"literal","value":${value},"datatype":${JSON.stringify(terms.tags[slot])}}`;
+    default: return JSON.stringify(jsonTerm(terms.decoded[slot]!));
+  }
+}
+
+/** One term shape per cell shape, refilled for each cell the CSV and TSV writers read: no object per cell. */
+const cellUri = { type: 'uri' as const, value: '' };
+const cellPlain = { type: 'literal' as const, value: '' };
+const cellTagged = { type: 'literal' as const, value: '', 'xml:lang': '' };
+const cellTyped = { type: 'literal' as const, value: '', datatype: '' };
+/** One cell's term as the CSV and TSV writers read a `JsonTerm`, from its slot. */
+function termCell(terms: IdTerms, slot: number): JsonTerm {
+  const value = terms.values[slot]!;
+  switch (terms.shapes[slot]) {
+    case CELL_IRI: cellUri.value = value; return cellUri;
+    case CELL_PLAIN: cellPlain.value = value; return cellPlain;
+    case CELL_TAGGED: cellTagged.value = value; cellTagged['xml:lang'] = terms.tags[slot]!; return cellTagged;
+    case CELL_TYPED: cellTyped.value = value; cellTyped.datatype = terms.tags[slot]!; return cellTyped;
+    default: return jsonTerm(terms.decoded[slot]!);
+  }
+}
+
+/**
+ * The body of a SELECT collected as term ids, in `type`: byte for byte what {@link renderCollected} writes from the decoded rows. JSON
+ * keys each row's bound cells in the evaluator's variable order (the order `starRow` sets them); CSV and TSV read the answer's `vars`
+ * through the same `csvField`, `csvValue` and `tsvTerm`.
+ */
+function bodyFromIds(type: ResultType, vars: string[], a: SparqlIdRows): string {
+  idWritten++;
+  const { variables, ids, terms } = a;
+  const width = variables.length;
+  const { cells } = ids;
+  if (type === 'text/csv' || type === 'text/tab-separated-values') {
+    const csv = type === 'text/csv';
+    const at = vars.map(v => variables.indexOf(v));
+    const [sep, end] = csv ? [',', '\r\n'] : ['\t', '\n'];
+    let body = csv ? vars.map(csvField).join(',') : vars.map(v => `?${v}`).join('\t');
+    for (let r = 0; r < ids.rows; r++) {
+      body += end;
+      for (let j = 0; j < at.length; j++) {
+        if (j > 0) body += sep;
+        const id = at[j]! < 0 ? -1 : cells[r * width + at[j]!]!;
+        const t = id < 0 ? undefined : termCell(terms, terms.slotOf(id));
+        body += csv ? csvField(csvValue(t)) : tsvTerm(t);
+      }
+    }
+    return `${body}${end}`;
+  }
+  const keys = variables.map(v => `${JSON.stringify(v)}:`);
+  let body = `{"head":{"vars":${JSON.stringify(vars)}},"results":{"bindings":[`;
+  for (let r = 0; r < ids.rows; r++) {
+    body += r > 0 ? ',{' : '{';
+    let first = true;
+    for (let c = 0; c < width; c++) {
+      const id = cells[r * width + c]!;
+      if (id < 0) continue;
+      body += `${first ? '' : ','}${keys[c]!}${jsonCell(terms, terms.slotOf(id))}`;
+      first = false;
+    }
+    body += '}';
+  }
+  return `${body}]}}`;
+}
+
 /** The most of an error class's name a failure repeats: a class name is an identifier, and anything else is not one. */
 const CLASS_NAME = /^[A-Za-z_$][\w$]{0,63}$/;
 
@@ -595,6 +723,9 @@ export function renderSparql(p: PreparedSparql, c: SparqlCollected): RenderedAns
 function renderCollected(p: PreparedSparql, c: SparqlCollected): RenderedAnswer | SparqlAnswerRefusal {
   if ('quads' in c) return renderGraph(p.graphFormat ?? 'turtle', c.quads);
   const type = p.resultType ?? JSON_TYPE;
+  if (c.form === 'select' && c.fromIds) {
+    return { contentType: type === JSON_TYPE || type === 'application/json' ? JSON_TYPE : `${type}; charset=utf-8`, body: bodyFromIds(type, c.vars, c.fromIds) };
+  }
   if (type === 'text/csv') return { contentType: 'text/csv; charset=utf-8', body: c.form === 'ask' ? askLines(c.boolean) : csvOf(c.vars, c.rows) };
   if (type === 'text/tab-separated-values') return { contentType: 'text/tab-separated-values; charset=utf-8', body: c.form === 'ask' ? askLines(c.boolean) : tsvOf(c.vars, c.rows) };
   return { contentType: JSON_TYPE, body: JSON.stringify(resultsJsonOf(c)) };

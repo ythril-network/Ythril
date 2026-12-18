@@ -194,6 +194,76 @@ export async function plantStringTwins(sp, statements) {
   await terms.updateOne({ _id: -1 }, { $set: { top } });
 }
 
+/** The predicate the odd terms are stated under (S11b1): no record states it, so a generated corpus can leave it out by its address. */
+export const ODD_NOTE = 'http://example.org/q961/s11b1#note';
+const XSD_INTEGER = 'http://www.w3.org/2001/XMLSchema#integer';
+
+/**
+ * Terms a door writes with care (S11b1), each `[record id, object key]` as `termKey` writes it: a plain, a typed and a tagged literal, a
+ * tag with a region, a quote and a backslash, control characters, non-ASCII text, a lone surrogate, a custom datatype with a comma, an IRI
+ * every TSV escape meets, and twins: one value plain and typed `xsd:string`, one value plain and typed `xsd:integer`.
+ */
+export const ODD_TERMS = Object.freeze([
+  ['prod-20', `L${JSON.stringify(['plain words', '', ''])}`],
+  ['prod-21', `L${JSON.stringify(['42', XSD_INTEGER, ''])}`],
+  ['prod-22', `L${JSON.stringify(['tagged words', '', 'en'])}`],
+  ['prod-23', `L${JSON.stringify(['tagged with a region', '', 'en-gb'])}`],
+  ['prod-24', `L${JSON.stringify(['say "hi", then a back\\slash', '', ''])}`],
+  ['prod-25', `L${JSON.stringify(['tab\there, a line\nbreak, a bell\u0007 and a nul\u0000', '', ''])}`],
+  ['prod-26', `L${JSON.stringify(['grüße, 日本, 😀', '', 'de'])}`],
+  ['prod-27', `L${JSON.stringify(['a lone \ud800 surrogate', '', ''])}`],
+  ['prod-28', `L${JSON.stringify(['comma, and "quote"', 'http://example.org/dt#custom', ''])}`],
+  ['prod-29', 'Ihttp://example.org/odd#a{b}|c^d`e'],
+  ['prod-30', `L${JSON.stringify(['plain words', XSD_STRING, ''])}`],
+  ['prod-31', `L${JSON.stringify(['7', '', ''])}`],
+  ['prod-32', `L${JSON.stringify(['7', XSD_INTEGER, ''])}`],
+  // Over a MiB of UTF-8 in 600 000 characters: the least `sparql.maxResultBytes` (1 MiB) is met by bytes, never by characters; its key
+  // is stored by its hash and held whole in `v`.
+  ['prod-33', `L${JSON.stringify(['é'.repeat(600_000), '', 'fr'])}`],
+]);
+
+/**
+ * Write `statements` (`[record id, object key]`, as {@link ODD_TERMS}) under {@link ODD_NOTE} straight into the index, as an import of
+ * foreign RDF would hold them. The write counter stays as it is: call it before a snapshot loads, as {@link plantStringTwins}.
+ */
+export async function plantOddTerms(sp, statements) {
+  const terms = sp.d.col(`${sp.space}_rdf_terms`);
+  const quads = sp.d.col(`${sp.space}_rdf_quads`);
+  const store = await import('../../server/dist/rdf/triple-index/store.js');
+  const { storedKeyOf } = await import('../../server/dist/rdf/triple-index/terms.js');
+  let top = (await terms.findOne({ _id: -1 })).top;
+  const idOfKey = async (key) => {
+    const stored = storedKeyOf(key);
+    const have = await terms.findOne({ k: stored });
+    if (have) return have._id;
+    await terms.insertOne(stored === key ? { _id: ++top, k: key } : { _id: ++top, k: stored, v: key });
+    return top;
+  };
+  const p = await idOfKey(`I${ODD_NOTE}`);
+  for (const [subject, key] of statements) {
+    const s = await idOfKey(`I${sp.at(subject)}`);
+    const o = await idOfKey(key);
+    await quads.insertOne({ _id: new Binary(store.packStatement(s, p, o)), s, p, o, nK: 1, nF: 0 });
+  }
+  await terms.updateOne({ _id: -1 }, { $set: { top } });
+}
+
+/**
+ * The bytes `answer-size.ts` meters for a SPARQL results JSON answer, counted from its bindings as the RDF/JS terms behind them hold
+ * them: a value's UTF-8 bytes; a literal's language and `rdf:langString`, or its datatype (`xsd:string` when the JSON names none).
+ */
+export function bindingBytes(body) {
+  let bytes = 0;
+  for (const b of body.results.bindings) {
+    for (const t of Object.values(b)) {
+      bytes += Buffer.byteLength(t.value, 'utf8');
+      if (t.type !== 'literal') continue;
+      bytes += t['xml:lang'] ? t['xml:lang'].length + LANG_STRING.length : (t.datatype ?? XSD_STRING).length;
+    }
+  }
+  return bytes;
+}
+
 /** The star snapshot of `space`, loaded under limits that admit it. */
 export async function snapshotOf(space) {
   const { SnapshotCache } = await import('../../server/dist/rdf/star/limits.js');

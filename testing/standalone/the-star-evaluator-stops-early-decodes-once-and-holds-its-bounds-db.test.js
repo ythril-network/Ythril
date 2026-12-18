@@ -18,13 +18,16 @@
  * 6. **The row bound** (S11a). Given the door's row bound and no ORDER BY, the walk stops once the answer holds bound + 1 rows, counted
  *    after DISTINCT (distinct rows, never raw ones) and after OFFSET (offset + bound + 1): enough for the door to refuse it, and only those
  *    rows decoded. At a bound that holds the answer it answers whole. Under ORDER BY it binds every candidate.
+ * 7. **Term ids** (S11b1). Asked for ids (`ids: true`, the door's ask), it reads no name: the answer's rows are term ids beside the
+ *    snapshot's own dictionary, an unbound cell below zero, and `stats.decoded` still counts the distinct terms the answer names.
  *
  * ## Seen red
  *
  * On e45dd64f6 (no evaluator), the space seeded and indexed: every case fails at the import of `server/dist/rdf/star/evaluate.js`
  * (ERR_MODULE_NOT_FOUND). Rules 5 and 6 on 6d0e96496: `the walk made 11.00 promises per extra candidate subject (12178 over 1097
  * subjects, 438 over 30), not under a quarter`; `the walk bound 160 of 160 subjects, not bound + 1`; `the walk stopped early (160 of 160
- * subjects)` (DISTINCT); the ORDER BY case passed before (it guards that the stop is never taken there).
+ * subjects)` (DISTINCT); the ORDER BY case passed before (it guards that the stop is never taken there). Rule 7 on 3f408cc27: `no read of
+ * names (1 batched reads)`.
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-evaluator-stops-early-decodes-once-and-holds-its-bounds-db.test.js
@@ -33,7 +36,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHook } from 'node:async_hooks';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { openStarSpace, snapshotOf, comunica, evaluated, evaluatorModule, sameAnswer, unsliced } from './_star-evaluator.mjs';
+import { openStarSpace, snapshotOf, comunica, evaluated, evaluatorModule, sameAnswer, unsliced, planOf, termText } from './_star-evaluator.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-eval-bounds';
@@ -163,6 +166,38 @@ describe('the star evaluator stops early, decodes once, and holds its deadline a
       assert.equal(held.rows.length, whole.rows.length, `bound ${bound}: every row of the answer (${held.rows.length} of ${whole.rows.length})`);
       sameAnswer(held, whole, `bound ${bound}`);
     }
+  });
+
+  it('answering with term ids (S11b1), it reads no name: the rows are ids beside the snapshot\'s dictionary, and decoded counts the terms named', async () => {
+    const text = `SELECT ?review ?d ?r1 WHERE { ?review <${iri.reviewDay}> ?d . OPTIONAL { ?review <${iri.rating1}> ?r1 } }`;
+    const { evaluateStar } = await evaluatorModule();
+    const plan = await planOf(text);
+    const run = (opts) => evaluateStar(plan, snap, { files: false, cap: 1_000_000, deadline: Date.now() + 60_000, ...opts });
+    const terms = await run({});
+    const { dictionary, decodes } = await countedDictionary();
+    const ids = await run({ dictionary, ids: true });
+    assert.equal(decodes.length, 0, `no read of names (${decodes.length} batched reads)`);
+    assert.ok(ids.ids, 'the answer carries its term ids');
+    assert.equal(ids.ids.dictionary, snap.dictionary, 'beside the snapshot\'s own dictionary');
+    const width = ids.variables.length;
+    assert.equal(ids.ids.rows, terms.rows.length, 'one id row per row of the answer');
+    assert.equal(ids.ids.cells.length, ids.ids.rows * width, 'one cell per variable of each row');
+    assert.equal(ids.rows.length, 0, 'no decoded row');
+    const named = new Set();
+    const decodedRows = [];
+    for (let r = 0; r < ids.ids.rows; r++) {
+      const row = [];
+      for (let c = 0; c < width; c++) {
+        const id = ids.ids.cells[r * width + c];
+        if (id >= 0) named.add(id);
+        row.push(termText(id >= 0 ? snap.dictionary.termOf(id) : undefined));
+      }
+      decodedRows.push(row);
+    }
+    assert.deepEqual(decodedRows, terms.rows.map(r => r.map(termText)), 'the ids name the terms of the decoded answer, row by row');
+    assert.ok(decodedRows.some(r => r[2] === '-'), 'an unbound cell is an id below zero');
+    assert.equal(ids.stats.decoded, named.size, `decoded counts the terms the answer names (${ids.stats.decoded} of ${named.size})`);
+    assert.equal(terms.stats.decoded, named.size, 'as the decoding answer counts them');
   });
 
   it('with DISTINCT the stop counts distinct answer rows, never raw rows; with OFFSET it is offset + bound + 1', async () => {

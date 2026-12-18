@@ -42,7 +42,8 @@
  *    Without ORDER BY, a LIMIT stops the walk after OFFSET plus LIMIT rows, and the door's row bound (`bound`) after OFFSET plus bound + 1
  *    answer rows (counted after DISTINCT): enough for the door to refuse the answer `sparql_too_many_results`, as the existing engine
  *    stops at bound + 1 rows, so an answer past both the row bound and the read cap is refused for its rows on both paths (S11a).
- * 6. **Answer.** Projection, DISTINCT, OFFSET and LIMIT; then the names of the returned rows' terms in one batched dictionary read.
+ * 6. **Answer.** Projection, DISTINCT, OFFSET and LIMIT; then the names of the returned rows' terms in one batched dictionary read, or,
+ *    asked with `ids` (the door, S11b1), the rows as term ids beside the snapshot's dictionary, no name read (`answer-bytes.ts`).
  *    DISTINCT compares a term's canonical id, so a plain string and its `xsd:string` form are one term, as Comunica has them.
  *
  * ## Bounds
@@ -66,6 +67,7 @@ import { literalValueOf, UNZONED_SPREAD_MS } from './literal-values.js';
 import { starExpressions, type StarExpressions } from './expressions.js';
 import { rankColumn, type RankColumn } from './rank.js';
 import type { StarDictionary } from './dictionary.js';
+import type { StarIds } from './answer-bytes.js';
 import { filterOf, anchoredRanges, variablesOf, idComparison, rebuilt, standsIn, type CFilter, type FilterScope, type Row, type TermSource } from './filters.js';
 import { keysOfTerm } from '../triple-index/read.js';
 import { indexReadCapRefusal, timeoutRefusal } from '../sparql-refusal.js';
@@ -120,6 +122,11 @@ export interface EvaluateOptions {
    * Absent: no bound.
    */
   bound?: number;
+  /**
+   * Answer a SELECT with term ids (S11b1, the door's ask): no name is read; the door meters and writes the rows from each id's stored key
+   * (`answer-bytes.ts`). Absent: the rows are decoded to RDF/JS terms.
+   */
+  ids?: boolean;
 }
 
 export interface StarStats {
@@ -148,6 +155,8 @@ export interface StarAnswer {
   variables: string[];
   /** Each row's terms in the order of `variables`; `undefined` is unbound. */
   rows: Array<Array<RDF.Term | undefined>>;
+  /** Asked with `ids`: the rows as term ids beside the snapshot's dictionary (`rows` is then empty); else `null`. */
+  ids: StarIds | null;
   /** An ASK's answer; `null` for a SELECT. */
   boolean: boolean | null;
   stats: StarStats;
@@ -728,18 +737,25 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
   const sliced = plan.form === 'ask' ? out : out.slice(plan.offset, plan.limit === null ? undefined : plan.offset + plan.limit);
   stats.read = bounds.read;
   stats.work = bounds.bound;
-  if (plan.form === 'ask') return { variables: [], rows: [], boolean: sliced.length > 0, stats };
+  if (plan.form === 'ask') return { variables: [], rows: [], ids: null, boolean: sliced.length > 0, stats };
   const ids = new Set<number>();
   for (const r of sliced) for (const s of projected) if (r[s]! >= 0) ids.add(r[s]!);
-  const names = ids.size > 0 ? await dictionary.termsOf([...ids]) : new Map<number, RDF.Term>();
   stats.decoded = ids.size;
+  if (opts.ids === true) {
+    // The door's ask (S11b1): the rows as term ids beside the snapshot's own dictionary, which the door meters and writes from; no name read.
+    const width = projected.length;
+    const cells = new Int32Array(sliced.length * width);
+    sliced.forEach((r, i) => { for (let c = 0; c < width; c++) cells[i * width + c] = r[projected[c]!]!; });
+    return { variables: plan.variables, rows: [], ids: { cells, rows: sliced.length, dictionary: snapshot.dictionary }, boolean: null, stats };
+  }
+  const names = ids.size > 0 ? await dictionary.termsOf([...ids]) : new Map<number, RDF.Term>();
   const termOf = (id: number): RDF.Term | undefined => {
     if (id < 0) return undefined;
     const t = names.get(id);
     if (t === undefined) throw new Error(`term ${id} of the answer is in no dictionary row: the snapshot and the dictionary disagree`);
     return t;
   };
-  return { variables: plan.variables, rows: sliced.map(r => projected.map(s => termOf(r[s]!))), boolean: null, stats };
+  return { variables: plan.variables, rows: sliced.map(r => projected.map(s => termOf(r[s]!))), ids: null, boolean: null, stats };
 }
 
 /** Sort `rows` in place by the plan's ORDER BY: by rank when a rank column is given, else by Comunica's comparator over decoded keys. */
