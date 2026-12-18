@@ -341,3 +341,38 @@ export async function landHeld(d, space, docs, during = async () => undefined) {
 
 /** The count of the `verdict` phase an answer names in its `Server-Timing` (0 when it names none): how many verdicts the query read. */
 export const verdictsRead = (r) => phasesOf(r).get('verdict')?.count ?? 0;
+
+/**
+ * Count the barrier commands of `space` and hold the ones that start while holding (S13h2): the aggregate over the state row that
+ * `triple-index/read.ts` reads the index verdict with (the one with a `$lookup` into the journal). A held command has read its answer and
+ * returns it only at `release()`, as a command that took long on a busy store does: the answer it hands over is the store as it stood when
+ * the command started. Commands that start after `release()` are counted and not held. `stop()` restores the driver (always call it in a
+ * `finally`; the patch is process-wide, the doors run in this process). What it prevents: a spec that "slows" the barrier by holding a
+ * lease or a write, which changes what the barrier reads, so the case under test never stands.
+ */
+export async function holdBarrier(space) {
+  const { Collection } = await import('mongodb');
+  const original = Collection.prototype.aggregate;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let holding = true;
+  let commands = 0;
+  let reach;
+  const reached = new Promise((resolve) => { reach = resolve; });
+  Collection.prototype.aggregate = function aggregate(pipeline, ...rest) {
+    const cursor = original.call(this, pipeline, ...rest);
+    const barrier = this.collectionName === `${space}_rdf_state` && Array.isArray(pipeline) && pipeline.some(stage => stage.$lookup?.as === 'journal');
+    if (!barrier) return cursor;
+    const toArray = cursor.toArray.bind(cursor);
+    cursor.toArray = async () => {
+      commands++;
+      const held = holding;
+      const rows = await toArray();
+      if (held) { reach(); await gate; }
+      return rows;
+    };
+    return cursor;
+  };
+  const stop = () => { Collection.prototype.aggregate = original; holding = false; release(); };
+  return { reached, commands: () => commands, release: () => { holding = false; release(); }, stop };
+}
