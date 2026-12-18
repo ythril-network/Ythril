@@ -820,9 +820,11 @@ describe('the data model bench counts a press that selected its box, however lat
       `a press that selected Assignment-10 ${MEASURED_SLOWEST_SHOWN_MS} ms later was counted a miss`);
   });
 
-  it('a press that shows no selection at all is still a miss', async () => {
+  it('a press that shows no selection at all is still a miss, and the miss names how long the bench waited for it', async () => {
     const page = pressedPage({ shownAfter: Number.POSITIVE_INFINITY, selected: [] });
-    assert.equal(await pageDriver(page).pressedOn('Assignment-10'), 'the canvas, with no box selected');
+    const on = await pageDriver(page).pressedOn('Assignment-10');
+    assert.match(on, /^the canvas, with no box selected/, `a press that selected nothing was not a miss: ${on}`);
+    assert.ok(on.includes(`within ${page.waits[0].timeout} ms`), `the miss does not name the wait it gave the hook: ${on}`);
   });
 
   it('the wait does not ask the page each frame, on a page whose frames are already busy', async () => {
