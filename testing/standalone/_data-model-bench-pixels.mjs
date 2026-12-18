@@ -256,6 +256,11 @@ export function cpuFrameRow(ms) {
  */
 export const OPEN_COVER_MAX = 0.25, NAME_MIN_PX = 7;
 
+/** The scene's zoom bound (look-defaults.ts ZOOM_MAX), repeated because the bench is plain JavaScript; the trigger test holds it to the scene's. */
+export const ZOOM_MAX = 2.5;
+/** A zoom within this of ZOOM_MAX is at the bound: a + that left it there changed nothing because nothing was left to change. */
+export const ZOOM_BOUND_EPS = 1e-3;
+
 /**
  * Whether a box is on screen: its front face (centre x, y and half sizes hw, hh, CSS px) reaches strictly into the scene; one whose edge only
  * touches the scene's edge is not. The scene's own rule (scene-geometry.ts `onScreen`), repeated because the bench is plain JavaScript; the
@@ -283,27 +288,33 @@ export function openingRowsOf(boxes, view) {
 
 /**
  * What the zoom walk does after a read: press `+` again ('go on'), stop because the smallest name is drawn NAME_MIN_PX high ('done'), or stop
- * because the last step left the camera's zoom as it was ('bound reached', the scene's ZOOM_MAX). `zoomChanged` is whether the last `+` changed the
- * hook's data-zoom (true at the first read, before any step). A name that is big enough wins over an unchanged zoom, and a name not measured (NaN)
- * is never big enough. The walk has no step count of its own: the bound is the only end it can reach without a 7 px name.
+ * because the last step left the camera's zoom at the scene's bound ('bound reached': `zoom`, the hook's data-zoom, within ZOOM_BOUND_EPS of
+ * ZOOM_MAX), or stop because it left the zoom as it was short of that bound ('unmeasured': the + never reached the scene, as when focus is in a
+ * field or the side panel, so nothing says what a zoomed view looks like). `zoomChanged` is whether the last `+` changed the hook's data-zoom (true
+ * at the first read, before any step). A name that is big enough wins over an unchanged zoom, and a name not measured (NaN) is never big enough.
+ * The walk has no step count of its own: the bound is the only end it can reach without a 7 px name.
  */
-export function zoomStepDecision(minName, zoomChanged) {
+export function zoomStepDecision(minName, zoomChanged, zoom) {
   if (minName >= NAME_MIN_PX) return 'done';
-  return zoomChanged ? 'go on' : 'bound reached';
+  if (zoomChanged) return 'go on';
+  return Math.abs(zoom - ZOOM_MAX) <= ZOOM_BOUND_EPS ? 'bound reached' : 'unmeasured';
 }
 
-/** The overlap row at the zoomed view: boxes were on screen and the worst overlap of two of them is at most OPEN_COVER_MAX (NaN fails). */
-export const zoomOverlapHolds = ({ worst, onScreen: shown }) => shown > 0 && worst <= OPEN_COVER_MAX;
+/**
+ * The overlap row at the zoomed view: boxes were on screen and the worst overlap of two of them is at most OPEN_COVER_MAX (NaN fails). A walk that
+ * ended `unmeasured` never reached a zoomed view, so the overlap read at the opening zoom is not this row's and it fails.
+ */
+export const zoomOverlapHolds = ({ outcome, worst, onScreen: shown }) => outcome !== 'unmeasured' && shown > 0 && worst <= OPEN_COVER_MAX;
 
 /**
- * The name row at the zoomed view: the walk ended `done` (a step decision of its own, never a walk that ran out at the bound) and the smallest name
- * on screen is at least NAME_MIN_PX. A walk that reached the bound fails it whatever the name read.
+ * The name row at the zoomed view: the walk ended `done` (a step decision of its own, never a walk that ran out at the bound or never moved) and
+ * the smallest name on screen is at least NAME_MIN_PX. A walk that reached the bound, or was unmeasured, fails it whatever the name read.
  */
 export const zoomNameHolds = ({ outcome, minName }) => outcome === 'done' && minName >= NAME_MIN_PX;
 
 /** The reported row's value: how the walk ended, in how many `+` steps, at which zoom, and the smallest name there. */
 export const zoomWalkNote = ({ outcome, steps, zoom, minName }) =>
-  `${outcome} after ${steps} step${steps === 1 ? '' : 's'} at zoom ${zoom}, smallest name ${Number.isFinite(minName) ? `${minName.toFixed(2)} px` : 'not measured'}${outcome === 'done' ? '' : `, no ${NAME_MIN_PX} px name reached`}`;
+  `${outcome} after ${steps} step${steps === 1 ? '' : 's'} at zoom ${zoom}, smallest name ${Number.isFinite(minName) ? `${minName.toFixed(2)} px` : 'not measured'}${outcome === 'done' ? '' : `, no ${NAME_MIN_PX} px name reached`}${outcome === 'unmeasured' ? `: the zoom stopped under the bound ${ZOOM_MAX}, the + did not reach the scene` : ''}`;
 
 /**
  * The help fold row (V11): the canvas follows the scene's height (CSS px within 1), its drawing buffer follows the canvas at the page's ratio,
