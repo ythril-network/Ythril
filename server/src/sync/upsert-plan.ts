@@ -208,8 +208,6 @@ export interface HeldTombstone {
   issuedHere?: boolean;
   /** When the issuer decided: what a fork admitted past this tombstone is marked with. */
   deletedAt?: string;
-  /** The position it stands at (S13h fix 13: what a write that takes the record says it replaced, `util/version-stamp.ts`); absent on a row that holds none. */
-  pos?: number;
 }
 
 /** What the planner needs to know of a stored copy. */

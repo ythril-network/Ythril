@@ -79,7 +79,7 @@ describe('an apply never marks a swapped index ready, and the index is catching-
     const { followTripleIndexNow } = await import('../../server/dist/rdf/triple-index/follow.js');
     await followUntilReady(sp.d, S);
     const docs = Array.from({ length: 600 }, (_, i) => factDoc(`s15fix-chunk-${i}`, `S15 fix chunk ${i}`));
-    await inOwnRequest(() => stream.withLandingStamp(S, docs.map(d => stream.localRow(1, d._id, null)), async (patches) => {
+    await inOwnRequest(() => stream.withLandingStamp(S, docs.map(() => stream.localRow(1)), async (patches) => {
       await rawCollection(sp.d, sp.d.spaceCollection(S, 'facts')).insertMany(docs.map((d, i) => ({ ...d, ...patches[i] })));
     }, 'q961.s15fix'));
     // Hold the follower's second take of its lease: it is taken between the chunks, after the first chunk's transaction committed.
@@ -119,7 +119,7 @@ describe('an apply never marks a swapped index ready, and the index is catching-
     await followUntilReady(sp.d, S);
     const before = await stateRow();
     const docs = Array.from({ length: 600 }, (_, i) => factDoc(`s15fix-cut-${i}`, `S15 fix cut ${i}`));
-    await inOwnRequest(() => stream.withLandingStamp(S, docs.map(d => stream.localRow(1, d._id, null)), async (patches) => {
+    await inOwnRequest(() => stream.withLandingStamp(S, docs.map(() => stream.localRow(1)), async (patches) => {
       await rawCollection(sp.d, sp.d.spaceCollection(S, 'facts')).insertMany(docs.map((d, i) => ({ ...d, ...patches[i] })));
     }, 'q961.s15fix'));
     const held = () => sp.d.col(`${S}_rdf_records`).countDocuments({ _id: { $regex: '^fact:s15fix-cut-' } });

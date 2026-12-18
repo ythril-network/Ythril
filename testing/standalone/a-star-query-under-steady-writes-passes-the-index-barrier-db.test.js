@@ -1,7 +1,7 @@
 /**
  * A star query under steady writes passes the index barrier when every row above the applied position belongs to a write of this process
  * that is not yet acknowledged, or that this process applied at a counter at most the query's W, and never sees one write in part; a query
- * that falls back reads the verdict once (Q-961, slice S13h1; design s13h sections 1, 2 and 7; `server/src/rdf/triple-index/in-flight.ts`).
+ * that falls back reads the verdict once (Q-961, slice S13h1; design s13h sections 1, 2 and 7; the barrier is now the change-stream follower, `server/src/rdf/triple-index/follow.ts`, `read.ts`).
  *
  * ## The rules
  *
@@ -275,7 +275,7 @@ describe('a star query under steady writes passes the index barrier, and a write
   it('(7) a fallback\'s Server-Timing names the verdict once (n=1)', async () => {
     // An index whose applied time stands before everything this process's stream holds (a restart's state), and a lease another process holds: no follower of this
     // process can bring it up, so the query falls back (S15: `appliedPos` no longer decides the barrier, the applied time does).
-    const { timestampOf } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+    const { timestampOf } = await import('../../server/dist/rdf/triple-index/cluster-time.js');
     const was = await bendState(sp.d, S, { appliedTs: timestampOf(1n << 32n) });
     await holdLease(sp.d, S);
     try {
@@ -553,12 +553,12 @@ describe('a star query under steady writes passes the index barrier, and a write
   it('(9) a bulk write is seen whole or not at all: none while it is held, none or all once its follower applied part of it', async () => {
     const N = 20;
     // Case (11) left a ledger dropped (a restart) over an index whose records stand at many positions: a write stamped before any read has seen the
-    // follower above them is blocked until it passes it (S13h fix 12, `in-flight.ts` `bootHigh`), so the follower catches up and a read says so first.
+    // follower above them is blocked until it passes it, so the follower catches up and a read says so first.
     await followUntilReady(sp.d, S);
     await current();
     // (9a) N records committed, the write held before it answers: a write not yet acknowledged may be missing, and is then seen whole or not at
-    // all. The follower may apply all of it before the read (a write that settles runs it), and the ledger passes a write whose positions are all
-    // held (`in-flight.ts`, "Any other write"), so the star path answers none or all of it, never part.
+    // all. The follower may apply all of it before the read, and the barrier reads the records for a write whose commits it has not applied whole
+    // (`read.ts`), so the star path answers none or all of it, never part.
     const held = gate();
     let landed;
     const inserted = new Promise((resolve) => { landed = resolve; });
@@ -584,7 +584,7 @@ describe('a star query under steady writes passes the index barrier, and a write
     const docs = tagged('nine-b', N);
     const entities = sp.d.col(sp.d.spaceCollection(S, 'entities'));
     let paused = null;
-    const y = inOwnRequest(() => stream.withLandingStamp(S, docs.map(([, doc]) => stream.localRow(1, doc._id, null)), async (patches) => {
+    const y = inOwnRequest(() => stream.withLandingStamp(S, docs.map(() => stream.localRow(1)), async (patches) => {
       const rows = docs.map(([, doc], i) => ({ ...doc, ...patches[i] }));
       await entities.insertMany(rows.slice(0, N / 2));
       await followTripleIndexNow(S);

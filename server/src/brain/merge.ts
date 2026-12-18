@@ -1088,7 +1088,7 @@ async function relinkAndAbsorb(
   if (owed.properties && !('properties' in unset)) set['properties'] = owed.properties;
   // The converted quantities (Q-992) of the merged survivor, from the pair the merge was judged with, in the same write.
   foldConvertedOp(convertedOpOfUpdate(write, 'entity', survivor, set, unset, ERA_OF_PAIR), set, unset);
-  const seq = await withLandingStamp(spaceId, [localRow(survivorVersion!.version, survivorVersion!.id)], async ([patch]) => {
+  const seq = await withLandingStamp(spaceId, [localRow(survivorVersion!.version)], async ([patch]) => {
     await entityColl.updateOne(asFilter<EntityDoc>({ _id: survivor._id }), asUpdate<EntityDoc>({ $set: { ...set, ...patch! }, ...(Object.keys(unset).length > 0 ? { $unset: unset } : {}) }), { session });
     return patch!.seq;
   }, 'entity.merge.survivor');

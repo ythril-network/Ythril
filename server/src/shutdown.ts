@@ -221,7 +221,7 @@ export async function runShutdown(opts: ShutdownOptions): Promise<void> {
   ]);
   // A triple index rebuild in flight (the upkeep's, or one an admin started) stops at its next page, as `beginShutdown` ended its fill, and is
   // awaited here, bounded: none runs on into `closeMongo`. The upkeep job was stopped above, so no tick starts another. A swap the close
-  // cuts is left `stale`, which the upkeep rebuilds after the next start (review finding F2).
+  // cuts is left `stale`, which the upkeep rebuilds after the next start.
   const { awaitTripleIndexRebuilds } = await import('./rdf/triple-index/rebuild.js');
   if (!(await awaitTripleIndexRebuilds(REBUILD_WAIT_MS))) {
     log.warn(`Shutdown: a triple index rebuild still ran after ${REBUILD_WAIT_MS}ms — ended by the database closing; its index is rebuilt after the next start`);

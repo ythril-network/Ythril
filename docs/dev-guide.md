@@ -8,8 +8,8 @@ Audience: someone changing their own copy of Ythril. The licence allows that; it
 
 | Tool | Version |
 |------|---------|
-| Node.js | 24+ |
-| npm | 10+ (ships with Node 24) |
+| Node.js | 26+ |
+| npm | 10+ (ships with Node 26) |
 | Docker | 24+ with Compose v2 |
 | Git | 2.40+ |
 
@@ -77,7 +77,11 @@ The Dockerfile is a three-stage build:
 
 1. **client-builder** — installs client deps, runs `ng build --configuration production`
 2. **builder** — installs server deps (incl. native bcrypt), compiles TypeScript
-3. **production** — `node:24-slim`, copies compiled server + client SPA + embedding model, runs as non-root `node` user on port 3200
+3. **production** — `node:26-slim`, copies compiled server + client SPA + embedding model, runs as non-root `node` user on port 3200
+
+## Write doors open a write request
+
+Every door that writes to a record collection opens a write request around what it answers: `withWriteRequest` (`server/src/rdf/triple-index/write-request.ts`). A REST route and an MCP tool call get one from the transport; a door that is neither (a sync cycle's pulled page, an import's page, a drained stray page, a background job's bulk write) opens one itself, `own: true` where it is answered on its own, and work it starts without waiting for runs detached from it (`util/write-request-scope.ts`). The triple index shows a write request whole or not at all, and cannot while a write has no request. The `-db` specs run with `YTHRIL_WRITE_REQUEST_STRICT=1`, which refuses a write to a record collection of a space with RDF on made outside a request and names the door, so a door that forgot is found by the spec that drives it.
 
 ## Background work
 

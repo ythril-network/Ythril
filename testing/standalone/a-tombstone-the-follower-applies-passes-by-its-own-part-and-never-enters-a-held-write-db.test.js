@@ -1,7 +1,7 @@
 /**
  * A tombstone the follower applies is tied to the ledger by its own part, and the re-read of a record a tombstone names never enters a write
  * of this process at the tombstone's position (Q-961, S13h fix 5; fifth review, suspicions 2 and 3;
- * `server/src/rdf/triple-index/follow.ts` `currentForms`, `server/src/rdf/triple-index/in-flight.ts`).
+ * `server/src/rdf/triple-index/follow.ts`; the in-flight ledger it was written for is gone since S15).
  *
  * ## The rule (ticket Q-961)
  *

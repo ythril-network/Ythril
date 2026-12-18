@@ -32,7 +32,7 @@ spec:
       # Pod-level hardening applied to every container. seccompProfile confines
       # syscalls to the runtime default set; fsGroup makes the mounted volumes
       # group-owned by gid 1000 so the non-root `node` user (uid/gid 1000, from
-      # the node:24-slim base) can write to them.
+      # the node:26-slim base) can write to them.
       securityContext:
         seccompProfile:
           type: RuntimeDefault

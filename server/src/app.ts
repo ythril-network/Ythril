@@ -291,7 +291,7 @@ export function createApp() {
   // the /api/admin/ prefix (so admins can still toggle maintenance off).
   app.use(maintenanceMiddleware);
 
-  // Every REST request that may write is one write request of the triple index (S15 fix round 3: its stamps and writes are seen whole by an index answer).
+  // Every REST request that may write is one write request of the triple index (its stamps and writes are seen whole by an index answer).
   app.use(writeRequestMiddleware);
 
   /**

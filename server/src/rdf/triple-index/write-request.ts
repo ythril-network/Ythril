@@ -1,5 +1,5 @@
 /**
- * The write request: the unit the triple index sees whole (Q-961 S15 fix round 3, the second barrier review's F1 and F2; the owner's rule on Q-961: a write
+ * The write request: the unit the triple index sees whole (Q-961 S15; the owner's rule on Q-961: a write
  * committed and not yet acknowledged may be missing from an index answer, and is then seen whole or not at all).
  *
  * ## The question it answers
@@ -23,15 +23,15 @@
  *
  * - **A request seen in part between its stamps or paths.** One marker spans the request, whatever it writes.
  * - **A request that ends while its handler goes on.** A request is its handler's, not its connection's: it ends when the handler answers (`res.end`), and a
- *   client that left (`close`) ends nothing the handler still writes (R1). A GET is a request too, so a route that writes on a GET is held whole.
+ *   client that left (`close`) ends nothing the handler still writes. A GET is a request too, so a route that writes on a GET is held whole.
  * - **A write path that skips the marker.** The join is at the stamp and at the database door, not at each caller; strict mode refuses the write that
  *   reached neither with a request open.
  * - **A request whose marker could not be written going on unmarked.** The write is refused (`open-writes.ts`).
  * - **A marker ended under a write that may still land.** An error that says its write may still land (`mayStillLand`, a write the server could not be
  *   made to end) leaves the request's markers open (the request's own error, or the database door and the stamp, which see the write fail: {@link
- *   leaveRequestOpen}); they are abandoned once old (R3).
+ *   leaveRequestOpen}); they are abandoned once old.
  * - **Detached work taken for part of the request.** Work a request starts and does not wait for runs outside it (`util/write-request-scope.ts`, `startInBackground`),
- *   and writes in a request of its own (R4).
+ *   and writes in a request of its own.
  */
 import type { NextFunction, Request, Response } from 'express';
 import { currentWriteRequest, runInWriteRequest, type WriteRequestState } from '../../util/write-request-scope.js';
@@ -40,8 +40,9 @@ import { abandonMarker, endMarker, mayStillLand, openMarker, rdfOn, type OpenMar
 const newRequest = (): WriteRequestState => ({ live: true, leaveOpen: false, markers: new Map(), ready: new Set() });
 
 /** Whether a write to a record collection outside a write request is refused (the -db specs and the checker runs set it; the server does not). */
-export function strictWriteRequests(): boolean {
-  return process.env['YTHRIL_WRITE_REQUEST_STRICT'] === '1';
+function strictWriteRequests(): boolean {
+  const on = process.env['YTHRIL_WRITE_REQUEST_STRICT'];
+  return on === '1' || on === 'true';
 }
 
 /** Whether the caller runs inside a live write request. */
@@ -94,7 +95,7 @@ export async function withWriteRequest<T>(run: () => Promise<T>, opts: { own?: b
 /**
  * The Express door of every REST request (a GET too: a route that writes on a GET is a request like any other): the rest of the chain runs inside a request that
  * ends when the handler answers. A client that closes its connection does not end it: the handler goes on, and its next write is still part of the request
- * (R1). No marker is written until a write needs one.
+ * No marker is written until a write needs one.
  */
 export function writeRequestMiddleware(_req: Request, res: Response, next: NextFunction): void {
   const request = newRequest();

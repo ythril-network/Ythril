@@ -48,7 +48,7 @@
     "@types/compression": "^1.8.1",
     "@types/express": "^5",
     "@types/jsdom": "^21",
-    "@types/node": "^22",
+    "@types/node": "^26",
     "@types/turndown": "^5",
     "tsx": "^4",
     "typescript": "^5"

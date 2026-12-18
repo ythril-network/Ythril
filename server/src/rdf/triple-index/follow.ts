@@ -23,7 +23,7 @@
  *    with the space's resolved meta and hands its key to the apply, which marks one `stale` that changed form since the run began.
  *  - **A transaction whole.** `S` is one tick below the stream's position, never the last event read, so every event of a commit time in the batch is in
  *    it (`commit-feed.ts`); the forms are read at `S` itself, so a commit after `S` is in none of them.
- *  - **A write of several commits whole (S15 fix round, F9).** A write outside a transaction commits once per row, so `S` inside it leaves the index holding it
+ *  - **A write of several commits whole.** A write outside a transaction commits once per row, so `S` inside it leaves the index holding it
  *    in part. A write of two or more rows writes an open-write marker for its span (`open-writes.ts`), and `S` is cut back to a time no marker is open at;
  *    the run for the write's commits runs when its marker is removed (the stream wakes the follower).
  *  - **An apply in chunks, held.** A chunk but the last leaves the index `catching-up` and `appliedTs` where it was; a swap between the run's read and any
@@ -61,7 +61,8 @@ import {
 import { clearableJournalRows, journalAsksForRebuild, journalRecordWrites } from './journal.js';
 import { sweepMarkers, timeWithNoWriteOpen, untilWritesEnded } from './open-writes.js';
 import { catchUpTripleIndexWith } from './read.js';
-import { clusterTimeNow, commitStream, commitStreamHooks, forgetCommitFeedOf, replayChanges, timeOf, timestampOf, type CommitStream } from './commit-stream.js';
+import { clusterTimeNow, commitStream, commitStreamHooks, forgetCommitFeedOf, replayChanges, type CommitStream } from './commit-stream.js';
+import { timeOf, timestampOf } from './cluster-time.js';
 
 /** The most records one apply transaction writes; a batch of more is applied in chunks held to the same commit range. */
 export const BATCH_RECORDS = 500;
@@ -149,10 +150,20 @@ function indexReplacedUnderIt(spaceId: string): void {
     () => log.warn(`Triple index of space '${peerText(spaceId)}': a replaced record collection could not mark the index stale: ${peerText(String(err))}`))));
 }
 
+/**
+ * End a run that applies nothing: the index is to be rebuilt (`staleOf`: marked stale first, when it names a build), the markers its writes left are cleared, and
+ * the events the feed holds of the space are dropped, since a rebuild replays what came after its own start from the store's history.
+ */
+async function endWithoutApplying(spaceId: string, stream: CommitStream, staleOf?: string): Promise<void> {
+  if (staleOf !== undefined) await markTripleIndexStale(spaceId, staleOf);
+  await sweepMarkers(spaceId, null, clusterTimeNow);
+  stream.feed.forgetUpTo(spaceId, stream.certified);
+}
+
 /** One run: see the module docblock. */
 async function followOnce(spaceId: string, settledCap: () => Promise<number>, goal: RunGoal): Promise<void> {
   // A space with no RDF form has no index to follow: its events are no work and are not kept (a later index starts at its own build time). A marker its
-  // writes left is cleared all the same, in every state the index is in (S15 fix round 3, F5).
+  // writes left is cleared all the same, in every state the index is in: a marker that nothing sweeps would leak.
   if (formMetaOf(spaceId) === null) { await sweepMarkers(spaceId, null, clusterTimeNow); forgetCommitFeedOf(spaceId); return; }
   const first = await readTripleIndexState(spaceId);
   if (typeof first?.buildId !== 'string' || first.status === 'stale' || first.appliedTs === undefined) await sweepMarkers(spaceId, null, clusterTimeNow);
@@ -166,12 +177,12 @@ async function followOnce(spaceId: string, settledCap: () => Promise<number>, go
   if (!(await takeTripleIndexLease(spaceId, OWNER, LEASE_MS))) return;
   try {
     const state = await readTripleIndexState(spaceId);
-    if (state === null || typeof state.buildId !== 'string' || state.status === 'stale') { await sweepMarkers(spaceId, null, clusterTimeNow); stream.feed.forgetUpTo(spaceId, stream.certified); return; }
-    if (state.appliedTs === undefined) { await markTripleIndexStale(spaceId, state.buildId); await sweepMarkers(spaceId, null, clusterTimeNow); stream.feed.forgetUpTo(spaceId, stream.certified); return; }
-    // R3 on every run, not only on one that applies a commit: an index of another form than the space's now is marked stale (the apply says so for a batch of
+    if (state === null || typeof state.buildId !== 'string' || state.status === 'stale') { await endWithoutApplying(spaceId, stream); return; }
+    if (state.appliedTs === undefined) { await endWithoutApplying(spaceId, stream, state.buildId); return; }
+    // On every run, not only on one that applies a commit: an index of another form than the space's now is marked stale (the apply says so for a batch of
     // changes; a form change with no commit after it reached no apply, and the index stayed `ready` under a key no reader takes).
     const form = formMetaOf(spaceId);
-    if (form !== null && state.formKey !== formKeyOf(form)) { await markTripleIndexStale(spaceId, state.buildId); await sweepMarkers(spaceId, null, clusterTimeNow); stream.feed.forgetUpTo(spaceId, stream.certified); return; }
+    if (form !== null && state.formKey !== formKeyOf(form)) { await endWithoutApplying(spaceId, stream, state.buildId); return; }
     // The cap first, then the time: every position below the cap committed before the time is read.
     const cap = goal === 'now' ? await settledCap() : null;
     const target = goal === 'now' ? await clusterTimeNow() : null;
@@ -219,9 +230,9 @@ async function followCommits(spaceId: string, stream: CommitStream, target: bigi
     }
     // A run for a time read now (a query's catch-up) that an open write cuts below that time waits ONCE for the writes in flight at that time, which take
     // milliseconds, and reaches a time after they ended: the query is then answered by the index, not sent to the records for those writes' sake. The wait polls
-    // with a backoff and renews the lease, and a write that begins meanwhile is not waited for: what stands below it is applied (S15 fix round 3, F4: a wait per
-    // write, up to twenty, polled every 5 ms with the lease held and not renewed). A run for what the stream has read (`wanted` null) does not wait: the end of
-    // the write wakes it.
+    // with a backoff and renews the lease, and a write that begins meanwhile is not waited for: what stands below it is applied (a wait per write, polled every
+    // 5 ms with the lease held and not renewed, held a query for as many waits as there were writes). A run for what the stream has read (`wanted` null) does not
+    // wait: the end of the write wakes it.
     if (wanted !== null && upTo < wanted && cutBy.length > 0 && !waited) {
       waited = true;
       const renew = (): Promise<boolean> => takeTripleIndexLease(spaceId, OWNER, LEASE_MS);
@@ -279,7 +290,7 @@ async function followCommits(spaceId: string, stream: CommitStream, target: bigi
 
 /**
  * A run for "now" that finds the index holding everything up to `covered`, at or after the time it read after `cap`, and nothing to apply: the stream's own wake
- * applied the writes first, and `appliedPos` stood where an earlier run left it, so the drift verify read an idle space as behind for ever (R6). Every position
+ * applied the writes first, and `appliedPos` stood where an earlier run left it, so the drift verify read an idle space as behind for ever. Every position
  * below `cap` committed before `target`, which the index holds, so `appliedPos` moves to one below it, with no change and no commit range.
  */
 async function markPositionReached(spaceId: string, state: { status: string; appliedPos: number; buildId?: string | undefined }, target: bigint | null, cap: number | null, covered: bigint): Promise<void> {
@@ -319,7 +330,7 @@ async function applyInChunks(spaceId: string, meta: SpaceMeta, buildId: string |
  * The journal's part of a run (`journal.ts`): a row `*` marks the index stale; otherwise the rows that may be cleared (done, or abandoned) are deleted,
  * each batch in one transaction. A row read as not done stays for a later run, so a write still in flight is never passed. The change stream shows the
  * same writes to the follower, which applies them at their commit time (`followCommits`), so this part writes no form: a form read now, newer than the applied
- * time, left the index holding a later commit in part (one record of a transaction, not the other; S15 fix round, review "unproven" item 3). It only clears
+ * time, left the index holding a later commit in part (one record of a transaction, not the other). It only clears
  * the rows the barrier still reads (round 2 of the design removes it): a write whose event is not yet applied is found by the barrier in the feed.
  */
 async function followJournal(spaceId: string): Promise<void> {

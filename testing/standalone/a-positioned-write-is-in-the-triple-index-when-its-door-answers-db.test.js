@@ -135,7 +135,7 @@ describe('a positioned write is in the triple index when its door answers', { sk
     const before = await quadRow(d, K, shared[0]);
     assert.equal(before?.nK, 5, `five records state the agent's type: ${JSON.stringify(before)}`);
     // The follower re-applies every record that changed after `appliedTs`: move it back to before the records, and land a record that changes nothing the form reads.
-    const { timestampOf } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+    const { timestampOf } = await import('../../server/dist/rdf/triple-index/cluster-time.js');
     await d.col(`${K}_rdf_state`).updateOne({ _id: 'state' }, { $set: { appliedPos: 0, appliedTs: timestampOf(beforeKinds) } });
     await landed(K, 'entities', { ...(await col(K, 'entities').findOne({ _id: 'e2' })) });
     await followUntilReady(d, K);

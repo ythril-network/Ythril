@@ -247,7 +247,8 @@ async function spoolBody(req: Request, file: string, encoding: string, max: numb
   stages.push(ceilingOf(max));
   if (secret) stages.push(createChunkedEncryptor(deriveKey(secret)));
   try {
-    await pipeline([...stages, fs.createWriteStream(file, { mode: 0o600, flags: 'wx' })] as unknown as NodeJS.ReadWriteStream[]);
+    // The types of Node 26 take the array form as a tuple: a source, any transforms, a sink.
+    await pipeline([...stages, fs.createWriteStream(file, { mode: 0o600, flags: 'wx' })] as unknown as [NodeJS.ReadableStream, ...NodeJS.ReadWriteStream[], NodeJS.WritableStream]);
   } finally {
     req.off('close', gone);
   }

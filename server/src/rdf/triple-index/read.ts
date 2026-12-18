@@ -10,26 +10,22 @@
  * ## When a member is read from its index (contract row 1)
  *
  * All of: the index has a state row and a build id (a rebuild wrote it: the follower reads by position and never reads a record without a
- * `pos`, so an index no rebuild wrote may miss records and is never read, finding G1), its `status` is `ready`, its `formKey` is the key of the member's form now, and the barrier holds: no
- * visible record or tombstone of the space stands above `appliedPos` (R1: a write that committed above a held floor counts, so a query never
- * sees an acknowledged write's old statements) and no journal row is outstanding (every row, done or not; read with the barrier by {@link barrierRead}).
- * When only the barrier fails and the lag is at most {@link CATCH_UP_MAX_LAG} records, the follower runs once, within
- * {@link CATCH_UP_SHARE} of the time the query has left, and the barrier is asked again. Otherwise the member is read from its records and
- * a follower run is started that the query does not wait for.
+ * `pos`, so an index no rebuild wrote may miss records and is never read), its `status` is `ready`, its `formKey` is the key of the member's form now, no
+ * journal row is outstanding (every row, done or not; read with the barrier by {@link barrierRead}), and the barrier holds: the index holds every write
+ * acknowledged before the query. A write that is acknowledged and not yet in the index is read from the records instead, so a query never shows an
+ * acknowledged write's old statements.
+ *
+ * The barrier is the store's own commit order. The query's one command reads a read time (`readAt`: its session's operation time, at or after the commit of every write
+ * acknowledged before it). The index holds the records as of that time when this process's change stream has read past it and the stream's feed holds no event of
+ * the space between the index's applied time (`appliedTs`) and it (`CommitFeed.quietBetween`), or the applied time is at or after it. What the index holds is whole
+ * per write request: the follower ends no apply inside one (`open-writes.ts`). When only the barrier fails and the lag is small, the follower runs once, within
+ * {@link CATCH_UP_SHARE} of the time the query has left, and the barrier is judged again against the same read time (every write acknowledged before the query is at
+ * or before it). Otherwise the member is read from its records and a follower run is started that the query does not wait for.
  *
  * ## One command for a ready member (bundle-378, Q-976 S2, contract row 2)
  *
- * The verdict reads the state row and the barrier in ONE command ({@link barrierRead}): an aggregate of the state row that looks up, in the
- * same command, the highest `pos` of each record collection and of the tombstones (a descending read of the `(pos, _id)` index, one row
- * each) and whether the journal holds a row. A member is ready when each highest `pos` is at or below `appliedPos` and the journal is
- * empty; only a member that is not ready pays more (the exact lag count, for the catch-up decision).
- *
- * The state row alone cannot keep the barrier, so the second half of the read stays, inside the same command. Nothing in the state row
- * moves when a record is written: the follower moves it after the write, and a write is acknowledged even when its follower did not run
- * (another process holds the lease, the store failed under the follower) and before an unpositioned write's journal row is cleared. Only
- * the records and the journal show such a write. The highest position answers exactly what the old count asked (a row above `appliedPos`
- * exists if and only if the highest one is above it), so a write acknowledged before the query started is either applied (its position
- * is at or below `appliedPos`) or seen (above it, or its journal row is there). The state row's write counter (`writes`, `store.ts`) is
+ * The verdict reads the state row, whether the journal holds a row and the read time in ONE command ({@link barrierRead}): an aggregate of the state row that looks
+ * up one journal row in the same command, in an explicit session. Only a member that is not ready pays more. The state row's write counter (`writes`, `store.ts`) is
  * not part of the barrier: it says when the index changed, never when the records did; it keys the planner's counts ({@link IndexRead.estimate}).
  *
  * ## One command per space in flight (Q-961 S13h2)
@@ -71,7 +67,8 @@ import { ANY_LABEL, isBound, type PatternSlot, type PatternTerm } from '../quad-
 import { IDS_PER_FIND, MAX_TERM_ID, idsOfStoredKeys, storedKeyOf, type TermRow } from './terms.js';
 import { formKeyOf, packStatement, readTripleIndexState, type TripleIndexState } from './store.js';
 import { rdfIndexCatchUpWaitsTotal } from '../../metrics/star-metrics.js';
-import { commitStream, timeOf } from './commit-stream.js';
+import { commitStream } from './commit-stream.js';
+import { timeOf } from './cluster-time.js';
 import { hasOutstandingJournalRows } from './journal.js';
 
 /** How long a verdict waits for this process's change stream to read past the barrier's read time (an idle store is ticked after 20 ms). */
@@ -103,11 +100,7 @@ export const CACHE_TERMS_MAX = 200_000;
 const FILTER_TESTS_PER_CHECK = 10_000;
 
 /** Why a member is read from its records, or that it is read from its index (with the build and the write counter it was ready at). */
-/**
- * `inFlight`: set by the in-flight ledger before S15 (a verdict for one query only); no verdict sets it since the change-stream follower: every
- * verdict names a stored state of the index.
- */
-export type IndexVerdict = { read: 'index'; buildId: string; writes: number; inFlight?: true } | { read: 'records'; why: 'absent' | 'unbuilt' | 'stale' | 'other-form' | 'catching-up' | 'lagging' | 'journal' };
+export type IndexVerdict = { read: 'index'; buildId: string; writes: number } | { read: 'records'; why: 'absent' | 'unbuilt' | 'stale' | 'other-form' | 'catching-up' | 'lagging' | 'journal' };
 
 /** The build and the write counter a member was read at: what a kept planning count is keyed by ({@link IndexRead.estimate}). */
 export interface IndexStamp { buildId: string; writes: number }

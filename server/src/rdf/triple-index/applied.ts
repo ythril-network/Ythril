@@ -24,6 +24,7 @@
  */
 import type { TermRow } from './terms.js';
 import { log, peerText } from '../../util/log.js';
+import { createListenerRegistry } from '../../util/listener-registry.js';
 
 /** A quad row as the apply left it: its counts after the commit, or `deleted` (counts 0) when it reached zero and was removed. */
 export interface AppliedQuad { s: number; p: number; o: number; nK: number; nF: number; deleted: boolean }
@@ -39,25 +40,15 @@ export interface TripleIndexApplied {
   terms: readonly TermRow[];
 }
 
-type Listener = (event: TripleIndexApplied) => void;
-const listeners = new Set<Listener>();
+const listeners = createListenerRegistry<TripleIndexApplied>((err, event) => {
+  log.warn(`Triple index of space '${peerText(event.spaceId)}': a listener of the apply at write ${event.writes} failed; the write stands: ${peerText(String(err))}`);
+});
 
 /** Call `fn` with every committed apply of this process; answers the function that stops it. */
-export function onTripleIndexApplied(fn: Listener): () => void {
-  listeners.add(fn);
-  return () => { listeners.delete(fn); };
-}
+export const onTripleIndexApplied = listeners.on;
 
 /** Whether anything listens: the store reads the final rows only then, so the write path costs nothing extra while nothing does. */
-export function tripleIndexApplyHeard(): boolean {
-  return listeners.size > 0;
-}
+export const tripleIndexApplyHeard = listeners.heard;
 
 /** Announce a committed apply. Only `store.ts` calls it, after the transaction returned. */
-export function tripleIndexApplied(event: TripleIndexApplied): void {
-  for (const fn of listeners) {
-    try { fn(event); } catch (err) {
-      log.warn(`Triple index of space '${peerText(event.spaceId)}': a listener of the apply at write ${event.writes} failed; the write stands: ${peerText(String(err))}`);
-    }
-  }
-}
+export const tripleIndexApplied = listeners.announce;

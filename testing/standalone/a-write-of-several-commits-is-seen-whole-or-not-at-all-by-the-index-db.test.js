@@ -101,7 +101,7 @@ describe('a write of several commits is seen whole or not at all by the index', 
     const entityIn = gate();
     const X = 'f9-held-x';
     const Y = 'f9-held-y';
-    const write = inOwnRequest(() => stream.withLandingStamp(S, [stream.localRow(1, X, null), stream.localRow(1, Y, null)], async (patches) => {
+    const write = inOwnRequest(() => stream.withLandingStamp(S, [stream.localRow(1), stream.localRow(1)], async (patches) => {
       await rawCollection(sp.d, sp.d.spaceCollection(S, 'entities')).insertOne({ ...entityDoc(S, X, 'F9 held X', 'product', { productPropertyTextual1: 'f9-held' }), ...patches[0] });
       entityIn.open();
       await hold.shut;
@@ -139,7 +139,7 @@ describe('a write of several commits is seen whole or not at all by the index', 
   const manyCommands = (prefix, run) => async () => {
     const stream = await import('../../server/dist/sync/record-position-stream.js');
     const docs = Array.from({ length: N }, (_, i) => factDoc(`${prefix}${i}`, `F9 ${prefix}${i}`));
-    return inOwnRequest(() => stream.withLandingStamp(S, docs.map(d => stream.localRow(1, d._id, null)), async (patches) => {
+    return inOwnRequest(() => stream.withLandingStamp(S, docs.map(() => stream.localRow(1)), async (patches) => {
       for (let at = 0; at < N; at += PER_COMMAND) {
         if (at > 0) await elapse(PAUSE_MS, 'simulated latency: the write\'s commands are this far apart');
         await run(docs.slice(at, at + PER_COMMAND).map((d, i) => ({ ...d, ...patches[at + i] })));

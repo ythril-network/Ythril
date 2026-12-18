@@ -129,7 +129,7 @@ export class CommitFeed {
     const s = this.spaces.get(spaceId);
     if (s === undefined) return;
     // The entry stays, and what it knows stays: a second `forget` on an empty list (the row wake, then the marker-end wake) must not start the space over from the
-    // feed's first time, which left `changedBetween` answering [] over events a first `forget` dropped (S15 fix round 3, review F3).
+    // feed's first time, which left `changedBetween` answering [] over events a first `forget` dropped.
     const last = s.times[s.times.length - 1];
     s.times = [];
     s.keys = [];

@@ -65,7 +65,8 @@ import { followTripleIndexNow, formMetaOf, projectionOf, statementsOf } from './
 import { rdfEraReader } from '../record-era.js';
 import { journalRowAbandonedMs } from './journal.js';
 import { tripleIndexReplaced } from './index-replaced.js';
-import { clusterTimeNow, timestampOf } from './commit-stream.js';
+import { clusterTimeNow } from './commit-stream.js';
+import { timestampOf } from './cluster-time.js';
 
 export { RebuildFenced };
 

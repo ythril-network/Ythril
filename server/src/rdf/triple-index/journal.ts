@@ -208,7 +208,7 @@ export function recordWriteJournal(wake: (spaceId: string) => void): RecordWrite
       const inTransaction = session?.inTransaction() === true;
       const needs = needOf(target.kind, method, args, !inTransaction || insideFloorOf(recordPositions, target.spaceId));
       if (needs.every(n => n === null)) return null;
-      // The write request's marker (S15 fix round 3): every write to a record collection that changes what the index reads passes this door, stamped or not, so none
+      // The write request's marker: every write to a record collection that changes what the index reads passes this door, stamped or not, so none
       // can skip it. A write whose request already holds the marker starts in this tick.
       const held = joinForWrite(target.spaceId, method);
       if (held === null) return namedRows(target, needs, session, inTransaction);
@@ -222,7 +222,7 @@ export function recordWriteJournal(wake: (spaceId: string) => void): RecordWrite
     async after(ticket, failure) {
       const { spaceId, rows, held } = ticket as Ticket;
       // A write that failed with an outcome that may still land after this answer (the bound's backstop could not confirm the server operation gone) is not over: its
-      // request's markers, and the door's own, stay open and its rows stay outstanding, both abandoned once old, so a commit after the answer is seen whole (R3).
+      // request's markers, and the door's own, stay open and its rows stay outstanding, both abandoned once old, so a commit after the answer is seen whole.
       if (failure !== undefined && mayStillLand(failure.err)) {
         leaveRequestOpen();
         held?.abandon();

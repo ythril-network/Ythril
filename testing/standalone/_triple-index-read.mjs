@@ -21,7 +21,7 @@ export async function landAll(d, space, docs) {
     for (const [collection, rows] of byCollection) {
       for (let at = 0; at < rows.length; at += 500) {
         const part = rows.slice(at, at + 500);
-        await stream.withLandingStamp(space, part.map(doc => stream.localRow(1, doc._id)), async (patches) => {
+        await stream.withLandingStamp(space, part.map(() => stream.localRow(1)), async (patches) => {
           await d.col(d.spaceCollection(space, collection)).insertMany(part.map((doc, i) => ({ ...doc, ...patches[i] })));
         }, 'test.landing');
       }
@@ -93,7 +93,7 @@ export async function bendState(d, space, fields) {
  * "lags" the index by a field the barrier does not read and then finds the member read from its index.
  */
 export async function bendToLagging(d, space) {
-  const { timestampOf } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+  const { timestampOf } = await import('../../server/dist/rdf/triple-index/cluster-time.js');
   return bendState(d, space, { appliedTs: timestampOf(1n << 32n) });
 }
 

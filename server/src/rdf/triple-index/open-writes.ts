@@ -1,5 +1,5 @@
 /**
- * The open-write markers of a space: what makes a write of several commits seen whole by the triple index (Q-961 S15 fix round, review finding F9; the
+ * The open-write markers of a space: what makes a write of several commits seen whole by the triple index (Q-961 S15; the
  * barrier design's option C, `commit-stream.ts`, `follow.ts`).
  *
  * ## The question it answers
@@ -12,8 +12,8 @@
  *
  * ## How
  *
- * The unit is the write REQUEST: what a door answers once, however many stamps, commands or write paths it uses (S15 fix round 3, the second review's F1 and
- * F2: a marker per stamp left a request that runs several stamps, or a path with no stamp, seen in part between them). A request is {@link
+ * The unit is the write REQUEST: what a door answers once, however many stamps, commands or write paths it uses (a marker per stamp
+ * left a request that runs several stamps, or a path with no stamp, seen in part between them). A request is {@link
  * ../write-request.ts withWriteRequest}, opened at the doors (the REST routes, the MCP tools, sync arrivals) and carried in async context; its marker
  * `{ _id: 'open:<uuid>', ts }` is written into the space's `rdf_state` by the first write of the request to that space (`withLandingStamp`, or the database
  * door for a write with no stamp, `journal.ts`) and gets its `ended` when the request ends, in a `finally`. `ts` and `ended` are cluster times
@@ -37,7 +37,7 @@
  *   removed. Age is the store's cluster time, never a host's wall clock: the writer's and the follower's clocks are never compared.
  * - **A live request taken as dead.** One marker spans a whole request, which may run far past that bound (an RDF import, a SPARQL Update, a large save_bulk): the
  *   process renews the markers of its running requests (`renewed`, a cluster time, by a heartbeat several times within the bound), and a marker is aged by its last
- *   renewal, so a request that runs is never abandoned and a writer that died, which renews nothing, still is (R2). A marker left open on purpose (a write that
+ *   renewal, so a request that runs is never abandoned and a writer that died, which renews nothing, still is. A marker left open on purpose (a write that
  *   may still land, {@link abandonMarker}) is not renewed.
  * - **A marker that leaks.** Markers are removed by a follower run whatever state the space's index is in ({@link sweepMarkers}: no index, a stale one, RDF
  *   off), and one read takes at most {@link MARKERS_MAX}.
@@ -52,7 +52,9 @@ import { randomUUID } from 'node:crypto';
 import type { Document } from 'mongodb';
 import { col, asFilter } from '../../db/mongo.js';
 import { spaceCollection } from '../../db/space-collection.js';
+import { rdfIsOn } from '@ythril-network/schema';
 import { getConfig } from '../../config/loader.js';
+import { rdfIndexMarkersTotal } from '../../metrics/rdf-index-metrics.js';
 import { holdDeadlineMs, writeTimeoutMs } from '../../db/write-bound.js';
 import { log, peerText } from '../../util/log.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
@@ -83,8 +85,8 @@ export function abandonedWriteMs(): number {
 export function rdfOn(spaceId: string): boolean {
   let spaces;
   try { spaces = getConfig().spaces; } catch { return true; }
-  const rdf = spaces.find(s => s.id === spaceId)?.meta?.rdf;
-  return rdf?.enabled === true && Boolean(rdf.base);
+  const meta = spaces.find(s => s.id === spaceId)?.meta;
+  return rdfIsOn(meta) && Boolean(meta?.rdf?.base);
 }
 
 const markers = (spaceId: string) => col<Document>(spaceCollection(spaceId, 'rdfState'));
@@ -183,7 +185,7 @@ export async function openMarker(spaceId: string): Promise<OpenMarker | null> {
   await markers(spaceId).updateOne(asFilter<Document>({ _id: id }), [{ $set: { ts: '$$CLUSTER_TIME' } }], { upsert: true });
   const marker = { spaceId, id };
   // A request may run past the abandonment bound (an import, a SPARQL Update, a large save_bulk): its marker is renewed for as long as it runs, so it is aged by
-  // the last renewal and a writer that died, which renews nothing, still is (R2).
+  // the last renewal and a writer that died, which renews nothing, still is.
   running.set(id, { marker, since: Date.now() });
   heartbeat.start();
   return marker;
@@ -200,7 +202,7 @@ export async function endMarker(marker: OpenMarker): Promise<void> {
 }
 
 /** A marker as read: its id, the time it was written at, the time its request last renewed it at, and the time the request ended at (`null`: open). */
-interface Marker { id: string; ts: bigint | null; renewed: bigint | null; ended: bigint | null }
+export interface Marker { id: string; ts: bigint | null; renewed: bigint | null; ended: bigint | null }
 
 /** What {@link readMarkers} read: the markers, and whether they are all of the space's (`false`: {@link MARKERS_MAX} were read and more stand). */
 interface MarkersRead { rows: Marker[]; complete: boolean }
@@ -224,9 +226,24 @@ async function readMarkers(spaceId: string): Promise<MarkersRead> {
   }
 }
 
-/** Remove the markers `ids` of `spaceId`, a page of {@link MARKER_PAGE} at a time. A failure is the next run's: the markers are removed again then. */
-async function removeMarkers(spaceId: string, ids: readonly string[]): Promise<void> {
-  for (const chunk of inChunks(ids, MARKER_PAGE)) await markers(spaceId).deleteMany(asFilter<Document>({ _id: { $in: chunk } })).catch(() => undefined);
+/** An abandoned marker is said once per window per space: a writer that died leaves one, and a flood of them is one piece of news. */
+const abandonedSaid = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
+
+/**
+ * Remove the markers `gone` of `spaceId`, a page of {@link MARKER_PAGE} at a time. A failure is the next run's: the markers are removed again then.
+ *
+ * A marker that was never ended (`ended` null) was not removed because its request finished: its writer died, never ended it, or its request never answered
+ * ({@link RENEWAL_CAP_MS}), and the space's index stood still for as long as it was open. Each one this process removes is counted
+ * (`ythril_rdf_index_markers_total{outcome="abandoned"}`, by the deleted count, so a marker another process removed first is its count) and said once per window.
+ */
+async function removeMarkers(spaceId: string, gone: readonly Marker[]): Promise<void> {
+  for (const chunk of inChunks(gone.filter(m => m.ended === null).map(m => m.id), MARKER_PAGE)) {
+    const done = await markers(spaceId).deleteMany(asFilter<Document>({ _id: { $in: chunk } })).catch(() => null);
+    if (done === null || done.deletedCount === 0) continue;
+    rdfIndexMarkersTotal.inc({ outcome: 'abandoned' }, done.deletedCount);
+    abandonedSaid(spaceId, () => log.warn(`Triple index of space '${peerText(spaceId)}': ${done.deletedCount} open-write marker(s) were never ended and were removed as abandoned after ${Math.round(abandonedWriteMs() / MS_PER_SECOND)} s without a renewal (a writer that died, or a request that never answered); the space's index stood still while they were open`));
+  }
+  for (const chunk of inChunks(gone.filter(m => m.ended !== null).map(m => m.id), MARKER_PAGE)) await markers(spaceId).deleteMany(asFilter<Document>({ _id: { $in: chunk } })).catch(() => undefined);
 }
 
 /** The whole seconds of a cluster time (its high half). */
@@ -255,10 +272,19 @@ function aged(m: Marker, now: bigint): boolean {
 export async function timeWithNoWriteOpen(spaceId: string, upTo: bigint, floor: bigint): Promise<{ at: bigint; cutBy: string[] }> {
   const { rows: read, complete } = await readMarkers(spaceId);
   const gone = read.filter(m => (m.ended !== null && m.ended <= floor) || aged(m, upTo));
-  if (gone.length > 0) await removeMarkers(spaceId, gone.map(m => m.id));
+  if (gone.length > 0) await removeMarkers(spaceId, gone);
   if (!complete) return { at: floor, cutBy: [] };
   const goneIds = new Set(gone.map(m => m.id));
-  const live = read.filter(m => !goneIds.has(m.id));
+  return cutBelowOpenWrites(read.filter(m => !goneIds.has(m.id)), upTo, floor);
+}
+
+/**
+ * The pure half of {@link timeWithNoWriteOpen}: the latest time at or below `upTo` that no span of `live` holds, never below `floor`, and the ids of the markers
+ * that cut it. A span holds a time when it began at or before it and has not ended by it (open, or `ended` after it). A time a span holds is cut to one below the
+ * earliest `ts` among the spans holding it, and cut again until none holds it. A cut that reaches `floor` answers `floor`, and so does a chain of more than
+ * {@link MAX_CUTS} cuts (a write begins at most once per commit it takes, so a longer one is a store being written faster than the run reads it: the next run tries again).
+ */
+export function cutBelowOpenWrites(live: readonly Marker[], upTo: bigint, floor: bigint): { at: bigint; cutBy: string[] } {
   const cutBy = new Set<string>();
   let at = upTo;
   for (let cut = 0; cut < MAX_CUTS && at > floor; cut++) {
@@ -271,8 +297,7 @@ export async function timeWithNoWriteOpen(spaceId: string, upTo: bigint, floor: 
 }
 
 /**
- * Remove the markers of `spaceId` a run that returns before it applies anything leaves behind (no index built, a stale one, an unsettled form, RDF off: S15 fix
- * round 3, F5). `floor`: the index's applied time when it has one, `null` otherwise. An ended marker at or below `floor` goes, and so does one {@link aged} at
+ * Remove the markers of `spaceId` a run that returns before it applies anything leaves behind (no index built, a stale one, an unsettled form, RDF off). `floor`: the index's applied time when it has one, `null` otherwise. An ended marker at or below `floor` goes, and so does one {@link aged} at
  * the store's cluster time now (`now`, asked only when a marker is not already gone by the floor): any index built after this stands at a time past it.
  */
 export async function sweepMarkers(spaceId: string, floor: bigint | null, now: () => Promise<bigint>): Promise<void> {
@@ -282,7 +307,7 @@ export async function sweepMarkers(spaceId: string, floor: bigint | null, now: (
   const rest = read.filter(m => !byFloor(m));
   const at = rest.length > 0 ? await now() : 0n;
   const gone = read.filter(m => byFloor(m) || aged(m, at));
-  if (gone.length > 0) await removeMarkers(spaceId, gone.map(m => m.id));
+  if (gone.length > 0) await removeMarkers(spaceId, gone);
 }
 
 /** Whether `err`, or an error it wraps, says its write may still land after the answer (`db/write-timeout.ts` `StoreTimeout.mayStillLand`). */

@@ -1,6 +1,6 @@
 /**
  * The model of the triple index's change-stream follower and its barrier (Q-961 S15; the barrier design's option C), and the oracle every verdict is held
- * to. `the-in-flight-ledger-passes-no-answer-that-shows-a-write-in-part-under-random-interleavings.test.js` plays random sequences of its steps.
+ * to. `an-index-answer-never-shows-a-write-in-part-under-random-interleavings.test.js` plays random sequences of its steps.
  *
  * ## What is modelled
  *

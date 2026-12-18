@@ -23,7 +23,7 @@
  *
  * The case fails when the follower applies the records of one kind of a batch and not another (the entity and not the fact): the answer after the apply then
  * holds one row of the write and not the other. The part held back (the barrier reading none of the write's rows) is the model checker's
- * (`the-in-flight-ledger-passes-no-answer-that-shows-a-write-in-part-under-random-interleavings`), which also catches a batch cut inside a commit time.
+ * (`an-index-answer-never-shows-a-write-in-part-under-random-interleavings`), which also catches a batch cut inside a commit time.
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/a-held-write-the-follower-applied-in-part-is-seen-whole-or-not-at-all-db.test.js

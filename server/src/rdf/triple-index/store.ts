@@ -150,9 +150,7 @@ export interface TripleIndexState { _id: 'state'; appliedPos: number; formKey: s
    * A follower chunk but the last raises it to its run's end time too: the index then holds that chunk's records at that time, and only an apply that ends
    * at or after it re-reads them (`applyTripleIndexBatch`).
    */
-  readyAfterTs?: Timestamp;
-  /** The process that last applied rows before S15 (the in-flight ledger's writer id); no longer written. */
-  by?: string }
+  readyAfterTs?: Timestamp }
 
 interface LeaseRow { _id: 'lease'; owner: string; until: number }
 /**
@@ -280,9 +278,6 @@ export type StatementKeys = readonly [string, string, string];
  */
 export interface RecordChange { kind: RdfRecordKind; id: string; pos: number; statements: readonly StatementKeys[] }
 
-/** A change the follower applies: a {@link RecordChange}; `part` (the positioned part of the in-flight ledger, S13h) is no longer read. */
-export interface PositionedChange extends RecordChange { part?: string }
-
 /** The state row of `spaceId`'s index, or `null` when it has none (not ready). */
 export async function readTripleIndexState(spaceId: string): Promise<TripleIndexState | null> {
   return await stateCollection(spaceId).findOne(asFilter<TripleIndexState>({ _id: 'state' })) as TripleIndexState | null;
@@ -344,13 +339,13 @@ export interface TripleIndexBatch {
   formKey: string;
   /** The follower's lease owner. */
   owner: string;
-  changes: readonly PositionedChange[];
+  changes: readonly RecordChange[];
   /** The commit times the batch covers (a follower batch); absent on a journal batch, which clears rows and writes no form. */
   commits?: CommitRange;
   /**
    * The build the batch's changes were read for (the state the run read): the batch applies only while the stored index is still that build. A swap another
    * process made between the run's read and its apply is another index, which the changes were not read for and which the apply would mark `ready` below the time
-   * its fill ended by (S15 fix round, F2); the batch answers `moved`. Absent: any build (a spec's apply).
+   * its fill ended by; the batch answers `moved`. Absent: any build (a spec's apply).
    */
   buildId?: string;
   /** Where `appliedPos` moves to (never backwards), and the status after the batch (left as it is when omitted: a journal batch). */
@@ -397,7 +392,7 @@ async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Pro
     // appliedPos and appliedTs never move back. The counter this transaction raised from is read with it, so the counter it wrote is one more.
     // A chunk but the last raises `readyAfterTs` to its run's end time, and a moving chunk lands on a `catching-up` index only at or after it: a run cut
     // between its chunks (its lease lost, its process gone) leaves the first chunk's records at that time, and an apply of another process whose stream
-    // stands behind it, ending below it, re-reads no key of them and wrote `ready` over a write held in part (S15 fix round 2, the checker's `two` mix).
+    // stands behind it, ending below it, re-reads no key of them and wrote `ready` over a write held in part (found by the checker's `two` mix).
     const range = batch.commits;
     const moved = await stateCollection(spaceId).findOneAndUpdate(asFilter<TripleIndexState>({
       _id: 'state', formKey: batch.formKey, status: { $ne: 'stale' }, ...(range ? { appliedTs: { $gte: range.from, $lt: range.to } } : {}),
@@ -450,9 +445,9 @@ async function rowsAfter(spaceId: string, touched: readonly TouchedQuad[], sessi
 }
 
 /** A quad row an apply moved: its id (as stored and as hex) and its three term ids. */
-export interface TouchedQuad { _id: Binary; hex: string; s: number; p: number; o: number }
+interface TouchedQuad { _id: Binary; hex: string; s: number; p: number; o: number }
 /** What {@link applyRecordChanges} wrote: the quad rows it moved and the term rows it inserted. */
-export interface RecordChangesWritten { touched: TouchedQuad[]; terms: TermRow[] }
+interface RecordChangesWritten { touched: TouchedQuad[]; terms: TermRow[] }
 
 /** A journal batch met a running rebuild: its transaction is aborted and the batch answers `building`. */
 class BuildRunning extends Error {
