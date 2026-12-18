@@ -3,7 +3,7 @@
  * types alone, so a kind of record linking to a type never moves a type; each kind box then stands clear of every box placed before it.
  */
 import { describe, it, expect } from 'vitest';
-import { MIN_APART_CARDS, placeTypes3d, rotateToScene } from '../../../core/diagram-layout';
+import { MIN_APART_CARDS, placeTypes3d, rotateToScene, rotateToView } from '../../../core/diagram-layout';
 import { sceneModelOf } from './er-scene-model';
 import { cloudOf, framing, openingView, placeScene, ribbonFrame, type Cover, type CoverKey } from './scene-geometry';
 import { yflowsErModel } from './er-model.fixture';
@@ -105,7 +105,9 @@ describe('coverBelow (T-1)', () => {
 const MIN_APART = MIN_APART_CARDS * BOX_W;
 
 describe('placeScene', () => {
-  it('places the types as the engine places the types alone, and each kind box clear of every box before it', () => {
+  // Q-1120: the boxes that cover each other where a reader zooms to are moved across the opening's view, so a type no longer stands where the engine alone
+  // put it; what stays is the depth it has in that view, and the engine's minimum between every two boxes.
+  it('moves a type only across the opening\'s view: its depth there is the depth the engine gave it, and a kind box never moves a type in depth', () => {
     const scene = sceneModelOf(yflowsErModel());
     const home = placeScene(scene);
     const types = cloudOf(scene).filter((n) => n.kind !== 'kind');
@@ -115,17 +117,24 @@ describe('placeScene', () => {
       pairs: scene.pairs.filter((p) => !p.self && typeIds.has(p.a) && typeIds.has(p.b)).map((p) => [p.a, p.b] as const),
       heights: types.map((n) => n.height),
     }, { cardWidth: BOX_W });
+    const open = openingView(scene, home, { width: 958, height: 440 });
+    let moved = 0;
     types.forEach((n, i) => {
-      const got = home.get(n.id)!;
-      alone[i]!.forEach((v, k) => expect(got[k], `${n.id} moved because of a kind box`).toBeCloseTo(v * LOOK.spread, 6));
+      const was = rotateToView(alone[i]!.map((v) => v * LOOK.spread) as Vec3, open.turn, open.tilt), now = rotateToView(home.get(n.id)!, open.turn, open.tilt);
+      expect(now[2], `${n.id} changed its depth in the opening's view`).toBeCloseTo(was[2], 6);
+      if (Math.hypot(now[0] - was[0], now[1] - was[1]) > 1) moved++;
     });
-    const kinds = cloudOf(scene).filter((n) => n.kind === 'kind');
-    expect(kinds.length).toBeGreaterThan(0);
-    const placed = types.map((n) => home.get(n.id)!);
-    for (const k of kinds) {
-      const p = home.get(k.id)!;
-      for (const q of placed) expect(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) / LOOK.spread, `${k.id} stands on a box`).toBeGreaterThanOrEqual(MIN_APART - 1e-6);
-      placed.push(p);
-    }
+    expect(moved, 'no type moved: the y-flows model has boxes in a line of sight that the unstack is for').toBeGreaterThan(0);
   });
+
+  for (const [name, model, kinds] of [['the y-flows model', yflowsErModel(), true], ['the many-types model', manyTypes(), false]] as const) {
+    it(`keeps every two boxes, kind boxes among them, at least the engine's minimum apart, on ${name}`, () => {
+      const scene = sceneModelOf(model), home = placeScene(scene), cloud = cloudOf(scene);
+      expect(cloud.some((n) => n.kind === 'kind'), `premise: the model's kind boxes are ${kinds ? '' : 'not '}drawn`).toBe(kinds);
+      for (let i = 0; i < cloud.length; i++) for (let k = i + 1; k < cloud.length; k++) {
+        const p = home.get(cloud[i]!.id)!, q = home.get(cloud[k]!.id)!;
+        expect(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) / LOOK.spread, `${cloud[i]!.id} and ${cloud[k]!.id} stand too near`).toBeGreaterThanOrEqual(MIN_APART - 1e-6);
+      }
+    });
+  }
 });

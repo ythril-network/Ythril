@@ -28,8 +28,8 @@ const WIDE = { width: 1280, height: 720 }, NARROW = { width: 920, height: 720 };
 /** The sizes whose opening views are held; FNV-1a: its basis, its prime, the radix of the hash text. */
 const SIZES = [WIDE, NARROW, { width: 800, height: 600 }, { width: 1920, height: 1080 }];
 const FNV_BASIS = 0x811c9dc5, FNV_PRIME = 0x01000193, RADIX = 16;
-/** The cameras of `SIZES` before the search was made cheaper. */
-const CAMERA_HASHES = ['30c3fad9', '30c3fad9', '8e1f887b', 'a155e43f'];
+/** The cameras of `SIZES` the search gave before it was made cheaper, on the placement as it then was: the hashes of the boxes where Q-1120's unstack has since put them. */
+const CAMERA_HASHES = ['dc0fa0fe', 'dc0fa0fe', '5b0f0b74', '9d0f7a50'];
 
 const scene = sceneModelOf(manyTypes());
 const home = placeScene(scene);
