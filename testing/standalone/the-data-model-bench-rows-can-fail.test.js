@@ -190,10 +190,24 @@ describe('the data model bench canvas rows can fail', () => {
     assert.ok(asks >= 0 && moves >= 0 && asks < moves, 'the hover loop moves the pointer to a point it never asked pointReachesScene about');
   });
 
+  // the three cases below carry the `points` sampled that the Q-1120 adversarial round added to the row's input (a row once passed on 1 point of 12)
   it('a hit row fails on one wrong point and on no point judged', () => {
-    assert.equal(px.hitsHold({ right: 0, wrong: 0 }), false, 'no point judged held');
-    assert.equal(px.hitsHold({ right: 40, wrong: 1 }), false, 'one wrong hit held');
-    assert.equal(px.hitsHold({ right: 40, wrong: 0 }), true);
+    assert.equal(px.hitsHold({ right: 0, wrong: 0, points: 12 }), false, 'no point judged held');
+    assert.equal(px.hitsHold({ right: 40, wrong: 1, points: 41 }), false, 'one wrong hit held');
+    assert.equal(px.hitsHold({ right: 40, wrong: 0, points: 40 }), true);
+  });
+
+  // Q-1120 adversarial round: with points under a page control left out and no floor, a row passed on `right > 0` of 12 points sampled
+  it('a hit row fails when fewer than the named share of the points it sampled were judged, and the bench counts every point it samples', () => {
+    assert.equal(px.hitsHold({ right: 1, wrong: 0, points: 12 }), false, '1 point of 12 judged held');
+    assert.equal(px.hitsHold({ right: Math.ceil(px.HOVER_JUDGED_MIN * 12) - 1, wrong: 0, points: 12 }), false, 'a share under the floor held');
+    assert.equal(px.hitsHold({ right: Math.ceil(px.HOVER_JUDGED_MIN * 12), wrong: 0, points: 12 }), true, 'a share at the floor failed');
+    assert.equal(px.hitsHold({ right: 12, wrong: 0, points: 12 }), true, 'every point judged failed');
+    const src = readFileSync(new URL('../data-model-3d-bench.mjs', import.meta.url), 'utf8');
+    const loop = src.search(/for \(const p of pts\)/);
+    const body = enclosingBlockFrom(src, src.indexOf('{', loop) + 1, 'the hover point loop');
+    const counts = body.search(/\.points\+\+/), asks = body.search(/pointReachesScene\(/);
+    assert.ok(counts >= 0 && asks >= 0 && counts < asks, 'the hover loop does not count a point as sampled before it may leave it out');
   });
 
   it('the colour row reads the drawn pixels: a hovered box\'s joined line under 3:1 against its surroundings fails, and so does no line read', () => {
@@ -275,6 +289,18 @@ describe('the data model bench canvas rows can fail', () => {
     }
     assert.equal(num(spec, 'NAME_PX'), px.NAME_MIN_PX, 'the reading-view spec\'s name bar is not the bench\'s');
     assert.equal(num(spec, 'COVER_MAX'), px.OPEN_COVER_MAX, 'the reading-view spec\'s overlap bar is not the bench\'s');
+    // Q-1120 adversarial round: the unstack reads the zoom a reader zooms to from its own copy of the 7 px rule, which nothing held to the bar
+    const geometry = readFileSync(new URL(`${dir}scene-geometry.ts`, import.meta.url), 'utf8');
+    assert.ok(Number.isFinite(num(geometry, 'READ_NAME_PX')), 'READ_NAME_PX was not found in scene-geometry.ts');
+    assert.equal(num(geometry, 'READ_NAME_PX'), px.NAME_MIN_PX, 'the unstack zooms to a name the bench does not hold the page to');
+  });
+
+  // Q-1120 adversarial round: the row label said 1.15x whatever step the scene took
+  it('the zoom-step row states the step the scene took, read from the walk, not a number the bench repeats', () => {
+    const benchSrc = readFileSync(new URL('../data-model-3d-bench.mjs', import.meta.url), 'utf8');
+    const row = benchSrc.split('\n').find((line) => line.includes('zoom steps (+,'));
+    assert.ok(row, 'the zoom-step row was not found');
+    assert.ok(!/zoom steps \(\+, [\d.]+x/.test(row), `the row label repeats a step the scene may change: ${row.trim()}`);
   });
 
   it('the step decision goes on under 7 px, is done at 7 px, and names the bound when a step did not change the zoom (Q-1120)', () => {
