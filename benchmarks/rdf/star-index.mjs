@@ -10,7 +10,7 @@
  * ## What it writes
  *
  * The dictionary (`<space>_rdf_terms`), the statements (`<space>_rdf_quads`, every one in the knowledge layer) and the state row of an index a
- * rebuild left: built (`buildId`), `ready`, of the space's form. The records stay empty, so the door reads this index or nothing. It also
+ * rebuild left: built (`buildId`), `ready`, of the space's form, at the commit time it was written (`appliedTs`). The records stay empty, so the door reads this index or nothing. It also
  * names every class and property of the file in the space's schema (`nameVocabulary`), by the address the file uses.
  *
  * ## What it prevents
@@ -138,7 +138,12 @@ export async function loadStarIndex(d, space, file, keep = false) {
   // effective meta (`getSpaceMeta`), which holds an RDF space's fixed definitions too (Q-769) and so keys another form.
   const form = formMetaOf(space);
   if (form === null) throw new Error(`the space '${space}' has no RDF form: its index cannot be written as one the door reads`);
+  // The applied time a rebuild writes (S15): the barrier passes an index only when its state names the commit time it holds the records of
+  // (`read.ts` `verdictNow`), and the follower marks an index with none stale (`follow.ts`). The records of this space stay empty, so the
+  // index holds them all as of now; a record written later is a commit after this time, which the follower applies.
+  const { clusterTimeNow, timestampOf } = await server('rdf/triple-index/commit-stream.js');
+  const appliedTs = timestampOf(await clusterTimeNow());
   await d.col(`${space}_rdf_state`).updateOne({ _id: 'state' },
-    { $set: { status: 'ready', buildId: `q961-lubm-${space}`, appliedPos: 0, formKey: formKeyOf(form), seq: 1 } }, { upsert: true });
+    { $set: { status: 'ready', buildId: `q961-lubm-${space}`, appliedPos: 0, appliedTs, formKey: formKeyOf(form), seq: 1 } }, { upsert: true });
   return { load: { quads, terms: ids.size, skipped, writeMs: Date.now() - t0 }, statements: kept, store };
 }

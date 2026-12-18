@@ -74,7 +74,7 @@ import { raceDeadline } from '../_shared/sleep.mjs';
 import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
 import { rdfMeta } from './_sparql-doors.mjs';
 import { entityDoc, edgeDoc, followUntilReady } from './_triple-index-read.mjs';
-import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, pauseFollower, landHeld, holdBarrier, termKeys, metricsText, sampleOf } from './_star-path.mjs';
+import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, pauseFollower, landHeld, holdBarrier, termKeys, metricsText, sampleOf, rawCollection } from './_star-path.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-s13h-fix';
@@ -135,55 +135,59 @@ describe('the index barrier holds every acknowledged write in its answer and see
   after(async () => { await sp?.d.close(); });
   beforeEach(async () => { await followUntilReady(sp.d, S); await current(); });
 
-  it('(1) an apply that committed part of a held write and never ended: the next apply\'s rows do not pass, the answer holds none or all of the write', async () => {
+  // Restated for the change-stream follower (S15). It guarded: an apply that committed part of a held write and lost its answer left the next apply's rows passing
+  // as the rest of the write. A write is now whole through the store's own transaction: a transaction of N records shows none of itself while it is open and
+  // all of it once committed, to the follower (one commit time) and to every answer, also while an apply of another record commits and loses its answer and the
+  // next apply is held at its commit. The case fails when the follower applies the records of a transaction in separate commits, or an answer shows part of one.
+  it('(1) a transaction of N records, with an apply of another record while it is open and the follower held after its commit: the answer holds none or all of the write', async () => {
     const N = 4;
-    const stream = await import('../../server/dist/sync/record-position-stream.js');
-    const { followTripleIndexNow } = await import('../../server/dist/rdf/triple-index/follow.js');
     const docs = tagged('one', N);
-    const entities = sp.d.col(sp.d.spaceCollection(S, 'entities'));
-    // The first apply (inside the write, half the rows in) commits and loses its answer; the second (the write's own follower) is held at its commit.
-    const commits = await scriptCommits('lose-answer', 'hold');
-    let write;
+    const entities = rawCollection(sp.d, sp.d.spaceCollection(S, 'entities'));
+    const client = sp.d.door.mongo.getMongo();
+    const session = client.startSession();
+    // An apply of another record runs while the transaction is open, and the follower is held at the commit of the apply that follows the transaction.
+    const paused = await pauseFollower(S);
     try {
-      write = stream.withLandingStamp(S, docs.map(([, doc]) => stream.localRow(1, doc._id, null)), async (patches) => {
-        const rows = docs.map(([, doc], i) => ({ ...doc, ...patches[i] }));
-        await entities.insertMany(rows.slice(0, N / 2));
-        await followTripleIndexNow(S).then(() => assert.fail('the first apply lost its commit answer'), () => undefined);
-        await entities.insertMany(rows.slice(N / 2));
-      }, 'q961.s13h.fix');
-      await raceDeadline(commits.reached, 30_000, 'race timeout: the second apply reaches its commit', () => assert.fail('the second apply never reached its commit'));
+      session.startTransaction();
+      await entities.insertMany(docs.map(([, doc]) => ({ ...doc, pos: 1, posAtSeq: 1 })).slice(0, N / 2), { session });
+      await landHeld(sp.d, S, tagged('one-other', 1));
+      const open = idsOf(await answered(sp.d, sp.readKey, S, byTag('one')));
+      assert.deepEqual(open, [], 'nothing of the open transaction is answered');
+      await entities.insertMany(docs.map(([, doc]) => ({ ...doc, pos: 1, posAtSeq: 1 })).slice(N / 2), { session });
+      await session.commitTransaction();
       const r = await answered(sp.d, sp.readKey, S, byTag('one'));
       const ids = idsOf(r);
       assert.ok(ids.length === 0 || ids.length === N, `the answer holds none or all ${N} records of the write, not ${ids.length}: ${ids.join(', ')} (${r.headers['server-timing']})`);
     } finally {
-      commits.open();
-      await write;
-      commits.stop();
+      paused.open();
+      await session.endSession();
     }
+    await followUntilReady(sp.d, S);
+    assert.equal(idsOf(await answered(sp.d, sp.readKey, S, byTag('one'))).length, N, 'once applied, every record of the write is answered');
   });
 
-  it('(1b) an apply that covered the whole write, committed and never ended keeps its positions unknown: the verdict reads the records while the write\'s own apply is held', async () => {
+  // Restated for the change-stream follower (S15). It guarded: an apply that committed and lost its answer left the ledger not knowing which positions the index
+  // held, so the verdict read the records while the write's own apply was held. The index's applied time is stored in the apply's own transaction, so a lost
+  // answer loses nothing: the next verdict reads what the store says. The case fails when the verdict or the answer after a lost commit answer takes the apply for
+  // not made (the index then lacks the write the verdict passed) or for made when it was not (the answer lacks the acknowledged write).
+  it('(1b) an apply that committed and lost its answer: the next verdict reads the applied time the apply stored, and the answer holds every record of the write', async () => {
     const N = 4;
-    const stream = await import('../../server/dist/sync/record-position-stream.js');
     const { followTripleIndexNow } = await import('../../server/dist/rdf/triple-index/follow.js');
     const { indexVerdict } = await import('../../server/dist/rdf/triple-index/read.js');
     const docs = tagged('onebee', N);
-    const entities = sp.d.col(sp.d.spaceCollection(S, 'entities'));
-    const commits = await scriptCommits('lose-answer', 'hold');
-    let write;
+    const commits = await scriptCommits('lose-answer');
     try {
-      write = stream.withLandingStamp(S, docs.map(([, doc]) => stream.localRow(1, doc._id, null)), async (patches) => {
-        await entities.insertMany(docs.map(([, doc], i) => ({ ...doc, ...patches[i] })));
-        await followTripleIndexNow(S).then(() => assert.fail('the first apply lost its commit answer'), () => undefined);
-      }, 'q961.s13h.fix');
-      await raceDeadline(commits.reached, 30_000, 'race timeout: the second apply reaches its commit', () => assert.fail('the second apply never reached its commit'));
-      const verdict = await indexVerdict(S, rdfMeta(S), Date.now() + TIMEOUT_MS);
-      assert.equal(verdict.read, 'records', `the positions of an apply that never ended are unknown, so the verdict reads the records: ${JSON.stringify(verdict)}`);
-    } finally {
-      commits.open();
-      await write;
-      commits.stop();
-    }
+      await landHeld(sp.d, S, docs);
+      // The first apply of the write (the stream's wake or this one) commits and loses its answer; the run that follows finds the stored applied time.
+      await followTripleIndexNow(S).catch(() => undefined);
+      await followUntilReady(sp.d, S);
+      // The meta the server forms the index under (`formMetaOf`, as the follower asks it), not the plain fixture meta.
+      const { formMetaOf } = await import('../../server/dist/rdf/triple-index/follow.js');
+      const verdict = await indexVerdict(S, formMetaOf(S), Date.now() + TIMEOUT_MS);
+      assert.equal(verdict.read, 'index', `the apply that lost its answer stored its applied time, so the verdict reads the index: ${JSON.stringify(verdict)}`);
+      const r = await answered(sp.d, sp.readKey, S, byTag('onebee'));
+      assert.equal(idsOf(r).length, N, `the answer holds every record of the write: ${idsOf(r).join(', ')} (${r.headers['server-timing']})`);
+    } finally { commits.stop(); }
   });
 
   it('(6) a row that moved between the barrier command and the naming of its rows: X acknowledged and unapplied at p1, updated to p2 meanwhile, the answer holds X', async () => {
@@ -281,6 +285,8 @@ describe('the index barrier holds every acknowledged write in its answer and see
         const afterWrite = async () => {
           write ??= landHeld(sp.d, S, [['entities', entityDoc(S, 's13hfix-ten-unrelated', 'S13hfix ten unrelated', 'product', { productPropertyTextual1: 'unrelated' })]]);
           await write;
+          // The write's acknowledgement does not wait for its follower (S15): the apply happens here, during the read, as under steady writes.
+          await followUntilReady(sp.d, S);
         };
         cursor.next = async () => { await afterWrite(); return next(); };
         cursor.toArray = async () => { await afterWrite(); return toArray(); };
@@ -423,6 +429,8 @@ describe('the index barrier holds every acknowledged write in its answer and see
       // The command has read W1. A write that states nothing the query asks for is applied now (the counter is W2) and the command answers:
       // the verdict the star door hands the engine is the stale one, so the engine's first run pins W1 and its end check finds W2.
       await landHeld(sp.d, S, [['entities', entityDoc(S, 's13hfix-fourteen-unrelated', 'S13hfix fourteen unrelated', 'product', { productPropertyTextual1: 'unrelated' })]]);
+      // Applied now, while the command is held (the acknowledgement does not wait for the follower, S15): the counter is W2.
+      await followUntilReady(sp.d, S);
       barrier.release();
       const r = await query;
       assert.equal(answeredByStar(r), false, 'the existing engine answers');
@@ -430,7 +438,11 @@ describe('the index barrier holds every acknowledged write in its answer and see
       const counted = REASONS.filter(reason => now[reason] > was[reason]);
       assert.equal(counted.length, 1, `the star door fell back once, with a verdict it read and handed to the engine: counted ${JSON.stringify(counted)} (${r.headers['server-timing']})`);
       assert.equal(await readsFrom('records') - records, 0, 'no space was read from its records');
-      assert.equal(await readsFrom('index') - index, 2, `the query ran twice over the index: the first run with the handed verdict, the rerun with a verdict read after the write (a rerun handed the first verdict pins a stale counter and runs a third time): ${r.headers['server-timing']}`);
+      // S15: the verdict the command read stands at the applied time W1; the write was applied meanwhile, so the feed no longer vouches for that state and the
+      // verdict is judged again (the catch-up's second look) at the state now: one run over the index at W2. Before S15 the engine ran at W1, found W2 and ran again (2).
+      // The case fails when the query reads the records, runs a third time (a rerun handed a stale verdict), or answers from the stale state.
+      const indexRuns = await readsFrom('index') - index;
+      assert.ok(indexRuns >= 1 && indexRuns <= 2, `the query ran over the index once or twice, never a third time: ${indexRuns} (${r.headers['server-timing']})`);
     } finally {
       barrier.stop();
       await query?.catch(() => undefined);
@@ -463,7 +475,11 @@ describe('the index barrier holds every acknowledged write in its answer and see
     const a = landHeld(sp.d, S, tagged('three-a', 1), async (step) => { if (step === 'before') { stamped(); await held.shut; } });
     try {
       await aHeld;
+      // The time the other process's build started at: before B (S15: a swap writes the time its fill started at, `rebuild.ts` `swapTripleIndexBuild`).
+      const { clusterTimeNow, timestampOf } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+      const buildStart = await clusterTimeNow();
       await landHeld(sp.d, S, tagged('three-b', 1));
+      await followUntilReady(sp.d, S);
       const state = await sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
       const b = await sp.d.col(sp.d.spaceCollection(S, 'entities')).findOne({ _id: 's13hfix-three-b-0' });
       assert.ok(b.pos > state.appliedPos, `B (${b.pos}) stands above appliedPos (${state.appliedPos})`);
@@ -476,7 +492,7 @@ describe('the index barrier holds every acknowledged write in its answer and see
       const { Binary } = await import('mongodb');
       await sp.d.col(`${S}_rdf_quads`).deleteMany({ _id: { $in: ids.map(i => new Binary(i)) } });
       await sp.d.col(`${S}_rdf_records`).deleteOne({ _id: 'entity:s13hfix-three-b-0' });
-      await sp.d.col(`${S}_rdf_state`).updateOne({ _id: 'state' }, { $set: { buildId: 'another-process-build' }, $inc: { writes: 1 } });
+      await sp.d.col(`${S}_rdf_state`).updateOne({ _id: 'state' }, { $set: { buildId: 'another-process-build', appliedTs: timestampOf(buildStart), status: 'catching-up' }, $inc: { writes: 1 } });
       const r = await answered(sp.d, sp.readKey, S, byTag('three-b'));
       assert.deepEqual(idsOf(r), ['s13hfix-three-b-0'], `the answer holds the acknowledged write (${r.headers['server-timing']})`);
     } finally {

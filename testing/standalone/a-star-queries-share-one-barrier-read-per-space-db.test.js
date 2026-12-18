@@ -62,21 +62,6 @@ const idsOf = (r) => rowsOf(r).map(([s]) => s.slice(s.lastIndexOf('/') + 1)).sor
 /** The window a held command stays held while the other queries reach the door: the held command simulates a store that took long. */
 const arrive = () => elapse(ARRIVES_MS, 'simulated latency: a barrier command is held while the other queries reach the door');
 
-/**
- * Count the counts of the rows above a position in `collection` (`lagOf` counts `{ pos: { $gt } }` once per part): how many times the lag
- * behind the index was computed. `stop()` restores the driver (always call it in a `finally`; the patch is process-wide).
- */
-async function countLagReads(collection) {
-  const { Collection } = await import('mongodb');
-  const original = Collection.prototype.countDocuments;
-  let reads = 0;
-  Collection.prototype.countDocuments = function countDocuments(filter, ...rest) {
-    if (this.collectionName === collection && filter?.pos?.$gt !== undefined) reads++;
-    return original.call(this, filter, ...rest);
-  };
-  return { reads: () => reads, stop: () => { Collection.prototype.countDocuments = original; } };
-}
-
 describe('queries of one space share their barrier reads', { skip }, () => {
   before(async () => {
     sp = await openStarSpace('q961-s13h2', S);
@@ -92,6 +77,8 @@ describe('queries of one space share their barrier reads', { skip }, () => {
     const { indexVerdict } = await import('../../server/dist/rdf/triple-index/read.js');
     // The door lets two queries run at once (`util/slots.ts`), so the readers ask the verdict as every query does, `indexVerdict`.
     await landHeld(sp.d, S, tagged('share'));
+    // The write's acknowledgement does not wait for its follower (S15): the counter the verdicts read is the one after the apply.
+    await followUntilReady(sp.d, S);
     const counter = await writesOf(sp.d, S);
     const barrier = await holdBarrier(S);
     try {
@@ -106,12 +93,12 @@ describe('queries of one space share their barrier reads', { skip }, () => {
     } finally { barrier.stop(); }
   });
 
-  it(`(1b) the lag behind a barrier command is counted once for the ${READERS} verdicts that share it, not once per verdict`, async () => {
+  // Restated for the change-stream follower (S15): the barrier no longer counts the records above a position (the lag count), it reads the stream's certified
+  // time and the feed. What stays: the verdicts of one command do their waiting once. The write answered and its follower failed, so the feed holds its event and
+  // each verdict waits for the follower; the case fails when each of the readers sends its own command.
+  it(`(1b) the ${READERS} verdicts that share a barrier command over a follower that failed read the records and send at most two commands`, async () => {
     const { indexVerdict } = await import('../../server/dist/rdf/triple-index/read.js');
-    // The write answered and its follower failed: its row stands above appliedPos and nothing applied it, so the rows do not pass the
-    // barrier and each verdict needs the lag.
     const failing = await pauseFollower(S, { fail: true });
-    const counted = await countLagReads(`${S}_entities`);
     const barrier = await holdBarrier(S);
     try {
       await landHeld(sp.d, S, tagged('share-lag'));
@@ -122,8 +109,7 @@ describe('queries of one space share their barrier reads', { skip }, () => {
       barrier.release();
       for (const v of await Promise.all([first, ...verdicts])) assert.equal(v.read, 'records', `the rows are not passed, so the verdict reads the records: ${JSON.stringify(v)}`);
       assert.ok(barrier.commands() <= 2, `${READERS} verdicts sent ${barrier.commands()} barrier commands`);
-      assert.ok(counted.reads() <= barrier.commands(), `${READERS} verdicts of ${barrier.commands()} barrier commands counted the lag ${counted.reads()} times: once per command at most`);
-    } finally { barrier.stop(); counted.stop(); failing.open(); }
+    } finally { barrier.stop(); failing.open(); }
   });
 
   it('(1c) a shared command that fails fails its starter only: the queries that waited for it ask again and are answered', async () => {
@@ -181,38 +167,27 @@ describe('queries of one space share their barrier reads', { skip }, () => {
     } finally { barrier.stop(); }
   });
 
-  it('(3b) a query that joins another query\'s lag count answers or fails within its own deadline, not behind a count that takes long', async () => {
+  // Restated for the change-stream follower (S15). It guarded: a query that joins another query's slow lag count (the records counted above `appliedPos`) is
+  // not held past its own deadline. The barrier no longer counts; the slow thing a verdict now waits for is the stream: a read time the stream has not certified (the
+  // verdict waits up to `CERTIFY_WAIT_MS`, then the follower's catch-up). The case fails when a verdict waits for the stream or the follower past its own deadline.
+  it('(3b) a query whose barrier waits for the stream and the follower answers or fails within its own deadline, not behind the wait of a query with a long one', async () => {
     const { indexVerdict } = await import('../../server/dist/rdf/triple-index/read.js');
-    const { Collection } = await import('mongodb');
     const SHORT_MS = 800;
-    const SLOW_COUNT_MS = 6_000;
-    // The write answered and its follower failed: its row stands above appliedPos and nothing applied it, so the rows do not pass and each
-    // verdict needs the lag. The lag counts of the entities (the part the row stands in) take long, as a store under load does.
-    const failing = await pauseFollower(S, { fail: true });
-    const original = Collection.prototype.countDocuments;
-    let slowed = 0;
-    Collection.prototype.countDocuments = async function countDocuments(filter, ...rest) {
-      if (this.collectionName === `${S}_entities` && filter?.pos?.$gt !== undefined) {
-        slowed++;
-        await elapse(SLOW_COUNT_MS, 'simulated latency: a lag count of the entities takes long');
-      }
-      return original.call(this, filter, ...rest);
-    };
+    // The write answered and its follower is held: the feed holds its event, so each verdict waits for the follower (a catch-up of a quarter of its time).
+    const failing = await pauseFollower(S);
     const barrier = await holdBarrier(S);
     try {
       await landHeld(sp.d, S, tagged('share-join'));
-      // Command 1 is held. The long query and then the short one arrive while it runs and share command 2: the long one counts the lag
-      // (and its count is slow), the short one joins that count.
       const running = indexVerdict(S, serverMeta(), Date.now() + 60_000);
       await raceDeadline(barrier.reached, 30_000, 'race timeout: the first verdict starts a barrier command', () => assert.fail('no barrier command started'));
       const long = indexVerdict(S, serverMeta(), Date.now() + 60_000);
       const short = indexVerdict(S, serverMeta(), Date.now() + SHORT_MS).then((verdict) => ({ verdict }), (error) => ({ error }));
       barrier.release();
-      const settled = await raceDeadline(short, SHORT_MS + 2_200, 'race timeout: the verdict with a short deadline is still waiting for the lag count of the long one',
-        () => assert.fail(`a verdict with a deadline in ${SHORT_MS} ms was still waiting ${SHORT_MS + 2_200} ms after its start, behind the lag count another query started`));
-      assert.ok(slowed >= 1, 'a lag count was started, and the short query joined it or counted its own');
+      const settled = await raceDeadline(short, SHORT_MS + 2_200, 'race timeout: the verdict with a short deadline is still waiting for the follower the long one waits for',
+        () => assert.fail(`a verdict with a deadline in ${SHORT_MS} ms was still waiting ${SHORT_MS + 2_200} ms after its start, behind the follower`));
       assert.ok(settled.verdict !== undefined || settled.error?.code === 50, `it answered, or failed with the time limit of its own: ${settled.error}`);
+      failing.open();
       await Promise.all([running, long]);
-    } finally { barrier.stop(); Collection.prototype.countDocuments = original; failing.open(); }
+    } finally { barrier.stop(); failing.open(); }
   });
 });

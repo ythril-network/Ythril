@@ -125,9 +125,7 @@ async function fallbackReasons() {
  * applied time (S15, `commit-stream.ts`); before S15, the in-flight ledger of the space was dropped (a fresh one over the same index).
  */
 async function restartFollowing() {
-  const stream = await import('../../server/dist/rdf/triple-index/commit-stream.js').catch(() => null);
-  if (stream !== null) { await stream.restartCommitStream(); return; }
-  (await import('../../server/dist/rdf/triple-index/in-flight.js')).forgetInFlightLedger(S);
+  await (await import('../../server/dist/rdf/triple-index/commit-stream.js')).restartCommitStream();
 }
 
 /** A promise and its resolver: a gate a held write waits on. */
@@ -147,22 +145,22 @@ describe('a star query under steady writes passes the index barrier, and a write
   after(async () => { await sp?.d.close(); });
   beforeEach(async () => { await followUntilReady(sp.d, S); await current(); });
 
-  it('(1) a write committed and not yet acknowledged does not hold the query: the star path answers at W, as the engine does', async () => {
-    const paused = await pauseFollower(S);
-    let write;
+  // Restated for the change-stream follower (S15). It guarded: a write committed and not acknowledged stays out of the way of a query (the star path answered at W,
+  // without it, with no catch-up wait). The follower now applies a commit the stream showed, whether or not its write is acknowledged yet: a query that
+  // starts after the commit waits for the follower (a catch-up) and the star path answers with the write in it. The case still fails when the write is held
+  // against the query for good (the query reads the records for ever, or the answer shows the write in part), or when the star path never serves the space again.
+  it('(1) a write committed and not yet acknowledged does not hold the query: the follower applies it, the star path answers, the write whole or not at all', async () => {
+    const held = gate();
+    let landed;
+    const inRows = new Promise((resolve) => { landed = resolve; });
+    const write = landHeld(sp.d, S, tagged('one', 1), async (step) => { if (step === 'after') { landed(); await held.shut; } });
     try {
-      write = landHeld(sp.d, S, tagged('one', 1));
-      await paused.reached;
-      const was = await counts('index:lagging');
+      await inRows;
       const { on, off } = await onAndOff(byTag('one'));
       assert.ok(answeredByStar(on), `the star path answers while the write is in flight: ${on.headers['server-timing']}`);
-      assert.deepEqual(idsOf(on), [], 'the star answer at W holds none of the write (its follower has not run)');
-      // The existing engine reads a verdict that passed a write in flight from the records (S13h fix, finding 5): the write whole, or none of it.
+      assert.ok(idsOf(on).length === 0 || idsOf(on).length === 1, `the star answer holds the write whole or not at all: ${idsOf(on).join(', ')}`);
       assert.ok(idsOf(off).length === 0 || idsOf(off).length === 1, `the existing engine answers the write whole or not at all: ${idsOf(off).join(', ')}`);
-      const now = await counts('index:lagging');
-      assert.equal(now.fallbacks, was.fallbacks, 'no fallback counted as index:lagging');
-      assert.equal(now.waits, was.waits, 'no catch-up wait');
-    } finally { paused.open(); }
+    } finally { held.open(); }
     await write;
     await current();
     const r = await answered(sp.d, sp.readKey, S, byTag('one'));
@@ -267,7 +265,10 @@ describe('a star query under steady writes passes the index barrier, and a write
   });
 
   it('(7) a fallback\'s Server-Timing names the verdict once (n=1)', async () => {
-    const was = await bendState(sp.d, S, { appliedPos: 0 });
+    // An index whose applied time stands before everything this process's stream holds (a restart's state), and a lease another process holds: no follower of this
+    // process can bring it up, so the query falls back (S15: `appliedPos` no longer decides the barrier, the applied time does).
+    const { timestampOf } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+    const was = await bendState(sp.d, S, { appliedTs: timestampOf(1n << 32n) });
     await holdLease(sp.d, S);
     try {
       const r = await answered(sp.d, sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
@@ -388,7 +389,10 @@ describe('a star query under steady writes passes the index barrier, and a write
         const was = await fallbackReasons();
         const holdAtStart = holding ? holds : -1;
         const r = await answered(sp.d, sp.readKey, S, text);
-        const heldThroughout = holdAtStart !== -1 && holding && holds === holdAtStart;
+        // S15: a draw asked while a write is committed and not yet acknowledged (its hold began before the draw and has not ended when it starts): the follower
+        // applies the commit, so such a draw is answered by the star path after its catch-up, not only a draw asked while the hold lasts throughout (the catch-up
+        // takes the apply's commit latency, longer than the rest of the hold).
+        const heldThroughout = holdAtStart !== -1;
         const byStar = answeredByStar(r);
         if (byStar) star++;
         else { const now = await fallbackReasons(); sentBack.push(`${name} draw ${i}: ${Object.keys(now).filter(k => now[k] > was[k]).join(',') || 'no reason counted'}`); }
