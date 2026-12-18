@@ -583,11 +583,15 @@ const RADIX_MIN_ROWS = 16_384;
 
 /**
  * The time a load (or a fold, `fold.ts`) has run since it last yielded: each loop counts its steps, and awaits {@link Slicer.pause} when
- * {@link Slicer.due}.
+ * {@link Slicer.due}. It sums the time from each resume to the next pause ({@link Slicer.busyMs}, S13h0): the main thread's time inside
+ * the slices, so a fold's wall time less it is the time others ran.
  */
 export class Slicer {
   private since = performance.now();
   private steps = 0;
+  private busy = 0;
+  /** The milliseconds spent inside slices so far: each from its resume to the next pause, the running one included. */
+  get busyMs(): number { return this.busy + performance.now() - this.since; }
   /** Count `n` steps; true when the slice is spent. */
   due(n = 1): boolean {
     this.steps += n;
@@ -596,6 +600,7 @@ export class Slicer {
     return performance.now() - this.since >= LOAD_SLICE_MS;
   }
   async pause(): Promise<void> {
+    this.busy += performance.now() - this.since;
     await yieldToEventLoop();
     this.since = performance.now();
   }

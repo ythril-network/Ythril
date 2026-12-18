@@ -63,6 +63,7 @@ import { RDF_KIND_COLLECTIONS } from '../rdf-members.js';
 import { ANY_LABEL, isBound, type PatternSlot, type PatternTerm } from '../quad-candidates.js';
 import { IDS_PER_FIND, MAX_TERM_ID, idsOfStoredKeys, storedKeyOf, type TermRow } from './terms.js';
 import { formKeyOf, packStatement, readTripleIndexState, type TripleIndexState } from './store.js';
+import { rdfIndexCatchUpWaitsTotal } from '../../metrics/star-metrics.js';
 
 /** The most records a member may lag behind for a query to wait for its follower. */
 export const CATCH_UP_MAX_LAG = 2_000;
@@ -205,8 +206,13 @@ export async function indexVerdict(spaceId: string, meta: SpaceMeta, deadline: n
     new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), wait); timer.unref(); }),
   ]);
   if (timer) clearTimeout(timer);
-  if (!caughtUp) return first.verdict;
+  // S13h0: one per wait, by what the query reads after it (a wait the follower did not end in time reads the records).
+  if (!caughtUp) {
+    rdfIndexCatchUpWaitsTotal.inc({ outcome: 'records' });
+    return first.verdict;
+  }
   const second = await verdictNow(spaceId, meta, deadline);
+  rdfIndexCatchUpWaitsTotal.inc({ outcome: second.verdict.read });
   if (second.verdict.read !== 'index') followInBackground(spaceId);
   return second.verdict;
 }

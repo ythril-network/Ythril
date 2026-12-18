@@ -1,0 +1,144 @@
+/**
+ * The star path counts its overlay, folds, full loads and fallbacks, and the index verdict its catch-up waits, on `/metrics` (Q-961, slice
+ * S13h0; design s13h section 4; `server/src/metrics/star-metrics.ts`).
+ *
+ * ## The rules
+ *
+ * 1. **Loads.** A full load of a space's snapshot that the star path started counts one `ythril_sparql_star_loads_total{outcome="loaded"}`.
+ * 2. **The overlay.** `ythril_sparql_star_overlay_statements` and `ythril_sparql_star_overlay_bytes` are the changed statements and bytes the
+ *    write overlays hold now, summed over spaces: after one write over a held snapshot, the overlay's own `statements` and `bytes`.
+ * 3. **Folds.** One fold swapped in counts one `ythril_sparql_star_folds_total{outcome="swapped"}` and one sample of each part of
+ *    `ythril_sparql_star_fold_seconds` (`wall`, and `busy`: the main thread's time inside the fold's slices), busy at most wall.
+ * 4. **Fallbacks and catch-up waits.** A star query whose member's writes stand unapplied (the follower's lease held by another process) is
+ *    answered by the existing engine and counts one `ythril_sparql_star_fallbacks_total{reason="index:lagging"}`; the verdict's wait for the
+ *    follower counts in `ythril_rdf_index_catch_up_waits_total{outcome="records"}`.
+ *
+ * Every figure is read from the text `/metrics` sends (`_star-path.mjs` `metricsText`), never from a module's state.
+ *
+ * ## Seen red
+ *
+ * On a41b0d45f (no such series), each rule fails at its first read of its series: `/metrics sends
+ * ythril_sparql_star_loads_total{"outcome":"loaded"}`, `... ythril_sparql_star_overlay_statements{}`, `...
+ * ythril_sparql_star_folds_total{"outcome":"swapped"}` and `... ythril_sparql_star_fallbacks_total{"reason":"index:lagging"}`.
+ *
+ * Run: a Mongo the harness accepts, npm run build:server, then
+ *      node --test testing/standalone/a-star-path-counts-its-overlay-folds-loads-and-fallbacks-on-metrics-db.test.js
+ */
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mongoSkipReason } from './_mongo-harness.mjs';
+import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
+import { bendState, holdLease, restore } from './_triple-index-read.mjs';
+import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, starEngine, applyRecords, rewriteRecord, recordStatements,
+  metricsText, sampleOf } from './_star-path.mjs';
+
+const skip = await mongoSkipReason();
+const S = 'q961-star-metrics';
+let sp;
+
+/** A star query as the reader: what the waits send, so a path that loads on demand starts its load. */
+const ask = () => sp.d.sparqlPost(sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
+
+/** The sample `name{labels}` in the `/metrics` text `text`; fails naming it when the text sends no such line. */
+function sent(text, name, labels = {}) {
+  const v = sampleOf(text, name, labels);
+  assert.notEqual(v, null, `/metrics sends ${name}${JSON.stringify(labels)}`);
+  return v;
+}
+/** The same, read as 0 when the text sends no such line yet (a labelled counter sends a line from its first count on). */
+const sentOrZero = (text, name, labels = {}) => sampleOf(text, name, labels) ?? 0;
+
+describe('the star path counts its overlay, folds, loads and fallbacks on /metrics', { skip }, () => {
+  before(async () => {
+    sp = await openStarSpace('q961-star-metrics', S);
+    setStarPath(sp.d, 'on');
+  });
+  after(async () => { await sp?.d.close(); });
+
+  it('a full load counts one loaded', async () => {
+    const { starSnapshotLoading } = await starEngine();
+    const { tripleIndexReplaced } = await import('../../server/dist/rdf/triple-index/index-replaced.js');
+    await untilSnapshotCurrent(sp.d, S, ask);
+    tripleIndexReplaced(S);
+    const before = sentOrZero(await metricsText(), 'ythril_sparql_star_loads_total', { outcome: 'loaded' });
+    await ask();
+    const load = starSnapshotLoading(S);
+    assert.ok(load !== undefined, 'the query found no snapshot and started a load');
+    await load;
+    const text = await metricsText();
+    assert.equal(sent(text, 'ythril_sparql_star_loads_total', { outcome: 'loaded' }), before + 1, 'one load, counted loaded');
+    assert.equal(sentOrZero(text, 'ythril_sparql_star_loads_total', { outcome: 'failed' }), 0, 'no load failed');
+  });
+
+  it('the overlay gauges are the statements and bytes the write overlays hold now', async () => {
+    const { heldStarOverlay } = await starEngine();
+    await untilSnapshotCurrent(sp.d, S, ask);
+    const num1 = `I${sp.iri.num1}`;
+    const value = (await recordStatements(sp.d, S, 'entity', 'prod-2')).find(st => st[1] === num1)[2];
+    await rewriteRecord(sp.d, S, 'entity', 'prod-1', sts => sts.map(st => (st[1] === num1 ? [st[0], st[1], value] : st)));
+    const overlay = heldStarOverlay(S);
+    assert.ok(overlay !== undefined && overlay.statements > 0, 'the write is held in an overlay');
+    const text = await metricsText();
+    assert.equal(sent(text, 'ythril_sparql_star_overlay_statements'), overlay.statements, 'the overlay statements gauge');
+    assert.equal(sent(text, 'ythril_sparql_star_overlay_bytes'), overlay.bytes, 'the overlay bytes gauge');
+  });
+
+  it('a fold swapped in counts one swapped, and one wall and one busy sample, busy at most wall', async () => {
+    const { heldStarSnapshot, starSnapshotLoading } = await starEngine();
+    const { waitForValue } = await import('../_shared/wait-for.mjs');
+    const base = await untilSnapshotCurrent(sp.d, S, ask);
+    const was = await metricsText();
+    const swapped = sentOrZero(was, 'ythril_sparql_star_folds_total', { outcome: 'swapped' });
+    const walls = sentOrZero(was, 'ythril_sparql_star_fold_seconds_count', { part: 'wall' });
+    const busies = sentOrZero(was, 'ythril_sparql_star_fold_seconds_count', { part: 'busy' });
+    const wallSum = sentOrZero(was, 'ythril_sparql_star_fold_seconds_sum', { part: 'wall' });
+    const busySum = sentOrZero(was, 'ythril_sparql_star_fold_seconds_sum', { part: 'busy' });
+    const num1 = `I${sp.iri.num1}`;
+    const label = `I${RDFS_LABEL}`;
+    const value = (await recordStatements(sp.d, S, 'entity', 'prod-0')).find(st => st[1] === num1)[2];
+    const literal = (text) => `L${JSON.stringify([text, '', ''])}`;
+    const product = (n) => `I${sp.at('prod-0').replace(/prod-0$/, `q961-s13h0-${n}`)}`;
+    // One apply, so exactly one fold starts: 1 200 statements in 200 new products (a type, a number and four labels each), past the
+    // 1 024 from which an overlay over a snapshot this small (its bytes past a sixteenth of the snapshot's) is folded (`fold.ts` foldDue).
+    await applyRecords(sp.d, S, Array.from({ length: 200 }, (_, n) => {
+      const s = product(n);
+      return { kind: 'entity', id: `q961-s13h0-${n}`, statements: [[s, `I${sp.iri.productType}`, `I${sp.iri.types[n % 3]}`], [s, num1, value],
+        ...[0, 1, 2, 3].map(j => [s, label, literal(`q961 s13h0 product ${n} ${j}`)])] };
+    }));
+    let seen = 'nothing held';
+    await waitForValue(async () => {
+      const held = heldStarSnapshot(S);
+      seen = held === undefined ? 'none' : `at ${held.seq}, folded from ${String(held.foldedFrom)}`;
+      return starSnapshotLoading(S) === undefined && held !== undefined && held !== base && typeof held.foldedFrom === 'number' ? held : undefined;
+    }, 60_000, 50, () => `no fold swapped a snapshot in: held ${seen}`);
+    const text = await metricsText();
+    assert.equal(sent(text, 'ythril_sparql_star_folds_total', { outcome: 'swapped' }), swapped + 1, 'one fold, counted swapped');
+    assert.equal(sent(text, 'ythril_sparql_star_fold_seconds_count', { part: 'wall' }), walls + 1, 'one wall sample');
+    assert.equal(sent(text, 'ythril_sparql_star_fold_seconds_count', { part: 'busy' }), busies + 1, 'one busy sample');
+    const wall = sent(text, 'ythril_sparql_star_fold_seconds_sum', { part: 'wall' }) - wallSum;
+    const busy = sent(text, 'ythril_sparql_star_fold_seconds_sum', { part: 'busy' }) - busySum;
+    assert.ok(busy > 0, `the fold's slices took main-thread time (busy ${busy} s)`);
+    assert.ok(busy <= wall, `busy ${busy} s is at most wall ${wall} s`);
+  });
+
+  it('a star query over writes held unapplied falls back as index:lagging, and the verdict counts its catch-up wait', async () => {
+    await untilSnapshotCurrent(sp.d, S, ask);
+    // A short deadline keeps each catch-up wait (a quarter of the time left) near a second.
+    setSparql(sp.d, { timeoutMs: 4_000 });
+    const was = await bendState(sp.d, S, { appliedPos: 0 });
+    await holdLease(sp.d, S);
+    try {
+      const prior = await metricsText();
+      const lagging = sentOrZero(prior, 'ythril_sparql_star_fallbacks_total', { reason: 'index:lagging' });
+      const waits = sentOrZero(prior, 'ythril_rdf_index_catch_up_waits_total', { outcome: 'records' });
+      const r = await answered(sp.d, sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
+      assert.equal(answeredByStar(r), false, 'the existing engine answers');
+      const text = await metricsText();
+      assert.equal(sent(text, 'ythril_sparql_star_fallbacks_total', { reason: 'index:lagging' }), lagging + 1, 'one fallback, as index:lagging');
+      assert.ok(sent(text, 'ythril_rdf_index_catch_up_waits_total', { outcome: 'records' }) > waits, 'the verdict waited for the follower, and read the records');
+    } finally {
+      await restore(sp.d, S, was);
+      setSparql(sp.d, { timeoutMs: undefined });
+    }
+  });
+});
