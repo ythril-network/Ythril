@@ -97,10 +97,7 @@ let spaceRounds: typeof SpaceRounds | null = null;
 
 export type { SpaceActKind } from '../config/types.js';
 // What bodies, doors and tests are handed lives in the contract; every importer still reaches it through here.
-export type {
-  SpaceActRequest, SpaceRoundSettled, SpaceActStanding, SpaceActKnobs, SpaceActBodyContext, SpaceActBodyOutcome, SpaceActSetHooks, SpaceActBody,
-} from './space-act-contract.js';
-export { SpaceActInputFailure, SpaceActsClosedError, spaceActClosedAnswer, spaceActKnob } from './space-act-contract.js';
+export { SpaceActInputFailure, SpaceActsClosedError, spaceActClosedAnswer, spaceActKnob, type SpaceActRequest, type SpaceRoundSettled, type SpaceActStanding, type SpaceActKnobs, type SpaceActBodyContext, type SpaceActBodyOutcome, type SpaceActSetHooks, type SpaceActBody } from './space-act-contract.js';
 
 /** How long a door waits for its act before answering `queued`. */
 export function spaceActAnswerMs(): number {

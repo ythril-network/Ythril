@@ -39,6 +39,10 @@
  *   process renews the markers of its running requests (`renewed`, a cluster time, by a heartbeat several times within the bound), and a marker is aged by its last
  *   renewal, so a request that runs is never abandoned and a writer that died, which renews nothing, still is. A marker left open on purpose (a write that
  *   may still land, {@link abandonMarker}) is not renewed.
+ * - **A live request whose marker was swept anyway.** Renewals late for longer than the bound (an event-loop stall, a store outage; about 68 s with the defaults, or
+ *   four slow spaces renewed one after another) let a follower take a running request's marker as dead. The follower may already have applied past it, so the marker
+ *   is never written again: the next renewal sees it gone, counts it (`ythril_rdf_index_markers_total{outcome="swept-live"}`), says it once, and the request's next
+ *   write in that space is refused with a retryable error ({@link OpenMarkerLost}). Renewing the spaces together keeps one slow space from costing the others' markers.
  * - **A marker that leaks.** Markers are removed by a follower run whatever state the space's index is in ({@link sweepMarkers}: no index, a stale one, RDF
  *   off), and one read takes at most {@link MARKERS_MAX}.
  * - **A request that goes on unmarked.** A marker that cannot be written refuses the request (the write is not made), as a journal row that cannot be written
@@ -113,7 +117,23 @@ const RENEWALS_PER_BOUND = 4;
 const HEARTBEAT_MIN_MS = 100;
 
 /** The markers this process wrote and neither ended nor abandoned: the ones its heartbeat renews, and when each was written (epoch ms of this process). */
-const running = new Map<string, { readonly marker: OpenMarker; readonly since: number }>();
+const running = new Map<string, { readonly marker: OpenMarker; readonly since: number; readonly onSwept: (() => void) | undefined }>();
+
+/**
+ * The refusal of a write whose request lost its open-write marker while it ran (a follower swept it: the request's renewals were late for longer than the
+ * abandonment bound, an event-loop stall or a store outage). The follower may already have applied past the marker, so what the request writes now would
+ * be unmarked and could be seen in part: the write is refused, `503` and retryable, and the caller sends the request again as a new one. The marker is never
+ * written again.
+ */
+export class OpenMarkerLost extends Error {
+  override readonly name = 'OpenMarkerLost';
+  readonly status = 503;
+  readonly code = 'write_request_marker_lost';
+  readonly retryable = true;
+  constructor(readonly spaceId: string) {
+    super('This write request lost its place in the space\'s triple index while it ran (the server was stalled or its store was unreachable for too long), so it cannot write more. Send the request again.');
+  }
+}
 
 /**
  * How long a request's marker is renewed: a request that has not answered after this long is taken as hung (a handler that never reaches `res.end` keeps its
@@ -130,7 +150,11 @@ export function setRenewalCapForTest(ms: number | null): void {
 
 const renewalCapMs = (): number => renewalCapForTest ?? RENEWAL_CAP_MS;
 
-/** Renew every running marker: `renewed` is a cluster time, and a marker is aged by its last renewal ({@link aged}). A marker already ended is left as it is; one past {@link RENEWAL_CAP_MS} is no longer renewed. */
+/**
+ * Renew every running marker, the spaces together (one space's slow store, up to the write bound, never delays another's renewal past the abandonment bound):
+ * `renewed` is a cluster time, and a marker is aged by its last renewal ({@link aged}). A marker already ended is left as it is; one past {@link RENEWAL_CAP_MS} is
+ * no longer renewed. A renewal that matched fewer markers than it asked for means a running marker is gone ({@link noteSweptLive}).
+ */
 async function renewRunningMarkers(): Promise<void> {
   const bySpace = new Map<string, string[]>();
   const now = Date.now();
@@ -140,13 +164,42 @@ async function renewRunningMarkers(): Promise<void> {
       markerFailed(`hung ${m.spaceId}`, () => log.warn(`Triple index of space '${peerText(m.spaceId)}': a write request has run for more than ${Math.round(renewalCapMs() / 60_000)} min without answering; its open-write marker is no longer renewed and ages out`));
       continue;
     }
-    bySpace.set(m.spaceId, [...bySpace.get(m.spaceId) ?? [], m.id]);
+    const ids = bySpace.get(m.spaceId);
+    if (ids === undefined) bySpace.set(m.spaceId, [m.id]); else ids.push(m.id);
   }
   if (running.size === 0) heartbeat.stop();
-  for (const [spaceId, ids] of bySpace) {
-    await markers(spaceId).updateMany(asFilter<Document>({ _id: { $in: ids }, ended: { $exists: false } }), [{ $set: { renewed: '$$CLUSTER_TIME' } }]).then(() => undefined, (err: unknown) => markerFailed(`renew ${spaceId}`,
-      () => log.warn(`Triple index of space '${peerText(spaceId)}': the open-write markers of its running requests could not be renewed; they are taken as abandoned once old: ${peerText(String(err))}`)));
+  await Promise.all([...bySpace].map(async ([spaceId, ids]) => {
+    try {
+      const done = await markers(spaceId).updateMany(asFilter<Document>({ _id: { $in: ids }, ended: { $exists: false } }), [{ $set: { renewed: '$$CLUSTER_TIME' } }]);
+      if (done.matchedCount < ids.length) await noteSweptLive(spaceId, ids);
+    } catch (err: unknown) {
+      markerFailed(`renew ${spaceId}`,
+        () => log.warn(`Triple index of space '${peerText(spaceId)}': the open-write markers of its running requests could not be renewed; they are taken as abandoned once old: ${peerText(String(err))}`));
+    }
+  }));
+}
+
+/**
+ * Find which of `ids` (markers of `spaceId` this process still runs) a renewal did not match because the marker is GONE, and treat each as swept while live.
+ * An ended marker is still there (and its request took it out of {@link running} before it ended it), so only a marker that is neither stored nor ended by its own
+ * request was removed by a follower: the request's renewals were late for longer than the abandonment bound. The follower may already have applied past it, so
+ * the marker is not written again: it is counted (`ythril_rdf_index_markers_total{outcome="swept-live"}`), said once per window, and its request is told
+ * (`onSwept`), which refuses the request's next write in that space.
+ */
+async function noteSweptLive(spaceId: string, ids: readonly string[]): Promise<void> {
+  const stored = new Set((await markers(spaceId).find(asFilter<Document>({ _id: { $in: [...ids] } }), { projection: { _id: 1 }, limit: ids.length }).toArray()).map(r => String(r['_id'])));
+  let swept = 0;
+  for (const id of ids) {
+    const entry = running.get(id);
+    if (entry === undefined || stored.has(id)) continue;
+    running.delete(id);
+    swept++;
+    entry.onSwept?.();
   }
+  if (running.size === 0) heartbeat.stop();
+  if (swept === 0) return;
+  rdfIndexMarkersCount.add('swept-live', swept);
+  markerFailed(`swept-live ${spaceId}`, () => log.warn(`Triple index of space '${peerText(spaceId)}': ${swept} open-write marker(s) were removed while the request that wrote them still ran (its renewals were late for more than ${Math.round(abandonedWriteMs() / MS_PER_SECOND)} s: a stalled server or an unreachable store); the request's next write in this space is refused, and it must be sent again`));
 }
 
 const heartbeat = intervalJob(HEARTBEAT_JOB, () => Math.max(HEARTBEAT_MIN_MS, Math.floor(abandonedWriteMs() / RENEWALS_PER_BOUND)), renewRunningMarkers);
@@ -179,14 +232,14 @@ export function abandonMarker(marker: OpenMarker): void {
  * refused unsent, as a journal row that cannot be written refuses its write (`journal.ts`): a write that went on unmarked would be seen in part, and the store
  * that failed the marker fails the write in nearly every such case.
  */
-export async function openMarker(spaceId: string): Promise<OpenMarker | null> {
+export async function openMarker(spaceId: string, onSwept?: () => void): Promise<OpenMarker | null> {
   if (!rdfOn(spaceId)) return null;
   const id = `${OPEN_WRITE_PREFIX}${randomUUID()}`;
   await markers(spaceId).updateOne(asFilter<Document>({ _id: id }), [{ $set: { ts: '$$CLUSTER_TIME' } }], { upsert: true });
   const marker = { spaceId, id };
   // A request may run past the abandonment bound (an import, a SPARQL Update, a large save_bulk): its marker is renewed for as long as it runs, so it is aged by
-  // the last renewal and a writer that died, which renews nothing, still is.
-  running.set(id, { marker, since: Date.now() });
+  // the last renewal and a writer that died, which renews nothing, still is. `onSwept` is called when a follower removed the marker while the request still ran.
+  running.set(id, { marker, since: Date.now(), onSwept });
   heartbeat.start();
   return marker;
 }
