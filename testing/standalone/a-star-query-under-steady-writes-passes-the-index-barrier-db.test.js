@@ -109,7 +109,8 @@ describe('a star query under steady writes passes the index barrier, and a write
       const { on, off } = await onAndOff(byTag('one'));
       assert.ok(answeredByStar(on), `the star path answers while the write is in flight: ${on.headers['server-timing']}`);
       assert.deepEqual(idsOf(on), [], 'the star answer at W holds none of the write (its follower has not run)');
-      assert.deepEqual(idsOf(on), idsOf(off), 'the existing engine at W answers the same');
+      // The existing engine reads a verdict that passed a write in flight from the records (S13h fix, finding 5): the write whole, or none of it.
+      assert.ok(idsOf(off).length === 0 || idsOf(off).length === 1, `the existing engine answers the write whole or not at all: ${idsOf(off).join(', ')}`);
       const now = await counts('index:lagging');
       assert.equal(now.fallbacks, was.fallbacks, 'no fallback counted as index:lagging');
       assert.equal(now.waits, was.waits, 'no catch-up wait');
@@ -282,7 +283,8 @@ describe('a star query under steady writes passes the index barrier, and a write
       const { on, off } = await onAndOff(byTag('nine-a'));
       assert.ok(answeredByStar(on), `the star path answers while the bulk write is held: ${on.headers['server-timing']}`);
       assert.deepEqual(idsOf(on), [], 'the star path answers none of the held write');
-      assert.deepEqual(idsOf(off), [], 'the existing engine answers none of the held write');
+      // The existing engine reads the records for a write in flight (S13h fix, finding 5): all of the write, never part of it.
+      assert.ok(idsOf(off).length === 0 || idsOf(off).length === N, `the existing engine answers none or all ${N} of the held write, not ${idsOf(off).length}`);
     } finally {
       held.open();
       await x;

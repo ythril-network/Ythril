@@ -1,0 +1,255 @@
+/**
+ * The index barrier never passes a row it cannot tie to a write it knows, and a query's answer holds every acknowledged write and sees a
+ * write whole or not at all (Q-961, fix round of S13h1 and S13h2; findings 1 to 5 of the review; design s13h sections 1, 2 and 7;
+ * `server/src/rdf/triple-index/in-flight.ts`, `read.ts`, `quad-source.ts`).
+ *
+ * ## The rule (ticket Q-961)
+ *
+ * Every acknowledged write is in every answer. A write committed and not yet acknowledged may be missing from an index answer, and is seen
+ * whole or not at all.
+ *
+ * ## The cases (one per finding)
+ *
+ * 1. **An apply that never ended.** An apply commits part of a held write, then fails after its commit (its answer is lost), so the ledger
+ *    never hears that it ended. The next apply marks the same positions again and is held at its commit. A query then sees none or all of
+ *    the write, never the part the first apply committed.
+ * 2. **A row of another process inside a block this process holds.** The row is acknowledged and nothing applied it; its position falls
+ *    in the block of a write of this process held in flight. The answer holds it.
+ * 3. **A build another process swapped in.** This process applied a write above `appliedPos` at a counter at most W; another process then
+ *    swapped in a build whose fill missed it. The answer holds the acknowledged write.
+ * 4. **One query's deadline is not another's failure.** Two verdicts share one barrier command whose rows do not pass; the first asker's
+ *    deadline ends the lag count it starts. The second verdict is answered.
+ * 5. **No torn read on the fallback.** A write held in flight with the star path off: the existing engine reads pattern by pattern, and
+ *    the write's follower applies it between two of its finds. The answer holds both statements of the write or neither.
+ *
+ * Finding 6 (a joiner's own deadline) and finding 7 (the share spec's two surviving mutations) are cases of
+ * `a-star-queries-share-one-barrier-read-per-space-db.test.js`.
+ *
+ * ## Seen red
+ *
+ * On a6c4d899b (the head after S13h3): see the fix round's return; each case's first failing line is kept there.
+ *
+ * Run: a Mongo the harness accepts, npm run build:server, then
+ *      node --test testing/standalone/an-index-answer-holds-every-acknowledged-write-and-a-write-whole-or-not-at-all-db.test.js
+ */
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mongoSkipReason } from './_mongo-harness.mjs';
+import { raceDeadline } from '../_shared/sleep.mjs';
+import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
+import { rdfMeta } from './_sparql-doors.mjs';
+import { entityDoc, followUntilReady } from './_triple-index-read.mjs';
+import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, pauseFollower, landHeld, holdBarrier } from './_star-path.mjs';
+
+const skip = await mongoSkipReason();
+const S = 'q961-s13h-fix';
+/** A query's time: each catch-up wait is a quarter of what is left, so about a second. */
+const TIMEOUT_MS = 4_000;
+let sp;
+
+/** A star query as the reader: what the waits send, so a path that loads on demand starts its load. */
+const ask = () => sp.d.sparqlPost(sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
+const current = () => untilSnapshotCurrent(sp.d, S, ask);
+
+/** `n` new entities of case `tag`, each stating `textual1 = tag`, as `[collection, doc]`. */
+const tagged = (tag, n) => Array.from({ length: n }, (_, i) => ['entities', entityDoc(S, `s13hfix-${tag}-${i}`, `S13hfix ${tag} ${i}`, 'product',
+  { productPropertyTextual1: tag })]);
+/** The query that answers the subjects of case `tag`. */
+const byTag = (tag) => `SELECT ?s WHERE { ?s <${sp.iri.textual1}> "${tag}" }`;
+/** The record ids an answer of {@link byTag} names, sorted. */
+const idsOf = (r) => rowsOf(r).map(([s]) => s.slice(s.lastIndexOf('/') + 1)).sort();
+
+/** A promise and its resolver: a gate a held write waits on. */
+function gate() {
+  let open;
+  const shut = new Promise((resolve) => { open = resolve; });
+  return { shut, open };
+}
+
+/**
+ * Script the next commits of the follower's transactions, in order: `'lose-answer'` commits and then fails as a commit does whose answer
+ * was lost on the wire, `'hold'` waits at the commit until `open()`. `reached` resolves when a held commit is waiting. The patch is
+ * process-wide (the doors run in this process): always `stop()` in a `finally`.
+ */
+async function scriptCommits(...plan) {
+  const { ClientSession } = await import('mongodb');
+  const original = ClientSession.prototype.commitTransaction;
+  const steps = [...plan];
+  const held = gate();
+  const waiting = gate();
+  ClientSession.prototype.commitTransaction = async function commitTransaction(...args) {
+    const step = steps.shift();
+    if (step === undefined) return original.apply(this, args);
+    if (step === 'lose-answer') {
+      await original.apply(this, args);
+      throw new Error('the commit landed and its answer was lost (spec)');
+    }
+    waiting.open();
+    await held.shut;
+    return original.apply(this, args);
+  };
+  return { reached: waiting.shut, open: () => held.open(), stop: () => { ClientSession.prototype.commitTransaction = original; held.open(); } };
+}
+
+describe('the index barrier holds every acknowledged write in its answer and sees a write whole or not at all', { skip }, () => {
+  before(async () => {
+    sp = await openStarSpace('q961-s13hfix', S);
+    setStarPath(sp.d, 'on');
+    setSparql(sp.d, { timeoutMs: TIMEOUT_MS });
+  });
+  after(async () => { await sp?.d.close(); });
+  beforeEach(async () => { await followUntilReady(sp.d, S); await current(); });
+
+  it('(1) an apply that committed part of a held write and never ended: the next apply\'s rows do not pass, the answer holds none or all of the write', async () => {
+    const N = 4;
+    const stream = await import('../../server/dist/sync/record-position-stream.js');
+    const { followTripleIndexNow } = await import('../../server/dist/rdf/triple-index/follow.js');
+    const docs = tagged('one', N);
+    const entities = sp.d.col(sp.d.spaceCollection(S, 'entities'));
+    // The first apply (inside the write, half the rows in) commits and loses its answer; the second (the write's own follower) is held at its commit.
+    const commits = await scriptCommits('lose-answer', 'hold');
+    let write;
+    try {
+      write = stream.withLandingStamp(S, docs.map(() => stream.localRow(1)), async (patches) => {
+        const rows = docs.map(([, doc], i) => ({ ...doc, ...patches[i] }));
+        await entities.insertMany(rows.slice(0, N / 2));
+        await followTripleIndexNow(S).then(() => assert.fail('the first apply lost its commit answer'), () => undefined);
+        await entities.insertMany(rows.slice(N / 2));
+      }, 'q961.s13h.fix');
+      await raceDeadline(commits.reached, 30_000, 'race timeout: the second apply reaches its commit', () => assert.fail('the second apply never reached its commit'));
+      const r = await answered(sp.d, sp.readKey, S, byTag('one'));
+      const ids = idsOf(r);
+      assert.ok(ids.length === 0 || ids.length === N, `the answer holds none or all ${N} records of the write, not ${ids.length}: ${ids.join(', ')} (${r.headers['server-timing']})`);
+    } finally {
+      commits.open();
+      await write;
+      commits.stop();
+    }
+  });
+
+  it('(2) a row of another process whose position falls in a block this process holds is not taken for that write: the answer holds it', async () => {
+    const paused = await pauseFollower(S);
+    let write;
+    try {
+      write = landHeld(sp.d, S, tagged('two', 2));
+      await paused.reached;
+      const entities = sp.d.col(sp.d.spaceCollection(S, 'entities'));
+      const own = await entities.find({ _id: /^s13hfix-two-/ }).sort({ pos: 1 }).toArray();
+      assert.equal(own.length, 2, 'the held write landed its two rows');
+      // Another process's acknowledged write: one position of the held block, a version of its own.
+      const foreign = entityDoc(S, 's13hfix-two-foreign', 'S13hfix two foreign', 'product', { productPropertyTextual1: 'two' });
+      await entities.insertOne({ ...foreign, pos: own[1].pos, posAtSeq: own[1].posAtSeq + 1000 });
+      const r = await answered(sp.d, sp.readKey, S, byTag('two'));
+      assert.ok(idsOf(r).includes('s13hfix-two-foreign'), `the answer holds the acknowledged row of the other process: ${idsOf(r).join(', ')} (${r.headers['server-timing']})`);
+    } finally { paused.open(); }
+    await write;
+  });
+
+  it('(3) a build another process swapped in that missed a write this process applied: the answer holds the acknowledged write', async () => {
+    const held = gate();
+    let stamped;
+    const aHeld = new Promise((resolve) => { stamped = resolve; });
+    // A holds its stamp, so appliedPos stays below B; B is acknowledged and applied by this process's follower at a counter at most W.
+    const a = landHeld(sp.d, S, tagged('three-a', 1), async (step) => { if (step === 'before') { stamped(); await held.shut; } });
+    try {
+      await aHeld;
+      await landHeld(sp.d, S, tagged('three-b', 1));
+      const state = await sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
+      const b = await sp.d.col(sp.d.spaceCollection(S, 'entities')).findOne({ _id: 's13hfix-three-b-0' });
+      assert.ok(b.pos > state.appliedPos, `B (${b.pos}) stands above appliedPos (${state.appliedPos})`);
+      // Another process swaps in a build whose fill missed B: its statements are gone from the index, the build is another, the counter rose.
+      const record = await sp.d.col(`${S}_rdf_records`).findOne({ _id: 'entity:s13hfix-three-b-0' });
+      assert.ok(record, 'this process applied B');
+      const ids = [];
+      const buf = Buffer.from(record.q.buffer);
+      for (let at = 0; at + 12 <= buf.length; at += 12) ids.push(buf.subarray(at, at + 12));
+      const { Binary } = await import('mongodb');
+      await sp.d.col(`${S}_rdf_quads`).deleteMany({ _id: { $in: ids.map(i => new Binary(i)) } });
+      await sp.d.col(`${S}_rdf_records`).deleteOne({ _id: 'entity:s13hfix-three-b-0' });
+      await sp.d.col(`${S}_rdf_state`).updateOne({ _id: 'state' }, { $set: { buildId: 'another-process-build' }, $inc: { writes: 1 } });
+      const r = await answered(sp.d, sp.readKey, S, byTag('three-b'));
+      assert.deepEqual(idsOf(r), ['s13hfix-three-b-0'], `the answer holds the acknowledged write (${r.headers['server-timing']})`);
+    } finally {
+      held.open();
+      await a;
+      const { rebuildTripleIndex } = await import('../../server/dist/rdf/triple-index/rebuild.js');
+      await rebuildTripleIndex(S);
+    }
+  });
+
+  it('(4) two verdicts share a barrier command whose rows do not pass: the first one\'s short deadline ends its lag count, the second is answered', async () => {
+    const { indexVerdict } = await import('../../server/dist/rdf/triple-index/read.js');
+    const { Collection } = await import('mongodb');
+    const SHORT_MS = 800;
+    // The store ends a count whose limit is under a second, as one that takes longer does: the first query's count, not the second's.
+    const original = Collection.prototype.countDocuments;
+    Collection.prototype.countDocuments = function countDocuments(filter, options, ...rest) {
+      if (this.collectionName.startsWith(`${S}_`) && filter?.pos?.$gt !== undefined && (options?.maxTimeMS ?? Infinity) < 1_000) {
+        return Promise.reject(Object.assign(new Error('operation exceeded time limit (spec)'), { code: 50 }));
+      }
+      return original.call(this, filter, options, ...rest);
+    };
+    const failing = await pauseFollower(S, { fail: true });
+    const barrier = await holdBarrier(S);
+    try {
+      // The write answered and its follower failed: its row is above appliedPos and nothing applied it.
+      await landHeld(sp.d, S, tagged('four', 1));
+      const running = indexVerdict(S, rdfMeta(S), Date.now() + 60_000);
+      await raceDeadline(barrier.reached, 30_000, 'race timeout: the first verdict starts a barrier command', () => assert.fail('no barrier command started'));
+      // Both arrive while command 1 runs, so both take command 2; the first of them has the short deadline and counts the lag.
+      const short = indexVerdict(S, rdfMeta(S), Date.now() + SHORT_MS).then((verdict) => ({ verdict }), (error) => ({ error }));
+      const other = indexVerdict(S, rdfMeta(S), Date.now() + 60_000).then((verdict) => ({ verdict }), (error) => ({ error }));
+      barrier.release();
+      await running;
+      const [first, second] = await Promise.all([short, other]);
+      assert.ok(first.verdict !== undefined || first.error !== undefined, 'the first query is answered or fails with its own deadline');
+      assert.equal(second.verdict?.read, 'records', `the second query is answered, not failed with the first one's deadline: ${second.error}`);
+    } finally {
+      barrier.stop();
+      failing.open();
+      Collection.prototype.countDocuments = original;
+    }
+  });
+
+  it('(5) with the star path off, a write held in flight is read whole or not at all by the existing engine, though its follower applies it between two finds', async () => {
+    const { Collection } = await import('mongodb');
+    setStarPath(sp.d, 'off');
+    // The index's dictionary holds the two values before the held write: another record of the space states them, so the engine reads the
+    // quad rows of both patterns (a value the dictionary lacks is no read at all).
+    const [[, shown]] = tagged('five', 1);
+    await landHeld(sp.d, S, [['entities', { ...shown, _id: 's13hfix-five-shown' }]]);
+    const paused = await pauseFollower(S);
+    const quads = `${S}_rdf_quads`;
+    const base = Collection.prototype.find;
+    let quadFinds = 0;
+    let write;
+    try {
+      write = landHeld(sp.d, S, tagged('five', 1));
+      await paused.reached;
+      // Before the second find of the index's quad rows, the follower is let go and the write answers: the first find read the index
+      // without the write, the next reads it with the write.
+      Collection.prototype.find = function find(filter, ...rest) {
+        const cursor = base.call(this, filter, ...rest);
+        if (this.collectionName !== quads || ++quadFinds !== 2) return cursor;
+        // The second find's first read waits for the write to answer: its follower applies the write, then the find reads.
+        const next = cursor.next.bind(cursor);
+        const toArray = cursor.toArray.bind(cursor);
+        let letGo = false;
+        const afterWrite = async () => { if (!letGo) { letGo = true; paused.open(); await write; } };
+        cursor.next = async () => { await afterWrite(); return next(); };
+        cursor.toArray = async () => { await afterWrite(); return toArray(); };
+        return cursor;
+      };
+      const text = `SELECT ?s ?b WHERE { { ?s <${sp.iri.textual1}> "five" BIND("textual" AS ?b) } UNION { ?s <${RDFS_LABEL}> "S13hfix five 0" BIND("label" AS ?b) } }`;
+      const r = await answered(sp.d, sp.readKey, S, text);
+      const mine = rowsOf(r).filter(([s]) => s.endsWith('/s13hfix-five-0'));
+      assert.equal(rowsOf(r).filter(([s]) => s.endsWith('/s13hfix-five-shown')).length, 2, 'the record that was there states both values');
+      assert.ok(mine.length === 0 || mine.length === 2, `the answer holds both statements of the write or neither, not ${mine.length}: ${JSON.stringify(rowsOf(r))} (${r.headers['server-timing']})`);
+    } finally {
+      if (Collection.prototype.find !== base && quadFinds < 2) Collection.prototype.find = base;
+      paused.open();
+      await write;
+      setStarPath(sp.d, 'on');
+    }
+  });
+});

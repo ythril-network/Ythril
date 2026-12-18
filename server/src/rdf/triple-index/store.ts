@@ -314,11 +314,13 @@ export interface TripleIndexBatch {
 export async function applyTripleIndexBatch(spaceId: string, batch: TripleIndexBatch): Promise<BatchOutcome> {
   // Q-961 S13h1: the positions are marked before the transaction starts and given the counter it committed after (`in-flight.ts`), so a
   // commit the query barrier saw is never taken for "not applied". A throw leaves them marked running: unknown, never "not applied".
-  const mark = applyingPositions(spaceId, batch.changes.map(c => c.pos));
+  const mark = applyingPositions(spaceId, batch.changes);
   try {
-    const { outcome, applied, writes } = await applyInTransaction(spaceId, batch);
+    const { outcome, applied, writes, buildId } = await applyInTransaction(spaceId, batch);
     if (outcome !== 'applied') mark.ended(null, batch.appliedPos);
-    else if (writes !== undefined) mark.ended(writes, batch.appliedPos);
+    else if (writes !== undefined && buildId !== undefined) mark.ended({ counter: writes, buildId }, batch.appliedPos);
+    // A commit whose state row names no build or counter (a state no rebuild wrote) is no counter the barrier can compare: ended as wrote nothing.
+    else mark.ended(null, batch.appliedPos);
     // Q-961 S2: a batch that found the index of another form marked it stale; a copy held in memory is dropped now.
     if (outcome === 'stale') tripleIndexReplaced(spaceId);
     // Q-961 S13a: here, after the bounded transaction returned, so only the attempt that committed is announced, and once.
@@ -331,7 +333,7 @@ export async function applyTripleIndexBatch(spaceId: string, batch: TripleIndexB
 }
 
 /** One attempt's outcome, the counter it committed when it applied, and what it applied when something listens (`applied.ts`). */
-interface Attempt { outcome: BatchOutcome; writes?: number; applied?: TripleIndexApplied }
+interface Attempt { outcome: BatchOutcome; writes?: number; buildId?: string; applied?: TripleIndexApplied }
 
 async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Promise<Attempt> {
   return inBoundedTransaction(async (session): Promise<Attempt> => {
@@ -348,7 +350,7 @@ async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Pro
     // is the counter value this transaction wrote, which the announcement carries.
     const moved = await stateCollection(spaceId).findOneAndUpdate(asFilter<TripleIndexState>({ _id: 'state', formKey: batch.formKey, status: { $ne: 'stale' } }),
       asUpdate<TripleIndexState>({ $max: { appliedPos: batch.appliedPos }, ...RAISE_WRITES, ...(batch.status !== undefined ? { $set: { status: batch.status } } : {}) }),
-      { session, returnDocument: 'after', projection: { writes: 1 } });
+      { session, returnDocument: 'after', projection: { writes: 1, buildId: 1 } });
     if (moved === null) {
       return { outcome: await stateCollection(spaceId).countDocuments(asFilter<TripleIndexState>({ _id: 'state' }), { session, limit: 1 }) === 0 ? 'not-started' : 'stale' };
     }
@@ -364,8 +366,10 @@ async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Pro
       await journalCollection(spaceId).deleteMany(asFilter<{ _id: string }>({ _id: { $in: chunk } }), { session });
     }
     if (typeof moved.writes !== 'number') return { outcome: 'applied' };
-    if (!heard) return { outcome: 'applied', writes: moved.writes };
-    return { outcome: 'applied', writes: moved.writes, applied: { spaceId, writes: moved.writes, quads: await rowsAfter(spaceId, changed.touched, session), terms: changed.terms } };
+    // The build the counter belongs to: the ledger keeps it with the counter (`in-flight.ts`), as another process's swap restarts the counters' meaning.
+    const buildId = typeof moved.buildId === 'string' ? { buildId: moved.buildId } : {};
+    if (!heard) return { outcome: 'applied', writes: moved.writes, ...buildId };
+    return { outcome: 'applied', writes: moved.writes, ...buildId, applied: { spaceId, writes: moved.writes, quads: await rowsAfter(spaceId, changed.touched, session), terms: changed.terms } };
   });
 }
 

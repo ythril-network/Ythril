@@ -117,5 +117,5 @@ export function withLandingStamp<R extends LandingRow, T>(
     return (row.local
       ? { seq: row.version, pos, posAtSeq: row.version, writtenHere: true }
       : { pos, posAtSeq: row.version }) as PatchOf<R>;
-  })), holder, { count: rows.length, ...(opts.settleInto ? { settleInto: opts.settleInto } : {}) });
+  })), holder, { count: rows.length, atSeq: rows.map(r => r.version), ...(opts.settleInto ? { settleInto: opts.settleInto } : {}) });
 }

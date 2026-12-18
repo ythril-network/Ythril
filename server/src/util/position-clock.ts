@@ -86,9 +86,11 @@ export interface PositionStreamConfig<U extends PositionUnit> {
 export interface SettledHook<P extends number | string> { after(spaceId: string, settledCap: () => Promise<P>): Promise<void> }
 /**
  * One write a stream holds, as its in-flight hook ({@link onStamped}) keeps it (Q-961 S13h1): its position blocks, entered in the tick
- * that takes them; when its write landed; and its release, after the settled hook and before the write answers.
+ * that takes them, each with the version its row states beside its position (`atSeq[i]` for position `first + i`; none when the caller does
+ * not say, and a row is then never tied to the write); when its write landed; and its release, after the settled hook and before the write
+ * answers.
  */
-export interface WriteInFlight { add(first: number, count: number): void; landed(): void; release(): void }
+export interface WriteInFlight { add(first: number, count: number, atSeq?: readonly number[]): void; landed(): void; release(): void }
 /** What a microsecond stream tells about every write it holds: the triple index's in-flight ledger (`rdf/triple-index/in-flight.ts`). */
 export interface StampedHook { opened(spaceId: string): WriteInFlight }
 /** This instance's clock for one space: the last position it handed out, in the stream's unit. */
@@ -295,7 +297,7 @@ function assertUsable(stream: PositionStream): void {
 export async function withPositionHeld<P extends number | string, T>(
   stream: PositionStream<P>, spaceId: string, write: (first: P) => Promise<T>, holder: string,
   /** `settleInto`: let the settled hook run on and hold it there, for a caller that joins it before it answers ({@link SettlesOwed}). */
-  opts: { count?: number; settleInto?: SettlesOwed } = {},
+  opts: { count?: number; settleInto?: SettlesOwed; atSeq?: readonly number[] } = {},
 ): Promise<T> {
   const count = opts.count ?? 1;
   if (!Number.isInteger(count) || count < 1) throw new Error(`withPositionHeld: count must be a positive integer, got ${count}`);
@@ -311,7 +313,7 @@ export async function withPositionHeld<P extends number | string, T>(
   // S13h1: the write in flight is entered in the same tick as the hold; inside a floor of its space, on the floor's write (it commits later).
   const floor = floorOf(stream as PositionStream, spaceId);
   const own = floor === undefined ? stream.stamped?.opened(spaceId) : undefined;
-  (floor?.write ?? own)?.add(first, count);
+  (floor?.write ?? own)?.add(first, count, opts.atSeq);
   let releaseHere = true;
   try {
     const result = await heldWhile(holds, spaceId, hold, () => write(stream.encode(first)));

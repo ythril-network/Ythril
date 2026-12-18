@@ -33,7 +33,7 @@ import { elapse, raceDeadline } from '../_shared/sleep.mjs';
 import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
 import { rdfMeta } from './_sparql-doors.mjs';
 import { followUntilReady, entityDoc } from './_triple-index-read.mjs';
-import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, holdBarrier, landHeld, writesOf } from './_star-path.mjs';
+import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, holdBarrier, landHeld, writesOf, pauseFollower } from './_star-path.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-s13h2-share';
@@ -55,6 +55,21 @@ const byTag = (tag) => `SELECT ?s WHERE { ?s <${sp.iri.textual1}> "${tag}" }`;
 const idsOf = (r) => rowsOf(r).map(([s]) => s.slice(s.lastIndexOf('/') + 1)).sort();
 /** The window a held command stays held while the other queries reach the door: the held command simulates a store that took long. */
 const arrive = () => elapse(ARRIVES_MS, 'simulated latency: a barrier command is held while the other queries reach the door');
+
+/**
+ * Count the counts of the rows above a position in `collection` (`lagOf` counts `{ pos: { $gt } }` once per part): how many times the lag
+ * behind the index was computed. `stop()` restores the driver (always call it in a `finally`; the patch is process-wide).
+ */
+async function countLagReads(collection) {
+  const { Collection } = await import('mongodb');
+  const original = Collection.prototype.countDocuments;
+  let reads = 0;
+  Collection.prototype.countDocuments = function countDocuments(filter, ...rest) {
+    if (this.collectionName === collection && filter?.pos?.$gt !== undefined) reads++;
+    return original.call(this, filter, ...rest);
+  };
+  return { reads: () => reads, stop: () => { Collection.prototype.countDocuments = original; } };
+}
 
 describe('queries of one space share their barrier reads', { skip }, () => {
   before(async () => {
@@ -84,6 +99,42 @@ describe('queries of one space share their barrier reads', { skip }, () => {
     } finally { barrier.stop(); }
   });
 
+  it(`(1b) the lag behind a barrier command is counted once for the ${READERS} verdicts that share it, not once per verdict`, async () => {
+    const { indexVerdict } = await import('../../server/dist/rdf/triple-index/read.js');
+    // The write answered and its follower failed: its row stands above appliedPos and nothing applied it, so the rows do not pass the
+    // barrier and each verdict needs the lag.
+    const failing = await pauseFollower(S, { fail: true });
+    const counted = await countLagReads(`${S}_entities`);
+    const barrier = await holdBarrier(S);
+    try {
+      await landHeld(sp.d, S, tagged('share-lag'));
+      const first = indexVerdict(S, rdfMeta(S), Date.now() + 60_000);
+      await raceDeadline(barrier.reached, 30_000, 'race timeout: the first verdict starts a barrier command', () => assert.fail('no barrier command started'));
+      const verdicts = Array.from({ length: READERS - 1 }, () => indexVerdict(S, rdfMeta(S), Date.now() + 60_000));
+      await arrive();
+      barrier.release();
+      for (const v of await Promise.all([first, ...verdicts])) assert.equal(v.read, 'records', `the rows are not passed, so the verdict reads the records: ${JSON.stringify(v)}`);
+      assert.ok(barrier.commands() <= 2, `${READERS} verdicts sent ${barrier.commands()} barrier commands`);
+      assert.ok(counted.reads() <= barrier.commands(), `${READERS} verdicts of ${barrier.commands()} barrier commands counted the lag ${counted.reads()} times: once per command at most`);
+    } finally { barrier.stop(); counted.stop(); failing.open(); }
+  });
+
+  it('(1c) a shared command that fails fails its starter only: the queries that waited for it ask again and are answered', async () => {
+    const { indexVerdict } = await import('../../server/dist/rdf/triple-index/read.js');
+    const barrier = await holdBarrier(S, { failAt: [2] });
+    try {
+      // Command 1 is held; the next three verdicts arrive while it runs and share command 2, which the store fails.
+      const running = indexVerdict(S, rdfMeta(S), Date.now() + 60_000);
+      await raceDeadline(barrier.reached, 30_000, 'race timeout: the first verdict starts a barrier command', () => assert.fail('no barrier command started'));
+      const sharing = Array.from({ length: 3 }, () => indexVerdict(S, rdfMeta(S), Date.now() + 60_000).then((verdict) => ({ verdict }), (error) => ({ error })));
+      barrier.release();
+      assert.equal((await running).read, 'index', 'the verdict of the held command is answered');
+      const [starter, ...joiners] = await Promise.all(sharing);
+      assert.ok(starter.error !== undefined, 'the query that started the failed command has its failure');
+      for (const j of joiners) assert.equal(j.verdict?.read, 'index', `a query that waited for the failed command asks again and is answered, not failed with it: ${j.error}`);
+    } finally { barrier.stop(); }
+  });
+
   it('(2) a query that starts after a write acknowledged during a running command does not take that command\'s answer', async () => {
     await landHeld(sp.d, S, tagged('join-before'));
     const barrier = await holdBarrier(S);
@@ -101,6 +152,25 @@ describe('queries of one space share their barrier reads', { skip }, () => {
       assert.deepEqual(idsOf(r), ['s13h2-join-after'], 'its answer holds the write acknowledged before it started');
       assert.deepEqual(idsOf(await first), ['s13h2-join-before'], 'the first query answers');
       assert.equal(barrier.commands(), 2, 'the second query took the command after the running one');
+    } finally { barrier.stop(); }
+  });
+
+  it('(3) a query with an earlier deadline than the command it waits for answers or fails within its own deadline, not behind a slow command', async () => {
+    const { indexVerdict } = await import('../../server/dist/rdf/triple-index/read.js');
+    const SHORT_MS = 800;
+    const barrier = await holdBarrier(S);
+    try {
+      // Command 1 is held (a store that takes long). The next verdict starts the command after it, with a long deadline; the verdict
+      // that follows joins that command and has a deadline of 800 ms.
+      const running = indexVerdict(S, rdfMeta(S), Date.now() + 60_000);
+      await raceDeadline(barrier.reached, 30_000, 'race timeout: the first verdict starts a barrier command', () => assert.fail('no barrier command started'));
+      const long = indexVerdict(S, rdfMeta(S), Date.now() + 60_000);
+      const short = indexVerdict(S, rdfMeta(S), Date.now() + SHORT_MS).then((verdict) => ({ verdict }), (error) => ({ error }));
+      const settled = await raceDeadline(short, SHORT_MS + 2_200, 'race timeout: the verdict with a short deadline is still waiting behind the held command',
+        () => assert.fail(`a verdict with a deadline in ${SHORT_MS} ms was still waiting ${SHORT_MS + 2_200} ms after its start, behind a command held for the long query`));
+      assert.ok(settled.verdict !== undefined || settled.error?.code === 50, `it answered, or failed with the time limit of its own: ${settled.error}`);
+      barrier.release();
+      await Promise.all([running, long]);
     } finally { barrier.stop(); }
   });
 });
