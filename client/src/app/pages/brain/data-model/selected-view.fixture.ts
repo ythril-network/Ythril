@@ -9,13 +9,40 @@ import { sceneModelOf } from './er-scene-model';
 import { stepsOf } from './route-steps-harness';
 import { drawScene, placeScene, type Camera, type DrawnBox } from './scene-geometry';
 import { FrameWriter } from './scene-gl/frame-writer';
-import { LINE_HOVER, LINE_SEL, createSceneFrame, type SceneFrame } from './scene-gl/painter';
+import { LINE_HOVER, LINE_SEL, createSceneFrame, type FrameSegments, type SceneFrame } from './scene-gl/painter';
 import { drawRoute, focusOf, linePairs, routesOfPlane, selectionOfBox } from './selection';
 
 /** A line's rest width as the scene draws it. */
 export const REST_PX = 0.9;
 /** The canvas size of the specs that read this view. */
 export const SELECTED_VIEW = { width: 958, height: 441 };
+
+/** The shader's alpha floor, as float32; the ribbon's reach past an end along its line, CSS px (LINE_VERTEX). */
+const ALPHA_FLOOR = Math.fround(0.003), CAP_PX = 0.5;
+
+/** Segment `i` of `s` as the line shader draws it at the centre of pixel (x, y): its alpha there, 0 where the ribbon does not reach. */
+function drawnAlpha(s: FrameSegments, i: number, x: number, y: number): number {
+  const e = s.ends, o = i * 6, ax = e[o]!, ay = e[o + 1]!, dx = e[o + 3]! - ax, dy = e[o + 4]! - ay, len = Math.hypot(dx, dy);
+  const ux = len > 1e-4 ? dx / len : 1, uy = len > 1e-4 ? dy / len : 0;
+  const along = (x - ax) * ux + (y - ay) * uy, across = Math.abs(-(x - ax) * uy + (y - ay) * ux);
+  const width = s.band[i]!, drawn = Math.max(width, 1), half = drawn * 0.5;
+  if (along < -CAP_PX || along > len + CAP_PX || across > half + 1) return 0;
+  const coverage = Math.min(1, Math.max(0, half + 0.5 - across)), alpha = coverage * s.alpha[i]!;
+  return alpha >= ALPHA_FLOOR ? alpha : 0;
+}
+
+/**
+ * The segment the painter draws last at the centre of pixel (x, y): the latest layer, then the latest piece; -1 where none is drawn. The one
+ * reading of the line shader's rule the pick specs judge the pick against, so two specs never read it two ways.
+ */
+export function drawnLast(s: FrameSegments, x: number, y: number): number {
+  let last = -1;
+  for (let i = 0; i < s.count; i++) {
+    if (drawnAlpha(s, i, x, y) === 0) continue;
+    if (last < 0 || s.layer[i]! >= s.layer[last]!) last = i;
+  }
+  return last;
+}
 
 /** A frame builder that writes the selected view with one line hovered, or none, and the id of the selected box. */
 export function selectedView(view: { width: number; height: number } = SELECTED_VIEW): { build: (hover: string | null) => SceneFrame; selected: string } {
