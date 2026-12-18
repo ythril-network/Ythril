@@ -135,6 +135,133 @@ type NumFn = (row: Row) => number;
 /** A truth of the evaluator's own filters: {@link TRUE}, {@link FALSE} or {@link ERROR}. */
 type BoolFn = (row: Row) => number;
 
+/** Whether term `id` is a number the evaluator computes with itself: an integer in the safe range or a finite decimal. */
+function isNativeNumber(snapshot: StarSnapshot, id: number): boolean {
+  const datatype = snapshot.columnDatatypeOf(id);
+  const v = snapshot.numericValueOf(id);
+  return datatype !== null && (isXsdInteger(datatype) ? Number.isSafeInteger(v) : datatype === `${XSD}decimal` && Number.isFinite(v));
+}
+
+/** The number an expression over integers and decimals stands for in a row (the slots it reads are added to `used`), or `null` for any other expression. */
+function numberOf(snapshot: StarSnapshot, slotOf: (name: string) => number, x: unknown, used: Set<number>): NumFn | null {
+  const num = (y: unknown): NumFn | null => numberOf(snapshot, slotOf, y, used);
+  const t = termOfExpr(x);
+  if (t !== null) {
+    if (t['termType'] === 'Variable') {
+      const slot = slotOf(String(t['value']));
+      used.add(slot);
+      return (row) => { const id = row[slot]!; return id < 0 ? NaN : snapshot.numericValueOf(id); };
+    }
+    if (t['termType'] !== 'Literal') return null;
+    const datatype = String((t['datatype'] as { value?: unknown } | undefined)?.value ?? '');
+    const v = nativeNumber(literalValueOf(String(t['value']), datatype), datatype);
+    return v === null ? null : () => v;
+  }
+  if (!isExpr(x) || x['subType'] !== 'operator' || typeof x['operator'] !== 'string') return null;
+  const op = x['operator'].toLowerCase();
+  const args = argsOf(x).map(num);
+  if (args.some(a => a === null)) return null;
+  const [a, b] = args as NumFn[];
+  if (args.length === 1) return op === '-' || op === 'uminus' ? (row) => -a!(row) : op === '+' || op === 'uplus' ? a! : null;
+  if (args.length !== BINARY) return null;
+  switch (op) {
+    case '+': return (row) => a!(row) + b!(row);
+    case '-': return (row) => a!(row) - b!(row);
+    case '*': return (row) => a!(row) * b!(row);
+    // Integers and decimals: a division by zero is an error (a double's would be an infinity, and never comes here).
+    case '/': return (row) => {
+      const d = b!(row);
+      const n = a!(row);
+      return d === 0 ? NaN : n / d;
+    };
+    default: return null;
+  }
+}
+
+/** The comparisons a range column answers, and each one read the other way round (`5 < ?x` is `?x > 5`). */
+const MIRRORED = new Map<string, string>([['<', '>'], ['<=', '>='], ['>', '<'], ['>=', '<='], ['=', '=']]);
+/** How far a bound is widened, relative to its size and absolutely, so that float rounding of a sum never drops a value the filter keeps. */
+const BOUND_SLACK = 1e-9;
+/** The double next to `x` in direction `dir` (1 up, -1 down). */
+function nextAfter(x: number, dir: 1 | -1): number {
+  if (!Number.isFinite(x)) return x;
+  if (x === 0) return dir * Number.MIN_VALUE;
+  const cell = new Float64Array([x]);
+  const bits = new BigInt64Array(cell.buffer);
+  bits[0] = bits[0]! + ((x > 0) === (dir > 0) ? 1n : -1n);
+  return cell[0]!;
+}
+
+/** The most anchored rows a filter's ranges are made for: each is one range read of the column. */
+export const MAX_RANGED_ROWS = 64;
+
+/**
+ * The ranges a filter sets on a variable once the anchored rows are known: for a filter comparing one variable (`?sim`) with a number of
+ * anchored variables and constants (`?sim < (?orig + 120)`), the `[lo, hi]` of `?sim` each anchored row leaves it, a superset of the values
+ * the comparison keeps (the filter itself stays the exact test). `null` when the filter is no such comparison, an anchored value is no
+ * integer or decimal (the comparison may then be an error or Comunica's), or there are more anchored rows than {@link MAX_RANGED_ROWS}.
+ * A row whose number is an error (a division by zero) has a `null` range: no candidate passes under it. The ranges are one per row, in
+ * the rows' order.
+ */
+function comparisonRanges(snapshot: StarSnapshot, slotOf: (name: string) => number, e: unknown, anchored: ReadonlySet<number>,
+  rows: readonly Row[]): { variable: string; ranges: Array<[number, number] | null> } | null {
+  if (!isExpr(e) || e['subType'] !== 'operator' || typeof e['operator'] !== 'string' || rows.length > MAX_RANGED_ROWS) return null;
+  const args = argsOf(e);
+  let op = MIRRORED.has(e['operator']) ? e['operator'] : null;
+  if (op === null || args.length !== BINARY) return null;
+  let v = termOfExpr(args[0]);
+  let other = args[1];
+  if (v === null || v['termType'] !== 'Variable') {
+    v = termOfExpr(args[1]);
+    other = args[0];
+    op = MIRRORED.get(op)!;
+  }
+  if (v === null || v['termType'] !== 'Variable' || anchored.has(slotOf(String(v['value'])))) return null;
+  const used = new Set<number>();
+  const against = numberOf(snapshot, slotOf, other, used);
+  if (against === null || [...used].some(s => !anchored.has(s))) return null;
+  const ranges: Array<[number, number] | null> = [];
+  for (const row of rows) {
+    if (![...used].every(s => row[s]! >= 0 && isNativeNumber(snapshot, row[s]!))) return null;
+    const x = against(row);
+    if (Number.isNaN(x)) { ranges.push(null); continue; }
+    // A whole number is exact, so a strict comparison leaves out the bound itself; any other number is widened.
+    const slack = Number.isInteger(x) ? 0 : Math.abs(x) * BOUND_SLACK + BOUND_SLACK;
+    const strict = slack === 0 && (op === '<' || op === '>');
+    const upper = strict ? nextAfter(x, -1) : x + slack;
+    const lower = strict ? nextAfter(x, 1) : x - slack;
+    ranges.push([op === '<' || op === '<=' ? -Infinity : lower, op === '>' || op === '>=' ? Infinity : upper]);
+  }
+  return { variable: String(v['value']), ranges };
+}
+
+/**
+ * The ranges the filters set on each variable once the anchored rows are known (see {@link comparisonRanges}): per variable, the
+ * `[lo, hi]` each anchored row leaves it under all its comparisons together (`?sim < ?orig + 120` and `?sim > ?orig - 120` make one narrow
+ * range, not two wide ones), the equal ranges of rows that differ only in another variable counted once. A variable of no such
+ * comparison is absent; one whose every row is an error has no range, so no candidate.
+ */
+export function anchoredRanges(snapshot: StarSnapshot, slotOf: (name: string) => number, filters: readonly unknown[], anchored: ReadonlySet<number>,
+  rows: readonly Row[]): Map<string, Array<[number, number]>> {
+  const perRow = new Map<string, Array<[number, number] | null>>();
+  for (const e of filters) {
+    const found = comparisonRanges(snapshot, slotOf, e, anchored, rows);
+    if (found === null) continue;
+    const had = perRow.get(found.variable);
+    perRow.set(found.variable, had === undefined ? found.ranges : had.map((r, i): [number, number] | null => {
+      const x = found.ranges[i]!;
+      return r === null || x === null ? null : [Math.max(r[0], x[0]), Math.min(r[1], x[1])];
+    }));
+  }
+  const out = new Map<string, Array<[number, number]>>();
+  for (const [variable, ranges] of perRow) {
+    const distinct = new Map<string, [number, number]>();
+    for (const r of ranges) if (r !== null && r[0] <= r[1]) distinct.set(`${r[0]},${r[1]}`, r);
+    out.set(variable, [...distinct.values()]);
+  }
+  return out;
+}
+
 /**
  * The evaluator's own test of a filter over integers and decimals alone (arithmetic, comparisons, `&&`, `||`, `!`), with SPARQL's error
  * rules (17.2, 17.3): `null` for any other expression. Its `ready` says whether a row's bound variables are such numbers; a row that is
@@ -142,39 +269,7 @@ type BoolFn = (row: Row) => number;
  */
 function numericFilter(snapshot: StarSnapshot, slotOf: (name: string) => number, e: unknown): { ready: (row: Row) => boolean; truth: BoolFn } | null {
   const used = new Set<number>();
-  const num = (x: unknown): NumFn | null => {
-    const t = termOfExpr(x);
-    if (t !== null) {
-      if (t['termType'] === 'Variable') {
-        const slot = slotOf(String(t['value']));
-        used.add(slot);
-        return (row) => { const id = row[slot]!; return id < 0 ? NaN : snapshot.numericValueOf(id); };
-      }
-      if (t['termType'] !== 'Literal') return null;
-      const datatype = String((t['datatype'] as { value?: unknown } | undefined)?.value ?? '');
-      const v = nativeNumber(literalValueOf(String(t['value']), datatype), datatype);
-      return v === null ? null : () => v;
-    }
-    if (!isExpr(x) || x['subType'] !== 'operator' || typeof x['operator'] !== 'string') return null;
-    const op = x['operator'].toLowerCase();
-    const args = argsOf(x).map(num);
-    if (args.some(a => a === null)) return null;
-    const [a, b] = args as NumFn[];
-    if (args.length === 1) return op === '-' || op === 'uminus' ? (row) => -a!(row) : op === '+' || op === 'uplus' ? a! : null;
-    if (args.length !== BINARY) return null;
-    switch (op) {
-      case '+': return (row) => a!(row) + b!(row);
-      case '-': return (row) => a!(row) - b!(row);
-      case '*': return (row) => a!(row) * b!(row);
-      // Integers and decimals: a division by zero is an error (a double's would be an infinity, and never comes here).
-      case '/': return (row) => {
-        const d = b!(row);
-        const n = a!(row);
-        return d === 0 ? NaN : n / d;
-      };
-      default: return null;
-    }
-  };
+  const num = (x: unknown): NumFn | null => numberOf(snapshot, slotOf, x, used);
   const truth = (x: unknown): BoolFn | null => {
     if (!isExpr(x) || x['subType'] !== 'operator' || typeof x['operator'] !== 'string') return null;
     const op = x['operator'].toLowerCase();
@@ -210,17 +305,7 @@ function numericFilter(snapshot: StarSnapshot, slotOf: (name: string) => number,
   const top = truth(e);
   if (top === null) return null;
   const slots = [...used];
-  const ready = (row: Row): boolean => {
-    for (const s of slots) {
-      const id = row[s]!;
-      if (id < 0) continue;
-      const datatype = snapshot.columnDatatypeOf(id);
-      const v = snapshot.numericValueOf(id);
-      // Only an integer in the safe range or a finite decimal is computed here.
-      if (datatype === null || !(isXsdInteger(datatype) ? Number.isSafeInteger(v) : datatype === `${XSD}decimal` && Number.isFinite(v))) return false;
-    }
-    return true;
-  };
+  const ready = (row: Row): boolean => slots.every(s => row[s]! < 0 || isNativeNumber(snapshot, row[s]!));
   return { ready, truth: top };
 }
 

@@ -8,10 +8,13 @@
  * 1. **Constants** (predicates, constant objects, anchored subjects, IRIs a filter compares with) are looked up in the snapshot's own
  *    dictionary (`dictionary.ts`, S4b): a warm query sends nothing to the database.
  * 2. **Candidates** per branch: the AND of the posting bitmaps of its star patterns with a constant object, of the subjects of each star
- *    pattern whose object an anchored pattern binds, and of the value-column ranges of its pushed filters (a temporal range widened by
- *    XSD's 14 hours on both columns). This only prunes to a superset; without any, the subjects of its first star pattern.
+ *    pattern whose object an anchored pattern binds (by both stored forms of each value), and of the value-column ranges of its pushed
+ *    filters (a temporal range widened by XSD's 14 hours on both columns) and of its filters comparing a star pattern's number with a number
+ *    of the anchored values (`?sim < (?orig + 120)`: one range per anchored row, S4c). This only prunes to a superset; without any, the
+ *    subjects of its first star pattern.
  * 3. **Rows** per candidate subject, bound exactly from the forward lists with bag semantics: a star pattern with a constant object keeps
- *    the row once per stored object it matches; a variable object already bound must be among the subject's objects; an unbound one
+ *    the row once per stored object it matches; a variable object already bound must be among the subject's objects, once for each stored
+ *    form of its term (a plain string and the same string typed `xsd:string` are one term, as Comunica joins them); an unbound one
  *    multiplies the row by them. Anchored patterns are bound once per branch. A leaf hop reads the predicate's single-valued column when
  *    every subject has at most one object of it, else its forward list. OPTIONAL groups are left joins, in order. UNION branches are
  *    concatenated, the first branch's rows first. Patterns that only test (a constant object, an object an anchored pattern binds) run
@@ -54,7 +57,7 @@ import { literalValueOf, UNZONED_SPREAD_MS } from './literal-values.js';
 import { starExpressions, type StarExpressions } from './expressions.js';
 import { rankColumn, type RankColumn } from './rank.js';
 import type { StarDictionary } from './dictionary.js';
-import { filterOf, variablesOf, idComparison, rebuilt, standsIn, type CFilter, type FilterScope, type Row, type TermSource } from './filters.js';
+import { filterOf, anchoredRanges, variablesOf, idComparison, rebuilt, standsIn, type CFilter, type FilterScope, type Row, type TermSource } from './filters.js';
 import { keysOfTerm } from '../triple-index/read.js';
 import { SparqlRefusal, SPARQL_TOO_LARGE, SPARQL_TOO_MUCH_READ, timeoutRefusal } from '../sparql-refusal.js';
 import { yieldToEventLoop } from '../../util/yield-to-event-loop.js';
@@ -74,6 +77,8 @@ const CHUNK_GROWTH = 2;
 const WALK_GAIN = 16;
 /** A pushed range wider than this many times the candidates already held is not made a bitmap (its filter tests each row anyway). */
 const RANGE_GAIN = 8;
+/** An anchored range of at most this many entries is always made a bitmap: it costs less than the candidates it cuts. */
+const WIDE_RANGE = 4_096;
 /** A flat bitset's word: 32 sids. */
 const WORD_BITS = 32;
 const WORD_SHIFT = 5;
@@ -291,7 +296,9 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
       const ids = termKeyOf(pat.object).map(k => idOf(ctx, k)).filter(id => id >= 0);
       and(ids.map(id => ctx.read.subjects(p, id)).reduce((x, y) => x.or(y), new Bitmap()));
     } else if (anchoredValues.has(pat.object.name)) {
-      and(anchoredValues.get(pat.object.name)!.map(o => ctx.read.subjects(p, o)).reduce((x, y) => x.or(y), new Bitmap()));
+      // Each value by both of its stored forms.
+      const forms = anchoredValues.get(pat.object.name)!.flatMap(o => { const twin = ctx.snapshot.dictionary.twinOf(o); return twin >= 0 ? [o, twin] : [o]; });
+      and(forms.map(o => ctx.read.subjects(p, o)).reduce((x, y) => x.or(y), new Bitmap()));
     }
   }
   for (const f of b.filters) {
@@ -307,6 +314,20 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
     const width = columns.reduce((n, c) => n + (c?.count(lo, hi) ?? 0), 0);
     if (held.bm !== null && width > RANGE_GAIN * held.bm.cardinality()) continue;
     and(columns.map(c => c?.between(lo, hi) ?? new Bitmap()).reduce((x, y) => x.or(y)));
+  }
+  // A filter comparing a star pattern's value with a number of the anchored values is a range on that value's column once they are known.
+  const anchoredSlots = new Set<number>([...anchoredValues.keys()].map(name => slotOf(ctx, name)));
+  const ranged = anchoredRanges(ctx.snapshot, name => slotOf(ctx, name), b.filters.map(f => f.expression), anchoredSlots, anchorRows);
+  for (const [variable, ranges] of ranged) {
+    const pat = stars.find(x => x.object.kind === 'var' && x.object.name === variable);
+    if (pat === undefined) continue;
+    const p = idOf(ctx, `I${pat.predicate}`);
+    const column = p >= 0 ? ctx.read.numeric(p) : null;
+    // Every value the comparisons keep is a number, so a predicate with no number has no row.
+    if (column === null) { and(new Bitmap()); continue; }
+    const width = ranges.reduce((n, [lo, hi]) => n + column.count(lo, hi), 0);
+    if (held.bm !== null && width > RANGE_GAIN * held.bm.cardinality() && width > WIDE_RANGE) continue;
+    and(ranges.map(([lo, hi]) => column.between(lo, hi)).reduce((x, y) => x.or(y), new Bitmap()));
   }
   if (held.bm === null) {
     const first = b.patterns.find(x => x.kind === 'star')!;
@@ -355,7 +376,15 @@ function extend(ctx: Context, rows: Row[], pat: CPattern, sid: number, key: numb
   const out: Row[] = [];
   for (const row of rows) {
     const bound = row[pat.slot]!;
-    if (bound >= 0) { if (has(allowed, bound)) out.push(row); continue; }
+    if (bound >= 0) {
+      // A bound term meets each stored form of itself: the row stays once per form among the subject's objects (a plain string and the
+      // same string typed xsd:string are one term, as Comunica's join has them).
+      const twin = ctx.snapshot.dictionary.twinOf(bound);
+      const n = (has(allowed, bound) ? 1 : 0) + (twin >= 0 && has(allowed, twin) ? 1 : 0);
+      if (n > 0) out.push(row);
+      if (n > 1) out.push(row.slice());
+      continue;
+    }
     for (let i = 0; i < allowed.length; i++) { const x = row.slice(); x[pat.slot] = allowed[i]!; out.push(x); }
   }
   return out;

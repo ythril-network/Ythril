@@ -17,7 +17,8 @@
  *   datatypes (code 0: none). A space with more distinct tags than a code holds reads the key for the rest.
  * - **Two stored forms of one term**: a plain string and the same string typed `xsd:string` (and a tagged string with and without
  *   `rdf:langString`) are two keys of one RDF term (`keysOfTerm` looks a constant up by both). {@link TermDictionary.canonicalOf} names
- *   the lower id of the two, so DISTINCT counts them once, as Comunica does.
+ *   the lower id of the two, so DISTINCT counts them once, and {@link TermDictionary.twinOf} the other id, so a join meets both, as Comunica
+ *   does.
  *
  * ## What it prevents
  *
@@ -194,6 +195,14 @@ export class DictionaryBuilder {
   }
 }
 
+/** The index of `id` in the sorted `ids`, or -1 when it is not there. */
+function sortedIndex(ids: Uint32Array, id: number): number {
+  let a = 0;
+  let b = ids.length;
+  while (a < b) { const m = (a + b) >>> 1; if (ids[m]! < id) a = m + 1; else b = m; }
+  return a < ids.length && ids[a] === id ? a : -1;
+}
+
 /** The dictionary of one space, in memory (the module docblock gives the shape). */
 export class TermDictionary implements StarDictionary {
   private readonly text: Buffer;
@@ -202,6 +211,9 @@ export class TermDictionary implements StarDictionary {
   /** Each id whose term another, lower id also names, sorted, with that id beside it. */
   private readonly aliasIds: Uint32Array;
   private readonly aliasTo: Uint32Array;
+  /** The same pairs the other way round: each lower id sorted, with the higher id beside it. */
+  private readonly lowIds: Uint32Array;
+  private readonly lowTo: Uint32Array;
   /** The bytes the dictionary holds. */
   readonly memoryBytes: number;
 
@@ -217,10 +229,13 @@ export class TermDictionary implements StarDictionary {
     const aliases = this.twins();
     this.aliasIds = Uint32Array.from(aliases.map(a => a[0]));
     this.aliasTo = Uint32Array.from(aliases.map(a => a[1]));
+    const byLow = [...aliases].sort((a, b) => a[1] - b[1]);
+    this.lowIds = Uint32Array.from(byLow.map(a => a[1]));
+    this.lowTo = Uint32Array.from(byLow.map(a => a[0]));
     let names = 0;
     for (const n of [...langNames, ...typeNames]) names += NAME_OVERHEAD_BYTES + n.length * UTF16_BYTES;
     this.memoryBytes = bytes.byteLength + offsets.byteLength + slots.byteLength + hashes.byteLength + kinds.byteLength
-      + langCodes.byteLength + typeCodes.byteLength + this.aliasIds.byteLength + this.aliasTo.byteLength + names;
+      + langCodes.byteLength + typeCodes.byteLength + this.aliasIds.byteLength + this.aliasTo.byteLength + this.lowIds.byteLength + this.lowTo.byteLength + names;
   }
 
   /** One past the highest id. */
@@ -274,11 +289,19 @@ export class TermDictionary implements StarDictionary {
 
   /** The lowest id that names the same RDF term as `id` (itself, unless the term is stored in two forms). */
   canonicalOf(id: number): number {
-    if (this.aliasIds.length === 0) return id;
-    let a = 0;
-    let b = this.aliasIds.length;
-    while (a < b) { const m = (a + b) >>> 1; if (this.aliasIds[m]! < id) a = m + 1; else b = m; }
-    return a < this.aliasIds.length && this.aliasIds[a] === id ? this.aliasTo[a]! : id;
+    const at = sortedIndex(this.aliasIds, id);
+    return at >= 0 ? this.aliasTo[at]! : id;
+  }
+
+  /**
+   * The id of the other stored form of the term `id` names (a plain string and the same string typed `xsd:string`, a tagged string with and
+   * without `rdf:langString`), or -1 when the term is stored in one form. A join over a variable asks it: the two ids are one RDF term.
+   */
+  twinOf(id: number): number {
+    const high = sortedIndex(this.aliasIds, id);
+    if (high >= 0) return this.aliasTo[high]!;
+    const low = sortedIndex(this.lowIds, id);
+    return low >= 0 ? this.lowTo[low]! : -1;
   }
 
   /** Each id of a literal whose datatype is one of `datatypes`, with its stored value and datatype. */
