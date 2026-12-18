@@ -15,7 +15,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as bench from '../data-model-3d-bench.mjs';
-import { MOTION_REFUSAL, pickOnTop, picksHold, pencilsHold, requireReducedMotion, typeBoxesHold } from '../data-model-3d-bench.mjs';
+import { MOTION_REFUSAL, pageDriver, pickOnTop, picksHold, pencilsHold, requireReducedMotion, typeBoxesHold } from '../data-model-3d-bench.mjs';
 import { Unmeasured, reuseOf } from '../_shared/bench-browser.mjs';
 import * as px from './_data-model-bench-pixels.mjs';
 import { enclosingBlockFrom } from './_structural-window.mjs';
@@ -785,5 +785,50 @@ describe('the data model bench rows measure what they name (Q-1118, drive 4)', (
     assert.doesNotMatch(body, /\bclickBox\(/, 'focusAndMotion clicks through clickBox, which returns only once the hook lists the selection (after the move)');
     assert.doesNotMatch(body, /\bwait\(260\)/, 'focusAndMotion samples a fixed wait after the click returned');
     assert.match(body, /countsAfterPress\(/, 'focusAndMotion does not read its counts through the press clock');
+  });
+});
+
+/**
+ * A press is judged by the selection it made, however long the page takes to show it (Q-1061 diagnosis). The measured defect: on the 120-type
+ * space the hook lists a press as selected only once the scene stands still and every box has been asked of the pick; idle that took 1.7 to 2.2 s,
+ * and the wait for it ran 3.3 to 9.0 s while the page was busy. The bench gave a press 5 s, so on a slower machine a press that did select its box
+ * was counted a miss and undone, and the bench stopped with "only 1 of 5 boxes could be picked".
+ */
+describe('the data model bench counts a press that selected its box, however late the hook shows it', () => {
+  /** The longest press-to-shown wait the diagnosis measured on an idle machine, ms. */
+  const MEASURED_SLOWEST_SHOWN_MS = 9010;
+  /**
+   * A page as pageDriver sees it after a press on the canvas: the hook shows `selected` `shownAfter` ms after the press. Its wait answers as the
+   * browser's would: shown within the caller's timeout, else a timeout error. Each wait's options are logged.
+   */
+  const pressedPage = ({ shownAfter, selected }) => {
+    const waits = [];
+    let reads = 0;
+    return {
+      waits,
+      evaluate: async () => (reads++ === 0 ? 'canvas' : selected),
+      waitForFunction: async (_fn, _arg, opts) => {
+        waits.push(opts);
+        if (shownAfter > opts.timeout) throw new Error(`Timeout ${opts.timeout}ms exceeded.`);
+      },
+    };
+  };
+
+  it('a press whose selection shows after the slowest measured wait is the box, not a miss', async () => {
+    const page = pressedPage({ shownAfter: MEASURED_SLOWEST_SHOWN_MS, selected: ['Assignment-10'] });
+    assert.equal(await pageDriver(page).pressedOn('Assignment-10'), 'Assignment-10',
+      `a press that selected Assignment-10 ${MEASURED_SLOWEST_SHOWN_MS} ms later was counted a miss`);
+  });
+
+  it('a press that shows no selection at all is still a miss', async () => {
+    const page = pressedPage({ shownAfter: Number.POSITIVE_INFINITY, selected: [] });
+    assert.equal(await pageDriver(page).pressedOn('Assignment-10'), 'the canvas, with no box selected');
+  });
+
+  it('the wait does not ask the page each frame, on a page whose frames are already busy', async () => {
+    const page = pressedPage({ shownAfter: 0, selected: ['Assignment-10'] });
+    await pageDriver(page).pressedOn('Assignment-10');
+    assert.equal(page.waits.length, 1);
+    assert.notEqual(page.waits[0].polling, 'raf', 'the press wait polls on every animation frame');
   });
 });
