@@ -68,6 +68,14 @@ export function hitsHold({ right, wrong, points }) {
 }
 
 /**
+ * What a hover row prints for its tally: the points right and wrong of those sampled, the points of this row's own left out under a page control (`underControl`,
+ * counted in the tally by the hover loop, never shared with the other row), and the first reasons.
+ */
+export function hoverRowText({ right, wrong, points, underControl, why }) {
+  return `${right} right, ${wrong} wrong of ${points} sampled${underControl ? ` (${underControl} under a page control left out)` : ''}${why.length ? `: ${why.join(' | ')}` : ''}`;
+}
+
+/**
  * Whether a pointer at a hover point reaches the scene: only when the topmost element there (`document.elementFromPoint`'s tag) is the canvas.
  * A page control drawn over the canvas (the unjoined-kinds shelf, a toolbar button) takes the pointer, so no hover reaches the scene there and a
  * hover row would judge the control, not the pick (Q-1120 drive 4: a line under the shelf button counted as a wrong hover).
@@ -126,7 +134,7 @@ const FOCUS_GROUND_GAP_PX = 3, FOCUS_GROUND_STEPS = 4;
  * (over the casing), `ground` the colour beyond the casing, and `caseIn` and `caseOut` the pixels read for the casing's strip inside and outside the ring:
  * the three pixels the strip lies across, and beside them the pure pixel the strip's colour is solved against (the ground before the inner strip, the
  * ground after the outer one). The strip is one device px wide, so no pixel lies wholly in it unless the pixel grid falls on it (R5-F2):
- * {@link casingColour} reads its colour from the three.
+ * {@link casingColours} reads both strips' colours from them with one phase.
  */
 export function focusProbes() {
   const ringEnd = FOCUS_RING_AT + FOCUS_RING_PX, ring = [];
@@ -208,7 +216,7 @@ function casingFits(before, across, after, ground) {
 /**
  * One side of the focus ring read two ways (D6-2). `ring` the ring's pixels (the ones it fully covers), `ground` the colour beyond the casing (null where
  * it was not read: another box or a line lies there), `caseIn` and `caseOut` the pixels read for the casing inside and outside the ring (focusProbes; null where not
- * read): the casing's colour is solved from them by {@link casingColour}, whatever the pixel grid's phase.
+ * read): the casing's colour is solved from them by {@link casingColours} (both strips with one phase), whatever the pixel grid's phase.
  * The ring held against the ground by FOCUS_BAND_CONTRAST, or by technique C40: ring against casing at FOCUS_CASING_CONTRAST with the casing read on
  * both sides of the ring; the lower of its two pixels counts. A casing not read on a side is no reading of it, never a pass. Null where no ring pixel was read.
  * `by` is 'ground', 'casing' or null.
@@ -535,6 +543,8 @@ export function flyingThroughHold(counts) {
  */
 export function installGlRecorder() {
   if (window.__dmGl) return;
+  // an id is the draw's number over this many low bits of the item's number plus one (a const inside: Playwright serialises this function alone)
+  const ID_SHIFT = 20, ID_MASK = (1 << ID_SHIFT) - 1;
   const P = WebGL2RenderingContext.prototype, O = {};
   const src = new WeakMap(), shadersOf = new WeakMap();
   let gl = null, prog = null, vao = null, mask = true, frame = [];
@@ -561,7 +571,7 @@ export function installGlRecorder() {
     try { cb(t); } finally { if (window.__dmCpuOn) window.__dmCpu.set(t, (window.__dmCpu.get(t) ?? 0) + performance.now() - t0); }
   });
 
-  const ID_OUT = 'int id = (uDraw << 20) | (vId + 1); o = vec4(float(id & 255), float((id >> 8) & 255), float((id >> 16) & 255), 255.0) / 255.0;';
+  const ID_OUT = `int id = (uDraw << ${ID_SHIFT}) | (vId + 1); o = vec4(float(id & 255), float((id >> 8) & 255), float((id >> 16) & 255), 255.0) / 255.0;`;
   const swap = (s, from, to, what) => { const r = s.replace(from, to); if (r === s) throw new Error(`the painter's ${what} no longer has the anchor the id pass patches`); return r; };
   const variants = new Map();
   const variantOf = (p) => {
@@ -652,7 +662,7 @@ export function installGlRecorder() {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const o = ((H - 1 - y) * W + x) * 4; ids[y * W + x] = buf[o] | (buf[o + 1] << 8) | (buf[o + 2] << 16); }
     return ids;
   };
-  const key = (id) => (id ? `${id >> 20}:${(id & 0xfffff) - 1}` : null);
+  const key = (id) => (id ? `${id >> ID_SHIFT}:${(id & ID_MASK) - 1}` : null);
   let T = null;
   const canvas = () => gl.canvas;
   window.__dmGl = {
@@ -679,7 +689,7 @@ export function installGlRecorder() {
           for (let i = 0; i < d.n; i++) {
             const o = i * stride;
             segments.push({ draw: d.k, i, ax: data[o + offs[0]], ay: data[o + offs[0] + 1], bx: data[o + offs[1]], by: data[o + offs[1] + 1] });
-            if (data[o + offs[2] + 1] > 0) cased.add((d.k << 20) | (i + 1));
+            if (data[o + offs[2] + 1] > 0) cased.add((d.k << ID_SHIFT) | (i + 1));
           }
         }
       }

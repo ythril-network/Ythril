@@ -24,7 +24,7 @@ import { HALF, clamp, cross, distance, dot, lerp3, midpoint, scaled, sub, unit, 
 import {
   AWAY_ALPHA, AWAY_DARKER, BOX_W, FIT_MARGIN, FIT_PASSES, FRONT_ALPHA_BASE, FRONT_ALPHA_GLASS, GLASS_TO_ALPHA, KIND_MIN_OPACITY, LABEL_MIN_SHARE,
   LOOK, MIN_FONT, OPEN_MIN_TURN, OPEN_TILT_FROM, OPEN_TILT_STEP, OPEN_TILT_TO, OPEN_TURN_FROM, OPEN_TURN_STEP, OPEN_TURN_TO, OPEN_ZOOM_MAX,
-  OPEN_ZOOM_MIN, PERSPECTIVE_BASE, TEXT_FLOOR_AIM, TEXT_FLOOR_MAX, TINT_LIGHTNESS, TINT_SATURATION,
+  OPEN_ZOOM_MIN, PERSPECTIVE_BASE, TEXT_FLOOR_AIM, TEXT_FLOOR_MAX, TINT_LIGHTNESS, TINT_SATURATION, ZOOM_MAX,
 } from './look-defaults';
 import { KIND_KEYS, type SceneModel, type SceneNode } from './er-scene-model';
 import { NAME_FONT_PX } from './scene-gl/face-geometry';
@@ -163,29 +163,14 @@ export function placeSceneCounted(scene: SceneModel, budget: number = UNSTACK_VI
   return unstackInView(scene, new Map(cloud.map((n) => [n.id, placed.get(n.id)!.map((v) => v * LOOK.spread) as Vec3])), budget);
 }
 
-/**
- * Q-1120: the zoom a reader zooms to is the one where the smallest name drawn reaches `READ_NAME_PX` (a name is `NAME_FONT_PX` px at the card's width, read
- * on the plane it is painted on: `nameHeightPx`); the angle is the one the opening picks for the types alone, searched for the reference viewport
- * `UNSTACK_VIEW`. Boxes whose fronts overlap there are pushed apart across the view's plane, `UNSTACK_NUDGE` px more than clears them, in at most
- * `UNSTACK_ROUNDS` rounds. Rounds stop when `UNSTACK_STALL` of them in a row do not bring the count of pairs still to move down by 1 %
- * (`UNSTACK_STALL_PROGRESS`), as the placement's finishing rounds stop, or when the sweeps have looked at `UNSTACK_VISIT_BUDGET` pairs (the state of the
- * best round is kept). Two centres nearer than the placement's minimum are pushed apart in the same plane, each `APART_STRENGTH` of the shortfall, and
- * after the rounds that is run on its own, at most `APART_ROUNDS` times, each push `APART_RAMP` of the shortfall stronger than the one before (a crowd of
- * boxes that push one another back and forth gives way to a stronger push), until no pair is left under the minimum.
- *
- * The types are moved first and by each other alone; the kind boxes then, each pushed clear of every box (D-96, row C2: a type never moves for a kind box).
- *
- * Why every overlap goes, not only one over the 25 % the bench allows: the bench counts a box by the part of it on screen, and a box whose front is mostly
- * off screen shows an edge that any neighbour touching it covers whole.
- */
 /** The smallest name a reader zooms to, px: the design's 7 px rule, which the reading-view spec (`NAME_PX`) and the bench (`NAME_MIN_PX`) hold the page to. */
 export const READ_NAME_PX = 7;
 /**
- * The reference viewport the angle is searched for: the bench's first viewport (the reading-view spec's `VIEWPORTS[0]`), 958 x 440. The selected-view
- * fixture's canvas is 958 x 441, the size the drive measured for that canvas, not a second reference: the angle is searched on this one viewport only, and the
- * reading-view spec holds it equal across six.
+ * The reference viewport the angle is searched for: the bench's first viewport (the reading-view spec's `VIEWPORTS[0]`, which the spec holds equal to this),
+ * 958 x 440. The selected-view fixture's canvas is 958 x 441, the size the drive measured for that canvas, not a second reference: the angle is searched on
+ * this one viewport only, and the reading-view spec holds it equal across six.
  */
-const UNSTACK_VIEW: Viewport = { width: 958, height: 440 };
+export const UNSTACK_VIEW: Viewport = { width: 958, height: 440 };
 /** A pair that overlaps is moved apart this much more than clears it, px, each box by its half of it; a box with an unmovable neighbour by all of it. */
 const UNSTACK_NUDGE = 2, UNSTACK_NUDGE_ALONE = 2 * UNSTACK_NUDGE;
 const UNSTACK_ROUNDS = 300, UNSTACK_STALL = 20, UNSTACK_STALL_PROGRESS = 0.99;
@@ -201,8 +186,9 @@ const APART_STRENGTH = 1.05, APART_ROUNDS = 80, APART_RAMP = 0.1;
 export const UNSTACK_VISIT_BUDGET = 8_000_000;
 const UNSTACK_COUNT_SHARE = 1 / 16, UNSTACK_KINDS_SHARE = 3 / 8, UNSTACK_FINISH_SHARE = 1 / 4;
 
-/** The depth a box's name plane stands at, in view space, for the box's text-floor scale `comp`: behind the front glass by a share of the depth, at most `PLANE_INSET_MAX` px. */
+/** How far behind the front glass a box's name plane stands: a share of the depth, at most `PLANE_INSET_MAX` px. */
 export const PLANE_INSET_MAX = 10, PLANE_INSET_SHARE = 0.3;
+/** The depth a box's name plane stands at, in view space, for the box's centre depth `z` and its text-floor scale `comp`. */
 export const planeDepth = (z: number, comp: number): number => z + (LOOK.depth * HALF - Math.min(PLANE_INSET_MAX, LOOK.depth * PLANE_INSET_SHARE)) * comp;
 
 /**
@@ -212,6 +198,15 @@ export const planeDepth = (z: number, comp: number): number => z + (LOOK.depth *
  * What it prevents: a name read off the front glass, one plane too near, so a name drawn 6.9 px high reads 7 and a zoom stops a step early.
  */
 export const nameHeightPx = (z: number, comp: number, zoom: number): number => NAME_FONT_PX * comp * perspectiveScale(planeDepth(z, comp)) * zoom;
+
+/**
+ * The zoom a reader zooms to: where the smallest name, `smallestNamePx` high at zoom 1 (`nameHeightPx`), reaches `READ_NAME_PX`, and at most `ZOOM_MAX`, the
+ * zoom `+` can reach. 0 where no name is read (`Infinity`).
+ *
+ * What it prevents: a model whose smallest box needs more zoom than the reader has asking for a zoom nobody can reach, so the boxes are moved apart for a
+ * view that cannot be taken.
+ */
+export const readingZoom = (smallestNamePx: number): number => Math.min(ZOOM_MAX, READ_NAME_PX / smallestNamePx);
 
 /** Why the unstack stopped: nothing left to move, the rounds made no more progress, the rounds ran out, or the work budget was spent. */
 export type UnstackStop = 'clear' | 'stall' | 'rounds' | 'budget';
@@ -235,6 +230,18 @@ export interface Tally { visits: number }
  * The placement with the boxes that stand behind one another in depth moved apart in the opening's view, each along that view's screen plane (so no box
  * changes its depth), until no two front faces overlap at the zoom a reader zooms to, and no two centres stand nearer than the placement's minimum
  * (`MIN_APART_CARDS` card widths with `MIN_APART_SLACK`, times the look's spread: a push can bring a third box under it).
+ *
+ * Q-1120: the zoom a reader zooms to is the one where the smallest name drawn reaches `READ_NAME_PX` (a name is `NAME_FONT_PX` px at the card's width, read
+ * on the plane it is painted on: `nameHeightPx`, `readingZoom`); the angle is the one the opening picks for the types alone, searched for the reference viewport
+ * `UNSTACK_VIEW`. Boxes whose fronts overlap there are pushed apart across the view's plane, `UNSTACK_NUDGE` px more than clears them, in at most
+ * `UNSTACK_ROUNDS` rounds. Rounds stop when `UNSTACK_STALL` of them in a row do not bring the count of pairs still to move down by 1 %
+ * (`UNSTACK_STALL_PROGRESS`), as the placement's finishing rounds stop, or when the sweeps have looked at `UNSTACK_VISIT_BUDGET` pairs (the state of the
+ * best round is kept). Two centres nearer than the placement's minimum are pushed apart in the same plane, each `APART_STRENGTH` of the shortfall, and
+ * after the rounds that is run on its own, at most `APART_ROUNDS` times, each push `APART_RAMP` of the shortfall stronger than the one before (a crowd of
+ * boxes that push one another back and forth gives way to a stronger push), until no pair is left under the minimum.
+ *
+ * Why every overlap goes, not only one over the 25 % the bench allows: the bench counts a box by the part of it on screen, and a box whose front is mostly
+ * off screen shows an edge that any neighbour touching it covers whole.
  *
  * The types move first, by each other alone and at an angle searched for the types alone, so a kind box never moves a type (D-96, row C2); the kind
  * boxes then move clear of every box, never the box they clear. A pass ends with the minimum-distance sweep run on its own until it finds nothing to
@@ -332,9 +339,9 @@ function finish(c: Unstacking, act: readonly number[], movable: Uint8Array | nul
 function coverSweep(c: Unstacking, act: readonly number[], movable: Uint8Array | null, push: boolean, limit: number): number {
   const { P, turn, tilt, tally, rects } = c, turned = turnBoxes(P.map((p, i) => ({ p, h: c.heights[i]! })), turn, tilt);
   let smallest = Infinity;
-  for (const i of act) smallest = Math.min(smallest, perspectiveScale(planeDepth(turned.z[i]!, TEXT_FLOOR_MAX)));
-  // the zoom at which the farthest name, read on its painted plane (the smallest scale, text floor at its most), reaches READ_NAME_PX
-  const zoom = READ_NAME_PX / (NAME_FONT_PX * TEXT_FLOOR_MAX * smallest);
+  for (const i of act) smallest = Math.min(smallest, nameHeightPx(turned.z[i]!, TEXT_FLOOR_MAX, 1));
+  // the zoom at which the farthest name, read on its painted plane (the smallest name, text floor at its most), reaches READ_NAME_PX, as far as `+` goes
+  const zoom = readingZoom(smallest);
   rectsOf(turned, zoom, 'front', rects);
   const { x0, x1, y0, y1 } = sidesOf(rects, turned.n), order = [...act].sort((a, b) => x0[a]! - x0[b]! || a - b);
   let over = 0;
