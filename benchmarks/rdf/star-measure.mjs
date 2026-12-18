@@ -11,8 +11,9 @@
  *
  * ## What it does, per dataset in the order given
  *
- * 1. Writes the N-Triples file straight into a space's triple index (dictionary, `rdf_quads`, state row `ready`), every statement in the
- *    knowledge layer, as the S4 measurements did; the SPARQL door then reads that index, and the star snapshot is loaded from it.
+ * 1. Writes the N-Triples file straight into a space's triple index (`star-index.mjs`: dictionary, `rdf_quads`, state row `ready`, and the
+ *    file's classes and properties named in the space's schema), every statement in the knowledge layer, as the S4 measurements did; the
+ *    SPARQL door then reads that index, and the star snapshot is loaded from it.
  * 2. The LUBM queries (`lubm.mjs` `lubmQueries`): the router's verdict (`star` or its refusal code); the reference answer, the engine's
  *    own Comunica (`runSparql`) over an in-memory store of the same statements; the door's answer (the existing path: Comunica over the
  *    index), judged against the reference, and its median time over `--door-runs`; for a star, the evaluator's answer judged against the
@@ -20,27 +21,24 @@
  * 3. The corpus: `--corpus name:count` queries from `--seed` over the dataset's vocabulary, each compared and timed the same way, with
  *    fewer runs. An ordered query is compared tie-aware against the reference's whole answer without its slice.
  *
- * The reference is Comunica over a store and not the door because on an index written this way the door answered a join of two patterns
- * with no rows while each pattern alone answered its rows (probe of 2026-11-27, LUBM at 1 university): the door's answer is recorded and
- * judged, never trusted as the reference.
+ * The reference is Comunica over a store and not the door: the door's answer is recorded and judged, never trusted as the reference. (Its
+ * first measurement, of an index whose schema named none of the file's terms, answered every join with no rows: the door counts a pattern
+ * from what the space's form can state, 0 for a term the schema does not name; `star-index.mjs` names them.)
  *
  * ## What it prevents
  *
  * - **A difference counted as a time.** Every star answer is compared first; a difference is recorded with both sizes and the first differing
  *   row, and is reported as a defect, never folded into a median.
- * - **A truncated reference.** The door's limits are raised to their ceilings before any query, and a door answer that is not 200 is
- *   recorded as the door's error, never as an empty answer.
+ * - **A truncated reference.** The door's limits are raised to their ceilings before any query (its time to one minute), and a door answer
+ *   that is not 200, or none, is recorded as the door's error, never as an empty answer.
  */
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
 import { parseArgs } from './env.mjs';
 import { lubmQueries } from './lubm.mjs';
+import { loadStarIndex } from './star-index.mjs';
 import { starQueries, vocabularyOf } from './star-queries.mjs';
 
 const cwd = process.cwd();
-const requireServer = createRequire(`${cwd}/server/package.json`);
-const { StreamParser, Store } = requireServer('n3');
-const { Binary } = requireServer('mongodb');
 
 const { flags } = parseArgs(process.argv.slice(2));
 const datasets = Object.fromEntries(String(flags.datasets).split(',').map(x => x.split('=')));
@@ -58,78 +56,16 @@ const d = await openSparqlDoors({ suite: 'q961-lubm-bench', spaces: Object.keys(
 const { termText } = await import(`${cwd}/testing/standalone/_star-evaluator.mjs`);
 const { getConfig } = await import(`${cwd}/server/dist/config/loader.js`);
 const { SPARQL_LIMIT_BOUNDS } = await import(`${cwd}/server/dist/config/sparql-limits.js`);
-const { storedKeyOf } = await import(`${cwd}/server/dist/rdf/triple-index/terms.js`);
-const { packStatement, formKeyOf } = await import(`${cwd}/server/dist/rdf/triple-index/store.js`);
-const { getSpaceMeta } = await import(`${cwd}/server/dist/spaces/schema-validation.js`);
 const { checkSparqlAlgebra, runSparql } = await import(`${cwd}/server/dist/rdf/sparql-engine.js`);
 const { starPlanOf } = await import(`${cwd}/server/dist/rdf/star/plan.js`);
 const { evaluateStar } = await import(`${cwd}/server/dist/rdf/star/evaluate.js`);
 const { SnapshotCache } = await import(`${cwd}/server/dist/rdf/star/limits.js`);
 
-// The door's limits at their ceilings: the reference answer is never cut by a bound.
-getConfig().sparql = Object.fromEntries(['timeoutMs', 'maxRecordsRead', 'maxResults', 'maxResultBytes', 'maxIndexRowsRead'].map(k => [k, SPARQL_LIMIT_BOUNDS[k].max]));
-
-const XSD_STRING = 'http://www.w3.org/2001/XMLSchema#string';
-const LANG_STRING = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString';
-const keyOf = (t) => {
-  if (t.termType === 'NamedNode') return `I${t.value}`;
-  if (t.termType === 'Literal') {
-    const dt = t.datatype.value === XSD_STRING || t.datatype.value === LANG_STRING ? '' : t.datatype.value;
-    return `L${JSON.stringify([t.value, dt, t.language ?? ''])}`;
-  }
-  return null;
-};
-
-/** The file written into `space`'s triple index (S4's loader); the statements themselves are kept when `keep` (the corpus reads them). */
-async function loadIndex(space, file, keep) {
-  const ids = new Map();
-  let termRows = [];
-  let quadRows = [];
-  let skipped = 0;
-  let quads = 0;
-  const kept = [];
-  const store = new Store();
-  const terms = d.col(`${space}_rdf_terms`);
-  const rdfQuads = d.col(`${space}_rdf_quads`);
-  const flush = async (force) => {
-    if (termRows.length >= 20_000 || (force && termRows.length > 0)) { await terms.insertMany(termRows, { ordered: false }); termRows = []; }
-    if (quadRows.length >= 20_000 || (force && quadRows.length > 0)) {
-      try { await rdfQuads.insertMany(quadRows, { ordered: false }); } catch (err) { if (!/E11000/.test(String(err))) throw err; }
-      quadRows = [];
-    }
-  };
-  const idOf = (t) => {
-    const key = keyOf(t);
-    if (key === null) return null;
-    let id = ids.get(key);
-    if (id === undefined) {
-      id = ids.size;
-      ids.set(key, id);
-      const stored = storedKeyOf(key);
-      termRows.push(stored === key ? { _id: id, k: key } : { _id: id, k: stored, v: key });
-    }
-    return id;
-  };
-  const t0 = Date.now();
-  const parser = new StreamParser({ format: 'N-Triples' });
-  fs.createReadStream(file).pipe(parser);
-  for await (const q of parser) {
-    const s = idOf(q.subject); const p = idOf(q.predicate); const o = idOf(q.object);
-    if (s === null || p === null || o === null) { skipped++; continue; }
-    if (keep) kept.push(q);
-    store.addQuad(q);
-    quadRows.push({ _id: new Binary(packStatement(s, p, o)), s, p, o, nK: 1, nF: 0 });
-    quads++;
-    if (quadRows.length >= 20_000) { parser.pause(); await flush(false); parser.resume(); }
-  }
-  await flush(true);
-  await terms.insertOne({ _id: -1, top: ids.size - 1 });
-  // The state a rebuild leaves: built (`buildId`), ready, and of the space's form now, so the SPARQL door reads this index (the S4
-  // measurement read only the snapshot and left the form key empty, which the door reads as another form and answers from the records).
-  await d.col(`${space}_rdf_state`).updateOne({ _id: 'state' },
-    { $set: { status: 'ready', buildId: `q961-lubm-${space}`, appliedPos: 0, formKey: formKeyOf(getSpaceMeta(space)), seq: 1 } }, { upsert: true });
-  return { load: { quads, terms: ids.size, skipped, writeMs: Date.now() - t0 }, statements: kept, store };
-}
+// The door's limits at their ceilings: the reference answer is never cut by a bound. Its time is cut at one minute (the doors' client waits
+// two): a query the door cannot answer in that is recorded as its error, never waited for.
+const DOOR_TIMEOUT_MS = 60_000;
+getConfig().sparql = Object.fromEntries(['timeoutMs', 'maxRecordsRead', 'maxResults', 'maxResultBytes', 'maxIndexRowsRead']
+  .map(k => [k, k === 'timeoutMs' ? DOOR_TIMEOUT_MS : SPARQL_LIMIT_BOUNDS[k].max]));
 
 /** The projected variable names of a SELECT's algebra (the `project` node under slice and DISTINCT). */
 function projectedOf(algebra) {
@@ -161,7 +97,8 @@ const unsliced = (text) => text.replace(/\bLIMIT\s+\d+/gi, '').replace(/\bOFFSET
 /** The door's answer (Comunica over the index): `{ variables, rows }` with each term as text, or `{ error }`; and its time. */
 async function door(key, space, text) {
   const t = performance.now();
-  const r = await d.sparqlPost(key, space, text);
+  let r;
+  try { r = await d.sparqlPost(key, space, text); } catch (err) { return { ms: performance.now() - t, error: `no answer: ${String(err?.message ?? err).slice(0, 100)}` }; }
   const ms = performance.now() - t;
   if (r.status !== 200) return { ms, error: `${r.status} ${String(r.text).slice(0, 200)}` };
   const variables = r.body.head.vars;
@@ -212,7 +149,7 @@ const out = { at: new Date().toISOString(), commit: process.env.RUNNER_HEAD ?? n
 const lubmTexts = lubm.size > 0 ? lubmQueries(fs.readFileSync(String(flags.queries), 'utf8')) : [];
 
 for (const [space, file] of Object.entries(datasets)) {
-  const { load, statements, store } = await loadIndex(space, file, space in corpus);
+  const { load, statements, store } = await loadStarIndex(d, space, file, space in corpus);
   console.log(space, 'loaded', JSON.stringify(load));
   const cache = new SnapshotCache(() => ({ spaceBytes: 8 * 1024 ** 3, totalBytes: 8 * 1024 ** 3 }));
   const snap = await cache.load(space);
