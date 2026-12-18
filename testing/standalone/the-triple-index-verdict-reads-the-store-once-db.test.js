@@ -74,8 +74,15 @@ describe('the triple index verdict reads the store once', { skip }, () => {
     let v;
     const commands = await d.door.commandsDuring(async () => { v = await verdict(); });
     assert.equal(v.read, 'index', `the member is read from its index: ${JSON.stringify(v)}`);
-    assert.equal(commands.length, 1, `the verdict for a ready member is one command: ${commands.length} sent (${commands.join('; ')})`);
-    assert.match(commands[0], /_rdf_state$/, `the one command reads the state row: ${commands[0]}`);
+    // S15: on an idle store the change stream certifies the query's read time only past one more oplog entry, so a wait that is not answered within
+    // TICK_AFTER_MS writes one tick, shared by every waiter, into the instance-wide tick collection (`commit-stream.ts` `untilCertified`, `tick`). It is
+    // no read of the space: the verdict still reads the store once, and writes at most that one tick.
+    const { TICK_COLLECTION } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+    const ticks = commands.filter(c => c === `update ${TICK_COLLECTION}`);
+    const reads = commands.filter(c => c !== `update ${TICK_COLLECTION}`);
+    assert.ok(ticks.length <= 1, `the verdict writes at most one tick: ${ticks.length} (${commands.join('; ')})`);
+    assert.equal(reads.length, 1, `the verdict for a ready member is one command of the store: ${reads.length} sent (${commands.join('; ')})`);
+    assert.match(reads[0], /_rdf_state$/, `the one command reads the state row: ${reads[0]}`);
   });
 
   it('a positioned write the follower did not apply is read from the records', async () => {

@@ -43,6 +43,8 @@ const PAGER = 'server/src/db/id-keyset-page.ts';
  * An entry whose function no longer holds a shape fails below, so a row cannot outlive what it excuses.
  */
 const EXEMPT = {
+  // Q-961 S15 fix: the open-write markers of a space, one prefix range, no page.
+  'server/src/rdf/triple-index/open-writes.ts:readMarkers': 'the open-write markers of a space are the rows of its state collection whose `_id` starts with the marker prefix: one range that bounds the prefix, read whole in one find, never continued by a cursor. A marker lives for one write of several rows and is removed by the next run once its write ended, so the set is the writes in flight, a handful',
   // bundle-273 (Q-764 S3): an index lookup, not a page.
   'server/src/rdf/triple-index/read.ts:filterOf': 'a triple index row\'s `_id` is its statement packed as (s, p, o); a range on it is a lookup of every statement of one subject (and predicate) on the primary index, read in one bounded find, never a page a caller continues',
   // bundle-273 (Q-764 S4): the dictionary's ids are integers, which the pager's string cursor cannot order.

@@ -130,6 +130,11 @@ const OUTSIDE_BOUND_EXEMPTIONS = [
  */
 const UNBOUNDED_CALL_EXEMPTIONS = [
   {
+    methods: ['command'], files: ['server/src/rdf/triple-index/commit-stream.ts'],
+    why: 'Q-961 S15 clusterTimeNow: one `ping` in an explicit session, read for its operation time (a cluster time at or after every acknowledged write). '
+      + 'It touches no data and takes no lock, so it answers in the time of one round trip or the store is not answering, which the walk\'s own bound reports.',
+  },
+  {
     methods: ['createIndex', 'createIndexes', 'dropIndex', 'dropIndexes', 'listIndexes', 'indexExists', 'indexInformation', 'indexes',
       'listSearchIndexes', 'createSearchIndex', 'createSearchIndexes', 'dropSearchIndex', 'updateSearchIndex'],
     why: 'An index build, a listing of a collection\'s indexes and a search-index change scale with the data in the collection, so no one figure '

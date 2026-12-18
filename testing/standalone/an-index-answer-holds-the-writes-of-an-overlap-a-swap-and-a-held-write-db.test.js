@@ -229,6 +229,7 @@ describe('an index answer keeps the writes another process acknowledged, through
       const started = Date.now();
       let served = null;
       let last = null;
+      // waits-differently: it measures how long until the star path serves, and asserts every answer on the way (waitFor keeps neither)
       while (Date.now() - started < RESTART_PASS_MS + TIMEOUT_MS) {
         last = await answer('o8-first');
         assert.deepEqual(idsOf(last), ['o8-r'], `the write before the restart is answered (${last.headers['server-timing']})`);

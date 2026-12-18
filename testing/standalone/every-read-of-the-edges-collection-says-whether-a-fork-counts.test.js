@@ -163,15 +163,11 @@ const EXEMPT = {
     'brain/merge.ts:relinkTally',
   ]),
   // ── the triple index follows every row (bundle-273, design-r2 R7): a fork row is read so its statements are dropped, never stated
-  ...reasoned('the triple index follower reads every edge row with no filter (R7): the record form gives a fork row no statements, so a row that became a fork drops what it stated', [
-    'rdf/triple-index/follow.ts:changesAfter', 'rdf/triple-index/follow.ts:currentForms',
+  ...reasoned('the triple index follower (S15) reads the row of every edge the change stream showed changed, by `_id` with no filter (R7): the record form gives a fork row no statements, so a row that became a fork drops what it stated', [
+    'rdf/triple-index/follow.ts:formsAt',
   ]),
   ...reasoned('the query barrier counts every edge row above the index\'s appliedPos, fork rows included: the follower applies those rows too (R7), so a fork row not yet applied is a lag like any other', [
     'rdf/triple-index/read.ts:lagOf',
-    // S13h fix: the barrier names the rows it saw above appliedPos (rowsAt), fork rows included, by the positions barrierRead found.
-    'rdf/triple-index/read.ts:rowsAt',
-    // Bundle-378 (Q-976 S2): the verdict's one command reads the highest position of the edges, fork rows included, for the same reason.
-    'rdf/triple-index/read.ts:barrierRead',
   ]),
   // ── a rebuild and the drift verify state every row by the record form, as the follower does (bundle-273, Q-764 S4)
   ...reasoned('a triple index rebuild reads every edge row by `_id` and states each by the record form, as the follower does: a fork row gets no statements, so the rebuilt index states exactly what the follower would', [

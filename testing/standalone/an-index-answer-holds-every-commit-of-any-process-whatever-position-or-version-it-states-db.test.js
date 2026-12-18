@@ -167,6 +167,7 @@ describe('an index answer holds every commit of any process, whatever position o
       const started = Date.now();
       let served = null;
       let last = null;
+      // waits-differently: it measures how long until the star path serves, and asserts every answer on the way (waitFor keeps neither)
       while (Date.now() - started < IDLE_PASS_MS + TIMEOUT_MS) {
         last = await answer('c7-idle');
         assert.deepEqual(idsOf(last), ['c7-idle'], `the idle space's last write is answered (${last.headers['server-timing']})`);

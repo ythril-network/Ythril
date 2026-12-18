@@ -40,7 +40,7 @@ import { randomBytes } from 'node:crypto';
 import type { Timestamp } from 'mongodb';
 import type { SpaceMeta } from '@ythril-network/schema';
 import { getConfig } from '../../config/loader.js';
-import { getMongo } from '../../db/mongo.js';
+import { inReadSession } from '../../db/bounded-transaction.js';
 import { spaceCollection } from '../../db/space-collection.js';
 import { readStoredById } from '../../db/read-by-id.js';
 import { log, peerText } from '../../util/log.js';
@@ -228,6 +228,7 @@ async function followCommits(spaceId: string, stream: CommitStream, target: bigi
     }
     // A swapped-in build turns `ready` only by an apply that ends at or after the time its fill ended by (`TripleIndexState.readyAfterTs`): the fill read each
     // record at its own time, and only the keys changed in (appliedTs, a time after every read] re-read at one snapshot make the index whole at that time.
+    // A run cut between its chunks leaves the same mark at its end time (`store.ts` `applyTripleIndexBatch`).
     const readyAfter = state.status === 'catching-up' && state.readyAfterTs !== undefined ? timeOf(state.readyAfterTs) : null;
     if (readyAfter !== null && upTo < readyAfter) {
       if (!(await stream.untilCertified(readyAfter, Date.now() + CERTIFY_MS))) return false;
@@ -328,10 +329,8 @@ async function formsAt(spaceId: string, meta: SpaceMeta, keys: readonly string[]
     const ids = byKind.get(kind);
     if (ids) ids.push(key.slice(cut + 1)); else byKind.set(kind, [key.slice(cut + 1)]);
   }
-  const session = getMongo().startSession({ snapshot: true });
-  // The driver reads at `snapshotTime` when it is set before the session's first read (`atClusterTime`), and sets it from the first answer otherwise.
-  (session as unknown as { snapshotTime?: Timestamp }).snapshotTime = timestampOf(at);
-  try {
+  // A snapshot read at `at` (`inReadSession` sets the session's `snapshotTime` before its first read).
+  return inReadSession(async (session) => {
     const eras = rdfEraReader(spaceId, meta);
     const changes: RecordChange[] = [];
     for (const [kind, ids] of byKind) {
@@ -343,9 +342,7 @@ async function formsAt(spaceId: string, meta: SpaceMeta, keys: readonly string[]
       }
     }
     return changes;
-  } finally {
-    await session.endSession();
-  }
+  }, timestampOf(at));
 }
 
 /**

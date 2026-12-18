@@ -57,6 +57,10 @@ const READER = 'server/src/db/read-by-id.ts';
  * function that defines them.
  */
 const ALLOWED = new Map([
+  // Q-961 S15 fix: the open-write markers a run waits for, by their ids.
+  ['server/src/rdf/triple-index/open-writes.ts:untilWritesEnded',
+    'which of the open-write markers a run was cut back by are still open (`<space>_rdf_state`, marker ids, `ended` absent, projected to `_id`,'
+    + ' limited to the ids asked): a marker is no record, and the question is "is this write still open", not "the stored copy of each id".'],
   // Q-961 S13a: the quad rows an apply moved, read back in its transaction to announce their final counts.
   ['server/src/rdf/triple-index/store.ts:rowsAfter',
     'the counts of the quad rows an apply just moved (`<space>_rdf_quads`, binary statement ids, a thousand per find with its own limit,'

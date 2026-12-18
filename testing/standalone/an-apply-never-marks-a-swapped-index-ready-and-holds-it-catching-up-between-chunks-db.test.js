@@ -12,6 +12,12 @@
  * 2. **F8: the chunks of one apply.** A range of 600 changed records is applied in two chunks (500 and 100). Between the chunks the stored status is
  *    `catching-up`, so a verdict that re-reads the state under its first read time (the second look after a catch-up) refuses the index while it holds the
  *    first chunk's records and not the second's; the last chunk writes `ready`. Before the fix the status stayed `ready` between the chunks.
+ * 3. **A run cut between its chunks, then an apply of another process that ends below it.** The first chunk of the 600 has landed and the run loses its
+ *    lease before the second; another process, whose stream stands behind the first run's end time, takes the lease and applies its own range, which ends
+ *    below the 600 records' commits and so holds no key of them. Its apply must not mark the index `ready` while it holds 500 of the 600 records of one
+ *    write: a chunk but the last records the end time of its run (`readyAfterTs`), and only an apply that ends at or after it turns the index `ready`.
+ *    Before the fix the second apply passed the applied-time range check (the first chunk moved no `appliedTs`) and wrote `ready` over the first chunk's
+ *    records (the checker's `two` mix, seed 25351: W=3, readAt=2, rows {r3:v1, r1:v2} of a commit of r1, r2 and r3).
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/an-apply-never-marks-a-swapped-index-ready-and-holds-it-catching-up-between-chunks-db.test.js
@@ -101,5 +107,59 @@ describe('an apply never marks a swapped index ready, and the index is catching-
     await run;
     await waitFor(async () => (await stateRow()).status === 'ready', 10_000, 50, 'the index is ready after the last chunk');
     assert.equal(await sp.d.col(`${S}_rdf_records`).countDocuments({ _id: { $regex: '^fact:s15fix-chunk-' } }), 600, 'the index holds all 600 records');
+  });
+
+  it('(3) a run cut between its chunks, then another process\'s apply that ends below it: the index is not ready while it holds part of one write', async () => {
+    const { Collection } = await import('mongodb');
+    const stream = await import('../../server/dist/sync/record-position-stream.js');
+    const { followTripleIndexNow } = await import('../../server/dist/rdf/triple-index/follow.js');
+    const { applyTripleIndexBatch } = await import('../../server/dist/rdf/triple-index/store.js');
+    const { timestampOf, timeOf } = await commitStreamModule();
+    await followUntilReady(sp.d, S);
+    const before = await stateRow();
+    const docs = Array.from({ length: 600 }, (_, i) => factDoc(`s15fix-cut-${i}`, `S15 fix cut ${i}`));
+    await stream.withLandingStamp(S, docs.map(d => stream.localRow(1, d._id, null)), async (patches) => {
+      await rawCollection(sp.d, sp.d.spaceCollection(S, 'facts')).insertMany(docs.map((d, i) => ({ ...d, ...patches[i] })));
+    }, 'q961.s15fix');
+    const held = () => sp.d.col(`${S}_rdf_records`).countDocuments({ _id: { $regex: '^fact:s15fix-cut-' } });
+    // Hold the run's second take of its lease, after its first chunk committed.
+    const original = Collection.prototype.updateOne;
+    let takes = 0;
+    let reached;
+    const atSecond = new Promise((resolve) => { reached = resolve; });
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    Collection.prototype.updateOne = function updateOne(filter, ...rest) {
+      if (this.collectionName === `${S}_rdf_state` && filter?._id === 'lease' && Array.isArray(filter?.$or) && ++takes === 2) {
+        return (async () => { reached(); await gate; return original.call(this, filter, ...rest); })();
+      }
+      return original.call(this, filter, ...rest);
+    };
+    let run;
+    try {
+      run = followTripleIndexNow(S);
+      await Promise.race([atSecond, run.then(() => { throw new Error('the run ended without a second chunk: no lease was taken between chunks'); })]);
+      assert.equal(await held(), 500, 'the first chunk of the run landed');
+      // Another process takes the lease (the run's ran out) and applies the range its stream certified: from the stored applied time to one tick after it,
+      // below the 600 records' commits, so it reads no key of them.
+      await original.call(sp.d.col(`${S}_rdf_state`), { _id: 'lease' }, { $set: { owner: 'q961-other-process', until: Date.now() + 600_000 } });
+      const cut = await stateRow();
+      const outcome = await applyTripleIndexBatch(S, {
+        formKey: cut.formKey, owner: 'q961-other-process', changes: [], commits: { from: cut.appliedTs, to: timestampOf(timeOf(before.appliedTs) + 1n), move: true },
+        appliedPos: 0, status: 'ready', ...(typeof cut.buildId === 'string' ? { buildId: cut.buildId } : {}),
+      });
+      const after = await stateRow();
+      const count = await held();
+      assert.ok(!(after.status === 'ready' && count > 0 && count < 600),
+        `the other process's apply (${outcome}) left the index ${after.status} at applied time ${timeOf(after.appliedTs)} holding ${count} of the 600 records of one write`);
+    } finally {
+      Collection.prototype.updateOne = original;
+      release();
+    }
+    await run.catch(() => undefined);
+    // The lease is free again; the follower makes the index whole.
+    await sp.d.col(`${S}_rdf_state`).updateOne({ _id: 'lease' }, { $set: { until: 0 } });
+    await followUntilReady(sp.d, S);
+    assert.equal(await held(), 600, 'the index holds all 600 records once the follower ran again');
   });
 });

@@ -5,7 +5,8 @@
  * ## The rules
  *
  * 1. **R1: a held floor does not hide a committed write.** While a transaction of the space holds its position floor (the settled cap stays
- *    below it), a write that lands above the floor and commits is in the index when it returns: the follower applies every visible record
+ *    below it), a write that lands above the floor and commits is in the index once the follower ran (S15: the acknowledgement no longer waits
+ *    for the index; the follower applies from the change stream, `follow.ts`): the follower applies every visible record
  *    above `appliedPos`, whatever the cap. `appliedPos` itself stays below the floor (it advances only to cap - 1).
  * 2. **R3: a new form stops the follower.** The index is built for one form of the space's meta (`formKey`). After the meta changes, the next
  *    write's batch compares the form it computed with against `formKey` inside its transaction, marks the index `stale` and applies nothing:
@@ -22,7 +23,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openSparqlDoors, rdfMeta } from './_sparql-doors.mjs';
-import { buildIndexes } from './_triple-index-read.mjs';
+import { buildIndexes, followUntilReady } from './_triple-index-read.mjs';
 import { assertIndexedAsStored, indexedStatements, indexState } from './_triple-index.mjs';
 
 const skip = await mongoSkipReason();
@@ -34,10 +35,15 @@ let d, stream, held, clock;
 const col = (space, part) => d.col(d.spaceCollection(space, part));
 const entity = (space, id, name) => ({ _id: id, spaceId: space, name, type: 'thing', seq: 1, tags: [], createdAt: STAMP, updatedAt: STAMP });
 
-async function landed(space, doc) {
+/**
+ * Land `doc`, then (unless `follow` is false) let the follower apply it. S15: the acknowledgement does not wait for the index; the follower applies the
+ * write from the change stream (`follow.ts`), so "in the index when it returns" is now "in the index once the follower ran, the floor held or not".
+ */
+async function landed(space, doc, { follow = true } = {}) {
   await stream.withLandingStamp(space, [stream.localRow(1)], async ([patch]) => {
     await col(space, 'entities').replaceOne({ _id: doc._id }, { ...doc, ...patch }, { upsert: true });
   }, 'test.landing');
+  if (follow) await followUntilReady(d, space);
 }
 
 describe('the triple index follower passes a held floor and stops at a new form', { skip }, () => {
@@ -89,7 +95,10 @@ describe('the triple index follower passes a held floor and stops at a new form'
       const space = cfg.spaces.find(s => s.id === F);
       space.meta = { ...space.meta, typeSchemas: { entity: { thing: { propertySchemas: { size: { type: 'number' } } } } } };
     });
-    await landed(F, entity(F, 'f1', 'New form'));
+    // One follower run after the write: it computes the new form and its batch marks the index stale (a run until ready would never end).
+    await landed(F, entity(F, 'f1', 'New form'), { follow: false });
+    const { followTripleIndexNow } = await import('../../server/dist/rdf/triple-index/follow.js');
+    await followTripleIndexNow(F);
 
     const after = await indexState(d, F);
     assert.equal(after.status, 'stale', `a batch under a new form marks the index stale: ${JSON.stringify(after)}`);

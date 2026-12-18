@@ -147,6 +147,8 @@ export interface TripleIndexState { _id: 'state'; appliedPos: number; formKey: s
    * The cluster time a swapped-in build's fill ended by (read before the swap): every read the fill made was at or before it. The follower makes the index
    * `ready` only by an apply whose end time is at or after it, so the keys it re-reads at that one time cover every record the fill read after its start
    * (a record a later commit changed was read by the fill before, at, or after that commit: only a snapshot of one time after all of them makes it whole).
+   * A follower chunk but the last raises it to its run's end time too: the index then holds that chunk's records at that time, and only an apply that ends
+   * at or after it re-reads them (`applyTripleIndexBatch`).
    */
   readyAfterTs?: Timestamp;
   /** The process that last applied rows before S15 (the in-flight ledger's writer id); no longer written. */
@@ -393,12 +395,16 @@ async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Pro
     // The state moves first, on the condition that it is this form's, not stale and (a follower batch) at an applied time in the batch's range; the
     // statements follow in the same transaction, so either both land or neither does, and no read of the state stands before a write of it. `$max`:
     // appliedPos and appliedTs never move back. The counter this transaction raised from is read with it, so the counter it wrote is one more.
+    // A chunk but the last raises `readyAfterTs` to its run's end time, and a moving chunk lands on a `catching-up` index only at or after it: a run cut
+    // between its chunks (its lease lost, its process gone) leaves the first chunk's records at that time, and an apply of another process whose stream
+    // stands behind it, ending below it, re-reads no key of them and wrote `ready` over a write held in part (S15 fix round 2, the checker's `two` mix).
     const range = batch.commits;
     const moved = await stateCollection(spaceId).findOneAndUpdate(asFilter<TripleIndexState>({
       _id: 'state', formKey: batch.formKey, status: { $ne: 'stale' }, ...(range ? { appliedTs: { $gte: range.from, $lt: range.to } } : {}),
+      ...(range?.move ? { $or: [{ status: { $ne: 'catching-up' } }, { readyAfterTs: { $exists: false } }, { readyAfterTs: { $lte: range.to } }] } : {}),
       ...(batch.buildId !== undefined ? { buildId: batch.buildId } : {}),
     }), asUpdate<TripleIndexState>({
-      $max: { appliedPos: batch.appliedPos, ...(range?.move ? { appliedTs: range.to } : {}) }, ...RAISE_WRITES,
+      $max: { appliedPos: batch.appliedPos, ...(range?.move ? { appliedTs: range.to } : range ? { readyAfterTs: range.to } : {}) }, ...RAISE_WRITES,
       ...(batch.status !== undefined ? { $set: { status: batch.status } } : {}),
     }), { session, returnDocument: 'before', projection: { writes: 1, buildId: 1 } });
     if (moved === null) {

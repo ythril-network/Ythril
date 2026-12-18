@@ -55,7 +55,14 @@ describe('the follower leaves an index no rebuild built alone', { skip }, () => 
     await landAll(d, S, Array.from({ length: 30 }, (_, i) => ['entities', entityDoc(S, `p${i}`, `Person ${i}`, 'person')]));
     const { followTripleIndexNow } = await import('../../server/dist/rdf/triple-index/follow.js');
     await followTripleIndexNow(S);
-    assert.deepEqual(await indexCollections(), [], 'neither the landing nor a follower run started an index');
+    // S15: every write of several rows in a space with RDF on writes an open-write marker into the space's `rdf_state` collection for its span
+    // (`open-writes.ts` `withOpenWrite`, called by `withLandingStamp`), built index or not: a build that starts during the write needs it. That row is the
+    // write's, not an index: no state row, no lease, no dictionary, quads or record rows.
+    const { OPEN_WRITE_PREFIX } = await import('../../server/dist/rdf/triple-index/open-writes.js');
+    const names = await indexCollections();
+    const rows = names.includes(`${S}_rdf_state`) ? await d.col(`${S}_rdf_state`).find({}, { projection: { _id: 1 } }).toArray() : [];
+    assert.deepEqual(names.filter(n => n !== `${S}_rdf_state`), [], 'neither the landing nor a follower run started an index');
+    assert.deepEqual(rows.map(r => r._id).filter(id => !String(id).startsWith(OPEN_WRITE_PREFIX)), [], 'the state collection holds no row but open-write markers');
   });
 
   it('after a rebuild the follower applies the records that land above it', async () => {

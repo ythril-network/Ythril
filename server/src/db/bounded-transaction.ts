@@ -69,7 +69,7 @@
  * cannot send a seal (the driver attaches no transaction number), so it is always in that residual; `mongo.ts` says so at boot.
  * An ordinary refusal (a callback that throws, a lost claim) sends nothing: no statement of it can still be in flight.
  */
-import type { ClientSession, ServerSessionId, UpdateOptions } from 'mongodb';
+import type { ClientSession, ServerSessionId, Timestamp, UpdateOptions } from 'mongodb';
 import { getDb, getMongo } from './mongo.js';
 import {
   KILL_WAIT_MS, SERVER_FIRST_MARGIN_MS, boundOperationMs, boundTimeLeft, writeTimeoutMs, withinWriteBound, withinWriteBoundOf,
@@ -352,6 +352,22 @@ export async function inBoundedTransaction<T>(
   } finally {
     // A session whose abort or commit is still unanswered would send another abort on ending: bounded, and never pooled again.
     if (session.inTransaction()) session.serverSession.isDirty = true;
+    await within(session.endSession(), SEAL_MS);
+  }
+}
+
+/**
+ * Run `read` in an explicit session that is no transaction: a read whose `operationTime` the caller needs (Q-961 S15: a cluster time at or after every
+ * acknowledged write), or, with `snapshotAt`, a snapshot read at that cluster time (the driver reads at `snapshotTime` when it is set before the session's
+ * first read). It starts here so the session is ended in a `finally` whatever `read` throws, and the session gate finds every start in this module
+ * (`every-transaction-is-bounded.test.js`). It holds no lock, so it needs no write bound; each read in it carries its own.
+ */
+export async function inReadSession<T>(read: (session: ClientSession) => Promise<T>, snapshotAt?: Timestamp): Promise<T> {
+  const session = getMongo().startSession(snapshotAt === undefined ? {} : { snapshot: true });
+  if (snapshotAt !== undefined) (session as unknown as { snapshotTime?: Timestamp }).snapshotTime = snapshotAt;
+  try {
+    return await read(session);
+  } finally {
     await within(session.endSession(), SEAL_MS);
   }
 }

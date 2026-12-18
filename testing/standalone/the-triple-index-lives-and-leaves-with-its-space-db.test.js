@@ -27,7 +27,7 @@ import path from 'node:path';
 import { mongoSkipReason, testMongoUri } from './_mongo-harness.mjs';
 import { openSparqlDoors, rdfMeta } from './_sparql-doors.mjs';
 import { indexCollections, indexedStatements } from './_triple-index.mjs';
-import { buildIndexes } from './_triple-index-read.mjs';
+import { buildIndexes, followUntilReady } from './_triple-index-read.mjs';
 
 const skip = await mongoSkipReason();
 const SUITE = 'b273-tix-life';
@@ -49,6 +49,9 @@ async function landed(space, id) {
     await d.col(d.spaceCollection(space, 'entities')).replaceOne({ _id: id },
       { _id: id, spaceId: space, name: id, type: 'thing', seq: 1, tags: [], createdAt: STAMP, updatedAt: STAMP, ...patch }, { upsert: true });
   }, 'test.landing');
+  // S15: the acknowledgement does not wait for the index; the follower applies the write from the change stream (`follow.ts`), so a case that reads the
+  // index lets it run first. A space with RDF off has no index to wait for.
+  if (space !== OFF) await followUntilReady(d, space);
 }
 
 describe('the triple index lives and leaves with its space', { skip }, () => {
