@@ -46,6 +46,10 @@
  *    5 s. Fix 11 started the ledger's counters only at a read that found nothing above `appliedPos`, which a space with a write always in flight never
  *    makes: 0 of 104 draws at 20 a second and 0 of 107 at 50 were answered by the star path (all `index:lagging`). `STAR_SOAK_MS` sets each rate's run.
  *
+ * 12. **After a restart of the ledger, under writers that update existing records** (S13h fix 14, review 13 F3). Case (11) writes new records; the update path said nothing of where
+ *    the row it replaced stood (round 13), so each update blocked every verdict until the follower passed it. The writers are `writeAtReadVersion` itself, at 20 and at 50 a
+ *    second; the same bounds as (11): at least 80 % over 60 s (`STAR_SOAK_MS=60000`), 50 % over 5 s.
+ *
  * Fallbacks and catch-up waits are read from `/metrics` (`ythril_sparql_star_fallbacks_total{reason}`,
  * `ythril_rdf_index_catch_up_waits_total{outcome}`).
  *
@@ -63,7 +67,7 @@ import { elapse, raceDeadline } from '../_shared/sleep.mjs';
 import { openStarSpace, RDFS_LABEL, bsbmTemplates, bsbmFacts, bsbmDraw, seeded, sameAnswer, unsliced } from './_star-evaluator.mjs';
 import { bendState, holdLease, restore, entityDoc, followUntilReady } from './_triple-index-read.mjs';
 import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, metricsText, sampleOf, pauseFollower, landHeld,
-  verdictsRead } from './_star-path.mjs';
+  verdictsRead, rawCollection } from './_star-path.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-s13h1-barrier';
@@ -391,71 +395,108 @@ describe('a star query under steady writes passes the index barrier, and a write
     assert.ok(star >= 0.9 * DRAWS, `the star path answered ${star} of ${DRAWS} draws asked at a random moment under the writer, ahead waits ${JSON.stringify(aheadDuring)}; the others went to the existing engine for: ${sentBack.join('; ')}`);
   });
 
-  it('(11) after a restart of the ledger, under writers at 20 and at 50 a second, the BSBM draws are answered by the star path: at least 80 % over 60 s and 50 % over 5 s, per rate (S13h fix 12; fix 11, review 10 suspicion)', async (t) => {
+  /**
+   * One rate's run of case (11) and (12): the ledger restarted (a fresh one over the same index), a writer at `rate` writes a second (each write is `start(n)`'s promise, several
+   * in flight at once), BSBM draws asked throughout for `runMs`. Answers the figures: writes, draws, the draws the star path answered, and why the others were sent back.
+   */
+  async function soakAt(rate, runMs, start) {
+    const ledger = await import('../../server/dist/rdf/triple-index/in-flight.js');
+    await followUntilReady(sp.d, S);
+    await current();
+    ledger.forgetInFlightLedger(S);
+    let stop = false;
+    let n = 0;
+    let failed = null;
+    const inFlight = new Set();
+    const writer = (async () => {
+      const started = Date.now();
+      while (!stop) {
+        const write = start(n++)
+          .catch((e) => { failed ??= e; })
+          .finally(() => inFlight.delete(write));
+        inFlight.add(write);
+        await elapse(Math.max(0, started + (n * 1000) / rate - Date.now()), 'pacing: the writer keeps to the rate of writes a second it was given');
+      }
+    })();
+    const rnd = seeded(961_511 + rate);
+    const sentBack = new Map();
+    let star = 0;
+    let total = 0;
+    const until = Date.now() + runMs;
+    try {
+      for (let i = 0; Date.now() < until; i++) {
+        const name = i % 2 === 0 ? 'Q1' : 'Q3';
+        const text = bsbmTemplates(sp.iri)[name].text(bsbmDraw(rnd, facts, sp.iri.types));
+        const was = await fallbackReasons();
+        const r = await answered(sp.d, sp.readKey, S, text);
+        total++;
+        if (answeredByStar(r)) star++;
+        else {
+          const now = await fallbackReasons();
+          const reason = Object.keys(now).filter(k => now[k] > was[k]).join(',') || 'no reason counted';
+          sentBack.set(reason, (sentBack.get(reason) ?? 0) + 1);
+        }
+      }
+    } finally {
+      stop = true;
+      await writer;
+      await Promise.all([...inFlight]);
+    }
+    assert.equal(failed, null, `the writer wrote throughout: ${failed}`);
+    assert.ok(n >= 1 && total >= 1, `writes (${n}) and draws (${total}) happened at ${rate} a second`);
+    return { rate, writes: n, draws: total, star, sentBack: Object.fromEntries(sentBack) };
+  }
+
+  /** Print each rate's figures and bound the star share from below (fix 12): 80 % over a 60 s run (`STAR_SOAK_MS=60000`, the measurement), 50 % over the default 5 s. */
+  function reportSoak(t, what, runMs, figures) {
+    for (const f of figures) {
+      const line = `after a restart of the ledger, writers of ${what} at ${f.rate} writes a second (${f.writes} writes in ${runMs} ms): star share ${f.star} of ${f.draws} draws (${(100 * f.star / f.draws).toFixed(1)} %); sent back: ${JSON.stringify(f.sentBack)}`;
+      console.log(line);
+      t.diagnostic(line);
+    }
+    const bound = runMs >= 60_000 ? 0.8 : 0.5;
+    for (const f of figures) {
+      assert.ok(f.star >= bound * f.draws, `after a restart of the ledger, writers of ${what} at ${f.rate} writes a second: the star path answered ${f.star} of ${f.draws} draws (at least ${100 * bound} % must); sent back: ${JSON.stringify(f.sentBack)}`);
+    }
+  }
+
+  it('(11) after a restart of the ledger, under writers of new records at 20 and at 50 a second, the BSBM draws are answered by the star path: at least 80 % over 60 s and 50 % over 5 s, per rate (S13h fix 12; fix 11, review 10 suspicion)', async (t) => {
     // Review 10: a range of counters starts only at a quiet read, so after a restart a space whose writes never leave a gap longer than the follower's lag
     // might never start one, and every draw would take the existing engine. The space is restarted here (a fresh ledger over the same index) and written
     // to at each rate with several writes in flight at once (each stays in flight HOLD_MS), draws asked throughout. The share is printed per
     // rate (the run's log says how many CPUs were booked) and bounded from below (fix 12). `STAR_SOAK_MS` is the length of each rate's run: 60 000 for the measurement, a few seconds by default.
-    const ledger = await import('../../server/dist/rdf/triple-index/in-flight.js');
     const RUN_MS = Number(process.env['STAR_SOAK_MS'] ?? 5_000);
     const HOLD_MS = 40;
     const figures = [];
     for (const rate of [20, 50]) {
-      await followUntilReady(sp.d, S);
-      await current();
-      ledger.forgetInFlightLedger(S);
-      let stop = false;
-      let n = 0;
-      let failed = null;
-      const inFlight = new Set();
-      const writer = (async () => {
-        const started = Date.now();
-        while (!stop) {
-          const write = landHeld(sp.d, S, tagged(`soak${rate}-${n++}`, 1), async (step) => { if (step === 'after') await elapse(HOLD_MS, 'simulated latency: each write stays in flight this long'); })
-            .catch((e) => { failed ??= e; })
-            .finally(() => inFlight.delete(write));
-          inFlight.add(write);
-          await elapse(Math.max(0, started + (n * 1000) / rate - Date.now()), 'pacing: the writer keeps to the rate of writes a second it was given');
-        }
-      })();
-      const rnd = seeded(961_511 + rate);
-      const sentBack = new Map();
-      let star = 0;
-      let total = 0;
-      const until = Date.now() + RUN_MS;
-      try {
-        for (let i = 0; Date.now() < until; i++) {
-          const name = i % 2 === 0 ? 'Q1' : 'Q3';
-          const text = bsbmTemplates(sp.iri)[name].text(bsbmDraw(rnd, facts, sp.iri.types));
-          const was = await fallbackReasons();
-          const r = await answered(sp.d, sp.readKey, S, text);
-          total++;
-          if (answeredByStar(r)) star++;
-          else {
-            const now = await fallbackReasons();
-            const reason = Object.keys(now).filter(k => now[k] > was[k]).join(',') || 'no reason counted';
-            sentBack.set(reason, (sentBack.get(reason) ?? 0) + 1);
-          }
-        }
-      } finally {
-        stop = true;
-        await writer;
-        await Promise.all([...inFlight]);
-      }
-      assert.equal(failed, null, `the writer wrote throughout: ${failed}`);
-      assert.ok(n >= 1 && total >= 1, `writes (${n}) and draws (${total}) happened at ${rate} a second`);
-      figures.push({ rate, writes: n, draws: total, star, sentBack: Object.fromEntries(sentBack) });
+      figures.push(await soakAt(rate, RUN_MS, (n) => landHeld(sp.d, S, tagged(`soak${rate}-${n}`, 1), async (step) => { if (step === 'after') await elapse(HOLD_MS, 'simulated latency: each write stays in flight this long'); })));
     }
-    for (const f of figures) {
-      const line = `after a restart of the ledger, writers at ${f.rate} writes a second (${f.writes} writes in ${RUN_MS} ms): star share ${f.star} of ${f.draws} draws (${(100 * f.star / f.draws).toFixed(1)} %); sent back: ${JSON.stringify(f.sentBack)}`;
-      console.log(line);
-      t.diagnostic(line);
-    }
-    // The bound (fix 12): a write is always in flight at these rates, so only a rule that does not wait for a quiet moment answers the draws.
-    const bound = RUN_MS >= 60_000 ? 0.8 : 0.5;
-    for (const f of figures) {
-      assert.ok(f.star >= bound * f.draws, `after a restart of the ledger, writers at ${f.rate} writes a second: the star path answered ${f.star} of ${f.draws} draws (at least ${100 * bound} % must); sent back: ${JSON.stringify(f.sentBack)}`);
-    }
+    reportSoak(t, 'new records', RUN_MS, figures);
+  });
+
+  it('(12) after a restart of the ledger, under writers that UPDATE records that already exist at 20 and at 50 a second, the star path answers as under inserts: at least 80 % over 60 s and 50 % over 5 s (S13h fix 14, review 13 F3)', async (t) => {
+    // Review 13 F3: the share of case (11) was measured with inserts only. The update path (`writeAtReadVersion`, the door of every update of a fact, an entity, an edge, a
+    // chrono entry and a file's metadata) said nothing of where the row it replaced stood, so every update blocked every verdict until `appliedPos` passed it, and at 20 a second
+    // the follower is always behind. The writers here are that path itself: each update reads the record's version and position, stamps, writes under the version it read, and
+    // stays in flight HOLD_MS. The records are planted and applied first; each update takes the next of them in turn.
+    const { writeAtReadVersion } = await import('../../server/dist/brain/write-at-read-version.js');
+    const { writeFilterFor } = await import('../../server/dist/brain/write-precondition.js');
+    const RUN_MS = Number(process.env['STAR_SOAK_MS'] ?? 5_000);
+    const HOLD_MS = 40;
+    const RECORDS = 40;
+    const entities = rawCollection(sp.d, sp.d.spaceCollection(S, 'entities'));
+    await landHeld(sp.d, S, tagged('upd', RECORDS));
+    const update = (n) => {
+      const id = `s13h1-upd-${n % RECORDS}`;
+      return writeAtReadVersion(S, 'entities', id, undefined, async (at) => {
+        const done = await entities.updateOne(writeFilterFor(id, { readSeq: at.readSeq }), { $set: { name: `S13h14 ${id} update ${n}`, seq: at.version, ...at.patch } });
+        await elapse(HOLD_MS, 'simulated latency: each write stays in flight this long');
+        return done.matchedCount === 1 ? { id } : null;
+      }, 'q961.s13h14');
+    };
+    const figures = [];
+    for (const rate of [20, 50]) figures.push(await soakAt(rate, RUN_MS, update));
+    reportSoak(t, 'updates', RUN_MS, figures);
   });
 
   it('(9) a bulk write is seen whole or not at all: none while it is held, none or all once its follower applied part of it', async () => {

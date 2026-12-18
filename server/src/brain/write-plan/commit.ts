@@ -552,7 +552,9 @@ export async function reconcileLinkRows(
     if (additions.length > 0) {
       // Each row's version above any tombstone held for its id (a re-created link clears the one that retired it, below).
       const versions = await versionsFor(spaceId, additions.map(a => a._id), { parts: ['links'], ...inSession });
-      await withLandingStamp(spaceId, versions.map(v => localRow(v.version, v.id, v.previous)), async (patches) => {
+      // Where a row stood is said only inside the caller's transaction (S13h fix 14, review 13 F1): the upsert below filters by `_id` alone, so outside one the other process
+      // may write the link between the versions' read and this write, and a position read before it is a word the ledger would take for the row replaced. No word: it blocks.
+      await withLandingStamp(spaceId, versions.map(v => localRow(v.version, v.id, session ? v.previous : undefined)), async (patches) => {
         await linksColl.bulkWrite(asBulk(additions.map(({ _id, r, to, toKind }, i) => ({
           replaceOne: {
             filter: { _id, spaceId },

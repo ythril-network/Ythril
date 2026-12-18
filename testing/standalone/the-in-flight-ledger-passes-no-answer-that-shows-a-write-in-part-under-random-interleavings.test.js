@@ -42,6 +42,10 @@
  *    row of the write alone is not passed. A control: the same with the other's write applied first, which passes.
  *  - **(2s)** (fix 13, review 12 F2) another process swapped in a build that lacks an acknowledged write this process applied, and this process's next write
  *    took its record while a follower batch moved `appliedPos` past it: the row of the write alone is not passed.
+ *  - **(2t)** (fix 14, review 13 F1) the writer of a write that takes a record read where the row stood, the other process wrote and acknowledged the record
+ *    meanwhile, and the write lands: what a writer says of a position it read earlier than it lands must not let the row pass alone.
+ *  - **(2u)** (fix 14, review 13 F2) a write of the other process, stamped from its own clock, falls inside a block of a write this process keeps (no row of that
+ *    write stands there); a write of this process then takes its record: a position of a kept write that is of another record is no position the ledger knows.
  *  - **(3)** a fixed list of seeds, each a random sequence of 20 to 60 steps: no verdict "passed" while a write is in part. A failure prints
  *    the seed and the sequence shrunk by dropping steps while it still fails. `FUZZ_SEED=<n>` replays one seed with the model's state after
  *    each step.
@@ -76,7 +80,7 @@ const MIX_SEEDS = Number(process.env['FUZZ_MIX_SEEDS'] ?? 40_000);
  * measured over many seeds and set below what was measured with a margin, so a rule that turns the star path off after an event (0) fails it and a
  * mix's ordinary spread does not. The measurements (40 000 seeds, the ledger of fix 13) and the margin of each floor are in the commit that set it.
  */
-const MIN_SHARE_WITH_ROWS_PASSED = { restart: 0.025, loss: 0.033, steady: 0.08, swap: 0.004, foreign: 0.007 };
+const MIN_SHARE_WITH_ROWS_PASSED = { restart: 0.025, loss: 0.033, steady: 0.08, swap: 0.004, foreign: 0.005 };
 
 describe('the in-flight ledger passes no answer that shows a write in part, under random interleavings', () => {
   const mods = {};
@@ -465,6 +469,42 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
       { k: 'bStart' }, { k: 'bEnd' },
     ];
     const played = await play(mods, { seed: 0, batch: 1, steps });
+    assert.equal(played.failure, null, `${played.failure?.reason}: ${played.failure?.detail}`);
+  });
+
+  it('(2t) a write whose writer read where its record stood before the other process wrote and acknowledged it: the row of the write alone is not passed (S13h fix 14, review 13 F1)', async () => {
+    // e0 stands at its initial position and is in the index. W2's writer reads where e0 stands (`readPrev`), then the other process writes e0 (W1) and
+    // acknowledges it, no follower applies it, and W2 lands (no compare-and-swap between the read and the write: the delete of a session-less chunk, the link
+    // additions of a session-less reconcile). The position W2 read is at or below everything this ledger knows applied, but the row it replaced is W1's.
+    const steps = [
+      { k: 'run', p: 1 }, { k: 'mark', p: 1 }, { k: 'end', how: 'commit' },
+      { k: 'bStart' }, { k: 'bEnd' },
+      { k: 'readPrev', w: 2, recs: [0] },
+      { k: 'stamp', w: 1, recs: [0], gap: 0, p: 2 }, { k: 'commit', w: 1 }, { k: 'land', w: 1 }, { k: 'release', w: 1 },
+      { k: 'stamp', w: 2, recs: [0], gap: 0, late: true }, { k: 'commit', w: 2 }, { k: 'land', w: 2 },
+      { k: 'bStart' }, { k: 'bEnd' },
+    ];
+    const played = await play(mods, { seed: 0, batch: 4, twoProc: true, steps });
+    assert.equal(played.failure, null, `${played.failure?.reason}: ${played.failure?.detail}`);
+    // The negative control (fix 14): the same steps with a writer that says the position it read (the writers of round 13) are the wrong answer the oracle sees, so the case
+    // above is not green for want of a model that can express the stale read.
+    const stale = await play(mods, { seed: 0, batch: 4, twoProc: true, steps }, { lateSays: 'previous-as-read' });
+    assert.equal(stale.failure?.reason, 'acknowledged write missing', `a writer that says a position the other process replaced since: ${JSON.stringify(stale.failure)}`);
+  });
+
+  it('(2u) a write of the other process stamped inside a block this process keeps, then a write of this process taking its record: the row of the write alone is not passed (S13h fix 14, review 13 F2)', async () => {
+    // Wx (W1) of this process keeps two positions (e1, f0), uncommitted: it holds the cap. The other process stamps a position inside it (a block is count consecutive
+    // microseconds, a write a few microseconds later falls in it: `back`), writes e0 there and acknowledges it. No row of Wx stands there. W3 of this process then takes
+    // e0 (previous: that position, which is above everything applied and a position of a write this ledger keeps, though not of e0).
+    const steps = [
+      { k: 'run', p: 1 }, { k: 'mark', p: 1 }, { k: 'end', how: 'commit' },
+      { k: 'bStart' }, { k: 'bEnd' },
+      { k: 'stamp', w: 1, recs: [1, 2], gap: 0 },
+      { k: 'stamp', w: 2, recs: [0], gap: 0, p: 2, back: 1 }, { k: 'commit', w: 2 }, { k: 'land', w: 2 }, { k: 'release', w: 2 },
+      { k: 'stamp', w: 3, recs: [0], gap: 0 }, { k: 'commit', w: 3 }, { k: 'land', w: 3 },
+      { k: 'bStart' }, { k: 'bEnd' },
+    ];
+    const played = await play(mods, { seed: 0, batch: 4, twoProc: true, steps });
     assert.equal(played.failure, null, `${played.failure?.reason}: ${played.failure?.detail}`);
   });
 

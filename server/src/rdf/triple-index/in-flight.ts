@@ -88,6 +88,13 @@
  *    read with the version: `util/version-stamp.ts`): a position above what this ledger knows applied (`top`, `reached`) that is no position of a write it
  *    keeps, or one the writer did not say, blocks every verdict until `appliedPos` passes the write ({@link tookAnUnknownWrite}). A row that names no
  *    record is never passed. Writers that do not say are blocked, never passed, so a writer that forgets costs speed and never an answer.
+ *  - **A position is known by the write that put its row there, and a word is said only by a writer that read it with its write** (S13h fix 14, review 13 F1, F2, F3):
+ *    `previous` counts as the position of a write this ledger keeps only when that write names the record at that position ({@link keepsRowAt}): two processes' clocks hand
+ *    out the same microseconds, so the other process's row may stand at a position inside a block this process keeps, and a match on the position alone passed a verdict
+ *    over a row whose predecessor the index lacks. A writer that read `previous` outside the transaction or the compare-and-swap that replaces the row (a session-less
+ *    delete, the additions of a session-less link reconcile) says nothing, as the other process may have replaced the row meanwhile; one that reads it with its own
+ *    write says it: the update path (`writeAtReadVersion`, filtered by the version the stamp read), a commit's converge (the same filter) and an insert (`null`). A
+ *    removal's transaction reads it inside itself, before the delete takes the row (`previousPositions`).
  *  - **An index another process swapped in is seen by its build** (S13h fix 13, review 12 F2; seed 0 and 2 302 more at 40 000): `onTripleIndexReplaced` runs only
  *    in the process that swaps, so `top`, the applied positions and the writes dropped as settled all described the old index, and a write of this process that
  *    was settled there is missing from the new one while its record may be taken by a later write. A read or an own commit that names another build at a
@@ -363,9 +370,18 @@ function tookAnUnknownWrite(l: SpaceLedger, count: number, ids: ReadonlyArray<st
     if (ids[i] === undefined) continue;
     const at = previous?.[i];
     if (at === undefined) return true;
-    if (at !== null && at > known && !l.byPos.has(at)) return true;
+    if (at !== null && at > known && !keepsRowAt(l, at, ids[i]!)) return true;
   }
   return false;
+}
+
+/**
+ * Whether a write this ledger keeps stamped position `pos` for the record `id` (S13h fix 14, review 13 F2). A position is known by the write that put its row there, so it
+ * counts only when that write names the record: the clocks of two processes hand out the same microseconds, and a position of the other process that falls inside a block
+ * this process keeps is no position of ours. The one place that decides it.
+ */
+function keepsRowAt(l: SpaceLedger, pos: number, id: string): boolean {
+  return (l.byPos.get(pos) ?? []).some(w => w.ranges.some(([first, count, , ids]) => pos >= first && pos < first + count && ids !== undefined && ids[pos - first] === id));
 }
 
 /**
