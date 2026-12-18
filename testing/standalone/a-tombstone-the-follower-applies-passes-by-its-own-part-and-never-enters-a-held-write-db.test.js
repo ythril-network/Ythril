@@ -61,6 +61,7 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 import { openStarSpace } from './_star-evaluator.mjs';
 import { entityDoc, followUntilReady, holdLease } from './_triple-index-read.mjs';
 import { indexedStatements } from './_triple-index.mjs';
@@ -220,17 +221,23 @@ describe('a tombstone the follower applies passes by its own part, and its recor
     const a = landHeld(sp.d, S, [record('tomb-two-a', 's13h5-two-a')], async (step) => { if (step === 'before') { stamped(); await held.shut; } });
     try {
       await aHeld;
-      await tombs.removeWithTombstones(S, 'entities', [{ _id: X, type: 'entity' }]);
+      await inOwnRequest(() => tombs.removeWithTombstones(S, 'entities', [{ _id: X, type: 'entity' }]));
       const state = await sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
       const tomb = await sp.d.col(sp.d.spaceCollection(S, 'tombstones')).findOne({ _id: X });
       assert.ok(tomb.pos > state.appliedPos, `the tombstone (${tomb.pos}) stands above appliedPos (${state.appliedPos})`);
+      // A is a write request held open (a stand-in door runs inside one, as a REST or MCP door does): the index run is cut back to its start, so the tombstone is not
+      // applied yet and the existing engine answers, holding no X either.
       const r = await answered(sp.d, sp.readKey, S, byTag(TAG));
-      assert.ok(answeredByStar(r), `the star path answers: the follower applied the tombstone and the ledger holds it under its part: ${r.headers['server-timing']}`);
-      assert.deepEqual(idsOf(r), [], 'the star answer holds no X: its tombstone is applied');
+      assert.deepEqual(idsOf(r), [], 'the answer holds no X: its tombstone stands');
     } finally {
       held.open();
       await a;
     }
+    // Once A's request ended, the follower applies the tombstone and the star path answers, holding no X.
+    await current();
+    const after = await answered(sp.d, sp.readKey, S, byTag(TAG));
+    assert.ok(answeredByStar(after), `the star path answers once A ended: the follower applied the tombstone: ${after.headers['server-timing']}`);
+    assert.deepEqual(idsOf(after), [], 'the star answer holds no X: its tombstone is applied');
   });
 
   it('(3) a record re-created above its tombstone and updated by a held write between the follower\'s two reads is seen whole or not at all (sixth review, finding 1)', async () => {
@@ -358,10 +365,10 @@ describe('a tombstone the follower applies passes by its own part, and its recor
     // the other kinds and the arrival alone.
     const edges = await import('../../server/dist/brain/edges.js');
     const tombstones = sp.d.col(sp.d.spaceCollection(S, 'tombstones'));
-    const first = await edges.upsertEdge(S, 'prod-1', 'feat-1', 's13h6Probe');
-    assert.equal(await edges.deleteEdge(S, first._id), true, 'the edge was deleted');
+    const first = await inOwnRequest(() => edges.upsertEdge(S, 'prod-1', 'feat-1', 's13h6Probe'));
+    assert.equal(await inOwnRequest(() => edges.deleteEdge(S, first._id)), true, 'the edge was deleted');
     assert.ok(await tombstones.findOne({ _id: first._id, type: 'edge' }), 'the deletion wrote the edge\'s tombstone');
-    const again = await edges.upsertEdge(S, 'prod-1', 'feat-1', 's13h6Probe');
+    const again = await inOwnRequest(() => edges.upsertEdge(S, 'prod-1', 'feat-1', 's13h6Probe'));
     assert.equal(again._id, first._id, 'the same triple has the same id');
     assert.ok(await sp.d.col(sp.d.spaceCollection(S, 'edges')).findOne({ _id: first._id }), 'the edge stands again');
     assert.ok(await tombstones.findOne({ _id: first._id, type: 'edge' }), 're-creating the edge cleared nothing: its tombstone stands beside it');

@@ -159,7 +159,8 @@ describe('a star query under steady writes passes the index barrier, and a write
     try {
       await inRows;
       const { on, off } = await onAndOff(byTag('one'));
-      assert.ok(answeredByStar(on), `the star path answers while the write is in flight: ${on.headers['server-timing']}`);
+      // The write is a write request held open (strict mode: a stand-in door runs inside one, as a REST or MCP door does), and a request is seen whole: the index
+      // run is cut back to its start, so the query waits for it a bounded time and the existing engine answers. Either path may answer it; the answer is whole.
       assert.ok(idsOf(on).length === 0 || idsOf(on).length === 1, `the star answer holds the write whole or not at all: ${idsOf(on).join(', ')}`);
       assert.ok(idsOf(off).length === 0 || idsOf(off).length === 1, `the existing engine answers the write whole or not at all: ${idsOf(off).join(', ')}`);
     } finally { held.open(); }
@@ -222,13 +223,18 @@ describe('a star query under steady writes passes the index barrier, and a write
       const state = await sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
       const b = await sp.d.col(sp.d.spaceCollection(S, 'entities')).findOne({ _id: 's13h1-four-b-0' });
       assert.ok(b.pos > state.appliedPos, `B (${b.pos}) stands above appliedPos (${state.appliedPos})`);
+      // A is a write request held open: the index run is cut back to its start, so B (above it) is not in the index and the existing engine answers it, with B.
       const r = await answered(sp.d, sp.readKey, S, `SELECT ?s WHERE { ?s <${sp.iri.textual1}> "four-b" }`);
-      assert.ok(answeredByStar(r), `the star path answers: ${r.headers['server-timing']}`);
-      assert.deepEqual(idsOf(r), allOf('four-b', 1), 'the star answer holds B');
+      assert.deepEqual(idsOf(r), allOf('four-b', 1), 'the answer holds B');
     } finally {
       held.open();
       await a;
     }
+    // Once A's request ended, the follower passes it and the star path answers again, holding B.
+    await current();
+    const after = await answered(sp.d, sp.readKey, S, `SELECT ?s WHERE { ?s <${sp.iri.textual1}> "four-b" }`);
+    assert.ok(answeredByStar(after), `the star path answers once A ended: ${after.headers['server-timing']}`);
+    assert.deepEqual(idsOf(after), allOf('four-b', 1), 'the star answer holds B');
   });
 
   it('(5) a write in a floor that journals: the query falls back as index:journal, as before, and holds the write', async () => {
@@ -493,7 +499,9 @@ describe('a star query under steady writes passes the index barrier, and a write
     for (const rate of [20, 50]) {
       figures.push(await soakAt(rate, RUN_MS, (n) => landHeld(sp.d, S, tagged(`soak${rate}-${n}`, 1), async (step) => { if (step === 'after') await elapse(HOLD_MS, 'simulated latency: each write stays in flight this long'); })));
     }
-    reportSoak(t, 'new records', RUN_MS, figures);
+    // As in case (13): a write is a write request, open until its handler answers and seen whole by the index; writers of 50 a second that overlap leave no moment
+    // with none open. The owner's decision (Q-961 Work-Log): that share at 50 a second is Q-1107's, printed and not bounded; the floor at 20 stands.
+    reportSoak(t, 'new records', RUN_MS, figures, { reportedOnly: new Map([[50, 'Q-1107']]) });
   });
 
   it('(12) after a restart of the ledger, under writers that UPDATE records that already exist at 20 and at 50 a second, the star path answers as under inserts: at least 80 % over 60 s and 50 % over 5 s (S13h fix 14, review 13 F3)', async (t) => {
@@ -510,15 +518,15 @@ describe('a star query under steady writes passes the index barrier, and a write
     await landHeld(sp.d, S, tagged('upd', RECORDS));
     const update = (n) => {
       const id = `s13h1-upd-${n % RECORDS}`;
-      return writeAtReadVersion(S, 'entities', id, undefined, async (at) => {
+      return inOwnRequest(() => writeAtReadVersion(S, 'entities', id, undefined, async (at) => {
         const done = await entities.updateOne(writeFilterFor(id, { readSeq: at.readSeq }), { $set: { name: `S13h14 ${id} update ${n}`, seq: at.version, ...at.patch } });
         await elapse(HOLD_MS, 'simulated latency: each write stays in flight this long');
         return done.matchedCount === 1 ? { id } : null;
-      }, 'q961.s13h14');
+      }, 'q961.s13h14'));
     };
     const figures = [];
     for (const rate of [20, 50]) figures.push(await soakAt(rate, RUN_MS, update));
-    reportSoak(t, 'updates', RUN_MS, figures);
+    reportSoak(t, 'updates', RUN_MS, figures, { reportedOnly: new Map([[50, 'Q-1107']]) });
   });
 
   it('(13) after a restart, under writers that save facts carrying a NEW link at 20 and at 50 a second, the star path answers as under inserts at 20 a second: at least 80 % over 60 s and 50 % over 5 s; at 50 a second its share is reported, not bounded (Q-1107) (S15, review 14 F3)', async (t) => {

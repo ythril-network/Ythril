@@ -194,6 +194,8 @@ export async function runShutdown(opts: ShutdownOptions): Promise<void> {
   stopTombstonePrune();
   const { stopTripleIndexUpkeep } = await import('./rdf/triple-index/verify.js');
   stopTripleIndexUpkeep();
+  const { stopOpenWriteHeartbeat } = await import('./rdf/triple-index/open-writes.js');
+  stopOpenWriteHeartbeat();
   const { stopPositionsOwedJob } = await import('./sync/positions-owed.js');
   stopPositionsOwedJob();
   const { stopEdgeIdentityOwedJob } = await import('./spaces/edge-identity-owed.js');
