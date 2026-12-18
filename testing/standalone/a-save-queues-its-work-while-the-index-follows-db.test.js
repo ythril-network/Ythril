@@ -13,8 +13,9 @@
  *
  * A save answers only after its write is confirmed and its work after the write is queued: when the door answers, the record is stored and its
  * embedding job was sent before the answer. On REST and on MCP. The index has the write once its follower has run after the answer: the follower
- * brings the index up to the commit (`followUntilReady`), whose applied position is then at or above the record's position with the index ready, and
- * its record row holds the fact.
+ * brings the index up to the commit (`followUntilReady`), whose applied time is then past the cluster time read before the save with the index ready,
+ * and its record row holds the fact. Seen red on 85a219cc4 and after its rebase, on both doors, while the index held the fact: the applied position this
+ * read before stands still when the stream's own wake applies a save before the spec's run does (`follow.ts`, the drift verify's mark).
  *
  * ## What changed with the change-stream follower (Q-961 S15)
  *
@@ -69,12 +70,22 @@ function assertStored({ rec }, what) {
   assert.ok(rec, `${what}: the record is stored when the door answers`);
 }
 
-/** The follower brings the index up to the save: ready, applied at or above the record's position, and the fact's record row in it. */
-async function assertIndexed({ rec }, what) {
+/** The store's cluster time now: read before a save, every commit of the save is after it. */
+async function clusterTime() {
+  return (await import('../../server/dist/rdf/triple-index/commit-stream.js')).clusterTimeNow();
+}
+
+/**
+ * The follower brings the index up to the save: ready, its applied time past the cluster time read before the save, and the fact's record row in it.
+ * The change-stream follower's progress is its applied time (`appliedTs`); `appliedPos` moves only for the drift verify, when a run for "now" applies
+ * changes itself, and stands still when the stream's own wake applied them first (`follow.ts`), so it is not what this reads.
+ */
+async function assertIndexed({ rec }, before, what) {
+  const { timeOf } = await import('../../server/dist/rdf/triple-index/cluster-time.js');
   const state = await followUntilReady(d, S);
   assert.equal(state?.status, 'ready', `${what}: the index is ready once the follower ran: ${JSON.stringify(state)}`);
-  assert.ok(typeof rec.pos === 'number' && state.appliedPos >= rec.pos,
-    `${what}: the index has the write once the follower ran (appliedPos ${state?.appliedPos}, record pos ${rec.pos})`);
+  assert.ok(state.appliedTs && timeOf(state.appliedTs) > before,
+    `${what}: the index has the write once the follower ran (applied time ${state.appliedTs ? timeOf(state.appliedTs) : 'none'}, cluster time before the save ${before})`);
   assert.ok((await indexedStatements(d, S, 'fact', rec._id))?.length > 0, `${what}: the index holds the saved fact`);
 }
 
@@ -101,6 +112,7 @@ describe('a save queues its work while the index follows', { skip }, () => {
   it('a REST fact save sends its embedding job before it answers, and the index has the fact once the follower ran', async () => {
     let r;
     let held;
+    const before = await clusterTime();
     const commands = await d.door.commandsDuring(async () => {
       r = await d.sparqlRest(writer.key, 'POST', `/api/brain/spaces/${S}/facts`, { body: JSON.stringify({ fact: 'beside the follower', tags: [] }), headers: JSON_TYPE });
       assert.equal(r.status, 201, r.text.slice(0, 300));
@@ -108,12 +120,13 @@ describe('a save queues its work while the index follows', { skip }, () => {
       assertStored(held, 'REST save_fact');
     });
     assertOrder(commands, 'REST save_fact');
-    await assertIndexed(held, 'REST save_fact');
+    await assertIndexed(held, before, 'REST save_fact');
   });
 
   it('an MCP fact save sends its embedding job before it answers, and the index has the fact once the follower ran', async () => {
     let result;
     let held;
+    const before = await clusterTime();
     const commands = await d.door.commandsDuring(async () => {
       result = await mcpCallResult(d.server.url, writer.key, 'save_fact', { space: S, fact: 'beside the follower over mcp', checkDuplicates: false });
       assert.ok(result && !result.isError && !result.error, `save_fact failed: ${JSON.stringify(result).slice(0, 300)}`);
@@ -123,6 +136,6 @@ describe('a save queues its work while the index follows', { skip }, () => {
       assertStored(held, 'MCP save_fact');
     });
     assertOrder(commands, 'MCP save_fact');
-    await assertIndexed(held, 'MCP save_fact');
+    await assertIndexed(held, before, 'MCP save_fact');
   });
 });

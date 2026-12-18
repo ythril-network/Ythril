@@ -54,7 +54,7 @@ import { detachedWrite } from '../../db/write-bound.js';
 import { rdfIndexRebuildsTotal } from '../../metrics/rdf-index-metrics.js';
 import { isShuttingDown } from '../../lifecycle.js';
 import { admitSpaceWrite, isActRefusal, spaceWriteClosedNow, spaceWriteRefusal, type SpaceWriteClosedCode } from '../../spaces/space-write-gate.js';
-import { RDF_KIND_COLLECTIONS } from '../rdf-members.js';
+import { RDF_KIND_COLLECTIONS } from '../rdf-kind-collections.js';
 import type { RdfRecordKind } from '../record-triples.js';
 import {
   applyRecordChanges, buildCollectionsOf, claimTripleIndexBuild, dropOrphanBuildCollections, fenceTripleIndexBuild, formKeyOf, liveCollections,
