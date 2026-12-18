@@ -1,0 +1,439 @@
+/**
+ * The star snapshot of one space: its stored triple index (`triple-index/store.ts`) held in memory as dense subject numbers, posting
+ * bitmaps, forward lists and value columns (Q-961, slice S1; design "In-memory shape per member").
+ *
+ * ## The question it answers
+ *
+ * "Which subjects state (p, o), which objects does subject s have for p, and which subjects have a value of p in [lo, hi]?" asked of
+ * memory instead of `rdf_quads`, for a reader with or without the files right.
+ *
+ * ## The shape
+ *
+ * - **Dense subject numbers** (`sid`): every subject of `rdf_quads` gets a number from 0, ordered by (characteristic set, first `rdf:type`,
+ *   term id), so subjects of one shape sit together and their bitmaps compress into few chunks. `sidOf` (term id to sid) is an `Int32Array`
+ *   over the subject term ids, `termOf` a `Uint32Array`.
+ * - **Two layers**: K holds the rows some knowledge or link record states (`nK > 0`), F the rows only file records state (`nK = 0`,
+ *   `nF > 0`). A statement is in exactly one layer. A reader names the files right once, in {@link StarSnapshot.read}; without it the F
+ *   layer is never consulted, so no reader can leave the files right out.
+ * - **Per layer and predicate**: a forward list in CSR form (the subjects that have p, sorted, an offset each, and their object ids sorted);
+ *   per (p, o) the subjects as a {@link Bitmap} when at least {@link BITMAP_MIN_SUBJECTS} state it, else as sorted (o, sid) pairs (a bitmap
+ *   is built from them on demand); per p with numeric or temporal literal objects a sorted value column of (value, sid), the temporal one in
+ *   two: values written with a timezone, and values without one kept apart (their order against a zoned bound is not decided by their
+ *   digits, `literal-values.ts`).
+ *
+ * ## The load
+ *
+ * `rdf_quads` is read in pages of {@link PAGE_ROWS} rows by `_id` (each page one find bounded by its limit, never one unbounded find), with
+ * a yield to the event loop between pages. Before the first page the caller's admission is asked with the row count (`limits.ts`, the
+ * memory limit); after the last, the state row is read again and a load that a rebuild swapped under is refused. The snapshot records the
+ * build id and the write counter (`seq`) of the state it read; a state without a counter records `null`.
+ *
+ * ## What it prevents
+ *
+ * - **A file statement read without the files right**: the layer split and the one `read(files)` door above.
+ * - **A shared structure changed by a reader**: bitmaps handed out are frozen, forward lists are handed out as copies.
+ * - **An unbounded read**: the paging above, and the admission before it.
+ */
+import type { Document } from 'mongodb';
+import { col, asFilter } from '../../db/mongo.js';
+import { yieldToEventLoop } from '../../util/yield-to-event-loop.js';
+import { spaceCollection } from '../../db/space-collection.js';
+import { readTripleIndexState } from '../triple-index/store.js';
+import { storedKeyOf, type TermRow } from '../triple-index/terms.js';
+import { Bitmap } from './bitmap.js';
+import { COLUMN_DATATYPES, literalValueOf, type LiteralValue } from './literal-values.js';
+
+/** Rows of `rdf_quads` one page reads. */
+export const PAGE_ROWS = 10_000;
+/** Subjects of one (p, o) from which its subjects are kept as a bitmap; fewer are kept as pairs. */
+export const BITMAP_MIN_SUBJECTS = 8;
+const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
+/** The bytes a Map entry and a per-predicate object cost beyond their typed arrays (an estimate of V8's headers). */
+const MAP_ENTRY_BYTES = 48;
+const PREDICATE_OVERHEAD_BYTES = 512;
+const NO_SID = -1;
+const NO_TYPE = 0xffff_ffff;
+
+/** The state a snapshot was read from swapped while it loaded: the snapshot would mix two builds. */
+export class SnapshotMoved extends Error {
+  constructor(spaceId: string) {
+    super(`the triple index of space '${spaceId}' was swapped while its star snapshot loaded`);
+    this.name = 'SnapshotMoved';
+  }
+}
+
+/** The space has no triple index state row: nothing to load. */
+export class NoTripleIndex extends Error {
+  constructor(spaceId: string) {
+    super(`space '${spaceId}' has no triple index to load a star snapshot from`);
+    this.name = 'NoTripleIndex';
+  }
+}
+
+/** A sorted (value, sid) column; {@link ValueColumn.between} answers the sids with a value in [lo, hi]. */
+export interface RangeColumn { between(lo: number, hi: number): Bitmap }
+
+/** The two halves of a temporal column: values with a timezone, and values without one. */
+export interface TemporalColumn { zoned: RangeColumn; unzoned: RangeColumn }
+
+class ValueColumn implements RangeColumn {
+  constructor(readonly values: Float64Array, readonly sids: Uint32Array) {}
+
+  static of(entries: Array<[number, number]>): ValueColumn | null {
+    if (entries.length === 0) return null;
+    entries.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    return new ValueColumn(Float64Array.from(entries, e => e[0]), Uint32Array.from(entries, e => e[1]));
+  }
+
+  between(lo: number, hi: number): Bitmap {
+    if (!(lo <= hi)) return new Bitmap();
+    let a = 0;
+    let b = this.values.length;
+    while (a < b) { const m = (a + b) >>> 1; if (this.values[m]! < lo) a = m + 1; else b = m; }
+    const out: number[] = [];
+    for (let i = a; i < this.values.length && this.values[i]! <= hi; i++) out.push(this.sids[i]!);
+    return Bitmap.from(out);
+  }
+
+  bytes(): number { return this.values.byteLength + this.sids.byteLength; }
+}
+
+const unionColumn = (a: RangeColumn | null, b: RangeColumn | null): RangeColumn | null => {
+  if (a === null) return b;
+  if (b === null) return a;
+  return { between: (lo, hi) => a.between(lo, hi).or(b.between(lo, hi)) };
+};
+
+/** One predicate of one layer. */
+class PredicateLists {
+  constructor(
+    /** CSR: the subjects that have p (sorted), each one's objects at `objects[offsets[i] .. offsets[i + 1])`, sorted. */
+    readonly fwdSids: Uint32Array, readonly fwdOffsets: Uint32Array, readonly fwdObjects: Uint32Array,
+    /** The (p, o) with many subjects. */
+    readonly bitmaps: Map<number, Bitmap>,
+    /** The (p, o) with few subjects: pairs sorted by (o, sid). */
+    readonly smallObjects: Uint32Array, readonly smallSids: Uint32Array,
+    readonly numeric: ValueColumn | null, readonly zoned: ValueColumn | null, readonly unzoned: ValueColumn | null,
+  ) {}
+
+  objects(sid: number): Uint32Array {
+    let a = 0;
+    let b = this.fwdSids.length;
+    while (a < b) { const m = (a + b) >>> 1; if (this.fwdSids[m]! < sid) a = m + 1; else b = m; }
+    if (a >= this.fwdSids.length || this.fwdSids[a] !== sid) return new Uint32Array(0);
+    return this.fwdObjects.slice(this.fwdOffsets[a]!, this.fwdOffsets[a + 1]!);
+  }
+
+  subjects(o: number): Bitmap | null {
+    const bm = this.bitmaps.get(o);
+    if (bm) return bm;
+    let a = 0;
+    let b = this.smallObjects.length;
+    while (a < b) { const m = (a + b) >>> 1; if (this.smallObjects[m]! < o) a = m + 1; else b = m; }
+    const out: number[] = [];
+    for (let i = a; i < this.smallObjects.length && this.smallObjects[i] === o; i++) out.push(this.smallSids[i]!);
+    return out.length === 0 ? null : Bitmap.fromSorted(out).freeze();
+  }
+
+  bytes(): number {
+    let n = PREDICATE_OVERHEAD_BYTES + this.fwdSids.byteLength + this.fwdOffsets.byteLength + this.fwdObjects.byteLength
+      + this.smallObjects.byteLength + this.smallSids.byteLength;
+    for (const bm of this.bitmaps.values()) n += MAP_ENTRY_BYTES + bm.memoryBytes();
+    for (const c of [this.numeric, this.zoned, this.unzoned]) if (c) n += c.bytes();
+    return n;
+  }
+}
+
+type Layer = Map<number, PredicateLists>;
+
+/** What a reader with or without the files right reads of a snapshot. */
+export interface SnapshotRead {
+  /** The sids that state (p, o): frozen, shared; never add to or remove from it. */
+  subjects(p: number, o: number): Bitmap;
+  /** The object ids of (sid, p), ascending, each once: a copy. */
+  objects(sid: number, p: number): Uint32Array;
+  /** The numeric column of p, or `null` when p has no numeric literal object. */
+  numeric(p: number): RangeColumn | null;
+  /** The temporal column of p, or `null` when p has no temporal literal object. */
+  temporal(p: number): TemporalColumn | null;
+}
+
+const EMPTY_COLUMN: RangeColumn = { between: () => new Bitmap() };
+const EMPTY = new Bitmap().freeze();
+
+/** The in-memory snapshot of one space's stored triple index (the module docblock gives the shape). */
+export class StarSnapshot {
+  constructor(
+    readonly spaceId: string,
+    /** The build the state named when the load read it (`null`: an index no rebuild wrote). */
+    readonly buildId: string | null,
+    /** The state's write counter when the load read it, or `null` when the state carries none. */
+    readonly seq: number | null,
+    /** Rows of `rdf_quads` the load read. */
+    readonly rowsRead: number,
+    /** Milliseconds the load took. */
+    readonly loadMs: number,
+    private readonly sidOfTerm: Int32Array,
+    private readonly termOfSid: Uint32Array,
+    private readonly k: Layer,
+    private readonly f: Layer,
+    private readonly counts: { k: number; f: number },
+  ) {
+    let n = sidOfTerm.byteLength + termOfSid.byteLength;
+    for (const layer of [k, f]) for (const lists of layer.values()) n += MAP_ENTRY_BYTES + lists.bytes();
+    this.bytes = n;
+  }
+
+  /** The bytes the snapshot holds, measured over its structures after the load. */
+  readonly bytes: number;
+
+  /** How many subjects have a dense number. */
+  get subjectCount(): number { return this.termOfSid.length; }
+
+  /** The dense number of the subject with term id `termId`, or -1 when it is no subject. */
+  sidOf(termId: number): number {
+    return termId >= 0 && termId < this.sidOfTerm.length ? this.sidOfTerm[termId]! : NO_SID;
+  }
+
+  /** The term id of the subject numbered `sid`. */
+  termOf(sid: number): number {
+    const t = this.termOfSid[sid];
+    if (t === undefined) throw new RangeError(`the star snapshot of '${this.spaceId}' has no subject numbered ${sid}`);
+    return t;
+  }
+
+  /** How many statements a reader with (`files`) or without the files right reads. */
+  statements(files: boolean): number { return this.counts.k + (files ? this.counts.f : 0); }
+
+  /** The reads of a caller with (`files: true`) or without the files right: without it, only the K layer is read. */
+  read(files: boolean): SnapshotRead {
+    const layers = files ? [this.k, this.f] : [this.k];
+    return {
+      subjects: (p, o) => {
+        let out: Bitmap | null = null;
+        for (const layer of layers) {
+          const got = layer.get(p)?.subjects(o) ?? null;
+          if (got !== null) out = out === null ? got : out.or(got).freeze();
+        }
+        return out ?? EMPTY;
+      },
+      objects: (sid, p) => {
+        const parts = layers.map(layer => layer.get(p)?.objects(sid) ?? new Uint32Array(0)).filter(a => a.length > 0);
+        if (parts.length <= 1) return parts[0] ?? new Uint32Array(0);
+        const all = new Uint32Array(parts.reduce((n, a) => n + a.length, 0));
+        let at = 0;
+        for (const a of parts) { all.set(a, at); at += a.length; }
+        return all.sort();
+      },
+      numeric: (p) => layers.map(layer => layer.get(p)?.numeric ?? null).reduce(unionColumn, null),
+      temporal: (p) => {
+        const zoned = layers.map(layer => layer.get(p)?.zoned ?? null).reduce(unionColumn, null);
+        const unzoned = layers.map(layer => layer.get(p)?.unzoned ?? null).reduce(unionColumn, null);
+        return zoned === null && unzoned === null ? null : { zoned: zoned ?? EMPTY_COLUMN, unzoned: unzoned ?? EMPTY_COLUMN };
+      },
+    };
+  }
+}
+
+/** A row column's first capacity, and the factor it grows by when full. */
+const U32_FIRST_CAPACITY = 1_024;
+const U32_GROWTH = 2;
+/** A growable column of uint32 values. */
+class U32 {
+  data = new Uint32Array(U32_FIRST_CAPACITY);
+  length = 0;
+  push(x: number): void {
+    if (this.length === this.data.length) { const grown = new Uint32Array(this.data.length * U32_GROWTH); grown.set(this.data); this.data = grown; }
+    this.data[this.length++] = x;
+  }
+}
+
+interface QuadRow { _id: unknown; s: number; p: number; o: number; nK: number; nF: number }
+
+/** How a load asks its admission (`limits.ts`): with the row count of `rdf_quads`; a refusal throws. */
+export type SnapshotAdmission = (rows: number) => void;
+
+export interface SnapshotLoadOptions {
+  /** Rows per page; {@link PAGE_ROWS} when absent. */
+  pageRows?: number;
+}
+
+/**
+ * Load the star snapshot of `spaceId` from its stored triple index, after `admit` accepted its row count. Throws {@link NoTripleIndex}
+ * for a space with no index state, {@link SnapshotMoved} when a rebuild swapped the index during the load, and whatever `admit` throws.
+ */
+export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission, opts: SnapshotLoadOptions = {}): Promise<StarSnapshot> {
+  const started = Date.now();
+  const pageRows = opts.pageRows ?? PAGE_ROWS;
+  if (!Number.isSafeInteger(pageRows) || pageRows < 1) throw new RangeError(`a page holds at least one row, not ${String(pageRows)}`);
+  const state = await readTripleIndexState(spaceId);
+  if (state === null) throw new NoTripleIndex(spaceId);
+  const quads = spaceCollection(spaceId, 'rdfQuads');
+  admit(await col<QuadRow>(quads).estimatedDocumentCount());
+
+  // The rows, in `_id` order: subject, then predicate, then object, each ascending.
+  const s = new U32();
+  const p = new U32();
+  const o = new U32();
+  const layerOf: number[] = [];
+  let rowsRead = 0;
+  await eachPageByRawId<QuadRow>(quads, {}, { _id: 1, s: 1, p: 1, o: 1, nK: 1, nF: 1 }, pageRows, (page) => {
+    for (const row of page) {
+      rowsRead++;
+      const layer = row.nK > 0 ? 1 : row.nF > 0 ? 2 : 0;
+      if (layer === 0) continue;
+      s.push(row.s); p.push(row.p); o.push(row.o); layerOf.push(layer);
+    }
+  });
+  const after = await readTripleIndexState(spaceId);
+  if ((after?.buildId ?? null) !== (state.buildId ?? null)) throw new SnapshotMoved(spaceId);
+
+  const typeId = await termIdOf(spaceId, `I${RDF_TYPE}`);
+  const values = await literalValues(spaceId, pageRows);
+  const n = s.length;
+
+  // Subjects in `_id` order, each with its rows [start, end): its characteristic set and first type.
+  const subjects: number[] = [];
+  const starts: number[] = [];
+  for (let i = 0; i < n; i++) if (i === 0 || s.data[i] !== s.data[i - 1]) { subjects.push(s.data[i]!); starts.push(i); }
+  starts.push(n);
+  const signatures: string[] = [];
+  const firstType = new Uint32Array(subjects.length).fill(NO_TYPE);
+  for (let j = 0; j < subjects.length; j++) {
+    const preds: number[] = [];
+    for (let i = starts[j]!; i < starts[j + 1]!; i++) {
+      const pi = p.data[i]!;
+      if (preds[preds.length - 1] !== pi) preds.push(pi);
+      if (pi === typeId && o.data[i]! < firstType[j]!) firstType[j] = o.data[i]!;
+    }
+    signatures.push(preds.join(','));
+  }
+  const csRank = new Map<string, number>();
+  const compareSignature = (a: string, b: string): number => {
+    const x = a.split(',').map(Number);
+    const y = b.split(',').map(Number);
+    for (let i = 0; i < Math.min(x.length, y.length); i++) if (x[i] !== y[i]) return x[i]! - y[i]!;
+    return x.length - y.length;
+  };
+  [...new Set(signatures)].sort(compareSignature).forEach((sig, i) => csRank.set(sig, i));
+  const order = subjects.map((_, j) => j);
+  order.sort((a, b) => csRank.get(signatures[a]!)! - csRank.get(signatures[b]!)! || firstType[a]! - firstType[b]! || subjects[a]! - subjects[b]!);
+  const termOfSid = Uint32Array.from(order, j => subjects[j]!);
+  const maxSubject = subjects.length === 0 ? -1 : subjects[subjects.length - 1]!;
+  const sidOfTerm = new Int32Array(maxSubject + 1).fill(NO_SID);
+  termOfSid.forEach((term, sid) => { sidOfTerm[term] = sid; });
+
+  const counts = { k: 0, f: 0 };
+  for (const l of layerOf) if (l === 1) counts.k++; else counts.f++;
+  const k = await buildLayer(1);
+  const f = await buildLayer(2);
+  // A state row without a write counter (one written before the counter existed) records null, never a number.
+  const seq: unknown = (state as { seq?: unknown }).seq;
+  return new StarSnapshot(spaceId, state.buildId ?? null, typeof seq === 'number' ? seq : null, rowsRead, Date.now() - started,
+    sidOfTerm, termOfSid, k, f, counts);
+
+  /** The lists of every predicate of one layer. */
+  async function buildLayer(layer: number): Promise<Layer> {
+    const byPredicate = new Map<number, number[]>();
+    for (let i = 0; i < n; i++) {
+      if (layerOf[i] !== layer) continue;
+      const pi = p.data[i]!;
+      let rows = byPredicate.get(pi);
+      if (!rows) { rows = []; byPredicate.set(pi, rows); }
+      rows.push(i);
+    }
+    const out: Layer = new Map();
+    for (const [pi, rows] of byPredicate) {
+      out.set(pi, listsOf(rows));
+      await yieldToEventLoop();
+    }
+    return out;
+  }
+
+  /** One predicate's lists over its rows (indexes into the row columns). */
+  function listsOf(rows: number[]): PredicateLists {
+    const sidAt = (i: number): number => sidOfTerm[s.data[i]!]!;
+    // Forward: by (sid, o).
+    const fwd = [...rows].sort((a, b) => sidAt(a) - sidAt(b) || o.data[a]! - o.data[b]!);
+    const fwdSids: number[] = [];
+    const fwdOffsets: number[] = [];
+    const fwdObjects = new Uint32Array(fwd.length);
+    fwd.forEach((i, at) => {
+      const sid = sidAt(i);
+      if (fwdSids[fwdSids.length - 1] !== sid) { fwdSids.push(sid); fwdOffsets.push(at); }
+      fwdObjects[at] = o.data[i]!;
+    });
+    fwdOffsets.push(fwd.length);
+    // Backward: by (o, sid); a run of many subjects is a bitmap, a short one stays pairs.
+    const back = [...rows].sort((a, b) => o.data[a]! - o.data[b]! || sidAt(a) - sidAt(b));
+    const bitmaps = new Map<number, Bitmap>();
+    const smallObjects: number[] = [];
+    const smallSids: number[] = [];
+    const numeric: Array<[number, number]> = [];
+    const zoned: Array<[number, number]> = [];
+    const unzoned: Array<[number, number]> = [];
+    for (let at = 0; at < back.length;) {
+      const obj = o.data[back[at]!]!;
+      let end = at;
+      while (end < back.length && o.data[back[end]!] === obj) end++;
+      const sids = back.slice(at, end).map(sidAt);
+      if (sids.length >= BITMAP_MIN_SUBJECTS) bitmaps.set(obj, Bitmap.fromSorted(sids).freeze());
+      else for (const sid of sids) { smallObjects.push(obj); smallSids.push(sid); }
+      const v: LiteralValue | undefined = values.get(obj);
+      if (v !== undefined) {
+        const into = v.kind === 'numeric' ? numeric : v.zoned ? zoned : unzoned;
+        for (const sid of sids) into.push([v.value, sid]);
+      }
+      at = end;
+    }
+    return new PredicateLists(Uint32Array.from(fwdSids), Uint32Array.from(fwdOffsets), fwdObjects, bitmaps,
+      Uint32Array.from(smallObjects), Uint32Array.from(smallSids), ValueColumn.of(numeric), ValueColumn.of(zoned), ValueColumn.of(unzoned));
+  }
+}
+
+/** The id of the term with key `key` in `spaceId`'s dictionary, or -1 when it has none. */
+async function termIdOf(spaceId: string, key: string): Promise<number> {
+  const row = await col<TermRow>(spaceCollection(spaceId, 'rdfTerms')).findOne(asFilter<TermRow>({ k: storedKeyOf(key) }), { projection: { _id: 1 } });
+  return row?._id ?? -1;
+}
+
+/** The literal key prefix of each column datatype: `L["value","<datatype>",""]` ends in it. */
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const COLUMN_KEY = new RegExp(`^L\\[.*,"(?:${COLUMN_DATATYPES.map(escapeRegExp).join('|')})",""\\]$`);
+
+/**
+ * The sort value of every numeric and temporal literal of `spaceId`'s dictionary, by term id: read in pages by `_id`, the store filtering
+ * by key shape. A key stored by its hash (longer than the inline limit) is no number or date.
+ */
+async function literalValues(spaceId: string, pageRows: number): Promise<Map<number, LiteralValue>> {
+  const out = new Map<number, LiteralValue>();
+  await eachPageByRawId<TermRow>(spaceCollection(spaceId, 'rdfTerms'), { k: { $regex: COLUMN_KEY } }, { _id: 1, k: 1 }, pageRows, (page) => {
+    for (const row of page) {
+      const [value, datatype] = JSON.parse(row.k.slice(1)) as [string, string, string];
+      const v = literalValueOf(value, datatype);
+      if (v !== null) out.set(row._id, v);
+    }
+  });
+  return out;
+}
+
+/**
+ * Every page of `filter` in `collection` by `_id`, ascending, `size` rows a page, each one find bounded by its limit, with a yield to
+ * the event loop between pages. The triple index keys its rows by a packed statement (`Binary`) and its terms by an integer, which the
+ * string cursor of `db/id-keyset-page.ts` cannot carry; this cursor is the last row's `_id` as stored.
+ */
+async function eachPageByRawId<T extends { _id: unknown }>(collection: string, filter: Readonly<Record<string, unknown>>,
+  projection: Readonly<Record<string, 1>>, size: number, onPage: (rows: T[]) => void): Promise<void> {
+  let last: unknown;
+  let first = true;
+  for (;;) {
+    const where = first ? { ...filter } : { $and: [filter, { _id: { $gt: last } }] };
+    const page = await col<Document>(collection).find(asFilter<Document>(where), { sort: { _id: 1 }, limit: size, batchSize: size, projection })
+      .toArray() as unknown as T[];
+    onPage(page);
+    if (page.length < size) return;
+    first = false;
+    last = page[page.length - 1]!._id;
+    await yieldToEventLoop();
+  }
+}
