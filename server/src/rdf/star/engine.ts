@@ -28,6 +28,15 @@
  * and a batch that met another form drop the snapshot at once (`triple-index/index-replaced.ts`); a verdict that finds the index stale, of
  * another form, unbuilt or gone drops it too, which covers a change this process did not make.
  *
+ * ## Writes after the snapshot (S13b1)
+ *
+ * A query that finds the index past the held snapshot's counter W is answered from the snapshot's write overlay (`overlay.ts`): the view
+ * at exactly W, the snapshot patched by every apply up to W (`view.ts`), so the equal-counter rule above holds for the view. The overlay
+ * takes every committed apply this process announces (`triple-index/applied.ts`), heard from before the first load starts; applies heard
+ * before an overlay exists are kept (the last {@link STAR_RECENT_APPLIES}) and taken when it is made. With no view at W the existing
+ * engine answers: the overlay closed (a gap in the counters, a subject or term the snapshot lacks, its bound), which starts a load as
+ * above; or W past its head (the commit landed and its event has not), which starts nothing until it lasts {@link STAR_OVERLAY_AHEAD_MS}.
+ *
  * ## The modes (`sparql.starPath`, row 4)
  *
  * - `off` (the default): nothing here is called.
@@ -57,11 +66,55 @@ import { evaluateStar, StarUnsupported, type StarAnswer } from './evaluate.js';
 import { SnapshotCache, configuredSnapshotLimits } from './limits.js';
 import { starVerdict, type StoreJudgement } from './verdict-mirror.js';
 import { nominalBackoffMs } from '../../util/backoff.js';
-import type { StarSnapshot } from './snapshot.js';
+import { onTripleIndexApplied, type TripleIndexApplied } from '../triple-index/applied.js';
+import { StarOverlay } from './overlay.js';
+import type { StarSnapshot, StarView } from './snapshot.js';
 
 /** The snapshots this process holds, under the configured memory limits. */
 const snapshots = new SnapshotCache();
-onTripleIndexReplaced(spaceId => snapshots.drop(spaceId));
+/** The write overlay of each held snapshot (S13b1), made on the first query that finds the index past the snapshot's counter. */
+const overlays = new Map<string, StarOverlay>();
+/** The last applies of each space, so an overlay made after its snapshot loaded takes the ones that landed meanwhile. */
+const recent = new Map<string, { events: TripleIndexApplied[]; quads: number }>();
+/** How many applies, and how many touched rows over them, {@link recent} keeps per space; older ones are dropped (a gap, never a guess). */
+export const STAR_RECENT_APPLIES = 64;
+export const STAR_RECENT_QUADS = 16_384;
+/** How long a counter past an overlay's head may go without its event before the overlay is closed and the snapshot reloaded. */
+export const STAR_OVERLAY_AHEAD_MS = 2_000;
+onTripleIndexReplaced((spaceId) => {
+  snapshots.drop(spaceId);
+  overlays.delete(spaceId);
+  recent.delete(spaceId);
+});
+
+let listening = false;
+/** Take every committed apply from here (S13b1): called before the first load starts, so a snapshot's later applies are all heard. */
+function listen(): void {
+  if (listening) return;
+  listening = true;
+  onTripleIndexApplied((event) => {
+    overlays.get(event.spaceId)?.ingest(event);
+    const kept = recent.get(event.spaceId) ?? { events: [], quads: 0 };
+    kept.events.push(event);
+    kept.quads += event.quads.length;
+    while (kept.events.length > STAR_RECENT_APPLIES || (kept.quads > STAR_RECENT_QUADS && kept.events.length > 1)) kept.quads -= kept.events.shift()!.quads.length;
+    recent.set(event.spaceId, kept);
+  });
+}
+
+/** The overlay of `snapshot`: the one held, or a new one that takes the applies heard since the snapshot's counter. */
+function overlayOf(spaceId: string, snapshot: StarSnapshot): StarOverlay {
+  const held = overlays.get(spaceId);
+  if (held !== undefined && held.base === snapshot) return held;
+  const overlay = new StarOverlay(snapshot);
+  for (const event of recent.get(spaceId)?.events ?? []) overlay.ingest(event);
+  overlays.set(spaceId, overlay);
+  return overlay;
+}
+
+/** How many answers (and refusals) the star path gave from a snapshot and its write overlay since the process started (for the specs). */
+let overlayAnswered = 0;
+export const starOverlayAnswers = (): number => overlayAnswered;
 
 /** The verdicts that say the index the snapshot was loaded from is no longer the one to read: the snapshot is dropped. */
 const GONE: ReadonlySet<string> = new Set(['absent', 'unbuilt', 'stale', 'other-form']);
@@ -89,8 +142,11 @@ export interface StarQuery {
   judged?: StoreJudgement;
 }
 
-/** A query the snapshot may answer: its plan, the snapshot, the member, and the build and counter both stand at. */
-export interface StarReady { plan: StarPlan; snapshot: StarSnapshot; member: RdfMember; stamp: IndexStamp }
+/**
+ * A query the snapshot may answer: its plan, the snapshot at the verdict's counter (`snapshot`: the held one, or a view of it patched by
+ * the writes after it, `overlay`), the member, and the build and counter both stand at.
+ */
+export interface StarReady { plan: StarPlan; snapshot: StarView; member: RdfMember; stamp: IndexStamp; overlay: boolean }
 
 /** Why the existing engine answers. */
 export type StarFallback = 'refused' | 'index' | 'none' | 'behind';
@@ -114,11 +170,23 @@ export async function readyStar(q: StarQuery, timedAs: boolean): Promise<StarRea
     return { fallback: 'index' };
   }
   const snapshot = snapshots.get(member.space);
-  if (snapshot === undefined || snapshot.buildId !== verdict.buildId || snapshot.seq !== verdict.writes) {
+  const stamp = { buildId: verdict.buildId, writes: verdict.writes };
+  if (snapshot === undefined || snapshot.buildId !== verdict.buildId) {
     bringCurrent(member.space, verdict);
     return { fallback: snapshot === undefined ? 'none' : 'behind' };
   }
-  return { plan: decided.plan, snapshot, member, stamp: { buildId: verdict.buildId, writes: verdict.writes } };
+  if (snapshot.seq === verdict.writes) return { plan: decided.plan, snapshot, member, stamp, overlay: false };
+  // S13b1: the snapshot patched by the applies after it, pinned at exactly the verdict's counter.
+  listen();
+  const overlay = overlayOf(member.space, snapshot);
+  const now = Date.now();
+  const view = overlay.viewAt(verdict.writes, now);
+  if (typeof view === 'object') return { plan: decided.plan, snapshot: view, member, stamp, overlay: true };
+  // The commit landed and its event has not: this read falls back and starts nothing, unless the event is overdue (a write no event names).
+  if (view === 'ahead' && overlay.aheadFor(now) <= STAR_OVERLAY_AHEAD_MS) return { fallback: 'behind' };
+  if (view === 'ahead') overlay.close('silent');
+  bringCurrent(member.space, verdict);
+  return { fallback: 'behind' };
 }
 
 /** The first wait before a load that failed at one index state and limits is started again; it doubles per failure. */
@@ -153,6 +221,7 @@ const limitsNow = (): string => { const l = configuredSnapshotLimits(); return `
 /** Start a load of `spaceId`'s snapshot in the background, unless one runs or {@link starLoadMayStart} says not yet. */
 function bringCurrent(spaceId: string, verdict: Extract<IndexVerdict, { read: 'index' }>): void {
   if (snapshots.loadingOf(spaceId) !== undefined) return;
+  listen();
   const at = `${verdict.buildId}:${verdict.writes}`;
   const limits = limitsNow();
   const prev = started.get(spaceId);
@@ -181,9 +250,14 @@ const evaluateFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
  */
 export async function answerStar(r: StarReady, deadline: number, cap: number, bound?: number, ids = false): Promise<StarAnswer | null> {
   try {
-    return await evaluateStar(r.plan, r.snapshot, { files: r.member.files, deadline, cap, ids, ...(bound !== undefined ? { bound } : {}) });
+    const answer = await evaluateStar(r.plan, r.snapshot, { files: r.member.files, deadline, cap, ids, ...(bound !== undefined ? { bound } : {}) });
+    if (r.overlay) overlayAnswered++;
+    return answer;
   } catch (err) {
-    if (sparqlRefusalOf(err)) throw err;
+    if (sparqlRefusalOf(err)) {
+      if (r.overlay) overlayAnswered++;
+      throw err;
+    }
     if (!(err instanceof StarUnsupported)) {
       const name = err instanceof Error ? err.constructor.name : typeof err;
       evaluateFailed(r.member.space, () => log.warn(`SPARQL: the in-memory path failed on a query over space '${peerText(r.member.space)}' `

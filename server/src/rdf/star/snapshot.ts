@@ -51,7 +51,7 @@ import { spaceCollection } from '../../db/space-collection.js';
 import { readTripleIndexState } from '../triple-index/store.js';
 import type { TermRow } from '../triple-index/terms.js';
 import { Bitmap } from './bitmap.js';
-import { statementLayer, LAYER } from './layer.js';
+import { statementLayer, LAYER, type StatementLayer } from './layer.js';
 import { COLUMN_DATATYPES, literalValueOf, type LiteralValue } from './literal-values.js';
 import { DictionaryBuilder, DICTIONARY_BYTES_PER_TERM, type TermDictionary } from './dictionary.js';
 
@@ -208,6 +208,30 @@ export interface SnapshotRead {
   single(p: number): Uint32Array | null;
 }
 
+/**
+ * What a star answer reads of one space at one write counter (S13b1): a loaded {@link StarSnapshot}, or the snapshot patched by the writes
+ * after it (`view.ts`). The evaluator, `rank.ts` and the door read only this, so no step reads the base where the writes changed it.
+ */
+export interface StarView {
+  readonly spaceId: string;
+  readonly buildId: string | null;
+  /** The write counter the view stands at (a snapshot's: the one it was loaded at). */
+  readonly seq: number | null;
+  /** The loaded snapshot under the view (a snapshot's own self): what is kept per snapshot (rank columns, compiled filters) is kept on it. */
+  readonly base: StarSnapshot;
+  readonly dictionary: TermDictionary;
+  readonly subjectCount: number;
+  sidOf(termId: number): number;
+  termOf(sid: number): number;
+  statements(files: boolean): number;
+  literalOf(termId: number): ColumnLiteral | null;
+  numericValueOf(termId: number): number;
+  columnDatatypeOf(termId: number): string | null;
+  read(files: boolean): SnapshotRead;
+  /** Whether the base's rank column of `p` holds at this view: no write since the base changed a statement of `p`. */
+  rankable(p: number): boolean;
+}
+
 /** A numeric or temporal literal of the dictionary, with its datatype: what a filter over it reads without the dictionary. */
 export type ColumnLiteral = LiteralValue & { datatype: string };
 
@@ -269,8 +293,17 @@ const NO_OBJECTS = new Uint32Array(0);
 const EMPTY_COLUMN: RangeColumn ={ between: () => new Bitmap(), count: () => 0 };
 const EMPTY = new Bitmap().freeze();
 
+/** Whether the sorted `objects` hold `o`: a binary search. */
+function holds(objects: Uint32Array | undefined, o: number): boolean {
+  if (objects === undefined) return false;
+  let a = 0;
+  let b = objects.length;
+  while (a < b) { const m = (a + b) >>> 1; if (objects[m]! < o) a = m + 1; else b = m; }
+  return a < objects.length && objects[a] === o;
+}
+
 /** The in-memory snapshot of one space's stored triple index (the module docblock gives the shape). */
-export class StarSnapshot {
+export class StarSnapshot implements StarView {
   constructor(
     readonly spaceId: string,
     /** The build the state named when the load read it (`null`: an index no rebuild wrote). */
@@ -315,6 +348,19 @@ export class StarSnapshot {
 
   /** How many statements a reader with (`files`) or without the files right reads. */
   statements(files: boolean): number { return this.counts.k + (files ? this.counts.f : 0); }
+
+  /** A snapshot is its own base. */
+  get base(): StarSnapshot { return this; }
+
+  /** Every rank column of a snapshot holds at its own counter. */
+  rankable(_p: number): boolean { return true; }
+
+  /** The layer statement (subject `sid`, `p`, `o`) is in (S13b1: the write overlay asks it once per statement an apply touched). */
+  layerOf(sid: number, p: number, o: number): StatementLayer {
+    if (holds(this.k.get(p)?.view(sid), o)) return LAYER.K;
+    if (holds(this.f.get(p)?.view(sid), o)) return LAYER.F;
+    return LAYER.NONE;
+  }
 
   /** The numeric or temporal literal with term id `termId` (its sort value and datatype), or `null` for any other term. */
   literalOf(termId: number): ColumnLiteral | null { return this.literals.get(termId); }

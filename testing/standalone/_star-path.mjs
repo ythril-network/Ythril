@@ -40,16 +40,20 @@ const WAIT_STEP_MS = 50;
 
 /**
  * Wait until `space`'s snapshot is held at the index's write counter now, at most `ms`: each probe asks `ask()` (a query, so a path that
- * loads on demand starts its load) and awaits the load it started; the wait fails naming what was held.
+ * loads on demand starts its load) and awaits the load it started; the wait fails naming what was held. Since S13b1 a snapshot behind the
+ * counter may answer from its write overlay and start no load: one held behind with no load running is replaced (as a rebuild's swap
+ * replaces it), so the next probe loads it.
  */
 export async function untilSnapshotCurrent(d, space, ask, ms = 120_000) {
   const { heldStarSnapshot, starSnapshotLoading } = await starEngine();
+  const { tripleIndexReplaced } = await import('../../server/dist/rdf/triple-index/index-replaced.js');
   let seen = 'nothing probed';
   return waitForValue(async () => {
     await ask();
     await starSnapshotLoading(space)?.catch(() => undefined);
     const writes = await writesOf(d, space);
     const held = heldStarSnapshot(space);
+    if (held !== undefined && held.seq !== writes && starSnapshotLoading(space) === undefined) tripleIndexReplaced(space);
     seen = `held at ${held?.seq ?? 'none'}, the index at ${writes}`;
     return held !== undefined && held.seq === writes ? held : undefined;
   }, ms, WAIT_STEP_MS, () => `the star snapshot of ${space} is not current: ${seen}`);
@@ -68,6 +72,61 @@ export function refusalCases(iri) {
     { label: 'the index read cap', text: `SELECT ?s ?t WHERE { ?s <${RDF_TYPE}> ?t }`, opts: {}, sparql: { maxIndexRowsRead: 1_000 }, status: 413, code: 'sparql_too_much_read' },
     { label: 'the deadline', text: crossed, opts: {}, sparql: { timeoutMs: 1_000, maxIndexRowsRead: 200_000_000 }, status: 503, code: 'sparql_timeout' },
   ];
+}
+
+/** The lease owner the specs' own applies hold (S13b1): no follower of the doors takes this name. */
+const WRITER = 'q961-overlay-writer';
+
+/** The term ids of a record row's statements (`rdf_records.q`: twelve bytes a statement, s, p and o big-endian). */
+function statementIdsOf(row) {
+  const buf = Buffer.from(row.q.buffer);
+  const out = [];
+  for (let at = 0; at < buf.length; at += 12) out.push([buf.readUInt32BE(at), buf.readUInt32BE(at + 4), buf.readUInt32BE(at + 8)]);
+  return out;
+}
+
+/** The full key of every term of `space` by id (`keyOf`), and the id of every full key (`idOf`); a key stored by its hash is read from `v`. */
+export async function termKeys(d, space) {
+  const rows = await d.col(`${space}_rdf_terms`).find({ _id: { $gte: 0 } }).toArray();
+  return { keyOf: new Map(rows.map(t => [t._id, t.v ?? t.k])), idOf: new Map(rows.map(t => [t.v ?? t.k, t._id])) };
+}
+
+/**
+ * The statements the index holds for record `kind`:`id` (S13b1), each `[s, p, o]` as full term keys, as the follower hands a record's
+ * statements to the store; none for a record the index holds no row of.
+ */
+export async function recordStatements(d, space, kind, id) {
+  const row = await d.col(`${space}_rdf_records`).findOne({ _id: `${kind}:${id}` });
+  if (!row) return [];
+  const { keyOf } = await termKeys(d, space);
+  return statementIdsOf(row).map(st => st.map(x => keyOf.get(x) ?? assert.fail(`term ${x} of record ${kind}:${id} is in no dictionary row`)));
+}
+
+/**
+ * Apply `changes` (`{ kind, id, statements }`: each record's whole new statement set as full keys; none deletes its row) to `space`'s live
+ * index through the store's own apply, as the follower does, under a lease held for the apply alone (S13b1: a write of terms the space
+ * already holds, which a door's record write cannot make, since it stamps a new modified time). The apply announces what it committed
+ * (`triple-index/applied.ts`). Answers the write counter after it.
+ */
+export async function applyRecords(d, space, changes) {
+  const store = await import('../../server/dist/rdf/triple-index/store.js');
+  const states = d.col(`${space}_rdf_state`);
+  await states.updateOne({ _id: 'lease' }, { $set: { owner: WRITER, until: Date.now() + 600_000 } }, { upsert: true });
+  try {
+    const { formKey, appliedPos } = await states.findOne({ _id: 'state' });
+    const outcome = await store.applyTripleIndexBatch(space, { formKey, owner: WRITER, appliedPos, changes: changes.map(c => ({ pos: 0, ...c })) });
+    assert.equal(outcome, 'applied', `the spec's apply to ${space} was applied`);
+  } finally {
+    await states.deleteOne({ _id: 'lease', owner: WRITER });
+  }
+  return writesOf(d, space);
+}
+
+/** Record `kind`:`id` rewritten to `edit(its statements)` (the full keys the index holds for it), applied; answers the write counter after it. */
+export async function rewriteRecord(d, space, kind, id, edit) {
+  const now = await recordStatements(d, space, kind, id);
+  assert.ok(now.length > 0, `record ${kind}:${id} states something`);
+  return applyRecords(d, space, [{ kind, id, statements: edit(now) }]);
 }
 
 /** `POST` `text` as `key` on `space`, answered 200; the response. */

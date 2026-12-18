@@ -10,7 +10,8 @@
  *
  * ## When it is built
  *
- * On the first query that orders by p, per snapshot and reader, then kept beside the snapshot (a `WeakMap`, so it goes with it). The build
+ * On the first query that orders by p, per snapshot and reader, then kept beside the snapshot (a `WeakMap`, so it goes with it). A view
+ * whose writes changed p (`view.ts`, S13b1) has none. The build
  * reads the dictionary once for p's objects, in chunks (`dictionary.ts`), outside the query's deadline: one slow first query, never a wrong one.
  *
  * ## What it prevents
@@ -19,7 +20,7 @@
  * - **A second order.** No comparison is written here; ties are what the comparator says.
  */
 import type * as RDF from '@rdfjs/types';
-import type { StarSnapshot } from './snapshot.js';
+import type { StarSnapshot, StarView } from './snapshot.js';
 import type { StarDictionary } from './dictionary.js';
 import { starExpressions } from './expressions.js';
 import { yieldToEventLoop } from '../../util/yield-to-event-loop.js';
@@ -53,8 +54,14 @@ export class RankColumn {
 
 const columns = new WeakMap<StarSnapshot, Map<string, Promise<RankColumn>>>();
 
-/** The rank column of predicate `p` (a term id) of `snapshot` for a reader with (`files`) or without the files right. */
-export function rankColumn(snapshot: StarSnapshot, files: boolean, p: number, dictionary: StarDictionary): Promise<RankColumn> {
+/**
+ * The rank column of predicate `p` (a term id) at `view` for a reader with (`files`) or without the files right; `null` when writes after the
+ * view's snapshot changed a statement of `p` (S13b1: the column is the snapshot's, so it would rank the base's statements, and the evaluator
+ * sorts instead). Kept on the view's snapshot.
+ */
+export function rankColumn(view: StarView, files: boolean, p: number, dictionary: StarDictionary): Promise<RankColumn> | null {
+  if (!view.rankable(p)) return null;
+  const snapshot = view.base;
   let held = columns.get(snapshot);
   if (!held) { held = new Map(); columns.set(snapshot, held); }
   const key = `${files ? 'F' : 'K'}${p}`;
