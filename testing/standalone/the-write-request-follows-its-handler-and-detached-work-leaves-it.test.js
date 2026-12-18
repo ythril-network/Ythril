@@ -23,6 +23,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { elapse, raceDeadline } from '../_shared/sleep.mjs';
+import { listenOnLoopback } from '../_shared/local-server.mjs';
 
 const requestModule = () => import('../../server/dist/rdf/triple-index/write-request.js');
 
@@ -37,8 +38,7 @@ function gate() {
 async function serve(handler) {
   const { writeRequestMiddleware } = await requestModule();
   const server = http.createServer((req, res) => writeRequestMiddleware(req, res, () => { handler(req, res).catch((err) => { res.statusCode = 500; res.end(String(err)); }); }));
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }) };
+  return listenOnLoopback(server);
 }
 
 describe('the write request follows its handler, and detached work leaves it', () => {

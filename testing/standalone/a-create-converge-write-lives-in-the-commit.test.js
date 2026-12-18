@@ -131,7 +131,7 @@ const EXEMPT = {
   'server/src/brain/fork-keep.ts:writeKeptBody': 'Review\'s keep-writer (Q-624 §9): writes a stored version\'s body onto the parent through the local-edit loop (writeAtReadVersion); an edit, never a create',
   'server/src/sync/tombstone-apply.ts:cascadeToForks': 'an applied peer tombstone removes its subject\'s forks here (Q-624 §7); a delete',
   'server/src/sync/resolved-elsewhere.ts:writeResolvedElsewhere': 'the local decision mark on a fork row a peer resolved elsewhere (Q-624 §9a): a local-only field, never body',
-  'server/src/brain/converted-sweep.ts:restampReadRows': 'the converted-value sweep (Q-992): `_converted` alone, a local-only field of rows already held; never a create or a converge',
+  'server/src/brain/converted-sweep.ts:restampRowsOnce': 'the converted-value sweep (Q-992): `_converted` alone, a local-only field of rows already held; never a create or a converge',
   'server/src/sync/delivered-by-backfill.ts:stampCollection':
     'the one-time stamp of who delivered the rows stored before `deliveredBy` existed (bundle-51): a migration of LOCAL state (a '
     + 'local-only field of rows already held) run once per space by the sync cycle, never a create or a converge',

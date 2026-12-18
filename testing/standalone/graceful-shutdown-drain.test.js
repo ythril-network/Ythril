@@ -62,24 +62,28 @@ describe('shutdown drains in-flight work', () => {
     assert.equal(await inFlight, 'done');
   });
 
-  it('an idle keep-alive connection cannot hold the shutdown open', async () => {
+  it('a connection that never finishes its request cannot hold the shutdown open', async () => {
     // Without the forced phase this hangs until the orchestrator SIGKILLs the process — a graceful
     // stop that is graceful in name only.
+    //
+    // The connection has begun a request and never ends it. A connection that has sent nothing is idle, and `server.close()` closes an idle one by
+    // itself on Node 26 (on Node 24 it left a socket that had sent nothing open), so it cannot show the forced phase; one that is part-way through a
+    // request is not idle on any Node, and only the forced phase ends it.
     const server = createServer((_req, res) => res.end('ok'));
     const port = await listen(server);
 
-    // Wait for the SERVER to register the socket, not just for the client to finish connecting.
+    // Wait for the SERVER to read the request's first bytes, not just for the client to finish connecting.
     //
-    // `sock.once('connect')` resolves on the client side; the server may not have accepted the
-    // connection yet. If `close()` is called in that gap it finds nothing to wait for and resolves
-    // 'drained' immediately, so the assertion below flips — intermittently, and only under the load of a
-    // full sequential batch, which is the worst way for a gate to fail. Waiting on the server's own
-    // `connection` event removes the race instead of widening a timeout around it.
+    // `sock.once('connect')` resolves on the client side; the server may not have read anything yet.
+    // If `close()` is called in that gap it finds an idle connection and ends it, and 'drained' comes
+    // back — intermittently, and only under the load of a full sequential batch, which is the worst way for
+    // a gate to fail. Waiting on the server's own read of the bytes (this listener is attached after the
+    // HTTP parser's own, so the parser has seen them) removes the race instead of widening a timeout around it.
     const sock = net.connect(port, '127.0.0.1');
-    await Promise.all([
-      new Promise(r => sock.once('connect', r)),
-      new Promise(r => server.once('connection', r)),
-    ]);
+    const read = new Promise(r => server.once('connection', (socket) => { socket.once('data', r); }));
+    await new Promise(r => sock.once('connect', r));
+    sock.write('GET / HTTP/1.1\r\nHost: shutdown-drain\r\n');
+    await read;
 
     const started = Date.now();
     const how = await drain(server, 300);

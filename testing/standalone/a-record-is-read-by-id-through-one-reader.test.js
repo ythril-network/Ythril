@@ -61,6 +61,9 @@ const ALLOWED = new Map([
   ['server/src/rdf/triple-index/open-writes.ts:untilWritesEnded',
     'which of the open-write markers a run was cut back by are still open (`<space>_rdf_state`, marker ids, `ended` absent, projected to `_id`,'
     + ' limited to the ids asked): a marker is no record, and the question is "is this write still open", not "the stored copy of each id".'],
+  ['server/src/rdf/triple-index/open-writes.ts:noteSweptLive',
+    'which of the open-write markers a heartbeat renewal did not match are still stored (`<space>_rdf_state`, marker ids, projected to `_id`, limited to the ids asked):'
+    + ' a marker is no record, and the question is "was this marker removed while its request ran", not "the stored copy of each id".'],
   // Q-961 S13a: the quad rows an apply moved, read back in its transaction to announce their final counts.
   ['server/src/rdf/triple-index/store.ts:rowsAfter',
     'the counts of the quad rows an apply just moved (`<space>_rdf_quads`, binary statement ids, a thousand per find with its own limit,'

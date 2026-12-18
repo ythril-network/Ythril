@@ -55,6 +55,7 @@ import { timingReporterFlags, clearTimingResults } from '../_shared/timing-repor
 import { testChildEnv } from '../_shared/test-child-env.mjs';
 import { boundedTestArgs, batchTimeoutMs } from '../_shared/test-file-bound.mjs';
 import { runTestUnits } from '../_shared/run-test-units.mjs';
+import { DB_FILE_ENV } from '../_shared/db-file-env.mjs';
 import { planDbShards, unitsOf, dbShardPort, dbFilesThisProcessRuns, dbBatchLabel } from '../_shared/db-shard-plan.mjs';
 import { resolveDbShardConfig, startDbShards, stopDbShards, attachDbShards, dbShardProject } from './db-shard-stack.mjs';
 import { reportContainerState, reportThenStop, TEST_STACK_PROJECT } from './container-state.mjs';
@@ -188,8 +189,8 @@ async function runShardUnits(files, shardIndex, width, port, onUnitDone = () => 
     labelOf: (batch, i) => dbBatchLabel(shardIndex, i + 1),
     envOf: (batch, i) => ({
       ...flagsOf[i].env,
-      // Every -db spec runs in strict write-request mode: a write to a record collection that no write request holds is refused, naming its door (Q-961 R5).
-      YTHRIL_WRITE_REQUEST_STRICT: '1',
+      // Every -db spec runs in strict write-request mode (Q-961 R5): `_shared/db-file-env.mjs` says what that sets.
+      ...DB_FILE_ENV,
       ...(port === undefined ? {} : { YTHRIL_TEST_MONGO_PORT: String(port) }),
     }),
     header: ({ index, total, files: batch, startedAt, endedAt, code }) =>

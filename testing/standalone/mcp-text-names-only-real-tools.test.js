@@ -23,6 +23,8 @@ before(async () => {
   schemas = toolSchemasFor(['general']);
   ({ helpSections } = await import('../../server/dist/mcp/tools/help-sections.js'));
   ({ spaceScopeSentence } = await import('../../server/dist/mcp/space-scope-sentence.js'));
+  // One hook, imports in sequence: two hooks each importing from the same module graph ran side by side and the second read a module the first was still evaluating.
+  await readAnswerValues();
 });
 
 /** Tool names, and every property name any tool's input schema declares, at any depth. */
@@ -58,7 +60,7 @@ const DATA_VALUES = new Map([
  * it exists and a retired one stops being excused.
  */
 let ANSWER_VALUES = [];
-before(async () => {
+async function readAnswerValues() {
   const { INCOMPLETE_ROW_REASONS, WALK_STOPS } = await import('../../server/dist/brain/row-graphs.js');
   // And the `code` a network refusal carries (Q-133), from the one list of them.
   const { NETWORK_REFUSAL_CODES } = await import('../../server/dist/networks/refusal-codes.js');
@@ -128,7 +130,7 @@ before(async () => {
     ...RDF_EXPORT_REFUSAL_CODES, ...RDF_SCHEMA_REFUSAL_CODES, ...SPARQL_ENDPOINT_CODES, ...SPARQL_WARNING_CODES,
     ...SPARQL_UPDATE_ACT_CODES, ...SPARQL_UPDATE_REFUSAL_CODES, ...TRIPLE_INDEX_REBUILD_REFUSAL_CODES, ...viewCodes, TYPE_STATS_BUSY];
   assert.ok(ANSWER_VALUES.length >= 2, 'the answer values were not read');
-});
+}
 
 /** The snake_case words of a text — the shape every tool name has and prose words do not. */
 const snakeWords = (text) => [...new Set(text.match(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g) ?? [])];

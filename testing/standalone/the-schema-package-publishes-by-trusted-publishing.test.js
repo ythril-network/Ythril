@@ -19,7 +19,7 @@
  *    cancelling, with a `timeout-minutes` of at most 15; `build-and-push` has one of at most 90;
  *  - every `uses:` of the job is a commit, not a tag (an action whose tag moves runs with the OIDC token);
  *  - checkout fetches full history (the gitHead and tag rules read it) and keeps no credentials (`persist-credentials: false`);
- *  - setup-node is Node 24 with NO `registry-url` (it writes an `.npmrc` that reads `NODE_AUTH_TOKEN`, and the script refuses one)
+ *  - setup-node is Node 26 (the repository's Node, whose npm is past 11.5.1) with NO `registry-url` (it writes an `.npmrc` that reads `NODE_AUTH_TOKEN`, and the script refuses one)
  *    and no cache;
  *  - the install is `npm ci --ignore-scripts --workspace=schema --include-workspace-root` with the CUDA skip, before the script;
  *  - no `${{ }}` expression in any `run:` of the job (an expression in a script is injection from whoever names a tag);
@@ -147,7 +147,7 @@ const RULES = {
     const step = stepsOf(job).find((s) => usesOf(s)?.action === 'actions/setup-node');
     if (!step) return [`[setup-node] ${JOB} has no setup-node`];
     const v = [];
-    if (String(step.with?.['node-version']) !== '24') v.push(`[setup-node] node-version is ${JSON.stringify(step.with?.['node-version'])}, wanted 24 (npm 11.5.1 or later ships with it)`);
+    if (String(step.with?.['node-version']) !== '26') v.push(`[setup-node] node-version is ${JSON.stringify(step.with?.['node-version'])}, wanted 26, the repository's Node (npm 11.5.1 or later ships with it: 26.15 ships 11.21)`);
     if (step.with && 'registry-url' in step.with) v.push('[setup-node] registry-url is set: it writes an .npmrc that reads NODE_AUTH_TOKEN and exports a placeholder the script refuses');
     if (step.with && 'cache' in step.with) v.push('[setup-node] cache is set: a restored cache is input to the job that holds the OIDC token');
     return v;

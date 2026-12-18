@@ -21,6 +21,7 @@ import fs from 'node:fs';
 
 const STRICT = 'YTHRIL_WRITE_REQUEST_STRICT';
 const RUNNER = 'testing/_init/run-standalone.mjs';
+const DB_FILE_ENV_MODULE = 'testing/_shared/db-file-env.mjs';
 
 /** `source` without its comments (a line comment's `//` is taken only where no quote is open on the line, so a URL in a string stays). */
 function withoutComments(source) {
@@ -53,9 +54,12 @@ describe('the db spec runner sets the write request strict mode', () => {
     const source = withoutComments(fs.readFileSync(RUNNER, 'utf8'));
     const starts = [...source.matchAll(/\benvOf\s*:/g)].map(m => m.index);
     assert.ok(starts.length > 0, `${RUNNER} has no envOf for its units`);
+    // The variable is written in one module (`DB_FILE_ENV`), which the runner's environment spreads; the module holds it at 1.
+    const moduleEnv = withoutComments(fs.readFileSync(DB_FILE_ENV_MODULE, 'utf8'));
+    assert.match(moduleEnv, new RegExp(`${STRICT}\\s*:\\s*'1'`), `${DB_FILE_ENV_MODULE} does not set ${STRICT}=1`);
     for (const at of starts) {
       const env = braced(source, at);
-      assert.match(env, new RegExp(`${STRICT}\\s*:\\s*'1'`), `a -db unit's environment (${env.replace(/\s+/g, ' ').slice(0, 160)}) does not set ${STRICT}=1: its specs run with writes outside a request unseen`);
+      assert.match(env, /\.\.\.DB_FILE_ENV\b/, `a -db unit's environment (${env.replace(/\s+/g, ' ').slice(0, 160)}) does not spread DB_FILE_ENV (${STRICT}=1): its specs run with writes outside a request unseen`);
     }
   });
 });
