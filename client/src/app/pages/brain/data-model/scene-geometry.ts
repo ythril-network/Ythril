@@ -187,7 +187,7 @@ const APART_STRENGTH = 1.05;
 function unstackInView(scene: SceneModel, placed: ReadonlyMap<string, Vec3>): Map<string, Vec3> {
   const nodes = cloudOf(scene), n = nodes.length, heights = nodes.map((node) => node.height);
   const P = nodes.map((node) => [...placed.get(node.id)!] as Vec3);
-  if (n < 2) return new Map(nodes.map((node, i) => [node.id, P[i]!]));
+  if (n <= 1) return new Map(nodes.map((node, i) => [node.id, P[i]!]));
   const { turn, tilt } = openingView(scene, placed, UNSTACK_VIEW);
   const left = new Float64Array(n), right = new Float64Array(n), top = new Float64Array(n), bottom = new Float64Array(n), px = new Float64Array(n), py = new Float64Array(n);
   const scale = new Float64Array(n);
@@ -236,7 +236,7 @@ function unstackInView(scene: SceneModel, placed: ReadonlyMap<string, Vec3>): Ma
  * answer does not depend on the order the pairs are read in; the sweep is along the view's x, in the order of a sort whose ties go to the data's order.
  */
 function keepApart(P: Vec3[], turn: number, tilt: number): number {
-  const n = P.length, min = MIN_APART_CARDS * BOX_W * MIN_APART_SLACK * LOOK.spread, V = P.map((p) => rotateToView(p, turn, tilt)), push = new Float64Array(n * 2);
+  const n = P.length, min = MIN_APART_CARDS * BOX_W * MIN_APART_SLACK * LOOK.spread, V = P.map((p) => rotateToView(p, turn, tilt)), pushX = new Float64Array(n), pushY = new Float64Array(n);
   const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => V[a]![X] - V[b]![X] || a - b);
   let near = 0;
   for (let a = 0; a < n; a++) {
@@ -248,13 +248,13 @@ function keepApart(P: Vec3[], turn: number, tilt: number): number {
       if (Math.hypot(across, dz) >= min) continue;
       near++;
       const ux = across > NEARLY_ZERO ? dx / across : 1, uy = across > NEARLY_ZERO ? dy / across : 0, m = (Math.sqrt(min * min - dz * dz) - across) * APART_STRENGTH * HALF;
-      push[i * 2] = push[i * 2]! - ux * m; push[i * 2 + 1] = push[i * 2 + 1]! - uy * m;
-      push[k * 2] = push[k * 2]! + ux * m; push[k * 2 + 1] = push[k * 2 + 1]! + uy * m;
+      pushX[i] = pushX[i]! - ux * m; pushY[i] = pushY[i]! - uy * m;
+      pushX[k] = pushX[k]! + ux * m; pushY[k] = pushY[k]! + uy * m;
     }
   }
   for (let i = 0; i < n; i++) {
-    if (!push[i * 2] && !push[i * 2 + 1]) continue;
-    const d = rotateToScene([push[i * 2]!, push[i * 2 + 1]!, 0], turn, tilt);
+    if (!pushX[i] && !pushY[i]) continue;
+    const d = rotateToScene([pushX[i]!, pushY[i]!, 0], turn, tilt);
     for (let c = 0; c < DIM; c++) P[i]![c] = P[i]![c]! + d[c]!;
   }
   return near;
