@@ -184,6 +184,9 @@ describe('an index apply announces what it committed, once', { skip }, () => {
   it('a rebuild announces no rows; its status write announces its counter with none', async () => {
     assert.ok(applied, 'rdf/triple-index/applied.js exists: an apply announces what it committed');
     await landAll(d, S, [['entities', entityDoc(S, 'a1', 'Announced one', 'thing')]]);
+    // The stream wakes the follower for this write, and since S15 fix r3 its run waits for the writes in flight first: run it to the end here, or its apply
+    // of the entity's rows lands inside the rebuild's window and is heard as the rebuild's.
+    await followUntilReady(d, S);
     const built = await heardDuring(async () => (await rebuildModule()).rebuildTripleIndex(S));
     assert.equal(built.value.outcome, 'built');
     assert.ok(built.events.length >= 1, 'the status write that raised the counter announced it');
