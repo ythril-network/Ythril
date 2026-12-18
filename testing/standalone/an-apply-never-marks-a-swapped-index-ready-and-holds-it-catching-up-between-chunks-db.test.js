@@ -27,7 +27,7 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openStarSpace } from './_star-evaluator.mjs';
 import { followUntilReady } from './_triple-index-read.mjs';
-import { pauseFollower, rawCollection } from './_star-path.mjs';
+import { pauseFollower, rawCollection, stopFollowerWakes, leaseTakesWithin } from './_star-path.mjs';
 import { waitFor } from '../_shared/wait-for.mjs';
 import { inOwnRequest } from './_own-request.mjs';
 
@@ -38,11 +38,16 @@ let sp;
 const factDoc = (id, text) => ({ _id: id, spaceId: S, seq: 1, fact: text, tags: [], entityIds: [], createdAt: '2026-03-04T05:06:07.000Z', updatedAt: '2026-03-04T05:06:07.000Z',
   author: { instanceId: 'tix-author', instanceLabel: 'Tix' } });
 const stateRow = () => sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
+/** How long cases 2 and 3 give a wake of their commits to start a run before they hold their own: a stream on an idle host shows a commit within it. */
+const WAKE_MS = 2_000;
 const clusterTimeModule = () => import('../../server/dist/rdf/triple-index/cluster-time.js');
 
 describe('an apply never marks a swapped index ready, and the index is catching-up between the chunks of one apply', { skip }, () => {
-  before(async () => { sp = await openStarSpace('q961-s15fix-swap', S); });
-  after(async () => { await sp?.d.close(); });
+  // No wake starts a run: cases 2 and 3 hold the second lease take of the run they start, which a wake's run of the same commits would
+  // otherwise take first (Full run 48998900651: case 3 held a run that came after both chunks of the wake's, 600 records where it meant 500).
+  let wakesBack = () => undefined;
+  before(async () => { sp = await openStarSpace('q961-s15fix-swap', S); wakesBack = await stopFollowerWakes(S); });
+  after(async () => { wakesBack(); await sp?.d.close(); });
   beforeEach(async () => { await followUntilReady(sp.d, S); });
 
   it('(1) a swap lands between the follower\'s read of the forms and its apply: the apply does not land, the swapped-in index stays catching-up', async () => {
@@ -82,6 +87,7 @@ describe('an apply never marks a swapped index ready, and the index is catching-
     await inOwnRequest(() => stream.withLandingStamp(S, docs.map(() => stream.localRow(1)), async (patches) => {
       await rawCollection(sp.d, sp.d.spaceCollection(S, 'facts')).insertMany(docs.map((d, i) => ({ ...d, ...patches[i] })));
     }, 'q961.s15fix'));
+    assert.equal(await leaseTakesWithin(S, WAKE_MS), 0, 'no run but the case\'s own takes the lease: the stream\'s wake of the 600 commits started none');
     // Hold the follower's second take of its lease: it is taken between the chunks, after the first chunk's transaction committed.
     const original = Collection.prototype.updateOne;
     let takes = 0;
@@ -123,6 +129,8 @@ describe('an apply never marks a swapped index ready, and the index is catching-
       await rawCollection(sp.d, sp.d.spaceCollection(S, 'facts')).insertMany(docs.map((d, i) => ({ ...d, ...patches[i] })));
     }, 'q961.s15fix'));
     const held = () => sp.d.col(`${S}_rdf_records`).countDocuments({ _id: { $regex: '^fact:s15fix-cut-' } });
+    // The interleaving of Full run 48998900651, forced: the stream's wake of the 600 commits has its time to start a run before the hold below.
+    assert.equal(await leaseTakesWithin(S, WAKE_MS), 0, 'no run but the case\'s own takes the lease: the stream\'s wake of the 600 commits started none');
     // Hold the run's second take of its lease, after its first chunk committed.
     const original = Collection.prototype.updateOne;
     let takes = 0;

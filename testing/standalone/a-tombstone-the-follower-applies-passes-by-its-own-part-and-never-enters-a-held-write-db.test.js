@@ -49,6 +49,10 @@
  * on its own: the record re-created above its tombstone is in the index, and the index and both doors show W2 whole or not at all.
  * Case 1 since S15: its line "the index holds nothing of Y: it was not yet in the batch" stated the same two-reads follower, passed or failed by whether a
  * wake's run applied the held write first (green in three runs, red in the fourth), and is now "Y only with its X", Y read before X.
+ * Cases 1, 3, 4 and 5 since Full run 48998900651 (shard 4, case 3 red at "the follower re-read the record the tombstone names"): each let
+ * the lease go, then armed its hold on the re-read, then ran the follower, and a wake's run that came late on the loaded host applied the
+ * rows in between, so no run read them under the hold. The lease now stays held until the hold is armed, and a wake's run is started
+ * before the case's own (`letLeaseGoAndFollow`), so whichever run reads the rows meets the hold.
  *
  * ## Seen red
  *
@@ -58,7 +62,7 @@
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/a-tombstone-the-follower-applies-passes-by-its-own-part-and-never-enters-a-held-write-db.test.js
  */
-import { describe, it, before, after, beforeEach } from 'node:test';
+import { describe, it, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { inOwnRequest } from './_own-request.mjs';
@@ -116,14 +120,37 @@ async function assertWholeOrNone(tag, whole, what) {
 /**
  * Remove the record `id` by hand and land its tombstone, while another process holds the follower's lease: nothing applies them. A removal
  * through the doors would write a journal row, and the verdict would read the records whatever the ledger says. `then()` runs under the same lease.
+ * With `keepLease`, the lease stays held once `then()` succeeded: the caller frees it.
  */
-async function removedAboveAppliedPos(id, then = async () => undefined) {
+async function removedAboveAppliedPos(id, then = async () => undefined, { keepLease = false } = {}) {
   await holdLease(sp.d, S);
+  let kept = false;
   try {
     await rawCollection(sp.d, sp.d.spaceCollection(S, 'entities')).deleteOne({ _id: id });
     await landHeld(sp.d, S, [['tombstones', { _id: id, type: 'entity', spaceId: S }]]);
     await then();
-  } finally { await sp.d.col(`${S}_rdf_state`).deleteOne({ _id: 'lease' }); }
+    kept = keepLease;
+  } finally { if (!kept) await letLeaseGo(); }
+}
+
+/** Another process lets the follower's lease go. */
+const letLeaseGo = () => sp.d.col(`${S}_rdf_state`).deleteOne({ _id: 'lease' });
+
+/**
+ * The runs that follow once another process lets the follower's lease go: the lease is deleted, then a wake's run (`goal` read, as the
+ * stream starts one for the commits it read) and the case's own run for now, in that order. A case arms its hold on the follower's re-read
+ * before it calls this, with the lease still held, so whichever run reads the rows meets the hold. What it prevents: a case that frees
+ * the lease, then arms its hold, then runs the follower, and meets a wake's run that applied the rows in between (Full run 48998900651,
+ * shard 4, case 3: a wake's run, late on a loaded host, left the case's run no row of X to read).
+ */
+async function letLeaseGoAndFollow() {
+  const { followTripleIndexNow, followTripleIndex } = await import('../../server/dist/rdf/triple-index/follow.js');
+  const { settledPositionCap } = await import('../../server/dist/util/position-clock.js');
+  const { recordPositions } = await import('../../server/dist/sync/record-position-stream.js');
+  await letLeaseGo();
+  const wake = followTripleIndex(S, () => settledPositionCap(recordPositions, S), 'read');
+  await followTripleIndexNow(S);
+  await wake;
 }
 
 describe('a tombstone the follower applies passes by its own part, and its record re-created by a held write is seen whole or not at all', { skip }, () => {
@@ -134,9 +161,10 @@ describe('a tombstone the follower applies passes by its own part, and its recor
   });
   after(async () => { await sp?.d.close(); });
   beforeEach(async () => { await followUntilReady(sp.d, S); await current(); });
+  // A case that failed while another process held the lease leaves it to no later case.
+  afterEach(letLeaseGo);
 
   it('(1) a record a tombstone names, re-created by a write held in flight between the follower\'s two reads, is seen whole or not at all', async () => {
-    const { followTripleIndexNow } = await import('../../server/dist/rdf/triple-index/follow.js');
     const { Collection } = await import('mongodb');
     const TAG = 'tomb-one';
     const X = 's13h5-one-x';
@@ -146,12 +174,11 @@ describe('a tombstone the follower applies passes by its own part, and its recor
     await current();
     // X is removed with its tombstone (written by hand: the removal's journal write would move the write counter without an event, and the star
     // snapshot, loaded now, would be dropped) while another process holds the follower's lease: the tombstone stands above appliedPos, applied by nobody.
+    // The lease stays held until the re-read below is armed (`letLeaseGoAndFollow`).
     const { appliedPos } = await sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
     await holdLease(sp.d, S);
-    try {
-      await sp.d.col(sp.d.spaceCollection(S, 'entities')).deleteOne({ _id: X });
-      await landHeld(sp.d, S, [['tombstones', { _id: X, type: 'entity', spaceId: S }]]);
-    } finally { await sp.d.col(`${S}_rdf_state`).deleteOne({ _id: 'lease' }); }
+    await sp.d.col(sp.d.spaceCollection(S, 'entities')).deleteOne({ _id: X });
+    await landHeld(sp.d, S, [['tombstones', { _id: X, type: 'entity', spaceId: S }]]);
     const tomb = await sp.d.col(sp.d.spaceCollection(S, 'tombstones')).findOne({ _id: X });
     assert.ok(tomb !== null && tomb.pos > appliedPos, `the tombstone of X (${tomb?.pos}) stands above appliedPos (${appliedPos})`);
 
@@ -177,7 +204,7 @@ describe('a tombstone the follower applies passes by its own part, and its recor
       return cursor;
     };
     try {
-      try { await followTripleIndexNow(S); } finally { Collection.prototype.find = find; }
+      try { await letLeaseGoAndFollow(); } finally { Collection.prototype.find = find; }
       assert.ok(reread, 'the follower re-read the record the tombstone names');
       const indexed = (id) => sp.d.col(`${S}_rdf_records`).findOne({ _id: `entity:${id}` });
       // The two lines this replaces stated the two-reads follower: "the index holds the new X, read again after the tombstone: part of the held write is in
@@ -241,7 +268,6 @@ describe('a tombstone the follower applies passes by its own part, and its recor
   });
 
   it('(3) a record re-created above its tombstone and updated by a held write between the follower\'s two reads is seen whole or not at all (sixth review, finding 1)', async () => {
-    const { followTripleIndexNow } = await import('../../server/dist/rdf/triple-index/follow.js');
     const TAG = 'tomb-three';
     const X = 's13h6-three-x';
     const Y = 's13h6-three-y';
@@ -249,20 +275,21 @@ describe('a tombstone the follower applies passes by its own part, and its recor
     await followUntilReady(sp.d, S);
     await current();
     // X is removed, its tombstone stands at t, X is created again at p' above t, and the tombstone stays (nothing clears it): the follower reads
-    // both rows in one batch, and its latest row of X is the record row.
-    await removedAboveAppliedPos(X, () => landHeld(sp.d, S, [record('tomb-three-mid', X)]));
-    const tomb = await sp.d.col(sp.d.spaceCollection(S, 'tombstones')).findOne({ _id: X });
-    const created = await sp.d.col(sp.d.spaceCollection(S, 'entities')).findOne({ _id: X });
-    const { appliedPos } = await sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
-    assert.ok(tomb !== null && created !== null && appliedPos < tomb.pos && tomb.pos < created.pos, `the tombstone of X (${tomb?.pos}) stands below its record (${created?.pos}), both above appliedPos (${appliedPos})`);
-
-    // The follower reads the two rows; W2 then updates X and writes Y, committed and held; the follower's re-read finds W2's X.
+    // both rows in one batch, and its latest row of X is the record row. The lease stays held until the re-read below is armed
+    // (`letLeaseGoAndFollow`).
     let w2;
     try {
+      await removedAboveAppliedPos(X, () => landHeld(sp.d, S, [record('tomb-three-mid', X)]), { keepLease: true });
+      const tomb = await sp.d.col(sp.d.spaceCollection(S, 'tombstones')).findOne({ _id: X });
+      const created = await sp.d.col(sp.d.spaceCollection(S, 'entities')).findOne({ _id: X });
+      const { appliedPos } = await sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
+      assert.ok(tomb !== null && created !== null && appliedPos < tomb.pos && tomb.pos < created.pos, `the tombstone of X (${tomb?.pos}) stands below its record (${created?.pos}), both above appliedPos (${appliedPos})`);
+
+      // The follower reads the two rows; W2 then updates X and writes Y, committed and held; the follower's re-read finds W2's X.
       const met = await duringReread(sp.d, S, 'entities', X, async () => {
         w2 = startHeldRows(sp.d, S, [{ collection: 'entities', id: X, set: { 'properties.productPropertyTextual1': TAG } }, { collection: 'entities', id: Y, doc: record(TAG, Y)[1] }]);
         await w2.rowsIn;
-      }, () => followTripleIndexNow(S));
+      }, letLeaseGoAndFollow);
       assert.ok(met, 'the follower re-read the record the tombstone names');
       // The change-stream follower reads every record of a batch at one snapshot time (`follow.ts` `formsAt`), so W2, committed after that time, is in none of
       // the batch's forms; the stream then shows W2's commit whole and the follower applies it whole. The index holds W2's X and Y both or neither, never X with
@@ -283,14 +310,14 @@ describe('a tombstone the follower applies passes by its own part, and its recor
   });
 
   it('(4) a record a tombstone names, removed again by a held write before the re-read, is entered at the tombstone it stands at now: the write is seen whole or not at all (sixth review, finding 2)', async () => {
-    const { followTripleIndexNow } = await import('../../server/dist/rdf/triple-index/follow.js');
     const TAG = 'tomb-four';
     const X = 's13h6-four-x';
     const Y = 's13h6-four-y';
     await landHeld(sp.d, S, [record(TAG, X), record(TAG, Y)]);
     await followUntilReady(sp.d, S);
     await current();
-    await removedAboveAppliedPos(X);
+    // The lease stays held until the re-read below is armed (`letLeaseGoAndFollow`).
+    await removedAboveAppliedPos(X, undefined, { keepLease: true });
     assert.ok(await indexed('entity', X) && await indexed('entity', Y), 'the index holds both records before the follower reads the tombstone (a query would run the follower: it is not asked)');
 
     // The follower reads the tombstone of X (at t); X is created again (W2) and W3 removes X and Y, the tombstone of X moving to t2; the re-read finds X gone.
@@ -303,7 +330,7 @@ describe('a tombstone the follower applies passes by its own part, and its recor
         await w2.rowsIn;
         w3 = startHeldRows(sp.d, S, [{ collection: 'tombstones', id: X, set: {} }, tombstone(Y)], { deletes: [['entities', X], ['entities', Y]] });
         await w3.rowsIn;
-      }, () => followTripleIndexNow(S));
+      }, letLeaseGoAndFollow);
       assert.ok(met, 'the follower re-read the record the tombstone names');
       // Since S15 (case 3's note): "the index lost X, and still holds Y" is the state before the follower applies W3, and an apply of W3 by a run that starts after it
       // leaves neither, so the pair is timing. What it guarded stands: W3's removal is never in the index in part, Y gone with X still there (Y read first).
@@ -328,13 +355,12 @@ describe('a tombstone the follower applies passes by its own part, and its recor
     await followUntilReady(sp.d, S);
     await current();
     // A journaled write of X (a write that carries no position), acknowledged: its journal row stands because another process holds the lease.
+    // The lease stays held until the re-read below is armed (`letLeaseGoAndFollow`).
     await holdLease(sp.d, S);
-    try {
-      await sp.d.col(sp.d.spaceCollection(S, 'entities')).updateOne({ _id: X }, { $set: { name: 'S13h6 journaled name' } });
-      // The journaled write woke a follower run (not awaited by the write); it meets the lease and ends. This run is the one after it: with the
-      // wake's run still pending when the lease is let go, it would run unobserved, and the run below would be a second one that applies W3 whole.
-      await followTripleIndexNow(S);
-    } finally { await sp.d.col(`${S}_rdf_state`).deleteOne({ _id: 'lease' }); }
+    await sp.d.col(sp.d.spaceCollection(S, 'entities')).updateOne({ _id: X }, { $set: { name: 'S13h6 journaled name' } });
+    // The journaled write woke a follower run (not awaited by the write); it meets the lease and ends. This run is the one after it: with the
+    // wake's run still pending when the lease is let go, it would run unobserved, and the run below would be a second one that applies W3 whole.
+    await followTripleIndexNow(S);
     assert.equal(await sp.d.col(`${S}_rdf_dirty`).countDocuments({ key: `entity:${X}`, done: true }), 1, 'the journaled write left its done row');
 
     const tombstone = (id) => ({ collection: 'tombstones', id, doc: { _id: id, type: 'entity', spaceId: S } });
@@ -343,7 +369,7 @@ describe('a tombstone the follower applies passes by its own part, and its recor
       const met = await duringReread(sp.d, S, 'entities', X, async () => {
         w3 = startHeldRows(sp.d, S, [tombstone(X), tombstone(Y)], { deletes: [['entities', X], ['entities', Y]] });
         await w3.rowsIn;
-      }, () => followTripleIndexNow(S));
+      }, letLeaseGoAndFollow);
       assert.ok(met, 'the journal follower re-read the record its row names');
       assert.equal(await sp.d.col(`${S}_rdf_dirty`).countDocuments({}), 0, 'the follower cleared the journal row');
       // As case 4: the pair "X lost, Y still held" is the state before the follower applies W3, and a later run leaves neither; W3 is never in the index in part.

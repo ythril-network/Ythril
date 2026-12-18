@@ -86,6 +86,13 @@
  * rows through the reader alone and expects every reply to take at most {@link REPLY_CPU_BOUND_MS} ms of the main thread's CPU, collector pauses left out, and the
  * engine to hold the event loop at most {@link LOOP_DELAY_BOUND_MS} ms at a time.
  *
+ * S13d7 (the collector's CPU and a stall in one delay): Full run 48998900651 failed S13d6 at 56.4 ms of "engine" delay, with a 75.8 ms
+ * collector pause and 94.8 ms of not running beside it, while no reply of the read took over 22.8 ms of CPU outside a pause. Of a
+ * delay, the main thread's CPU counted the collector's own CPU and the wall clock less the pauses counted the stall, so the smaller of
+ * the two was still neither the engine's. A control runs a full collection of a grown heap (over twice the bound of the main thread's
+ * CPU) and a {@link BLOCKED_STEP_MS} ms stall in one load step, and expects no engine delay over the bound; the busy-loop control of
+ * S13d3 still expects one, and the stall control of S13d4 none.
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/a-star-snapshot-answers-as-its-stored-index-db.test.js
  */
@@ -1008,6 +1015,41 @@ describe('a star snapshot answers as its stored index', { skip }, () => {
     assert.ok(stall.engineMs <= LOOP_DELAY_BOUND_MS, `a ${BLOCKED_STEP_MS} ms stall that spends no CPU is not counted as engine delay (${figures})`);
   });
 
+  it('S13d7: the load measurement leaves out the collector\'s own CPU and a stall that come in one delay', async (t) => {
+    const { loopHeldByEngine, mainThreadCpuMs } = await import('./_star-path.mjs');
+    const v8 = await import('node:v8');
+    const vm = await import('node:vm');
+    await listening;
+    const { SnapshotCache } = await import('../../server/dist/rdf/star/limits.js');
+    const own = new SnapshotCache(() => ({ spaceBytes: 256 * 1024 * 1024, totalBytes: 1024 * 1024 * 1024 }));
+    v8.setFlagsFromString('--expose-gc');
+    const gc = vm.runInNewContext('gc');
+    // A heap large enough that a full collection spends more of the main thread's CPU than the bound, grown until it does.
+    const retained = [];
+    const collectionCpuMs = () => { const from = mainThreadCpuMs(); gc(); return mainThreadCpuMs() - from; };
+    let alone = 0;
+    while (alone <= 2 * LOOP_DELAY_BOUND_MS && retained.length < 16) {
+      retained.push(Array.from({ length: 1_000_000 }, (_, i) => ({ i, at: [i] })));
+      alone = collectionCpuMs();
+    }
+    assert.ok(alone > 2 * LOOP_DELAY_BOUND_MS, `a full collection of the grown heap spends ${alone.toFixed(1)} ms of the main thread's CPU, over twice the bound`);
+    // One step of the load runs that collection and then sleeps BLOCKED_STEP_MS on Atomics.wait, in one delay: the collector's CPU and a
+    // stall the process does not run through, neither of them the engine's (Full run 48998900651, S13d6: 56.4 ms counted so).
+    const slept = new Int32Array(new SharedArrayBuffer(4));
+    let collected = 0;
+    const both = await loopHeldByEngine(() => own.load(S, { pageRows: PAGE, betweenPages: async (pages) => {
+      if (pages === 1) { collected = collectionCpuMs(); Atomics.wait(slept, 0, 0, BLOCKED_STEP_MS); }
+    } }));
+    const millions = retained.length;
+    retained.length = 0;
+    const figures = `largest engine delay ${both.engineMs.toFixed(1)} ms, largest collector pause ${both.collectorMs.toFixed(1)} ms, `
+      + `largest stall not running ${both.notRunningMs.toFixed(1)} ms, largest delay ${both.rawMs.toFixed(1)} ms, the step's collection ${collected.toFixed(1)} ms of CPU`;
+    t.diagnostic(`a step collected a heap of ${millions} million objects and slept ${BLOCKED_STEP_MS} ms: ${figures}`);
+    assert.ok(collected > LOOP_DELAY_BOUND_MS, `the step's collection spent over ${LOOP_DELAY_BOUND_MS} ms of the main thread's CPU (${figures})`);
+    assert.ok(both.rawMs >= BLOCKED_STEP_MS + LOOP_DELAY_BOUND_MS, `the measurement saw the loop held for the collection and the stall (${figures})`);
+    assert.ok(both.engineMs <= LOOP_DELAY_BOUND_MS, `a collection and a stall in one delay are not counted as engine delay (${figures})`);
+  });
+
   it('S13d: a load of a space of 1.3 M statements never holds the event loop for more than 50 ms at a time', async (t) => {
     const { loopHeldByEngine } = await import('./_star-path.mjs');
     const { Binary } = await import('mongodb');
@@ -1118,10 +1160,11 @@ describe('a star snapshot answers as its stored index', { skip }, () => {
     // The 99th-percentile reply holds the bound: the regression this case was written for (a median of 13.6 ms a reply before S13d6)
     // moves every reply, while one reply the host's load stretched (12.9 ms once, against 8.0 ms on a quieter host) is one outlier.
     const p99 = sorted[Math.max(0, Math.ceil(sorted.length * REPLY_PERCENTILE) - 1)];
-    const { engineMs, collectorMs, notRunningMs } = measured;
+    const { engineMs, collectorMs, notRunningMs, worst } = measured;
     const figures = `${replies.length} replies of at most ${Math.max(...replies.map(r => r.rows))} rows; CPU per reply: median `
       + `${sorted[sorted.length >> 1].toFixed(1)} ms, 99th percentile ${p99.toFixed(1)} ms, largest ${largest.cpuMs.toFixed(1)} ms (${largest.rows} rows); `
-      + `largest engine delay ${engineMs.toFixed(1)} ms, largest collector pause ${collectorMs.toFixed(1)} ms, largest stall not running ${notRunningMs.toFixed(1)} ms`;
+      + `largest engine delay ${engineMs.toFixed(1)} ms, largest collector pause ${collectorMs.toFixed(1)} ms, largest stall not running ${notRunningMs.toFixed(1)} ms`
+      + (worst === null ? '' : `; the delay that set the engine's: ${worst.delayMs.toFixed(1)} ms, ${worst.ranMs.toFixed(1)} ms of it on the CPU, ${worst.collectorMs.toFixed(1)} ms of it in collector pauses`);
     t.diagnostic(`reading ${stored} statements: ${figures}`);
     assert.ok(p99 <= REPLY_CPU_BOUND_MS, `the 99th-percentile reply of the page reader took at most ${REPLY_CPU_BOUND_MS} ms of the main thread's CPU (${figures})`);
     assert.ok(largest.cpuMs <= LOOP_DELAY_BOUND_MS, `the largest reply of the page reader took at most ${LOOP_DELAY_BOUND_MS} ms of the main thread's CPU (${figures})`);

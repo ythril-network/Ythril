@@ -229,13 +229,18 @@ export function mainThreadCpuMs() {
  * clock saw it (`rawMs`) (S13d3, S13d4).
  *
  * A timer ticking every {@link LOOP_TICK_MS} ms stamps the loop's turns with the wall clock and the main thread's CPU time
- * ({@link mainThreadCpuMs}); each gap between two turns, less the tick, is a delay. Of a delay, the engine's share is at most the CPU
- * time the main thread spent over it, and at most the delay less the part collector pauses cover (PerformanceObserver 'gc': start and
- * duration, on the clock the turns are stamped with); `engineMs` takes the smaller. What it prevents: `monitorEventLoopDelay` counts a
- * collector pause as delay (S13d2: 54.8, 75.1 and 75.6 ms on b3c4ecc69), and a wall-clock gap counts the time the process waited for a
- * CPU: with all 16 of the host's CPUs booked, the 1.3 M-statement load showed 60.9 and 60.0 ms of "engine" delay on b250d52bd, while
- * CPU-profiled runs found no engine step over 19 ms. Both bounds can only overstate the engine's share, so an engine step that blocks
- * still shows whole (a busy step spends CPU through its delay); a node that reports no pauses leaves nothing out of the second bound.
+ * ({@link mainThreadCpuMs}); each gap between two turns, less the tick, is a delay. Of a delay, the engine's share is the CPU time the
+ * main thread spent over it less the part collector pauses cover (PerformanceObserver 'gc': start and duration, on the clock the turns
+ * are stamped with), as S13d6 takes each reply's CPU. What it prevents: `monitorEventLoopDelay` counts a collector pause as delay
+ * (S13d2: 54.8, 75.1 and 75.6 ms on b3c4ecc69), and a wall-clock gap counts the time the process waited for a CPU: with all 16 of the
+ * host's CPUs booked, the 1.3 M-statement load showed 60.9 and 60.0 ms of "engine" delay on b250d52bd, while CPU-profiled runs found no
+ * engine step over 19 ms. And the smaller of the CPU and the wall time less the pauses, taken before, still overstated a delay that
+ * held a collector pause and a stall both (S13d7): the CPU counted the collector's own and the wall time the stall (Full run
+ * 48998900651, S13d6: 56.4 ms of "engine" beside a 75.8 ms pause and 94.8 ms not running, while no reply of the read took over 22.8 ms
+ * of CPU outside a pause). With no pause in a delay the share is its CPU whole, so an engine step that blocks still shows whole (a busy
+ * step spends CPU through its delay, S13d3); a pause takes out at most its own wall time, so the share can understate only the engine
+ * CPU of a delay that also held a pause the process was not run through. `worst` names the delay that set `engineMs` (its wall time,
+ * CPU and pauses).
  */
 export async function loopHeldByEngine(run) {
   const pauses = [];
@@ -265,6 +270,7 @@ export async function loopHeldByEngine(run) {
   let engineMs = 0;
   let notRunningMs = 0;
   let rawMs = 0;
+  let worst = null;
   for (let i = 1; i < turns.length; i++) {
     const a = turns[i - 1];
     const b = turns[i];
@@ -274,9 +280,10 @@ export async function loopHeldByEngine(run) {
     for (const p of within) covered += Math.max(0, Math.min(b, p.startTime + p.duration) - Math.max(a, p.startTime));
     rawMs = Math.max(rawMs, delay);
     notRunningMs = Math.max(notRunningMs, delay - ran);
-    engineMs = Math.max(engineMs, Math.min(ran, delay - covered));
+    const share = Math.max(0, ran - covered);
+    if (share > engineMs) { engineMs = share; worst = { delayMs: delay, ranMs: ran, collectorMs: covered }; }
   }
-  return { result, engineMs, collectorMs: within.reduce((max, p) => Math.max(max, p.duration), 0), notRunningMs, rawMs };
+  return { result, engineMs, worst, collectorMs: within.reduce((max, p) => Math.max(max, p.duration), 0), notRunningMs, rawMs };
 }
 
 /**
@@ -324,6 +331,44 @@ export function sampleOf(text, name, labels = {}) {
     if (pairs === want) return Number(m[3]);
   }
   return null;
+}
+
+/**
+ * Stop this process waking follower runs until the answered `restore()`: the change stream still reads and certifies every commit, and a
+ * journaled write still leaves its row, but neither starts a run (`follow.ts` `followRecordWrites` registers both wakes; `restore` calls it
+ * again, which registers them as the application did). The runs a wake started over `space` before are awaited first, so every later run
+ * is one the spec starts. What it prevents: a case that holds one run at a step of its own (a lease take between chunks) and meets a run a
+ * wake started for the same commits, which applied them before the held run or around it (Full run 48998900651, shard 1: the case's
+ * second lease take was the wake's run's, and the run it held came after both chunks: 600 records held where the case meant 500).
+ */
+export async function stopFollowerWakes(space) {
+  const { commitStreamHooks } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+  const { journalRecordWrites } = await import('../../server/dist/rdf/triple-index/journal.js');
+  const { followRecordWrites } = await import('../../server/dist/rdf/triple-index/follow.js');
+  const { untilBackgroundSettled } = await import('../../server/dist/util/background-work.js');
+  const none = () => undefined;
+  commitStreamHooks({ wake: none, replaced: none });
+  journalRecordWrites(none);
+  try {
+    await untilBackgroundSettled({ kind: 'triple-index-follow', key: space }, 60_000);
+  } catch (e) { followRecordWrites(); throw e; }
+  return () => followRecordWrites();
+}
+
+/**
+ * How many times a follower run of `space` takes its lease (`store.ts` `takeTripleIndexLease`) within `ms`: the adversary of a case that
+ * means to hold a run of its own, given the time a wake of the commits it just wrote needs to start one.
+ */
+export async function leaseTakesWithin(space, ms) {
+  const { Collection } = await import('mongodb');
+  const original = Collection.prototype.updateOne;
+  let takes = 0;
+  Collection.prototype.updateOne = function updateOne(filter, ...rest) {
+    if (this.collectionName === `${space}_rdf_state` && filter?._id === 'lease' && Array.isArray(filter?.$or)) takes++;
+    return original.call(this, filter, ...rest);
+  };
+  try { await elapse(ms, 'absence window: no follower run but the case\'s own may take the lease while it runs, so every take is counted'); } finally { Collection.prototype.updateOne = original; }
+  return takes;
 }
 
 /**
