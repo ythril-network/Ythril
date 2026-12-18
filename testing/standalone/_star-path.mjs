@@ -6,7 +6,6 @@
  * the queries read (`heldStarSnapshot`) and waits on the load the path started in the background (`starSnapshotLoading`).
  */
 import assert from 'node:assert/strict';
-import { describe, it, before, after } from 'node:test';
 import { performance, PerformanceObserver } from 'node:perf_hooks';
 import { serverTimingOf } from './_server-timing.mjs';
 import { waitForValue } from '../_shared/wait-for.mjs';
@@ -637,10 +636,11 @@ export async function holdStateRead(space) {
 
 /**
  * The three cases of a read whose commit event is late (S13i; rules in `the-star-path-answers-a-read-whose-commit-event-is-late-db.test.js`), as
- * one suite over `space`, so a second file runs the same cases beside a load it makes (`beside`: started in `before`, stopped in `after`, and asked
- * `check()` at the end of each case). What it prevents: a copy of the cases that drifts from the one the rules describe.
+ * data over `space` (`before`, `after`, and `cases` of `{ name, fn }`, which the test file declares), so a second file runs the same cases beside a
+ * load it makes (`beside`: started in `before`, stopped in `after`, and asked `check()` at the end of each case). What it prevents: a copy of the cases
+ * that drifts from the one the rules describe.
  */
-export function lateEventSuite(title, { suite, space, skip, beside = null }) {
+export function lateEventCases({ suite, space, beside = null }) {
   let sp;
   let unpin = () => {};
   const ask = () => sp.d.sparqlPost(sp.readKey, space, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
@@ -663,8 +663,11 @@ export function lateEventSuite(title, { suite, space, skip, beside = null }) {
   /** The subject addresses a label query answered. */
   const subjectsOf = (r) => rowsOf(r).map(row => row[0].replace(/^uri:/, '')).sort();
 
-  describe(title, { skip }, () => {
-    before(async () => {
+  // The cases are handed back as data, and the test file declares them (`a-test-is-declared-where-it-runs.test.js`): `it` here only collects.
+  const cases = [];
+  const it = (name, fn) => { cases.push({ name, fn }); };
+  {
+    const setUp = async () => {
       sp = await openStarSpace(suite, space);
       setStarPath(sp.d, 'on');
       // Q-961 rule C (design-timing return: "C1 picked (specs not about the barrier pin index reads ...)"): the cases are about a late EVENT of a commit,
@@ -675,8 +678,8 @@ export function lateEventSuite(title, { suite, space, skip, beside = null }) {
       const { pinIndexReads } = await import('../../server/dist/rdf/triple-index/read.js');
       unpin = pinIndexReads(space);
       await beside?.start();
-    });
-    after(async () => { unpin(); await beside?.stop(); await sp?.d.close(); });
+    };
+    const tearDown = async () => { unpin(); await beside?.stop(); await sp?.d.close(); };
 
     it('an event 60 ms late: the star path waits for it and answers with the write, no ahead fallback', async () => {
       await untilSnapshotCurrent(sp.d, space, ask);
@@ -742,5 +745,6 @@ export function lateEventSuite(title, { suite, space, skip, beside = null }) {
       await late.announced;
       beside?.check();
     });
-  });
+    return { before: setUp, after: tearDown, cases };
+  }
 }

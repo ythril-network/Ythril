@@ -32,10 +32,16 @@
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-path-answers-a-read-whose-commit-event-is-late-db.test.js
  */
+import { describe, it, before, after } from 'node:test';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { lateEventSuite } from './_star-path.mjs';
+import { lateEventCases } from './_star-path.mjs';
 
 const skip = await mongoSkipReason();
+// The cases are `_star-path.mjs` `lateEventCases`'s, shared with the file that runs them beside another database's bulk inserts.
+const late = lateEventCases({ suite: 'q961-late-event', space: 'q961-late-event' });
 
-// The cases are `_star-path.mjs` `lateEventSuite`'s, shared with the file that runs them beside another database's bulk inserts.
-lateEventSuite('the star path answers a read whose commit event is late', { suite: 'q961-late-event', space: 'q961-late-event', skip });
+describe('the star path answers a read whose commit event is late', { skip }, () => {
+  before(late.before);
+  after(late.after);
+  for (const c of late.cases) it(c.name, c.fn);
+});

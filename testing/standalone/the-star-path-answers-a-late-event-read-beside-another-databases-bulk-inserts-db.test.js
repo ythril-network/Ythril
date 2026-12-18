@@ -1,6 +1,6 @@
 /**
  * The star path answers a read whose commit event is late while another database on the same Mongo takes bulk inserts faster than this process's
- * commit stream reads them (Q-961, fix round 19; the cases are `_star-path.mjs` `lateEventSuite`'s, the rules in
+ * commit stream reads them (Q-961, fix round 19; the cases are `_star-path.mjs` `lateEventCases`'s, the rules in
  * `the-star-path-answers-a-read-whose-commit-event-is-late-db.test.js`).
  *
  * ## The cause this holds
@@ -20,7 +20,7 @@
  *
  * ## Seen red
  *
- * On d1b7e5715's cases (reading the barrier, with the stream precondition), moved unchanged into `lateEventSuite`: every case fails at
+ * On d1b7e5715's cases (reading the barrier, with the stream precondition), moved unchanged into one shared suite: every case fails at
  * `waitFor timed out after 120000ms — the star snapshot of q961-late-bulk is not current: held at none, the index at 7` (log
  * E:/TMP/Ythril/log/q961/s15-fix19/red1.log): beside the inserts no read was judged `index`, so no snapshot was loaded. Green with the reads pinned
  * and each late event held until the read waited or answered (green1.log, 12.3 s).
@@ -29,7 +29,8 @@
  *      node --test testing/standalone/the-star-path-answers-a-late-event-read-beside-another-databases-bulk-inserts-db.test.js
  */
 import { mongoSkipReason, openFixtureMongo } from './_mongo-harness.mjs';
-import { lateEventSuite } from './_star-path.mjs';
+import { describe, it, before, after } from 'node:test';
+import { lateEventCases } from './_star-path.mjs';
 import assert from 'node:assert/strict';
 
 const skip = await mongoSkipReason();
@@ -72,5 +73,10 @@ const bulkInserts = {
   },
 };
 
-lateEventSuite('the star path answers a read whose commit event is late, beside another database\'s bulk inserts',
-  { suite: 'q961-late-bulk', space: 'q961-late-bulk', skip, beside: bulkInserts });
+const late = lateEventCases({ suite: 'q961-late-bulk', space: 'q961-late-bulk', beside: bulkInserts });
+
+describe('the star path answers a read whose commit event is late, beside another database\'s bulk inserts', { skip }, () => {
+  before(late.before);
+  after(late.after);
+  for (const c of late.cases) it(c.name, c.fn);
+});
