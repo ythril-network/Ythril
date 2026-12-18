@@ -43,7 +43,7 @@ import { timeOf, timestampOf } from './cluster-time.js';
 import { OPEN_WRITE_PREFIX, rdfOn } from './open-writes.js';
 import { log, peerText } from '../../util/log.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
-import { rdfIndexStreamRestartsTotal } from '../../metrics/rdf-index-metrics.js';
+import { rdfIndexStreamRestartsCount } from '../../metrics/rdf-index-write-count.js';
 import { isShuttingDown } from '../../lifecycle.js';
 import { RDF_KIND_COLLECTIONS } from '../rdf-kind-collections.js';
 import type { RdfRecordKind } from '../record-triples.js';
@@ -307,7 +307,7 @@ export async function commitStream(): Promise<CommitStream | null> {
     const hooks = hooksOf ?? { wake: () => undefined, replaced: () => undefined };
     // A stream that stopped by itself (a failure, a client replaced) is still held here: opening over it is a restart, and a flapping stream is a rate to read.
     const restarting = current !== null;
-    opening = CommitStream.open(hooks).then((s) => { if (restarting) rdfIndexStreamRestartsTotal.inc(); current = s; return s; }).finally(() => { opening = null; });
+    opening = CommitStream.open(hooks).then((s) => { if (restarting) rdfIndexStreamRestartsCount.add(); current = s; return s; }).finally(() => { opening = null; });
   }
   return opening;
 }

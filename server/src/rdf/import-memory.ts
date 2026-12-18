@@ -115,8 +115,8 @@ export const ENDS_COPY_BYTES = 64;
  * (measured 374 with the address held once); charged the dearer of the two, rounded up.
  */
 export const INFER_SUBJECT_BYTES = 392;
-/** The heap bytes of one (subject, predicate) pair the second pass of the inference remembers: a string and its slot. Measured 136.9, charged a little above. */
-export const INFER_PAIR_BYTES = 144;
+/** The heap bytes of one (subject, predicate) pair the second pass of the inference remembers: a string and its slot. Measured 136.9 on Node 24 and 144.2 on Node 26, charged a little above the dearer. */
+export const INFER_PAIR_BYTES = 152;
 
 /**
  * The inference of a schema from the data holds {@link INFER_SUBJECT_BYTES} for each of the file's subjects at most (a subject typed by no class of the

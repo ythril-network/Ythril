@@ -54,7 +54,7 @@ import { col, asFilter } from '../../db/mongo.js';
 import { spaceCollection } from '../../db/space-collection.js';
 import { rdfIsOn } from '@ythril-network/schema';
 import { getConfig } from '../../config/loader.js';
-import { rdfIndexMarkersTotal } from '../../metrics/rdf-index-metrics.js';
+import { rdfIndexMarkersCount } from '../../metrics/rdf-index-write-count.js';
 import { holdDeadlineMs, writeTimeoutMs } from '../../db/write-bound.js';
 import { log, peerText } from '../../util/log.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
@@ -240,7 +240,7 @@ async function removeMarkers(spaceId: string, gone: readonly Marker[]): Promise<
   for (const chunk of inChunks(gone.filter(m => m.ended === null).map(m => m.id), MARKER_PAGE)) {
     const done = await markers(spaceId).deleteMany(asFilter<Document>({ _id: { $in: chunk } })).catch(() => null);
     if (done === null || done.deletedCount === 0) continue;
-    rdfIndexMarkersTotal.inc({ outcome: 'abandoned' }, done.deletedCount);
+    rdfIndexMarkersCount.add('abandoned', done.deletedCount);
     abandonedSaid(spaceId, () => log.warn(`Triple index of space '${peerText(spaceId)}': ${done.deletedCount} open-write marker(s) were never ended and were removed as abandoned after ${Math.round(abandonedWriteMs() / MS_PER_SECOND)} s without a renewal (a writer that died, or a request that never answered); the space's index stood still while they were open`));
   }
   for (const chunk of inChunks(gone.filter(m => m.ended !== null).map(m => m.id), MARKER_PAGE)) await markers(spaceId).deleteMany(asFilter<Document>({ _id: { $in: chunk } })).catch(() => undefined);

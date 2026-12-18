@@ -9,13 +9,16 @@
  *
  * - `declareCacheMetrics`: `ythril_cache_lookups_total{cache,result}` and `ythril_cache_entries{cache}` (`cache-metrics.ts`).
  * - `declareBackgroundWorkMetrics`: `ythril_background_work_in_flight{kind}` (`background-work-metrics.ts`).
+ * - `declareRdfIndexWriteMetrics`: `ythril_rdf_index_markers_total{outcome}` and `ythril_rdf_index_stream_restarts_total` (`rdf-index-write-count.ts`).
  */
 import type { Registry } from 'prom-client';
 import { declareCacheMetrics } from './cache-metrics.js';
 import { declareBackgroundWorkMetrics } from './background-work-metrics.js';
+import { declareRdfIndexWriteMetrics } from './rdf-index-write-count.js';
 
 /** Declare each leaf's metrics on `register`; called once, by the registry. */
 export function declareLeafMetrics(register: Registry): void {
   declareCacheMetrics(register);
   declareBackgroundWorkMetrics(register);
+  declareRdfIndexWriteMetrics(register);
 }

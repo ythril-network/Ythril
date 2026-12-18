@@ -141,7 +141,8 @@ export async function loadStarIndex(d, space, file, keep = false) {
   // The applied time a rebuild writes (S15): the barrier passes an index only when its state names the commit time it holds the records of
   // (`read.ts` `verdictNow`), and the follower marks an index with none stale (`follow.ts`). The records of this space stay empty, so the
   // index holds them all as of now; a record written later is a commit after this time, which the follower applies.
-  const { clusterTimeNow, timestampOf } = await server('rdf/triple-index/commit-stream.js');
+  const { clusterTimeNow } = await server('rdf/triple-index/commit-stream.js');
+  const { timestampOf } = await server('rdf/triple-index/cluster-time.js');
   const appliedTs = timestampOf(await clusterTimeNow());
   await d.col(`${space}_rdf_state`).updateOne({ _id: 'state' },
     { $set: { status: 'ready', buildId: `q961-lubm-${space}`, appliedPos: 0, appliedTs, formKey: formKeyOf(form), seq: 1 } }, { upsert: true });

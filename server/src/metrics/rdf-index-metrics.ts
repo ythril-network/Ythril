@@ -7,11 +7,9 @@
  * - `ythril_rdf_index_rebuilds_total{reason,outcome}`: one per rebuild, by why it started (`admin` for the door, else the upkeep's reason:
  *   `missing`, `stale`, `journal`, `form`, `verify`, `unused-terms`) and how it ended (`built`, `busy`, `no-form`, `form-changed`, `stopped`, or
  *   `failed` when it threw). A rising `failed` is a rebuild the upkeep retries after longer waits.
- * - `ythril_rdf_index_markers_total{outcome}`: the open-write markers of a write request that the index follower removed without the request having ended
- *   them (`abandoned`: its writer died, or the request never answered). Each held the space's index back until it was removed.
- * - `ythril_rdf_index_stream_restarts_total`: times the process opened its change stream again after it stopped (a failure, or a client replaced).
  *
- * Its own module, as `sparql-update-metrics.ts`: `registry.ts` is held by the size ratchet.
+ * Its own module, as `sparql-update-metrics.ts`: `registry.ts` is held by the size ratchet. It imports the registry, so a module the registry reaches
+ * never imports it: the write-path counters (`ythril_rdf_index_markers_total`, `ythril_rdf_index_stream_restarts_total`) are `rdf-index-write-count.ts`'s.
  */
 import { Counter } from 'prom-client';
 import { register } from './registry.js';
@@ -30,17 +28,3 @@ export const rdfIndexRebuildsTotal = new Counter({
   registers: [register],
 });
 
-export const rdfIndexMarkersTotal = new Counter({
-  name: 'ythril_rdf_index_markers_total',
-  help: 'Open-write markers the triple index follower removed that no request had ended, by outcome: abandoned',
-  labelNames: ['outcome'] as const,
-  registers: [register],
-});
-// The series is declared at zero, so a rate over it reads the first one.
-rdfIndexMarkersTotal.inc({ outcome: 'abandoned' }, 0);
-
-export const rdfIndexStreamRestartsTotal = new Counter({
-  name: 'ythril_rdf_index_stream_restarts_total',
-  help: 'Times the process opened its change stream again after it stopped',
-  registers: [register],
-});

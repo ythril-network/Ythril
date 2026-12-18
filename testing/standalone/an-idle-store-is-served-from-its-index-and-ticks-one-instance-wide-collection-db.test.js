@@ -33,6 +33,7 @@ let sp;
 
 const ask = () => sp.d.sparqlPost(sp.readKey, S, `SELECT ?s WHERE { ?s <${sp.iri.textual1}> "nobody at all" }`);
 const commitStreamModule = () => import('../../server/dist/rdf/triple-index/commit-stream.js');
+const clusterTimeModule = () => import('../../server/dist/rdf/triple-index/cluster-time.js');
 const verdict = async () => {
   const { formMetaOf } = await import('../../server/dist/rdf/triple-index/follow.js');
   const { indexVerdict } = await import('../../server/dist/rdf/triple-index/read.js');
@@ -57,7 +58,8 @@ describe('an idle store is served from its index, and the tick is one instance-w
 
   it('(1) after a stream restart the index of a space nobody writes is served by one run that moves its applied time, then by no run at all (F1)', async () => {
     await followUntilReady(sp.d, S);
-    const { restartCommitStream, commitStream, timeOf } = await commitStreamModule();
+    const { restartCommitStream, commitStream } = await commitStreamModule();
+    const { timeOf } = await clusterTimeModule();
     await restartCommitStream();
     const stream = await commitStream();
     const before = timeOf((await stateRow()).appliedTs);

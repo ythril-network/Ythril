@@ -38,7 +38,7 @@ let sp;
 const factDoc = (id, text) => ({ _id: id, spaceId: S, seq: 1, fact: text, tags: [], entityIds: [], createdAt: '2026-03-04T05:06:07.000Z', updatedAt: '2026-03-04T05:06:07.000Z',
   author: { instanceId: 'tix-author', instanceLabel: 'Tix' } });
 const stateRow = () => sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
-const commitStreamModule = () => import('../../server/dist/rdf/triple-index/commit-stream.js');
+const clusterTimeModule = () => import('../../server/dist/rdf/triple-index/cluster-time.js');
 
 describe('an apply never marks a swapped index ready, and the index is catching-up between the chunks of one apply', { skip }, () => {
   before(async () => { sp = await openStarSpace('q961-s15fix-swap', S); });
@@ -46,7 +46,7 @@ describe('an apply never marks a swapped index ready, and the index is catching-
   beforeEach(async () => { await followUntilReady(sp.d, S); });
 
   it('(1) a swap lands between the follower\'s read of the forms and its apply: the apply does not land, the swapped-in index stays catching-up', async () => {
-    const { timestampOf, timeOf } = await commitStreamModule();
+    const { timestampOf, timeOf } = await clusterTimeModule();
     const { followTripleIndexNow } = await import('../../server/dist/rdf/triple-index/follow.js');
     const before = await stateRow();
     const held = await pauseFollower(S);
@@ -115,7 +115,7 @@ describe('an apply never marks a swapped index ready, and the index is catching-
     const stream = await import('../../server/dist/sync/record-position-stream.js');
     const { followTripleIndexNow } = await import('../../server/dist/rdf/triple-index/follow.js');
     const { applyTripleIndexBatch } = await import('../../server/dist/rdf/triple-index/store.js');
-    const { timestampOf, timeOf } = await commitStreamModule();
+    const { timestampOf, timeOf } = await clusterTimeModule();
     await followUntilReady(sp.d, S);
     const before = await stateRow();
     const docs = Array.from({ length: 600 }, (_, i) => factDoc(`s15fix-cut-${i}`, `S15 fix cut ${i}`));
