@@ -16,7 +16,8 @@ import { frontRect, hoverFadeShare, boxLook, lineLook, pulseShare, BOX_END, BOX_
 import { NAME_FONT_PX } from './scene-gl/face-geometry';
 import { BOX_W } from './look-defaults';
 import type { Camera, DrawnBox } from './scene-geometry';
-import type { SceneFrame } from './scene-gl/scene-frame';
+import { FACE_PLANE, type SceneFrame } from './scene-gl/scene-frame';
+import { QUAD_FLOATS } from '../../../core/webgl2/frame-sizes';
 import type { ScenePick } from './scene-gl/pick';
 import type { FrameAssembler } from './scene-frame-assembly';
 import type { PainterLifecycle } from './painter-lifecycle';
@@ -55,6 +56,23 @@ const MOVING_EPSILON = 1e-6;
 const NOT_FLOWN_CAMERA: Camera = { turn: 0, tilt: 0, zoom: 1, px: 0, py: 0, fly: 0, fx: 0, fy: 0 };
 /** The face of a box that is not in the frame. */
 const NO_FACE = { x: 0, y: 0, w: 0, h: 0 };
+
+/**
+ * The width, CSS px, of the plane box `b`'s name is painted on (the frame's FACE_PLANE quad, inset behind the front glass; frame-writer.ts `box`):
+ * the face is drawn across it, so the name is as tall as the font size scaled by this width over BOX_W. Read from the quad and not from the front
+ * glass, which stands nearer the viewer and is wider (0 where the box has no plane quad, as a box not in the frame).
+ *
+ * What it prevents: a name height read one plane too near, so a name drawn 6.93 px high reads 7.00 px and a bench bar on it passes a view it should not.
+ */
+function planeWidth(f: SceneFrame, b: number | undefined): number {
+  if (b === undefined || b < 0) return 0;
+  for (let q = f.boxes.first[b]!; q < f.boxes.end[b]!; q++) {
+    if (f.quads.part[q] !== FACE_PLANE) continue;
+    const o = q * QUAD_FLOATS, xs = [f.quads.corners[o]!, f.quads.corners[o + 3]!, f.quads.corners[o + 6]!, f.quads.corners[o + 9]!];
+    return Math.max(...xs) - Math.min(...xs);
+  }
+  return 0;
+}
 
 /** A box as the hook lists it: where the pick answers it, its front face's rectangle and the height of its name on the screen, CSS px. */
 export interface HookBox extends BoxRow { readonly at: [number, number] | null; readonly face: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }; readonly nameH: number }
@@ -139,7 +157,7 @@ export class SceneHook {
     const f = this.painting.frame, byLine = this.segmentsByLine(), index = new Map(f.lineKeys.map((k, i) => [k, i] as const));
     const boxes = rows.map((r) => {
       const i = this.frames.boxIndex.get(r.b.node.id), face = i === undefined ? NO_FACE : frontRect(f, i);
-      return { ...r, at: this.boxAt(r.b.node.id), face, nameH: NAME_FONT_PX * face.w / BOX_W };
+      return { ...r, at: this.boxAt(r.b.node.id), face, nameH: NAME_FONT_PX * planeWidth(f, i) / BOX_W };
     });
     const lines = draws.map((v) => ({ v, at: v.hidden ? null : this.onTopAt(byLine[index.get(v.line.key) ?? -1], v.line.key) }));
     return (this.last = { boxes, lines });
