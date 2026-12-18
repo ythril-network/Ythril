@@ -56,9 +56,15 @@ export function hoverJudge({ top, ties = [], hovered }) {
   return { ok: !hovered?.startsWith('n:'), why: `open space hovers ${hovered}` };
 }
 
-/** A hit row holds when points were judged and none was wrong. */
-export function hitsHold({ right, wrong }) {
-  return right > 0 && wrong === 0;
+/** A hover row judges at least this share of the points it sampled; the rest lay under a page control (`pointReachesScene`) or drew an item the id pass could not name. */
+export const HOVER_JUDGED_MIN = 0.5;
+
+/**
+ * A hit row holds when none of the points judged was wrong and at least `HOVER_JUDGED_MIN` of the `points` sampled were judged (`right` and `wrong` together),
+ * so a row whose points were nearly all left out cannot pass on the one that was left in (Q-1120 adversarial round: 1 point of 12 judged passed).
+ */
+export function hitsHold({ right, wrong, points }) {
+  return right > 0 && wrong === 0 && right + wrong >= HOVER_JUDGED_MIN * points;
 }
 
 /**

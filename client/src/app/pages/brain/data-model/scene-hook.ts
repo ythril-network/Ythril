@@ -17,7 +17,7 @@ import { NAME_FONT_PX } from './scene-gl/face-geometry';
 import { BOX_W } from './look-defaults';
 import type { Camera, DrawnBox } from './scene-geometry';
 import type { SceneFrame } from './scene-gl/scene-frame';
-import { QUAD_FLOATS } from '../../../core/webgl2/frame-sizes';
+import { QUAD_CORNERS, QUAD_FLOATS, XYZ_FLOATS } from '../../../core/webgl2/frame-sizes';
 import type { ScenePick } from './scene-gl/pick';
 import type { FrameAssembler } from './scene-frame-assembly';
 import type { PainterLifecycle } from './painter-lifecycle';
@@ -68,7 +68,7 @@ function planeWidth(f: SceneFrame, b: number | undefined): number {
   if (b === undefined || b < 0) return 0;
   for (let q = f.boxes.first[b]!; q < f.boxes.end[b]!; q++) {
     if (f.quads.part[q] !== FACE_PLANE) continue;
-    const o = q * QUAD_FLOATS, xs = [f.quads.corners[o]!, f.quads.corners[o + 3]!, f.quads.corners[o + 6]!, f.quads.corners[o + 9]!];
+    const o = q * QUAD_FLOATS, xs = Array.from({ length: QUAD_CORNERS }, (_, corner) => f.quads.corners[o + corner * XYZ_FLOATS]!);
     return Math.max(...xs) - Math.min(...xs);
   }
   return 0;

@@ -5,6 +5,9 @@
  * edge on a line that no face covers must hover that line, as it does in the middle of the canvas: the pick has no margin at the canvas's edge
  * and skips no segment the canvas clips.
  *
+ * It pins behaviour the pick already had: no pick code changed in Q-1120, and the spec was green on its first run (the bench point behind drive 4's
+ * miss lay under an HTML control, which `pointReachesScene` now leaves out). It fails only if a later change gives the pick an edge defect.
+ *
  * The case is the selected view of 120 types (`selected-view.fixture.ts`) at the bench's canvas size, and a canvas half that high, where the
  * edges are close to every line. It reads every pixel centre within `EDGE_PX` of an edge that a line piece is drawn on and no face covers, and
  * asks the pick for it.
