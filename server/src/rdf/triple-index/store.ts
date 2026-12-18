@@ -31,6 +31,8 @@
  * - **Two forms in one index (R3).** The batch's form key is compared with the stored one inside the transaction: a mismatch marks the index
  *   `stale` and applies nothing.
  * - **A batch written by a follower that lost its lease.** The lease is read inside the transaction; another owner's lease aborts the batch.
+ * - **A change announced that did not commit (Q-961 S13a).** A live apply announces its counter, its touched rows' final states and its new
+ *   terms (`applied.ts`) only after its bounded transaction returned, with the committed attempt's data; a rebuild's own writes never.
  */
 import { Binary, type ClientSession } from 'mongodb';
 import { UCUM_TABLE_VERSION, type SpaceMeta } from '@ythril-network/schema';
@@ -42,9 +44,10 @@ import { inChunks } from '../../util/chunks.js';
 import { inOneCommandChunks, operationBytes } from '../../db/one-command.js';
 import { readStoredById } from '../../db/read-by-id.js';
 import type { RdfRecordKind } from '../record-triples.js';
-import { termIds, MAX_TERM_ID } from './terms.js';
+import { termIds, MAX_TERM_ID, type TermRow } from './terms.js';
 import { RAISE_WRITES } from './write-counter.js';
 import { tripleIndexReplaced } from './index-replaced.js';
+import { tripleIndexApplied, tripleIndexApplyHeard, type AppliedQuad, type TripleIndexApplied } from './applied.js';
 
 /** The space collections the index is: a backup leaves them out, since they are derived from the records and a restore drops them. */
 export const TRIPLE_INDEX_PARTS: readonly SpacePart[] = Object.freeze(['rdfTerms', 'rdfQuads', 'rdfRecords', 'rdfState', 'rdfDirty'] satisfies SpacePart[]);
@@ -215,9 +218,19 @@ export async function dropOrphanBuildCollections(spaceId: string, keepBuildId: s
   return dropped;
 }
 
-/** Set the status of `buildId`'s index, in `session`, when the index is still that build's. */
-export async function setBuiltStatus(spaceId: string, buildId: string, status: TripleIndexStatus, session: ClientSession): Promise<void> {
-  await stateCollection(spaceId).updateOne(asFilter<TripleIndexState>({ _id: 'state', buildId }), asUpdate<TripleIndexState>({ $set: { status }, ...RAISE_WRITES }), { session });
+/**
+ * Set the status of `buildId`'s index, in its own transaction fenced for `leaseMs` (`fenceTripleIndexBuild`), when the index is still that
+ * build's. It raises the write counter, so after the commit it announces that value with no rows (`applied.ts`): a reader of the applies
+ * sees the counter move without a gap.
+ */
+export async function setBuiltStatus(spaceId: string, buildId: string, status: TripleIndexStatus, leaseMs: number): Promise<void> {
+  const writes = await inBoundedTransaction(async (session) => {
+    await fenceTripleIndexBuild(spaceId, buildId, leaseMs, session);
+    const row = await stateCollection(spaceId).findOneAndUpdate(asFilter<TripleIndexState>({ _id: 'state', buildId }),
+      asUpdate<TripleIndexState>({ $set: { status }, ...RAISE_WRITES }), { session, returnDocument: 'after', projection: { writes: 1 } });
+    return row?.writes;
+  });
+  if (typeof writes === 'number') tripleIndexApplied({ spaceId, writes, quads: [], terms: [] });
 }
 /** The write journal (`journal.ts`): the apply clears the rows it was handed, in its own transaction. */
 const journalCollection = (spaceId: string) => col<{ _id: string }>(spaceCollection(spaceId, 'rdfDirty'));
@@ -299,9 +312,11 @@ export interface TripleIndexBatch {
  */
 export async function applyTripleIndexBatch(spaceId: string, batch: TripleIndexBatch): Promise<BatchOutcome> {
   try {
-    const outcome = await applyInTransaction(spaceId, batch);
+    const { outcome, applied } = await applyInTransaction(spaceId, batch);
     // Q-961 S2: a batch that found the index of another form marked it stale; a copy held in memory is dropped now.
     if (outcome === 'stale') tripleIndexReplaced(spaceId);
+    // Q-961 S13a: here, after the bounded transaction returned, so only the attempt that committed is announced, and once.
+    if (applied !== undefined) tripleIndexApplied(applied);
     return outcome;
   } catch (err) {
     if (err instanceof BuildRunning) return 'building';
@@ -309,20 +324,27 @@ export async function applyTripleIndexBatch(spaceId: string, batch: TripleIndexB
   }
 }
 
-async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Promise<BatchOutcome> {
-  return inBoundedTransaction(async (session) => {
+/** One attempt's outcome, and what it applied when it applied and something listens (`applied.ts`). */
+interface Attempt { outcome: BatchOutcome; applied?: TripleIndexApplied }
+
+async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Promise<Attempt> {
+  return inBoundedTransaction(async (session): Promise<Attempt> => {
+    // Read per attempt: an apply that began while nothing listened announces nothing (a gap to a listener that came later), never rows it did not read.
+    const heard = tripleIndexApplyHeard();
     const lease = await leaseCollection(spaceId).findOne(asFilter<LeaseRow>({ _id: 'lease' }), { session }) as LeaseRow | null;
-    if (lease?.owner !== batch.owner) return 'lease-lost';
+    if (lease?.owner !== batch.owner) return { outcome: 'lease-lost' };
     // R3, one statement: a state built for another form is marked stale here, whatever it said, so no read stands between the check and the mark.
     const staled = await stateCollection(spaceId).updateOne(asFilter<TripleIndexState>({ _id: 'state', formKey: { $ne: batch.formKey } }),
       asUpdate<TripleIndexState>({ $set: { status: 'stale' }, ...RAISE_WRITES }), { session });
-    if (staled.matchedCount === 1) return 'stale';
+    if (staled.matchedCount === 1) return { outcome: 'stale' };
     // The state moves first, on the condition that it is this form's and not stale; the statements follow in the same transaction, so either
-    // both land or neither does, and no read of the state stands before a write of it. `$max`: appliedPos never moves back.
-    const moved = await stateCollection(spaceId).updateOne(asFilter<TripleIndexState>({ _id: 'state', formKey: batch.formKey, status: { $ne: 'stale' } }),
-      asUpdate<TripleIndexState>({ $max: { appliedPos: batch.appliedPos }, ...RAISE_WRITES, ...(batch.status !== undefined ? { $set: { status: batch.status } } : {}) }), { session });
-    if (moved.matchedCount === 0) {
-      return await stateCollection(spaceId).countDocuments(asFilter<TripleIndexState>({ _id: 'state' }), { session, limit: 1 }) === 0 ? 'not-started' : 'stale';
+    // both land or neither does, and no read of the state stands before a write of it. `$max`: appliedPos never moves back. The row after it
+    // is the counter value this transaction wrote, which the announcement carries.
+    const moved = await stateCollection(spaceId).findOneAndUpdate(asFilter<TripleIndexState>({ _id: 'state', formKey: batch.formKey, status: { $ne: 'stale' } }),
+      asUpdate<TripleIndexState>({ $max: { appliedPos: batch.appliedPos }, ...RAISE_WRITES, ...(batch.status !== undefined ? { $set: { status: batch.status } } : {}) }),
+      { session, returnDocument: 'after', projection: { writes: 1 } });
+    if (moved === null) {
+      return { outcome: await stateCollection(spaceId).countDocuments(asFilter<TripleIndexState>({ _id: 'state' }), { session, limit: 1 }) === 0 ? 'not-started' : 'stale' };
     }
     // A journal row is cleared only while no rebuild runs: a build swaps in what it read, and a row cleared after it read that record would
     // take the record's change with it. The build row is written here, so a build that starts meanwhile conflicts with this transaction.
@@ -331,13 +353,36 @@ async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Pro
         { upsert: true, returnDocument: 'after', session });
       if (typeof build?.until === 'number' && build.until > Date.now()) throw new BuildRunning();
     }
-    await applyRecordChanges(spaceId, batch.changes, session);
+    const changed = await applyRecordChanges(spaceId, batch.changes, session);
     for (const chunk of inChunks([...batch.clearJournal ?? []], ROWS_PER_COMMAND)) {
       await journalCollection(spaceId).deleteMany(asFilter<{ _id: string }>({ _id: { $in: chunk } }), { session });
     }
-    return 'applied';
+    if (!heard || typeof moved.writes !== 'number') return { outcome: 'applied' };
+    return { outcome: 'applied', applied: { spaceId, writes: moved.writes, quads: await rowsAfter(spaceId, changed.touched, session), terms: changed.terms } };
   });
 }
+
+/**
+ * The quad rows `touched` as they stand in `session` after the apply wrote them: one find per {@link ROWS_PER_COMMAND} ids, each bounded by
+ * its own limit; a row the apply removed comes back `deleted`. Only the live collections are read: a rebuild's rows are never announced.
+ */
+async function rowsAfter(spaceId: string, touched: readonly TouchedQuad[], session: ClientSession): Promise<AppliedQuad[]> {
+  const found = new Map<string, { nK: number; nF: number }>();
+  for (const chunk of inChunks([...touched], ROWS_PER_COMMAND)) {
+    const rows = await col<QuadRow>(spaceCollection(spaceId, 'rdfQuads')).find(asFilter<QuadRow>({ _id: { $in: chunk.map(t => t._id) } }),
+      { session, limit: chunk.length, projection: { _id: 1, nK: 1, nF: 1 } }).toArray();
+    for (const row of rows) found.set(Buffer.from(row._id.buffer).toString('hex'), { nK: row.nK, nF: row.nF });
+  }
+  return touched.map(({ hex, s, p, o }) => {
+    const row = found.get(hex);
+    return row === undefined ? { s, p, o, nK: 0, nF: 0, deleted: true } : { s, p, o, nK: row.nK, nF: row.nF, deleted: false };
+  });
+}
+
+/** A quad row an apply moved: its id (as stored and as hex) and its three term ids. */
+export interface TouchedQuad { _id: Binary; hex: string; s: number; p: number; o: number }
+/** What {@link applyRecordChanges} wrote: the quad rows it moved and the term rows it inserted. */
+export interface RecordChangesWritten { touched: TouchedQuad[]; terms: TermRow[] }
 
 /** A journal batch met a running rebuild: its transaction is aborted and the batch answers `building`. */
 class BuildRunning extends Error {
@@ -346,14 +391,16 @@ class BuildRunning extends Error {
 
 /**
  * The diff of every change against its stored row in `target` (the live collections, or a rebuild's own), applied in `session`: the one
- * write of statements, counts and record rows, which the follower and a rebuild both go through.
+ * write of statements, counts and record rows, which the follower and a rebuild both go through. Answers the quad rows it moved and the
+ * term rows it inserted (the live apply announces them, `applied.ts`).
  */
 export async function applyRecordChanges(spaceId: string, changes: readonly RecordChange[], session: ClientSession,
-  target: IndexCollections = liveCollections(spaceId)): Promise<void> {
-  if (changes.length === 0) return;
+  target: IndexCollections = liveCollections(spaceId)): Promise<RecordChangesWritten> {
+  const written: RecordChangesWritten = { touched: [], terms: [] };
+  if (changes.length === 0) return written;
   const keys = changes.map(c => recordKeyOf(c.kind, c.id));
   const stored = await readStoredById(target.records, keys, 'all', { session }) as unknown as Map<string, RecordRow>;
-  const ids = await termIds(spaceId, changes.flatMap(c => c.statements.flat()), session, target.terms);
+  const ids = await termIds(spaceId, changes.flatMap(c => c.statements.flat()), session, target.terms, written.terms);
   const quadCollection = (_space: string) => col<QuadRow>(target.quads);
   const recordCollection = (_space: string) => col<RecordRow>(target.records);
   const idOf = (key: string): number => {
@@ -390,6 +437,7 @@ export async function applyRecordChanges(spaceId: string, changes: readonly Reco
     if (d.dK === 0 && d.dF === 0) continue;
     const _id = new Binary(Buffer.from(hex, 'hex'));
     if (d.dK < 0 || d.dF < 0) lowered.push(_id);
+    written.touched.push({ _id, hex, s: d.s, p: d.p, o: d.o });
     quadWrites.push({ updateOne: { filter: { _id }, update: { $inc: { nK: d.dK, nF: d.dF }, $setOnInsert: { s: d.s, p: d.p, o: d.o } }, upsert: true } });
   }
   for (const chunk of inOneCommandChunks(quadWrites, { maxItems: ROWS_PER_COMMAND, bytesOf: operationBytes })) await quadCollection(spaceId).bulkWrite(asBulk<QuadRow>(chunk), { session, ordered: true });
@@ -397,4 +445,5 @@ export async function applyRecordChanges(spaceId: string, changes: readonly Reco
     await quadCollection(spaceId).deleteMany(asFilter<QuadRow>({ _id: { $in: chunk }, nK: { $lte: 0 }, nF: { $lte: 0 } }), { session });
   }
   for (const chunk of inOneCommandChunks(rowWrites, { maxItems: ROWS_PER_COMMAND, bytesOf: operationBytes })) await recordCollection(spaceId).bulkWrite(asBulk<RecordRow>(chunk), { session, ordered: true });
+  return written;
 }

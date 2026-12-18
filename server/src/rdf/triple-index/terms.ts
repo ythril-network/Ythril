@@ -79,10 +79,10 @@ export async function idsOfStoredKeys(collection: string, stored: readonly strin
 /**
  * The id of every key in `keys` in `spaceId`'s dictionary (`collection`: the live one, or a rebuild's own before its swap), giving the
  * missing ones the next ids, all inside `session`. Every key comes back with an id, or the call throws (the dictionary is full past
- * {@link MAX_TERM_ID}).
+ * {@link MAX_TERM_ID}). `inserted`, when given, receives the rows this call inserted, as stored (an apply announces them, `applied.ts`).
  */
 export async function termIds(spaceId: string, keys: Iterable<string>, session: ClientSession,
-  collection: string = spaceCollection(spaceId, 'rdfTerms')): Promise<Map<string, number>> {
+  collection: string = spaceCollection(spaceId, 'rdfTerms'), inserted?: TermRow[]): Promise<Map<string, number>> {
   const byStored = new Map<string, string>();
   for (const key of keys) byStored.set(storedKeyOf(key), key);
   const coll = col<TermRow>(collection);
@@ -106,5 +106,6 @@ export async function termIds(spaceId: string, keys: Iterable<string>, session: 
     return stored === key ? { _id: id, k: key } : { _id: id, k: stored, v: key };
   });
   for (const chunk of inOneCommandChunks(rows, { maxItems: KEYS_PER_COMMAND, bytesOf: operationBytes })) await coll.insertMany(chunk.map(r => asDoc<TermRow>(r)), { session, ordered: true });
+  if (inserted !== undefined) for (const row of rows) inserted.push(row);
   return ids;
 }
