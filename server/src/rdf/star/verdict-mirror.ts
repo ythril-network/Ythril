@@ -17,21 +17,21 @@
  * Every write any client makes to the database lands in the oplog (`local.oplog.rs`): this process's, another process's, a restore, the
  * 5.6 rollback tool, a write typed into a shell. No process can learn of another's write without asking the store, so a round trip stays;
  * what is saved is the barrier aggregate and the holders' finds. What is held for a space carries the oplog position read BEFORE any of it
- * was read; a query reads the oplog entries after that position (oldest first, at most {@link ENTRIES_READ}) and uses what is held only
- * when none of them can touch the space: an entry on a collection of the space (`<spaceId>_...`), a transaction whose operations name one,
+ * was read; a query asks the oplog for the entries after that position that can touch the space ({@link touchingEntries}: the server filters, so
+ * another database's traffic on the same replica set is never read) and uses what is held only when there is none: an entry on a collection of the space (`<spaceId>_...`), a transaction whose operations name one,
  * or a command it cannot read (a drop, a rename, a transaction it cannot see into) is a write. Entries of other collections (an audit row,
  * another space) move the held position forward and keep what is held.
  *
  * The oplog shows an entry only once every entry before it is committed, so an entry read is never followed by an earlier one appearing:
- * moving the position to the last entry read skips nothing. A write acknowledged before the query started is in the oplog the query
+ * moving the position to the newest entry (read before the filtered read, which it bounds) skips nothing. A write acknowledged before the query started is in the oplog the query
  * reads, so the barrier (such a write is in the answer) holds for every writer, whether or not this process saw it.
  *
  * ## One judgement per space per query ({@link storeJudgement})
  *
- * A query judges each space once, with one oplog read: the entries after the held position (a write among them starts a new hold at the
- * last entry read, which is the newest the oplog showed), or, when nothing is held, the newest entry. The holders and the verdict share
- * that judgement, so a query never reads the oplog twice for one space. A full page, an unreadable oplog or a failed read holds nothing
- * for the space until the next query starts a hold again.
+ * A query judges each space once, with one oplog look: the newest entry and the space's own entries after the held position (a write among
+ * them starts a new hold at the newest entry), or, when nothing is held, the newest entry. The holders and the verdict share that judgement,
+ * so a query never looks at the oplog twice for one space. An unreadable oplog or a failed read holds nothing for the space until the next
+ * query starts a hold again.
  *
  * A store whose oplog cannot be read (not a replica set member, no right to read `local`) holds nothing: every query reads the verdict
  * and the holders, as before S7. Only a verdict that said `index` is held, and everything is held with the space's form key, compared each
@@ -43,7 +43,7 @@
  *   lands between the two is in the read (it landed before it) or after the held position (the next query reads it and reads again).
  * - **A held verdict over a replaced index.** A swap, a stale mark or a batch of another form in this process drops what the space holds at
  *   once (`triple-index/index-replaced.ts`).
- * - **Holders held past a write.** A write to the space, a failed read or a full page drops the space's holders with its verdict: a new hold
+ * - **Holders held past a write.** A write to the space or a failed read drops the space's holders with its verdict: a new hold
  *   is a new object, and a holder entry counts only while the hold it was read under is the space's.
  * - **Memory grown by a query's addresses.** The held holders weigh at most `sparql.heldHoldersBytes` (default 256 MiB, estimated as
  *   {@link ENTRY_COST} bytes of an entry's own, {@link BYTES_PER_CHAR} bytes a character and {@link HOLDER_COST} bytes a holder) over all
@@ -55,6 +55,7 @@ import { getConfig } from '../../config/loader.js';
 import { sparqlLimits } from '../../config/sparql-limits.js';
 import { getDb, getMongo } from '../../db/mongo.js';
 import { LruMap } from '../../util/lru-map.js';
+import { escapeRegex } from '../../util/redos.js';
 import { indexVerdict, type IndexVerdict } from '../triple-index/read.js';
 import { formKeyOf } from '../triple-index/store.js';
 import { onTripleIndexReplaced } from '../triple-index/index-replaced.js';
@@ -64,8 +65,6 @@ import type { CanonicalMember, HoldersReader } from '../source-address-canonical
 
 /** The most spaces something is held for. */
 const SPACES_HELD = 10_000;
-/** The most oplog entries one query reads after the held position; a full page counts as a write to the space. */
-export const ENTRIES_READ = 200;
 /** The longest an oplog read may take. */
 const OPLOG_READ_MS = 1_000;
 /**
@@ -128,29 +127,35 @@ async function oplogNow(): Promise<unknown> {
   }
 }
 
-/** Whether oplog entry `e` may have written a collection of the space whose collections start with `prefix` (`<db>.<spaceId>_`). */
-function touches(e: Document, prefix: string, db: string): boolean {
-  if (e['op'] === 'n') return false;
-  const ns = typeof e['ns'] === 'string' ? e['ns'] : '';
-  if (e['op'] !== 'c') return ns.startsWith(prefix);
-  const inner = (e['o'] as Document | undefined)?.['applyOps'];
-  if (Array.isArray(inner)) return inner.some(x => typeof x?.ns !== 'string' || x.ns.startsWith(prefix));
-  // Any other command of this database (a drop, a rename, a transaction it does not spell out) is taken as a write.
-  return ns.startsWith(`${db}.`) || ns.startsWith('admin.');
+/**
+ * The oplog filter for the entries that may have written a collection of the space (`touches`'s rule, asked of the store): an entry on one of the
+ * space's collections, a transaction whose operations name one, and any other command of this database or of `admin` (a drop, a rename, a transaction
+ * it does not spell out). An entry of another database matches none of them, so a neighbour's traffic on the same replica set is never read.
+ */
+export function touchingEntries(db: string, spaceId: string): Document {
+  const own = { $regex: `^${escapeRegex(`${db}.${spaceId}_`)}` };
+  return { op: { $ne: 'n' }, $or: [
+    { op: { $nin: ['c', 'n'] }, ns: own },
+    { op: 'c', 'o.applyOps': { $elemMatch: { $or: [{ ns: own }, { ns: { $not: { $type: 'string' } } }] } } },
+    { op: 'c', 'o.applyOps': { $exists: false }, ns: { $regex: `^(?:${escapeRegex(db)}|admin)\\.` } },
+  ] };
 }
 
-/** The entries after `pos`: the newest position read and whether one touches the space, or `null` for a failed read or a full page. */
+/**
+ * The entries after `pos`: the newest position (read first: every entry at or before it is committed and visible, so the filtered read below, bounded by it,
+ * misses none and the next ask starts there) and whether one of them touches the space, or `null` for a failed read. The read names the space's own
+ * entries to the server ({@link touchingEntries}), so it is one entry deep whatever another database writes: a count of entries read decided "a write"
+ * for the space once (a full page, 200 entries), and a neighbour's 250 writes between two asks dropped every hold.
+ */
 async function entriesSince(pos: unknown, spaceId: string): Promise<{ pos: unknown; touched: boolean } | null> {
-  const db = getDb().databaseName;
-  const prefix = `${db}.${spaceId}_`;
-  let entries: Document[];
+  const top = await oplogNow();
+  if (top === null) return null;
   try {
-    entries = await oplog().find({ ts: { $gt: pos } }, { sort: { $natural: 1 }, limit: ENTRIES_READ, projection: { ts: 1, op: 1, ns: 1, 'o.applyOps.ns': 1 }, maxTimeMS: OPLOG_READ_MS }).toArray();
+    const touching = await oplog().find({ $and: [{ ts: { $gt: pos, $lte: top } }, touchingEntries(getDb().databaseName, spaceId)] }, { sort: { $natural: 1 }, limit: 1, projection: { ts: 1 }, maxTimeMS: OPLOG_READ_MS }).toArray();
+    return { pos: top, touched: touching.length > 0 };
   } catch {
     return null;
   }
-  if (entries.length >= ENTRIES_READ) return null;
-  return { pos: entries.length === 0 ? pos : entries[entries.length - 1]!['ts'], touched: entries.some(e => touches(e, prefix, db)) };
 }
 
 /** A space judged for one query: the hold to read and keep through (`null`: hold nothing), and whether what it holds still stands. */
