@@ -59,9 +59,10 @@
  * scene at 900 and 700 px high. The tab opens on the whole model, where no layout can draw
  * 120 names readable, so Q-1120's readability rows are read where a reader zooms to: from the opening view (Home pressed, so an earlier row's
  * camera is not the start) the bench presses `+` one step at a time (1.15x, camera.ts KEY_ZOOM_STEP) until the smallest drawn name of the boxes
- * on screen (the hook's data-name-h, the scene's `onScreen` rule) is at least 7 px high (`zoomStepDecision`), with no step count of its own: a
- * step that leaves the hook's data-zoom as it was means the scene's bound is reached (look-defaults.ts ZOOM_MAX), and a walk that ends there
- * without a 7 px name fails the name row. At the view the walk ends on, the worst overlap of two front faces on screen is held to 25 %, on both
+ * on screen (the hook's data-name-h, drawn boxes only, the part of each face inside the view) is at least 7 px high (`zoomStepDecision`), with no
+ * step count of its own: a step that leaves the hook's data-zoom as it was at the scene's bound (look-defaults.ts ZOOM_MAX) means the bound is
+ * reached, and a walk that ends there without a 7 px name fails the name row; a step that leaves it under the bound (the + dropped, as when focus
+ * is in a field) is unmeasured and fails both rows. At the view the walk ends on, the worst overlap of two front faces on screen is held to 25 %, on both
  * spaces, and the steps taken and the final zoom are reported.
  * testing/standalone/the-data-model-bench-reads-the-mark-the-scene-writes.test.js holds every hook attribute the bench reads to one the scene
  * writes; testing/standalone/the-data-model-bench-rows-can-fail.test.js holds a trigger case for each row's rule.
@@ -669,16 +670,16 @@ async function helpFold(page) {
  */
 async function zoomedRows(page, label) {
   await page.keyboard.press('Home'); await wait(HOME_MS + SETTLE_MARGIN_MS);
-  let h = await hookOf(page), read = openingRowsOf(h.boxes, h.canvas), steps = 0, changed = true, decision = zoomStepDecision(read.minName, changed);
+  let h = await hookOf(page), read = openingRowsOf(h.boxes, h.canvas), steps = 0, changed = true, decision = zoomStepDecision(read.minName, changed, h.cam.zoom);
   while (decision === 'go on') {
     const before = h.cam.zoom;
     await page.keyboard.press('+'); await wait(FOCUS_MS + SETTLE_MARGIN_MS);
     h = await hookOf(page); read = openingRowsOf(h.boxes, h.canvas); steps++; changed = h.cam.zoom !== before;
-    decision = zoomStepDecision(read.minName, changed);
+    decision = zoomStepDecision(read.minName, changed, h.cam.zoom);
   }
   reportRow(`${label}: zoom steps (+, 1.15x each) from the opening view to a ${NAME_MIN_PX} px name (Q-1120)`, zoomWalkNote({ outcome: decision, steps, zoom: h.cam.zoom, minName: read.minName }));
   checkRow(`${label}: smallest name on screen after zooming in (Q-1120)`, Number.isFinite(read.minName) ? `${read.minName.toFixed(2)} px after ${steps} steps, ${decision}` : `no box, ${decision}`, `>= ${NAME_MIN_PX} px before the zoom bound`, zoomNameHolds({ outcome: decision, minName: read.minName }));
-  checkRow(`${label}: worst overlap of two boxes on screen after zooming in (Q-1120)`, `${(read.worst * 100).toFixed(1)} % over ${read.onScreen} boxes`, `<= ${OPEN_COVER_MAX * 100} %`, zoomOverlapHolds(read));
+  checkRow(`${label}: worst overlap of two boxes on screen after zooming in (Q-1120)`, `${(read.worst * 100).toFixed(1)} % over ${read.onScreen} boxes`, `<= ${OPEN_COVER_MAX * 100} %`, zoomOverlapHolds({ ...read, outcome: decision }));
 }
 
 /**
