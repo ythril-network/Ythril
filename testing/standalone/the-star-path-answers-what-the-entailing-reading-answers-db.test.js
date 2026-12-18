@@ -25,6 +25,15 @@
  * On the rebase of the engine over 44cc45d21 before the star door asked the entailing rule: every query of rule 1 and 2 differs (`on` reads
  * the stored statements only: `?x a <thing>` answers no row where `off` answers every product and review).
  *
+ * ## A flake, and what holds it (S2)
+ *
+ * Full run 48936802343 (database shard 2, 77 s against 35 s alone): `Q4 draw 0` was answered by the existing engine. Its `Server-Timing` named
+ * `verdict;dur=8253.95` and then `plan` and `run` and no `star`: the index's verdict read the records (a quiet space, so no write behind it)
+ * until the verdict's catch-up wait ended at a quarter of the query's deadline. It did not reproduce here: this file ran green 10 of 10 alone
+ * (33 to 35 s) and 5 of 5 beside two other database files (50 s). The claim of rules 1 and 3 is that an idle star path answers, so a draw
+ * the star path must answer is asked again, after `untilSnapshotCurrent`, until it does (60 s at most, `answered`); a path that never
+ * answers still fails, naming the last `Server-Timing` and the fallbacks counted by reason.
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-path-answers-what-the-entailing-reading-answers-db.test.js
  */
@@ -34,7 +43,8 @@ import { readFile } from 'node:fs/promises';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { baseOf } from './_sparql-doors.mjs';
 import { openStarSpace, RDF_TYPE, RDFS_LABEL, termText, sameAnswer, unsliced, seeded, bsbmTemplates, bsbmDraw, bsbmFacts } from './_star-evaluator.mjs';
-import { setStarPath, answeredByStar, untilSnapshotCurrent, starEngine } from './_star-path.mjs';
+import { setStarPath, answeredByStar, untilSnapshotCurrent, starEngine, metricsText } from './_star-path.mjs';
+import { waitForValue } from '../_shared/wait-for.mjs';
 import { buildIndexes, bendState, edgeDoc } from './_triple-index-read.mjs';
 
 const skip = await mongoSkipReason();
@@ -64,6 +74,32 @@ const asRows = (r) => (typeof r.body.boolean === 'boolean' ? { variables: [], ro
   : { variables: r.body.head.vars, rows: r.body.results.bindings.map(b => r.body.head.vars.map(v => termText(b[v]))) });
 const hasRows = (r) => (typeof r.body.boolean === 'boolean' ? r.body.boolean : r.body.results.bindings.length > 0);
 
+/** The star path's fallbacks so far, by reason, as `/metrics` counts them (`ythril_sparql_star_fallbacks_total`), for a message. */
+async function fallbacksNow() {
+  return (await metricsText()).split('\n').filter(l => l.startsWith('ythril_sparql_star_fallbacks_total')).join('; ') || 'none counted';
+}
+
+/**
+ * The answer to `it` under `on`. A query the star path must answer is asked again until it does, at most 60 s: the claim here is that an idle
+ * star path answers, and the index's verdict can read the records for a while with no write behind it when the runner is crowded (Full run
+ * 48936802343: `Q4 draw 0` waited 8.2 s in its verdict, then the existing engine answered). Each miss waits for the snapshot to be current again
+ * (`untilSnapshotCurrent`) before it asks again, never for a longer fixed time; a path that never answers fails the wait, naming the last
+ * answer's `Server-Timing` and the fallbacks counted by reason. A query the existing engine must answer is asked once.
+ */
+async function answered(it) {
+  if (it.via !== 'star') return sp.d.sparqlPost(sp.readKey, S, it.text);
+  let last;
+  let misses = 0;
+  await waitForValue(async () => {
+    last = await sp.d.sparqlPost(sp.readKey, S, it.text);
+    if (answeredByStar(last)) return true;
+    misses++;
+    await untilSnapshotCurrent(sp.d, S, ask);
+    return undefined;
+  }, 60_000, 50, async () => `${it.label}: not answered by the star path after ${misses} asks (${last?.status}): ${last?.headers['server-timing']}; fallbacks: ${await fallbacksNow()}`);
+  return last;
+}
+
 /**
  * Ask each item (`{ label, text, via, order, mustHaveRows }`) with the star path `on`, then `off`: `via` is `star` or `engine`, the path
  * that answers under `on`; the answers are compared. Answers the number of items that answered rows.
@@ -73,7 +109,7 @@ async function differential(items) {
   await untilSnapshotCurrent(sp.d, S, ask);
   const on = [];
   for (const it of items) {
-    const r = await sp.d.sparqlPost(sp.readKey, S, it.text);
+    const r = await answered(it);
     assert.equal(answeredByStar(r), it.via === 'star', `${it.label}: answered by the ${it.via === 'star' ? 'star path' : 'existing engine'} (${r.status}): ${r.headers['server-timing']}\n${it.text}`);
     on.push(r);
   }

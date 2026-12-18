@@ -461,3 +461,40 @@ export function harnessDatabaseClaims(sources) {
   }
   return found;
 }
+
+/**
+ * Every suite name handed to the harness, charged to the test file that runs it: a claim written in a shared helper
+ * (a `_*.mjs` module) is charged to each `.test.js` file that imports that helper, directly or through other helpers.
+ *
+ * Why: a helper that spells the name itself (`openStarSpace('q961-differential', S)` in `_star-door.mjs`) is one claim in one file
+ * to {@link harnessNames}, however many test files import it. Six spec files imported that helper, all opened one database, and CI
+ * ran them side by side (Full run 48961249207: `E11000 duplicate key ... ythril_harness_q961-differential`). A name a helper takes
+ * from its caller (`openDoorSpace(suite)`) is a claim of each caller, as {@link harnessNames} already has it.
+ *
+ * @param {Array<{ file: string, text: string }>} [sources] as for {@link harnessNames}
+ * @returns {Array<{ file: string, name: string, line: number, via?: string }>} `via`: the helper the name is written in
+ */
+export function harnessNamesByTestFile(sources) {
+  const swept = sweepOf(sources);
+  const importersOf = new Map();
+  for (const s of swept.sources) {
+    for (const x of s.text.matchAll(IMPORT_RE())) {
+      const dep = resolveModule(s.file, x[1] ?? x[2]);
+      if (dep) importersOf.set(dep, [...(importersOf.get(dep) ?? []), s.file]);
+    }
+  }
+  const isTest = (f) => f.endsWith('.test.js');
+  const testsReaching = (helper) => {
+    const seen = new Set([helper]);
+    const queue = [helper];
+    while (queue.length) for (const up of importersOf.get(queue.pop()) ?? []) if (!seen.has(up)) { seen.add(up); queue.push(up); }
+    return [...seen].filter(isTest);
+  };
+  const out = [];
+  for (const claim of swept.claims) {
+    const tests = isTest(claim.file) ? [] : testsReaching(claim.file);
+    if (isTest(claim.file) || tests.length === 0) out.push(claim);
+    else for (const file of tests) out.push({ file, name: claim.name, line: claim.line, via: claim.file });
+  }
+  return out;
+}
