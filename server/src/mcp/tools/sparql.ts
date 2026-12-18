@@ -149,6 +149,9 @@ export const sparql_queryTool: ToolHandler = {
       spaceId: ctx.callSpace, spaces, view: viewReadOfCall(ctx, ctx.callSpace) !== undefined, construct: viewConstructOfCall(ctx, ctx.callSpace),
       query: a['query'], limit: a['limit'], defaultGraphUri: a['default-graph-uri'], namedGraphUri: a['named-graph-uri'], accept: undefined,
       caller: ctx.callerRecord ?? { rights: ctx.rights ?? null }, callerKey: ctx.rateKey, fingerprintOf: schemaFingerprintOf,
+      // The connection that carried the call: a caller that went gives its slot back and ends the star path's wait for an event (S13i fix 7),
+      // as the REST door's `abortWhenClientGoes` does.
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
     };
     const prepared = await prepareSparql(input);
     if (isSparqlRefusal(prepared)) {
