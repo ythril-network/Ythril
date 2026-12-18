@@ -49,6 +49,22 @@
  *  - `emptyKeepsA`: a run that replayed the store's history and found no change applies nothing, so `A` never moves past a feed that started after it and the
  *    barrier never passes again (F1; caught by the tail).
  *  - `eventCertifies`: an event certifies its own commit time at once, also inside a transaction whose other events are still to come (F5's tick, taken too far).
+ *
+ * The S15 fix round 3 (second barrier review) added, in the `request` mix (a write request of several stages under one marker; `STEPS.splitStart`):
+ *
+ *  - `stageMarkers`: each stage of a request has its own marker, ended with the stage and written again for the next (F1: `withLandingStamp` opened one per stamp).
+ *  - `unmarkedWrite`: some requests write no marker at all (F2: a write path with no stamp, `retyped-entity-edges.ts`).
+ *  - `failOpenGoesOn`: a marker that cannot be written lets the request go on unmarked (the unproven item; the code now refuses the request).
+ *  - `forgetDrops`: the feed's `forget` deletes its entry and, on an empty list, sets nothing, so `knownFrom` falls back (F3).
+ *  - `wallClockExpiry`: a live marker whose writer's wall clock is behind the follower's is taken as abandoned (the clock-skew item).
+ *  - `markersFirst`: the markers are read before `S`, not after it (the live-read order of `open-writes.ts`).
+ *  - `sweepEarly`: the follower removes any ended marker, not only the ones at or below the applied time (F5's sweep, taken too far).
+ *  - `noBuildCheck` now drops the build check alone, and `noReadyAfterGuard` the `readyAfter` guard alone: a fill that ended before its swap (`buildEnd`) is the
+ *    history only the build check refuses (F6's family: the build check has a control of its own).
+ *
+ * The model has no markers that die: a writer that dies leaves a marker no model write waits for, and a dead writer's partial write is partial in the store
+ * itself, so no oracle could hold it whole. The abandonment bound is covered by `wallClockExpiry` (a live marker is never judged dead) and by the specs of
+ * `open-writes.ts`.
  */
 import { CommitFeed, certifiedBelow } from '../../server/dist/rdf/triple-index/commit-feed.js';
 
@@ -69,9 +85,9 @@ export function rng(seed) {
 }
 
 /** A fresh world: a space whose index stands whole at time 1. `processes`: 1 or 2. */
-export function newWorld({ processes = 1, variant = {} } = {}) {
+export function newWorld({ processes = 1, variant = {}, config = {}, aux = () => 0.99 } = {}) {
   const w = {
-    variant, t: 1n, values: 0,
+    variant, config, aux, t: 1n, values: 0,
     history: new Map(KEYS.map(k => [k, [{ time: 0n, value: null }]])),
     oplog: [], oldest: 0n, commits: [],
     index: { A: 1n, W: 1, buildId: 1, status: 'ready', rows: new Map(), readyAfter: 0n },
@@ -95,6 +111,14 @@ export const valueAt = (w, key, u) => { let v = null; for (const h of w.history.
 
 function append(w, entry) { w.oplog.push(entry); }
 
+/** A marker of split write `id`, written at `time`; `skewed`: its writer's wall clock stands behind the follower's by more than the abandonment bound. */
+function newMarker(w, id, time) {
+  return { id, ts: time, insertTime: time, closedAt: null, skewed: w.config.skewed > 0 && w.aux() < w.config.skewed };
+}
+
+/** The marker of split `s` that is open now (`splitPart` under `stageMarkers` closes it and writes another). */
+function openMarkerOf(w, s) { return w.markers.find(m => m.id === s.id && m.closedAt === null); }
+
 /** The last commit time every event of which process `p`'s stream has read: one below its position, or the time of the last tick it read (a tick is no part of a transaction). */
 const certifiedOf = (p) => (p.ticked > certifiedBelow(p.position) ? p.ticked : certifiedBelow(p.position));
 
@@ -107,9 +131,12 @@ function insideSplit(w, u) {
  * The latest time at or below `s` that no open-write marker is open at (`open-writes.ts` `timeWithNoWriteOpen`): a marker whose span holds `s` cuts `s` to
  * just below the time it was written at, and the cut time is tested again.
  */
-function cleanBelow(w, s) {
+function cleanBelow(w, s, markers = w.markers) {
+  // `wallClockExpiry`: a live marker whose writer's wall clock stands behind the follower's by more than the abandonment bound is taken as abandoned (the code
+  // before the round compared two hosts' clocks); the code now ages a marker by the store's cluster time, which a live write in the model never outlasts.
+  const live = w.variant.wallClockExpiry ? markers.filter(m => !m.skewed) : markers;
   for (let i = 0; i < 16; i++) {
-    const open = w.markers.filter(m => m.insertTime <= s && (m.closedAt === null || m.closedAt > s));
+    const open = live.filter(m => m.insertTime <= s && (m.closedAt === null || m.closedAt > s));
     if (open.length === 0) return s;
     s = open.reduce((least, m) => (m.ts < least ? m.ts : least), open[0].ts) - 1n;
   }
@@ -135,15 +162,31 @@ export const STEPS = {
     if (w.splits.some(s => !s.ended)) return;
     const n = 2 + Math.floor(rnd() * 2);
     const keys = [...new Set(Array.from({ length: n }, () => KEYS[Math.floor(rnd() * KEYS.length)]))];
+    const del = rnd() < 0.15;
+    // A request's marker is written before its first commit. When the write of the marker fails the request is refused, nothing is written (the code now);
+    // `failOpenGoesOn` is the code before: the request went on, unmarked. `unmarkedWrite`: a write path that opens no marker at all (a write with no stamp).
+    const failing = w.config.failMarkers > 0 && w.aux() < w.config.failMarkers;
+    if (failing && !w.variant.failOpenGoesOn) return;
+    const unmarked = failing || (w.variant.unmarkedWrite === true && w.aux() < 0.5);
+    // A request of several stages (a stamp per kind, then the link reconcile): the stage boundaries stand before the parts at these indexes.
+    const stages = w.config.stages === true ? new Set(Array.from({ length: keys.length }, (_, i) => i).filter(i => i > 0 && w.aux() < 0.5)) : new Set();
     const time = ++w.t;
     append(w, { time, events: [] });
-    w.markers.push({ id: w.splits.length, ts: time, insertTime: time, closedAt: null });
-    w.splits.push({ id: w.splits.length, keys, done: 0, first: null, last: null, ended: false, del: rnd() < 0.15 });
+    const id = w.splits.length;
+    if (!unmarked) w.markers.push(newMarker(w, id, time));
+    w.splits.push({ id, keys, done: 0, first: null, last: null, ended: false, del, stages, gap: false, unmarked });
   },
   /** The next part of the open split write commits (one record, its own commit time). */
   splitPart(w) {
     const s = w.splits.find(x => !x.ended);
     if (s === undefined || s.done >= s.keys.length) return;
+    if (w.variant.stageMarkers && !s.unmarked && s.stages.has(s.done)) {
+      // `stageMarkers`: the code before the round gave each stage its own marker, ended with the stage and written again for the next, a gap between them.
+      const time = ++w.t;
+      append(w, { time, events: [] });
+      if (!s.gap) { openMarkerOf(w, s).closedAt = time; s.gap = true; } else { w.markers.push(newMarker(w, s.id, time)); s.gap = false; s.stages.delete(s.done); }
+      return;
+    }
     const time = ++w.t;
     const k = s.keys[s.done++];
     w.history.get(k).push({ time, value: s.del ? null : `v${++w.values}` });
@@ -159,7 +202,9 @@ export const STEPS = {
     s.ended = true;
     const time = ++w.t;
     append(w, { time, events: [] });
-    w.markers.find(m => m.id === s.id).closedAt = time;
+    // The marker may be gone already (swept once its end stood below the applied time), or never written (an unmarked request).
+    const open = w.markers.find(m => m.id === s.id && m.closedAt === null);
+    if (open !== undefined) open.closedAt = time;
   },
   ack(w, rnd) {
     const open = w.commits.filter(c => ackable(w, c));
@@ -169,6 +214,28 @@ export const STEPS = {
     for (const x of w.commits) if (x.split === c.split) x.acked = true;
   },
   noise(w) { append(w, { time: ++w.t, events: [] }); },
+  /**
+   * A follower run or a wake forgets what the feed holds of the space (`follow.ts`: a space with no form, an index nothing applies to; the stream's wakes). The
+   * feed keeps what it lost (`commit-feed.ts` `forget`). `forgetDrops`: the code before the round, which deleted the entry and, on an empty list, set nothing, so
+   * the next range started from the feed's first time again.
+   */
+  forget(w, rnd) {
+    const p = w.procs[Math.floor(rnd() * w.procs.length)];
+    if (!w.variant.forgetDrops) { p.feed.forget(SPACE); return; }
+    const s = p.feed.spaces.get(SPACE);
+    const last = s?.times[s.times.length - 1];
+    p.feed.spaces.delete(SPACE);
+    if (last !== undefined) p.feed.of(SPACE).knownFrom = last;
+  },
+  /** A process reads the markers (a run's read, taken early: only `markersFirst` uses it, and it is the order the code does not have). */
+  snapshotMarkers(w, rnd) {
+    const p = w.procs[Math.floor(rnd() * w.procs.length)];
+    p.markerSnap = w.markers.map(m => ({ ...m }));
+  },
+  /** The follower removes the markers no run needs any more: a marker ended at or below the index's applied time (`open-writes.ts`). `sweepEarly`: any ended one. */
+  sweep(w) {
+    w.markers = w.markers.filter(m => !(m.closedAt !== null && (w.variant.sweepEarly || m.closedAt <= w.index.A)));
+  },
   /** The follower's tick: an event of no record the stream delivers, and so certifies. */
   tick(w) { append(w, { time: ++w.t, events: [], tick: true }); },
   deliver(w, rnd) {
@@ -197,7 +264,10 @@ export const STEPS = {
     // A swapped-in index turns ready only by an apply that ends at or after the time its fill ended by (`readyAfterTs`, `follow.ts`).
     const needS = w.index.status === 'catching-up' && !w.variant.earlyApply ? w.index.readyAfter : 0n;
     let S = w.variant.cutInside ? (p.lastEvent > certifiedOf(p) ? p.lastEvent : certifiedOf(p)) : certifiedOf(p);
-    if (!w.variant.noMarkers) S = cleanBelow(w, S);
+    // The markers are read after `S` and live (`open-writes.ts`). `markersFirst`: read before it, at the last `snapshotMarkers`, so a write that began between the
+    // two is missed.
+    if (!w.variant.noMarkers) S = cleanBelow(w, S, w.variant.markersFirst && p.markerSnap !== undefined ? p.markerSnap : w.markers);
+    p.markerSnap = undefined;
     if (S <= A || S < needS) return;
     let keys = p.feed.changedBetween(SPACE, A, S);
     const replayed = keys === null;
@@ -216,16 +286,16 @@ export const STEPS = {
     p.pending = { A, S, buildId: w.index.buildId, chunks, next: 0 };
   },
   /** The next chunk of the prepared apply (one transaction). */
-  commit(w) {
-    const p = w.procs[w.lease];
+  commit(w, _rnd, holder) {
+    const p = holder ?? w.procs[w.lease];
     if (p === undefined || p.pending === null) return;
     const { A, S, buildId, chunks } = p.pending;
     const buildChanged = w.index.buildId !== buildId && !w.variant.noBuildCheck;
     const last = p.pending.next === chunks.length - 1;
-    // A moving chunk lands on a `catching-up` index only at or after its `readyAfter` (`store.ts` `applyTripleIndexBatch`). In the model this also holds an
-    // apply prepared under the build before a swap (it ends below the swapped-in build's `readyAfter`, or else re-reads every key the fill could have read
-    // in part), so the build check and this guard overlap: `noBuildCheck`, the code before F2, which had neither, drops both, or its fault is never seen.
-    const belowMark = last && w.index.status === 'catching-up' && S < w.index.readyAfter && !w.variant.earlyApply && !w.variant.noBuildCheck;
+    // A moving chunk lands on a `catching-up` index only at or after its `readyAfter` (`store.ts` `applyTripleIndexBatch`). The two guards each have a control
+    // of their own: `noBuildCheck` drops the build check alone, `noReadyAfterGuard` this one alone. An apply prepared under the build before a swap whose fill
+    // ended before the apply's end time (the `request` mix's `buildEnd`) is the history only the build check refuses.
+    const belowMark = last && w.index.status === 'catching-up' && S < w.index.readyAfter && !w.variant.earlyApply && !w.variant.noReadyAfterGuard;
     if (w.index.status === 'stale' || buildChanged || belowMark || w.index.A < A || w.index.A >= S) { p.pending = null; return; }
     for (const [k, v] of chunks[p.pending.next]) { if (v === null) w.index.rows.delete(k); else w.index.rows.set(k, v); }
     if (last) { w.index.A = S; w.index.status = 'ready'; } else {
@@ -261,8 +331,26 @@ export const STEPS = {
   restart(w, rnd) { restartProcess(w, w.procs[Math.floor(rnd() * w.procs.length)]); },
   handoff(w) {
     if (w.procs.length < 2) return;
-    w.procs[w.lease].pending = null;
+    // The run that lost the lease stops at its next batch (the lease is checked inside each batch, `follow.ts`); `stale` keeps what it had prepared, for the
+    // controls that drop the lease's cover.
+    const lost = w.procs[w.lease];
+    if (lost.pending !== null) w.stale = { p: lost, pending: lost.pending };
+    lost.pending = null;
     w.lease = 1 - w.lease;
+  },
+  /**
+   * A run that lost its lease lands its next chunk anyway. The real store refuses it (the lease is checked inside every batch), so this is a step of the
+   * controls only: `noBuildCheck` and `noReadyAfterGuard` each drop their check and the lease's cover of it, since without a run that lands after its lease
+   * went, neither check is reachable (each is the second guard behind the lease).
+   */
+  staleCommit(w) {
+    if (!(w.variant.noBuildCheck || w.variant.noReadyAfterGuard) || w.stale === undefined) return;
+    const { p, pending } = w.stale;
+    const saved = p.pending;
+    p.pending = pending;
+    STEPS.commit(w, null, p);
+    w.stale = p.pending === null ? undefined : { p, pending: p.pending };
+    p.pending = saved;
   },
   buildStart(w) { if (w.build === null) w.build = { start: w.t, rows: new Map(), read: new Set() }; },
   buildFill(w, rnd) {
@@ -272,11 +360,17 @@ export const STEPS = {
     w.build.read.add(k);
     if (v === null) w.build.rows.delete(k); else w.build.rows.set(k, v);
   },
+  /** The fill ended: every record read (`rebuild.ts`); the swap that follows stands at a later time, and its `readyAfter` is this one. */
+  buildEnd(w) {
+    if (w.build === null || w.build.fillEnd !== undefined) return;
+    for (const k of KEYS) if (!w.build.read.has(k)) STEPS.buildFill(w, () => KEYS.indexOf(k) / KEYS.length + 1e-9);
+    w.build.fillEnd = w.t;
+  },
   buildSwap(w) {
     if (w.build === null) return;
     for (const k of KEYS) if (!w.build.read.has(k)) STEPS.buildFill(w, () => KEYS.indexOf(k) / KEYS.length + 1e-9);
     // `catching-up` until the follower's first apply (`rebuild.ts`): the fill read each record at some time after the start.
-    w.index = { A: w.build.start, W: w.index.W, buildId: w.index.buildId + 1, status: w.variant.swapReady ? 'ready' : 'catching-up', rows: w.build.rows, readyAfter: w.t };
+    w.index = { A: w.build.start, W: w.index.W, buildId: w.index.buildId + 1, status: w.variant.swapReady ? 'ready' : 'catching-up', rows: w.build.rows, readyAfter: w.build.fillEnd ?? w.t };
     w.build = null;
     raise(w);
     append(w, { time: ++w.t, events: [] });
@@ -333,6 +427,11 @@ export const MIXES = {
   loss: { processes: 1, steps: { write: 5, ack: 4, noise: 2, deliver: 6, prepare: 4, commit: 4, read: 3, verdict: 3, restart: 1, loseHistory: 1, rebuild: 1 } },
   // Split writes, the follower's ticks and the journal part, with a handoff, a restart and a swap among them.
   split: { processes: 2, steps: { write: 3, splitStart: 2, splitPart: 5, splitEnd: 2, ack: 4, noise: 1, tick: 2, deliver: 7, prepare: 4, commit: 4, read: 3, verdict: 3, journal: 1, handoff: 1, restart: 1, buildStart: 1, buildFill: 2, buildSwap: 1 } },
+  // The write request of the S15 fix round 3: a request of several stages under one marker, a marker that cannot be written (the request is refused), a marker
+  // whose writer's clock is skewed, the feed's forget, the markers read live, the follower's sweep of them, and a fill that ended before its swap.
+  request: { processes: 2, config: { failMarkers: 0.25, skewed: 0.3, stages: true }, steps: {
+    write: 3, splitStart: 3, splitPart: 9, splitEnd: 2, ack: 4, noise: 1, tick: 2, deliver: 7, prepare: 4, commit: 4, read: 3, verdict: 3, forget: 2, snapshotMarkers: 5,
+    sweep: 4, handoff: 2, restart: 1, staleCommit: 3, buildStart: 2, buildFill: 2, buildEnd: 2, buildSwap: 2 } },
 };
 
 /** The random sequence of `seed` in `mix`: 20 to 60 step names. */
@@ -355,7 +454,7 @@ export function sequenceOf(seed, mix) {
  * verdicts must pass (`live`: the star path is never off for good). Answers the world.
  */
 export function play(sequence, variant = {}) {
-  const w = newWorld({ processes: MIXES[sequence.mix].processes, variant });
+  const w = newWorld({ processes: MIXES[sequence.mix].processes, variant, config: MIXES[sequence.mix].config ?? {}, aux: rng(sequence.seed * 13 + 5) });
   const rnd = rng(sequence.seed + 1);
   for (const name of sequence.steps) STEPS[name](w, rnd);
   // The tail.

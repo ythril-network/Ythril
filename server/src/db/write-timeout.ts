@@ -63,10 +63,17 @@ export const STORE_RETRY_SENTENCE = 'It did not complete as far as this server c
  * store's internals, because it is what a door answers.
  */
 export class StoreTimeout extends Error {
+  /**
+   * The write this answers may still land: the backstop answered the caller and the server operation could not be confirmed ended (`db/write-bound.ts`). A
+   * write request that failed with it keeps its open-write marker open, since a commit after the request's end would be seen in part
+   * (`rdf/triple-index/write-request.ts`).
+   */
+  readonly mayStillLand: boolean;
   /** `cause`: the driver's own error, when the server's deadline is what ended the write (`db/write-bound.ts`). */
-  constructor(what = 'the database operation', options?: { cause?: unknown }) {
-    super(`${what} could not be completed in time. ${STORE_RETRY_SENTENCE}`, options);
+  constructor(what = 'the database operation', options?: { cause?: unknown; mayStillLand?: boolean }) {
+    super(`${what} could not be completed in time. ${STORE_RETRY_SENTENCE}`, options?.cause === undefined ? undefined : { cause: options.cause });
     this.name = 'StoreTimeout';
+    this.mayStillLand = options?.mayStillLand === true;
   }
 }
 

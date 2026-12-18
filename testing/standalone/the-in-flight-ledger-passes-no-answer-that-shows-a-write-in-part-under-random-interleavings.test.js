@@ -37,7 +37,15 @@
  * finds no change (F1), the tick the stream certifies (F5) and the split write with its marker (F9), each with its negative control: the code of the round
  * before, which the checker must catch (`noBuildCheck`, `chunkReady`, `journalNow`, `emptyKeepsA`, `eventCertifies`, `noMarkers`).
  *
- * The 40 000-seed run of that round found `two` seed 25351: a run cut between its chunks by a lease handoff, and the next holder's apply, ending below the
+ * ## What the S15 fix round 3 added (the second review's F1 to F6)
+ *
+ * The `request` mix: a write request of several stages under one marker (`stageMarkers`, F1), a request that skips the marker (`unmarkedWrite`, F2), the feed's
+ * `forget` (`forgetDrops`, F3), a marker that cannot be written (`failOpenGoesOn`), a marker on a skewed clock (`wallClockExpiry`), the markers read live after
+ * `S` (`markersFirst`), the follower's sweep of ended markers (`sweepEarly`, F5), and a fill that ended before its swap: `noBuildCheck` now drops the build check
+ * alone and `noReadyAfterGuard` the `readyAfter` guard alone, each with a control of its own (F6's family). The checker is red on 0ae31e954 for `forget` (the
+ * real feed is the model's: its default sequences hold a `forget` step).
+ *
+ * The 40 000-seed run of the round before found `two` seed 25351: a run cut between its chunks by a lease handoff, and the next holder's apply, ending below the
  * cut chunk's commit, marked the index `ready` over it. A chunk but the last now marks its run's end time (`readyAfterTs`); `chunkForgets` is the code before.
  */
 import { describe, it } from 'node:test';
@@ -47,7 +55,8 @@ import { MIXES, STEPS, newWorld, play, sequenceOf } from './_ledger-model.mjs';
 /** How many sequences each mix plays: seeds 0 to SEEDS - 1 (a fixed list, so a run is the same everywhere). */
 const SEEDS = Number(process.env['FUZZ_SEEDS'] ?? 4000);
 /** The negative controls: each must be caught. */
-const CONTROLS = ['cutInside', 'formsNow', 'earlyReadTime', 'swapReady', 'earlyApply', 'noMarkers', 'noBuildCheck', 'chunkReady', 'chunkForgets', 'journalNow', 'emptyKeepsA', 'eventCertifies'];
+const CONTROLS = ['cutInside', 'formsNow', 'earlyReadTime', 'swapReady', 'earlyApply', 'noMarkers', 'noBuildCheck', 'noReadyAfterGuard', 'chunkReady', 'chunkForgets', 'journalNow', 'emptyKeepsA', 'eventCertifies',
+  'stageMarkers', 'unmarkedWrite', 'failOpenGoesOn', 'forgetDrops', 'wallClockExpiry', 'markersFirst', 'sweepEarly'];
 /** The controls whose fault is a barrier that never passes again, not an answer in part: the checker catches them by a tail whose verdict is refused. */
 const CAUGHT_BY_THE_TAIL = new Set(['emptyKeepsA']);
 /**
@@ -61,9 +70,89 @@ const caughtIn = (control, w) => (CAUGHT_BY_THE_TAIL.has(control) ? !w.live : w.
  * The least share of verdicts each mix passes, per mix: set below the shares 40 000 seeds measured (printed by case 5 as `share`), with a margin for the
  * fewer seeds of a default run.
  */
-const FLOORS = { one: 0.2, restart: 0.15, two: 0.15, swap: 0.15, loss: 0.12, split: 0.12 };
+const FLOORS = { one: 0.2, restart: 0.15, two: 0.15, swap: 0.15, loss: 0.12, split: 0.12, request: 0.1 };
 
 const run = (w, names, rnd = () => 0.5) => { for (const n of names) STEPS[n](w, rnd); return w; };
+
+/** A generator that answers `values` in turn, then 0.5. */
+const seq = (...values) => () => values.shift() ?? 0.5;
+/** The generator values of a one-record `write` of record `i` (no delete). */
+const writeOf = (i) => seq(0, (i + 0.1) / 5, 0.9);
+/** Every event of the oplog delivered to process `p`. */
+const deliverAll = (w, p) => { while (p.cursor < w.oplog.length) STEPS.deliver({ ...w, procs: [p] }, () => 0.99); };
+/** One event of the oplog delivered to process `p` (the generator 0 gives a budget of one). */
+const deliverOne = (w, p) => STEPS.deliver({ ...w, procs: [p] }, () => 0);
+
+/**
+ * The histories only a hand-written order shows, for the controls whose fault needs a long, specific interleaving that a random sequence of 20 to 60 steps
+ * meets in fewer than one of 40 000: each answers the world after it, and the same history under the code now must show no write in part (case 4 asserts both).
+ */
+const SCRIPTED = {
+  // The markers are read before `S`: a write that began between the two is missed (the same history as case 6, with a read of the markers first).
+  markersFirst: (variant) => {
+    const w = newWorld({ variant });
+    const p = w.procs[0];
+    STEPS.snapshotMarkers(w, () => 0);
+    STEPS.splitStart(w, seq(0, 0, 0.5, 0.9));
+    STEPS.splitPart(w);
+    STEPS.noise(w);
+    deliverAll(w, p);
+    STEPS.prepare(w);
+    STEPS.commit(w);
+    STEPS.read(w, () => 0);
+    STEPS.noise(w);
+    deliverAll(w, p);
+    STEPS.verdict(w, () => 0);
+    return w;
+  },
+  // An ended marker removed before the index passed its end: a process whose stream stands inside the write applies one part of it.
+  sweepEarly: (variant) => {
+    const w = newWorld({ processes: 2, variant });
+    const p1 = w.procs[1];
+    STEPS.splitStart(w, seq(0, 0, 0.5, 0.9));
+    STEPS.splitPart(w);
+    STEPS.read(w, () => 0.99);
+    STEPS.splitPart(w);
+    STEPS.splitEnd(w);
+    STEPS.sweep(w);
+    deliverOne(w, p1);
+    deliverOne(w, p1);
+    w.lease = 1;
+    STEPS.prepare(w);
+    STEPS.commit(w);
+    STEPS.verdict(w, () => 0.99);
+    return w;
+  },
+  // A run that lost its lease lands its last chunk below the time another holder's cut run marked (`readyAfter`): the index is ready over that run's first chunk.
+  noReadyAfterGuard: (variant) => {
+    const w = newWorld({ processes: 2, variant });
+    const [p0, p1] = w.procs;
+    STEPS.write(w, writeOf(0));
+    STEPS.read(w, () => 0.99);
+    STEPS.noise(w);
+    deliverAll(w, p0);
+    deliverAll(w, p1);
+    STEPS.prepare(w);
+    STEPS.handoff(w);
+    // The second holder's run has three records in two chunks, the first holding the record written twice at its later value and not the one written between.
+    for (const i of [1, 2, 1]) STEPS.write(w, writeOf(i));
+    STEPS.noise(w);
+    deliverAll(w, p1);
+    STEPS.prepare(w);
+    STEPS.commit(w);
+    STEPS.staleCommit(w);
+    STEPS.verdict(w, () => 0.99);
+    return w;
+  },
+};
+/**
+ * Controls the model cannot show, each with the reason, and what the case asserts instead: that the control is not caught. `noBuildCheck`: an apply prepared
+ * under one build that lands on the next writes forms read at its own time over the fill's rows, and the next apply re-reads every key changed after the new
+ * build's start (`index.A >= S` already refuses an apply that ends at or below it, and an older one repairs what it wrote): the check guards only the form of
+ * the statements (R3: one form per index), which the model does not have. The control is kept so the day the model gains a form the check carries its weight,
+ * the case says so (it is then caught, and the entry goes).
+ */
+const REDUNDANT_IN_THE_MODEL = new Set(['noBuildCheck']);
 
 describe('the change-stream follower passes no answer that shows a commit in part, under random interleavings', () => {
   it('(1) a write applied whole and read after its commit passes, the index whole', () => {
@@ -147,7 +236,13 @@ describe('the change-stream follower passes no answer that shows a commit in par
         if (seed < SEEDS) continue;
         if (caughtIn(control, play(sequenceOf(seed, mix), { [control]: true }))) { caught++; first ??= `${mix} seed ${seed} (found by)`; }
       }
+      const scripted = SCRIPTED[control];
+      if (scripted !== undefined) {
+        assert.deepEqual(scripted({}).violations, [], `the hand-written history of ${control} shows a write in part under the code now`);
+        if (caughtIn(control, scripted({ [control]: true }))) { caught++; first ??= 'the hand-written history'; }
+      }
       console.log(`# S15 checker: control ${control} caught in ${caught} of ${SEEDS * Object.keys(MIXES).length} sequences (first ${first})`);
+      if (REDUNDANT_IN_THE_MODEL.has(control)) { assert.equal(caught, 0, `${control} is caught: the model gained what makes it reachable, so drop it from REDUNDANT_IN_THE_MODEL`); return; }
       assert.ok(caught > 0, `the oracle caught ${control} in no sequence`);
     });
   }

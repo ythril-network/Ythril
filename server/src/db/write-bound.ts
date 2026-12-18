@@ -696,7 +696,7 @@ export function callBounded(
           log.error(`${head}; the server operation could not be confirmed gone (${peerText(ended.why ?? 'unknown')}${ended.killed > 0 ? `, killed ${ended.killed}` : ''}) within ${KILL_WAIT_MS} ms. `
             + 'The caller was answered a retryable timeout anyway, so the write may still be alive in the server and may land after the answer and after the seq hold was released.');
         }
-        reject(new StoreTimeout());
+        reject(new StoreTimeout(undefined, { mayStillLand: ended.outcome !== 'gone' }));
       });
     }, backstopMs);
     timer.unref();

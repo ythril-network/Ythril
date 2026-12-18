@@ -30,11 +30,11 @@
  * `write` should be the position-writing operation and nothing else: everything it awaits holds every position-paged reader of the space
  * below the block.
  *
- * A write of two or more rows outside a transaction also holds an open-write marker of the space for its span (`rdf/triple-index/open-writes.ts`, Q-961
- * S15): the triple index's follower never ends an apply inside the write, so an index answer shows it whole or not at all.
+ * A stamp also joins the write request's open-write marker of the space (`rdf/triple-index/write-request.ts`, Q-961 S15): the triple index's follower never
+ * ends an apply inside the request, so an index answer shows it whole or not at all.
  */
 import { createPositionStream, withPositionHeld, insideFloorOf, oldestPositionHoldSeconds, type PositionStream, type SettlesOwed } from '../util/position-clock.js';
-import { withOpenWrite } from '../rdf/triple-index/open-writes.js';
+import { inRequestOf } from '../rdf/triple-index/write-request.js';
 import { highestStored } from '../util/index-top.js';
 import { SEQ_CARRYING } from '../util/seq.js';
 import { col } from '../db/mongo.js';
@@ -141,7 +141,7 @@ export function withLandingStamp<R extends LandingRow, T>(
       ? { seq: row.version, pos, posAtSeq: row.version, writtenHere: true }
       : { pos, posAtSeq: row.version }) as PatchOf<R>;
   })), holder, { count: rows.length, atSeq: rows.map(r => r.version), ids: rows.map(r => r.id), previous: rows.map(r => r.previous), ...(opts.settleInto ? { settleInto: opts.settleInto } : {}) });
-  // A write of several rows outside a transaction commits once per row: the triple index sees it whole only if its follower knows the write is open
-  // (`rdf/triple-index/open-writes.ts`). A write inside a held transaction is one commit.
-  return rows.length >= 2 && !insideFloorOf(recordPositions, spaceId) ? withOpenWrite(spaceId, held) : held();
+  // The triple index sees a write whole only if its follower knows the REQUEST is open (`rdf/triple-index/write-request.ts`): this stamp joins the request's
+  // marker, or, with no request open, is one of its own when it commits several documents (S15 fix round 3: a marker per stamp left a request seen in part).
+  return inRequestOf(spaceId, rows.length, insideFloorOf(recordPositions, spaceId), held);
 }

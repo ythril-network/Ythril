@@ -124,12 +124,15 @@ export class CommitFeed {
     return [...this.spaces].filter(([, s]) => s.times.length > 0).map(([id]) => id);
   }
 
-  /** Drop what the feed holds of `spaceId` (a space deleted): a later event starts it again, whole from the feed's start only if nothing was lost. */
+  /** Drop what the feed holds of `spaceId` (a space deleted); it is whole after the last event dropped (or from where it was whole, when it held none). */
   forget(spaceId: string): void {
     const s = this.spaces.get(spaceId);
     if (s === undefined) return;
+    // The entry stays, and what it knows stays: a second `forget` on an empty list (the row wake, then the marker-end wake) must not start the space over from the
+    // feed's first time, which left `changedBetween` answering [] over events a first `forget` dropped (S15 fix round 3, review F3).
     const last = s.times[s.times.length - 1];
-    this.spaces.delete(spaceId);
-    if (last !== undefined) this.of(spaceId).knownFrom = last;
+    s.times = [];
+    s.keys = [];
+    if (last !== undefined && last > s.knownFrom) s.knownFrom = last;
   }
 }

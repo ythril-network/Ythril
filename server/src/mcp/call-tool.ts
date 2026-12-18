@@ -68,6 +68,7 @@ import { judgedOperationOfTool, isBatchWriteOperation } from '../contract/judged
 import type { UnknownFieldRow } from '../contract/unknown-field-rows.js';
 import { consumeHeavyToolCall } from '../rate-limit/heavy-tool.js';
 import { auditedToolCall, type ToolAuditFacts } from './tool-call-audit.js';
+import { withWriteRequest } from '../rdf/triple-index/write-request.js';
 import { toolCallsTotal, toolFailuresTotal } from '../metrics/registry.js';
 
 /** The status of a write held until a rebuild ends (`EdgeIdentityBuilding`), as the REST senders answer it. */
@@ -166,7 +167,13 @@ export interface ToolCallRequest {
  * Never throws: a handler's exception is classified into a result and a status here, because a door that
  * has to catch is a door that gets to decide what the failure meant.
  */
-export async function callTool(req: ToolCallRequest): Promise<ToolCallOutcome> {
+export function callTool(req: ToolCallRequest): Promise<ToolCallOutcome> {
+  // A tool call is a write request of the triple index (`rdf/triple-index/write-request.ts`): one marker for everything it writes. Called from a REST route it
+  // joins the route's request; from the MCP transport or in process it is its own.
+  return withWriteRequest(() => callToolInRequest(req));
+}
+
+async function callToolInRequest(req: ToolCallRequest): Promise<ToolCallOutcome> {
   // A peer-bound token is a sync credential: a tool in the one named set (`peerTokenToolRefusal`) is refused 403 before anything else about the
   // call is asked (arguments, visibility, reach, rung, a held space), and the audit row of the refusal names the space the call named.
   const peerRefusal = peerTokenToolRefusal(peerBoundToCall(req.caller), req.name);
