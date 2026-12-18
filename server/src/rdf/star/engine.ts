@@ -34,7 +34,7 @@
  * at exactly W, the snapshot patched by every apply up to W (`view.ts`), so the equal-counter rule above holds for the view. The overlay
  * takes every committed apply this process announces (`triple-index/applied.ts`), heard from before the first load starts; applies heard
  * before an overlay exists are kept (the last {@link STAR_RECENT_APPLIES}) and taken when it is made. With no view at W the existing
- * engine answers: the overlay closed (a gap in the counters, a subject or term the snapshot lacks, its bound), which starts a load as
+ * engine answers: the overlay closed (a gap in the counters, a term neither the snapshot nor the overlay's tail holds, its bound; since S13b2 new subjects and terms are served), which starts a load as
  * above; or W past its head (the commit landed and its event has not), which starts nothing until it lasts {@link STAR_OVERLAY_AHEAD_MS}.
  *
  * ## The modes (`sparql.starPath`, row 4)
@@ -72,7 +72,7 @@ import type { StarSnapshot, StarView } from './snapshot.js';
 
 /** The snapshots this process holds, under the configured memory limits. */
 const snapshots = new SnapshotCache();
-/** The write overlay of each held snapshot (S13b1), made on the first query that finds the index past the snapshot's counter. */
+/** The write overlay of each held snapshot (S13b1), made at the first apply after it (S13b2) or the first query that finds the index past its counter. */
 const overlays = new Map<string, StarOverlay>();
 /** The last applies of each space, so an overlay made after its snapshot loaded takes the ones that landed meanwhile. */
 const recent = new Map<string, { events: TripleIndexApplied[]; quads: number }>();
@@ -93,12 +93,17 @@ function listen(): void {
   if (listening) return;
   listening = true;
   onTripleIndexApplied((event) => {
-    overlays.get(event.spaceId)?.ingest(event);
     const kept = recent.get(event.spaceId) ?? { events: [], quads: 0 };
     kept.events.push(event);
     kept.quads += event.quads.length;
     while (kept.events.length > STAR_RECENT_APPLIES || (kept.quads > STAR_RECENT_QUADS && kept.events.length > 1)) kept.quads -= kept.events.shift()!.quads.length;
     recent.set(event.spaceId, kept);
+    // S13b2: the overlay of a held snapshot is made at its first apply, not at the first read after it: more applies than `recent` keeps
+    // may land before that read (a burst of writes), and the overlay would open on a gap.
+    const snapshot = snapshots.get(event.spaceId);
+    const held = overlays.get(event.spaceId);
+    if (snapshot !== undefined && held?.base !== snapshot) overlayOf(event.spaceId, snapshot);
+    else held?.ingest(event);
   });
 }
 

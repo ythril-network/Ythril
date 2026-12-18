@@ -27,6 +27,10 @@
  * phase). A counter no event named, then a gap, a new subject and a new term fails on 9277ad55b at `a counter no event named starts no
  * load: the event may yet come` (the snapshot behind the counter starts a load at once).
  *
+ * S13b2, new subjects and terms (rule 2 since then: a snapshot behind the counter never answers alone; a door's new entity is answered from
+ * the snapshot and its overlay): rule 2 fails on 25e570e03 at `the star path answers from the snapshot and its overlay` (no `star` phase);
+ * the narrowed gap case at `a subject the snapshot lacks: the star path answers from the snapshot and its overlay`.
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-path-answers-only-from-a-snapshot-at-the-index-write-counter-db.test.js
  */
@@ -97,14 +101,18 @@ describe('the star path answers only from a snapshot at the index write counter'
     assert.equal(all.body.results.bindings.length, TIMES, 'every entity written is in the star path\'s answer');
   });
 
-  it('a snapshot behind the write counter is not used: the existing engine answers, and the snapshot is brought current', async () => {
-    const { heldStarSnapshot } = await starEngine();
+  it('a snapshot behind the write counter never answers alone: a new entity written through the door is answered from the snapshot and its overlay at the counter, and the snapshot is brought current', async () => {
+    const { heldStarSnapshot, starOverlayAnswers } = await starEngine();
     const held = await untilSnapshotCurrent(sp.d, S, ask);
     await write('entities', { name: 'behind one', type: 'thing' });
     assert.ok(await writesOf(sp.d, S) > held.seq, 'the write raised the counter past the snapshot\'s');
+    const before = starOverlayAnswers();
     const r = await answered(sp.d, sp.readKey, S, labelled('behind one'));
-    assert.equal(answeredByStar(r), false, `a snapshot behind the counter answered: ${r.headers['server-timing']}`);
-    assert.equal(rowsOf(r).length, 1, 'the existing engine\'s answer holds the write');
+    // S13b2: the door's write brings a new subject and new terms, which the overlay serves.
+    assert.ok(answeredByStar(r), `the star path answers from the snapshot and its overlay: ${r.headers['server-timing']}`);
+    assert.equal(starOverlayAnswers() - before, 1, 'answered from the overlay (starOverlayAnswers), never the snapshot alone');
+    assert.equal(heldStarSnapshot(S) === held, true, 'the snapshot loaded before the write is still held');
+    assert.equal(rowsOf(r).length, 1, 'the answer holds the write');
     const now = await untilSnapshotCurrent(sp.d, S, ask);
     assert.equal(now.seq, await writesOf(sp.d, S), 'the snapshot was brought to the counter');
     assert.equal(heldStarSnapshot(S), now);
@@ -156,7 +164,7 @@ describe('the star path answers only from a snapshot at the index write counter'
     }
   });
 
-  it('S13b1: a counter no event named starts nothing; a gap, a subject or a term the snapshot lacks close the overlay: the read falls back and one load starts', async () => {
+  it('S13b1, narrowed by S13b2: a counter no event named starts nothing; a gap closes the overlay (the read falls back, one load starts); a subject or a term the snapshot lacks is answered from the overlay', async () => {
     const { heldStarSnapshot, starSnapshotLoading } = await starEngine();
     const text = `SELECT ?p ?v WHERE { ?p <${sp.iri.num1}> ?v }`;
     const num1 = `I${sp.iri.num1}`;
@@ -186,20 +194,37 @@ describe('the star path answers only from a snapshot at the index write counter'
     }
     base = await untilSnapshotCurrent(sp.d, S, ask);
 
-    // A write whose statement names a subject the snapshot lacks: a term it holds only as a predicate.
+    assert.equal(heldStarSnapshot(S) === base, true, 'the load after the gap is the snapshot held');
+
+    // S13b2: a write whose statement names a subject the snapshot lacks (a term it holds only as a predicate), and one that adds a term,
+    // are answered from the snapshot and its overlay: no fallback, no load.
+    const { starOverlayAnswers } = await starEngine();
     const typeLabel = (await recordStatements(sp.d, S, 'entity', 'ptype-0')).find(st => st[1] === `I${RDFS_LABEL}`);
     assert.ok(typeLabel, 'the product type states a label');
     await touch();
-    const behind = await answered(sp.d, sp.readKey, S, text);
-    assert.ok(answeredByStar(behind), `before it, a write over terms the snapshot holds is answered from its overlay: ${behind.headers['server-timing']}`);
+    const served = async (what, query) => {
+      const before = starOverlayAnswers();
+      const r = await answered(sp.d, sp.readKey, S, query);
+      assert.ok(answeredByStar(r), `${what}: the star path answers from the snapshot and its overlay: ${r.headers['server-timing']}`);
+      assert.equal(starOverlayAnswers() - before, 1, `${what}: answered from the overlay (starOverlayAnswers)`);
+      assert.equal(starSnapshotLoading(S) === undefined, true, `${what}: no load starts`);
+      assert.equal(heldStarSnapshot(S) === base, true, `${what}: the snapshot loaded before it is still held`);
+      setStarPath(sp.d, 'off');
+      try {
+        const theirs = await answered(sp.d, sp.readKey, S, query);
+        assert.deepEqual(rowsOf(r).map(String).sort(), rowsOf(theirs).map(String).sort(), `${what}: the rows the engine answers`);
+      } finally { setStarPath(sp.d, 'on'); }
+      return r;
+    };
+    await served('a write over terms the snapshot holds', text);
     await applyRecords(sp.d, S, [{ kind: 'entity', id: 'q961-s13b1-subject', statements: [[`I${sp.iri.knows}`, `I${RDFS_LABEL}`, typeLabel[2]]] }]);
-    assert.ok(await fallsBack('a subject the snapshot lacks'), 'a subject the snapshot lacks starts a load');
-    base = await untilSnapshotCurrent(sp.d, S, ask);
-    assert.equal(heldStarSnapshot(S) === base, true, 'the load after it is the snapshot held');
+    const subject = await served('a subject the snapshot lacks', `SELECT ?s WHERE { ?s <${RDFS_LABEL}> ${typeLabel[2].startsWith('L') ? JSON.stringify(JSON.parse(typeLabel[2].slice(1))[0]) : `<${typeLabel[2].slice(1)}>`} }`);
+    assert.ok(rowsOf(subject).some(r => r[0] === `uri:${sp.iri.knows}`), 'the new subject is in the answer');
 
-    // A write that adds a term.
-    await applyRecords(sp.d, S, [{ kind: 'entity', id: 'q961-s13b1-term', statements: [[`I${sp.at('prod-22')}`, `I${RDFS_LABEL}`, `L${JSON.stringify(['q961 s13b1 a new term', '', ''])}`]] }]);
-    assert.ok(await fallsBack('a term the snapshot lacks'), 'a term the snapshot lacks starts a load');
+    const added = 'q961 s13b1 a new term';
+    await applyRecords(sp.d, S, [{ kind: 'entity', id: 'q961-s13b1-term', statements: [[`I${sp.at('prod-22')}`, `I${RDFS_LABEL}`, `L${JSON.stringify([added, '', ''])}`]] }]);
+    const term = await served('a term the snapshot lacks', labelled(added));
+    assert.deepEqual(rowsOf(term), [[`uri:${sp.at('prod-22')}`]], 'the new term is in the answer');
     await untilSnapshotCurrent(sp.d, S, ask);
   });
 

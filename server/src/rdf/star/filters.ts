@@ -29,7 +29,7 @@
 import type * as RDF from '@rdfjs/types';
 import { DataFactory } from 'n3';
 import type { PlanFilter, FilterPushed } from './plan.js';
-import type { StarSnapshot, ColumnLiteral } from './snapshot.js';
+import type { StarView, ColumnLiteral } from './snapshot.js';
 import { literalValueOf, INTEGER_DATATYPES, type LiteralValue } from './literal-values.js';
 import { unstable, type StarExpressions, type ExpressionRow } from './expressions.js';
 import { TERM_IRI, TERM_LITERAL } from './dictionary.js';
@@ -40,7 +40,8 @@ export type Row = number[];
 
 /** What compiling a filter reads of the query: the snapshot, Comunica's evaluators, and the plan's slots and constants. */
 export interface FilterScope {
-  snapshot: StarSnapshot;
+  /** The snapshot at the answer's counter (a view, S13b2: its dictionary and literal table hold the terms the writes after its base added). */
+  snapshot: StarView;
   expressions: StarExpressions;
   /** The slot of a variable of the plan. */
   slotOf(name: string): number;
@@ -136,14 +137,14 @@ type NumFn = (row: Row) => number;
 type BoolFn = (row: Row) => number;
 
 /** Whether term `id` is a number the evaluator computes with itself: an integer in the safe range or a finite decimal. */
-function isNativeNumber(snapshot: StarSnapshot, id: number): boolean {
+function isNativeNumber(snapshot: StarView, id: number): boolean {
   const datatype = snapshot.columnDatatypeOf(id);
   const v = snapshot.numericValueOf(id);
   return datatype !== null && (isXsdInteger(datatype) ? Number.isSafeInteger(v) : datatype === `${XSD}decimal` && Number.isFinite(v));
 }
 
 /** The number an expression over integers and decimals stands for in a row (the slots it reads are added to `used`), or `null` for any other expression. */
-function numberOf(snapshot: StarSnapshot, slotOf: (name: string) => number, x: unknown, used: Set<number>): NumFn | null {
+function numberOf(snapshot: StarView, slotOf: (name: string) => number, x: unknown, used: Set<number>): NumFn | null {
   const num = (y: unknown): NumFn | null => numberOf(snapshot, slotOf, y, used);
   const t = termOfExpr(x);
   if (t !== null) {
@@ -203,7 +204,7 @@ export const MAX_RANGED_ROWS = 64;
  * A row whose number is an error (a division by zero) has a `null` range: no candidate passes under it. The ranges are one per row, in
  * the rows' order.
  */
-function comparisonRanges(snapshot: StarSnapshot, slotOf: (name: string) => number, e: unknown, anchored: ReadonlySet<number>,
+function comparisonRanges(snapshot: StarView, slotOf: (name: string) => number, e: unknown, anchored: ReadonlySet<number>,
   rows: readonly Row[]): { variable: string; ranges: Array<[number, number] | null> } | null {
   if (!isExpr(e) || e['subType'] !== 'operator' || typeof e['operator'] !== 'string' || rows.length > MAX_RANGED_ROWS) return null;
   const args = argsOf(e);
@@ -241,7 +242,7 @@ function comparisonRanges(snapshot: StarSnapshot, slotOf: (name: string) => numb
  * range, not two wide ones), the equal ranges of rows that differ only in another variable counted once. A variable of no such
  * comparison is absent; one whose every row is an error has no range, so no candidate.
  */
-export function anchoredRanges(snapshot: StarSnapshot, slotOf: (name: string) => number, filters: readonly unknown[], anchored: ReadonlySet<number>,
+export function anchoredRanges(snapshot: StarView, slotOf: (name: string) => number, filters: readonly unknown[], anchored: ReadonlySet<number>,
   rows: readonly Row[]): Map<string, Array<[number, number]>> {
   const perRow = new Map<string, Array<[number, number] | null>>();
   for (const e of filters) {
@@ -267,7 +268,7 @@ export function anchoredRanges(snapshot: StarSnapshot, slotOf: (name: string) =>
  * rules (17.2, 17.3): `null` for any other expression. Its `ready` says whether a row's bound variables are such numbers; a row that is
  * not goes to Comunica.
  */
-function numericFilter(snapshot: StarSnapshot, slotOf: (name: string) => number, e: unknown): { ready: (row: Row) => boolean; truth: BoolFn } | null {
+function numericFilter(snapshot: StarView, slotOf: (name: string) => number, e: unknown): { ready: (row: Row) => boolean; truth: BoolFn } | null {
   const used = new Set<number>();
   const num = (x: unknown): NumFn | null => numberOf(snapshot, slotOf, x, used);
   const truth = (x: unknown): BoolFn | null => {
@@ -324,7 +325,7 @@ const EMPTY_STRING = DataFactory.literal('');
 const TAGGED = new Map<string, RDF.Literal>();
 
 /** A term with the kind, language and datatype of term `id`, built from the dictionary's codes; `null` when only its decode will do. */
-function shapeOf(snapshot: StarSnapshot, id: number): RDF.Term | null {
+function shapeOf(snapshot: StarView, id: number): RDF.Term | null {
   const dictionary = snapshot.dictionary;
   const kind = dictionary.kindOf(id);
   if (kind === TERM_IRI) return SHAPE_IRI;
@@ -341,7 +342,7 @@ function shapeOf(snapshot: StarSnapshot, id: number): RDF.Term | null {
 }
 
 /** The term a filter reads for `id` without a decode, or `null` when it needs the decoded term. */
-function standIn(snapshot: StarSnapshot, need: Need, id: number): RDF.Term | null {
+function standIn(snapshot: StarView, need: Need, id: number): RDF.Term | null {
   switch (need) {
     case 'presence': return STAND_IN;
     case 'shape': return shapeOf(snapshot, id);
@@ -351,7 +352,7 @@ function standIn(snapshot: StarSnapshot, need: Need, id: number): RDF.Term | nul
 }
 
 /** Whether {@link standIn} answers without building a term (the check `passing` makes for every row before its decode). */
-export function standsIn(snapshot: StarSnapshot, need: Need, id: number): boolean {
+export function standsIn(snapshot: StarView, need: Need, id: number): boolean {
   switch (need) {
     case 'presence': return true;
     case 'shape': {
@@ -407,8 +408,12 @@ function numericTest(op: FilterPushed['op'], bound: number): (v: number) => bool
   }
 }
 
-/** The compiled filters of each snapshot, by their text and the slots of their variables (the plan shape they were compiled for). */
-const compiledFilters = new WeakMap<StarSnapshot, LruMap<string, CFilter>>();
+/**
+ * The compiled filters of each snapshot or view, by their text and the slots of their variables (the plan shape they were compiled for).
+ * Kept per view, never per base (S13b2): a compiled test reads the literals of the view it was compiled against, and a view's tail holds
+ * literals its base lacks.
+ */
+const compiledFilters = new WeakMap<StarView, LruMap<string, CFilter>>();
 
 /** The compiled filter `f` for this plan's slots: kept per snapshot, unless it reads the clock or draws a random value. */
 export async function filterOf(scope: FilterScope, f: PlanFilter): Promise<CFilter> {

@@ -12,8 +12,11 @@
  * - **Every counter, in order.** An event is taken only when its counter is the head's next; one at or below the head is already held (the
  *   load may have read its commit). Any other counter is a gap: a write this process did not announce, so the overlay closes and serves
  *   nothing until the next load. A status write announces its counter with no rows, which is what it changed of the statements.
- * - **Only what the snapshot names (this slice).** An event that inserts a term, or names a subject or term the snapshot does not hold,
- *   closes the overlay: a new subject or term is never guessed (S13b2 serves them).
+ * - **New terms and subjects (S13b2).** The term rows an event inserted go to the dictionary tail (`view-dictionary.ts`), which refuses
+ *   a row that is not past every id held. A subject the snapshot does not number gets the next number past the base's and the new ones
+ *   before it (outside the base's characteristic-set order: only its bitmaps compress less until the next load). An event that names a
+ *   term neither the snapshot nor the tail holds closes the overlay: a term is never guessed. The tail and the new subjects only grow;
+ *   closing replaces them, so a view taken before stays whole.
  * - **Decided once, at ingest.** Each touched row's layer at its counter comes from its counts by `statementLayer`, its layer in the base
  *   from the snapshot (`layerOf`); the view adds and removes from those two alone.
  * - **Pinned and immutable.** The view at W holds the changes of counters up to W, built into its own structures when taken; later events
@@ -24,15 +27,20 @@
  */
 import type { TripleIndexApplied } from '../triple-index/applied.js';
 import { statementLayer, LAYER } from './layer.js';
+import { inspect } from 'node:util';
 import { TERM_NONE } from './dictionary.js';
 import type { StarSnapshot, StarView } from './snapshot.js';
 import { OverlayView, type ChangedStatement } from './view.js';
+import { DictionaryTail, NewSubjects } from './view-dictionary.js';
 
 /** The changed statements an overlay holds at most; past it, it closes. */
 export const OVERLAY_MAX_STATEMENTS = 65_536;
 
-/** Why an overlay serves nothing: a gap in the counters, a subject or term the snapshot lacks, its bound, a snapshot with no counter, or a counter no event named for too long. */
-export type OverlayClosed = 'gap' | 'subject' | 'term' | 'full' | 'no-counter' | 'silent';
+/**
+ * Why an overlay serves nothing: a gap in the counters, a term neither the snapshot nor the tail holds (or an inserted row out of order),
+ * its bound, a snapshot with no counter, or a counter no event named for too long.
+ */
+export type OverlayClosed = 'gap' | 'term' | 'full' | 'no-counter' | 'silent';
 
 /** Why there is no view at a counter: the overlay is closed, the counter is past its head, or before its snapshot. */
 export type NoView = 'closed' | 'ahead' | 'older';
@@ -46,10 +54,19 @@ export class StarOverlay {
   private why: OverlayClosed | null = null;
   private last: { writes: number; view: StarView } | null = null;
   private aheadSince: number | null = null;
+  private tail: DictionaryTail;
+  private subjects: NewSubjects;
 
   constructor(readonly base: StarSnapshot) {
     this.headAt = base.seq ?? -1;
     if (base.seq === null) this.why = 'no-counter';
+    this.tail = new DictionaryTail(base.dictionary);
+    this.subjects = new NewSubjects(base.subjectCount);
+  }
+
+  [inspect.custom](): string {
+    return `StarOverlay(${this.base.spaceId} from ${String(this.base.seq)} to ${this.headAt}, ${this.changes.length} changes, ${this.tail.length} terms, `
+      + `${this.subjects.length} subjects${this.why === null ? '' : `, closed: ${this.why}`})`;
   }
 
   /** The last counter taken. */
@@ -63,21 +80,28 @@ export class StarOverlay {
     this.why ??= why;
     this.changes.length = 0;
     this.last = null;
+    // Replaced, never truncated: a view taken before reads the old ones.
+    this.tail = new DictionaryTail(this.base.dictionary);
+    this.subjects = new NewSubjects(this.base.subjectCount);
   }
 
   /** Take one committed apply of the snapshot's space (the module docblock gives what closes the overlay instead). */
   ingest(event: TripleIndexApplied): void {
     if (this.why !== null || event.spaceId !== this.base.spaceId || event.writes <= this.headAt) return;
     if (event.writes !== this.headAt + 1) { this.close('gap'); return; }
-    if (event.terms.length > 0) { this.close('term'); return; }
-    const dictionary = this.base.dictionary;
+    if (!this.tail.add(event.terms, event.writes)) { this.close('term'); return; }
+    const held = this.tail.at(event.writes);
+    const baseTerms = this.base.dictionary.size;
+    const baseSubjects = this.base.subjectCount;
     const taken: Change[] = [];
     for (const q of event.quads) {
-      if (dictionary.kindOf(q.s) === TERM_NONE || dictionary.kindOf(q.p) === TERM_NONE || dictionary.kindOf(q.o) === TERM_NONE) { this.close('term'); return; }
-      const sid = this.base.sidOf(q.s);
-      if (sid < 0) { this.close('subject'); return; }
+      if (held.kindOf(q.s) === TERM_NONE || held.kindOf(q.p) === TERM_NONE || held.kindOf(q.o) === TERM_NONE) { this.close('term'); return; }
+      let sid = this.base.sidOf(q.s);
+      if (sid < 0) sid = this.subjects.numbered(q.s, event.writes);
       const now = q.deleted ? LAYER.NONE : statementLayer(q.nK, q.nF);
-      taken.push({ writes: event.writes, sid, p: q.p, o: q.o, was: this.base.layerOf(sid, q.p, q.o), now });
+      // A new subject or a term past the base's is in no base statement.
+      const was = sid >= baseSubjects || q.p >= baseTerms || q.o >= baseTerms ? LAYER.NONE : this.base.layerOf(sid, q.p, q.o);
+      taken.push({ writes: event.writes, sid, p: q.p, o: q.o, was, now });
     }
     if (this.changes.length + taken.length > OVERLAY_MAX_STATEMENTS) { this.close('full'); return; }
     for (const c of taken) this.changes.push(c);
@@ -94,7 +118,9 @@ export class StarOverlay {
     let a = 0;
     let b = this.changes.length;
     while (a < b) { const m = (a + b) >>> 1; if (this.changes[m]!.writes <= writes) a = m + 1; else b = m; }
-    const view = a === 0 ? this.base : new OverlayView(this.base, writes, latestOf(this.changes, a));
+    const terms = this.tail.cut(writes);
+    const view = a === 0 && terms === 0 ? this.base
+      : new OverlayView(this.base, writes, latestOf(this.changes, a), { dictionary: terms === 0 ? this.base.dictionary : this.tail.at(writes), subjects: this.subjects.at(writes) });
     this.last = { writes, view };
     return view;
   }

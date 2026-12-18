@@ -386,7 +386,7 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
   }
   // A filter comparing a star pattern's value with a number of the anchored values is a range on that value's column once they are known.
   const anchoredSlots = new Set<number>([...anchoredValues.keys()].map(name => slotOf(ctx, name)));
-  const ranged = anchoredRanges(ctx.view.base, name => slotOf(ctx, name), b.filters.map(f => f.expression), anchoredSlots, anchorRows);
+  const ranged = anchoredRanges(ctx.view, name => slotOf(ctx, name), b.filters.map(f => f.expression), anchoredSlots, anchorRows);
   for (const [variable, ranges] of ranged) {
     const pat = stars.find(x => x.object.kind === 'var' && x.object.name === variable);
     if (pat === undefined) continue;
@@ -530,7 +530,7 @@ async function passing(ctx: Context, rows: Array<[Row, CFilter[][]]>, dictionary
         if (f.settled?.(row)) continue;
         for (const v of f.vars) {
           const id = row[v.slot]!;
-          if (id >= 0 && !standsIn(ctx.view.base, v.need, id)) need.add(id);
+          if (id >= 0 && !standsIn(ctx.view, v.need, id)) need.add(id);
         }
       }
     }
@@ -609,8 +609,8 @@ function constantKeys(plan: StarPlan): string[] {
 }
 
 /**
- * Answer `plan` from `view` for one reader (the module docblock gives the steps). The filters read terms of the view's snapshot
- * (`filters.ts` takes a snapshot): this slice's views hold no term the snapshot lacks (`overlay.ts`), so its literal table is theirs.
+ * Answer `plan` from `view` for one reader (the module docblock gives the steps). Every read goes through the view, the filters' too
+ * (S13b2): its subjects, dictionary and literal table hold what the writes after its snapshot added, which the snapshot's lack.
  */
 export async function evaluateStar(plan: StarPlan, view: StarView, opts: EvaluateOptions): Promise<StarAnswer> {
   const bounds = new Bounds(opts.cap, opts.deadline, opts.now ?? Date.now);
@@ -621,7 +621,7 @@ export async function evaluateStar(plan: StarPlan, view: StarView, opts: Evaluat
   const constants = await dictionary.idsOf(constantKeys(plan));
   const slots = slotsOf(plan);
   const expressions = await starExpressions();
-  const scope: FilterScope = { snapshot: view.base, expressions, slotOf: name => slots.get(name)!, idOf: key => constants.get(key) ?? UNBOUND };
+  const scope: FilterScope = { snapshot: view, expressions, slotOf: name => slots.get(name)!, idOf: key => constants.get(key) ?? UNBOUND };
   const ctx: Context = { plan, view, read: view.read(opts.files), ids: constants, slots, expressions, scope, bounds, stats };
   bounds.check();
   const branches = await Promise.all(plan.branches.map(b => compileBranch(ctx, b)));

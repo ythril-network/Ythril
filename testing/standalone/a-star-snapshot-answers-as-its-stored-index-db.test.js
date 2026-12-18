@@ -30,6 +30,13 @@
  * answers as a fresh load; a gap, a subject and a term the snapshot lacks close the overlay until the next load. On 9277ad55b each fails at
  * `rdf/star/overlay.js holds the write overlay (StarOverlay)`.
  *
+ * S13b2 (new subjects and terms): the gap case narrowed (a new subject or term keeps the overlay open, the subject numbered past the
+ * base's, the term in the view's dictionary) fails on 25e570e03 at `a subject the snapshot lacks keeps the overlay open: closed`; seeded
+ * writes of 1 to 50 new records each (new subjects, classes, numbers, times, tags and xsd:string twins of base labels, file records among
+ * them), after which the view answers every read, names, twins and values as a fresh load and counts the new subjects, fail at `the
+ * overlay has a view at 35: closed`; a snapshot, a view, their dictionaries and the overlay printed by `util.inspect` as one line under
+ * 500 characters fails at `the snapshot prints as one line under 500 characters (15744)`.
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/a-star-snapshot-answers-as-its-stored-index-db.test.js
  */
@@ -460,12 +467,12 @@ describe('a star snapshot answers as its stored index', { skip }, () => {
     sameAnswer(ours, await evaluated(fresh, text), 'rank after a write', { key: 1, offset: 0, limit: 4 }, await evaluated(fresh, unsliced(text)));
   });
 
-  it('S13b1: a gap, a subject the snapshot lacks and a term it lacks close the overlay until the next load', async () => {
+  it('S13b1, narrowed by S13b2: a gap closes the overlay until the next load; a subject or a term the snapshot lacks keeps it open', async () => {
     const { applyRecords, recordStatements } = await import('./_star-path.mjs');
     const e5 = await recordStatements(d, S, 'entity', 'e5');
     const same = () => applyRecords(d, S, [{ kind: 'entity', id: 'e5', statements: e5 }]);
 
-    let { overlay } = await freshOverlay();
+    let { overlay, base } = await freshOverlay();
     const writes = await same();
     viewOf(overlay, writes);
     await d.col(`${S}_rdf_state`).updateOne({ _id: 'state' }, { $inc: { writes: 1 } });
@@ -474,17 +481,102 @@ describe('a star snapshot answers as its stored index', { skip }, () => {
     assert.equal(overlay.viewAt(gap), 'closed', 'an event whose counter is not the next: the overlay closes');
     assert.equal(overlay.viewAt(writes), 'closed', 'and serves no counter after it');
 
-    ({ overlay } = await freshOverlay());
-    // A statement whose subject is a term the snapshot holds only as a predicate.
+    ({ overlay, base } = await freshOverlay());
+    // A statement whose subject is a term the snapshot holds only as a predicate: a new subject, numbered past the base's.
     const p = e5[0][1];
+    const { idOf } = await (await import('./_star-path.mjs')).termKeys(d, S);
     await applyRecords(d, S, [{ kind: 'entity', id: 'q961-s13b1-subject', statements: [[p, e5[0][1], e5[0][2]]] }]);
-    assert.equal(overlay.viewAt(await writesNow()), 'closed', 'a subject the snapshot lacks closes the overlay');
-    assert.equal(overlay.viewAt(await same()), 'closed', 'and a later write over held terms does not open it');
+    const atSubject = overlay.viewAt(await writesNow());
+    assert.equal(typeof atSubject, 'object', `a subject the snapshot lacks keeps the overlay open: ${String(atSubject)}`);
+    assert.equal(atSubject.sidOf(idOf.get(p)), base.subjectCount, 'the new subject has the next number past the base\'s');
+    assert.equal(atSubject.subjectCount, base.subjectCount + 1, 'the view counts it');
+    assert.equal(typeof overlay.viewAt(await same()), 'object', 'and a later write over held terms is served');
 
-    ({ overlay } = await freshOverlay());
-    await applyRecords(d, S, [{ kind: 'entity', id: 'q961-s13b1-term', statements: [[e5[0][0], e5[0][1], `L${JSON.stringify(['q961 s13b1 new', '', ''])}`]] }]);
-    assert.equal(overlay.viewAt(await writesNow()), 'closed', 'a term the snapshot lacks closes the overlay');
-    assert.equal(overlay.viewAt(await same()), 'closed', 'and a later write over held terms does not open it');
+    ({ overlay, base } = await freshOverlay());
+    const fresh = `L${JSON.stringify(['q961 s13b1 new', '', ''])}`;
+    await applyRecords(d, S, [{ kind: 'entity', id: 'q961-s13b1-term', statements: [[e5[0][0], e5[0][1], fresh]] }]);
+    const atTerm = overlay.viewAt(await writesNow());
+    assert.equal(typeof atTerm, 'object', `a term the snapshot lacks keeps the overlay open: ${String(atTerm)}`);
+    const id = (await (await import('./_star-path.mjs')).termKeys(d, S)).idOf.get(fresh);
+    assert.equal(base.dictionary.kindOf(id), 0, 'the base does not hold the new term');
+    assert.deepEqual((await atTerm.dictionary.idsOf([fresh])).get(fresh), id, 'the view\'s dictionary holds the new term');
+    assert.equal(typeof overlay.viewAt(await same()), 'object', 'and a later write over held terms is served');
+    fed = null;
+  });
+
+  it('S13b2: after each of a seeded sequence of writes that add 1 to 50 records, the view answers every read as a fresh load at that counter', async () => {
+    const { applyRecords, termKeys } = await import('./_star-path.mjs');
+    const rand = seeded(13_962);
+    const pick = (xs) => xs[Math.floor(rand() * xs.length)];
+    const earlier = await d.col(`${S}_rdf_quads`).find({}).toArray();
+    const { base, overlay } = await freshOverlay();
+    const baseSubjects = new Set((await d.col(`${S}_rdf_quads`).find({}).toArray()).map(r => r.s));
+    const { keyOf } = await termKeys(d, S);
+    const baseRows = await d.col(`${S}_rdf_quads`).find({}).toArray();
+    const predicateOf = (suffix) => keyOf.get(baseRows.find(r => keyOf.get(r.p).endsWith(suffix)).p);
+    const [weight, created, label, type] = [predicateOf('weight'), predicateOf('/created'), predicateOf('#label'), predicateOf('rdf-syntax-ns#type')];
+    // A plain string the base holds (a label), whose xsd:string twin a write may add; a subject IRI the base holds, to address new ones by.
+    const plainLabels = baseRows.filter(r => keyOf.get(r.p) === label).map(r => keyOf.get(r.o)).filter(k => JSON.parse(k.slice(1))[1] === '');
+    const subjectBase = keyOf.get(baseRows.find(r => keyOf.get(r.s).endsWith('/e0')).s).replace(/\/e0$/, '');
+    const XSD_DECIMAL = `${XSD}decimal`;
+    const ranges = {
+      numeric: Array.from({ length: 12 }, () => { const lo = -2 + rand() * 16; return [lo, lo + rand() * 8]; }),
+      temporal: Array.from({ length: 12 }, () => { const lo = Date.parse('2026-01-30T00:00:00Z') + rand() * 30 * 86_400_000; return [lo, lo + rand() * 6 * 86_400_000]; }),
+    };
+    let made = 0;
+    /** One new record: a new subject with a new class, a new number, a new time, a label in a new tag or the twin of a base label. */
+    const newRecord = () => {
+      const n = made++;
+      const s = `I${subjectBase}/q961-s13b2-${n}`;
+      const sts = [[s, type, `I${XSD}q961-s13b2-class-${n % 3}`]];
+      sts.push([s, weight, `L${JSON.stringify([(rand() * 14).toFixed(4), XSD_DECIMAL, ''])}`]);
+      if (rand() < 0.6) sts.push([s, created, `L${JSON.stringify([`2026-02-${String(1 + Math.floor(rand() * 27)).padStart(2, '0')}T${String(Math.floor(rand() * 24)).padStart(2, '0')}:07:00${rand() < 0.5 ? 'Z' : ''}`, `${XSD}dateTime`, ''])}`]);
+      const twin = pick(plainLabels);
+      if (rand() < 0.5) sts.push([s, label, `L${JSON.stringify([JSON.parse(twin.slice(1))[0], `${XSD}string`, ''])}`]);
+      else sts.push([s, label, `L${JSON.stringify([`q961 s13b2 thing ${n}`, '', pick(['', 'it-ch', 'nl-be'])])}`]);
+      // Now and then a statement whose object is another new subject, or a base one.
+      if (n > 0 && rand() < 0.3) sts.push([s, `I${subjectBase}/q961-s13b2#next`, `I${subjectBase}/q961-s13b2-${Math.floor(rand() * n)}`]);
+      return { kind: rand() < 0.2 ? 'file' : 'entity', id: `q961-s13b2-${n}`, statements: sts };
+    };
+    for (let step = 0; step < 8; step++) {
+      const count = step === 0 ? 1 : step === 1 ? 50 : 1 + Math.floor(rand() * 50);
+      const writes = await applyRecords(d, S, Array.from({ length: count }, newRecord));
+      const view = viewOf(overlay, writes);
+      const fresh = await new (await import('../../server/dist/rdf/star/limits.js')).SnapshotCache(() => ({ spaceBytes: 256 * 1024 * 1024, totalBytes: 1024 * 1024 * 1024 })).load(S, { pageRows: 5_000 });
+      assert.equal(fresh.seq, writes, 'the fresh load is at the same counter');
+      const now = await d.col(`${S}_rdf_quads`).find({}).toArray();
+      const added = new Set(now.map(r => r.s).filter(s => !baseSubjects.has(s)));
+      assert.equal(view.subjectCount, base.subjectCount + added.size, `after write ${step} (${count} records): the view counts the base's subjects and the new ones`);
+      const universe = await universeOf(earlier);
+      assert.deepEqual(answersOf(view, universe, ranges), answersOf(fresh, universe, ranges), `after write ${step} (${count} records, counter ${writes}): the view answers as a fresh load`);
+      for (const r of now.filter(q => !baseSubjects.has(q.s)).slice(0, 40)) {
+        assert.equal(view.dictionary.keyOf(r.o), fresh.dictionary.keyOf(r.o), `term ${r.o}: the view's dictionary names it as a fresh load's`);
+        assert.equal(view.dictionary.canonicalOf(r.o), fresh.dictionary.canonicalOf(r.o), `term ${r.o}: its canonical id`);
+        assert.equal(view.dictionary.twinOf(r.o), fresh.dictionary.twinOf(r.o), `term ${r.o}: its twin`);
+        assert.deepEqual(view.literalOf(r.o), fresh.literalOf(r.o), `term ${r.o}: its literal value`);
+      }
+    }
+    assert.ok(made >= 60, `the writes added ${made} records`);
+    fed = null;
+  });
+
+  it('S13b2: a star snapshot and a view print as a one-line summary', async () => {
+    const { inspect } = await import('node:util');
+    const { applyRecords } = await import('./_star-path.mjs');
+    const { base, overlay } = await freshOverlay();
+    const oneLine = (what, x) => {
+      const text = inspect(x);
+      assert.ok(text.length < 500 && !text.includes('\n'), `${what} prints as one line under 500 characters (${text.length})`);
+    };
+    oneLine('the snapshot', base);
+    oneLine('its dictionary', base.dictionary);
+    const e6 = (await d.col(`${S}_rdf_quads`).find({}).limit(1).toArray())[0];
+    const { keyOf: k } = await (await import('./_star-path.mjs')).termKeys(d, S);
+    const writes = await applyRecords(d, S, [{ kind: 'entity', id: 'q961-s13b2-inspect', statements: [[k.get(e6.s), k.get(e6.p), `L${JSON.stringify(['q961 s13b2 inspect', '', ''])}`]] }]);
+    const view = viewOf(overlay, writes);
+    oneLine('a view', view);
+    oneLine('a view\'s dictionary', view.dictionary);
+    oneLine('the overlay', overlay);
     fed = null;
   });
 });

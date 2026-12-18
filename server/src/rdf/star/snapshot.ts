@@ -53,7 +53,8 @@ import type { TermRow } from '../triple-index/terms.js';
 import { Bitmap } from './bitmap.js';
 import { statementLayer, LAYER, type StatementLayer } from './layer.js';
 import { COLUMN_DATATYPES, literalValueOf, type LiteralValue } from './literal-values.js';
-import { DictionaryBuilder, DICTIONARY_BYTES_PER_TERM, type TermDictionary } from './dictionary.js';
+import { DictionaryBuilder, DICTIONARY_BYTES_PER_TERM, type TermDictionary, type TermNames } from './dictionary.js';
+import { inspect } from 'node:util';
 
 /** Rows of `rdf_quads` one page reads. */
 export const PAGE_ROWS = 10_000;
@@ -219,7 +220,9 @@ export interface StarView {
   readonly seq: number | null;
   /** The loaded snapshot under the view (a snapshot's own self): what is kept per snapshot (rank columns, compiled filters) is kept on it. */
   readonly base: StarSnapshot;
-  readonly dictionary: TermDictionary;
+  /** The dictionary at the view's counter (S13b2: the base's, with a tail of the terms the writes after it inserted). */
+  readonly dictionary: TermNames;
+  /** Subjects with a dense number at the view's counter (S13b2: the base's, then the new ones past them): what a bitset over sids is sized by. */
   readonly subjectCount: number;
   sidOf(termId: number): number;
   termOf(sid: number): number;
@@ -351,6 +354,11 @@ export class StarSnapshot implements StarView {
 
   /** A snapshot is its own base. */
   get base(): StarSnapshot { return this; }
+
+  /** One line: an assertion or a log that prints a snapshot never prints its structures. */
+  [inspect.custom](): string {
+    return `StarSnapshot(${this.spaceId} at ${String(this.seq)}, ${this.subjectCount} subjects, ${this.counts.k + this.counts.f} statements, ${this.bytes} bytes)`;
+  }
 
   /** Every rank column of a snapshot holds at its own counter. */
   rankable(_p: number): boolean { return true; }

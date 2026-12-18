@@ -117,10 +117,10 @@ class Bytes {
 export function idBody(body: IdBody, rows: IdRows): Buffer {
   const { form } = body;
   const { variables, ids, terms } = rows;
-  const { text } = terms;
+  const { texts } = terms;
   const width = variables.length;
   const { cells } = ids;
-  /** Per slot: its opening bytes, the range of `text` copied, its closing bytes (planned on first sight). */
+  /** Per slot: its opening bytes, the range of its `texts` copied, its closing bytes (planned on first sight). */
   const opens: Array<Uint8Array | undefined> = [];
   const closes: Uint8Array[] = [];
   const froms: number[] = [];
@@ -130,6 +130,7 @@ export function idBody(body: IdBody, rows: IdRows): Buffer {
 
   const plan = (slot: number): void => {
     const shape = terms.shapes[slot]!;
+    const text = texts[slot]!;
     let from = terms.from[slot]!;
     let to = terms.to[slot]!;
     let open: Uint8Array | null = null;
@@ -172,7 +173,7 @@ export function idBody(body: IdBody, rows: IdRows): Buffer {
     const slot = terms.slotOf(id);
     if (opens[slot] === undefined) plan(slot);
     out.put(opens[slot]!);
-    out.put(text, froms[slot]!, tos[slot]!);
+    out.put(texts[slot]!, froms[slot]!, tos[slot]!);
     out.put(closes[slot]!);
   };
 
