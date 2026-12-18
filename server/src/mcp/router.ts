@@ -13,6 +13,7 @@ import { reachableSpaceIds } from '../auth/space-reach.js';
 import type { TokenRights } from '../config/rights-shape.js';
 import { ALL_TOOLS, type ToolSchemas } from './tools/index.js';
 import { callTool, materialisedSchema } from './call-tool.js';
+import { withWriteRequest } from '../rdf/triple-index/write-request.js';
 import { validatorFor } from './validate-args.js';
 import { spaceScopeSentence } from './space-scope-sentence.js';
 import { callerRecordOf } from './caller-record.js';
@@ -150,7 +151,8 @@ function createGlobalMcpServer(tokenId?: string, tokenLabel?: string,
    */
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const { name, arguments: args } = request.params;
-    const outcome = await callTool({
+    // The call is one write request of the triple index (`rdf/triple-index/write-request.ts`): this transport is its door, as the REST middleware is a route's.
+    const outcome = await withWriteRequest(() => callTool({
       name,
       // The connection that carried the call ends when its caller goes away: a tool that holds a run for the caller stops with it (K7).
       signal: extra.signal,
@@ -165,7 +167,7 @@ function createGlobalMcpServer(tokenId?: string, tokenLabel?: string,
         oidcSubject: audit?.oidcSubject ?? null,
         transport: 'mcp',
       },
-    });
+    }));
     // A view this call made or deleted changes the `space` enum of every read tool: say so, on the stream of THIS request (a stateless
     // server has no other stream), before the result.
     if (!outcome.result.isError && LIST_CHANGING_TOOLS.has(name)) {

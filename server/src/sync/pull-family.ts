@@ -27,6 +27,7 @@
 import { peerSafeFetch } from './peer-fetch.js';
 import { transferRefusal, turnSignal, type ExchangeTurn } from './held-answer.js';
 import { acceptArrivingPage, type AcceptedFamily } from './accept-page.js';
+import { withWriteRequest } from '../rdf/triple-index/write-request.js';
 import { mergeSummaries, NOTHING_RECORDED, type RecordedSummary } from './arrival-recording.js';
 import { pagePositionRuns } from './position-run-pager.js';
 import { stopTransfer, truncationWarn, type TransferOutcome } from './watermark.js';
@@ -90,7 +91,8 @@ export async function pullFamily(o: {
       if (!resp.ok) { o.turn?.refusedBy(await transferRefusal(resp)); await resp.body?.cancel().catch(() => {}); return { status: resp.status }; }
       return { body: await boundedJson<unknown>(resp, 'sync peer') };
     },
-    deliver: async (items) => {
+    // A pulled page is one write request of the triple index (`rdf/triple-index/write-request.ts`), as a pushed page is its route's.
+    deliver: (items) => withWriteRequest(async () => {
       const docs = items as FactDoc[];
       let written: AcceptedFamily;
       try {
@@ -120,7 +122,7 @@ export async function pullFamily(o: {
       // What the page stored against the local schema's rules, by names and counts — the cycle's history row keeps it.
       recorded = mergeSummaries(recorded, written.summary);
       return null;
-    },
+    }),
     onBehind: (peerHead, startedFrom) => { behind = { peerHead, startedFrom }; },
     // A transfer that stopped has more to give, so it caps the mark AND keeps making progress next cycle.
     stopped: (why, heldAt) => log.warn(peerText(truncationWarn(`Pull ${key} from`, member.label ?? '', spaceId, why, heldAt))),

@@ -39,6 +39,7 @@ import { configuredSpaces } from '../spaces/space-lookup.js';
 import { getDb, col, asFilter } from '../db/mongo.js';
 import { heldFileTombstones, shadowDecision } from '../files/tombstones.js';
 import { writeArrivals, warnArrivalsNotStored } from './arrivals.js';
+import { withWriteRequest } from '../rdf/triple-index/write-request.js';
 import { admitArrivals } from './arrival-shape.js';
 import { fileMetaForWire, FILE_META_WIRE_KEYS } from '../api/sync/_shared.js';
 import { idKeysetPage } from '../db/id-keyset-page.js';
@@ -131,7 +132,8 @@ async function drainSpace(spaceId: string, pageSize: number, maxPages: number, c
       // FILL: the keys present are checked and none is required, since the fill writes nothing a record lacks.
       const { admitted, refused } = admitArrivals('filemeta', page.map(({ keptSince: _k, ...doc }) => fileMetaForWire(doc)), { fill: true });
       warnArrivalsNotStored(FROM, spaceId, 'filemeta', 'refused', refused);
-      const out = await writeArrivals(spaceId, 'files', 'file', admitted.map(a => a.doc), { from: FROM, fillOnly: true });
+      // A drained page is a write request of the triple index (`rdf/triple-index/write-request.ts`), as an arriving one is.
+      const out = await withWriteRequest(() => writeArrivals(spaceId, 'files', 'file', admitted.map(a => a.doc), { from: FROM, fillOnly: true }));
       n.merged += out.updated.length + out.inserted.length;
       n.complete += out.complete.length;
       n.newer += out.newerLocal.length;
