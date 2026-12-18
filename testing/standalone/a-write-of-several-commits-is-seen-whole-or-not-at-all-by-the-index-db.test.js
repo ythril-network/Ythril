@@ -38,6 +38,7 @@ import { openStarSpace } from './_star-evaluator.mjs';
 import { entityDoc, followUntilReady } from './_triple-index-read.mjs';
 import { setStarPath, setSparql, rawCollection } from './_star-path.mjs';
 import { elapse } from '../_shared/sleep.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-s15fix-whole';
@@ -100,12 +101,12 @@ describe('a write of several commits is seen whole or not at all by the index', 
     const entityIn = gate();
     const X = 'f9-held-x';
     const Y = 'f9-held-y';
-    const write = stream.withLandingStamp(S, [stream.localRow(1, X, null), stream.localRow(1, Y, null)], async (patches) => {
+    const write = inOwnRequest(() => stream.withLandingStamp(S, [stream.localRow(1, X, null), stream.localRow(1, Y, null)], async (patches) => {
       await rawCollection(sp.d, sp.d.spaceCollection(S, 'entities')).insertOne({ ...entityDoc(S, X, 'F9 held X', 'product', { productPropertyTextual1: 'f9-held' }), ...patches[0] });
       entityIn.open();
       await hold.shut;
       await rawCollection(sp.d, sp.d.spaceCollection(S, 'facts')).insertOne({ ...factDoc(Y, 'F9 held fact'), ...patches[1] });
-    }, 'q961.s15fix');
+    }, 'q961.s15fix'));
     try {
       await entityIn.shut;
       // The follower runs with the entity committed and the fact not: whatever the verdict says over the half-written write, the index shows none or both.
@@ -138,12 +139,12 @@ describe('a write of several commits is seen whole or not at all by the index', 
   const manyCommands = (prefix, run) => async () => {
     const stream = await import('../../server/dist/sync/record-position-stream.js');
     const docs = Array.from({ length: N }, (_, i) => factDoc(`${prefix}${i}`, `F9 ${prefix}${i}`));
-    return stream.withLandingStamp(S, docs.map(d => stream.localRow(1, d._id, null)), async (patches) => {
+    return inOwnRequest(() => stream.withLandingStamp(S, docs.map(d => stream.localRow(1, d._id, null)), async (patches) => {
       for (let at = 0; at < N; at += PER_COMMAND) {
         if (at > 0) await elapse(PAUSE_MS, 'simulated latency: the write\'s commands are this far apart');
         await run(docs.slice(at, at + PER_COMMAND).map((d, i) => ({ ...d, ...patches[at + i] })));
       }
-    }, 'q961.s15fix');
+    }, 'q961.s15fix'));
   };
 
   it('(2) an insertMany of 3 000 facts in commands of 150, follower runs among them: every verdict that says index shows none or all of them', async () => {

@@ -47,7 +47,7 @@ import type { RdfRecordKind } from '../record-triples.js';
 import { idsOfStoredKeys, storedKeyOf, type TermRow } from './terms.js';
 import { formKeyOf, liveCollections, packStatement, readTripleIndexState, recordKeyOf, STATEMENT_BYTES } from './store.js';
 import { hasOutstandingJournalRows, journalAsksForRebuild } from './journal.js';
-import { formMetaOf, projectionOf, statementsOf } from './follow.js';
+import { followTripleIndexNow, formMetaOf, projectionOf, statementsOf } from './follow.js';
 import { rdfEraReader } from '../record-era.js';
 import { filterOf, lagOf } from './read.js';
 import { anyRebuildRunsHere, launchTripleIndexRebuild, requestTripleIndexRebuild, type RebuildReason, type RebuildResult } from './rebuild.js';
@@ -104,8 +104,12 @@ async function caughtUp(spaceId: string, appliedPos: number): Promise<boolean> {
 export async function verifyTripleIndex(spaceId: string): Promise<VerifyResult> {
   const none: VerifyResult = { checked: [], mismatched: [], reason: null };
   const meta = formMetaOf(spaceId);
+  if (meta === null) return none;
+  // A run for "now" first: it moves the applied position of an index the stream's own wake applied (R6), so an idle space is not taken as behind for ever. A run that
+  // cannot be made (no follower in this process) leaves the position as it is.
+  await followTripleIndexNow(spaceId).catch(() => undefined);
   const state = await readTripleIndexState(spaceId);
-  if (meta === null || state === null || state.status !== 'ready' || state.formKey !== formKeyOf(meta)) return none;
+  if (state === null || state.status !== 'ready' || state.formKey !== formKeyOf(meta)) return none;
   if (!(await caughtUp(spaceId, state.appliedPos))) return none;
   const row = await verifyCollection(spaceId).findOne(asFilter<VerifyRow>({ _id: 'verify' })) as VerifyRow | null;
   const cursor = { kind: row?.kind ?? 0, after: row?.after };

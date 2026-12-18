@@ -188,6 +188,8 @@ async function runShardUnits(files, shardIndex, width, port, onUnitDone = () => 
     labelOf: (batch, i) => dbBatchLabel(shardIndex, i + 1),
     envOf: (batch, i) => ({
       ...flagsOf[i].env,
+      // Every -db spec runs in strict write-request mode: a write to a record collection that no write request holds is refused, naming its door (Q-961 R5).
+      YTHRIL_WRITE_REQUEST_STRICT: '1',
       ...(port === undefined ? {} : { YTHRIL_TEST_MONGO_PORT: String(port) }),
     }),
     header: ({ index, total, files: batch, startedAt, endedAt, code }) =>

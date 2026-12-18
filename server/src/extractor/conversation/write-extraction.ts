@@ -40,6 +40,7 @@ import { updateFileMeta } from '../../files/file-meta.js';
 import { assertWritable, type SchemaEntry } from '../validate-extraction.js';
 import type { Extraction } from './assemble.js';
 import { inChunks } from '../../util/chunks.js';
+import { withWriteRequest } from '../../rdf/triple-index/write-request.js';
 
 export interface ExtractionWriters {
   bulk: (spaceId: string, input: BulkInput, trusted?: BulkWriteTrust) => Promise<Pick<BulkResult, 'errors' | 'refs'>>;
@@ -57,10 +58,14 @@ export interface ExtractionWriters {
 type TranscriptActor = { tokenLabel: string };
 const TRANSCRIPT_ACTOR: TranscriptActor = { tokenLabel: 'ingest' };
 
+/**
+ * The writers of the door. An ingest writes after its door answered 202, so each write is a write request of its own (`own: true`: the index sees each bulk call,
+ * file and link whole, and none is part of the request that started the run).
+ */
 const DOOR: ExtractionWriters = {
-  bulk: bulkWrite,
-  storeFile: (spaceId, path, bytes, opts) => storeFile(spaceId, path, bytes, opts),
-  linkFile: (spaceId, path, links) => updateFileMeta(spaceId, path, links),
+  bulk: (spaceId, input, trusted) => withWriteRequest(() => bulkWrite(spaceId, input, trusted), { own: true }),
+  storeFile: (spaceId, path, bytes, opts) => withWriteRequest(() => storeFile(spaceId, path, bytes, opts), { own: true }),
+  linkFile: (spaceId, path, links) => withWriteRequest(() => updateFileMeta(spaceId, path, links), { own: true }),
 };
 
 /**

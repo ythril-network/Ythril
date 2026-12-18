@@ -26,6 +26,7 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openSparqlDoors, rdfMeta, baseOf } from './_sparql-doors.mjs';
 import { buildIndexes, followUntilReady } from './_triple-index-read.mjs';
 import { assertIndexedAsStored, indexedStatements, formStatements, quadRow, indexState, allQuadRows } from './_triple-index.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'tix-doors';
@@ -41,9 +42,9 @@ const col = (space, part) => d.col(d.spaceCollection(space, part));
 
 /** Write `doc` into `collection` of `space` through the records stream, as every positioned writer does. */
 async function landed(space, collection, doc) {
-  await stream.withLandingStamp(space, [stream.localRow(1)], async ([patch]) => {
+  await inOwnRequest(() => stream.withLandingStamp(space, [stream.localRow(1)], async ([patch]) => {
     await col(space, collection).replaceOne({ _id: doc._id }, { ...doc, ...patch }, { upsert: true });
-  }, 'test.landing');
+  }, 'test.landing'));
 }
 
 describe('a positioned write is in the triple index when its door answers', { skip }, () => {

@@ -37,6 +37,7 @@
  */
 import { log, peerText } from './log.js';
 import { settledWithin } from './time-bound.js';
+import { detachedFromWriteRequest } from './write-request-scope.js';
 
 /** The kinds of background work, closed: a new kind is a line here. The gate `every-background-start-is-tracked` reads the starts. */
 export const BACKGROUND_KINDS = Object.freeze([
@@ -143,12 +144,13 @@ export function describeBackgroundJobs(jobs: readonly BackgroundJob[]): string {
 
 /**
  * Run `work` behind the caller: never awaited, never rejecting, forgotten once it settles. `work` is called in a later microtask, so a
- * synchronous throw is caught too. A failure is logged once, at error, naming the kind and the key; a site that words its own failure keeps
+ * synchronous throw is caught too, and it runs outside the write request of the code that started it (`detachedFromWriteRequest`: it is no part of that request,
+ * and writes in a request of its own). A failure is logged once, at error, naming the kind and the key; a site that words its own failure keeps
  * its `.catch` inside `work`, and this line is the backstop for what a site forgot. Throws only for a kind not in {@link BACKGROUND_KINDS}.
  */
 export function startInBackground(kind: BackgroundKind, key: BackgroundKey, work: () => Promise<unknown>): void {
   assertKind(kind);
-  holdInBackground(kind, key, Promise.resolve().then(work));
+  holdInBackground(kind, key, detachedFromWriteRequest(() => Promise.resolve().then(work)));
 }
 
 /**

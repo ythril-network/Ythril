@@ -154,8 +154,8 @@ export type JournalTicket = object;
  *
  *  - `before` answers `null` (synchronously, so the write starts in the same tick) when the write needs no row, or a promise of the ticket
  *    of the rows it wrote. A promise that rejects fails the write unsent: a write the journal cannot name is not made.
- *  - `after` is told once the write settled, success or failure alike: at once outside a transaction (the write answers after the promise
- *    it returns), and when the session ENDS inside one, as the listener is.
+ *  - `after` is told once the write settled, success or failure alike (`failure`: the error the write failed with): at once outside a transaction (the write
+ *    answers after the promise it returns), and when the session ENDS inside one, as the listener is.
  *
  * One journal per process ({@link setRecordWriteJournal}); `wants` names the collections it keeps. The db layer knows nothing of what the
  * rows mean: that is the journal's question.
@@ -163,7 +163,7 @@ export type JournalTicket = object;
 export interface RecordWriteJournal {
   wants(collectionName: string): boolean;
   before(collectionName: string, method: string, args: readonly unknown[]): Promise<JournalTicket | null> | null;
-  after(ticket: JournalTicket): Promise<void> | void;
+  after(ticket: JournalTicket, failure?: { readonly err: unknown }): Promise<void> | void;
 }
 
 let journal: RecordWriteJournal | null = null;
@@ -373,10 +373,12 @@ function journaledWrite(keeper: RecordWriteJournal, name: string, method: string
   const pending = keeper.before(name, method, given);
   if (pending === null) return run();
   return pending.then((ticket) => {
-    const out = run();
+    // A write that throws before it returns its promise still finishes its rows and its marker (a marker no one ends is renewed for as long as the process runs).
+    let out: unknown;
+    try { out = run(); } catch (err) { out = Promise.reject(err); }
     if (ticket === null) return out;
     const session = transactionSessionOf(given as unknown[]);
-    const finish = async (): Promise<void> => {
+    const finish = async (failure?: { err: unknown }): Promise<void> => {
       // In a transaction: started once its session ENDED, never inside it, as background work of kind `write-observer` under the
       // collection's space, so a shutdown and a test wait for it. The journal logs its own failure; the write stands either way.
       if (session) {
@@ -387,9 +389,9 @@ function journaledWrite(keeper: RecordWriteJournal, name: string, method: string
         });
         return;
       }
-      await Promise.resolve().then(() => keeper.after(ticket)).catch(() => undefined);
+      await Promise.resolve().then(() => keeper.after(ticket, failure)).catch(() => undefined);
     };
-    return Promise.resolve(out).then(async (r) => { await finish(); return r; }, async (err: unknown) => { await finish(); throw err; });
+    return Promise.resolve(out).then(async (r) => { await finish(); return r; }, async (err: unknown) => { await finish({ err }); throw err; });
   });
 }
 

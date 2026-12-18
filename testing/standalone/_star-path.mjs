@@ -11,6 +11,7 @@ import { serverTimingOf } from './_server-timing.mjs';
 import { waitForValue } from '../_shared/wait-for.mjs';
 import { elapse } from '../_shared/sleep.mjs';
 import { RDFS_LABEL, RDF_TYPE } from './_star-evaluator.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 
 /** The star path's module. */
 export const starEngine = () => import('../../server/dist/rdf/star/engine.js');
@@ -336,11 +337,11 @@ export async function landHeld(d, space, docs, during = async () => undefined) {
   const [collection] = docs[0];
   // The docs are new records: no row stood before (`previous` null), as `version-stamp.ts` reads an insert (S13h fix 13: a row that names its record and says
   // nothing of where the row it took stood is read as unknown, and blocks the in-flight ledger's verdicts).
-  return stream.withLandingStamp(space, docs.map(([, doc]) => stream.localRow(1, doc._id, null)), async (patches) => {
+  return inOwnRequest(() => stream.withLandingStamp(space, docs.map(([, doc]) => stream.localRow(1, doc._id, null)), async (patches) => {
     await during('before');
     await d.col(d.spaceCollection(space, collection)).insertMany(docs.map(([, doc], i) => ({ ...doc, ...patches[i] })));
     await during('after');
-  }, 'q961.s13h1');
+  }, 'q961.s13h1'));
 }
 
 /** The count of the `verdict` phase an answer names in its `Server-Timing` (0 when it names none): how many verdicts the query read. */
@@ -485,7 +486,7 @@ export async function landHeldRows(d, space, rows, during = async () => undefine
   // Where the row each write replaces stands now (an insert: none), as the write path reads it with the version (`util/version-stamp.ts`, S13h fix 13).
   const previous = await Promise.all(rows.map(async r => (r.doc !== undefined ? null
     : ((await rawCollection(d, d.spaceCollection(space, r.collection)).findOne({ _id: r.id }, { projection: { pos: 1 } }))?.pos ?? null))));
-  return stream.withLandingStamp(space, rows.map((r, i) => stream.localRow(1, r.id, previous[i])), async (patches) => {
+  return inOwnRequest(() => stream.withLandingStamp(space, rows.map((r, i) => stream.localRow(1, r.id, previous[i])), async (patches) => {
     await during('before');
     for (const [collection, id] of deletes) await rawCollection(d, d.spaceCollection(space, collection)).deleteOne({ _id: id });
     for (const [i, r] of rows.entries()) {
@@ -494,7 +495,7 @@ export async function landHeldRows(d, space, rows, during = async () => undefine
       else assert.equal((await target.updateOne({ _id: r.id }, { $set: { ...r.set, ...patches[i] } })).matchedCount, 1, `the row ${r.id} of ${r.collection} to update stands`);
     }
     await during('after');
-  }, 'q961.s13h6');
+  }, 'q961.s13h6'));
 }
 
 /**

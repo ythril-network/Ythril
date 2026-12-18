@@ -45,6 +45,14 @@
  * alone and `noReadyAfterGuard` the `readyAfter` guard alone, each with a control of its own (F6's family). The checker is red on 0ae31e954 for `forget` (the
  * real feed is the model's: its default sequences hold a `forget` step).
  *
+ * ## What the S15 fix round 4 added (the third review's R1, R2, R3)
+ *
+ * The `request` mix gained markers that age with a renewal by the request's heartbeat (`ageBound`), a request that outlives the bound (`pause`), a client that
+ * disconnects before the request's last write (`disconnect`) and a write that may still land after its request failed (`failRequest`, `landLate`), each with a control
+ * the checker must catch: `noHeartbeat` (a marker aged by its write time, R2), `endOnClose` (R1) and `endsOnFailure` (R3). `staleCommit` is now a step of every run
+ * when the run applied a chunk first (it retakes its lease between chunks, `follow.ts`), the step the real store takes; see {@link REDUNDANT_IN_THE_MODEL} for
+ * `noBuildCheck`.
+ *
  * The 40 000-seed run of the round before found `two` seed 25351: a run cut between its chunks by a lease handoff, and the next holder's apply, ending below the
  * cut chunk's commit, marked the index `ready` over it. A chunk but the last now marks its run's end time (`readyAfterTs`); `chunkForgets` is the code before.
  */
@@ -56,7 +64,7 @@ import { MIXES, STEPS, newWorld, play, sequenceOf } from './_ledger-model.mjs';
 const SEEDS = Number(process.env['FUZZ_SEEDS'] ?? 4000);
 /** The negative controls: each must be caught. */
 const CONTROLS = ['cutInside', 'formsNow', 'earlyReadTime', 'swapReady', 'earlyApply', 'noMarkers', 'noBuildCheck', 'noReadyAfterGuard', 'chunkReady', 'chunkForgets', 'journalNow', 'emptyKeepsA', 'eventCertifies',
-  'stageMarkers', 'unmarkedWrite', 'failOpenGoesOn', 'forgetDrops', 'wallClockExpiry', 'markersFirst', 'sweepEarly'];
+  'stageMarkers', 'unmarkedWrite', 'failOpenGoesOn', 'forgetDrops', 'wallClockExpiry', 'markersFirst', 'sweepEarly', 'noHeartbeat', 'endOnClose', 'endsOnFailure'];
 /** The controls whose fault is a barrier that never passes again, not an answer in part: the checker catches them by a tail whose verdict is refused. */
 const CAUGHT_BY_THE_TAIL = new Set(['emptyKeepsA']);
 /**
@@ -123,6 +131,23 @@ const SCRIPTED = {
     STEPS.verdict(w, () => 0.99);
     return w;
   },
+  // A request whose write may still land ends its marker with the request: the follower applies the part that committed, and the rest lands after (R3).
+  endsOnFailure: (variant) => {
+    const w = newWorld({ variant });
+    const p = w.procs[0];
+    STEPS.splitStart(w, seq(0, 0, 0.5, 0.9));
+    STEPS.splitPart(w);
+    STEPS.failRequest(w);
+    STEPS.noise(w);
+    deliverAll(w, p);
+    STEPS.prepare(w);
+    STEPS.commit(w);
+    STEPS.read(w, () => 0);
+    STEPS.noise(w);
+    deliverAll(w, p);
+    STEPS.verdict(w, () => 0);
+    return w;
+  },
   // A run that lost its lease lands its last chunk below the time another holder's cut run marked (`readyAfter`): the index is ready over that run's first chunk.
   noReadyAfterGuard: (variant) => {
     const w = newWorld({ processes: 2, variant });
@@ -151,6 +176,12 @@ const SCRIPTED = {
  * build's start (`index.A >= S` already refuses an apply that ends at or below it, and an older one repairs what it wrote): the check guards only the form of
  * the statements (R3: one form per index), which the model does not have. The control is kept so the day the model gains a form the check carries its weight,
  * the case says so (it is then caught, and the entry goes).
+ *
+ * The step the real store takes is in the model since the S15 fix round 4 (`staleCommit` after a chunk: a run that lost its lease takes it again between its chunks,
+ * `follow.ts` `applyInChunks`), and the control is still caught in none of {@link SEEDS} sequences, which is the redundancy shown by a reachable step. In the store
+ * (`store.ts` `applyInTransaction`) the lease is checked first (line 390), a form change marks the index stale in one statement (392-394), and the build is one more
+ * term of the filter that also holds the stored applied time to the batch's range and a `catching-up` index to its `readyAfterTs` (402-405): a stale chunk that
+ * passes the lease and the range lands only keys read at its own end time over rows whose every later change is in the range, which the next apply repairs.
  */
 const REDUNDANT_IN_THE_MODEL = new Set(['noBuildCheck']);
 

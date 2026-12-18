@@ -10,19 +10,23 @@
 /** Every positioned write of `docs` (`[collection, doc]`) into `space`, in one held band, as every positioned writer lands them. */
 export async function landAll(d, space, docs) {
   const stream = await import('../../server/dist/sync/record-position-stream.js');
+  const { withWriteRequest } = await import('../../server/dist/rdf/triple-index/write-request.js');
   const byCollection = new Map();
   for (const [collection, doc] of docs) {
     if (!byCollection.has(collection)) byCollection.set(collection, []);
     byCollection.get(collection).push(doc);
   }
-  for (const [collection, rows] of byCollection) {
-    for (let at = 0; at < rows.length; at += 500) {
-      const part = rows.slice(at, at + 500);
-      await stream.withLandingStamp(space, part.map(doc => stream.localRow(1, doc._id)), async (patches) => {
-        await d.col(d.spaceCollection(space, collection)).insertMany(part.map((doc, i) => ({ ...doc, ...patches[i] })));
-      }, 'test.landing');
+  // A door of its own: the specs run in strict write-request mode, which refuses a write that no request holds.
+  await withWriteRequest(async () => {
+    for (const [collection, rows] of byCollection) {
+      for (let at = 0; at < rows.length; at += 500) {
+        const part = rows.slice(at, at + 500);
+        await stream.withLandingStamp(space, part.map(doc => stream.localRow(1, doc._id)), async (patches) => {
+          await d.col(d.spaceCollection(space, collection)).insertMany(part.map((doc, i) => ({ ...doc, ...patches[i] })));
+        }, 'test.landing');
+      }
     }
-  }
+  });
 }
 
 /**

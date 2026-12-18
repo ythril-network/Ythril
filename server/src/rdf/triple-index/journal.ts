@@ -42,8 +42,8 @@ import { recordPositions } from '../../sync/record-position-stream.js';
 import { RDF_READ_FIELDS, type RdfRecordKind } from '../record-triples.js';
 import { RDF_KIND_COLLECTIONS } from '../rdf-kind-collections.js';
 import { markTripleIndexStale, recordKeyOf } from './store.js';
-import { abandonedWriteMs, rdfOn } from './open-writes.js';
-import { joinForWrite } from './write-request.js';
+import { abandonedWriteMs, mayStillLand, rdfOn } from './open-writes.js';
+import { joinForWrite, leaveRequestOpen, type HeldMarker } from './write-request.js';
 
 /** The key of a row that names no record: the whole space may have changed, so its index needs a rebuild. */
 export const EVERY_RECORD = '*';
@@ -185,7 +185,7 @@ function sessionOf(args: readonly unknown[]): SessionArg | undefined {
 }
 
 /** What `before` hands to `after`: the space, the rows to mark done (none inside a transaction: they were written done). */
-interface Ticket extends JournalTicket { spaceId: string; rows: string[]; held?: { end: () => Promise<void> } }
+interface Ticket extends JournalTicket { spaceId: string; rows: string[]; held?: HeldMarker }
 
 /** A failure to mark rows done is said once per window and space: the rows stay outstanding until the follower takes them as abandoned. */
 const markFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
@@ -203,17 +203,31 @@ export function recordWriteJournal(wake: (spaceId: string) => void): RecordWrite
       // G3: a space with RDF off keeps the index of the time before, which nothing follows. Every write that would be journaled (and every
       // drop or rename) marks that index stale instead, so RDF on again never reads statements an unpositioned write has outdated.
       if (method === 'drop' || method === 'rename') return forgetting(target.spaceId, method === 'rename' ? args[0] : undefined);
-      // The write request's marker first (S15 fix round 3): every write to a record collection passes this door, stamped or not, so none can skip it. A write
-      // whose request already holds the marker (or that needs none) starts in this tick.
+      // What the write needs first: a write that changes nothing the index reads (a field no statement states) joins no marker and holds the follower for nothing.
+      const session = sessionOf(args);
+      const inTransaction = session?.inTransaction() === true;
+      const needs = needOf(target.kind, method, args, !inTransaction || insideFloorOf(recordPositions, target.spaceId));
+      if (needs.every(n => n === null)) return null;
+      // The write request's marker (S15 fix round 3): every write to a record collection that changes what the index reads passes this door, stamped or not, so none
+      // can skip it. A write whose request already holds the marker starts in this tick.
       const held = joinForWrite(target.spaceId, method);
-      if (held === null) return namedRows(target, method, args);
+      if (held === null) return namedRows(target, needs, session, inTransaction);
       return held.then(async (marker) => {
-        const ticket = await namedRows(target, method, args);
+        // A marker the door opened for this write alone ends with it, also when its journal rows could not be written (the write is then refused).
+        let ticket: Ticket | null;
+        try { ticket = await namedRows(target, needs, session, inTransaction); } catch (err) { await marker?.end(); throw err; }
         return marker === null ? ticket : { ...(ticket ?? { spaceId: target.spaceId, rows: [] }), held: marker };
       });
     },
-    async after(ticket) {
+    async after(ticket, failure) {
       const { spaceId, rows, held } = ticket as Ticket;
+      // A write that failed with an outcome that may still land after this answer (the bound's backstop could not confirm the server operation gone) is not over: its
+      // request's markers, and the door's own, stay open and its rows stay outstanding, both abandoned once old, so a commit after the answer is seen whole (R3).
+      if (failure !== undefined && mayStillLand(failure.err)) {
+        leaveRequestOpen();
+        held?.abandon();
+        return;
+      }
       if (held !== undefined) await held.end();
       try {
         for (const chunk of inChunks(rows, ROWS_PER_INSERT)) {
@@ -229,11 +243,7 @@ export function recordWriteJournal(wake: (spaceId: string) => void): RecordWrite
 }
 
 /** The journal rows a write needs, written before it runs (`null`: none). */
-function namedRows(target: { spaceId: string; kind: RdfRecordKind }, method: string, args: readonly unknown[]): Promise<Ticket> | Promise<null> | null {
-  const session = sessionOf(args);
-  const inTransaction = session?.inTransaction() === true;
-  const needs = needOf(target.kind, method, args, !inTransaction || insideFloorOf(recordPositions, target.spaceId));
-  if (needs.every(n => n === null)) return null;
+function namedRows(target: { spaceId: string; kind: RdfRecordKind }, needs: readonly Need[], session: SessionArg | undefined, inTransaction: boolean): Promise<Ticket> | Promise<null> {
   if (!rdfOn(target.spaceId)) return staleWhileOff(target.spaceId);
   const keys = needs.some(n => n === 'every')
     ? [EVERY_RECORD]

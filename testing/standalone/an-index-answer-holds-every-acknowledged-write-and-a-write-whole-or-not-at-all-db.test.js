@@ -75,6 +75,7 @@ import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
 import { rdfMeta } from './_sparql-doors.mjs';
 import { entityDoc, edgeDoc, followUntilReady } from './_triple-index-read.mjs';
 import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, pauseFollower, landHeld, holdBarrier, termKeys, metricsText, sampleOf, rawCollection } from './_star-path.mjs';
+import { inOwnRequest } from './_own-request.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-s13h-fix';
@@ -203,7 +204,7 @@ describe('the index barrier holds every acknowledged write in its answer and see
       await raceDeadline(barrier.reached, 30_000, 'race timeout: the query starts a barrier command', () => assert.fail('no barrier command started'));
       // The command has read p1. X is updated now: a new position and version, the same statements. Its row at p1 is gone.
       const was = await entities.findOne({ _id: 's13hfix-six-0' });
-      await stream.withLandingStamp(S, [stream.localRow(was.seq + 1, was._id)], ([patch]) => entities.updateOne({ _id: 's13hfix-six-0' }, { $set: { ...patch } }), 'q961.s13h.fix');
+      await inOwnRequest(() => stream.withLandingStamp(S, [stream.localRow(was.seq + 1, was._id)], ([patch]) => entities.updateOne({ _id: 's13hfix-six-0' }, { $set: { ...patch } }), 'q961.s13h.fix'));
       barrier.release();
       const r = await query;
       assert.deepEqual(idsOf(r), ['s13hfix-six-0'], `the answer holds the acknowledged X (${r.headers['server-timing']})`);
@@ -337,10 +338,10 @@ describe('the index barrier holds every acknowledged write in its answer and see
       // The command has read both rows at p. X is updated: its row moves to another position before the rows at p are named.
       // The update answers only after its follower ran, and the follower waits for W: its row is moved, its answer is not awaited here.
       const moved = gate();
-      update = stream.withLandingStamp(S, [stream.localRow(2, 's13hfix-eleven-x')], async ([patch]) => {
+      update = inOwnRequest(() => stream.withLandingStamp(S, [stream.localRow(2, 's13hfix-eleven-x')], async ([patch]) => {
         await entities.updateOne({ _id: 's13hfix-eleven-x' }, { $set: { ...patch } });
         moved.open();
-      }, 'q961.s13h.fix3');
+      }, 'q961.s13h.fix3'));
       await raceDeadline(moved.shut, 30_000, 'race timeout: the row of X moves', () => assert.fail('the row of X never moved'));
       barrier.release();
       const r = await query;
