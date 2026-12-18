@@ -90,7 +90,7 @@ import { BULK_BATCH, SYNTHETIC_LABELS, seedSyntheticGraph, syntheticTypeNames } 
 import { unsafeBase } from './_shared/scratch-base.mjs';
 import { Unmeasured, benchApi, browser as openBrowser, median, orbitFps as sharedOrbitFps } from './_shared/bench-browser.mjs';
 import {
-  CPU_FRAME_MS, LINE_END_PX, LIT_CONTRAST, MID_MOTION_MS, boxesMovingHold, contrastRatio, cpuFrameRow, flyingThroughHold, foldRefitHolds, fullCoverPixel, hitsHold, hoverJudge,
+  CPU_FRAME_MS, HOVER_JUDGED_MIN, LINE_END_PX, LIT_CONTRAST, MID_MOTION_MS, boxesMovingHold, contrastRatio, cpuFrameRow, flyingThroughHold, foldRefitHolds, fullCoverPixel, hitsHold, hoverJudge,
   installGlRecorder, litContrastHolds, lineEndsHold, midMotionCounts, motionCountsOf, nameBoxGroups, nameLineRuns, offOutline, oneCanvasHolds, pointReachesScene, typeBoxesDrawn,
   NAME_MIN_PX, OPEN_COVER_MAX, openingRowsOf, zoomNameHolds, zoomOverlapHolds, zoomStepDecision, zoomWalkNote,
   FOCUS_BAND_CONTRAST, FOCUS_CASING_CONTRAST, TEXT_CONTRAST, faceTextHolds, faceTextRatios, focusBandHolds, focusBandText, focusProbes, focusSideRead, outwardProbes, parseCssColour,
@@ -670,14 +670,16 @@ async function helpFold(page) {
  */
 async function zoomedRows(page, label) {
   await page.keyboard.press('Home'); await wait(HOME_MS + SETTLE_MARGIN_MS);
-  let h = await hookOf(page), read = openingRowsOf(h.boxes, h.canvas), steps = 0, changed = true, decision = zoomStepDecision(read.minName, changed, h.cam.zoom);
+  let h = await hookOf(page), read = openingRowsOf(h.boxes, h.canvas), steps = 0, changed = true, decision = zoomStepDecision(read.minName, changed, h.cam.zoom), step = Number.NaN;
   while (decision === 'go on') {
     const before = h.cam.zoom;
     await page.keyboard.press('+'); await wait(FOCUS_MS + SETTLE_MARGIN_MS);
     h = await hookOf(page); read = openingRowsOf(h.boxes, h.canvas); steps++; changed = h.cam.zoom !== before;
+    // the step the scene took, read off the first + that changed the zoom (the camera's own step, not a number the bench repeats)
+    if (changed && Number.isNaN(step)) step = h.cam.zoom / before;
     decision = zoomStepDecision(read.minName, changed, h.cam.zoom);
   }
-  reportRow(`${label}: zoom steps (+, 1.15x each) from the opening view to a ${NAME_MIN_PX} px name (Q-1120)`, zoomWalkNote({ outcome: decision, steps, zoom: h.cam.zoom, minName: read.minName }));
+  reportRow(`${label}: zoom steps (+, ${Number.isFinite(step) ? `${step.toFixed(2)}x` : 'no zoom change'} each) from the opening view to a ${NAME_MIN_PX} px name (Q-1120)`, zoomWalkNote({ outcome: decision, steps, zoom: h.cam.zoom, minName: read.minName }));
   checkRow(`${label}: smallest name on screen after zooming in (Q-1120)`, Number.isFinite(read.minName) ? `${read.minName.toFixed(2)} px after ${steps} steps, ${decision}` : `no box, ${decision}`, `>= ${NAME_MIN_PX} px before the zoom bound`, zoomNameHolds({ outcome: decision, minName: read.minName }));
   checkRow(`${label}: worst overlap of two boxes on screen after zooming in (Q-1120)`, `${(read.worst * 100).toFixed(1)} % over ${read.onScreen} boxes`, `<= ${OPEN_COVER_MAX * 100} %`, zoomOverlapHolds({ ...read, outcome: decision }));
 }
@@ -713,9 +715,11 @@ const HOVER_POINTS = 12;
 async function hoverPoints(page, label) {
   const f = await drawnFrame(page);
   const pts = await page.evaluate(([seed, n]) => window.__dmGl.sample(seed, n), [label, HOVER_POINTS]);
-  const tally = { cross: { right: 0, wrong: 0, why: [] }, single: { right: 0, wrong: 0, why: [] } };
+  const tally = { cross: { right: 0, wrong: 0, points: 0, why: [] }, single: { right: 0, wrong: 0, points: 0, why: [] } };
   let underControl = 0;
   for (const p of pts) {
+    const t = p.kind === 'boxOverLine' || p.kind === 'lineOverBox' ? tally.cross : tally.single;
+    t.points++;
     const at = [f.h.canvas.left + p.x, f.h.canvas.top + p.y];
     // a point under a page control over the canvas is left out and counted: no hover reaches the scene there (pointReachesScene)
     if (!pointReachesScene(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName, at))) { underControl++; continue; }
@@ -727,13 +731,13 @@ async function hoverPoints(page, label) {
     const top = g.nameOf(raw.top), tie = g.nameOf(raw.tie);
     if (top?.startsWith('unnamed')) continue;
     const j = hoverJudge({ top, ties: tie ? [tie] : [], hovered: hoveredOf(g.h) });
-    const t = p.kind === 'boxOverLine' || p.kind === 'lineOverBox' ? tally.cross : tally.single;
     if (j.ok) t.right++; else { t.wrong++; if (t.why.length < 3) t.why.push(`${p.kind} at ${p.x.toFixed(1)},${p.y.toFixed(1)}: ${j.why}`); }
   }
   await page.mouse.move(1, 1);
-  const show = (t) => `${t.right} right, ${t.wrong} wrong${underControl ? ` (${underControl} under a page control left out)` : ''}${t.why.length ? `: ${t.why.join(' | ')}` : ''}`;
-  checkRow(`${label}: where a line and a box cross, the one drawn on top is hovered (pixels; check:186-189,353)`, show(tally.cross), '0 wrong, some crossings', hitsHold(tally.cross));
-  checkRow(`${label}: one hover target, the item drawn on top at the pointer (pixels; mockup round 5)`, show(tally.single), '0 wrong, some points', hitsHold(tally.single));
+  const show = (t) => `${t.right} right, ${t.wrong} wrong of ${t.points} sampled${underControl ? ` (${underControl} under a page control left out)` : ''}${t.why.length ? `: ${t.why.join(' | ')}` : ''}`;
+  const wanted = `0 wrong, at least ${HOVER_JUDGED_MIN * 100} % of the points judged`;
+  checkRow(`${label}: where a line and a box cross, the one drawn on top is hovered (pixels; check:186-189,353)`, show(tally.cross), wanted, hitsHold(tally.cross));
+  checkRow(`${label}: one hover target, the item drawn on top at the pointer (pixels; mockup round 5)`, show(tally.single), wanted, hitsHold(tally.single));
   return f;
 }
 
