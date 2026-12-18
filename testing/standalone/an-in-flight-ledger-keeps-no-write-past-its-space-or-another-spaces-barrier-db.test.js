@@ -174,12 +174,18 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
     assert.equal(ledger.heldWrites('keeper'), 0, 'both commands ended: both writes are gone');
   });
 
+  /** A barrier command of `spaceId` that read nothing above `appliedPos` at counter `counter`: the index whole there, the start of the ledger's counters (`in-flight.ts` `noteQuiet`). */
+  const quietAt = (spaceId, counter) => ledger.judgedAbove(spaceId, async () => null, () => ({ appliedPos: 0, writes: counter, buildId: 'build-a', positions: [], rows: [] }));
+
   /**
    * W2 (two positions, ids `<tag>-x` and `<tag>-y`) landed and held in its settled hook, and W3 (one position, `<tag>-x3`) written and held
    * before it lands. `apply(first)` marks the follower's applies of W2's positions (`first` is W2's first position). Answers the verdict of a
    * barrier command that read `read(first, third)` above `appliedPos` 0, at W = 5 of build `build-a`, and lets every write go.
    */
   async function judged(tag, apply, read) {
+    // The space was read quiet at counter 4 (S13h fix 10: a range of counters starts at a read that found nothing above appliedPos, never at an
+    // apply of this process), so the first own apply of a case commits counter 5. The server reaches it: store.ts `mark.ended` after a read stood at 4.
+    await quietAt('keeper', 4);
     const hold = gate();
     const w3Hold = gate();
     settleGate = hold;
@@ -261,6 +267,7 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
 
   it('(10) a released write no apply has reached is kept, and an answer that reads only the rows of a held write is not passed over it; once the follower passes it, it is dropped (checker class 3)', async () => {
     ledger.forgetInFlightLedger('keeper');
+    await quietAt('keeper', 4);
     // The follower of this space applies (it passed an earlier position): a write it has not reached yet is one to judge, not one of a space it never follows.
     await appliedWriteOnce('keeper', 'ten-primer');
     let first = 0;

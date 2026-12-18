@@ -65,9 +65,16 @@
  *  - **One process's applies are all it hears** (S13h fix 9, review 9 F3). `follow.ts` holds its lease for one run, not for ever, so a
  *    second process following the same database applies by turns, and a write of this process may stand in the index in part by its
  *    batch (one collection read before the write's row stood, the next after). This ledger is told of its own applies only. It therefore
- *    passes a verdict only at a counter between its own first and last commit of the build with no counter between them raised by another
- *    writer ({@link ownCountersCover}); otherwise the strict path decides. Nothing enforces one process per database (the deployment runs one
- *    replica, `kubernetes/manifests/ythril-deployment.yaml`), so the ledger falls back whenever it cannot tell.
+ *    passes a verdict only at a counter between the one a quiet read started from and its own last commit of the build, with no counter
+ *    between them raised by another writer ({@link ownCountersCover}); otherwise the strict path decides. Nothing enforces one process per
+ *    database (the deployment runs one replica, `kubernetes/manifests/ythril-deployment.yaml`), so the ledger falls back whenever it cannot tell.
+ *  - **A ledger starts from a quiet read, never from its own first commit** (S13h fix 10). After a restart the ledger has heard of no write the
+ *    process before it left: some of them acknowledged, with rows the follower had not applied. Their positions are in no entry, so a record
+ *    one of them changed that a write of this process then took shows as a row of that write alone, and the index that lacks the first write's
+ *    version would pass (checker seeds 571 and 1477, restart mix). A read that finds nothing above `appliedPos` is the one state in which
+ *    the index is whole whatever happened before it ({@link noteQuiet}), so it starts the range; before it every read with a row above takes
+ *    the strict path, which waits for the follower and reads again, and that second read is the quiet one. A read with no row above passes at
+ *    once, as it always did, so a space nobody writes to after a restart is answered from the index from its first read.
  */
 import { onStamped, type StampedHook, type WriteInFlight } from '../../util/position-clock.js';
 import { recordPositions } from '../../sync/record-position-stream.js';
@@ -124,9 +131,11 @@ interface SpaceLedger {
    */
   lossy: number;
   /**
-   * The counters of this process's own commits to the index (S13h fix 9, review 9 F3). A write counter is raised by exactly one per commit, so
-   * `ownFirst` to `ownTop` are all this process's when no gap was seen, and `foreign` says one was: another process applied (or a counter
-   * moved that this ledger was never told of). `ownBuild`: the build those counters belong to. All `null` / false until a commit is heard.
+   * The counters this ledger can judge (S13h fix 9, review 9 F3; fix 10). `ownFirst` is the counter a barrier command read with no row above
+   * `appliedPos` ({@link noteQuiet}: the index whole), and every commit of this process since is noted ({@link noteOwnCommit}). A write counter
+   * is raised by exactly one per commit, so `ownFirst` to `ownTop` are all this process's when no gap was seen, and `foreign` says one was:
+   * another process applied (or a counter moved that this ledger was never told of). `ownBuild`: the build those counters belong to. All
+   * `null` / false until a quiet read: a restart, a replaced index and another build start again.
    */
   ownFirst: number | null; ownTop: number | null; ownBuild: string | null; foreign: boolean;
 }
@@ -177,12 +186,28 @@ function removeWrite(l: SpaceLedger, w: Write): void {
  * ledger was never told which rows. A counter of another build starts the record again. The one place that decides what is "own".
  */
 function noteOwnCommit(l: SpaceLedger, committed: { counter: number; buildId: string }): void {
-  if (l.ownTop === null || l.ownBuild !== committed.buildId) {
-    l.ownBuild = committed.buildId; l.ownFirst = committed.counter; l.ownTop = committed.counter; l.foreign = false;
-    return;
-  }
+  // No baseline yet (S13h fix 10): a commit of this process starts no range. The index it commits to may hold applies of the process that ended
+  // before this one began, of writes this ledger never heard of (acknowledged ones included), and the batch of this commit read only part of
+  // what stood. Only a read that saw nothing above `appliedPos` says the index whole ({@link noteQuiet}).
+  if (l.ownTop === null) return;
+  // Another build starts the record again, and needs its own baseline.
+  if (l.ownBuild !== committed.buildId) { l.ownBuild = null; l.ownFirst = null; l.ownTop = null; l.foreign = false; return; }
+  // A counter the baseline read already stood at (the read came between the commit and this notice): known.
+  if (committed.counter <= l.ownTop) return;
   if (committed.counter !== l.ownTop + 1) l.foreign = true;
-  l.ownTop = Math.max(l.ownTop, committed.counter);
+  l.ownTop = committed.counter;
+}
+
+/**
+ * A barrier command read the state and found no row above `appliedPos` (S13h fix 10): every row of the space stands at or below it and was
+ * applied whole (`follow.ts` R1), so the index at the counter `read` names is the records' own, whatever process wrote it and whatever this
+ * ledger never heard of. That counter starts this process's own range, once: a restart, a replaced index or another build. From it each commit
+ * this process notes is the next counter or a gap ({@link noteOwnCommit}), and a gap is another writer. Nothing else starts a range: a ledger
+ * that never saw the space quiet cannot tell what the index holds from what its own applies put there.
+ */
+function noteQuiet(l: SpaceLedger, read: { writes: number; buildId: string }): void {
+  if (l.ownTop !== null && l.ownBuild === read.buildId) return;
+  l.ownBuild = read.buildId; l.ownFirst = read.writes; l.ownTop = read.writes; l.foreign = false;
 }
 
 /**
@@ -500,9 +525,10 @@ interface Read { appliedPos: number; writes: number; buildId: string }
 /**
  * Whether the index at W is one this ledger knows the history of (S13h fix 9, review 9 F3: a second process following the same space, which
  * `follow.ts` allows by turns, applies rows this ledger is never told of, so a write of this process may be in the index in part where no
- * entry says so). It is when W is a counter between this process's first and last commit of the build and no counter between them was
- * raised by another writer ({@link noteOwnCommit}); a counter above the last own commit may be another process's (or an own commit not
- * recorded yet), one below the first is a history this ledger has no part in. Otherwise the strict path decides. The one place that says it.
+ * entry says so). It is when W is a counter between the one a quiet read started from ({@link noteQuiet}) and this process's last commit of
+ * the build, and no counter between them was raised by another writer ({@link noteOwnCommit}); a counter above the last own commit may be
+ * another process's (or an own commit not recorded yet), one below the first is a history this ledger has no part in. Otherwise the strict
+ * path decides. The one place that says it.
  *
  * `foreign` is for the life of the index: positions at or below `appliedPos` are taken as applied whole, and a batch of another process that
  * found no row at one (a later write moved it) tells this ledger nothing, so no verdict is trusted again until the index is replaced.
@@ -574,7 +600,11 @@ function writeMayPass(l: SpaceLedger, w: Write, since: number, read: Read): bool
  * ({@link writeMayPass}), read or not. The one place that decides it, so no caller can drop it.
  */
 function passes(spaceId: string, since: number, rows: RowsAbove): boolean {
-  if (rows.positions.length === 0) return true;
+  if (rows.positions.length === 0) {
+    // Nothing above `appliedPos`: nothing to judge, and the index at this counter is whole (`noteQuiet`).
+    if (followed) noteQuiet(ledgerOf(spaceId), rows);
+    return true;
+  }
   const at = (p: PositionAbove): string => `${p.part}\u0000${p.pos}`;
   const named = new Set(rows.rows.map(at));
   if (!rows.positions.every(p => named.has(at(p)))) return false;

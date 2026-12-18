@@ -54,6 +54,9 @@
  * 15. **A change with no part** (S13h fix 5, fifth review finding 2). An apply is handed a change that names no part (a caller the types
  *    refuse, from JavaScript): it is applied at a position the barrier cannot name, so it was dropped from the ledger and the write it
  *    belonged to passed as "none of it in the index". The ledger marks everything stamped so far unknown instead, and the row does not pass.
+ * 16. **Liveness after a restart** (S13h fix 10). This process's ledger has heard of no apply since it started. A space nobody writes to is
+ *    answered from the index at once, and so is a write of this process in flight above `appliedPos` at the counter a quiet read stated;
+ *    a counter above the last one the ledger knows is still read from the records.
  * 7 also reads which predicate each of the first two finds of the quad rows serves (S13h fix 3, suspicion 2): the write lands before the
  * second find only tears the read when the second find is the label branch.
  *
@@ -398,6 +401,8 @@ describe('the index barrier holds every acknowledged write in its answer and see
     ledger.followInFlightWrites();
     const L = 'q961-s13h-fix-ledger-13';
     const P = 1_000;
+    // The index was read quiet at counter 4 (a ledger's counters start at such a read: `in-flight.ts` `noteQuiet`).
+    await ledger.judgedAbove(L, async () => ({ appliedPos: 0, writes: 4, buildId: 'b', positions: [], rows: [] }), r => r);
     // X is applied here at P, counter 5. Another process then deletes X: its tombstone has X's _id and takes P from that process's own clock.
     ledger.applyingPositions(L, [{ pos: P, id: 'X', part: 'entities' }]).ended({ counter: 5, buildId: 'b' }, 0);
     const read = (part) => async () => ({ appliedPos: 0, writes: 5, buildId: 'b', positions: [{ part, pos: P }], rows: [{ part, pos: P, id: 'X', at: null }] });
@@ -453,6 +458,7 @@ describe('the index barrier holds every acknowledged write in its answer and see
     ledger.followInFlightWrites();
     const L = 'q961-s13h-fix-ledger-8';
     const P = 1_000;
+    await ledger.judgedAbove(L, async () => ({ appliedPos: 0, writes: 4, buildId: 'b', positions: [], rows: [] }), r => r);
     // X is applied at position P at counter 5; Y (another process's row) is then applied at P at counter 6: the index holds Y from 6 on.
     ledger.applyingPositions(L, [{ pos: P, id: 'X', part: 'entities' }]).ended({ counter: 5, buildId: 'b' }, 0);
     ledger.applyingPositions(L, [{ pos: P, id: 'Y', part: 'entities' }]).ended({ counter: 6, buildId: 'b' }, 0);
@@ -469,7 +475,8 @@ describe('the index barrier holds every acknowledged write in its answer and see
     // The earlier cases of this file left writes, and a block (a write dropped before its follower applied it), in this space's ledger: this case reads from its own.
     ledger.forgetInFlightLedger(S);
     await stream.withLandingStamp(S, [stream.localRow(VERSION, 'ours')], async ([patch]) => {
-      // An apply of this process: a verdict passes only at a counter its own applies reached (`in-flight.ts` `ownCountersCover`).
+      // A quiet read at counter 0, then an apply of this process: a verdict passes only at a counter this ledger knows (`in-flight.ts` `ownCountersCover`).
+      await ledger.judgedAbove(S, async () => ({ appliedPos: 0, writes: 0, buildId: 'b', positions: [], rows: [] }), r => r);
       ledger.applyingPositions(S, [{ pos: 1, id: 'filler', part: 'entities' }]).ended({ counter: 1, buildId: 'b' }, 0);
       const read = (id) => ({ appliedPos: 0, writes: 1, buildId: 'b', positions: [{ part: 'entities', pos: patch.pos }], rows: [{ part: 'entities', pos: patch.pos, id, at: VERSION }] });
       const own = await ledger.judgedAbove(S, async () => read('ours'), r => r);
@@ -485,12 +492,36 @@ describe('the index barrier holds every acknowledged write in its answer and see
     ledger.followInFlightWrites();
     const VERSION = 5_151;
     await stream.withLandingStamp(S, [stream.localRow(VERSION, 'ours-15')], async ([patch]) => {
-      // The write's record is applied at its position at counter 5, by a caller that says no part (a caller the types refuse, from JavaScript).
+      // The index was read quiet at counter 4 (so the refusal below is the missing part's, not an unknown counter); the write's record is applied at its position at counter 5, by a caller that says no part (a caller the types refuse, from JavaScript).
+      await ledger.judgedAbove(S, async () => ({ appliedPos: 0, writes: 4, buildId: 'b', positions: [], rows: [] }), r => r);
       ledger.applyingPositions(S, [{ pos: patch.pos, id: 'ours-15' }]).ended({ counter: 5, buildId: 'b' }, 0);
       const read = async () => ({ appliedPos: 0, writes: 5, buildId: 'b', positions: [{ part: 'entities', pos: patch.pos }], rows: [{ part: 'entities', pos: patch.pos, id: 'ours-15', at: VERSION }] });
       const { passed } = await ledger.judgedAbove(S, read, r => r);
       assert.equal(passed, false, 'an apply that names no part is applied at a position nobody can name: the held write may be in the index in part, so its row must not pass as "none of it"');
     }, 'q961.s13h.fix5');
+  });
+
+  it('(16) after a restart the star path answers again: a space nobody writes to at once, and a write in flight before this process applied anything (S13h fix 10)', async () => {
+    const stream = await import('../../server/dist/sync/record-position-stream.js');
+    const ledger = await import('../../server/dist/rdf/triple-index/in-flight.js');
+    ledger.followInFlightWrites();
+    const L = 'q961-s13h-fix10-liveness';
+    ledger.forgetInFlightLedger(L);
+    const VERSION = 6_161;
+    // A restart: this process's ledger of the space has heard of no write, no apply and no counter. The index stands whole at counter 7.
+    const quiet = await ledger.judgedAbove(L, async () => ({ appliedPos: 0, writes: 7, buildId: 'b', positions: [], rows: [] }), r => r);
+    assert.equal(quiet.passed, true, 'nothing stands above appliedPos: the verdict has nothing to judge and the read is the index\'s');
+    // A write of this process commits and is not acknowledged; the follower has not applied it. The index at 7 holds none of it, which the answer may lack.
+    await stream.withLandingStamp(L, [stream.localRow(VERSION, 'ours-16')], async ([patch]) => {
+      const row = { part: 'entities', pos: patch.pos, id: 'ours-16', at: VERSION };
+      const read = { appliedPos: 0, writes: 7, buildId: 'b', positions: [{ part: 'entities', pos: patch.pos }], rows: [row] };
+      const { passed } = await ledger.judgedAbove(L, async () => read, r => r);
+      assert.equal(passed, true, 'a restart with no apply since must not send every read to the records: the counter 7 index was read whole with nothing above appliedPos');
+      // The same row at a counter this process has no part in is read from the records: the index at 8 may hold a part of it (another process applied).
+      const later = await ledger.judgedAbove(L, async () => ({ ...read, writes: 8 }), r => r);
+      assert.equal(later.passed, false, 'a counter above the last one this process knows is no counter it can judge');
+    }, 'q961.s13h.fix10');
+    ledger.forgetInFlightLedger(L);
   });
 
   it('(2) a row of another process whose position falls in a block this process holds is not taken for that write: the answer holds it', async () => {
