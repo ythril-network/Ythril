@@ -165,7 +165,7 @@ describe('the rule, run against a miniature and single breakages of it', () => {
   it('fires on a matrix shorter than the count', () => assert.match(miniProblems({ matrix: '[0, 1, 2]' }), /no job runs shard\(s\) 3 of 4/));
   it('fires on a repeated index', () => assert.match(miniProblems({ matrix: '[0, 1, 1, 2, 3]' }), /appear twice/));
   it('fires on an index past the count', () => assert.match(miniProblems({ matrix: '[0, 1, 2, 4]' }), /not an index below 4/));
-  it('fires on a count the plan does not accept', () => assert.match(miniProblems({ count: '9', matrix: '[0, 1, 2, 3, 4, 5, 6, 7, 8]' }), /not a count the plan accepts/));
+  it('fires on a count the plan does not accept', () => assert.match(miniProblems({ count: String(DB_SHARDS_MAX + 1), matrix: `[${Array.from({ length: DB_SHARDS_MAX + 1 }, (_, i) => i).join(', ')}]` }), /not a count the plan accepts/));
   it('fires on a count of one (that is not a split)', () => assert.match(miniProblems({ count: '1', matrix: '[0]' }), /not a count the plan accepts/));
   it('fires on fail-fast left on', () => assert.match(miniProblems({ failFast: 'true' }), /fail-fast/));
   it('fires on an upload name without the index', () => assert.match(miniProblems({ artifact: 'test-results-standalone-db-${{ github.run_attempt }}' }), /does not carry matrix\.shard/));

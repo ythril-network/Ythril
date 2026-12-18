@@ -43,8 +43,12 @@ import { assertPartition } from './pack-by-seconds.mjs';
  */
 export const DB_SHARD_BASE_PORT = 27400;
 
-/** The most shards the plan will make: ports are not unbounded, and past this the Docker VM has no room for another Mongo. */
-export const DB_SHARDS_MAX = 8;
+/**
+ * The most shards the plan will make: ports are not unbounded, and past this the Docker VM has no room for another Mongo. 9, not 8:
+ * CI's database jobs need 9 to stay inside `DB_SHARD_BUDGET_S` (at 8 the cut by name planned one shard at 2 791 s, q961). CI runs one shard
+ * per job; a local run picks at most `DB_SHARDS_DEFAULT_MAX` unless a count is given.
+ */
+export const DB_SHARDS_MAX = 9;
 
 /** The most shards chosen when nobody says: the count the measurement below stopped at, not the most the plan allows. */
 export const DB_SHARDS_DEFAULT_MAX = 4;
