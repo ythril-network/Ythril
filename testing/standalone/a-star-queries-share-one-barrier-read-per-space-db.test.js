@@ -31,7 +31,6 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { elapse, raceDeadline } from '../_shared/sleep.mjs';
 import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
-import { rdfMeta } from './_sparql-doors.mjs';
 import { followUntilReady, entityDoc } from './_triple-index-read.mjs';
 import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, holdBarrier, landHeld, writesOf, pauseFollower } from './_star-path.mjs';
 
@@ -42,6 +41,13 @@ const READERS = 8;
 /** How long a held command is held while the queries reach the door: far more than the requests take on one machine. */
 const ARRIVES_MS = 600;
 let sp;
+/**
+ * The meta the server forms the index under: the door (`rdf-members.ts`) and the follower (`follow.ts` `formMetaOf`) both ask
+ * `rdfSpaceState`, which since bundle-277 adds the RDF fixed definitions to the space's settings. The plain fixture meta forms another key,
+ * so a verdict asked with it reads `other-form`.
+ */
+let formMetaOf;
+const serverMeta = () => formMetaOf(S);
 
 /** A star query as the reader: what the waits send, so a path that loads on demand starts its load. */
 const ask = () => sp.d.sparqlPost(sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
@@ -77,6 +83,7 @@ describe('queries of one space share their barrier reads', { skip }, () => {
     sp.otherKey = (await sp.d.mint('q961-s13h2-other', { [S]: sp.d.row({ knowledge: 'read' }) })).key;
     setStarPath(sp.d, 'on');
     setSparql(sp.d, { timeoutMs: 20_000 });
+    ({ formMetaOf } = await import('../../server/dist/rdf/triple-index/follow.js'));
   });
   after(async () => { await sp?.d.close(); });
   beforeEach(async () => { await followUntilReady(sp.d, S); await current(); });
@@ -88,7 +95,7 @@ describe('queries of one space share their barrier reads', { skip }, () => {
     const counter = await writesOf(sp.d, S);
     const barrier = await holdBarrier(S);
     try {
-      const verdicts = Array.from({ length: READERS }, () => indexVerdict(S, rdfMeta(S), Date.now() + 60_000));
+      const verdicts = Array.from({ length: READERS }, () => indexVerdict(S, serverMeta(), Date.now() + 60_000));
       await arrive();
       barrier.release();
       for (const v of await Promise.all(verdicts)) {
@@ -108,9 +115,9 @@ describe('queries of one space share their barrier reads', { skip }, () => {
     const barrier = await holdBarrier(S);
     try {
       await landHeld(sp.d, S, tagged('share-lag'));
-      const first = indexVerdict(S, rdfMeta(S), Date.now() + 60_000);
+      const first = indexVerdict(S, serverMeta(), Date.now() + 60_000);
       await raceDeadline(barrier.reached, 30_000, 'race timeout: the first verdict starts a barrier command', () => assert.fail('no barrier command started'));
-      const verdicts = Array.from({ length: READERS - 1 }, () => indexVerdict(S, rdfMeta(S), Date.now() + 60_000));
+      const verdicts = Array.from({ length: READERS - 1 }, () => indexVerdict(S, serverMeta(), Date.now() + 60_000));
       await arrive();
       barrier.release();
       for (const v of await Promise.all([first, ...verdicts])) assert.equal(v.read, 'records', `the rows are not passed, so the verdict reads the records: ${JSON.stringify(v)}`);
@@ -124,9 +131,9 @@ describe('queries of one space share their barrier reads', { skip }, () => {
     const barrier = await holdBarrier(S, { failAt: [2] });
     try {
       // Command 1 is held; the next three verdicts arrive while it runs and share command 2, which the store fails.
-      const running = indexVerdict(S, rdfMeta(S), Date.now() + 60_000);
+      const running = indexVerdict(S, serverMeta(), Date.now() + 60_000);
       await raceDeadline(barrier.reached, 30_000, 'race timeout: the first verdict starts a barrier command', () => assert.fail('no barrier command started'));
-      const sharing = Array.from({ length: 3 }, () => indexVerdict(S, rdfMeta(S), Date.now() + 60_000).then((verdict) => ({ verdict }), (error) => ({ error })));
+      const sharing = Array.from({ length: 3 }, () => indexVerdict(S, serverMeta(), Date.now() + 60_000).then((verdict) => ({ verdict }), (error) => ({ error })));
       barrier.release();
       assert.equal((await running).read, 'index', 'the verdict of the held command is answered');
       const [starter, ...joiners] = await Promise.all(sharing);
@@ -162,10 +169,10 @@ describe('queries of one space share their barrier reads', { skip }, () => {
     try {
       // Command 1 is held (a store that takes long). The next verdict starts the command after it, with a long deadline; the verdict
       // that follows joins that command and has a deadline of 800 ms.
-      const running = indexVerdict(S, rdfMeta(S), Date.now() + 60_000);
+      const running = indexVerdict(S, serverMeta(), Date.now() + 60_000);
       await raceDeadline(barrier.reached, 30_000, 'race timeout: the first verdict starts a barrier command', () => assert.fail('no barrier command started'));
-      const long = indexVerdict(S, rdfMeta(S), Date.now() + 60_000);
-      const short = indexVerdict(S, rdfMeta(S), Date.now() + SHORT_MS).then((verdict) => ({ verdict }), (error) => ({ error }));
+      const long = indexVerdict(S, serverMeta(), Date.now() + 60_000);
+      const short = indexVerdict(S, serverMeta(), Date.now() + SHORT_MS).then((verdict) => ({ verdict }), (error) => ({ error }));
       const settled = await raceDeadline(short, SHORT_MS + 2_200, 'race timeout: the verdict with a short deadline is still waiting behind the held command',
         () => assert.fail(`a verdict with a deadline in ${SHORT_MS} ms was still waiting ${SHORT_MS + 2_200} ms after its start, behind a command held for the long query`));
       assert.ok(settled.verdict !== undefined || settled.error?.code === 50, `it answered, or failed with the time limit of its own: ${settled.error}`);
@@ -196,10 +203,10 @@ describe('queries of one space share their barrier reads', { skip }, () => {
       await landHeld(sp.d, S, tagged('share-join'));
       // Command 1 is held. The long query and then the short one arrive while it runs and share command 2: the long one counts the lag
       // (and its count is slow), the short one joins that count.
-      const running = indexVerdict(S, rdfMeta(S), Date.now() + 60_000);
+      const running = indexVerdict(S, serverMeta(), Date.now() + 60_000);
       await raceDeadline(barrier.reached, 30_000, 'race timeout: the first verdict starts a barrier command', () => assert.fail('no barrier command started'));
-      const long = indexVerdict(S, rdfMeta(S), Date.now() + 60_000);
-      const short = indexVerdict(S, rdfMeta(S), Date.now() + SHORT_MS).then((verdict) => ({ verdict }), (error) => ({ error }));
+      const long = indexVerdict(S, serverMeta(), Date.now() + 60_000);
+      const short = indexVerdict(S, serverMeta(), Date.now() + SHORT_MS).then((verdict) => ({ verdict }), (error) => ({ error }));
       barrier.release();
       const settled = await raceDeadline(short, SHORT_MS + 2_200, 'race timeout: the verdict with a short deadline is still waiting for the lag count of the long one',
         () => assert.fail(`a verdict with a deadline in ${SHORT_MS} ms was still waiting ${SHORT_MS + 2_200} ms after its start, behind the lag count another query started`));
