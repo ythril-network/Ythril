@@ -29,6 +29,7 @@
  */
 import { log, peerText } from '../util/log.js';
 import { holdInBackground } from '../util/background-work.js';
+import { detachedFromWriteRequest } from '../util/write-request-scope.js';
 import type { Config, NetworkConfig, VoteRound } from '../config/types.js';
 import type { WipeCollectionType } from './lifecycle.js';
 import { getConfig, saveConfig, configWriteGeneration } from '../config/loader.js';
@@ -221,7 +222,7 @@ export function applyConcludedSpaceRounds(
   for (const round of set) {
     try {
       // `applySpaceAdditionRound` answers null for a round that is no addition or is not owed (`spaceAdditionOwed`).
-      const applied = applySpaceAdditionRound(net, round, via);
+      const applied = detachedFromWriteRequest(() => applySpaceAdditionRound(net, round, via));
       if (applied) {
         additions.push(applied);
         // Held in this turn, as the acts below are: the addition runs in a `setImmediate` of its own and may create the space (F16). It never rejects.
@@ -237,13 +238,13 @@ export function applyConcludedSpaceRounds(
   }
 
   const acts = [...start];
-  const started: Promise<SpaceRoundSettled[]> = !wrote && acts.length === 0 ? Promise.resolve([]) : new Promise(resolve => setImmediate(() => {
+  const started: Promise<SpaceRoundSettled[]> = !wrote && acts.length === 0 ? Promise.resolve([]) : detachedFromWriteRequest(() => new Promise(resolve => setImmediate(() => {
     // The acts run on what is on disk (the runner re-reads its entry through `mutateConfig`), so they start after the caller's save —
     // and a caller that saved nothing has its registration saved here, or the runner's first write would read the entry away.
     // What this call wrote is saved here too when its caller saved nothing: any other writer's reload would read it away.
     saveIfUnsaved(cfg, generation, `the space rounds of network ${peerText(net.id)}`);
     resolve(Promise.all(acts.map(id => runSpaceAct(id, { waiter: opts.waiter === true, via }))));
-  }));
+  })));
 
   // Held now, before the turn of the loop the acts wait for: a wait made right after the round settled finds the work, and the runner's own
   // per-space entries follow it (a door or tick that starts acts holds them as the instance's, as `startSpaceAct` does).

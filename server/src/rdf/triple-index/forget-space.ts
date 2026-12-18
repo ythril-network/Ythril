@@ -14,9 +14,11 @@
  */
 import { forgetKeptCounts } from './kept-counts.js';
 import { forgetCommitFeedOf } from './commit-stream.js';
+import { tripleIndexReplaced } from './index-replaced.js';
 
-/** Forget everything the triple index keeps in this process for `spaceId`. */
+/** Forget everything the triple index keeps in this process for `spaceId`, the star path's snapshot of it included (the one signal that drops it). */
 export function forgetTripleIndexOfSpace(spaceId: string): void {
   forgetKeptCounts(spaceId);
   forgetCommitFeedOf(spaceId);
+  tripleIndexReplaced(spaceId);
 }

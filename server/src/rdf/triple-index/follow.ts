@@ -264,14 +264,13 @@ async function followCommits(spaceId: string, stream: CommitStream, target: bigi
     if (keys.length === 0 && state.status === 'ready' && !replayed) { await markPositionReached(spaceId, state, target, cap, upTo); return true; }
     const meta = formMetaOf(spaceId);
     if (meta === null) return false;
-    let changes: RecordChange[];
+    let outcome: BatchOutcome;
     try {
-      changes = await formsAt(spaceId, meta, keys, upTo);
+      outcome = await applyInChunks(spaceId, meta, state.buildId, keys, state.appliedTs, upTo, target !== null && cap !== null && upTo >= target ? cap - 1 : 0);
     } catch (err) {
       if (isSnapshotUnserved(err)) continue;
       throw err;
     }
-    const outcome = await applyInChunks(spaceId, meta, state.buildId, changes, state.appliedTs, timestampOf(upTo), target !== null && cap !== null && upTo >= target ? cap - 1 : 0);
     if (outcome === 'applied') { stream.feed.applied(spaceId, upTo); return true; }
     if (outcome !== 'moved') return false;
   }
@@ -291,20 +290,23 @@ async function markPositionReached(spaceId: string, state: { status: string; app
 }
 
 /**
- * `changes` applied in chunks of {@link BATCH_RECORDS}, each held to the commit range `[from, to)` and to the build `buildId` the run read (a swap that came
- * between its read and its apply is another index: the apply does not land, `store.ts`), the last moving `appliedTs` to `to`. A chunk but the last leaves the
- * index `catching-up`: it holds the first chunk's records and not the next's, and a verdict that re-reads the state under an earlier read time (the second look
- * after a catch-up, `read.ts`) must not take it.
+ * The records `keys` name, read at a snapshot of `upTo` and applied in chunks of {@link BATCH_RECORDS}: each chunk's forms are read when its turn comes, so a run
+ * holds one chunk's records and statements at a time, whatever the feed's cap lets it name (200 000 keys for a held-back bulk import). Each chunk is held to the
+ * commit range `[from, upTo)` and to the build `buildId` the run read (a swap that came between its read and its apply is another index: the apply does not
+ * land, `store.ts`), the last moving `appliedTs` to `upTo`. A chunk but the last leaves the index `catching-up`: it holds the first chunk's records and not the
+ * next's, and a verdict that re-reads the state under an earlier read time (the second look after a catch-up, `read.ts`) must not take it.
  */
-async function applyInChunks(spaceId: string, meta: SpaceMeta, buildId: string | undefined, changes: readonly RecordChange[], from: Timestamp, to: Timestamp, appliedPos: number): Promise<BatchOutcome> {
+async function applyInChunks(spaceId: string, meta: SpaceMeta, buildId: string | undefined, keys: readonly string[], from: Timestamp, upTo: bigint, appliedPos: number): Promise<BatchOutcome> {
   // A range with no change still applies once: a swapped-in build (`catching-up`) turns `ready` and `appliedTs` moves only through an apply. `inChunks` of an
   // empty list is no chunk at all, which left every freshly built index `catching-up` for ever (the first run of the set: 40 specs "not ready after 40 follower runs").
-  const chunks: Array<readonly RecordChange[]> = changes.length === 0 ? [[]] : inChunks([...changes], BATCH_RECORDS);
+  const chunks: Array<readonly string[]> = keys.length === 0 ? [[]] : inChunks([...keys], BATCH_RECORDS);
+  const to = timestampOf(upTo);
   let outcome: BatchOutcome = 'applied';
   for (const [i, chunk] of chunks.entries()) {
     const last = i === chunks.length - 1;
+    const changes = chunk.length === 0 ? [] : await formsAt(spaceId, meta, chunk, upTo);
     outcome = await applyTripleIndexBatch(spaceId, {
-      formKey: formKeyOf(meta), owner: OWNER, changes: chunk, commits: { from, to, move: last }, appliedPos: last ? appliedPos : 0,
+      formKey: formKeyOf(meta), owner: OWNER, changes, commits: { from, to, move: last }, appliedPos: last ? appliedPos : 0,
       status: last ? 'ready' : 'catching-up', ...(buildId !== undefined ? { buildId } : {}),
     });
     if (outcome !== 'applied') return outcome;
