@@ -48,6 +48,11 @@ const OPEN_HANDLE_WHY = 'a held handle under a directory makes its rename fail (
   + 'Windows development machine; on CI the rule (every space directory move goes through moveTree, which retries) is held by the static gate '
   + 'every-space-directory-move-goes-through-move-tree, and the long-hold resume case of the same file runs everywhere';
 
+const BSBM_ARCHIVE_CAUSE = 'BSBM archive not fetched';
+const BSBM_ARCHIVE_WHY = 'the BSBM Tools archive is fetched by URL against a pinned sha256 (benchmarks/rdf/pin.json) and never committed, so a CI '
+  + 'runner that did not fetch it cannot compare the Explore query texts kept in the test with the archive\'s own files; every other case of the '
+  + 'file runs on CI over those kept texts, and the comparison runs wherever BSBM_TOOLS_DIR names the extracted archive (Q-961)';
+
 /** @type {Readonly<Record<string, { causes: string[], why: string }>>} */
 export const EXPECTED_IN_CI = Object.freeze({
   'testing/standalone/an-extraction-describes-the-conversation-it-names.test.js': { causes: ['corpus not fetched'], why: CORPUS_WHY },
@@ -60,6 +65,7 @@ export const EXPECTED_IN_CI = Object.freeze({
   'testing/standalone/a-peer-tombstone-for-an-old-spelling-keeps-the-bytes-db.test.js': { causes: [CASE_SENSITIVE_CAUSE], why: CASE_SENSITIVE_WHY },
   'testing/standalone/a-conflict-resolution-never-replaces-an-unrelated-file-db.test.js': { causes: [CASE_SENSITIVE_CAUSE], why: CONFLICT_CASE_WHY },
   'testing/standalone/a-space-rename-survives-a-concurrent-holder-db.test.js': { causes: [OPEN_HANDLE_CAUSE], why: OPEN_HANDLE_WHY },
+  'testing/standalone/the-star-router-sorts-every-bsbm-explore-query-as-the-design-expects.test.js': { causes: [BSBM_ARCHIVE_CAUSE], why: BSBM_ARCHIVE_WHY },
 });
 
 /**

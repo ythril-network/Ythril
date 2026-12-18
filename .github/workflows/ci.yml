@@ -1103,6 +1103,7 @@ jobs:
         run: node scripts/full-run-reuse.mjs verify
 
       - name: Download every job's test results
+        id: download
         uses: actions/download-artifact@v4
         timeout-minutes: 3
         with:
@@ -1114,11 +1115,17 @@ jobs:
           path: test-results
           merge-multiple: true
 
+      # Each check below runs once the download succeeded, whatever the check before it said. A failing check must not hide
+      # the next one's failure, which would then cost a second Full run to see (Q-961). A failed needed job still stops
+      # them: the verdict step fails, so the download is skipped and its outcome is not `success`. Held by `gate evidence`
+      # in ci-workflow-is-sound.
       - name: Every tracked test file produced a test event
+        if: ${{ !cancelled() && steps.download.outcome == 'success' }}
         # A file a job's glob matched that loaded and registered nothing is "all tests pass" about a test that never ran.
         run: node scripts/executed-tests.mjs --results test-results
 
       - name: No skip nobody expected
+        if: ${{ !cancelled() && steps.download.outcome == 'success' }}
         # Exit 1 names each skipped test (file, test, reason); only `expected-in-ci:` in a listed file
         # (testing/_shared/expected-in-ci.mjs) may stand. Exit 2 is a results set that cannot answer.
         run: node scripts/unexpected-skips.mjs --results test-results

@@ -279,7 +279,7 @@ const plansOf = async (name) => {
 describe('the star router sorts each BSBM Explore query as the design says', () => {
   const dir = process.env['BSBM_TOOLS_DIR'];
   const archived = dir !== undefined && existsSync(join(dir, 'queries', 'explore', 'query1.txt'));
-  it('the texts kept here are the archive\'s own', { skip: archived ? false : 'BSBM_TOOLS_DIR names no extracted archive' }, () => {
+  it('the texts kept here are the archive\'s own', { skip: archived ? false : 'expected-in-ci: BSBM archive not fetched — BSBM_TOOLS_DIR names no extracted archive' }, () => {
     for (const name of Object.keys(EXPLORE)) {
       const file = readFileSync(join(dir, 'queries', 'explore', `query${name.slice(1)}.txt`), 'utf8');
       // Line endings and the spaces at a line's end are the checkout's (a repository linter strips them), not the text's.
