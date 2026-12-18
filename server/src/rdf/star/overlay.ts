@@ -20,7 +20,8 @@
  * - **Decided once, at ingest.** Each touched row's layer at its counter comes from its counts by `statementLayer`, its layer in the base
  *   from the snapshot (`layerOf`); the view adds and removes from those two alone.
  * - **Pinned and immutable.** The view at W holds the changes of counters up to W, built into its own structures when taken; later events
- *   never reach it. A counter above the head answers `ahead` (the commit landed and its event has not: the caller falls back and waits);
+ *   never reach it. A counter above the head answers `ahead` (the commit landed and its event has not: since S13i the caller waits a bounded
+ *   time for the event, {@link StarOverlay.reached}, and falls back past it);
  *   one below the base answers `older`. With no change up to W the view is the snapshot itself, so a space that took no write reads the
  *   snapshot's own structures.
  * - **A load the writes landed under (S13c).** Its rows were read across the counters (S0, S1] its load heard applies for
@@ -56,6 +57,15 @@ export type NoView = 'closed' | 'ahead' | 'older';
 
 interface Change extends ChangedStatement { writes: number }
 
+/**
+ * The most reads that may wait at once for one overlay's head to reach their counter ({@link StarOverlay.reached}, S13i); past it a read is
+ * answered `false` at once and falls back. A waiter is a few small objects and a timer.
+ */
+export const OVERLAY_MAX_WAITERS = 1_024;
+
+/** A read waiting for the head to reach `writes`: answered once, by the event, a close or its timer. */
+interface Waiter { readonly writes: number; readonly answer: (reached: boolean) => void; readonly timer: ReturnType<typeof setTimeout> }
+
 /** The bytes one change is counted at (an object of six fields and its slot in the list), and one new subject (two map entries). */
 const OVERLAY_BYTES_PER_CHANGE = 64;
 const OVERLAY_BYTES_PER_SUBJECT = 48;
@@ -71,6 +81,8 @@ export class StarOverlay {
   /** S13h3: how many of the tail's terms the snapshot carries (a folded snapshot's tail goes on here); the overlay's own start past them. */
   private readonly tailFrom: number;
   private subjects: NewSubjects;
+  /** The reads waiting for the head ({@link StarOverlay.reached}), at most {@link OVERLAY_MAX_WAITERS}. */
+  private readonly waiters = new Set<Waiter>();
 
   constructor(readonly base: StarSnapshot) {
     // S13c: a load the writes landed under starts at the counter it read first, and takes the applies it heard from there.
@@ -130,6 +142,32 @@ export class StarOverlay {
     // Replaced, never truncated: a view taken before reads the old ones (a carried tail is the snapshot's own, kept as it is).
     this.tail = this.firstTail();
     this.subjects = new NewSubjects(this.base.subjectCount);
+    // A closed overlay serves no counter: every read waiting for one is answered now, never at its timer.
+    for (const w of [...this.waiters]) this.answer(w, false);
+  }
+
+  /**
+   * S13i: whether the head reaches `writes` within `waitMs` (the commit landed and its event has not, `ahead`): `true` at once when it has,
+   * else when the event that reaches it is taken; `false` when the overlay is closed or closes meanwhile (a gap, its bound), when `waitMs`
+   * passes first (or is not positive), and at once past {@link OVERLAY_MAX_WAITERS} waiting reads. The bound is here, so no caller can wait
+   * unbounded or pile up waiters. The read then takes the view at `writes` itself: the barrier's counter, so the answer holds every write
+   * acknowledged before the query.
+   */
+  reached(writes: number, waitMs: number): Promise<boolean> {
+    if (this.why !== null) return Promise.resolve(false);
+    if (writes <= this.headAt) return Promise.resolve(true);
+    if (!(waitMs > 0) || this.waiters.size >= OVERLAY_MAX_WAITERS) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      const waiter: Waiter = { writes, answer: resolve, timer: setTimeout(() => this.answer(waiter, false), waitMs) };
+      this.waiters.add(waiter);
+    });
+  }
+
+  /** Answer `w` once: taken off the list, its timer cleared. */
+  private answer(w: Waiter, reached: boolean): void {
+    if (!this.waiters.delete(w)) return;
+    clearTimeout(w.timer);
+    w.answer(reached);
   }
 
   /** Take one committed apply of the snapshot's space (the module docblock gives what closes the overlay instead). */
@@ -156,6 +194,7 @@ export class StarOverlay {
     for (const c of taken) this.changes.push(c);
     this.headAt = event.writes;
     this.aheadSince = null;
+    for (const w of [...this.waiters]) if (w.writes <= this.headAt) this.answer(w, true);
   }
 
   /** The view at counter `writes`, or why there is none (the module docblock). `now`: epoch ms, for {@link StarOverlay.aheadFor}. */

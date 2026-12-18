@@ -13,6 +13,12 @@
  *    answered by the existing engine and counts one `ythril_sparql_star_fallbacks_total{reason="index:lagging"}`; the verdict's wait for the
  *    follower counts in `ythril_rdf_index_catch_up_waits_total{outcome="records"}`.
  *
+ * 5. **Ahead waits (S13i).** A star read whose counter is past its overlay's head waits for the event (`STAR_AHEAD_WAIT_MS`): each wait
+ *    counts once in `ythril_sparql_star_ahead_waits_total` by how it ended, `served` (the event came), `closed` (the overlay closed: a gap)
+ *    or `timeout` (the wait passed), and once in `ythril_sparql_star_ahead_wait_seconds`. On 7007b6bb2 it failed at `/metrics sends
+ *    ythril_sparql_star_ahead_waits_total{"outcome":"served"}` (no such series); read since as 0 until its first count, it fails there
+ *    at `an event 60 ms late: one wait, served`.
+ *
  * Every figure is read from the text `/metrics` sends (`_star-path.mjs` `metricsText`), never from a module's state.
  *
  * ## Seen red
@@ -30,7 +36,7 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
 import { bendState, holdLease, restore } from './_triple-index-read.mjs';
 import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, starEngine, applyRecords, rewriteRecord, recordStatements,
-  metricsText, sampleOf } from './_star-path.mjs';
+  metricsText, sampleOf, commitWithLateEvent } from './_star-path.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-star-metrics';
@@ -140,5 +146,26 @@ describe('the star path counts its overlay, folds, loads and fallbacks on /metri
       await restore(sp.d, S, was);
       setSparql(sp.d, { timeoutMs: undefined });
     }
+  });
+
+  it('S13i: each wait for an ahead overlay is counted once, by its outcome, with one sample of its time', async () => {
+    const outcomes = ['served', 'timeout', 'closed'];
+    const read = async () => {
+      const text = await metricsText();
+      return { ...Object.fromEntries(outcomes.map(o => [o, sentOrZero(text, 'ythril_sparql_star_ahead_waits_total', { outcome: o })])),
+        samples: sentOrZero(text, 'ythril_sparql_star_ahead_wait_seconds_count') };
+    };
+    const ahead = async (delayMs, opts) => {
+      await untilSnapshotCurrent(sp.d, S, ask);
+      const was = await read();
+      const late = await commitWithLateEvent(sp, S, delayMs, opts);
+      await answered(sp.d, sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> ${JSON.stringify(late.text)} }`);
+      await late.announced;
+      const now = await read();
+      return Object.fromEntries(Object.keys(now).map(k => [k, now[k] - was[k]]));
+    };
+    assert.deepEqual(await ahead(60), { served: 1, timeout: 0, closed: 0, samples: 1 }, 'an event 60 ms late: one wait, served');
+    assert.deepEqual(await ahead(60, { gap: true }), { served: 0, timeout: 0, closed: 1, samples: 1 }, 'a gap during the wait: one wait, closed');
+    assert.deepEqual(await ahead(600), { served: 0, timeout: 1, closed: 0, samples: 1 }, 'an event past the wait: one wait, timed out');
   });
 });

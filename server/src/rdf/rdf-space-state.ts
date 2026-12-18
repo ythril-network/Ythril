@@ -23,10 +23,10 @@ import { withRdfFixedDefinitions, type SpaceMeta } from '@ythril-network/schema'
 import type { Config, SpaceConfig } from '../config/types.js';
 import type { TokenRights } from '../config/rights-shape.js';
 import { rdfBaseConflictOf, otherHoldersOfRdfBase, nestedHoldersOfRdfBase, RDF_BASE_SHARED, RDF_BASE_NESTED } from '../spaces/rdf-settle.js';
-import { inlineResolvableRefs } from '../spaces/schema-validation.js';
+import { inlineResolvableRefs, libraryRefsOf, refsUnchanged, type HeldLibraryRefs } from '../spaces/schema-validation.js';
 import { isWritableIri } from '@ythril-network/schema/internal';
 import { prefixesFor, termClashes, type TermClash } from './term-iri.js';
-import { cachedSchemaVerdict } from './rdf-schema-verdict.js';
+import { cachedSchemaVerdict, type VerdictNamespace } from './rdf-schema-verdict.js';
 import { visibleNetworks } from '../auth/network-rights.js';
 import { peerText, NAME_QUOTED } from '../util/log.js';
 import { EXPORT_CONFLICT } from '../export/export-statuses.js';
@@ -131,6 +131,42 @@ function schemaVerdictOf(meta: SpaceMeta, namespaces: readonly { prefix: string;
 }
 
 /**
+ * Each stored meta's resolved form (its library `$ref`s inlined), by the stored object, with the `$ref` resolutions it was made with
+ * (Q-961 S13i): the same object for every request while the schema is unchanged, so the verdict key (`rdf-schema-verdict.ts`) and the
+ * form key (`triple-index/store.ts` `formKeyOf`) memoised on it are hashed once. Checked per `$ref` against the library
+ * (`refsUnchanged`, the check `resolveMetaRefs` and the schema stamp make): a library edit of an entry the space links makes it again.
+ * A stored meta is never edited in place; every write stores a new object.
+ */
+const RESOLVED = new WeakMap<object, { readonly refs: HeldLibraryRefs; readonly resolved: SpaceMeta }>();
+
+/** `stored` with its resolvable `$ref`s inlined, as `inlineResolvableRefs` makes it: the held one while every `$ref` resolves as it did. */
+function resolvedForRdf(stored: SpaceMeta): SpaceMeta {
+  const held = RESOLVED.get(stored);
+  if (held !== undefined && refsUnchanged(held.refs)) return held.resolved;
+  const refs = libraryRefsOf(stored);
+  const resolved = inlineResolvableRefs(stored);
+  RESOLVED.set(stored, { refs, resolved });
+  return resolved;
+}
+
+/** The empty namespaces list, one object, so an instance with no library namespaces hands the verdict the same list every time. */
+const NO_NAMESPACES: readonly VerdictNamespace[] = Object.freeze([]);
+/** Each namespaces object's list, by the object: a write of the namespaces assigns a new object (`api/schema-library-namespaces.ts`). */
+const NAMESPACE_LISTS = new WeakMap<object, readonly VerdictNamespace[]>();
+
+/** `cfg.schemaLibraryNamespaces` as the list the verdict reads: one list per namespaces object, so the verdict key memo can hit. */
+function namespacesOf(cfg: Config): readonly VerdictNamespace[] {
+  const held = cfg.schemaLibraryNamespaces;
+  if (held === undefined) return NO_NAMESPACES;
+  let list = NAMESPACE_LISTS.get(held);
+  if (list === undefined) {
+    list = Object.freeze(Object.values(held));
+    NAMESPACE_LISTS.set(held, list);
+  }
+  return list;
+}
+
+/**
  * The fingerprint of a configured space's schema now (`schemaFingerprintOf`, `spaces/schema-stamp.ts`), handed in by the door: that module sits
  * in the server's largest import cycle, and an act that imported it would join the cycle with everything that imports the act.
  */
@@ -187,8 +223,9 @@ export function rdfSpaceState(cfg: Config, spaceId: string, caller: RdfCaller | 
   }
   // The resolution the fingerprint reads (`schema-stamp.ts`): library references inlined, and the fixed labels in while RDF is on, so every RDF
   // door (the exports, the query, the index, the imports, the Update) names a sameAs or differentFrom edge by OWL's own property (Q-1098).
-  const meta = withRdfFixedDefinitions(inlineResolvableRefs(space.meta as SpaceMeta));
-  const namespaces = Object.values(cfg.schemaLibraryNamespaces ?? {});
+  // Both steps hand back the same object for the same stored meta (`resolvedForRdf`, `withRdfFixedDefinitions`), so the memos keyed on it hit.
+  const meta = withRdfFixedDefinitions(resolvedForRdf(space.meta as SpaceMeta));
+  const namespaces = namespacesOf(cfg);
   // What the schema alone decides is computed once per schema version and read from the cache after (`rdf-schema-verdict.ts`, Q-976);
   // everything above, which the caller's rights decide, is asked on every call.
   const { clashes, unwritable } = cachedSchemaVerdict(spaceId, meta, namespaces, schemaVerdictOf);

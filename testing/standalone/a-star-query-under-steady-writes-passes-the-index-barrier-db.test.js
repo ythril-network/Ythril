@@ -17,7 +17,13 @@
  * 6. **K + 1 rows above in one part** (65 rows of one held write): `index:lagging`, as before; the answer holds all of them.
  * 7. **One verdict per query.** A fallback's `Server-Timing` names `verdict` with `n=1` (each fallback case above asserts it too).
  * 8. **The door differential under a writer.** With a writer at 5 a second whose every write stays in flight for 200 ms, the BSBM draws
- *    answer alike with the star path on and off, and the star path answers at least 90 % of them.
+ *    answer alike with the star path on and off, and the star path answers at least 90 % of them. Each draw is asked right after a
+ *    write's acknowledgement (S13h fix 4): the write's follower has applied it and the snapshot's overlay holds it, so the snapshot is at
+ *    the index's counter, and the next write's follower cannot run for the 200 ms its stamp is held. Asked at any moment of the cycle, a
+ *    draw may meet the window of an apply (its commit landed, its event not yet delivered, so the snapshot is one apply behind the
+ *    verdict), and how many do is the host's speed: on fcd688f28 the case read 16 and 17 of 20 in two of four runs, with 4 to 12 of the
+ *    host's 20 CPUs booked. The share measures the engine's rule only for a draw that does not meet an apply, so the draws are timed to
+ *    miss one. Each draw that goes to the existing engine is named with the reason it was counted under, and the share is printed.
  * 9. **A write is seen whole or not at all** (design section 7). A bulk write of N records committed and held: the star path and the existing
  *    engine each answer none of it. The same write with its follower stopped after applying some of its positions: each answers none or
  *    all N.
@@ -35,7 +41,7 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { elapse } from '../_shared/sleep.mjs';
+import { elapse, raceDeadline } from '../_shared/sleep.mjs';
 import { openStarSpace, RDFS_LABEL, bsbmTemplates, bsbmFacts, bsbmDraw, seeded, sameAnswer, unsliced } from './_star-evaluator.mjs';
 import { bendState, holdLease, restore, entityDoc, followUntilReady } from './_triple-index-read.mjs';
 import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, metricsText, sampleOf, pauseFollower, landHeld,
@@ -228,23 +234,39 @@ describe('a star query under steady writes passes the index barrier, and a write
     } finally { await restore(sp.d, S, was); }
   });
 
-  it('(8) under a writer at 5 a second whose writes stay in flight, the BSBM draws answer alike on and off, the star path answering 90 %', async () => {
+  it('(8) under a writer at 5 a second whose writes stay in flight, the BSBM draws asked once the snapshot has caught up answer alike on and off, the star path answering 90 %', async (t) => {
     const DRAWS = 10;
     const PERIOD_MS = 200;
+    const ACK_WAIT_MS = 30_000;
     let stop = false;
     let n = 0;
     let failed = null;
+    /**
+     * Opened by the writer at each acknowledgement: a write is answered after its follower applied it, so the snapshot's overlay holds it and
+     * the snapshot is at the index's counter. Every draw is asked right after one (the condition of this case, see the module docblock, rule 8).
+     */
+    let acknowledged = gate();
     const writer = (async () => {
       while (!stop) {
         const started = Date.now();
         try {
           await landHeld(sp.d, S, tagged(`w${n++}`, 1), async (step) => { if (step === 'after') await elapse(PERIOD_MS, 'simulated latency: the write stays in flight for one period before it is acknowledged'); });
         } catch (e) { failed = e; return; }
+        const answered = acknowledged;
+        acknowledged = gate();
+        answered.open();
         await elapse(Math.max(0, PERIOD_MS - (Date.now() - started)), 'pacing: the writer keeps to 5 writes a second');
       }
     })();
     let star = 0;
     let total = 0;
+    /** What each draw the star path did not answer was sent to the existing engine for: the reasons its fallbacks were counted under. */
+    const sentBack = [];
+    const reasons = async () => {
+      const text = await metricsText();
+      return Object.fromEntries(['refused', 'none', 'behind', 'ahead', 'older', 'index:lagging', 'index:journal', 'index:catching-up', 'index:stale', 'error']
+        .map(reason => [reason, sentOrZero(text, 'ythril_sparql_star_fallbacks_total', { reason })]));
+    };
     try {
       // Q1 and Q3 read no statement the spec space plants in its index alone (the tagged texts Q8 reads), so the records answer them alike.
       for (const name of ['Q1', 'Q3']) {
@@ -253,9 +275,13 @@ describe('a star query under steady writes passes the index barrier, and a write
         for (let i = 0; i < DRAWS; i++) {
           const label = `${name} draw ${i}`;
           const text = t.text(bsbmDraw(rnd, facts, sp.iri.types));
+          const was = await reasons();
+          // The next write's acknowledgement: from it until that write's own follower runs (its stamp is held for a period) nothing is applied.
+          await raceDeadline(acknowledged.shut, ACK_WAIT_MS, 'race timeout: the writer acknowledges a write', () => assert.fail(`the writer acknowledged no write in ${ACK_WAIT_MS} ms (${failed})`));
           const { on, off } = await onAndOff(text);
           total++;
           if (answeredByStar(on)) star++;
+          else { const now = await reasons(); sentBack.push(`${label}: ${Object.keys(now).filter(r => now[r] > was[r]).join(',') || 'no reason counted'}`); }
           const as = (r) => ({ variables: r.body.head.vars, rows: rowsOf(r) });
           const order = { key: t.key, offset: t.offset, limit: t.limit };
           const whole = as(await answered(sp.d, sp.readKey, S, unsliced(text)));
@@ -268,7 +294,9 @@ describe('a star query under steady writes passes the index barrier, and a write
     }
     assert.equal(failed, null, `the writer wrote throughout: ${failed}`);
     assert.ok(n >= 5, `the writer wrote while the draws were asked (${n} writes)`);
-    assert.ok(star >= 0.9 * total, `the star path answered ${star} of ${total} draws under the writer`);
+    // The share is printed whatever it is, so a run on a busy host can be read against the host's load (the run's log says how many CPUs were booked).
+    t.diagnostic(`star share ${star} of ${total} draws; sent back: ${sentBack.join('; ') || 'none'}`);
+    assert.ok(star >= 0.9 * total, `the star path answered ${star} of ${total} draws asked right after a write's acknowledgement, under the writer; the others went to the existing engine for: ${sentBack.join('; ')}`);
   });
 
   it('(9) a bulk write is seen whole or not at all: none while it is held, none or all once its follower applied part of it', async () => {

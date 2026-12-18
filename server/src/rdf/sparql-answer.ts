@@ -36,8 +36,9 @@ import { canonicalSourceAddresses } from './source-address-canonical.js';
 import { createHash } from 'node:crypto';
 import { LruMap } from '../util/lru-map.js';
 import {
-  SPARQL_REFUSAL_CODES, SPARQL_BAD_REQUEST, SPARQL_TOO_LARGE, SPARQL_TOO_MANY_RESULTS, busyRefusal, sparqlRefusalOf,
+  SPARQL_REFUSAL_CODES, SPARQL_BAD_REQUEST, SPARQL_TOO_LARGE, SPARQL_TOO_MANY_RESULTS, SPARQL_BUSY, busyRefusal, sparqlRefusalOf,
 } from './sparql-refusal.js';
+import { warnOnce, SAY_ONCE_WINDOW_MS } from '../util/warn-once.js';
 import { renderGraph, unwritable, type RenderedAnswer } from './graph-render.js';
 import { createQuadSource } from './quad-source.js';
 import { entailingQuadSource } from './entailing-quad-source.js';
@@ -216,11 +217,25 @@ function texts(v: unknown): string[] | null {
 
 const refusal = (status: number, code: string, error: string, extra: Partial<SparqlAnswerRefusal> = {}): SparqlAnswerRefusal => ({ status, code, error, ...extra });
 
-/** Log one refusal: its code and the member count, never the query. */
+/**
+ * Busy refusals said, once per window (Q-961 S13i): under load most requests are refused busy (S13h6: about 16 000 a minute at 16/5),
+ * and one warn line each was loop time spent on a line that says the same thing; the refusals stay counted per request in the audit rows.
+ */
+const busySaid = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
+let busySinceSaid = 0;
+
+/** Log one refusal: its code and the member count, never the query; a busy refusal once per window, with how many came since the last line. */
 function refusalLogged(r: SparqlAnswerRefusal, members: number): SparqlAnswerRefusal {
-  log.warn(`SPARQL query refused (${peerText(r.code, { max: NAME_QUOTED })}, status ${r.status}) over ${members} member(s)`);
+  const line = (): string => `SPARQL query refused (${peerText(r.code, { max: NAME_QUOTED })}, status ${r.status}) over ${members} member(s)`;
+  if (r.code !== SPARQL_BUSY) { log.warn(line()); return r; }
+  busySinceSaid++;
+  busySaid(SPARQL_BUSY, () => {
+    log.warn(`${line()}; ${busySinceSaid} busy refusal(s) since the last such line, said once per ${SAY_ONCE_WINDOW_MS / MS_PER_MINUTE} minutes`);
+    busySinceSaid = 0;
+  });
   return r;
 }
+const MS_PER_MINUTE = 60_000;
 
 /**
  * The parameters both doors take, after the door's spelling is read (a URL's `limit` as a number, a lone graph IRI as a list of one). The
@@ -305,12 +320,27 @@ async function parsedQuery(text: string, dataset: SparqlProtocolDataset): Return
  * Judge the parameters, parse and check the query, read the members and negotiate the answer; runs nothing. A refusal carries the audit
  * changes of the query it refused (lens-3 audit counts): its length and the members the guard accepted, nothing read, and its code as the
  * outcome; the form is `unknown`, as no refusal of the parameters is sure of one.
+ *
+ * Q-961 S13i: the caller's slot of family `sparql` is taken first, and a caller with none is `503 sparql_busy` before anything of the query
+ * is judged (S13h6: at 16/5 half of the loop went to judging requests that were then refused busy). The slot is held while the query is
+ * judged and released on every way this ends (a refusal, a throw, an answer); `answerSparql` takes it again for the run, at once after
+ * (the doors call it in the same turn), so a judged query meets a slot taken by another only in that gap, as every query did before.
+ * Handing the slot over instead would leave it held by a door that prepares and runs nothing (a `HEAD`).
  */
 export async function prepareSparql(input: SparqlQueryInput): Promise<PreparedSparql | SparqlAnswerRefusal> {
-  const judged = await judgeSparql(input);
-  if (!isSparqlRefusal(judged)) return judged;
   const length = typeof input.query === 'string' ? Buffer.byteLength(input.query, 'utf8') : 0;
-  return { ...judged, auditChanges: auditChangesOf({ form: 'unknown', length, members: input.spaces.length }, 0, 0, judged.code) };
+  const audited = (r: SparqlAnswerRefusal): SparqlAnswerRefusal => ({ ...r, auditChanges: auditChangesOf({ form: 'unknown', length, members: input.spaces.length }, 0, 0, r.code) });
+  const slot = takeSlot('sparql', input.callerKey);
+  if (!slot) {
+    const { status, code, error, retryAfterSeconds } = busyRefusal('sparql');
+    return audited(refusalLogged(refusal(status, code, error, { retryAfterSeconds }), input.spaces.length));
+  }
+  try {
+    const judged = await judgeSparql(input);
+    return isSparqlRefusal(judged) ? audited(judged) : judged;
+  } finally {
+    slot.release();
+  }
 }
 
 async function judgeSparql(input: SparqlQueryInput): Promise<PreparedSparql | SparqlAnswerRefusal> {
