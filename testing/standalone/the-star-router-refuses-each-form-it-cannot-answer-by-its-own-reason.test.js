@@ -6,8 +6,10 @@
  *
  * A router that accepts a form it cannot answer exactly gives a wrong answer; one that refuses what it could answer only gives no speed. The
  * refused list is the design's: GRAPH, FROM or the protocol's dataset, a variable predicate, a property path, BIND, VALUES, a subquery, an
- * aggregate, MINUS, EXISTS, a hop that is chained or has a constant object, two star variables, DESCRIBE, CONSTRUCT, more than one member,
- * a CONSTRUCT view. The forms the accepted list leaves out without naming them (an OPTIONAL with a filter in it or on another subject, no
+ * aggregate, MINUS, EXISTS, a hop that is chained (the LUBM Q2 and Q9 triangles among them), two star variables, DESCRIBE, CONSTRUCT, more
+ * than one member, a CONSTRUCT view. A hop with a constant object, an anchored pattern with a constant object and an anchored variable that is
+ * projected, a hop subject or the star variable are planned since S10 (the plans spec holds those rows); an anchored variable that is an
+ * ORDER BY key, or that two anchored patterns share, is still refused. The forms the accepted list leaves out without naming them (an OPTIONAL with a filter in it or on another subject, no
  * star variable, a hop whose object another pattern also binds, an anchored pattern the star does not use, a join of groups) have a code too.
  *
  * Each row is one query (or one context) and the one code it must get. The codes the router exports (`STAR_REFUSALS`) and the codes the table
@@ -17,7 +19,10 @@
  *
  * ## Seen red
  *
- * On cf6eb620a (no router): every case fails at the import of `server/dist/rdf/star/plan.js` (ERR_MODULE_NOT_FOUND).
+ * On cf6eb620a (no router): every case fails at the import of `server/dist/rdf/star/plan.js` (ERR_MODULE_NOT_FOUND). The S10 rows, on
+ * 544b1990c: the Q2 and Q9 triangles fail at `Expected values to be strictly deep-equal` (refused `hop-constant-object`, not `hop-chained`),
+ * and the code check at `a code the router has no row for` (`hop-constant-object`); the chain ending in a constant, the hop object an
+ * anchored pattern binds and the two anchored star patterns passed before.
  *
  * Run: npm run build:server, then node --test testing/standalone/the-star-router-refuses-each-form-it-cannot-answer-by-its-own-reason.test.js
  */
@@ -60,8 +65,9 @@ const REFUSED = [
   ['exists', 'an EXISTS under a conjunction', `SELECT ?s WHERE { ${OK} FILTER(?l > 1 && EXISTS { ?s :b ?x }) }`],
   ['hop-chained', 'a hop from a hop', 'SELECT ?q WHERE { ?s :a ?o . ?o :b ?p . ?p :c ?q }'],
   ['hop-chained', 'a hop from a leaf of a sequence path', 'SELECT ?q WHERE { ?s :a/:b/:c ?q }'],
-  ['hop-constant-object', 'a hop with a constant object', 'SELECT ?s WHERE { ?s :a ?o . ?o :b :k }'],
-  ['hop-constant-object', 'a hop with a literal object', 'SELECT ?s WHERE { ?s :a ?o . ?o :b 5 }'],
+  ['hop-chained', 'the LUBM Q2 triangle', 'SELECT ?X ?Y ?Z WHERE { ?X a :GraduateStudent . ?Y a :University . ?Z a :Department . ?X :memberOf ?Z . ?Z :subOrganizationOf ?Y . ?X :undergraduateDegreeFrom ?Y }'],
+  ['hop-chained', 'the LUBM Q9 triangle', 'SELECT ?X ?Y ?Z WHERE { ?X a :Student . ?Y a :Faculty . ?Z a :Course . ?X :advisor ?Y . ?Y :teacherOf ?Z . ?X :takesCourse ?Z }'],
+  ['hop-chained', 'a chain of hops that ends in a constant', 'SELECT ?s WHERE { ?s :a ?o . ?o :b ?p . ?p :c :k }'],
   ['hop-object-shared', 'a hop whose object a star pattern also binds', 'SELECT ?s WHERE { ?s :a ?o . ?o :b ?x . ?s :c ?x }'],
   ['hop-object-shared', 'a hop whose object another hop also binds', 'SELECT ?s WHERE { ?s :a ?o . ?o :b ?x . ?o :c ?x }'],
   ['two-star-variables', 'two subjects that share an object', 'SELECT ?s WHERE { ?s :a ?l . ?t :b ?l }'],
@@ -74,10 +80,11 @@ const REFUSED = [
   ['optional-filter', 'an OPTIONAL with a filter in it', `SELECT ?s WHERE { ${OK} OPTIONAL { ?s :b ?x FILTER(?x > 1) } }`],
   ['optional-subject', 'an OPTIONAL on a star object', `SELECT ?s WHERE { ${OK} OPTIONAL { ?l :b ?x } }`],
   ['optional-subject', 'an OPTIONAL on a constant subject', `SELECT ?s WHERE { ${OK} OPTIONAL { :P :b ?x } }`],
-  ['anchored-object', 'an anchored pattern with a constant object', `SELECT ?s WHERE { ${OK} . :P :b :k }`],
-  ['anchored-object', 'an anchored variable that is projected', 'SELECT ?s ?v WHERE { ?s :a ?l . :P :b ?v . ?s :c ?v }'],
+  ['hop-object-shared', 'a hop whose object an anchored pattern binds', 'SELECT ?s WHERE { ?s :a ?o . ?o :b ?v . :P :c ?v }'],
   ['anchored-object', 'an anchored variable that is an ORDER BY key', 'SELECT ?s WHERE { ?s :a ?l . :P :b ?v . ?s :c ?v } ORDER BY ?v'],
   ['anchored-object', 'two anchored patterns that share a variable', 'SELECT ?s WHERE { ?s :a ?l . :P :b ?v . :Q :c ?v }'],
+  ['anchored-object', 'two anchored patterns that bind the star variable', 'ASK { ?x a :P . :U :alum ?x . :V :alum ?x }'],
+  ['anchored-object', 'an anchored star variable that is an ORDER BY key', 'SELECT ?x WHERE { ?x a :P . :U :alum ?x } ORDER BY ?x'],
   ['unsupported-form', 'a group joined to a UNION', `SELECT ?s WHERE { { ${OK} } UNION { ?s :b ?l } ?s :c ?m }`],
   ['unsupported-form', 'a triple whose object is its own subject', 'SELECT ?s WHERE { ?s :a ?s }'],
   ['unsupported-form', 'an empty group', 'SELECT * WHERE { }'],

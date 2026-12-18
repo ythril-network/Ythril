@@ -7,7 +7,9 @@
  * - **The accepted forms** (design "Star plan accepted (stage 1)"): SELECT or ASK; project, DISTINCT, slice and ORDER BY over filters and a
  *   BGP; same-subject OPTIONAL groups; a UNION of such stars over one subject variable. Each triple pattern is a star pattern (subject the star
  *   variable, constant predicate, constant or variable object), an anchored pattern (constant subject, constant predicate, variable object)
- *   or a leaf hop (subject a star pattern's object variable, constant predicate, a fresh variable for object).
+ *   or a leaf hop (subject a star pattern's object variable, constant predicate, a fresh variable for object). Since S10 a hop's object may
+ *   be a constant (it reads the (p, o) posting bitmap), an anchored pattern's object may be a constant (a gate on its branch), and an
+ *   anchored variable may be projected, a hop subject or the star variable (the LUBM Q7, Q8, Q12 and Q13 shapes).
  * - **A filter is pushed** (its pattern's value column or bitmaps may prune candidate subjects by it) only when it is a top-level conjunct, a
  *   comparison `< <= > >= =` of one variable with a numeric or temporal literal, and the variable is bound by exactly one required star
  *   pattern. Every other filter is kept for row-by-row evaluation, with the reason. No filter is ever dropped.
@@ -19,7 +21,8 @@
  *
  * ## Seen red
  *
- * On cf6eb620a (no router): every case fails at the import of `server/dist/rdf/star/plan.js` (ERR_MODULE_NOT_FOUND).
+ * On cf6eb620a (no router): every case fails at the import of `server/dist/rdf/star/plan.js` (ERR_MODULE_NOT_FOUND). The S10 rows, on
+ * 544b1990c: each fails at `refused: {"refused":"hop-constant-object"}` or `refused: {"refused":"anchored-object"}`.
  *
  * Run: npm run build:server, then node --test testing/standalone/the-star-router-plans-each-form-the-engine-answers-exactly.test.js
  */
@@ -96,6 +99,45 @@ const FORMS = [
   }],
   ['two leaf hops from one star object', 'SELECT ?s ?n ?m WHERE { ?s :by ?who . ?who :name ?n . ?who :mail ?m }', {
     branches: [{ patterns: ['star ?s :by ?who', 'hop ?who :name ?n', 'hop ?who :mail ?m'] }],
+  }],
+  // S10: the forms the refusal spec held until then, each with the query it had there.
+  ['a hop with a constant object reads its posting bitmap', 'SELECT ?s WHERE { ?s :a ?o . ?o :b :k }', {
+    star: 's', branches: [{ patterns: ['star ?s :a ?o', 'hop ?o :b :k'], uses: ['forward', 'posting'] }],
+  }],
+  ['a hop with a literal object', 'SELECT ?s WHERE { ?s :a ?o . ?o :b 5 }', {
+    branches: [{ patterns: ['star ?s :a ?o', 'hop ?o :b "5"^^xsd:integer'], uses: ['forward', 'posting'] }],
+  }],
+  ['an anchored pattern with a constant object is a gate that reads its forward list', 'SELECT ?s WHERE { ?s :a ?l . :P :b :k }', {
+    branches: [{ patterns: ['star ?s :a ?l', 'anchored :P :b :k'], uses: ['forward', 'forward'] }],
+  }],
+  ['an anchored variable that is projected', 'SELECT ?s ?v WHERE { ?s :a ?l . :P :b ?v . ?s :c ?v }', {
+    variables: ['s', 'v'], branches: [{ patterns: ['star ?s :a ?l', 'anchored :P :b ?v', 'star ?s :c ?v'] }],
+  }],
+  ['an anchored variable that is a hop subject', 'SELECT ?s ?n WHERE { ?s :a ?v . :P :b ?v . ?v :name ?n }', {
+    branches: [{ patterns: ['star ?s :a ?v', 'anchored :P :b ?v', 'hop ?v :name ?n'] }],
+  }],
+  ['an anchored variable that is the star variable, projected (the LUBM Q13 shape)', 'SELECT ?X WHERE { ?X a :Person . :U0 :hasAlumnus ?X }', {
+    star: 'X', variables: ['X'], branches: [{ patterns: ['star ?X rdf:type :Person', 'anchored :U0 :hasAlumnus ?X'], uses: ['posting', 'forward'] }],
+  }],
+  ['the LUBM Q7 shape: a hop with a constant object from an anchored, projected variable',
+    'SELECT ?X ?Y WHERE { ?X a :Student . ?Y a :Course . ?X :takesCourse ?Y . :AP0 :teacherOf ?Y }', {
+      star: 'X', variables: ['X', 'Y'], branches: [{
+        patterns: ['star ?X rdf:type :Student', 'hop ?Y rdf:type :Course', 'star ?X :takesCourse ?Y', 'anchored :AP0 :teacherOf ?Y'],
+        uses: ['posting', 'posting', 'forward', 'forward'],
+      }],
+    }],
+  ['the LUBM Q8 shape: two hops with constant objects from one star object',
+    'SELECT ?X ?Y ?Z WHERE { ?X a :Student . ?Y a :Department . ?X :memberOf ?Y . ?Y :subOrganizationOf :U0 . ?X :emailAddress ?Z }', {
+      star: 'X', branches: [{
+        patterns: ['star ?X rdf:type :Student', 'hop ?Y rdf:type :Department', 'star ?X :memberOf ?Y', 'hop ?Y :subOrganizationOf :U0', 'star ?X :emailAddress ?Z'],
+        uses: ['posting', 'posting', 'forward', 'posting', 'forward'],
+      }],
+    }],
+  ['the LUBM Q12 shape', 'SELECT ?X ?Y WHERE { ?X a :Chair . ?Y a :Department . ?X :worksFor ?Y . ?Y :subOrganizationOf :U0 }', {
+    star: 'X', branches: [{ patterns: ['star ?X rdf:type :Chair', 'hop ?Y rdf:type :Department', 'star ?X :worksFor ?Y', 'hop ?Y :subOrganizationOf :U0'] }],
+  }],
+  ['a gate in one UNION branch', 'ASK { { ?s :a ?l . :P :b :k } UNION { ?s :c ?l } }', {
+    form: 'ask', branches: [{ patterns: ['star ?s :a ?l', 'anchored :P :b :k'] }, { patterns: ['star ?s :c ?l'] }],
   }],
 ];
 

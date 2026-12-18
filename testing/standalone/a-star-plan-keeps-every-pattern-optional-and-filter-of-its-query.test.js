@@ -13,13 +13,17 @@
  * UNION branches each; each branch has star patterns with variable, IRI and literal objects, an anchored pattern joined to a star pattern,
  * a leaf hop, up to two OPTIONAL groups, and up to three filters of nine kinds (pushable comparisons either way round, `!=`, `bound`, `regex`,
  * a disjunction, two variables, a language test), written as separate FILTERs or as one conjunction. The expectation is recorded by the
- * generator while it writes the text, never read back from the router. Every draw must be accepted, and the plan's patterns, groups and
+ * generator while it writes the text, never read back from the router. A second property draws three hundred more from another seed with
+ * the S10 shapes beside those: a hop with an IRI or a literal object, an anchored pattern with a constant object, an anchored variable
+ * that is projected, and an anchored pattern whose object is the star variable. Every draw must be accepted, and the plan's patterns, groups and
  * filter expressions must equal the generator's record, branch by branch. The comparison is itself shown to fail on a plan with a filter,
  * an OPTIONAL group or a pattern removed.
  *
  * ## Seen red
  *
- * On cf6eb620a (no router): every case fails at the import of `server/dist/rdf/star/plan.js` (ERR_MODULE_NOT_FOUND).
+ * On cf6eb620a (no router): every case fails at the import of `server/dist/rdf/star/plan.js` (ERR_MODULE_NOT_FOUND). The S10 property
+ * (a second seed drawing constant hop objects, gates, projected anchored variables and anchored star variables too), on 544b1990c: its
+ * first draw holding one of them fails at `draw <n> was refused`.
  *
  * Run: npm run build:server, then node --test testing/standalone/a-star-plan-keeps-every-pattern-optional-and-filter-of-its-query.test.js
  */
@@ -60,7 +64,7 @@ function exprText(e) {
 const int = (n) => `"${n}"^^xsd:integer`;
 
 /** One generated query: its text and, branch by branch, what the plan must hold. */
-function draw(rand) {
+function draw(rand, extra = false) {
   const pick = (xs) => xs[Math.floor(rand() * xs.length)];
   const chance = (p) => rand() < p;
   const nBranches = pick([1, 1, 1, 2, 3]);
@@ -103,6 +107,33 @@ function draw(rand) {
       rec.patterns.push(`hop ${h} :pl ${leaf}`);
       vars.push(leaf);
       if (chance(0.5)) projected.push(leaf);
+    }
+    // The S10 shapes, drawn only by the second property (so the first one's draws stay what they were): a hop with an IRI or a literal
+    // object, an anchored pattern with a constant object (a gate), an anchored variable projected, and the star variable anchored.
+    if (extra) {
+      if (chance(0.5)) {
+        const k = `?k${b}`;
+        const o = chance(0.5) ? `:hk${Math.floor(rand() * 4)}` : int(Math.floor(rand() * 9));
+        star(':pk', k, false);
+        lines.push(`${k} :pc ${o}`);
+        rec.patterns.push(`hop ${k} :pc ${o}`);
+      }
+      if (chance(0.4)) {
+        const o = chance(0.5) ? `:gk${Math.floor(rand() * 3)}` : int(Math.floor(rand() * 9));
+        lines.push(`:G :pg ${o}`);
+        rec.patterns.push(`anchored :G :pg ${o}`);
+      }
+      if (chance(0.4)) {
+        const a = `?x${b}`;
+        lines.push(`:B :px ${a}`);
+        rec.patterns.push(`anchored :B :px ${a}`);
+        star(':py', a, true);
+        projected.push(a);
+      }
+      if (chance(0.3)) {
+        lines.push(':U :alum ?s');
+        rec.patterns.push('anchored :U :alum ?s');
+      }
     }
     const optionals = [];
     const nOpt = Math.floor(rand() * 3);
@@ -190,6 +221,23 @@ describe('a star plan keeps every pattern, OPTIONAL group and filter of its quer
     }
     // A floor, so a generator that stopped drawing a shape is not a clean run.
     for (const [name, count] of Object.entries({ withOptional, withFilter, withUnion, withAnchored, withHop })) assert.ok(count >= 30, `${name}: ${count} of ${DRAWS}`);
+  });
+
+  it(`${DRAWS} drawn queries with the S10 shapes (constant hop objects, gates, projected and star anchored variables) keep every pattern`, async () => {
+    const rand = seeded(961_010);
+    const seen = { hopConstant: 0, gate: 0, anchoredProjected: 0, anchoredStar: 0 };
+    for (let n = 0; n < DRAWS; n++) {
+      const q = draw(rand, true);
+      const got = await planOf(q.text);
+      assert.ok('plan' in got, `draw ${n} was refused (${JSON.stringify(got)}): ${q.text}`);
+      assert.deepEqual(differences(got.plan, q.branches), [], `draw ${n}: ${q.text}`);
+      const pats = q.branches.flatMap((b) => b.patterns);
+      seen.hopConstant += pats.some((p) => p.startsWith('hop ?k')) ? 1 : 0;
+      seen.gate += pats.some((p) => p.startsWith('anchored :G')) ? 1 : 0;
+      seen.anchoredProjected += pats.some((p) => p.startsWith('anchored :B')) ? 1 : 0;
+      seen.anchoredStar += pats.some((p) => p.startsWith('anchored :U')) ? 1 : 0;
+    }
+    for (const [name, count] of Object.entries(seen)) assert.ok(count >= 30, `${name}: ${count} of ${DRAWS}`);
   });
 
   it('the comparison fails on a plan with a filter, an OPTIONAL group or a pattern removed', async () => {

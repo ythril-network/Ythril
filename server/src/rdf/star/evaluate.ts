@@ -10,12 +10,18 @@
  * 2. **Candidates** per branch: the AND of the posting bitmaps of its star patterns with a constant object, of the subjects of each star
  *    pattern whose object an anchored pattern binds (by both stored forms of each value), and of the value-column ranges of its pushed
  *    filters (a temporal range widened by XSD's 14 hours on both columns) and of its filters comparing a star pattern's number with a number
- *    of the anchored values (`?sim < (?orig + 120)`: one range per anchored row, S4c). This only prunes to a superset; without any, the
- *    subjects of its first star pattern.
+ *    of the anchored values (`?sim < (?orig + 120)`: one range per anchored row, S4c), of the objects of an anchored pattern whose object is
+ *    the star variable (S10), and of the subjects that reach, through a star object, a holder of a hop's constant object (`?s :a ?o . ?o :b
+ *    :K`: the subjects of (:a, o) for each o of (:b, :K), skipped when those holders are far more than the candidates, S10). This only
+ *    prunes to a superset; without any, the subjects of its first star pattern.
  * 3. **Rows** per candidate subject, bound exactly from the forward lists with bag semantics: a star pattern with a constant object keeps
  *    the row once per stored object it matches; a variable object already bound must be among the subject's objects, once for each stored
  *    form of its term (a plain string and the same string typed `xsd:string` are one term, as Comunica joins them); an unbound one
- *    multiplies the row by them. Anchored patterns are bound once per branch. A leaf hop reads the predicate's single-valued column when
+ *    multiplies the row by them. Anchored patterns are bound once per branch; one with a constant object (a gate) multiplies the branch's
+ *    rows by its matches and empties the branch without one; one whose object is the star variable is never crossed into the rows. A hop
+ *    with a constant object keeps the row once per stored form of the constant its subject holds, after the patterns that bind and before
+ *    the leaf hops, and once on the anchored rows when an anchored pattern binds its subject. A planned pattern no step takes throws
+ *    `StarUnsupported('plan-pattern')`, so the query goes to Comunica. A leaf hop reads the predicate's single-valued column when
  *    every subject has at most one object of it, else its forward list. OPTIONAL groups are left joins, in order. UNION branches are
  *    concatenated, the first branch's rows first. Patterns that only test (a constant object, an object an anchored pattern binds) run
  *    first, on the shared anchored rows; a filter the evaluator answers itself (a pushed range, `=` by id, numbers alone) also runs as
@@ -87,7 +93,8 @@ const UNBOUND = -1;
 
 /** A plan the evaluator cannot answer exactly (the wiring sends it to Comunica). */
 export class StarUnsupported extends Error {
-  constructor(readonly reason: 'order-expression') {
+  /** `order-expression`: an ORDER BY key that is no variable; `plan-pattern`: a planned pattern no step of the branch compiler consumes. */
+  constructor(readonly reason: 'order-expression' | 'plan-pattern') {
     super(`the star evaluator does not answer this plan: ${reason}`);
     this.name = 'StarUnsupported';
   }
@@ -173,7 +180,9 @@ class Bounds {
 type CPattern =
   | { kind: 'const'; p: number; ids: number[] }
   | { kind: 'var'; p: number; slot: number; rankSite: boolean }
-  | { kind: 'hop'; p: number; from: number; slot: number; single: Uint32Array | null };
+  | { kind: 'hop'; p: number; from: number; slot: number; single: Uint32Array | null }
+  /** A hop with a constant object (S10): tests the hop subject's forward list, once per stored form of the constant it holds. */
+  | { kind: 'hop-const'; p: number; from: number; ids: number[] };
 
 interface CBranch {
   anchorRows: Row[];
@@ -230,43 +239,78 @@ interface Context {
 const idOf = (ctx: Context, key: string): number => ctx.ids.get(key) ?? UNBOUND;
 const slotOf = (ctx: Context, name: string): number => ctx.slots.get(name)!;
 
+/** The ids of a constant's stored forms the dictionary holds (a plain string and its `xsd:string` form are two); none for an unknown one. */
+const idsOfConstant = (ctx: Context, t: PlanTerm): number[] => termKeyOf(t).map(k => idOf(ctx, k)).filter(id => id >= 0);
+
+/** A star or hop pattern compiled; any other kind is a plan this evaluator does not answer. */
 function compilePattern(ctx: Context, pat: PlanPattern): CPattern {
   const p = idOf(ctx, `I${pat.predicate}`);
-  if (pat.kind === 'hop') {
-    const from = slotOf(ctx, (pat.subject as { name: string }).name);
-    const slot = slotOf(ctx, (pat.object as { name: string }).name);
-    return { kind: 'hop', p, from, slot, single: p >= 0 ? ctx.read.single(p) : null };
+  if (pat.kind === 'hop' && pat.subject.kind === 'var') {
+    const from = slotOf(ctx, pat.subject.name);
+    if (pat.object.kind !== 'var') return { kind: 'hop-const', p, from, ids: idsOfConstant(ctx, pat.object) };
+    return { kind: 'hop', p, from, slot: slotOf(ctx, pat.object.name), single: p >= 0 ? ctx.read.single(p) : null };
   }
+  if (pat.kind !== 'star') throw new StarUnsupported('plan-pattern');
   if (pat.object.kind === 'var') return { kind: 'var', p, slot: slotOf(ctx, pat.object.name), rankSite: pat.uses.rank };
-  return { kind: 'const', p, ids: termKeyOf(pat.object).map(k => idOf(ctx, k)).filter(id => id >= 0) };
+  return { kind: 'const', p, ids: idsOfConstant(ctx, pat.object) };
 }
 
 async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
   const width = ctx.slots.size;
   const starSlot = slotOf(ctx, ctx.plan.star);
-  // Anchored patterns: bound once, their rows crossed.
+  // Every planned pattern must be taken by one step below; one left over (a kind this evaluator does not know) sends the query to Comunica.
+  const consumed = new Set<PlanPattern>();
+  const take = (xs: PlanPattern[]): PlanPattern[] => { for (const x of xs) consumed.add(x); return xs; };
+  // Anchored patterns: bound once, their rows crossed. A gate (a constant object) multiplies the rows by its matches, and empties them
+  // without one. One whose object is the star variable is never crossed: its objects are the only candidates (S10).
   let anchorRows: Row[] = [new Array<number>(width).fill(UNBOUND)];
-  const anchoredValues = new Map<string, number[]>();
-  for (const pat of b.patterns.filter(x => x.kind === 'anchored')) {
-    const s = ctx.snapshot.sidOf(idOf(ctx, `I${(pat.subject as { value: string }).value}`));
+  const anchoredNames: string[] = [];
+  let starAnchors: Bitmap | null = null;
+  for (const pat of take(b.patterns.filter(x => x.kind === 'anchored'))) {
+    const s = pat.subject.kind === 'iri' ? ctx.snapshot.sidOf(idOf(ctx, `I${pat.subject.value}`)) : UNBOUND;
     const p = idOf(ctx, `I${pat.predicate}`);
-    const objects = s >= 0 && p >= 0 ? [...ctx.read.objects(s, p)] : [];
+    const objects = s >= 0 && p >= 0 ? ctx.read.objects(s, p) : new Uint32Array(0);
     ctx.bounds.count(objects.length);
-    const name = (pat.object as { name: string }).name;
-    anchoredValues.set(name, objects);
+    if (pat.object.kind !== 'var') {
+      const n = idsOfConstant(ctx, pat.object).filter(id => has(objects, id)).length;
+      anchorRows = n === 0 ? [] : n === 1 ? anchorRows : anchorRows.flatMap(r => Array.from({ length: n }, () => r.slice()));
+      continue;
+    }
+    const name = pat.object.name;
+    if (name === ctx.plan.star) {
+      const sids = Bitmap.from(Array.from(objects, o => ctx.snapshot.sidOf(o)).filter(sid => sid >= 0));
+      starAnchors = starAnchors === null ? sids : starAnchors.and(sids);
+      continue;
+    }
+    anchoredNames.push(name);
     const slot = slotOf(ctx, name);
-    anchorRows = anchorRows.flatMap(r => objects.map(o => { const x = r.slice(); x[slot] = o; return x; }));
+    anchorRows = anchorRows.flatMap(r => Array.from(objects, o => { const x = r.slice(); x[slot] = o; return x; }));
+  }
+  const stars = take(b.patterns.filter(x => x.kind === 'star'));
+  const hops = b.patterns.filter(x => x.kind === 'hop');
+  const isConstHop = (x: PlanPattern): boolean => x.object.kind !== 'var';
+  // A hop with a constant object from an anchored variable is tested once, on the anchored rows (the LUBM Q7 shape).
+  const fromAnchor = (x: PlanPattern): boolean => x.subject.kind === 'var' && anchoredNames.includes(x.subject.name);
+  for (const pat of take(hops.filter(x => isConstHop(x) && fromAnchor(x)))) anchorRows = extend(ctx, anchorRows, compilePattern(ctx, pat), UNBOUND, UNBOUND);
+  // The values each anchored variable keeps on the rows that are left.
+  const anchoredValues = new Map<string, number[]>();
+  for (const name of anchoredNames) {
+    const slot = slotOf(ctx, name);
+    anchoredValues.set(name, [...new Set(anchorRows.map(r => r[slot]!))]);
   }
   // Checks first: a star pattern with a constant object, or whose object an anchored pattern binds, binds nothing new, so it is tested
-  // on the anchored rows before they are copied for the subject; then the patterns that bind, then the leaf hops.
-  const stars = b.patterns.filter(x => x.kind === 'star');
-  const isCheck = (x: PlanPattern): boolean => x.object.kind !== 'var' || (anchoredValues.has(x.object.name) && x.object.name !== ctx.plan.star);
+  // on the anchored rows before they are copied for the subject; then the patterns that bind, then the hops with a constant object
+  // (they bind nothing either), then the leaf hops.
+  const isCheck = (x: PlanPattern): boolean => x.object.kind !== 'var' || anchoredValues.has(x.object.name);
   const checks = stars.filter(isCheck);
+  const constHops = take(hops.filter(x => isConstHop(x) && !fromAnchor(x)));
   const required = [
     ...checks.map(x => compilePattern(ctx, x)),
     ...stars.filter(x => !isCheck(x)).map(x => compilePattern(ctx, x)),
-    ...b.patterns.filter(x => x.kind === 'hop').map(x => compilePattern(ctx, x)),
+    ...constHops.map(x => compilePattern(ctx, x)),
+    ...take(hops.filter(x => !isConstHop(x))).map(x => compilePattern(ctx, x)),
   ];
+  for (const pat of b.patterns) if (!consumed.has(pat)) throw new StarUnsupported('plan-pattern');
   const optionals = b.optionals.map(g => g.map(x => compilePattern(ctx, x)));
   const filters = await Promise.all(b.filters.map(f => filterOf(ctx.scope, f)));
   // Each early test at the first point where every slot it reads is bound: by an anchored pattern or the star, or by a required pattern.
@@ -280,13 +324,15 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
   };
   settle();
   for (const pat of required) {
-    if (pat.kind !== 'const') bound.add(pat.slot);
+    if (pat.kind !== 'const' && pat.kind !== 'hop-const') bound.add(pat.slot);
     settle();
   }
 
   // Candidates: the AND of every constraint the snapshot answers.
   const held: { bm: Bitmap | null } = { bm: null };
   const and = (bm: Bitmap): void => { held.bm = held.bm === null ? bm : held.bm.and(bm); };
+  // An anchored star variable: only the subjects the anchored pattern names (first, so the width gates below compare with them).
+  if (starAnchors !== null) and(starAnchors);
   for (const pat of b.patterns.filter(x => x.kind === 'star')) {
     const p = idOf(ctx, `I${pat.predicate}`);
     if (p < 0) { and(new Bitmap()); continue; }
@@ -327,13 +373,27 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
     if (held.bm !== null && width > RANGE_GAIN * held.bm.cardinality() && width > WIDE_RANGE) continue;
     and(ranges.map(([lo, hi]) => column.between(lo, hi)).reduce((x, y) => x.or(y), new Bitmap()));
   }
+  // A hop with a constant object (`?s :a ?o . ?o :b :K`): the subjects that hold (:a, o) for an o that holds (:b, :K). Skipped when the
+  // holders of (:b, :K) are far more than the candidates already held, as a wide range is; each row is tested exactly anyway.
+  for (const pat of constHops) {
+    const p = idOf(ctx, `I${pat.predicate}`);
+    const holders = p < 0 ? new Bitmap() : idsOfConstant(ctx, pat.object).map(id => ctx.read.subjects(p, id)).reduce((x, y) => x.or(y), new Bitmap());
+    const width = holders.cardinality();
+    if (held.bm !== null && width > RANGE_GAIN * held.bm.cardinality() && width > WIDE_RANGE) continue;
+    const from = (pat.subject as { name: string }).name;
+    for (const site of stars.filter(x => x.object.kind === 'var' && x.object.name === from)) {
+      const a = idOf(ctx, `I${site.predicate}`);
+      const reached: number[] = [];
+      if (a >= 0) holders.forEach(o => ctx.read.subjects(a, ctx.snapshot.termOf(o)).forEach(sid => { reached.push(sid); }));
+      and(Bitmap.from(reached));
+    }
+  }
   if (held.bm === null) {
     const first = b.patterns.find(x => x.kind === 'star')!;
     const p = idOf(ctx, `I${first.predicate}`);
     held.bm = p >= 0 ? ctx.read.subjectsWith(p) : new Bitmap();
   }
   const candidates = anchorRows.length === 0 ? new Bitmap() : held.bm;
-  for (const r of anchorRows) r[starSlot] = UNBOUND;
   return { anchorRows, required, checks: checks.length, optionals, filters, earlyAt, candidates };
 }
 
@@ -343,6 +403,20 @@ async function compileBranch(ctx: Context, b: PlanBranch): Promise<CBranch> {
 /** `rows` extended by `pat` for star subject `sid`; `key` restricts the rank site's object to one value. */
 function extend(ctx: Context, rows: Row[], pat: CPattern, sid: number, key: number): Row[] {
   if (rows.length === 0 || pat.p < 0) return [];
+  if (pat.kind === 'hop-const') {
+    // Once per stored form of the constant among the hop subject's objects, as a constant star object is (twins, language keys).
+    const out: Row[] = [];
+    for (const row of rows) {
+      const hs = ctx.snapshot.sidOf(row[pat.from]!);
+      if (hs < 0) continue;
+      const objects = ctx.read.objectsView(hs, pat.p);
+      ctx.bounds.count(objects.length);
+      let n = 0;
+      for (const id of pat.ids) if (has(objects, id)) n++;
+      for (let k = 0; k < n; k++) out.push(k === 0 ? row : row.slice());
+    }
+    return out;
+  }
   if (pat.kind === 'hop') {
     const out: Row[] = [];
     for (const row of rows) {
