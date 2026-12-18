@@ -20,11 +20,12 @@
  *   not list the fresh variable. In an Update's templates (`INSERT`/`DELETE` quads) only a single holder replaces a constant.
  * - **One reader.** Holders are read by `holdersOrRefusal` (`source-address-door-read.ts`, over `holdersOf`), which reads only the members asked for,
  *   leaves fork rows out, drops every address under a base of this instance, lists at most `MAX_HOLDERS_LISTED` holders of an address and answers a
- *   failed read as the refusal of the SPARQL family; nothing is read when the algebra names no address that could be held.
+ *   failed read as the refusal of the SPARQL family; nothing is read when the algebra names no address that could be held. The star path's
+ *   door hands in a reader that holds what `holdersOrRefusal` answered while the store took no write to the space (Q-961 S9a).
  */
 import { DataFactory } from 'n3';
 import type { SpaceMeta } from '@ythril-network/schema';
-import { keepableAddressesOf } from './source-address.js';
+import { keepableAddressesOf, type SourceHolder } from './source-address.js';
 import { holdersOrRefusal } from './source-address-door-read.js';
 import { OWL_SAME_AS } from './source-address-values.js';
 import { recordIri } from './term-iri.js';
@@ -218,18 +219,29 @@ export function rewriteSourceAddresses<T>(algebra: T, held: ReadonlyMap<string, 
 export interface CanonicalMember { space: string; meta: SpaceMeta }
 
 /**
+ * How the holders of `addresses` (keepable, distinct) in one member are read; a failed read throws the refusal of the SPARQL family. The
+ * star path's door hands in one that answers holders held while the store took no write (`star/verdict-mirror.ts` `heldHoldersReader`).
+ */
+export type HoldersReader = (member: CanonicalMember, addresses: readonly string[], opts: { deadline?: number }) => Promise<Map<string, SourceHolder[]>>;
+
+/** The plain reader: every ask reads the store. */
+const readHolders: HoldersReader = (member, addresses, opts) => holdersOrRefusal(member.space, addresses, opts);
+
+/**
  * `algebra` with every node-position constant that records of `members` hold as a source address replaced by those records' addresses (two
  * holders: both). The algebra is returned as it is when it names no address that could be held. A failed read throws: a query is never
- * answered as if nothing held the address.
+ * answered as if nothing held the address. `holders` reads them (default: the store, every time).
  */
-export async function canonicalSourceAddresses<T>(algebra: T, members: readonly CanonicalMember[], opts: { deadline?: number } = {}): Promise<T> {
+export async function canonicalSourceAddresses<T>(
+  algebra: T, members: readonly CanonicalMember[], opts: { deadline?: number; holders?: HoldersReader } = {},
+): Promise<T> {
   const found = new Set<string>();
   constantsOf(algebra, found, new Set());
   const asked = keepableAddressesOf(found);
   if (asked.length === 0 || members.length === 0) return algebra;
   const held = new Map<string, string[]>();
   for (const m of members) {
-    const holders = await holdersOrRefusal(m.space, asked, opts.deadline !== undefined ? { deadline: opts.deadline } : {});
+    const holders = await (opts.holders ?? readHolders)(m, asked, opts.deadline !== undefined ? { deadline: opts.deadline } : {});
     for (const [address, list] of holders) {
       const records = held.get(address) ?? [];
       for (const h of list) records.push(recordIri(m.meta, h.kind, h.id));

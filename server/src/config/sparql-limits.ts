@@ -45,6 +45,13 @@ export interface SparqlLimitsConfig {
     memoryPerSpaceBytes?: number;
     /** The most bytes of memory the in-memory copies of every space may hold together (Q-961). Default 1 GiB. */
     memoryTotalBytes?: number;
+    /**
+     * The most bytes of memory the star path may spend on held source-address holders, over all spaces together (Q-961 S9a,
+     * `rdf/star/verdict-mirror.ts`): the records that hold each address a query named, kept while the store takes no write to the space. Past
+     * it the least recently used are dropped and the next ask reads the store again, so only speed is lost. A change takes effect on reload.
+     * Default 256 MiB (a quarter of the default total snapshot memory: held holders are small next to a snapshot).
+     */
+    heldHoldersBytes?: number;
     /** Which engine answers a query the in-memory copy can answer (Q-961 S2): {@link SPARQL_STAR_PATHS}. Default `off`. */
     starPath?: SparqlStarPath;
   };
@@ -71,7 +78,7 @@ export const INDEX_ROWS_PER_RECORD = 20;
 /** The limits in effect, every key set. */
 export interface SparqlLimits {
   timeoutMs: number; maxRecordsRead: number; maxResults: number; maxResultBytes: number; maxRecordsChanged: number; maxIndexRowsRead: number;
-  memoryPerSpaceBytes: number; memoryTotalBytes: number;
+  memoryPerSpaceBytes: number; memoryTotalBytes: number; heldHoldersBytes: number;
 }
 
 /** The defaults; `maxRecordsRead` is the measured one (the module's docblock gives the measurement). */
@@ -83,8 +90,14 @@ const GIB = 1024 * MIB;
  * (Q-961 S6: its estimate with the dictionary was 556 MB), and the refusal held until the index next changed.
  */
 const MEMORY_PER_SPACE_DEFAULT = (GIB / 4) * 3;
+/**
+ * The default memory of the held source-address holders: a quarter of the default total snapshot memory. An entry weighs a few hundred
+ * bytes to a few kilobytes (`verdict-mirror.ts`), so 256 MiB holds hundreds of thousands of addresses, while the snapshots it sits beside
+ * weigh hundreds of megabytes each.
+ */
+const HELD_HOLDERS_DEFAULT = GIB / 4;
 export const SPARQL_LIMIT_DEFAULTS: Readonly<SparqlLimits> = Object.freeze({ timeoutMs: 30_000, maxRecordsRead: RECORDS_READ_DEFAULT, maxResults: 10_000, maxResultBytes: 64 * MIB, maxRecordsChanged: 1_000, maxIndexRowsRead: INDEX_ROWS_PER_RECORD * RECORDS_READ_DEFAULT,
-  memoryPerSpaceBytes: MEMORY_PER_SPACE_DEFAULT, memoryTotalBytes: GIB });
+  memoryPerSpaceBytes: MEMORY_PER_SPACE_DEFAULT, memoryTotalBytes: GIB, heldHoldersBytes: HELD_HOLDERS_DEFAULT });
 
 /** The bounds each key is held to, inclusive. */
 const TIMEOUT_MS_MIN = 1_000;
@@ -111,6 +124,7 @@ export const SPARQL_LIMIT_BOUNDS: Readonly<Record<keyof SparqlLimits, { min: num
   maxIndexRowsRead: { min: RECORDS_READ_MIN, max: INDEX_ROWS_PER_RECORD * RECORDS_READ_MAX },
   memoryPerSpaceBytes: { min: MEMORY_BYTES_MIN, max: MEMORY_BYTES_MAX },
   memoryTotalBytes: { min: MEMORY_BYTES_MIN, max: MEMORY_BYTES_MAX },
+  heldHoldersBytes: { min: MEMORY_BYTES_MIN, max: MEMORY_BYTES_MAX },
 });
 
 const KEYS = Object.keys(SPARQL_LIMIT_BOUNDS) as (keyof SparqlLimits)[];
@@ -155,5 +169,6 @@ export function sparqlLimits(cfg: SparqlLimitsConfig): SparqlLimits {
     maxRecordsChanged: s.maxRecordsChanged ?? SPARQL_LIMIT_DEFAULTS.maxRecordsChanged,
     memoryPerSpaceBytes: s.memoryPerSpaceBytes ?? SPARQL_LIMIT_DEFAULTS.memoryPerSpaceBytes,
     memoryTotalBytes: s.memoryTotalBytes ?? SPARQL_LIMIT_DEFAULTS.memoryTotalBytes,
+    heldHoldersBytes: s.heldHoldersBytes ?? SPARQL_LIMIT_DEFAULTS.heldHoldersBytes,
   };
 }
