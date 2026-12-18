@@ -190,6 +190,19 @@ describe('the data model bench canvas rows can fail', () => {
     assert.ok(asks >= 0 && moves >= 0 && asks < moves, 'the hover loop moves the pointer to a point it never asked pointReachesScene about');
   });
 
+  // Q-1120 pre-ship lens: one `underControl` count served the cross row and the single row, so each printed the points left out of both
+  it('a hover row prints the points left out of its own tally, never the other row\'s', () => {
+    const cross = { right: 3, wrong: 0, points: 4, why: [], underControl: 1 }, single = { right: 8, wrong: 0, points: 8, why: [], underControl: 0 };
+    assert.match(px.hoverRowText(cross), /^3 right, 0 wrong of 4 sampled \(1 under a page control left out\)$/, 'the row that lost a point did not say so');
+    assert.equal(px.hoverRowText(single), '8 right, 0 wrong of 8 sampled', 'a row that lost no point printed the other row\'s count');
+    assert.match(px.hoverRowText({ ...single, underControl: 5, why: ['a'] }), /\(5 under a page control left out\): a$/, 'the count and the first reason are both kept');
+    const src = readFileSync(new URL('../data-model-3d-bench.mjs', import.meta.url), 'utf8');
+    const loop = src.search(/for \(const p of pts\)/);
+    const body = enclosingBlockFrom(src, src.indexOf('{', loop) + 1, 'the hover point loop');
+    assert.ok(/\bt\.underControl\+\+/.test(body), 'the hover loop does not count a point left out in the tally of its own row');
+    assert.ok(!/let underControl\b/.test(src), 'one count is shared by both hover rows again');
+  });
+
   // the three cases below carry the `points` sampled that the Q-1120 adversarial round added to the row's input (a row once passed on 1 point of 12)
   it('a hit row fails on one wrong point and on no point judged', () => {
     assert.equal(px.hitsHold({ right: 0, wrong: 0, points: 12 }), false, 'no point judged held');

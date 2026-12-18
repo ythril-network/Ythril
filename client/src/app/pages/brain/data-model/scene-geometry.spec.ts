@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { MIN_APART_CARDS, MIN_APART_SLACK, placeTypes3d, rotateToScene, rotateToView } from '../../../core/diagram-layout';
 import { sceneModelOf } from './er-scene-model';
-import { cloudOf, drawScene, framing, nameHeightPx, openingView, placeScene, placeSceneCounted, ribbonFrame, type Cover, type CoverKey } from './scene-geometry';
+import { READ_NAME_PX, cloudOf, drawScene, framing, nameHeightPx, openingView, placeScene, placeSceneCounted, readingZoom, ribbonFrame, type Cover, type CoverKey } from './scene-geometry';
 import { FrameWriter } from './scene-gl/frame-writer';
 import { NAME_FONT_PX } from './scene-gl/face-geometry';
 import { FACE_PLANE } from './scene-gl/scene-frame';
@@ -14,7 +14,7 @@ import { createSceneFrame } from './scene-gl/painter';
 import { QUAD_FLOATS } from '../../../core/webgl2/frame-sizes';
 import { yflowsErModel } from './er-model.fixture';
 import { manyTypes } from './er-model-many.fixture';
-import { BOX_W, LOOK } from './look-defaults';
+import { BOX_W, LOOK, TEXT_FLOOR_MAX, ZOOM_MAX } from './look-defaults';
 import { cross, distance, dot, midpoint, sub, type Vec3 } from './vec3';
 
 const VIEW = { width: 1280, height: 760 };
@@ -123,6 +123,31 @@ describe('nameHeightPx (Q-1120, finding 3)', () => {
       checked++;
     }
     expect(checked, 'premise: boxes were measured').toBeGreaterThan(10);
+  });
+});
+
+describe('readingZoom (Q-1120, pre-ship lens, finding 4)', () => {
+  /** The smallest name, px at zoom 1, of a box standing at view depth `z` with the text floor at its most: what the unstack's sweep reads for its farthest box. */
+  const nameAtOne = (z: number): number => nameHeightPx(z, TEXT_FLOOR_MAX, 1);
+
+  it('is the zoom at which the smallest name reaches the reading size, where the zoom bound lets it', () => {
+    for (const z of [-400, -100, 0, 150]) {
+      const zoom = readingZoom(nameAtOne(z));
+      expect(zoom, `depth ${z}: the zoom is within the bound`).toBeLessThan(ZOOM_MAX);
+      expect(nameHeightPx(z, TEXT_FLOOR_MAX, zoom), `depth ${z}: the name at that zoom`).toBeCloseTo(READ_NAME_PX, 9);
+    }
+  });
+
+  // a model whose smallest box is far enough behind the others that its name needs a zoom the `+` key cannot reach
+  it('never asks for a zoom the reader cannot reach: a smallest box that needs more than the zoom bound gets the bound', () => {
+    const far = -1e6, needed = READ_NAME_PX / nameAtOne(far);
+    expect(needed, 'premise: that box needs more than the zoom bound').toBeGreaterThan(ZOOM_MAX);
+    expect(readingZoom(nameAtOne(far))).toBe(ZOOM_MAX);
+    expect(readingZoom(nameAtOne(far) / 2), 'a smaller name still gets only the bound').toBe(ZOOM_MAX);
+  });
+
+  it('answers 0 when no box is read, as the sweep over no box did', () => {
+    expect(readingZoom(Infinity)).toBe(0);
   });
 });
 
