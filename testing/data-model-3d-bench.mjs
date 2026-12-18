@@ -343,7 +343,7 @@ export const pageDriver = (page, prepare, arg) => ({
     if (on !== 'canvas') return on;
     try {
       await page.waitForFunction(() => !!document.querySelector('app-scene-3d .scene-hook li[data-box][data-sel]'), null, { timeout: PRESS_SHOWN_MS, polling: PRESS_POLL_MS });
-    } catch { return 'the canvas, with no box selected'; }
+    } catch { return `the canvas, with no box selected within ${PRESS_SHOWN_MS} ms`; }
     const sel = await page.evaluate(() => [...document.querySelectorAll('app-scene-3d .scene-hook li[data-box][data-sel]')].map((e) => e.dataset.node));
     return id !== undefined && sel.includes(id) ? id : sel[0];
   },
