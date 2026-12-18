@@ -42,8 +42,8 @@
  *
  * Building the lists yields to the event loop every {@link LOAD_SLICE_MS} inside a predicate too (S13c): a large predicate's two orders
  * are radix sorts in slices, so a load in flight holds a query back by one slice, not by a predicate's whole sort. S13d: the subjects'
- * numbering, the dictionary's rows and the layer counts yield too, and a page arrives in batches of {@link PAGE_BATCH_ROWS} rows, so a
- * load of LUBM 10's size holds the event loop about 30 ms at most (111 ms before). A fold (`fold.ts`) builds its lists here too
+ * numbering, the dictionary's rows and the layer counts yield too, and a page arrives in replies of about {@link PAGE_REPLY_BYTES} of
+ * stored rows (S13d6), so a load of LUBM 10's size holds the event loop about 30 ms at most (111 ms before). A fold (`fold.ts`) builds its lists here too
  * ({@link listsFromOrdered}).
  *
  * ## What it prevents
@@ -70,8 +70,14 @@ import { performance } from 'node:perf_hooks';
 
 /** Rows of `rdf_quads` one page reads. */
 export const PAGE_ROWS = 10_000;
-/** Rows of one page the store sends in one batch (S13d): the driver decodes a batch in one go. */
-const PAGE_BATCH_ROWS = 2_000;
+/**
+ * Bytes of stored rows one reply of the store carries while a page is read (S13d6). The driver decodes a reply in one go, and once more
+ * when command monitoring is on: a reply of 2 000 quads (128 KiB) took 13.6 ms of main-thread CPU at the median on an idle runner and
+ * 122.3 ms with every host CPU booked. A reply of this size is an eighth of that.
+ */
+const PAGE_REPLY_BYTES = 16 * 1024;
+/** The bytes of a row when the store gives no average: a quad's, the smallest the triple index writes (a 12-byte key, s, p, o, nK, nF). */
+const PAGE_ROW_BYTES_UNKNOWN = 64;
 /** Subjects of one (p, o) from which its subjects are kept as a bitmap; fewer are kept as pairs. */
 export const BITMAP_MIN_SUBJECTS = 8;
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type';
@@ -893,21 +899,29 @@ function literalValues(dictionary: TermDictionary): Map<number, ColumnLiteral> {
   return out;
 }
 
+/** The average bytes of a stored row of `collection` (`$collStats`), or {@link PAGE_ROW_BYTES_UNKNOWN} for a store that gives none. */
+async function averageRowBytes(collection: string): Promise<number> {
+  const [stats] = await col<Document>(collection).aggregate([{ $collStats: { storageStats: {} } }]).toArray();
+  const avg = (stats?.['storageStats'] as { avgObjSize?: unknown } | undefined)?.avgObjSize;
+  return typeof avg === 'number' && avg > 0 ? avg : PAGE_ROW_BYTES_UNKNOWN;
+}
+
 /**
  * Every page of `filter` in `collection` by `_id`, ascending, `size` rows a page, each one find bounded by its limit, with a yield to
  * the event loop between pages; `onPage` is awaited before the next page is read (S13c: the specs land a write there). The triple
  * index keys its rows by a packed statement (`Binary`) and its terms by an integer, which the string cursor of `db/id-keyset-page.ts`
  * cannot carry; this cursor is the last row's `_id` as stored.
  */
-async function eachPageByRawId<T extends { _id: unknown }>(collection: string, filter: Readonly<Record<string, unknown>>,
+export async function eachPageByRawId<T extends { _id: unknown }>(collection: string, filter: Readonly<Record<string, unknown>>,
   projection: Readonly<Record<string, 1>>, size: number, onPage: (rows: T[]) => void | Promise<void>): Promise<void> {
   let last: unknown;
   let first = true;
+  // S13d: a page arrives in replies, each decoded between two reads of the socket (a whole page of LUBM 10 at once held the event loop
+  // 40 to 70 ms). S13d6: a reply holds about PAGE_REPLY_BYTES of stored rows, sized from the collection's average row.
+  const batchSize = Math.min(size, Math.max(1, Math.floor(PAGE_REPLY_BYTES / await averageRowBytes(collection))));
   for (;;) {
     const where = first ? { ...filter } : { $and: [filter, { _id: { $gt: last } }] };
-    // S13d: a page arrives in batches of at most PAGE_BATCH_ROWS, each decoded between two reads of the socket: a whole page of
-    // LUBM 10 decoded at once held the event loop 40 to 70 ms.
-    const page = await col<Document>(collection).find(asFilter<Document>(where), { sort: { _id: 1 }, limit: size, batchSize: Math.min(size, PAGE_BATCH_ROWS), projection })
+    const page = await col<Document>(collection).find(asFilter<Document>(where), { sort: { _id: 1 }, limit: size, batchSize, projection })
       .toArray() as unknown as T[];
     await onPage(page);
     if (page.length < size) return;

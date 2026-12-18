@@ -80,6 +80,12 @@
  * A case builds a dictionary of {@link DICTIONARY_SCALE} times that case's terms, so the one-go table stands well past the bound on an
  * idle runner too, and expects its placing to hold the event loop at most {@link LOOP_DELAY_BOUND_MS} ms of the engine's CPU at a time.
  *
+ * S13d6 (the store's replies bounded): a CPU-profiled run of the 1.3 M-statement case with all host CPUs booked caught a 122.3 ms stretch
+ * of main-thread CPU, no collector pause in it and no star frame: the driver decoding one reply of 2 000 rows of `rdf_quads` during
+ * `eachPageByRawId`, once for the command-monitoring event the spec's doors ask for and once for the cursor. A case reads that space's
+ * rows through the reader alone and expects every reply to take at most {@link REPLY_CPU_BOUND_MS} ms of the main thread's CPU, collector pauses left out, and the
+ * engine to hold the event loop at most {@link LOOP_DELAY_BOUND_MS} ms at a time.
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/a-star-snapshot-answers-as-its-stored-index-db.test.js
  */
@@ -112,6 +118,11 @@ const HUGE_PER_SUBJECT = 5;
 const HUGE_INSERT_ROWS = 20_000;
 /** S13d3: how long the control's load step blocks the event loop, past {@link LOOP_DELAY_BOUND_MS}, so the measurement must see it. */
 const BLOCKED_STEP_MS = 60;
+/**
+ * S13d6: the most main-thread CPU one reply of the page reader may take, its decode for command monitoring and for the cursor both: a
+ * quarter of {@link LOOP_DELAY_BOUND_MS}, since a host with all its CPUs booked stretched one reply of 2 000 rows to 122.3 ms of CPU.
+ */
+const REPLY_CPU_BOUND_MS = LOOP_DELAY_BOUND_MS / 4;
 /** S13d: the changed statements past which an overlay is folded (design s13 §3c, `fold.ts`). */
 const FOLD_PAST = 8_192;
 let d, cache, snap, rows, keyOf;
@@ -1046,6 +1057,69 @@ describe('a star snapshot answers as its stored index', { skip }, () => {
     t.diagnostic(`during the load of ${stored} statements: ${figures}, largest delay with the collector in ${rawMs.toFixed(1)} ms (load ${huge.loadMs} ms)`);
     assert.ok(engineMs <= LOOP_DELAY_BOUND_MS, `the engine held the event loop at most ${LOOP_DELAY_BOUND_MS} ms at a time during the load (${figures})`);
     cache.drop(HUGE);
+  });
+
+  it('S13d6: reading the stored quads of 1.3 M statements page by page takes a bounded share of the main thread per reply', async (t) => {
+    const { loopHeldByEngine, mainThreadCpuMs } = await import('./_star-path.mjs');
+    const { eachPageByRawId } = await import('../../server/dist/rdf/star/snapshot.js');
+    const client = (await import('../../server/dist/db/mongo.js')).getMongo();
+    // The space the case above wrote: this case reads its rows again, through the reader alone.
+    const collection = `${HUGE}_rdf_quads`;
+    const stored = await d.col(collection).estimatedDocumentCount();
+    assert.ok(stored >= HUGE_SUBJECTS * HUGE_PER_SUBJECT, `the space holds ${stored} statements`);
+    // Each reply's cost is the main thread's CPU from the command that asked for it to the next one: the decode for the monitoring
+    // event, the cursor's decode of its rows and, at a page's end, the page's own step.
+    // A collector pause inside a reply's span is left out of its cost, as loopHeldByEngine leaves it out: no reply size removes it.
+    const asked = new Map();
+    const spans = [];
+    let open = null;
+    const pauses = [];
+    const observer = new PerformanceObserver((list) => { pauses.push(...list.getEntries()); });
+    observer.observe({ entryTypes: ['gc'] });
+    const ofQuads = (ev) => ev.command?.find === collection || ev.command?.collection === collection;
+    const started = (ev) => {
+      if (!ofQuads(ev)) return;
+      const at = { cpu: mainThreadCpuMs(), wall: performance.now() };
+      if (open !== null) spans.push({ rows: open.rows, from: open.at, to: at });
+      open = null;
+      asked.set(ev.requestId, at);
+    };
+    const succeeded = (ev) => {
+      const at = asked.get(ev.requestId);
+      if (at === undefined) return;
+      asked.delete(ev.requestId);
+      const batch = ev.reply?.cursor?.firstBatch ?? ev.reply?.cursor?.nextBatch ?? [];
+      open = { rows: batch.length, at };
+    };
+    client.on('commandStarted', started);
+    client.on('commandSucceeded', succeeded);
+    let read = 0;
+    let measured;
+    try {
+      measured = await loopHeldByEngine(() => eachPageByRawId(collection, {}, { _id: 1, s: 1, p: 1, o: 1, nK: 1, nF: 1 }, 10_000, (page) => { read += page.length; }));
+    } finally {
+      client.off('commandStarted', started);
+      client.off('commandSucceeded', succeeded);
+      await new Promise(resolve => setImmediate(resolve));
+      pauses.push(...observer.takeRecords());
+      observer.disconnect();
+    }
+    const replies = spans.map(({ rows, from, to }) => {
+      let covered = 0;
+      for (const p of pauses) covered += Math.max(0, Math.min(to.wall, p.startTime + p.duration) - Math.max(from.wall, p.startTime));
+      return { rows, cpuMs: Math.max(0, to.cpu - from.cpu - covered) };
+    });
+    assert.equal(read, stored, 'the reader read every stored statement');
+    assert.ok(replies.length > 0, 'command monitoring saw the replies of the read');
+    const largest = replies.reduce((a, r) => (r.cpuMs > a.cpuMs ? r : a));
+    const sorted = replies.map(r => r.cpuMs).sort((a, b) => a - b);
+    const { engineMs, collectorMs, notRunningMs } = measured;
+    const figures = `${replies.length} replies of at most ${Math.max(...replies.map(r => r.rows))} rows; CPU per reply: median `
+      + `${sorted[sorted.length >> 1].toFixed(1)} ms, largest ${largest.cpuMs.toFixed(1)} ms (${largest.rows} rows); largest engine delay `
+      + `${engineMs.toFixed(1)} ms, largest collector pause ${collectorMs.toFixed(1)} ms, largest stall not running ${notRunningMs.toFixed(1)} ms`;
+    t.diagnostic(`reading ${stored} statements: ${figures}`);
+    assert.ok(largest.cpuMs <= REPLY_CPU_BOUND_MS, `one reply of the page reader took at most ${REPLY_CPU_BOUND_MS} ms of the main thread's CPU (${figures})`);
+    assert.ok(engineMs <= LOOP_DELAY_BOUND_MS, `the engine held the event loop at most ${LOOP_DELAY_BOUND_MS} ms at a time during the read (${figures})`);
   });
 });
 
