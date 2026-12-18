@@ -6,11 +6,12 @@
  * the queries read (`heldStarSnapshot`) and waits on the load the path started in the background (`starSnapshotLoading`).
  */
 import assert from 'node:assert/strict';
+import { describe, it, before, after } from 'node:test';
 import { performance, PerformanceObserver } from 'node:perf_hooks';
 import { serverTimingOf } from './_server-timing.mjs';
 import { waitForValue } from '../_shared/wait-for.mjs';
 import { elapse } from '../_shared/sleep.mjs';
-import { RDFS_LABEL, RDF_TYPE } from './_star-evaluator.mjs';
+import { RDFS_LABEL, RDF_TYPE, openStarSpace } from './_star-evaluator.mjs';
 import { inOwnRequest } from './_own-request.mjs';
 
 /** The star path's module. */
@@ -608,4 +609,138 @@ export async function duringReread(d, space, collection, id, during, run) {
   };
   try { await run(); } finally { Collection.prototype.find = original; }
   return met;
+}
+
+/**
+ * Hold the reads of `space`'s index state row (`triple-index/store.ts` `readTripleIndexState`, a `findOne` of `_id: 'state'`) that start while holding:
+ * the read a verdict of a space pinned to its index (`read.ts` `pinIndexReads`) takes before anything else, as {@link holdBarrier} holds the barrier of
+ * one that is not. A held read has its answer and returns it at `release()`/`stop()`; `reached` resolves when the first is held. `stop()` restores the
+ * driver (always in a `finally`). What it prevents: a spec that needs a query's time used up before its read reaches the overlay, and holds the
+ * barrier, which a pinned read never takes.
+ */
+export async function holdStateRead(space) {
+  const { Collection } = await import('mongodb');
+  const original = Collection.prototype.findOne;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let holding = true;
+  let reach;
+  const reached = new Promise((resolve) => { reach = resolve; });
+  Collection.prototype.findOne = async function findOne(filter, ...rest) {
+    const row = await original.call(this, filter, ...rest);
+    if (holding && this.collectionName === `${space}_rdf_state` && filter?._id === 'state') { reach(); await gate; }
+    return row;
+  };
+  const stop = () => { Collection.prototype.findOne = original; holding = false; release(); };
+  return { reached, stop };
+}
+
+/**
+ * The three cases of a read whose commit event is late (S13i; rules in `the-star-path-answers-a-read-whose-commit-event-is-late-db.test.js`), as
+ * one suite over `space`, so a second file runs the same cases beside a load it makes (`beside`: started in `before`, stopped in `after`, and asked
+ * `check()` at the end of each case). What it prevents: a copy of the cases that drifts from the one the rules describe.
+ */
+export function lateEventSuite(title, { suite, space, skip, beside = null }) {
+  let sp;
+  let unpin = () => {};
+  const ask = () => sp.d.sparqlPost(sp.readKey, space, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
+  const labelled = (text) => `SELECT ?s WHERE { ?s <${RDFS_LABEL}> ${JSON.stringify(text)} }`;
+  /** The counters the rules read, from the text `/metrics` sends. */
+  async function counts() {
+    const text = await metricsText();
+    return {
+      ahead: sampleOf(text, 'ythril_sparql_star_fallbacks_total', { reason: 'ahead' }) ?? 0,
+      served: sampleOf(text, 'ythril_sparql_star_ahead_waits_total', { outcome: 'served' }),
+      timeout: sampleOf(text, 'ythril_sparql_star_ahead_waits_total', { outcome: 'timeout' }),
+      waitSum: sampleOf(text, 'ythril_sparql_star_ahead_wait_seconds_sum'),
+      waitCount: sampleOf(text, 'ythril_sparql_star_ahead_wait_seconds_count'),
+    };
+  }
+  const sentDelta = (now, was, key) => {
+    assert.notEqual(now[key], null, `/metrics sends the ${key} series of the ahead wait`);
+    return now[key] - (was[key] ?? 0);
+  };
+  /** The subject addresses a label query answered. */
+  const subjectsOf = (r) => rowsOf(r).map(row => row[0].replace(/^uri:/, '')).sort();
+
+  describe(title, { skip }, () => {
+    before(async () => {
+      sp = await openStarSpace(suite, space);
+      setStarPath(sp.d, 'on');
+      // Q-961 rule C (design-timing return: "C1 picked (specs not about the barrier pin index reads ...)"): the cases are about a late EVENT of a commit,
+      // not about the barrier, so the space's reads are pinned to its index. The barrier waits for the commit stream, and the store answers the stream's
+      // getMore only at the end of its oplog: beside another database's bulk inserts no getMore answered for up to 22 s (fix round 19), the reads fell back
+      // as `lagging`, and the cases counted the barrier's pace as their own. A pinned verdict reads the state row's write counter, so a commit whose
+      // event is late still puts the read past the overlay's head.
+      const { pinIndexReads } = await import('../../server/dist/rdf/triple-index/read.js');
+      unpin = pinIndexReads(space);
+      await beside?.start();
+    });
+    after(async () => { unpin(); await beside?.stop(); await sp?.d.close(); });
+
+    it('an event 60 ms late: the star path waits for it and answers with the write, no ahead fallback', async () => {
+      await untilSnapshotCurrent(sp.d, space, ask);
+      const was = await counts();
+      // The event is held until the read waits for it, and sent 60 ms after the wait began: timed from the commit, it could be announced before the read
+      // reached the overlay (on a loaded host the read takes longer than that to get there), the read never waited, and no wait was counted.
+      const late = await commitWithLateEvent(sp, space, 0, { held: true });
+      const asking = answered(sp.d, sp.readKey, space, labelled(late.text));
+      asking.catch(() => undefined);
+      await untilWaitingOnAhead(space);
+      const [r] = await Promise.all([asking, elapse(60, 'simulated latency: the commit\'s event is announced this long after the read began to wait for it').then(() => late.announce())]);
+      await late.announced;
+      assert.equal(answeredByStar(r), true, 'an event 60 ms late: the star path answers');
+      assert.deepEqual(subjectsOf(r), [...late.subjects].sort(), 'the answer holds the write');
+      const now = await counts();
+      assert.equal(now.ahead - was.ahead, 0, 'no ahead fallback');
+      assert.equal(sentDelta(now, was, 'served'), 1, 'one wait, served');
+      beside?.check();
+    });
+
+    it('an event 1 s late: the read falls back after the wait, still with the write; the star path answers after the event', async () => {
+      await untilSnapshotCurrent(sp.d, space, ask);
+      const was = await counts();
+      // The event is held until the read answered, so it is past the wait however long the read took to reach the overlay (an event sent 1 s after the
+      // commit could come before a read on a loaded host waited for it, and the wait was then served, not timed out).
+      const late = await commitWithLateEvent(sp, space, 0, { held: true });
+      const r = await answered(sp.d, sp.readKey, space, labelled(late.text));
+      late.announce();
+      const now = await counts();
+      assert.equal(answeredByStar(r), false, 'the existing engine answers past the wait');
+      assert.deepEqual(subjectsOf(r), [...late.subjects].sort(), 'the fallback\'s answer holds the write');
+      assert.equal(now.ahead - was.ahead, 1, 'one ahead fallback');
+      assert.equal(sentDelta(now, was, 'timeout'), 1, 'one wait, timed out');
+      await late.announced;
+      const after_ = await answered(sp.d, sp.readKey, space, labelled(late.text));
+      assert.equal(answeredByStar(after_), true, 'after the event the star path answers');
+      assert.deepEqual(subjectsOf(after_), [...late.subjects].sort());
+      beside?.check();
+    });
+
+    it('the query\'s deadline bounds the wait when it comes first', async () => {
+      await untilSnapshotCurrent(sp.d, space, ask);
+      const was = await counts();
+      // The least timeout the config takes; the verdict's read of the state row (the pinned read's first, `holdStateRead`) is held until about 150 ms of
+      // it are left, so the deadline comes before the wait's 250 ms. The event is held until the read answered.
+      setSparql(sp.d, { timeoutMs: 1_000 }); // literal-bound: the query's own deadline is the thing under test: the wait ends by it, and a factor would move the assertion's 150 ms
+      const late = await commitWithLateEvent(sp, space, 0, { held: true });
+      const held = await holdStateRead(space);
+      let pending;
+      try {
+        pending = sp.d.sparqlPost(sp.readKey, space, labelled(late.text));
+        await held.reached;
+        await elapse(850, 'simulated latency: the verdict\'s read takes most of the query\'s time, as on a busy store');
+      } finally { held.stop(); }
+      try {
+        await pending;
+      } finally { setSparql(sp.d, { timeoutMs: undefined }); late.announce(); }
+      const now = await counts();
+      assert.equal(sentDelta(now, was, 'timeout'), 1, 'one wait, timed out');
+      assert.equal(sentDelta(now, was, 'waitCount'), 1, 'one wait observed');
+      const waited = sentDelta(now, was, 'waitSum');
+      assert.ok(waited < 0.2, `the wait ended by the deadline, before its own 250 ms: ${waited} s`);
+      await late.announced;
+      beside?.check();
+    });
+  });
 }
