@@ -30,6 +30,7 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openStarSpace, RDFS_LABEL } from './_star-evaluator.mjs';
 import { elapse } from '../_shared/sleep.mjs';
+import { DB_BOUNDS } from '../_shared/db-bounds.mjs';
 import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, metricsText, sampleOf, commitWithLateEvent, holdBarrier, untilWaitingOnAhead } from './_star-path.mjs';
 
 const skip = await mongoSkipReason();
@@ -37,6 +38,16 @@ const S = 'q961-late-event';
 let sp;
 
 const ask = () => sp.d.sparqlPost(sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
+/**
+ * The precondition of every case: the process's commit stream has passed a time read now. The cases are about a late EVENT of a commit, not about the stream's
+ * own pace, so a stream that is slow beside other files' writes (the barrier's wait for it, `index:lagging`) fails here, saying so, instead of as a fallback
+ * the case counts as its own (Q-961 rule C: a spec not about the barrier does not depend on it).
+ */
+async function streamIsCurrent() {
+  const { commitStream, clusterTimeNow } = await import('../../server/dist/rdf/triple-index/commit-stream.js');
+  const stream = await commitStream();
+  assert.ok(stream !== null && await stream.untilCertified(await clusterTimeNow(), Date.now() + DB_BOUNDS.certified), 'precondition: the commit stream has passed a time read now');
+}
 const labelled = (text) => `SELECT ?s WHERE { ?s <${RDFS_LABEL}> ${JSON.stringify(text)} }`;
 /** The counters the rules read, from the text `/metrics` sends. */
 async function counts() {
@@ -65,6 +76,7 @@ describe('the star path answers a read whose commit event is late', { skip }, ()
 
   it('an event 60 ms late: the star path waits for it and answers with the write, no ahead fallback', async () => {
     await untilSnapshotCurrent(sp.d, S, ask);
+    await streamIsCurrent();
     const was = await counts();
     // The event is held until the read waits for it, and sent 60 ms after the wait began: the verdict's wait for the commit stream (a tick after 20 ms,
     // the stream's getMore up to 100 ms) comes before the wait for the event, so an event 60 ms after the commit was announced before the read reached
@@ -84,6 +96,7 @@ describe('the star path answers a read whose commit event is late', { skip }, ()
 
   it('an event 1 s late: the read falls back after the wait, still with the write; the star path answers after the event', async () => {
     await untilSnapshotCurrent(sp.d, S, ask);
+    await streamIsCurrent();
     const was = await counts();
     const late = await commitWithLateEvent(sp, S, 1_000);
     const r = await answered(sp.d, sp.readKey, S, labelled(late.text));
@@ -100,10 +113,11 @@ describe('the star path answers a read whose commit event is late', { skip }, ()
 
   it('the query\'s deadline bounds the wait when it comes first', async () => {
     await untilSnapshotCurrent(sp.d, S, ask);
+    await streamIsCurrent();
     const was = await counts();
     // The least timeout the config takes; the barrier is held until about 150 ms of it are left, so the deadline comes before the wait's
     // 250 ms.
-    setSparql(sp.d, { timeoutMs: 1_000 });
+    setSparql(sp.d, { timeoutMs: 1_000 }); // literal-bound: the query's own deadline is the thing under test: the wait ends by it, and a factor would move the assertion's 150 ms
     const late = await commitWithLateEvent(sp, S, 2_500);
     const barrier = await holdBarrier(S);
     let pending;

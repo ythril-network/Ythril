@@ -52,6 +52,7 @@ import { holderCases, loadHolderModules, seedHolderSpace, serverCallsOfLocks, LO
 import { elapse } from '../_shared/sleep.mjs';
 import { assertLaneHeld } from './_landing-verdict.mjs';
 import { lanesOfPart } from './_landing-parts.mjs';
+import { DB_BOUNDS } from '../_shared/db-bounds.mjs';
 import * as writeBound from '../../server/dist/db/write-bound.js';
 
 const skip = await mongoSkipReason();
@@ -69,12 +70,12 @@ const LATE_BY_MS = 80;
  */
 const CLOCK_WINDOW_MS = 400;
 /** How long, after a stall was released, a landing is waited for. */
-const SETTLE_MS = 3000;
+const SETTLE_MS = DB_BOUNDS.landingSettle;
 const POLL_MS = 250;
 /** Lanes stalled at once by default: enough to keep the file's time down, few enough not to starve the driver's pool or the event loop. */
 const WORKERS = 4;
 /** How long past the bound a call may take to answer. */
-let CAP_MS = BOUND.holdDeadlineMs + 2500;
+let CAP_MS = BOUND.holdDeadlineMs + DB_BOUNDS.heldWriteSettles;
 /**
  * What one stalled repetition is granted: the cap on its answer and its settle window. The file's own timeout counts it per
  * repetition, and a lane's lock is released with it as the drain's deadline.
@@ -348,7 +349,7 @@ async function runRound(tasks, previous, results, discarded, again, workers) {
 export function landingExperiment({ title, suite, query, reps, minReps = 5, lateByMs = LATE_BY_MS, laneIndexes: given, part, workers = WORKERS, clientTimeoutMs, boundMs = 1000, holdMs = boundMs }) {
   const REPS = reps;
   BOUND = { writeTimeoutMs: boundMs, holdDeadlineMs: holdMs };
-  CAP_MS = holdMs + 2500;
+  CAP_MS = holdMs + DB_BOUNDS.heldWriteSettles;
   if (!Number.isInteger(workers) || workers < 1) throw new Error(`landingExperiment: workers ${workers} is not a count of stalls`);
   if (part !== undefined && given !== undefined) throw new Error('landingExperiment: a part takes its lanes from partOf alone, never from laneIndexes as well');
   const laneIndexes = part === undefined ? given : lanesOfPart(LANES.length, part.index, part.count);

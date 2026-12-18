@@ -38,10 +38,13 @@ import { bendToLagging, holdLease, restore } from './_triple-index-read.mjs';
 import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, starEngine, rewriteRecord, recordStatements,
   metricsText, sampleOf, commitWithLateEvent, applyFoldingBatch, untilWaitingOnAhead } from './_star-path.mjs';
 import { elapse } from '../_shared/sleep.mjs';
+import { DB_BOUNDS } from '../_shared/db-bounds.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q961-star-metrics';
 let sp;
+let pinIndexReads;
+let unpin = () => {};
 
 /** A star query as the reader: what the waits send, so a path that loads on demand starts its load. */
 const ask = () => sp.d.sparqlPost(sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
@@ -59,8 +62,12 @@ describe('the star path counts its overlay, folds, loads and fallbacks on /metri
   before(async () => {
     sp = await openStarSpace('q961-star-metrics', S);
     setStarPath(sp.d, 'on');
+    // Every case but the lagging one counts what the star path does, not what the barrier says: the space's reads are pinned to its index (`pinIndexReads`), so
+    // a barrier that waits for the commit stream beside another file's writes (a verdict of `lagging`) cannot send a read of the star path's elsewhere.
+    ({ pinIndexReads } = await import('../../server/dist/rdf/triple-index/read.js'));
+    unpin = pinIndexReads(S);
   });
-  after(async () => { await sp?.d.close(); });
+  after(async () => { unpin(); await sp?.d.close(); });
 
   it('a full load counts one loaded', async () => {
     const { starSnapshotLoading } = await starEngine();
@@ -107,7 +114,7 @@ describe('the star path counts its overlay, folds, loads and fallbacks on /metri
       const held = heldStarSnapshot(S);
       seen = held === undefined ? 'none' : `at ${held.seq}, folded from ${String(held.foldedFrom)}`;
       return starSnapshotLoading(S) === undefined && held !== undefined && held !== base && typeof held.foldedFrom === 'number' ? held : undefined;
-    }, 60_000, 50, () => `no fold swapped a snapshot in: held ${seen}`);
+    }, DB_BOUNDS.foldSwapped, 50, () => `no fold swapped a snapshot in: held ${seen}`);
     const text = await metricsText();
     assert.equal(sent(text, 'ythril_sparql_star_folds_total', { outcome: 'swapped' }), swapped + 1, 'one fold, counted swapped');
     assert.equal(sent(text, 'ythril_sparql_star_fold_seconds_count', { part: 'wall' }), walls + 1, 'one wall sample');
@@ -121,7 +128,9 @@ describe('the star path counts its overlay, folds, loads and fallbacks on /metri
   it('a star query over writes held unapplied falls back as index:lagging, and the verdict counts its catch-up wait', async () => {
     await untilSnapshotCurrent(sp.d, S, ask);
     // A short deadline keeps each catch-up wait (a quarter of the time left) near a second.
-    setSparql(sp.d, { timeoutMs: 4_000 });
+    setSparql(sp.d, { timeoutMs: DB_BOUNDS.shortQueryTimeout });
+    // The one case that is about the barrier: its verdict is read as it is, so the pin is lifted for it.
+    unpin();
     const was = await bendToLagging(sp.d, S);
     await holdLease(sp.d, S);
     try {
@@ -136,6 +145,7 @@ describe('the star path counts its overlay, folds, loads and fallbacks on /metri
     } finally {
       await restore(sp.d, S, was);
       setSparql(sp.d, { timeoutMs: undefined });
+      unpin = pinIndexReads(S);
     }
   });
 

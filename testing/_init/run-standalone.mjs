@@ -56,6 +56,7 @@ import { testChildEnv } from '../_shared/test-child-env.mjs';
 import { boundedTestArgs, batchTimeoutMs } from '../_shared/test-file-bound.mjs';
 import { runTestUnits } from '../_shared/run-test-units.mjs';
 import { DB_FILE_ENV } from '../_shared/db-file-env.mjs';
+import { BOUND_FACTOR_ENV, SHARD_BOUND_FACTOR } from '../_shared/db-bounds.mjs';
 import { planDbShards, unitsOf, dbShardPort, dbFilesThisProcessRuns, dbBatchLabel } from '../_shared/db-shard-plan.mjs';
 import { resolveDbShardConfig, startDbShards, stopDbShards, attachDbShards, dbShardProject } from './db-shard-stack.mjs';
 import { reportContainerState, reportThenStop, TEST_STACK_PROJECT } from './container-state.mjs';
@@ -191,6 +192,8 @@ async function runShardUnits(files, shardIndex, width, port, onUnitDone = () => 
       ...flagsOf[i].env,
       // Every -db spec runs in strict write-request mode (Q-961 R5): `_shared/db-file-env.mjs` says what that sets.
       ...DB_FILE_ENV,
+      // The files of a shard run several at a time on one Mongo: their time bounds grow by the factor (`_shared/db-bounds.mjs`, the one place that scales them).
+      [BOUND_FACTOR_ENV]: String(SHARD_BOUND_FACTOR),
       ...(port === undefined ? {} : { YTHRIL_TEST_MONGO_PORT: String(port) }),
     }),
     header: ({ index, total, files: batch, startedAt, endedAt, code }) =>
