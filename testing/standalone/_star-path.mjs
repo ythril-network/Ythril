@@ -289,3 +289,55 @@ export function sampleOf(text, name, labels = {}) {
   }
   return null;
 }
+
+/** The most rows one follower batch reads per part (`follow.ts` `BATCH_RECORDS`): the read {@link pauseFollower} holds is the one with it. */
+const FOLLOWER_BATCH = 500;
+
+/**
+ * Hold `space`'s follower at its next positioned read (S13h1): the `find` it reads the rows above `appliedPos` with (sorted by `pos`, limited
+ * to a batch), so a write whose settled hook runs it stays committed and unacknowledged until `open()`. With `fail`, that read throws
+ * instead, as a store failing under the follower does, and every later one too until `open()`. `reached` resolves at the first such read.
+ * The patch is process-wide (the doors run in this process): always `open()` in a `finally`. What it prevents: a spec that "pauses" the
+ * follower by holding its lease, which ends the run at once and lets the write answer, so the case under test never stands.
+ */
+export async function pauseFollower(space, { fail = false } = {}) {
+  const { Collection } = await import('mongodb');
+  const original = Collection.prototype.find;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let reach;
+  const reached = new Promise((resolve) => { reach = resolve; });
+  Collection.prototype.find = function find(filter, options, ...rest) {
+    const cursor = original.call(this, filter, options, ...rest);
+    const followerRead = this.collectionName.startsWith(`${space}_`) && options?.sort?.pos === 1 && options?.limit === FOLLOWER_BATCH
+      && filter?.pos?.$gt !== undefined;
+    if (!followerRead) return cursor;
+    cursor.toArray = async () => {
+      reach();
+      if (fail) throw new Error('the store failed under the follower (S13h1 spec)');
+      await gate;
+      return original.call(this, filter, options, ...rest).toArray();
+    };
+    return cursor;
+  };
+  return { reached, open: () => { Collection.prototype.find = original; release(); } };
+}
+
+/**
+ * Land `docs` (`[collection, doc]`, one collection) in `space` as one positioned write of this process, through the records stream as every
+ * door's write does (`withLandingStamp`), with `during(step)` run inside the write while its positions are held: `step` is `'before'` (no
+ * row written yet), then `'after'` once the rows are in. Answers the write's promise: it resolves when the write answers (after its
+ * settled hook, the follower).
+ */
+export async function landHeld(d, space, docs, during = async () => undefined) {
+  const stream = await import('../../server/dist/sync/record-position-stream.js');
+  const [collection] = docs[0];
+  return stream.withLandingStamp(space, docs.map(() => stream.localRow(1)), async (patches) => {
+    await during('before');
+    await d.col(d.spaceCollection(space, collection)).insertMany(docs.map(([, doc], i) => ({ ...doc, ...patches[i] })));
+    await during('after');
+  }, 'q961.s13h1');
+}
+
+/** The count of the `verdict` phase an answer names in its `Server-Timing` (0 when it names none): how many verdicts the query read. */
+export const verdictsRead = (r) => phasesOf(r).get('verdict')?.count ?? 0;

@@ -420,11 +420,14 @@ export async function answerSparql(input: SparqlQueryInput, p: PreparedSparql): 
       if (fromStar !== null) return fromStar;
     }
     // R5 (design-r2): a member read from an index that a rebuild swapped while the query ran is read again from its records.
+    // Q-961 S13h1: the verdict the star door read is the engine's too (the same verdict at the same W): a fallback reads it once.
+    const handed = star !== null && 'fallback' in star && star.verdict ? new Map([[star.verdict.space, star.verdict.verdict]]) : null;
     const open = (recordsFor: readonly string[]): ReturnType<typeof createQuadSource> => {
       startOver();
       // The members the preparation resolved are reused, never resolved again (Q-976: the second resolution cost as much as the first).
       const stored = createQuadSource({ members: input.spaces, caller: input.caller, fingerprintOf: input.fingerprintOf, resolved: p.scope },
-        { deadline, ...(recordsFor.length > 0 ? { recordsFor } : {}), ...(input.signal ? { signal: input.signal } : {}) });
+        { deadline, ...(recordsFor.length > 0 ? { recordsFor } : {}), ...(input.signal ? { signal: input.signal } : {}),
+          ...(handed !== null && recordsFor.length === 0 ? { verdicts: handed } : {}) });
       // Q-1099: a query reads the statements its members' schemas entail (inverse names, symmetric labels, sub-types), through a wrapper made
       // here, one per attempt, so a retry after a swap keeps its batch reader (A22). A SPARQL view's CONSTRUCT and the query over it read the
       // stored form (A17), as the view's export does: a view's statements are what is stored.

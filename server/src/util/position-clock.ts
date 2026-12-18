@@ -84,6 +84,13 @@ export interface PositionStreamConfig<U extends PositionUnit> {
  * `PositionStream<number | string>` to the clock's functions.
  */
 export interface SettledHook<P extends number | string> { after(spaceId: string, settledCap: () => Promise<P>): Promise<void> }
+/**
+ * One write a stream holds, as its in-flight hook ({@link onStamped}) keeps it (Q-961 S13h1): its position blocks, entered in the tick
+ * that takes them; when its write landed; and its release, after the settled hook and before the write answers.
+ */
+export interface WriteInFlight { add(first: number, count: number): void; landed(): void; release(): void }
+/** What a microsecond stream tells about every write it holds: the triple index's in-flight ledger (`rdf/triple-index/in-flight.ts`). */
+export interface StampedHook { opened(spaceId: string): WriteInFlight }
 /** This instance's clock for one space: the last position it handed out, in the stream's unit. */
 interface Clock { last: number }
 
@@ -117,6 +124,8 @@ export class PositionStream<P extends number | string = number | string> {
   now: () => number;
   /** @internal What runs after a held write settles: set once, by {@link onSettled}. */
   settle: SettledHook<P> | undefined = undefined;
+  /** @internal What is told about each write the stream holds: set once, by {@link onStamped}. */
+  stamped: StampedHook | undefined = undefined;
 
   constructor(
     readonly name: string,
@@ -173,8 +182,28 @@ export function onSettled<P extends number | string>(stream: PositionStream<P>, 
   stream.settle = hook;
 }
 
+/**
+ * Tell `hook` about every write `stream` holds from now on (Q-961 S13h1): each write is opened and its positions entered in the tick that
+ * takes them, it is marked landed when its write returns, and released after the settled hook ends and before the write answers (also when
+ * it throws). A stamp inside a floor of its space is entered on the floor's write, which lands at its commit. Only a microsecond stream; one
+ * hook per stream, as {@link onSettled}.
+ */
+export function onStamped(stream: PositionStream<number>, hook: StampedHook): void {
+  if (stream.unit !== 'microseconds') throw new Error(`${stream.name}: only a microsecond stream tells its writes in flight`);
+  if (stream.stamped !== undefined && stream.stamped !== hook) throw new Error(`${stream.name}: a hook for writes in flight is registered already`);
+  stream.stamped = hook;
+}
+
+/** A floor held in an async context, and the write its stamps are entered on ({@link onStamped}). */
+interface HeldFloor { readonly stream: PositionStream; readonly spaceId: string; readonly write?: WriteInFlight }
 /** The floors held in this async context: a stamp inside one of its space has not committed when its write returns. */
-const floorsHeld = new AsyncLocalStorage<readonly { readonly stream: PositionStream; readonly spaceId: string }[]>();
+const floorsHeld = new AsyncLocalStorage<readonly HeldFloor[]>();
+/** The innermost floor of `spaceId` on `stream` held in this async context, or undefined. */
+function floorOf(stream: PositionStream, spaceId: string): HeldFloor | undefined {
+  const floors = floorsHeld.getStore() ?? [];
+  for (let i = floors.length - 1; i >= 0; i--) if (floors[i]!.stream === stream && floors[i]!.spaceId === spaceId) return floors[i];
+  return undefined;
+}
 /**
  * Whether the calling async context runs inside a floor of `spaceId` on `stream` ({@link withPositionFloorHeld}). A positioned write in a
  * transaction OUTSIDE one settles its stamp before its commit, so the stream's settled hook runs while its record is not yet visible: the
@@ -279,10 +308,25 @@ export async function withPositionHeld<P extends number | string, T>(
   clock.last = first + count - 1;
   const holds = stream.holds;
   const hold = holds.enter(spaceId, stream.encode(first), holder);
-  const result = await heldWhile(holds, spaceId, hold, () => write(stream.encode(first)));
-  const settling = afterSettled(stream, spaceId);
-  if (opts.settleInto) opts.settleInto.owe(settling); else await settling;
-  return result;
+  // S13h1: the write in flight is entered in the same tick as the hold; inside a floor of its space, on the floor's write (it commits later).
+  const floor = floorOf(stream as PositionStream, spaceId);
+  const own = floor === undefined ? stream.stamped?.opened(spaceId) : undefined;
+  (floor?.write ?? own)?.add(first, count);
+  let releaseHere = true;
+  try {
+    const result = await heldWhile(holds, spaceId, hold, () => write(stream.encode(first)));
+    own?.landed();
+    const settling = afterSettled(stream, spaceId);
+    if (opts.settleInto) {
+      // The caller joins the hook before it answers: the release goes with the hook, so it still comes before the answer.
+      releaseHere = false;
+      opts.settleInto.owe(own === undefined ? settling : settling.finally(() => own.release()));
+    } else await settling;
+    return result;
+  } finally {
+    // The release: after the settled hook, before the write returns, whichever way it ends.
+    if (releaseHere) own?.release();
+  }
 }
 
 /**
@@ -325,10 +369,17 @@ export async function withPositionFloorHeld<P extends number | string, T>(
   const floor = stream.next(clock);
   clock.last = Math.max(clock.last, floor - 1);
   const holds = stream.holds;
-  const inside = [...(floorsHeld.getStore() ?? []), { stream: stream as PositionStream, spaceId }];
-  const result = await floorsHeld.run(inside, () => heldWhile(holds, spaceId, holds.enter(spaceId, stream.encode(floor), holder), fn));
-  await afterSettled(stream, spaceId);
-  return result;
+  // S13h1: one write in flight for the whole transaction; its stamps are entered on it, and it lands at the commit.
+  const write = stream.stamped?.opened(spaceId);
+  const inside: HeldFloor[] = [...(floorsHeld.getStore() ?? []), { stream: stream as PositionStream, spaceId, ...(write ? { write } : {}) }];
+  try {
+    const result = await floorsHeld.run(inside, () => heldWhile(holds, spaceId, holds.enter(spaceId, stream.encode(floor), holder), fn));
+    write?.landed();
+    await afterSettled(stream, spaceId);
+    return result;
+  } finally {
+    write?.release();
+  }
 }
 
 /**

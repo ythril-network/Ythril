@@ -1,0 +1,320 @@
+/**
+ * A star query under steady writes passes the index barrier when every row above the applied position belongs to a write of this process
+ * that is not yet acknowledged, or that this process applied at a counter at most the query's W, and never sees one write in part; a query
+ * that falls back reads the verdict once (Q-961, slice S13h1; design s13h sections 1, 2 and 7; `server/src/rdf/triple-index/in-flight.ts`).
+ *
+ * ## The rules
+ *
+ * 1. **A write held unacknowledged does not hold the query.** A write committed whose follower has not run yet (paused): a star query is
+ *    answered by the star path at W, without the write, as the existing engine answers at W; no catch-up wait. Once the write answers, it
+ *    is in the star answer.
+ * 2. **A write whose follower failed, then acknowledged.** The query falls back (`index:lagging`), and its answer holds the write.
+ * 3. **A row of another process** (a `pos` above `appliedPos` written around the clock) beside a held write of this process: the query falls
+ *    back and its answer holds the row.
+ * 4. **A write applied above `appliedPos`.** B acknowledged while A's stamp is held (so `appliedPos` stays below A): the star path answers at
+ *    W, holding B.
+ * 5. **A write in a floor** (a held transaction) that journals: the query falls back as `index:journal`, as before, and holds the write.
+ * 6. **K + 1 rows above in one part** (65 rows of one held write): `index:lagging`, as before; the answer holds all of them.
+ * 7. **One verdict per query.** A fallback's `Server-Timing` names `verdict` with `n=1` (each fallback case above asserts it too).
+ * 8. **The door differential under a writer.** With a writer at 5 a second whose every write stays in flight for 200 ms, the BSBM draws
+ *    answer alike with the star path on and off, and the star path answers at least 90 % of them.
+ * 9. **A write is seen whole or not at all** (design section 7). A bulk write of N records committed and held: the star path and the existing
+ *    engine each answer none of it. The same write with its follower stopped after applying some of its positions: each answers none or
+ *    all N.
+ *
+ * Fallbacks and catch-up waits are read from `/metrics` (`ythril_sparql_star_fallbacks_total{reason}`,
+ * `ythril_rdf_index_catch_up_waits_total{outcome}`).
+ *
+ * ## Seen red
+ *
+ * On 9df1b3b8b (the strict barrier, two verdicts per fallback): see the slice's return; each case's first failing line is kept there.
+ *
+ * Run: a Mongo the harness accepts, npm run build:server, then
+ *      node --test testing/standalone/a-star-query-under-steady-writes-passes-the-index-barrier-db.test.js
+ */
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mongoSkipReason } from './_mongo-harness.mjs';
+import { openStarSpace, RDFS_LABEL, bsbmTemplates, bsbmFacts, bsbmDraw, seeded, sameAnswer, unsliced } from './_star-evaluator.mjs';
+import { bendState, holdLease, restore, entityDoc, followUntilReady } from './_triple-index-read.mjs';
+import { setStarPath, setSparql, answeredByStar, untilSnapshotCurrent, answered, rowsOf, metricsText, sampleOf, pauseFollower, landHeld,
+  verdictsRead } from './_star-path.mjs';
+
+const skip = await mongoSkipReason();
+const S = 'q961-s13h1-barrier';
+/** A query's time: each catch-up wait is a quarter of what is left, so about a second. */
+const TIMEOUT_MS = 4_000;
+/** The rows of one part the barrier reads above `appliedPos` before it takes the strict path (design section 1, K). */
+const K = 64;
+let sp;
+let facts;
+
+/** A star query as the reader: what the waits send, so a path that loads on demand starts its load. */
+const ask = () => sp.d.sparqlPost(sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
+const current = () => untilSnapshotCurrent(sp.d, S, ask);
+
+/** `n` new entities of case `tag`, each stating `textual1 = tag`, as `[collection, doc]`. */
+const tagged = (tag, n) => Array.from({ length: n }, (_, i) => ['entities', entityDoc(S, `s13h1-${tag}-${i}`, `S13h1 ${tag} ${i}`, 'product',
+  { productPropertyTextual1: tag })]);
+/** The star query that answers the subjects of case `tag`. */
+const byTag = (tag) => `SELECT ?s WHERE { ?s <${sp.iri.textual1}> "${tag}" }`;
+/** The record ids an answer of {@link byTag} names, sorted. */
+const idsOf = (r) => rowsOf(r).map(([s]) => s.slice(s.lastIndexOf('/') + 1)).sort();
+const allOf = (tag, n) => Array.from({ length: n }, (_, i) => `s13h1-${tag}-${i}`).sort();
+
+/** The query asked with the star path on, then with it off (the existing engine), each answered 200. */
+async function onAndOff(text) {
+  const on = await answered(sp.d, sp.readKey, S, text);
+  setStarPath(sp.d, 'off');
+  try {
+    return { on, off: await answered(sp.d, sp.readKey, S, text) };
+  } finally { setStarPath(sp.d, 'on'); }
+}
+
+const sentOrZero = (text, name, labels = {}) => sampleOf(text, name, labels) ?? 0;
+/** The fallbacks counted under `reason` and the catch-up waits of every outcome, now. */
+async function counts(reason) {
+  const text = await metricsText();
+  return {
+    fallbacks: sentOrZero(text, 'ythril_sparql_star_fallbacks_total', { reason }),
+    waits: ['index', 'records'].reduce((n, outcome) => n + sentOrZero(text, 'ythril_rdf_index_catch_up_waits_total', { outcome }), 0),
+  };
+}
+
+/** A promise and its resolver: a gate a held write waits on. */
+function gate() {
+  let open;
+  const shut = new Promise((resolve) => { open = resolve; });
+  return { shut, open };
+}
+
+describe('a star query under steady writes passes the index barrier, and a write is seen whole or not at all', { skip }, () => {
+  before(async () => {
+    sp = await openStarSpace('q961-s13h1', S);
+    facts = await bsbmFacts(sp, S);
+    setStarPath(sp.d, 'on');
+    setSparql(sp.d, { timeoutMs: TIMEOUT_MS });
+  });
+  after(async () => { await sp?.d.close(); });
+  beforeEach(async () => { await followUntilReady(sp.d, S); await current(); });
+
+  it('(1) a write committed and not yet acknowledged does not hold the query: the star path answers at W, as the engine does', async () => {
+    const paused = await pauseFollower(S);
+    let write;
+    try {
+      write = landHeld(sp.d, S, tagged('one', 1));
+      await paused.reached;
+      const was = await counts('index:lagging');
+      const { on, off } = await onAndOff(byTag('one'));
+      assert.ok(answeredByStar(on), `the star path answers while the write is in flight: ${on.headers['server-timing']}`);
+      assert.deepEqual(idsOf(on), [], 'the star answer at W holds none of the write (its follower has not run)');
+      assert.deepEqual(idsOf(on), idsOf(off), 'the existing engine at W answers the same');
+      const now = await counts('index:lagging');
+      assert.equal(now.fallbacks, was.fallbacks, 'no fallback counted as index:lagging');
+      assert.equal(now.waits, was.waits, 'no catch-up wait');
+    } finally { paused.open(); }
+    await write;
+    await current();
+    const r = await answered(sp.d, sp.readKey, S, byTag('one'));
+    assert.ok(answeredByStar(r), 'the star path answers after the write answered');
+    assert.deepEqual(idsOf(r), allOf('one', 1), 'the star answer holds the acknowledged write');
+  });
+
+  it('(2) a write whose follower failed, then acknowledged: the query falls back and its answer holds the write', async () => {
+    const failing = await pauseFollower(S, { fail: true });
+    try {
+      await landHeld(sp.d, S, tagged('two', 1));
+      const was = await counts('index:lagging');
+      const r = await answered(sp.d, sp.readKey, S, byTag('two'));
+      assert.equal(answeredByStar(r), false, 'the existing engine answers');
+      assert.deepEqual(idsOf(r), allOf('two', 1), 'the answer holds the acknowledged write');
+      assert.equal((await counts('index:lagging')).fallbacks, was.fallbacks + 1, 'one fallback, as index:lagging');
+      assert.equal(verdictsRead(r), 1, `the fallback read the verdict once: ${r.headers['server-timing']}`);
+    } finally { failing.open(); }
+  });
+
+  it('(3) a row of another process above appliedPos, beside a held write of this process: the query falls back and holds the row', async () => {
+    const held = gate();
+    let write;
+    const was = await bendState(sp.d, S, {});
+    await holdLease(sp.d, S);
+    try {
+      let landed;
+      const inserted = new Promise((resolve) => { landed = resolve; });
+      write = landHeld(sp.d, S, tagged('three', 1), async (step) => { if (step === 'after') { landed(); await held.shut; } });
+      await inserted;
+      const { appliedPos } = await sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
+      // Written around the clock, as another process's write: a position above appliedPos that this process never handed out.
+      const foreign = entityDoc(S, 's13h1-three-foreign-0', 'S13h1 three foreign', 'product', { productPropertyTextual1: 'three' });
+      await sp.d.col(sp.d.spaceCollection(S, 'entities')).insertOne({ ...foreign, pos: appliedPos + 1 });
+      const prior = await counts('index:lagging');
+      const r = await answered(sp.d, sp.readKey, S, byTag('three'));
+      assert.equal(answeredByStar(r), false, 'the existing engine answers');
+      assert.ok(idsOf(r).includes('s13h1-three-foreign-0'), `the answer holds the other process's row: ${idsOf(r).join(', ')}`);
+      assert.equal((await counts('index:lagging')).fallbacks, prior.fallbacks + 1, 'one fallback, as index:lagging');
+      assert.equal(verdictsRead(r), 1, `the fallback read the verdict once: ${r.headers['server-timing']}`);
+    } finally {
+      held.open();
+      await write;
+      await restore(sp.d, S, was);
+    }
+  });
+
+  it('(4) B acknowledged and applied above appliedPos while A\'s stamp is held: the star path answers at W, holding B', async () => {
+    const held = gate();
+    let stamped;
+    const aHeld = new Promise((resolve) => { stamped = resolve; });
+    // A holds its stamp and writes no row until it is let go: the settled cap, so appliedPos, stays below it.
+    const a = landHeld(sp.d, S, tagged('four-a', 1), async (step) => { if (step === 'before') { stamped(); await held.shut; } });
+    try {
+      await aHeld;
+      await landHeld(sp.d, S, tagged('four-b', 1));
+      const state = await sp.d.col(`${S}_rdf_state`).findOne({ _id: 'state' });
+      const b = await sp.d.col(sp.d.spaceCollection(S, 'entities')).findOne({ _id: 's13h1-four-b-0' });
+      assert.ok(b.pos > state.appliedPos, `B (${b.pos}) stands above appliedPos (${state.appliedPos})`);
+      const r = await answered(sp.d, sp.readKey, S, `SELECT ?s WHERE { ?s <${sp.iri.textual1}> "four-b" }`);
+      assert.ok(answeredByStar(r), `the star path answers: ${r.headers['server-timing']}`);
+      assert.deepEqual(idsOf(r), allOf('four-b', 1), 'the star answer holds B');
+    } finally {
+      held.open();
+      await a;
+    }
+  });
+
+  it('(5) a write in a floor that journals: the query falls back as index:journal, as before, and holds the write', async () => {
+    const { inHeldTransaction } = await import('../../server/dist/brain/held-transaction.js');
+    const paused = await pauseFollower(S);
+    let floor;
+    try {
+      const prior = await counts('index:journal');
+      floor = inHeldTransaction(S, 'q961.s13h1', (session) => sp.d.col(sp.d.spaceCollection(S, 'entities'))
+        .updateOne({ _id: 'prod-5' }, { $set: { name: 'S13h1 floor name' } }, { session }));
+      await paused.reached;
+      assert.equal(await sp.d.col(`${S}_rdf_dirty`).countDocuments({}), 1, 'the committed write left its journal row');
+      const r = await answered(sp.d, sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "S13h1 floor name" }`);
+      assert.equal(answeredByStar(r), false, 'the existing engine answers');
+      assert.deepEqual(idsOf(r), ['prod-5'], 'the answer holds the write');
+      assert.equal((await counts('index:journal')).fallbacks, prior.fallbacks + 1, 'one fallback, as index:journal');
+      assert.equal(verdictsRead(r), 1, `the fallback read the verdict once: ${r.headers['server-timing']}`);
+    } finally { paused.open(); }
+    await floor;
+  });
+
+  it(`(6) K + 1 (${K + 1}) rows of one held write above appliedPos in one part: index:lagging, and the answer holds all of them`, async () => {
+    const paused = await pauseFollower(S);
+    let write;
+    try {
+      write = landHeld(sp.d, S, tagged('six', K + 1));
+      await paused.reached;
+      const prior = await counts('index:lagging');
+      const r = await answered(sp.d, sp.readKey, S, byTag('six'));
+      assert.equal(answeredByStar(r), false, 'the existing engine answers');
+      assert.deepEqual(idsOf(r), allOf('six', K + 1), 'the answer holds every row');
+      assert.equal((await counts('index:lagging')).fallbacks, prior.fallbacks + 1, 'one fallback, as index:lagging');
+      assert.equal(verdictsRead(r), 1, `the fallback read the verdict once: ${r.headers['server-timing']}`);
+    } finally { paused.open(); }
+    await write;
+  });
+
+  it('(7) a fallback\'s Server-Timing names the verdict once (n=1)', async () => {
+    const was = await bendState(sp.d, S, { appliedPos: 0 });
+    await holdLease(sp.d, S);
+    try {
+      const r = await answered(sp.d, sp.readKey, S, `SELECT ?s WHERE { ?s <${RDFS_LABEL}> "nobody at all" }`);
+      assert.equal(answeredByStar(r), false, 'the existing engine answers');
+      assert.equal(verdictsRead(r), 1, `verdict n=1: ${r.headers['server-timing']}`);
+    } finally { await restore(sp.d, S, was); }
+  });
+
+  it('(8) under a writer at 5 a second whose writes stay in flight, the BSBM draws answer alike on and off, the star path answering 90 %', async () => {
+    const DRAWS = 10;
+    const PERIOD_MS = 200;
+    let stop = false;
+    let n = 0;
+    let failed = null;
+    const writer = (async () => {
+      while (!stop) {
+        const started = Date.now();
+        try {
+          await landHeld(sp.d, S, tagged(`w${n++}`, 1), async (step) => { if (step === 'after') await new Promise(r => setTimeout(r, PERIOD_MS)); });
+        } catch (e) { failed = e; return; }
+        await new Promise(r => setTimeout(r, Math.max(0, PERIOD_MS - (Date.now() - started))));
+      }
+    })();
+    let star = 0;
+    let total = 0;
+    try {
+      // Q1 and Q3 read no statement the spec space plants in its index alone (the tagged texts Q8 reads), so the records answer them alike.
+      for (const name of ['Q1', 'Q3']) {
+        const t = bsbmTemplates(sp.iri)[name];
+        const rnd = seeded(961_131 + name.charCodeAt(1));
+        for (let i = 0; i < DRAWS; i++) {
+          const label = `${name} draw ${i}`;
+          const text = t.text(bsbmDraw(rnd, facts, sp.iri.types));
+          const { on, off } = await onAndOff(text);
+          total++;
+          if (answeredByStar(on)) star++;
+          const as = (r) => ({ variables: r.body.head.vars, rows: rowsOf(r) });
+          const order = { key: t.key, offset: t.offset, limit: t.limit };
+          const whole = as(await answered(sp.d, sp.readKey, S, unsliced(text)));
+          sameAnswer(as(on), as(off), label, order, whole);
+        }
+      }
+    } finally {
+      stop = true;
+      await writer;
+    }
+    assert.equal(failed, null, `the writer wrote throughout: ${failed}`);
+    assert.ok(n >= 5, `the writer wrote while the draws were asked (${n} writes)`);
+    assert.ok(star >= 0.9 * total, `the star path answered ${star} of ${total} draws under the writer`);
+  });
+
+  it('(9) a bulk write is seen whole or not at all: none while it is held, none or all once its follower applied part of it', async () => {
+    const N = 20;
+    // (9a) N records committed, the write held before it answers: none of it is applied, so each engine answers none.
+    const held = gate();
+    let landed;
+    const inserted = new Promise((resolve) => { landed = resolve; });
+    const x = landHeld(sp.d, S, tagged('nine-a', N), async (step) => { if (step === 'after') { landed(); await held.shut; } });
+    try {
+      await inserted;
+      const { on, off } = await onAndOff(byTag('nine-a'));
+      assert.ok(answeredByStar(on), `the star path answers while the bulk write is held: ${on.headers['server-timing']}`);
+      assert.deepEqual(idsOf(on), [], 'the star path answers none of the held write');
+      assert.deepEqual(idsOf(off), [], 'the existing engine answers none of the held write');
+    } finally {
+      held.open();
+      await x;
+    }
+
+    // (9b) N records in one write, half of them applied by a follower run inside the write, the rest committed, its own follower stopped.
+    const stream = await import('../../server/dist/sync/record-position-stream.js');
+    const { followTripleIndexNow } = await import('../../server/dist/rdf/triple-index/follow.js');
+    const docs = tagged('nine-b', N);
+    const entities = sp.d.col(sp.d.spaceCollection(S, 'entities'));
+    let paused = null;
+    const y = stream.withLandingStamp(S, docs.map(() => stream.localRow(1)), async (patches) => {
+      const rows = docs.map(([, doc], i) => ({ ...doc, ...patches[i] }));
+      await entities.insertMany(rows.slice(0, N / 2));
+      await followTripleIndexNow(S);
+      await entities.insertMany(rows.slice(N / 2));
+      paused = await pauseFollower(S);
+    }, 'q961.s13h1');
+    try {
+      await new Promise((resolve, reject) => {
+        const tick = setInterval(() => { if (paused !== null) { clearInterval(tick); paused.reached.then(resolve, reject); } }, 10);
+      });
+      const applied = await sp.d.col(`${S}_rdf_records`).countDocuments({ _id: { $regex: '^entity:s13h1-nine-b-' } });
+      assert.ok(applied > 0 && applied < N, `the index holds part of the write (${applied} of ${N})`);
+      const { on, off } = await onAndOff(byTag('nine-b'));
+      for (const [door, r] of [['the star path', on], ['the existing engine', off]]) {
+        const ids = idsOf(r);
+        assert.ok(ids.length === 0 || ids.length === N, `${door} answers none or all ${N} of the write, not ${ids.length}`);
+        if (ids.length === N) assert.deepEqual(ids, allOf('nine-b', N), `${door} answers the write's records`);
+      }
+    } finally {
+      paused?.open();
+      await y;
+    }
+  });
+});

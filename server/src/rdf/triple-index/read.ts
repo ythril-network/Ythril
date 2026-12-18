@@ -64,6 +64,7 @@ import { ANY_LABEL, isBound, type PatternSlot, type PatternTerm } from '../quad-
 import { IDS_PER_FIND, MAX_TERM_ID, idsOfStoredKeys, storedKeyOf, type TermRow } from './terms.js';
 import { formKeyOf, packStatement, readTripleIndexState, type TripleIndexState } from './store.js';
 import { rdfIndexCatchUpWaitsTotal } from '../../metrics/star-metrics.js';
+import { judgedAbove, type RowsAbove } from './in-flight.js';
 
 /** The most records a member may lag behind for a query to wait for its follower. */
 export const CATCH_UP_MAX_LAG = 2_000;
@@ -91,7 +92,11 @@ export const CACHE_TERMS_MAX = 200_000;
 const FILTER_TESTS_PER_CHECK = 10_000;
 
 /** Why a member is read from its records, or that it is read from its index (with the build and the write counter it was ready at). */
-export type IndexVerdict = { read: 'index'; buildId: string; writes: number } | { read: 'records'; why: 'absent' | 'unbuilt' | 'stale' | 'other-form' | 'catching-up' | 'lagging' | 'journal' };
+/**
+ * `inFlight`: rows stood above `appliedPos` and the in-flight ledger passed them (S13h1). Such a verdict holds for this query only: one of
+ * those writes may answer next without moving anything in the store (its follower failed), so it is never kept for a later query.
+ */
+export type IndexVerdict = { read: 'index'; buildId: string; writes: number; inFlight?: true } | { read: 'records'; why: 'absent' | 'unbuilt' | 'stale' | 'other-form' | 'catching-up' | 'lagging' | 'journal' };
 
 /** The build and the write counter a member was read at: what a kept planning count is keyed by ({@link IndexRead.estimate}). */
 export interface IndexStamp { buildId: string; writes: number }
@@ -141,17 +146,27 @@ export async function lagOf(spaceId: string, appliedPos: number, deadline: numbe
 /** The record collections and the tombstones: what the follower reads by position, so what the barrier reads. */
 const POSITIONED_PARTS = [...RDF_KIND_COLLECTIONS.map(k => k.collection), 'tombstones' as const];
 
-/** What the verdict's one command reads: the state row, whether a positioned row stands above its `appliedPos`, whether the journal holds a row. */
-interface BarrierRead { state: TripleIndexState; above: boolean; journal: boolean }
+/**
+ * The rows of one part the barrier reads above `appliedPos` (design s13h section 1, K): with one more there, the member takes the strict
+ * path (the lag, the catch-up, the records), whatever the in-flight ledger says.
+ */
+export const ROWS_ABOVE_READ = 64;
+
+/**
+ * What the verdict's one command reads: the state row, whether a positioned row stands above its `appliedPos`, the positions of those rows
+ * with the write counter read beside them (`null`: too many in a part, or a position that is not a number), whether the journal holds a row.
+ */
+interface BarrierRead { state: TripleIndexState; above: boolean; rows: RowsAbove | null; journal: boolean }
 
 /**
  * The state row of `spaceId`'s index and its barrier, in one command (the module docblock): `null` when there is no state row. Each part's
- * highest `pos` is one row read down the `(pos, _id)` index; a highest `pos` that is not a number (no position stored is no row above it in
- * the old count either, but a value of another type is not trusted) counts as above, so the doubt sends the member to its records.
+ * highest {@link ROWS_ABOVE_READ} + 1 `pos` values are read down the `(pos, _id)` index (S13h1: the in-flight ledger judges the rows above
+ * `appliedPos`, `in-flight.ts`); a `pos` that is not a number (no position stored is no row above it in the old count either, but a value
+ * of another type is not trusted) counts as above and is never passed, so the doubt sends the member to its records.
  */
 async function barrierRead(spaceId: string, deadline: number): Promise<BarrierRead | null> {
   const highest = POSITIONED_PARTS.map((part, i) => ({
-    $lookup: { from: spaceCollection(spaceId, part), pipeline: [{ $sort: { pos: -1 } }, { $limit: 1 }, { $project: { _id: 0, pos: 1 } }], as: `top${i}` },
+    $lookup: { from: spaceCollection(spaceId, part), pipeline: [{ $sort: { pos: -1 } }, { $limit: ROWS_ABOVE_READ + 1 }, { $project: { _id: 0, pos: 1 } }], as: `top${i}` },
   }));
   const rows = await col<Document>(spaceCollection(spaceId, 'rdfState')).aggregate([
     { $match: { _id: 'state' } },
@@ -161,17 +176,28 @@ async function barrierRead(spaceId: string, deadline: number): Promise<BarrierRe
   const row = rows[0];
   if (row === undefined) return null;
   const state = row as unknown as TripleIndexState;
-  const above = POSITIONED_PARTS.some((_part, i) => {
-    const top = (row[`top${i}`] as Array<{ pos?: unknown }> | undefined)?.[0];
-    if (top === undefined || top.pos === undefined || top.pos === null) return false;
-    return typeof top.pos !== 'number' || top.pos > state.appliedPos;
+  let above = false;
+  let trusted = true;
+  const positions: number[] = [];
+  POSITIONED_PARTS.forEach((_part, i) => {
+    let inPart = 0;
+    for (const top of (row[`top${i}`] as Array<{ pos?: unknown }> | undefined) ?? []) {
+      if (top.pos === undefined || top.pos === null) continue;
+      if (typeof top.pos !== 'number') { above = true; trusted = false; continue; }
+      if (top.pos <= state.appliedPos) continue;
+      above = true;
+      positions.push(top.pos);
+      if (++inPart > ROWS_ABOVE_READ) trusted = false;
+    }
   });
-  return { state, above, journal: (row['journal'] as unknown[] | undefined ?? []).length > 0 };
+  const judged = trusted ? { appliedPos: state.appliedPos, writes: state.writes ?? 0, positions } : null;
+  return { state, above, rows: judged, journal: (row['journal'] as unknown[] | undefined ?? []).length > 0 };
 }
 
 /** The verdict without catching up: index, or the reason not, with the lag when only the barrier failed. */
 async function verdictNow(spaceId: string, meta: SpaceMeta, deadline: number): Promise<{ verdict: IndexVerdict; lag: number }> {
-  const read = await barrierRead(spaceId, deadline);
+  // S13h1: the ledger of this process's writes in flight is read after the command returns, inside `judgedAbove` (`in-flight.ts`).
+  const { read, passed } = await judgedAbove(spaceId, () => barrierRead(spaceId, deadline), r => r?.rows ?? null);
   if (read === null) return { verdict: { read: 'records', why: 'absent' }, lag: Infinity };
   const { state } = read;
   // G1: the follower reads by position, so it never reads a record without a `pos`; only a rebuild reads every row. An index no rebuild wrote
@@ -180,11 +206,12 @@ async function verdictNow(spaceId: string, meta: SpaceMeta, deadline: number): P
   if (state.status === 'stale') return { verdict: { read: 'records', why: 'stale' }, lag: Infinity };
   if (state.formKey !== formKeyOf(meta)) return { verdict: { read: 'records', why: 'other-form' }, lag: Infinity };
   // Behind: the exact lag (bounded) decides whether the query waits for the follower. Read only for a member that is not ready.
-  const lag = read.above ? await lagOf(spaceId, state.appliedPos, deadline) : 0;
+  // Rows above that the ledger passes are writes this process has not answered yet, or applied at a counter at most W: no lag.
+  const lag = read.above && !passed ? await lagOf(spaceId, state.appliedPos, deadline) : 0;
   if (lag > 0) return { verdict: { read: 'records', why: 'lagging' }, lag };
   if (read.journal) return { verdict: { read: 'records', why: 'journal' }, lag: 1 };
   if (state.status !== 'ready') return { verdict: { read: 'records', why: 'catching-up' }, lag: 1 };
-  return { verdict: { read: 'index', buildId: state.buildId, writes: state.writes ?? 0 }, lag: 0 };
+  return { verdict: { read: 'index', buildId: state.buildId, writes: state.writes ?? 0, ...(read.above ? { inFlight: true as const } : {}) }, lag: 0 };
 }
 
 /**

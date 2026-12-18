@@ -202,7 +202,8 @@ export async function starVerdict(spaceId: string, meta: SpaceMeta, deadline: nu
     drop(spaceId, hold);
     throw err;
   }
-  if (hold !== null && held.peek(spaceId) === hold) hold.verdict = verdict.read === 'index' ? verdict : null;
+  // S13h1: a verdict that passed writes still in flight is this query's alone (`read.ts` `inFlight`): one may answer without a store write.
+  if (hold !== null && held.peek(spaceId) === hold) hold.verdict = verdict.read === 'index' && verdict.inFlight !== true ? verdict : null;
   return verdict;
 }
 

@@ -48,6 +48,7 @@ import { termIds, MAX_TERM_ID, type TermRow } from './terms.js';
 import { RAISE_WRITES } from './write-counter.js';
 import { tripleIndexReplaced } from './index-replaced.js';
 import { tripleIndexApplied, tripleIndexApplyHeard, type AppliedQuad, type TripleIndexApplied } from './applied.js';
+import { applyingPositions } from './in-flight.js';
 
 /** The space collections the index is: a backup leaves them out, since they are derived from the records and a restore drops them. */
 export const TRIPLE_INDEX_PARTS: readonly SpacePart[] = Object.freeze(['rdfTerms', 'rdfQuads', 'rdfRecords', 'rdfState', 'rdfDirty'] satisfies SpacePart[]);
@@ -311,21 +312,26 @@ export interface TripleIndexBatch {
  * the batch's (the index is marked `stale` instead), when another follower holds the lease, or when the index has no state row.
  */
 export async function applyTripleIndexBatch(spaceId: string, batch: TripleIndexBatch): Promise<BatchOutcome> {
+  // Q-961 S13h1: the positions are marked before the transaction starts and given the counter it committed after (`in-flight.ts`), so a
+  // commit the query barrier saw is never taken for "not applied". A throw leaves them marked running: unknown, never "not applied".
+  const mark = applyingPositions(spaceId, batch.changes.map(c => c.pos));
   try {
-    const { outcome, applied } = await applyInTransaction(spaceId, batch);
+    const { outcome, applied, writes } = await applyInTransaction(spaceId, batch);
+    if (outcome !== 'applied') mark.ended(null, batch.appliedPos);
+    else if (writes !== undefined) mark.ended(writes, batch.appliedPos);
     // Q-961 S2: a batch that found the index of another form marked it stale; a copy held in memory is dropped now.
     if (outcome === 'stale') tripleIndexReplaced(spaceId);
     // Q-961 S13a: here, after the bounded transaction returned, so only the attempt that committed is announced, and once.
     if (applied !== undefined) tripleIndexApplied(applied);
     return outcome;
   } catch (err) {
-    if (err instanceof BuildRunning) return 'building';
+    if (err instanceof BuildRunning) { mark.ended(null, batch.appliedPos); return 'building'; }
     throw err;
   }
 }
 
-/** One attempt's outcome, and what it applied when it applied and something listens (`applied.ts`). */
-interface Attempt { outcome: BatchOutcome; applied?: TripleIndexApplied }
+/** One attempt's outcome, the counter it committed when it applied, and what it applied when something listens (`applied.ts`). */
+interface Attempt { outcome: BatchOutcome; writes?: number; applied?: TripleIndexApplied }
 
 async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Promise<Attempt> {
   return inBoundedTransaction(async (session): Promise<Attempt> => {
@@ -357,8 +363,9 @@ async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Pro
     for (const chunk of inChunks([...batch.clearJournal ?? []], ROWS_PER_COMMAND)) {
       await journalCollection(spaceId).deleteMany(asFilter<{ _id: string }>({ _id: { $in: chunk } }), { session });
     }
-    if (!heard || typeof moved.writes !== 'number') return { outcome: 'applied' };
-    return { outcome: 'applied', applied: { spaceId, writes: moved.writes, quads: await rowsAfter(spaceId, changed.touched, session), terms: changed.terms } };
+    if (typeof moved.writes !== 'number') return { outcome: 'applied' };
+    if (!heard) return { outcome: 'applied', writes: moved.writes };
+    return { outcome: 'applied', writes: moved.writes, applied: { spaceId, writes: moved.writes, quads: await rowsAfter(spaceId, changed.touched, session), terms: changed.terms } };
   });
 }
 
