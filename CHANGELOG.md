@@ -261,6 +261,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Docs:** added: the integration guide's Converting Records page and the upgrading note for members below 6.6.0; fixed: its examples of the storage-limit and incomplete space-delete errors quote the messages the server sends.
 - **Docs:** fixed: the guides name the space dialog's Danger Zone tab and its Do not embed records in this space switch as the app does, and the upgrading guide gains the 5.6.2 note.
 - **Docs:** fixed: the sync guide says the backfill after upgrading may take several calls, which seq the tombstone door refuses, what a refused document counts in, and which record kinds carry the suppression mark.
+- **Brain:** no user-facing effect: the Data model scene's hidden test hook reports a name's height from the plane the name is drawn on, which the bench reads.
 - **Build:** the build stops with one line naming the package and `run npm ci` when the install differs from package-lock.json or lacks a package the build needs, instead of failing with misleading type errors.
 - **Repository:** the contributor licence agreement, its signing workflow and the pull-request template are removed, and a standalone test fails if a guide, agreement or template for outside code returns.
 - **Media:** `ffmpeg` uses at most the container's CPUs (16 threads) and decodes audio once; a file it cannot decode fails its attempt, not completing as one guessed segment.
