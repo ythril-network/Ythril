@@ -281,9 +281,15 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
       appliedPos: 0, writes: 5, buildId: 'build-a', positions: [{ part: 'entities', pos: held.pos }], rows: [{ part: 'entities', pos: held.pos, id: 'ten-y', at: 1 }],
     }));
     assert.equal(passed, false, 'the index lacks the acknowledged write ten-x: the row of the held write alone must not pass');
+    // The control (review 10): the same read once the index holds ten-x passes, so the refusal above is the missing write's, not a verdict that always refuses.
+    ledger.applyingPositions('keeper', [{ pos: first, id: 'ten-x', part: 'entities' }]).ended({ counter: 6, buildId: 'build-a' }, 0);
+    const control = await ledger.judgedAbove('keeper', async () => null, () => ({
+      appliedPos: 0, writes: 6, buildId: 'build-a', positions: [{ part: 'entities', pos: held.pos }], rows: [{ part: 'entities', pos: held.pos, id: 'ten-y', at: 1 }],
+    }));
+    assert.equal(control.passed, true, 'ten-x is in the index at W = 6: the row of the held write passes');
     held.open();
     await heldWrite;
-    ledger.applyingPositions('keeper', [{ pos: first, id: 'ten-x', part: 'entities' }, { pos: held.pos, id: 'ten-y', part: 'entities' }]).ended({ counter: 6, buildId: 'build-a' }, held.pos);
+    ledger.applyingPositions('keeper', [{ pos: first, id: 'ten-x', part: 'entities' }, { pos: held.pos, id: 'ten-y', part: 'entities' }]).ended({ counter: 7, buildId: 'build-a' }, held.pos);
     assert.equal(ledger.heldWrites('keeper'), 0, 'the follower passed both writes: nothing of them is left to judge');
     ledger.forgetInFlightLedger('keeper');
   });

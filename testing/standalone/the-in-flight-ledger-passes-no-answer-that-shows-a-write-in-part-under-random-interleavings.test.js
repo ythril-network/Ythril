@@ -34,12 +34,20 @@
  *  - **(2j)** (fix 10, control) a space nobody writes to after a restart: the verdict passes.
  *  - **(2k)** (fix 10) after a restart, before this process applied anything, a write in flight above `appliedPos` passes at the counter a quiet read stated.
  *  - **(2l)** (fix 10) after a restart, a write another process applied in part before this process applied anything is not passed.
+ *  - **(2n)** (fix 11, review 10 F1) a commit that landed and was never noted, then a noted one: a quiet read starts the range again, and a write in flight passes.
+ *  - **(2o)** (fix 11, review 10 F2) a commit noted between a read's state and its verdict: the star path is not off for good, with and without a quiet read after.
+ *  - **(2p)** (fix 11, startup) a write stamped before the ledger followed, open at a quiet read: the read starts no range; the control, settled before it, does.
+ *  - **(2q)** (fix 11) deletes: a tombstone applied, a delete acknowledged and unapplied beside a write that wrote the record again.
  *  - **(3)** a fixed list of seeds, each a random sequence of 20 to 60 steps: no verdict "passed" while a write is in part. A failure prints
  *    the seed and the sequence shrunk by dropping steps while it still fails. `FUZZ_SEED=<n>` replays one seed with the model's state after
  *    each step.
  *  - **(3b)** the same seeds: no verdict "passed" while a write acknowledged when the command started is missing from the index.
  *  - **(3c)** the same seeds: a space whose follower never applies (every fifth seed) keeps no released write once nothing is open.
+ *  - **(3d)** (fix 11) the same seeds end in a tail: every write settled, the follower run to the end, a quiet read, then a write left in flight: its read
+ *    passes. A ledger that is off for good after an event fails it.
  *  - **(4)** the seeds pass enough verdicts for (3) to mean something.
+ *  - **(4b)** per mix after its event (a restart, a lost commit), verdicts that passed, with and without a row above appliedPos, each with a floor.
+ *  - **(4c)** the tail of (3d) played in every sequence that has a follower.
  *
  * Run: node --test testing/standalone/the-in-flight-ledger-passes-no-answer-that-shows-a-write-in-part-under-random-interleavings.test.js
  * (requires a prior `npm run build:server`)
@@ -52,6 +60,12 @@ import { generate, play, shrink, describeStep, REASONS } from './_ledger-model.m
 const SEEDS = Number(process.env['FUZZ_SEEDS'] ?? 4000);
 /** The most failing seeds shrunk; the rest are counted. */
 const SHRUNK_MAX = 40;
+/**
+ * The fewest verdicts with a row above appliedPos that pass after the event, per mix (4b), over the first 3 000 seeds. Measured: with the rules of fix 10
+ * the restart mix passed 2 and the lost-commit mix 5 (a lost commit turned the range off for good); with fix 11 they pass 4 and 14. A floor between
+ * the two fails on the older rules, and on a ledger that refuses every verdict with a row after the event (0).
+ */
+const MIN_WITH_ROWS_PASSED = { restart: 3, loss: 10 };
 
 describe('the in-flight ledger passes no answer that shows a write in part, under random interleavings', () => {
   const mods = {};
@@ -59,6 +73,7 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
     mods.ledger = await import('../../server/dist/rdf/triple-index/in-flight.js');
     mods.keptMax = mods.ledger.APPLIED_KEPT_MAX;
     mods.stream = (await import('../../server/dist/sync/record-position-stream.js')).recordPositions;
+    mods.clock = await import('../../server/dist/util/position-clock.js');
     mods.ledger.followInFlightWrites();
   });
 
@@ -301,6 +316,99 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
     }
   });
 
+  it('(2n) a commit that landed and was never noted does not turn the star path off for good: a quiet read starts the range again (S13h fix 11, review 10 F1)', async () => {
+    // `applyInTransaction` throws a failed commit that may have landed (`bounded-transaction.ts`, no `landed` option), so `mark.ended` never runs and
+    // the counter moves by one this ledger was never told of. The next own commit is then a gap and the ledger takes it for another writer's.
+    const steps = [
+      { k: 'bStart' }, { k: 'bEnd' },
+      { k: 'run' }, { k: 'mark' }, { k: 'end', how: 'lostCommit' },
+      { k: 'run' }, { k: 'mark' }, { k: 'end', how: 'commit' },
+      { k: 'bStart' }, { k: 'bEnd' },
+      { k: 'stamp', w: 1, recs: [3], gap: 0 }, { k: 'commit', w: 1 }, { k: 'land', w: 1 },
+      { k: 'bStart' }, { k: 'bEnd' },
+    ];
+    const played = await play(mods, { seed: 0, batch: 4, steps });
+    assert.equal(played.failure, null, `${played.failure?.reason}: ${played.failure?.detail}`);
+    assert.deepEqual(played.reads.at(-1), { rows: 1, passed: true }, 'the index at the counter the quiet read stated holds none of the write in flight, which the answer may lack: the read with a row above appliedPos passes');
+  });
+
+  it('(2o) a commit noted between a read\'s state and its verdict does not turn the star path off for good (S13h fix 11, review 10 F2)', async () => {
+    // The barrier command reads the state at counter 10 with nothing above appliedPos. An own commit at 11 is noted before its verdict, when no range
+    // started yet: dropped, so the verdict's baseline is 10 and the next own commit (12) is a gap.
+    const early = [
+      { k: 'bStart' },
+      { k: 'run' }, { k: 'mark' }, { k: 'end', how: 'commit' },
+      { k: 'bEnd' },
+    ];
+    const read = [
+      { k: 'stamp', w: 2, recs: [4], gap: 0 }, { k: 'commit', w: 2 }, { k: 'land', w: 2 },
+      { k: 'bStart' }, { k: 'bEnd' },
+    ];
+    // After a quiet read (the way the rule of fix 11 recovers).
+    const quietAfter = await play(mods, { seed: 0, batch: 4, steps: [
+      ...early, { k: 'run' }, { k: 'mark' }, { k: 'end', how: 'commit' }, { k: 'bStart' }, { k: 'bEnd' }, ...read,
+    ] });
+    assert.equal(quietAfter.failure, null, `${quietAfter.failure?.reason}: ${quietAfter.failure?.detail}`);
+    assert.deepEqual(quietAfter.reads.at(-1), { rows: 1, passed: true }, 'a quiet read after the commit at 12 restarts the range: the write in flight passes');
+    // With no quiet read between: the commit at 11 was this process's own and is part of the range, so 12 is no gap.
+    const direct = await play(mods, { seed: 0, batch: 4, steps: [
+      ...early,
+      { k: 'stamp', w: 1, recs: [3], gap: 0 }, { k: 'commit', w: 1 }, { k: 'run' }, { k: 'mark' }, { k: 'end', how: 'commit' }, { k: 'land', w: 1 }, { k: 'release', w: 1 },
+      ...read,
+    ] });
+    assert.equal(direct.failure, null, `${direct.failure?.reason}: ${direct.failure?.detail}`);
+    assert.deepEqual(direct.reads.at(-1), { rows: 1, passed: true }, 'the commit at 11 was noted before the baseline and the next is 12: no gap, the write in flight passes');
+  });
+
+  it('(2p) a write stamped before the ledger followed is no write the ledger knows: a read that began while it was open starts no range (S13h fix 11, startup)', async () => {
+    // `index.ts` starts the boot's services (the sync scheduler, the sweeps, the embedding workers) before `createApp` registers the follower
+    // (`app.ts` `followRecordWrites`), so a write may be stamped and still open when the ledger starts hearing. W1 is one: acknowledged after a
+    // read that found the space quiet, with its row for e0. W2 then takes e0 (its row moves above W1's), unacknowledged: the barrier reads W2's
+    // row alone, and the index at W lacks W1's e0, which the ledger never heard of.
+    const steps = [
+      { k: 'stamp', w: 1, recs: [0], gap: 0, pre: true },
+      { k: 'bStart' }, { k: 'bEnd' },
+      { k: 'commit', w: 1 }, { k: 'land', w: 1 }, { k: 'release', w: 1 },
+      { k: 'stamp', w: 2, recs: [0], gap: 0 }, { k: 'commit', w: 2 }, { k: 'land', w: 2 },
+      { k: 'bStart' }, { k: 'bEnd' },
+    ];
+    const played = await play(mods, { seed: 0, batch: 4, steps });
+    assert.equal(played.failure, null, `${played.failure?.reason}: ${played.failure?.detail}`);
+    // The control: the same write released before the quiet read, its row applied: the range starts and the write in flight passes.
+    const control = await play(mods, { seed: 0, batch: 4, steps: [
+      { k: 'stamp', w: 1, recs: [0], gap: 0, pre: true }, { k: 'commit', w: 1 }, { k: 'land', w: 1 }, { k: 'release', w: 1 },
+      { k: 'run' }, { k: 'mark' }, { k: 'end', how: 'commit' },
+      { k: 'bStart' }, { k: 'bEnd' },
+      { k: 'stamp', w: 2, recs: [1], gap: 0 }, { k: 'commit', w: 2 }, { k: 'land', w: 2 },
+      { k: 'bStart' }, { k: 'bEnd' },
+    ] });
+    assert.equal(control.failure, null, `${control.failure?.reason}: ${control.failure?.detail}`);
+    assert.deepEqual(control.reads.at(-1), { rows: 1, passed: true }, 'a write stamped before the hook and settled before the quiet read is no hazard: the star path answers');
+  });
+
+  it('(2q) a delete is a write of the model: its tombstone is read by the follower, and a record deleted and written again is applied where it stands (S13h fix 11)', async () => {
+    // W1 deletes e0 and is acknowledged; the follower applies the tombstone (e0 is gone, the index holds the delete at W1's version); W2 saves e1 and stays in
+    // flight: the control, a read with a row above appliedPos passes.
+    const applied = await play(mods, { seed: 0, batch: 4, steps: [
+      { k: 'stamp', w: 1, recs: [0], dels: [0], gap: 0 }, { k: 'commit', w: 1 }, { k: 'land', w: 1 }, { k: 'release', w: 1 },
+      { k: 'run' }, { k: 'readPart', part: 'tombstones' }, { k: 'mark' }, { k: 'end', how: 'commit' },
+      { k: 'bStart' }, { k: 'bEnd' },
+      { k: 'stamp', w: 2, recs: [1], gap: 0 }, { k: 'commit', w: 2 }, { k: 'land', w: 2 },
+      { k: 'bStart' }, { k: 'bEnd' },
+    ] });
+    assert.equal(applied.failure, null, `${applied.failure?.reason}: ${applied.failure?.detail}`);
+    assert.deepEqual(applied.reads.at(-1), { rows: 1, passed: true }, 'the delete is in the index at W and W2 is none of it: the read passes');
+    // W1 deletes e0 (acknowledged), the follower has not applied its tombstone; W2 writes e0 again and stays in flight: the row of W2 alone is read, the
+    // index at W still holds e0 as it was, lacking the acknowledged delete: the verdict must not pass.
+    const lacking = await play(mods, { seed: 0, batch: 4, steps: [
+      { k: 'stamp', w: 1, recs: [0], dels: [0], gap: 0 }, { k: 'commit', w: 1 }, { k: 'land', w: 1 }, { k: 'release', w: 1 },
+      { k: 'stamp', w: 2, recs: [0], gap: 0 }, { k: 'commit', w: 2 }, { k: 'land', w: 2 },
+      { k: 'bStart' }, { k: 'bEnd' },
+    ] });
+    assert.equal(lacking.failure, null, `${lacking.failure?.reason}: ${lacking.failure?.detail}`);
+    assert.equal(lacking.reads.at(-1).passed, false, 'the acknowledged delete of e0 is in no index: the row of the write that wrote e0 again must not pass alone');
+  });
+
   /**
    * Play every seed looking for one failure kind (`only`, a {@link REASONS} value); fail with the seed and the shrunk steps of each distinct
    * failure. `FUZZ_SEED=<n>` plays that seed alone, with the model's state after each step.
@@ -309,7 +417,7 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
     const replay = process.env['FUZZ_SEED'];
     if (replay !== undefined) {
       const sequence = generate(Number(replay));
-      const played = await play(mods, sequence, { trace: true, only });
+      const played = await play(mods, sequence, { trace: true, only, tail: true });
       console.log(`seed ${replay}: ${sequence.steps.length} steps, batch ${sequence.batch}\n${played.trace.join('\n')}`);
       if (played.failure === null) return;
       const small = await shrink(mods, sequence, only);
@@ -318,14 +426,14 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
     const failing = [];
     for (let seed = 0; seed < SEEDS; seed++) {
       const sequence = generate(seed);
-      const played = await play(mods, sequence, { only });
+      const played = await play(mods, sequence, { only, tail: true });
       if (played.failure !== null) failing.push({ sequence, failure: played.failure });
     }
     if (failing.length === 0) return;
     const groups = new Map();
     for (const { sequence } of failing.slice(0, SHRUNK_MAX)) {
       const small = await shrink(mods, sequence, only);
-      const again = (await play(mods, small, { only })).failure;
+      const again = (await play(mods, small, { only, tail: true })).failure;
       const key = small.steps.map(s => s.k).join(' ');
       const group = groups.get(key);
       if (group) group.count++; else groups.set(key, { count: 1, seed: sequence.seed, small, failure: again });
@@ -340,11 +448,13 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
 
   it('(3c) a space whose follower never applies keeps no released write', () => hunt(REASONS.leak));
 
+  it('(3d) the star path is never off for good: after every write settled, the follower ran to the end and a read found nothing above appliedPos, a write left in flight passes (S13h fix 11)', () => hunt(REASONS.live));
+
   it('(4) the seeds pass enough verdicts to mean something', async () => {
     let barriers = 0;
     let passed = 0;
     for (let seed = 0; seed < 400; seed++) {
-      const played = await play(mods, generate(seed));
+      const played = await play(mods, generate(seed), { tail: true });
       barriers += played.barriers;
       passed += played.passed;
     }
@@ -353,33 +463,52 @@ describe('the in-flight ledger passes no answer that shows a write in part, unde
     assert.ok(passed / barriers > 0.15, `the ledger passed ${passed} of ${barriers} verdicts: a checker that sees almost no pass checks almost nothing`);
   });
 
-  it('(4b) after a restart enough verdicts pass, in the restart mix and in the quiet one (S13h fix 10)', async () => {
-    // The checker's sanity measure per mix, over the first 3 000 seeds. The verdicts with a row above appliedPos are printed beside the share of the
-    // sequences with no restart: in the model's random reads few of them stand where a pass is possible (4 % without a restart), so they are read, not bounded.
+  it('(4b) after a restart and after a lost commit enough verdicts pass, with a row above appliedPos too, in each mix (S13h fix 10; fix 11, review 10 T1)', async () => {
+    // The checker's sanity measure per mix, over the first 3 000 seeds. A verdict with no row above appliedPos passes before the ledger is asked, so the
+    // share of all verdicts is met without one pass of the ledger (review 10: the quiet mix passed 1 097 verdicts, none with a row): the verdicts WITH a row
+    // are counted apart, and each mix that has a write after its event has a floor on them. A ledger that refuses every verdict with rows after the
+    // event (a restart, a lost commit) fails it, and so does one that turned the star path off for good.
     const mix = () => ({ sequences: 0, barriers: 0, passed: 0, withRows: 0, withRowsPassed: 0 });
-    const mixes = { quiet: mix(), restart: mix() };
+    const mixes = { quiet: mix(), restart: mix(), loss: mix() };
     const plain = { withRows: 0, withRowsPassed: 0 };
     for (let seed = 0; seed < 3000; seed++) {
       const sequence = generate(seed);
       if (sequence.mute === true) continue;
       const played = await play(mods, sequence);
-      if (sequence.restart !== true) { plain.withRows += played.withRows; plain.withRowsPassed += played.withRowsPassed; continue; }
-      const total = mixes[sequence.quiet === true ? 'quiet' : 'restart'];
+      if (sequence.restart !== true && sequence.loss !== true) { plain.withRows += played.withRows; plain.withRowsPassed += played.withRowsPassed; continue; }
+      const total = mixes[sequence.loss === true ? 'loss' : sequence.quiet === true ? 'quiet' : 'restart'];
       total.sequences++;
-      for (const k of Object.keys(played.afterRestart)) total[k] += played.afterRestart[k];
+      for (const [k, n] of Object.entries(sequence.loss === true ? played.afterLoss : played.afterRestart)) total[k] += n;
     }
     const share = (n, d) => (d === 0 ? 0 : n / d);
     const pct = (n, d) => `${(100 * share(n, d)).toFixed(1)} %`;
     for (const [name, t] of Object.entries(mixes)) {
-      console.log(`${name} mix: ${t.sequences} sequences, ${t.barriers} verdicts after a restart, ${t.passed} passed (${pct(t.passed, t.barriers)}); `
+      console.log(`${name} mix: ${t.sequences} sequences, ${t.barriers} verdicts after the event, ${t.passed} passed (${pct(t.passed, t.barriers)}); `
         + `${t.withRows} had a row above appliedPos, ${t.withRowsPassed} passed (${pct(t.withRowsPassed, t.withRows)})`);
     }
-    console.log(`without a restart: ${plain.withRows} verdicts had a row above appliedPos, ${plain.withRowsPassed} passed (${pct(plain.withRowsPassed, plain.withRows)})`);
+    console.log(`without an event: ${plain.withRows} verdicts had a row above appliedPos, ${plain.withRowsPassed} passed (${pct(plain.withRowsPassed, plain.withRows)})`);
     for (const [name, t] of Object.entries(mixes)) {
       assert.ok(t.sequences > 100, `the ${name} mix has ${t.sequences} sequences: it is not drawn`);
-      assert.ok(share(t.passed, t.barriers) > 0.15, `${t.passed} of ${t.barriers} verdicts after a restart passed in the ${name} mix: the ledger sends the reads after a restart to the records`);
+      assert.ok(share(t.passed, t.barriers) > 0.15, `${t.passed} of ${t.barriers} verdicts after the event passed in the ${name} mix: the ledger sends the reads after it to the records`);
     }
     // The quiet mix reads a space nobody writes to: after the follower caught up there is no row above appliedPos, and every such read passes.
     assert.ok(share(mixes.quiet.passed, mixes.quiet.barriers) > 0.5, 'a quiet space after a restart is answered from the index');
+    // The mixes with a write after the event: some verdict with a row above appliedPos passed, which only a ledger that is on can do.
+    for (const name of ['restart', 'loss']) {
+      assert.ok(mixes[name].withRowsPassed >= MIN_WITH_ROWS_PASSED[name], `${mixes[name].withRowsPassed} of ${mixes[name].withRows} verdicts with a row above appliedPos passed after the event in the ${name} mix (at least ${MIN_WITH_ROWS_PASSED[name]} must): the star path is off after it`);
+    }
+  });
+
+  it('(4c) every sequence that has a follower ends in the liveness probe, and the probe reads a row above appliedPos (S13h fix 11)', async () => {
+    let followed = 0;
+    let probed = 0;
+    for (let seed = 0; seed < 600; seed++) {
+      const sequence = generate(seed);
+      if (sequence.mute === true) continue;
+      followed++;
+      const played = await play(mods, sequence, { tail: true });
+      if (played.probe !== null && played.probe.rows > 0) probed++;
+    }
+    assert.equal(probed, followed, `${probed} of ${followed} sequences ended in a probe with a row above appliedPos: the tail did not play, so (3d) checks nothing`);
   });
 });
