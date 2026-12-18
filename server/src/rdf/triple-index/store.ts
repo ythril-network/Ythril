@@ -34,7 +34,7 @@
  * - **A change announced that did not commit (Q-961 S13a).** A live apply announces its counter, its touched rows' final states and its new
  *   terms (`applied.ts`) only after its bounded transaction returned, with the committed attempt's data; a rebuild's own writes never.
  */
-import { Binary, type ClientSession } from 'mongodb';
+import { Binary, type ClientSession, type Timestamp } from 'mongodb';
 import { UCUM_TABLE_VERSION, type SpaceMeta } from '@ythril-network/schema';
 import { canonicalJsonHash } from '../../util/canonical-json.js';
 import { col, getDb, asFilter, asUpdate, asBulk } from '../../db/mongo.js';
@@ -48,8 +48,6 @@ import { termIds, MAX_TERM_ID, type TermRow } from './terms.js';
 import { RAISE_WRITES } from './write-counter.js';
 import { tripleIndexReplaced } from './index-replaced.js';
 import { tripleIndexApplied, tripleIndexApplyHeard, type AppliedQuad, type TripleIndexApplied } from './applied.js';
-import { applyingPositions, countedByThisProcess, type BatchRange } from './in-flight.js';
-import { INDEX_WRITER } from './writer-id.js';
 
 /** The space collections the index is: a backup leaves them out, since they are derived from the records and a restore drops them. */
 export const TRIPLE_INDEX_PARTS: readonly SpacePart[] = Object.freeze(['rdfTerms', 'rdfQuads', 'rdfRecords', 'rdfState', 'rdfDirty'] satisfies SpacePart[]);
@@ -140,9 +138,18 @@ export type TripleIndexStatus = 'catching-up' | 'ready' | 'stale';
  */
 export interface TripleIndexState { _id: 'state'; appliedPos: number; formKey: string; status: TripleIndexStatus; buildId?: string; writes?: number;
   /**
-   * The process that last applied rows to the index or swapped it in ({@link INDEX_WRITER}), written in the same transaction as the counter it raised
-   * (S13h fix 12). A status write and a stale mark apply no row and leave it. Absent on a state written before it: no process of this one.
+   * The commit time the index holds the records at (Q-961 S15, `commit-stream.ts`): every commit at or before it is in the index whole, none after it,
+   * once the follower applied up to it. A rebuild's swap writes the time read before its fill, so the follower replays every commit after it. Absent on
+   * a state written before S15: the follower marks such an index stale and the upkeep rebuilds it.
    */
+  appliedTs?: Timestamp;
+  /**
+   * The cluster time a swapped-in build's fill ended by (read before the swap): every read the fill made was at or before it. The follower makes the index
+   * `ready` only by an apply whose end time is at or after it, so the keys it re-reads at that one time cover every record the fill read after its start
+   * (a record a later commit changed was read by the fill before, at, or after that commit: only a snapshot of one time after all of them makes it whole).
+   */
+  readyAfterTs?: Timestamp;
+  /** The process that last applied rows before S15 (the in-flight ledger's writer id); no longer written. */
   by?: string }
 
 interface LeaseRow { _id: 'lease'; owner: string; until: number }
@@ -212,10 +219,10 @@ export async function runningTripleIndexBuild(spaceId: string): Promise<{ buildI
 export async function writeBuiltState(spaceId: string, state: Omit<TripleIndexState, '_id' | 'writes'>, session: ClientSession): Promise<void> {
   // Every field of the row is set (a row holds no other), but the write counter carries on, raised by one: a swap is a change of the index,
   // and a counter that went back could read as an earlier index again (`read.ts` keeps counts under it).
-  // The swap is this process's write of the index (`by`, S13h fix 12): the in-flight ledger starts again at it (`tripleIndexReplaced`).
+  // `appliedTs` is the time read before the build's fill (S15): the follower replays every commit after it into the swapped index.
   const { buildId, ...rest } = state;
   await stateCollection(spaceId).updateOne(asFilter<TripleIndexState>({ _id: 'state' }),
-    asUpdate<TripleIndexState>({ $set: { ...(buildId === undefined ? rest : { ...rest, buildId }), by: INDEX_WRITER }, ...RAISE_WRITES, ...(buildId === undefined ? { $unset: { buildId: '' } } : {}) }),
+    asUpdate<TripleIndexState>({ $set: { ...(buildId === undefined ? rest : { ...rest, buildId }) }, ...RAISE_WRITES, ...(buildId === undefined ? { $unset: { buildId: '' } } : {}) }),
     { upsert: true, session });
   // The verify's cursors (`verify.ts`) count the old dictionary's ids and the old record rows: the new index starts them from the first
   // (finding F10). Here, so no swap can state a new index and keep the old cursors.
@@ -253,8 +260,6 @@ export async function setBuiltStatus(spaceId: string, buildId: string, status: T
       asUpdate<TripleIndexState>({ $set: { status }, ...RAISE_WRITES }), { session, returnDocument: 'after', projection: { writes: 1 } });
     return row?.writes;
   });
-  // This process raised the counter: the in-flight ledger must not read it as another process's apply (`in-flight.ts` `noteOwnCommit`).
-  if (typeof writes === 'number') countedByThisProcess(spaceId, { counter: writes, buildId });
   if (typeof writes === 'number') tripleIndexApplied({ spaceId, writes, quads: [], terms: [] });
 }
 /** The write journal (`journal.ts`): the apply clears the rows it was handed, in its own transaction. */
@@ -273,12 +278,8 @@ export type StatementKeys = readonly [string, string, string];
  */
 export interface RecordChange { kind: RdfRecordKind; id: string; pos: number; statements: readonly StatementKeys[] }
 
-/**
- * A change the follower applies: a {@link RecordChange} that says the positioned part its `pos` belongs to (its record collection, or
- * `tombstones`), which the in-flight ledger keys an applied position by (`in-flight.ts`). Required: a change with no part is applied at a
- * position the barrier cannot name, and a caller that omits it does not compile (fifth review, finding 2).
- */
-export interface PositionedChange extends RecordChange { part: string }
+/** A change the follower applies: a {@link RecordChange}; `part` (the positioned part of the in-flight ledger, S13h) is no longer read. */
+export interface PositionedChange extends RecordChange { part?: string }
 
 /** The state row of `spaceId`'s index, or `null` when it has none (not ready). */
 export async function readTripleIndexState(spaceId: string): Promise<TripleIndexState | null> {
@@ -323,8 +324,18 @@ function statementIdsOf(row: RecordRow | undefined): string[] {
   return ids;
 }
 
-/** What one batch did: applied, found the index built for another form (now `stale`), or met a follower that holds the lease. */
-export type BatchOutcome = 'applied' | 'stale' | 'lease-lost' | 'not-started' | 'building';
+/**
+ * What one batch did: applied, found the index built for another form (now `stale`), met a follower that holds the lease, found no state, met a running
+ * rebuild (a journal batch), or found the stored applied time outside the batch's range (`moved`: another apply or a swap came between, S15).
+ */
+export type BatchOutcome = 'applied' | 'stale' | 'lease-lost' | 'not-started' | 'building' | 'moved';
+
+/**
+ * The commit times a follower batch covers (S15, `commit-stream.ts`): its changes are every record that changed in `(from, to]`, read at a snapshot of
+ * `to`. The batch applies only while the stored `appliedTs` is in `[from, to)`; `move` writes `appliedTs = to` (the last chunk of a batch), otherwise the
+ * stored time stays and the next chunk is held to the same range.
+ */
+export interface CommitRange { from: Timestamp; to: Timestamp; move: boolean }
 
 export interface TripleIndexBatch {
   /** The form the batch's statements were computed with (`formKeyOf` of the meta snapshot). */
@@ -332,8 +343,8 @@ export interface TripleIndexBatch {
   /** The follower's lease owner. */
   owner: string;
   changes: readonly PositionedChange[];
-  /** The positions the batch read every row of (above `after`, at most where `appliedPos` moves to): the ledger learns which positions it found no row at (`in-flight.ts`). A journal batch reads by name, not by position, and gives none. */
-  covers?: BatchRange;
+  /** The commit times the batch covers (a follower batch); absent on a journal batch, which reads by name. */
+  commits?: CommitRange;
   /** Where `appliedPos` moves to (never backwards), and the status after the batch (left as it is when omitted: a journal batch). */
   appliedPos: number;
   status?: Exclude<TripleIndexStatus, 'stale'>;
@@ -347,30 +358,21 @@ export interface TripleIndexBatch {
  * the batch's (the index is marked `stale` instead), when another follower holds the lease, or when the index has no state row.
  */
 export async function applyTripleIndexBatch(spaceId: string, batch: TripleIndexBatch): Promise<BatchOutcome> {
-  // Q-961 S13h1: the positions are marked before the transaction starts and given the counter it committed after (`in-flight.ts`), so a
-  // commit the query barrier saw is never taken for "not applied". A throw leaves them marked running: unknown, never "not applied".
-  const mark = applyingPositions(spaceId, batch.changes, batch.covers);
   try {
-    const { outcome, applied, writes, buildId, by } = await applyInTransaction(spaceId, batch);
-    if (outcome !== 'applied') mark.ended(null, batch.appliedPos);
-    else if (writes !== undefined && buildId !== undefined) mark.ended({ counter: writes, buildId, before: { by, counter: writes - 1 } }, batch.appliedPos);
-    // A commit whose state row names no build or counter (a state no rebuild wrote) is no counter the barrier can compare: ended as wrote nothing.
-    else mark.ended(null, batch.appliedPos);
+    const { outcome, applied } = await applyInTransaction(spaceId, batch);
     // Q-961 S2: a batch that found the index of another form marked it stale; a copy held in memory is dropped now.
     if (outcome === 'stale') tripleIndexReplaced(spaceId);
     // Q-961 S13a: here, after the bounded transaction returned, so only the attempt that committed is announced, and once.
     if (applied !== undefined) tripleIndexApplied(applied);
     return outcome;
   } catch (err) {
-    if (err instanceof BuildRunning) { mark.ended(null, batch.appliedPos); return 'building'; }
+    if (err instanceof BuildRunning) return 'building';
     throw err;
   }
 }
 
 /** One attempt's outcome, the counter it committed when it applied, and what it applied when something listens (`applied.ts`). */
-interface Attempt { outcome: BatchOutcome; writes?: number; buildId?: string;
-  /** The writer of the state the apply found (`TripleIndexState.by`): the commit that raised the counter to `writes - 1`. */
-  by?: string; applied?: TripleIndexApplied }
+interface Attempt { outcome: BatchOutcome; writes?: number; buildId?: string; applied?: TripleIndexApplied }
 
 async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Promise<Attempt> {
   return inBoundedTransaction(async (session): Promise<Attempt> => {
@@ -382,15 +384,20 @@ async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Pro
     const staled = await stateCollection(spaceId).updateOne(asFilter<TripleIndexState>({ _id: 'state', formKey: { $ne: batch.formKey } }),
       asUpdate<TripleIndexState>({ $set: { status: 'stale' }, ...RAISE_WRITES }), { session });
     if (staled.matchedCount === 1) return { outcome: 'stale' };
-    // The state moves first, on the condition that it is this form's and not stale; the statements follow in the same transaction, so either
-    // both land or neither does, and no read of the state stands before a write of it. `$max`: appliedPos never moves back. The row BEFORE it
-    // names who applied last (`by`, S13h fix 12: the ledger takes a write another process may have applied in part for its own only through this)
-    // and the counter this transaction raised from, so the counter it wrote is one more, which the announcement carries. This process is the writer from now on.
-    const moved = await stateCollection(spaceId).findOneAndUpdate(asFilter<TripleIndexState>({ _id: 'state', formKey: batch.formKey, status: { $ne: 'stale' } }),
-      asUpdate<TripleIndexState>({ $max: { appliedPos: batch.appliedPos }, ...RAISE_WRITES, $set: { by: INDEX_WRITER, ...(batch.status !== undefined ? { status: batch.status } : {}) } }),
-      { session, returnDocument: 'before', projection: { writes: 1, buildId: 1, by: 1 } });
+    // The state moves first, on the condition that it is this form's, not stale and (a follower batch) at an applied time in the batch's range; the
+    // statements follow in the same transaction, so either both land or neither does, and no read of the state stands before a write of it. `$max`:
+    // appliedPos and appliedTs never move back. The counter this transaction raised from is read with it, so the counter it wrote is one more.
+    const range = batch.commits;
+    const moved = await stateCollection(spaceId).findOneAndUpdate(asFilter<TripleIndexState>({
+      _id: 'state', formKey: batch.formKey, status: { $ne: 'stale' }, ...(range ? { appliedTs: { $gte: range.from, $lt: range.to } } : {}),
+    }), asUpdate<TripleIndexState>({
+      $max: { appliedPos: batch.appliedPos, ...(range?.move ? { appliedTs: range.to } : {}) }, ...RAISE_WRITES,
+      ...(batch.status !== undefined ? { $set: { status: batch.status } } : {}),
+    }), { session, returnDocument: 'before', projection: { writes: 1, buildId: 1 } });
     if (moved === null) {
-      return { outcome: await stateCollection(spaceId).countDocuments(asFilter<TripleIndexState>({ _id: 'state' }), { session, limit: 1 }) === 0 ? 'not-started' : 'stale' };
+      const stored = await stateCollection(spaceId).findOne(asFilter<TripleIndexState>({ _id: 'state' }), { session, projection: { status: 1, formKey: 1 } }) as TripleIndexState | null;
+      if (stored === null) return { outcome: 'not-started' };
+      return { outcome: stored.status !== 'stale' && stored.formKey === batch.formKey && range ? 'moved' : 'stale' };
     }
     // A journal row is cleared only while no rebuild runs: a build swaps in what it read, and a row cleared after it read that record would
     // take the record's change with it. The build row is written here, so a build that starts meanwhile conflicts with this transaction.
@@ -405,11 +412,9 @@ async function applyInTransaction(spaceId: string, batch: TripleIndexBatch): Pro
     }
     // A state written before the counter existed reads as 0 (`TripleIndexState.writes`), and this transaction raised it by one.
     const writes = (typeof moved.writes === 'number' ? moved.writes : 0) + 1;
-    // The build the counter belongs to: the ledger keeps it with the counter (`in-flight.ts`), as another process's swap restarts the counters' meaning.
     const buildId = typeof moved.buildId === 'string' ? { buildId: moved.buildId } : {};
-    const by = typeof moved.by === 'string' ? { by: moved.by } : {};
-    if (!heard) return { outcome: 'applied', writes, ...buildId, ...by };
-    return { outcome: 'applied', writes, ...buildId, ...by, applied: { spaceId, writes, quads: await rowsAfter(spaceId, changed.touched, session), terms: changed.terms } };
+    if (!heard) return { outcome: 'applied', writes, ...buildId };
+    return { outcome: 'applied', writes, ...buildId, applied: { spaceId, writes, quads: await rowsAfter(spaceId, changed.touched, session), terms: changed.terms } };
   });
 }
 

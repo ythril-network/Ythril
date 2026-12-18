@@ -1,0 +1,324 @@
+/**
+ * This process's change stream over every space's record collections: the commit order the triple index follows, and the barrier's "has the stream read
+ * past this time" (Q-961 S15; the barrier design's option C, build plan round 1; owner decision on Q-961: the index follows the database's change stream,
+ * a write's acknowledgement does not wait for its index apply, a server down longer than the oplog window rebuilds).
+ *
+ * ## The questions it answers
+ *
+ *  - "Which records of a space changed after `A` and up to `S`, every event of every commit time up to `S` included?" ({@link CommitStream.feed}, a
+ *    {@link CommitFeed}; {@link replayChanges} reads them again from the store's history when the feed does not reach back to `A`).
+ *  - "Has the stream read past the read time `T_q`?" ({@link CommitStream.untilCertified}): a barrier read in an explicit session gives `T_q` (its
+ *    `operationTime`, at or after the commit time of every write acknowledged before it: the probe spec's case 2). The stream certifies `T_q` once its
+ *    resume position stands past it; an idle store is made to move past it by a tick write into the space's own `rdf_state` (a collection the stream does
+ *    not watch, so the tick moves the position and wakes nothing: probe case 3).
+ *  - "Which spaces have commits the follower has not applied?" The stream wakes the follower (`follow.ts`) for every space whose events it read.
+ *
+ * ## How
+ *
+ * One stream per process, opened at a time read just before (`startAtOperationTime`, inclusive), over the insert, update, replace and delete events of the
+ * six record collections of every space, and the drops and renames of any collection. Events go into the feed in commit order; the stream's position (the
+ * resume token's cluster time, read after every event) moves {@link CommitStream.position}. A drop or rename of a space's record collection marks that
+ * space's index stale (a restore or a rename replaced its records in a way no event names) and forgets what the feed held of it. A stream that fails (the
+ * history it resumes from is gone, the client closed) is opened again from now, with a new feed: every space's next apply then replays its own history from
+ * its stored applied time, and a space whose history is gone is marked stale and rebuilt.
+ *
+ * ## What it prevents
+ *
+ *  - **A write path that reports the wrong thing (root-cause classes C1 to C4 of the design).** No write path reports anything: the store's commit order
+ *    is the one source, for this process's writes, another process's, a restore's and a shell's alike.
+ *  - **A transaction shown in part.** The feed's certified time is one tick below the stream's position, so no batch ends inside a commit time
+ *    (`commit-feed.ts`).
+ *  - **A barrier held by a quiet store.** A wait for a time the stream has not passed writes one tick after {@link TICK_AFTER_MS}, shared by every waiter.
+ */
+import { Timestamp, type ChangeStream, type ChangeStreamDocument, type MongoClient } from 'mongodb';
+import { getDb, getMongo, isCurrentClient, col, asFilter, asUpdate } from '../../db/mongo.js';
+import { parseSpaceCollection, spaceCollection, SPACE_COLLECTIONS } from '../../db/space-collection.js';
+import { log, peerText } from '../../util/log.js';
+import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
+import { isShuttingDown } from '../../lifecycle.js';
+import { RDF_KIND_COLLECTIONS } from '../rdf-members.js';
+import type { RdfRecordKind } from '../record-triples.js';
+import { CommitFeed, certifiedBelow } from './commit-feed.js';
+
+/** How long a getMore of the stream waits for an event before it answers with its position. */
+const AWAIT_MS = 100;
+/** How long a wait for a time the stream has not passed lasts before it writes a tick. */
+export const TICK_AFTER_MS = 20;
+/** The most record keys a replay reads before it gives up and the index is rebuilt instead. */
+export const REPLAY_KEYS_MAX = 100_000;
+/** The longest a replay reads the store's history. */
+const REPLAY_MS = 30_000;
+
+/** A cluster time as an unsigned 64-bit integer: seconds in the high half, the increment in the low. */
+export const timeOf = (ts: Timestamp): bigint => (BigInt(ts.high >>> 0) << 32n) | BigInt(ts.low >>> 0);
+/** The cluster time of `t` ({@link timeOf}'s inverse). */
+export const timestampOf = (t: bigint): Timestamp => new Timestamp({ t: Number(t >> 32n), i: Number(t & 0xffff_ffffn) });
+
+/** A resume token's cluster time: the first component of its `_data` key string (the type byte 0x82, then 8 bytes big-endian); `null` when unreadable. */
+export function tokenTime(token: unknown): bigint | null {
+  const hex = (token as { _data?: unknown } | null)?._data;
+  if (typeof hex !== 'string' || hex.length < 18 || !hex.startsWith('82')) return null;
+  return BigInt(`0x${hex.slice(2, 18)}`);
+}
+
+/** The record kind of each record collection's suffix. */
+const KIND_OF_SUFFIX: ReadonlyMap<string, RdfRecordKind> = new Map(RDF_KIND_COLLECTIONS.map(({ kind, collection }) => [SPACE_COLLECTIONS[collection], kind]));
+/** A space's record collection, by name: `<space>_<suffix>` (a space id holds no `_`). */
+const RECORD_COLLECTION = new RegExp(`^[^_]+_(${[...KIND_OF_SUFFIX.keys()].map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`);
+
+/** The space and record key (`<kind>:<id>`) an event's collection and document key name, or `null` for a collection of no record. */
+function recordOf(collection: string, id: unknown): { spaceId: string; key: string } | null {
+  const parsed = parseSpaceCollection(collection);
+  if (parsed === null) return null;
+  const kind = KIND_OF_SUFFIX.get(parsed.suffix);
+  return kind === undefined ? null : { spaceId: parsed.spaceId, key: `${kind}:${String(id)}` };
+}
+
+/** The space whose record collection `collection` is, or `null`. */
+function spaceOfRecordCollection(collection: string | undefined): string | null {
+  if (collection === undefined) return null;
+  const parsed = parseSpaceCollection(collection);
+  return parsed !== null && KIND_OF_SUFFIX.has(parsed.suffix) ? parsed.spaceId : null;
+}
+
+/** A cluster time read now: the `operationTime` of one read in an explicit session (at or after every write acknowledged before it). */
+export async function clusterTimeNow(): Promise<bigint> {
+  const session = getMongo().startSession();
+  try {
+    await getDb().command({ ping: 1 }, { session });
+    const at = session.operationTime;
+    if (!(at instanceof Timestamp)) throw new Error('the store answered no operation time: the triple index follows a replica set\'s change stream');
+    return timeOf(at);
+  } finally { await session.endSession(); }
+}
+
+const streamFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
+
+/** What the stream does with a space: wake its follower, and mark its index stale (both registered by `follow.ts`, so this module writes no index). */
+export interface CommitStreamHooks { wake: (spaceId: string) => void; replaced: (spaceId: string) => void }
+
+/** One change stream of this process and what it read (the module docblock). */
+export class CommitStream {
+  readonly feed: CommitFeed;
+  /** The resume position's cluster time: every event of a commit time below it was read. */
+  position: bigint;
+  private stream: ChangeStream | null = null;
+  private stopped = false;
+  private readonly waiters = new Set<{ at: bigint; resolve: (ok: boolean) => void }>();
+  /** The spaces that hold events the follower has not applied, and the oldest event each was last woken for ({@link CommitStream.wakeCertified}). */
+  private readonly pending = new Set<string>();
+  private readonly wokenFor = new Map<string, bigint>();
+  private ticking: Promise<void> | null = null;
+  /** The loop's end: resolves when the stream stopped (stopped, failed, or the client closed). */
+  readonly ended: Promise<void>;
+
+  private constructor(readonly client: MongoClient, readonly startedAt: bigint, private readonly hooks: CommitStreamHooks) {
+    this.feed = new CommitFeed(startedAt - 1n);
+    this.position = startedAt;
+    this.ended = this.loop();
+  }
+
+  /** Open a stream at a time read now. */
+  static async open(hooks: CommitStreamHooks): Promise<CommitStream> {
+    const startedAt = await clusterTimeNow();
+    return new CommitStream(getMongo(), startedAt, hooks);
+  }
+
+  /** The last commit time every event of which the stream has read. */
+  get certified(): bigint { return certifiedBelow(this.position); }
+
+  /** Whether the stream still runs over the client the process uses now. */
+  get live(): boolean { return !this.stopped && isCurrentClient(this.client); }
+
+  private async loop(): Promise<void> {
+    try {
+      this.stream = getDb().watch([
+        { $match: { $or: [
+          { operationType: { $in: ['insert', 'update', 'replace', 'delete'] }, 'ns.coll': { $regex: RECORD_COLLECTION.source } },
+          { operationType: { $in: ['drop', 'rename', 'dropDatabase', 'invalidate'] } },
+        ] } },
+        { $project: { operationType: 1, ns: 1, to: 1, documentKey: 1, clusterTime: 1 } },
+      ], { startAtOperationTime: timestampOf(this.startedAt), maxAwaitTimeMS: AWAIT_MS });
+      while (!this.stopped && !isShuttingDown() && isCurrentClient(this.client)) {
+        const ev = await this.stream.tryNext() as (ChangeStreamDocument & { clusterTime?: Timestamp; to?: { coll?: string } }) | null;
+        if (ev !== null) this.take(ev);
+        const at = tokenTime(this.stream.resumeToken);
+        if (at !== null && at > this.position) this.position = at;
+        if (ev === null || this.stream.bufferedCount() === 0) {
+          this.settleWaiters();
+          this.wakeCertified();
+        }
+        if (ev !== null && (ev.operationType === 'invalidate' || ev.operationType === 'dropDatabase')) break;
+      }
+    } catch (err) {
+      if (!this.stopped && !isShuttingDown() && isCurrentClient(this.client)) {
+        streamFailed('stream', () => log.warn(`Triple index: the change stream stopped; it is opened again and each space replays its history: ${peerText(String(err))}`));
+      }
+    } finally {
+      this.stopped = true;
+      for (const w of this.waiters) w.resolve(false);
+      this.waiters.clear();
+      await this.stream?.close().catch(() => undefined);
+    }
+  }
+
+  /**
+   * Wake the follower of each space whose oldest unapplied event the stream has now certified (S15). A wake at the event itself finds nothing to apply: the
+   * stream's position stands AT the event's commit time, and a batch ends one tick below it (`certifiedBelow`), so the event is certified only once the position
+   * moves on (the next event, or an idle getMore's position). Once per oldest event: a follower that did not apply it (held, another process's lease, a failed
+   * run) is run again by the next commit or the barrier's catch-up, never by a spin of this loop.
+   */
+  private wakeCertified(): void {
+    const certified = this.certified;
+    for (const spaceId of this.pending) {
+      const oldest = this.feed.oldestPending(spaceId);
+      if (oldest === null) { this.pending.delete(spaceId); this.wokenFor.delete(spaceId); continue; }
+      if (oldest > certified || this.wokenFor.get(spaceId) === oldest) continue;
+      this.wokenFor.set(spaceId, oldest);
+      (hooksOf ?? this.hooks).wake(spaceId);
+    }
+  }
+
+  private take(ev: ChangeStreamDocument & { clusterTime?: Timestamp; to?: { coll?: string } }): void {
+    const time = ev.clusterTime instanceof Timestamp ? timeOf(ev.clusterTime) : this.position;
+    const coll = 'ns' in ev ? (ev.ns as { coll?: string }).coll : undefined;
+    if (ev.operationType === 'drop' || ev.operationType === 'rename') {
+      for (const spaceId of new Set([spaceOfRecordCollection(coll), spaceOfRecordCollection(ev.to?.coll)])) {
+        if (spaceId === null) continue;
+        this.feed.forgetUpTo(spaceId, time);
+        (hooksOf ?? this.hooks).replaced(spaceId);
+      }
+      return;
+    }
+    if (coll === undefined || !('documentKey' in ev)) return;
+    const record = recordOf(coll, (ev.documentKey as { _id?: unknown })._id);
+    if (record === null) return;
+    this.feed.noteEvent(record.spaceId, time, record.key);
+    this.pending.add(record.spaceId);
+  }
+
+  private settleWaiters(): void {
+    const certified = this.certified;
+    for (const w of this.waiters) if (certified >= w.at) { this.waiters.delete(w); w.resolve(true); }
+  }
+
+  /**
+   * Resolve true once the stream has read every event of a commit time at or before `at`, false at `until` (epoch ms) or when the stream stops. A wait
+   * not answered within {@link TICK_AFTER_MS} writes a tick into `tickSpace`'s `rdf_state`, so an idle store moves the stream past `at`.
+   */
+  untilCertified(at: bigint, until: number, tickSpace: string): Promise<boolean> {
+    if (this.certified >= at) return Promise.resolve(true);
+    if (this.stopped) return Promise.resolve(false);
+    return new Promise<boolean>((resolve) => {
+      const waiter = { at, resolve: (ok: boolean) => { clearTimeout(timer); clearTimeout(tick); resolve(ok); } };
+      const timer = setTimeout(() => { if (this.waiters.delete(waiter)) resolve(false); }, Math.max(0, until - Date.now()));
+      const tick = setTimeout(() => { if (this.waiters.has(waiter)) this.tick(tickSpace); }, TICK_AFTER_MS);
+      timer.unref();
+      tick.unref();
+      this.waiters.add(waiter);
+    });
+  }
+
+  /** One tick at a time per process: an upsert of `{_id: 'tick'}` in the space's `rdf_state`, which the stream does not watch. */
+  private tick(spaceId: string): void {
+    if (this.ticking !== null) return;
+    this.ticking = col<{ _id: string; n?: number }>(spaceCollection(spaceId, 'rdfState'))
+      .updateOne(asFilter<{ _id: string; n?: number }>({ _id: 'tick' }), asUpdate<{ _id: string; n?: number }>({ $inc: { n: 1 } }), { upsert: true })
+      .then(() => undefined, () => undefined)
+      .finally(() => { this.ticking = null; });
+  }
+
+  /** Stop the stream: its loop ends at its next getMore, every waiter answers false. */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    await this.stream?.close().catch(() => undefined);
+    await this.ended;
+  }
+}
+
+let current: CommitStream | null = null;
+let opening: Promise<CommitStream> | null = null;
+let hooksOf: CommitStreamHooks | null = null;
+
+/** Register what the stream does with a space (`follow.ts`, once at the application's start). */
+export function commitStreamHooks(hooks: CommitStreamHooks): void { hooksOf = hooks; }
+
+/**
+ * This process's stream, opened (or opened again over the current client) when it does not run; `null` when no follower is registered (a process that
+ * follows no index answers every barrier from the records).
+ */
+export async function commitStream(): Promise<CommitStream | null> {
+  if (current !== null && current.live) return current;
+  if (opening === null) {
+    // A process with no follower registered (a store without the application) still reads the stream when a follower run or a verdict asks: it only
+    // wakes no follower and marks nothing stale by itself.
+    const hooks = hooksOf ?? { wake: () => undefined, replaced: () => undefined };
+    opening = CommitStream.open(hooks).then((s) => { current = s; return s; }).finally(() => { opening = null; });
+  }
+  return opening;
+}
+
+/** Stop this process's stream and open a new one from now (a restart of the follower, for the specs). */
+export async function restartCommitStream(): Promise<void> {
+  const was = current;
+  current = null;
+  await was?.stop();
+  await commitStream();
+}
+
+/** Stop this process's stream (the shutdown, before the database closes). */
+export async function stopCommitStream(): Promise<void> {
+  const was = current;
+  current = null;
+  await was?.stop();
+}
+
+/** Forget what this process's stream holds of `spaceId` (a deleted space). */
+export function forgetCommitFeedOf(spaceId: string): void {
+  current?.feed.forget(spaceId);
+}
+
+/** Why a replay gave up: its history is gone, a collection of the space was replaced, or it named too many records. */
+export type ReplayRefusal = 'history-lost' | 'replaced' | 'too-many';
+
+/**
+ * The record keys of `spaceId` that changed in `(after, upTo]`, read from the store's history with a stream of the space's record collections opened at
+ * `after + 1`, or why not. `upTo` must be a time the process's stream certified (so the history holds an entry after it).
+ */
+export async function replayChanges(spaceId: string, after: bigint, upTo: bigint): Promise<string[] | ReplayRefusal> {
+  const collections = RDF_KIND_COLLECTIONS.map(({ collection }) => spaceCollection(spaceId, collection));
+  const keys = new Set<string>();
+  let stream: ChangeStream | null = null;
+  try {
+    stream = getDb().watch([{ $match: { 'ns.coll': { $in: collections }, operationType: { $in: ['insert', 'update', 'replace', 'delete', 'drop', 'rename'] } } },
+      { $project: { operationType: 1, ns: 1, documentKey: 1, clusterTime: 1 } }], { startAtOperationTime: timestampOf(after + 1n), maxAwaitTimeMS: AWAIT_MS });
+    const until = Date.now() + REPLAY_MS;
+    for (;;) {
+      const ev = await stream.tryNext() as (ChangeStreamDocument & { clusterTime?: Timestamp }) | null;
+      if (ev !== null) {
+        const time = ev.clusterTime instanceof Timestamp ? timeOf(ev.clusterTime) : 0n;
+        if (time > upTo) break;
+        if (ev.operationType === 'drop' || ev.operationType === 'rename') return 'replaced';
+        const coll = 'ns' in ev ? (ev.ns as { coll?: string }).coll : undefined;
+        const record = coll !== undefined && 'documentKey' in ev ? recordOf(coll, (ev.documentKey as { _id?: unknown })._id) : null;
+        if (record !== null && time > after) keys.add(record.key);
+        if (keys.size > REPLAY_KEYS_MAX) return 'too-many';
+      }
+      const at = tokenTime(stream.resumeToken);
+      if (at !== null && certifiedBelow(at) >= upTo && (ev === null || stream.bufferedCount() === 0)) break;
+      if (Date.now() > until) throw new Error(`the replay of space '${spaceId}' did not reach its end time within ${REPLAY_MS} ms`);
+    }
+    return [...keys];
+  } catch (err) {
+    if (isHistoryLost(err)) return 'history-lost';
+    throw err;
+  } finally {
+    await stream?.close().catch(() => undefined);
+  }
+}
+
+/** The store's answer that a stream cannot start where it was asked: the oplog no longer holds that time (ChangeStreamHistoryLost, 286). */
+function isHistoryLost(err: unknown): boolean {
+  const e = err as { code?: unknown; codeName?: unknown; message?: unknown } | null;
+  return e?.code === 286 || e?.codeName === 'ChangeStreamHistoryLost' || (typeof e?.message === 'string' && /resume point may no longer be in the oplog|ChangeStreamHistoryLost/i.test(e.message));
+}

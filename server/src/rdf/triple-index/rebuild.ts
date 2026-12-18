@@ -61,10 +61,11 @@ import {
   markTripleIndexStale, readTripleIndexState, releaseTripleIndexBuild, releaseTripleIndexLease, runningTripleIndexBuild, setBuiltStatus,
   takeTripleIndexLease, writeBuiltState, RebuildFenced, type IndexCollections, type RecordChange, type TripleIndexStatus,
 } from './store.js';
-import { formMetaOf, projectionOf, statementsOf } from './follow.js';
+import { followTripleIndexNow, formMetaOf, projectionOf, statementsOf } from './follow.js';
 import { rdfEraReader } from '../record-era.js';
 import { journalRowAbandonedMs } from './journal.js';
 import { tripleIndexReplaced } from './index-replaced.js';
+import { clusterTimeNow, timestampOf } from './commit-stream.js';
 
 export { RebuildFenced };
 
@@ -86,6 +87,11 @@ export interface TripleIndexBuild {
   formKey: string;
   /** The records stream's settled cap read before any record: every record below it was visible to the fill. */
   startCap: number;
+  /**
+   * The cluster time read before any record (S15, `commit-stream.ts`): every commit at or before it is in what the fill reads, so the swap writes it as
+   * the index's applied time and the follower replays every commit after it into the swapped index.
+   */
+  startTs: bigint;
   startedAt: number;
   leaseMs: number;
   target: IndexCollections;
@@ -117,6 +123,7 @@ export async function beginTripleIndexBuild(spaceId: string, opts: { leaseMs?: n
     // The row is held, so no other build of the space writes: every other build collection is one an earlier build left (review point U3).
     await dropOrphanBuildCollections(spaceId, buildId);
     const startCap = await settledPositionCap(recordPositions, spaceId);
+    const startTs = await clusterTimeNow();
     const startedAt = Date.now();
     // The rows this build answers: done before its start, and the rows of a writer that died (older than `journalRowAbandonedMs`, as the
     // follower clears them): a `*` row nobody marks done is otherwise never cleared and asks for a rebuild at every tick (finding F1).
@@ -128,7 +135,7 @@ export async function beginTripleIndexBuild(spaceId: string, opts: { leaseMs?: n
     const termsIndex = TRIPLE_INDEX_INDEXES.find(ix => ix.part === 'rdfTerms');
     if (termsIndex === undefined) throw new Error('the triple index declares no index on its dictionary');
     await buildDeclaredIndexOn(spaceId, termsIndex, target.terms);
-    return { spaceId, buildId, formKey: formKeyOf(meta), startCap, startedAt, leaseMs, target };
+    return { spaceId, buildId, formKey: formKeyOf(meta), startCap, startTs, startedAt, leaseMs, target };
   } catch (err) {
     // A start that failed after it claimed the row gives it back, or the space answers `busy` for the whole lease (finding F7).
     await dropBuildCollections({ spaceId, buildId, target });
@@ -216,11 +223,13 @@ export async function swapTripleIndexBuild(build: TripleIndexBuild): Promise<voi
       if (!leased) await new Promise(resolve => setTimeout(resolve, SWAP_LEASE_WAIT_MS));
     }
     if (!leased) throw new Error(`the triple index of space '${spaceId}' could not take the follower's lease for its swap`);
+    // Every read of the fill is at or before this time (the fill ended before the swap began).
+    const fillEnd = timestampOf(await clusterTimeNow());
     await inBoundedTransaction(async (session) => {
       await fenceTripleIndexBuild(spaceId, buildId, build.leaseMs, session);
       // `stale` until the last transaction: the collections are renamed one by one, and an index that stops between two renames must be
       // read by nobody (finding F2). The follower leaves a stale index alone, queries read the records, and the upkeep rebuilds it.
-      await writeBuiltState(spaceId, { appliedPos: Math.max(0, build.startCap - 1), formKey: build.formKey, status: 'stale', buildId }, session);
+      await writeBuiltState(spaceId, { appliedPos: Math.max(0, build.startCap - 1), appliedTs: timestampOf(build.startTs), readyAfterTs: fillEnd, formKey: build.formKey, status: 'stale', buildId }, session);
       await col<Document>(spaceCollection(spaceId, 'rdfDirty')).deleteMany(asFilter<Document>({ seenBy: buildId }), { session });
     });
     stated = true;
@@ -237,8 +246,10 @@ export async function swapTripleIndexBuild(build: TripleIndexBuild): Promise<voi
       await stillHeld();
       await buildSpaceIndex(spaceId, ix);
     }
-    // Fenced in its own transaction, which announces its counter after the commit (`applied.ts`).
-    await setBuiltStatus(spaceId, buildId, 'ready', build.leaseMs);
+    // Fenced in its own transaction, which announces its counter after the commit (`applied.ts`). `catching-up`, not `ready` (S15): the fill read each
+    // record at some time after `startTs`, so the index holds the records of no one commit time until the follower's first apply reads every record
+    // that changed after `startTs` at one snapshot and sets `ready` (the model checker's swap mix found answers that showed a commit in part).
+    await setBuiltStatus(spaceId, buildId, 'catching-up', build.leaseMs);
   } catch (err) {
     await dropBuildCollections(build);
     // A build that stopped after its state was written may have renamed between the renames of the build that took its row over (review
@@ -306,6 +317,9 @@ async function buildTripleIndex(spaceId: string, opts: { leaseMs?: number; onCla
       if (isActRefusal(err)) throw new RebuildHeld();
       throw err;
     }
+    // S15: the swap left the index `catching-up` at the build's start time; the follower replays the commits since and sets it `ready`. A failure here is
+    // the next follower run's to repair (a query's catch-up, a commit's wake): the build itself is done.
+    await followTripleIndexNow(spaceId).catch(() => undefined);
     log.info(`Triple index of space '${peerText(spaceId)}': rebuilt from ${records} record(s) (build ${peerText(build.buildId)})`);
     return { outcome: 'built', buildId: build.buildId, records };
   } catch (err) {

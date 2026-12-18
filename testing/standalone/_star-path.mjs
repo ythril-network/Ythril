@@ -417,10 +417,6 @@ export async function commitWithLateEvent(sp, space, delayMs, { gap = false, hel
   await quads.insertOne({ _id: new Binary(store.packStatement(s, label, o)), s, p: label, o, nK: 1, nF: 0 });
   const row = await sp.d.col(`${space}_rdf_state`).findOneAndUpdate({ _id: 'state' }, { $inc: { writes: gap ? 2 : 1 } }, { returnDocument: 'after' });
   const writes = row.writes;
-  // This is this process's follower's commit: its ledger of writes in flight hears of it as it hears of every apply (`store.ts` `mark.ended`), and
-  // would otherwise read the raised counter as another process's apply and pass nothing from now on (`in-flight.ts` `noteOwnCommit`). A `gap`
-  // commit raised the counter by two: the one before it is nobody's this ledger knows, as another process's apply is.
-  (await import('../../server/dist/rdf/triple-index/in-flight.js')).countedByThisProcess(space, { counter: writes, buildId: row.buildId });
   const send = () => tripleIndexApplied({ spaceId: space, writes, quads: [{ s, p: label, o, nK: 1, nF: 0, deleted: false }], terms: [] });
   // `held` (S13i fix): the event is sent when the spec calls `announce()`, not after a delay, so a spec holds it until the read it tests is waiting.
   let announce = () => undefined;

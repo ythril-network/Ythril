@@ -50,6 +50,9 @@
  *    the row it replaced stood (round 13), so each update blocked every verdict until the follower passed it. The writers are `writeAtReadVersion` itself, at 20 and at 50 a
  *    second; the same bounds as (11): at least 80 % over 60 s (`STAR_SOAK_MS=60000`), 50 % over 5 s.
  *
+ * 13. **After a restart, under saves that carry a new link** (S15, review 14 F3). The writers are the MCP door's `save_fact` with `linkEntities`, each save a new
+ *    fact linked to one of ten entities, at 20 and at 50 a second; the same bounds as (11). Since S15 a restart is the change-stream follower's (`restartCommitStream`).
+ *
  * Fallbacks and catch-up waits are read from `/metrics` (`ythril_sparql_star_fallbacks_total{reason}`,
  * `ythril_rdf_index_catch_up_waits_total{outcome}`).
  *
@@ -115,6 +118,16 @@ async function fallbackReasons() {
   const text = await metricsText();
   return Object.fromEntries(['refused', 'none', 'behind', 'ahead', 'older', 'index:lagging', 'index:journal', 'index:catching-up', 'index:stale', 'error']
     .map(reason => [reason, sentOrZero(text, 'ythril_sparql_star_fallbacks_total', { reason })]));
+}
+
+/**
+ * A restart of the index follower over the same index: the change-stream follower of this process is stopped and started again from the index's stored
+ * applied time (S15, `commit-stream.ts`); before S15, the in-flight ledger of the space was dropped (a fresh one over the same index).
+ */
+async function restartFollowing() {
+  const stream = await import('../../server/dist/rdf/triple-index/commit-stream.js').catch(() => null);
+  if (stream !== null) { await stream.restartCommitStream(); return; }
+  (await import('../../server/dist/rdf/triple-index/in-flight.js')).forgetInFlightLedger(S);
 }
 
 /** A promise and its resolver: a gate a held write waits on. */
@@ -400,10 +413,9 @@ describe('a star query under steady writes passes the index barrier, and a write
    * in flight at once), BSBM draws asked throughout for `runMs`. Answers the figures: writes, draws, the draws the star path answered, and why the others were sent back.
    */
   async function soakAt(rate, runMs, start) {
-    const ledger = await import('../../server/dist/rdf/triple-index/in-flight.js');
     await followUntilReady(sp.d, S);
     await current();
-    ledger.forgetInFlightLedger(S);
+    await restartFollowing();
     let stop = false;
     let n = 0;
     let failed = null;
@@ -497,6 +509,25 @@ describe('a star query under steady writes passes the index barrier, and a write
     const figures = [];
     for (const rate of [20, 50]) figures.push(await soakAt(rate, RUN_MS, update));
     reportSoak(t, 'updates', RUN_MS, figures);
+  });
+
+  it('(13) after a restart, under writers that save facts carrying a NEW link at 20 and at 50 a second, the star path answers as under inserts: at least 80 % over 60 s and 50 % over 5 s (S15, review 14 F3)', async (t) => {
+    // Review 14 F3: a save that names a new link adds it through the session-less additions of `commitPlans` (`commit.ts`), which said nothing of where the row
+    // stood, so every such save blocked every verdict until the follower passed it. The writers here are the MCP door's `save_fact` with `linkEntities`, each fact
+    // new and linked to a product, so each save carries a new link.
+    const RUN_MS = Number(process.env['STAR_SOAK_MS'] ?? 5_000);
+    const writeKey = (await sp.d.mint('q961-s15-link-writer', { [S]: sp.d.row({ knowledge: 'write' }) })).key;
+    // The link targets: entities with the UUID ids a link names (`linkEntities` refuses any other id), stored and applied first.
+    const { randomUUID } = await import('node:crypto');
+    const targets = Array.from({ length: 10 }, () => randomUUID());
+    await landHeld(sp.d, S, targets.map((id, i) => ['entities', entityDoc(S, id, `S15 link target ${i}`, 'product')]));
+    const save = async (n) => {
+      const r = await sp.d.toolCall(writeKey, 'save_fact', { space: S, fact: `S15 link save ${n}: target ${n % targets.length} was reviewed.`, linkEntities: [targets[n % targets.length]] });
+      if (r.isError) throw new Error(`save_fact with a link was refused: ${r.text}`);
+    };
+    const figures = [];
+    for (const rate of [20, 50]) figures.push(await soakAt(rate, RUN_MS, save));
+    reportSoak(t, 'saves that carry a new link', RUN_MS, figures);
   });
 
   it('(9) a bulk write is seen whole or not at all: none while it is held, none or all once its follower applied part of it', async () => {
