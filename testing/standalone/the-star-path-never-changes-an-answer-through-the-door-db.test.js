@@ -24,7 +24,10 @@
  * On 88800eb29 no query differs, so the spec was proven able to fail by a planted mutation: with the evaluator's join of a bound term to its
  * `xsd:string` twin dropped from the built `server/dist/rdf/star/evaluate.js` (`twin >= 0 && has(allowed, twin)` made `false`), the twin case
  * fails at its first line, `twin join: the rows as bags`. The mutation is removed again. The S10 case, on 544b1990c: fails at
- * `hop-constant IRI: the star path answers (200)`, its Server-Timing naming no `star` phase (the router refused the shape).
+ * `hop-constant IRI: the star path answers (200)`, its Server-Timing naming no `star` phase (the router refused the shape). The S11a cases
+ * (the row bound passed to the evaluator) on 6d0e96496: the row-bound case (plain, DISTINCT, ORDER BY and OFFSET at bound n - 1 and n)
+ * passed before, as it must (the walk's stop changes no answer); the case over both the row bound and the read cap fails at `on refuses
+ * for the row bound, as off does: 413 ... sparql_too_much_read` (the star path bound the whole answer and met the cap first).
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-path-never-changes-an-answer-through-the-door-db.test.js
@@ -55,9 +58,10 @@ const asRows = (r) => (typeof r.body.boolean === 'boolean' ? { variables: [], ro
 const hasRows = (r) => (typeof r.body.boolean === 'boolean' ? r.body.boolean : r.body.results.bindings.length > 0);
 
 /**
- * Ask each query of `items` (`{ label, text, order, key }`; `order` is `{ key, offset, limit }` of an ordered, sliced query, `key` the
- * reader's token, default the knowledge reader) of the door with the star path `on`, then `off`, and compare. Answers `{ star, refused, rows }`:
- * how many the star path answered, how many were refused (the same either way) and how many answered rows.
+ * Ask each query of `items` (`{ label, text, order, key, opts }`; `order` is `{ key, offset, limit }` of an ordered, sliced query, `key` the
+ * reader's token, default the knowledge reader, `opts` the request's options) of the door with the star path `on`, then `off`, and compare.
+ * Answers `{ star, refused, rows, on }`: how many the star path answered, how many were refused (the same either way), how many answered
+ * rows, and the answers under `on`.
  */
 async function differential(items) {
   const key = (it) => it.key ?? sp.readKey;
@@ -65,7 +69,7 @@ async function differential(items) {
   await untilSnapshotCurrent(sp.d, S, ask);
   const on = [];
   for (const it of items) {
-    const r = await sp.d.sparqlPost(key(it), S, it.text);
+    const r = await sp.d.sparqlPost(key(it), S, it.text, it.opts);
     assert.ok(answeredByStar(r), `${it.label}: the star path answers (${r.status}): ${r.headers['server-timing']}\n${it.text}`);
     on.push(r);
   }
@@ -73,7 +77,7 @@ async function differential(items) {
   const off = [];
   const whole = [];
   for (const it of items) {
-    off.push(await sp.d.sparqlPost(key(it), S, it.text));
+    off.push(await sp.d.sparqlPost(key(it), S, it.text, it.opts));
     whole.push(it.order ? await sp.d.sparqlPost(key(it), S, unsliced(it.text)) : null);
   }
   let refused = 0;
@@ -97,7 +101,7 @@ async function differential(items) {
     }
     if (hasRows(b)) rows++;
   });
-  return { star: items.length, refused, rows };
+  return { star: items.length, refused, rows, on };
 }
 
 /** The statements of the space as RDF/JS quads, in the order of the index, read as the benchmark's loader reads a file. */
@@ -254,6 +258,70 @@ describe('the star path never changes an answer through the door', { skip }, () 
     const [a, b] = [await sp.d.sparqlPost(sp.readKey, S, text), await sp.d.sparqlPost(sp.filesKey, S, text)];
     assert.equal(a.body.results.bindings.length, 0, 'a reader without the files right reads none of it');
     assert.ok(b.body.results.bindings.length > 0, 'a reader with the files right reads it');
+  });
+
+  it('S11a: the row bound stops the walk without changing an answer or a refusal: plain, DISTINCT, OFFSET, ORDER BY', async () => {
+    const i = sp.iri;
+    const days = `SELECT ?r ?d WHERE { ?r <${i.reviewDay}> ?d }`;
+    const shapes = [['plain', days], ['DISTINCT', `SELECT DISTINCT ?d WHERE { ?r <${i.reviewDay}> ?d }`], ['ORDER BY', `${days} ORDER BY ?d`], ['OFFSET', `${days} OFFSET 5`]];
+    setStarPath(sp.d, 'off');
+    const items = [];
+    for (const [label, text] of shapes) {
+      const size = (await sp.d.sparqlPost(sp.readKey, S, text)).body.results.bindings.length;
+      assert.ok(size > 20, `${label}: the answer holds over 20 rows (${size})`);
+      items.push({ label: `${label} at bound ${size - 1}`, text, opts: { params: { limit: size - 1 } }, refused: true });
+      items.push({ label: `${label} at bound ${size}`, text, opts: { params: { limit: size } }, refused: false });
+    }
+    // OFFSET without ORDER BY skips rows of the engine's own order, which two engines need not share: those two are compared by status,
+    // refusal body and row count, the others row by row.
+    const offset = items.filter(it => it.label.startsWith('OFFSET'));
+    const res = await differential(items.filter(it => !offset.includes(it)));
+    const on = [...res.on];
+    for (const it of offset) {
+      setStarPath(sp.d, 'on');
+      const a = await sp.d.sparqlPost(sp.readKey, S, it.text, it.opts);
+      assert.ok(answeredByStar(a), `${it.label}: the star path answers (${a.status}): ${a.headers['server-timing']}`);
+      setStarPath(sp.d, 'off');
+      const b = await sp.d.sparqlPost(sp.readKey, S, it.text, it.opts);
+      assert.equal(a.status, b.status, `${it.label}: the status (on ${a.status}, off ${b.status})`);
+      if (b.status === 200) assert.equal(a.body.results.bindings.length, b.body.results.bindings.length, `${it.label}: the row count`);
+      else assert.deepEqual(a.body, b.body, `${it.label}: the refusal's body`);
+      on.push(a);
+    }
+    [...items.filter(it => !offset.includes(it)), ...offset].forEach((it, n) => {
+      const r = on[n];
+      if (it.refused) {
+        assert.equal(r.status, 413, `${it.label}: refused 413 (${r.status})`);
+        assert.equal(r.body.code, 'sparql_too_many_results', `${it.label}: the code`);
+        assert.equal(r.body.results, undefined, `${it.label}: no row of it answered`);
+      } else {
+        assert.equal(r.status, 200, `${it.label}: answered whole (${r.status})`);
+        assert.equal(r.body.results.bindings.length, it.opts.params.limit, `${it.label}: every row`);
+      }
+    });
+  });
+
+  it('S11a: an answer over both the row bound and the index read cap is refused sparql_too_many_results on both paths', async () => {
+    const typed = await sp.d.col(`${S}_rdf_terms`).findOne({ $or: [{ k: `I${RDF_TYPE}` }, { v: `I${RDF_TYPE}` }] });
+    const statements = await sp.d.col(`${S}_rdf_quads`).countDocuments({ p: typed._id });
+    assert.ok(statements > 1_000, `the space states rdf:type more than a thousand times (${statements})`);
+    const text = `SELECT ?s ?t WHERE { ?s <${RDF_TYPE}> ?t }`;
+    // The least cap the setting takes; the star path's whole answer reads every rdf:type statement, more than it.
+    const cap = 1_000;
+    try {
+      setStarPath(sp.d, 'on');
+      await untilSnapshotCurrent(sp.d, S, ask);
+      setSparql(sp.d, { maxIndexRowsRead: cap });
+      const on = await sp.d.sparqlPost(sp.readKey, S, text, { params: { limit: 3 } });
+      assert.ok(answeredByStar(on), `the star path took the query: ${on.status} ${on.headers['server-timing']}`);
+      setStarPath(sp.d, 'off');
+      const off = await sp.d.sparqlPost(sp.readKey, S, text, { params: { limit: 3 } });
+      assert.equal(off.body?.code, 'sparql_too_many_results', `off refuses for the row bound: ${off.status} ${off.text.slice(0, 300)}`);
+      assert.equal(on.body?.code, 'sparql_too_many_results', `on refuses for the row bound, as off does: ${on.status} ${on.text.slice(0, 300)}`);
+      assert.deepEqual(on.body, off.body, 'the refusal\'s body');
+    } finally {
+      setSparql(sp.d, { maxIndexRowsRead: undefined });
+    }
   });
 
   it('a row cap, the index read cap and the deadline refuse with the same status, body and Retry-After', async () => {

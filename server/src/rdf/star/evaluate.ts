@@ -34,11 +34,14 @@
  *    computes values and the term is a number; a variable read only by `bound` gets a stand-in term, one read only by `lang`,
  *    `datatype`, `isIRI`, `isLiteral` or `isBlank` a stand-in of its kind, language and datatype (S4b); every other term is decoded in
  *    one batched dictionary read per chunk of rows. A compiled filter is kept per snapshot by its text and the slots of its variables,
- *    at most {@link FILTERS_KEPT}, so a repeated query compiles nothing.
+ *    at most {@link FILTERS_KEPT}, so a repeated query compiles nothing. When no filter reads a decoded term, each row is tested as it is
+ *    bound and only a test that answers with a promise is awaited: the walk awaits nothing per subject (S11a).
  * 5. **ORDER BY.** A rank plan (one key, a star pattern's object, LIMIT) reads the predicate's rank column (`rank.ts`): when the walk is
  *    cheaper than binding every candidate, it walks the column in rank order and stops after OFFSET plus LIMIT rows that pass every filter;
  *    else it binds every candidate and sorts by rank. Any other ORDER BY decodes its key terms and sorts with Comunica's comparator.
- *    Without ORDER BY, a LIMIT stops the walk after OFFSET plus LIMIT rows.
+ *    Without ORDER BY, a LIMIT stops the walk after OFFSET plus LIMIT rows, and the door's row bound (`bound`) after OFFSET plus bound + 1
+ *    answer rows (counted after DISTINCT): enough for the door to refuse the answer `sparql_too_many_results`, as the existing engine
+ *    stops at bound + 1 rows, so an answer past both the row bound and the read cap is refused for its rows on both paths (S11a).
  * 6. **Answer.** Projection, DISTINCT, OFFSET and LIMIT; then the names of the returned rows' terms in one batched dictionary read.
  *    DISTINCT compares a term's canonical id, so a plain string and its `xsd:string` form are one term, as Comunica has them.
  *
@@ -111,11 +114,21 @@ export interface EvaluateOptions {
   cap: number;
   /** The clock the deadline is read by; `Date.now` when absent. */
   now?: () => number;
+  /**
+   * The door's row bound (`sparql.maxResults`, or the request's `limit`). Without ORDER BY the walk stops once the answer holds bound + 1
+   * rows (counted after DISTINCT, and after OFFSET): enough for the door to refuse it, as the existing engine stops at bound + 1 rows.
+   * Absent: no bound.
+   */
+  bound?: number;
 }
 
 export interface StarStats {
   /** Candidate subjects bound into rows. */
   examined: number;
+  /** Rows bound, before the filters run. */
+  rows: number;
+  /** Filter stages run over a chunk of rows (a batched decode, then the tests): none when no filter reads a decoded term. */
+  flushes: number;
   /** Statements read from forward lists and columns. */
   read: number;
   /** Units of work: statements read and rows bound (what the deadline and the yields are counted by). */
@@ -166,8 +179,11 @@ class Bounds {
     if (this.sinceCheck >= CHECK_EVERY) { this.sinceCheck = 0; this.check(); }
   }
 
+  /** Whether the walk owes the event loop a turn: test this before awaiting {@link maybeYield}, so a walk awaits nothing in between. */
+  yieldDue(): boolean { return this.sinceYield >= YIELD_EVERY; }
+
   async maybeYield(): Promise<void> {
-    if (this.sinceYield < YIELD_EVERY) return;
+    if (!this.yieldDue()) return;
     this.sinceYield = 0;
     await yieldToEventLoop();
     this.check();
@@ -487,15 +503,20 @@ function bindSubject(ctx: Context, b: CBranch, sid: number, key: number): Row[] 
     rows = next;
   }
   ctx.bounds.work(rows.length);
+  ctx.stats.rows += rows.length;
   return rows;
 }
 
-/** The rows of `rows` (each with its branch's filters) that pass every filter, the outer ones too, in order. */
-async function passing(ctx: Context, rows: Array<[Row, CFilter[]]>, outer: CFilter[], dictionary: StarDictionary): Promise<Row[]> {
+/**
+ * The rows of `rows` (each with its filter lists: its branch's, then the outer ones) that pass every filter, in order, after one batched
+ * decode of the terms the filters read. One filter stage: counted in `flushes`.
+ */
+async function passing(ctx: Context, rows: Array<[Row, CFilter[][]]>, dictionary: StarDictionary): Promise<Row[]> {
+  ctx.stats.flushes++;
   const terms: TermSource = { decoded: new Map() };
   const need = new Set<number>();
-  for (const [row, filters] of rows) {
-    for (const list of [filters, outer]) {
+  for (const [row, lists] of rows) {
+    for (const list of lists) {
       for (const f of list) {
         if (f.settled?.(row)) continue;
         for (const v of f.vars) {
@@ -510,15 +531,38 @@ async function passing(ctx: Context, rows: Array<[Row, CFilter[]]>, outer: CFilt
     ctx.stats.filterDecoded += need.size;
   }
   const out: Row[] = [];
-  for (const [row, filters] of rows) if (await passes(row, filters, terms) && await passes(row, outer, terms)) out.push(row);
+  for (const [row, lists] of rows) {
+    const ok = passes(row, lists, terms);
+    if (ok === true || (ok !== false && await ok)) out.push(row);
+  }
   return out;
 }
 
-/** Whether `row` passes every filter of `filters`; a test answered at once is not awaited. */
-async function passes(row: Row, filters: CFilter[], terms: TermSource): Promise<boolean> {
-  for (const f of filters) {
-    const r = f.test(row, terms);
-    if (!(typeof r === 'boolean' ? r : await r)) return false;
+/**
+ * Whether `row` passes every filter of `lists`, in order: a boolean when every test answered at once, so the caller awaits nothing;
+ * a promise only from the first test that answered with one (Comunica's evaluator), which is awaited with the tests after it.
+ */
+function passes(row: Row, lists: CFilter[][], terms: TermSource): boolean | Promise<boolean> {
+  for (let l = 0; l < lists.length; l++) {
+    const list = lists[l]!;
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i]!.test(row, terms);
+      if (r === false) return false;
+      if (r !== true) return passesAfter(r, row, lists, l, i + 1, terms);
+    }
+  }
+  return true;
+}
+
+/** {@link passes} from the test of `lists[l][i - 1]`, whose answer `first` is a promise. */
+async function passesAfter(first: Promise<boolean>, row: Row, lists: CFilter[][], l: number, i: number, terms: TermSource): Promise<boolean> {
+  if (!(await first)) return false;
+  for (let at = i; l < lists.length; l++, at = 0) {
+    const list = lists[l]!;
+    for (; at < list.length; at++) {
+      const r = list[at]!.test(row, terms);
+      if (!(typeof r === 'boolean' ? r : await r)) return false;
+    }
   }
   return true;
 }
@@ -560,7 +604,7 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
   const bounds = new Bounds(opts.cap, opts.deadline, opts.now ?? Date.now);
   bounds.check();
   if (plan.order !== null && plan.order.keys.some(k => k.variable === null)) throw new StarUnsupported('order-expression');
-  const stats: StarStats = { examined: 0, read: 0, work: 0, decoded: 0, filterDecoded: 0, hopColumn: 0, hopForward: 0, walked: false };
+  const stats: StarStats = { examined: 0, rows: 0, flushes: 0, read: 0, work: 0, decoded: 0, filterDecoded: 0, hopColumn: 0, hopForward: 0, walked: false };
   const dictionary = opts.dictionary ?? snapshot.dictionary;
   const constants = await dictionary.idsOf(constantKeys(plan));
   const slots = slotsOf(plan);
@@ -571,8 +615,13 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
   const branches = await Promise.all(plan.branches.map(b => compileBranch(ctx, b)));
   const outer = await Promise.all(plan.filters.map(f => filterOf(ctx.scope, f)));
   const projected = plan.variables.map(v => slotOf(ctx, v));
-  const needed = plan.form === 'ask' ? 1 : plan.limit === null ? Infinity : plan.offset + plan.limit;
+  // The answer rows the walk needs: OFFSET plus LIMIT, and without ORDER BY at most bound + 1 after the offset, which is enough for the
+  // door to refuse an answer past its row bound (an ordered answer is ordered whole first).
+  const pastBound = plan.order === null && opts.bound !== undefined ? opts.bound + 1 : Infinity;
+  const needed = plan.form === 'ask' ? 1 : plan.offset + Math.min(plan.limit ?? Infinity, pastBound);
   const decodes = [...branches.flatMap(b => b.filters), ...outer].some(f => f.vars.some(v => v.need !== 'presence'));
+  /** Each branch's filter lists as a row is tested: its own, then the outer ones. */
+  const listsOf = branches.map(b => [b.filters, outer]);
   /** A term's canonical id: DISTINCT counts one term stored in two forms once. */
   const canonical = (id: number): number => (id < 0 ? id : snapshot.dictionary.canonicalOf(id));
 
@@ -581,33 +630,52 @@ export async function evaluateStar(plan: StarPlan, snapshot: StarSnapshot, opts:
   const out: Row[] = [];
   const seen = new Set<string>();
   let dedupeAsTheyCome = true;
-  const keep = (rows: Row[]): void => {
-    for (const r of rows) {
-      if (plan.distinct && dedupeAsTheyCome) {
-        const k = projected.map(s => canonical(r[s]!)).join(',');
-        if (seen.has(k)) continue;
-        seen.add(k);
-      }
-      out.push(r);
+  const keepOne = (r: Row): void => {
+    if (plan.distinct && dedupeAsTheyCome) {
+      const k = projected.map(s => canonical(r[s]!)).join(',');
+      if (seen.has(k)) return;
+      seen.add(k);
     }
+    out.push(r);
   };
-  /** Bind `subjects` ([branch, sid, key] in walk order) in chunks, keep what passes; stop at `stopAt` kept rows. */
+  const keep = (rows: Row[]): void => { for (const r of rows) keepOne(r); };
+  /**
+   * Bind `subjects` ([branch, sid, key] in walk order), keep what passes; stop at `stopAt` kept rows (kept rows are answer rows: after
+   * DISTINCT). When no filter reads a decoded term each row is tested as it is bound and the stop is read after each subject; only a
+   * test that answers with a promise is awaited (S11a: an awaited stage per subject cost Q14 a fifth of its time). Otherwise rows are
+   * bound in chunks that grow from {@link FIRST_CHUNK} to {@link LAST_CHUNK} subjects, each decoded in one batch, the stop read after each.
+   */
   async function walk(subjects: Iterable<[number, number, number]>, stopAt: number): Promise<void> {
-    let pending: Array<[Row, CFilter[]]> = [];
-    let chunk = decodes ? FIRST_CHUNK : 1;
+    if (!decodes) {
+      // Every term a filter reads stands in or comes from the literal table: nothing is decoded.
+      const terms: TermSource = { decoded: new Map() };
+      for (const [bi, sid, key] of subjects) {
+        const lists = listsOf[bi]!;
+        stats.examined++;
+        for (const row of bindSubject(ctx, branches[bi]!, sid, key)) {
+          const ok = passes(row, lists, terms);
+          if (ok === true || (ok !== false && await ok)) keepOne(row);
+        }
+        if (out.length >= stopAt) return;
+        if (bounds.yieldDue()) await bounds.maybeYield();
+      }
+      return;
+    }
+    let pending: Array<[Row, CFilter[][]]> = [];
+    let chunk = FIRST_CHUNK;
     let inChunk = 0;
     const flush = async (): Promise<void> => {
-      keep(await passing(ctx, pending, outer, dictionary));
+      keep(await passing(ctx, pending, dictionary));
       pending = [];
       inChunk = 0;
-      if (decodes) chunk = Math.min(LAST_CHUNK, chunk * CHUNK_GROWTH);
+      chunk = Math.min(LAST_CHUNK, chunk * CHUNK_GROWTH);
     };
     for (const [bi, sid, key] of subjects) {
-      const b = branches[bi]!;
+      const lists = listsOf[bi]!;
       stats.examined++;
-      for (const row of bindSubject(ctx, b, sid, key)) pending.push([row, b.filters]);
+      for (const row of bindSubject(ctx, branches[bi]!, sid, key)) pending.push([row, lists]);
       if (++inChunk >= chunk) { await flush(); if (out.length >= stopAt) return; }
-      await bounds.maybeYield();
+      if (bounds.yieldDue()) await bounds.maybeYield();
     }
     if (pending.length > 0) await flush();
   }
