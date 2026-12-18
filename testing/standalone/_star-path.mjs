@@ -60,6 +60,49 @@ export async function untilSnapshotCurrent(d, space, ask, ms = 120_000) {
 }
 
 /**
+ * S13c: drop `space`'s snapshot (as a gap or a swap does) and have it loaded again while `write(n)` lands back to back (n = 0, 1, ...),
+ * asking `ask()` (a star query; answers its response) until the star path answers from a snapshot whose load heard writes land under it
+ * (`from` below `seq`) and its overlay (`starOverlayAnswers` raised). A snapshot whose load no write landed under is dropped again, so the
+ * next load runs under the writes. The writer is stopped and awaited before this answers `{ snapshot, ms, writes, loads }`: the snapshot,
+ * the milliseconds from the drop to that answer, the writes made, and the loads seen running. Fails after `ms` naming what was held.
+ */
+export async function reloadWhileWriting(d, space, ask, write, ms = 60_000) {
+  const { heldStarSnapshot, starSnapshotLoading, starOverlayAnswers } = await starEngine();
+  const { tripleIndexReplaced } = await import('../../server/dist/rdf/triple-index/index-replaced.js');
+  const loads = new Set();
+  let writes = 0;
+  let stop = false;
+  let failed = null;
+  const writer = (async () => {
+    while (!stop) {
+      try { await write(writes); } catch (e) { failed = e; return; }
+      writes++;
+    }
+  })();
+  const started = Date.now();
+  tripleIndexReplaced(space);
+  let seen = 'nothing asked';
+  try {
+    const got = await waitForValue(async () => {
+      if (failed) throw failed;
+      const before = starOverlayAnswers();
+      const r = await ask();
+      const loading = starSnapshotLoading(space);
+      if (loading) loads.add(loading);
+      const held = heldStarSnapshot(space);
+      seen = `held ${held === undefined ? 'none' : `from ${String(held.from)} at ${held.seq}`}, ${writes} writes, star ${answeredByStar(r)}`;
+      if (held !== undefined && answeredByStar(r) && starOverlayAnswers() > before && held.from < held.seq) return { snapshot: held, ms: Date.now() - started };
+      if (held !== undefined && !(held.from < held.seq) && loading === undefined) tripleIndexReplaced(space);
+      return undefined;
+    }, ms, WAIT_STEP_MS, () => `no snapshot loaded while writes landed answered: ${seen}`);
+    return { ...got, writes, loads: loads.size };
+  } finally {
+    stop = true;
+    await writer;
+  }
+}
+
+/**
  * The three refusals the SPARQL door gives a query it takes (Q-961, contract row 6), each as the query that earns it, the request's
  * options, the `sparql` settings that make it, and the status and code it is refused with: the row cap, the index read cap, the deadline.
  * `iri` is the space's addresses (`openStarSpace`).

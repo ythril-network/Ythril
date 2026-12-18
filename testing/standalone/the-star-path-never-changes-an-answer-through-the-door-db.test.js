@@ -48,6 +48,10 @@
  * twin joined, anchored, as a constant and under DISTINCT; a tail term's bytes in JSON, CSV and TSV), then every case above again from
  * the snapshot and its overlay. On 25e570e03 it fails at `after the writes the star path answers from the snapshot loaded before them`.
  *
+ * S13c (design e3 after a load the writes landed under): the snapshot is dropped and loaded again while writes land (numbers changed, new
+ * typed products, feature edges deleted), then the refusal case and the Q1 and Q5 draws run again from that load and its overlay. On
+ * 5d355e083 it fails at `no snapshot loaded while writes landed answered: held none, 1167 writes, star false`.
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-path-never-changes-an-answer-through-the-door-db.test.js
  */
@@ -623,5 +627,39 @@ describe('the star path never changes an answer through the door', { skip }, () 
     } finally { overlay = null; }
     const { heldStarSnapshot } = await starEngine();
     assert.equal(heldStarSnapshot(S) === base, true, 'no load ran while the cases were answered again');
+  });
+
+  it('S13c: after a load that writes landed under, the refusals and the BSBM draws answer alike from the load and its overlay', async () => {
+    const { reloadWhileWriting } = await import('./_star-path.mjs');
+    const i = sp.iri;
+    const num1 = `I${i.num1}`;
+    const values = [];
+    for (let n = 0; n < 10; n++) values.push((await recordStatements(sp.d, S, 'entity', `prod-${30 + n}`)).find(st => st[1] === num1)[2]);
+    // The writes, back to back: a number changed to another product's; a new product with a type, a label and a number (new subject, new
+    // terms); a feature edge deleted.
+    const edges = (await sp.d.col(`${S}_rdf_records`).find({ _id: /^edge:pf-/ }, { projection: { _id: 1 } }).limit(40).toArray()).map(e => e._id.slice('edge:'.length));
+    const write = (n) => {
+      if (n % 3 === 0) return rewriteRecord(sp.d, S, 'entity', `prod-${30 + ((n / 3) % 10)}`, sts => sts.map(st => (st[1] === num1 ? [st[0], st[1], values[(n * 7 + 1) % values.length]] : st)));
+      const s = `I${sp.at('prod-0').replace(/prod-0$/, `q961-s13c-${n}`)}`;
+      if (n % 3 === 1) {
+        return applyRecords(sp.d, S, [{ kind: 'entity', id: `q961-s13c-${n}`, statements: [[s, `I${RDF_TYPE}`, `I${i.types[n % 3]}`],
+          [s, `I${RDFS_LABEL}`, `L${JSON.stringify([`q961 s13c product ${n}`, '', ''])}`], [s, num1, values[n % values.length]]] }]);
+      }
+      const edge = edges[Math.floor(n / 3) % edges.length];
+      return applyRecords(sp.d, S, [{ kind: 'edge', id: edge, statements: [] }]);
+    };
+    setStarPath(sp.d, 'on');
+    const got = await reloadWhileWriting(sp.d, S, ask, write);
+    assert.ok(got.writes >= 2, `writes landed while the snapshot was loaded again (${got.writes})`);
+    // One write after the load too, so the index stands past the load's counter as `current` asks.
+    await write(3 * got.writes + 4);
+    overlay = { base: got.snapshot };
+    try {
+      for (const [name, fn] of cases.filter(([n]) => n.startsWith('a row cap') || n.startsWith('Q1:') || n.startsWith('Q5:'))) {
+        try { await fn(); } catch (e) { e.message = `after the S13c load under writes, ${name}: ${e.message}`; throw e; }
+      }
+    } finally { overlay = null; }
+    const { heldStarSnapshot } = await starEngine();
+    assert.equal(heldStarSnapshot(S) === got.snapshot, true, 'no load ran while the cases were answered again');
   });
 });

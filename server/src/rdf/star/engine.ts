@@ -24,7 +24,9 @@
  * to the memory limits). A load is started at most once per build, counter and memory limits ({@link starLoadMayStart}): one that failed
  * (a memory limit refused it, the store failed under it) is started again at once when the index or a limit changed, else after a back-off
  * that doubles with each failure at that state, so a refusal never lasts until the index next changes and a failing load is not retried
- * per query. A load that the counter moved under is refused (`snapshot.ts`), and the next query starts the next. A swap, a stale mark
+ * per query. A load the writes land under is accepted when the applies it heard cover every counter from the one it read before its first
+ * page to the one it read after its last, with no gap (S13c, `snapshot.ts`, `load-window.ts`): its overlay starts at the first and offers
+ * views from the second on. A gap among them refuses it, and the next query starts the next. A swap, a stale mark
  * and a batch that met another form drop the snapshot at once (`triple-index/index-replaced.ts`); a verdict that finds the index stale, of
  * another form, unbuilt or gone drops it too, which covers a change this process did not make.
  *
@@ -32,8 +34,9 @@
  *
  * A query that finds the index past the held snapshot's counter W is answered from the snapshot's write overlay (`overlay.ts`): the view
  * at exactly W, the snapshot patched by every apply up to W (`view.ts`), so the equal-counter rule above holds for the view. The overlay
- * takes every committed apply this process announces (`triple-index/applied.ts`), heard from before the first load starts; applies heard
- * before an overlay exists are kept (the last {@link STAR_RECENT_APPLIES}) and taken when it is made. With no view at W the existing
+ * takes every committed apply this process announces (`triple-index/applied.ts`), heard from before the first load starts; the applies a
+ * load heard while it ran are kept by the load (S13c), those heard after it and before an overlay exists here (the last
+ * {@link STAR_RECENT_APPLIES}), and both are taken when it is made. With no view at W the existing
  * engine answers: the overlay closed (a gap in the counters, a term neither the snapshot nor the overlay's tail holds, its bound; since S13b2 new subjects and terms are served), which starts a load as
  * above; or W past its head (the commit landed and its event has not), which starts nothing until it lasts {@link STAR_OVERLAY_AHEAD_MS}.
  *
@@ -180,7 +183,8 @@ export async function readyStar(q: StarQuery, timedAs: boolean): Promise<StarRea
     bringCurrent(member.space, verdict);
     return { fallback: snapshot === undefined ? 'none' : 'behind' };
   }
-  if (snapshot.seq === verdict.writes) return { plan: decided.plan, snapshot, member, stamp, overlay: false };
+  // S13c: a snapshot whose load the writes landed under is one state only with its overlay, at its counter too.
+  if (snapshot.seq === verdict.writes && snapshot.from === snapshot.seq) return { plan: decided.plan, snapshot, member, stamp, overlay: false };
   // S13b1: the snapshot patched by the applies after it, pinned at exactly the verdict's counter.
   listen();
   const overlay = overlayOf(member.space, snapshot);

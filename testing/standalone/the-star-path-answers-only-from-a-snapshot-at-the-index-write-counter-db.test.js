@@ -31,6 +31,10 @@
  * the snapshot and its overlay): rule 2 fails on 25e570e03 at `the star path answers from the snapshot and its overlay` (no `star` phase);
  * the narrowed gap case at `a subject the snapshot lacks: the star path answers from the snapshot and its overlay`.
  *
+ * S13c, a load while writes land: the snapshot dropped while writes land back to back is loaded again under them and answers from its
+ * load and its overlay as the engine answers; on 5d355e083 it fails at `no snapshot loaded while writes landed answered: held none, 393
+ * writes, star false` (every load the counter moved under was refused).
+ *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/the-star-path-answers-only-from-a-snapshot-at-the-index-write-counter-db.test.js
  */
@@ -226,6 +230,39 @@ describe('the star path answers only from a snapshot at the index write counter'
     const term = await served('a term the snapshot lacks', labelled(added));
     assert.deepEqual(rowsOf(term), [[`uri:${sp.at('prod-22')}`]], 'the new term is in the answer');
     await untilSnapshotCurrent(sp.d, S, ask);
+  });
+
+  it('S13c: a snapshot dropped while writes land is loaded again under them, and answers from its load and its overlay as the engine answers', async () => {
+    const { heldStarSnapshot, starOverlayAnswers } = await starEngine();
+    const { reloadWhileWriting } = await import('./_star-path.mjs');
+    await untilSnapshotCurrent(sp.d, S, ask);
+    const num1 = `I${sp.iri.num1}`;
+    const values = [];
+    for (let i = 0; i < 10; i++) values.push((await recordStatements(sp.d, S, 'entity', `prod-${i}`)).find(st => st[1] === num1)[2]);
+    // The writes, back to back: a product's number changed to another product's, and a new entity with a new label (new subject, new term).
+    const write = (n) => (n % 2 === 0
+      ? rewriteRecord(sp.d, S, 'entity', `prod-${(n / 2) % 10}`, sts => sts.map(st => (st[1] === num1 ? [st[0], st[1], values[(n * 7 + 3) % values.length]] : st)))
+      : applyRecords(sp.d, S, [{ kind: 'entity', id: `q961-s13c-${n}`, statements: [[`I${sp.at('prod-0').replace(/prod-0$/, `q961-s13c-${n}`)}`, `I${RDFS_LABEL}`, `L${JSON.stringify([`q961 s13c ${n}`, '', ''])}`]] }]));
+    const numbers = `SELECT ?p ?v WHERE { ?p <${sp.iri.num1}> ?v . FILTER (?v > 200) }`;
+    const labels = `SELECT ?s ?l WHERE { ?s <${RDFS_LABEL}> ?l . FILTER (STRSTARTS(?l, "q961 s13c ")) }`;
+    const got = await reloadWhileWriting(sp.d, S, () => sp.d.sparqlPost(sp.readKey, S, numbers), write);
+    assert.ok(got.writes >= 2, `writes landed while the snapshot was loaded again (${got.writes})`);
+    // The writer has stopped: each read at the counter now, from the load and its overlay, against the engine at the same counter.
+    for (const text of [numbers, labels]) {
+      const writes = await writesOf(sp.d, S);
+      const before = starOverlayAnswers();
+      const ours = await answered(sp.d, sp.readKey, S, text);
+      assert.ok(answeredByStar(ours), `the star path answers at ${writes}: ${ours.headers['server-timing']}`);
+      assert.equal(starOverlayAnswers() - before, 1, 'from the snapshot loaded under the writes and its overlay (starOverlayAnswers)');
+      assert.equal(heldStarSnapshot(S) === got.snapshot, true, 'the snapshot loaded under the writes is still held');
+      setStarPath(sp.d, 'off');
+      try {
+        const theirs = await answered(sp.d, sp.readKey, S, text);
+        assert.equal(await writesOf(sp.d, S), writes, 'no write between the two answers');
+        assert.deepEqual(rowsOf(ours).map(String).sort(), rowsOf(theirs).map(String).sort(), `the rows the engine answers at counter ${writes}`);
+      } finally { setStarPath(sp.d, 'on'); }
+    }
+    assert.ok(rowsOf(await answered(sp.d, sp.readKey, S, labels)).length >= 1, 'the new entities are in the answer');
   });
 
   it('a stale mark, a swap and a change of form each drop the snapshot at once', async () => {

@@ -23,6 +23,11 @@
  *   never reach it. A counter above the head answers `ahead` (the commit landed and its event has not: the caller falls back and waits);
  *   one below the base answers `older`. With no change up to W the view is the snapshot itself, so a space that took no write reads the
  *   snapshot's own structures.
+ * - **A load the writes landed under (S13c).** Its rows were read across the counters (S0, S1] its load heard applies for
+ *   (`load-window.ts`): a page may have read a statement before its write or after it. The overlay starts at S0 and takes those applies
+ *   first ({@link StarSnapshot.window}); each touched statement is then decided by its post-state at its counter against what the loaded
+ *   rows hold (`layerOf` of the base), never by the page that read it, and a term row the base dictionary already holds (read after the
+ *   pages) is skipped by the tail. Below S1 the rows hold no one state: a counter there answers `older`.
  * - **Bounded.** Past {@link OVERLAY_MAX_STATEMENTS} changed statements the overlay closes, and the next load replaces it.
  */
 import type { TripleIndexApplied } from '../triple-index/applied.js';
@@ -33,8 +38,10 @@ import type { StarSnapshot, StarView } from './snapshot.js';
 import { OverlayView, type ChangedStatement } from './view.js';
 import { DictionaryTail, NewSubjects } from './view-dictionary.js';
 
-/** The changed statements an overlay holds at most; past it, it closes. */
-export const OVERLAY_MAX_STATEMENTS = 65_536;
+import { OVERLAY_MAX_STATEMENTS } from './load-window.js';
+
+/** The changed statements an overlay holds at most; past it, it closes (spelled in `load-window.ts`, which bounds a load's window by it). */
+export { OVERLAY_MAX_STATEMENTS };
 
 /**
  * Why an overlay serves nothing: a gap in the counters, a term neither the snapshot nor the tail holds (or an inserted row out of order),
@@ -58,10 +65,12 @@ export class StarOverlay {
   private subjects: NewSubjects;
 
   constructor(readonly base: StarSnapshot) {
-    this.headAt = base.seq ?? -1;
+    // S13c: a load the writes landed under starts at the counter it read first, and takes the applies it heard from there.
+    this.headAt = base.from ?? base.seq ?? -1;
     if (base.seq === null) this.why = 'no-counter';
     this.tail = new DictionaryTail(base.dictionary);
     this.subjects = new NewSubjects(base.subjectCount);
+    for (const event of base.window) this.ingest(event);
   }
 
   [inspect.custom](): string {
@@ -89,7 +98,9 @@ export class StarOverlay {
   ingest(event: TripleIndexApplied): void {
     if (this.why !== null || event.spaceId !== this.base.spaceId || event.writes <= this.headAt) return;
     if (event.writes !== this.headAt + 1) { this.close('gap'); return; }
-    if (!this.tail.add(event.terms, event.writes)) { this.close('term'); return; }
+    // S13c: a term row the base dictionary holds at its own id was read by a load after its pages; the tail takes only the others.
+    const terms = event.terms.filter(row => this.base.dictionary.idOf(row.v ?? row.k) !== row._id);
+    if (!this.tail.add(terms, event.writes)) { this.close('term'); return; }
     const held = this.tail.at(event.writes);
     const baseTerms = this.base.dictionary.size;
     const baseSubjects = this.base.subjectCount;

@@ -33,9 +33,15 @@
  * a yield to the event loop between pages. Before the first page the caller's admission is asked with the row count (`limits.ts`, the
  * memory limit). Then `<space>_rdf_terms` is read the same way, after the admission was asked again with the dictionary's estimated
  * bytes; read after the statements, it holds every id they name (a term is written before the statements that use it). After the last
- * page, the state row is read again and a load that a rebuild swapped under, or whose write counter moved (S2: a change applied between
- * two pages), is refused. The snapshot records the build id and the write counter (`seq`, the state's `writes`) of the state it read; a
- * state without a counter records `null`.
+ * page, the state row is read again and a load that a rebuild swapped under is refused. S13c: a load the writes land under (the counter
+ * read before the first page, S0, below the one read after the last, S1) is accepted only when the applies it heard from before its first
+ * read cover every counter of (S0, S1] with no gap (`load-window.ts`); else it is refused as before. Its rows mix states (a page read before
+ * a write, another after), so the snapshot records S1 as its counter (`seq`), S0 as {@link StarSnapshot.from} and the applies it heard
+ * ({@link StarSnapshot.window}); its overlay lays those over it and offers views from S1 on, never below (`overlay.ts`). A state without a
+ * counter records `null`, and one whose counter appeared or went while it loaded is refused.
+ *
+ * Building the lists yields to the event loop every {@link LOAD_SLICE_MS} inside a predicate too (S13c): a large predicate's two orders
+ * are radix sorts in slices, so a load in flight holds a query back by one slice, not by a predicate's whole sort.
  *
  * ## What it prevents
  *
@@ -54,7 +60,10 @@ import { Bitmap } from './bitmap.js';
 import { statementLayer, LAYER, type StatementLayer } from './layer.js';
 import { COLUMN_DATATYPES, literalValueOf, type LiteralValue } from './literal-values.js';
 import { DictionaryBuilder, DICTIONARY_BYTES_PER_TERM, type TermDictionary, type TermNames } from './dictionary.js';
+import type { TripleIndexApplied } from '../triple-index/applied.js';
+import { LoadWindow } from './load-window.js';
 import { inspect } from 'node:util';
+import { performance } from 'node:perf_hooks';
 
 /** Rows of `rdf_quads` one page reads. */
 export const PAGE_ROWS = 10_000;
@@ -67,10 +76,13 @@ const PREDICATE_OVERHEAD_BYTES = 512;
 const NO_SID = -1;
 const NO_TYPE = 0xffff_ffff;
 
-/** The state a snapshot was read from swapped while it loaded: the snapshot would mix two builds. */
+/**
+ * The state a snapshot was read from moved while it loaded in a way no overlay can bring to one state: a swap (two builds), a counter
+ * value no apply this process heard named (S13c), a counter that appeared or went, or more applies than an overlay holds.
+ */
 export class SnapshotMoved extends Error {
-  constructor(spaceId: string) {
-    super(`the triple index of space '${spaceId}' was swapped while its star snapshot loaded`);
+  constructor(spaceId: string, why = 'was swapped') {
+    super(`the triple index of space '${spaceId}' ${why} while its star snapshot loaded`);
     this.name = 'SnapshotMoved';
   }
 }
@@ -325,6 +337,13 @@ export class StarSnapshot implements StarView {
     private readonly literals: LiteralTable,
     /** The space's term dictionary, in memory: constants, filter terms and names are read from it. */
     readonly dictionary: TermDictionary,
+    /**
+     * S13c: the counter the load read before its first page; below {@link StarSnapshot.seq} when writes landed under it, so its rows hold
+     * no one state until the overlay laid {@link StarSnapshot.window} over them (no view below `seq` is offered).
+     */
+    readonly from: number | null = seq,
+    /** S13c: the committed applies the load heard past {@link StarSnapshot.from}, in order: the overlay takes them first. */
+    readonly window: readonly TripleIndexApplied[] = [],
   ) {
     let n = sidOfTerm.byteLength + termOfSid.byteLength + literals.bytes() + dictionary.memoryBytes;
     for (const layer of [k, f]) for (const lists of layer.values()) n += MAP_ENTRY_BYTES + lists.bytes();
@@ -357,7 +376,7 @@ export class StarSnapshot implements StarView {
 
   /** One line: an assertion or a log that prints a snapshot never prints its structures. */
   [inspect.custom](): string {
-    return `StarSnapshot(${this.spaceId} at ${String(this.seq)}, ${this.subjectCount} subjects, ${this.counts.k + this.counts.f} statements, ${this.bytes} bytes)`;
+    return `StarSnapshot(${this.spaceId} at ${String(this.seq)}${this.from === this.seq ? '' : ` from ${String(this.from)}`}, ${this.subjectCount} subjects, ${this.counts.k + this.counts.f} statements, ${this.bytes} bytes)`;
   }
 
   /** Every rank column of a snapshot holds at its own counter. */
@@ -494,17 +513,93 @@ export interface SnapshotAdmission {
 export interface SnapshotLoadOptions {
   /** Rows per page; {@link PAGE_ROWS} when absent. */
   pageRows?: number;
+  /**
+   * For the specs (S13c): awaited after each page of `rdf_quads` was taken and before the next is read, with the pages read so far, so a
+   * write can land between two pages.
+   */
+  betweenPages?: (pages: number) => Promise<void>;
+}
+
+/** The longest a load builds its order and lists before it yields to the event loop (S13c). */
+export const LOAD_SLICE_MS = 4;
+/** Steps of a loop between two looks at the clock. */
+const SLICE_CHECK_EVERY = 4_096;
+/** The bits of one radix pass, and from how many rows a radix sort replaces the native one (below it, the buckets cost more). */
+const RADIX_BITS = 16;
+/** The bits of a key a radix sort orders (a uint32). */
+const KEY_BITS = 32;
+const RADIX_MIN_ROWS = 16_384;
+
+/** The time a load has run since it last yielded: each loop counts its steps, and awaits {@link Slicer.pause} when {@link Slicer.due}. */
+class Slicer {
+  private since = performance.now();
+  private steps = 0;
+  /** Count `n` steps; true when the slice is spent. */
+  due(n = 1): boolean {
+    this.steps += n;
+    if (this.steps < SLICE_CHECK_EVERY) return false;
+    this.steps = 0;
+    return performance.now() - this.since >= LOAD_SLICE_MS;
+  }
+  async pause(): Promise<void> {
+    await yieldToEventLoop();
+    this.since = performance.now();
+  }
+}
+
+/**
+ * `order` (positions) sorted by `key[position]`, ascending, ties kept in their order: a radix sort of {@link RADIX_BITS} bits a pass, a
+ * pass only while the largest key has bits left, yielding a slice at a time. `order` is left as it was.
+ */
+async function sortedByKey(order: Uint32Array, key: Uint32Array, slicer: Slicer): Promise<Uint32Array> {
+  const buckets = 1 << RADIX_BITS;
+  let max = 0;
+  for (let i = 0; i < order.length; i++) {
+    if (key[order[i]!]! > max) max = key[order[i]!]!;
+    if (slicer.due()) await slicer.pause();
+  }
+  let src: Uint32Array = order;
+  let dst: Uint32Array = new Uint32Array(order.length);
+  for (let shift = 0; shift < KEY_BITS &&(shift === 0 || max >>> shift !== 0); shift += RADIX_BITS) {
+    const at = new Uint32Array(buckets + 1);
+    for (let i = 0; i < src.length; i++) {
+      at[((key[src[i]!]! >>> shift) & (buckets - 1)) + 1]!++;
+      if (slicer.due()) await slicer.pause();
+    }
+    for (let b = 0; b < buckets; b++) at[b + 1]! += at[b]!;
+    for (let i = 0; i < src.length; i++) {
+      const pos = src[i]!;
+      dst[at[(key[pos]! >>> shift) & (buckets - 1)]!++] = pos;
+      if (slicer.due()) await slicer.pause();
+    }
+    [src, dst] = [dst, src === order ? new Uint32Array(order.length) : src];
+  }
+  return src;
 }
 
 /**
  * Load the star snapshot of `spaceId` from its stored triple index, after `admit` accepted its row count. Throws {@link NoTripleIndex}
- * for a space with no index state, {@link SnapshotMoved} when a rebuild swapped the index or its write counter moved during the load, and
- * whatever `admit` throws.
+ * for a space with no index state, {@link SnapshotMoved} when a rebuild swapped the index during the load or the applies it heard do not
+ * cover the counters its writes raised (S13c), and whatever `admit` throws.
  */
 export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission, opts: SnapshotLoadOptions = {}): Promise<StarSnapshot> {
   const started = Date.now();
   const pageRows = opts.pageRows ?? PAGE_ROWS;
   if (!Number.isSafeInteger(pageRows) || pageRows < 1) throw new RangeError(`a page holds at least one row, not ${String(pageRows)}`);
+  // S13c: heard from before the state row is read, so every apply committed after the counter read there is in the window.
+  const heard = new LoadWindow(spaceId);
+  try {
+    return await loadHearing(spaceId, admit, pageRows, opts, heard, started);
+  } finally {
+    heard.close();
+  }
+}
+
+/** The counter of a state row's `writes`: a row without one (written before the counter existed) has `null`, never a number. */
+const counterOf = (writes: unknown): number | null => (typeof writes === 'number' ? writes : null);
+
+async function loadHearing(spaceId: string, admit: SnapshotAdmission, pageRows: number, opts: SnapshotLoadOptions, heard: LoadWindow,
+  started: number): Promise<StarSnapshot> {
   const state = await readTripleIndexState(spaceId);
   if (state === null) throw new NoTripleIndex(spaceId);
   const quads = spaceCollection(spaceId, 'rdfQuads');
@@ -516,21 +611,31 @@ export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission
   const o = new U32();
   const layerOf: number[] = [];
   let rowsRead = 0;
-  await eachPageByRawId<QuadRow>(quads, {}, { _id: 1, s: 1, p: 1, o: 1, nK: 1, nF: 1 }, pageRows, (page) => {
+  let pages = 0;
+  await eachPageByRawId<QuadRow>(quads, {}, { _id: 1, s: 1, p: 1, o: 1, nK: 1, nF: 1 }, pageRows, async (page) => {
     for (const row of page) {
       rowsRead++;
       const layer = statementLayer(row.nK, row.nF);
       if (layer === LAYER.NONE) continue;
       s.push(row.s); p.push(row.p); o.push(row.o); layerOf.push(layer);
     }
+    await opts.betweenPages?.(++pages);
   });
   admit.dictionary(await dictionaryEstimate(spaceId));
   const dictionary = await loadDictionary(spaceId, pageRows);
   const after = await readTripleIndexState(spaceId);
-  // S2: the write counter too. A change applied while the pages were read may sit in some of them and not others, so the snapshot would
-  // be of no one state; one whose counter moved is refused, and the next load reads a state that holds still.
-  if ((after?.buildId ?? null) !== (state.buildId ?? null) || (after?.writes ?? null) !== (state.writes ?? null)) throw new SnapshotMoved(spaceId);
+  if ((after?.buildId ?? null) !== (state.buildId ?? null)) throw new SnapshotMoved(spaceId);
+  // S13c: a counter that moved is no refusal by itself. The rows then mix the states of (S0, S1]; the snapshot is accepted only when the
+  // applies heard cover every counter between, each the absolute post-state its overlay lays over the rows (`load-window.ts`).
+  const s0 = counterOf(state.writes);
+  const s1 = counterOf(after?.writes);
+  if (s0 === null || s1 === null) {
+    if (s0 !== s1) throw new SnapshotMoved(spaceId, 'gained or lost its write counter');
+  } else if (s1 !== s0 && !(await heard.covers(s0, s1))) {
+    throw new SnapshotMoved(spaceId, `moved from write ${s0} to ${s1} past the applies this process heard`);
+  }
 
+  const slicer = new Slicer();
   const typeId = dictionary.idOf(`I${RDF_TYPE}`);
   const values = literalValues(dictionary);
   const n = s.length;
@@ -550,6 +655,7 @@ export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission
       if (pi === typeId && o.data[i]! < firstType[j]!) firstType[j] = o.data[i]!;
     }
     signatures.push(preds.join(','));
+    if (slicer.due(starts[j + 1]! - starts[j]!)) await slicer.pause();
   }
   const csRank = new Map<string, number>();
   const compareSignature = (a: string, b: string): number => {
@@ -559,9 +665,7 @@ export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission
     return x.length - y.length;
   };
   [...new Set(signatures)].sort(compareSignature).forEach((sig, i) => csRank.set(sig, i));
-  const order = subjects.map((_, j) => j);
-  order.sort((a, b) => csRank.get(signatures[a]!)! - csRank.get(signatures[b]!)! || firstType[a]! - firstType[b]! || subjects[a]! - subjects[b]!);
-  const termOfSid = Uint32Array.from(order, j => subjects[j]!);
+  const termOfSid = Uint32Array.from(await subjectOrder(), j => subjects[j]!);
   const maxSubject = subjects.length === 0 ? -1 : subjects[subjects.length - 1]!;
   const sidOfTerm = new Int32Array(maxSubject + 1).fill(NO_SID);
   termOfSid.forEach((term, sid) => { sidOfTerm[term] = sid; });
@@ -570,15 +674,27 @@ export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission
   for (const l of layerOf) if (l === LAYER.K) counts.k++; else counts.f++;
   const k = await buildLayer(LAYER.K);
   const f = await buildLayer(LAYER.F);
-  // The state's write counter (`writes`, bundle-378): a row without one (written before the counter existed) records null, never a number.
-  const seq: unknown = state.writes;
-  return new StarSnapshot(spaceId, state.buildId ?? null, typeof seq === 'number' ? seq : null, rowsRead, Date.now() - started,
-    sidOfTerm, termOfSid, k, f, counts, LiteralTable.of(values, dictionary.size), dictionary);
+  // Taken last: the applies heard while the lists were built are the overlay's too (more than the engine's recent list keeps).
+  if (heard.spent) throw new SnapshotMoved(spaceId, 'took more writes than an overlay holds');
+  return new StarSnapshot(spaceId, state.buildId ?? null, s1, rowsRead, Date.now() - started,
+    sidOfTerm, termOfSid, k, f, counts, LiteralTable.of(values, dictionary.size), dictionary, s0, s0 === null ? [] : heard.after(s0));
+
+  /** The subjects (indexes into `subjects`) by characteristic set, then first type, then term id. */
+  async function subjectOrder(): Promise<Uint32Array> {
+    const byTerm = Uint32Array.from(subjects.keys());
+    if (subjects.length < RADIX_MIN_ROWS) {
+      return byTerm.sort((a, b) => csRank.get(signatures[a]!)! - csRank.get(signatures[b]!)! || firstType[a]! - firstType[b]! || subjects[a]! - subjects[b]!);
+    }
+    // `subjects` is in term order already: two sorts that keep ties' order, the last by the first key.
+    const rank = Uint32Array.from(signatures, sig => csRank.get(sig)!);
+    return sortedByKey(await sortedByKey(byTerm, firstType, slicer), rank, slicer);
+  }
 
   /** The lists of every predicate of one layer. */
   async function buildLayer(layer: number): Promise<Layer> {
     const byPredicate = new Map<number, number[]>();
     for (let i = 0; i < n; i++) {
+      if (slicer.due()) await slicer.pause();
       if (layerOf[i] !== layer) continue;
       const pi = p.data[i]!;
       let rows = byPredicate.get(pi);
@@ -587,39 +703,59 @@ export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission
     }
     const out: Layer = new Map();
     for (const [pi, rows] of byPredicate) {
-      out.set(pi, listsOf(rows));
-      await yieldToEventLoop();
+      out.set(pi, await listsOf(Uint32Array.from(rows)));
+      await slicer.pause();
     }
     return out;
   }
 
-  /** One predicate's lists over its rows (indexes into the row columns). */
-  function listsOf(rows: number[]): PredicateLists {
-    const sidAt = (i: number): number => sidOfTerm[s.data[i]!]!;
+  /** One predicate's lists over its rows (indexes into the row columns, in `_id` order). */
+  async function listsOf(rows: Uint32Array): Promise<PredicateLists> {
+    const m = rows.length;
+    // By position in `rows`: each row's subject number and object.
+    const sidAt = new Uint32Array(m);
+    const objAt = new Uint32Array(m);
+    for (let at = 0; at < m; at++) {
+      sidAt[at] = sidOfTerm[s.data[rows[at]!]!]!;
+      objAt[at] = o.data[rows[at]!]!;
+      if (slicer.due()) await slicer.pause();
+    }
+    const positions = Uint32Array.from(rows.keys());
+    let fwd: Uint32Array;
+    let back: Uint32Array;
+    if (m < RADIX_MIN_ROWS) {
+      fwd = positions.slice().sort((a, b) => sidAt[a]! - sidAt[b]! || objAt[a]! - objAt[b]!);
+      back = positions.sort((a, b) => objAt[a]! - objAt[b]! || sidAt[a]! - sidAt[b]!);
+    } else {
+      // In `_id` order a subject's rows are together with their objects ascending: ordered by subject number, they are in (sid, o)
+      // order; that order ordered by object is (o, sid). Each statement is once in a layer, so both orders are total.
+      fwd = await sortedByKey(positions, sidAt, slicer);
+      back = await sortedByKey(fwd, objAt, slicer);
+    }
     // Forward: by (sid, o).
-    const fwd = [...rows].sort((a, b) => sidAt(a) - sidAt(b) || o.data[a]! - o.data[b]!);
     const fwdSids: number[] = [];
     const fwdOffsets: number[] = [];
-    const fwdObjects = new Uint32Array(fwd.length);
-    fwd.forEach((i, at) => {
-      const sid = sidAt(i);
+    const fwdObjects = new Uint32Array(m);
+    for (let at = 0; at < m; at++) {
+      const sid = sidAt[fwd[at]!]!;
       if (fwdSids[fwdSids.length - 1] !== sid) { fwdSids.push(sid); fwdOffsets.push(at); }
-      fwdObjects[at] = o.data[i]!;
-    });
-    fwdOffsets.push(fwd.length);
+      fwdObjects[at] = objAt[fwd[at]!]!;
+      if (slicer.due()) await slicer.pause();
+    }
+    fwdOffsets.push(m);
     // Backward: by (o, sid); a run of many subjects is a bitmap, a short one stays pairs.
-    const back = [...rows].sort((a, b) => o.data[a]! - o.data[b]! || sidAt(a) - sidAt(b));
     const bitmaps = new Map<number, Bitmap>();
     const smallObjects: number[] = [];
     const smallSids: number[] = [];
     const numeric: Array<[number, number]> = [];
     const zoned: Array<[number, number]> = [];
     const unzoned: Array<[number, number]> = [];
-    for (let at = 0; at < back.length;) {
-      const obj = o.data[back[at]!]!;
+    for (let at = 0; at < m;) {
+      const obj = objAt[back[at]!]!;
       let end = at;
-      while (end < back.length && o.data[back[end]!] === obj) end++;
-      const sids = back.slice(at, end).map(sidAt);
+      while (end < m && objAt[back[end]!] === obj) end++;
+      const sids = new Uint32Array(end - at);
+      for (let x = at; x < end; x++) sids[x - at] = sidAt[back[x]!]!;
       if (sids.length >= BITMAP_MIN_SUBJECTS) bitmaps.set(obj, Bitmap.fromSorted(sids).freeze());
       else for (const sid of sids) { smallObjects.push(obj); smallSids.push(sid); }
       const v: LiteralValue | undefined = values.get(obj);
@@ -627,6 +763,7 @@ export async function loadStarSnapshot(spaceId: string, admit: SnapshotAdmission
         const into = v.kind === 'numeric' ? numeric : v.zoned ? zoned : unzoned;
         for (const sid of sids) into.push([v.value, sid]);
       }
+      if (slicer.due(end - at)) await slicer.pause();
       at = end;
     }
     return new PredicateLists(Uint32Array.from(fwdSids), Uint32Array.from(fwdOffsets), fwdObjects, bitmaps,
@@ -664,18 +801,19 @@ function literalValues(dictionary: TermDictionary): Map<number, ColumnLiteral> {
 
 /**
  * Every page of `filter` in `collection` by `_id`, ascending, `size` rows a page, each one find bounded by its limit, with a yield to
- * the event loop between pages. The triple index keys its rows by a packed statement (`Binary`) and its terms by an integer, which the
- * string cursor of `db/id-keyset-page.ts` cannot carry; this cursor is the last row's `_id` as stored.
+ * the event loop between pages; `onPage` is awaited before the next page is read (S13c: the specs land a write there). The triple
+ * index keys its rows by a packed statement (`Binary`) and its terms by an integer, which the string cursor of `db/id-keyset-page.ts`
+ * cannot carry; this cursor is the last row's `_id` as stored.
  */
 async function eachPageByRawId<T extends { _id: unknown }>(collection: string, filter: Readonly<Record<string, unknown>>,
-  projection: Readonly<Record<string, 1>>, size: number, onPage: (rows: T[]) => void): Promise<void> {
+  projection: Readonly<Record<string, 1>>, size: number, onPage: (rows: T[]) => void | Promise<void>): Promise<void> {
   let last: unknown;
   let first = true;
   for (;;) {
     const where = first ? { ...filter } : { $and: [filter, { _id: { $gt: last } }] };
     const page = await col<Document>(collection).find(asFilter<Document>(where), { sort: { _id: 1 }, limit: size, batchSize: size, projection })
       .toArray() as unknown as T[];
-    onPage(page);
+    await onPage(page);
     if (page.length < size) return;
     first = false;
     last = page[page.length - 1]!._id;
