@@ -53,7 +53,7 @@ import {
 } from './store.js';
 import { clearableJournalRows, journalAsksForRebuild, journalRecordWrites } from './journal.js';
 import { catchUpTripleIndexWith } from './read.js';
-import { followInFlightWrites } from './in-flight.js';
+import { followInFlightWrites, stampedSoFarIsUnknown } from './in-flight.js';
 
 /** The most records one batch applies, in one transaction. */
 export const BATCH_RECORDS = 500;
@@ -263,23 +263,54 @@ async function currentForms(spaceId: string, meta: SpaceMeta, rows: readonly Pos
     const docs = await readStoredById<Record<string, unknown>>(spaceCollection(spaceId, rdfKindCollection(kind)), ids, projectionOf(kind));
     for (const id of ids) now.set(`${kind}:${id}`, docs.get(id) ?? null);
   }
-  const docs = [...latest].map(([key, row]) => ({ row, doc: now.has(key) ? now.get(key)! : row.doc }));
+  const docs = [...latest].map(([key, row]) => ({ row, doc: now.has(key) ? now.get(key)! : row.doc, reread: now.has(key) }));
+  // A record the re-read found gone is entered where its removal stands NOW: the tombstones it names are read after the records, so a removal
+  // that landed between the batch's read of the rows and the re-read (a record re-created and removed again, or removed by a write that
+  // committed since) is at a position the batch never read (sixth review, finding 2).
+  const removedAt = await tombstonePositionsOf(spaceId, docs.filter(d => d.reread && d.doc === null).map(d => d.row));
   // Q-1002: each record's era, read once per kind for the batch.
   const eras = rdfEraReader(spaceId, meta);
   const eraOf = new Map<RdfRecordKind, (row: object) => RecordEra>();
   for (const kind of new Set(docs.map(d => d.row.kind))) {
     eraOf.set(kind, await eras.eraOf(kind, docs.filter(d => d.row.kind === kind && d.doc !== null).map(d => d.doc!)));
   }
-  return docs.map(({ row, doc }) => {
-    // A record a tombstone names that stands again (a write re-created it after the tombstone): its statements are applied at its OWN position,
-    // in its own part, never at the tombstone's. Entered at the tombstone's, below what the batch applied, the ledger forgot it, and a held write
-    // that re-created the record read as "none of it in the index" while the index held part of it (fifth review, suspicion 3).
-    const own = row.tombstone && doc !== null && typeof doc['pos'] === 'number' ? doc['pos'] : null;
+  return docs.map(({ row, doc, reread }) => {
+    // A record that was re-read and stands (a tombstone of the batch names it and a write re-created it, or its record row was the batch's
+    // latest and a write has updated it since): its statements are applied at its OWN position, in its own part, never at the position the
+    // batch read it at. Entered at that one, below what the batch applied, the ledger forgot it, and a held write that wrote the record read
+    // as "none of it in the index" while the index held part of it (fifth review, suspicion 3; sixth review, finding 1).
+    const own = reread && doc !== null && typeof doc['pos'] === 'number' ? doc['pos'] : null;
+    if (reread && doc === null) {
+      const tombstone = removedAt.get(`${row.kind}:${row.id}`);
+      // No tombstone stands (it was pruned, or the removal wrote none, or a file row went): the removal has no position the barrier can
+      // name, so everything stamped so far is unknown (the strict path), as for a change that names no part.
+      if (tombstone === undefined) stampedSoFarIsUnknown(spaceId, row.pos);
+      return { kind: row.kind, id: row.id, pos: tombstone ?? row.pos, part: tombstone === undefined ? (row.tombstone ? 'tombstones' : rdfKindCollection(row.kind)) : 'tombstones', statements: [] };
+    }
     return {
       kind: row.kind, id: row.id, pos: own ?? row.pos, part: row.tombstone && own === null ? 'tombstones' : rdfKindCollection(row.kind),
       statements: doc === null ? [] : statementsOf(meta, row.kind, doc, eraOf.get(row.kind)!(doc)),
     };
   });
+}
+
+/**
+ * The position each tombstone of `rows` (the records the re-read found gone) stands at now, by `kind:id`; a record with no tombstone
+ * (none written, pruned since, or a kind that has none: a file) is absent from the answer.
+ */
+async function tombstonePositionsOf(spaceId: string, rows: readonly PositionedRow[]): Promise<Map<string, number>> {
+  const standing = new Map<string, number>();
+  const ids = new Map<string, string[]>();
+  for (const { kind, id } of rows) {
+    if (!TOMBSTONE_KINDS.has(kind)) continue;
+    const named = ids.get(kind);
+    if (named) named.push(id); else ids.set(kind, [id]);
+  }
+  for (const [kind, named] of ids) {
+    const tombs = await readStoredById<{ pos?: unknown }>(spaceCollection(spaceId, 'tombstones'), named, { type: 1, pos: 1 }, { filter: { type: kind } });
+    for (const [id, t] of tombs) if (typeof t.pos === 'number') standing.set(`${kind}:${id}`, t.pos);
+  }
+  return standing;
 }
 
 /**

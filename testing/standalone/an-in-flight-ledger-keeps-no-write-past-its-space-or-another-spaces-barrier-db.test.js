@@ -28,6 +28,12 @@
  *    dropped once the older ends, though the younger is still open: the younger started after the release and counts the write as
  *    acknowledged. Fails when the oldest open command is taken as the newest (`Math.min` of the open steps replaced by `Math.max`):
  *    the write is then dropped while the older command, which may still count it as unacknowledged, is open.
+ *  - **(5)** (S13h fix 6, seventh review, finding 3) A write W2 of two positions has landed and is not acknowledged; this process's follower
+ *    applied one of its positions (the other row was taken away by a later write, so no apply ever named its position). A later held write
+ *    W3's row is the only row the barrier reads. The verdict must not pass: the index holds a part of W2, which the ledger knows although the
+ *    barrier read no row of it. Fails when `passes` judges only the writes that own a row read.
+ *  - **(6)** The same write with both positions applied at a counter at most W: the rows read are W3's alone and the verdict passes (the
+ *    write is all in the index at W), and with a row of W2 read too. The control of (5): a write applied whole is never refused.
  *
  * Needs a MongoDB (`npm run test:up`).
  *
@@ -59,6 +65,12 @@ function gate() {
 
 describe('the in-flight ledger keeps no write past its space or another space\'s barrier', { skip }, () => {
   let ledger, stream, lifecycle;
+  /**
+   * What a settled write waits for before it answers (the follower's place in the application): a case that sets it holds the writes it
+   * lands, committed and not acknowledged. `settled()` says a write reached its hook.
+   */
+  let settleGate = null;
+  let settled = () => undefined;
 
   before(async () => {
     fs.writeFileSync(process.env['CONFIG_PATH'], JSON.stringify({
@@ -70,6 +82,7 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
     stream = await import('../../server/dist/sync/record-position-stream.js');
     lifecycle = await import('../../server/dist/spaces/lifecycle.js');
     ledger.followInFlightWrites();
+    (await import('../../server/dist/util/position-clock.js')).onSettled(stream.recordPositions, { after: async () => { settled(); await settleGate?.shut; } });
   });
   after(async () => {
     await closeTestMongo();
@@ -130,6 +143,55 @@ describe('the in-flight ledger keeps no write past its space or another space\'s
     younger.release();
     await younger.ended;
     assert.equal(ledger.heldWrites('keeper'), 0, 'both commands ended: both writes are gone');
+  });
+
+  /**
+   * W2 (two positions, ids `<tag>-x` and `<tag>-y`) landed and held in its settled hook, and W3 (one position, `<tag>-x3`) written and held
+   * before it lands. `apply(first)` marks the follower's applies of W2's positions (`first` is W2's first position). Answers the verdict of a
+   * barrier command that read `read(first, third)` above `appliedPos` 0, at W = 5 of build `build-a`, and lets every write go.
+   */
+  async function judged(tag, apply, read) {
+    const hold = gate();
+    const w3Hold = gate();
+    settleGate = hold;
+    const reached = new Promise((resolve) => { settled = resolve; });
+    let first = 0;
+    let third = 0;
+    let started;
+    const w3Started = new Promise((resolve) => { started = resolve; });
+    const w2 = stream.withLandingStamp('keeper', [stream.localRow(1, `${tag}-x`), stream.localRow(1, `${tag}-y`)], async (patches) => { first = patches[0].pos; }, 'q961.s13h6');
+    await reached;
+    const w3 = stream.withLandingStamp('keeper', [stream.localRow(1, `${tag}-x3`)], async (patches) => { third = patches[0].pos; started(); await w3Hold.shut; }, 'q961.s13h6');
+    try {
+      await w3Started;
+      apply(first);
+      return await ledger.judgedAbove('keeper', async () => null, () => ({ appliedPos: 0, writes: 5, buildId: 'build-a', ...read(first, third) }));
+    } finally {
+      w3Hold.open();
+      hold.open();
+      await w2;
+      await w3;
+      settleGate = null;
+      settled = () => undefined;
+    }
+  }
+  const applied = (pos, id, part) => ledger.applyingPositions('keeper', [{ pos, id, part }]).ended({ counter: 5, buildId: 'build-a' }, 0);
+  const rowOfW3 = (tag) => (first, third) => ({ positions: [{ part: 'entities', pos: third }], rows: [{ part: 'entities', pos: third, id: `${tag}-x3`, at: 1 }] });
+
+  it('(5) a write of two positions that the follower applied one of, whose other row a later write took away, does not pass although the barrier reads no row of it', async () => {
+    const { passed } = await judged('five', (first) => applied(first + 1, 'five-y', 'facts'), rowOfW3('five'));
+    assert.equal(passed, false, 'W2 is in the index in part (its second position is applied, its first never was): the rows of the held W3 alone must not pass');
+  });
+
+  it('(6) a write whose two positions are applied at a counter at most W passes, with none of its rows read and with one read', async () => {
+    const both = (tag) => (first) => { applied(first, `${tag}-x`, 'entities'); applied(first + 1, `${tag}-y`, 'facts'); };
+    const none = await judged('six-a', both('six-a'), rowOfW3('six-a'));
+    assert.equal(none.passed, true, 'W2 is whole in the index at W: the row of W3 passes');
+    const one = await judged('six-b', both('six-b'), (first, third) => ({
+      positions: [{ part: 'facts', pos: first + 1 }, { part: 'entities', pos: third }],
+      rows: [{ part: 'facts', pos: first + 1, id: 'six-b-y', at: 1 }, { part: 'entities', pos: third, id: 'six-b-x3', at: 1 }],
+    }));
+    assert.equal(one.passed, true, 'W2 is whole in the index at W: its row read and the row of W3 pass');
   });
 
   it('(2) a deleted space leaves no entry in the ledger, though a command of another space is still open', async () => {
