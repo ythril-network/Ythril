@@ -61,6 +61,15 @@ export function hitsHold({ right, wrong }) {
   return right > 0 && wrong === 0;
 }
 
+/**
+ * Whether a pointer at a hover point reaches the scene: only when the topmost element there (`document.elementFromPoint`'s tag) is the canvas.
+ * A page control drawn over the canvas (the unjoined-kinds shelf, a toolbar button) takes the pointer, so no hover reaches the scene there and a
+ * hover row would judge the control, not the pick (Q-1120 drive 4: a line under the shelf button counted as a wrong hover).
+ */
+export function pointReachesScene(tagAtPoint) {
+  return tagAtPoint === 'CANVAS';
+}
+
 /** WCAG contrast of two sRGB colours ([r, g, b], 0-255). */
 export function contrastRatio(a, b) {
   const lum = ([r, g, bl]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(bl); };
