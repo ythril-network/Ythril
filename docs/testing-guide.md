@@ -637,7 +637,9 @@ ran:
   derivation is broken (no workflow, no selection, too few files), never 0. Preflight runs it.
 - **Executed.** `node scripts/executed-tests.mjs --results test-results` subtracts the files with at least one test event in
   the JSONL from the tracked ones, which catches a file a glob matches that loads and registers nothing. It refuses an
-  incomplete or empty results folder rather than reading it. The gate job runs it.
+  incomplete or empty results folder rather than reading it. The gate job runs it, and then the skip check
+  (`scripts/unexpected-skips.mjs`). Each of the two runs once the results download succeeded, whatever the other said, so
+  one failing check never hides the other's failure. Neither runs when a needed job failed.
 
 What that means when you add a file:
 
