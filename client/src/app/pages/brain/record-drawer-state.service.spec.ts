@@ -12,7 +12,7 @@
  */
 import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach } from 'vitest';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { BrainApi } from '../../core/brain-api.service';
 import { BrainStore } from './brain-store.service';
 import { EntityRefPicker } from './entity-ref-picker.service';
@@ -118,6 +118,24 @@ describe('RecordDrawerState — lastSaved', () => {
     expect(store.chrono().map(c => c.title)).toEqual(['T']);
   });
 
+  // The names of the two ends are looked up for a list and are not in the answer to a save (Q-1065).
+  it('a saved edge keeps the names of its two ends, in the drawer, in the list and in what is announced', () => {
+    const state = create();
+    const store = TestBed.inject(BrainStore);
+    const edge = anEdge({ _id: 'x1', label: 'knows', from: 'e1', to: 'e2', fromName: 'Ada', toName: 'Ben' });
+    (TestBed.inject(BrainApi) as any).updateEdge = (_s: string, id: string, body: any) => of({ _id: id, from: 'e1', to: 'e2', ...body });
+    store.edges.set([edge]);
+    state.open('edge', edge);
+    state.drawerEditEdge.description = 'since school';
+
+    state.save();
+
+    const names = { fromName: 'Ada', toName: 'Ben', description: 'since school' };
+    expect(state.drawerRecord()?.record).toMatchObject(names);
+    expect(store.edges()[0]).toMatchObject(names);
+    expect(state.lastSaved()?.record).toMatchObject(names);
+  });
+
   // An update reads an absent field as "leave it alone", so a list left out when it is empty never empties (Q-1065).
   it('taking the last linked fact and the last linked entity off a chrono entry stores both lists empty', () => {
     const state = create();
@@ -131,6 +149,92 @@ describe('RecordDrawerState — lastSaved', () => {
     if (saved?.kind !== 'chrono') throw new Error('lastSaved did not announce a chrono');
     expect(saved.record.linkFacts).toEqual([]);
     expect(saved.record.linkEntities).toEqual([]);
+  });
+
+  // The server reads a list it is sent as the whole list, and a record can be open whose links nobody loaded (Q-1065).
+  it('a save sends no link list that was not edited, so links the drawer never saw stay', () => {
+    const state = create();
+    const api = TestBed.inject(BrainApi) as any;
+    const sent: Record<string, unknown>[] = [];
+    for (const update of ['updateFact', 'updateChrono']) {
+      api[update] = (_s: string, id: string, body: any) => { sent.push(body); return of({ _id: id, ...body }); };
+    }
+    state.open('chrono', aChrono({ _id: 'c1', title: 'before', linkFacts: undefined, linkEntities: undefined }));
+    state.drawerEditChrono.title = 'after';
+    state.save();
+    state.open('fact', aMemory({ _id: 'm1', fact: 'before', linkEntities: undefined }));
+    state.drawerEditMemory.fact = 'after';
+    state.save();
+
+    expect(sent).toHaveLength(2);
+    for (const body of sent) {
+      expect(body).not.toHaveProperty('linkFacts');
+      expect(body).not.toHaveProperty('linkEntities');
+    }
+  });
+
+  // "Not read" is not "none": the list sent for one added link must hold the ones the person never saw.
+  it.each(['fact', 'chrono'] as const)('a link added to a %s whose links were not read joins the ones it has', (kind) => {
+    const state = create();
+    const api = TestBed.inject(BrainApi) as any;
+    const sent: Record<string, unknown>[] = [];
+    api[kind === 'fact' ? 'updateFact' : 'updateChrono'] = (_s: string, id: string, body: any) => { sent.push(body); return of({ _id: id, ...body }); };
+    api.withLinks = (_s: string, asked: string, rows: any[]) => {
+      expect(asked).toBe(kind);
+      return of(rows.map(r => ({ ...r, linkEntities: ['e1', 'e2'], linkFacts: ['f1'] })));
+    };
+    if (kind === 'fact') {
+      state.open('fact', aMemory({ _id: 'r1', linkEntities: undefined }));
+      state.drawerEditMemory.linkEntities = 'e3';
+    } else {
+      state.open('chrono', aChrono({ _id: 'r1', linkEntities: undefined, linkFacts: undefined }));
+      Object.assign(state.drawerEditChrono, { linkEntities: 'e3', linkFacts: ['f2'] });
+    }
+    state.save();
+
+    const all = kind === 'fact' ? { linkEntities: ['e1', 'e2', 'e3'] } : { linkEntities: ['e1', 'e2', 'e3'], linkFacts: ['f1', 'f2'] };
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject(all);
+    expect(state.drawerRecord()?.record).toMatchObject(all);
+    expect(state.isDirty(), 'what the drawer shows is what is stored').toBe(false);
+  });
+
+  it('a link added while the links cannot be read is not saved, and the drawer says why', () => {
+    const state = create();
+    const api = TestBed.inject(BrainApi) as any;
+    let sent = 0;
+    api.updateFact = () => { sent++; return of({}); };
+    api.withLinks = () => throwError(() => ({ error: { error: 'down' } }));
+    state.open('fact', aMemory({ _id: 'm1', linkEntities: undefined }));
+    state.drawerEditMemory.linkEntities = 'e3';
+    state.save();
+    expect(sent).toBe(0);
+    expect(state.drawerFailure()).toBeTruthy();
+    expect(state.drawerSaving()).toBe(false);
+    expect(state.drawerEditMemory.linkEntities, 'the edit is kept').toBe('e3');
+  });
+
+  it('a saved record keeps its links though the answer to a save carries none, so opening it again shows them', () => {
+    const state = create();
+    const store = TestBed.inject(BrainStore);
+    const api = TestBed.inject(BrainApi) as any;
+    api.updateChrono = (_s: string, id: string, { linkFacts: _f, linkEntities: _e, ...body }: any) => of({ _id: id, ...body });
+    api.updateFact = (_s: string, id: string, { linkEntities: _e, ...body }: any) => of({ _id: id, ...body });
+
+    store.chrono.set([aChrono({ _id: 'c1', title: 'before', linkFacts: ['f1', 'f2'], linkEntities: ['e1'] })]);
+    state.open('chrono', store.chrono()[0]!);
+    Object.assign(state.drawerEditChrono, { title: 'after', linkFacts: ['f1'], linkEntities: 'e1, e2' });
+    state.save();
+    expect(store.chrono()[0]).toMatchObject({ title: 'after', linkFacts: ['f1'], linkEntities: ['e1', 'e2'] });
+    expect(state.lastSaved()?.record).toMatchObject({ linkFacts: ['f1'], linkEntities: ['e1', 'e2'] });
+    state.open('chrono', store.chrono()[0]!);
+    expect(state.drawerEditChrono).toMatchObject({ linkFacts: ['f1'], linkEntities: 'e1, e2' });
+
+    store.facts.set([aMemory({ _id: 'm1', fact: 'before', linkEntities: ['e1'] })]);
+    state.open('fact', store.facts()[0]!);
+    state.drawerEditMemory.fact = 'after';
+    state.save();
+    expect(store.facts()[0]).toMatchObject({ fact: 'after', linkEntities: ['e1'] });
   });
 
   it('announces nothing when the save fails', () => {

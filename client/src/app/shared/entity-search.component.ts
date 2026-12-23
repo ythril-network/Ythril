@@ -38,8 +38,8 @@ import {
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Subject, Subscription, of } from 'rxjs';
-import { debounceTime, switchMap, catchError, map } from 'rxjs/operators';
+import { EMPTY, Subject, Subscription, of, timer } from 'rxjs';
+import { switchMap, catchError, map } from 'rxjs/operators';
 import { Entity } from '../core/api.types';
 import { BrainApi } from '../core/brain-api.service';
 import { recordOf, interactiveRecallBody } from '../pages/brain/recall-hits';
@@ -309,14 +309,9 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
 
     this.subs.add(
       this.input$.pipe(
-        // No `distinctUntilChanged`: the same words can have another answer, after a mode switch or a pick (Q-1066).
-        debounceTime(this.debounceMs),
-        switchMap(q => {
-          if (!q.trim() || !this.spaceId) {
-            this.loading.set(false);
-            return of(null);
-          }
-          this.loading.set(true);
+        // The pause stands inside the switchMap, so a new ask drops the search under way at once and not after the pause (Q-1066).
+        // No `distinctUntilChanged`: the same words can have another answer, after a mode switch or a pick.
+        switchMap(q => !this.asks(q) ? EMPTY : timer(this.debounceMs).pipe(switchMap(() => {
           if (this.searchMode() === 'semantic') {
             return this.brainApi.recallBrain(this.spaceId, interactiveRecallBody(q, 'entity', 10)).pipe(
               map(res => ({
@@ -343,24 +338,35 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
             );
           }
           return this.brainApi.searchEntitiesByName(this.spaceId, q).pipe(catchError(() => of(null)));
-        }),
+        }))),
       ).subscribe(res => {
-        // The box can be emptied (a pick, the clear button) while its search is under way: that answer is no longer asked for.
-        const wanted = this.query().trim() ? res : null;
-        this.results.set(wanted?.entities ?? []);
-        this.answered.set(wanted !== null);
+        this.results.set(res?.entities ?? []);
+        this.answered.set(res !== null);
         this.active.set(-1);
         this.loading.set(false);
       }),
     );
   }
 
+  /** Whether these words are a search at all: something is typed and a space is there to search. */
+  private asks(words: string): boolean {
+    return !!words.trim() && !!this.spaceId;
+  }
+
+  /** Take back what the list shows and drop the search under way, then search for `words`; with none, nothing is searched. */
+  private ask(words: string): void {
+    this.results.set([]);
+    this.answered.set(false);
+    this.active.set(-1);
+    this.loading.set(this.asks(words));
+    this.input$.next(words);
+  }
+
   ngOnChanges(changes: SimpleChanges): void {
-    // If spaceId changes (user switches space), clear stale results
+    // The space changed: its rows and its search are of the space that was left.
     if (changes['spaceId'] && !changes['spaceId'].firstChange) {
-      this.results.set([]);
-      this.answered.set(false);
       this.query.set('');
+      this.ask('');
     }
   }
 
@@ -380,23 +386,16 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
     // A pick closes the list and leaves the focus in the box: no focus event comes, so typing opens the list again.
     this.open();
     this.query.set(v);
-    this.answered.set(false);
-    this.input$.next(v);
-    this.queryChange.emit(v);
+    this.ask(v);
     // In semantic mode we always search regardless; in name mode the parent
     // may use queryChange to filter without needing a separate API call
     // (listEntities already does server-side name filtering).
-    if (!v.trim()) {
-      this.results.set([]);
-      this.loading.set(false);
-    }
+    this.queryChange.emit(v);
   }
 
   setMode(m: 'name' | 'semantic'): void {
     this.searchMode.set(m);
-    // Re-fire current query in new mode
-    const q = this.query();
-    if (q.trim()) this.input$.next(q);
+    this.ask(this.query());
   }
 
   moveActive(step: 1 | -1, e: Event): void {
@@ -418,9 +417,7 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
 
   pick(ent: Entity): void {
     this.selected.emit(ent);
-    this.results.set([]);
-    this.answered.set(false);
-    this.active.set(-1);
+    this.ask('');
     this.focused.set(false);
     if (this.mode === 'picker') {
       // Keep display value controlled by parent — clear internal query
@@ -432,8 +429,7 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
 
   clear(): void {
     this.query.set('');
-    this.results.set([]);
-    this.answered.set(false);
+    this.ask('');
     this.cleared.emit();
     this.queryChange.emit('');
   }

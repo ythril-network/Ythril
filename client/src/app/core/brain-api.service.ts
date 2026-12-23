@@ -180,7 +180,7 @@ const ENTITY_ID_BATCH = 100;
 
 /** Characters of a typed name the name search sends: escaping at most doubles them, and the server refuses a pattern over 500. */
 const NAME_SEARCH_MAX_CHARS = 200;
-/** Names asked for in each of the name search's two calls: a list to pick from, and more letters narrow it. */
+/** Names asked for in each of the name search's calls: a list to pick from, and more letters narrow it. */
 const NAME_SEARCH_LIMIT = 20;
 
 /** The filter's schema version arguments a record list may carry (a type's history landing, Q-744): `older` or `sameAs:<fp>`. */
@@ -503,11 +503,12 @@ export class BrainApi {
   // ── Brain — lookups & graph traverse ──────────────────────────────────────
 
   /**
-   * Entities whose name holds these words, in any case: the names that START with them first, then the others, each group by name.
+   * Entities whose name holds these words, in any case: the names that ARE the words first, then those that start with them, then
+   * the others, each group by name.
    *
-   * Two `filter` calls, because one sorted list cut at its limit would let many names that only hold the words push out the one
-   * that starts with them (`Q-1066`). The words are matched as they are typed: every sign with a meaning in a pattern is escaped.
-   * Only the first {@link NAME_SEARCH_MAX_CHARS} characters are sent, so the escaped pattern stays under the server's length cap.
+   * One `filter` call per group, because one sorted list cut at its limit would let many names that only hold the words push out
+   * the one that starts with them, and many that start with them push out the one typed whole (`Q-1066`). The words are matched as
+   * they are typed: every sign with a meaning in a pattern is escaped. Only the first {@link NAME_SEARCH_MAX_CHARS} characters are sent, so the escaped pattern stays under the server's length cap.
    *
    * The `{ entities }` shape is kept for callers rather than leaked outward as `{ results }`: the component
    * asking this question wants entities, and making every caller learn the generic envelope buys nothing.
@@ -520,9 +521,9 @@ export class BrainApi {
       space: spaceId, collection: 'entities', filter: { name: { $regex: pattern, $options: 'i' } },
       sort: 'name', dir: 'asc', limit: NAME_SEARCH_LIMIT,
     });
-    return forkJoin([matching(`^${literal}`), matching(literal)]).pipe(map(([starting, holding]) => {
+    return forkJoin([matching(`^${literal}$`), matching(`^${literal}`), matching(literal)]).pipe(map(groups => {
       const byId = new Map<string, Entity>();
-      for (const e of [...(starting.results ?? []), ...(holding.results ?? [])]) if (!byId.has(e._id)) byId.set(e._id, e);
+      for (const e of groups.flatMap(g => g.results ?? [])) if (!byId.has(e._id)) byId.set(e._id, e);
       return { entities: [...byId.values()] };
     }));
   }
@@ -564,11 +565,19 @@ export class BrainApi {
   }
 
   getMemory(spaceId: string, id: string): Observable<Fact> {
-    return this.filterOne<Fact>(spaceId, 'facts', id);
+    return this.oneWithLinks<Fact>(spaceId, 'facts', 'fact', id);
   }
 
   getChrono(spaceId: string, id: string): Observable<ChronoEntry> {
-    return this.filterOne<ChronoEntry>(spaceId, 'chrono', id);
+    return this.oneWithLinks<ChronoEntry>(spaceId, 'chrono', 'chrono', id);
+  }
+
+  /** One record with its links, as the lists carry them: a reader that got none could not tell "linked to nothing" from "not read" (Q-1065). */
+  private oneWithLinks<T extends { _id: string }>(spaceId: string, collection: QueryCollection, kind: LinkFromKind, id: string): Observable<T> {
+    return this.filterOne<T>(spaceId, collection, id).pipe(
+      switchMap(record => this.withLinks(spaceId, kind, [record])),
+      map(rows => rows[0]!),
+    );
   }
 
   /**

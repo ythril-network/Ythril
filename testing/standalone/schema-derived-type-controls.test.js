@@ -131,12 +131,12 @@ describe('a brain type control offers server-accepted values, not a hardcoded li
   });
 
   it('the chrono select list is schema-derived on at least three surfaces', () => {
-    // create form, the list's type filter, drawer. If a refactor drops one, the count catches it.
+    // create form, the list's type filter, drawer: only the option lists count, so a refactor that drops one is caught.
     const files = ['chrono-tab.component.ts', 'record-drawer.component.ts'];
     let bound = 0;
     for (const f of files) {
       const src = stripComments(readFileSync(`${BRAIN_DIR}/${f}`, 'utf8'));
-      bound += [...src.matchAll(/store\.chrono(AllowedTypes|TypeOptions)\(\)/g)].length;
+      bound += selectOptionSources(src).filter(expr => /^store\.chrono(AllowedTypes|TypeOptions)\(\)$/.test(expr)).length;
       assert.ok(!/@for\s*\(\s*\w+\s+of\s+store\.chronoKinds\s*;/.test(src),
         `${f} binds the built-in fallback \`store.chronoKinds\` in a template — a space that declares ` +
         '`typeSchemas.chrono` does not allow those values');
