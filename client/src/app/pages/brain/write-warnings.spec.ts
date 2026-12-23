@@ -12,9 +12,8 @@
  *   - is replaced by the next save's warnings and gone when a save carries none,
  *   - can be dismissed with `[data-testid="write-warnings-dismiss"]`.
  *
- * The editors are a table (`testing/brain-editors-harness.ts`): the four tabs, each through its create form AND its inline
- * edit, and the record drawer for all four kinds. The table is checked against the source so a fifth editor is a red test,
- * not an untested screen. Red on the unchanged base because nothing renders the notice and `RecordDrawerState` has no
+ * The editors are a table (`testing/brain-editors-harness.ts`): the create form of each record tab, and the record drawer for
+ * every kind it edits. The table is checked against the source so a new editor is a red test, not an untested screen. Red on the unchanged base because nothing renders the notice and `RecordDrawerState` has no
  * `drawerWarnings`.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -46,87 +45,72 @@ describe('the editor table covers every record editor the source has', () => {
   });
 });
 
-type Via = 'create' | 'edit';
-const VIAS: Via[] = ['create', 'edit'];
-
-/** One write through `via`, answered with `warnings` (absent when undefined). Ends with change detection run. */
-function write(m: MountedTab, ed: TabEditor, via: Via, warnings?: WireRow[]): void {
-  const extra = warnings === undefined ? {} : { warnings };
-  const call = via === 'create' ? ed.createApi : ed.updateApi;
-  const before = m.api[call].mock.calls.length;
-  if (via === 'create') {
-    m.answerCreate(extra);
-    ed.openCreate(m.c);
-    ed.submitCreate(m.c);
-  } else {
-    const rec = ed.record();
-    m.c.store[ed.storeList].set([rec]);
-    m.answerUpdate(rec, extra);
-    ed.openEdit(m.c, rec);
-    ed.submitEdit(m.c, rec._id);
-  }
+/** One create, answered with `warnings` (absent when undefined). Ends with change detection run. */
+function write(m: MountedTab, ed: TabEditor, warnings?: WireRow[]): void {
+  const before = m.api[ed.createApi].mock.calls.length;
+  m.answerCreate(warnings === undefined ? {} : { warnings });
+  ed.openCreate(m.c);
+  ed.submitCreate(m.c);
   // The driver must have reached the API, or "no notice" would prove nothing about the editor.
-  expect(m.api[call].mock.calls.length, `${call} was not called: the spec's driver did not submit`).toBe(before + 1);
+  expect(m.api[ed.createApi].mock.calls.length, `${ed.createApi} was not called: the spec's driver did not submit`).toBe(before + 1);
   m.fixture.detectChanges();
 }
 
-describe.each(TAB_EDITORS.map(ed => [ed.kind, ed] as const))('the %s tab keeps the warnings of a successful write', (_kind, ed) => {
-  describe.each(VIAS)('through its %s path', (via) => {
-    let m: MountedTab;
-    beforeEach(() => { m = mountTab(ed); });
-    afterEach(() => { vi.useRealTimers(); });
+describe.each(TAB_EDITORS.map(ed => [ed.kind, ed] as const))('the %s tab keeps the warnings of a successful create', (_kind, ed) => {
+  let m: MountedTab;
+  beforeEach(() => { m = mountTab(ed); });
+  afterEach(() => { vi.useRealTimers(); });
 
-    it('shows a role=status notice that lists the warning field, and raises no toast', () => {
-      write(m, ed, via, FIRST);
-      const notice = writeWarningsNotice(m.host);
-      expect(notice, 'no [data-testid="write-warnings"] after a write that carried warnings').not.toBeNull();
-      expect(notice!.getAttribute('role')).toBe('status');
-      expect(text(notice)).toContain('colour');
-      expect(m.toast.toasts(), 'a warning about a record that stays wrong must not be a toast').toEqual([]);
-    });
+  it('shows a role=status notice that lists the warning field, and raises no toast', () => {
+    write(m, ed, FIRST);
+    const notice = writeWarningsNotice(m.host);
+    expect(notice, 'no [data-testid="write-warnings"] after a write that carried warnings').not.toBeNull();
+    expect(notice!.getAttribute('role')).toBe('status');
+    expect(text(notice)).toContain('colour');
+    expect(m.toast.toasts(), 'a warning about a record that stays wrong must not be a toast').toEqual([]);
+  });
 
-    it('is still there after further change detection and a minute of timers', () => {
-      vi.useFakeTimers();
-      write(m, ed, via, FIRST);
-      m.fixture.detectChanges();
-      m.fixture.detectChanges();
-      vi.advanceTimersByTime(60_000);
-      m.fixture.detectChanges();
-      expect(writeWarningsNotice(m.host), 'the notice went away without being dismissed').not.toBeNull();
-      expect(text(writeWarningsNotice(m.host))).toContain('colour');
-    });
+  it('is still there after further change detection and a minute of timers', () => {
+    vi.useFakeTimers();
+    write(m, ed, FIRST);
+    m.fixture.detectChanges();
+    m.fixture.detectChanges();
+    vi.advanceTimersByTime(60_000);
+    m.fixture.detectChanges();
+    expect(writeWarningsNotice(m.host), 'the notice went away without being dismissed').not.toBeNull();
+    expect(text(writeWarningsNotice(m.host))).toContain('colour');
+  });
 
-    it('is replaced by the next save\'s warnings', () => {
-      write(m, ed, via, FIRST);
-      write(m, ed, via, SECOND);
-      const t = text(writeWarningsNotice(m.host));
-      expect(t).toContain('shade');
-      expect(t).toContain('finish');
-      expect(t, 'the previous save\'s warning is still listed').not.toContain('colour');
-    });
+  it('is replaced by the next save\'s warnings', () => {
+    write(m, ed, FIRST);
+    write(m, ed, SECOND);
+    const t = text(writeWarningsNotice(m.host));
+    expect(t).toContain('shade');
+    expect(t).toContain('finish');
+    expect(t, 'the previous save\'s warning is still listed').not.toContain('colour');
+  });
 
-    it('is gone when a later save carries no warnings', () => {
-      write(m, ed, via, FIRST);
-      expect(writeWarningsNotice(m.host), 'precondition: the first save\'s warnings are shown').not.toBeNull();
-      write(m, ed, via, undefined);
-      expect(writeWarningsNotice(m.host), 'a stale warning outlived the clean save that fixed it').toBeNull();
-      write(m, ed, via, FIRST);
-      expect(writeWarningsNotice(m.host), 'precondition: the warnings are shown again').not.toBeNull();
-      write(m, ed, via, []);
-      expect(writeWarningsNotice(m.host), 'an empty warnings list must not render an empty notice').toBeNull();
-    });
+  it('is gone when a later save carries no warnings', () => {
+    write(m, ed, FIRST);
+    expect(writeWarningsNotice(m.host), 'precondition: the first save\'s warnings are shown').not.toBeNull();
+    write(m, ed, undefined);
+    expect(writeWarningsNotice(m.host), 'a stale warning outlived the clean save that fixed it').toBeNull();
+    write(m, ed, FIRST);
+    expect(writeWarningsNotice(m.host), 'precondition: the warnings are shown again').not.toBeNull();
+    write(m, ed, []);
+    expect(writeWarningsNotice(m.host), 'an empty warnings list must not render an empty notice').toBeNull();
+  });
 
-    it('can be dismissed, stays dismissed, and a later save\'s warnings show it again', () => {
-      write(m, ed, via, FIRST);
-      const close = m.host.querySelector<HTMLElement>(WARNINGS_DISMISS_SELECTOR);
-      expect(close, 'no [data-testid="write-warnings-dismiss"] to close the notice with').not.toBeNull();
-      close!.click();
-      m.fixture.detectChanges();
-      m.fixture.detectChanges();
-      expect(writeWarningsNotice(m.host)).toBeNull();
-      write(m, ed, via, SECOND);
-      expect(text(writeWarningsNotice(m.host))).toContain('shade');
-    });
+  it('can be dismissed, stays dismissed, and a later save\'s warnings show it again', () => {
+    write(m, ed, FIRST);
+    const close = m.host.querySelector<HTMLElement>(WARNINGS_DISMISS_SELECTOR);
+    expect(close, 'no [data-testid="write-warnings-dismiss"] to close the notice with').not.toBeNull();
+    close!.click();
+    m.fixture.detectChanges();
+    m.fixture.detectChanges();
+    expect(writeWarningsNotice(m.host)).toBeNull();
+    write(m, ed, SECOND);
+    expect(text(writeWarningsNotice(m.host))).toContain('shade');
   });
 });
 

@@ -1,8 +1,8 @@
 /**
- * EntitiesTabComponent — entity create/edit/delete/load behaviour, relocated from
+ * EntitiesTabComponent — entity create/delete/load behaviour, relocated from
  * brain.component.records.spec.ts (A17.9b-6b) when the tab became its own component (A17.9b-6e), plus
- * the self-loading + `mutated` wiring the split introduced. Entity delta from facts: create AND
- * inline-edit strip empty optional properties via the entity schema.
+ * the self-loading + `mutated` wiring the split introduced. Entity delta from facts: create
+ * strips empty optional properties via the entity schema. Editing is the record drawer's.
  */
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
@@ -44,7 +44,6 @@ const api = {
   ) => of({ entities: [] as Entity[] })),
   getEntitiesByIds: vi.fn(() => of({ entities: [] })),
   createEntity: vi.fn(() => of({ _id: 'new' } as Entity)),
-  updateEntity: vi.fn((_s: string, id: string) => of({ _id: id, name: 'UPDATED' } as Entity)),
   deleteEntity: vi.fn((_s: string, _id: string, _cascadeToken?: string) => of({})),
   cascadePreview: vi.fn((_s: string, id: string) => of(
     { entityId: id, removes: [{ type: 'edge', _id: 'x1', end: 'from' }], token: 'tok-1' } as CascadePreview)),
@@ -143,18 +142,6 @@ describe('EntitiesTabComponent', () => {
     c.entityForm = { name: '  ', type: '', tags: [], description: '', properties: {} };
     c.createEntity();
     expect(api.createEntity).not.toHaveBeenCalled();
-  });
-
-  it('saveEditEntity strips props, clears editingId, and patches the store list', () => {
-    const c = make().componentInstance;
-    c.store.spaceMeta.set({ typeSchemas: { entity: { Person: { propertySchemas: { note: { required: false } } } } } } as unknown as SpaceMetaResponse);
-    c.store.entities.set([{ _id: 'e1', name: 'old' } as Entity]);
-    c.recordList.editingId.set('e1');
-    c.editEntity = { name: ' Ann ', type: 'Person', tags: [], description: '', properties: { note: '' } };
-    c.saveEditEntity('e1');
-    expect(api.updateEntity).toHaveBeenCalledWith('work', 'e1', { name: 'Ann', type: 'Person', tags: [], description: '' });
-    expect(c.recordList.editingId()).toBe('');
-    expect(c.store.entities()[0].name).toBe('UPDATED');
   });
 
   /*

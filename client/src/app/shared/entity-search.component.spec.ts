@@ -6,8 +6,8 @@
  * semantic-only (the entities tab) — the pill hides AND the mode locks to semantic.
  */
 import { TestBed } from '@angular/core/testing';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { of } from 'rxjs';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { of, throwError } from 'rxjs';
 import { getTranslocoModule } from '../testing/transloco-testing';
 import { BrainApi } from '../core/brain-api.service';
 import { EntitySearchComponent } from './entity-search.component';
@@ -131,5 +131,67 @@ describe('EntitySearchComponent — the results are options a keyboard reaches',
     const { picked, key } = open();
     key('Enter', 'keyup');
     expect(picked).toEqual(['e1']);
+  });
+});
+
+// Q-1066: the box compared only the words with the last ones asked for, so a search that had to run again did not run.
+describe('EntitySearchComponent — what is typed is searched whenever the answer can differ', () => {
+  const ada = { _id: 'e1', spaceId: 'work', name: 'Ada', type: '', tags: [], properties: {}, createdAt: '', updatedAt: '', seq: 0 };
+
+  function typing(defaultMode: 'name' | 'semantic') {
+    vi.useFakeTimers();
+    const f = make({ mode: 'picker', defaultMode });
+    const api = TestBed.inject(BrainApi) as unknown as { recallBrain: ReturnType<typeof vi.fn>; searchEntitiesByName: ReturnType<typeof vi.fn> };
+    const c = f.componentInstance;
+    c.focused.set(true);
+    return {
+      c, api,
+      type: (words: string) => { c.onInput(words); vi.advanceTimersByTime(1000); f.detectChanges(); },
+      dropdown: () => { f.detectChanges(); return (f.nativeElement as HTMLElement).querySelector('.dropdown'); },
+    };
+  }
+  afterEach(() => vi.useRealTimers());
+
+  it('switching from Semantic to A-Z searches the names for the words already typed', () => {
+    const { c, api, type } = typing('semantic');
+    type('Ad');
+    expect(api.recallBrain).toHaveBeenCalledTimes(1);
+    c.setMode('name');
+    vi.advanceTimersByTime(1000);
+    expect(api.searchEntitiesByName.mock.calls).toEqual([['work', 'Ad']]);
+  });
+
+  it('the same words typed again after a pick list their matches again', () => {
+    const { c, api, type } = typing('name');
+    api.searchEntitiesByName.mockReturnValue(of({ entities: [ada] }));
+    type('Ad');
+    c.pick(ada);
+    expect(c.results()).toEqual([]);
+    type('Ad');
+    expect(c.results().map(e => e.name)).toEqual(['Ada']);
+  });
+
+  it('letters typed in one go are one search', () => {
+    const { c, api } = typing('name');
+    for (const words of ['A', 'Ad', 'Ada']) c.onInput(words);
+    vi.advanceTimersByTime(1000);
+    expect(api.searchEntitiesByName.mock.calls).toEqual([['work', 'Ada']]);
+  });
+
+  it('an answer without a match says so', () => {
+    const { type, dropdown } = typing('name');
+    type('Zz');
+    expect(dropdown()?.querySelector('.dropdown-empty')?.textContent?.trim()).toBeTruthy();
+  });
+
+  it('a failed search does not claim there is no match, and an emptied box shows no list', () => {
+    const { api, type, dropdown } = typing('name');
+    api.searchEntitiesByName.mockReturnValue(throwError(() => new Error('down')));
+    type('Ad');
+    expect(dropdown()).toBeNull();
+    api.searchEntitiesByName.mockReturnValue(of({ entities: [] }));
+    type('Zz');
+    type('');
+    expect(dropdown()).toBeNull();
   });
 });

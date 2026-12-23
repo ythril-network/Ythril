@@ -5,7 +5,7 @@
  *
  * A save the server refuses with a coded body (`{ error, code: 'write_race_lost', id }`) is worded from the client's dictionary under
  * `networks.refusal.<code>` with the record's id filled in, never in the server's English. The drawer holds the failure as data
- * (`drawerFailure`) and the component words it through `refusalViewOf`, the module `failEdit` words a refusal through too; the plain-English
+ * (`drawerFailure`) and the component words it through `refusalViewOf`, as the create forms do; the plain-English
  * string state `drawerError` that sat beside it had no reader and said the server's sentence, so it is gone and nothing in the drawer can word a refusal on its own.
  *
  * ## What is driven
@@ -24,6 +24,7 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { of } from 'rxjs';
 import { getTranslocoModule } from '../../testing/transloco-testing';
+import { dictionary, LOCALES } from '../../testing/i18n-dictionary';
 import { BrainApi } from '../../core/brain-api.service';
 import { BrainStore } from './brain-store.service';
 import { EntityRefPicker } from './entity-ref-picker.service';
@@ -63,6 +64,15 @@ describe('RecordDrawerComponent: a refused save', () => {
     expect(alert, 'the refused save shows no alert').toBeTruthy();
     expect(alert!.textContent).toContain('RACE-LOST-SENTENCE for m1');
     expect(alert!.textContent).not.toContain('nothing was written. Retry it');
+  });
+
+  // The refusals a save of a record can meet by code (bundle-81 decision 27, bundle-378): a missing sentence falls back to the server's English.
+  it.each(['record_version_at_ceiling', 'write_race_lost'])('the shipped words hold a sentence for %s with its {{id}}, in every language', (code) => {
+    for (const locale of LOCALES) {
+      const text = dictionary(locale)[`networks.refusal.${code}`];
+      expect(text, `${locale}.json has no networks.refusal.${code}`).toBeTruthy();
+      expect(text).toContain('{{id}}');
+    }
   });
 
   it('holds the failure as data and offers no English string beside it', () => {

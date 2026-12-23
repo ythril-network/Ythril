@@ -19,8 +19,8 @@
  * ## It cannot pass vacuously
  *
  * The sources come from `git ls-files` (floor included). The reader is run on a planted source whose every row of the truth table has a hand-written
- * outcome, and on a copy of a real member of `MediaProcessingStateService` taken from the repository and left unread: the reader must flag the copy and
- * nothing else of that file.
+ * outcome, and on copies of two real members taken from the repository and left unread, one of `MediaProcessingStateService` and one method of the facts
+ * tab that opens an editor: the reader must flag the copy and nothing else of that file.
  *
  * Run: node --test testing/standalone/a-client-member-is-read-by-a-template-or-source.test.js
  */
@@ -35,7 +35,8 @@ const ALLOW = JSON.parse(readFileSync(new URL('./a-client-member-is-read-by-a-te
 const ENTRIES = ALLOW.entries;
 const FILE_FLOOR = 150;
 const SERVICE = 'client/src/app/pages/settings/media-processing/media-processing-state.service.ts';
-const PLANT = 'client/src/app/zz-planted-members.ts';
+const FACTS_TAB = 'client/src/app/pages/brain/facts-tab.component.ts';
+const PLANT ='client/src/app/zz-planted-members.ts';
 
 const label = (m) => `${m.cls}.${m.member}`;
 const planted = (source) => unreadClientMembers({ overrides: { [PLANT]: source } }).filter(m => m.file === PLANT).map(label);
@@ -95,6 +96,16 @@ describe('a copy of a real member, left unread, is flagged', () => {
     const plantedText = text.replace(line, `${line}\n${copy}`);
     const hits = unreadClientMembers({ overrides: { [SERVICE]: plantedText } }).filter(m => m.file === SERVICE).map(label);
     assert.deepEqual(hits, [`MediaProcessingStateService.${name}OnlyItsSpecReads`]);
+  });
+
+  // The four record tabs kept an inline editor for months after its button was gone, and specs went on testing it (Q-1065).
+  it('flags a method that opens an editor and is called by no template and no other component', () => {
+    const text = readFileSync(join(REPO_ROOT, FACTS_TAB), 'utf8');
+    const opener = text.match(/^ {2}openMemoryForm\(\): void \{\r?\n[\s\S]*?^ {2}\}\r?\n/m)?.[0];
+    assert.ok(opener, 'the facts tab has no openMemoryForm to copy: the plant needs another real opener');
+    const plantedText = text.replace(opener, () => opener + opener.replace('openMemoryForm', 'openMemoryFormFromNowhere'));
+    const hits = unreadClientMembers({ overrides: { [FACTS_TAB]: plantedText } }).filter(m => m.file === FACTS_TAB).map(label);
+    assert.deepEqual(hits, ['FactsTabComponent.openMemoryFormFromNowhere']);
   });
 });
 

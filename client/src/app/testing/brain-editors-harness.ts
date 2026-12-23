@@ -4,7 +4,7 @@
  * ## Why this exists
  *
  * There are five places a record is written from the Brain page: the entities, facts, edges and chrono tabs (each with a create
- * form and an inline edit row) and the record drawer (one component, four kinds). A rule about what an editor does with the
+ * form) and the record drawer (one component that edits every kind). A rule about what an editor does with the
  * server's answer (a warning on success, a refusal, a property marked invalid) has to hold in all five, and the existing specs
  * each carry their own copy of the mount code, so a rule asserted in one is silently absent from the next. The per-kind
  * differences (which API method, which form model, which minimal record) are exactly the table below; nothing else differs.
@@ -73,7 +73,7 @@ export function httpFailure(status: number, body: unknown): { status: number; er
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Anything = any;
 
-/** One tab editor: how to mount it and how to drive its create form and its inline edit with the least valid input. */
+/** One tab editor: how to mount it and how to drive its create form with the least valid input. */
 export interface TabEditor {
   /** The tracked source file this row covers (relative to client/). */
   file: string;
@@ -82,21 +82,16 @@ export interface TabEditor {
   listApi: string;
   listKey: string;
   createApi: string;
-  updateApi: string;
   /**
-   * The BrainStore signal the rows live in, and the tab's two form models.
+   * The BrainStore signal the rows live in, and the tab's form model.
    * NOT ALL BRAIN COLLECTIONS — these are the kinds with a record editor and a store list; links have neither.
    */
   storeList: 'entities' | 'facts' | 'edges' | 'chrono';
   createForm: string;
-  editForm: string;
   record(over?: Anything): Anything;
   /** Open the create form and fill the least valid input; `properties` (when given) is what the properties editor starts with. */
   openCreate(c: Anything, properties?: Record<string, string | number | boolean>): void;
   submitCreate(c: Anything): void;
-  /** Open the inline edit row for `record` (already in the store) and submit it. */
-  openEdit(c: Anything, record: Anything, properties?: Record<string, string | number | boolean>): void;
-  submitEdit(c: Anything, id: string): void;
 }
 
 const withProps = (model: Anything, properties?: Record<string, string | number | boolean>): void => {
@@ -106,8 +101,8 @@ const withProps = (model: Anything, properties?: Record<string, string | number 
 export const TAB_EDITORS: TabEditor[] = [
   {
     file: 'src/app/pages/brain/entities-tab.component.ts', kind: 'entity', component: EntitiesTabComponent,
-    listApi: 'listEntities', listKey: 'entities', createApi: 'createEntity', updateApi: 'updateEntity',
-    storeList: 'entities', createForm: 'entityForm', editForm: 'editEntity',
+    listApi: 'listEntities', listKey: 'entities', createApi: 'createEntity',
+    storeList: 'entities', createForm: 'entityForm',
     record: over => anEntity({ _id: 'r1', name: 'Ann', type: 'Person', ...over }),
     openCreate(c, properties) {
       c.openEntityForm();
@@ -115,13 +110,11 @@ export const TAB_EDITORS: TabEditor[] = [
       withProps(c.entityForm, properties);
     },
     submitCreate: c => c.createEntity(),
-    openEdit(c, record, properties) { c.startEditEntity(record); withProps(c.editEntity, properties); },
-    submitEdit: (c, id) => c.saveEditEntity(id),
   },
   {
     file: 'src/app/pages/brain/facts-tab.component.ts', kind: 'fact', component: FactsTabComponent,
-    listApi: 'listFacts', listKey: 'facts', createApi: 'createMemory', updateApi: 'updateFact',
-    storeList: 'facts', createForm: 'memoryForm', editForm: 'editMemory',
+    listApi: 'listFacts', listKey: 'facts', createApi: 'createMemory',
+    storeList: 'facts', createForm: 'memoryForm',
     record: over => aMemory({ _id: 'r1', fact: 'a fact', ...over }),
     openCreate(c, properties) {
       c.openMemoryForm();
@@ -129,13 +122,11 @@ export const TAB_EDITORS: TabEditor[] = [
       withProps(c.memoryForm, properties);
     },
     submitCreate: c => c.createMemory(),
-    openEdit(c, record, properties) { c.startEditMemory(record); withProps(c.editMemory, properties); },
-    submitEdit: (c, id) => c.saveEditMemory(id),
   },
   {
     file: 'src/app/pages/brain/edges-tab.component.ts', kind: 'edge', component: EdgesTabComponent,
-    listApi: 'listEdges', listKey: 'edges', createApi: 'createEdge', updateApi: 'updateEdge',
-    storeList: 'edges', createForm: 'edgeForm', editForm: 'editEdge',
+    listApi: 'listEdges', listKey: 'edges', createApi: 'createEdge',
+    storeList: 'edges', createForm: 'edgeForm',
     record: over => anEdge({ _id: 'r1', from: 'a', to: 'b', label: 'knows', ...over }),
     openCreate(c, properties) {
       c.openEdgeForm();
@@ -143,13 +134,11 @@ export const TAB_EDITORS: TabEditor[] = [
       withProps(c.edgeForm, properties);
     },
     submitCreate: c => c.createEdge(),
-    openEdit(c, record, properties) { c.startEditEdge(record); withProps(c.editEdge, properties); },
-    submitEdit: (c, id) => c.saveEditEdge(id),
   },
   {
     file: 'src/app/pages/brain/chrono-tab.component.ts', kind: 'chrono', component: ChronoTabComponent,
-    listApi: 'listChrono', listKey: 'chrono', createApi: 'createChrono', updateApi: 'updateChrono',
-    storeList: 'chrono', createForm: 'chronoForm', editForm: 'editChrono',
+    listApi: 'listChrono', listKey: 'chrono', createApi: 'createChrono',
+    storeList: 'chrono', createForm: 'chronoForm',
     record: over => aChrono({ _id: 'r1', title: 'T', type: 'event', ...over }),
     openCreate(c, properties) {
       c.openChronoForm();
@@ -157,8 +146,6 @@ export const TAB_EDITORS: TabEditor[] = [
       withProps(c.chronoForm, properties);
     },
     submitCreate: c => c.createChrono(),
-    openEdit(c, record, properties) { c.startEditChrono(record); withProps(c.editChrono, properties); },
-    submitEdit: (c, id) => c.saveEditChrono(id),
   },
 ];
 
@@ -206,14 +193,14 @@ export function uncoveredEditors(): string[] {
 }
 
 /** The API the editors call: every method the editors, the pickers and the lists touch, answering sync and empty. */
-export function makeBrainApi(editor: { listApi?: string; listKey?: string; createApi?: string; updateApi: string }): Record<string, ReturnType<typeof vi.fn>> {
+export function makeBrainApi(editor: { listApi?: string; listKey?: string; createApi?: string; updateApi?: string }): Record<string, ReturnType<typeof vi.fn>> {
   const api: Record<string, ReturnType<typeof vi.fn>> = {
     getEntitiesByIds: vi.fn(() => of({ entities: [] })),
     getRecordsByIds: vi.fn(() => of([])),
     recallBrain: vi.fn(() => of({ results: [], count: 0 })),
     deleteEntity: vi.fn(() => of({})), deleteFact: vi.fn(() => of({})), deleteEdge: vi.fn(() => of({})), deleteChrono: vi.fn(() => of({})),
-    [editor.updateApi]: vi.fn((_s: string, id: string) => of({ _id: id })),
   };
+  if (editor.updateApi) api[editor.updateApi] = vi.fn((_s: string, id: string) => of({ _id: id }));
   if (editor.listApi && editor.listKey) api[editor.listApi] = vi.fn(() => of({ [editor.listKey!]: [] }));
   if (editor.createApi) api[editor.createApi] = vi.fn(() => of({ _id: 'new' }));
   return api;
@@ -225,11 +212,9 @@ export interface MountedTab {
   host: HTMLElement;
   api: Record<string, ReturnType<typeof vi.fn>>;
   toast: ToastService;
-  /** Queue the next answer of the create / update call: a record carrying `extra`, or a failure. */
+  /** Queue the next answer of the create call: a record carrying `extra`, or a failure. */
   answerCreate(extra: Anything): void;
-  answerUpdate(record: Anything, extra: Anything): void;
   failCreate(status: number, body: unknown): void;
-  failUpdate(status: number, body: unknown): void;
 }
 
 /** Mount one tab editor over a mocked API; `translation` loads real words when a spec reads English. */
@@ -248,9 +233,7 @@ export function mountTab(editor: TabEditor, translation?: Record<string, string>
     fixture, c: fixture.componentInstance as Anything, host: fixture.nativeElement as HTMLElement, api,
     toast: TestBed.inject(ToastService),
     answerCreate: extra => next(editor.createApi, of({ _id: 'new', ...extra })),
-    answerUpdate: (record, extra) => next(editor.updateApi, of({ ...record, ...extra })),
     failCreate: (status, body) => next(editor.createApi, throwError(() => httpFailure(status, body))),
-    failUpdate: (status, body) => next(editor.updateApi, throwError(() => httpFailure(status, body))),
   };
 }
 
