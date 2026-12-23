@@ -537,6 +537,75 @@ describe('FileManagerComponent — the metadata edit model (characterization for
     expect(c.metaStore.model.description).toBe('kept');
   });
 
+  it('a save goes to the file the form was loaded from, whatever folder or space the list shows by then', () => {
+    // The pane stays open while the list moves on; a path built from the folder on screen named another file (Q-1065).
+    const sent: string[] = [];
+    const c = createWithSave((space: string, path: string) => { sent.push(`${space}:${path}`); return of({}); });
+    c.selectSpace('work');
+    c.navigate('/a');
+    c.openPreview(file('README.bin'));
+    c.navigate('/b');
+    expect(c.relPath(c.preview.file()), 'the path the pane is given').toBe('a/README.bin');
+    c.saveMeta(c.preview.file());
+    c.selectSpace('other');
+    c.saveMeta(c.preview.file());
+    expect(sent).toEqual(['work:a/README.bin', 'work:a/README.bin']);
+    expect(c.relPath(file('README.bin')), 'a row of the list is still named by the folder on screen').toBe('README.bin');
+
+    const read: string[] = [];
+    (TestBed.inject(FilesApi) as any).getFileMeta = (space: string, path: string) => { read.push(`${space}:${path}`); return of(null); };
+    c.progress.refresh();
+    expect(read, 'the refresh while files are processed').toEqual(['work:a/README.bin']);
+    c.closePreview();
+  });
+
+  it('what is typed into the details survives the refresh while files are processed, and the refresh goes on after a cancel or a save', () => {
+    const c = createWithSave((_s: string, path: string, body: any) => of({ path, ...body }));
+    const reads: Subject<any>[] = [];
+    (TestBed.inject(FilesApi) as any).getFileMeta = () => { const s = new Subject<any>(); reads.push(s); return s; };
+    const answer = (description: string): void => { for (const r of reads.splice(0)) r.next({ path: 'doc.bin', description, tags: [], linkEntities: [], linkFacts: [], linkChronos: [] }); };
+    c.openPreview(file('doc.bin'));
+    answer('first');
+
+    c.progress.refresh();
+    c.showMetaMode();
+    c.metaStore.model.description = 'typed';
+    answer('under way when the form was opened');
+    expect(c.metaStore.model.description).toBe('typed');
+    c.progress.refresh();
+    answer('a tick later');
+    expect(c.metaStore.model.description).toBe('typed');
+
+    c.cancelMeta();
+    expect(c.metaStore.model.description).toBe('first');
+    c.progress.refresh();
+    answer('written by the finished job');
+    expect(c.metaStore.model.description).toBe('written by the finished job');
+
+    c.showMetaMode();
+    c.metaStore.model.description = 'mine';
+    c.saveMeta(c.preview.file());
+    c.progress.refresh();
+    answer('mine, and more');
+    expect(c.metaStore.model.description).toBe('mine, and more');
+    c.closePreview();
+  });
+
+  it('a refresh that fails takes nothing away: the details already read stay, and can be saved', () => {
+    const sent: any[] = [];
+    const c = createWithSave((_s: string, _p: string, body: any) => { sent.push(body); return of(body); });
+    const api = TestBed.inject(FilesApi) as any;
+    api.getFileMeta = () => of({ path: 'doc.bin', description: 'first', tags: [], linkEntities: ['e1'], linkFacts: [], linkChronos: [] });
+    c.openPreview(file('doc.bin'));
+    api.getFileMeta = () => throwError(() => ({ status: 503 }));
+    c.progress.refresh();
+    expect(c.metaStore.model).toMatchObject({ description: 'first', linkEntities: 'e1' });
+    c.showMetaMode();
+    c.saveMeta(c.preview.file());
+    expect(sent).toHaveLength(1);
+    c.closePreview();
+  });
+
   it('opening the edit face re-seeds too, so a previous cancel cannot leak into it', () => {
     const c = create();
     c.metaStore.selectedMeta.set({ description: 'saved', tags: [], linkEntities: [], linkFacts: [], linkChronos: [] });

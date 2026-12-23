@@ -724,6 +724,17 @@ describe('ReviewTabComponent', () => {
       expect(c.conState.expanded()).toBeNull();
     });
 
+    it('reads both records as they are stored, so a failed links read cannot hide one', () => {
+      const asked: unknown[] = [];
+      const { c } = setup({}, true, {
+        listContradictions: () => of({ contradictions: [con()], nliConfigured: true }),
+      }, { getRecord: (_s: string, _t: string, _id: string, opts: unknown) => { asked.push(opts); return of({ _id: 'x' }); } });
+      c.sub.set('contradictions');
+      c.conState.load('work');
+      c.conState.toggleFull(c.conState.rows()[0]);
+      expect(asked).toEqual([{ links: false }, { links: false }]);
+    });
+
     it('names a record it could not load rather than showing an empty panel', () => {
       // The one case where deciding from the summary alone is exactly wrong.
       const { c } = setup({}, true, {

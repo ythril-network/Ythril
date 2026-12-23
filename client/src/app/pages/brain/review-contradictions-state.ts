@@ -182,7 +182,7 @@ export class ReviewContradictionsState {
     this.expanded.set(c.id);
     this.fullA.set(null); this.fullB.set(null); this.fullError.set(null);
     for (const [id, sink] of [[c.aId, this.fullA], [c.bId, this.fullB]] as const) {
-      this.brainApi.getRecord(c.spaceId, c.type, id).subscribe({
+      this.brainApi.getRecord(c.spaceId, c.type, id, { links: false }).subscribe({
         next: (rec) => sink.set(JSON.stringify(rec, null, 2)),
         // Named, not silent: a record that cannot be loaded is exactly the case where a reviewer must not
         // decide from the summary alone.

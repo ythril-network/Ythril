@@ -187,6 +187,15 @@ describe('BrainApi — list sort, filters and freetext reach `filter` (2b)', () 
     expectFilter('links').r.flush({ ok: true, data: { results: [], total: 0 } });
   });
 
+  it('a record read to be shown as it is stored asks for no links', () => {
+    for (const [kind, collection] of [['fact', 'facts'], ['chrono', 'chrono']] as const) {
+      let got: unknown;
+      api.getRecord('work', kind, 'r-1', { links: false }).subscribe(r => { got = r; });
+      expectFilter(collection).r.flush({ ok: true, data: { results: [{ _id: 'r-1' }], total: 1 } });
+      expect(got).toEqual({ _id: 'r-1' });
+    }
+  });
+
   it('a by-id read of a fact or a chrono entry brings its links, as the lists do', () => {
     // Without them an open record looked linked to nothing, and one link added to it replaced the ones it had (Q-1065).
     for (const [read, collection, kind] of [['getMemory', 'facts', 'fact'], ['getChrono', 'chrono', 'chrono']] as const) {

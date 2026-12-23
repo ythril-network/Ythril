@@ -54,7 +54,7 @@ export interface FileMetaModel {
   styles: [FILE_META_EDITOR_STYLES],
   template: `
     @if (model(); as m) {
-      <form class="detail-meta-form" (ngSubmit)="save.emit()"><fieldset [disabled]="isView()" style="border:0;margin:0;padding:0;min-width:0;">
+      <form class="detail-meta-form" (ngSubmit)="save.emit()"><fieldset [disabled]="isView()" style="border:0;margin:0;padding:0;min-width:0;"><fieldset [disabled]="reading()" style="border:0;margin:0;padding:0;min-width:0;">
         <div class="field">
           <label>{{ 'brain.fileMeta.table.description' | transloco }}</label>
           <textarea [(ngModel)]="m.description" name="detailDesc" rows="3"></textarea>
@@ -76,10 +76,10 @@ export interface FileMetaModel {
           <app-chrono-ref-field [target]="m" />
         </div>
         @if (error()) { <div class="alert alert-error" role="alert">{{ error() }}</div> }
-        </fieldset>
+        </fieldset></fieldset>
         <div class="detail-meta-actions">
           @if (!isView()) {
-            <button class="btn btn-sm btn-primary" type="submit" [disabled]="saving()">{{ 'common.save' | transloco }}</button>
+            <button class="btn btn-sm btn-primary" type="submit" [disabled]="saving() || reading()">{{ 'common.save' | transloco }}</button>
           }
           <button class="btn btn-sm btn-secondary" type="button" (click)="cancel.emit()">{{ 'common.cancel' | transloco }}</button>
           @if (canRetryEmbedding() && !isView()) {
@@ -99,6 +99,8 @@ export class FileMetaEditorComponent {
   readonly isView = injectIsView(() => this.spaceId());
   readonly error = input<string | null>(null);
   readonly saving = input<boolean>(false);
+  /** The file's details are being read for the first time: the answer fills the form, so nothing can be typed or saved before it. */
+  readonly reading = input<boolean>(false);
 
   /**
    * Whether a re-embed is worth offering, decided by the page.

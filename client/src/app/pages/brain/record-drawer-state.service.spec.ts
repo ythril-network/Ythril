@@ -12,7 +12,7 @@
  */
 import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach } from 'vitest';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { BrainApi } from '../../core/brain-api.service';
 import { BrainStore } from './brain-store.service';
 import { EntityRefPicker } from './entity-ref-picker.service';
@@ -212,6 +212,73 @@ describe('RecordDrawerState — lastSaved', () => {
     expect(state.drawerFailure()).toBeTruthy();
     expect(state.drawerSaving()).toBe(false);
     expect(state.drawerEditMemory.linkEntities, 'the edit is kept').toBe('e3');
+  });
+
+  it('a list put back after a save whose answer was lost is sent again, because that save may have been stored', () => {
+    const state = create();
+    const api = TestBed.inject(BrainApi) as any;
+    const sent: any[] = [];
+    let lost = true;
+    api.updateFact = api.updateChrono = (_s: string, id: string, body: any) => { sent.push(body); return lost ? throwError(() => ({ status: 502 })) : of({ _id: id, ...body }); };
+    const twice = (take: () => void, putBack: () => void): void => {
+      lost = true; take(); state.save();
+      lost = false; putBack(); state.save();
+    };
+    state.open('fact', aMemory({ _id: 'm1', linkEntities: ['e1'] }));
+    twice(() => { state.drawerEditMemory.linkEntities = ''; }, () => { state.drawerEditMemory.linkEntities = 'e1'; });
+    expect(sent.map(b => b.linkEntities)).toEqual([[], ['e1']]);
+
+    sent.length = 0;
+    state.open('chrono', aChrono({ _id: 'c1', linkEntities: ['e1'], linkFacts: ['f1'] }));
+    twice(() => { state.drawerEditChrono.linkFacts = []; }, () => { state.drawerEditChrono.linkFacts = ['f1']; });
+    expect(sent.map(b => b.linkFacts)).toEqual([[], ['f1']]);
+    state.save();
+    expect(sent[2], 'once a save is answered, an unedited list stays out again').not.toHaveProperty('linkFacts');
+  });
+
+  it.each(['fact', 'chrono'] as const)('a link the server took back from a %s, because its entity was deleted meanwhile, leaves the drawer too', (kind) => {
+    const state = create();
+    const api = TestBed.inject(BrainApi) as any;
+    const warnings = [{ field: 'linkEntities', value: 'gone', code: 'link_target_removed', params: { entityId: 'gone' }, reason: 'link_target_removed: gone' }];
+    api.updateFact = api.updateChrono = (_s: string, id: string, body: any) => of({ _id: id, ...body, warnings });
+    if (kind === 'fact') state.open('fact', aMemory({ _id: 'r1', linkEntities: ['e1'] }));
+    else state.open('chrono', aChrono({ _id: 'r1', linkEntities: ['e1'] }));
+    const form = kind === 'fact' ? state.drawerEditMemory : state.drawerEditChrono;
+    form.linkEntities = 'e1, gone';
+    state.save();
+    expect(state.drawerRecord()?.record).toMatchObject({ linkEntities: ['e1'] });
+    expect(form.linkEntities).toBe('e1');
+    expect(state.isDirty()).toBe(false);
+    expect(state.drawerWarnings(), 'the notice still says it').toHaveLength(1);
+  });
+
+  // Another record of the same kind opened before the answer came was replaced by it, and the next save wrote its text onto the first (Q-1065).
+  it.each(['answered', 'refused'] as const)('a save that is %s after the drawer moved on leaves the open record alone', (outcome) => {
+    const state = create();
+    const store = TestBed.inject(BrainStore);
+    const api = TestBed.inject(BrainApi) as any;
+    const records = {
+      fact: [aMemory({ _id: 'a', fact: 'A' }), aMemory({ _id: 'b', fact: 'B' })],
+      entity: [anEntity({ _id: 'a', name: 'A' }), anEntity({ _id: 'b', name: 'B' })],
+      edge: [anEdge({ _id: 'a', label: 'A' }), anEdge({ _id: 'b', label: 'B' })],
+      chrono: [aChrono({ _id: 'a', title: 'A' }), aChrono({ _id: 'b', title: 'B' })],
+    };
+    for (const [kind, update] of [['fact', 'updateFact'], ['entity', 'updateEntity'], ['edge', 'updateEdge'], ['chrono', 'updateChrono']] as const) {
+      for (const next of [records[kind][1], null]) {
+        const answer = new Subject<any>();
+        api[update] = () => answer;
+        if (kind === 'fact') store.facts.set(records.fact);
+        state.open(kind as 'entity', records[kind][0] as any);
+        state.save();
+        state.close();
+        if (next) state.open(kind as 'entity', next as any);
+        if (outcome === 'answered') answer.next({ ...records[kind][0], description: 'saved' });
+        else answer.error({ status: 500 });
+        expect(state.drawerRecord()?.record._id, `${kind}: what is open`).toBe(next?._id);
+        expect(state.drawerFailure(), `${kind}: whose failure`).toBeNull();
+        if (kind === 'fact' && outcome === 'answered') expect(store.facts()[0]?.description, 'the list still learns of the save').toBe('saved');
+      }
+    }
   });
 
   it('a saved record keeps its links though the answer to a save carries none, so opening it again shows them', () => {
