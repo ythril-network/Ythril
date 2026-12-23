@@ -14,7 +14,7 @@
  *   older build.
  * - End to end, the REAL `scripts/preflight.mjs` in a scratch folder with two planted red stages: with the argument both are named in one
  *   run, each with the first failure line it printed; the exit status is 1 and the verdict says it is not a push pass. Without it only the
- *   first is named and the second never starts.
+ *   first is named and the second never starts. A reader slower than the output still gets the whole verdict.
  * - The argument means nothing without `--static`, and a misspelt one is refused: exit 2, and no stage starts.
  * - The first failure line is found in what each kind of stage prints (`firstFailureLine`, over literal output), and a child's whole output is
  *   held however it exits (`createStageOutput`): a child that calls `process.exit` loses what a pipe has not taken yet, a file loses nothing.
@@ -23,7 +23,8 @@
  */
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO_ROOT } from './_sources.mjs';
@@ -137,6 +138,19 @@ describe('the real preflight (end to end, in a scratch folder)', () => {
     });
   });
 
+  it('gives a reader slower than its output the whole verdict before it exits', () => inScratch(async (dir) => {
+    plantPreflightTree(dir, { unrunTests: 1, unrunBody: "process.stdout.write('x'.repeat(3e6) + '\\n');" });
+    const child = spawn(process.execPath, [PREFLIGHT, '--static', '--keep-going'], { cwd: dir, env: testChildEnv(), stdio: ['ignore', 'pipe', 'ignore'], timeout: 90_000 });
+    const chunks = [];
+    const closed = new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve); });
+    // Nothing is read until the run has ended, or has had the time to end: one that exits with its output unwritten loses it here.
+    await Promise.race([new Promise(resolve => { child.once('exit', resolve); }), delay(10_000, undefined, { ref: false })]);
+    child.stdout.on('data', c => chunks.push(c));
+    assert.equal(await closed, 1);
+    const out = Buffer.concat(chunks).toString('utf8');
+    assert.match(out.slice(out.lastIndexOf('='.repeat(76))), /unrun-tests\n[^\n]+\n\s+first failure line: [\s\S]*Fix before pushing\./, `the verdict was lost; the last that arrived: ${out.slice(-200)}`);
+  }));
+
   it('with --static alone only the first red stage is named, and the later ones never start', async () => {
     const r = await planted(['--static']);
     assert.equal(r.status, 1, r.out.slice(-2000));
@@ -203,6 +217,15 @@ describe('the held output of a stage', () => {
     assert.ok(shown.join('') === text, 'what the child wrote was not shown whole, once');
     assert.equal(output.take(), '', 'one stage\'s output was given to the next');
     assert.deepEqual(readdirSync(dir), [], 'a held file was left behind');
+  }));
+
+  it('has no file name while a stage runs, so a run killed inside one leaves nothing behind', () => inScratch(async (dir) => {
+    const { createStageOutput } = await outputModule();
+    const output = createStageOutput({ hold: true, root: dir, show: () => {} });
+    const stdio = output.stdio();
+    assert.deepEqual(readdirSync(dir), [], 'a killed run would leave this behind');
+    for (const word of ['one', 'two']) execFileSync(process.execPath, ['-e', `console.log('${word}')`], { stdio, env: testChildEnv() });
+    assert.equal(output.take(), 'one\ntwo\n', 'the nameless file lost what the children wrote');
   }));
 
   it('shows what a stage writes itself at once, and holds it too', () => inScratch(async (dir) => {
