@@ -20,9 +20,9 @@
  *
  * ## Why behavioural, over every surface, and what is derived
  *
- * Eight places change a record's type: the four tabs' inline edit rows and the record drawer's four kinds. Each used to call
- * `brainApi.update*` itself, which is how a flow added to one is absent from the next. The behavioural scenarios run over all
- * eight; the gate at the bottom DERIVES the call sites by scanning the client sources (so a ninth, `entry-popup.component.ts`
+ * The record drawer changes a record's type, once per kind, each through its own update method. Such a save used to call
+ * `brainApi.update*` itself, which is how a flow added to one is absent from the next. The behavioural scenarios run over every
+ * kind; the gate at the bottom DERIVES the call sites by scanning the client sources (so another, `entry-popup.component.ts`
  * is not in the list because someone remembered it) and holds each to the helper.
  *
  * The confirm service is spied on the real instance when it exists, and replaced by a bare spy when it does not, so on the
@@ -38,13 +38,12 @@ import { BrainStore } from './brain-store.service';
 import { CLIENT_ROOT, trackedAppSources } from '../../testing/tracked-sources';
 import { stripComments } from '../../testing/strip-comments';
 import {
-  DRAWER_EDITORS, TAB_EDITORS, httpFailure, mountDrawer, mountTab, refusalBody, settle,
+  DRAWER_EDITORS, derivedDrawerKinds, httpFailure, mountDrawer, refusalBody, settle,
   type WireRow,
 } from '../../testing/brain-editors-harness';
 
 type Props = Record<string, string | number | boolean>;
 type Kind = 'entity' | 'fact' | 'edge' | 'chrono';
-type Mode = 'inline' | 'drawer';
 type UpdateBody = { type?: string; label?: string; properties?: Props; deleteFields?: string[] };
 
 /** The record starts on type `A`, which declares `keep` and `drop`; `B` declares `keep` and `extra`, so `drop` is what a retype introduces. */
@@ -70,22 +69,10 @@ function metaFor(aKeys: string[] = A_DECLARES): SpaceMetaResponse {
 const undeclaredRow = (key: string, value: unknown): WireRow =>
   ({ field: `properties.${key}`, value, reason: `property '${key}' is not declared on this type`, declared: B_DECLARES });
 
-const NAME_OF: Record<Kind, Record<Mode, { exact: string[]; re: RegExp }>> = {
-  entity: { inline: { exact: ['editEntType'], re: /^edit.*type$/i }, drawer: { exact: ['drwEntType'], re: /^drw.*type$/i } },
-  edge: { inline: { exact: ['editEdgeLabel'], re: /^edit.*label$/i }, drawer: { exact: ['drwEdgeLabel'], re: /^drw.*label$/i } },
-  chrono: { inline: { exact: ['editChronoKind'], re: /^edit.*kind$/i }, drawer: { exact: ['drwChronoKind'], re: /^drw.*kind$/i } },
-  fact: { inline: { exact: [], re: /^edit.*type$/i }, drawer: { exact: ['drwMemType'], re: /^drw.*type$/i } },
-};
+const TYPE_CONTROL: Record<Kind, string> = { entity: 'drwEntType', edge: 'drwEdgeLabel', chrono: 'drwChronoKind', fact: 'drwMemType' };
 
-function typeControl(host: HTMLElement, kind: Kind, mode: Mode): HTMLSelectElement | HTMLInputElement | null {
-  const { exact, re } = NAME_OF[kind][mode];
-  const all = [...host.querySelectorAll<HTMLSelectElement | HTMLInputElement>('select[name], input[name]')];
-  for (const n of exact) {
-    const hit = all.find(c => c.getAttribute('name') === n);
-    if (hit) return hit;
-  }
-  return all.find(c => re.test(c.getAttribute('name') ?? '')) ?? null;
-}
+const typeControl = (host: HTMLElement, kind: Kind): HTMLSelectElement | HTMLInputElement | null =>
+  host.querySelector<HTMLSelectElement | HTMLInputElement>(`select[name="${TYPE_CONTROL[kind]}"], input[name="${TYPE_CONTROL[kind]}"]`);
 
 /** The confirm: the real service's `confirm` spied when the service exists, a bare spy when it does not (so the red is "never asked"). */
 async function spyConfirm(answer: (keys: { key: string; value: unknown }[]) => boolean) {
@@ -99,7 +86,7 @@ async function spyConfirm(answer: (keys: { key: string; value: unknown }[]) => b
 
 interface Run {
   host: HTMLElement;
-  api: ReturnType<typeof mountTab>['api'];
+  api: ReturnType<typeof mountDrawer>['api'];
   updateApi: string;
   confirm: Awaited<ReturnType<typeof spyConfirm>>;
   /** Pick the new type in the editor's own control. */
@@ -118,59 +105,37 @@ interface Run {
 
 type ServerFn = (body: UpdateBody) => Observable<unknown>;
 
-/** Open the editor of `mode` for `kind` on a record of type `a` storing `stored`, with the update API answered by `server`. */
+/** Open the drawer for `kind` on a record of type `a` storing `stored`, with the update API answered by `server`. */
 async function run(
-  kind: Kind, mode: Mode, stored: Props, server: ServerFn, answer: (k: { key: string; value: unknown }[]) => boolean,
+  kind: Kind, stored: Props, server: ServerFn, answer: (k: { key: string; value: unknown }[]) => boolean,
   aKeys: string[] = A_DECLARES,
 ): Promise<Run> {
   const { a } = KINDS.find(k => k.kind === kind)!;
   const over = { [kind === 'edge' ? 'label' : 'type']: a, properties: stored };
-  if (mode === 'drawer') {
-    const editor = DRAWER_EDITORS.find(e => e.kind === kind)!;
-    const m = mountDrawer(editor);
-    TestBed.inject(BrainStore).spaceMeta.set(metaFor(aKeys));
-    m.api[editor.updateApi].mockImplementation((_s: string, _id: string, body: UpdateBody) => server(body));
-    m.state.open(kind as never, editor.record(over) as never);
-    await settle(m.fixture);
-    await settle(m.fixture);
-    const confirm = await spyConfirm(answer);
-    return finish(m.fixture, m.host, m.api, editor.updateApi, confirm, kind, mode, () => m.state.save(),
-      () => m.host.querySelector<HTMLButtonElement>('.drawer-header button.btn-primary'));
-  }
-  const editor = TAB_EDITORS.find(e => e.kind === kind)!;
-  const m = mountTab(editor);
-  m.c['store'].spaceMeta.set(metaFor(aKeys));
-  m.api[editor.updateApi].mockImplementation((_s: string, _id: string, body: UpdateBody) => server(body));
-  const record = editor.record(over);
-  m.c['store'][editor.storeList].set([record]);
-  editor.openEdit(m.c, record);
-  await settle(m.fixture);
-  await settle(m.fixture);
+  const editor = DRAWER_EDITORS.find(e => e.kind === kind)!;
+  const { fixture, host, api, state } = mountDrawer(editor);
+  TestBed.inject(BrainStore).spaceMeta.set(metaFor(aKeys));
+  api[editor.updateApi].mockImplementation((_s: string, _id: string, body: UpdateBody) => server(body));
+  state.open(kind as never, editor.record(over) as never);
+  await settle(fixture);
+  await settle(fixture);
   const confirm = await spyConfirm(answer);
-  return finish(m.fixture, m.host, m.api, editor.updateApi, confirm, kind, mode, () => editor.submitEdit(m.c, 'r1'),
-    () => m.host.querySelector<HTMLButtonElement>('td button.btn-primary'));
-}
-
-function finish(
-  fixture: Parameters<typeof settle>[0], host: HTMLElement, api: Run['api'], updateApi: string, confirm: Run['confirm'],
-  kind: Kind, mode: Mode, doSave: () => void, button: () => HTMLButtonElement | null,
-): Run {
   return {
-    host, api, updateApi, confirm,
+    host, api, updateApi: editor.updateApi, confirm,
     async setType(type) {
-      const control = typeControl(host, kind, mode);
-      expect(control, `no type control for a ${kind} in the ${mode} editor`).toBeTruthy();
+      const control = typeControl(host, kind);
+      expect(control, `no type control for a ${kind} in the drawer`).toBeTruthy();
       control!.value = type;
       control!.dispatchEvent(new Event(control instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
       await settle(fixture);
       await settle(fixture);
     },
-    typeValue: () => typeControl(host, kind, mode)?.value ?? '',
+    typeValue: () => typeControl(host, kind)?.value ?? '',
     keys: () => [...host.querySelectorAll<HTMLInputElement>('.prop-row .prop-key')].map(i => i.value).sort(),
-    save: doSave,
-    saveButton: button,
+    save: () => state.save(),
+    saveButton: () => host.querySelector<HTMLButtonElement>('.drawer-header button.btn-primary'),
     settled: () => settle(fixture),
-    sent: () => api[updateApi].mock.calls.map(c => c[2] as UpdateBody),
+    sent: () => api[editor.updateApi].mock.calls.map(c => c[2] as UpdateBody),
     alerts: () => [...host.querySelectorAll('[role="alert"]')].map(n => n.textContent ?? '').join(' | '),
   };
 }
@@ -190,22 +155,19 @@ function strictServer(oldDeclares: string[] = A_DECLARES): ServerFn {
   };
 }
 
-const SURFACES = KINDS.flatMap(k => (['inline', 'drawer'] as const).map(mode => ({ ...k, mode, label: `${k.kind} ${mode}` })));
 const STORED: Props = { keep: 'k', drop: 'd' };
 
-describe('the surfaces under test are the surfaces that change a type', () => {
-  it('there is a tab row and a drawer row for every kind', () => {
-    for (const k of KINDS) {
-      expect(TAB_EDITORS.some(e => e.kind === k.kind), `no tab row for ${k.kind}`).toBe(true);
-      expect(DRAWER_EDITORS.some(e => e.kind === k.kind), `no drawer row for ${k.kind}`).toBe(true);
-    }
-    expect(SURFACES.length).toBeGreaterThanOrEqual(8);
+describe('the kinds under test are the kinds whose type can change', () => {
+  it('they are exactly the kinds the drawer edits (derived from DrawerRecord)', () => {
+    const derived = derivedDrawerKinds();
+    expect(derived.length, 'could not read the drawer kinds').toBeGreaterThanOrEqual(4);
+    expect(KINDS.map(k => k.kind).sort()).toEqual([...derived].sort());
   });
 });
 
-describe.each(SURFACES)('retype from the $label editor', ({ kind, mode, a, b }) => {
+describe.each(KINDS)('retype of a $kind in the drawer', ({ kind, a, b }) => {
   it('a refusal whose introduced rows are all undeclared keys asks ONCE, with the keys (no prefix) and their values', async () => {
-    const r = await run(kind, mode, STORED, strictServer(), () => true);
+    const r = await run(kind,STORED, strictServer(), () => true);
     await r.setType(b);
     r.save();
     await vi.waitFor(() => expect(r.confirm, 'the confirm was never asked').toHaveBeenCalledTimes(1));
@@ -213,7 +175,7 @@ describe.each(SURFACES)('retype from the $label editor', ({ kind, mode, a, b }) 
   });
 
   it('on yes, sends the update again with deleteFields and no removed key in `properties` (type still the new one)', async () => {
-    const r = await run(kind, mode, STORED, strictServer(), () => true);
+    const r = await run(kind,STORED, strictServer(), () => true);
     await r.setType(b);
     r.save();
     await vi.waitFor(() => expect(r.sent(), 'no second update was sent after the confirm').toHaveLength(2));
@@ -228,7 +190,7 @@ describe.each(SURFACES)('retype from the $label editor', ({ kind, mode, a, b }) 
   });
 
   it('on no, sends nothing more and puts the type control back to what it was', async () => {
-    const r = await run(kind, mode, STORED, strictServer(), () => false);
+    const r = await run(kind,STORED, strictServer(), () => false);
     await r.setType(b);
     expect(r.typeValue()).toBe(b);
     r.save();
@@ -242,7 +204,7 @@ describe.each(SURFACES)('retype from the $label editor', ({ kind, mode, a, b }) 
 
   it('a rule row among the introduced rows is an ordinary refusal: no confirm, the refusal shown as an alert', async () => {
     const rule: WireRow = { field: 'rules.positive', reason: 'count must be positive', outcome: 'violated' };
-    const r = await run(kind, mode, STORED, () => fail422([rule]), () => true);
+    const r = await run(kind,STORED, () => fail422([rule]), () => true);
     await r.setType(b);
     r.save();
     await vi.waitFor(() => expect(r.alerts(), 'the refusal is not shown in a role=alert region').toContain('count must be positive'));
@@ -252,7 +214,7 @@ describe.each(SURFACES)('retype from the $label editor', ({ kind, mode, a, b }) 
 
   it('a type-mismatch row among the introduced rows is an ordinary refusal too', async () => {
     const mismatch: WireRow = { field: 'properties.keep', value: 'k', reason: 'property \'keep\' must be a number', outcome: 'violated' };
-    const r = await run(kind, mode, STORED, () => fail422([mismatch]), () => true);
+    const r = await run(kind,STORED, () => fail422([mismatch]), () => true);
     await r.setType(b);
     r.save();
     await vi.waitFor(() => expect(r.alerts()).toContain('must be a number'));
@@ -262,7 +224,7 @@ describe.each(SURFACES)('retype from the $label editor', ({ kind, mode, a, b }) 
 
   it('a mix of an undeclared-key row and a rule row opens no confirm (deleting the key would not fix the write)', async () => {
     const rule: WireRow = { field: 'rules.positive', reason: 'count must be positive', outcome: 'violated' };
-    const r = await run(kind, mode, STORED, () => fail422([undeclaredRow('drop', 'd'), rule]), () => true);
+    const r = await run(kind,STORED, () => fail422([undeclaredRow('drop', 'd'), rule]), () => true);
     await r.setType(b);
     r.save();
     await vi.waitFor(() => expect(r.alerts()).toContain('count must be positive'));
@@ -272,7 +234,7 @@ describe.each(SURFACES)('retype from the $label editor', ({ kind, mode, a, b }) 
 
   it('a refusal with only PRE-EXISTING rows never opens the confirm, and says what it is', async () => {
     const legacy: WireRow = { field: 'properties.legacy', value: 'z', reason: 'property \'legacy\' is not declared on this type', declared: B_DECLARES };
-    const r = await run(kind, mode, { ...STORED, legacy: 'z' }, () => fail422([], [legacy]), () => true);
+    const r = await run(kind,{ ...STORED, legacy: 'z' }, () => fail422([], [legacy]), () => true);
     await r.setType(b);
     r.save();
     await vi.waitFor(() => expect(r.alerts(), 'the refusal is not shown in a role=alert region').toContain('legacy'));
@@ -282,7 +244,7 @@ describe.each(SURFACES)('retype from the $label editor', ({ kind, mode, a, b }) 
 
   it('when the write simply succeeds (warn or off mode) nothing is asked, and one update is sent', async () => {
     // The drawer renders the record the update answers with (author line), so the answer is a whole record.
-    const r = await run(kind, mode, STORED, body => of({ _id: 'r1', author: { instanceId: 'test-instance', instanceLabel: 'Test Instance' }, ...body }), () => true);
+    const r = await run(kind,STORED, body => of({ _id: 'r1', author: { instanceId: 'test-instance', instanceLabel: 'Test Instance' }, ...body }), () => true);
     await r.setType(b);
     r.save();
     await vi.waitFor(() => expect(r.sent()).toHaveLength(1));
@@ -294,7 +256,7 @@ describe.each(SURFACES)('retype from the $label editor', ({ kind, mode, a, b }) 
   it('more than 100 introduced keys: the first resend carries at most 100 deleteFields, the rest come back as a second refusal and a second confirm', async () => {
     const many = Array.from({ length: 130 }, (_v, i) => `k${String(i).padStart(3, '0')}`);
     const stored: Props = Object.fromEntries(many.map(k => [k, 'v']));
-    const r = await run(kind, mode, stored, strictServer(many), () => true, many);
+    const r = await run(kind,stored, strictServer(many), () => true, many);
     await r.setType(b);
     r.save();
     await vi.waitFor(() => expect(r.confirm, 'a second confirm was never asked for the keys beyond the cap').toHaveBeenCalledTimes(2), { timeout: 8000 });
@@ -322,14 +284,14 @@ describe.each(SURFACES)('retype from the $label editor', ({ kind, mode, a, b }) 
  * (an undeclared one, typically, which is why the editor offers the button) did nothing on save, and the server went on warning
  * that the key is not declared. The removal has to travel as `deleteFields`, the same path the retype resend uses.
  */
-describe.each(SURFACES)('removing a stored property in the $label editor', ({ kind, mode }) => {
+describe.each(KINDS)('removing a stored property of a $kind in the drawer', ({ kind }) => {
   const answered = (body: UpdateBody) => of({ _id: 'r1', author: { instanceId: 'test-instance', instanceLabel: 'Test Instance' }, ...body });
 
   it('sends deleteFields for the removed key, with the type unchanged', async () => {
-    const r = await run(kind, mode, { keep: 'k', legacy: 'z' }, answered, () => true);
+    const r = await run(kind,{ keep: 'k', legacy: 'z' }, answered, () => true);
     const row = [...r.host.querySelectorAll<HTMLElement>('.prop-row')]
       .find(el => el.querySelector<HTMLInputElement>('.prop-key')?.value === 'legacy');
-    expect(row, `no property row for the stored key in the ${kind} ${mode} editor`).toBeTruthy();
+    expect(row, `no property row for the stored key of the ${kind}`).toBeTruthy();
     row!.querySelector<HTMLButtonElement>('.prop-remove')!.click();
     await r.settled();
     expect(r.keys()).not.toContain('legacy');
@@ -346,10 +308,10 @@ describe.each(SURFACES)('removing a stored property in the $label editor', ({ ki
    * writer strips it, so the key has to be in `deleteFields` or the merge keeps the old value and the save reports success.
    */
   it('sends deleteFields for a stored value the person cleared, and keeps every other key', async () => {
-    const r = await run(kind, mode, { keep: 'k', drop: 'd' }, answered, () => true);
+    const r = await run(kind,{ keep: 'k', drop: 'd' }, answered, () => true);
     const row = [...r.host.querySelectorAll<HTMLElement>('.prop-row')]
       .find(el => el.querySelector<HTMLInputElement>('.prop-key')?.value === 'drop');
-    expect(row, `no property row for the stored key in the ${kind} ${mode} editor`).toBeTruthy();
+    expect(row, `no property row for the stored key of the ${kind}`).toBeTruthy();
     const value = row!.querySelector<HTMLInputElement>('.prop-val')!;
     value.value = '';
     value.dispatchEvent(new Event('input', { bubbles: true }));
@@ -363,7 +325,7 @@ describe.each(SURFACES)('removing a stored property in the $label editor', ({ ki
   });
 
   it('a save that removes nothing deletes nothing', async () => {
-    const r = await run(kind, mode, { keep: 'k', legacy: 'z' }, answered, () => true);
+    const r = await run(kind,{ keep: 'k', legacy: 'z' }, answered, () => true);
     r.save();
     await vi.waitFor(() => expect(r.sent()).toHaveLength(1));
     expect(r.sent()[0].deleteFields ?? []).toEqual([]);

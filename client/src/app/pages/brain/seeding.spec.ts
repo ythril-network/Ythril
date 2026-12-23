@@ -15,9 +15,8 @@
  *
  * ## One scenario table, run over every editor
  *
- * The create form and the inline edit row of the entities, facts, edges and chrono tabs, and the record drawer's four kinds,
- * each have their own type control and their own handler (the facts inline row and the edge label controls have NONE today).
- * The scenarios are written once against what a person does (pick a type in the control, edit a row, save) and run over a
+ * The create form of the entities, facts, edges and chrono tabs, and the record drawer for each kind, each have their own type
+ * control and their own handler. The scenarios are written once against what a person does (pick a type in the control, edit a row, save) and run over a
  * table of surfaces, so an editor cannot be left out by being written next. The set of kinds is derived from the drawer's own
  * `DrawerRecord` union and asserted to be the set covered.
  *
@@ -27,8 +26,8 @@
  * first declared type is deliberately NOT the one under test (`note` is declared before `decision`), so a seed from the
  * wrong type is visible. `memorySchema(typeName)` is the contract's name for the fix, by analogy with entity/edge/chrono.
  *
- * The facts inline-edit type control, and the drawer/edge label handlers, are found by the control's `name` (a select or
- * input whose name ends in `type` / `kind` / `label` inside the editor), never by a name this spec invents.
+ * The type controls are found by the control's `name` (a select or input whose name ends in `type` / `kind` / `label` inside
+ * the editor), never by a name this spec invents.
  */
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { describe, it, expect, vi } from 'vitest';
@@ -82,13 +81,13 @@ interface Opened {
   save(): Promise<Props>;
 }
 
-type Mode = 'create' | 'inline' | 'drawer';
+type Mode = 'create' | 'drawer';
 
 const NAME_OF: Record<Kind, Record<Mode, { exact: string[]; re: RegExp }>> = {
-  entity: { create: { exact: ['type'], re: /^type$/ }, inline: { exact: ['editEntType'], re: /^edit.*type$/i }, drawer: { exact: ['drwEntType'], re: /^drw.*type$/i } },
-  edge: { create: { exact: ['label'], re: /^label$/ }, inline: { exact: ['editEdgeLabel'], re: /^edit.*label$/i }, drawer: { exact: ['drwEdgeLabel'], re: /^drw.*label$/i } },
-  chrono: { create: { exact: ['kind'], re: /^kind$/ }, inline: { exact: ['editChronoKind'], re: /^edit.*kind$/i }, drawer: { exact: ['drwChronoKind'], re: /^drw.*kind$/i } },
-  fact: { create: { exact: ['memFormType'], re: /^mem.*type$/i }, inline: { exact: [], re: /^edit.*type$/i }, drawer: { exact: ['drwMemType'], re: /^drw.*type$/i } },
+  entity: { create: { exact: ['type'], re: /^type$/ }, drawer: { exact: ['drwEntType'], re: /^drw.*type$/i } },
+  edge: { create: { exact: ['label'], re: /^label$/ }, drawer: { exact: ['drwEdgeLabel'], re: /^drw.*label$/i } },
+  chrono: { create: { exact: ['kind'], re: /^kind$/ }, drawer: { exact: ['drwChronoKind'], re: /^drw.*kind$/i } },
+  fact: { create: { exact: ['memFormType'], re: /^mem.*type$/i }, drawer: { exact: ['drwMemType'], re: /^drw.*type$/i } },
 };
 
 function typeControl(host: HTMLElement, kind: Kind, mode: Mode): HTMLSelectElement | HTMLInputElement | null {
@@ -164,17 +163,6 @@ async function openRaw(kind: Kind, mode: Mode, stored: Props = {}): Promise<Open
   const editor = tabEditor(kind);
   const m = mountTab(editor);
   m.c['store'].spaceMeta.set(metaFor());
-  if (mode === 'inline') {
-    const record = editor.record(recordFor(kind, a, stored));
-    m.c['store'][editor.storeList].set([record]);
-    editor.openEdit(m.c, record);
-    await settle(m.fixture);
-    await settle(m.fixture);
-    return view(m.fixture, m.host, kind, mode, async () => {
-      editor.submitEdit(m.c, 'r1');
-      return writtenProps(m.api[editor.updateApi], 2);
-    });
-  }
   // create: the form opens on the space's first type (a memory has none), with the least valid input filled.
   if (kind === 'entity') { m.c['openEntityForm'](); m.c['entityForm'].name = 'Ann'; }
   else if (kind === 'fact') { m.c['openMemoryForm'](); m.c['memoryForm'].fact = 'a fact'; }
@@ -203,7 +191,7 @@ async function open(kind: Kind, mode: Mode, stored: Props = {}): Promise<Opened>
   return ed;
 }
 
-const SURFACES = KINDS.flatMap(k => (['create', 'inline', 'drawer'] as const).map(mode => ({ ...k, mode, label: `${k.kind} ${mode}` })));
+const SURFACES = KINDS.flatMap(k => (['create', 'drawer'] as const).map(mode => ({ ...k, mode, label: `${k.kind} ${mode}` })));
 
 describe('the scenario table covers every editor', () => {
   it('the kinds under test are exactly the kinds the drawer edits (derived from DrawerRecord)', () => {
@@ -217,7 +205,7 @@ describe('the scenario table covers every editor', () => {
       expect(tabEditor(k.kind), `no tab row for ${k.kind}`).toBeTruthy();
       expect(drawerEditor(k.kind), `no drawer row for ${k.kind}`).toBeTruthy();
     }
-    expect(SURFACES.length).toBeGreaterThanOrEqual(12);
+    expect(SURFACES.length).toBeGreaterThanOrEqual(8);
   });
 });
 
@@ -327,12 +315,6 @@ describe('a memory is seeded from its own type, not the first declared one', () 
     const ed = view(m.fixture, m.host, 'fact', 'create', async () => ({}));
     await ed.setType('decision');
     expect(ed.keys()).toEqual(A_KEYS);
-  });
-
-  it('facts tab, inline edit: a `decision` memory shows decision\'s rows and decision\'s declared set marks the rest', async () => {
-    const ed = await open('fact', 'inline', { topic: 'stray' });
-    expect(ed.keys()).toEqual([...A_KEYS, 'topic'].sort());
-    expect(ed.marked(), 'a key that `decision` does not declare must be marked').toEqual(['topic']);
   });
 
   it('drawer: a `decision` memory shows decision\'s rows and marks a key decision does not declare', async () => {

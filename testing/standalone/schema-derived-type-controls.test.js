@@ -15,7 +15,7 @@
  * A space that declares its own chrono types allows those and ONLY those — the five built-ins are refused.
  * That gate is on the REST create route, the REST update route, sync, bulk and MCP: five call sites.
  *
- * The client had **no copy of that rule**. Every chrono select — create form, inline edit, drawer — bound the
+ * The client had **no copy of that rule**. Every chrono select of the create form and the editors bound the
  * hardcoded `store.chronoKinds`. So in a space with declared chrono types, every option the dropdown offered
  * was a value the API answers `type must be one of: …` to, and the type the space actually required was not
  * offered anywhere. The create form could not create. The form also *opened* on `'event'`, arming the
@@ -40,7 +40,7 @@
  *    built-ins on a declared schema, not union with them. The union version is the tempting fix — it makes
  *    the schema types appear, which is what the report asked for, while still offering five values that 400.
  *
- * Mutation-tested against the pre-fix code: restoring `store.chronoKinds` in any of the three selects fails
+ * Mutation-tested against the pre-fix code: restoring `store.chronoKinds` in any of the selects fails
  * half 1, and rewriting the mirror as `[...chronoKinds, ...declared]` fails half 2.
  *
  * Run: node --test testing/standalone/schema-derived-type-controls.test.js
@@ -131,7 +131,7 @@ describe('a brain type control offers server-accepted values, not a hardcoded li
   });
 
   it('the chrono select list is schema-derived on at least three surfaces', () => {
-    // create form, inline edit, drawer. If a refactor drops one, the count catches it.
+    // create form, the list's type filter, drawer. If a refactor drops one, the count catches it.
     const files = ['chrono-tab.component.ts', 'record-drawer.component.ts'];
     let bound = 0;
     for (const f of files) {

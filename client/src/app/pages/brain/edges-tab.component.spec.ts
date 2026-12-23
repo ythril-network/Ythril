@@ -1,7 +1,7 @@
 /**
- * EdgesTabComponent — edge create/edit/delete/load behaviour, relocated from
+ * EdgesTabComponent — edge create/delete/load behaviour, relocated from
  * brain.component.records.spec.ts (A17.9b-6b) when the tab became its own component (A17.9b-6f), plus
- * the self-loading wiring. Edge deltas: create/edit strip empty optional props; delete does NOT refresh
+ * the self-loading wiring. Edge deltas: create strips empty optional props; delete does NOT refresh
  * stats, so it does NOT emit `mutated` (asymmetry with memory/entity).
  */
 import { TestBed } from '@angular/core/testing';
@@ -29,7 +29,6 @@ const api = {
   listEdges: vi.fn(() => of({ edges: [] as Edge[] })),
   getEntitiesByIds: vi.fn(() => of({ entities: [] })),
   createEdge: vi.fn(() => of({ _id: 'new' } as Edge)),
-  updateEdge: vi.fn((_s: string, id: string) => of({ _id: id, label: 'UPDATED' } as Edge)),
   deleteEdge: vi.fn(() => of({})),
   recallBrain: vi.fn(() => of({ results: [], count: 0 })),
 };
@@ -121,17 +120,6 @@ describe('EdgesTabComponent', () => {
     c.edgeForm = { from: 'a', fromDisplay: '', to: '', toDisplay: '', label: 'knows', weight: null, tags: [], description: '', properties: {} };
     c.createEdge();
     expect(api.createEdge).not.toHaveBeenCalled();
-  });
-
-  it('saveEditEdge sends label/tags/description (+weight when set), clears editingId, patches store', () => {
-    const c = make().componentInstance;
-    c.store.edges.set([{ _id: 'x1', label: 'old' } as Edge]);
-    c.recordList.editingId.set('x1');
-    c.editEdge = { from: 'a', to: 'b', fromName: undefined, toName: undefined, label: ' knows ', weight: 0.5, tags: ['t'], description: ' d ', properties: {} };
-    c.saveEditEdge('x1');
-    expect(api.updateEdge).toHaveBeenCalledWith('work', 'x1', { label: 'knows', tags: ['t'], description: 'd', weight: 0.5 });
-    expect(c.recordList.editingId()).toBe('');
-    expect(c.store.edges()[0].label).toBe('UPDATED');
   });
 
   it('deleteEdge removes from the store and clears confirmDeleteId but does NOT emit mutated (no stats refresh)', () => {

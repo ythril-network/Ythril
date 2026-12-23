@@ -7,15 +7,15 @@
  * not the message its author wrote. The server now answers a structured body (`introduced`, `preExisting`, `declared`,
  * `truncated`, rule `outcome`), and `describeRefusal` (core/refusal-text.ts) turns it into words and rows. THIS spec holds
  * what the editors DO with that: it does not test the formatter's own sentences (its owner does), it tests that
- *   - the refusal is an element with `role="alert"`, in the create form's error, the inline-edit error and the drawer error;
+ *   - the refusal is an element with `role="alert"`, in the create form's error and the drawer error;
  *   - a refused `properties.<key>` row marks that property's value input `aria-invalid="true"` and points
  *     `aria-describedby` at an element carrying the row's text;
  *   - a truncated list says how many rows were left out, an undeclared-key row lists the declared keys, and a rule row says
  *     the rule's MESSAGE and never the raw `rules.<name>` field (checked against the shipped English words);
  *   - a pre-existing row is shown as pre-existing, marks nothing invalid and does not block another save.
  *
- * The editors are the table in `testing/brain-editors-harness.ts` (four tabs x create/inline edit, and the drawer for four
- * kinds). Red on the unchanged base: the errors are `<div>`s, no input is marked, and the formatter flattens the body.
+ * The editors are the table in `testing/brain-editors-harness.ts` (the create form of each record tab, and the drawer for
+ * every kind it edits). Red on the unchanged base: the errors are `<div>`s, no input is marked, and the formatter flattens the body.
  */
 import { describe, it, expect } from 'vitest';
 import { locale } from '../../testing/files-page-harness';
@@ -38,30 +38,23 @@ interface Surface {
   saveButton(): HTMLButtonElement | null;
 }
 
-function tabSurface(ed: TabEditor, via: 'create' | 'edit'): Surface {
+function createSurface(ed: TabEditor): Surface {
   let m: MountedTab;
-  const call = via === 'create' ? ed.createApi : ed.updateApi;
-  const submit = (): void => (via === 'create' ? ed.submitCreate(m.c) : ed.submitEdit(m.c, 'r1'));
   return {
-    name: `${ed.kind} tab, ${via === 'create' ? 'create form' : 'inline edit'}`,
+    name: `${ed.kind} tab, create form`,
     async start(properties) {
       m = mountTab(ed, EN);
-      if (via === 'create') ed.openCreate(m.c, properties);
-      else {
-        const rec = ed.record();
-        m.c.store[ed.storeList].set([rec]);
-        ed.openEdit(m.c, rec, properties);
-      }
+      ed.openCreate(m.c, properties);
       await settle(m.fixture);
     },
     async refuse(body, status) {
-      if (via === 'create') m.failCreate(status ?? 400, body); else m.failUpdate(status ?? 422, body);
-      submit();
+      m.failCreate(status ?? 400, body);
+      ed.submitCreate(m.c);
       await settle(m.fixture);
     },
-    submitAgain() { submit(); return m.api[call].mock.calls.length; },
+    submitAgain() { ed.submitCreate(m.c); return m.api[ed.createApi].mock.calls.length; },
     host: () => m.host,
-    saveButton: () => m.host.querySelector<HTMLButtonElement>(via === 'create' ? 'form.create-form button[type="submit"]' : 'table .btn-primary'),
+    saveButton: () => m.host.querySelector<HTMLButtonElement>('form.create-form button[type="submit"]'),
   };
 }
 
@@ -87,7 +80,7 @@ function drawerSurface(ed: DrawerEditor): Surface {
 }
 
 const SURFACES: Surface[] = [
-  ...TAB_EDITORS.flatMap(ed => [tabSurface(ed, 'create'), tabSurface(ed, 'edit')]),
+  ...TAB_EDITORS.map(createSurface),
   ...DRAWER_EDITORS.map(drawerSurface),
 ];
 

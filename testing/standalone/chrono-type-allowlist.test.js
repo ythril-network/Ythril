@@ -112,7 +112,7 @@ describe('create_chrono still enforces the same rule', () => {
  *
  * A type alias leaves nothing at runtime to assert against, so this one has to be a source check. It is
  * scoped to the two files that declared it rather than the whole tree, so an unrelated identifier that
- * merely contains the word — `onEditChronoKindChange`, `drawerChronoKind` — cannot fail it.
+ * merely contains the word — `onChronoFormKindChange`, `drawerChronoKind` — cannot fail it.
  */
 describe('the ChronoKind alias does not come back', () => {
   it('neither type module declares it', () => {

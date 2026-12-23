@@ -20,9 +20,7 @@
  *  - a `<fieldset [disabled]="isView()">`, which disables every control under it (the record drawer, the file meta editor);
  *  - an `@if (!isView()) { ... }` block, or the `@else` of an `@if (isView())`;
  *  - an `@if (showXForm())` block whose every opener (`(click)="openXForm()"`) is itself inside such a guard: the create forms of the facts
- *    and chrono tabs, which open only from a button a view does not render;
- *  - an `@if (recordList.editingId() === ...)` row in a template that binds no `startEdit...` handler: the inline edit row, which nothing a
- *    view renders can open.
+ *    and chrono tabs, which open only from a button a view does not render.
  *
  * The reference fields' chip removers bound `(mousedown)` alone until Q-944, which this gate does not read, so it never saw them; with
  * the `(click)` that makes them work from the keyboard they are found, and they are gated by the places that render them.
@@ -128,12 +126,10 @@ export function unguardedUses(template: string, needle: string, stateGates = tru
     if (around.some(r => r.guard)) return true;
     if (!stateGates) return false;
     return around.some(r => {
-      if (/^show\w+Form\(\)$/.test(r.cond.trim())) {
-        const opener = `(click)="${r.cond.trim().replace(/^show/, 'open')}`;
-        const at = [...template.matchAll(new RegExp(opener.replace(/[()]/g, '\\$&'), 'g'))].map(x => x.index!);
-        return at.length > 0 && at.every(i => unguardedUses(template, opener, false).length === 0 && regions.some(g => g.guard && g.from < i && i < g.to));
-      }
-      return /^recordList\.editingId\(\)\s*===/.test(r.cond.trim()) && !/\(click\)="\s*startEdit\w*\(/.test(template);
+      if (!/^show\w+Form\(\)$/.test(r.cond.trim())) return false;
+      const opener = `(click)="${r.cond.trim().replace(/^show/, 'open')}`;
+      const at = [...template.matchAll(new RegExp(opener.replace(/[()]/g, '\\$&'), 'g'))].map(x => x.index!);
+      return at.length > 0 && at.every(i => unguardedUses(template, opener, false).length === 0 && regions.some(g => g.guard && g.from < i && i < g.to));
     });
   };
   const lines: number[] = [];
@@ -173,13 +169,12 @@ describe('a parent guards every place it renders a gated component (Q-944)', () 
     expect(unguardedUses(`<p>{{ a ? '}' : '{' }}</p>${x}`, '<app-x'), 'a brace in text or a binding opens no block').toEqual([1]);
   });
 
-  it('reads a create form as guarded only when every opener of it is, and an edit row only when no template control opens it', () => {
+  it('reads a create form as guarded only when every opener of it is', () => {
     const form = `@if (showMemoryForm()) { ${x} }`;
     expect(unguardedUses(`@if (!isView()) { <button (click)="openMemoryForm()">+</button> } ${form}`, '<app-x')).toEqual([]);
     expect(unguardedUses(`<button (click)="openMemoryForm()">+</button> ${form}`, '<app-x'), 'the opener is shown on a view').toEqual([1]);
     expect(unguardedUses(form, '<app-x'), 'nothing opens it, so nothing proves it is hidden').toEqual([1]);
-    expect(unguardedUses(`@for (m of ms; track m) { @if (recordList.editingId() === m._id) { ${x} } }`, '<app-x')).toEqual([]);
-    expect(unguardedUses(`<button (click)="startEditMemory(m)">e</button> @if (recordList.editingId() === m._id) { ${x} }`, '<app-x')).toEqual([1]);
+    expect(unguardedUses(`@for (m of ms; track m) { @if (state.editingId() === m._id) { ${x} } }`, '<app-x'), 'an edit row is no guard by itself').toEqual([1]);
   });
 });
 

@@ -1,5 +1,5 @@
 /**
- * ChronoTabComponent — chrono create/edit/delete/load behaviour, relocated from
+ * ChronoTabComponent — chrono create/delete/load behaviour, relocated from
  * brain.component.records.spec.ts (A17.9b-6b) when the tab became its own component (A17.9b-6g), plus
  * self-load. Chrono deltas: every type select offers the space allowlist; no free-text type exists.
  * It has NO `mutated` output (chrono create/delete never refreshed the space stats).
@@ -42,7 +42,6 @@ const api = {
    * statement about the call rather than a hole that accepts anything.
    */
   createChrono: vi.fn((_spaceId: string, _body: ChronoWriteBody) => of({ _id: 'new' } as ChronoEntry)),
-  updateChrono: vi.fn((_s: string, id: string, _body: Partial<ChronoWriteBody>) => of({ _id: id, title: 'UPDATED' } as ChronoEntry)),
   deleteChrono: vi.fn(() => of({})),
   recallBrain: vi.fn(() => of({ results: [], count: 0 })),
 };
@@ -210,15 +209,6 @@ describe('ChronoTabComponent', () => {
     expect('properties' in api.createChrono.mock.calls[0][1]).toBe(false);
   });
 
-  it('saveEditChrono sends properties from the inline editor', () => {
-    const c = make().componentInstance;
-    c.store.chrono.set([{ _id: 'c1' } as ChronoEntry]);
-    c.recordList.editingId.set('c1');
-    c.editChrono = { title: 'T', kind: 'event', status: 'active', startsAt: '', endsAt: '', description: '', tags: [], linkEntities: '', linkFacts: [], properties: { owner: 'ada' } };
-    c.saveEditChrono('c1');
-    expect(api.updateChrono.mock.calls[0][2].properties).toEqual({ owner: 'ada' });
-  });
-
   it('changing the create-form kind reseeds properties from the new kind schema', () => {
     const c = make().componentInstance;
     // With a schema for 'deadline', switching kind seeds its keys with typed defaults.
@@ -233,18 +223,6 @@ describe('ChronoTabComponent', () => {
     c.chronoForm = { title: '', kind: 'event', startsAt: '2026-03-04T09:07', endsAt: '', description: '', tags: [], linkEntities: '', linkFacts: [], properties: {} };
     c.createChrono();
     expect(api.createChrono).not.toHaveBeenCalled();
-  });
-
-  it('saveEditChrono uses editChrono.kind directly as type and clears editingId', () => {
-    const c = make().componentInstance;
-    c.store.chrono.set([{ _id: 'c1' } as ChronoEntry]);
-    c.recordList.editingId.set('c1');
-    c.editChrono = { title: 'T', kind: 'launch', status: 'active', startsAt: '', endsAt: '', description: '', tags: [], linkEntities: '', linkFacts: [], properties: {} };
-    c.saveEditChrono('c1');
-    const [, , body] = api.updateChrono.mock.calls[0];
-    expect(body.type).toBe('launch'); // verbatim
-    expect(c.recordList.editingId()).toBe('');
-    expect(c.store.chrono()[0].title).toBe('UPDATED');
   });
 
   it('deleteChrono removes from the store and clears confirmDeleteId', () => {

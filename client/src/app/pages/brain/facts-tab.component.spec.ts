@@ -1,5 +1,5 @@
 /**
- * FactsTabComponent — the facts create/edit/delete/load behaviour, relocated here from
+ * FactsTabComponent — the facts create/delete/load behaviour, relocated here from
  * brain.component.records.spec.ts (A17.9b-6b) when the tab became its own component (A17.9b-6d), plus
  * the new self-loading + `mutated` output wiring the split introduced.
  */
@@ -29,7 +29,6 @@ const api = {
   listFacts: vi.fn(() => of({ facts: [] as Fact[] })),
   getEntitiesByIds: vi.fn(() => of({ entities: [] })),
   createMemory: vi.fn(() => of({ _id: 'new' } as Fact)),
-  updateFact: vi.fn((_s: string, id: string) => of({ _id: id, fact: 'UPDATED' } as Fact)),
   deleteFact: vi.fn(() => of({})),
   recallBrain: vi.fn(() => of({ results: [], count: 0 })),
 };
@@ -206,19 +205,6 @@ describe('FactsTabComponent', () => {
     c.memoryForm = { fact: 'f', type: '   ', tags: [], linkEntities: '', description: '', properties: {} };
     c.createMemory();
     expect(api.createMemory).toHaveBeenCalledWith('work', { fact: 'f' });
-  });
-
-  it('saveEditMemory sends the full shape, clears editingId, and patches the store list', () => {
-    const c = make().componentInstance;
-    c.store.facts.set([{ _id: 'm1', fact: 'old' } as Fact]);
-    c.recordList.editingId.set('m1');
-    c.editMemory = { fact: ' new ', tags: ['t'], linkEntities: 'e1', description: ' d ', properties: {} };
-    c.saveEditMemory('m1');
-    expect(api.updateFact).toHaveBeenCalledWith('work', 'm1', {
-      fact: 'new', tags: ['t'], linkEntities: ['e1'], description: 'd',
-    });
-    expect(c.recordList.editingId()).toBe('');
-    expect(c.store.facts()[0].fact).toBe('UPDATED');
   });
 
   it('deleteFact removes from the store, clears confirmDeleteId, and emits mutated', () => {

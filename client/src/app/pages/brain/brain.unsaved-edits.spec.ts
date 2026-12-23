@@ -9,8 +9,7 @@
  *
  * ## The rules
  *
- * 1. Each record tab holds its create form while it is open, and its inline edit while a row is open, against what it was opened with:
- *    `UnsavedEdits.any()` is false untouched, true once a field differs, and false again after a save that succeeded or a cancel.
+ * 1. Each record tab holds its create form while it is open, against what it was opened with: `UnsavedEdits.any()` is false untouched, true once a field differs, and false again after a save that succeeded or a cancel.
  * 2. The record drawer holds its edit draft against the record it opened (and re-baselines after a save).
  * 3. The hosted space-settings pop-up's `isDirty()` is held by the page.
  * 4. Switching the tab or the space asks the app's one discard question while a draft is held, and does nothing when it is declined.
@@ -43,7 +42,7 @@ const OPEN_FORM: Record<string, string> = { entity: 'openEntityForm', fact: 'ope
 
 beforeEach(() => TestBed.resetTestingModule());
 
-describe('a record tab holds its create form and its inline edit (Q-701)', () => {
+describe('a record tab holds its create form (Q-701)', () => {
   for (const editor of TAB_EDITORS) {
     describe(editor.kind, () => {
       it('create form: clean untouched, dirty once filled, clean after a save that succeeded and after Cancel', async () => {
@@ -69,30 +68,6 @@ describe('a record tab holds its create form and its inline edit (Q-701)', () =>
         expect(unsaved.any()).toBe(true);
         t.c[`show${{ entity: 'Entity', fact: 'Memory', edge: 'Edge', chrono: 'Chrono' }[editor.kind]}Form`].set(false);
         expect(unsaved.any(), 'Cancel closes the form').toBe(false);
-      });
-
-      it('inline edit: clean as opened, dirty once a field changes, clean after a save that succeeded and after Cancel', async () => {
-        const t = mountTab(editor);
-        const unsaved = TestBed.inject(UnsavedEdits);
-        const record = editor.record();
-
-        editor.openEdit(t.c, record);
-        await settle(t.fixture);
-        expect(unsaved.any(), 'an edit row opened and not touched loses nothing').toBe(false);
-
-        t.c[editor.editForm].description = 'changed by the person';
-        expect(unsaved.any(), 'an edited row would be lost by leaving').toBe(true);
-
-        t.answerUpdate(record, {});
-        editor.submitEdit(t.c, record._id);
-        await settle(t.fixture);
-        expect(unsaved.any(), 'the row closed on a successful save').toBe(false);
-
-        editor.openEdit(t.c, record);
-        t.c[editor.editForm].description = 'changed again';
-        expect(unsaved.any()).toBe(true);
-        t.c.recordList.cancelEdit();
-        expect(unsaved.any(), 'Cancel closes the row').toBe(false);
       });
     });
   }
@@ -222,32 +197,12 @@ describe('the Brain page asks before a tab or a space switch destroys a draft (Q
     expect(b.asked).toEqual([]);
   });
 
-  it('a discarded inline edit is gone: going back to the tab shows the row as a row, not an empty edit form', async () => {
-    // The row being edited lives in page state (RecordListState.editingId), which outlives the tab. Before this, a confirmed switch
-    // away and back re-rendered that row in edit mode over a blank model (found by bundle-238's brain group).
-    for (const away of ['tab', 'space'] as const) {
-      TestBed.resetTestingModule();
-      const b = mountBrain();
-      await b.c.setTab('facts');
-      b.c.recordList.editingId.set('m1');
-      b.answer.value = true;
-      if (away === 'tab') await b.c.setTab('overview'); else await b.c.selectSpace('other');
-      expect(b.c.recordList.editingId(), `a ${away} switch kept the discarded edit's row in edit mode`).toBe('');
-    }
-  });
-
-  it('re-clicking the tab you are on keeps an inline edit open', async () => {
-    const b = await onFactsWithADraft();
-    b.c.recordList.editingId.set('m1');
-    await b.c.setTab('facts');
-    expect(b.c.recordList.editingId()).toBe('m1');
-  });
-
-  it('clicking the tab you are on does not ask', async () => {
+  it('clicking the tab you are on does not ask, and keeps the draft', async () => {
     const b = await onFactsWithADraft();
     await b.c.setTab('facts');
     expect(b.asked).toEqual([]);
     expect(b.c.activeTab()).toBe('facts');
+    expect(b.tab.memoryForm.fact).toBe('half typed');
   });
 
   it('the hosted space-settings pop-up holds its draft while open', () => {
