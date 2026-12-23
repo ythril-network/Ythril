@@ -29,18 +29,16 @@ import { HscrollTopDirective } from '../../shared/hscroll-top.directive';
 import { TimestampComponent } from '../../shared/timestamp.component';
 import { refusalText, type RefusalSource } from '../../core/refusal-text';
 import { propertyErrorsOf, refusalViewOf } from '../../core/refusal-signals';
-import { RetypeConfirmService } from '../../core/retype-confirm.service';
 import { RefusalAlertComponent } from '../../shared/refusal-alert.component';
 import { WriteWarningsComponent } from '../../shared/write-warnings.component';
-import { isRetypeCancelled, saveWithRetype } from './retype-flow';
 
 /**
  * The Memories record tab, extracted from BrainComponent (A17.9b-6d) — the first of the five record
- * tabs to become its own component. Owns the memory create form, the (drawer-superseded) inline edit,
+ * tabs to become its own component. Owns the memory create form,
  * delete, and the tab's own search / filter / pagination + loader. Reads records and derived views
- * from BrainStore; shares the singleton load/edit/delete interaction with the shell via
- * RecordListState; uses EntityRefPicker for entity chips and RecordDrawerState to open the detail
- * drawer.
+ * from BrainStore; shares the singleton load/delete interaction with the shell via RecordListState;
+ * uses EntityRefPicker for entity chips and RecordDrawerState to open the detail drawer, where a
+ * memory is edited.
  *
  * Self-loading: the shell renders this behind `@if (activeTab() === 'facts')`, so it is created on
  * activation and destroyed on switch. An effect on the `spaceId` input loads on creation and reloads
@@ -48,7 +46,7 @@ import { isRetypeCancelled, saveWithRetype } from './retype-flow';
  * stats (the one legitimate output — tab counts are parent view-state).
  *
  * OnPush: every async path writes a signal; the plain ngModel form models render because a sibling
- * signal write (`showMemoryForm`/`recordList.editingId`) happens in the same turn.
+ * signal write (`showMemoryForm`) happens in the same turn.
  */
 @Component({
   selector: 'app-facts-tab',
@@ -94,12 +92,12 @@ import { isRetypeCancelled, saveWithRetype } from './retype-flow';
                        there the free-text control is still the right one. -->
                   <label>{{ 'common.form.type' | transloco }}</label>
                   @if (store.memoryTypesAreRestricted()) {
-                    <select [ngModel]="memoryForm.type" (ngModelChange)="onMemoryTypeChange($event, 'create')" name="memFormType">
+                    <select [ngModel]="memoryForm.type" (ngModelChange)="onMemoryTypeChange($event)" name="memFormType">
                       <option value="">{{ 'brain.facts.form.typePlaceholder' | transloco }}</option>
                       @for (t of store.memoryAllowedTypes(); track t) { <option [value]="t">{{ t }}</option> }
                     </select>
                   } @else {
-                    <input type="text" [ngModel]="memoryForm.type" (ngModelChange)="onMemoryTypeChange($event, 'create')" name="memFormType" list="memTypeOptions"
+                    <input type="text" [ngModel]="memoryForm.type" (ngModelChange)="onMemoryTypeChange($event)" name="memFormType" list="memTypeOptions"
                            [placeholder]="'brain.facts.form.typePlaceholder' | transloco" />
                     <datalist id="memTypeOptions">
                       @for (t of store.memoryTypeOptions(); track t) { <option [value]="t"></option> }
@@ -180,99 +178,43 @@ import { isRetypeCancelled, saveWithRetype } from './retype-flow';
               </thead>
               <tbody>
                 @for (mem of store.facts(); track mem._id) {
-                  @if (recordList.editingId() === mem._id) {
-                    <tr>
-                      <td [attr.colspan]="landing.active() ? 9 : 8">
-                        <div class="create-form" style="border:none; padding:8px 0;">
-                          <div class="field" style="flex:2; min-width:200px; margin-bottom:0;">
-                            <label>{{ 'common.form.fact' | transloco }}</label>
-                            <textarea [(ngModel)]="editMemory.fact" name="editFact" rows="2" style="width:100%;"></textarea>
-                          </div>
-                          <div class="field" style="flex:1; min-width:160px; margin-bottom:0;">
-                            <label>{{ 'common.form.description' | transloco }}</label>
-                            <textarea [(ngModel)]="editMemory.description" name="editDesc" rows="2" style="resize:vertical;"></textarea>
-                          </div>
-                          <div class="field" style="flex:1; min-width:140px; margin-bottom:0;">
-                            <label>{{ 'common.form.type' | transloco }}</label>
-                            @if (store.memoryTypesAreRestricted()) {
-                              <select [ngModel]="editMemory.type" (ngModelChange)="onMemoryTypeChange($event, 'inline')" name="editMemType">
-                                <option value="">{{ 'brain.facts.form.typePlaceholder' | transloco }}</option>
-                                @for (t of store.memoryAllowedTypes(); track t) { <option [value]="t">{{ t }}</option> }
-                              </select>
-                            } @else {
-                              <input type="text" [ngModel]="editMemory.type" (ngModelChange)="onMemoryTypeChange($event, 'inline')" name="editMemType" list="memEditTypeOptions"
-                                     [placeholder]="'brain.facts.form.typePlaceholder' | transloco" />
-                              <datalist id="memEditTypeOptions">
-                                @for (t of store.memoryTypeOptions(); track t) { <option [value]="t"></option> }
-                              </datalist>
-                            }
-                          </div>
-                          <div class="field" style="flex:1; min-width:180px; margin-bottom:0;">
-                            <label>{{ 'common.form.tags' | transloco }}</label>
-                            <app-tag-input [(value)]="editMemory.tags" [suggestions]="store.memoryTagSuggestions()" inputName="memEditTags" />
-                          </div>
-                          <div class="field" style="flex:1; min-width:140px; margin-bottom:0;">
-                            <label>{{ 'common.form.entities' | transloco }}</label>
-                            <app-entity-ref-field [target]="editMemory" [spaceId]="spaceId()" />
-                          </div>
-                          <div class="field" style="flex:1; min-width:220px; margin-bottom:0;">
-                            <label>{{ 'common.form.properties' | transloco }}</label>
-                            <app-properties-editor
-                              [schema]="store.memorySchema(editMemory.type)"
-                              [required]="store.requiredProps(store.memorySchema(editMemory.type))"
-                              [errors]="editErrors()"
-                              [(value)]="editMemory.properties"
-                            />
-                          </div>
-                          <div style="display:flex; gap:6px; align-items:flex-end;">
-                            <button class="btn btn-sm btn-primary" [disabled]="recordList.editSaving()" (click)="saveEditMemory(mem._id)">
-                              @if (recordList.editSaving()) { <span class="spinner" style="width:11px;height:11px;border-width:2px;"></span> } {{ 'common.save' | transloco }}
-                            </button>
-                            <button class="btn btn-sm btn-secondary" (click)="recordList.cancelEdit()">{{ 'common.cancel' | transloco }}</button>
-                          </div>
-                          <app-refusal-alert style="flex-basis:100%" [view]="editRefusal()" idPrefix="mem-edit-refusal" />
+                  <tr>
+                    <td style="max-width:300px; white-space:pre-wrap; word-break:break-word;">{{ mem.fact }} <app-superseded-badge [superseded]="mem.superseded" /> <app-fork-marker [forkOf]="mem.forkOf" kind="fact" /></td>
+                    @if (landing.active()) { <td style="white-space:nowrap;">@if (landing.cell(mem); as c) { {{ c.key | transloco: c.params }} }</td> }
+                    <td class="desc-cell" style="max-width:180px;" [title]="mem.description ?? ''">
+                      <div class="desc-clamp">{{ mem.description || '—' }}</div>
+                    </td>
+                    <td style="font-size:11px; white-space:nowrap;">{{ mem.type || '—' }}</td>
+                    <td style="font-size:11px;">
+                      @for (tag of (mem.tags ?? []); track tag) { <span class="tag tag-clickable" (click)="applyFilter('tag', tag)">{{ tag }}</span> }
+                      @if (!(mem.tags?.length)) { <span style="color:var(--text-muted)">—</span> }
+                    </td>
+                    <td style="font-size:11px;">
+                      @if (mem.linkEntities?.length) {
+                        <div class="chip-list">
+                          @for (id of mem.linkEntities!; track id) {
+                            <span class="chip" [title]="id">{{ picker.entityNameCache()[id] || id.slice(0,8) + '…' }}</span>
+                          }
                         </div>
-                      </td>
-                    </tr>
-                  } @else {
-                    <tr>
-                      <td style="max-width:300px; white-space:pre-wrap; word-break:break-word;">{{ mem.fact }} <app-superseded-badge [superseded]="mem.superseded" /> <app-fork-marker [forkOf]="mem.forkOf" kind="fact" /></td>
-                      @if (landing.active()) { <td style="white-space:nowrap;">@if (landing.cell(mem); as c) { {{ c.key | transloco: c.params }} }</td> }
-                      <td class="desc-cell" style="max-width:180px;" [title]="mem.description ?? ''">
-                        <div class="desc-clamp">{{ mem.description || '—' }}</div>
-                      </td>
-                      <td style="font-size:11px; white-space:nowrap;">{{ mem.type || '—' }}</td>
-                      <td style="font-size:11px;">
-                        @for (tag of (mem.tags ?? []); track tag) { <span class="tag tag-clickable" (click)="applyFilter('tag', tag)">{{ tag }}</span> }
-                        @if (!(mem.tags?.length)) { <span style="color:var(--text-muted)">—</span> }
-                      </td>
-                      <td style="font-size:11px;">
-                        @if (mem.linkEntities?.length) {
-                          <div class="chip-list">
-                            @for (id of mem.linkEntities!; track id) {
-                              <span class="chip" [title]="id">{{ picker.entityNameCache()[id] || id.slice(0,8) + '…' }}</span>
-                            }
-                          </div>
-                        } @else { <span style="color:var(--text-muted)">—</span> }
-                      </td>
-                      <td><app-properties-view [properties]="mem.properties" [schema]="store.memorySchema(mem.type)" /></td>
-                      <td><app-timestamp [value]="mem.createdAt"/></td>
-                      <td style="white-space:nowrap;">
-                        <button class="icon-btn" [attr.title]="'common.viewDetails' | transloco" [attr.aria-label]="'common.viewDetailsOf' | transloco: { name: mem.fact }" (click)="drawerState.open('fact', mem)"><ph-icon name="eye" [size]="16"/></button>
-                        @if (isView()) {
-                          <!-- a personal view never writes: no delete -->
-                        } @else if (recordList.confirmDeleteId() === mem._id) {
-                          <span class="inline-confirm">
-                            {{ 'common.deleteConfirm' | transloco }}
-                            <button class="btn btn-sm btn-danger" (click)="deleteFact(mem._id)">{{ 'common.yes' | transloco }}</button>
-                            <button class="btn btn-sm btn-secondary" (click)="cancelDelete()">{{ 'common.no' | transloco }}</button>
-                          </span>
-                        } @else {
-                          <button class="icon-btn danger" [attr.title]="'brain.facts.deleteTitle' | transloco" [attr.aria-label]="'brain.facts.deleteAriaLabel' | transloco: { name: mem.fact }" (click)="requestDelete(mem._id)"><ph-icon name="x" [size]="16"/></button>
-                        }
-                      </td>
-                    </tr>
-                  }
+                      } @else { <span style="color:var(--text-muted)">—</span> }
+                    </td>
+                    <td><app-properties-view [properties]="mem.properties" [schema]="store.memorySchema(mem.type)" /></td>
+                    <td><app-timestamp [value]="mem.createdAt"/></td>
+                    <td style="white-space:nowrap;">
+                      <button class="icon-btn" [attr.title]="'common.viewDetails' | transloco" [attr.aria-label]="'common.viewDetailsOf' | transloco: { name: mem.fact }" (click)="drawerState.open('fact', mem)"><ph-icon name="eye" [size]="16"/></button>
+                      @if (isView()) {
+                        <!-- a personal view never writes: no delete -->
+                      } @else if (recordList.confirmDeleteId() === mem._id) {
+                        <span class="inline-confirm">
+                          {{ 'common.deleteConfirm' | transloco }}
+                          <button class="btn btn-sm btn-danger" (click)="deleteFact(mem._id)">{{ 'common.yes' | transloco }}</button>
+                          <button class="btn btn-sm btn-secondary" (click)="cancelDelete()">{{ 'common.no' | transloco }}</button>
+                        </span>
+                      } @else {
+                        <button class="icon-btn danger" [attr.title]="'brain.facts.deleteTitle' | transloco" [attr.aria-label]="'brain.facts.deleteAriaLabel' | transloco: { name: mem.fact }" (click)="requestDelete(mem._id)"><ph-icon name="x" [size]="16"/></button>
+                      }
+                    </td>
+                  </tr>
                 } @empty {
                   <tr><td [attr.colspan]="landing.active() ? 9 : 8">
                     @if (recordList.loadError() !== null) {
@@ -307,7 +249,6 @@ export class FactsTabComponent extends RecordTabBase {
   readonly drawerState = inject(RecordDrawerState);
   private brainApi = inject(BrainApi);
   private transloco = inject(TranslocoService);
-  private retype = inject(RetypeConfirmService);
 
   /** Emitted after a create/delete so the shell can refresh the space's tab-count stats. */
   readonly mutated = output<void>();
@@ -320,24 +261,13 @@ export class FactsTabComponent extends RecordTabBase {
   createFailure = signal<RefusalSource | null>(null);
   readonly createRefusal = refusalViewOf(this.transloco, this.createFailure, 'refusal.failed.createMemory');
   readonly createErrors = propertyErrorsOf(this.createRefusal);
-  readonly editRefusal = refusalViewOf(this.transloco, this.recordList.editFailure, 'refusal.failed.save');
-  readonly editErrors = propertyErrorsOf(this.editRefusal);
-  /** The keys the memory being edited STORED, and the type it had: what a type change must keep, and what Cancel on the retype confirmation goes back to. */
-  private editStored: ReadonlySet<string> = new Set();
-  private editOriginalType = '';
   memoryForm = { fact: '', type: '', tags: [] as string[], linkEntities: '', description: '', properties: {} as Record<string, string | number | boolean> };
-  /** `type` is optional on the model: an edit model without one (an older caller's) leaves the memory's type alone. */
-  editMemory: { fact: string; type?: string; tags: string[]; linkEntities: string; description: string; properties: Record<string, string | number | boolean> } =
-    { fact: '', type: '', tags: [], linkEntities: '', description: '', properties: {} };
-  /** What the create form and the inline row were opened with: the draft is dirty while it differs (`holdUnsavedEdits`, Q-701). */
+  /** What the create form was opened with: the draft is dirty while it differs (`holdUnsavedEdits`, Q-701). */
   private createdFrom = '';
-  private editedFrom = JSON.stringify(this.editMemory);
 
   constructor() {
     super();
-    holdUnsavedEdits(() =>
-      (this.showMemoryForm() && JSON.stringify(this.memoryForm) !== this.createdFrom)
-      || (this.recordList.editingId() !== '' && JSON.stringify(this.editMemory) !== this.editedFrom));
+    holdUnsavedEdits(() => this.showMemoryForm() && JSON.stringify(this.memoryForm) !== this.createdFrom);
   }
 
   /** `?type=` (with `&definition=`, a type's history landing here) seeds the type filter on the tab's first load (Q-744). */
@@ -429,14 +359,13 @@ export class FactsTabComponent extends RecordTabBase {
   }
 
   /**
-   * A memory's type changed (create form or inline row): the old type's untouched seeds go and the new type's are added. A memory is
-   * seeded from ITS OWN type; one with none is open and seeds nothing.
+   * The new memory's type changed: the old type's untouched seeds go and the new type's are added. A memory is seeded from ITS OWN
+   * type; one with none is open and seeds nothing.
    */
-  onMemoryTypeChange(type: string, target: 'create' | 'inline'): void {
-    const form = target === 'create' ? this.memoryForm : this.editMemory;
-    const from = form.type;
-    form.type = type;
-    form.properties = this.store.retypeProperties('fact', form.properties, from, type, target === 'create' ? undefined : this.editStored);
+  onMemoryTypeChange(type: string): void {
+    const from = this.memoryForm.type;
+    this.memoryForm.type = type;
+    this.memoryForm.properties = this.store.retypeProperties('fact', this.memoryForm.properties, from, type);
   }
 
   createMemory(): void {
@@ -463,53 +392,6 @@ export class FactsTabComponent extends RecordTabBase {
         this.load();
       },
       error: (err) => { this.creatingMemory.set(false); this.createFailure.set(err); },
-    });
-  }
-
-  startEditMemory(mem: Fact): void {
-    this.recordList.editingId.set(mem._id);
-    this.recordList.clearEditFailure();
-    this.editStored = new Set(Object.keys(mem.properties ?? {}));
-    this.editOriginalType = mem.type ?? '';
-    this.editMemory = {
-      fact: mem.fact,
-      type: mem.type ?? '',
-      tags: mem.tags ?? [],
-      linkEntities: (mem.linkEntities ?? []).join(', '),
-      description: mem.description ?? '',
-      properties: this.store.buildPropertiesObject('fact', mem.properties ?? {}, mem.type),
-    };
-    this.editedFrom = JSON.stringify(this.editMemory);
-  }
-
-  saveEditMemory(id: string): void {
-    this.recordList.editSaving.set(true);
-    this.recordList.clearEditFailure();
-    const sentProps = this.store.stripEmptyOptionalProps(this.editMemory.properties,this.store.memorySchema(this.editMemory.type));
-    const body: Parameters<BrainApi['updateFact']>[2] = {
-      fact: this.editMemory.fact.trim(),
-      // Sent even when empty, as the drawer does: on an UPDATE an absent field means "leave it alone", so a cleared type has to
-      // reach the API as an explicit empty value or the type could be set and never unset.
-      ...(this.editMemory.type !== undefined ? { type: this.editMemory.type.trim() } : {}),
-      tags: this.editMemory.tags,
-      linkEntities: this.editMemory.linkEntities.split(',').map(s => s.trim()).filter(Boolean),
-      description: this.editMemory.description.trim(),
-      ...(Object.keys(sentProps).length ? { properties: sentProps } : {}),
-    };
-    saveWithRetype(this.retype, b => this.brainApi.updateFact(this.spaceId(), id, b), body, (body.type ?? this.editOriginalType) !== this.editOriginalType,
-      { stored: this.editStored }).subscribe({
-      next: (answer) => {
-        const updated = this.takeWarnings(answer);
-        this.recordList.editSaving.set(false);
-        this.recordList.editingId.set('');
-        this.store.facts.update(list => list.map(m => m._id === id ? updated : m));
-      },
-      error: (err) => {
-        this.recordList.editSaving.set(false);
-        // Declining the removal puts the type back, and the properties with it: nothing was sent.
-        if (isRetypeCancelled(err)) { this.onMemoryTypeChange(this.editOriginalType, 'inline'); return; }
-        this.recordList.failEdit(err);
-      },
     });
   }
 

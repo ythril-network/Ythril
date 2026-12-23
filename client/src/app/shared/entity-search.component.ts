@@ -39,8 +39,8 @@ import {
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Subject, Subscription, of } from 'rxjs';
-import { debounceTime, distinctUntilChanged, switchMap, catchError, map } from 'rxjs/operators';
-import { Entity, RecallResult } from '../core/api.types';
+import { debounceTime, switchMap, catchError, map } from 'rxjs/operators';
+import { Entity } from '../core/api.types';
 import { BrainApi } from '../core/brain-api.service';
 import { recordOf, interactiveRecallBody } from '../pages/brain/recall-hits';
 import { TranslocoPipe } from '@jsverse/transloco';
@@ -200,7 +200,7 @@ import { TranslocoPipe } from '@jsverse/transloco';
         [placeholder]="placeholder | transloco"
         [ngModel]="displayValue()"
         (ngModelChange)="onInput($event)"
-        (focus)="focused.set(true)"
+        (focus)="open()"
         (blur)="schedulClose()"
         (keydown.arrowdown)="moveActive(1, $event)"
         (keydown.arrowup)="moveActive(-1, $event)"
@@ -214,9 +214,10 @@ import { TranslocoPipe } from '@jsverse/transloco';
         autocomplete="off"
       />
       @if (mode !== 'bar' || showModeToggle) {
+        <!-- The mousedown keeps the focus in the input, so the new mode's list shows under the words already typed. -->
         <div class="pill-group" [attr.title]="'common.searchMode.tooltip' | transloco">
-          <button type="button" [class.active]="searchMode() === 'name'" [attr.aria-pressed]="searchMode() === 'name'"     (click)="setMode('name')">{{ 'common.sortAZ' | transloco }}</button>
-          <button type="button" [class.active]="searchMode() === 'semantic'" [attr.aria-pressed]="searchMode() === 'semantic'" (click)="setMode('semantic')">{{ 'entitySearch.semantic' | transloco }}</button>
+          <button type="button" [class.active]="searchMode() === 'name'" [attr.aria-pressed]="searchMode() === 'name'" (mousedown)="$event.preventDefault()" (click)="setMode('name')">{{ 'common.sortAZ' | transloco }}</button>
+          <button type="button" [class.active]="searchMode() === 'semantic'" [attr.aria-pressed]="searchMode() === 'semantic'" (mousedown)="$event.preventDefault()" (click)="setMode('semantic')">{{ 'entitySearch.semantic' | transloco }}</button>
         </div>
       }
       @if (mode === 'bar' && displayValue()) {
@@ -224,7 +225,7 @@ import { TranslocoPipe } from '@jsverse/transloco';
       }
     </div>
 
-    @if (focused() && (results().length > 0 || loading())) {
+    @if (focused() && (results().length > 0 || loading() || answered())) {
       <div class="dropdown" role="listbox" [id]="listId">
         @if (loading()) {
           <div class="spinner-wrap"><div class="spinner"></div></div>
@@ -256,7 +257,7 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
   @Input() placeholder = 'entitySearch.defaultPlaceholder';
   @Input() defaultMode: 'name' | 'semantic' = 'name';
   /**
-   * Show the A–Z / Semantic mode pill. Default true — pickers keep it (exact name lookup matters when
+   * Show the A–Z / Semantic mode pill. Default true — pickers keep it (a search by name matters when
    * linking a known entity, e.g. "ADR002" among many, where semantic recall struggles). A `bar`-mode
    * consumer can pass false to become semantic-only (the entities tab, 2b-iii-c/d: its plain-text
    * lookup is the docked Name column freetext filter now). Ignored in `picker` mode — pickers always
@@ -277,6 +278,8 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
   results = signal<Entity[]>([]);
   focused = signal(false);
   loading = signal(false);
+  /** The search for the words in the box was answered, so an empty list means "no match". False while typing and after a failed search. */
+  answered = signal(false);
   /** The result the arrow keys are on, or -1 for none (Enter then takes the first). */
   active = signal(-1);
 
@@ -300,23 +303,22 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
   ngOnInit(): void {
     // The pill is hidden only for a bar with the toggle off — there the user can't switch modes, so
     // lock to semantic regardless of defaultMode. Pickers always keep the pill, so they honour
-    // defaultMode ('name' by default — exact lookup).
+    // defaultMode ('name' by default).
     const pillHidden = this.mode === 'bar' && !this.showModeToggle;
     this.searchMode.set(pillHidden ? 'semantic' : this.defaultMode);
 
     this.subs.add(
       this.input$.pipe(
+        // No `distinctUntilChanged`: the same words can have another answer, after a mode switch or a pick (Q-1066).
         debounceTime(this.debounceMs),
-        distinctUntilChanged(),
         switchMap(q => {
           if (!q.trim() || !this.spaceId) {
             this.loading.set(false);
-            return of({ entities: [] as Entity[] });
+            return of(null);
           }
           this.loading.set(true);
           if (this.searchMode() === 'semantic') {
             return this.brainApi.recallBrain(this.spaceId, interactiveRecallBody(q, 'entity', 10)).pipe(
-              catchError(() => of({ results: [] as RecallResult[], count: 0 })),
               map(res => ({
                 // The fields are the RECORD's, not the hit's (Q-87): read off the hit, every semantic result in the
                 // Graph picker and every entity picker was a blank row with an undefined id. The record calls its type
@@ -337,14 +339,16 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
                     seq: 0,
                   } as Entity)),
               })),
+              catchError(() => of(null)),
             );
           }
-          return this.brainApi.searchEntitiesByName(this.spaceId, q).pipe(
-            catchError(() => of({ entities: [] as Entity[] })),
-          );
+          return this.brainApi.searchEntitiesByName(this.spaceId, q).pipe(catchError(() => of(null)));
         }),
       ).subscribe(res => {
-        this.results.set(res.entities);
+        // The box can be emptied (a pick, the clear button) while its search is under way: that answer is no longer asked for.
+        const wanted = this.query().trim() ? res : null;
+        this.results.set(wanted?.entities ?? []);
+        this.answered.set(wanted !== null);
         this.active.set(-1);
         this.loading.set(false);
       }),
@@ -355,6 +359,7 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
     // If spaceId changes (user switches space), clear stale results
     if (changes['spaceId'] && !changes['spaceId'].firstChange) {
       this.results.set([]);
+      this.answered.set(false);
       this.query.set('');
     }
   }
@@ -364,8 +369,18 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
     if (this.closeTimer) clearTimeout(this.closeTimer);
   }
 
+  /** The person is in the box: its list may show, and a close still waiting from leaving the box is called off. */
+  open(): void {
+    if (this.closeTimer) clearTimeout(this.closeTimer);
+    this.closeTimer = null;
+    this.focused.set(true);
+  }
+
   onInput(v: string): void {
+    // A pick closes the list and leaves the focus in the box: no focus event comes, so typing opens the list again.
+    this.open();
     this.query.set(v);
+    this.answered.set(false);
     this.input$.next(v);
     this.queryChange.emit(v);
     // In semantic mode we always search regardless; in name mode the parent
@@ -404,6 +419,7 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
   pick(ent: Entity): void {
     this.selected.emit(ent);
     this.results.set([]);
+    this.answered.set(false);
     this.active.set(-1);
     this.focused.set(false);
     if (this.mode === 'picker') {
@@ -417,6 +433,7 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
   clear(): void {
     this.query.set('');
     this.results.set([]);
+    this.answered.set(false);
     this.cleared.emit();
     this.queryChange.emit('');
   }
@@ -426,6 +443,7 @@ export class EntitySearchComponent implements OnInit, OnDestroy, OnChanges {
     this.closeTimer = setTimeout(() => {
       this.focused.set(false);
       this.results.set([]);
+      this.answered.set(false);
     }, 200);
   }
 }

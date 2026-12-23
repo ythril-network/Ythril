@@ -9,7 +9,7 @@ import type { RetypeConfirmService } from '../../core/retype-confirm.service';
  *
  * Under a strict schema a write is refused (HTTP 422) when it leaves a property the record's type does not declare and the old
  * type did: changing a record's type introduces those keys. The way out is to remove them WITH the change, and that deletes data,
- * so the person has to say yes. Eight places change a type (the four tabs' inline rows and the drawer's four kinds) and each used
+ * so the person has to say yes. The record drawer changes the type of each kind it edits, and each kind used
  * to call `brainApi.update*` by itself, which is how a flow added to one is absent from the next. Every update goes through
  * `saveWithRetype`, and `retype-flow.spec.ts` derives the callers from the sources and holds each one to it.
  *

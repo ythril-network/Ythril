@@ -2,7 +2,7 @@ import { computed, type Signal } from '@angular/core';
 import { describeRefusal, propertyErrors, propertyReasons, type RefusalSource, type RefusalTranslator, type RefusalView } from './refusal-text';
 
 /**
- * What a write surface (a create form, an inline edit row, the record drawer) shows after a refused write, derived from the raw
+ * What a write surface (a create form, the record drawer) shows after a refused write, derived from the raw
  * failure it holds.
  *
  * A surface holds the FAILURE (what the request answered), never its words: the words depend on the viewer's language and are

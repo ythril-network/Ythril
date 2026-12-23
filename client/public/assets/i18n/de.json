@@ -825,7 +825,6 @@
   "brain.edges.searchPlaceholder": "Semantische Kantensuche…",
   "brain.edges.addButton": "+ Kante hinzufügen",
   "brain.edges.form.relation": "Label (Beziehung)",
-  "brain.edges.form.editingLabel": "Bearbeitungskante",
   "brain.edges.table.from": "Aus",
   "brain.edges.table.relation": "Beziehung",
   "brain.edges.table.to": "Zu",

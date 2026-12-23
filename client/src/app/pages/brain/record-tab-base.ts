@@ -75,7 +75,7 @@ export abstract class RecordTabBase {
   readonly isView = injectIsView(() => this.spaceId());
 
   /**
-   * The `warnings` of the last successful write made from this tab (its create form or an inline row): under `warn` mode the
+   * The `warnings` of the last successful write made from this tab (its create form): under `warn` mode the
    * server stores the record and says what is wrong with it, and the tab keeps that on screen until the next write replaces it
    * or the reader dismisses it (bundle-23, R6-14). A toast would be gone in seconds, and the record stays wrong.
    */

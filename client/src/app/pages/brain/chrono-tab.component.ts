@@ -23,21 +23,18 @@ import { holdUnsavedEdits } from '../../core/unsaved-edits';
 import { SortableHeaderComponent } from './sortable-header.component';
 import { RecordOrderLineComponent } from './record-order-line.component';
 import { RecordSearchBarComponent } from './record-search-bar.component';
-import { toLocalDatetime } from './brain-format';
 import { BRAIN_CHIP_STYLES } from './brain-form.styles';
 import { BRAIN_RECORD_TABLE_STYLES } from './brain-table.styles';
 import { HscrollTopDirective } from '../../shared/hscroll-top.directive';
 import { TimestampComponent } from '../../shared/timestamp.component';
 import { refusalText, type RefusalSource } from '../../core/refusal-text';
 import { propertyErrorsOf, refusalViewOf } from '../../core/refusal-signals';
-import { RetypeConfirmService } from '../../core/retype-confirm.service';
 import { RefusalAlertComponent } from '../../shared/refusal-alert.component';
 import { WriteWarningsComponent } from '../../shared/write-warnings.component';
-import { isRetypeCancelled, saveWithRetype } from './retype-flow';
 
 /**
  * The Chrono record tab, extracted from BrainComponent (A17.9b-6g) following the memories/edges pattern.
- * Owns the chrono create form, the (drawer-superseded) inline edit, delete, and the tab's own search
+ * Owns the chrono create form, delete (an entry is edited in the record drawer), and the tab's own search
  * (semantic-only top bar via `store.chronoSearch` + a docked Title column freetext filter, 2b-iii-c) +
  * type-tag filter + pagination + loader. Self-loads via a `spaceId` effect.
  *
@@ -174,105 +171,44 @@ import { isRetypeCancelled, saveWithRetype } from './retype-flow';
               </thead>
               <tbody>
                 @for (entry of store.chrono(); track entry._id) {
-                  @if (recordList.editingId() === entry._id) {
-                    <tr>
-                      <td [attr.colspan]="landing.active() ? 10 : 9">
-                        <div class="create-form" style="border:none; padding:8px 0;">
-                          <div class="field" style="flex:2; min-width:180px; margin-bottom:0;">
-                            <label>{{ 'common.form.title' | transloco }}</label>
-                            <input type="text" [(ngModel)]="editChrono.title" name="editChronoTitle" />
-                          </div>
-                          <div class="field" style="width:130px; margin-bottom:0;">
-                            <label>{{ 'common.form.type' | transloco }}</label>
-                            <select [ngModel]="editChrono.kind" name="editChronoKind" (ngModelChange)="onEditChronoKindChange($event)">
-                              @for (k of store.chronoAllowedTypes(); track k) { <option [value]="k">{{ k }}</option> }
-                            </select>
-                          </div>
-                          <div class="field" style="width:130px; margin-bottom:0;">
-                            <label>{{ 'brain.chrono.table.status' | transloco }}</label>
-                            <select [(ngModel)]="editChrono.status" name="editChronoStatus">
-                              @for (s of store.chronoStatusOptions; track s) { <option [value]="s">{{ s }}</option> }
-                            </select>
-                          </div>
-                          <div class="field" style="width:190px; margin-bottom:0;">
-                            <label>{{ 'brain.chrono.form.startsAt' | transloco }}</label>
-                            <input type="datetime-local" [(ngModel)]="editChrono.startsAt" name="editChronoStarts" />
-                          </div>
-                          <div class="field" style="width:190px; margin-bottom:0;">
-                            <label>{{ 'common.form.endsAt' | transloco }}</label>
-                            <input type="datetime-local" [(ngModel)]="editChrono.endsAt" name="editChronoEnds" />
-                          </div>
-                          <div class="field" style="flex:1; min-width:180px; margin-bottom:0;">
-                            <label>{{ 'brain.chrono.table.description' | transloco }}</label>
-                            <textarea [(ngModel)]="editChrono.description" name="editChronoDesc" rows="2" style="resize:vertical;"></textarea>
-                          </div>
-                          <div class="field" style="flex:1; min-width:180px; margin-bottom:0;">
-                            <label>{{ 'brain.chrono.table.tags' | transloco }}</label>
-                            <app-tag-input [(value)]="editChrono.tags" [suggestions]="store.chronoTagSuggestions()" inputName="chronoEditTags" />
-                          </div>
-                          <div class="field" style="flex:1; min-width:140px; margin-bottom:0;">
-                            <label>{{ 'brain.chrono.table.entities' | transloco }}</label>
-                            <app-entity-ref-field [target]="editChrono" [spaceId]="spaceId()" />
-                          </div>
-                          <div class="field" style="flex:1; min-width:180px; margin-bottom:0;">
-                            <label>{{ 'brain.chrono.table.properties' | transloco }}</label>
-                            <app-properties-editor
-                              [schema]="store.chronoSchema(editChrono.kind)"
-                              [required]="store.requiredProps(store.chronoSchema(editChrono.kind))"
-                              [errors]="editErrors()"
-                              [(value)]="editChrono.properties"
-                            />
-                          </div>
-                          <div style="display:flex; gap:6px; align-items:flex-end;">
-                            <button class="btn btn-sm btn-primary" [disabled]="recordList.editSaving()" (click)="saveEditChrono(entry._id)">
-                              @if (recordList.editSaving()) { <span class="spinner" style="width:11px;height:11px;border-width:2px;"></span> } {{ 'common.save' | transloco }}
-                            </button>
-                            <button class="btn btn-sm btn-secondary" (click)="recordList.cancelEdit()">{{ 'common.cancel' | transloco }}</button>
-                          </div>
-                          <app-refusal-alert style="flex-basis:100%" [view]="editRefusal()" idPrefix="chrono-edit-refusal" />
+                  <tr>
+                    <td>{{ entry.title }} <app-superseded-badge [superseded]="entry.superseded" /> <app-fork-marker [forkOf]="entry.forkOf" kind="chrono" /></td>
+                    @if (landing.active()) { <td style="white-space:nowrap;">@if (landing.cell(entry); as c) { {{ c.key | transloco: c.params }} }</td> }
+                    <td class="desc-cell" style="max-width:160px;" [title]="entry.description ?? ''">
+                      <div class="desc-clamp">{{ entry.description || '—' }}</div>
+                    </td>
+                    <td><span class="badge badge-blue">{{ entry.type }}</span></td>
+                    <td><span class="badge" [class.badge-purple]="entry.status === 'upcoming'" [class.badge-blue]="entry.status === 'active'">{{ entry.status }}</span></td>
+                    <td><app-timestamp [value]="entry.startsAt"/></td>
+                    <td><app-timestamp [value]="entry.endsAt"/></td>
+                    <td>
+                      @for (tag of entry.tags; track tag) { <span class="tag">{{ tag }}</span> }
+                    </td>
+                    <td style="font-size:11px;">
+                      @if (entry.linkEntities.length) {
+                        <div class="chip-list">
+                          @for (id of entry.linkEntities; track id) {
+                            <span class="chip" [title]="id">{{ picker.entityNameCache()[id] || id.slice(0,8) + '…' }}</span>
+                          }
                         </div>
-                      </td>
-                    </tr>
-                  } @else {
-                    <tr>
-                      <td>{{ entry.title }} <app-superseded-badge [superseded]="entry.superseded" /> <app-fork-marker [forkOf]="entry.forkOf" kind="chrono" /></td>
-                      @if (landing.active()) { <td style="white-space:nowrap;">@if (landing.cell(entry); as c) { {{ c.key | transloco: c.params }} }</td> }
-                      <td class="desc-cell" style="max-width:160px;" [title]="entry.description ?? ''">
-                        <div class="desc-clamp">{{ entry.description || '—' }}</div>
-                      </td>
-                      <td><span class="badge badge-blue">{{ entry.type }}</span></td>
-                      <td><span class="badge" [class.badge-purple]="entry.status === 'upcoming'" [class.badge-blue]="entry.status === 'active'">{{ entry.status }}</span></td>
-                      <td><app-timestamp [value]="entry.startsAt"/></td>
-                      <td><app-timestamp [value]="entry.endsAt"/></td>
-                      <td>
-                        @for (tag of entry.tags; track tag) { <span class="tag">{{ tag }}</span> }
-                      </td>
-                      <td style="font-size:11px;">
-                        @if (entry.linkEntities.length) {
-                          <div class="chip-list">
-                            @for (id of entry.linkEntities; track id) {
-                              <span class="chip" [title]="id">{{ picker.entityNameCache()[id] || id.slice(0,8) + '…' }}</span>
-                            }
-                          </div>
-                        } @else { <span style="color:var(--text-muted)">—</span> }
-                      </td>
-                      <td><app-timestamp [value]="entry.createdAt"/></td>
-                      <td style="white-space:nowrap;">
-                        <button class="icon-btn" [attr.title]="'common.viewDetails' | transloco" [attr.aria-label]="'common.viewDetailsOf' | transloco: { name: entry.title }" (click)="drawerState.open('chrono', entry)"><ph-icon name="eye" [size]="16"/></button>
-                        @if (isView()) {
-                          <!-- a personal view never writes: no delete -->
-                        } @else if (recordList.confirmDeleteId() === entry._id) {
-                          <span class="inline-confirm">
-                            {{ 'common.deleteConfirm' | transloco }}
-                            <button class="btn btn-sm btn-danger" (click)="deleteChrono(entry._id)">{{ 'common.yes' | transloco }}</button>
-                            <button class="btn btn-sm btn-secondary" (click)="cancelDelete()">{{ 'common.no' | transloco }}</button>
-                          </span>
-                        } @else {
-                          <button class="icon-btn danger" [attr.aria-label]="'brain.chrono.deleteAriaLabel' | transloco: { name: entry.title }" (click)="requestDelete(entry._id)"><ph-icon name="x" [size]="16"/></button>
-                        }
-                      </td>
-                    </tr>
-                  }
+                      } @else { <span style="color:var(--text-muted)">—</span> }
+                    </td>
+                    <td><app-timestamp [value]="entry.createdAt"/></td>
+                    <td style="white-space:nowrap;">
+                      <button class="icon-btn" [attr.title]="'common.viewDetails' | transloco" [attr.aria-label]="'common.viewDetailsOf' | transloco: { name: entry.title }" (click)="drawerState.open('chrono', entry)"><ph-icon name="eye" [size]="16"/></button>
+                      @if (isView()) {
+                        <!-- a personal view never writes: no delete -->
+                      } @else if (recordList.confirmDeleteId() === entry._id) {
+                        <span class="inline-confirm">
+                          {{ 'common.deleteConfirm' | transloco }}
+                          <button class="btn btn-sm btn-danger" (click)="deleteChrono(entry._id)">{{ 'common.yes' | transloco }}</button>
+                          <button class="btn btn-sm btn-secondary" (click)="cancelDelete()">{{ 'common.no' | transloco }}</button>
+                        </span>
+                      } @else {
+                        <button class="icon-btn danger" [attr.aria-label]="'brain.chrono.deleteAriaLabel' | transloco: { name: entry.title }" (click)="requestDelete(entry._id)"><ph-icon name="x" [size]="16"/></button>
+                      }
+                    </td>
+                  </tr>
                 } @empty {
                   <tr><td [attr.colspan]="landing.active() ? 10 : 9">
                     @if (recordList.loadError() !== null) {
@@ -306,7 +242,6 @@ export class ChronoTabComponent extends RecordTabBase {
   readonly drawerState = inject(RecordDrawerState);
   private brainApi = inject(BrainApi);
   private transloco = inject(TranslocoService);
-  private retype = inject(RetypeConfirmService);
 
   showChronoForm = signal(false);
   creatingChrono = signal(false);
@@ -314,22 +249,13 @@ export class ChronoTabComponent extends RecordTabBase {
   createFailure = signal<RefusalSource | null>(null);
   readonly createRefusal = refusalViewOf(this.transloco, this.createFailure, 'refusal.failed.createChrono');
   readonly createErrors = propertyErrorsOf(this.createRefusal);
-  readonly editRefusal = refusalViewOf(this.transloco, this.recordList.editFailure, 'refusal.failed.save');
-  readonly editErrors = propertyErrorsOf(this.editRefusal);
-  /** The keys the entry being edited STORED, and the kind it had: what a kind change must keep, and what Cancel on the retype confirmation goes back to. */
-  private editStored: ReadonlySet<string> = new Set();
-  private editOriginalKind = '';
   chronoForm = { title: '', kind: 'event' as string, startsAt: '', endsAt: '', description: '', tags: [] as string[], linkEntities: '', linkFacts: [] as string[], properties: {} as Record<string, string | number | boolean> };
-  editChrono = { title: '', kind: '' as string, status: '' as string, startsAt: '', endsAt: '', description: '', tags: [] as string[], linkEntities: '', linkFacts: [] as string[], properties: {} as Record<string, string | number | boolean> };
-  /** What the create form and the inline row were opened with: the draft is dirty while it differs (`holdUnsavedEdits`, Q-701). */
+  /** What the create form was opened with: the draft is dirty while it differs (`holdUnsavedEdits`, Q-701). */
   private createdFrom = '';
-  private editedFrom = JSON.stringify(this.editChrono);
 
   constructor() {
     super();
-    holdUnsavedEdits(() =>
-      (this.showChronoForm() && JSON.stringify(this.chronoForm) !== this.createdFrom)
-      || (this.recordList.editingId() !== '' && JSON.stringify(this.editChrono) !== this.editedFrom));
+    holdUnsavedEdits(() => this.showChronoForm() && JSON.stringify(this.chronoForm) !== this.createdFrom);
   }
 
   /** Docked Status header filter. Its own signal: `status` is chrono-only, not part of RecordFilter. */
@@ -441,13 +367,6 @@ export class ChronoTabComponent extends RecordTabBase {
     this.chronoForm.properties = this.store.retypeProperties('chrono', this.chronoForm.properties, from, this.chronoForm.kind);
   }
 
-  /** The inline-edit form's kind changed: as the create form's, except a key the entry STORED is never taken for a seed. */
-  onEditChronoKindChange(kind?: string): void {
-    const from = this.editChrono.kind;
-    if (kind !== undefined) this.editChrono.kind = kind;
-    this.editChrono.properties = this.store.retypeProperties('chrono', this.editChrono.properties, from, this.editChrono.kind, this.editStored);
-  }
-
   createChrono(): void {
     if (!this.chronoForm.title.trim() || !this.chronoForm.startsAt) return;
     // No free-text branch any more: every chrono write is gated on the space's allowlist, so a typed
@@ -478,59 +397,6 @@ export class ChronoTabComponent extends RecordTabBase {
         this.load();
       },
       error: (err) => { this.creatingChrono.set(false); this.createFailure.set(err); },
-    });
-  }
-
-  startEditChrono(entry: ChronoEntry): void {
-    this.recordList.editingId.set(entry._id);
-    this.recordList.clearEditFailure();
-    this.editStored = new Set(Object.keys(entry.properties ?? {}));
-    this.editOriginalKind = entry.type;
-    this.editChrono = {
-      title: entry.title,
-      kind: entry.type,
-      status: entry.status,
-      startsAt: entry.startsAt ? toLocalDatetime(entry.startsAt) : '',
-      endsAt: entry.endsAt ? toLocalDatetime(entry.endsAt) : '',
-      description: entry.description ?? '',
-      tags: entry.tags ?? [],
-      linkEntities: (entry.linkEntities ?? []).join(', '),
-      linkFacts: [...(entry.linkFacts ?? [])],
-      properties: this.store.buildPropertiesObject('chrono', entry.properties ?? {}, entry.type),
-    };
-    this.editedFrom = JSON.stringify(this.editChrono);
-    this.picker.resolveMemoryTitles(entry.linkFacts ?? []);
-  }
-
-  saveEditChrono(id: string): void {
-    this.recordList.editSaving.set(true);
-    this.recordList.clearEditFailure();
-    const body: Parameters<BrainApi['updateChrono']>[2] = {
-      title: this.editChrono.title.trim(),
-      type: this.editChrono.kind as ChronoType,
-      status: this.editChrono.status as ChronoStatus,
-      ...(this.editChrono.startsAt ? { startsAt: new Date(this.editChrono.startsAt).toISOString() } : {}),
-      ...(this.editChrono.endsAt ? { endsAt: new Date(this.editChrono.endsAt).toISOString() } : {}),
-      description: this.editChrono.description.trim(),
-      tags: this.editChrono.tags,
-      linkEntities: this.editChrono.linkEntities.split(',').map(s => s.trim()).filter(Boolean),
-      linkFacts: this.editChrono.linkFacts,
-      properties: this.store.stripEmptyOptionalProps(this.editChrono.properties, this.store.chronoSchema(this.editChrono.kind)),
-    };
-    saveWithRetype(this.retype, b => this.brainApi.updateChrono(this.spaceId(), id, b), body, body.type !== this.editOriginalKind,
-      { stored: this.editStored }).subscribe({
-      next: (answer) => {
-        const updated = this.takeWarnings(answer);
-        this.recordList.editSaving.set(false);
-        this.recordList.editingId.set('');
-        this.store.chrono.update(list => list.map(c => c._id === id ? updated : c));
-      },
-      error: (err) => {
-        this.recordList.editSaving.set(false);
-        // Declining the removal puts the kind back, and the properties with it: nothing was sent.
-        if (isRetypeCancelled(err)) { this.onEditChronoKindChange(this.editOriginalKind); return; }
-        this.recordList.failEdit(err);
-      },
     });
   }
 

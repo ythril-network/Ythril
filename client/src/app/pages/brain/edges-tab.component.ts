@@ -29,18 +29,16 @@ import { HscrollTopDirective } from '../../shared/hscroll-top.directive';
 import { TimestampComponent } from '../../shared/timestamp.component';
 import { refusalText, type RefusalSource } from '../../core/refusal-text';
 import { propertyErrorsOf, refusalViewOf } from '../../core/refusal-signals';
-import { RetypeConfirmService } from '../../core/retype-confirm.service';
 import { RefusalAlertComponent } from '../../shared/refusal-alert.component';
 import { WriteWarningsComponent } from '../../shared/write-warnings.component';
-import { isRetypeCancelled, saveWithRetype } from './retype-flow';
 
 /**
  * The Edges record tab, extracted from BrainComponent (A17.9b-6f) following the facts pattern.
- * Owns the edge create form, the (drawer-superseded) inline edit, delete, and the tab's own search
+ * Owns the edge create form, delete (an edge is edited in the record drawer), and the tab's own search
  * (semantic-only top bar via `store.edgeSearch` + the docked Relation column freetext filter, 2b-iii-c)
  * + type-tag filter + pagination + loader. Self-loads via a `spaceId` effect.
  *
- * Edge deltas: create AND inline-edit strip empty optional props (like entity); `deleteEdge` does NOT
+ * Edge deltas: create strips empty optional props (like entity); `deleteEdge` does NOT
  * refresh the space stats (so it does NOT emit `mutated`) — the asymmetry pinned by the A17.9b-6b tests.
  */
 @Component({
@@ -77,13 +75,13 @@ import { isRetypeCancelled, saveWithRetype } from './retype-flow';
                 <div class="field" style="flex:1; min-width:120px;">
                   <label>{{ 'brain.edges.form.relation' | transloco }} <span style="color:var(--error)">*</span></label>
                   @if (store.edgeLabelNames().length) {
-                    <select [ngModel]="edgeForm.label" (ngModelChange)="onEdgeLabelChange($event, 'create')" name="label" required>
+                    <select [ngModel]="edgeForm.label" (ngModelChange)="onEdgeLabelChange($event)" name="label" required>
                       @for (l of store.edgeLabelNames(); track l) {
                         <option [value]="l">{{ l }}</option>
                       }
                     </select>
                   } @else {
-                    <input type="text" [ngModel]="edgeForm.label" (ngModelChange)="onEdgeLabelChange($event, 'create')" name="label" required />
+                    <input type="text" [ngModel]="edgeForm.label" (ngModelChange)="onEdgeLabelChange($event)" name="label" required />
                   }
                 </div>
                 <div class="field" style="flex:1; min-width:120px;">
@@ -176,93 +174,38 @@ import { isRetypeCancelled, saveWithRetype } from './retype-flow';
               </thead>
               <tbody>
                 @for (edge of store.edges(); track edge._id) {
-                  @if (recordList.editingId() === edge._id) {
-                    <tr>
-                      <td [attr.colspan]="landing.active() ? 11 : 10">
-                        <div class="create-form" style="border:none; padding:8px 0;">
-                          <div class="field" style="min-width:200px; margin-bottom:0;">
-                            <label style="font-size:11px; color:var(--text-muted);">{{ 'brain.edges.form.editingLabel' | transloco }}</label>
-                            <div style="font-size:12px; padding:6px 8px; background:var(--bg-secondary); border-radius:4px; color:var(--text-muted);">
-                              {{ editEdge.fromName || editEdge.from }} → {{ editEdge.toName || editEdge.to }}
-                            </div>
-                          </div>
-                          <div class="field" style="flex:1; min-width:120px; margin-bottom:0;">
-                            <label>{{ 'brain.edges.form.relation' | transloco }}</label>
-                            @if (store.edgeLabelNames().length) {
-                              <select [ngModel]="editEdge.label" (ngModelChange)="onEdgeLabelChange($event, 'inline')" name="editEdgeLabel">
-                                @for (l of store.edgeLabelNames(); track l) {
-                                  <option [value]="l">{{ l }}</option>
-                                }
-                              </select>
-                            } @else {
-                              <input type="text" [ngModel]="editEdge.label" (ngModelChange)="onEdgeLabelChange($event, 'inline')" name="editEdgeLabel" />
-                            }
-                          </div>
-                          <div class="field" style="width:80px; margin-bottom:0;">
-                            <label>{{ 'common.form.weight' | transloco }}</label>
-                            <input type="number" [(ngModel)]="editEdge.weight" name="editEdgeWeight" step="0.1" />
-                          </div>
-                          <div class="field" style="flex:1; min-width:160px; margin-bottom:0;">
-                            <label>{{ 'brain.edges.table.description' | transloco }}</label>
-                            <textarea [(ngModel)]="editEdge.description" name="editEdgeDesc" rows="2" style="resize:vertical;"></textarea>
-                          </div>
-                          <div class="field" style="flex:1; min-width:180px; margin-bottom:0;">
-                            <label>{{ 'brain.edges.table.tags' | transloco }}</label>
-                            <app-tag-input [(value)]="editEdge.tags" [suggestions]="store.edgeTagSuggestions()" inputName="edgeEditTags" />
-                          </div>
-                          <div class="field" style="flex:1; min-width:220px; margin-bottom:0;">
-                            <label>{{ 'brain.edges.table.properties' | transloco }}</label>
-                            <app-properties-editor
-                              [schema]="store.edgeSchema(editEdge.label)"
-                              [required]="store.requiredProps(store.edgeSchema(editEdge.label))"
-                              [errors]="editErrors()"
-                              [(value)]="editEdge.properties"
-                            />
-                          </div>
-                          <div style="display:flex; gap:6px; align-items:flex-end;">
-                            <button class="btn btn-sm btn-primary" [disabled]="recordList.editSaving()" (click)="saveEditEdge(edge._id)">
-                              @if (recordList.editSaving()) { <span class="spinner" style="width:11px;height:11px;border-width:2px;"></span> } {{ 'common.save' | transloco }}
-                            </button>
-                            <button class="btn btn-sm btn-secondary" (click)="recordList.cancelEdit()">{{ 'common.cancel' | transloco }}</button>
-                          </div>
-                          <app-refusal-alert style="flex-basis:100%" [view]="editRefusal()" idPrefix="edge-edit-refusal" />
-                        </div>
-                      </td>
-                    </tr>
-                  } @else {
-                    <tr style="vertical-align:top;">
-                      <td style="font-size:12px; white-space:nowrap;">{{ edge.fromName || edge.from }}</td>
-                      <td><span class="badge badge-blue">{{ edge.label }}</span> <app-superseded-badge [superseded]="edge.superseded" /> <app-fork-marker [forkOf]="edge.forkOf" kind="edge" /></td>
-                      @if (landing.active()) { <td style="white-space:nowrap;">@if (landing.cell(edge); as c) { {{ c.key | transloco: c.params }} }</td> }
-                      <td style="font-size:12px; white-space:nowrap;">{{ edge.toName || edge.to }}</td>
-                      <td style="color:var(--text-muted);">{{ edge.weight ?? '—' }}</td>
-                      <td style="font-size:11px; white-space:nowrap;">{{ edge.type || '—' }}</td>
-                      <td style="font-size:11px;">
-                        @for (tag of (edge.tags ?? []); track tag) { <span class="tag">{{ tag }}</span> }
-                        @if (!(edge.tags?.length)) { <span style="color:var(--text-muted)">—</span> }
-                      </td>
-                      <td style="font-size:12px; color:var(--text-muted); white-space:normal; word-break:break-word; min-width:140px; min-height:4.2em;">
-                        {{ edge.description || '—' }}
-                      </td>
-                      <td><app-properties-view [properties]="edge.properties" [schema]="store.edgeSchema(edge.label)" /></td>
-                      <td><app-timestamp [value]="edge.createdAt"/></td>
-                      <td style="white-space:nowrap;">
-                        <button class="icon-btn" [attr.title]="'common.viewInGraph' | transloco" [attr.aria-label]="'common.viewInGraphOf' | transloco: { name: edge.fromName || edge.from }" (click)="viewInGraph.emit(edge.from)"><ph-icon name="graph" [size]="16"/></button>
-                        <button class="icon-btn" [attr.title]="'common.viewDetails' | transloco" [attr.aria-label]="'common.viewDetailsOf' | transloco: { name: (edge.fromName || edge.from) + ' ' + edge.label + ' ' + (edge.toName || edge.to) }" (click)="drawerState.open('edge', edge)"><ph-icon name="eye" [size]="16"/></button>
-                        @if (isView()) {
-                          <!-- a personal view never writes: no delete -->
-                        } @else if (recordList.confirmDeleteId() === edge._id) {
-                          <span class="inline-confirm">
-                            {{ 'common.deleteConfirm' | transloco }}
-                            <button class="btn btn-sm btn-danger" (click)="deleteEdge(edge._id)">{{ 'common.yes' | transloco }}</button>
-                            <button class="btn btn-sm btn-secondary" (click)="cancelDelete()">{{ 'common.no' | transloco }}</button>
-                          </span>
-                        } @else {
-                          <button class="icon-btn danger" [attr.aria-label]="'brain.edges.deleteAriaLabel' | transloco: { name: (edge.fromName || edge.from) + ' ' + edge.label + ' ' + (edge.toName || edge.to) }" (click)="requestDelete(edge._id)"><ph-icon name="x" [size]="16"/></button>
-                        }
-                      </td>
-                    </tr>
-                  }
+                  <tr style="vertical-align:top;">
+                    <td style="font-size:12px; white-space:nowrap;">{{ edge.fromName || edge.from }}</td>
+                    <td><span class="badge badge-blue">{{ edge.label }}</span> <app-superseded-badge [superseded]="edge.superseded" /> <app-fork-marker [forkOf]="edge.forkOf" kind="edge" /></td>
+                    @if (landing.active()) { <td style="white-space:nowrap;">@if (landing.cell(edge); as c) { {{ c.key | transloco: c.params }} }</td> }
+                    <td style="font-size:12px; white-space:nowrap;">{{ edge.toName || edge.to }}</td>
+                    <td style="color:var(--text-muted);">{{ edge.weight ?? '—' }}</td>
+                    <td style="font-size:11px; white-space:nowrap;">{{ edge.type || '—' }}</td>
+                    <td style="font-size:11px;">
+                      @for (tag of (edge.tags ?? []); track tag) { <span class="tag">{{ tag }}</span> }
+                      @if (!(edge.tags?.length)) { <span style="color:var(--text-muted)">—</span> }
+                    </td>
+                    <td style="font-size:12px; color:var(--text-muted); white-space:normal; word-break:break-word; min-width:140px; min-height:4.2em;">
+                      {{ edge.description || '—' }}
+                    </td>
+                    <td><app-properties-view [properties]="edge.properties" [schema]="store.edgeSchema(edge.label)" /></td>
+                    <td><app-timestamp [value]="edge.createdAt"/></td>
+                    <td style="white-space:nowrap;">
+                      <button class="icon-btn" [attr.title]="'common.viewInGraph' | transloco" [attr.aria-label]="'common.viewInGraphOf' | transloco: { name: edge.fromName || edge.from }" (click)="viewInGraph.emit(edge.from)"><ph-icon name="graph" [size]="16"/></button>
+                      <button class="icon-btn" [attr.title]="'common.viewDetails' | transloco" [attr.aria-label]="'common.viewDetailsOf' | transloco: { name: (edge.fromName || edge.from) + ' ' + edge.label + ' ' + (edge.toName || edge.to) }" (click)="drawerState.open('edge', edge)"><ph-icon name="eye" [size]="16"/></button>
+                      @if (isView()) {
+                        <!-- a personal view never writes: no delete -->
+                      } @else if (recordList.confirmDeleteId() === edge._id) {
+                        <span class="inline-confirm">
+                          {{ 'common.deleteConfirm' | transloco }}
+                          <button class="btn btn-sm btn-danger" (click)="deleteEdge(edge._id)">{{ 'common.yes' | transloco }}</button>
+                          <button class="btn btn-sm btn-secondary" (click)="cancelDelete()">{{ 'common.no' | transloco }}</button>
+                        </span>
+                      } @else {
+                        <button class="icon-btn danger" [attr.aria-label]="'brain.edges.deleteAriaLabel' | transloco: { name: (edge.fromName || edge.from) + ' ' + edge.label + ' ' + (edge.toName || edge.to) }" (click)="requestDelete(edge._id)"><ph-icon name="x" [size]="16"/></button>
+                      }
+                    </td>
+                  </tr>
                 } @empty {
                   <tr><td [attr.colspan]="landing.active() ? 11 : 10">
                     @if (recordList.loadError() !== null) {
@@ -296,7 +239,6 @@ export class EdgesTabComponent extends RecordTabBase {
   readonly drawerState = inject(RecordDrawerState);
   private brainApi = inject(BrainApi);
   private transloco = inject(TranslocoService);
-  private retype = inject(RetypeConfirmService);
 
   /** Emitted after a create so the shell can refresh the space's tab-count stats. (Delete does NOT — matches the shell's original edge behaviour.) */
   readonly mutated = output<void>();
@@ -314,22 +256,13 @@ export class EdgesTabComponent extends RecordTabBase {
   createFailure = signal<RefusalSource | null>(null);
   readonly createRefusal = refusalViewOf(this.transloco, this.createFailure, 'refusal.failed.createEdge');
   readonly createErrors = propertyErrorsOf(this.createRefusal);
-  readonly editRefusal = refusalViewOf(this.transloco, this.recordList.editFailure, 'refusal.failed.save');
-  readonly editErrors = propertyErrorsOf(this.editRefusal);
-  /** The keys the edge being edited STORED, and the label it had: what a relation change must keep, and what Cancel on the retype confirmation goes back to. */
-  private editStored: ReadonlySet<string> = new Set();
-  private editOriginalLabel = '';
   edgeForm = { from: '', fromDisplay: '', to: '', toDisplay: '', label: '', weight: null as number | null, tags: [] as string[], description: '', properties: {} as Record<string, string | number | boolean> };
-  editEdge = { from: '', to: '', fromName: undefined as string | undefined, toName: undefined as string | undefined, label: '', weight: null as number | null, tags: [] as string[], description: '', properties: {} as Record<string, string | number | boolean> };
-  /** What the create form and the inline row were opened with: the draft is dirty while it differs (`holdUnsavedEdits`, Q-701). */
+  /** What the create form was opened with: the draft is dirty while it differs (`holdUnsavedEdits`, Q-701). */
   private createdFrom = '';
-  private editedFrom = JSON.stringify(this.editEdge);
 
   constructor() {
     super();
-    holdUnsavedEdits(() =>
-      (this.showEdgeForm() && JSON.stringify(this.edgeForm) !== this.createdFrom)
-      || (this.recordList.editingId() !== '' && JSON.stringify(this.editEdge) !== this.editedFrom));
+    holdUnsavedEdits(() => this.showEdgeForm() && JSON.stringify(this.edgeForm) !== this.createdFrom);
   }
 
   /**
@@ -424,15 +357,13 @@ export class EdgesTabComponent extends RecordTabBase {
   }
 
   /**
-   * An edge's relation changed (create form or inline row). An edge's properties belong to its label, so they follow it: the old
-   * label's untouched seeds go and the new label's are added; whatever else the form holds stays, shown marked when the new
-   * label does not declare it.
+   * The new edge's relation changed. An edge's properties belong to its label, so they follow it: the old label's untouched seeds
+   * go and the new label's are added; whatever else the form holds stays, shown marked when the new label does not declare it.
    */
-  onEdgeLabelChange(label: string, target: 'create' | 'inline'): void {
-    const form = target === 'create' ? this.edgeForm : this.editEdge;
-    const from = form.label;
-    form.label = label;
-    form.properties = this.store.retypeProperties('edge', form.properties, from, label, target === 'create' ? undefined : this.editStored);
+  onEdgeLabelChange(label: string): void {
+    const from = this.edgeForm.label;
+    this.edgeForm.label = label;
+    this.edgeForm.properties = this.store.retypeProperties('edge', this.edgeForm.properties, from, label);
   }
 
   createEdge(): void {
@@ -459,53 +390,6 @@ export class EdgesTabComponent extends RecordTabBase {
         this.load();
       },
       error: (err) => { this.creatingEdge.set(false); this.createFailure.set(err); },
-    });
-  }
-
-  startEditEdge(edge: Edge): void {
-    this.recordList.editingId.set(edge._id);
-    this.recordList.clearEditFailure();
-    this.editStored = new Set(Object.keys(edge.properties ?? {}));
-    this.editOriginalLabel = edge.label;
-    this.editEdge = {
-      from: edge.from,
-      to: edge.to,
-      fromName: edge.fromName,
-      toName: edge.toName,
-      label: edge.label,
-      weight: edge.weight ?? null,
-      tags: edge.tags ?? [],
-      description: edge.description ?? '',
-      properties: this.store.buildPropertiesObject('edge', edge.properties ?? {}, edge.label),
-    };
-    this.editedFrom = JSON.stringify(this.editEdge);
-  }
-
-  saveEditEdge(id: string): void {
-    this.recordList.editSaving.set(true);
-    this.recordList.clearEditFailure();
-    const edgeProps = this.store.stripEmptyOptionalProps(this.editEdge.properties, this.store.edgeSchema(this.editEdge.label));
-    const body: Parameters<BrainApi['updateEdge']>[2] = {
-      label: this.editEdge.label.trim(),
-      tags: this.editEdge.tags,
-      description: this.editEdge.description.trim(),
-      ...(this.editEdge.weight != null ? { weight: this.editEdge.weight } : {}),
-      ...(Object.keys(edgeProps).length ? { properties: edgeProps } : {}),
-    };
-    saveWithRetype(this.retype, b => this.brainApi.updateEdge(this.spaceId(), id, b), body, body.label !== this.editOriginalLabel,
-      { stored: this.editStored }).subscribe({
-      next: (answer) => {
-        const updated = this.takeWarnings(answer);
-        this.recordList.editSaving.set(false);
-        this.recordList.editingId.set('');
-        this.store.edges.update(list => list.map(e => e._id === id ? updated : e));
-      },
-      error: (err) => {
-        this.recordList.editSaving.set(false);
-        // Declining the removal puts the relation back, and the properties with it: nothing was sent.
-        if (isRetypeCancelled(err)) { this.onEdgeLabelChange(this.editOriginalLabel, 'inline'); return; }
-        this.recordList.failEdit(err);
-      },
     });
   }
 

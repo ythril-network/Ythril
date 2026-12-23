@@ -825,7 +825,6 @@
   "brain.edges.searchPlaceholder": "Wyszukiwanie semantyczne krawędzi…",
   "brain.edges.addButton": "+ Dodaj krawędź",
   "brain.edges.form.relation": "Etykieta (relacja)",
-  "brain.edges.form.editingLabel": "Krawędź edycyjna",
   "brain.edges.table.from": "Z",
   "brain.edges.table.relation": "Relacja",
   "brain.edges.table.to": "Do",
