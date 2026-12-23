@@ -15,6 +15,8 @@
  * - End to end, the REAL `scripts/preflight.mjs` in a scratch folder with two planted red stages: with the argument both are named in one
  *   run, each with the first failure line it printed; the exit status is 1 and the verdict says it is not a push pass. Without it only the
  *   first is named and the second never starts. A reader slower than the output still gets the whole verdict.
+ * - A stage that ran on a failed build is recorded as not run and its test results are not recorded: they would move the failure rates.
+ * - A scratch folder that cannot be used ends a `--keep-going` run before its first stage, with the reason; a plain run never asks for one.
  * - The argument means nothing without `--static`, and a misspelt one is refused: exit 2, and no stage starts.
  * - The first failure line is found in what each kind of stage prints (`firstFailureLine`, over literal output), and a child's whole output is
  *   held however it exits (`createStageOutput`): a child that calls `process.exit` loses what a pipe has not taken yet, a file loses nothing.
@@ -25,13 +27,14 @@ import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO_ROOT } from './_sources.mjs';
 import { scratchRoot as scratchRootOf } from '../../scripts/_shared/scratch-root.mjs';
 import { testChildEnv } from '../_shared/test-child-env.mjs';
 import { importOrFail } from '../_shared/import-or-fail.mjs';
 import { plantPreflightTree } from '../_shared/planted-preflight-tree.mjs';
+import { jsonlFor } from '../_shared/test-times-harness.mjs';
 
 const PREFLIGHT = join(REPO_ROOT, 'scripts/preflight.mjs');
 const stagesModule = () => importOrFail('scripts/_shared/preflight-stages.mjs', 'the runner that goes on past a red stage');
@@ -89,8 +92,16 @@ describe('the runner goes on past a red stage when it is told to', () => {
 
 describe('the real preflight (end to end, in a scratch folder)', () => {
   /** Runs preflight.mjs with `args` over a tree whose CHANGELOG gate, CI-reach gate and server build are red; the todo gate and the build leave a file when they start. */
-  const planted = (args) => inScratch((dir) => {
-    plantPreflightTree(dir, { changelog: 1, unrunTests: 1 });
+  const planted = (args, envOf = () => ({})) => inScratch((dir) => {
+    // The planted gate leaves a test result as well, the way a test stage of this run does.
+    const results = jsonlFor({
+      suite: 'preflight', batch: 'pure-1', scope: 'static', startedAt: new Date().toISOString(), endedAt: new Date(Date.now() + 5).toISOString(),
+      files: [{ file: 'testing/standalone/planted.test.js', ms: 4, tests: [{ name: 'a planted test', status: 'fail', message: 'planted', ms: 3 }] }],
+    });
+    plantPreflightTree(dir, {
+      changelog: 1, unrunTests: 1,
+      unrunBody: `import { mkdirSync, writeFileSync } from 'node:fs'; mkdirSync('test-results', { recursive: true }); writeFileSync('test-results/preflight-pure-1.jsonl', ${JSON.stringify(results)});`,
+    });
     writeFileSync(join(dir, 'scripts/touch.mjs'), "import { writeFileSync } from 'node:fs'; writeFileSync(process.argv[2], ''); process.exit(Number(process.argv[3] ?? 0));\n");
     writeFileSync(join(dir, 'package.json'), JSON.stringify({
       name: 'planted', private: true, type: 'module',
@@ -98,10 +109,12 @@ describe('the real preflight (end to end, in a scratch folder)', () => {
     }));
     const base = { ...process.env };
     delete base.RUNNER_HEAD;
-    const r = spawnSync(process.execPath, [PREFLIGHT, ...args], { cwd: dir, encoding: 'utf8', env: testChildEnv({}, base), timeout: 90_000 });
+    const r = spawnSync(process.execPath, [PREFLIGHT, ...args], { cwd: dir, encoding: 'utf8', env: testChildEnv(envOf(dir), base), timeout: 90_000 });
     const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+    const spool = join(dir, 'test-results/unrecorded');
     return {
       status: r.status, out,
+      records: existsSync(spool) ? readdirSync(spool).filter(f => f.endsWith('.json')).map(f => JSON.parse(readFileSync(join(spool, f), 'utf8'))) : [],
       // The verdict is what follows the last ruler: a stage's own output above it may name a stage too.
       verdict: out.slice(Math.max(0, out.lastIndexOf('='.repeat(76)))),
       ranTodo: existsSync(join(dir, 'ran-todo-check')), ranBuild: existsSync(join(dir, 'ran-build-server')),
@@ -136,6 +149,33 @@ describe('the real preflight (end to end, in a scratch folder)', () => {
       assert.match(line, /surface-matrix-audit/, line);
       assert.doesNotMatch(line, /typecheck:client/, 'a stage that does not read the server build is named');
     });
+
+    it('records such a stage as not run, so its result moves no failure rate, and every other stage with its own outcome', () => {
+      const run = r.records.find(p => p.type === 'Preflight-Run');
+      assert.ok(run, `no stage record was spooled:\n${r.out.slice(-1000)}`);
+      const outcomes = Object.fromEntries(JSON.parse(run.properties.stages).map(s => [s.name, s.outcome]));
+      assert.equal(outcomes['build:server'], 'failed');
+      assert.equal(outcomes['check-changelog'], 'failed');
+      assert.equal(outcomes['unrun-tests'], 'failed');
+      assert.equal(outcomes['todo:check'], 'passed');
+      assert.equal(outcomes['surface-matrix-audit'], 'not-run');
+      assert.equal(outcomes['test:standalone (offline subset)'], 'not-run');
+    });
+
+    it('records no test result when the suite ran on a failed build, and says why', () => {
+      assert.deepEqual(r.records.filter(p => p.type === 'Test-Run'), [], 'a test that failed on an older build would read as flaky on this commit');
+      assert.match(r.out, /test results not recorded: [^\n]*build:server/);
+    });
+  });
+
+  it('with a scratch folder it cannot use, --keep-going says so and starts no stage; a plain run does not need the folder', async () => {
+    const unusable = await planted(['--static', '--keep-going'], (dir) => ({ YTHRIL_TEMP_ROOT: join(dir, 'package.json') }));
+    assert.equal(unusable.status, 2, unusable.out.slice(-1000));
+    assert.match(unusable.out, /--keep-going[^\n]*package\.json/);
+    assert.equal(unusable.ranAny, false, 'a stage started, and would have been called red for want of a folder');
+    const plain = await planted(['--static'], () => ({ YTHRIL_TEMP_ROOT: 'not/absolute' }));
+    assert.equal(plain.status, 1, plain.out.slice(-1000));
+    assert.match(plain.verdict, /^ {2}check-changelog$/m, 'a run that holds nothing failed on the scratch folder');
   });
 
   it('gives a reader slower than its output the whole verdict before it exits', () => inScratch(async (dir) => {
@@ -183,6 +223,8 @@ describe('the first failure line of what a stage printed', () => {
     ['markdown lint, after its own headings', '> markdownlint-cli2 "docs/**/*.md"\n\nmarkdownlint-cli2 v0.23.1\nFinding: docs/**/*.md\nSummary: 1 error(s)\ndocs/a.md:12:3 error MD009/no-trailing-spaces Trailing spaces\n', 'docs/a.md:12:3 error MD009/no-trailing-spaces Trailing spaces'],
     ['a script that says FAILED after what it counted', 'routes: 4\nAUDIT FAILED — 1 problem(s):\n  · x\n', 'AUDIT FAILED — 1 problem(s):'],
     ['no known mark: the first line that is no npm banner', '\n> todo:check\n> node x\n\n  3 rows point nowhere  \nmore\n', '3 rows point nowhere'],
+    ['a test unit ended at its time bound, with no failed test', 'TAP version 13\nok 1 - logs FAILED on purpose\ntext-1 ended at its time bound (900000 ms): testing/standalone/a.test.js\n', 'text-1 ended at its time bound (900000 ms): testing/standalone/a.test.js'],
+    ['a test unit that never started', 'pure-3 did not start: spawn E2BIG\n', 'pure-3 did not start: spawn E2BIG'],
     ['nothing printed', '', ''],
     ['only a banner', '\n> a\n> b\n', ''],
   ];
@@ -228,14 +270,13 @@ describe('the held output of a stage', () => {
     assert.equal(output.take(), 'one\ntwo\n', 'the nameless file lost what the children wrote');
   }));
 
-  it('shows what a stage writes itself at once, and holds it too', () => inScratch(async (dir) => {
+  it('gives each stage only what its own children wrote', () => inScratch(async (dir) => {
     const { createStageOutput } = await outputModule();
-    const shown = [];
-    const output = createStageOutput({ hold: true, root: dir, show: (chunk) => shown.push(String(chunk)) });
-    output.write(Buffer.from('not ok 1 - a\n'));
-    assert.deepEqual(shown, ['not ok 1 - a\n']);
-    assert.equal(output.take(), 'not ok 1 - a\n');
-    assert.deepEqual(shown, ['not ok 1 - a\n'], 'it was shown twice');
+    const output = createStageOutput({ hold: true, root: dir, show: () => {} });
+    for (const word of ['first', 'second']) {
+      execFileSync(process.execPath, ['-e', `console.log('${word}')`], { stdio: output.stdio(), env: testChildEnv() });
+      assert.equal(output.take(), `${word}\n`);
+    }
   }));
 
   it('without hold a child writes straight to the run\'s own output and nothing is kept', () => inScratch(async (dir) => {
@@ -243,9 +284,8 @@ describe('the held output of a stage', () => {
     const shown = [];
     const output = createStageOutput({ hold: false, root: dir, show: (chunk) => shown.push(String(chunk)) });
     assert.equal(output.stdio(), 'inherit');
-    output.write('a line\n');
-    assert.deepEqual(shown, ['a line\n']);
     assert.equal(output.take(), '');
+    assert.deepEqual(shown, []);
     assert.deepEqual(readdirSync(dir), []);
   }));
 });

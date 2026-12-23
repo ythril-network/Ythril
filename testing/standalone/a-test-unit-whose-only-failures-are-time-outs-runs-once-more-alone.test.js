@@ -209,6 +209,13 @@ describe('a unit whose only failures are time-outs runs once more, alone', () =>
     const { done } = await run([['a.js'], ['b.js']], { 'a.js': [{ code: 1, out: tap(TIMEOUT) }, { code: 0 }] });
     assert.equal(done, 2);
   });
+
+  it('onUnitDone gets the last run\'s exit code and output, so a caller can quote the unit that failed and not one that passed on its retry', async () => {
+    const last = {};
+    await run([['a.js'], ['b.js']], { 'a.js': [{ code: 1, out: tap(TIMEOUT) }, { code: 0, out: 'ok 1 - a\n' }], 'b.js': [{ code: 1, out: 'not ok 1 - b\n' }] },
+      { onUnitDone: ({ code, output, index }) => { last[index] = [code, String(output)]; } });
+    assert.deepEqual(last, { 0: [0, 'ok 1 - a\n'], 1: [1, 'not ok 1 - b\n'] });
+  });
 });
 
 describe('the retries share one wall-clock budget (fix round 4, item 8)', () => {
