@@ -30,8 +30,8 @@
  *     answers `truncated`, warns naming the space, the peer and the seq, and the record watermark stays below the
  *     deletions it did not apply.
  *  4. **The push pages by `(seq, _id)`**, for both shapes of tie and for a run longer than a page.
- *  5. **A full page is affordable**: the pull asks at the handler's clamp (5000 per type) and the answer arrives
- *     compressed, under the `boundedJson` cap, every type full.
+ *  5. **A full page is affordable**: the pull asks at the handler's clamp (the page's total over every type) and the
+ *     answer arrives compressed, under the `boundedJson` cap, with every type in it.
  *  6. **Characterised, must not get worse**: a record the peer re-created after deleting it survives the tombstone
  *     being pulled again (a capped watermark re-pulls it), because the tombstones are applied before the records.
  *
@@ -50,7 +50,7 @@ import { positioned, readMark } from './_b81b-positions.mjs';
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
 const S = 'tspage';
-/** The GET handler's clamp: the most one request can be served per type, read from the handler's source of truth. */
+/** The GET handler's clamp: the most one request can be served in all, read from the handler's source of truth. */
 const CLAMP = 5000;
 let door, TOMBSTONE_TYPES, TOMBSTONE_COLLECTION, MAX_INGEST_SEQ;
 
@@ -140,9 +140,11 @@ describe('a tombstone transfer delivers everything up to the horizon, or holds a
       assert.ok(lines.some(l => /pre-6\.0|too old/i.test(l)), `nothing says the peer is too old:\n${lines.join('\n')}`);
     });
 
-    it('the pull asks at the clamp, and a page with every type full arrives compressed, under the boundedJson cap', async () => {
+    it('the pull asks at the clamp, and a full page with every type in it arrives compressed, under the boundedJson cap', async () => {
       assert.ok(TOMBSTONE_TYPES.length >= 5, `only ${TOMBSTONE_TYPES.length} tombstone type(s) — the vocabulary did not load`);
-      const all = TOMBSTONE_TYPES.flatMap(type => Array.from({ length: CLAMP },
+      // The clamp is the page's total over every type, so an equal share of each, rounded up, fills one page; more only pages on, which the first case holds.
+      const share = Math.ceil(CLAMP / TOMBSTONE_TYPES.length);
+      const all = TOMBSTONE_TYPES.flatMap(type => Array.from({ length: share },
         (_, k) => tomb(`${type}-${k + 1}`, k + 1, type)));
       await door.seedPeer(S, all);
       await door.sync();
@@ -154,7 +156,7 @@ describe('a tombstone transfer delivers everything up to the horizon, or holds a
       assert.ok(answer.bytes < door.maxUpstreamBytes,
         `a full page is ${answer.bytes} bytes, over the ${door.maxUpstreamBytes}-byte boundedJson cap`);
       for (const type of TOMBSTONE_TYPES) {
-        assert.equal(await door.coll(S, 'tombstones').countDocuments({ type }), CLAMP,
+        assert.equal(await door.coll(S, 'tombstones').countDocuments({ type }), share,
           `not every ${TOMBSTONE_COLLECTION[type]} tombstone of a full page was applied`);
       }
     });

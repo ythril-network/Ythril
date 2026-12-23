@@ -1,0 +1,313 @@
+/**
+ * An edge that names a file follows the file when it moves (Q-894).
+ *
+ * ## What it prevents
+ *
+ * A file's id is its path. A move carried its record, its derived rows, its links and its jobs, and no edge: an edge that named the old path named no
+ * file any more, and a file uploaded there later inherited it.
+ *
+ * ## The rule
+ *
+ *  - After a move of a file or a folder, every edge that named a moved file or a row derived from it, at EITHER end, names it at the new path. An edge
+ *    written here is stored under the id its new ends derive, with a tombstone for the old id; an edge another instance wrote is changed in place and keeps
+ *    its id. Where the new path already holds the same edge, one stays. A fork follows its subject.
+ *  - The edges move after the records, in bounded transactions. A move that stops before or between them is still owed, every edge is at exactly one of
+ *    the two paths, and the retry or housekeeping finishes it.
+ *  - A move that is given up leaves no edge at a new path its record did not reach.
+ *
+ * Every case drives the real doors and the real cascade; a fault is an error the driver produced.
+ *
+ * Run: node --test testing/standalone/a-files-edges-follow-its-move-db.test.js
+ * (requires a prior `npm run build` in server/, the test MongoDB, and a private IPv4 on the host)
+ */
+import { describe, it, before, after, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { mongoSkipReason } from './_mongo-harness.mjs';
+import { privateAddressSkipReason } from './_private-address.mjs';
+import { openFileActDoors } from './_file-act-doors.mjs';
+import { driverWriteFailures } from './_write-faults.mjs';
+import { initForkFixtures, seedFork } from './_fork-kinds.mjs';
+import { edgesOf, failEdgeWrite } from './_file-edges.mjs';
+import { isFeedMarkerRow } from './_feed-marker-row.mjs';
+
+const skip = (await mongoSkipReason()) || privateAddressSkipReason();
+
+const S = 'edgemove';
+const T0 = '2026-09-01T00:00:00.000Z';
+const LATER = () => new Date(Date.now() + 24 * 3_600_000);
+
+let acts, edges, F, markers, finish, walk, timing, upsertEdge, space;
+
+const body = (a) => JSON.stringify(a.body ?? a.text);
+const moved = (a) => assert.ok(!acts.failed(a), `the move was refused: ${body(a)}`);
+const derived = (id, parentFileId) => ({ _id: id, spaceId: S, path: id, parentFileId, content: 'c', tags: [], createdAt: T0, updatedAt: T0, sizeBytes: 1 });
+
+/** Hold that the move `src` to `dst` is over: an edge the mover leaves behind and the owed question counts would keep it owed for ever. */
+async function isFinished(src, dst) {
+  assert.equal(await markers.moveMarkerOf(S, src, dst), undefined, 'the finished move kept its marker');
+  assert.equal(await markers.moveIsOwed(S, src, dst), false, 'the finished move is still owed');
+}
+
+/** Let one transaction of the move take `n` edges. */
+function edgesATransaction(n) {
+  assert.ok('edgesPerTxn' in timing.moveTiming(), 'a move has no figure for the edges of one transaction: it does not carry them in bounded slices');
+  timing.setMoveTimingForTest({ edgesPerTxn: n });
+}
+
+/** A repeatable source of numbers in [0, 1): the same seed draws the same run (mulberry32). */
+function random(seed) {
+  let s = seed;
+  return () => {
+    s = (s + 0x6D2B79F5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** One housekeeping pass over the space, inside a walk as production runs it. */
+async function housekeeping() {
+  let outcome;
+  const runner = walk.createHousekeepingWalk({ storeAnswers: async () => true });
+  await runner.eachSpace('TTL sweep: finishing interrupted file moves', [{ id: S }], async () => { outcome = await finish.finishOwedMoves(S, LATER()); });
+  return outcome;
+}
+
+/** Stop the move `src` to `dst` at the `n`th transaction that writes edges, and hold that it is answered and stored as owed. */
+async function stopAtEdges(src, dst, n) {
+  const fault = failEdgeWrite(acts.door, S, 'insertMany', n, F.storeGone.single);
+  let a;
+  try { a = await acts.move('REST', src, dst); } finally { fault.restore(); }
+  assert.equal(fault.fired(), 1, `the move wrote edges fewer than ${n} time(s): it does not carry them`);
+  assert.equal(acts.statusOf(a), 503, `the stopped move was not answered 503: ${body(a)}`);
+  assert.equal((a.body ?? a.sc).code, 'move_still_owed', body(a));
+  assert.equal(await markers.moveIsOwed(S, src, dst), true, 'a move whose edges are still at the old path is not owed');
+}
+
+describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
+  before(async () => {
+    acts = await openFileActDoors({ suite: 'edgemove', space: S });
+    edges = await edgesOf(acts.door, S);
+    F = await driverWriteFailures('ythril_harness_edgemove');
+    await initForkFixtures();
+    markers = await import('../../server/dist/files/move-markers.js');
+    finish = await import('../../server/dist/files/finish-owed-moves.js');
+    walk = await import('../../server/dist/util/housekeeping-walk.js');
+    timing = await import('../../server/dist/files/move-timing.js');
+    ({ upsertEdge } = await import('../../server/dist/brain/edges.js'));
+    space = (await import('../../server/dist/config/loader.js')).getConfig().spaces.find(s => s.id === S);
+  });
+  after(async () => { timing?.setMoveTimingForTest(null); await acts?.close(); });
+  beforeEach(async () => { await acts.reset(); await acts.links.reset(); await edges.reset(); });
+  afterEach(() => { timing.setMoveTimingForTest(null); });
+
+  for (const via of ['REST', 'TOOL', 'MCP']) {
+    it(`${via}: edges into the file, out of it and to a row derived from it are at the new path, and none is at the old`, async () => {
+      await acts.seed('docs/a.md');
+      await acts.door.coll(S, 'files').insertOne(derived('docs/a.md#chunk0', 'docs/a.md'));
+      const old = [
+        await edges.put({ from: 'e1', to: 'docs/a.md', toKind: 'file', description: 'why it is cited', tags: ['kept'] }),
+        await edges.put({ from: 'e2', to: 'docs/a.md', toKind: 'file' }),
+        await edges.put({ from: 'docs/a.md', fromKind: 'file', to: 'e3' }),
+        await edges.put({ from: 'e1', to: 'docs/a.md#chunk0', toKind: 'file' }),
+      ];
+      const other = await edges.put({ from: 'e1', to: 'docs/a.md.bak', toKind: 'file' });
+      // The same text as the path, naming an entity: not the file.
+      const entity = await edges.put({ from: 'e9', to: 'docs/a.md' });
+
+      moved(await acts.move(via, 'docs/a.md', 'archive/b.md'));
+
+      assert.deepEqual(await edges.all(), [
+        'archive/b.md -> e3', 'e1 -> archive/b.md', 'e1 -> archive/b.md#chunk0', 'e1 -> docs/a.md.bak', 'e2 -> archive/b.md', 'e9 -> docs/a.md',
+      ]);
+      assert.deepEqual(await edges.stored([other._id, entity._id]), [other._id, entity._id].sort(), 'an edge that does not name the file was touched');
+      const now = await acts.door.coll(S, 'edges').findOne({ _id: edges.idOf({ from: 'e1', to: 'archive/b.md', toKind: 'file' }) });
+      assert.ok(now, 'the moved edge is not stored under the id its new ends derive');
+      assert.deepEqual([now.description, now.tags, now.createdAt], ['why it is cited', ['kept'], T0], 'the move lost what the edge says');
+      assert.deepEqual(await edges.tombstoned(), old.map(e => e._id).sort(), 'peers are not told that the old ids are gone');
+      await isFinished('docs/a.md', 'archive/b.md');
+    });
+  }
+
+  it('a folder: every edge under it moves, one between two of its files and one from a file to itself included; its neighbours stay', async () => {
+    for (const p of ['dir/a.txt', 'dir/sub/b.txt', 'dir2/c.txt']) await acts.seed(p);
+    await edges.put({ from: 'dir/a.txt', fromKind: 'file', to: 'dir/sub/b.txt', toKind: 'file' });
+    await edges.put({ from: 'dir/a.txt', fromKind: 'file', to: 'dir/a.txt', toKind: 'file' });
+    await edges.put({ from: 'e1', to: 'dir/sub/b.txt', toKind: 'file' });
+    await edges.put({ from: 'e1', to: 'dir2/c.txt', toKind: 'file' });
+
+    moved(await acts.move('REST', 'dir', 'new'));
+
+    assert.deepEqual(await edges.all(), ['e1 -> dir2/c.txt', 'e1 -> new/sub/b.txt', 'new/a.txt -> new/a.txt', 'new/a.txt -> new/sub/b.txt']);
+  });
+
+  it('a file whose own name holds a # is another file: its edges stay when the file before the # moves', async () => {
+    for (const p of ['h/a', 'h/a#b.txt']) await acts.seed(p);
+    await edges.put({ from: 'e1', to: 'h/a', toKind: 'file' });
+    await edges.put({ from: 'e1', to: 'h/a#b.txt', toKind: 'file' });
+
+    moved(await acts.move('REST', 'h/a', 'h/z'));
+
+    assert.deepEqual(await edges.all(), ['e1 -> h/a#b.txt', 'e1 -> h/z']);
+    await isFinished('h/a', 'h/z');
+  });
+
+  it('the new path already holds the same edge: one stays', async () => {
+    await acts.seed('a.txt');
+    const old = await edges.put({ from: 'e1', to: 'a.txt', toKind: 'file' });
+    const held = await edges.put({ from: 'e1', to: 'b.txt', toKind: 'file' });
+
+    moved(await acts.move('REST', 'a.txt', 'b.txt'));
+
+    assert.deepEqual(await edges.all(), ['e1 -> b.txt']);
+    assert.deepEqual(await edges.stored([held._id]), [held._id]);
+    assert.deepEqual(await edges.tombstoned(), [old._id]);
+  });
+
+  it('an edge another instance wrote follows in place: its id stays, and no tombstone is written for it', async () => {
+    await acts.seed('a.txt');
+    const theirs = await edges.put({ from: 'e1', to: 'a.txt', toKind: 'file', who: 'peer' });
+
+    moved(await acts.move('REST', 'a.txt', 'b.txt'));
+
+    const now = await acts.door.coll(S, 'edges').findOne({ _id: theirs._id });
+    assert.equal(now?.to, 'b.txt', 'the peer\'s edge does not name the file at its new path under its own id');
+    assert.ok(now.seq > theirs.seq, 'the change carries no higher version, so no peer takes it');
+    assert.deepEqual(await edges.tombstoned(), []);
+    await isFinished('a.txt', 'b.txt');
+  });
+
+  it('a strict functional label still refuses a second edge from the file after the move', async () => {
+    const meta = space.meta;
+    space.meta = { ...meta, validationMode: 'strict', strictLinkage: false, typeSchemas: { edge: { filed_under: { functional: true } } } };
+    try {
+      await acts.seed('a.txt');
+      await edges.put({ from: 'a.txt', fromKind: 'file', to: 'e1', label: 'filed_under' });
+      moved(await acts.move('REST', 'a.txt', 'b.txt'));
+      assert.deepEqual(await edges.all(), ['b.txt -> e1']);
+      const { EdgeSchemaViolation } = await import('../../server/dist/brain/edges.js');
+      await assert.rejects(() => upsertEdge(S, 'b.txt', 'e2', 'filed_under', undefined, undefined, undefined, undefined, undefined, undefined, undefined, { fromKind: 'file' }),
+        EdgeSchemaViolation);
+      assert.deepEqual(await edges.all(), ['b.txt -> e1']);
+    } finally { space.meta = meta; }
+  });
+
+  for (const finisher of ['housekeeping', 'a retry of the same move']) {
+    it(`stopped between the records and the edges, the move is owed and ${finisher} finishes it`, async () => {
+      await acts.seed('a.txt');
+      await edges.put({ from: 'e1', to: 'a.txt', toKind: 'file' });
+
+      await stopAtEdges('a.txt', 'b.txt', 1);
+      assert.ok(await acts.door.coll(S, 'files').findOne({ _id: 'b.txt' }), 'the records did not move before the edges');
+      assert.deepEqual(await edges.all(), ['e1 -> a.txt'], 'the stopped transaction wrote something');
+
+      if (finisher === 'housekeeping') assert.equal((await housekeeping()).finished, 1, 'housekeeping did not finish the move');
+      else moved(await acts.move('REST', 'a.txt', 'b.txt'));
+
+      assert.deepEqual(await edges.all(), ['e1 -> b.txt']);
+      assert.equal(await markers.moveMarkerOf(S, 'a.txt', 'b.txt'), undefined, 'a finished move kept its marker');
+    });
+  }
+
+  it('more edges than one transaction takes: a stop between two leaves each edge at exactly one path, a fork with its subject, and the rest is finished', async () => {
+    // Two edges a transaction: five edges, three transactions, the second one fails.
+    edgesATransaction(2);
+    await acts.seed('a.txt');
+    const rows = [];
+    for (const n of [1, 2, 3, 4, 5]) rows.push(await edges.put({ from: `e${n}`, to: 'a.txt', toKind: 'file' }));
+    // One fork per subject, so that whichever edges a transaction takes, some fork's subject is in a later one.
+    for (const r of rows) await seedFork(acts.door, S, 'edge', r._id, r.seq, { from: r.from, to: r.to, label: r.label, fromKind: undefined, toKind: 'file', description: `another version of ${r.from}` });
+    // And a fork whose subject is stored nowhere.
+    await seedFork(acts.door, S, 'edge', 'a-subject-that-is-gone', 5, { from: 'e6', to: 'a.txt', label: 'cites', fromKind: undefined, toKind: 'file', description: 'an orphan' });
+
+    /** Every fork whose subject was stored names a stored subject with its own ends. */
+    const forksFollow = async () => {
+      const all = await acts.door.coll(S, 'edges').find({}).toArray();
+      const byId = new Map(all.map(e => [e._id, e]));
+      for (const f of all.filter(e => e.forkOf && e.from !== 'e6')) {
+        assert.equal(byId.get(f.forkOf)?.to, f.to, `the fork of ${f.from} does not name its subject, or is at another path than it`);
+      }
+    };
+    await stopAtEdges('a.txt', 'b.txt', 2);
+    const subjects = (await edges.all()).filter(e => !e.endsWith('(fork)'));
+    assert.equal(subjects.length, 5, 'an edge is at both paths, or at neither');
+    assert.equal(subjects.filter(e => e.endsWith('-> b.txt')).length, 2, 'the first transaction did not take two edges');
+    await forksFollow();
+
+    assert.equal((await housekeeping()).finished, 1, 'housekeeping did not finish the move');
+    assert.deepEqual((await edges.all()).filter(e => e.includes('a.txt')), [], 'an edge or a fork is still at the old path');
+    assert.equal((await edges.all()).length, 11);
+    await forksFollow();
+  });
+
+  it('whatever the edges, the slice and the stops: every edge is at exactly one path while the move is owed, and at the new one when it is done', async () => {
+    const SEEDS = 16;
+    let split = 0;   // runs that were stopped with edges at both paths
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      await acts.reset();
+      await edges.reset();
+      const next = random(seed);
+      const upTo = (n) => 1 + Math.floor(next() * n);
+      const say = (what) => `seed ${seed}: ${what}`;
+      const [src, dst] = ['a.txt', 'b.txt'];
+      await acts.seed(src);
+      edgesATransaction(upTo(3));
+      // A label of its own names each edge whatever id and ends it has.
+      const labels = [];
+      const write = async () => {
+        const label = `l${labels.length}`;
+        labels.push(label);
+        const out = next() < 0.4;
+        await edges.put({ ...(out ? { from: src, fromKind: 'file', to: 'e1' } : { from: 'e1', to: src, toKind: 'file' }), label, who: next() < 0.3 ? 'peer' : 'self' });
+      };
+      for (let k = 2 + upTo(6); k > 0; k--) await write();
+      /** The path each edge is at, by label; asserts that it is at one. */
+      const at = async () => {
+        const rows = await acts.door.coll(S, 'edges').find({}).toArray();
+        assert.deepEqual(rows.map(r => r.label).sort(), [...labels].sort(), say('an edge is lost, or is stored twice'));
+        return rows.map(r => (r.fromKind === 'file' ? r.from : r.to));
+      };
+
+      for (let stops = upTo(3); stops > 0; stops--) {
+        const fault = failEdgeWrite(acts.door, S, 'insertMany', upTo(3), F.storeGone.single);
+        let answer;
+        try { answer = await acts.move('REST', src, dst); } finally { fault.restore(); }
+        const paths = await at();
+        if (fault.fired() === 0) { moved(answer); break; }
+        assert.equal(acts.statusOf(answer), 503, say(`a stopped move answered ${body(answer)}`));
+        assert.equal(await markers.moveIsOwed(S, src, dst), true, say('a stopped move is not owed'));
+        if (paths.includes(src) && paths.includes(dst)) split++;
+        // The file is still named by its old path while its move is owed, so an edge can still be written there.
+        if (next() < 0.5) await write();
+      }
+      if (await markers.moveMarkerOf(S, src, dst)) {
+        if (next() < 0.5) await housekeeping();
+        else moved(await acts.move('REST', src, dst));
+      }
+
+      assert.deepEqual([...new Set(await at())], [dst], say('the move is done and an edge is not at the new path'));
+      assert.equal(await markers.moveMarkerOf(S, src, dst), undefined, say('the move never finished'));
+    }
+    assert.ok(split >= SEEDS / 4, `only ${split} of ${SEEDS} runs were stopped between two transactions: the runs do not reach the state the rule is about`);
+  });
+
+  it('a move that is given up leaves no edge at the new path', async () => {
+    await acts.seed('from.txt');
+    await edges.put({ from: 'e1', to: 'from.txt', toKind: 'file' });
+    // The records never move: the insert that carries them fails.
+    const proto = Object.getPrototypeOf(acts.door.mongo.col('probe'));
+    const original = proto.insertMany;
+    proto.insertMany = async function refused(...args) {
+      if (this.collectionName === `${S}_files` && !(args[0] ?? []).every(isFeedMarkerRow)) throw F.storeGone.single;
+      return original.apply(this, args);
+    };
+    try { assert.equal(acts.statusOf(await acts.move('REST', 'from.txt', 'to.txt')), 503); } finally { proto.insertMany = original; }
+    fs.writeFileSync(path.join(acts.root(), 'to.txt'), 'an entirely different and longer file that somebody wrote there afterwards');
+    assert.equal(await markers.moveIsOwed(S, 'from.txt', 'to.txt'), false, 'fixture: the move is still owed');
+    assert.equal(acts.statusOf(await acts.move('REST', 'from.txt', 'to.txt')), 404);
+
+    assert.deepEqual(await edges.all(), ['e1 -> from.txt']);
+  });
+});

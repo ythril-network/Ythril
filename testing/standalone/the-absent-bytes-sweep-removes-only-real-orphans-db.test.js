@@ -45,6 +45,7 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { auditRowsOf, untilAuditWritesLanded } from './_audit-rows.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { openFileActDoors } from './_file-act-doors.mjs';
+import { edgesOf } from './_file-edges.mjs';
 import { NOW, DAY, WAIT_DAYS, after as at, SHA_ORPHAN, SHA_PRESENT, THE_TWO_PASSES, runPass, passesAt, sweepSteps, resetSweepSteps, sweepOperation, orphan, retired } from './_absent-bytes-sweep.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
@@ -53,7 +54,7 @@ const STAMP = NOW.toISOString();
 const PEER = Object.freeze({ instanceId: 'absent-peer', instanceLabel: 'Absent peer' });
 const JSON_BODY = { 'content-type': 'application/json' };
 
-let acts, loader, meta, files, knownKeys, operation;
+let acts, edges, loader, meta, files, knownKeys, operation;
 const rows = () => acts.door.coll(S, 'files');
 const rowOf = (p) => rows().findOne({ _id: p });
 const auditRows = () => auditRowsOf(acts.door.mongo, { spaceId: S, operation });
@@ -76,12 +77,13 @@ describe('the absent-bytes sweep removes only real orphans (real MongoDB)', { sk
     loader = await import('../../server/dist/config/loader.js');
     meta = await import('../../server/dist/files/file-meta.js');
     files = acts.files;
+    edges = await edgesOf(acts.door, S);
     knownKeys = Object.keys(await entryOf());
   });
   after(async () => { await resetSweepSteps(); await acts?.close(); });
   beforeEach(async () => {
     await acts.reset();
-    for (const part of ['links', 'media_jobs', 'tombstones']) await acts.door.coll(S, part).deleteMany({});
+    for (const part of ['links', 'edges', 'media_jobs', 'tombstones']) await acts.door.coll(S, part).deleteMany({});
     await untilAuditWritesLanded();
     await acts.door.mongo.getDb().collection('audit_log').deleteMany({ spaceId: S }).catch(() => {});
     const entry = await entryOf();
@@ -109,10 +111,11 @@ describe('the absent-bytes sweep removes only real orphans (real MongoDB)', { sk
   });
 
   describe('the removal', () => {
-    it('after the window a pass retires the row and the rows derived from it, leaves the healthy files, and writes NO tombstone: none stored, none served, none pushed', async () => {
+    it('after the window a pass retires the row and the rows derived from it, leaves the healthy files and the edges that name the file, and writes NO tombstone: none stored, none served, none pushed', async () => {
       await healthy(3);
       await lose('gone.txt');
       await rows().insertOne({ _id: 'gone.txt#chunk0', spaceId: S, path: 'gone.txt#chunk0', parentFileId: 'gone.txt', tags: [], createdAt: '2026-06-01T00:00:00.000Z', updatedAt: '2026-06-01T00:00:00.000Z' });
+      const named = await edges.put({ from: 'e1', to: 'gone.txt', toKind: 'file' });
 
       await runPass(NOW);
       assert.equal((await rowOf('gone.txt'))?.bytesAbsentSince, STAMP, 'the first pass did not stamp the row');
@@ -128,6 +131,9 @@ describe('the absent-bytes sweep removes only real orphans (real MongoDB)', { sk
         assert.ok(!retired(await rowOf(p)) && acts.onDisk(p), `the healthy file ${p} was touched`);
       }
       assert.deepEqual((await acts.raw()).filter(t => t.path === 'gone.txt'), [], 'a tombstone was stored: every peer would delete its own copy');
+      // Nobody deleted this file, and a peer can still send it back: what names it stays.
+      assert.deepEqual(await edges.stored([named._id]), [named._id], 'the sweep took an edge that names the file');
+      assert.deepEqual(await edges.tombstoned(), []);
       const published = await acts.published();
       assert.deepEqual([...published.served, ...published.pushed].filter(p => p === 'gone.txt'), [], 'the removal was published to a peer as a delete');
     });
