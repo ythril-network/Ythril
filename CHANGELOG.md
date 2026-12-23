@@ -225,7 +225,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Testing:** the tests that read metric declarations find every module that declares a metric; a test fails a scanner that reads only the registry.
 - **Testing:** the local preflight runs its source gates, the builds, then the test suites, and stops at the first failing stage, naming the rest.
 - **Testing:** `npm run preflight:static -- --keep-going` runs every static stage after a failed one too, and ends with a list of every failed stage and its first failure line; it never counts as a push pass.
-- **Testing:** the local preflight exits only once its whole output is written, so a reader slower than the output, such as a container's log, no longer loses the verdict.
+- **Testing:** the local preflight exits only once its whole output is written; a slow reader, such as a container's log, gets the verdict too.
 - **Testing:** within each of those, the preflight runs the cheapest-to-find stage first, from the recorded stage times (`test-results/stage-costs.json`), never before a stage it reads; with no snapshot it keeps the listed order.
 - **Testing:** the local preflight runs several standalone batches at once, never over 8 test files together, parses test files in parallel and ends a batch that never exits at a time bound.
 - **Testing:** the static preflight and the release gate refuse a changelog entry that names a source path, an internal storage name, an algorithm term or an identifier no caller can meet.
