@@ -51,7 +51,7 @@ the dev guide — is bundled with the application and rendered in place. It need
 documentation are often the ones with no route to the outside. Each guide has its own link
 (`/settings/help?doc=userguide`), so a page can point at the guide that explains it.
 
-**Leaving a page with unsaved changes asks first.** If you have typed into a form and not yet saved it (a new memory, an inline edit,
+**Leaving a page with unsaved changes asks first.** If you have typed into a form and not yet saved it (a new memory, a change to a record,
 a network's sync schedule, a space's settings), clicking another page in the sidebar, going Back, switching the Brain's tab or space,
 reloading or closing the browser tab asks before discarding it. Choose **Keep editing** to go back to the form.
 

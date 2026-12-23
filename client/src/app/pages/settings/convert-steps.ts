@@ -32,6 +32,7 @@
 import { KNOWLEDGE_TYPES, type TypeSchema } from '../../core/api.types';
 import type { ConvertBlock } from '../../core/conversion-counts';
 import type { ConversionStep } from '../../core/conversion.types';
+import { patternLiteral } from '../../core/pattern-literal';
 import type { TypedKind } from '../../core/type-field';
 import { orderedConversionSteps } from '../../core/vote-round-view';
 import type { RenameLedger } from './type-schema-edits';
@@ -102,13 +103,12 @@ export function withAddedTypes(schemas: ConvertSchemas, added: readonly AddedTyp
 
 // ── The blocks ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const IDENT = 'A-Za-z0-9_$';
 
 /** Does the rule read property `name` of the record, as `properties.name` or `properties["name"]`? Not a longer name that starts with it. */
 function ruleReads(rule: string, name: string): boolean {
-  const dotted = new RegExp(`(^|[^${IDENT}])properties\\s*\\.\\s*${escaped(name)}(?![${IDENT}])`);
-  const bracketed = new RegExp(`properties\\s*\\[\\s*(["'])${escaped(name)}\\1\\s*\\]`);
+  const dotted = new RegExp(`(^|[^${IDENT}])properties\\s*\\.\\s*${patternLiteral(name)}(?![${IDENT}])`);
+  const bracketed = new RegExp(`properties\\s*\\[\\s*(["'])${patternLiteral(name)}\\1\\s*\\]`);
   return dotted.test(rule) || bracketed.test(rule);
 }
 

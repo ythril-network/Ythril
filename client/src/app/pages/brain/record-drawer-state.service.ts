@@ -304,7 +304,8 @@ export class RecordDrawerState {
         description: this.drawerEditChrono.description.trim(),
         tags: this.drawerEditChrono.tags,
         linkEntities: this.drawerEditChrono.linkEntities.split(',').map(s => s.trim()).filter(Boolean),
-        ...(this.drawerEditChrono.linkFacts.length ? { linkFacts: this.drawerEditChrono.linkFacts } : {}),
+        // Sent even when empty: an absent list means "leave it alone", so taking the last fact off would never be stored.
+        linkFacts: this.drawerEditChrono.linkFacts,
         ...(this.drawerEditChrono.confidence != null ? { confidence: this.drawerEditChrono.confidence } : {}),
         ...(Object.keys(chronoProps).length ? { properties: chronoProps } : {}),
       };

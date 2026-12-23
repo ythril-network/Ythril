@@ -825,7 +825,6 @@
   "brain.edges.searchPlaceholder": "Semantic edge search…",
   "brain.edges.addButton": "+ Add edge",
   "brain.edges.form.relation": "Label (relation)",
-  "brain.edges.form.editingLabel": "Editing edge",
   "brain.edges.table.from": "From",
   "brain.edges.table.relation": "Relation",
   "brain.edges.table.to": "To",

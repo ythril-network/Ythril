@@ -214,8 +214,8 @@ export class BrainStore {
    * The properties of a record after its type changed from `fromType` to `toType`: what was only SEEDED from the old type and never
    * touched is dropped, the new type's seeds are added, and everything else stays (bundle-23, Q-93).
    *
-   * One question, asked by every surface that changes a record's type (the four tabs' create forms and inline rows and the
-   * drawer's four kinds): without it the next save carries the old type's seeds, which the new type does not declare, and a
+   * One question, asked by every surface that changes a record's type (the record tabs' create forms and
+   * every kind the drawer edits): without it the next save carries the old type's seeds, which the new type does not declare, and a
    * strict space refuses it with a list of keys the person never typed. What counts as untouched is exact: the key is declared by
    * the OLD type, its value is still the value that type would have seeded, and the record did not STORE it (`storedKeys`) - a
    * stored key is data, even when its value happens to equal the old default, and a value the person edited is theirs. Whatever

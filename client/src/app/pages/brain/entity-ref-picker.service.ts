@@ -5,7 +5,7 @@ import { BrainStore } from './brain-store.service';
 
 /**
  * A form slice that carries a comma-separated entity-id string. Every entity-chip field on the brain
- * page exposes this exact shape — the memory/chrono/file-meta create forms, their inline-edit forms,
+ * page exposes this exact shape — the memory/chrono/file-meta create forms
  * and the detail drawer's edit models all have an `linkEntities: string`. That shared shape is what lets
  * the picker append to any of them without knowing which one it is.
  */

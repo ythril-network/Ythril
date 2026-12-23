@@ -19,7 +19,7 @@ import { map } from 'rxjs/operators';
  *
  * ## Why one function rather than an unwrap at each call site
  *
- * There are five: the four Brain tabs' pager, the by-id read, the exact-name lookup, the id-set lookup and
+ * There are five: the four Brain tabs' pager, the by-id read, the name search, the id-set lookup and
  * the file-metadata read — and the last lives in a different service. Five unwraps is five places to get
  * the failure branch wrong, and the failure branch is the one nobody exercises.
  *

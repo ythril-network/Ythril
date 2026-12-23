@@ -6,7 +6,7 @@
  *
  * `docs/ui-primitives.md` asks for "an unsaved-changes guard on every editable form". At 139c6938 one page had one (the spaces
  * route, typed to that page), media processing asked on its own tab switch and nowhere else, and every other page lost a typed draft
- * to one sidebar click: the networks sync schedule, the data page's backup settings, the brain's create forms and inline edits, the
+ * to one sidebar click: the networks sync schedule, the data page's backup settings, the brain's create forms and record edits, the
  * space Danger tab's retention and embeddings tick. Each guard that existed was written by hand, with its own copy of the question.
  *
  * ## How it is shaped

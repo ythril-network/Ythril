@@ -620,8 +620,6 @@ export class BrainComponent implements OnInit, OnDestroy {
     if (this.activeSpaceId() !== id) {
       this.activeTab.set('overview');
       this.rx.forget();
-      // The tab and its inline edit are left: drop the row id with them, or it comes back in edit mode over a blank model.
-      this.recordList.cancelEdit();
     }
     this.activeSpaceId.set(id);
     this.picker.spaceId.set(id);
@@ -759,7 +757,7 @@ export class BrainComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Switch tab. The tab being left is UNMOUNTED, and with it any create form or inline edit it holds, so while a draft is held (any
+   * Switch tab. The tab being left is UNMOUNTED, and with it any create form it holds, so while a draft is held (any
    * live `holdUnsavedEdits` check) the app's one discard question is asked first and a declined answer changes nothing (Q-701). With
    * nothing dirty it switches at once, in this call, as it always did. Resolves true when the tab was switched.
    *
@@ -767,9 +765,6 @@ export class BrainComponent implements OnInit, OnDestroy {
    */
   async setTab(tab: BrainTab, graphFocus: string | null = null): Promise<boolean> {
     if (tab !== this.activeTab() && this.unsavedEdits.any() && !(await this.unsavedEdits.confirmLeave())) return false;
-    // The row being inline-edited lives in page state, which outlives the tab: a switch that leaves the tab discards that edit, or
-    // coming back would show the row in edit mode over a blank model. Re-clicking the open tab keeps it.
-    if (tab !== this.activeTab()) this.recordList.cancelEdit();
     // Clearing the pending graph focus here (rather than only when leaving the Graph tab) is what stops
     // it becoming sticky: the Graph tab UNMOUNTS on leave and re-reads the input on every remount, so a
     // focus left in place would silently re-root the graph the next time the tab is opened by hand.

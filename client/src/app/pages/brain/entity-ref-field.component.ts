@@ -10,7 +10,7 @@ import { focusAfterChipRemoved } from './chip-focus';
  * The entity-chip field: linked-entity chips + an inline entity autocomplete, in one element.
  *
  * Extracted (slice 3-refactor) from the ~6 hand-written copies of this exact block — memories/chrono
- * create + inline-edit forms and the detail drawer (memory + chrono). Each copy was chips + an inline
+ * create forms and the detail drawer (memory + chrono). Each copy was chips + an inline
  * `app-entity-search` wired to the shared `EntityRefPicker`; drift between them is what the visual/UX
  * lens keeps flagging, so it lives once here. Label-less by design: the caller supplies its own
  * `<label>` / `.drawer-label` and field wrapper, so the component drops into both the form and the

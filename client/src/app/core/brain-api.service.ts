@@ -5,6 +5,7 @@ import { map, switchMap } from 'rxjs/operators';
 import { readEveryPage } from './read-every-page';
 import { SPILL_PAGE_MAX, type SpillPage, type WholeSpill } from './read-spill';
 import { filterCall } from './filter-call';
+import { patternLiteral } from './pattern-literal';
 import { hydrateLinks, recordsLinkingTo, type LinkFromKind } from './record-links';
 import type {
   Fact, Entity, Edge, ChronoEntry, ChronoType, ChronoStatus,
@@ -176,6 +177,11 @@ export interface RecallRequestBody {
 
 /** Ids per request when resolving a set of entities: every `$in` stays bounded, and every id is still asked for (Q-131). */
 const ENTITY_ID_BATCH = 100;
+
+/** Characters of a typed name the name search sends: escaping at most doubles them, and the server refuses a pattern over 500. */
+const NAME_SEARCH_MAX_CHARS = 200;
+/** Names asked for in each of the name search's two calls: a list to pick from, and more letters narrow it. */
+const NAME_SEARCH_LIMIT = 20;
 
 /** The filter's schema version arguments a record list may carry (a type's history landing, Q-744): `older` or `sameAs:<fp>`. */
 export interface VersionArgs { schemaVersion?: string; schemaChanged?: 'any' }
@@ -497,20 +503,28 @@ export class BrainApi {
   // ── Brain — lookups & graph traverse ──────────────────────────────────────
 
   /**
-   * Entities with this exact name.
+   * Entities whose name holds these words, in any case: the names that START with them first, then the others, each group by name.
    *
-   * Through `filter` since 5.0. The dedicated `entities/by-name` route was removed with its
-   * MCP tool: it ran `find({spaceId, name})` and nothing else, which is that filter with a collection — and
-   * a second route for one predicate is the kind of duplicate that drifts from the thing it duplicates.
+   * Two `filter` calls, because one sorted list cut at its limit would let many names that only hold the words push out the one
+   * that starts with them (`Q-1066`). The words are matched as they are typed: every sign with a meaning in a pattern is escaped.
+   * Only the first {@link NAME_SEARCH_MAX_CHARS} characters are sent, so the escaped pattern stays under the server's length cap.
    *
    * The `{ entities }` shape is kept for callers rather than leaked outward as `{ results }`: the component
    * asking this question wants entities, and making every caller learn the generic envelope buys nothing.
    */
   searchEntitiesByName(spaceId: string, name: string): Observable<{ entities: Entity[] }> {
-    return filterCall<{ results: Entity[] }>(this.http, {
-      space: spaceId, collection: 'entities', filter: { name },
-    })
-      .pipe(map(r => ({ entities: r.results ?? [] })));
+    const words = Array.from(name.trim()).slice(0, NAME_SEARCH_MAX_CHARS).join('');
+    if (!words) return of({ entities: [] });
+    const literal = patternLiteral(words);
+    const matching = (pattern: string) => filterCall<{ results: Entity[] }>(this.http, {
+      space: spaceId, collection: 'entities', filter: { name: { $regex: pattern, $options: 'i' } },
+      sort: 'name', dir: 'asc', limit: NAME_SEARCH_LIMIT,
+    });
+    return forkJoin([matching(`^${literal}`), matching(literal)]).pipe(map(([starting, holding]) => {
+      const byId = new Map<string, Entity>();
+      for (const e of [...(starting.results ?? []), ...(holding.results ?? [])]) if (!byId.has(e._id)) byId.set(e._id, e);
+      return { entities: [...byId.values()] };
+    }));
   }
 
   /**

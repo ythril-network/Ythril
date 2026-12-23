@@ -32,19 +32,16 @@ import { refusalText, type RefusalSource } from '../../core/refusal-text';
 import { formatList } from '../../core/list-format';
 import { ActiveLanguage } from '../../core/active-language';
 import { propertyErrorsOf, refusalViewOf } from '../../core/refusal-signals';
-import { RetypeConfirmService } from '../../core/retype-confirm.service';
 import { RefusalAlertComponent } from '../../shared/refusal-alert.component';
 import { WriteWarningsComponent } from '../../shared/write-warnings.component';
-import { isRetypeCancelled, saveWithRetype } from './retype-flow';
 
 /**
  * The Entities record tab, extracted from BrainComponent (A17.9b-6e) following the facts pattern.
- * Owns the entity create form, the (drawer-superseded) inline edit, delete, and the tab's own
+ * Owns the entity create form, delete (an entity is edited in the record drawer), and the tab's own
  * entity-search / type-tag filter / pagination + loader. Self-loads via an effect on the `spaceId`
  * input; create/delete emit `mutated` so the shell refreshes tab-count stats.
  *
- * Entity delta from facts: both create AND inline-edit strip empty optional properties via the
- * entity schema. Search: the top bar is the semantic-only `<app-entity-search>` finder
+ * Create strips empty optional properties via the entity schema. Search: the top bar is the semantic-only `<app-entity-search>` finder
  * (`[showModeToggle]="false"`, 2b-iii-d) — typing drives its own dropdown; picking a result feeds the
  * name into the docked Name column freetext filter (the list's plain-text `?search=` path), so there
  * is no separate exact-`?name=` list filter. Plain substring list filtering is the column header.
@@ -83,7 +80,7 @@ import { isRetypeCancelled, saveWithRetype } from './retype-flow';
                 <div class="field" style="width:150px;">
                   <label>{{ 'brain.entities.table.type' | transloco }} <span style="color:var(--error)">*</span></label>
                   @if (store.entityTypeNames().length) {
-                    <select [ngModel]="entityForm.type" name="type" required (ngModelChange)="onEntityTypeChange($event, 'create')">
+                    <select [ngModel]="entityForm.type" name="type" required (ngModelChange)="onEntityTypeChange($event)">
                       @for (t of store.entityTypeNames(); track t) {
                         <option [value]="t">{{ t }}</option>
                       }
@@ -96,7 +93,7 @@ import { isRetypeCancelled, saveWithRetype } from './retype-flow';
                       TEXT rather than a picker here because a space that declares nothing has no vocabulary
                       to offer — the operator names the kind of thing this is.
                     -->
-                    <input type="text" [ngModel]="entityForm.type" (ngModelChange)="onEntityTypeChange($event, 'create')" name="type" required [placeholder]="'brain.entities.form.typePlaceholder' | transloco" />
+                    <input type="text" [ngModel]="entityForm.type" (ngModelChange)="onEntityTypeChange($event)" name="type" required [placeholder]="'brain.entities.form.typePlaceholder' | transloco" />
                   }
                 </div>
                 <div class="field" style="flex:2; min-width:180px;">
@@ -179,86 +176,37 @@ import { isRetypeCancelled, saveWithRetype } from './retype-flow';
               </thead>
               <tbody>
                 @for (ent of store.entities(); track ent._id) {
-                  @if (recordList.editingId() === ent._id) {
-                    <tr>
-                      <td [attr.colspan]="landing.active() ? 8 : 7">
-                        <div class="create-form" style="border:none; padding:8px 0;">
-                          <div class="field" style="flex:1; min-width:120px; margin-bottom:0;">
-                            <label>{{ 'brain.entities.table.name' | transloco }}</label>
-                            <input type="text" [(ngModel)]="editEntity.name" name="editEntName" />
-                          </div>
-                          <div class="field" style="width:120px; margin-bottom:0;">
-                            <label>{{ 'brain.entities.table.type' | transloco }} @if (store.entityTypeNames().length) { <span style="color:var(--error)">*</span> }</label>
-                            @if (store.entityTypeNames().length) {
-                              <select [ngModel]="editEntity.type" name="editEntType" (ngModelChange)="onEntityTypeChange($event, 'inline')">
-                                @for (t of store.entityTypeNames(); track t) {
-                                  <option [value]="t">{{ t }}</option>
-                                }
-                              </select>
-                            } @else {
-                              <input type="text" [ngModel]="editEntity.type" (ngModelChange)="onEntityTypeChange($event, 'inline')" name="editEntType" />
-                            }
-                          </div>
-                          <div class="field" style="flex:1; min-width:160px; margin-bottom:0;">
-                            <label>{{ 'brain.entities.table.description' | transloco }}</label>
-                            <textarea [(ngModel)]="editEntity.description" name="editEntDesc" rows="2" style="resize:vertical;"></textarea>
-                          </div>
-                          <div class="field" style="flex:1; min-width:180px; margin-bottom:0;">
-                            <label>{{ 'brain.entities.table.tags' | transloco }}</label>
-                            <app-tag-input [(value)]="editEntity.tags" [suggestions]="store.entityTagSuggestions()" inputName="entEditTags" />
-                          </div>
-                          <div class="field" style="flex:1; min-width:220px; margin-bottom:0;">
-                            <label>{{ 'brain.entities.table.properties' | transloco }}</label>
-                            <app-properties-editor
-                              [schema]="store.entitySchema(editEntity.type)"
-                              [required]="store.requiredProps(store.entitySchema(editEntity.type))"
-                              [errors]="editErrors()"
-                              [(value)]="editEntity.properties"
-                            />
-                          </div>
-                          <div style="display:flex; gap:6px; align-items:flex-end;">
-                            <button class="btn btn-sm btn-primary" [disabled]="recordList.editSaving()" (click)="saveEditEntity(ent._id)">
-                              @if (recordList.editSaving()) { <span class="spinner" style="width:11px;height:11px;border-width:2px;"></span> } {{ 'common.save' | transloco }}
-                            </button>
-                            <button class="btn btn-sm btn-secondary" (click)="recordList.cancelEdit()">{{ 'common.cancel' | transloco }}</button>
-                          </div>
-                          <app-refusal-alert style="flex-basis:100%" [view]="editRefusal()" idPrefix="ent-edit-refusal" />
-                        </div>
-                      </td>
-                    </tr>
-                  } @else {
-                    <tr>
-                      <td>{{ ent.name }} <app-superseded-badge [superseded]="ent.superseded" /> <app-fork-marker [forkOf]="ent.forkOf" kind="entity" /></td>
-                      @if (landing.active()) { <td style="white-space:nowrap;">@if (landing.cell(ent); as c) { {{ c.key | transloco: c.params }} }</td> }
-                      <td>
-                        @if (ent.type) { <span class="badge badge-purple">{{ ent.type }}</span> }
-                      </td>
-                      <td class="desc-cell" style="max-width:200px;" [title]="ent.description ?? ''">
-                        <div class="desc-clamp">{{ ent.description || '—' }}</div>
-                      </td>
-                      <td style="font-size:11px;">
-                        @for (tag of (ent.tags ?? []); track tag) { <span class="tag">{{ tag }}</span> }
-                        @if (!(ent.tags?.length)) { <span style="color:var(--text-muted)">—</span> }
-                      </td>
-                      <td><app-properties-view [properties]="ent.properties" [schema]="store.entitySchema(ent.type)" /></td>
-                      <td><app-timestamp [value]="ent.createdAt"/></td>
-                      <td style="white-space:nowrap;">
-                        <button class="icon-btn" [attr.title]="'common.viewDetails' | transloco" [attr.aria-label]="'common.viewDetailsOf' | transloco: { name: ent.name }" (click)="drawerState.open('entity', ent)"><ph-icon name="eye" [size]="16"/></button>
-                        <button class="icon-btn" [attr.title]="'common.viewInGraph' | transloco" [attr.aria-label]="'common.viewInGraphOf' | transloco: { name: ent.name }" (click)="viewInGraph.emit(ent._id)"><ph-icon name="graph" [size]="16"/></button>
-                        @if (isView()) {
-                          <!-- a personal view never writes: no delete -->
-                        } @else if (recordList.confirmDeleteId() === ent._id) {
-                          <span class="inline-confirm">
-                            {{ 'brain.entities.inlineConfirmDelete' | transloco }}
-                            <button class="btn btn-sm btn-danger" (click)="deleteEntity(ent._id)">{{ 'common.yes' | transloco }}</button>
-                            <button class="btn btn-sm btn-secondary" (click)="cancelDelete()">{{ 'common.no' | transloco }}</button>
-                          </span>
-                        } @else {
-                          <button class="icon-btn danger" [attr.aria-label]="'brain.entities.deleteAriaLabel' | transloco: { name: ent.name }" (click)="requestDelete(ent._id)"><ph-icon name="x" [size]="16"/></button>
-                        }
-                      </td>
-                    </tr>
-                  }
+                  <tr>
+                    <td>{{ ent.name }} <app-superseded-badge [superseded]="ent.superseded" /> <app-fork-marker [forkOf]="ent.forkOf" kind="entity" /></td>
+                    @if (landing.active()) { <td style="white-space:nowrap;">@if (landing.cell(ent); as c) { {{ c.key | transloco: c.params }} }</td> }
+                    <td>
+                      @if (ent.type) { <span class="badge badge-purple">{{ ent.type }}</span> }
+                    </td>
+                    <td class="desc-cell" style="max-width:200px;" [title]="ent.description ?? ''">
+                      <div class="desc-clamp">{{ ent.description || '—' }}</div>
+                    </td>
+                    <td style="font-size:11px;">
+                      @for (tag of (ent.tags ?? []); track tag) { <span class="tag">{{ tag }}</span> }
+                      @if (!(ent.tags?.length)) { <span style="color:var(--text-muted)">—</span> }
+                    </td>
+                    <td><app-properties-view [properties]="ent.properties" [schema]="store.entitySchema(ent.type)" /></td>
+                    <td><app-timestamp [value]="ent.createdAt"/></td>
+                    <td style="white-space:nowrap;">
+                      <button class="icon-btn" [attr.title]="'common.viewDetails' | transloco" [attr.aria-label]="'common.viewDetailsOf' | transloco: { name: ent.name }" (click)="drawerState.open('entity', ent)"><ph-icon name="eye" [size]="16"/></button>
+                      <button class="icon-btn" [attr.title]="'common.viewInGraph' | transloco" [attr.aria-label]="'common.viewInGraphOf' | transloco: { name: ent.name }" (click)="viewInGraph.emit(ent._id)"><ph-icon name="graph" [size]="16"/></button>
+                      @if (isView()) {
+                        <!-- a personal view never writes: no delete -->
+                      } @else if (recordList.confirmDeleteId() === ent._id) {
+                        <span class="inline-confirm">
+                          {{ 'brain.entities.inlineConfirmDelete' | transloco }}
+                          <button class="btn btn-sm btn-danger" (click)="deleteEntity(ent._id)">{{ 'common.yes' | transloco }}</button>
+                          <button class="btn btn-sm btn-secondary" (click)="cancelDelete()">{{ 'common.no' | transloco }}</button>
+                        </span>
+                      } @else {
+                        <button class="icon-btn danger" [attr.aria-label]="'brain.entities.deleteAriaLabel' | transloco: { name: ent.name }" (click)="requestDelete(ent._id)"><ph-icon name="x" [size]="16"/></button>
+                      }
+                    </td>
+                  </tr>
                 } @empty {
                   <tr><td [attr.colspan]="landing.active() ? 8 : 7">
                     @if (recordList.loadError() !== null) {
@@ -288,7 +236,6 @@ export class EntitiesTabComponent extends RecordTabBase {
   private transloco = inject(TranslocoService);
   private readonly language = inject(ActiveLanguage).language;
   private plural = inject(PluralText);
-  private retype = inject(RetypeConfirmService);
 
   /**
    * `?type=` seeds the type filter, so the Overview's data-model panel can link straight to "the entities of this type" as a real URL,
@@ -315,22 +262,13 @@ export class EntitiesTabComponent extends RecordTabBase {
   createFailure = signal<RefusalSource | null>(null);
   readonly createRefusal = refusalViewOf(this.transloco, this.createFailure, 'refusal.failed.createEntity');
   readonly createErrors = propertyErrorsOf(this.createRefusal);
-  readonly editRefusal = refusalViewOf(this.transloco, this.recordList.editFailure, 'refusal.failed.save');
-  readonly editErrors = propertyErrorsOf(this.editRefusal);
-  /** The keys the entity being edited STORED, and the type it had: what a type change must keep, and what Cancel on the retype confirmation goes back to. */
-  private editStored: ReadonlySet<string> = new Set();
-  private editOriginalType = '';
   entityForm = { name: '', type: '', tags: [] as string[], description: '', properties: {} as Record<string, string | number | boolean> };
-  editEntity = { name: '', type: '', tags: [] as string[], description: '', properties: {} as Record<string, string | number | boolean> };
-  /** What the create form and the inline row were opened with: the draft is dirty while it differs (`holdUnsavedEdits`, Q-701). */
+  /** What the create form was opened with: the draft is dirty while it differs (`holdUnsavedEdits`, Q-701). */
   private createdFrom = '';
-  private editedFrom = JSON.stringify(this.editEntity);
 
   constructor() {
     super();
-    holdUnsavedEdits(() =>
-      (this.showEntityForm() && JSON.stringify(this.entityForm) !== this.createdFrom)
-      || (this.recordList.editingId() !== '' && JSON.stringify(this.editEntity) !== this.editedFrom));
+    holdUnsavedEdits(() => this.showEntityForm() && JSON.stringify(this.entityForm) !== this.createdFrom);
   }
 
   protected override resetOnSpaceChange(): void {
@@ -382,14 +320,13 @@ export class EntitiesTabComponent extends RecordTabBase {
   }
 
   /**
-   * Called when the entity type changes: the old type's untouched seeds go and the new type's are added; whatever else the form
-   * holds stays (a stored key the new type does not declare is shown marked, never silently dropped).
+   * The new entity's type changed: the old type's untouched seeds go and the new type's are added; whatever else the form holds
+   * stays (a key the new type does not declare is shown marked, never silently dropped).
    */
-  onEntityTypeChange(type: string, target: 'create' | 'inline'): void {
-    const form = target === 'create' ? this.entityForm : this.editEntity;
-    const from = form.type;
-    form.type = type;
-    form.properties = this.store.retypeProperties('entity', form.properties, from, type, target === 'create' ? undefined : this.editStored);
+  onEntityTypeChange(type: string): void {
+    const from = this.entityForm.type;
+    this.entityForm.type = type;
+    this.entityForm.properties = this.store.retypeProperties('entity', this.entityForm.properties, from, type);
   }
 
   createEntity(): void {
@@ -416,49 +353,6 @@ export class EntitiesTabComponent extends RecordTabBase {
         this.load();
       },
       error: (err) => { this.creatingEntity.set(false); this.createFailure.set(err); },
-    });
-  }
-
-  startEditEntity(ent: Entity): void {
-    this.recordList.editingId.set(ent._id);
-    this.recordList.clearEditFailure();
-    this.editStored = new Set(Object.keys(ent.properties ?? {}));
-    this.editOriginalType = ent.type ?? '';
-    this.editEntity = {
-      name: ent.name,
-      type: ent.type ?? '',
-      tags: ent.tags ?? [],
-      description: ent.description ?? '',
-      properties: this.store.buildPropertiesObject('entity', ent.properties ?? {}, ent.type),
-    };
-    this.editedFrom = JSON.stringify(this.editEntity);
-  }
-
-  saveEditEntity(id: string): void {
-    this.recordList.editSaving.set(true);
-    this.recordList.clearEditFailure();
-    const entProps = this.store.stripEmptyOptionalProps(this.editEntity.properties, this.store.entitySchema(this.editEntity.type));
-    const body: Parameters<BrainApi['updateEntity']>[2] = {
-      name: this.editEntity.name.trim(),
-      type: this.editEntity.type.trim(),
-      tags: this.editEntity.tags,
-      description: this.editEntity.description.trim(),
-      ...(Object.keys(entProps).length ? { properties: entProps } : {}),
-    };
-    saveWithRetype(this.retype, b => this.brainApi.updateEntity(this.spaceId(), id, b), body, body.type !== this.editOriginalType,
-      { stored: this.editStored }).subscribe({
-      next: (answer) => {
-        const updated = this.takeWarnings(answer);
-        this.recordList.editSaving.set(false);
-        this.recordList.editingId.set('');
-        this.store.entities.update(list => list.map(e => e._id === id ? updated : e));
-      },
-      error: (err) => {
-        this.recordList.editSaving.set(false);
-        // Declining the removal puts the type back, and the properties with it: nothing was sent.
-        if (isRetypeCancelled(err)) { this.onEntityTypeChange(this.editOriginalType, 'inline'); return; }
-        this.recordList.failEdit(err);
-      },
     });
   }
 

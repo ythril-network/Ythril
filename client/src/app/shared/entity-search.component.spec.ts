@@ -1,13 +1,13 @@
 /**
  * EntitySearchComponent — the A–Z / Semantic mode pill gating (2b-iii-d).
  *
- * Pickers must keep the toggle (exact name lookup matters when linking a known entity like "ADR002",
+ * Pickers must keep the toggle (a search by name matters when linking a known entity like "ADR002",
  * where semantic recall struggles). A `bar`-mode consumer can pass `showModeToggle=false` to become
  * semantic-only (the entities tab) — the pill hides AND the mode locks to semantic.
  */
 import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { getTranslocoModule } from '../testing/transloco-testing';
 import { BrainApi } from '../core/brain-api.service';
 import { EntitySearchComponent } from './entity-search.component';
@@ -145,7 +145,7 @@ describe('EntitySearchComponent — what is typed is searched whenever the answe
     const c = f.componentInstance;
     c.focused.set(true);
     return {
-      c, api,
+      c, api, root: f.nativeElement as HTMLElement,
       type: (words: string) => { c.onInput(words); vi.advanceTimersByTime(1000); f.detectChanges(); },
       dropdown: () => { f.detectChanges(); return (f.nativeElement as HTMLElement).querySelector('.dropdown'); },
     };
@@ -193,5 +193,50 @@ describe('EntitySearchComponent — what is typed is searched whenever the answe
     type('Zz');
     type('');
     expect(dropdown()).toBeNull();
+  });
+
+  it('the list opens for the words typed after a pick, though the box never lost the focus', () => {
+    const { c, api, type, dropdown } = typing('name');
+    api.searchEntitiesByName.mockReturnValue(of({ entities: [ada] }));
+    type('Ad');
+    c.pick(ada);
+    expect(dropdown()).toBeNull();
+    type('Ad');
+    expect(dropdown()?.textContent).toContain('Ada');
+  });
+
+  it('a box left for a moment and entered again keeps its list', () => {
+    const { api, type, dropdown, root } = typing('name');
+    api.searchEntitiesByName.mockReturnValue(of({ entities: [ada] }));
+    type('Ad');
+    const input = root.querySelector('input')!;
+    input.dispatchEvent(new Event('blur'));
+    vi.advanceTimersByTime(50);
+    input.dispatchEvent(new Event('focus'));
+    vi.advanceTimersByTime(1000);
+    expect(dropdown()?.textContent).toContain('Ada');
+  });
+
+  it('pressing a mode button with the mouse leaves the focus in the box, so the new list shows there', () => {
+    const { root, dropdown } = typing('semantic');
+    dropdown();
+    const pills = [...root.querySelectorAll('.pill-group button')];
+    expect(pills).toHaveLength(2);
+    for (const pill of pills) {
+      const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      pill.dispatchEvent(press);
+      expect(press.defaultPrevented, pill.textContent ?? '').toBe(true);
+    }
+  });
+
+  it('an answer that arrives after the box was emptied lists nothing', () => {
+    const { c, api, type, dropdown } = typing('name');
+    const late = new Subject<{ entities: typeof ada[] }>();
+    api.searchEntitiesByName.mockReturnValue(late);
+    type('Ad');
+    c.clear();
+    late.next({ entities: [ada] });
+    expect(dropdown()).toBeNull();
+    expect(c.results()).toEqual([]);
   });
 });
