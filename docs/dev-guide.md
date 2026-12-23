@@ -85,7 +85,7 @@ Work the server starts and does not wait for (a write behind an answer, a sweep,
 
 ## Tests
 
-Run `npm run preflight` first: it runs every structural gate that needs neither Docker nor the test database, plus the client suite, and stops at the first failing stage. `npm run preflight:static` is the shorter form for the moment between edits. [`testing-guide.md`](testing-guide.md) is the reference for everything else: how to run each suite, the test stack, skips and waits, and how CI is put together and cached.
+Run `npm run preflight` first: it runs every structural gate that needs neither Docker nor the test database, plus the client suite, and stops at the first failing stage. `npm run preflight:static` is the shorter form for the moment between edits; with `-- --keep-going` it runs every static stage and lists every failed one. Neither form is a push pass. [`testing-guide.md`](testing-guide.md) is the reference for everything else: how to run each suite, the test stack, skips and waits, and how CI is put together and cached.
 
 A test run makes thousands of requests from one IP, so the rate limiters have to come off. These env vars do that, and they are honoured **only when `NODE_ENV !== 'production'`**:
 
