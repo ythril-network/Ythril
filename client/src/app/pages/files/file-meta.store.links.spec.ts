@@ -89,6 +89,44 @@ describe('a file keeps its links through a save of its details', () => {
     expect(store.model.linkEntities).toBe('e1, e2');
   });
 
+  it('a list put back after a save whose answer was lost is sent again, because that save may have been stored', () => {
+    const { store, files, door } = setUp();
+    store.load('work', 'a.md');
+    Object.assign(store.model, { linkEntities: '', linkFacts: [] });
+    door.save = () => throwError(() => ({ status: 502 }));
+    store.save('work', 'a.md');
+    expect(files['a.md'], 'the lost save was stored').toMatchObject({ linkEntities: [], linkFacts: [] });
+    door.save = a => a;
+    store.reseed();
+    store.save('work', 'a.md');
+    expect(files['a.md']).toMatchObject(LINKS);
+    expect(store.model).toMatchObject({ linkEntities: 'e1, e2', linkFacts: ['f1'] });
+  });
+
+  it('a link the server took back, because its entity was deleted meanwhile, leaves the form too', () => {
+    const { store, door } = setUp();
+    door.save = answer => answer.pipe(map(fm => ({ ...fm, warnings: [{ field: 'linkEntities', value: 'gone', code: 'link_target_removed', params: { entityId: 'gone' }, reason: 'link_target_removed: gone' }] })));
+    store.load('work', 'a.md');
+    store.model.linkEntities = 'e1, e2, gone';
+    store.save('work', 'a.md');
+    expect(store.model.linkEntities).toBe('e1, e2');
+    expect(store.selectedMeta()?.linkEntities).toEqual(['e1', 'e2']);
+  });
+
+  it('while the details are being read the store says so, so the form can hold its Save back', () => {
+    const { store, door } = setUp();
+    const read = held();
+    door.read = read.through;
+    expect(store.reading()).toBe(false);
+    store.load('work', 'a.md');
+    expect(store.reading()).toBe(true);
+    read.go();
+    expect(store.reading()).toBe(false);
+    door.read = () => throwError(() => ({ status: 500 }));
+    store.load('work', 'a.md');
+    expect(store.reading(), 'a read that failed is over').toBe(false);
+  });
+
   it('an answer about the file that was left does not fill the form of the one that is open', () => {
     const { store, door } = setUp();
     const read = held();
@@ -102,10 +140,26 @@ describe('a file keeps its links through a save of its details', () => {
     const save = held();
     door.save = save.through;
     store.load('work', 'a.md');
+    const stillOpen: unknown[] = [];
+    store.saved.subscribe(open => stillOpen.push(open));
     store.save('work', 'a.md');
     store.load('work', 'b.md');
     save.go();
+    expect(stillOpen, 'the page is told that the saved file is not the open one').toEqual([false]);
     expect(store.model, 'a late save').toMatchObject({ description: 'about b', linkEntities: 'b1' });
     expect(store.saving()).toBe(false);
+  });
+
+  it('a read asked for before the save was answered does not put the earlier text back', () => {
+    const { store, door } = setUp();
+    store.load('work', 'a.md');
+    const read = held();
+    door.read = read.through;
+    store.refresh('work', 'a.md');
+    store.model.description = 'edited';
+    store.save('work', 'a.md');
+    read.go();
+    expect(store.model.description).toBe('edited');
+    expect(store.selectedMeta()?.description).toBe('edited');
   });
 });

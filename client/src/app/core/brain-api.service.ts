@@ -508,7 +508,8 @@ export class BrainApi {
    *
    * One `filter` call per group, because one sorted list cut at its limit would let many names that only hold the words push out
    * the one that starts with them, and many that start with them push out the one typed whole (`Q-1066`). The words are matched as
-   * they are typed: every sign with a meaning in a pattern is escaped. Only the first {@link NAME_SEARCH_MAX_CHARS} characters are sent, so the escaped pattern stays under the server's length cap.
+   * they are typed: every sign with a meaning in a pattern is escaped. Only the first {@link NAME_SEARCH_MAX_CHARS}
+   * characters are sent, so the escaped pattern stays under the server's length cap.
    *
    * The `{ entities }` shape is kept for callers rather than leaked outward as `{ results }`: the component
    * asking this question wants entities, and making every caller learn the generic envelope buys nothing.
@@ -588,12 +589,14 @@ export class BrainApi {
    * than being re-derived by every view that meets a typed id — and an unknown type throws instead of
    * quietly requesting `/api/brain/spaces/x/undefined/y`, which 404s in a way that reads like a missing
    * record rather than a missing case.
+   *
+   * `links: false` reads a fact or a chrono entry as it is stored, for a view that prints the record and edits nothing.
    */
-  getRecord(spaceId: string, type: string, id: string): Observable<Entity | Fact | ChronoEntry | Edge> {
+  getRecord(spaceId: string, type: string, id: string, { links = true } = {}): Observable<Entity | Fact | ChronoEntry | Edge> {
     switch (type) {
       case 'entity': return this.getEntity(spaceId, id);
-      case 'fact': return this.getMemory(spaceId, id);
-      case 'chrono': return this.getChrono(spaceId, id);
+      case 'fact': return links ? this.getMemory(spaceId, id) : this.filterOne<Fact>(spaceId, 'facts', id);
+      case 'chrono': return links ? this.getChrono(spaceId, id) : this.filterOne<ChronoEntry>(spaceId, 'chrono', id);
       case 'edge':   return this.getEdge(spaceId, id);
       default: throw new Error(`getRecord: unknown record type '${type}'`);
     }
