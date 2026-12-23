@@ -331,6 +331,20 @@ export function stagesOnFailedBuild(plan, timings) {
 }
 
 /**
+ * The timings to RECORD: a stage of {@link stagesOnFailedBuild} is `not-run` with no time. The recorded outcomes are where a later run's plan
+ * takes its failure rates from, and a stage that is red because a build before it was red would be counted, and moved ahead, as one that finds
+ * failures itself.
+ *
+ * @param {ReadonlyArray<{name: string, kind: string, needs?: readonly string[]}>} plan
+ * @param {ReadonlyArray<StageTiming>} timings the runner's `timings()`
+ * @returns {StageTiming[]}
+ */
+export function recordedTimings(plan, timings) {
+  const unsure = new Set(stagesOnFailedBuild(plan, timings).map(s => s.name));
+  return timings.map(t => (unsure.has(t.name) ? { ...t, ms: 0, outcome: 'not-run' } : t));
+}
+
+/**
  * Run the plan: enter each stage through `runner` and await its body, one at a time. The registered `bodies` (a Map of stage name to
  * function) must be the stage list's names, both ways, checked before any body runs: a listed stage with no body would be planned and
  * never run, a body with no stage never planned. A body that rejects, or throws, is a failure of ITS stage (the first line of its
