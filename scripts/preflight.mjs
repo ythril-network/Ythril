@@ -68,7 +68,7 @@ import { workersPerUnit } from '../testing/_shared/offline-test-width.mjs';
 import { timingResultsDir } from '../testing/_shared/timing-reporter.mjs';
 import { stampRunnerOutcome } from './mask-client-report.mjs';
 import { CLIENT_RESULTS, clientCommandWritingTo } from './_shared/client-results.mjs';
-import { DATABASE_STAGE, PREFLIGHT_STAGES, SOURCE_GATES, SOURCE_GATE_FILES, BUILT_GATES, createStageRunner, planStages, runStages, stagesOnFailedBuild } from './_shared/preflight-stages.mjs';
+import { DATABASE_STAGE, PREFLIGHT_STAGES, SOURCE_GATES, SOURCE_GATE_FILES, BUILT_GATES, createStageRunner, planStages, recordedTimings, runStages, stagesOnFailedBuild } from './_shared/preflight-stages.mjs';
 import { createStageOutput, firstFailureLine } from './_shared/stage-output.mjs';
 import { readStageCosts, readFileTimes, readSnapshot, FILE_TIMES_ALL_FILE } from './_shared/stage-costs.mjs';
 import { slowFirstUnits } from './_shared/slow-first-units.mjs';
@@ -117,8 +117,12 @@ const UNIT_WIDTH = 4;
 /** Where the client's Vitest JSON report is written; the path ci.yml's client step and the recorder read. */
 const CLIENT_REPORT = join(RESULTS_DIR, CLIENT_RESULTS);
 
-/** What the stage that runs now prints: held when the run keeps going, so the verdict can quote each red stage's first failure line. */
-const output = createStageOutput({ hold: KEEP_GOING });
+/** What the children of the stage that runs now print: held when the run keeps going, so the verdict can quote each red stage's first failure line. */
+let output;
+try { output = createStageOutput({ hold: KEEP_GOING }); } catch (err) {
+  console.error(`preflight: --keep-going holds each stage's output in a file, and the scratch folder cannot take it: ${String(err?.message ?? err).split('\n')[0]}`);
+  process.exit(2);
+}
 
 // Every child gets `testChildEnv`'s environment, not this process's: the recorder's token and the runner's wire stay out of
 // anything a test (or a dependency a test imports) can read. A caller that needs more passes `env` itself.
@@ -149,16 +153,19 @@ function recordRun() {
   try {
     const identity = preflightRunIdentity(process.cwd());
     // The tests this run ran (Q-948): only what its own stages wrote into the results folder, spooled beside the stage times. A builder that
-    // cannot be loaded or that throws is a line here and nothing else: the stage times are recorded without them.
+    // cannot be loaded or that throws is a line here and nothing else: the stage times are recorded without them. Nor are they recorded when a
+    // suite ran on a failed build: a test red on an older build and green on this commit later would read as flaky.
     let testRuns = [];
     const said = [];
-    try {
+    const suite = stagesOnFailedBuild(plan.filter(s => s.kind === 'test'), stages.timings())[0];
+    if (suite) said.push(`preflight: test results not recorded: ${suite.name} ran after ${suite.builds.join(', ')} had failed`);
+    else try {
       const built = testRunBuilder({ resultsDir: RESULTS_DIR, startedAt: STARTED_AT, root: process.cwd(), ...identity });
       testRuns = built.payloads;
       said.push(...built.problems.map(p => `preflight: test results not recorded: ${p}`));
     } catch (err) { said.push(`preflight: test results not recorded: ${String(err?.message ?? err).split('\n')[0]}`); }
     said.push(recordPreflightRun(buildPreflightRunPayload({
-      stages: stages.timings(), mode: STATIC ? 'static' : 'full', startedAt: STARTED_AT, endedAt: new Date().toISOString(), ...identity,
+      stages: recordedTimings(plan, stages.timings()), mode: STATIC ? 'static' : 'full', startedAt: STARTED_AT, endedAt: new Date().toISOString(), ...identity,
     }), { testRuns }));
     return said.join('\n');
   } catch (err) { return `preflight: stage times not recorded: ${String(err?.message ?? err).split('\n')[0]}`; }
@@ -236,6 +243,15 @@ function stage(name, body) {
       }
     }
   });
+}
+
+/** Keeps the output of the first test unit that failed for good, and finds its first failure line; a unit that passed on its retry is never quoted. */
+function failedUnit() {
+  let text = null;
+  return {
+    onUnitDone: ({ code, output: printed }) => { if (code !== 0) text ??= printed; },
+    line: () => firstFailureLine(String(text ?? '')),
+  };
 }
 
 function gate(name, why, file) {
@@ -336,17 +352,18 @@ stage('text-only standalone tests', async () => {
   console.log(`\n── ${files} standalone test file(s) that read only tracked text, in ${planned.length} unit(s), ${UNIT_WIDTH} at a time ──`);
   if (files === 0) throw new Error('the split found no standalone file that reads only tracked text: the classification is broken, not the tests, and an empty run would pass about nothing');
   const units = planned.map((r, i) => ({ files: r.files, args: r.args, slow: r.slow, flags: timingReporterFlags({ suite: 'preflight', batch: `text-${i + 1}`, dir: RESULTS_DIR, scope: STATIC ? 'static' : 'subset' }) }));
+  const red = failedUnit();
   const { failed } = await runTestUnits(units.map(u => u.files), {
     width: UNIT_WIDTH,
     args: (batch, i) => [`--test-concurrency=${units[i].slow ? 1 : workersPerUnit(UNIT_WIDTH)}`, ...units[i].args, ...units[i].flags.args],
     envOf: (batch, i) => units[i].flags.env,
-    write: output.write,
+    onUnitDone: red.onUnitDone,
     labelOf: (batch, i) => `text-${i + 1}`,
     header: ({ label, code, index, total, files: batch, startedAt, endedAt }) =>
       `  batch ${index + 1}/${total} (${label}) — ${batch.length} text-only file(s), ${((endedAt - startedAt) / 1000).toFixed(0)}s, exit ${code}\n`,
   });
   if (failed > 0) {
-    failures.push({ name: 'text-only standalone tests', why: 'a standalone test that reads only tracked text: no build is needed to see it fail, so no reason to learn it after the builds' });
+    failures.push({ name: 'text-only standalone tests', why: 'a standalone test that reads only tracked text: no build is needed to see it fail, so no reason to learn it after the builds', line: red.line() });
   }
 });
 
@@ -643,18 +660,19 @@ stage('test:standalone (offline subset)', async () => {
   // started (above the stages), so the text stage's own files stand.
   const units = planned.map((r, i) => ({ files: r.files, args: r.args, slow: r.slow, flags: timingReporterFlags({ suite: 'preflight', batch: `pure-${i + 1}`, dir: RESULTS_DIR, scope: STATIC ? 'static' : 'subset' }) }));
   console.log(`  ${units.length} unit(s) of pure files, ${UNIT_WIDTH} at a time`);
+  const red = failedUnit();
   const { failed } = await runTestUnits(units.map(u => u.files), {
     width: UNIT_WIDTH,
     args: (files, i) => [`--test-concurrency=${units[i].slow ? 1 : workersPerUnit(UNIT_WIDTH)}`, ...units[i].args, ...units[i].flags.args],
     envOf: (files, i) => units[i].flags.env,
-    write: output.write,
+    onUnitDone: red.onUnitDone,
     labelOf: (files, i) => `pure-${i + 1}`,
     header: ({ label, code, index, total, files, startedAt, endedAt }) =>
       `  batch ${index + 1}/${total} (${label}) — ${files.length} pure file(s), ${((endedAt - startedAt) / 1000).toFixed(0)}s, exit ${code}\n`,
   });
   // Every unit has ended (a failing one lets the others finish, so a second failure is not hidden): the stage fails once.
   if (failed > 0) {
-    failures.push({ name: 'test:standalone (offline subset)', why: 'server contracts and pure logic — no Docker needed, so no reason to learn this from CI' });
+    failures.push({ name: 'test:standalone (offline subset)', why: 'server contracts and pure logic — no Docker needed, so no reason to learn this from CI', line: red.line() });
   }
 });
 

@@ -24,7 +24,7 @@ unit tests, the production build and its budgets and the database files, and is 
 pass. Both end at the first stage that fails. `npm run preflight:static -- --keep-going` runs every static stage, also after a red one, and
 ends with a list of every red stage and the first failure line each printed; use it while you build, to see all red gates in one run. It is
 never a push pass either, and `--keep-going` is refused without `--static`. When the server build is red, the stages that read it still run and are named,
-because what they read can come from an older build. The changelog step compares a branch with the release line it tracks (`origin/release/<line>`), else with `origin/main`;
+because what they read can come from an older build; the run's record counts them as not run and holds no test results. The changelog step compares a branch with the release line it tracks (`origin/release/<line>`), else with `origin/main`;
 `PREFLIGHT_CHANGELOG_BASE` names another base. The first step of every run, `scripts/unregistered-local-files.mjs`, fails when the checkout holds a file git does not track that no rule naming a
 place registers: a file `git status` lists as untracked, or one that only a catch-all ignore rule (`*.log`, `*.txt`, any `*.<ext>` or other
 pattern with a `*` and no `/` in `.gitignore`, and a stray `.DS_Store` or `Thumbs.db`) hides. It prints each path with the rule that hid it,

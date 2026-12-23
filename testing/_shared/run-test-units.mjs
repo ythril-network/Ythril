@@ -30,7 +30,8 @@
  * `runTestUnits(units, { width, args, labelOf, envOf, header, onUnitDone, spawn, write })`: `units` is a list of lists of file paths. `args`, `labelOf`
  * and `envOf` are called as `(files, index)` when the unit launches, with the index its position in `units`, so a timing file or a label belongs to the
  * unit and not to the order the units ended in. `header({ label, code, index, total, files, startedAt, endedAt })` is the line written when the unit
- * ends (the times are `Date.now()` values). `spawn` and `write` are injectable for tests. It answers `{ ran, failed }`: `ran` counts launched units
+ * ends (the times are `Date.now()` values). `onUnitDone({ index, code, output })` is called once per unit, with its LAST run's exit code and output, so a
+ * caller that quotes a failure never quotes a unit that passed on its retry. `spawn` and `write` are injectable for tests. It answers `{ ran, failed }`: `ran` counts launched units
  * (a failed start included; a retry is the same unit), `failed` those that did not end with exit code 0 after their retry, when they had one. `labelOf`,
  * `envOf` and `header` are called again for a retry, which runs under the label, flags and environment of its unit. `now` (default `Date.now`) is
  * the clock the units and the retry budget are timed by, and `retryBudgetMs` (default `RETRY_BUDGET_MS`) the budget: both are injectable for tests.
@@ -101,29 +102,30 @@ export async function runTestUnits(units, {
     child.on('close', (c) => finish(c ?? 1));
   });
 
-  /** A unit's last word: counted failed unless it exited 0. */
-  const settle = (code) => {
+  /** A unit's last word: counted failed unless its last run exited 0. */
+  const settle = (index, { code, output }) => {
     if (code !== 0) failed++;
-    onUnitDone();
+    onUnitDone({ index, code, output });
   };
 
-  /** Units whose only failures were time-outs, in the order they ended, with how long their first run took: each runs once more after the pool, while the budget lasts. */
+  /** Units whose only failures were time-outs, in the order they ended, with their first run: each runs once more after the pool, while the budget lasts. */
   const retries = [];
   await poolEach(units, width, async (files, index) => {
     ran++;
-    const { code, output, killed, took } = await runOnce(files, index, false);
-    if (code !== 0 && !killed && timedOutOnly(output)) retries.push({ files, index, code, took });
-    else settle(code);
+    const first = await runOnce(files, index, false);
+    if (first.code !== 0 && !first.killed && timedOutOnly(first.output)) retries.push({ files, index, first });
+    else settle(index, first);
   });
 
   // No other child is alive here: the pool has ended, and the retries run one at a time, within one budget in all.
   let left = retryBudgetMs;
-  for (const { files, index, code, took } of retries) {
+  for (const { files, index, first } of retries) {
+    const { took } = first;
     const label = labelOf(files, index);
     if (took >= left) {
       // a retry takes about what the first run took: one that no longer fits is not started, and the unit fails with the time-out it had
       write(`# ${label}: its only failures were time-outs, but its first run took ${took} ms and ${left} ms of the retry budget (${retryBudgetMs} ms for all retries together) are left; not run again\n`);
-      settle(code);
+      settle(index, first);
       continue;
     }
     write(`# ${label}: its only failures were time-outs; running it once more, alone, within the retry budget (${left} of ${retryBudgetMs} ms left; a second time-out, or any other failure, fails it)\n`);
@@ -132,7 +134,7 @@ export async function runTestUnits(units, {
     if (destination) rmSync(destination, { force: true });
     const again = await runOnce(files, index, true, Math.min(batchTimeoutMs(files.length), left));
     left -= again.took;
-    settle(again.code);
+    settle(index, again);
   }
   return { ran, failed };
 }
