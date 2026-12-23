@@ -22,6 +22,7 @@ import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, type TestRequest } from '@angular/common/http/testing';
+import type { Observable } from 'rxjs';
 import { BrainApi } from './brain-api.service';
 
 describe('BrainApi — list sort, filters and freetext reach `filter` (2b)', () => {
@@ -183,6 +184,20 @@ describe('BrainApi — list sort, filters and freetext reach `filter` (2b)', () 
     const c = expectFilter('chrono');
     expect(c.body['deriveStatus']).toBe(true);
     c.r.flush({ ok: true, data: { results: [{ _id: 'c-1' }], total: 1, limit: 1, skip: 0, truncated: false } });
+    expectFilter('links').r.flush({ ok: true, data: { results: [], total: 0 } });
+  });
+
+  it('a by-id read of a fact or a chrono entry brings its links, as the lists do', () => {
+    // Without them an open record looked linked to nothing, and one link added to it replaced the ones it had (Q-1065).
+    for (const [read, collection, kind] of [['getMemory', 'facts', 'fact'], ['getChrono', 'chrono', 'chrono']] as const) {
+      let got: unknown;
+      (api[read]('work', 'r-1') as Observable<unknown>).subscribe(r => { got = r; });
+      expectFilter(collection).r.flush({ ok: true, data: { results: [{ _id: 'r-1' }], total: 1 } });
+      const links = expectFilter('links');
+      expect(links.body['filter']).toEqual({ from: { $in: ['r-1'] }, fromKind: kind });
+      links.r.flush({ ok: true, data: { results: [{ from: 'r-1', to: 'e-1', toKind: 'entity' }, { from: 'r-1', to: 'f-1', toKind: 'fact' }], total: 2 } });
+      expect(got).toMatchObject({ _id: 'r-1', linkEntities: ['e-1'], linkFacts: ['f-1'] });
+    }
   });
 
   it('and a record that is not there reaches the ERROR path, not the success path', () => {

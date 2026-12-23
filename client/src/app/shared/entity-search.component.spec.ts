@@ -5,6 +5,7 @@
  * where semantic recall struggles). A `bar`-mode consumer can pass `showModeToggle=false` to become
  * semantic-only (the entities tab) — the pill hides AND the mode locks to semantic.
  */
+import { SimpleChange } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Subject, of, throwError } from 'rxjs';
@@ -227,6 +228,51 @@ describe('EntitySearchComponent — what is typed is searched whenever the answe
       pill.dispatchEvent(press);
       expect(press.defaultPrevented, pill.textContent ?? '').toBe(true);
     }
+  });
+
+  it('an answer for words that were typed over is dropped, also before the next search starts', () => {
+    const { c, api, type, dropdown } = typing('name');
+    for (const rows of [[], [ada]]) {
+      const late = new Subject<{ entities: typeof ada[] }>();
+      api.searchEntitiesByName.mockReturnValue(late);
+      type('Zz');
+      c.onInput('Bob');
+      late.next({ entities: rows });
+      expect(c.results()).toEqual([]);
+      expect(dropdown()?.querySelector('.dropdown-empty'), 'Bob was not searched yet').toBeFalsy();
+    }
+  });
+
+  it('Enter never takes a row that was listed for other words', () => {
+    const { c, api, type } = typing('name');
+    const picked: string[] = [];
+    c.selected.subscribe(e => picked.push(e.name));
+    api.searchEntitiesByName.mockReturnValue(of({ entities: [ada] }));
+    type('Ad');
+    c.onInput('Bob');
+    c.selectActive();
+    expect(picked).toEqual([]);
+  });
+
+  it('an answer from the space that was left is dropped', () => {
+    const { c, api, type } = typing('name');
+    const late = new Subject<{ entities: typeof ada[] }>();
+    api.searchEntitiesByName.mockReturnValue(late);
+    type('Ad');
+    c.spaceId = 'other';
+    c.ngOnChanges({ spaceId: new SimpleChange('work', 'other', false) });
+    expect(c.loading(), 'nothing is asked in the new space yet').toBe(false);
+    c.onInput('B');
+    late.next({ entities: [ada] });
+    expect(c.results()).toEqual([]);
+  });
+
+  it('a mode switch takes back what the other mode said', () => {
+    const { c, type, dropdown } = typing('semantic');
+    type('Zz');
+    expect(dropdown()?.querySelector('.dropdown-empty')).toBeTruthy();
+    c.setMode('name');
+    expect(dropdown()?.querySelector('.dropdown-empty'), 'the names were not searched yet').toBeFalsy();
   });
 
   it('an answer that arrives after the box was emptied lists nothing', () => {

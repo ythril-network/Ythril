@@ -74,6 +74,13 @@ describe('BrainApi.searchEntitiesByName finds an entity by a part of its name (Q
     expect(found('zed', [...crowd, 'Zed'])[0]).toBe('Zed');
   });
 
+  it('a name typed whole comes first, however many longer names start with it', () => {
+    // The server sorts capitals before small letters, so every "Ada …" stands before "ada".
+    const crowd = Array.from({ length: 60 }, (_, i) => `Ada ${String(i).padStart(2, '0')}`);
+    expect(found('ada', [...crowd, 'ada'])[0]).toBe('ada');
+    expect(found('ADA', [...crowd, 'ada'])[0]).toBe('ada');
+  });
+
   it('signs that mean something in a pattern are read as the letters they are', () => {
     const names = ['C++ (draft)', 'Cxx draft', 'a.b', 'aXb', '(a+)+'];
     expect(found('C++ (', names)).toEqual(['C++ (draft)']);
