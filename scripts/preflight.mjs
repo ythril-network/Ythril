@@ -38,13 +38,18 @@
  * The tests the run ran are recorded the same way (Q-948): one `Test-Run` of kind `preflight` per suite whose results this run's own stages wrote
  * (the node suite `preflight`, the client), spooled beside the stage times and sent by the same drain.
  * `node scripts/test-times.mjs --preflight-trend` prints the stage times of the last runs. No caller asks for the old run-everything
- * behaviour (package.json, the in-container runner and `~/.claude/hooks/preflight-mark.js` all run it bare), so there is no flag for it.
+ * behaviour of the full run (package.json, the in-container runner and `~/.claude/hooks/preflight-mark.js` all run it bare), so the full run has no flag for it.
+ *
+ * A STATIC run has one, `--keep-going` (Q-1126), for the rounds of a build slice: a run that ended at its first red stage showed one more red
+ * gate a round, and the slice paid a round for each. With it every static stage runs, and the verdict lists every red stage with the first
+ * failure line it printed (`_shared/stage-output.mjs`).
  *
  * Usage:  npm run preflight
  *         npm run preflight:static   (`--static`: every gate that runs no suite of its own - the source and built
  *         gates, the pure half of the offline tests, parse, unrun-tests, surface, docs, todo, changelog and the client
  *         type-check. Both modes run the pure test files only; `--static` also skips the client unit tests, the
  *         production build and its budgets, and it is NEVER a push pass: its verdict says so, Q-584.)
+ *         npm run preflight:static -- --keep-going   (every static stage, also after a red one; no push pass either)
  */
 import { execSync, execFileSync, execFile } from 'node:child_process';
 import { readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -63,7 +68,8 @@ import { workersPerUnit } from '../testing/_shared/offline-test-width.mjs';
 import { timingResultsDir } from '../testing/_shared/timing-reporter.mjs';
 import { stampRunnerOutcome } from './mask-client-report.mjs';
 import { CLIENT_RESULTS, clientCommandWritingTo } from './_shared/client-results.mjs';
-import { DATABASE_STAGE, PREFLIGHT_STAGES, SOURCE_GATES, SOURCE_GATE_FILES, BUILT_GATES, createStageRunner, planStages, runStages } from './_shared/preflight-stages.mjs';
+import { DATABASE_STAGE, PREFLIGHT_STAGES, SOURCE_GATES, SOURCE_GATE_FILES, BUILT_GATES, createStageRunner, planStages, runStages, stagesOnFailedBuild } from './_shared/preflight-stages.mjs';
+import { createStageOutput, firstFailureLine } from './_shared/stage-output.mjs';
 import { readStageCosts, readFileTimes, readSnapshot, FILE_TIMES_ALL_FILE } from './_shared/stage-costs.mjs';
 import { slowFirstUnits } from './_shared/slow-first-units.mjs';
 import { buildPreflightRunPayload, preflightRunIdentity, recordPreflightRun } from './_shared/preflight-run-record.mjs';
@@ -71,13 +77,19 @@ import { changelogBase } from './_shared/changelog-base.mjs';
 import { reachedTestFiles, onlyReached, pureSelection, boundDatabaseFiles, NEAR_STEPS } from '../testing/_shared/reached-test-files.mjs';
 
 /**
- * `--static`, and nothing else: an unknown argument is refused rather than ignored, because `--statc` falling through
+ * `--static`, `--keep-going` beside it, and nothing else: an unknown argument is refused rather than ignored, because `--statc` falling through
  * to the full run gives three minutes to someone who asked for one, and a full verdict to someone who asked for a subset.
+ * `--keep-going` is for a static run only: a full run that went on past a red gate would spend its suites' half hour on a tree already known red.
  */
 const STATIC = process.argv.includes('--static');
-const unknownArgs = process.argv.slice(2).filter(a => a !== '--static');
+const KEEP_GOING = process.argv.includes('--keep-going');
+const unknownArgs = process.argv.slice(2).filter(a => a !== '--static' && a !== '--keep-going');
 if (unknownArgs.length) {
-  console.error(`preflight: unknown argument(s) ${unknownArgs.join(' ')}; the only one is --static`);
+  console.error(`preflight: unknown argument(s) ${unknownArgs.join(' ')}; it takes --static, and --keep-going beside it`);
+  process.exit(2);
+}
+if (KEEP_GOING && !STATIC) {
+  console.error('preflight: --keep-going needs --static: npm run preflight:static -- --keep-going');
   process.exit(2);
 }
 
@@ -105,9 +117,12 @@ const UNIT_WIDTH = 4;
 /** Where the client's Vitest JSON report is written; the path ci.yml's client step and the recorder read. */
 const CLIENT_REPORT = join(RESULTS_DIR, CLIENT_RESULTS);
 
+/** What the stage that runs now prints: held when the run keeps going, so the verdict can quote each red stage's first failure line. */
+const output = createStageOutput({ hold: KEEP_GOING });
+
 // Every child gets `testChildEnv`'s environment, not this process's: the recorder's token and the runner's wire stay out of
 // anything a test (or a dependency a test imports) can read. A caller that needs more passes `env` itself.
-const run = (cmd, opts = {}) => execSync(cmd, { stdio: 'inherit', env: testChildEnv(), ...opts });
+const run = (cmd, opts = {}) => execSync(cmd, { stdio: output.stdio(), env: testChildEnv(), ...opts });
 
 const failures = [];
 const STARTED_AT = new Date().toISOString();
@@ -149,10 +164,16 @@ function recordRun() {
   } catch (err) { return `preflight: stage times not recorded: ${String(err?.message ?? err).split('\n')[0]}`; }
 }
 
-/** The one way out of a run: the record first, then the exit with the verdict's code. */
+/** Thrown past the stages that did not start when a red stage ends the run: `finish` has the exit in hand by then. */
+const RUN_ENDED = new Error('the run ended at a red stage');
+
+/**
+ * The one way out of a run: the record first, then the exit with the verdict's code, once everything printed is written. An exit at once drops
+ * what a reader slower than the output has not taken yet (a pipe holds 64 KB), and what is printed last is the verdict.
+ */
 function finish(code) {
   console.log(`\n${recordRun()}`);
-  process.exit(code);
+  process.stdout.write('', () => process.exit(code));
 }
 
 /**
@@ -168,9 +189,14 @@ function conclude(notRun) {
       ? 'Preflight STATIC passed - not a push pass. The client unit tests, the production build and the bundle budgets did not run.'
       : 'Preflight PASSED. The database test files it did not reach and the Docker-dependent suites (integration, sync, red-team) run in CI.');
     finish(0);
+    return;
   }
-  console.log(`Preflight ${STATIC ? 'STATIC FAILED' : 'FAILED'} — ${failures.length} gate(s):\n`);
-  for (const f of failures) console.log(`  ${f.name}\n      ${f.why}`);
+  console.log(`Preflight ${STATIC ? 'STATIC FAILED' : 'FAILED'} — ${failures.length} gate(s)${KEEP_GOING ? '; every static stage ran; not a push pass' : ''}:\n`);
+  for (const f of failures) console.log(`  ${f.name}\n      ${f.why}${KEEP_GOING && f.line ? `\n      first failure line: ${f.line}` : ''}`);
+  const onFailedBuild = stagesOnFailedBuild(plan, stages.timings());
+  if (onFailedBuild.length > 0) {
+    console.log(`\nRan after a build they need had failed, so their result, red or green, can come from an older build: ${onFailedBuild.map(s => `${s.name} (${s.builds.join(', ')})`).join(', ')}`);
+  }
   if (notRun.length > 0) console.log(`\nNot run (the first failing stage ended the run): ${notRun.join(', ')}`);
   console.log('\nEach of these catches something that produces no error on its own. Fix before pushing.');
   finish(1);
@@ -191,20 +217,32 @@ function orderSource({ costs, why }) {
 
 const snapshot = readStageCosts(RESULTS_DIR);
 const plan = planStages(PREFLIGHT_STAGES, snapshot.costs, { static: STATIC });
-const stages = createStageRunner({ failures, isStatic: STATIC, stages: plan, onStop: ({ notRun }) => conclude(notRun) });
+const stages = createStageRunner({ failures, isStatic: STATIC, keepGoing: KEEP_GOING, stages: plan, onStop: ({ notRun }) => { conclude(notRun); throw RUN_ENDED; } });
 
-/** The stage bodies by name; `runStages` runs them in the plan's order. A stage registered twice is a copy that would silently replace its first. */
+/**
+ * The stage bodies by name; `runStages` runs them in the plan's order. A stage registered twice is a copy that would silently replace its first.
+ * Each body is followed by the end of its output: a failure it pushed gets the first failure line the stage printed, unless it brought its own.
+ */
 const bodies = new Map();
 function stage(name, body) {
   if (bodies.has(name)) throw new Error(`preflight: stage ${JSON.stringify(name)} is registered twice`);
-  bodies.set(name, body);
+  bodies.set(name, async (ctx) => {
+    const before = failures.length;
+    try { await body(ctx); } finally {
+      const printed = output.take();
+      if (failures.length > before) {
+        const line = firstFailureLine(printed);
+        for (const f of failures.slice(before)) f.line ??= line;
+      }
+    }
+  });
 }
 
 function gate(name, why, file) {
   stage(name, async () => {
     process.stdout.write(`\n── ${name} ──\n`);
     try {
-      execFileSync('node', boundedTestArgs(`testing/standalone/${file}.test.js`), { stdio: 'inherit', env: testChildEnv(), timeout: batchTimeoutMs(1) });
+      execFileSync('node', boundedTestArgs(`testing/standalone/${file}.test.js`), { stdio: output.stdio(), env: testChildEnv(), timeout: batchTimeoutMs(1) });
     } catch {
       failures.push({ name, why });
     }
@@ -255,7 +293,7 @@ stage('check-changelog', async () => {
     return;
   }
   // The base is an argument of the child, never part of a shell string: a ref name may hold `;` or `$(`.
-  try { execFileSync('node', ['./scripts/check-changelog.mjs', changelogAgainst], { stdio: 'inherit', env: testChildEnv() }); } catch {
+  try { execFileSync('node', ['./scripts/check-changelog.mjs', changelogAgainst], { stdio: output.stdio(), env: testChildEnv() }); } catch {
     failures.push({ name: 'check-changelog', why: 'a file that changes what ships, with no [Unreleased] line' });
   }
 });
@@ -302,6 +340,7 @@ stage('text-only standalone tests', async () => {
     width: UNIT_WIDTH,
     args: (batch, i) => [`--test-concurrency=${units[i].slow ? 1 : workersPerUnit(UNIT_WIDTH)}`, ...units[i].args, ...units[i].flags.args],
     envOf: (batch, i) => units[i].flags.env,
+    write: output.write,
     labelOf: (batch, i) => `text-${i + 1}`,
     header: ({ label, code, index, total, files: batch, startedAt, endedAt }) =>
       `  batch ${index + 1}/${total} (${label}) — ${batch.length} text-only file(s), ${((endedAt - startedAt) / 1000).toFixed(0)}s, exit ${code}\n`,
@@ -396,7 +435,7 @@ stage('test files parse', async () => {
 
   if (unparseable.length > 0) {
     console.log(`  ${unparseable.length} file(s) do not parse:\n    ${unparseable.join('\n    ')}`);
-    failures.push({ name: 'test files parse', why: 'a Docker-only test that does not even load — CI reports it as a module error, not as a failing test' });
+    failures.push({ name: 'test files parse', why: 'a Docker-only test that does not even load — CI reports it as a module error, not as a failing test', line: unparseable[0].replace(/\s*\n\s*/, ': ') });
   } else {
     console.log(`  ${testFiles.length} test files parse.`);
   }
@@ -608,6 +647,7 @@ stage('test:standalone (offline subset)', async () => {
     width: UNIT_WIDTH,
     args: (files, i) => [`--test-concurrency=${units[i].slow ? 1 : workersPerUnit(UNIT_WIDTH)}`, ...units[i].args, ...units[i].flags.args],
     envOf: (files, i) => units[i].flags.env,
+    write: output.write,
     labelOf: (files, i) => `pure-${i + 1}`,
     header: ({ label, code, index, total, files, startedAt, endedAt }) =>
       `  batch ${index + 1}/${total} (${label}) — ${files.length} pure file(s), ${((endedAt - startedAt) / 1000).toFixed(0)}s, exit ${code}\n`,
@@ -692,6 +732,10 @@ stage('test:standalone (reached database files)', async () => {
   }
 });
 
-await runStages(plan, bodies, stages);
-stages.end();
-conclude([]);
+try {
+  await runStages(plan, bodies, stages);
+  stages.end();
+  conclude([]);
+} catch (err) {
+  if (err !== RUN_ENDED) throw err;
+}

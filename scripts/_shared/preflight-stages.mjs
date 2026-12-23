@@ -33,6 +33,9 @@
  * - **A failure ends the run at the next stage boundary.** The stage that failed finishes (a batch failing must not hide a
  *   second failure in a later batch of the same stage), and the next `begin` reports it and stops, naming every stage that
  *   did not run. `onStop` is injected so a test can watch the stop without a process dying.
+ * - **A run told to keep going does not stop (Q-1126).** `npm run preflight:static -- --keep-going` runs every static stage, so a build slice
+ *   sees all its red gates in one round. Each stage still has the outcome it caused itself, and {@link stagesOnFailedBuild} names the ones
+ *   whose result can come from an older build.
  *
  * Built-ins only.
  */
@@ -252,11 +255,12 @@ export function planStages(stages, costs, { static: isStatic }) {
  * @param {Array<{name: string, why: string}>} o.failures the script's own failure list; a stage failing pushes to it
  * @param {boolean} o.isStatic a `--static` run: stages marked `static: false` are not expected
  * @param {(stop: {notRun: string[]}) => never} o.onStop called, once, at the first `begin` that finds a failure; it must not return
+ * @param {boolean} [o.keepGoing] never stop at a failure: every stage of the plan runs and `onStop` is not called
  * @param {ReadonlyArray<{name: string, kind: string, needs?: readonly string[], static?: boolean}>} [o.stages] the plan, in run order
  * @param {() => number} [o.now] the clock, in milliseconds; injected so a test writes the gaps it expects
  * @returns {{ failures: Array<{name: string, why: string}>, begin: (name: string) => void, end: () => void, timings: () => StageTiming[] }}
  */
-export function createStageRunner({ failures, isStatic, onStop, stages = PREFLIGHT_STAGES, now = Date.now }) {
+export function createStageRunner({ failures, isStatic, onStop, keepGoing = false, stages = PREFLIGHT_STAGES, now = Date.now }) {
   const bad = stageOrderViolations(stages);
   if (bad.length) throw new Error(`the preflight's stage list is out of order:\n  ${bad.join('\n  ')}`);
   const plan = stages.filter(s => !(isStatic && s.static === false));
@@ -275,12 +279,12 @@ export function createStageRunner({ failures, isStatic, onStop, stages = PREFLIG
   return {
     /** The failure list the runner was made with: {@link runStages} pushes a body's exception to it. */
     failures,
-    /** Entered at the top of a stage: stops the run if an earlier stage failed, else checks this is the stage the plan says is next. */
+    /** Entered at the top of a stage: stops the run if an earlier stage failed (unless it keeps going), else checks this is the stage the plan says is next. */
     begin(name) {
       // The previous stage ends where this one begins; a failure it caused is known only now, so it is closed before the stop is decided.
       const at = now();
       closeOpen(at);
-      if (failures.length > 0) {
+      if (failures.length > 0 && !keepGoing) {
         onStop({ notRun: notRun(), stages: this.timings() });
         throw new Error('onStop returned: it must end the run');
       }
@@ -306,6 +310,24 @@ export function createStageRunner({ failures, isStatic, onStop, stages = PREFLIG
       return [...finished, ...plan.slice(next).map(s => ({ name: s.name, kind: s.kind, ms: 0, outcome: 'not-run' }))];
     },
   };
+}
+
+/**
+ * The stages that ran although a build they need had failed, each with those builds. What such a stage read can be the output of an older
+ * build, so neither its red nor its green says anything about this tree. Only a need on a `build` stage counts: a need on a source stage is
+ * about the order alone, since no source stage reads another's output.
+ *
+ * @param {ReadonlyArray<{name: string, kind: string, needs?: readonly string[]}>} plan
+ * @param {ReadonlyArray<StageTiming>} timings the runner's `timings()`
+ * @returns {Array<{ name: string, builds: string[] }>}
+ */
+export function stagesOnFailedBuild(plan, timings) {
+  const failedBuilds = new Set(timings.filter(t => t.kind === 'build' && t.outcome === 'failed').map(t => t.name));
+  const ran = new Set(timings.filter(t => t.outcome !== 'not-run').map(t => t.name));
+  return plan
+    .filter(s => ran.has(s.name))
+    .map(s => ({ name: s.name, builds: (s.needs ?? []).filter(n => failedBuilds.has(n)) }))
+    .filter(s => s.builds.length > 0);
 }
 
 /**
