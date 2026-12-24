@@ -16,6 +16,7 @@
  *  5. A retired id (a pre-6.0 grouping's) that is the old or the new id of a rename still standing, held or not, is not purged: `409`
  *     `retired_purge_rename_stands` at both doors, and the data the rename had moved there stays.
  *  6, 7. The new space of a rename that stands without a verdict is refused like a held one's: at both wipe doors, and by a vote's wipe.
+ *  8. So is the OLD space of a rename that failed part way, in whole or for some kinds of records: what had moved would come back (Q-1153).
  *
  * Red at the commit before the fix: every wipe of x and y answers 200 and the documents are gone.
  *
@@ -167,7 +168,28 @@ describe('a space a held rename names is not wiped', { skip }, () => {
     }
   }));
 
-  it('7. nor by a wipe no door asked for', () => withoutVerdict(async () => {
+  it('8. the OLD space of a rename that failed part way is wiped at no door, in whole or for some kinds of records (Q-1153)', async () => {
+    const standing = loader.getConfig().pendingSpaceOp;
+    const tokens = await import('../../server/dist/auth/tokens.js');
+    headers = { ...headers, Authorization: `Bearer ${(await tokens.createToken({ name: 'held-wipe-admin-3', admin: true })).plaintext}` };
+    await mongo.col('hw-x_facts').updateOne({ _id: 'hw-x-f' }, { $set: { spaceId: 'hw-x', fact: 'x' } }, { upsert: true });
+    // The new id is free, so the rename still ends by itself: what had moved to it would be there again after the wipe.
+    loader.mutateConfig(cfg => { cfg.pendingSpaceOp = { type: 'rename', spaceId: 'hw-x', newId: 'hw-free', startedAt: new Date().toISOString(), mayHaveMoved: true }; });
+    try {
+      for (const [door, request] of Object.entries(DOORS)) {
+        for (const types of [undefined, ['facts']]) {
+          const [url, body] = request('hw-x');
+          const r = await fetch(`${server.url}${url}`, { method: 'POST', headers, body: JSON.stringify({ ...body, ...(types ? { types } : {}) }) });
+          const text = await r.text();
+          assert.deepEqual(await factIds('hw-x'), ['hw-x-f'], `${door} emptied hw-x (${types ?? 'every kind'}) while its rename is not over`);
+          assert.equal(r.status, 409, `${door} answered ${r.status} (${types ?? 'every kind'}): ${text.slice(0, 300)}`);
+          assert.match(text, /Cannot wipe space 'hw-x': a rename of 'hw-x' to 'hw-free' is not over/);
+        }
+      }
+    } finally { loader.mutateConfig(cfg => { cfg.pendingSpaceOp = standing; }); }
+  });
+
+  it('7. nor by a wipe no door asked for',() => withoutVerdict(async () => {
     const runner = await import('../../server/dist/spaces/space-act-runner.js');
     const settled = await runner.runSpaceAct(runner.registerOwnSpaceAct({ kind: 'wipe', localId: 'hw-y' }));
     assert.deepEqual(await factIds('hw-y'), ['hw-y-f'], 'the wipe\'s own body emptied hw-y, where documents of hw-x may stand');
