@@ -92,7 +92,7 @@ const EXEMPT_COLLECTIONS = new Map([
 const EXEMPT_COLLECTIONS_FLOOR = 15;
 
 /** The per-space collection suffixes, read from the registry the server builds every space collection name from. */
-const { SPACE_COLLECTIONS } = await import('../../server/dist/db/space-collection.js');
+const { SPACE_COLLECTIONS, WORKING_COLLECTIONS } = await import('../../server/dist/db/space-collection.js');
 
 /** Files whose writers need no ask, and why. Each must still hold a writer (else the table is stale). */
 const EXEMPT = new Map([
@@ -248,6 +248,13 @@ describe('every function that writes a space asks the write gate before its firs
     assert.deepEqual(stale, [], 'a row names a collection SPACE_COLLECTIONS does not have');
     assert.ok(EXEMPT_COLLECTIONS.size >= EXEMPT_COLLECTIONS_FLOOR, `only ${EXEMPT_COLLECTIONS.size} exemption rows: one was dropped`);
     for (const [s, why] of EXEMPT_COLLECTIONS) assert.ok(why.length > 20, `the exemption of '${s}' gives no reason`);
+  });
+
+  it('every exempted collection but the triple index is one the repeat of a failed rename lays together, since its writers can make it again meanwhile', () => {
+    // A writer that asks nothing also writes while a failed rename closes the space: its collection comes into being again under the old id, and the store
+    // moves nothing onto one that stands (Q-1152). Nothing builds or follows the triple index of a closed space.
+    const written = [...EXEMPT_COLLECTIONS.keys()].filter(s => !s.startsWith('rdf_')).sort();
+    assert.deepEqual([...(WORKING_COLLECTIONS ?? [])].sort(), written, 'WORKING_COLLECTIONS (`db/space-collection.ts`) and the exemptions differ: a rename that failed could never end');
   });
 
   it('the writers of schema snapshots are found, so the rule is asked of them', () => {

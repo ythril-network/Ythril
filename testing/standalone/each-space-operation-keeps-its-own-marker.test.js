@@ -13,6 +13,7 @@
  * - a marker that is written, held, kept or cleared leaves every other operation's entry as it stands, wherever in the row it is;
  * - an operation has one entry, and its end removes every entry of it (a file written by hand can hold two);
  * - operations that can go on stand before held renames, since the resume stops at a held one;
+ * - the rename of a space is taken before its deletion, which waits for it;
  * - a failed rename that somebody else finished meanwhile gets no marker: its new space would be closed for nothing;
  * - over random orders of these writes, with copies as old as the start of the operation, the entries are the ones a plain list keeps.
  *
@@ -22,7 +23,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { clearSpaceOp, dropUnworkableSpaceOp, holdRename, keepMovedRename, markSpaceOp, standingSpaceOps } =
+const { clearSpaceOp, dropUnworkableSpaceOp, holdRename, keepMovedRename, markSpaceOp, nextSpaceOp, standingSpaceOps } =
   await import('../../server/dist/spaces/space-op-marker.js');
 
 const AT = '2026-01-01T00:00:00.000Z';
@@ -79,6 +80,16 @@ describe('each space operation keeps its own marker', () => {
     const held = configOf([rename('a', 'b'), removal('c')]);
     holdRename(held, rename('a', 'b'), false);
     assert.deepEqual(row(held), ['-c', 'a>b held'], 'the delete behind the rename now held is never resumed');
+  });
+
+  it('the resume takes the rename of a space before its deletion, any other operation in its order, and a held rename last', () => {
+    const next = (...ops) => { const op = nextSpaceOp(configOf(ops)); return op && nameOf(op); };
+    assert.equal(next(removal('a'), rename('c', 'd'), rename('a', 'b')), 'a>b', 'the deletion and the rename of one space wait for each other for ever');
+    assert.equal(next(removal('a'), rename('c', 'd')), '-a', 'a deletion waits for the rename of another space');
+    assert.equal(next(removal('a'), rename('a', 'b', { newIdTaken: true })), '-a');
+    assert.equal(next(rename('a', 'b', { newIdTaken: true }), removal('c')), '-c', 'an operation behind a held rename is never resumed');
+    assert.equal(next(rename('a', 'b', { newIdTaken: true })), 'a>b');
+    assert.equal(next(), undefined);
   });
 
   it('the end of an operation removes every entry of it, and no other', () => {
