@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import type { Edge, Entity } from '../../core/api.types';
@@ -27,11 +27,9 @@ import { RecordDrawerState, type DrawerRecord } from './record-drawer-state.serv
 import { RecordTypeDefinitionComponent } from './record-type-definition.component';
 import { SchemaTypeHistoryComponent } from '../settings/schema-type-history.component';
 import { typeNameOf } from '../../core/type-field';
+import { namedMessage } from '../../core/named-message';
 import { holdUnsavedEdits } from '../../core/unsaved-edits';
 import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES, RECORD_RELATIONS_STYLES } from './brain-form.styles';
-
-/** A fact's name is its whole text: the message about its failed save shows this much of it. */
-const TOAST_NAME_MAX_CHARS = 80;
 
 /**
  * The record detail drawer — edits one memory/entity/edge/chrono record, opened from every record tab.
@@ -68,7 +66,7 @@ const TOAST_NAME_MAX_CHARS = 80;
               </div>
               <div style="display:flex; gap:8px; flex-shrink:0; align-items:flex-start; padding-top:2px;">
                 @if (!isView()) {
-                  <button class="btn btn-sm btn-primary" [disabled]="state.drawerSaving()" (click)="state.save()">
+                  <button class="btn btn-sm btn-primary" [disabled]="state.drawerSaving()" (click)="save()">
                     @if (state.drawerSaving()) { <span class="spinner" style="width:11px;height:11px;border-width:2px;"></span> } {{ 'common.save' | transloco }}
                   </button>
                 }
@@ -76,6 +74,8 @@ const TOAST_NAME_MAX_CHARS = 80;
               </div>
             </div>
             <app-refusal-alert [view]="refusal()" idPrefix="drw-refusal" />
+            <!-- Tracked by the object, so the same sentence again is a new alert and is read aloud again. -->
+            @for (h of held(); track h) { <div class="alert alert-error" role="alert">{{ h.key | transloco: { field: h.field } }}</div> }
             <app-write-warnings [warnings]="state.drawerWarnings()" [truncated]="state.drawerWarningsTruncated()" (dismissed)="state.dismissWarnings()" />
 
             <!-- A record opened through a personal view is read, not edited: the fieldset disables every field under it, and there is no Save. -->
@@ -184,7 +184,7 @@ const TOAST_NAME_MAX_CHARS = 80;
                 </div>
                 <div class="drawer-field">
                   <div class="drawer-label">{{ 'common.form.weight' | transloco }}</div>
-                  <input type="number" [(ngModel)]="state.drawerEditEdge.weight" name="drwEdgeWeight" step="0.1" />
+                  <input type="number" [(ngModel)]="state.drawerEditEdge.weight" name="drwEdgeWeight" step="0.1" [attr.aria-label]="'common.form.weight' | transloco" />
                 </div>
                 <div class="drawer-field">
                   <div class="drawer-label">{{ 'common.form.description' | transloco }}</div>
@@ -220,15 +220,15 @@ const TOAST_NAME_MAX_CHARS = 80;
                 </div>
                 <div class="drawer-field">
                   <div class="drawer-label">{{ 'common.form.startsAt' | transloco }} <span style="color:var(--error)">*</span></div>
-                  <input type="datetime-local" [(ngModel)]="state.drawerEditChrono.startsAt" name="drwChronoStarts" />
+                  <input type="datetime-local" [(ngModel)]="state.drawerEditChrono.startsAt" name="drwChronoStarts" [attr.aria-label]="'common.form.startsAt' | transloco" />
                 </div>
                 <div class="drawer-field">
                   <div class="drawer-label">{{ 'common.form.endsAt' | transloco }}</div>
-                  <input type="datetime-local" [(ngModel)]="state.drawerEditChrono.endsAt" name="drwChronoEnds" />
+                  <input type="datetime-local" [(ngModel)]="state.drawerEditChrono.endsAt" name="drwChronoEnds" [attr.aria-label]="'common.form.endsAt' | transloco" />
                 </div>
                 <div class="drawer-field">
                   <div class="drawer-label">{{ 'common.confidence' | transloco }} <span class="drawer-muted">(0-1)</span></div>
-                  <input type="number" [(ngModel)]="state.drawerEditChrono.confidence" name="drwChronoConf" min="0" max="1" step="0.01" />
+                  <input type="number" [(ngModel)]="state.drawerEditChrono.confidence" name="drwChronoConf" min="0" max="1" step="0.01" [attr.aria-label]="'common.confidence' | transloco" />
                 </div>
                 <div class="drawer-field">
                   <div class="drawer-label">{{ 'common.form.description' | transloco }}</div>
@@ -438,6 +438,30 @@ export class RecordDrawerComponent {
     void this.draft.closeIfConfirmed(() => this.state.close());
   }
 
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  /** The field that held the last save back, with the sentence that says why; empty otherwise. */
+  protected readonly held = signal<readonly { key: string; field: string }[]>([]);
+
+  /**
+   * Save, unless a number or a date is half typed. The browser gives such a field an empty value, the same as a field the person emptied, and
+   * an emptied field is removed from the record. An empty start holds the save back too: a chrono entry cannot be without one.
+   */
+  protected save(): void {
+    const inputs = Array.from(this.host.nativeElement.querySelectorAll<HTMLInputElement>('.drawer input'));
+    const halfTyped = inputs.find(input => input.validity.badInput);
+    const noStart = this.state.drawerRecord()?.kind === 'chrono' && !this.state.drawerEditChrono.startsAt;
+    const input = halfTyped ?? (noStart ? inputs.find(i => i.name === 'drwChronoStarts') : undefined);
+    if (!input) {
+      this.held.set([]);
+      this.state.save();
+      return;
+    }
+    // A property is called by its key, which stands in its row; every other field has its label as its name.
+    const field = input.closest('.prop-row')?.querySelector<HTMLInputElement>('.prop-key')?.value ?? input.getAttribute('aria-label') ?? '';
+    this.held.set([{ key: halfTyped ? 'brain.drawer.fieldHalfTyped' : 'brain.drawer.fieldNeeded', field }]);
+    input.focus();
+  }
+
   /** The definition Compare opened the type's history on; null while the history is closed. */
   protected readonly compareRep = signal<string | null>(null);
 
@@ -475,8 +499,7 @@ export class RecordDrawerComponent {
     // the drawer (it ends with the state, which the page provides), and a drawer that goes away closes its record.
     this.destroyRef.onDestroy(() => this.state.close());
     this.state.failedElsewhere.subscribe(({ record, error }) => {
-      const name = this.selfName(record);
-      this.toast.error(`${name.length > TOAST_NAME_MAX_CHARS ? `${name.slice(0, TOAST_NAME_MAX_CHARS)}…` : name}: ${refusalText(this.transloco, error, 'refusal.failed.save')}`);
+      this.toast.error(namedMessage(this.selfName(record), refusalText(this.transloco, error, 'refusal.failed.save')));
     });
     // A record opened (or another one opened from a row) reads its relations afresh; an edge has none of its own.
     effect(() => {
@@ -486,6 +509,7 @@ export class RecordDrawerComponent {
         // A read for the record that was open must not answer into the one open now (or into a closed drawer).
         this.opening.cancel();
         this.notes.set(new Map());
+        this.held.set([]);
         for (const g of this.groups) {
           if (dr && dr.kind !== 'edge') g.load(spaceId, dr.record._id, dr.kind); else g.clear();
         }

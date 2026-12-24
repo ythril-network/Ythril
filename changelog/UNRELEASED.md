@@ -287,6 +287,8 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Record drawer:** taking the last linked fact off a chrono entry is stored, and a saved edge still shows the names of its two ends.
 - **Record drawer:** a record opened again while its own save is still under way shows what was saved once that save is answered, and keeps what was typed since; it kept showing the old text.
 - **Record drawer:** a second save no longer removes a property that a tool, another tab or a synced instance stored while the record was open. This lost the property with no message since 6.0.0; the upgrade does not bring it back.
+- **Record drawer:** a field you empty is removed: an edge's type and weight, a chrono entry's end and confidence. The save said that it worked, and the old value stayed.
+- **Record drawer:** a number or date that is only half typed holds the save back, and so does an empty start of a chrono entry; a message names the field.
 - **Record drawer:** a property marked "not declared" keeps its value when it is renamed to a property the type declares. That property's start value, such as 0 or "false", was saved in its place; the upgrade does not restore the value.
 - **Record drawer:** a text typed in one record is no longer taken for typed in the next record that is opened, where it could be stored as a number.
 - **Record drawer:** a value typed by hand is stored as the number, date or yes/no that the record's type declares, also when that type is chosen last. It was sent as text, which a strict space refused.

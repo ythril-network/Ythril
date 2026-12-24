@@ -22,7 +22,8 @@ import type { RetypeConfirmService } from '../../core/retype-confirm.service';
  *   so it is an ordinary refusal and is passed on untouched, as is a refusal that lists only pre-existing rows;
  * - yes: the update is sent AGAIN with `deleteFields: ['properties.<key>', ...]` and a `properties` map without those keys; the
  *   server caps one write at {@link MAX_DELETE_FIELDS} deleted fields, so a larger set comes back as a second refusal and a second
- *   confirmation, and the newest keys come first in each resend;
+ *   confirmation. The removals the person asked for stay in every resend, and the newest keys come first in the room that is left;
+ *   when there is none, the refusal is passed on instead of a question whose yes could not be carried out;
  * - no: the observable fails with {@link RetypeCancelled}, which the caller answers by putting its type control back.
  *
  * A write that does not change the type is never offered the removal: its undeclared keys are the record's own, an ordinary refusal
@@ -50,15 +51,17 @@ export class RetypeCancelled {
 
 export const isRetypeCancelled = (e: unknown): e is RetypeCancelled => e instanceof RetypeCancelled;
 
-/** The body of the resend: `keys` removed from `properties` and added to `deleteFields` (the newest first, capped), earlier ones kept while they fit. */
-function resendBody<B extends RetypeBody>(body: B, keys: string[]): B {
+/**
+ * The body of the resend: `asked` (what the save itself removes) and `keys`, taken out of `properties` and removed by their paths, with the keys
+ * confirmed before while they fit. Whole paths are compared: a property may have the name of a field that is removed beside it.
+ */
+function resendBody<B extends RetypeBody>(body: B, keys: string[], asked: readonly string[]): B {
   // Only the keys that fit in this write are removed from it: one that does not fit stays in `properties`, so the server refuses
   // it again and the person is asked about it, instead of the key being dropped from the write and left stored.
-  const removed = new Set(keys.slice(0, MAX_DELETE_FIELDS));
+  const removed = new Set(keys.slice(0, MAX_DELETE_FIELDS - asked.length));
   const properties = Object.fromEntries(Object.entries(body.properties ?? {}).filter(([k]) => !removed.has(k)));
-  const earlier = (body.deleteFields ?? []).filter(f => !removed.has(f.replace(/^properties\./, '')));
-  const deleteFields = [...[...removed].map(k => `properties.${k}`), ...earlier].slice(0, MAX_DELETE_FIELDS);
-  return { ...body, properties, deleteFields };
+  const paths = [...asked, ...[...removed].map(k => `properties.${k}`), ...(body.deleteFields ?? [])];
+  return { ...body, properties, deleteFields: [...new Set(paths)].slice(0, MAX_DELETE_FIELDS) };
 }
 
 /**
@@ -68,8 +71,8 @@ function resendBody<B extends RetypeBody>(body: B, keys: string[]): B {
  * (b23 verify D6), and neither did emptying a stored value, which the writers strip as an empty optional property. A stored key absent
  * from the body's own `properties` is a removal and travels as `deleteFields`, the same path the retype resend uses. What was kept is
  * read from the body that is sent, never from a second map the caller holds, so no site can judge a removal by a map it does not send.
- * A required argument, so no editor can save without saying what it started from; a body that states no `properties` at all (the JSON
- * popup, an update that leaves them alone) says `stored: []`.
+ * A required argument, so no editor can save without saying what it started from; one whose body already names its removals (the JSON popup,
+ * through `core/removed-fields.ts`) says `stored: []`.
  */
 export interface PropertyEdit {
   stored: Iterable<string>;
@@ -92,6 +95,7 @@ export function saveWithRetype<R, B extends RetypeBody>(
   edit: PropertyEdit,
 ): Observable<R> {
   body = withRemovedProperties(body, edit);
+  const asked = body.deleteFields ?? [];
   return new Observable<R>(subscriber => {
     let inner: Unsubscribable | undefined;
     let closed = false;
@@ -101,13 +105,13 @@ export function saveWithRetype<R, B extends RetypeBody>(
         next: value => { if (!closed) { subscriber.next(value); subscriber.complete(); } },
         error: err => {
           if (closed) return;
-          const keys = typeChanged ? retypeKeys(err) : null;
+          const keys = typeChanged && asked.length < MAX_DELETE_FIELDS ? retypeKeys(err) : null;
           if (!keys) { subscriber.error(err); return; }
           confirm.confirm(keys).then(
             yes => {
               if (closed) return;
               if (!yes) { subscriber.error(new RetypeCancelled(err)); return; }
-              attempt(resendBody(b, keys.map(k => k.key)));
+              attempt(resendBody(b, keys.map(k => k.key), asked));
             },
             failure => { if (!closed) subscriber.error(failure); },
           );
