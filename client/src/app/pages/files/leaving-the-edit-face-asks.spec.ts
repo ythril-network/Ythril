@@ -43,7 +43,7 @@ async function editing() {
     getFileDownloadUrl: () => '/x',
     getFileMeta: (_s: string, path: string) =>
       of({ path, description: `about ${path}`, tags: [], linkEntities: [], linkFacts: [], linkChronos: [], chunkCount: 1 }),
-    getFileExtract: (_s: string, path: string) => of({ path, chunks: [], total: 0 }),
+    getFileExtract: (_s: string, path: string) => of({ path, chunks: [], chunkTotal: 0, limit: 50, skip: 0, images: [] }),
     updateFileMeta: (_s: string, path: string, { description }: { description: string }): Observable<object> => {
       const answer = new Subject<object>();
       saves.push({ path, description, answer });
@@ -73,7 +73,14 @@ async function editing() {
   fixture.componentRef.setInput('embeddedSpaceId', 'work');
   const page = fixture.componentInstance as any;
   const el = fixture.nativeElement as HTMLElement;
-  const settle = async (): Promise<void> => { fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges(); };
+  // The dialog's answer reaches the page over several promises, which `whenStable` does not wait for: a turn of the event loop does.
+  const settle = async (): Promise<void> => {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    await new Promise<void>(r => setTimeout(r, 0));
+    fixture.detectChanges();
+    await fixture.whenStable();
+  };
   const press = async (button: HTMLElement | undefined | null, what: string): Promise<void> => {
     if (!button) throw new Error(`no ${what} to press`);
     button.click();
@@ -97,7 +104,7 @@ async function editing() {
     type: async (text: string) => { const b = box()!; b.value = text; b.dispatchEvent(new Event('input')); await settle(); },
     save: () => press(el.querySelector<HTMLElement>('.detail-meta-actions [type="submit"]'), 'Save'),
     /** What the pane shows: its file, its face, and the text in the form while that is shown. */
-    shown: () => ({ file: page.preview.file()?.name, face: page.preview.file() && page.detailMode(), text: box()?.value }),
+    shown: () => ({ file: page.preview.file()?.name, face: page.preview.file() ? page.detailMode() : undefined, text: box()?.value }),
     questions: () => document.querySelectorAll('app-confirm-dialog').length,
     answer: (yes: boolean) => press(document.querySelector<HTMLElement>(`app-confirm-dialog ${yes ? '.btn-danger' : '.btn-secondary'}`), 'answer'),
   };
