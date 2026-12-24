@@ -38,6 +38,12 @@ import { isStoreSide, refusalText } from '../brain/store-failure.js';
 export class RenameLedger {
   private readonly done: Array<{ label: string; back: () => Promise<void> }> = [];
   private readonly earlier: string[] = [];
+  /**
+   * The collections a first attempt found under the new name already, each with one of the space's own under the old name. It cannot tell a deleted
+   * space's leftovers from the data of this space that a rename moved whose marker an admin removed since, so it leaves them, and the answer names them
+   * and never calls the space whole.
+   */
+  readonly stoodBefore: string[] = [];
 
   /**
    * A step is about to move something. `label` is what an operator reads of it; `back` moves back exactly what the step moved, and throws when
