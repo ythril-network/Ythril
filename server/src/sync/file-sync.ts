@@ -383,7 +383,7 @@ export async function syncFiles(
          * decision that was wrong the first time.
          */
         const dl = await peerSafeFetch(
-          `${member.url}/api/files/${encodeURIComponent(fileSpaceId)}?path=${encodeURIComponent(remote.path)}`,
+          `${member.url}/api/files/${encodeURIComponent(fileSpaceId)}?path=${encodeURIComponent(remote.path)}&networkId=${encodeURIComponent(networkId)}`,
           // The transfer budget, and the turn's signal beside it: whichever ends first ends the body.
           { ...transferInit(opts()), signal: turnSignal(AbortSignal.timeout(PEER_TRANSFER_TIMEOUT_MS), turn) },
           { timeoutMs: PEER_TRANSFER_TIMEOUT_MS, streamBody: true },

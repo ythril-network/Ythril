@@ -321,7 +321,8 @@ export function refuseSyncRung(
 /**
  * What this instance answers the PEER `peerId` for a network space it does not exchange, or null when the space is not declined:
  *
- * - it LEFT the space (`dismissedSpaces`): asked in the network the request names, or in every network that lists the peer; no reason;
+ * - it LEFT the space (`dismissedSpaces`) in the network the request names; no reason. A request that names none (an older sender's file download)
+ *   is declined only when no network shared with the peer carries the space: leaving it in one network ends nothing in another;
  * - the network does not carry the space here, or lists it with no configured space behind it: `not-carried`;
  * - the space was announced and waits for this instance's operator (`pendingSpaces`): `waiting`.
  *
@@ -331,7 +332,8 @@ export function refuseSyncRung(
 function declineAnswer(spaceId: string, networkId: string | undefined, peerId: string): { error: string; code: string; reason?: string } | null {
   const cfg = getConfig();
   const shared = cfg.networks.filter(n => (!networkId || n.id === networkId) && n.members.some(m => m.instanceId === peerId));
-  if (shared.some(n => !n.spaces.includes(spaceId) && (n.dismissedSpaces ?? []).includes(spaceId))) return SPACE_DECLINED_ANSWER;
+  const carried = shared.some(n => n.spaces.includes(spaceId));
+  if (!carried && shared.some(n => (n.dismissedSpaces ?? []).includes(spaceId))) return SPACE_DECLINED_ANSWER;
   const named = networkId ? shared[0] : undefined;
   if (!named) return null;
   if (named.spaces.includes(spaceId)) return isConfiguredSpace(spaceId) ? null : SPACE_NOT_CARRIED_ANSWERS['not-carried'];
