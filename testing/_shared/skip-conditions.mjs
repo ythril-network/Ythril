@@ -20,6 +20,8 @@ const HOST_READ = /\b(?:getuid|geteuid|getgid|getegid|userInfo)\b|\b(?:process|o
 
 /** @returns {{ line: number, reads: string }[]} one row per refused skip of `text`, the source of `file` */
 export function hostBoundSkips(text, file) {
+  // The names are followed inside the file only, so a file that mentions none of these reads cannot hold a refused skip and is not parsed.
+  if (!HOST_READ.test(text)) return [];
   const sf = parseSource(file, text);
   const declared = new Map();
   walkEveryNode(sf, n => {
