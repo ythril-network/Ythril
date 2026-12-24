@@ -9,8 +9,9 @@
  *
  *  1. A write answers while the database still holds the update up, and so does one that queued behind the hung run.
  *  2. A write that is counted as open around that wait is not counted any longer, so a wipe of the space gets past its drain.
- *  3. The deadline is the run's, never what is left of the scope it was started in.
- *  4. The lease is given back after a run that was cut off, and a release that fails does not hide why the run ended.
+ *  3. The deadline is the run's, never what is left of the scope it was started in; a write in a scope answers while the scope still has time.
+ *  4. The lease is given back after a run that was cut off, also when the take was never answered, and a release that fails does not hide why
+ *     the run ended.
  *  5. Nothing is lost: what a run committed stays, the next run goes on from there, and a query reads the records meanwhile.
  *
  * ## How the update is held up
@@ -30,7 +31,7 @@
  */
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { setTimeout as delay } from 'node:timers/promises';
+import { elapse } from '../_shared/sleep.mjs';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { build } from './_push-door.mjs';
 import { openSparqlDoors, rdfMeta } from './_sparql-doors.mjs';
@@ -39,6 +40,7 @@ import { assertIndexedAsStored, indexState } from './_triple-index.mjs';
 import { eventually, holdDocumentLock, settleWithin, withWriteBound } from './_write-faults.mjs';
 import { clearActEntries, resetRunnerForTest } from './_space-act-harness.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
+import { parkDriverCall } from './_parked-driver-call.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -209,7 +211,7 @@ describe('an index update the database does not answer ends in its own bound', {
       await withWriteBound({ writeTimeoutMs: 15_000, holdDeadlineMs: 15_000 }, async () => {
         const run = settleWithin(withinWriteBoundOf(SCOPE_MS, () => follow.followTripleIndexNow(S)), WAIT_MS);
         // Well past the scope's end and far below the run's own: the lock goes, and only a run that outlived the scope is still there to go on.
-        await delay(4 * SCOPE_MS);
+        await elapse(4 * SCOPE_MS, 'simulated latency: the database holds the run up until well after the scope it was started in');
         await lock.release();
         assertEnded(await run, 'the run');
         assert.equal((await lease(S)).until, 0, 'the run did not give its lease back: the release was sent in the scope that was over');
@@ -225,6 +227,43 @@ describe('an index update the database does not answer ends in its own bound', {
       assert.ok(run.settled && !run.ok, `the run ${run.settled ? 'ended as if nothing had held it up' : 'was still waiting'}`);
       assert.equal((await lease(S)).until, 0, 'the run was cut off and still holds the lease');
     });
+  });
+
+  it('a write inside a scope answers while the scope still has time, and the update goes on without it', async () => {
+    const RUN_MS = 10_000;
+    const SCOPE_MS = 3_000;
+    const { boundTimeLeft, withinWriteBoundOf } = await import('../../server/dist/db/write-bound.js');
+    const lock = await lockRow(S, 'lease');
+    try {
+      await withWriteBound({ writeTimeoutMs: RUN_MS, holdDeadlineMs: RUN_MS }, async () => {
+        const first = settleWithin(land(S, entityDoc(S, 'o-first', 'First', 'thing')), WAIT_MS);
+        assert.ok(await eventually(async () => await entities(S).countDocuments({ _id: 'o-first' }) === 1, WAIT_MS), 'fixture: the first write never landed');
+        // It queues behind the first one's run: unlimited, it would wait for that run and for one of its own.
+        let left;
+        const second = await settleWithin(withinWriteBoundOf(SCOPE_MS, async () => {
+          await land(S, entityDoc(S, 'o-second', 'Second', 'thing'));
+          left = boundTimeLeft();
+        }), WAIT_MS);
+        assertEnded(second, 'the write in the scope');
+        assert.ok(left > 0, `the write answered after ${second.elapsedMs} ms, its scope was over after ${SCOPE_MS}: the rest of a sync page has no time, or the page answers after its sender gave up`);
+        await lock.release();
+        assertEnded(await first, 'the first write');
+        const row = await entities(S).findOne({ _id: 'o-second' });
+        assert.ok(await eventually(async () => (await indexState(d, S)).appliedPos >= row.pos, WAIT_MS), 'the update nobody waits for did not go on');
+      });
+    } finally { await lock.release(); }
+    await assertIndexedAsStored(assert, d, S, 'entity', 'entities', 'o-second');
+  });
+
+  it('a lease that was taken without an answer is given back', async () => {
+    await landUnfollowed(S, entityDoc(S, 'u-taken', 'Taken', 'thing'));
+    // The database carries the take out, and its answer does not come.
+    const parked = parkDriverCall(d.door.mongo, S, 'rdf_state', 'updateOne', (filter, update) => filter._id === 'lease' && update.$set?.until > 0);
+    try {
+      const run = await withWriteBound(BOUND, () => settleWithin(follow.followTripleIndexNow(S), WAIT_MS));
+      assert.ok(run.settled && !run.ok, `fixture: the run ${run.settled ? 'got its answer' : 'was still waiting'}`);
+      assert.equal((await lease(S)).until, 0, 'the run ended and its lease stands: other processes and a rebuild wait until it runs out');
+    } finally { parked.release(); }
   });
 
   it('a lease that cannot be given back is said in the log, and the run still ends with its own failure', async () => {
