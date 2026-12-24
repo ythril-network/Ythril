@@ -7,6 +7,9 @@
  *
  * The rule: a value the person did not change is sent as it is stored. One they did change follows the declared type, as before; where no
  * schema says a type, it keeps the one it was stored with as long as the new text fits it.
+ *
+ * What the person changed is still theirs after they rename the key or give the record another type: the editor then has the same rows
+ * under new keys, or builds them anew, and must not take a typed value for a stored one.
  */
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
@@ -39,6 +42,18 @@ async function openOn(value: Props, schema?: Schema) {
   };
   return {
     sent: () => sent,
+    /** What a form does when the record gets another type, or another record is opened: a new object of values with the schema of that type. */
+    give: async (next: Props, nextSchema: Schema) => {
+      fixture.componentRef.setInput('schema', nextSchema);
+      fixture.componentRef.setInput('value', next);
+      await settle();
+    },
+    rename: async (key: string, to: string) => {
+      const input = row(key).querySelector<HTMLInputElement>('.prop-key')!;
+      input.value = to;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await settle();
+    },
     setSchema: async (next: Schema) => { fixture.componentRef.setInput('schema', next); await settle(); },
     edit: async (key: string, text: string) => {
       const control = row(key).querySelector<HTMLInputElement | HTMLSelectElement>('.prop-val')!;
@@ -96,6 +111,7 @@ describe.each(SCHEMAS)('the untouched values of a record with %s', (_which, sche
 describe('an edited value whose type no schema says', () => {
   it.each<[string | number | boolean, string, string | number | boolean]>([
     [5, '6', 6], [5, '0', 0], [5, '-0.25', -0.25], [5, '5', 5], [5, 'five', 'five'], [5, '5 kg', '5 kg'], [5, '0x10', '0x10'], [5, 'Infinity', 'Infinity'],
+    [5, '.5', 0.5], [5, '5.', 5], [5, '1e3', 1000], [5, '007', '007'], [5, '12345678901234567890', '12345678901234567890'],
     [true, 'false', false], [false, 'true', true], [true, 'yes', 'yes'], ['7', '8', '8'], ['x', 'true', 'true'],
   ])('%j changed to "%s" is sent as %j', async (stored, typed, sent) => {
     const schemas: (Schema | undefined)[] = [undefined, { note: {} }, { value: {}, note: {} }];
@@ -142,5 +158,57 @@ describe('a stored value that does not fit its declared type', () => {
     await e.setSchema(DECLARED);
     await e.edit('note', 'changed');
     expect(e.sent()).toStrictEqual({ weight: '5 kg', note: 'changed' });
+  });
+});
+
+describe('a key', () => {
+  it('that is stored with outer spaces is sent as it is stored when another property is edited', async () => {
+    const e = await openOn({ ' seats ': 5, note: 'n' });
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ ' seats ': 5, note: 'changed' });
+  });
+
+  it('that the person renames keeps the number they typed, and later edits are sent too', async () => {
+    const e = await openOn({ weight: 5, note: 'n' }, { weight: { type: 'number' }, note: {} });
+    await e.edit('weight', '6');
+    await e.rename('weight', 'weigh');
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ weigh: 6, note: 'changed' });
+  });
+});
+
+describe('a declared number that the person clears', () => {
+  it('is sent as an empty text, which a save takes for "no value", and never as null', async () => {
+    const e = await openOn({ weight: 5, note: 'n' }, { weight: { type: 'number' }, note: {} });
+    await e.edit('weight', '');
+    expect(e.sent()).toStrictEqual({ weight: '', note: 'n' });
+  });
+});
+
+describe('after the record is given another type', () => {
+  const SEATS: Schema = { seats: { type: 'number' }, note: {} };
+
+  it('a value the person typed by hand takes the type that is declared now', async () => {
+    const e = await openOn({ note: 'n' });
+    await e.add('seats', '5');
+    await e.give({ ...e.sent() }, SEATS);
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ note: 'changed', seats: 5 });
+  });
+
+  it('a value the person had changed to another kind of text still keeps the type it was stored with', async () => {
+    const e = await openOn({ seats: 5, note: 'n' });
+    await e.edit('seats', 'five');
+    await e.give({ ...e.sent() }, { note: {} });
+    await e.edit('seats', '6');
+    expect(e.sent()).toStrictEqual({ seats: 6, note: 'n' });
+  });
+
+  it('nothing typed in one record is taken over into another that is opened after it', async () => {
+    const e = await openOn({ seats: '4', note: 'n' });
+    await e.edit('seats', '5');
+    await e.give({ seats: '5', note: 'of another record' }, SEATS);
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ seats: '5', note: 'changed' });
   });
 });
