@@ -207,6 +207,9 @@ export async function reconcileLinks(
  * entities describing a connection whose subject no longer exists. Links pointing AT the deleted record are
  * a different question and belong to the readers' slice — a dangling `to` is what `strictLinkage` already
  * refuses to create, and removing them here would silently delete another record's data.
+ *
+ * **An edge is not a link in this**: it is no line in the other record's list and says nothing once either end is gone, so the edges
+ * written here go with a removed fact, chrono entry or file at whichever end it stood (`edges-of-removed-records.ts`).
  */
 export async function removeLinksFrom(spaceId: string, from: string, fromKind: RefKind): Promise<number> {
   return removeLinksFromMany(spaceId, [from], fromKind);

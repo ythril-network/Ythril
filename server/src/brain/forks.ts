@@ -192,8 +192,11 @@ export async function removeForksOf(
   return ids;
 }
 
-/** After the removal committed: the forks' embed jobs and the links they start, each failure said once and never thrown (the removal stands). */
-export async function settleRemovedForks(spaceId: string, kind: ForkKind, ids: readonly string[]): Promise<void> {
+/**
+ * After the removal committed: the forks' embed jobs, the links they start and the edges written here that name them (Q-1141), each failure said once and
+ * never thrown (the removal stands). A resolve that moved a fork's edges to its parent finds only one written to the fork since.
+ */
+export async function settleRemovedForks(spaceId: string, kind: ForkKind, ids: readonly string[], actor?: WebhookActor): Promise<void> {
   try { await retireEmbedJobs(spaceId, kind, ids); } catch (err) {
     log.warn(`forks: ${ids.length} removed ${kind} forks in '${peerText(spaceId)}' kept their embed jobs (the worker retires them): ${peerText(err)}`);
   }
@@ -203,6 +206,13 @@ export async function settleRemovedForks(spaceId: string, kind: ForkKind, ids: r
     await removeLinksFromMany(spaceId, ids, kind);
   } catch (err) {
     log.warn(`forks: the links of ${ids.length} removed ${kind} forks in '${peerText(spaceId)}' were not removed: ${peerText(err)}`);
+  }
+  try {
+    // No bound by time: a fork's id is made of its version and body, so no other record is ever stored under it.
+    const { removeEdgesNaming } = await import('./edges-of-removed-records.js');
+    await removeEdgesNaming(spaceId, kind, ids, { actor });
+  } catch (err) {
+    log.warn(`forks: the edges that name ${ids.length} removed ${kind} forks in '${peerText(spaceId)}' were not removed: ${peerText(err)}`);
   }
 }
 
@@ -811,7 +821,7 @@ export async function resolveFork(spaceId: string, raw: Readonly<Record<string, 
     { landed: async () => (await coll.countDocuments(asFilter<{ _id: string }>({ _id: forkId }), { limit: 1 })) === 0 });
 
   // ── 3. After the commit, each step guarded: the embed work and the webhooks ─────────────────────────────────────────────────────────
-  await settleRemovedForks(spaceId, kind, gone.map(g => g._id));
+  await settleRemovedForks(spaceId, kind, gone.map(g => g._id), actor);
   // The edges that moved onto the parent may break the identity or count rules there: said once as a warning, never a refusal (the fork is gone).
   await relink.warnOfRelinkBreaks(spaceId, 'fork resolve', parentId, relinked.relinkedIds);
   // Never throws into the write it announces: a failed enqueue warns inside (`enqueueWriteEmbedJobs`), naming the repair.

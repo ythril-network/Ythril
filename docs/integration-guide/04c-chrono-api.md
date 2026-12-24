@@ -219,3 +219,7 @@ DELETE /api/brain/spaces/:spaceId/chrono/:id
 > those link fields had no reader anywhere in the server — the reference was stored and replicated and
 > nothing could see it, so the referring record was quietly left pointing at a chrono entry that no longer
 > existed. With `strictLinkage` off it still always succeeds.
+
+**The edges that name the entry.** With `strictLinkage` on, an edge that names it at either end blocks the delete like a link does. With it
+off, and when the entry expires, those edges go with it: each one this instance wrote is removed with a tombstone and, for a delete somebody
+made, an `edge.deleted` webhook. An edge another instance wrote stays.

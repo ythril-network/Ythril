@@ -23,7 +23,8 @@
  * - **The rows go LAST, hard, with no tombstone, no feed marker and no webhook**: a row is the finder of what is still owed, and no transport
  *   ever carries these paths (`isInstanceLocalFile`), so a tombstone or a feed marker would announce a deletion nobody is sent.
  * - **Links are left on purpose**, as `removeOneStoredFileHere` leaves them: a link is a record of whoever wrote it. Neither user has any:
- *   a spill is a hidden local file and a per-type schema file had no row, so neither was ever a link target.
+ *   a spill is a hidden local file and a per-type schema file had no row, so neither was ever a link target. **The edges this instance wrote go**
+ *   (`removeEdgesOfDeletedFiles`): an edge asks only for a path, so one can name such a file, and it would name nothing.
  * - **Quiet when there is nothing**: one log line and one internal audit entry per space, only when something was removed.
  *
  * Throws what ends the space's sweep; the caller's walk (`eachSpace`) reports it and goes on with the next space.
@@ -34,7 +35,7 @@ import { spaceRoot } from './sandbox.js';
 import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { deleteStoredIfPresent, isMissingPath } from './stored-bytes.js';
-import { removeFileLeavingsHere } from './remove-file-here.js';
+import { removeEdgesOfDeletedFiles, removeFileLeavingsHere } from './remove-file-here.js';
 import { logInternalAudit } from '../audit/audit.js';
 import { eachUnit } from '../util/housekeeping-walk.js';
 import { log } from '../util/log.js';
@@ -97,6 +98,7 @@ export async function sweepRetiredLocalPaths(spaceId: string, { dir, matches, ro
   await eachUnit([...found], async (rel) => {
     // The bytes may never have arrived, or be already gone: both are fine. A directory at the path is not a file and is left alone.
     await deleteStoredIfPresent(path.join(abs, rel.slice(dir.length + 1)), { skipDirectory: true });
+    await removeEdgesOfDeletedFiles(spaceId, rel, 'file');
     await removeFileLeavingsHere(spaceId, rel, 'throw');
     removed.push(rel);
   });

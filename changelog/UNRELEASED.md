@@ -15,6 +15,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | A space import sent slower than 16 KiB/s or silent over a minute is refused `408`, then `429` with `Retry-After` for a minute | Send backups faster, without pauses |
 | With `softDeleteFileMeta` off, a deleted, moved or re-keyed file leaves a feed marker for `fileChangeFeedWindowDays` (default 30) | None; the key sets the window, 0 purges at the next sweep |
 | A file deleted before this release has an old position: it is listed as deleted only to a feed read with no cursor | None |
+| Moving a file gives the edges this instance wrote to it a new `_id`; deleting a file, fact or chrono entry removes them | Read an edge again after a move |
 | An empty, non-JSON or unreadable `config.json` stops the start, naming the file, not opening first-run setup | Repair or restore it; delete it only to set up anew |
 | Irreversible: records of files whose bytes this instance lost are removed here only, with no tombstone, once their window has passed and every peer we pull from synced | Put lost bytes back before upgrading |
 | `filter`'s `type` answers a type's subtypes and equivalents too, in a space that declares type relations | Send `exactType: true` where only the type itself is wanted |
@@ -317,6 +318,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Graph:** a save in the JSON editor stores only the fields and properties you changed. It sent every property again, and so wrote older values over what somebody else had stored meanwhile.
 - **Graph:** the JSON editor does not save text that is not valid JSON, and keeps it on screen; it saved the last valid text instead. After a save the relation's panel shows what was stored.
 - **Graph:** a large cloud loads a third faster; its 3D layout takes a quarter less time, same positions.
+- **Edges:** an edge that names a file follows the file's move, and one this instance wrote goes with a deleted file, fact or chrono entry; both were left naming nothing, or the next file at that path. An entity with thousands of edges is deleted in less than half the time.
 - **Edges:** an edge's `type` is stored trimmed of surrounding whitespace on every door; `save_edge`, inline edges and `save_bulk` kept the spaces.
 - **Translations:** German says "Bezeichnung" (a space or token), "Label" (an edge), "Tags" and "Speicher", no longer "Etikett", "Schlagworte" or "Lagerung"; Polish says "tag" and "Pamięć", no longer "etykietka", "Składowanie" or "Magazyn", and its Refresh buttons say "Odśwież".
 - **About:** the Components card checks the contradiction judge (NLI) by asking its endpoint for its models, cached 10 s and bounded at 3 s, not showing a configured judge as unknown, and amber, for ever; a judge with a URL but no model reads as not configured.

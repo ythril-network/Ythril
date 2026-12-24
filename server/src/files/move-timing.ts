@@ -4,8 +4,8 @@
  * ## The question it answers
  *
  * *"How long does a move keep its jobs unclaimable, how close to the end of that may it run before it extends it, and how many bytes
- * of rows may one transaction carry?"* Three figures with one owner, so the job queue (which holds), the cascade (which batches) and
- * a test (which needs a 20 ms hold and a 1 KB batch to see a move stop between two batches) cannot disagree about them.
+ * of rows, or how many edges, may one transaction carry?"* The figures have one owner, so the job queue (which holds), the cascade (which
+ * batches) and a test (which needs a 20 ms hold and a 1 KB batch to see a move stop between two batches) cannot disagree about them.
  *
  * ## The byte budget
  *
@@ -31,15 +31,25 @@ export interface MoveTiming {
   holdMarginMs: number;
   /** The most bytes of stored rows one batch's transaction carries. A single file larger than this is split by row id range. */
   txnBytes: number;
-  /** How many times a batch whose plan went stale (a destination row appeared or was revived) is planned again before the move stays owed. */
+  /**
+   * How many times a batch whose plan went stale (a destination row appeared or was revived) is planned again before the move stays owed, and how
+   * many times the edges at the source are read again after a pass over them (`files/move-edges.ts`).
+   */
   maxReplans: number;
+  /**
+   * The most edges one transaction re-points at the moved file: by count, since each is a delete, a tombstone and an insert whatever it holds. Few, for
+   * the reason a removal of edges takes few (`brain/record-removal.ts`): the embedder's write to one of them ends the transaction and it runs again.
+   */
+  edgesPerTxn: number;
+  /** The most file ids whose edges share one transaction: a folder of many files with an edge each reads several times for every one of them. */
+  edgeIdsPerTxn: number;
 }
 
 /** The real figures. */
 export const MOVE_HOLD_MS = 10 * 60_000;
 export const FILE_MOVE_TXN_BYTES = 8 * 1024 * 1024;
 const DEFAULTS: Readonly<MoveTiming> = Object.freeze({
-  holdMs: MOVE_HOLD_MS, holdMarginMs: 2 * 60_000, txnBytes: FILE_MOVE_TXN_BYTES, maxReplans: 3,
+  holdMs: MOVE_HOLD_MS, holdMarginMs: 2 * 60_000, txnBytes: FILE_MOVE_TXN_BYTES, maxReplans: 3, edgesPerTxn: 100, edgeIdsPerTxn: 25,
 });
 
 let current: MoveTiming = { ...DEFAULTS };

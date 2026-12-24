@@ -56,7 +56,8 @@ kind of analysis is switched off). If Ythril cannot queue the new analysis, the 
 macOS apps do), a doubled slash (`docs//a.txt`) or a `./` is stored, listed and synced under one canonical name, so
 two spellings never become two files. A name in any script — `日本.txt`, an emoji — downloads and previews under its
 real name. Moving or renaming a document carries everything made from it, including work still queued for it, and queues the file to be
-embedded again under its new name, since its place in search depends on its path. Moving or deleting
+embedded again under its new name, since its place in search depends on its path. The graph's edges to a file follow it when it moves,
+and go with it when it is deleted; an edge that another instance in a network wrote stays after a delete. Moving or deleting
 a folder has no size limit: it covers every file under it, however many, and takes time in proportion to what the folder holds,
 and one that is interrupted is finished later (*An interrupted rename finishes on its own*, below).
 

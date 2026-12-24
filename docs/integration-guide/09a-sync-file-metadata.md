@@ -37,7 +37,8 @@ The file's metadata is not touched by this; only the bytes' look is.
 
 The bytes have always moved through the manifest and `/api/files`. From 4.0 the file's **metadata record**
 moves too — its description, tags and properties. Its LINKS travel as link records of their own, on the
-same channel.
+same channel, and so do the edges that name it: after a move or a delete a peer receives the edges' new versions and tombstones
+from the instance that wrote them.
 
 **Before this, a file's metadata did not replicate at all**, so a description written on one instance was
 invisible on every other — while the graph already showed the connection, which is two answers to one

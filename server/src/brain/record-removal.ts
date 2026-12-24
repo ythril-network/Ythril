@@ -17,8 +17,8 @@
  *     `originalSeq`) land together or not at all. A refusal inside — a version at the ceiling (`record_version_at_ceiling`), a tombstone the store
  *     refused — aborts the chunk and leaves the record where it was. A commit whose reply was lost is read back inside the hold.
  *  2. **After each chunk committed, never inside it:** one batched `retireEmbedJobs` (the record is gone, so its job has nothing to embed, and a job gone
- *     terminal would outlive it for ever), what the unresolved versions leave (their jobs and the links they start), the kind's own cascade
- *     ({@link AFTER_REMOVAL}: a fact's and a chrono entry's links FROM it, an entity's face labels) and one `<kind>.deleted` per removed record, the
+ *     terminal would outlive it for ever), what the unresolved versions leave (their jobs, the links they start and the edges that name them), the kind's own cascade
+ *     ({@link AFTER_REMOVAL}: a fact's and a chrono entry's links FROM it and the edges that name it, an entity's face labels) and one `<kind>.deleted` per removed record, the
  *     contract a subscriber mirrors the graph by. A failure to retire is said and never undone: the removal stands. The kind's cascade is thrown, as
  *     it always was: the record is gone and a caller that survived it would answer a delete whose links are still owed. **The events go out either way**
  *     (a `finally`): the records are gone and tombstoned once the chunk committed, so a subscriber is told whatever the cascade did, and a failed cascade still fails the call.
@@ -39,6 +39,7 @@ import { recordPositions } from '../sync/record-position-stream.js';
 import { inHeldTransaction } from './held-transaction.js';
 import { removeWithTombstones } from './tombstones.js';
 import { removeForksOf, settleRemovedForks } from './forks.js';
+import { removeEdgesNaming } from './edges-of-removed-records.js';
 import { retireEmbedJobs } from './embed-queue.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
 import type { WebhookActor } from '../webhooks/webhook-actor.js';
@@ -48,22 +49,26 @@ import { TOMBSTONE_COLLECTION } from '../config/types-knowledge.js';
 export type RemovableKind = 'fact' | 'chrono' | 'entity' | 'edge';
 
 /**
- * Records removed per transaction: small enough that a chunk never nears the hold's deadline, large enough that a hub
+ * Records of each kind removed per transaction: small enough that a chunk never nears the hold's deadline, large enough that a hub
  * costs a handful of round trips per chunk rather than five per record.
+ *
+ * Edges go in smaller ones. They are the kind one act removes by the hundred while the embedder still writes to each: one such write into a transaction
+ * that holds its edge ends it and it runs again, with the space's position held all the while. The larger the chunk, the surer it meets one.
  */
-export const RECORD_REMOVAL_CHUNK = 500;
+const REMOVED_PER_TRANSACTION: Readonly<Record<RemovableKind, number>> = { fact: 500, chrono: 500, entity: 500, edge: 100 };
 
 /**
  * What a kind needs once its removal committed, besides the embed jobs every kind retires: the one place the per-kind difference lives. A kind with
  * nothing to add says so with a function that does nothing, so a new kind cannot be added without deciding.
  */
-export const AFTER_REMOVAL: Readonly<Record<RemovableKind, (spaceId: string, ids: readonly string[], actor: WebhookActor | undefined, began: number) => Promise<void>>> = {
+export const AFTER_REMOVAL: Readonly<Record<RemovableKind, (spaceId: string, ids: readonly string[], actor: WebhookActor | undefined, went: Went) => Promise<void>>> = {
   // The links a deleted fact or chrono entry STARTS describe a connection whose subject no longer exists, and nothing else would ever remove them.
-  // Links pointing AT one belong to the readers' slice: removing them would delete another record's data.
-  fact: async (spaceId, ids) => { await (await import('./links.js')).removeLinksFromMany(spaceId, ids, 'fact'); },
-  chrono: async (spaceId, ids) => { await (await import('./links.js')).removeLinksFromMany(spaceId, ids, 'chrono'); },
+  // Links pointing AT one belong to the readers' slice: removing them would delete another record's data. Its edges go whichever end it was: an edge is
+  // no line in the other record's own list, and says nothing once one end is gone (Q-1141, `edges-of-removed-records.ts`).
+  fact: (spaceId, ids, actor, went) => takeWhatNamed(spaceId, 'fact', ids, actor, went),
+  chrono: (spaceId, ids, actor, went) => takeWhatNamed(spaceId, 'chrono', ids, actor, went),
   // Erasure has to reach the biometric copy too (`unlabelFacesForEntities`). Imported where it runs: `entities.ts` removes through this module.
-  entity: async (spaceId, ids, actor, began) => {
+  entity: async (spaceId, ids, actor, { began }) => {
     await (await import('./entities.js')).unlabelFacesForEntities(spaceId, [...ids]);
     // An edge or link written to the entity after its remover read the references (Q-305): taken back here, in the one place every door's delete passes,
     // so none can omit it, and only what landed once the removal began (`began`) — a TTL or orphan-fork delete has no guard, and an older row is not a straggler.
@@ -73,6 +78,15 @@ export const AFTER_REMOVAL: Readonly<Record<RemovableKind, (spaceId: string, ids
   },
   edge: async () => {},
 };
+
+/** When a removal happened, for what its cascade takes: the record position it began at, and the time by which it had committed (ISO). */
+export interface Went { readonly began: number; readonly committedBy: string }
+
+/** A removed fact's or chrono entry's links and edges. `committedBy` bounds the edges: the record can be stored under its id again, and one written since is that record's. */
+async function takeWhatNamed(spaceId: string, kind: 'fact' | 'chrono', ids: readonly string[], actor: WebhookActor | undefined, { committedBy }: Went): Promise<void> {
+  await (await import('./links.js')).removeLinksFromMany(spaceId, ids, kind);
+  await removeEdgesNaming(spaceId, kind, ids, { writtenUntil: committedBy, actor });
+}
 
 /**
  * Remove `ids` (records of `kind` in `spaceId`) with their tombstones; returns the ids that were stored and are now gone. The space is asked whether it
@@ -88,7 +102,7 @@ export async function removeRecords(
   const gone = new Set<string>();
   const filter = andPredicates({ spaceId }, opts.filter)!;
   let began: number | undefined;
-  for (const chunk of inChunks(ids, RECORD_REMOVAL_CHUNK)) {
+  for (const chunk of inChunks(ids, REMOVED_PER_TRANSACTION[kind])) {
     // Read outside any transaction first: a removal of ids that are not stored (a 404 delete, a TTL race, a take-back another writer made first) is one read,
     // and opens no transaction and no position floor only to read nothing.
     if ((await readStoredById(spaceCollection(spaceId, TOMBSTONE_COLLECTION[kind]), chunk, { _id: 1 }, { filter })).size === 0) continue;
@@ -115,14 +129,15 @@ export async function afterRemovalCommitted(
   spaceId: string, kind: RemovableKind, removed: readonly string[], forks: readonly string[], actor: WebhookActor | undefined, began: number,
 ): Promise<void> {
   if (removed.length === 0) return;
+  const committedBy = new Date().toISOString();
   try {
     await retireEmbedJobs(spaceId, kind, [...removed]);
   } catch (err) {
     log.warn(`${kind} removal: ${removed.length} ${kind}(s) were deleted in '${peerText(spaceId)}' but their embed jobs were not retired: ${peerText(err)}`);
   }
   try {
-    if (forks.length > 0) await settleRemovedForks(spaceId, kind, forks);
-    await AFTER_REMOVAL[kind](spaceId, [...removed], actor, began);
+    if (forks.length > 0) await settleRemovedForks(spaceId, kind, forks, actor);
+    await AFTER_REMOVAL[kind](spaceId, [...removed], actor, { began, committedBy });
   } finally {
     // The records are gone and their tombstones are written, whatever the cascade after them did: the event a subscriber mirrors the graph by is sent either way,
     // and a failed cascade still fails the call (the throw leaves through here).

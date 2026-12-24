@@ -5,8 +5,8 @@
  * ## The question it answers
  *
  * *"A move wrote a marker `from` to `to` and may have stopped anywhere: where is it?"* The reads here are the ones `files/move-markers.ts` (the
- * move's marker block; the collection itself is opened by `files/tombstone-store.ts`) asks of everything that is not a tombstone: the disk's `lstat`s and the file records, links
- * and jobs at the source. They live apart from it because none of them opens that collection, and because a module that holds every
+ * move's marker block; the collection itself is opened by `files/tombstone-store.ts`) asks of everything that is not a tombstone: the disk's `lstat`s and the file records, links,
+ * jobs and edges at the source. They live apart from it because none of them opens that collection, and because a module that holds every
  * rule about a tombstone and every rule about a move's bytes is a module nobody can read in one sitting.
  *
  * ## The part a hand-written copy drops: one entry under two spellings
@@ -25,6 +25,7 @@ import path from 'node:path';
 import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { linksStartingFrom, aFileUnderHoldsALink } from '../brain/link-adjacency.js';
+import { fileEdgeEndsOf } from '../brain/file-edge-ends.js';
 import { bytesHeldAt, storedAbsOf } from './held-spelling.js';
 import { classifyDestination, destinationStateAt, isOneNameUnderTwoSpellings, lstatIfPresent, realPathsAgree } from './stored-bytes.js';
 import { resolveSafePathChecked } from './sandbox.js';
@@ -90,7 +91,10 @@ export async function movedBytesOf(spaceId: string, marker: MovePair): Promise<M
   return await pairOnDisk(spaceId, marker.from, marker.to) === 'one-entry-new-spelling' ? viewOf(atTo) : null;
 }
 
-/** Whether a live record, a link row or a job of the file (or, for a directory, of anything under it) is still at `at`. */
+/**
+ * Whether a live record, a link row, a job or an edge of the file (or, for a directory, of anything under it) is still at `at`. The edges are asked
+ * through the selection the mover carries by (`fileEdgeEndsOf`), so none it leaves can keep a finished move owed.
+ */
 export async function somethingOfTheFileIsAt(spaceId: string, at: string, kind: PathKind): Promise<boolean> {
   const root = movedRoot(at);
   if (!root) return false;
@@ -99,7 +103,8 @@ export async function somethingOfTheFileIsAt(spaceId: string, at: string, kind: 
     ? (await linksStartingFrom(spaceId, [root], 1)).length > 0
     : await aFileUnderHoldsALink(spaceId, root);
   if (linked) return true;
-  return (await col(spaceCollection(spaceId, 'mediaJobs')).findOne(asFilter({ $or: jobIdClausesOf(root, kind) }), { projection: { _id: 1 } })) !== null;
+  if ((await col(spaceCollection(spaceId, 'mediaJobs')).findOne(asFilter({ $or: jobIdClausesOf(root, kind) }), { projection: { _id: 1 } })) !== null) return true;
+  return (await fileEdgeEndsOf(spaceId, root, kind)).length > 0;
 }
 
 /**
@@ -146,7 +151,7 @@ export type PathAfterAct = 'gone' | 'here' | 'owed';
  *  - bytes answer, and the path is the old id of a move to the SAME ENTRY under another spelling (a case-only rename, in any path component):
  *    the old spelling answers whatever the move did, so the entry's own name says. Still the old spelling: the rename did not happen, the
  *    path is `here` and the tombstone is dropped. The new one: the MOVE says — nothing of the file is at its source any more
- *    (`somethingOfTheFileIsAt`: no live record, link row or job), so its records were carried and the old id is `gone`; something is, so the
+ *    (`somethingOfTheFileIsAt`: no live record, link row, job or edge), so its records were carried and the old id is `gone`; something is, so the
  *    records have not followed and the path is `owed`: neither published, which tells a peer a LIVE file is gone, nor dropped, which loses the
  *    tombstone the finished move will owe. The old spelling is a different id on a case-sensitive peer, and it has to be told;
  *  - bytes answer anywhere else: `here`, the act did not remove the path.
