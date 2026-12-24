@@ -28,7 +28,7 @@ const ALLOWED = [
   ['the platform', "it('x', { skip: process.platform === 'win32' }, f);"],
   ['a comment', "// skip: process.getuid()\nit('x', f);"],
   ['a case that names its own user', "it('x', () => { run([`--instance-uid=${process.getuid()}`]); });"],
-  ['a shared skip reason', "const skip = await mongoSkipReason();\ndescribe('x', { skip }, f);"],
+  ['a shared skip reason', "const skip = await sharedReason();\ndescribe('x', { skip }, f);"],
   ['a skip of another object', "for (const p of all) if (p.uid === process.getuid()) use(p);\ncursor.skip(5);"],
 ];
 

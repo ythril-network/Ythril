@@ -114,10 +114,9 @@ describe('both runners leave the files out before they plan, and say so at the e
       const asked = code.indexOf('leaveOutHere(');
       assert.ok(asked > 0, `${file} does not ask which files this processor's database cannot run`);
       assert.ok(asked < code.indexOf(after), `${file} asks only after ${after}...): a file that cannot run would take the place of one that can`);
-      const said = code.lastIndexOf('leftOutNote(');
-      assert.ok(said > 0, `${file} never names the files it left out`);
-      assert.ok(code.includes(last), `${file} no longer ends with "${last}"`);
-      assert.ok(Math.abs(said - code.indexOf(last)) < 600, `${file} names the files it left out far from its verdict, where a green run hides them`);
+      const verdict = code.split('\n').findIndex(l => l.includes(last));
+      assert.ok(verdict > 0, `${file} no longer ends a green run with "${last}"`);
+      assert.match(code.split('\n')[verdict + 1], /leftOutNote\(/, `${file} does not name the files it left out right under its verdict, so a green run reads as if all ran`);
     });
   }
 });

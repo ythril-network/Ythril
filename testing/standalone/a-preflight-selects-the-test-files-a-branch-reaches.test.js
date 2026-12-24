@@ -206,7 +206,9 @@ describe('reached-test-files: the gates that read the tracked tree run in every 
     const src = readFileSync(join(REPO_ROOT, 'scripts/preflight.mjs'), 'utf8');
     assert.match(src, /onlyReached\(runs, pureSelection\(reach\)\)/, 'the pure stage does not run pureSelection(reach)');
     assert.match(src, /tree reader/, 'the preflight log names no tree readers');
-    assert.match(src, /boundDatabaseFiles\(onlyReached\(runs, reach\)/, 'the database stage no longer keeps the reached files alone');
+    // Two steps: the reached files without the ones this processor's database cannot run, then the budget over what is left.
+    assert.match(src, /const here = leaveOutHere\(onlyReached\(runs, reach\)/, 'the database stage no longer starts from the reached files alone');
+    assert.match(src, /boundDatabaseFiles\(here\.run,/, 'the database stage bounds something other than the reached files that can run here');
   });
 });
 
