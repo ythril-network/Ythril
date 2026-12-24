@@ -71,10 +71,15 @@ class RenameRefusedError extends Error {
   /**
    * `left` is what the refused rename could not move back, named (empty: everything is back under the old name, nothing is split).
    * Either way the answer says which, and how to finish, so a space never stands split across two names with no word of it (Q-978).
+   * `stoodBefore`: what a first attempt found under the new name already (`RenameLedger.stoodBefore`).
    */
-  constructor(spaceId: string, newId: string, errors: string[], left: string[], markerKept: boolean = false) {
+  constructor(spaceId: string, newId: string, errors: string[], left: string[], markerKept: boolean, stoodBefore: string[]) {
     super(
-      left.length === 0 && !markerKept
+      left.length === 0 && !markerKept && stoodBefore.length > 0
+        ? `Space '${spaceId}' was not renamed: what this rename had moved was moved back. Already under '${newId}' before it, and left there: ${stoodBefore.join(', ')}. ` +
+          `If an earlier rename to '${newId}' had failed and its entry was removed from "pendingSpaceOp" in config.json, this is data of '${spaceId}': ` +
+          `an admin puts the entry back, and the rename repeated then finishes it. Errors: ${errors.join('; ')}`
+        : left.length === 0 && !markerKept
         ? `Space '${spaceId}' was not renamed (${errors.length} error(s)): what had moved was moved back, and the space stands whole under '${spaceId}'. ` +
           `Errors: ${errors.join('; ')}`
         : left.length === 0
@@ -178,7 +183,9 @@ export async function moveSpaceData(
     // Recorded before the call, and moved back when what stands under the new name IS this collection (the store's id, which a move keeps): a move that
     // landed and then threw is put back, one that never landed is not. Never judged by whether the old name stands: an index build can have made an empty
     // collection there meanwhile, and a back that returned then said "moved back" of documents still under the new name (Q-1152). It throws instead.
-    if (!standingNames.has(newName)) {
+    if (standingNames.has(newName)) {
+      if (!earlierAttempt) ledger.stoodBefore.push(newName);
+    } else {
       movedNames.push(newName);
       const movedId = String(coll.info?.uuid);
       ledger.did(`collection ${newName}`, async () => {
@@ -544,8 +551,8 @@ export class RenameBlockedError extends Error {
 export class RenameEndedError extends Error {
   override readonly name = 'RenameEndedError';
   constructor(oldId: string, newId: string) {
-    super(`The rename of '${oldId}' to '${newId}' that had failed was ended: its entry is gone from "pendingSpaceOp" in config.json. '${oldId}' keeps its name; `
-      + 'repeat the rename to begin it anew.');
+    super(`The rename of '${oldId}' to '${newId}' that had failed was ended: its entry is gone from "pendingSpaceOp" in config.json. '${oldId}' keeps its name, `
+      + `and what had moved stays under '${newId}'. To finish the rename instead, an admin puts the entry back and the rename is repeated.`);
   }
 }
 
@@ -763,6 +770,8 @@ async function refusedRenameEnd(
   const markerCleared = left.length === 0 && (clearRenameMarker(oldId, newId) || await endedAsGivenAway(oldId, newId, false));
   if (markerCleared && !getConfig().spaces.some(s => s.id === oldId)) {
     log.error(`Rename of space '${peerText(oldId)}' to '${peerText(newId)}' was refused and what had moved was moved back, but '${peerText(oldId)}' is not configured any more: its data stands under that id. Add the space to config.json again to reach it.`);
+  } else if (markerCleared && ledger.stoodBefore.length > 0) {
+    log.warn(`Rename of space '${peerText(oldId)}' to '${peerText(newId)}' was refused and what it had moved was moved back; already under '${peerText(newId)}' before it, and left there: ${peerText(ledger.stoodBefore.join(', '))}`);
   } else if (markerCleared) {
     log.info(`Rename of space '${peerText(oldId)}' to '${peerText(newId)}' was refused; what had moved was moved back and '${peerText(oldId)}' stands whole`);
   } else if (left.length === 0) {
@@ -785,8 +794,8 @@ async function refusedRenameEnd(
     if (held) return held;
   }
   const owed = !markerCleared;
-  const error = !failure ? new RenameRefusedError(oldId, newId, errors, left, owed)
-    : owed && !isStoreSide(failure.err) ? new RenameRefusedError(oldId, newId, [refusalText(failure.err)], left, owed)
+  const error = !failure ? new RenameRefusedError(oldId, newId, errors, left, owed, ledger.stoodBefore)
+    : owed && !isStoreSide(failure.err) ? new RenameRefusedError(oldId, newId, [refusalText(failure.err)], left, owed, ledger.stoodBefore)
     : failure.err;
   return markerCleared ? new RenameMovedBack(error instanceof Error ? error : new Error(String(error))) : error;
 }
