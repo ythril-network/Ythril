@@ -3,8 +3,8 @@
  *
  * ## Why it is its own module, and what it prevents
  *
- * It writes the parent, an ordinary record, never a fork row: so it writes through the one loop of a local edit (`writeAtReadVersion`, which also
- * refuses a fork row), and it is not one of the fork module's own writers of fork rows. Its one caller is `resolveFork` (`brain/forks.ts`), which
+ * It writes the parent, an ordinary record, never a fork row: so it writes as every local edit does (`writeAtReadVersion`, at a mark
+ * that refuses a fork row), but once (the two versions were compared as listed, so a parent that changed is listed again), and it is not one of the fork module's own writers of fork rows. Its one caller is `resolveFork` (`brain/forks.ts`), which
  * `a-forking-family-is-read-from-the-planner` holds: a keep that overwrites a record's whole body, `superseded`, `suppressEmbeddings` and `type`
  * included, reachable from more than the resolve would be a fourth way to write what the doors' `SYSTEM_FIELDS` refusal keeps from callers.
  *
@@ -21,8 +21,7 @@ import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { admitSpaceWrite } from '../spaces/space-write-gate.js';
 import { NEVER_RETURNED_PROJECTION } from './read-projection.js';
-import { writeFilterFor } from './write-precondition.js';
-import { writeAtReadVersion } from './write-at-read-version.js';
+import { markOf, RecordMoved, writeAtReadVersion, type RecordMark } from './write-at-read-version.js';
 import { BODY_FIELDS_OF } from '../sync/authored-content.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
 import {
@@ -60,12 +59,13 @@ async function classifyKeep(
 
 /**
  * Write `kept`'s whole body onto `parent` as a local edit stamped above `aboveVersion` (both versions), filtered by the parent's listed version
- * (`ifMatchSeq`). One `$set`/`$unset` over the family's body (`BODY_FIELDS_OF`); `blank` (a redaction's fields) is not written. Returns the parent as
+ * (`ifMatchSeq`) and by its `mark`: the one the caller took before it read `parent`, or `parent`'s own. One `$set`/`$unset` over the family's body (`BODY_FIELDS_OF`); `blank` (a redaction's fields) is not written. Returns the parent as
  * stored, or null when it moved since it was listed. Throws a {@link SchemaViolationError} when the space's schema refuses the body it would leave.
  */
 export async function writeKeptBody(
   spaceId: string, family: BrainCollection, parent: Record<string, unknown> & { _id: string }, kept: Record<string, unknown>,
-  { aboveVersion, ifMatchSeq, blank }: { aboveVersion: number; ifMatchSeq: number; blank: readonly string[] },
+  { aboveVersion, ifMatchSeq, blank, mark = markOf(family, parent) }:
+    { aboveVersion: number; ifMatchSeq: number; blank: readonly string[]; mark?: RecordMark | undefined },
 ): Promise<Record<string, unknown> | null> {
   const now = new Date().toISOString();
   const $set: Record<string, unknown> = { updatedAt: now };
@@ -80,10 +80,13 @@ export async function writeKeptBody(
   const check = await classifyKeep(spaceId, family, parent, $set, $unset);
   if (check.blocked) throw new SchemaViolationError(check);
   const coll = col<Record<string, unknown> & { _id: string }>(spaceCollection(spaceId, family));
-  return admitSpaceWrite(spaceId, family, () => writeAtReadVersion<Record<string, unknown>>(spaceId, family, parent._id, ifMatchSeq, (at) => {
+  return admitSpaceWrite(spaceId, family, () => writeAtReadVersion<Record<string, unknown>>(spaceId, mark, ifMatchSeq, (at) => {
     const update: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
     if (Object.keys($unset).length > 0) update['$unset'] = $unset;
-    return coll.findOneAndUpdate(asFilter<{ _id: string }>(writeFilterFor(parent._id, { readSeq: at.readSeq, ifMatchSeq })), update as never,
+    return coll.findOneAndUpdate(asFilter<{ _id: string }>(at.filter), update as never,
       { returnDocument: 'after', projection: NEVER_RETURNED_PROJECTION }) as Promise<Record<string, unknown> | null>;
-  }, 'fork.resolve', aboveVersion));
+  }, 'fork.resolve', aboveVersion)).catch((err: unknown) => {
+    if (err instanceof RecordMoved) return null;
+    throw err;
+  });
 }

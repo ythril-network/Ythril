@@ -2,7 +2,7 @@ import { brainWriteSeqTotal } from '../metrics/registry.js';
 import { type ContradictionWarning } from './insert-contradictions.js';
 import { col, asFilter, asUpdate } from '../db/mongo.js';
 import { readRowsById } from '../db/read-by-id.js';
-import { writeAtReadVersion } from './write-at-read-version.js';
+import { editFromMark, writeAtReadVersion } from './write-at-read-version.js';
 import { removeRecords } from './record-removal.js';
 import { refuseForkEdit } from './forks.js';
 import { parseLimit, parseSkip } from '../util/pagination.js';
@@ -11,7 +11,6 @@ import { NEVER_RETURNED_PROJECTION, withoutVector, eventEntryOf } from './read-p
 import { applyExpiryToUpdate } from './ttl.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
 import { classifyEntityUpsertAgainst, recordAfterPatch, resultingEntityType, SchemaViolationError, type UpdateValidation } from './write-validation.js';
-import { writeFilterFor, writeOutcome } from './write-precondition.js';
 import { applyDeleteFields, setUnlessDeleted } from './delete-fields.js';
 import { mergePropertiesOrKeep, mergeTagsOrKeep } from './merge-fields.js';
 import { enqueueEmbedJob, EMBED_PRIORITY } from './embed-queue.js';
@@ -192,7 +191,8 @@ export async function getEntityById(spaceId: string, id: string): Promise<Entity
  *
  * `ifMatchSeq` is the optimistic-concurrency precondition: the write only lands if the record's `seq` is
  * still that value. `undefined` means no precondition and the write proceeds exactly as it always has.
- * See `writeFilterFor` for why it is enforced in the filter rather than by comparing the read.
+ * See `write-precondition.ts` for why it is enforced in the filter rather than by comparing the read, and
+ * `write-at-read-version.ts` for what happens when another write lands meanwhile: the edit is made again.
  */
 export async function updateEntityById(
   spaceId: string,
@@ -207,6 +207,8 @@ export async function updateEntityById(
 ): Promise<EntityDoc | null> {
   // Refused before anything is read; the store write below is admitted and counted again, at the instant it is made.
   assertSpaceTakesWrites(spaceId, 'entities');
+  // The whole edit from here on, made again from its first read when another write lands before it (Q-1207).
+  return editFromMark<EntityDoc>(spaceId, 'entities', id, ifMatchSeq, async (mark) => {
   const collection = col<EntityDoc>(spaceCollection(spaceId, 'entities'));
   const existing = await collection.findOne(asFilter<EntityDoc>({ _id: id, spaceId }),
     { projection: NEVER_RETURNED_PROJECTION }) as EntityDoc | null;
@@ -281,30 +283,20 @@ export async function updateEntityById(
 
   applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
     { collection: 'entity', existing: existing as unknown as Record<string, unknown> }); // F10
-  // Lost-update detection, identical to `updateFact` and for the same reason: `returnDocument: "before"`
-  // hands back the record as it was at WRITE time, so comparing its seq with the one read at the top of this
-  // function is exactly the test for another writer landing in the window. Observation only — no write that
-  // previously succeeded is now rejected.
+  // Written only over the record this edit was made from (`at.filter`), so everything below describes a write that happened.
   let seq = 0;
   // ONE admitted and counted unit, from its own check (`admitSpaceWrite`).
-  const beforeWrite = await admitSpaceWrite(spaceId, 'entities', () => writeAtReadVersion<EntityDoc>(spaceId, 'entities', id, ifMatchSeq, (at) => {
+  await admitSpaceWrite(spaceId, 'entities', () => writeAtReadVersion<EntityDoc>(spaceId, mark, ifMatchSeq, (at) => {
     seq = at.version;
     const updateOp: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
     if (Object.keys($unset).length > 0) updateOp['$unset'] = $unset;
     return collection.findOneAndUpdate(
-      asFilter<EntityDoc>(writeFilterFor(id, { readSeq: at.readSeq, ifMatchSeq })),
+      asFilter<EntityDoc>(at.filter),
       asUpdate<EntityDoc>(updateOp),
       { returnDocument: 'before' },
-    );
-  }, 'entity.update')) as EntityDoc | null;
-  brainWriteSeqTotal.labels({
-    collection: 'entities',
-    outcome: writeOutcome(!!beforeWrite, ifMatchSeq !== undefined, !!beforeWrite && beforeWrite.seq !== existing.seq),
-  }).inc();
-  // Nothing matched, so nothing was written. Everything below builds the response out of `existing`, which
-  // would describe a write that did not happen — a fabricated 200 that predates the precondition and was
-  // reachable whenever a record was deleted inside the read-then-write window.
-  if (!beforeWrite) return null;
+    ) as Promise<EntityDoc | null>;
+  }, 'entity.update'));
+  brainWriteSeqTotal.labels({ collection: 'entities', outcome: 'clean' }).inc();
 
   const result = {
     ...existing,
@@ -334,6 +326,7 @@ export async function updateEntityById(
   await enqueueEmbedJob(spaceId, 'entity', result._id, { priority: EMBED_PRIORITY.write });
   if (actor) emitWebhookEvent({ event: 'entity.updated', spaceId, entry: eventEntryOf(result), ...actor });
   return result;
+  });
 }
 
 /** List entities with optional filter */

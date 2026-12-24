@@ -2127,25 +2127,14 @@ setScanHoldSink(scanner => scanHoldsCounter.labels({ scanner }).inc());
 for (const scanner of SCAN_HOLD_SCANNERS) scanHoldsCounter.labels({ scanner }).inc(0);
 
 /**
- * Writes that overwrote a record another writer had changed since it was read — a LOST UPDATE.
+ * How often an edit met another write of the same record between its read and its write.
  *
- * Brain records have no `If-Match` yet. `updateFact` reads, takes a seq at the write, and `$set`s only the fields
- * the caller supplied — so two clients editing DIFFERENT fields both succeed and lose nothing. What is exposed
- * is two clients editing the SAME field: the loser’s value disappears with a 200 and no trace anywhere.
- *
- * This exists because nobody knows how often that happens. The owner’s call was to measure before building the
- * mechanism, and it is the right order: several MCP agents against one space is the case that would produce
- * collisions, and it is also the case nobody has instrumented. A week of this says whether a 412 path is
- * urgent or theoretical.
- *
- * `collision` counts a detected overwrite; `clean` counts a write whose record had not moved. Both, so the
+ * `collision` counts a try that met one: nothing was overwritten, and the edit was made again on what is stored then (Q-1207; until 6.5.10 the
+ * write went over the other one, so the series counted updates that were LOST). `clean` counts a write whose record had not moved. Both, so the
  * numerator has a denominator — "12 collisions" means nothing without "of how many writes".
  *
- * `refused` is the third outcome and means the opposite of the first: a write an `If-Match` precondition
- * STOPPED, so the overwrite did not happen. It is a separate series on purpose. Folding it into `collision`
- * would conflate a lost update with a prevented one, and would corrupt this very measurement — the
- * collision rate has been accumulating since the counter shipped, and a series whose meaning changes
- * halfway through cannot be compared with itself.
+ * `refused` is the third outcome: a write an `If-Match` precondition STOPPED, and it is not made again. It is a separate series on purpose:
+ * folded into `collision` it would conflate an edit that was stored in the end with one that was not.
  */
 export const brainWriteSeqTotal = new Counter({
   name: 'ythril_brain_write_seq_total',

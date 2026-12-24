@@ -1,6 +1,6 @@
 import type { ToolHandler, ToolContext, ToolResult, ToolSchemas } from './types.js';
 import { shapeError } from '../../brain/write-shape.js';
-import { TTL_DAYS_SCHEMA, SUPPRESS_EMBEDDINGS_SCHEMA, SUPERSEDED_SCHEMA, ttlDaysFromArgs, unitScoreSchema, waitForEmbeddingSchema, DELETION_REACH, FORKS_GO_WITH_THEIR_SUBJECT, FORK_ROWS_ARE_READ_ONLY } from './shared.js';
+import { TTL_DAYS_SCHEMA, SUPPRESS_EMBEDDINGS_SCHEMA, SUPERSEDED_SCHEMA, ttlDaysFromArgs, unitScoreSchema, waitForEmbeddingSchema, DELETION_REACH, FORKS_GO_WITH_THEIR_SUBJECT, FORK_ROWS_ARE_READ_ONLY, OTHER_WRITES_MEANWHILE } from './shared.js';
 import { validateDeleteFields } from '../../brain/delete-fields.js';
 import { deleteEdge, getEdgeById, updateEdgeById, upsertEdge } from '../../brain/edges.js';
 import { traverseGraph } from '../../brain/traverse-graph.js';
@@ -200,6 +200,7 @@ export const update_edgeTool: ToolHandler = {
     + 'whether this copy is newer. An edge whose next version would pass the ceiling is refused (`409` `record_version_at_ceiling`, nothing '
     + 'written). A patch that sets an end\'s kind to entity is refused (`409` `endpoint_removed`) when that entity was deleted meanwhile, and the edge is taken back. '
     + 'An id that does not exist is an error, not a silent no-op.\n\n'
+    + OTHER_WRITES_MEANWHILE
     + UNKNOWN_ARGUMENT_RULE,
   mutating: true,
   spaceRequired: true,

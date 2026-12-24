@@ -319,9 +319,9 @@ If a `PATCH` refuses a record the removed route accepted, that record is outside
 
 Brain-record `PATCH`es are last-write-wins by default. Two clients that read the same record, edit the
 **same field**, and both save produce one silent loser: their value disappears with a `200` and no trace.
-(Editing *different* fields is safe — a `PATCH` only writes the fields you send, and the record's search
-vector is rebuilt from the record as **stored**, so a concurrent edit to another field cannot leave the two
-disagreeing.)
+(Editing *different* fields is safe, and so is editing different `properties` or adding different tags to an entity or an
+edge — a `PATCH` is applied to the record as it is stored when it is written, and the record's search vector is rebuilt from
+that record too, so a concurrent edit cannot leave the two disagreeing.)
 
 To make your write conditional, send back the `seq` you read as an `If-Match` header:
 
@@ -353,9 +353,14 @@ Notes:
   of a space after the server starts or a restore ends can raise the counter by up to 100,000 (the instance keeps a version mark in
   `config.json` that a restart, a restore onto an empty database or a wipe continues from), so a record's `seq` may jump
   by that much between two edits. Only compare versions; never add to one, check it for a step or derive a count from it.
-- **A write without `If-Match` is conditional all the same, on the version it read.** If the stored version moved between its
-  read and its store (a peer's copy arrived), it reads the record again and writes above what it now finds, up to three
-  times; after the third miss it answers the `412` above. With `If-Match` there is one try: the version you named.
+- **A write without `If-Match` is conditional all the same, on the record it read.** If another write changed the record between
+  its read and its store (another client, or a peer's copy that arrived), it reads the record again and applies your change to
+  what is stored now. Other writes can win that race on every one of its attempts; then nothing is written and the answer is
+  `409` `write_race_lost`, on REST and MCP alike:
+  `{ "error": "…", "code": "write_race_lost", "id": "<the record>" }`. **Send the same request again.** With `If-Match`, a record
+  that is no longer at the version you named is the `412` above, at once. A merge of two entities follows the same rule: an edit of
+  one of the two that lands meanwhile is merged with it, or answered with the conflict plan when it brings a new conflict. So does
+  an edit of a file's details ([Files](05-files-api.md)).
 - **A version above the ceiling is refused, never wrapped.** A record whose next version would pass
   2^50 minus 2^40 is `409` `record_version_at_ceiling` on REST and MCP alike, with nothing written:
   `{ "error": "…", "code": "record_version_at_ceiling", "id": "<the record>" }`. A merge that would stamp such a record is refused

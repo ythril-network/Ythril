@@ -15,6 +15,7 @@ import { versionsFor } from '../util/version-stamp.js';
 import { withLandingStamp, localRow } from '../sync/record-position-stream.js';
 import { writeInOneCommands } from '../db/one-command.js';
 import { inHeldTransaction } from './held-transaction.js';
+import { againWhenMoved, atMarks, markOf, readMark, type RecordMark } from './write-at-read-version.js';
 import { NUMERIC_MERGE_FNS, BOOLEAN_MERGE_FNS } from '../config/types-knowledge.js';
 import { embed } from './embedding.js';
 import { entityEmbedText } from './embed-text.js';
@@ -694,6 +695,9 @@ interface MergeWrite {
  * space — a first-time model load inside it used to outlive the hold's deadline and fail the merge 503).
  *
  * Precondition: all property conflicts must be resolved before calling this (`mergeEntities` is the door).
+ *
+ * The merge was decided from the two records as they were read, so it writes only over those (Q-1207): `marks`, taken before they were read, or the
+ * records' own. When one has changed since, nothing is written and `RecordMoved` names it; `mergeEntities` answers that by deciding anew.
  */
 export async function executeMerge(
   spaceId: string,
@@ -701,6 +705,7 @@ export async function executeMerge(
   absorbed: EntityDoc,
   mergedProperties: Record<string, string | number | boolean>,
   actor?: WebhookActor,
+  marks: readonly RecordMark[] = [markOf('entities', survivor), markOf('entities', absorbed)],
 ): Promise<{ entity: EntityDoc; deletedDuplicateEdgeIds: string[] }> {
   // An unresolved version is merged with nothing, as either side (Q-624 §8, D4): it changes only by resolve, delete, arrival or re-mint. And the
   // absorbed entity's forks follow the survivor (§7), so the two together may not pass the fork cap: both refused here, before anything is written.
@@ -782,12 +787,13 @@ export async function executeMerge(
   const embeddingFields = derived.set;
 
   const entityColl = col<EntityDoc>(spaceCollection(spaceId, 'entities'));
+  // A commit whose answer was lost may have landed: the survivor at the seq this transaction gave it IS the commit.
+  const landed = async (w: MergeWrite): Promise<boolean> =>
+    (await entityColl.countDocuments(asFilter<EntityDoc>(atReadSeq(survivor._id, w.seq)), { limit: 1 })) === 1;
   const written = await inHeldTransaction(spaceId, 'entity.merge',
-    (session) => admitSpaceWrite(spaceId, undefined, () => relinkAndAbsorb(spaceId, survivor, absorbed, {
+    atMarks(spaceId, marks, landed, (session) => admitSpaceWrite(spaceId, undefined, () => relinkAndAbsorb(spaceId, survivor, absorbed, {
       now, session, set: { properties: mergedProperties, tags: mergedTags, updatedAt: now, ...embeddingFields }, unset: derived.unset,
-    })),
-    // A commit whose answer was lost may have landed: the survivor at the seq this transaction gave it IS the commit.
-    { landed: async (w) => (await entityColl.countDocuments(asFilter<EntityDoc>(atReadSeq(survivor._id, w.seq)), { limit: 1 })) === 1 });
+    }))), { landed });
 
   Object.assign(survivor, { properties: mergedProperties, tags: mergedTags, updatedAt: now, seq: written.seq, ...embeddingFields });
   // What the write removed is gone from the answer and the webhook too, so neither names a vector the record no longer holds.
@@ -929,10 +935,17 @@ export type MergeOutcome =
  * ONE function for the REST merge route, `POST /api/duplicates/:id/merge`, the `graph_merge` tool and automerge.
  * The sequence was written four times, and a check added to one copy is a check the other three do not make — the
  * shape this repository pays for most. A door decides only how to SAY the outcome; what happens is decided here.
+ *
+ * A record that changes while its merge is prepared makes the whole sequence run again from the first read (`againWhenMoved`, Q-1207), so the merge
+ * takes the change along or stops at the conflict it brings; when one changes on every try the merge is refused, `409 write_race_lost`.
  */
 export async function mergeEntities(
   spaceId: string, survivorId: string, absorbedId: string, resolutions: PropertyResolution[], actor?: WebhookActor,
 ): Promise<MergeOutcome> {
+  return againWhenMoved<MergeOutcome>('entities', async () => {
+  // Before the two are read, so whatever changes one of them from here on makes the merge's write miss. One that is not there is the plan's 404.
+  const kept = await readMark(spaceId, 'entities', survivorId);
+  const gone = await readMark(spaceId, 'entities', absorbedId);
   const result = await computeMergePlan(spaceId, survivorId, absorbedId, resolutions);
   if ('error' in result) return { kind: 'not-found', status: result.status, error: result.error };
   const { plan, fullyResolved, survivor, absorbed } = result;
@@ -948,8 +961,9 @@ export async function mergeEntities(
   const mergedProperties = applyResolutions(
     survivor.properties ?? {}, absorbed.properties ?? {}, plan.propertyConflicts, plan.absorbedOnlyProperties,
   );
-  const merged = await executeMerge(spaceId, survivor, absorbed, mergedProperties, actor);
+  const merged = await executeMerge(spaceId, survivor, absorbed, mergedProperties, actor, kept && gone ? [kept, gone] : undefined);
   return { kind: 'merged', plan, absorbed, entity: merged.entity, deletedDuplicateEdgeIds: merged.deletedDuplicateEdgeIds };
+  });
 }
 
 // ── Validation helpers ─────────────────────────────────────────────────────

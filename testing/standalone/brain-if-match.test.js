@@ -29,7 +29,7 @@ import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { balancedFrom, blockAfter } from './_structural-window.mjs';
+import { balancedFrom, blockAfter, bodyOf } from './_structural-window.mjs';
 
 const ROOT = process.cwd();
 const src = (p) => readFileSync(join(ROOT, p), 'utf8');
@@ -46,11 +46,11 @@ const RECORDS = [
   { name: 'chrono', route: 'server/src/api/brain/chrono.ts', store: 'server/src/brain/chrono.ts', update: 'updateChrono' },
 ];
 
-let parseIfMatch, writeFilterFor, writeOutcome, ifMatchFromRequest, preconditionFailedBody;
+let parseIfMatch, writeFilterFor, ifMatchFromRequest, preconditionFailedBody;
 
 before(async () => {
   ({ parseIfMatch } = await import('../../server/dist/util/if-match.js'));
-  ({ writeFilterFor, writeOutcome } = await import('../../server/dist/brain/write-precondition.js'));
+  ({ writeFilterFor } = await import('../../server/dist/brain/write-precondition.js'));
   ({ ifMatchFromRequest, preconditionFailedBody } = await import('../../server/dist/api/brain/_shared.js'));
 });
 
@@ -142,39 +142,42 @@ describe('the precondition is enforced in the write filter', () => {
   it('every update function puts it in the filter of its own findOneAndUpdate', () => {
     // The design claim, asserted where it can fail: a comparison made after the read would pass every other
     // test in this file and still lose updates, because the read-to-write window contains an embed call.
+    // Since Q-1207 the filter is the mark of the record the edit was made from (`at.filter`), and `writeAtReadVersion`
+    // compares the `If-Match` with that mark's version before it hands the filter out.
     for (const r of RECORDS) {
       const code = withoutComments(src(r.store));
-      assert.match(code, /findOneAndUpdate\(\s*\n?\s*asFilter<\w+>\(writeFilterFor\(/,
-        `${r.name}: its update does not build the write filter from writeFilterFor, so the precondition is `
+      assert.match(code, /writeAtReadVersion<\w+>\(spaceId, mark, ifMatchSeq,/, `${r.name}: its update does not hand the precondition to the write`);
+      assert.match(code, /findOneAndUpdate\(\s*\n?\s*asFilter<\w+>\(at\.filter\)/,
+        `${r.name}: its update does not write at the mark it was made from, so the precondition is `
         + 'either absent or evaluated somewhere it is not atomic');
     }
+    assert.match(bodyOf(withoutComments(src('server/src/brain/write-at-read-version.ts')), 'writeAtReadVersion'),
+      /if \(ifMatchSeq !== undefined && mark\.seq !== ifMatchSeq\) throw new RecordMoved\(/,
+      'the loop hands out a filter without comparing the If-Match with the version it names');
   });
 
-  it('every update function stops when the write matched nothing', () => {
-    // All four build the response out of the record as READ. Without this guard a refused write returns a
-    // fabricated 200 describing changes that were never made — which also means the 412 could never fire.
-    for (const r of RECORDS) {
-      const code = withoutComments(src(r.store));
-      assert.match(code, /if \(!before(Write)?\) return null;/,
-        `${r.name}: nothing stops the response being built from the pre-write read`);
-    }
+  it('no update function goes on when the write matched nothing', () => {
+    // All four build the response out of the record as READ. A write that matched nothing and went on would return a
+    // fabricated 200 describing changes that were never made — which also means the 412 could never fire. So the loop
+    // throws for it, and an update function has no `null` of its own write to forget.
+    assert.match(bodyOf(withoutComments(src('server/src/brain/write-at-read-version.ts')), 'writeAtReadVersion'),
+      /if \(done === null\) throw new RecordMoved\(/, 'a write that matched nothing comes back as if it had landed');
   });
 });
 
 describe('the metric keeps meaning what it meant', () => {
-  it('a refused write is not counted as a collision', () => {
-    // A collision is a lost update that HAPPENED; a refusal is one that did not. Folding them would also
-    // corrupt the measurement the 412 work was prioritised on, since the collision series has been
-    // accumulating since the counter shipped and would change meaning halfway through.
-    assert.equal(writeOutcome(false, true, false), 'refused');
-    assert.equal(writeOutcome(true, true, false), 'clean');
-    assert.equal(writeOutcome(true, false, true), 'collision');
-  });
-
-  it('a vanished record with no precondition is not counted as clean', () => {
-    // This was the pre-existing bug: `null` back from the write was labelled `clean`, so a record deleted
-    // inside the window was recorded as a healthy write.
-    assert.equal(writeOutcome(false, false, false), 'collision');
+  it('a write is counted clean only after it landed, and a refusal is not a collision', () => {
+    // An update function reaches its `clean` only past the write, which throws when it matched nothing; the loop counts the
+    // other two. What each edit adds to the series is measured in `two-edits-of-one-record-both-keep-what-they-stored-db`.
+    for (const r of RECORDS) {
+      const code = withoutComments(src(r.store));
+      const write = code.indexOf('writeAtReadVersion<');
+      const clean = code.lastIndexOf('outcome: \'clean\'');
+      assert.ok(write > 0 && clean > write, `${r.name}: counts a clean write before the write`);
+    }
+    const loop = withoutComments(src('server/src/brain/write-at-read-version.ts'));
+    assert.match(loop, /countBrainWriteSeq\(part, 'refused'\)/);
+    assert.match(loop, /countBrainWriteSeq\(part, 'collision'\)/);
   });
 
   it('all three outcomes are pre-declared for all four collections', () => {

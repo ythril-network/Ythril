@@ -3,7 +3,7 @@ import { ConnectionsNotWritten } from './brain/connections-not-written.js';
 import { storeFailureAnswer } from './brain/store-failure.js';
 import { spaceActAnswer } from './spaces/space-act-answer.js';
 import { sendCaughtFailure, sendStoreFailure, sendConnectionsNotWritten, sendEdgeIdentityBuilding } from './api/send-failure.js';
-import { EdgeIdentityBuilding } from './util/errors.js';
+import { EdgeIdentityBuilding, RecordWriteRaceLost } from './util/errors.js';
 import express from 'express';
 import compression from 'compression';
 import { shouldCompress, staticCacheControl } from './util/transfer.js';
@@ -602,8 +602,9 @@ export function createApp() {
 
   // ── Global error handler ─────────────────────────────────────────────────
   app.use((err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    // Propagate HTTP-level errors from body-parser (e.g. 413 Payload Too Large)
-    if (err && typeof err === 'object' && 'status' in err && typeof (err as { status: unknown }).status === 'number') {
+    // Propagate HTTP-level errors from body-parser (e.g. 413 Payload Too Large). A write that lost every try (409) carries a status too, and its
+    // code and id with it, which this answer has no place for: it is answered with the other refusals of a write, below (Q-1207).
+    if (!(err instanceof RecordWriteRaceLost) && err && typeof err === 'object' && 'status' in err && typeof (err as { status: unknown }).status === 'number') {
       const httpErr = err as { status: number; message: string };
       const s = httpErr.status;
       const status = (s >= 400 && s < 600) ? s : 500;

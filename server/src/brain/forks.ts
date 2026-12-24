@@ -739,6 +739,9 @@ export async function resolveFork(spaceId: string, raw: Readonly<Record<string, 
   }
   if (fork.seq !== ifMatchSeq) throw new ForkRefusal(409, `${word} fork '${peerText(forkId)}' changed since it was listed; list again`);
   const parentId = fork.forkOf;
+  // Taken before the parent is read, so whatever changes the parent from here on makes the keep's write miss (Q-1207).
+  const { readMark } = await import('./write-at-read-version.js');
+  const parentMark = await readMark(spaceId, family, parentId);
   const parent = await coll.findOne(asFilter<{ _id: string }>({ _id: parentId }), { projection: NEVER_RETURNED_PROJECTION }) as (Record<string, unknown> & { _id: string; seq?: number }) | null;
   if (parent && ifMatchParentSeq === 0) {
     throw new ForkRefusal(400, `ifMatchParentSeq 0 says the fork has no parent, and its parent '${peerText(parentId)}' is stored; send the parent's version as listed`);
@@ -757,7 +760,7 @@ export async function resolveFork(spaceId: string, raw: Readonly<Record<string, 
   const blank = redacted ? [...REDACTED_CHRONO_FIELDS, 'contentRedacted', 'contentRedactedAt'] : [];
   const keptBody = keep === 'fork' ? fork : parent;
   // The type's schema refuses what the keep would leave: a 422 in the schema's own sentence, before anything is written (design §9).
-  const written = await writeKeptBody(spaceId, family, parent, keptBody, { aboveVersion: Math.max(fork.seq ?? 0, parent.seq ?? 0), ifMatchSeq: ifMatchParentSeq, blank })
+  const written = await writeKeptBody(spaceId, family, parent, keptBody, { aboveVersion: Math.max(fork.seq ?? 0, parent.seq ?? 0), ifMatchSeq: ifMatchParentSeq, blank, mark: parentMark ?? undefined })
     .catch((err: unknown) => { throw err instanceof SchemaViolationError ? new ForkRefusal(422, err.check.message) : err; });
   if (!written) throw new ForkRefusal(409, `the parent '${peerText(parentId)}' of ${word.toLowerCase()} fork '${peerText(forkId)}' changed while it was being resolved; list again`);
 

@@ -19,7 +19,7 @@ import { entityDeleteBlockers } from '../../brain/entity-delete-guard.js';
 import { resolveMetaRefs, getSpaceMeta } from '../../spaces/schema-validation.js';
 import { type UpdateValidation } from '../../brain/write-validation.js';
 import { schemaWarningAnswer, UNDECLARED_KEY_RULE, UNKNOWN_ARGUMENT_RULE } from '../schema-warnings.js';
-import { TTL_DAYS_SCHEMA, SUPPRESS_EMBEDDINGS_SCHEMA, SUPERSEDED_SCHEMA, ttlDaysFromArgs, unitScoreSchema, uuidSchema, waitForEmbeddingSchema, DELETION_REACH, FORKS_GO_WITH_THEIR_SUBJECT, FORK_ROWS_ARE_READ_ONLY } from './shared.js';
+import { TTL_DAYS_SCHEMA, SUPPRESS_EMBEDDINGS_SCHEMA, SUPERSEDED_SCHEMA, ttlDaysFromArgs, unitScoreSchema, uuidSchema, waitForEmbeddingSchema, DELETION_REACH, FORKS_GO_WITH_THEIR_SUBJECT, FORK_ROWS_ARE_READ_ONLY, OTHER_WRITES_MEANWHILE } from './shared.js';
 import { parseRecordSuppression } from '../../brain/suppress-embeddings.js';
 import { parseRecordSuperseded } from '../../brain/record-flag.js';
 import { connectionSchemas, applyConnections, assertConnections, connectionSubject } from '../../brain/write-connections.js';
@@ -228,6 +228,7 @@ export const update_factTool: ToolHandler = {
     + 'RESPONSE: one line with the fact\'s id and its new `seq` — the fact\'s version, which a peer compares to know '
     + 'whether this copy is newer. A fact whose next version would pass the ceiling is refused (`409` `record_version_at_ceiling`, nothing '
     + 'written). An id that does not exist is an error, not a silent no-op.\n\n'
+    + OTHER_WRITES_MEANWHILE
     + UNKNOWN_ARGUMENT_RULE,
   mutating: true,
   spaceRequired: true,

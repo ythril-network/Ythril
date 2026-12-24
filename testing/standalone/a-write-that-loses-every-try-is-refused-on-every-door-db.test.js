@@ -14,7 +14,7 @@
  *
  * ## Seen red
  *
- * @RED@
+ * On v6.5.10 (2b2362b1d): every case but the kept version of a file's details, which was written after the repair and was not run there.
  *
  * Run: node --test testing/standalone/a-write-that-loses-every-try-is-refused-on-every-door-db.test.js
  * (a server build, the test MongoDB, and a private IPv4 on the host)
@@ -27,7 +27,8 @@ import { privateAddressSkipReason } from './_private-address.mjs';
 import { build } from './_push-door.mjs';
 import { openFileActDoors } from './_file-act-doors.mjs';
 import { findHandler } from './_fork-kinds.mjs';
-import { fakeRes } from './_vote-round-instance.mjs';
+import { callRoute, fakeRes } from './_vote-round-instance.mjs';
+import { appRouter } from '../_shared/in-process-app.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 const S = 'b497lost';
@@ -42,7 +43,7 @@ const EDITS = {
   edge: { part: 'edges', path: '/spaces/:spaceId/edges/:id', tool: 'update_edge' },
 };
 
-let acts, door, proto, brainRouter, rights;
+let acts, door, proto, brainRouter, rights, app, lastHandler;
 let undo = [];
 
 const stored = (part, id) => door.coll(S, part).findOne({ _id: id });
@@ -57,8 +58,10 @@ async function rest(method, path, params, { body = {}, query = {} } = {}) {
   const handler = findHandler(brainRouter, method, path);
   assert.ok(handler, `no ${method} ${path} on the brain router`);
   const res = fakeRes();
-  await handler({ method: method.toUpperCase(), params: { spaceId: S, ...params }, body, query, headers: {}, ip: '127.0.0.1', get: () => undefined,
-    authToken: { id: 't', name: 'test', rights } }, res);
+  const req = { method: method.toUpperCase(), path, url: path, params: { spaceId: S, ...params }, body, query, headers: {}, ip: '127.0.0.1', get: () => undefined,
+    authToken: { id: 't', name: 'test', rights } };
+  // What a route does not answer itself is answered by the application's own last handler, as Express hands it over.
+  try { await handler(req, res); } catch (err) { lastHandler(err, req, res, () => {}); }
   return { status: res.code, body: res.body };
 }
 async function mcp(tool, args) {
@@ -121,13 +124,16 @@ describe('a write that loses every try is refused alike on every door', { skip }
     acts = await openFileActDoors({ suite: 'b497_lost', space: S });
     door = acts.door;
     ({ brainRouter } = await import('../../server/dist/api/brain/index.js'));
+    app = await appRouter();
+    lastHandler = app.router.router.stack.at(-1).handle;
+    assert.equal(lastHandler.length, 4, 'fixture: the last layer of the application is not its error handler');
     const { SPACE_AREAS } = await import('../../server/dist/config/rights-shape.js');
     rights = { instanceAdmin: true, createSpaces: true, perSpace: {}, floor: Object.fromEntries(SPACE_AREAS.map(a => [a, 'admin'])) };
     proto = Object.getPrototypeOf(door.mongo.col('probe'));
   });
   beforeEach(async () => { await acts.reset(); });
   afterEach(stopMoving);
-  after(async () => { await acts?.close(); });
+  after(async () => { await app?.close(); await acts?.close(); });
 
   for (const [kind, { part, path, tool }] of Object.entries(EDITS)) {
     it(`an edit of one ${kind}`, async () => {
@@ -173,6 +179,37 @@ describe('a write that loses every try is refused alike on every door', { skip }
     await refusedAlike({
       REST: one((survivorId, absorbedId) => rest('post', '/spaces/:spaceId/entities/:survivorId/merge/:absorbedId', { survivorId, absorbedId }, { body: { resolutions: [] } })),
       MCP: one((survivorId, absorbedId) => mcp('graph_merge', { survivorId, absorbedId, resolutions: [] })),
+    });
+  });
+
+  it('a kept version of a file\'s details that is put back: one conflict and a list of them, and the conflict stays open', async () => {
+    const { conflictsRouter } = await import('../../server/dist/api/conflicts.js');
+    const authToken = { id: 't', name: 'test', rights };
+    let n = 0;
+    const one = (call) => async () => {
+      const id = `kept-${++n}.txt`;
+      const conflict = randomUUID();
+      await acts.seed(id, { properties: { old: 'kept' }, seq: 5, pos: 5, posAtSeq: 5 });
+      await door.coll(S, 'conflicts').insertOne({ _id: conflict, spaceId: S, kind: 'metadata', originalPath: id, losing: { properties: { mine: 1 } }, seq: 5,
+        peerInstanceId: 'peer', peerInstanceLabel: 'Peer', detectedAt: '2026-01-01T00:00:00.000Z' });
+      keepMoving('files', id);
+      const answer = await call(conflict);
+      assert.deepEqual((await stored('files', id)).properties, { old: 'kept' }, 'a refused resolution is stored');
+      assert.ok(await stored('conflicts', conflict), 'a refused resolution closed the conflict');
+      return { id, answer };
+    };
+    await refusedAlike({
+      single: one(async (conflict) => {
+        const { code, body } = await callRoute(conflictsRouter, 'post', '/:id/resolve', { params: { id: conflict }, body: { action: 'keep-local' }, authToken });
+        return { status: code, body };
+      }),
+      // An item of a list names the conflict as its id; the file stands in the sentence.
+      list: one(async (conflict) => {
+        const { body } = await callRoute(conflictsRouter, 'post', '/bulk-resolve', { body: { ids: [conflict], action: 'keep-local' }, authToken });
+        const [item] = body.failed;
+        assert.equal(item?.id, conflict);
+        return { status: item.status, body: { ...item, id: /^'([^']+)'/.exec(item.error)?.[1] } };
+      }),
     });
   });
 

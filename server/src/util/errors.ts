@@ -168,6 +168,23 @@ export class EndpointRemoved extends Error {
   }
 }
 
+/** The code of the refusal below. A constant, never a literal at a site. */
+export const WRITE_RACE_LOST = 'write_race_lost';
+
+/**
+ * A write was made from the record as it was read, and on each of its tries another write had changed that record first (Q-1207). Nothing of it is
+ * stored, except what `stored` says: an upload's bytes are on the disk by the time its record is written. `409`, `{ error, code, id }` on every
+ * door that answers a write (`connectionRefusalAnswer`; MCP carries the same body and sentence). The caller sends the same write again.
+ */
+export class RecordWriteRaceLost extends Error {
+  override readonly name = 'RecordWriteRaceLost';
+  readonly code = WRITE_RACE_LOST;
+  readonly status = 409 as const;
+  constructor(readonly id: string, tries: number, stored = 'nothing was written. Retry it') {
+    super(`'${id}' was changed by other writes on each of this write's ${tries} attempts; ${stored} (${WRITE_RACE_LOST}).`);
+  }
+}
+
 /** The code of the refusal below, and of the write warning that reports the same event when the link was only part of a larger write. A constant, never a literal at a site. */
 export const LINK_TARGET_REMOVED = 'link_target_removed';
 

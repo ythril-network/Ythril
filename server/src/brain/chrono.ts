@@ -2,7 +2,7 @@ import { reconcileLinks, assertDesiredLinks } from './links.js';
 import { takenBackLinkWarnings } from './gone-entity-references.js';
 import { brainWriteSeqTotal } from '../metrics/registry.js';
 import { col, asFilter, asUpdate } from '../db/mongo.js';
-import { writeAtReadVersion } from './write-at-read-version.js';
+import { editFromMark, writeAtReadVersion } from './write-at-read-version.js';
 import { removeRecords } from './record-removal.js';
 import { refuseForkEdit } from './forks.js';
 import { listReadMaxMs } from './tag-filter.js';
@@ -23,7 +23,6 @@ import { applyDeleteFields } from './delete-fields.js';
 import { enqueueEmbedJob, EMBED_PRIORITY } from './embed-queue.js';
 import { emitWebhookEvent, type WebhookActor } from '../webhooks/dispatcher.js';
 import type { ChronoEntry } from '../config/types.js';
-import { writeFilterFor, writeOutcome } from './write-precondition.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { planChrono, chronoWant, type ChronoInput, type ChronoFields } from './write-plan/plan-chrono.js';
 import { planAndCommitOne } from './write-plan/plan-and-commit.js';
@@ -158,6 +157,8 @@ export async function updateChrono(
 ): Promise<ChronoEntry | null> {
   // Refused before anything is read; the write below is admitted and counted again, at the instant it is made.
   assertSpaceTakesWrites(spaceId, 'chrono');
+  // The whole edit from here on, made again from its first read when another write lands before it (Q-1207).
+  return editFromMark<ChronoEntry>(spaceId, 'chrono', id, ifMatchSeq, async (mark) => {
   // A link taken back because its entity was deleted while this was written is a warning on the answer (`link_target_removed`, Q-305).
   const takenBack = takenBackLinkWarnings(onValidation);
   const existing = await col<ChronoEntry>(spaceCollection(spaceId, 'chrono'))
@@ -256,28 +257,20 @@ export async function updateChrono(
 
   applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
     { collection: 'chrono', existing: existing as unknown as Record<string, unknown> }); // F10
-  // Lost-update detection, identical to `updateFact` and for the same reason: `returnDocument: "before"`
-  // hands back the record as it was at WRITE time, so comparing its seq with the one read at the top of this
-  // function is exactly the test for another writer landing in the window. Observation only — no write that
-  // previously succeeded is now rejected.
+  // Written only over the entry this edit was made from (`at.filter`), so everything below describes a write that happened.
   // The store write is ONE admitted and counted unit, from its own check (`admitSpaceWrite`): an act registered while this update was being
   // prepared refuses it, and one registered after waits for it.
-  const beforeWrite = await admitSpaceWrite(spaceId, 'chrono', () => writeAtReadVersion<ChronoEntry>(spaceId, 'chrono', id, ifMatchSeq, (at) => {
+  await admitSpaceWrite(spaceId, 'chrono', () => writeAtReadVersion<ChronoEntry>(spaceId, mark, ifMatchSeq, (at) => {
     $set['seq'] = at.version;
     const updateOp: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
     if (Object.keys($unset).length > 0) updateOp['$unset'] = $unset;
     return col<ChronoEntry>(spaceCollection(spaceId, 'chrono')).findOneAndUpdate(
-      asFilter<ChronoEntry>(writeFilterFor(id, { readSeq: at.readSeq, ifMatchSeq })),
+      asFilter<ChronoEntry>(at.filter),
       asUpdate<ChronoEntry>(updateOp),
       { returnDocument: 'before' },
-    );
-  }, 'chrono.update')) as ChronoEntry | null;
-  brainWriteSeqTotal.labels({
-    collection: 'chrono',
-    outcome: writeOutcome(!!beforeWrite, ifMatchSeq !== undefined, !!beforeWrite && beforeWrite.seq !== existing.seq),
-  }).inc();
-  // Nothing matched, so nothing was written; the response below is built from `existing`.
-  if (!beforeWrite) return null;
+    ) as Promise<ChronoEntry | null>;
+  }, 'chrono.update'));
+  brainWriteSeqTotal.labels({ collection: 'chrono', outcome: 'clean' }).inc();
   const updatedChrono = { ...existing, ...($set as Partial<ChronoEntry>) } as ChronoEntry;
   if ('_expireAt' in $unset) delete (updatedChrono as { _expireAt?: unknown })._expireAt;
   // Toggling exclusion always ends in an embed job, and the job handles BOTH directions — it unsets
@@ -306,6 +299,7 @@ export async function updateChrono(
   }
   if (actor) emitWebhookEvent({ event: 'chrono.updated', spaceId, entry: eventEntryOf(updatedChrono), ...actor });
   return withoutVector(updatedChrono);
+  });
 }
 
 /**

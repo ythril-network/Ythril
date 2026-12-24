@@ -93,6 +93,11 @@ export const FORK_ROWS_ARE_READ_ONLY =
   'A FORK ROW IS READ-ONLY: a record whose `forkOf` is set is an unresolved version of another record, and an update, a relabel, a save by its id '
   + 'or a merge naming it is refused with 409 (code fork_row_read_only). Settle it with `resolve_fork`, or delete it by its id. ';
 
+/** What an edit does when other writes change the record meanwhile (Q-1207): the one sentence the tools that change a stored record carry. */
+export const OTHER_WRITES_MEANWHILE =
+  'OTHER WRITES TO THE SAME RECORD ARE KEPT. When one lands while this call runs, the call reads the record again and applies itself to what is '
+  + 'stored now. When that happens on every attempt, the call is refused with 409 (code write_race_lost, `id` the record) and nothing of it is written: send it again.\n\n';
+
 /** What a read returns of FORK rows (Q-624 §6, §15): the one sentence `filter`, `query` and `recall` carry. */
 export const FORK_ROWS_IN_READS =
   'Rows carrying `forkOf` are unresolved versions of the record `forkOf` names (every kind but links and files can fork); '

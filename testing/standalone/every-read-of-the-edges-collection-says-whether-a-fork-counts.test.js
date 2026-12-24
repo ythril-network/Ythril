@@ -104,7 +104,7 @@ const EXEMPT = {
     'brain/forks.ts:forksOfSpace', 'brain/forks.ts:resolveFork', 'brain/forks.ts:resolveOrphan', 'brain/fork-counts.ts:forkCountsOf',
   ]),
   ...reasoned('it reads one row by id to ask whether it IS a fork (the refusal of an ordinary edit), or removes fork rows a 5.6 build cannot read', [
-    'brain/write-at-read-version.ts:writeAtReadVersion', 'sync/positions-rollback.ts:rollBackForks',
+    'brain/write-at-read-version.ts:readMark', 'sync/positions-rollback.ts:rollBackForks',
     // An applied tombstone's cascade asks which tombstoned subjects are still held before it removes their forks (Q-624 §7, R7).
     'sync/tombstone-apply.ts:cascadeToForks',
   ]),
@@ -126,6 +126,8 @@ const EXEMPT = {
     'api/contradictions.ts:answerAlreadyResolved', 'brain/structured-claims.ts:readStructuredClaims',
     'brain/write-connections.ts:connectionSubject', 'brain/entity-refs.ts:missingRefs', 'sync/linkage-check.ts:missingTargets',
     'brain/links.ts:sourceDoc',
+    // Whether the row an edit was made from still is that row: by its `_id`, and a mark of a fork row is never made (`markOf` refuses one).
+    'brain/write-at-read-version.ts:atMarks',
     // The read-back of a removal whose commit reply was lost: by the `_id`s the removal named, so a fork row (a different id) is never counted.
     'brain/tombstones.ts:removeWithTombstones',
   ]),
