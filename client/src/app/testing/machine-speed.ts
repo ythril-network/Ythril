@@ -12,6 +12,7 @@
  * ## How a limit is written
  *
  * As the milliseconds it means on GitHub's machines, and compared with `ms` as it is. A limit is never raised for a slow machine.
+ * It holds the work's own cost, the least of the readings: what only the first pass costs (compiling, a table built once) is in no limit.
  *
  * Each call prints one line with the raw times and the answer, so any run shows what the fixed work costs where it ran. When Node or GitHub's machines
  * change, `machine-speed.spec.ts` goes red for all its works the same way, and {@link FIXED_WORK_GITHUB_MS} is read again from those lines.
@@ -24,8 +25,8 @@ export const FIXED_WORK_GITHUB_MS = 150;
 
 /** The fixed work is timed at least this often, however few readings the passes take: the least of one or two is a guess on a loaded host. */
 const LEAST_READINGS = 3;
-/** Below this many ms the fixed work is within a few steps of the clock (10 ms), and the scale read from it is a guess. */
-const SHORTEST_FIXED_MS = 40;
+/** Below this many ms a step of the clock (10 ms) is more than an eighth of the fixed work, and the scale read from it is a guess: more work is then needed here. */
+const SHORTEST_FIXED_MS = 80;
 
 /** The sizes of the three pieces, about equal shares of the whole: distances between points, reads over 8 MB, small objects in a map. */
 const POINTS = 300, ROUNDS = 140, CELLS = 1 << 21, STRIDE = 1_140_671, READS = 7_000_000, OBJECTS = 90_000, LOOKUP_STEP = 3;
