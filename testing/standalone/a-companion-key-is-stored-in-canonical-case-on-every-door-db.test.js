@@ -9,7 +9,8 @@
  * - A write naming one language twice (`label@de` and `label@DE`) is refused with the package's `language_repeated` sentence, every mode.
  * - A write of `label@de` onto a record holding `label@DE` (a peer's spelling) replaces it: one key per language is left.
  * - `deleteFields: ['properties.label@de']` removes every spelling of German and nothing else; `properties.weight@unit` removes the unit only.
- * - An update that writes `label@de` and removes `properties.label@DE` renames the key: the text it writes stays (Q-1195).
+ * - An update that writes one spelling of a language and removes another renames the key: the text it writes stays, in the store and in the
+ *   answer (Q-1195).
  * - A quantity's default fills the plain value only when neither the value nor its unit is given, and never writes a unit.
  * - A merge of `300 g` and `1 kg` with `fn:avg` stores `0.65` in kg and no unit; `300 g` and `0.3 kg` are no conflict; `absorbed` takes the
  *   value and its unit together; a resolution naming `weight@unit` is refused.
@@ -87,19 +88,22 @@ describe('every write door stores a tag in canonical case and one key per langua
 describe('an update that writes a language and removes another spelling of it keeps the text it writes', { skip }, () => {
   const mode = 'strict', space = spaceOf(mode);
   const COLLECTION = { entity: 'entities', fact: 'facts', chrono: 'chrono', edge: 'edges' };
-  const change = { properties: { 'label@de': 'Stuhl' }, deleteFields: ['properties.label@DE'] };
-  for (const [kind, collection] of Object.entries(COLLECTION)) {
+  const { 'label@DE': _peer, ...others } = SEED;
+  const RENAMES = [['label@DE', 'label@de'], ['label@de', 'label@DE']];
+  for (const [kind, collection] of Object.entries(COLLECTION)) for (const [was, now] of RENAMES) {
+    const change = { properties: { [now]: 'Stuhl' }, deleteFields: [`properties.${was}`] };
     const DOORS = {
       REST: () => d.rest('PATCH', `/api/brain/spaces/${space}/${collection}/${IDS[kind]}`, change).then(a => ({ ok: a.status < 400, text: a.text })),
       MCP: () => d.mcp(`update_${kind}`, { space, id: IDS[kind], ...change }).then(a => ({ ok: !a.isError, text: a.text })),
     };
     for (const [door, send] of Object.entries(DOORS)) {
-      it(`${kind} over ${door}`, async () => {
-        await d.fresh(mode, SEED);
+      it(`${kind} over ${door}: ${was} becomes ${now}`, async () => {
+        await d.fresh(mode, { ...others, [was]: 'alt' });
         const a = await send();
         assert.equal(a.ok, true, a.text.slice(0, 300));
         const { properties } = await d.stored(mode, kind);
-        assert.deepEqual(properties, { note: 'n', 'label@de': 'Stuhl', 'label@fr': 'chaise', weight: 2, 'weight@unit': 'g' });
+        assert.deepEqual(properties, { ...others, 'label@de': 'Stuhl' });
+        if (door === 'REST') assert.deepEqual(JSON.parse(a.text).properties, properties, 'the answer holds what is stored');
       });
     }
   }
