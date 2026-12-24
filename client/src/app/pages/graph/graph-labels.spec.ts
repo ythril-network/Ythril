@@ -12,7 +12,7 @@ import { PICK_ALPHA_MIN, PROJECTED, projectDots } from '../../core/graph-cloud/p
 import { BASE_DOT_ALPHA, dotSize } from '../../core/graph-cloud/renderer';
 import yflows from '../../core/graph-cloud/yflows-cloud.fixture.json';
 import { cloudOf, kindsCloudOf, syntheticCloud100k } from '../../core/graph-cloud/synthetic-cloud.fixture';
-import { leastThreadCpuMs } from '../../testing/thread-cpu-time';
+import { leastGithubMs } from '../../testing/machine-speed';
 import { chooseLabels, edgeLabelsAt, LABEL_CAP, type LabelScene, type PlacedLabel } from './graph-labels';
 
 const WIDTH = 1400, HEIGHT = 1000;
@@ -172,7 +172,7 @@ describe('the Labels toggle: every dot, most connected first (bundle-443)', () =
     let placed: PlacedLabel[] = [];
     // the walk reads about a hundred entries and costs well under a millisecond: 20 passes a reading still read 0 on a clock that ticks in 10 ms
     // (testing/thread-cpu-time.ts), so a reading times 500 (each tick then counts 0.02 ms)
-    const { ms } = leastThreadCpuMs(() => { placed = chooseLabels(big); }, undefined, undefined, 500);
+    const { ms } = leastGithubMs(() => { placed = chooseLabels(big); }, undefined, undefined, 500);
     expect(placed, 'the cap, with no dot big enough for the 14 px rule').toHaveLength(45);
     const rank = new Int32Array(total);
     kinds.byDegree.forEach((record, k) => { rank[record] = k; });

@@ -10,7 +10,7 @@ import { COLUMN_LOOK, columnPlane, drawingBounds } from './column-plane';
 import { routeFocusPlane } from './focus-plane-routes';
 import type { RoutePoint } from './orthogonal-router';
 import type { PlaneBox } from './focus-plane';
-import { leastThreadCpuMs } from '../../testing/thread-cpu-time';
+import { leastGithubMs } from '../../testing/machine-speed';
 
 /** The widest drawing the probe measured on y-flows, px: about 11 px text on a 374 px phone. */
 const WIDEST_YFLOWS = 376;
@@ -118,7 +118,7 @@ describe('columnPlane on a dense plane (Q-1060, vet B4, A10, A11)', () => {
   it(`a hub of 60 neighbours is planed and routed within ${DENSE_BOUND_MS} ms (the least of five passes)`, () => {
     const hub = ['Hub', ...Array.from({ length: 60 }, (_, i) => `H-${String(i).padStart(2, '0')}`)];
     const spokes = hub.slice(1).map((n) => ['Hub', n] as const);
-    const { result, ms } = leastThreadCpuMs(() => routeFocusPlane(columnPlane({ selected: 'Hub', neighbours: hub.slice(1), heights: heightsOf(hub), ...lookOf }), spokes));
+    const { result, ms } = leastGithubMs(() => routeFocusPlane(columnPlane({ selected: 'Hub', neighbours: hub.slice(1), heights: heightsOf(hub), ...lookOf }), spokes));
     expect(result.unrouted).toEqual([]);
     expect(result.edges).toHaveLength(60);
     expect(ms).toBeLessThanOrEqual(DENSE_BOUND_MS);

@@ -3,8 +3,8 @@
  *
  * DEC-F48-2 sets the owner's budget: a 2k layout within 5 s in the client unit tests. The layout once measured 4.2 to 5.4 s of thread CPU time on
  * the export (1946 records, 3117 edges, 300 ticks), so a local preflight that ran the client suite failed `layout.worker.spec.ts` on one run in
- * two. This case holds the engine itself to half that budget, in the thread's own CPU time (`threadCpuMs`: a loaded host's waiting is not the
- * layout's cost), so the suite's load never decides the budget. It lives here, not in the engine's folder, because it reads the cloud's fixture and
+ * two. This case holds the engine itself to half that budget, in the thread's own CPU time on GitHub's machines (`leastGithubMs`: neither a loaded
+ * host's waiting nor a slower processor is the layout's cost), so the suite's load never decides the budget. It lives here, not in the engine's folder, because it reads the cloud's fixture and
  * the CPU-time reader, which the engine's folder may not import. Its quality clauses (joined records nearer than unjoined, no NaN, the same seed
  * the same positions) are asserted on the same export by `core/graph-cloud/layout.worker.spec.ts`.
  *
@@ -22,7 +22,7 @@ import { describe, expect, it } from 'vitest';
 import { createForceLayout3d } from '../core/diagram-layout/force-layout-3d';
 import { parseGraphCloud } from '../core/graph-cloud/cloud';
 import yflows from '../core/graph-cloud/yflows-cloud.fixture.json';
-import { threadCpuMs } from './thread-cpu-time';
+import { leastGithubMs } from './machine-speed';
 
 const SEED = 7;
 /** A full run's ticks, as the cache asks for them. */
@@ -34,10 +34,10 @@ describe('the force layout on the y-flows export', () => {
   const cloud = parseGraphCloud(yflows);
 
   it(`runs ${TICKS} ticks in under ${CPU_CEILING_MS} ms of thread CPU time, every position finite`, () => {
-    const started = threadCpuMs();
-    const layout = createForceLayout3d(cloud.ids.length, cloud.src, cloud.dst, { seed: SEED, ticks: TICKS });
-    const positions = layout.run();
-    const took = threadCpuMs() - started;
+    const { result: { layout, positions }, ms: took } = leastGithubMs(() => {
+      const made = createForceLayout3d(cloud.ids.length, cloud.src, cloud.dst, { seed: SEED, ticks: TICKS });
+      return { layout: made, positions: made.run() };
+    }, 2);
     console.log(`force layout: ${cloud.ids.length} records, ${cloud.src.length} edges, ${TICKS} ticks in ${took.toFixed(0)} ms of thread CPU time`);
     expect(layout.ticks).toBe(TICKS);
     expect(positions.every(Number.isFinite)).toBe(true);
