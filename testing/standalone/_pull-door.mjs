@@ -129,6 +129,8 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
   let door;
   let families = [];
   let maxCap = Infinity;
+  /** This build's peer floor (`sync/peer-floor.ts`), the version a scripted member gossip answer names by default; read once the door is open. */
+  let minPeerVersion = '0.0.0';
   const state = {
     /** `(body, query) => body` — rewrites the real GET handler's answer on its way to the receiver. */
     tamper: null,
@@ -223,6 +225,25 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
      */
     fileUploads: [],
     fileUpload: null,
+    // ── a member that does not carry a space (Q-1123) ──────────────────────────────────────────────────────────────────
+    /**
+     * Space (as the receiver names it in `?spaceId=`) -> `{ status, body }`: `POST /api/sync/tombstones` for that space is answered with it INSTEAD of
+     * accepting the page, and the page is not added to `received`. The member that lacks one space and is pushed its tombstones (Q-1123):
+     * `423 { code: 'space_declined', reason: 'not-carried' }`, or a bare `403`. A space not named is accepted as ever.
+     */
+    tombstonePushRefusals: {},
+    /** Every tombstone push the receiver sent, refused or not: `{ spaceId, networkId, status }`, in arrival order. */
+    tombstonePushes: [],
+    /**
+     * The fake peer's answer to the member gossip `POST /api/sync/networks/:networkId/members`, or null to leave the route to `network` (which 404s
+     * it when unset, as before). `{ spaces, version?, instanceId?, status?, body?, raw? }`: by default `200 { status: 'ok', self }`, `self` naming
+     * `instanceId` (default `PEER`), the label, `version` (default this build's `MIN_PEER_VERSION`, so the floor admits it) and the announced `spaces`.
+     * `status` other than 200 answers `{ error }` with it; `body` is sent whole instead (`{ status: 'unknown_member' }`); `raw` is sent as the
+     * JSON body's text unparsed (a body the receiver cannot parse).
+     */
+    membersAnswer: null,
+    /** Every member gossip POST the receiver sent: `{ networkId, body }`. */
+    memberPosts: [],
   };
 
   const app = express();
@@ -249,6 +270,10 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
     await door.handler('get', '/tombstones')(req, res);
   });
   app.post('/api/sync/tombstones', express.json({ limit: '100mb' }), (req, res) => {
+    const pushedSpace = String(req.query.spaceId ?? '');
+    const refusal = state.tombstonePushRefusals[pushedSpace];
+    state.tombstonePushes.push({ spaceId: pushedSpace, networkId: req.query.networkId, status: refusal?.status ?? 200 });
+    if (refusal) { res.status(refusal.status).json(refusal.body ?? { error: 'scripted refusal' }); return; }
     const page = Array.isArray(req.body?.tombstones) ? req.body.tombstones : [];
     state.received.push(...page);
     // A 6.0 receiver stamps every push answer `positions: 1` (`sync/wire-answer.ts`): a sender reads one without it as a 5.x peer and ends the member's turn.
@@ -268,6 +293,16 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
     for (const [key, items] of entries) state.pushedRecords.push(...items.map(d => ({ key, ...d })));
     // A scripted answer is a 6.0 receiver's too: it says `positions: 1` unless the case wrote its own (a 5.x-shaped answer is made by `_b81b-wire.mjs`, in front of this peer).
     res.json(scripted?.body ? { positions: 1, ...scripted.body } : { status: 'ok', positions: 1 });
+  });
+  // The member gossip, as a case scripts it (`membersAnswer`); unset, it falls through to `network`.
+  app.post('/api/sync/networks/:networkId/members', express.json({ limit: '1mb' }), (req, res, next) => {
+    const a = state.membersAnswer;
+    if (!a) { next(); return; }
+    state.memberPosts.push({ networkId: req.params.networkId, body: req.body });
+    if (a.raw !== undefined) { res.status(a.status ?? 200).type('application/json').send(a.raw); return; }
+    if ((a.status ?? 200) !== 200) { res.status(a.status).json({ error: 'scripted: the member failed its gossip answer' }); return; }
+    if (a.body !== undefined) { res.json(a.body); return; }
+    res.json({ status: 'ok', self: { instanceId: a.instanceId ?? PEER, label: PEER_LABEL, url, version: a.version ?? minPeerVersion, spaces: a.spaces ?? [] } });
   });
   app.use('/api/sync/networks', express.json({ limit: '100mb' }), (req, res, next) => {
     if (state.network) state.network(req, res, next); else next();
@@ -380,6 +415,7 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
   const { syncCyclesTotal, SYNC_CYCLE_STATUSES } = await import('../../server/dist/metrics/registry.js');
   families = (await import('../../server/dist/sync/replicated-families.js')).REPLICATED_FAMILIES.map(f => f.payloadKey);
   maxCap = (await import('../../server/dist/util/bounded-read.js')).maxUpstreamResponseBytes();
+  minPeerVersion = (await import('../../server/dist/sync/peer-floor.js')).MIN_PEER_VERSION;
 
   /** This instance's record of the fake peer, live. */
   const member = () => loader.getConfig().networks.find(n => n.id === NET).members.find(m => m.instanceId === PEER);
@@ -530,6 +566,7 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
       family: null, merkle: null, batchUpsert: null, failBatchAt: [], batchRequests: [], tombstoneStatus: null, familyRequests: [],
       fileTombstoneRequests: [], fileTombstonesReceived: [], fileTombstonePosts: [], fileTombstoneGet: null, fileTombstonePost: null,
       manifestRequests: [], manifest: null, fileDownloads: [], fileUploads: [], fileUpload: null,
+      tombstonePushRefusals: {}, tombstonePushes: [], membersAnswer: null, memberPosts: [],
     });
   }
 

@@ -63,8 +63,13 @@ describe('a peer asks for a mapped space by the network\'s id', () => {
     assert.equal(r.status, 200, `the peer's request for the mapped space was refused: ${r.status} ${JSON.stringify(r.body)}`);
   });
 
-  it('but a space outside the network is still refused', async () => {
-    const r = await get(INSTANCES.a, bOnA, `/api/sync/entities?spaceId=${OUTSIDE}&networkId=${networkId}&limit=1`);
-    assert.equal(r.status, 403, JSON.stringify(r.body));
+  it('but a space outside the network is still refused, and told as one this instance has nowhere', async () => {
+    const ask = (spaceId) => get(INSTANCES.a, bOnA, `/api/sync/entities?spaceId=${spaceId}&networkId=${networkId}&limit=1`);
+    const r = await ask(OUTSIDE);
+    // Declined, not a bare 403 (Q-1123): the network does not carry it here. The answer is the one for an id that exists nowhere, so it
+    // does not tell a peer which spaces outside the network exist.
+    assert.deepEqual([r.status, r.body.code, r.body.reason], [423, 'space_declined', 'not-carried'], JSON.stringify(r.body));
+    const nowhere = await ask(`q51-nowhere-${RUN}`);
+    assert.deepEqual([nowhere.status, nowhere.body], [r.status, r.body], 'the answer tells a space outside the network from one that does not exist');
   });
 });

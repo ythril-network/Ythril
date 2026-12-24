@@ -25,6 +25,7 @@
  *  | the peer is below the version floor (`PeerBelowFloor`)     | peer-too-old     | 5 |
  *  | the peer answers a page in the 5.x shape (`PeerPagesBySeq`)| peer-too-old     | 5 |
  *  | the peer answers the push and refuses records              | records-refused  | 0 |
+ *  | the peer declines a space it does not carry (Q-1123)       | not-carried      | 0 (history and metric: partial) |
  *
  * On the SCHEDULED door only (the manual door writes neither): the cycle's history status and `ythril_sync_cycles_total{status}`
  * are the same word, `failed` for a cycle whose only member is failed or local-fault, `partial` for catching-up and
@@ -204,6 +205,23 @@ const CASES = [
       door.state.batchUpsert = (key) => (key === 'facts' ? { body: { facts: { rejected: 1 } } } : undefined);
     },
   },
+  // Q-1123 (S-R1, I3): a member that does not carry the space answers 423 space_declined with a reason; it answered, so the counter resets, and
+  // the cycle is partial on both doors (a space that never syncs is no green cycle). Red at d03b04db8: read as a left space, `success`.
+  ...['not-carried', 'waiting'].map(reason => ({
+    name: `the peer declines the space as one it does not carry (reason ${reason})`,
+    direction: 'pull',
+    expect: { outcome: 'not-carried', failures: 0 },
+    scheduled: { history: 'partial', metric: { partial: 1 }, errorNamesThisInstance: false },
+    async seed() {
+      door.state.family = async (req, res, family) => {
+        if (req.query.spaceId === S) { res.status(423).json({ error: 'scripted: this member does not carry the space', code: 'space_declined', reason }); return; }
+        await door.serveFamily(req, res, family);
+      };
+    },
+    async after() {
+      assert.ok((door.member().declinedSpaces ?? []).includes(S), `fixture check: the decline was not recorded (${JSON.stringify(door.member().declinedSpaces)})`);
+    },
+  })),
 ];
 
 describe('both doors classify a member\'s turn alike', { skip }, () => {
@@ -223,7 +241,13 @@ describe('both doors classify a member\'s turn alike', { skip }, () => {
   async function fresh(direction) {
     await door.reset({ direction });
     clearPositionMarks(door);
+    // A decline a case recorded (Q-1123) stands on the member and the next case would never ask for the space.
+    delete door.member().declinedSpaces;
+    delete door.member().declineReasons;
     door.member().consecutiveFailures = SEEDED;
+    // Saved, never re-read: recording a decline reloads the file mid-cycle, and a file an earlier case's cycle wrote still holds that case's
+    // peer version, which would make every later case's peer too old.
+    loader.saveConfig(loader.getConfig());
     forgetPositionsReady(S);
   }
 

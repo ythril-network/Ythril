@@ -4,7 +4,7 @@
  *
  * ## What was true before
  *
- * A non-2xx on any transfer counts that transfer incomplete, `runSyncForMember` throws on `incomplete`, and the member's failure counter moves: ONE held space
+ * A non-2xx on any transfer counted that transfer incomplete, an `incomplete` turn was the member's failure, and its failure counter moved: ONE held space
  * failed the whole member's cycle for EVERY space, did not write `lastSyncAt`, and after `STALE_FAILURE_THRESHOLD` such cycles logged `PEER UNREACHABLE` - an
  * alarm for a space that was merely held.
  *

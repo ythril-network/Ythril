@@ -86,7 +86,7 @@ async function exchange() {
   const headers = { Authorization: 'Bearer pull-door-token', 'Content-Type': 'application/json' };
   const opts = () => ({ headers, signal: AbortSignal.timeout(60_000) });
   const net = door.config().networks.find(n => n.id === door.NET);
-  const out = await mod.exchanges.exchangeSpacesWithMember(net, door.member(), headers, opts, opts);
+  const out = await mod.exchanges.exchangeSpacesWithMember(net, door.member(), headers, opts, opts, { answered: true });
   await door.settled();
   return out;
 }

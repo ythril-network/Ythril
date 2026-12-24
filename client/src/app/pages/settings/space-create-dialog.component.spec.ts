@@ -14,7 +14,7 @@ import { getTranslocoModule } from '../../testing/transloco-testing';
 import { SpacesStore } from './spaces-store.service';
 import { SpaceCreateDialogComponent } from './space-create-dialog.component';
 import { isOnPush } from '../../testing/onpush';
-import type { SpaceMeta } from '../../core/api.types';
+import type { Space, SpaceMeta } from '../../core/api.types';
 
 /** The body `SpacesApi.createSpace` takes — named so the harness and the spy agree on one shape. */
 type CreateSpaceBody = { label: string; id?: string; maxGiB?: number; meta?: Partial<SpaceMeta> };
@@ -113,5 +113,29 @@ describe('SpaceCreateDialogComponent', () => {
     c.createSpace();
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy.mock.calls[0][0].id).toBe('newteam');
+  });
+
+  it('puts the created space in place of a listed row with the same id, never beside it (Q-1122)', () => {
+    // The list can already hold the id (a reload or a poll landed it first): appending made the page show the space twice, and a reorder sent from
+    // that list named the id twice, which the server saved twice. The created space replaces the row by id; another id is still appended.
+    const created = { id: 'newteam', label: 'New team (created)' } as unknown as Space;
+    const fixture = create(() => of({ space: created }));
+    const store = TestBed.inject(SpacesStore);
+    store.spaces.set([
+      { id: 'general', label: 'General' } as unknown as Space,
+      { id: 'newteam', label: 'New team (listed first)' } as unknown as Space,
+    ]);
+    const c = fixture.componentInstance;
+    c.form.label = 'New team';
+    c.form.id = 'newteam';
+    c.createSpace();
+    expect(store.spaces().map(s => [s.id, s.label])).toEqual([['general', 'General'], ['newteam', 'New team (created)']]);
+
+    const other = create(() => of({ space: { id: 'another', label: 'Another' } as unknown as Space }));
+    const otherStore = TestBed.inject(SpacesStore);
+    otherStore.spaces.set([{ id: 'general', label: 'General' } as unknown as Space]);
+    other.componentInstance.form.label = 'Another';
+    other.componentInstance.createSpace();
+    expect(otherStore.spaces().map(s => s.id)).toEqual(['general', 'another']);
   });
 });

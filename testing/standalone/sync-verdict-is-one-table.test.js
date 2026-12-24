@@ -23,7 +23,10 @@
  * - It also exports `classifyMemberTurn(exchangeOrThrown)`, returning the member's outcome word (a string, or an object whose
  *   `outcome` is that word). A thrown `PeerPagesBySeq` / `PeerBelowFloor` is `peer-too-old`; any other throw is `failed`;
  *   a `MemberExchange` (plus its `localFaults`) is read by the precedence below.
- * - Member outcome words (one closed list): success | catching-up | records-refused | peer-too-old | local-fault | interrupted | failed.
+ * - Member outcome words (one closed list, read from `MEMBER_OUTCOMES`): success | catching-up | records-refused | peer-too-old | local-fault |
+ *   interrupted | failed, and `not-carried` (Q-1123 S-R1: the member answered and declined a space it does not carry, with a reason
+ *   `not-carried` or `waiting`).
+ * - "The members that answered" below are {success, catching-up, records-refused, not-carried}: a not-carried member moved its other spaces.
  *
  * ## The ordered table (first row that matches wins)
  *
@@ -38,7 +41,8 @@
  * A member's own outcome is the first that holds of: interrupted > failed > local-fault > peer-too-old > records-refused >
  * catching-up > success (v6 S13).
  *
- * Red at a0efade0a: neither export exists.
+ * Rows 3-5 read "no member that answered". Red at a0efade0a: neither export exists. Red at d03b04db8 (Q-1123): `not-carried` is no word of
+ * `MEMBER_OUTCOMES` and has no sentence, and `syncVerdict(['not-carried'])` falls to row 5 (failed, 502) instead of partial.
  *
  * Run: node --test testing/standalone/sync-verdict-is-one-table.test.js
  * (requires a prior `npm run build` in server/)
@@ -79,10 +83,12 @@ const verdictOf = (outcomes) => {
 function reference(outcomes) {
   const has = (...ws) => outcomes.some(o => ws.includes(o));
   const every = (w) => outcomes.every(o => o === w);
+  // The members that ANSWERED: a not-carried member answered and moved its other spaces (Q-1123 S-R1), so it keeps a cycle out of rows 3-5.
+  const ANSWERED = ['success', 'catching-up', 'records-refused', 'not-carried'];
   if (has('interrupted')) return { outcome: 'interrupted', ok: false, status: 503, code: 'shutting_down' };
   if (outcomes.length === 0 || every('success')) return { outcome: 'success', ok: true, status: 200 };
-  if (!has('success', 'catching-up', 'records-refused') && every('peer-too-old')) return { outcome: 'refused', ok: false, status: 200 };
-  if (!has('success', 'catching-up', 'records-refused')) {
+  if (!has(...ANSWERED) && every('peer-too-old')) return { outcome: 'refused', ok: false, status: 200 };
+  if (!has(...ANSWERED)) {
     return outcomes.every(o => o === 'local-fault' || o === 'peer-too-old')
       ? { outcome: 'failed', ok: false, status: 503, code: 'sync_store_failed' }
       : { outcome: 'failed', ok: false, status: 502, code: 'sync_failed' };
@@ -125,12 +131,28 @@ const ROWS = [
   { name: 'success + interrupted is interrupted, not partial', mix: ['success', 'interrupted'], outcome: 'interrupted', ok: false, status: 503, code: 'shutting_down' },
   { name: 'failed + interrupted is interrupted, not failed (a shutdown is not a sync result)', mix: ['failed', 'interrupted'], outcome: 'interrupted', ok: false, status: 503, code: 'shutting_down' },
   { name: 'local-fault + interrupted is interrupted, not a store failure', mix: ['local-fault', 'interrupted'], outcome: 'interrupted', ok: false, status: 503, code: 'shutting_down' },
+  // Q-1123 (F1, S-R1): a member that does not carry a space answered and moved the others; the cycle is partial, never success and never failed
+  { name: 'not-carried alone is partial (a space that never syncs is not a green cycle)', mix: ['not-carried'], outcome: 'partial', ok: false, status: 200 },
+  { name: 'success + not-carried is partial', mix: ['success', 'not-carried'], outcome: 'partial', ok: false, status: 200 },
+  { name: 'not-carried + failed is partial (a member answered)', mix: ['not-carried', 'failed'], outcome: 'partial', ok: false, status: 200 },
+  { name: 'not-carried + local-fault is partial, not a store failure', mix: ['not-carried', 'local-fault'], outcome: 'partial', ok: false, status: 200 },
+  { name: 'too old + not-carried is partial, not refused', mix: ['peer-too-old', 'not-carried'], outcome: 'partial', ok: false, status: 200 },
+  { name: 'not-carried + interrupted is interrupted', mix: ['not-carried', 'interrupted'], outcome: 'interrupted', ok: false, status: 503, code: 'shutting_down' },
 ];
 
 /** Every order of a mix the table must not depend on: the original, reversed and each rotation. */
 const orders = (mix) => [mix, [...mix].reverse(), ...mix.map((_, i) => [...mix.slice(i), ...mix.slice(0, i)])];
 
 describe('syncVerdict is one ordered table over the members\' outcomes', () => {
+  it('the closed list names not-carried, with a sentence of its own (Q-1123 S-R1)', () => {
+    assert.ok(WORDS.includes('not-carried'), `MEMBER_OUTCOMES has no word for a member that does not carry a space: ${JSON.stringify(WORDS)}`);
+    const said = cycle.REASONS?.['not-carried'];
+    assert.equal(typeof said, 'string', 'REASONS has no sentence for not-carried: the member\'s reason would read as another outcome\'s');
+    assert.ok(said.length > 0 && said.length <= 200, `the not-carried sentence is empty or longer than 200 characters: ${JSON.stringify(said)}`);
+    assert.notEqual(said, cycle.REASONS.failed, 'not-carried says the failed sentence');
+    assert.notEqual(said, cycle.REASONS.success, 'not-carried says the success sentence');
+  });
+
   for (const row of ROWS) {
     it(row.name, () => {
       for (const mix of orders(row.mix)) {
@@ -203,7 +225,12 @@ describe('classifyMemberTurn gives a member ONE outcome, by one precedence (v6 S
     ['a transfer the peer left incomplete is failed', { incomplete: ['facts of s: error'] }, 'failed'],
     ['failed beats local-fault, refused records and catching-up', { incomplete: ['facts'], localFaults: ['entities'], refused: ['x'], capped: ['y'] }, 'failed'],
     ['a family held by the peer or by this instance is not a failure (held is its own list)', { held: [{ spaceId: 's', reason: 'held by the member' }] }, 'success'],
-    ['a declined space is not a failure', { declined: ['s'] }, 'success'],
+    ['a space the member left (declined, no reason) is not a failure and not a shortfall', { declined: [{ spaceId: 's' }] }, 'success'],
+    ['a space the member does not carry is not-carried (Q-1123)', { declined: [{ spaceId: 's', reason: 'not-carried' }] }, 'not-carried'],
+    ['a space waiting for the member\'s operator is not-carried', { declined: [{ spaceId: 's', reason: 'waiting' }] }, 'not-carried'],
+    ['not-carried beats catching-up', { declined: [{ spaceId: 's', reason: 'not-carried' }], capped: ['facts of t'] }, 'not-carried'],
+    ['refused records beat not-carried', { declined: [{ spaceId: 's', reason: 'not-carried' }], refused: ['facts: 2 refused'] }, 'records-refused'],
+    ['failed beats not-carried', { declined: [{ spaceId: 's', reason: 'not-carried' }], incomplete: ['facts of t: error'] }, 'failed'],
   ];
   for (const [name, over, outcome] of EXCHANGES) {
     it(name, () => { assert.equal(classify(exchange(over)), outcome); });

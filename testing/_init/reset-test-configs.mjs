@@ -17,17 +17,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+/** The user the instance runs as in its container: `node` of the official Node image, which the Dockerfile ends on. */
+const INSTANCE_UID = 1000;
+
 const instances = ['a', 'b', 'c', 'd'];
 let removed = 0;
 for (const x of instances) {
   const dir = path.join('testing', 'sync', 'configs', x);
+  // Made here, before the start: Docker on Linux makes a missing mount source itself, owned by root, and the instance cannot write its first
+  // config.json there. Opened to every user only when this one is not the instance's: the folders come to hold the test tokens.
+  fs.mkdirSync(dir, { recursive: true });
   try {
-    for (const f of fs.readdirSync(dir)) {
-      fs.unlinkSync(path.join(dir, f));
-      removed++;
-    }
-  } catch {
-    // Directory may not exist yet — fine.
+    if (process.getuid !== undefined && process.getuid() !== INSTANCE_UID) fs.chmodSync(dir, 0o777);
+    fs.accessSync(dir, fs.constants.W_OK);
+  } catch (err) {
+    console.error(`${dir} belongs to another user (Docker made it at an earlier start), so the instance cannot write its config there: remove the folder and start again. ${err.message}`);
+    process.exit(1);
+  }
+  for (const f of fs.readdirSync(dir)) {
+    fs.unlinkSync(path.join(dir, f));
+    removed++;
   }
 }
 console.log(`Test configs wiped (${removed} file(s)) — instances will boot first-run (CI parity).`);

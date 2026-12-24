@@ -459,6 +459,16 @@ describe('BrainComponent (OnPush)', () => {
     expect(title).toContain('brain.spaceChip.network.vote');
   });
 
+  it('the chip button says the network state in its text, so its accessible name carries it (Q-1123 A1)', () => {
+    const fixture = create();
+    setSpaces(fixture, {
+      space: { id: 'work', label: 'Work', networkStatus: 'incomplete', networks: [{ id: 'n1', label: 'Braintree', type: 'braintree' }] },
+    });
+    const chip = fixture.nativeElement.querySelector('button.space-chip') as HTMLElement;
+    expect(chip.textContent, 'the state is only a colour and a tooltip').toContain('brain.spaceChip.network.incomplete');
+    expect(chip.textContent).toContain('Braintree');
+  });
+
   // The edge from/to endpoint pickers moved to edges-tab.component.spec.ts with the Edges tab (A17.9b-6f).
 
   describe('view in graph (from a record table)', () => {

@@ -77,6 +77,9 @@ describe('two networks between the same pair', () => {
   it('and reaches nothing the pair does not share', async () => {
     assert.ok(latest, 'needs the token from the case above');
     const r = await get(INSTANCES.a, latest, `/api/sync/entities?spaceId=general&networkId=${networks[1].id}&limit=1`);
-    assert.equal(r.status, 403, `a space outside the named network must still be refused: ${r.status}`);
+    // A member that names the network is told the network does not have the space (Q-1123), and is served nothing.
+    assert.equal(r.status, 423, `a space outside the named network must still be refused: ${r.status} ${JSON.stringify(r.body)}`);
+    assert.deepEqual([r.body.code, r.body.reason], ['space_declined', 'not-carried'], JSON.stringify(r.body));
+    assert.equal(r.body.items, undefined, 'the refusal carried records');
   });
 });
