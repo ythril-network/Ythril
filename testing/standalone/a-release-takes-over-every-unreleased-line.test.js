@@ -22,13 +22,13 @@ import { join } from 'node:path';
 import { REPO_ROOT } from './_sources.mjs';
 import { testChildEnv } from '../_shared/test-child-env.mjs';
 import { CHANGELOG_KINDS, SECTION_MAX_LINES, changelogSection } from '../../scripts/changelog-section.mjs';
-import { CHANGELOG_FILE, UNRELEASED_FILE, UNRELEASED_POINTER, UPGRADE_TABLE_HEAD, isContentLine, unreleasedLines } from '../../scripts/_changelog-files.mjs';
+import { CHANGELOG_FILE, UNRELEASED_FILE, UNRELEASED_OPENING, UNRELEASED_POINTER, UPGRADE_TABLE_HEAD, isContentLine, unreleasedLines } from '../../scripts/_changelog-files.mjs';
 
 const VERSION = '7.0.0';
 const DATE = '2026-12-30';
 const CHANGELOG = ['# Changelog', '', '## [Unreleased]', '', UNRELEASED_POINTER, '', '## [6.5.6] — 2026-11-20', '', '**A patch.**', '', '### Fixed', '',
   '- **Sync:** old.', '', '## Earlier releases', '', '- 5.x', ''].join('\n');
-const OPENING = ['# Changelog: the next release', '', 'What this file is.', ''];
+const OPENING = [...UNRELEASED_OPENING];
 /** The unreleased file with these table rows and these lines per kind; every kind keeps its heading. */
 const unreleasedOf = (rows, byKind) => [...OPENING,'## [Unreleased]', '', ...UPGRADE_TABLE_HEAD, ...rows, '',
   ...CHANGELOG_KINDS.flatMap(k => [`### ${k}`, '', ...(byKind[k]?.length ? [...byKind[k], ''] : [])])].join('\n').replace(/\n+$/, '\n');

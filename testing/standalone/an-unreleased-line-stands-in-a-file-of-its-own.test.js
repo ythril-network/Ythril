@@ -31,7 +31,8 @@ import {
 const RELEASED = '## [1.0.0] — 2026-01-01\n\n- first\n';
 const CHANGELOG = `# Changelog\n\n## [Unreleased]\n\n${UNRELEASED_POINTER}\n\n${RELEASED}`;
 const UNRELEASED = `# Changelog: the next release\n\n## [Unreleased]\n\n${UPGRADE_TABLE_HEAD.join('\n')}\n\n### Added\n\n- **Sync:** waiting.\n\n### Fixed\n`;
-const NEEDED = ['scripts/check-changelog.mjs', 'scripts/_changelog-sections.mjs', 'scripts/_changelog-files.mjs', 'testing/_shared/running-under-ci.mjs'];
+const NEEDED = ['scripts/check-changelog.mjs', 'scripts/_changelog-sections.mjs', 'scripts/_changelog-files.mjs', 'scripts/changelog-section.mjs',
+  'testing/_shared/running-under-ci.mjs'];
 
 describe('the changelog check reads the unreleased file', () => {
   let repo;

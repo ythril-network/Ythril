@@ -32,7 +32,8 @@ import { UNRELEASED_FILE, UNRELEASED_POINTER } from '../../scripts/_changelog-fi
 const CHANGELOG = `# Changelog\n\n## [Unreleased]\n\n${UNRELEASED_POINTER}\n\n## [1.0.0] — 2026-01-01\n\n- first\n`;
 const UNRELEASED = '# Changelog: the next release\n\n## [Unreleased]\n\n### Changed\n';
 /** Files the check needs next to it, copied from the repository under test. */
-const NEEDED = ['scripts/check-changelog.mjs', 'scripts/_changelog-sections.mjs', 'scripts/_changelog-files.mjs', 'testing/_shared/running-under-ci.mjs'];
+const NEEDED = ['scripts/check-changelog.mjs', 'scripts/_changelog-sections.mjs', 'scripts/_changelog-files.mjs', 'scripts/changelog-section.mjs',
+  'testing/_shared/running-under-ci.mjs'];
 /** Tracked paths the base commit holds, so a change to one is a modification, not an addition. */
 const BASE_FILES = {
   'sidecars/doc-render/app.py': 'print("render")\n',
