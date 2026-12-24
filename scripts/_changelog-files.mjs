@@ -113,6 +113,32 @@ export function waitingLines(changelogText, unreleasedText) {
   ];
 }
 
+/** The unreleased lines that stand word for word in a released section of `CHANGELOG.md`: `{ n, text }` of the unreleased file. */
+export function releasedAgain(changelogText, unreleasedText) {
+  const released = new Set();
+  let inRelease = false;
+  for (const line of changelogText.split(/\r?\n/)) {
+    if (/^## /.test(line)) inRelease = /^## \[/.test(line) && !UNRELEASED_HEADING.test(line);
+    else if (inRelease && isContentLine(line)) released.add(line.trimEnd());
+  }
+  return unreleasedLines(unreleasedText).filter(l => released.has(l.text.trimEnd()));
+}
+
+/**
+ * The unreleased lines `baseText` holds and `unreleasedText` does not, as often as they are missing. A line that stands in a
+ * released section of `changelogText` is not missing: a release took it over.
+ */
+export function lostLines(baseText, unreleasedText, changelogText) {
+  const held = new Map();
+  for (const { text } of unreleasedLines(unreleasedText)) held.set(text.trimEnd(), (held.get(text.trimEnd()) ?? 0) + 1);
+  const taken = new Set(releasedAgain(changelogText, baseText).map(l => l.text.trimEnd()));
+  return unreleasedLines(baseText).map(l => l.text.trimEnd()).filter(text => {
+    const left = held.get(text) ?? 0;
+    held.set(text, left - 1);
+    return left <= 0 && !taken.has(text);
+  });
+}
+
 /** `CHANGELOG.md` with the body of the unreleased file in the place of the sentence that points to it. */
 export function wholeChangelog(changelogText, unreleasedText) {
   const lines = changelogText.split(/\r?\n/);

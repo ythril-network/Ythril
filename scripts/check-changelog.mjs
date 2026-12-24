@@ -38,8 +38,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { linesUnderUnshippedSections } from './_changelog-sections.mjs';
 import {
-  CHANGELOG_FILE, UNRELEASED_FILE, UNRELEASED_POINTER, describeStrayLines, isContentLine, misplacedLines, strayLines, unreleasedBounds,
-  unreleasedLines,
+  CHANGELOG_FILE, UNRELEASED_FILE, UNRELEASED_POINTER, describeStrayLines, isContentLine, lostLines, misplacedLines, releasedAgain,
+  strayLines, unreleasedBounds, unreleasedLines,
 } from './_changelog-files.mjs';
 import { runningUnderCi } from '../testing/_shared/running-under-ci.mjs';
 
@@ -129,6 +129,32 @@ const stray = strayLines(unreleased);
 if (stray.length > 0) {
   console.error(`check-changelog: ${describeStrayLines(stray)}.`);
   process.exit(1);
+}
+
+/** The unreleased file of the comparison base, or `null` when the base has none: a branch made before the file existed. */
+function baseUnreleased() {
+  try {
+    return execFileSync('git', ['show', `${base}:${UNRELEASED_FILE}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch {
+    return null;
+  }
+}
+
+// What the added lines do not show: a conflict resolved wrongly brings released lines back, or loses lines of the base.
+const before = baseUnreleased();
+if (before !== null) {
+  const lost = lostLines(before, unreleased, changelog);
+  if (lost.length > 0) {
+    // A notice and no refusal: a line may be corrected before its release.
+    console.log(`check-changelog: ${base} has ${lost.length} line${lost.length === 1 ? '' : 's'} in ${UNRELEASED_FILE} that this branch `
+      + `does not have; was that meant?\n${lost.map(l => `  ${l}`).join('\n')}`);
+  }
+  const again = releasedAgain(changelog, unreleased);
+  if (again.length > 0) {
+    console.error(`check-changelog: lines of ${UNRELEASED_FILE} stand word for word in a released section of ${CHANGELOG_FILE}; `
+      + `remove what is released: ${again.map(l => `line ${l.n}: "${l.text.trim().slice(0, 90)}"`).join('; ')}.`);
+    process.exit(1);
+  }
 }
 
 // Asked of every branch, one that ships nothing included: a line in the old place is in no release, whoever wrote it.
