@@ -608,15 +608,18 @@ prose, because a hand-written list is how a gate once reported clean about a doc
 
 ## The changelog rules
 
-`CHANGELOG.md` and the release notes cut from it are public, so they are held by gates, not by review alone. A shipped-code change needs a
-line under `[Unreleased]` (`scripts/check-changelog.mjs`, the `changelog` job). The text is held by two standalone files that run in the
-static preflight:
+The changelog and the release notes cut from it are public, so they are held by gates, not by review alone. It stands in two files:
+`changelog/UNRELEASED.md` holds the lines of the next release, `CHANGELOG.md` the releases of the current major. A shipped-code change
+needs a line in `changelog/UNRELEASED.md`, under the heading of its kind (`scripts/check-changelog.mjs`, the `changelog` job). A line
+under `[Unreleased]` in `CHANGELOG.md` is refused; a patch on a release line writes its own version section there, as before. The
+unreleased file has no limit on its length: never shorten a line you did not write to make room for yours. The text of both files is
+held by two standalone files that run in the static preflight:
 
 - `the-changelog-is-written-for-its-reader` holds the form: an entry is one or two lines and 300 characters, opens with a bold subject,
-  carries no internal id and no narration of how it was found, says what changed and not why, and stays under the size ceilings, which
-  only go down.
+  carries no internal id and no narration of how it was found, and says what changed and not why. A released section and `CHANGELOG.md`
+  itself stay under their size limits, which only go down.
 - `a-changelog-entry-names-no-internal-mechanism` holds the content: an entry says what the reader can now do or what changed for them,
-  and names how the server does it nowhere. Over `[Unreleased]` and every release after 6.5.7 (the released sections up to it stay as
+  and names how the server does it nowhere. Over the unreleased lines and every release after 6.5.7 (the released sections up to it stay as
   published), a line names none of: a source path (`server/src/...`, a `.ts` file), a collection the server keeps (`<space>_rdf_quads`),
   a term of the mechanism list in `scripts/_changelog-mechanisms.mjs` (a data structure or algorithm, each with its reason), or a
   camelCase, snake_case or PascalCase name in a code span that no tool, parameter, config key, code, metric or route parameter carries.
@@ -628,6 +631,13 @@ The same rule runs where the text is published: `scripts/release-gate.mjs` fails
 `scripts/release-notes.mjs` refuses to cut the notes of a section that breaks it (`a-release-cut-holds-the-mechanism-rule`). It cannot tell
 an idea written in plain words from an outcome; the term list is the net for the words we know, and a reviewer reads each entry as an
 outsider would.
+
+**At a release**, after the version bump and before the tag, `node scripts/cut-changelog.mjs <version> <date>` moves the lines of
+`changelog/UNRELEASED.md` word for word into a new section of `CHANGELOG.md` and empties the file to its headings. It says by how many
+lines the section is over the limit of a released section, and changes nothing when the version has a section, the date is not a
+`YYYY-MM-DD` day or no line waits. Then write the one sentence the section opens with, tighten the section when it is over the limit, and
+at a new major move the previous major's sections into `changelog/`. `npm run release:gate -- --releasing` refuses the release while a
+line still waits, in either file.
 
 ## How a new test file reaches CI
 
