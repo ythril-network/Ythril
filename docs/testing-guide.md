@@ -615,7 +615,7 @@ under `[Unreleased]` in `CHANGELOG.md` is refused; a patch on a release line wri
 unreleased file has no limit on its length: never shorten a line you did not write to make room for yours.
 
 The `changelog` job also holds the unreleased file as a whole. It refuses a line no rule reads (text above `## [Unreleased]` other
-than the file's opening, a further `## ` heading, a heading that is none of the kinds), which the cut and the release gate refuse too.
+than the file's opening, a further second-level heading, a heading that is none of the kinds), which the cut and the release gate refuse too.
 It refuses a line that stands word for word in a released section, and it lists every line the base has and the branch does not, as
 a question that refuses nothing: look at it after resolving a conflict. Both are asked only when the base has the unreleased file.
 
