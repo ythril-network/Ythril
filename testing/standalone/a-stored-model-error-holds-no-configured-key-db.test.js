@@ -3,16 +3,19 @@
  *
  * ## The defect
  *
- * Some model servers repeat the key they were sent when they refuse it. That answer was stored as the reason of the failure, and everyone who
- * may read the space can read the reason. A key was only taken out behind the word `Bearer` or inside a web address.
+ * A model server can repeat the key it was sent when it refuses it. That answer was stored as the reason of the failure, and everyone who may
+ * read the space can read the reason. The embedder's was also the answer to a search and to a write that waits for its embedding. A key was
+ * only taken out behind the word `Bearer` or inside a web address, and in those two answers not even there.
  *
- * ## The rules held here, at each of the three places that keep such a message
+ * ## The rules held here, at each place that keeps or answers such a message
  *
- *  1. No key that the environment or the secrets file holds for a model is in the message: not as it is, not percent-encoded, and not its
- *     beginning where a length limit cut it.
+ *  1. No key that the environment or the secrets file holds for a model is in the message: not as it is, not percent-encoded, not as JSON
+ *     writes it, not in part behind the word `Bearer`, and not its beginning where a length limit cut it.
  *  2. The message still says what failed, with the HTTP status.
  *  3. A key is taken out from 8 characters on. A shorter one is a placeholder like `ollama`, and an ordinary word of a message.
  *  4. The password and the key inside a web address are not in the message either.
+ *  5. An answer that is no JSON is called that. Up to 200 characters it is quoted whole, by the rules above; the parser's own message, which
+ *     quotes a piece of it, is left out. A busy server's words in it still make an embedding job wait.
  *
  * The messages are read where a reader gets them, over REST and over MCP. The model server is a real one on loopback; every key is made up.
  *
@@ -51,8 +54,9 @@ const SECRETS = {
 const SECRET_KEYS = [SECRETS.decisionApiKey, SECRETS.embedding.apiKey, ...Object.values(SECRETS.mediaEmbedding)];
 
 let door, callers, server, local, mods;
-/** What the model server answers with 401, given the key it was sent. */
+/** What the model server answers, given the key it was sent, and with which status. */
 let words = () => '';
+let status = 401;
 /** The key of each request since the last reset. */
 let sentKeys = [];
 
@@ -119,23 +123,43 @@ async function ingestError() {
   ];
 }
 
+/** What `tool` answers over MCP and over REST while the embedder refuses: its text and, behind it, its structured half. */
+async function refusedCall(tool, args) {
+  const texts = [];
+  for (const transport of ['mcp', 'rest']) {
+    const answer = await callers.call(tool, { space: SPACE, ...args }, { transport });
+    assert.equal(answer.result.isError, true, `fixture check: ${tool} over ${transport} did not fail`);
+    texts.push(nonEmpty(answer.text, `${tool} over ${transport}`) + JSON.stringify(answer.structured ?? {}));
+  }
+  return texts;
+}
+
 const PLACES = [
+  ['the answer to a search', 'EMBEDDING_API_KEY', () => refusedCall('recall', { query: 'what the model server refuses' })],
+  ['the answer to a write that waits for its embedding', 'EMBEDDING_API_KEY', () => refusedCall('save_fact', { fact: 'a fact that waits', waitForEmbedding: true })],
   ['the lastError of an embed job', 'EMBEDDING_API_KEY', embedJobError],
   ['the mediaJobError of a file and the lastError of its job', 'VISION_API_KEY', fileJobError],
-  ['the error of an ingest run', 'DECISION_API_KEY', ingestError],
+  // The decision client reads an answer with status 200 as an answer, whatever it holds.
+  ['the error of an ingest run', 'DECISION_API_KEY', ingestError, false],
 ];
 
-/** The messages `fail` leaves when the model server refuses with `said` (a function of the key it was sent). */
-async function messagesAfter(fail, said) {
+/** The messages `fail` leaves when the model server answers `said` (a function of the key it was sent), as a refusal unless `as` is 200. */
+async function messagesAfter(fail, said, as = 401) {
   words = said;
+  status = as;
   sentKeys = [];
   const texts = await fail();
   assert.ok(sentKeys.length > 0, 'fixture check: the model server was not asked');
-  for (const t of texts) assert.match(t, /HTTP 401/, 'the message no longer says what failed');
+  if (as === 401) for (const t of texts) assert.match(t, /HTTP 401/, 'the message no longer says what failed');
   return texts;
 }
 const holdsNone = (texts, parts) => {
   for (const t of texts) for (const p of parts) assert.ok(!t.includes(p), `the message shows "${p}": ${t}`);
+};
+/** None of `parts`, and the mark of a key in their place: a message that lost the server's words would hold no key either. */
+const keyIsMarked = (texts, parts) => {
+  holdsNone(texts, parts);
+  for (const t of texts) assert.ok(t.includes('[key]'), `the message has no mark where the key was: ${t}`);
 };
 
 describe('a stored model error holds no configured key (real MongoDB, a model server on loopback)', { skip }, () => {
@@ -145,7 +169,7 @@ describe('a stored model error holds no configured key (real MongoDB, a model se
       req.on('end', () => {
         const key = String(req.headers['authorization'] ?? '').replace(/^Bearer /, '');
         sentKeys.push(key);
-        res.writeHead(401, { 'Content-Type': 'text/plain' });
+        res.writeHead(status, { 'Content-Type': status === 200 ? 'application/json' : 'text/plain' });
         res.end(words(key));
       });
     });
@@ -169,7 +193,9 @@ describe('a stored model error holds no configured key (real MongoDB, a model se
   after(async () => { await door?.close(); await local?.close(); });
   beforeEach(() => { Object.assign(process.env, ENV); door.loader.saveSecrets(NO_SECRETS); });
 
-  for (const [place, itsVariable, fail] of PLACES) {
+  for (const [place, itsVariable, fail, readsAnErrorFrom200 = true] of PLACES) {
+    /** A place that answers the caller; a broken answer of the model server is a fault of ours there, said in one fixed sentence. */
+    const isAnAnswer = place.startsWith('the answer');
     describe(place, () => {
       it('a server that refuses a key and repeats it: the refusal stays, the key does not', async () => {
         const texts = await messagesAfter(fail, key => `Incorrect API key provided: ${key}. Ask for a new one.`);
@@ -182,14 +208,14 @@ describe('a stored model error holds no configured key (real MongoDB, a model se
       const fromEnv = Object.values(ENV);
       for (const some of [fromEnv.slice(0, 3), fromEnv.slice(3, 6), fromEnv.slice(6)]) {
         it(`keys of the environment: ${some.map(k => k.split('-')[1]).join(', ')}`, async () => {
-          holdsNone(await messagesAfter(fail, () => `not ${some.join(' nor ')} today`), some);
+          keyIsMarked(await messagesAfter(fail, () => `not ${some.join(' nor ')} today`), some);
         });
       }
       for (const some of [SECRET_KEYS.slice(0, 3), SECRET_KEYS.slice(3, 6), SECRET_KEYS.slice(6)]) {
         it(`keys of the secrets file: ${some.map(k => k.split('-')[2]).join(', ')}`, async () => {
           for (const name of Object.keys(ENV)) delete process.env[name];
           door.loader.saveSecrets(SECRETS);
-          holdsNone(await messagesAfter(fail, () => `not ${some.join(' nor ')} today`), some);
+          keyIsMarked(await messagesAfter(fail, () => `not ${some.join(' nor ')} today`), some);
         });
       }
 
@@ -205,7 +231,82 @@ describe('a stored model error holds no configured key (real MongoDB, a model se
         const key = 'madeup+special/0123456789==';
         const encoded = encodeURIComponent(key);
         process.env['STT_API_KEY'] = key;
-        holdsNone(await messagesAfter(fail, () => `not ${key} nor ${encoded} today`), [key.slice(0, 8), encoded.slice(0, 8)]);
+        keyIsMarked(await messagesAfter(fail, () => `not ${key} nor ${encoded} today`), ['madeup', 'special', '0123']);
+      });
+
+      it('a key with special characters goes behind the word Bearer too, with nothing of it left', async () => {
+        const key = 'madeup+special/0123456789==';
+        process.env['STT_API_KEY'] = key;
+        keyIsMarked(await messagesAfter(fail, () => `bad header Bearer ${key} today`), ['madeup', 'special', '0123']);
+      });
+
+      it('a key goes in the ways JSON may write it', async () => {
+        const key = 'madeup/special&0123"56789';
+        process.env['STT_API_KEY'] = key;
+        const written = ['madeup\\/special&0123\\"56789', 'madeup/special\\u00260123\\u002256789'];
+        for (const w of written) assert.equal(JSON.parse(`"${w}"`), key, 'fixture check: not the key');
+        keyIsMarked(await messagesAfter(fail, () => `{"error":"not ${written[0]} nor ${written[1]} today"}`), ['madeup', 'special', '0123', '56789']);
+      });
+
+      if (readsAnErrorFrom200) it('a key in the error of an answer with status 200 goes', async () => {
+        const key = 'madeup+special/0123456789==';
+        process.env['STT_API_KEY'] = key;
+        for (const error of [`bad header Bearer ${key} today`, { message: `not ${key} today` }, { detail: `not ${key} today` }]) {
+          const texts = await messagesAfter(fail, () => JSON.stringify({ error }), 200);
+          keyIsMarked(texts, ['madeup', 'special', '0123']);
+          for (const t of texts) assert.match(t, /today/, 'the words of the error are gone');
+        }
+      });
+
+      it('a key that the server itself cut or masked leaves no beginning of itself', async () => {
+        const begun = ENV['STT_API_KEY'].slice(0, 13);
+        for (const mark of ['…', '...', '***']) {
+          keyIsMarked(await messagesAfter(fail, () => `not ${begun}${mark} today`), ['madeup']);
+        }
+      });
+
+      it('a cut key in a JSON refusal goes, whatever follows the cut', async () => {
+        const begun = ENV['STT_API_KEY'].slice(0, 13);
+        for (const after of ['"', '\\"', '\\u2026"', '..."', '\\n"', ' (truncated)"', '[...]"', '••••"', 'xxxx"', '😀"', ' again"']) {
+          keyIsMarked(await messagesAfter(fail, () => `{"error":{"message":"not ${begun}${after}}}`), ['madeup']);
+        }
+      });
+
+      it('of two keys that begin alike, neither leaves a rest, whole or cut', async () => {
+        const [one, other] = ['madeup-same-Ab3dEf6hIj9kLm2n', 'madeup-same-Ab3dQQQQwwww1234'];
+        for (const [stt, nli] of [[one, other], [other, one]]) {
+          Object.assign(process.env, { STT_API_KEY: stt, NLI_API_KEY: nli });
+          const said = `not ${one} nor ${other} nor ${other.slice(0, 20)}" nor ${one}${other}, nor ${one.slice(0, 17)}${other} today`;
+          keyIsMarked(await messagesAfter(fail, () => said), ['madeup', 'Ab3d', 'QQQQ', 'wwww', 'Ef6h', 'kLm2']);
+        }
+      });
+
+      it('a key of 4000 characters goes, whole and cut, and the message stays', async () => {
+        const key = `madeup-${Array.from({ length: 999 }, (_, i) => (i + 1000).toString(36).padStart(4, 'q')).join('')}`.slice(0, 4000);
+        process.env['STT_API_KEY'] = key;
+        for (const said of [key, key.slice(0, 2000)]) {
+          const texts = await messagesAfter(fail, () => `{"error":"not ${said}"} today`);
+          keyIsMarked(texts, ['madeup', key.slice(20, 28), key.slice(1000, 1008)]);
+          for (const t of texts) assert.match(t, /today/, 'the words after the key are gone');
+        }
+      });
+
+      it('an answer that is no JSON: a key in it is gone, whole or cut, and the parser\'s own message is left out', async () => {
+        const key = ENV[itsVariable];
+        assert.throws(() => JSON.parse(`{"error": ${key} }`), /madeup/, 'fixture check: the parser quotes no piece of the key');
+        for (const broken of [`{"error": ${key} }`, `{"error": ${key.slice(0, 13)}... }`, `{"error": ${key.slice(0, 13)}… }`, `{"error": ${key.slice(0, 13)}`]) {
+          const texts = await messagesAfter(fail, () => broken, 200);
+          if (isAnAnswer) holdsNone(texts, ['madeup']); else keyIsMarked(texts, ['madeup']);
+          for (const t of texts) assert.match(t, isAnAnswer ? /Internal server error/ : /is not valid JSON/, 'the message does not say what failed');
+        }
+      });
+
+      if (!isAnAnswer) it('an answer that is no JSON is quoted whole up to 200 characters, and not at all from 201 on', async () => {
+        const broken = (length) => `zebra ${ENV[itsVariable]} `.padEnd(length, 'x');
+        for (const t of await messagesAfter(fail, () => broken(200), 200)) assert.match(t, /is not valid JSON: zebra \[key\]/);
+        const texts = await messagesAfter(fail, () => broken(201), 200);
+        holdsNone(texts, ['zebra', 'madeup']);
+        for (const t of texts) assert.match(t, /is not valid JSON/);
       });
 
       it('a key of 8 characters goes; one of 7 stays, and so does a placeholder', async () => {
@@ -215,10 +316,39 @@ describe('a stored model error holds no configured key (real MongoDB, a model se
         holdsNone(texts, ['eightabc']);
       });
 
+      it('a key inside a longer word goes, and so does each repetition of a key', async () => {
+        const key = ENV['STT_API_KEY'];
+        const texts = await messagesAfter(fail, () => `token=${key}xyz, then ${key} and "${key}" today`);
+        for (const t of texts) assert.match(t, /token=.*xyz, then .* and ".*" today/, 'more than the key is gone');
+        holdsNone(texts, [key.slice(0, 8)]);
+      });
+
+      it('an empty key and one of spaces change nothing', async () => {
+        for (const name of Object.keys(ENV)) process.env[name] = '';
+        Object.assign(process.env, { STT_API_KEY: '          ', NLI_API_KEY: 'a' });
+        const said = 'a plain   answer          with gaps';
+        for (const t of await messagesAfter(fail, () => said)) assert.ok(t.includes(said), `changed: ${t}`);
+      });
+
       it('the password and the key inside a web address are gone', async () => {
         const said = 'see http://someone:madeup-password@model.example.com/v1?key=madeup-in-query today';
-        holdsNone(await messagesAfter(fail, () => said), ['madeup-password', 'madeup-in-query']);
+        const texts = await messagesAfter(fail, () => said);
+        holdsNone(texts, ['madeup-password', 'madeup-in-query']);
+        for (const t of texts) assert.match(t, /see .* today/, 'more than the address is gone');
       });
+    });
+  }
+
+  // The queue tells "wait" from "give up" by the words of the message, so a message in our words has to keep those of a busy server.
+  for (const [said, attempts, what] of [
+    ['Service Unavailable', 0, 'a short answer of a busy server with status 200 makes the job wait and gives its attempt back'],
+    ['Service Unavailable '.padEnd(201, 'x'), 1, 'the same words in an answer of 201 characters are not quoted, and the attempt is spent'],
+  ]) {
+    it(what, async () => {
+      await messagesAfter(embedJobError, () => said, 200);
+      const job = await door.door.coll(SPACE, 'embed_jobs').findOne({});
+      assert.equal(job.status, 'pending');
+      assert.equal(job.attempts, attempts);
     });
   }
 });

@@ -28,7 +28,8 @@
  * `renderer.ts` decodes every returned page with `Buffer.from(b64, 'base64')` — so the JSON string, the parsed
  * strings and the decoded buffers are all live at once. That path needs no bug and no attacker to hurt.
  */
-import { peerText } from './log.js';
+import { withoutModelKeys } from '../config/model-keys.js';
+import { peerText, redactSecrets } from './log.js';
 
 /**
  * Default ceiling for one upstream response body.
@@ -54,6 +55,9 @@ export function maxUpstreamResponseBytes(): number {
 
 /** How much of an upstream error body is worth keeping. Three call sites chose 200 independently; that is the standard. */
 export const ERROR_BODY_CHARS = 200;
+
+/** How much of an upstream error is looked at at all: 1 MiB is plenty for any, and a search for keys in more of it would hold the process up. */
+const ERROR_READ_LIMIT = 1024 * 1024;
 
 /**
  * Read a JSON response with a hard size ceiling.
@@ -84,7 +88,7 @@ export async function boundedJson<T>(
     // because the allocation has already happened, but it is the only option and it still refuses to PARSE.
     const text = await res.text();
     if (Buffer.byteLength(text, 'utf8') > maxBytes) throw tooBig(`exceeded ${maxBytes} bytes`);
-    return JSON.parse(text) as T;
+    return parsedAnswer<T>(text, label);
   }
 
   const reader = res.body.getReader();
@@ -103,7 +107,29 @@ export async function boundedJson<T>(
     chunks.push(value);
   }
   const merged = Buffer.concat(chunks.map(c => Buffer.from(c.buffer, c.byteOffset, c.byteLength)));
-  return JSON.parse(merged.toString('utf8')) as T;
+  return parsedAnswer<T>(merged.toString('utf8'), label);
+}
+
+/**
+ * An upstream's answer as JSON, and a broken one refused in our words. It stays a `SyntaxError`, which is how callers tell a broken answer from
+ * a failed call. The parser's own message quotes a PIECE of the text, in which a piece of a key could not be recognised as one, so it is never
+ * passed on.
+ */
+function parsedAnswer<T>(text: string, label: string): T {
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new SyntaxError(brokenAnswer(label, text));
+  }
+}
+
+/**
+ * What we say of an answer that is no JSON. A short one is quoted WHOLE, cleaned as a refusal is: a proxy that answers "Service Unavailable"
+ * with status 200 is told from a broken server by those words (`isTransientEmbedError`). Of a longer one nothing is quoted.
+ */
+export function brokenAnswer(label: string, text = ''): string {
+  const quoted = text.trim() !== '' && text.length <= ERROR_BODY_CHARS ? `: ${peerText(withoutModelKeys(text))}` : '';
+  return `${label} response is not valid JSON${quoted}`;
 }
 
 /**
@@ -130,7 +156,8 @@ export async function boundedModelJson<T extends object>(
   const said = typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string'
     ? (error as { message: string }).message
     : error;
-  const text = peerText(said, { max: ERROR_BODY_CHARS });
+  const whole = typeof said === 'string' ? said : JSON.stringify(said);
+  const text = peerText(withoutModelKeys(whole.slice(0, ERROR_READ_LIMIT)), { max: ERROR_BODY_CHARS });
   throw opts.fail ? opts.fail(`error: ${text}`) : new Error(`${label} error: ${text}`);
 }
 
@@ -138,19 +165,19 @@ export async function boundedModelJson<T extends object>(
  * Read an upstream ERROR body, bounded and truncated, for use in a message.
  *
  * Five sites did this by hand and three of them truncated at 200 characters while two interpolated the whole
- * body into an `Error`. The untruncated pair are not an information leak — the global error middleware returns a
- * generic message and never `err.message`, which was checked rather than assumed — but they are a second full
- * copy of an already unbounded read, landing in a log line where a multi-megabyte body destroys the surrounding
- * context and buries the actual error.
+ * body into an `Error`: a second full copy of an already unbounded read, landing in a log line where a multi-megabyte
+ * body destroys the surrounding context and buries the actual error.
+ *
+ * The body reaches people: it is stored as the reason of a failed job, and a search answers it as the embedder's refusal. So the model
+ * keys of this instance and the credentials of a web address are taken out here, BEFORE the cut, while each is still whole.
  *
  * Never throws. An error path that can itself fail replaces a diagnosable failure with a confusing one, which is
  * the opposite of what an error body is for.
  */
 export async function boundedErrorText(res: Response, maxChars: number = ERROR_BODY_CHARS): Promise<string> {
   try {
-    // 1 MiB is plenty for any error body; nothing legitimate needs more, and it caps the read before truncation
-    // rather than after — truncating a string you have already allocated is not a bound.
-    const text = await boundedJsonSafeText(res, 1024 * 1024);
+    // The limit caps the read before truncation rather than after — truncating a string you have already allocated is not a bound.
+    const text = redactSecrets(withoutModelKeys(await boundedJsonSafeText(res, ERROR_READ_LIMIT)));
     return text.length > maxChars ? `${text.slice(0, maxChars)}… (truncated)` : text;
   } catch {
     return '';

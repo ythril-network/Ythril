@@ -50,6 +50,7 @@ import { embeddingSuppressedFor } from './suppress-embeddings.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
 import type { BrainEmbedJobDoc, BrainEmbedRecordType } from '../config/types.js';
 import { RECORD_TYPES } from '../config/types.js';
+import { withoutModelKeys } from '../config/model-keys.js';
 import { spaceCollection } from '../db/space-collection.js';
 
 /** Attempts before a job is left `failed` for an operator (or a rewrite) to deal with. */
@@ -623,8 +624,8 @@ export async function failEmbedJob(
   const now = new Date().toISOString();
   const filter = claimedBy(recordType, recordId, opts.claimToken);
   // Stored, and read back by `list_embed_jobs`: the one renderer — redacted, cut on a code point, saying it was cut —
-  // rather than a code-unit slice that can split a surrogate (bundle-30 I6, C16).
-  const lastError = peerText(errorMessage, { max: 500 });
+  // rather than a code-unit slice that can split a surrogate (bundle-30 I6, C16). The model keys go first, while they are whole.
+  const lastError = peerText(withoutModelKeys(errorMessage), { max: 500 });
 
   // A lost inference process is transient, but it is also how an input that kills the runtime looks, so it is the one
   // failure of the embedder's that is counted per record and ends one: see `MAX_LOST_CHILD_FAILURES`. Decided BEFORE
