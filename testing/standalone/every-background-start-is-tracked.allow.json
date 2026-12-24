@@ -36,6 +36,7 @@
     {"file":"server/src/spaces/schema-convert-run.ts","within":"runInBackground","call":"background.run","class":"other","reason":"The coalescing runner holds each flight (and its queued rerun) as schema-convert work of the space, which the shutdown and a test wait on, and a start that joins it holds nothing more (a promise is held once). The job never rejects: its failure is said by reportSpaceFailure.","reviewBy":"2027-06-08"}
   ],
   "floating": [
+    {"file":"server/src/spaces/lifecycle.ts","within":"resumeStandingSpaceOps","call":"run.catch","class":"other","reason":"The tail of the chain of resumes, which the next resume and the act of a rename wait on; the run itself is returned and every caller waits on it, its failure included.","reviewBy":"2027-06-08"},
     {"file":"server/src/util/ssrf.ts","within":"boundedLookup","call":"lookup","class":"other","reason":"The enclosing promise waits on it: resolve and reject carry the lookup's outcome, and the finally only removes the abort listener.","reviewBy":"2027-06-08"},
     {"file":"server/src/util/keyed-limiter.ts","within":"keyedLimiter","call":"ran.catch","class":"other","reason":"The catch handles the rejection; the chain after it frees the lane's slot, and the limiter's own idle wait reads that slot.","reviewBy":"2027-06-08"},
     {"file":"server/src/brain/query-embedding-cache.ts","within":"get","call":"pending.then","class":"other","reason":"Callers wait on pending itself; this chain only keeps the result and frees the in-flight slot, and its rejection is handled.","reviewBy":"2027-06-08"},
