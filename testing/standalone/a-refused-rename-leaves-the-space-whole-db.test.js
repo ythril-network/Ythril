@@ -24,6 +24,9 @@
  * And when the move back is itself refused, the answer names the collection that stays under the new name and says to repeat
  * the rename, which then completes.
  *
+ * The same holds when something makes the OLD name again after its data moved away (an index build creates a missing collection, a writer a missing
+ * folder): what moved has no free place to go back to, so the answer names it and never says the space stands whole (Q-1152).
+ *
  * ## Its time alone
  *
  * Alone it takes 26 s (measured 2026-12-03). In a database job it runs beside the other files of its shard on one Mongo, and a
@@ -64,7 +67,8 @@ const FILE = 'probe.txt';
 
 /** One space per case: a refused rename leaves its mark on the space, and the next case must not read it. */
 const CASES = ['collection', 'repair', 'counter', 'floor', 'reindex', 'tree', 'commit', 'undo', 'split', 'mcp',
-  'landcoll', 'landcounter', 'landfloor', 'keptcounter', 'leftover', 'repeat', 'commitwrite', 'markerclear', 'markerother', 'usage', 'warns'];
+  'landcoll', 'landcounter', 'landfloor', 'keptcounter', 'leftover', 'repeat', 'commitwrite', 'markerclear', 'markerother', 'usage', 'warns',
+  'againcoll', 'againfiles', 'againchunks', 'againempty'];
 const idOf = (c) => `rf-${c}`;
 const SPILLS = '_read_spills';
 const MARK = 250_000;
@@ -549,6 +553,66 @@ describe('a refused rename leaves the space whole', { skip }, () => {
     } finally {
       proto.bulkWrite = realBulk;
     }
+  });
+
+  // ── The old name is made again while the rename runs (Q-1152) ───────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Refuse the rename of `c` at its commit, after `makeAgain(id)` made something under the old name at the rename's last store step: by then every
+   * collection and both folders have moved. `lift` takes the refusal away again.
+   */
+  async function refusedAfter(c, makeAgain) {
+    const newId = `${idOf(c)}-moved`;
+    const proto = Object.getPrototypeOf(door.mongo.col('probe'));
+    const realBulk = proto.bulkWrite;
+    let made = 0;
+    proto.bulkWrite = async function atTheLastStep(...args) {
+      if (this.collectionName === ACTIVITY && made === 0) {
+        made++;
+        await makeAgain(idOf(c));
+        mutateConfig(cfg => { cfg.retiredSpaceIds = [...(cfg.retiredSpaceIds ?? []), newId]; });
+      }
+      return realBulk.apply(this, args);
+    };
+    try {
+      const r = await refused(c, () => {});
+      assert.equal(made, 1, `${c}: the rename never reached its last store step, so nothing was made under the old name`);
+      return r;
+    } finally {
+      proto.bulkWrite = realBulk;
+      mutateConfig(cfg => { cfg.retiredSpaceIds = (cfg.retiredSpaceIds ?? []).filter(s => s !== newId); });
+    }
+  }
+  const lateFile = (dir) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'late.txt'), 'late'); };
+  const removeDir = (dir) => fs.rmSync(dir, { recursive: true, force: true });
+
+  for (const [c, what, makeAgain, takeAway, left, staysMoved] of [
+    ['againcoll', 'a collection', (id) => db.createCollection(`${id}_facts`), (id) => db.collection(`${id}_facts`).drop(),
+      (newId) => `collection ${newId}_facts`, (at) => at.factSpaceIds.length === 1],
+    ['againfiles', 'the files folder, with a file in it', (id) => lateFile(dirOf(id)), (id) => removeDir(dirOf(id)),
+      (newId) => `files directory of ${newId}`, (at) => at.dir],
+    ['againchunks', 'the upload folder, with an upload in it', (id) => lateFile(chunkDirOf(id)), (id) => removeDir(chunkDirOf(id)),
+      (newId) => `chunk uploads directory of ${newId}`, (at) => at.chunks],
+  ]) {
+    it(`${what} is made again under the old name before the rename is refused: the answer names what stays under the new name, the marker stays, and the repeated rename completes`, async () => {
+      const r = await refusedAfter(c, makeAgain);
+      assert.ok(staysMoved(r.where[r.newId]), `${c}: the moved data is not under '${r.newId}', so this case shows nothing: ${JSON.stringify(r.where)}`);
+      assert.ok(!r.lines.some(l => /stands whole/.test(l)), `${c}: the log says the space stands whole while its data is under '${r.newId}'`);
+      assert.equal(r.a.status, 500, `${c}: answered ${r.a.status}, not 500: ${r.a.raw}`);
+      assert.ok(r.a.raw.includes(left(r.newId)), `${c}: the answer does not name '${left(r.newId)}': ${r.a.raw}`);
+      assert.equal(standing(r.id).marker?.newId, r.newId, `${c}: the marker is gone: nothing says the rename is unfinished`);
+      assert.equal(standing(r.id).act, 'rename', `${c}: the act of an unfinished rename has ended`);
+      await takeAway(r.id);
+      await assertRetryCompletes(c, r);
+    });
+  }
+
+  it('an empty files folder made again under the old name does not stop the move back: the space is whole', async () => {
+    const r = await refusedAfter('againempty', (id) => fs.mkdirSync(dirOf(id), { recursive: true }));
+    assert.equal(r.a.status, 409, `answered ${r.a.status}, not the commit's 409: ${r.a.raw}`);
+    assertWhole('againempty', r.where, { home: r.id, away: r.newId, collections: r.collections });
+    assert.deepEqual(standing(r.id), { marker: null, act: null }, 'a rename moved fully back still stands as an act or a marker');
+    await assertRetryCompletes('againempty', r);
   });
 
   it('a refused rename logs neither the repair of the move back nor an index build on a collection that moved away', async () => {
