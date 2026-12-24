@@ -171,7 +171,7 @@ export function selectReached({ changed, sources, deleted = [] }) {
     return out;
   };
   const all = (why) => ({ everything: true, why, files: tests, near, nearest });
-  if (changed.length === 0) return { everything: false, why: 'no file changed', files: [], near, nearest };
+  if (changed.length === 0) return { everything: false, why: 'no file changed', files: [], clientReaders: [], near, nearest };
 
   const gone = new Set(deleted);
   const entries = [];
