@@ -274,8 +274,14 @@ describe('the retries share one wall-clock budget (fix round 4, item 8)', () => 
   });
 });
 
-describe('the same rule over the real node and a short --test-timeout', () => {
-  /** Runs one fixture file through the real runner with a 300 ms test timeout and TAP on stdout. */
+// At the same time: each case spends its seconds waiting for a time-out, in a pool and a folder of its own.
+describe('the same rule over the real node and a short --test-timeout', { concurrency: true }, () => {
+  /**
+   * The test timeout of the fixture runs. node holds the whole file to it, the start of its process included, so it has to be several times what a
+   * start takes on a loaded machine: at 300 ms a retry was cut at 317 ms, before its test had run (a preflight on 8 busy CPUs, 2026-12-24).
+   */
+  const LIMIT_MS = 2000;
+  /** Runs one fixture file through the real runner with that test timeout and TAP on stdout. */
   async function real(body, { terminal = false } = {}) {
     const { runTestUnits } = await loadUnits();
     const root = scratchRootOf();
@@ -291,7 +297,7 @@ describe('the same rule over the real node and a short --test-timeout', () => {
       const flags = terminal ? timingReporterFlags({ suite: 'retry-terminal', batch: 1, dir: join(dir, 'results'), stdoutIsTTY: true }) : null;
       const result = await runTestUnits([[file]], {
         width: 1,
-        args: () => ['--test-timeout=300', ...(flags ? flags.args : ['--test-reporter=tap'])],
+        args: () => [`--test-timeout=${LIMIT_MS}`,...(flags ? flags.args : ['--test-reporter=tap'])],
         envOf: () => flags?.env ?? {},
         write: (chunk) => { written.push(String(chunk)); },
       });
@@ -300,7 +306,7 @@ describe('the same rule over the real node and a short --test-timeout', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }
-  const SLOW = 'await new Promise((r) => setTimeout(r, 1000));';
+  const SLOW = `await new Promise((r) => setTimeout(r, ${LIMIT_MS * 3}));`;
 
   it('a test slow on its first run only passes the run on the retry, and the retry is printed', async () => {
     const { result, text } = await real(`it('slow once', async () => { if (!existsSync(marker)) { writeFileSync(marker, 'x'); ${SLOW} } });`);
