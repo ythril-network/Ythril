@@ -612,8 +612,14 @@ The changelog and the release notes cut from it are public, so they are held by 
 `changelog/UNRELEASED.md` holds the lines of the next release, `CHANGELOG.md` the releases of the current major. A shipped-code change
 needs a line in `changelog/UNRELEASED.md`, under the heading of its kind (`scripts/check-changelog.mjs`, the `changelog` job). A line
 under `[Unreleased]` in `CHANGELOG.md` is refused; a patch on a release line writes its own version section there, as before. The
-unreleased file has no limit on its length: never shorten a line you did not write to make room for yours. The text of both files is
-held by two standalone files that run in the static preflight:
+unreleased file has no limit on its length: never shorten a line you did not write to make room for yours.
+
+The `changelog` job also holds the unreleased file as a whole. It refuses a line no rule reads (text above `## [Unreleased]` other
+than the file's opening, a further `## ` heading, a heading that is none of the kinds), which the cut and the release gate refuse too.
+It refuses a line that stands word for word in a released section, and it lists every line the base has and the branch does not, as
+a question that refuses nothing: look at it after resolving a conflict. Both are asked only when the base has the unreleased file.
+
+The text of both files is held by two standalone files that run in the static preflight:
 
 - `the-changelog-is-written-for-its-reader` holds the form: an entry is one or two lines and 300 characters, opens with a bold subject,
   carries no internal id and no narration of how it was found, and says what changed and not why. A released section and `CHANGELOG.md`
@@ -634,8 +640,9 @@ outsider would.
 
 **At a release**, after the version bump and before the tag, `node scripts/cut-changelog.mjs <version> <date>` moves the lines of
 `changelog/UNRELEASED.md` word for word into a new section of `CHANGELOG.md` and empties the file to its headings. It says by how many
-lines the section is over the limit of a released section, and changes nothing when the version has a section, the date is not a
-`YYYY-MM-DD` day or no line waits. Then write the one sentence the section opens with, tighten the section when it is over the limit, and
+lines the section is over the limit of a released section, its opening sentence counted, and changes nothing when the version has a
+section, the date is not a `YYYY-MM-DD` day, no line waits or a line stands where no rule reads it. The release gate fails on a
+section over that limit. Then write the one sentence the section opens with, tighten the section when it is over the limit, and
 at a new major move the previous major's sections into `changelog/`. `npm run release:gate -- --releasing` refuses the release while a
 line still waits, in either file.
 

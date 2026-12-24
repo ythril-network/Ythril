@@ -129,7 +129,7 @@ jobs:
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: node scripts/full-run-reuse.mjs decide
 
-  # A change to shipped code needs a CHANGELOG entry under [Unreleased]. The rule was already the house rule and was being
+  # A change to shipped code needs a CHANGELOG entry in changelog/UNRELEASED.md. The rule was already the house rule and was being
   # followed; nothing enforced it, and a rule kept alive by memory is one distracted afternoon from lapsing, invisibly. A job of
   # its own (it was a step of `prepare`): a pull request that reuses a Full run skips every suite job, and this check is not a
   # suite. It waits for nothing and has no condition, so no failed or skipped job can keep it from running; the STEP is PR-only,
