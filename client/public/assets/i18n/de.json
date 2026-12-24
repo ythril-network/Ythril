@@ -435,6 +435,7 @@
   "brain.drawer.closeDetailsAriaLabel": "Details schließen",
   "brain.drawer.fieldHalfTyped": "{{field}}: Dieser Wert ist nicht vollständig. Ergänze oder leere ihn, dann speichere.",
   "brain.drawer.fieldNeeded": "{{field}}: Dieses Feld darf nicht leer sein. Gib einen Wert ein, dann speichere.",
+  "brain.drawer.tagsStay": "{{field}}: Einzelne Tags lassen sich hier nicht entfernen. Füge sie wieder hinzu oder nimm alle Tags weg, dann speichere.",
   "brain.drawer.viewNotice": "Sie sehen diesen Datensatz über eine persönliche Sicht. Eine Sicht liest nur, daher kann hier nichts geändert werden.",
   "brain.drawer.badge.fact": "Fakt",
   "brain.drawer.badge.entity": "Entität",

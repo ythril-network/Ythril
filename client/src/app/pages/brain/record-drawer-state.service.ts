@@ -104,14 +104,21 @@ const replacedBy = <T extends { _id: string; seq?: number }>(saved: T) => (rows:
  */
 type SaveHistory = { unanswered: Unanswered<keyof LinkLists>; sent: number; answered: number };
 
-/** The fields a request leaves out while the form shows them empty; every other field is always sent, empty or not. */
-const LEFT_OUT: Record<DrawerKind, readonly string[]> = { fact: [], entity: [], edge: ['type', 'weight'], chrono: ['endsAt', 'confidence'] };
+/**
+ * The fields whose empty form says nothing in a request, so that an emptied one has to be named as a removal: those a request leaves out while
+ * they are empty, and the tags of an entity and an edge, which the server unites with the stored ones. Every other field is sent, empty or not.
+ */
+const LEFT_OUT: Record<DrawerKind, readonly string[]> = { fact: [], entity: ['tags'], edge: ['type', 'weight', 'tags'], chrono: ['endsAt', 'confidence'] };
 
-/** The fields of `LEFT_OUT` that hold something in a draft: neither null nor an empty text, and 0 is a value. */
+/** The fields of `LEFT_OUT` that hold something in a draft: neither null nor an empty text or list, and 0 is a value. */
 const filledIn = (kind: DrawerKind, draft: object): Record<string, unknown> =>
   Object.fromEntries(Object.entries(draft).filter(([field, value]) => LEFT_OUT[kind].includes(field) && String(value ?? '').trim() !== ''));
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** Whether the stored properties hold what was sent as `key`: the server spells a language (`label@DE`) its own way. */
+const isStoredAs = (stored: Props, key: string): boolean =>
+  Object.hasOwn(stored, key) || Object.keys(stored).some(other => other.toLowerCase() === key.toLowerCase());
 
 @Injectable()
 export class RecordDrawerState {
@@ -145,6 +152,8 @@ export class RecordDrawerState {
 
   /** The space the open record was opened in: its saves go there, whatever space the page shows by then. */
   private openedIn = '';
+  /** Counts the openings: a save belongs to the one it was sent from, whatever answers changed the open record since. */
+  private opening = 0;
 
   /** Every record saved here, by `keyOf`. */
   private readonly histories = new Map<string, SaveHistory>();
@@ -250,6 +259,7 @@ export class RecordDrawerState {
     // has already been checked against a single legal (kind, record) pairing.
     const target = { kind, record } as DrawerRecord;
     this.openedIn = this.spaceId();
+    this.opening++;
     this.drawerFailure.set(null);
     this.dismissWarnings();
     this.drawerSaving.set(false);
@@ -390,7 +400,9 @@ export class RecordDrawerState {
       });
     } else if (dr.kind === 'entity') {
       const props = this.store.stripEmptyOptionalProps(this.drawerEditEntity.properties, this.store.entitySchema(this.drawerEditEntity.type));
+      const { deleteFields } = this.emptied(dr.kind);
       const body: Parameters<BrainApi['updateEntity']>[2] = {
+        ...(deleteFields.length ? { deleteFields } : {}),
         name: this.drawerEditEntity.name.trim(),
         type: this.drawerEditEntity.type.trim(),
         tags: this.drawerEditEntity.tags,
@@ -477,10 +489,30 @@ export class RecordDrawerState {
     return removalOf(kind, Object.fromEntries(Object.entries(before).filter(([field]) => !(field in now))), {});
   }
 
+  /** The tags the person took off that a save would leave stored: the server unites the tags of an entity or an edge, and removes all or none. */
+  tagsThatStay(): string[] {
+    const dr = this.drawerRecord();
+    if (!dr) return [];
+    const { tags } = JSON.parse(this.openedWith) as { tags: string[] };
+    return removalOf(dr.kind, { tags }, { tags: (this.draftOf(dr.kind) as unknown as { tags: string[] }).tags }).impossible;
+  }
+
   /** The properties the form knows as stored once `record` answered the save that sent `sent`: an empty field that was not sent is not one. */
-  private storedAfter(record: { properties?: Props }, sent: Props): ReadonlyMap<string, Props[string]> {
+  private storedAfter({ properties = {} }: { properties?: Props }, sent: Props): ReadonlyMap<string, Props[string]> {
     const known = new Map([...this.known(), ...Object.entries(sent)]);
-    return new Map([...known].filter(([key]) => Object.hasOwn(record.properties ?? {}, key)));
+    return new Map([...known].filter(([key]) => Object.hasOwn(properties, key) || (Object.hasOwn(sent, key) && isStoredAs(properties, key))));
+  }
+
+  /**
+   * What a save sent and the answer does not hold went with a change of the type that the person confirmed. It leaves the form (one typed
+   * anew since stays) and `asSent`, what the form is compared with, or the next save would write it again.
+   */
+  private dropRemoved(kind: DrawerKind, { properties }: { properties?: Props }, sent: Props, asSent: { properties: Props }): void {
+    const gone = new Set(properties ? Object.keys(sent).filter(key => !isStoredAs(properties, key)) : []);
+    if (!gone.size) return;
+    const form = this.draftOf(kind), typed = form.properties;
+    form.properties = Object.fromEntries(Object.entries(typed).filter(([key, value]) => !gone.has(key) || !same(value, asSent.properties[key])));
+    asSent.properties = Object.fromEntries(Object.entries(asSent.properties).filter(([key]) => !gone.has(key)));
   }
 
   /**
@@ -490,7 +522,7 @@ export class RecordDrawerState {
   private persist<T extends Fact | Entity | Edge | ChronoEntry>(save: Observable<T>, was: DrawerRecord, sent: Props = {}, onSaved: (record: T) => DrawerRecord): void {
     const key = this.keyOf(was), history = this.historyOf(key), turn = ++history.sent;
     // What this save sends: once it is stored, the draft is clean against it, and an edit typed while it was in flight is not.
-    const sentDraft = this.draftJson();
+    const sentDraft = this.draftJson(), opening = this.opening;
     const isOpen = (): boolean => { const dr = this.drawerRecord(); return dr !== null && this.keyOf(dr) === key; };
     save.subscribe({
       next: answer => {
@@ -512,21 +544,25 @@ export class RecordDrawerState {
         if (open === was) {
           this.drawerRecord.set(whole);
           this.stored = this.storedAfter(record, sent);
-          if (turn === history.sent) { this.unanswered = new Map(); this.unansweredFields = {}; }
-          const asSent = JSON.parse(sentDraft) as object;
+          const asSent = JSON.parse(sentDraft) as { properties: Props };
+          this.dropRemoved(whole.kind, record, sent, asSent);
           this.showLinks(whole, linksIn(this.draftOf(whole.kind)), linksIn(asSent));
           this.openedWith = JSON.stringify(withFormLinks(asSent, linksOf(whole.record)));
         } else if (!isNewer(open.record, saved.record)) {
           this.refill(open, saved);
         }
-        if (turn === history.sent) this.drawerSaving.set(false);
+        if (turn === history.sent) {
+          this.unanswered = new Map();
+          this.unansweredFields = {};
+          this.drawerSaving.set(false);
+        }
         this.drawerWarnings.set(warnings);
         this.drawerWarningsTruncated.set(truncated);
       },
       error: err => {
         const cancelled = isRetypeCancelled(err);
         const lost = !cancelled && faultOrNoAnswer((err as RefusalSource | null)?.status);
-        if (lost && this.drawerRecord() === was) {
+        if (lost && isOpen() && this.opening === opening) {
           this.unanswered = new Map([...this.unanswered, ...Object.entries(sent)]);
           this.unansweredFields = { ...this.unansweredFields, ...filledIn(was.kind, JSON.parse(sentDraft) as object) };
         }
