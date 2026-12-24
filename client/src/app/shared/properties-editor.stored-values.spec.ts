@@ -83,6 +83,12 @@ async function openOn(value: Props, schema?: Schema) {
       control.dispatchEvent(new Event('blur'));
       await settle();
     },
+    /** What the value control shows. */
+    shown: (key: string): string => row(key).querySelector<HTMLInputElement>('.prop-val')!.value,
+    /** The person goes into the value and out again, without typing. */
+    passThrough: async (key: string) => {
+      for (const event of ['focus', 'blur']) { row(key).querySelector('.prop-val')!.dispatchEvent(new Event(event)); await settle(); }
+    },
     /** What the row says about its value, by the sentence its control points at; '' when it says nothing. */
     fault: (key: string): string => {
       const control = row(key).querySelector<HTMLInputElement>('.prop-val')!;
@@ -264,6 +270,35 @@ describe.each<{ type: 'number' | 'date'; stored: string | number; next: string; 
     expect(e.fault('value')).toBe(locale('en')['propertiesEditor.unreadable']);
   });
 
+  it('gives way to the kept value when its control is filled anew, and going through the field changes nothing', async () => {
+    const takeRowAbove = await openOn({ note: 'n', value: stored }, SCHEMA);
+    await takeRowAbove.typeUnreadable('value');
+    await takeRowAbove.remove('note');
+    const otherControl = await openOn({ value: stored }, SCHEMA);
+    await otherControl.typeUnreadable('value');
+    await otherControl.setSchema({ value: {}, note: {} });
+    await otherControl.setSchema(SCHEMA);
+    for (const e of [takeRowAbove, otherControl]) {
+      await e.passThrough('value');
+      expect(e.sent()).toStrictEqual({ value: stored });
+      expect(e.shown('value')).toBe(String(stored));
+      expect(e.fault('value')).toBe('');
+    }
+  });
+
+  it.each<Props[string]>(type === 'number' ? ['5', '007', 1e20, 0] : ['2026-03-01'])(
+    'gives way to the kept value %j in the type it is stored with, until the person types again', async (kept) => {
+      const e = await openOn({ value: kept, note: 'n', other: 'o' }, { ...SCHEMA, other: {} });
+      await e.typeUnreadable('value');
+      await e.remove('other');
+      expect(e.sent()).toStrictEqual({ value: kept, note: 'n' });
+      await e.passThrough('value');
+      await e.edit('note', 'changed');
+      expect(e.sent()).toStrictEqual({ value: kept, note: 'changed' });
+      await e.edit('value', next);
+      expect(e.sent()).toStrictEqual({ value: saved, note: 'changed' });
+    });
+
   it('is not carried into another record', async () => {
     const e = await openOn({ value: stored, note: 'n' }, SCHEMA);
     await e.typeUnreadable('value');
@@ -272,6 +307,35 @@ describe.each<{ type: 'number' | 'date'; stored: string | number; next: string; 
     await e.edit('note', 'changed');
     expect(e.sent()).toStrictEqual({ value: saved, note: 'changed' });
   });
+});
+
+/** A number or date control shows nothing for a text it cannot hold, so a person who types there and clears it again would remove what they never saw. */
+describe.each<{ type: 'number' | 'date'; texts: string[]; next: string; saved: string | number }>([
+  { type: 'number', texts: ['5 kg', 'yes', '0x10', 'Infinity'], next: '6', saved: 6 },
+  { type: 'date', texts: ['2024-01-05T10:00:00Z', 'tomorrow', '2024-02-31', '0000-01-01'], next: '2024-01-06', saved: '2024-01-06' },
+])('a stored text that a $type field cannot show', ({ type, texts, next, saved }) => {
+  it.each(texts)('is shown as the text it is ("%s"), and changed or emptied only by who sees it', async (text) => {
+    const e = await openOn({ value: text, note: 'n' }, { value: { type }, note: {} });
+    expect(e.shown('value')).toBe(text);
+    await e.edit('value', next);
+    expect(e.sent()).toStrictEqual({ value: saved, note: 'n' });
+    await e.edit('value', text);
+    expect(e.sent()).toStrictEqual({ value: text, note: 'n' });
+    await e.edit('value', '');
+    expect(e.sent()).toStrictEqual({ value: '', note: 'n' });
+  });
+});
+
+describe('a row the person adds under a name another row has', () => {
+  it.each<[string, Props[string], PropertySchema]>([['text', 'red', {}], ['number', 5, { type: 'number' }], ['yes/no', true, { type: 'boolean' }]])(
+    'leaves the stored %s as it is while nobody typed a value there, and replaces it once somebody did', async (_what, stored, declared) => {
+      const e = await openOn({ value: stored, note: 'n' }, { value: declared, note: {} });
+      await e.add('value', '');
+      expect(e.sent()).toStrictEqual({ value: stored, note: 'n' });
+      const other = await openOn({ value: 'red', note: 'n' }, { value: {}, note: {} });
+      await other.add('value', 'blue');
+      expect(other.sent()).toStrictEqual({ value: 'blue', note: 'n' });
+    });
 });
 
 describe('after the record is given another type', () => {
