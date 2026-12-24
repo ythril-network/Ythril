@@ -107,7 +107,9 @@ export function editOf(kind: KnowledgeType, was: Fields, now: Fields, unanswered
   const deleteFields = [...new Set([...found, ...typed as string[]])];
   const body: Record<string, unknown> = Object.assign({}, ...maybe.map(r => r.cleared), cleared, deleteFields.length ? { deleteFields } : {});
 
-  const touched = (field: string): boolean => unanswered.some(b => Object.hasOwn(b, field) || pathsIn(b).some(path => String(path).split('.')[0] === field));
+  /** Whether one of them wrote the field or took it out, or a part of it: only an object has parts that a path takes out, a list has none. */
+  const touched = (field: string): boolean => unanswered.some(b => Object.hasOwn(b, field)
+    || pathsIn(b).some(path => path === field || (isBag(now[field]) && String(path).startsWith(`${field}.`))));
   /** The paths an unanswered request wrote to or took out. */
   const maybeTouched = unanswered.flatMap(b => [...(isBag(b['properties']) ? Object.keys(b['properties']).map(pathOf) : []), ...pathsIn(b).map(String)]);
 

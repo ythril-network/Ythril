@@ -231,6 +231,18 @@ describe('a part of a field taken out of the JSON', () => {
     expect(p.sent.map(s => s.body)).toEqual([{ deleteFields: ['recurrence.until'] }, { description: 'words', recurrence: record.recurrence }]);
   });
 
+  // The server takes nothing out of a list by its place, and what is sent again would replace a tag stored elsewhere since.
+  it('does not send a list again when a removal typed by the person named a place in it', async () => {
+    const record = { ...BASE.fact, tags: ['red', 'blue'] };
+    let calls = 0;
+    const p = await openJson('fact', record, () => calls++ === 0 ? throwError(() => ({ status: 0 })) : of(structuredClone(record)));
+    await p.type(JSON.stringify({ ...record, deleteFields: ['tags.0'] }));
+    await p.press('common.save');
+    await p.type(JSON.stringify({ ...record, description: 'words' }));
+    await p.press('common.save');
+    expect(p.sent.map(s => s.body)).toEqual([{ deleteFields: ['tags.0'] }, { description: 'words' }]);
+  });
+
   // The server takes the spellings of the language that the request does not write.
   it('a removal the person writes themselves for one of two spellings in the text leaves the other one stored', async () => {
     const record = { ...BASE.fact, properties: { 'label@DE': 'old', 'label@de': 'kept', 'label@fr': 'chaise' } };
