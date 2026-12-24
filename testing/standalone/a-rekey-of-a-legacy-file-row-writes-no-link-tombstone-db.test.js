@@ -28,7 +28,7 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { openFileActDoors } from './_file-act-doors.mjs';
 import { build } from './_push-door.mjs';
-import { loseNextCommitReply } from './_write-faults.mjs';
+import { loseNextCommitReply, withWriteBound } from './_write-faults.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
@@ -43,7 +43,7 @@ const E_THEIRS = '22222222-2222-4222-8222-222222222222';
 const E_HELD = '33333333-3333-4333-8333-333333333333';
 const E_LEGACY = '44444444-4444-4444-8444-444444444444';
 
-/** The time an arriving page has for all its writes, in the case that uses it up. */
+/** The time an arriving page has for all its writes, and the time one hold has, in the cases that use it up. */
 const PAGE_MS = 3000;
 
 let d, forgetLegacyIndex, fileRowIdFor, linkIdFor, authorRef, getConfig, withinWriteBoundOf;
@@ -120,6 +120,26 @@ describe('the re-key of a legacy file row writes no tombstone of any kind', { sk
     // What the page does after its time is up fails, and is not the question here.
     try { await withinWriteBoundOf(PAGE_MS, rekey).catch(() => {}); } finally { lost.restore(); }
     assert.ok(lost.fired(), 'fixture: no commit was made, so no reply was lost');
+    assert.ok(await rows().findOne({ _id: KEY }), 'fixture: the commit did not land');
+    await rekey();
+    assert.deepEqual(await d.links.idsFrom(LEGACY), [], 'a link stayed at an id no file has any more');
+    assert.deepEqual((await linkRows(KEY)).map(l => l.to), [E_OWN], 'the file lost its link');
+  });
+
+  it('a caller without a deadline, and steps after the commit that take longer than one hold may: the links follow all the same (Q-1141)', async () => {
+    await plantLegacy();
+    await d.links.put(LEGACY, E_OWN, 'self');
+    // The jobs go first and in two deletes. Each is slow and none is over the bound of one operation; the two together are over the bound of one hold.
+    const coll = d.door.coll(S, 'media_jobs');
+    const proto = Object.getPrototypeOf(coll);
+    const { deleteMany } = proto;
+    let slowed = 0;
+    proto.deleteMany = async function slow(...args) {
+      if (this.collectionName === coll.collectionName) { slowed++; await new Promise(resolve => setTimeout(resolve, PAGE_MS * 0.6)); }
+      return await deleteMany.apply(this, args);
+    };
+    try { await withWriteBound({ holdDeadlineMs: PAGE_MS }, rekey); } finally { proto.deleteMany = deleteMany; }
+    assert.equal(slowed, 2, 'fixture: the jobs of the old id are not taken in two deletes, so the steps were not slow');
     assert.ok(await rows().findOne({ _id: KEY }), 'fixture: the commit did not land');
     await rekey();
     assert.deepEqual(await d.links.idsFrom(LEGACY), [], 'a link stayed at an id no file has any more');
