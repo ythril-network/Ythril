@@ -83,12 +83,34 @@ describe('every write door stores a tag in canonical case and one key per langua
   }
 });
 
+// What an editor sends when somebody corrects the case of a tag: the new key, and the removal of the one that is no longer there (Q-1195).
+describe('an update that writes a language and removes another spelling of it keeps the text it writes', { skip }, () => {
+  const mode = 'strict', space = spaceOf(mode);
+  const COLLECTION = { entity: 'entities', fact: 'facts', chrono: 'chrono', edge: 'edges' };
+  const change = { properties: { 'label@de': 'Stuhl' }, deleteFields: ['properties.label@DE'] };
+  for (const [kind, collection] of Object.entries(COLLECTION)) {
+    const DOORS = {
+      REST: () => d.rest('PATCH', `/api/brain/spaces/${space}/${collection}/${IDS[kind]}`, change).then(a => ({ ok: a.status < 400, text: a.text })),
+      MCP: () => d.mcp(`update_${kind}`, { space, id: IDS[kind], ...change }).then(a => ({ ok: !a.isError, text: a.text })),
+    };
+    for (const [door, send] of Object.entries(DOORS)) {
+      it(`${kind} over ${door}`, async () => {
+        await d.fresh(mode, SEED);
+        const a = await send();
+        assert.equal(a.ok, true, a.text.slice(0, 300));
+        const { properties } = await d.stored(mode, kind);
+        assert.deepEqual(properties, { note: 'n', 'label@de': 'Stuhl', 'label@fr': 'chaise', weight: 2, 'weight@unit': 'g' });
+      });
+    }
+  }
+});
+
 describe('deleteFields removes a language whole, and a unit alone', { skip }, () => {
   const mode = 'strict';
   const space = spaceOf(mode);
   const DOORS = {
-    'REST update': (paths, properties) => d.rest('PATCH', `/api/brain/spaces/${space}/entities/${IDS.entity}`, { deleteFields: paths, ...(properties ? { properties } : {}) }).then(a => ({ ok: a.status < 400, text: a.text })),
-    'MCP update_entity': (paths, properties) => d.mcp('update_entity', { space, id: IDS.entity, deleteFields: paths, ...(properties ? { properties } : {}) }).then(a => ({ ok: !a.isError, text: a.text })),
+    'REST update': (paths) => d.rest('PATCH', `/api/brain/spaces/${space}/entities/${IDS.entity}`, { deleteFields: paths }).then(a => ({ ok: a.status < 400, text: a.text })),
+    'MCP update_entity': (paths) => d.mcp('update_entity', { space, id: IDS.entity, deleteFields: paths }).then(a => ({ ok: !a.isError, text: a.text })),
     // No bulk case: a bulk item takes no `deleteFields` (it answers `unknown_field`); the planners' removal path is reached by RDF Update.
   };
   for (const [name, del] of Object.entries(DOORS)) {
@@ -99,15 +121,6 @@ describe('deleteFields removes a language whole, and a unit alone', { skip }, ()
       const rec = await d.stored(mode, 'entity');
       assert.equal(Object.hasOwn(rec.properties, 'label@DE'), false, JSON.stringify(rec.properties));
       assert.equal(rec.properties['label@fr'], 'chaise');
-    });
-    // What an editor sends when somebody corrects the case of a tag: the new key, and the removal of the one that is no longer there.
-    it(`${name}: a write of label@de that removes label@DE keeps the text it writes`, async () => {
-      await d.fresh(mode, SEED);
-      const a = await del(['properties.label@DE'], { 'label@de': 'Stuhl' });
-      assert.equal(a.ok, true, a.text.slice(0, 300));
-      const rec = await d.stored(mode, 'entity');
-      assert.equal(rec.properties['label@de'], 'Stuhl', JSON.stringify(rec.properties));
-      assert.equal(Object.hasOwn(rec.properties, 'label@DE'), false, JSON.stringify(rec.properties));
     });
     it(`${name}: properties.weight@unit removes the unit only`, async () => {
       await d.fresh(mode, SEED);
