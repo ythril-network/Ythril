@@ -30,6 +30,7 @@ import { logAuditEntry } from '../audit/audit.js';
 import { VIEW_OPERATIONS } from '../audit/middleware.js';
 import { unknownSpaceSentence } from './unknown-space.js';
 import { dropSpaceData } from './lifecycle.js';
+import { renameNames } from './space-op-marker.js';
 import { NAME_QUOTED, peerText } from '../util/log.js';
 import { z } from 'zod';
 import { checkViewSparql } from '../rdf/view-construct.js';
@@ -347,7 +348,8 @@ export function claimUnclaimedView(actor: ViewActor, name: unknown): { view: Vie
 /**
  * Drop what a retired proxy id still holds (its collections, vector indexes, files directory and activity rows, through the one physical
  * drop a space delete uses) and release the id. While OIDC maps spaces from a claim it refuses unless `confirmOidcClaims`, because a user
- * whose claim still names the id would reach a space created under it later. The id stays reserved if the drop failed, so running it again
+ * whose claim still names the id would reach a space created under it later. It refuses while a rename from or to the id is not over:
+ * what stands there can be another space's data, and the drop would delete it for good (Q-1122). The id stays reserved if the drop failed, so running it again
  * is the resume.
  * @throws ViewRefusal
  */
@@ -355,6 +357,11 @@ export async function purgeRetiredSpaceId(id: string, opts: { confirmOidcClaims?
   const cfg = getConfig();
   if (!(cfg.retiredSpaceIds ?? []).includes(id)) {
     throw new ViewRefusal('retiredUnknown', `'${peerText(id, { max: NAME_QUOTED })}' is not a retired proxy id`);
+  }
+  if (renameNames(cfg, id)) {
+    throw new ViewRefusal('purgeRenameStands',
+      `A rename from or to '${peerText(id, { max: NAME_QUOTED })}' is not over, and data of a space that is still wanted may stand under this id. `
+      + 'Purge it once that rename has ended');
   }
   const oidcMapsSpaces = !!cfg.oidc?.enabled && !!cfg.oidc.claimMapping?.spaces;
   if (oidcMapsSpaces && opts.confirmOidcClaims !== true) {

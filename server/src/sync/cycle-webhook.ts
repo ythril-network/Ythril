@@ -11,6 +11,14 @@
  *
  * A peer's text or a raw error string: each member's `reason` is one of our fixed sentences (`REASONS`), whatever the member's turn
  * threw. The history row keeps the cycle's error lines for the operator's own pages.
+ *
+ * ## When a partial cycle says nothing
+ *
+ * A space a member does not carry makes every cycle partial until its operator accepts or dismisses the space (Q-1123). Raised every cycle, that
+ * would page an operator for ever about one fact, so a partial whose only shortfall is the same declined spaces as the network's cycle before it
+ * raises no event ({@link repeatsDeclines}). A space newly held beside them is news and raises it, and so is a
+ * member still catching up: its outcome reads `not-carried` either way, so the cycle says it apart. A restart forgets the comparison and raises
+ * the event once more.
  */
 import { emitNetworkWebhookEvent } from '../webhooks/dispatcher.js';
 import { eventText } from '../webhooks/event-text.js';
@@ -21,6 +29,7 @@ import type { WebhookEventType } from '../webhooks/types.js';
 type VerdictWord = 'success' | 'partial' | 'refused' | 'failed' | 'interrupted';
 interface CycleMember { instanceId: string; label: string; outcome: string; reason: string }
 interface SpaceMembers { spaceId: string; members: readonly string[] }
+interface DeclinedMembers extends SpaceMembers { reasons?: Readonly<Record<string, string>> }
 
 /**
  * The event a verdict raises: success -> completed, partial -> partial, failed and refused -> failed (the status in the entry tells
@@ -57,14 +66,34 @@ export interface FinishedCycle {
   pushed: object;
   members: readonly CycleMember[];
   errorCount: number;
+  /** A transfer with some member stopped at the cycle's page cap. */
+  catchingUp: boolean;
   held?: readonly SpaceMembers[];
-  declined?: readonly SpaceMembers[];
+  declined?: readonly DeclinedMembers[];
 }
 
-/** Raise the cycle's event, if its verdict has one, each member's reason one of `reasons`. Never throws and never waits. */
+/** Per network, the declined and held spaces of its last cycle, when no member of it fell short otherwise. One short string per network. */
+const lastDeclines = new Map<string, string>();
+
+/**
+ * Did this cycle fall short only by the same declined spaces, for the same reasons, beside the same held ones, as the network's cycle before it?
+ * Remembers this one, also when a member is still catching up: such a cycle never repeats, but the one after its end does.
+ */
+function repeatsDeclines(c: FinishedCycle): boolean {
+  const onlyDeclines = c.verdict === 'partial' && c.members.every(m => m.outcome === 'success' || m.outcome === 'not-carried' || m.outcome === 'catching-up');
+  if (!onlyDeclines) { lastDeclines.delete(c.network.id); return false; }
+  const declined = (c.declined ?? []).flatMap(d => d.members.map(m => [d.spaceId, m, d.reasons?.[m] ?? ''].join(' '))).sort();
+  const held = (c.held ?? []).flatMap(h => h.members.map(m => [h.spaceId, m].join(' '))).sort();
+  const missing = JSON.stringify([declined, held]);
+  const repeated = !c.catchingUp && lastDeclines.get(c.network.id) === missing;
+  lastDeclines.set(c.network.id, missing);
+  return repeated;
+}
+
+/** Raise the cycle's event, if its verdict has one and it says something new, each member's reason one of `reasons`. Never throws and never waits. */
 export function announceCycle(c: FinishedCycle, reasons: Readonly<Record<string, string>>): void {
   const event = cycleWebhookEvent(c.verdict);
-  if (!event) return;
+  if (repeatsDeclines(c) || !event) return;
   emitNetworkWebhookEvent({
     event,
     network: c.network,
@@ -77,7 +106,7 @@ export function announceCycle(c: FinishedCycle, reasons: Readonly<Record<string,
       members: c.members.map(m => ({ instanceId: eventText(m.instanceId), label: eventText(m.label), outcome: m.outcome, reason: fixedReason(m, reasons) })),
       errorCount: c.errorCount,
       ...(c.held && c.held.length > 0 ? { held: c.held.map(h => ({ spaceId: h.spaceId, members: [...h.members] })) } : {}),
-      ...(c.declined && c.declined.length > 0 ? { declined: c.declined.map(d => ({ spaceId: d.spaceId, members: [...d.members] })) } : {}),
+      ...(c.declined && c.declined.length > 0 ? { declined: c.declined.map(d => ({ spaceId: d.spaceId, members: [...d.members], ...(d.reasons ? { reasons: { ...d.reasons } } : {}) })) } : {}),
     }),
   });
 }

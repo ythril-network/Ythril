@@ -1,0 +1,199 @@
+/**
+ * The write-ahead marker of a space rename or delete (`pendingSpaceOp`): written, cleared and asked here, and nowhere by hand.
+ *
+ * ## The held rename
+ *
+ * A rename x to y that was interrupted is finished from its marker. When y was given to another space meanwhile (a hand edit), it cannot be
+ * finished: y would be configured twice. If part of x had already moved under y, it cannot be undone either, because x's documents there
+ * cannot be told from y's own; and dropping the marker would serve them to y's tokens (Q-1122). Such a rename is HELD: it moves nothing
+ * more, and neither x nor y is renamed, deleted or wiped until an operator has settled which data is whose. Every other space goes on.
+ *
+ * A rename is over when its commit cleared the marker, in the write that gives x's row the new id. So a marker that stands says that nothing was
+ * committed, whatever a hand made of the rows of x and y: x gone from the config is held like y given away, never read as "done", and a held
+ * rename stays held when either row goes.
+ *
+ * Neither x nor y is exchanged with a peer meanwhile ({@link renameMovesInto}): y's networks would receive x's documents, and what a peer sent
+ * would land among them. That holds while the marker stands, before the verdict too: a refused commit or a failed resume leaves x's documents under
+ * y with no verdict stored. y stays open to its own users, who can see what of x had moved: closing it would take a working space from them.
+ *
+ * ## What is inside so no caller drops it
+ *
+ * There is one marker, and another space's rename or delete needs it while a held one stands. {@link markSpaceOp} puts the new marker in
+ * front of the held one and {@link clearSpaceOp} brings the held one back, in the same config write as the operation's own, so a crash
+ * between them loses neither. A hand-written `delete cfg.pendingSpaceOp` would free x and y without anyone having looked.
+ *
+ * The verdict is STORED (`newIdTaken`), not judged again at each start: the start after it creates x's missing collections anew, empty, and
+ * the rename would then look as if nothing had moved. For the same reason a resume stores that it begins to move (`mayHaveMoved`), before it does.
+ */
+import type { Config, PendingSpaceOp } from '../config/types.js';
+import type { SpaceActStanding } from './space-act-contract.js';
+import { spaceIdConfiguredOrRetired } from './space-id-claim.js';
+import { peerText } from '../util/log.js';
+
+/** What every door answers an act with that a rename which is not over refuses. */
+export const HELD_RENAME_STATUS = 409 as const;
+
+/** Record `op` as the operation under way, in front of a held rename if one stands. The caller saves. */
+export function markSpaceOp(cfg: Config, op: PendingSpaceOp): void {
+  const standing = cfg.pendingSpaceOp;
+  cfg.pendingSpaceOp = standing?.newIdTaken ? { ...op, behind: standing } : op;
+}
+
+/** What makes two markers the same operation. */
+export type SpaceOpIdentity = Pick<PendingSpaceOp, 'type' | 'spaceId' | 'newId'>;
+
+/**
+ * The marker of `op` when it is the one under way in `cfg`, else undefined: the file was read again since `op` was, and a hand may have changed it.
+ * Only a rename is told by its new id: a delete marker written by hand can carry one, and its delete names none.
+ */
+function ownSpaceOp(cfg: Pick<Config, 'pendingSpaceOp'>, op: SpaceOpIdentity): PendingSpaceOp | undefined {
+  const standing = cfg.pendingSpaceOp;
+  return standing && standing.type === op.type && standing.spaceId === op.spaceId && (op.type !== 'rename' || standing.newId === op.newId) ? standing : undefined;
+}
+
+/**
+ * `op` is over: clear its marker, bringing back the held rename it stood in front of. The caller saves. A marker that is not `op`'s stays: `op`'s own is
+ * gone already (a second end of it, or a hand that saved an older file), and what stands there can be a held rename nobody has settled.
+ */
+export function clearSpaceOp(cfg: Config, op: SpaceOpIdentity): void {
+  const own = ownSpaceOp(cfg, op);
+  if (!own) return;
+  if (own.behind) cfg.pendingSpaceOp = own.behind;
+  else delete cfg.pendingSpaceOp;
+}
+
+/**
+ * Store that a resumed rename begins to move, and say whether it may: asked of the config the caller's write just read, because an edit found there (the
+ * marker gone, the old space gone, the new id given away) was not seen by the check before it. `false`: nothing stored, and nothing may move on `op`.
+ */
+export function renameBeginsToMove(cfg: Config, op: SpaceOpIdentity & { newId: string }): boolean {
+  const own = ownSpaceOp(cfg, op);
+  if (!own || own.newIdTaken || !cfg.spaces.some(s => s.id === op.spaceId) || spaceIdConfiguredOrRetired(cfg, op.newId)) return false;
+  own.mayHaveMoved = true;
+  return true;
+}
+
+/**
+ * Store the verdict that `op` is held. `movedJustNow`: its data moved in this very resume, so it is held also when the edit that gave its new id away
+ * dropped the marker too. `false`: the marker is gone and nothing moved since, so an operator ended it and there is nothing to hold.
+ */
+export function holdRename(cfg: Config, op: PendingSpaceOp, movedJustNow: boolean): boolean {
+  const own = ownSpaceOp(cfg, op);
+  if (own) own.newIdTaken = true;
+  else if (movedJustNow) markSpaceOp(cfg, { ...op, newIdTaken: true });
+  return !!own || movedJustNow;
+}
+
+/**
+ * May a rename whose data moved NOT commit on `cfg`, as its write just read it? Its new id was given away, or its old space is gone while its marker
+ * stands or while no space has the new id either. Only a row that carries the new id, with the marker gone, says that the rename was finished.
+ */
+export function renameMayNotCommit(cfg: Config, op: SpaceOpIdentity & { newId: string }): boolean {
+  const has = (id: string): boolean => cfg.spaces.some(s => s.id === id);
+  return has(op.spaceId) ? spaceIdConfiguredOrRetired(cfg, op.newId) : ownSpaceOp(cfg, op) !== undefined || !has(op.newId);
+}
+
+/**
+ * A rename that moved data ends without a commit and not moved back whole: its marker stands and says so, also when an edit dropped it during the move.
+ * Without `mayHaveMoved` the start that creates x's collections anew, empty, would find nothing moved and end the rename.
+ */
+export function keepMovedRename(cfg: Config, op: PendingSpaceOp): void {
+  const own = ownSpaceOp(cfg, op);
+  if (own) own.mayHaveMoved = true;
+  else markSpaceOp(cfg, { ...op, mayHaveMoved: true });
+}
+
+/** The marker under way and every held rename behind it. */
+export function standingSpaceOps(cfg: Pick<Config, 'pendingSpaceOp'>): PendingSpaceOp[] {
+  const ops: PendingSpaceOp[] = [];
+  for (let op = cfg.pendingSpaceOp; op; op = op.behind) ops.push(op);
+  return ops;
+}
+
+/** Where a rename that is not over is recorded: its marker, and its registered act. */
+type RenameRecords = Pick<Config, 'pendingSpaceOp' | 'pendingSpaceActs'>;
+
+/** The registered renames that are not over. The commit gives the act the new id as its own, so an act whose two ids are one is a rename that is over. */
+function renameActs(cfg: RenameRecords): (PendingSpaceOp & { moving: boolean })[] {
+  return (cfg.pendingSpaceActs ?? []).flatMap(act => (act.kind === 'rename' && act.newId && act.newId !== act.localId
+    ? [{ type: 'rename' as const, spaceId: act.localId, newId: act.newId, startedAt: act.registeredAt, moving: act.state === 'running' }] : []));
+}
+
+/**
+ * The rename whose data can stand under `id`, its new one: marked, held or not, or moving data now while an edit of config.json dropped its marker. An act
+ * that waits its turn has moved nothing, and another rename can have given `id` to a space in good order meanwhile. An owed act without a marker was
+ * ended by the admin: every failed attempt that left data moved stores its marker ({@link keepMovedRename}).
+ */
+function renameInto(cfg: RenameRecords, id: string): PendingSpaceOp | undefined {
+  return standingSpaceOps(cfg).find(op => op.type === 'rename' && op.newId === id) ?? renameActs(cfg).find(op => op.moving && op.newId === id);
+}
+
+/**
+ * Can data of another space stand under `id` because a rename into it is not over? Then no peer may exchange it. A rename configures its new id only in
+ * the write that ends it, so this never closes the space of a rename that went well.
+ */
+export function renameMovesInto(cfg: RenameRecords, id: string): boolean {
+  return renameInto(cfg, id) !== undefined;
+}
+
+/**
+ * Does a rename that is not over name `id`, as its old or its new one, registered or marked? It owns both: nothing may drop what stands there (a purge),
+ * and no space may be created there: the create would meet that data, and a refused rename's move back would run over the new space's documents.
+ */
+export function renameNames(cfg: RenameRecords, id: string): boolean {
+  return [...standingSpaceOps(cfg).filter(op => op.type === 'rename'), ...renameActs(cfg)].some(op => op.spaceId === id || op.newId === id);
+}
+
+/** A marker as the runner's predicate answers it (`spaceActStands`): it closes its space whole, and has no entry of its own. */
+export function markerStanding(op: PendingSpaceOp): SpaceActStanding {
+  return { entryId: '', kind: op.type, types: 'all', state: 'running', ...(op.newId ? { newId: op.newId } : {}) };
+}
+
+/** How an admin ends one held rename: its own entry only, since another held rename can stand behind it. */
+export const END_A_HELD_RENAME = 'removed the entry of this rename from "pendingSpaceOp" in config.json (an entry under its "behind" is another held rename and takes its place)';
+
+/** What made an interrupted rename impossible to finish, as a clause of a sentence. */
+export const whyARenameIsHeld = (op: PendingSpaceOp): string =>
+  `'${peerText(op.newId ?? '')}' was given to another space or '${peerText(op.spaceId)}' left the config since`;
+
+/**
+ * A rename, delete or wipe of a space a rename that is not over names. A held rename's refusal only an operator can lift, and the sentence says how;
+ * any other rename still ends by itself, so its sentence says to wait and never to edit the config under it.
+ */
+export class SpaceHeldByRenameError extends Error {
+  override readonly name = 'SpaceHeldByRenameError';
+  constructor(op: PendingSpaceOp, attempted: string) {
+    const rename = `Cannot ${attempted}: a rename of '${peerText(op.spaceId)}' to '${peerText(op.newId ?? '')}'`;
+    super(op.newIdTaken
+      ? `${rename} was interrupted after part of its data had moved, and ${whyARenameIsHeld(op)}. Neither space can be renamed, deleted or wiped until `
+        + `an instance admin has settled which data belongs to which space and ${END_A_HELD_RENAME}.`
+      : `${rename} is not over, and data of '${peerText(op.spaceId)}' can stand in '${peerText(op.newId ?? '')}'. Try again once the rename has ended; `
+        + 'an interrupted one is taken up again by the next rename or deletion of a space, or by a restart.');
+  }
+}
+
+/**
+ * Why `attempted` (a sentence part: "rename space 'x'") may not touch `ids` now, or null. A value the caller throws or answers `409` with: every
+ * door that renames, deletes or wipes asks it before anything is registered, and the act's own body asks it again.
+ */
+export function heldRenameRefusal(cfg: Pick<Config, 'pendingSpaceOp'>, ids: readonly string[], attempted: string): SpaceHeldByRenameError | null {
+  const held = standingSpaceOps(cfg).find(op => op.newIdTaken && (ids.includes(op.spaceId) || (op.newId !== undefined && ids.includes(op.newId))));
+  return held ? new SpaceHeldByRenameError(held, attempted) : null;
+}
+
+/** {@link heldRenameRefusal}, thrown. */
+export function refuseWhileRenameHeld(cfg: Pick<Config, 'pendingSpaceOp'>, ids: readonly string[], attempted: string): void {
+  const held = heldRenameRefusal(cfg, ids, attempted);
+  if (held) throw held;
+}
+
+/**
+ * Refuse a wipe of `spaceId` while a held rename names it, or while any rename that is not over moves into it. A rename and a delete resume the marker
+ * first, so they meet a verdict; a wipe does not, and a refused commit whose move back failed leaves another space's documents here without one.
+ */
+export function refuseWipeWhileRenameStands(cfg: RenameRecords, spaceId: string): void {
+  const attempted = `wipe space '${spaceId}'`;
+  refuseWhileRenameHeld(cfg, [spaceId], attempted);
+  const into = renameInto(cfg, spaceId);
+  if (into) throw new SpaceHeldByRenameError(into, attempted);
+}

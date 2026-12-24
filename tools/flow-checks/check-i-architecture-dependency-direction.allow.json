@@ -98,8 +98,8 @@
   },
   {
     "id": "cycles:server/src:modules",
-    "max": 192,
-    "reason": "the modules in any cyclic set of server/src total 192 today, in seven sets, the largest of 107; the total may not grow while a design splits them, whichever set the growth lands in. Added by bundle-270 Q-754 (pre-ship sweep P5): the count and the largest set were ceilinged and the total was not, so growth spread over small sets passed",
+    "max": 179,
+    "reason": "the modules in any cyclic set of server/src total 179 today, in seven sets, the largest of 107; the total may not grow while a design splits them, whichever set the growth lands in. Lowered from 192 by bundle-460: the config types took the assist model's stored types from the module that reads the config, so every module naming a config type joined the largest set (it measured 199); those types moved to a leaf (config/types-assist.ts). Added by bundle-270 Q-754 (pre-ship sweep P5): the count and the largest set were ceilinged and the total was not, so growth spread over small sets passed",
     "reviewBy": "2027-02-18"
   },
   {

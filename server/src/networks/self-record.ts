@@ -9,7 +9,8 @@
  *
  * ## What `spaceNames` is for
  *
- * `spaces` is what the network calls each space this instance carries (`announcedSpaces`). `spaceNames` maps each of
+ * `spaces` is what the network calls each space this instance carries (`announcedSpaces`). A space the network lists here with no space behind it is
+ * left out: this instance's doors decline it as not carried, and an announcement of it would lift that decline every cycle (Q-1123). `spaceNames` maps each of
  * those network ids to what THIS instance calls the space, for the spaces where the two differ — the hint a member
  * that joined before Q-133 needs to heal: it carries the space under this instance's local name, with no alias for
  * the network's id. It goes only to a member this instance is UPSTREAM of (its subscriber, its tree child), because
@@ -42,7 +43,7 @@ export function spaceNamesFor(net: Pick<NetworkConfig, 'spaces' | 'spaceMap'>): 
 
 /** The record for `to`, as both directions of the member exchange send it. */
 export function selfRecordFor(
-  cfg: Pick<Config, 'instanceId' | 'instanceLabel'>,
+  cfg: Pick<Config, 'instanceId' | 'instanceLabel'> & Partial<Pick<Config, 'spaces'>>,
   net: NetworkConfig,
   to: Pick<NetworkMember, 'direction' | 'parentInstanceId'>,
 ): Record<string, unknown> {
@@ -55,7 +56,7 @@ export function selfRecordFor(
      */
     version: SERVER_VERSION,
     // F-38.3: what a member below us adopts; `adoptAnnouncedSpaces` ignores it from anyone else.
-    spaces: announcedSpaces(net),
+    spaces: announcedSpaces({ ...net, spaces: net.spaces.filter(id => !cfg.spaces || cfg.spaces.some(s => s.id === id)) }),
     children: net.members.filter(m => m.parentInstanceId === cfg.instanceId).map(m => m.instanceId),
   };
   if (isUpstreamOf(cfg.instanceId, net, to)) {

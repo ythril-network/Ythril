@@ -402,7 +402,9 @@ export function healSpaceAliases(
 export async function healAnnouncedAliases(networkId: string, fromInstanceId: string, announced: unknown, spaceNames: unknown): Promise<void> {
   try {
     const cfg = getConfig();
-    if (cfg.pendingSpaceOp) return; // a rename or delete is moving a space: the next cycle heals against its result
+    // A rename or delete is moving a space: the next cycle heals against its result. A held rename moves nothing and stands for as long as an
+    // operator leaves it, so it stops no heal.
+    if (cfg.pendingSpaceOp && !cfg.pendingSpaceOp.newIdTaken) return;
     const net = cfg.networks.find(n => n.id === networkId);
     if (!net) return;
     const heals = healSpaceAliases(net, fromInstanceId, announced, spaceNames);

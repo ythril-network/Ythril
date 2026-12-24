@@ -42,7 +42,8 @@ export function reloadSpaceDiff(
   const afterIds = new Set(after.spaces.map(s => s.id));
   const beforeIds = new Set(before.map(s => s.id));
   const explicit = new Set(after.removeSpaces ?? []);
-  if (after.pendingSpaceOp) explicit.add(after.pendingSpaceOp.spaceId);
+  // A held rename (`newIdTaken`) moves nothing any more, so it is no reason for its space to be missing.
+  if (after.pendingSpaceOp && !after.pendingSpaceOp.newIdTaken) explicit.add(after.pendingSpaceOp.spaceId);
   // A reserved id is the 6.0 proxy migration's own removal (it runs inside the reload): keeping it would make the proxy a writable space
   // again (Q-531).
   for (const id of after.retiredSpaceIds ?? []) explicit.add(id);

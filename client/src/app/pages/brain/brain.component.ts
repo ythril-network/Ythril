@@ -124,7 +124,7 @@ interface SpaceView {
        network. */
     .space-chip-net { display: inline-flex; align-items: center; }
     .space-chip-net.net-idle { color: var(--text-muted); }
-    .space-chip-net.net-syncing { color: var(--warning); }
+    .space-chip-net.net-syncing, .space-chip-net.net-incomplete { color: var(--warning); }
     .space-chip-net.net-degraded { color: var(--error); }
     .space-chip-net.net-vote { color: var(--info); }
     @keyframes chip-net-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
@@ -220,7 +220,7 @@ interface SpaceView {
             <span class="space-chip-id">{{ sv.space.id }}</span>
             @if (sv.space.networkStatus) {
               <span class="space-chip-net" [class]="'net-' + sv.space.networkStatus" [title]="networkChipTitle(sv.space)">
-                <ph-icon name="link" [size]="12"/>
+                <ph-icon name="link" [size]="12"/><span class="sr-only">{{ networkChipTitle(sv.space) }}</span>
               </span>
             }
             @if (sv.stats) {

@@ -43,7 +43,8 @@ import { searchReadinessSnapshot, isSearchDown, type SearchReadinessSnapshot } f
 import { log } from '../util/log.js';
 import { localInferenceState } from '../brain/local-inference.js';
 import type { WorkerPhase, WorkerState } from '../util/supervised-worker.js';
-import { assistBackend, assistBudgetStatus, type AssistBudget } from '../config/assist-backend.js';
+import { assistBackend, assistBudgetStatus } from '../config/assist-backend.js';
+import type { AssistBudget } from '../config/types-assist.js';
 import type { ChatWire } from '../util/model-chat.js';
 import { sendCaughtFailure } from './send-failure.js';
 import { bundledPullHint } from '../files/media/bundled-pull-hint.js';

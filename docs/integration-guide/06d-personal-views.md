@@ -54,6 +54,30 @@ A view as the doors answer it:
 `members` is what the view lists (`["*"]` means every space); `readable` is the subset the caller reads in the
 `knowledge` area now. A view the upgrade made carries `migratedFrom`. The owner key is never in an answer.
 
+### Make one over several spaces
+
+Any token may make a view over spaces it reads: **no space-creation right is needed, because creating a view creates no
+space.**
+
+```http
+POST /api/views
+```
+
+```json
+{ "name": "all-research", "members": ["bio-research", "physics-research"] }
+```
+
+`members` is a list of space ids, or `["*"]` for every space the caller reads. A recall, a query, a file listing or any
+other read door then takes `@all-research` where it takes a space. **Every write and configuration door answers a view id
+as a missing space**: `404 Space '@all-research' not found`, with `'@all-research' is a view; write to one of its member
+spaces` added for the owner only, so a write names the member space it means.
+
+**`POST /api/spaces` and `save_space` refuse a body that carries the pre-6.0 grouping field**, by name, pointing at
+`POST /api/views` / `view_create`; a pre-6.0 grouping an instance already held was converted by the upgrade
+([Upgrading](02b-upgrading.md)).
+
+### Who may use the owner doors
+
 **Any token may use the owner doors, a read-only token included**: a view is a lens over what the token already reads,
 and it writes nowhere. They need no space right, and the MCP tools are not `mutating` for read-only visibility
 ([MCP](16-mcp.md)). **A token bound to a
@@ -245,6 +269,7 @@ until it is purged. `GET /api/spaces` lists `retiredSpaceIds` to instance admins
 | `view_claim_unknown` | `404` | no unclaimed definition of that name |
 | `retired_id_unknown` | `404` | the id is not a retired space id |
 | `retired_purge_unconfirmed` | `409` | OIDC maps spaces from a claim; send `confirmOidcClaims` |
+| `retired_purge_rename_stands` | `409` | a rename from or to that id is not over; data that is still wanted may stand there |
 | `space_retired` | `410` | any door naming a retired id |
 
 A refusal answers `{ "error": "<sentence>", "code": "<code>" }`, plus `members` where the sentence names some or `limit`

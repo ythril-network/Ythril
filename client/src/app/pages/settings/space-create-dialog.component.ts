@@ -137,7 +137,8 @@ export class SpaceCreateDialogComponent {
     ).subscribe({
       next: ({ space }) => {
         this.closed.emit();
-        this.store.spaces.update(list => [...list, space]);
+        // A reload of the list that ran meanwhile can hold the new space already: replaced there, or the list shows it twice.
+        this.store.spaces.update(list => list.some(s => s.id === space.id) ? list.map(s => (s.id === space.id ? space : s)) : [...list, space]);
         this.form = { label: '', id: '', maxGiB: null, purpose: '', validationMode: 'strict', strictLinkage: true };
         // Vector indexes finish building server-side (B1); poll so the "preparing
         // indexes" badge clears on its own when the space is ready.

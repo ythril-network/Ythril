@@ -9,8 +9,9 @@
  * ## The answers, in the order they are decided
  *
  * 1. `400 { code: 'bad_fingerprint' }` unless `fp` is 64 lowercase hex (it names nothing, so it is asked first);
- * 2. `403` for a caller that does not reach the space (`refusePeerReach`), before the rung and before the space is looked up: a caller that may not
- *    reach a space is told nothing of whether it exists, the same order `GET /meta` decides in;
+ * 2. `423 { code: 'space_declined' }` for a peer asking for a space this instance left, does not carry in the named network or has not accepted yet
+ *    (`refuseDeclinedSpace`), then `403` for a caller that does not reach the space (`refusePeerReach`), both before the rung and before the space is
+ *    looked up: a caller that may not reach a space is told nothing of whether it exists, the same order `GET /meta` decides in;
  * 3. `403 { code: 'schema_rung' }` for a token that may not read the schema (`refuseSchemaRung`, the check `GET /meta` asks too);
  * 4. the answer `sendLostSpace` gives for a space this instance does not have (the one call `GET /meta` makes, so the two doors answer a lost space
  *    alike): `410 space_retired` for a retired id, otherwise `404` with the sentence `unknownSpaceSentence` spells and no code. The receiver tells it
@@ -36,7 +37,7 @@ import { isConfiguredSpace } from '../../spaces/space-lookup.js';
 import { sendCaughtFailure } from '../send-failure.js';
 import { BAD_FINGERPRINT, UNKNOWN_FINGERPRINT, badFingerprintSentence } from '../../util/errors.js';
 import { sendLostSpace } from '../write-target-answer.js';
-import { refusePeerReach, refuseSchemaRung } from './_shared.js';
+import { refuseDeclinedSpace, refusePeerReach, refuseSchemaRung } from './_shared.js';
 
 /**
  * Register `GET /schema-snapshot` on the sync meta router. The parameter is spelled as the caller spells the router (`syncMetaRouter`), as
@@ -52,6 +53,7 @@ export function registerSchemaSnapshotRoute(syncMetaRouter: Router): void {
         res.status(400).json({ error: badFingerprintSentence('fp'), code: BAD_FINGERPRINT });
         return;
       }
+      if (refuseDeclinedSpace(res, spaceId, networkId, req.authToken)) return;
       if (refusePeerReach(res, spaceId, networkId, req.authToken)) return;
       if (refuseSchemaRung(res, spaceId, req.authToken)) return;
       if (!isConfiguredSpace(spaceId)) { sendLostSpace(req, res, spaceId); return; }

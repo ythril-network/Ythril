@@ -4,8 +4,8 @@
  * ## What it is, and why it is a leaf
  *
  * Everything a network holds FOR a space goes with it - its place in `spaces`, its id mapping, the schema layer the network sent, the
- * layer's unread marker, the membership origin, the RDF base conflict it recorded, every member's receive marks, and a pending offer of it -
- * or a re-add later finds the old mapping and layer waiting. It edits the network object it is handed, saves nothing and reads no config.
+ * layer's unread marker, the membership origin, the RDF base conflict it recorded, every member's marks and decline of it, and a pending offer
+ * of it - or a re-add later finds the old mapping, layer and declines waiting. It edits the network object it is handed, saves nothing and reads no config.
  *
  * Two callers share it: `removeSpaceFromNetwork` (a passed deletion round, which saves) and the 6.0 migration of a proxy to personal
  * views (`config/migrate-proxies-to-views.ts`, a transform of a parsed config that must not save). The loader runs the migration, so
@@ -16,6 +16,7 @@
 import type { NetworkConfig } from '../config/types.js';
 import { forgetSpaceAliases, localToRemote } from '../sync/space-map.js';
 import { forgetEveryMark } from '../sync/receive-marks.js';
+import { liftDecline } from '../sync/stored-decline.js';
 
 /**
  * A network space that is now carried is no longer a proposal: a pending entry left behind would offer to add it a second time, and the
@@ -62,7 +63,7 @@ export function takeSpaceOutOfNetwork(
 ): { carried: boolean; hadLayer: boolean; networkSpaceId: string | null } {
   if (!net.spaces.includes(localId)) return { carried: false, hadLayer: false, networkSpaceId: null };
   net.spaces = net.spaces.filter(s => s !== localId);
-  // The network's id for it, read before its alias is forgotten: the offer of it is forgotten by that id.
+  // The network's id for it, read before its alias is forgotten: the offer of it and the members' declines are forgotten by that id.
   const networkSpaceId = localToRemote(net, localId);
   forgetSpaceAliases(net, localId);
   const hadLayer = Boolean(net.schemaLayers?.[localId]);
@@ -72,6 +73,7 @@ export function takeSpaceOutOfNetwork(
   if (net.spaceOrigins) delete net.spaceOrigins[localId];
   forgetRdfBaseConflict(net, localId);
   forgetEveryMark(net, localId);
+  for (const member of net.members ?? []) liftDecline(net, member, networkSpaceId);
   forgetPendingOffer(net, networkSpaceId);
   return { carried: true, hadLayer, networkSpaceId };
 }

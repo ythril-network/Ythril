@@ -7,6 +7,7 @@ import { unknownPeerRefusal } from '../../sync/peer-target.js';
 import { attachSyncNote } from '../../sync/change-notes.js';
 import { networkSyncOutcome, peerSyncOutcome, resolveSyncWait, syncAnswerIsError, syncShutdownRefusal, syncTimeoutMs, verdictFields, type SyncAnswer } from '../../sync/trigger.js';
 import { refusedMemberCount, syncVerdict, type MemberResult } from '../../sync/cycle-outcome.js';
+import { mergeNotExchanged, type SpacesNotExchanged } from '../../sync/spaces-not-exchanged.js';
 import { reportServerFailure } from '../../util/report-failure.js';
 import { notFoundSentence } from '../../util/errors.js';
 
@@ -14,6 +15,17 @@ import { notFoundSentence } from '../../util/errors.js';
 function memberLines(members: readonly MemberResult[]): string {
   const rows = members.filter(m => m.outcome !== 'success').map(m => `\n- ${m.label}: ${m.outcome} (${m.reason})`);
   return rows.join('');
+}
+
+/** What `network_peers` and `network_sync` both say of a space that is not exchanged, so the two descriptions cannot drift. */
+const HELD_AND_DECLINED = 'A space can also be HELD (a deletion or wipe is being applied on one side) or DECLINED by a member: it left the space '
+  + '(pub/sub), it does not carry it (`not-carried`), or its operator has not accepted it yet (`waiting`). None of these moves `consecutiveFailures`. '
+  + 'A space declined with one of those two reasons never reaches that member, and is asked for again once a day.';
+
+/** The declined spaces, one line each with the member and its reason: the text half of the answer's `declined`. */
+function declinedLines(left: SpacesNotExchanged, members: readonly MemberResult[]): string {
+  const labelOf = (id: string): string => members.find(m => m.instanceId === id)?.label ?? id;
+  return (left.declined ?? []).flatMap(d => d.members.map(id => `\n- space ${d.spaceId}: declined by ${labelOf(id)} (${d.reasons?.[id] ?? 'left the space'})`)).join('');
 }
 
 /**
@@ -57,8 +69,9 @@ export const network_peersTool: ToolHandler = {
     + 'number is the signal that a peer is unreachable, and it is the field to check before blaming missing '
     + 'records on anything else), and `skipTlsVerify` (true means certificate checking is off for this peer, '
     + 'which is worth noticing on an audit).\n\n'
-    + 'A space can also be HELD (a deletion or wipe is being applied on one side) or DECLINED (on pub/sub, the member left it); '
-    + 'neither moves `consecutiveFailures`. When records are missing and failures are 0, the network\'s sync history lists them as held or declined.\n\n'
+    + HELD_AND_DECLINED + ' `declinedSpaces` lists the spaces this peer declined, by the network\'s ids, and `declineReasons` says why for each it '
+    + 'gave a reason for (`{ reason, since, askedAt? }`; a reason this version does not know is `unknown`; none means it left the space). '
+    + 'The network\'s sync history lists held and declined spaces per cycle.\n\n'
     + 'ALSO PER ROW: `version` (what that peer last reported, `null` if it never has), `minPeerVersion` '
     + '(the floor this instance requires, the same on every row) and `belowFloor` '
     + '(a sentence when this peer is refused on version grounds, `null` when it is fine). A peer below '
@@ -88,6 +101,8 @@ export const network_peersTool: ToolHandler = {
         networkType: net.type,
         lastSyncAt: m.lastSyncAt ?? null,
         consecutiveFailures: m.consecutiveFailures ?? 0,
+        declinedSpaces: m.declinedSpaces ?? [],
+        ...(m.declineReasons ? { declineReasons: m.declineReasons } : {}),
         skipTlsVerify: m.skipTlsVerify ?? false,
         /*
          * The floor's VERDICT, not only its input. An operator holding a version and a floor still
@@ -156,8 +171,8 @@ export const network_syncTool: ToolHandler = {
         + 'watermarks say is outstanding and can be bounded per hop, so a clean run is not proof of a '
         + 'converged space — `network_peers` and its `lastSyncAt` / `consecutiveFailures` are how you see that.'
         + '\n\n'
-        + 'A space can also be HELD (a deletion or wipe is being applied on one side) or DECLINED (on pub/sub, the member left it); '
-        + 'neither moves `consecutiveFailures`. When records are missing and failures are 0, the network\'s sync history lists them as held or declined.\n\n'
+        + HELD_AND_DECLINED + ' The reply lists them as `held` (`{ spaceId, members, reason }`) and `declined` (`{ spaceId, members, reasons }`, '
+        + '`reasons` keyed by instanceId; a member without one left the space), each absent when there is none.\n\n'
         + 'SYNC IS ALREADY AUTOMATIC. Every network has a schedule, so this is for closing a gap you do not '
         + 'want to wait out: after fixing a peer that was unreachable, or before reading a space you have just '
         + 'been told was changed elsewhere. It is not something to call in a loop — a cycle that overlaps the '
@@ -190,7 +205,8 @@ export const network_syncTool: ToolHandler = {
         + '`outcome` is `success`), `code` (`sync_failed` when no member succeeded, `sync_store_failed` when this instance\'s own '
         + 'database failed, `shutting_down` when the instance is stopping) and `members`, one row per member: '
         + '`{ networkId, instanceId, label, outcome, reason }`. A member\'s `outcome` is success | catching-up (a '
-        + 'transfer hit the cycle\'s page bound and continues next cycle) | records-refused | peer-too-old | '
+        + 'transfer hit the cycle\'s page bound and continues next cycle) | records-refused | not-carried (the peer answered and declined a space it does not carry or has not '
+        + 'accepted yet; its other spaces synced, and `declined` names the space) | peer-too-old | '
         + 'local-fault (THIS instance failed, not the peer) | interrupted | failed (the peer did not answer); `reason` is '
         + 'a sentence of ours, never the peer\'s or the database\'s text, which stay in the server log. '
         + '`isError` is set whenever `ok` is false, so a clean reply is real evidence every peer answered and its data moved. A peer that '
@@ -267,7 +283,7 @@ export const network_syncTool: ToolHandler = {
           ? `${net.label}: sync cycle started (wait: false) — not waited for; see network_sync_history for what it did.`
           : status === 'timeout'
             ? `${net.label}: the cycle is still running after ${timeoutMs} ms (it was not stopped); ${answer.partial?.members.length ?? 0} of ${answer.partial?.membersTotal ?? net.members.length} member(s) had finished; see network_sync_history for what it did.${memberLines(answer.partial?.members ?? [])}`
-            : `${net.label}: ${synced} ok, ${errors} error(s) — ${answer.body['outcome']}.${memberLines(answer.detail?.members ?? [])}`) + queued }],
+            : `${net.label}: ${synced} ok, ${errors} error(s) — ${answer.body['outcome']}.${memberLines(answer.detail?.members ?? [])}${declinedLines(answer.detail ?? {}, answer.detail?.members ?? [])}`) + queued }],
         // The body REST answers, whole: `wait` and (for a waited network) `timeoutMs` say what applied; `outcome`, `ok`, `code` and `members` are there when the cycle finished.
         structuredContent: { ...answer.body },
         isError: syncAnswerIsError(answer),
@@ -296,7 +312,7 @@ export const network_syncTool: ToolHandler = {
           type: 'text' as const,
           text: result.notFound
             ? notFoundSentence('Peer', peerId, { after: ' in any network.' })
-            : `Sync complete: ${result.networksSynced} network(s) synced, ${result.errors} error(s)${(result.refused ?? 0) > 0 ? `, ${result.refused} member(s) too old to exchange with (pre-6.0)` : ''} — ${result.verdict.outcome}.${memberLines(result.members)}`,
+            : `Sync complete: ${result.networksSynced} network(s) synced, ${result.errors} error(s)${(result.refused ?? 0) > 0 ? `, ${result.refused} member(s) too old to exchange with (pre-6.0)` : ''} — ${result.verdict.outcome}.${memberLines(result.members)}${declinedLines(result, result.members)}`,
         }],
         // `notFound` is carried EXPLICITLY rather than inferred from a sentence. It is the one
         // outcome a caller must branch on — a named peer that does not exist is not a sync that
@@ -314,6 +330,7 @@ export const network_syncTool: ToolHandler = {
       let totalSynced = 0, totalErrors = 0, stillRunning = 0, failedNetworks = 0;
       const lines: string[] = [];
       const members: MemberResult[] = [];
+      const leftOut: SpacesNotExchanged[] = [];
       for (const net of syncCfg.networks) {
         const answer = await networkSyncOutcome(net.id, { wait, timeoutMs });
         const status = answer.body.status;
@@ -330,15 +347,17 @@ export const network_syncTool: ToolHandler = {
           totalSynced += r.synced ?? 0;
           totalErrors += r.errors;
           members.push(...r.members);
+          leftOut.push(r);
           lines.push(`${net.label}: ${r.synced} ok, ${r.errors} error(s) — ${r.verdict.outcome}`);
         }
       }
       const verdict = syncVerdict(members);
+      const left = mergeNotExchanged(leftOut);
       // A network still running has no outcome yet, so the answer names none: it is not ok, and says which kind of answer it is.
       const answered = stillRunning === 0 && failedNetworks === 0;
       const ok = !wait || (answered && verdict.ok);
       const total = !wait ? `\n\nStarted ${lines.length} cycle(s) (wait: false) — not waited for.`
-        : `\n\nTotal: ${totalSynced} synced, ${totalErrors} error(s)${failedNetworks ? `, ${failedNetworks} failed` : ''}${stillRunning ? `, ${stillRunning} still running` : failedNetworks ? '' : ` — ${verdict.outcome}`}.${memberLines(members)}`;
+        : `\n\nTotal: ${totalSynced} synced, ${totalErrors} error(s)${failedNetworks ? `, ${failedNetworks} failed` : ''}${stillRunning ? `, ${stillRunning} still running` : failedNetworks ? '' : ` — ${verdict.outcome}`}.${memberLines(members)}${declinedLines(left, members)}`;
       return {
         content: [{
           type: 'text' as const,
@@ -346,7 +365,7 @@ export const network_syncTool: ToolHandler = {
         }],
         structuredContent: {
           status: !wait ? 'triggered' : answered ? 'completed' : failedNetworks ? 'error' : 'timeout',
-          ...(wait && answered ? verdictFields(verdict, members) : { ok, members, refused: refusedMemberCount(members) }),
+          ...(wait && answered ? verdictFields(verdict, members, left) : { ok, members, refused: refusedMemberCount(members), ...left }),
           synced: totalSynced, errors: totalErrors, networks: lines, wait,
           ...(wait ? { timeoutMs } : {}),
           ...(stillRunning ? { timedOut: stillRunning } : {}),

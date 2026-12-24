@@ -156,7 +156,7 @@ export function registerUploadRoute(router: Router): void {
       if (request === null) return;
       const { spaceId: targetSpace, path: filePath } = request;
       // A peer token writes only a space a network shared with it carries, and only where the network lets it push here (Q-244).
-      if (refusePeerFileDoor(res, targetSpace, req.authToken, 'write')) return;
+      if (refusePeerFileDoor(res, targetSpace, req.authToken, 'write', req.query['networkId'])) return;
       const cfg = getConfig();
       // A peer pushing a file it holds (sync/file-sync.ts) delivers an ARRIVAL, recorded as the peer's — see
       // `arrivedFrom` in files/store-file.ts. Both branches below pass it.

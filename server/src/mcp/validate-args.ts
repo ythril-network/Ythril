@@ -162,7 +162,7 @@ function buildValidator(ids: readonly string[], viewIds: readonly string[], cons
 }
 
 /**
- * The validator for a token that reaches exactly `accessibleSpaceIds`, built once per reach.
+ * The validator for a token that reaches exactly `reachedSpaceIds`, built once per reach.
  *
  * ## The key is exactly what the schema depends on
  *
@@ -184,7 +184,10 @@ function buildValidator(ids: readonly string[], viewIds: readonly string[], cons
  * because Ajv never evicts a compiled schema, so dropping the entry is what frees them. More reaches in
  * rotation than the limit shows as `ythril_tool_validator_cache_total{result="evict"}`.
  */
-export function validatorFor(accessibleSpaceIds: readonly string[], viewIds: readonly string[] = [], constructViewIds: readonly string[] = []): ArgsValidator {
+export function validatorFor(reachedSpaceIds: readonly string[], viewIds: readonly string[] = [], constructViewIds: readonly string[] = []): ArgsValidator {
+  // Each id once, before the key, the build and the count of spaces all read the list: a validator built for one space named twice would
+  // require `space`, and under a key that names it once it would then serve every token that reaches only that space (Q-1122).
+  const accessibleSpaceIds = [...new Set(reachedSpaceIds)];
   const key = reachKey(accessibleSpaceIds, viewIds, constructViewIds);
   if (key === null) {
     unkeyableSaid(UNKEYABLE, () => {

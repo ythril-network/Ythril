@@ -182,4 +182,6 @@ and an older client must still show the space as closed rather than fail on the 
 **A rename during a restore or migrate is refused at once**, on `PATCH /api/spaces/:id/rename` and on MCP `space_rename` alike: `409`
 with the standing act's own write-refusal code (`space_being_restored` or `space_being_migrated`), the sentence the space's writes are
 refused with, and nothing registered. It is never queued behind the act with its request held open for the act's length; send it again
-once the act has completed. A rename meeting a deletion or wipe of its space is refused too (`409`, no code).
+once the act has completed. A rename meeting a deletion or wipe of its space is refused too (`409`, no code), and so is a
+rename, deletion or wipe of a space that a [held rename](06-spaces-api.md#rename-a-space) names. A wipe of the new id is refused
+as long as any rename to it is not over, because data of the old space can stand there.

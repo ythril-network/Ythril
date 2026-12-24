@@ -69,6 +69,7 @@ import { holdBootResume } from './boot-resume-holds.js';
 import { log, peerText } from '../util/log.js';
 import { logInternalAudit, logAuditEntryInBackground, internalAuditInput } from '../audit/audit.js';
 import { withinSpaceActScope } from './space-act-scope.js';
+import { markerStanding, standingSpaceOps } from './space-op-marker.js';
 import { auditRoundEffect, ROUND_SPACE_ACT_OPERATION, SPACE_ACT_COMPLETED_OPERATION } from '../networks/round-audit.js';
 import type * as Registry from '../metrics/registry.js';
 import {
@@ -235,11 +236,8 @@ export function spaceActStands(
       ...(e.newId ? { newId: e.newId } : {}),
     };
   }
-  const op = cfg.pendingSpaceOp;
-  if (op?.spaceId === localId) {
-    return { entryId: '', kind: op.type, types: 'all', state: 'running', ...(op.newId ? { newId: op.newId } : {}) };
-  }
-  return null;
+  const op = standingSpaceOps(cfg).find(o => o.spaceId === localId);
+  return op ? markerStanding(op) : null;
 }
 
 /*

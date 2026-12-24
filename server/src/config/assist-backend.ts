@@ -31,35 +31,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assistConsented, type AssistUse } from './egress-consent.js';
+import type { AssistApi, AssistBudget, AssistSlotConfig } from './types-assist.js';
 import { isLocalModelEndpoint } from './model-egress-policy.js';
 import { getDataRoot, getDocumentProcessingConfig, getDocAssistApiKey, getDocAssistFallbackApiKey } from './loader.js';
 import { log, peerText } from '../util/log.js';
 import { endpointCooldown, endpointUnavailable } from '../util/endpoint-cooldown.js';
 
-/** One assist endpoint as the config holds it. */
-export interface AssistSlotConfig {
-  baseUrl?: string;
-  model?: string;
-  acknowledgedHost?: string;
-  acknowledgedHostForConversations?: string;
-  /** Which API the endpoint speaks (`F-33.1`): OpenAI-compatible (the default) or the Claude API. */
-  api?: AssistApi;
-}
-
-/** The wire an assist endpoint speaks. `anthropic` is the Claude API, with an API key (`util/model-chat.ts`). */
-export type AssistApi = 'openai' | 'anthropic';
-
-/** `tokens` over a rolling `perHours`. */
-export interface AssistBudget { tokens: number; perHours: number }
-
 export interface UsageEntry { at: number; tokens: number }
-
-/**
- * The two fields F-33 adds to the stored assist block. `budget`: `tokens` over a rolling `perHours`, binding the
- * primary only. `fallback`: the endpoint that answers when the primary may not — usually a local LLM, which needs no
- * consent; an external one is consented per use like the primary. Its key lives in secrets as `docAssistFallbackApiKey`.
- */
-export interface AssistModelExtras { budget?: AssistBudget; fallback?: AssistSlotConfig; api?: AssistApi }
 
 /** The endpoint a call goes to, and which of the two it is — reported beside the model on every result. */
 export interface AssistEndpoint { which: 'primary' | 'fallback'; baseUrl: string; model: string; api: AssistApi; apiKey?: string }

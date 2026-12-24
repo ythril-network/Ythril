@@ -1,7 +1,8 @@
-import { Component, inject, input, signal } from '@angular/core';
+import { Component, computed, inject, input, signal } from '@angular/core';
 import { NgClass } from '@angular/common';
 import { TranslocoPipe } from '@jsverse/transloco';
-import { SyncCounts, SyncHistoryRecord } from '../../core/api.types';
+import type { NetworkMember, SyncCounts, SyncHistoryRecord } from '../../core/api.types';
+import { declinedLines, type DeclinedLine } from './declined-spaces';
 import { ActiveLanguage } from '../../core/active-language';
 import { formatCount } from '../../core/plural-text';
 import { NetworksApi } from '../../core/networks-api.service';
@@ -25,6 +26,9 @@ import { ErrorStateComponent } from '../../shared/error-state.component';
  * never as a missing key), and its counts are every family the server counts: the records are the sum of every count key but `files`, each read
  * `?? 0` (a row written before chrono, links and file metadata were counted lacks them), and `files` is the number of files moved, shown apart as a
  * plural (`Q-220`, `Q-265`, bundle-39).
+ *
+ * The spaces a member declined stand behind their own toggle, apart from the errors: a member that does not carry a space is why a cycle is
+ * `partial`, and it is no error (Q-1123, `declined-spaces.ts`).
  */
 const KNOWN_STATUS = ['success', 'partial', 'failed', 'refused'];
 
@@ -91,13 +95,27 @@ const KNOWN_STATUS = ['success', 'partial', 'failed', 'refused'];
                 ↑ {{ moved(rec.pushed) }}
                 + {{ rec.pushed.files | plural:'networks.network.syncHistory.files' }}
               </span>
-              @if (rec.errors?.length) {
-                <button class="btn-ghost btn btn-sm" style="font-size:11px;"
-                  (click)="toggleErrors(rec._id)">
-                  @if (expandedError() === rec._id) { {{ 'networks.network.syncHistory.hideErrors' | transloco }} } @else { {{ rec.errors!.length | plural:'networks.network.syncHistory.errorCount' }} }
-                </button>
-              }
+              <span>
+                @if (rec.declined?.length) {
+                  <button type="button" class="btn-ghost btn btn-sm" style="font-size:11px;"
+                    [attr.aria-expanded]="expandedDeclined() === rec._id" (click)="toggleDeclined(rec._id)">
+                    {{ rec.declined!.length | plural:'networks.network.syncHistory.declinedCount' }}
+                    <ph-icon [name]="expandedDeclined() === rec._id ? 'caret-up' : 'caret-down'" [size]="11" />
+                  </button>
+                }
+                @if (rec.errors?.length) {
+                  <button class="btn-ghost btn btn-sm" style="font-size:11px;"
+                    (click)="toggleErrors(rec._id)">
+                    @if (expandedError() === rec._id) { {{ 'networks.network.syncHistory.hideErrors' | transloco }} } @else { {{ rec.errors!.length | plural:'networks.network.syncHistory.errorCount' }} }
+                  </button>
+                }
+              </span>
             </div>
+            @if (expandedDeclined() === rec._id) {
+              <div style="padding:4px 0 8px 8px; font-size:11px; color:var(--text-muted);">
+                @for (line of declinedOf(rec); track $index) { <div>{{ line.key | transloco: line.params }}</div> }
+              </div>
+            }
             @if (expandedError() === rec._id && rec.errors) {
               <div style="padding:4px 0 8px 8px; font-size:11px; color:var(--error);">
                 @for (e of rec.errors; track e) {
@@ -116,6 +134,9 @@ export class NetworkSyncHistoryComponent {
   private readonly language = inject(ActiveLanguage);
 
   readonly networkId = input.required<string>();
+  /** The network's members, to name one by its label; a member that has gone since is named by its instance id. */
+  readonly members = input<NetworkMember[]>([]);
+  private readonly labels = computed(() => Object.fromEntries(this.members().map(m => [m.instanceId, m.label])));
 
   readonly open = signal(false);
   readonly loading = signal(false);
@@ -124,6 +145,8 @@ export class NetworkSyncHistoryComponent {
   readonly records = signal<SyncHistoryRecord[]>([]);
   /** The one record whose errors are shown, or '' for none. */
   readonly expandedError = signal('');
+  /** The one record whose declined spaces are shown, or '' for none. */
+  readonly expandedDeclined = signal('');
 
   protected isKnownStatus(status: string): boolean { return KNOWN_STATUS.includes(status); }
 
@@ -149,6 +172,12 @@ export class NetworkSyncHistoryComponent {
   toggleErrors(recordId: string): void {
     this.expandedError.update(v => v === recordId ? '' : recordId);
   }
+
+  toggleDeclined(recordId: string): void {
+    this.expandedDeclined.update(v => v === recordId ? '' : recordId);
+  }
+
+  protected declinedOf(rec: SyncHistoryRecord): DeclinedLine[] { return declinedLines(rec.declined, this.labels()); }
 
   private load(): void {
     this.loading.set(true);

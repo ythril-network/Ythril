@@ -71,6 +71,7 @@ import { withinTimeBound, isTimeBoundEnded } from '../util/time-bound.js';
 import { isShuttingDown } from '../lifecycle.js';
 import { startInBackground } from '../util/background-work.js';
 import { MEMBER_OUTCOMES, refusedMemberCount, syncVerdict, type MemberResult, type SyncVerdict } from './cycle-outcome.js';
+import type { SpacesNotExchanged } from './spaces-not-exchanged.js';
 
 /** What a synchronous trigger says when its cycle failed for a reason that is not the store's: the reason is in the server log, never in the body. */
 const SYNC_FAILED_TEXT = 'The sync cycle failed; the reason is in the server log.';
@@ -114,17 +115,23 @@ export interface SyncAnswer {
   storeFailure?: StoreFailureAnswer;
   /** The members a cycle had finished when its answer was built, for a door that reports more than the body does (a timeout, a failure). */
   partial?: CyclePartial;
-  detail?: { notFound?: boolean; networksSynced?: number; errors: number; refused?: number; synced?: number; members: MemberResult[]; verdict: SyncVerdict };
+  detail?: SpacesNotExchanged & { notFound?: boolean; networksSynced?: number; errors: number; refused?: number; synced?: number; members: MemberResult[]; verdict: SyncVerdict };
 }
 
 /**
  * The fields every waited answer carries about the cycle, from the ONE verdict (`syncVerdict`, bundle-39 D2): `ok` is true only when every
  * member synced, `outcome` is the cycle's word, `code` the refusal code a 502 / 503 carries, `members` each member's own outcome with OUR
- * sentence as its reason (never the driver's or the peer's text), `refused` the members the peer's age ended (`peer-too-old`). The dedicated REST doors, the generic one and MCP all spread this, so the
+ * sentence as its reason (never the driver's or the peer's text), `refused` the members the peer's age ended (`peer-too-old`), `held` and `declined`
+ * the spaces the cycle left out and why, each absent when there is none. The dedicated REST doors, the generic one and MCP all spread this, so the
  * same cycle reads the same on each (owner, 2026-11-01: "how can they differ? its different doors to the same house??").
  */
-export function verdictFields(verdict: SyncVerdict, members: MemberResult[]): { ok: boolean; outcome: SyncVerdict['outcome']; code?: string; refused: number; members: MemberResult[] } {
-  return { ok: verdict.ok, outcome: verdict.outcome, ...(verdict.code ? { code: verdict.code } : {}), refused: refusedMemberCount(members), members };
+export function verdictFields(
+  verdict: SyncVerdict, members: MemberResult[], left: SpacesNotExchanged,
+): SpacesNotExchanged & { ok: boolean; outcome: SyncVerdict['outcome']; code?: string; refused: number; members: MemberResult[] } {
+  return {
+    ok: verdict.ok, outcome: verdict.outcome, ...(verdict.code ? { code: verdict.code } : {}), refused: refusedMemberCount(members), members,
+    ...(left.held ? { held: left.held } : {}), ...(left.declined ? { declined: left.declined } : {}),
+  };
 }
 
 /** What a cycle had done when a waited answer ended without its result (Q-675): a snapshot, never the cycle's live list. */
@@ -194,7 +201,7 @@ export function syncShutdownRefusal(subject: Record<string, unknown>, wait: bool
   const verdict = syncVerdict([{ outcome: 'interrupted' }]);
   return {
     status: verdict.status,
-    body: { status: 'shutting_down', ...subject, wait, error: SHUTTING_DOWN_TEXT, ...verdictFields(verdict, []) },
+    body: { status: 'shutting_down', ...subject, wait, error: SHUTTING_DOWN_TEXT, ...verdictFields(verdict, [], {}) },
   };
 }
 
@@ -231,8 +238,8 @@ export async function networkSyncOutcome(
     const verdict = syncVerdict(r.members);
     return {
       status: verdict.status,
-      body: { status: 'completed', networkId, wait: true, timeoutMs: opts.timeoutMs, synced: r.synced, errors: r.errors, ...verdictFields(verdict, r.members), ...note },
-      detail: { synced: r.synced, errors: r.errors, members: r.members, verdict },
+      body: { status: 'completed', networkId, wait: true, timeoutMs: opts.timeoutMs, synced: r.synced, errors: r.errors, ...verdictFields(verdict, r.members, r), ...note },
+      detail: { ...r, verdict },
     };
   } catch (err) {
     // Copied NOW: the cycle goes on writing to its own list, and the answer says what it had finished when the wait ended.
@@ -283,7 +290,7 @@ export async function peerSyncOutcome(peerId: string, opts: { wait: boolean }): 
     const verdict = syncVerdict(r.members);
     return {
       status: verdict.status,
-      body: { status: 'completed', peerId, wait: true, networksSynced: r.networksSynced, errors: r.errors, notFound: r.notFound, ...verdictFields(verdict, r.members) },
+      body: { status: 'completed', peerId, wait: true, networksSynced: r.networksSynced, errors: r.errors, notFound: r.notFound, ...verdictFields(verdict, r.members, r) },
       detail: { ...r, verdict },
     };
   } catch (err) {

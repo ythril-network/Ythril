@@ -180,8 +180,9 @@ syncMembersRouter.post('/networks/:networkId/members', syncRateLimit, requireAut
 
     // Piggyback our own identity in the response so the caller can update their record for us — built by the one
     // builder both directions use (`networks/self-record.ts`), from the config as it is NOW, after adoption.
-    const liveNet = getConfig().networks.find(n => n.id === net.id) ?? net;
-    res.status(200).json({ status: 'ok', self: selfRecordFor(cfg, liveNet, existing) });
+    const live = getConfig();
+    const liveNet = live.networks.find(n => n.id === net.id) ?? net;
+    res.status(200).json({ status: 'ok', self: selfRecordFor(live, liveNet, existing) });
   } catch (err) {
     sendCaughtFailure(res, 'sync POST members', err);
   }

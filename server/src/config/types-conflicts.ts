@@ -6,7 +6,7 @@
  * Moved out of `config/types.ts` (Q-426, bundle-45) along the seam of the question it answers, as the scanner types were (Q-390),
  * and re-exported there, so every importer keeps importing them from `types.ts`.
  */
-import type { AuthorRef } from './types.js';
+import type { AuthorRef } from './types-knowledge.js';
 
 /** One copy a peer sent of a file, older than the record's newest: its path, when it arrived, and its bytes' size and hash when known. */
 export interface ConflictCopy {

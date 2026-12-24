@@ -16,6 +16,8 @@ A vote that passes a deletion or a wipe is a decision the whole network has made
 2. **A passed space act is owed until it completes.** It is registered when the round concludes, retried with a backoff, and never stranded: a restart resumes it, and the expiry job retries it. While it stands, writes to the space are refused with `409` from every writer, and the space's exchange with every member is held.
 3. **The owed act is not given up after a set number of attempts.** A move gives up after its attempts, because its bytes and its records stay reachable at one of two paths (decision 09). A voted deletion or wipe that gave up would release data the network voted away, so it is retried for as long as it is owed.
 4. **A held exchange is an answer, not a failure.** `423` with `code: "space_held"` says the space is being applied on the other side; `423` with `code: "space_declined"` says a pub/sub subscriber has left the space. A sender that meets either classifies it as held or declined and retries on its next cycle.
+
+   *Amended 2026-12-23:* `space_declined` no longer means only that a subscriber left the space. On every network type a member that does not carry the space, or has not accepted it yet, gives the same answer with a `reason` (`not-carried`, `waiting`). It is still no failure of the member, but the cycle is `partial`, because the space never reaches that member. A declined space is asked for again when the member announces it, and one with a reason also once a day.
 5. **A late joiner always applies a passed deletion or wipe it concludes,** and a subscriber's round never passes on a publisher.
 
 ## Consequences

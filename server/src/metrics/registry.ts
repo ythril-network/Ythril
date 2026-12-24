@@ -47,7 +47,8 @@ import { warnOnce } from '../util/warn-once.js';
 import { ruleEngineStats, onRuleEvaluated } from '../spaces/schema-rules.js';
 import { spaceActsRunning, waitingSpaceActs, owedSpaceActCount, oldestOwedSpaceActSeconds } from '../spaces/space-act-runner.js';
 import { allSpaceTransfersRunning } from '../sync/space-transfer-fence.js';
-import { heldExchangePairs } from '../sync/space-exchange-set.js';
+import { declinedExchangePairs, heldExchangePairs } from '../sync/space-exchange-set.js';
+import { declareSpaceExchangeMetrics } from './space-exchange-metrics.js';
 import { tokenIsLive } from '../auth/token-liveness.js';
 
 export const register = new Registry();
@@ -515,17 +516,8 @@ export const roundSettleFailuresTotal = new Counter({
   registers: [register],
 });
 
-/** Held (member, space) pairs, by network — read from the hold over `getConfig()` at scrape, never counting a declined space (X10, X15). */
-export const spaceExchangeHeld = new Gauge({
-  name: 'ythril_space_exchange_held',
-  help: 'Member and space pairs whose exchange is held because a space act stands, by network',
-  labelNames: ['network'] as const,
-  registers: [register],
-  collect() {
-    this.reset();
-    for (const [network, pairs] of heldExchangePairs()) this.set({ network }, pairs);
-  },
-});
+// The held and the declined (member, space) pairs, by network: `./space-exchange-metrics.ts`.
+declareSpaceExchangeMetrics(register, { held: heldExchangePairs, declined: declinedExchangePairs });
 
 export const spaceHeldRefusalsTotal = new Counter({
   name: 'ythril_space_held_refusals_total',
@@ -1498,11 +1490,11 @@ for (const status of SYNC_CYCLE_STATUSES) syncCyclesTotal.labels({ network: '', 
  * How a member's turn ended, one closed list (bundle-39 D1, v4 S3): the classifier in `sync/cycle-outcome.ts` reads it as its `MEMBER_OUTCOMES` and
  * writes one of them per member per turn, on both sync doors. Declared here, not there, because this module is imported by it and imports nothing back.
  */
-export const SYNC_MEMBER_OUTCOMES = ['success', 'catching-up', 'records-refused', 'peer-too-old', 'local-fault', 'interrupted', 'failed'] as const;
+export const SYNC_MEMBER_OUTCOMES = ['success', 'catching-up', 'records-refused', 'not-carried', 'peer-too-old', 'local-fault', 'interrupted', 'failed'] as const;
 
 export const syncMemberOutcomesTotal = new Counter({
   name: 'ythril_sync_member_outcomes_total',
-  help: 'Member turns of sync cycles by outcome (success, catching-up, records-refused, peer-too-old, local-fault, interrupted, failed), on every sync door',
+  help: 'Member turns of sync cycles by outcome (success, catching-up, records-refused, not-carried, peer-too-old, local-fault, interrupted, failed), on every sync door',
   labelNames: ['outcome'] as const,
   registers: [register],
 });

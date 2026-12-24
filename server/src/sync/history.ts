@@ -10,6 +10,7 @@ import { v4 as uuidv4 } from 'uuid';
 export type { SyncCounts } from './replicated-families.js';
 import type { SyncCounts } from './replicated-families.js';
 import type { CycleStatus } from './cycle-outcome.js';
+import type { DeclineReason } from '../config/types-networks.js';
 
 /**
  * What a cycle's pulled pages stored that the receiving space's schema does not accept and the copy they replaced lacked, for ONE space
@@ -47,14 +48,17 @@ export interface SyncHistoryRecord {
    * when nothing was held.
    */
   held?: SyncHeldSpace[];
-  /** Spaces a pub/sub member left and answered `space_declined` for (X10): recorded, never requested again, never a hold. Absent when none. */
+  /**
+   * Spaces a member answered `space_declined` for: it left the space (pub/sub, X10), or, where `reasons` names it, it does not carry the space or has
+   * not accepted it yet (Q-1123). Never a hold. A cycle whose only shortfall is a space left is `success`; one with a reason is `partial`. Absent when none.
+   */
   declined?: SyncDeclinedSpace[];
 }
 
 /** One held space of a cycle: the members it was held with, and why. */
 export interface SyncHeldSpace { spaceId: string; members: string[]; reason: string; /** The held families, when the hold is one family's and not the space's. */ families?: string[] }
-/** One declined space of a cycle, and the members that declined it. */
-export interface SyncDeclinedSpace { spaceId: string; members: string[] }
+/** One declined space of a cycle, the members that declined it, and per member why; a member with no entry in `reasons` left the space. */
+export interface SyncDeclinedSpace { spaceId: string; members: string[]; reasons?: Record<string, DeclineReason> }
 
 const COLLECTION = '_sync_history';
 const MAX_PER_NETWORK = 100;

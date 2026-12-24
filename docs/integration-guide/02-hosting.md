@@ -594,6 +594,13 @@ into a crashloop, which then looks like a failure to start rather than a probe t
 > `Terminating due to java.lang.OutOfMemoryError: Java heap space` in `mongot.log` means the heap is too small: raise
 > `YTHRIL_MONGO_MEM_LIMIT` (or the share). `restart: unless-stopped` starts the container again either way.
 >
+> **Open files.** MongoDB keeps a file open per collection and per index, so the number grows with the spaces, and it stops when it
+> can open no more. `docker-compose.yml` therefore sets the database's `ulimits.nofile` to 64000, the value MongoDB asks for. If you run
+> the database from a file of your own, set it there too: some Docker installs give a container only 1024. Check it with
+> `docker exec ythril-mongo sh -c 'ulimit -n'`. A Docker that runs without root cannot go above its own user's limit, and refuses to
+> start the container. Raise that limit on the host, or set `YTHRIL_MONGO_NOFILE_LIMIT` in `.env` to what the host allows; with a low
+> value the database stops again once its collections and indexes reach it.
+>
 > **The log does not rotate.** `mongot.log` grows by a few KB a minute idle and about 100 KB a minute while an index
 > builds (roughly 5 MB a day idle). Truncate it in place when it has grown, which the
 > running process tolerates: `docker exec ythril-mongo truncate -s 0 /var/log/mongodb/mongot.log`.

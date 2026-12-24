@@ -9,7 +9,8 @@
  * door, the watermark writes, the fence's admission and a peer token's search or tool call ask {@link spaceHold} and
  * nothing else. A space `s` is held with member M while:
  *
- * - **(a) an act stands for `s` here** (`spaceActStands`, the one standing predicate) - every member, any network;
+ * - **(a) an act stands for `s` here** (`spaceActStands`, the one standing predicate) - every member, any network. A rename
+ *   INTO `s` that is not over counts too (`renameMovesInto`): `s`'s networks must not receive another space's documents;
  * - **(b) this instance applied a passed wipe of `s`** (in ANY network) and, in the network in question, no wipe round of
  *   `s` covering it records M as having concluded it (`peersConcluded`, written by `recordPeerConcluded`);
  * - **(c) M concluded and finished a wipe of `s` that is still open here.**
@@ -33,9 +34,12 @@
  */
 import { getConfig, configWriteGeneration, isConfigLoaded } from '../config/loader.js';
 import type { Config, NetworkConfig, NetworkMember, VoteRound } from '../config/types.js';
+import type { StoredDeclineReason } from '../config/types-networks.js';
 import { spaceActStands } from '../spaces/space-act-runner.js';
+import { renameMovesInto } from '../spaces/space-op-marker.js';
 import { openSpaceTransfer, type SpaceTransfer } from './space-transfer-fence.js';
-import { roundSpaceLocalId, localToRemote } from './space-map.js';
+import { roundSpaceLocalId } from './space-map.js';
+import { declineIsDue, liftDecline, storedDecline, type DeclinedSpace } from './stored-decline.js';
 import { spaceActApplied } from '../networks/round-state.js';
 import { warnOnce } from '../util/warn-once.js';
 import { log, peerText } from '../util/log.js';
@@ -151,7 +155,7 @@ function networksJudged(cfg: Config, localSpaceId: string, peerId: string, netwo
  */
 export function spaceHold(cfg: Config, localSpaceId: string, peerId: string, networkId?: string): HoldReason | null {
   try {
-    if (spaceActStands(cfg, localSpaceId)) return 'act owed here';
+    if (spaceActStands(cfg, localSpaceId) || renameMovesInto(cfg, localSpaceId)) return 'act owed here';
     const space = holdIndex(cfg).bySpace.get(localSpaceId);
     if (!space) return null;
     const nets = networksJudged(cfg, localSpaceId, peerId, networkId);
@@ -174,44 +178,44 @@ export function spaceHold(cfg: Config, localSpaceId: string, peerId: string, net
   }
 }
 
-/** A space a network carries that the member left (pub/sub, X10): recorded on the member by its network id, never requested. */
-function declinedBy(net: NetworkConfig, member: NetworkMember, localSpaceId: string): boolean {
-  const declined = (member as NetworkMember & { declinedSpaces?: unknown }).declinedSpaces;
-  return Array.isArray(declined) && declined.includes(localToRemote(net, localSpaceId));
+/**
+ * The member's decline of a space the network carries, when it stands now: recorded on the member by the space's network id, and not asked for. A
+ * decline with a reason stops standing after a day, and the space is asked for once more (`sync/stored-decline.ts`).
+ */
+function standingDecline(net: NetworkConfig, member: NetworkMember, localSpaceId: string): Partial<StoredDeclineReason> | null {
+  const stored = storedDecline(net, member, localSpaceId);
+  return stored && !declineIsDue(stored, Date.now()) ? stored : null;
 }
 
 /**
  * Lift the declines `memberId` announces again (design v5 section 2.9 v5 (1), amendment AM2): a member that announces a space it
- * once declined carries it again, so the publisher asks for it again. ONE question - which declined ids this member carries
+ * once declined carries it again, so it is asked for it again. ONE question - which declined ids this member carries
  * again - asked where a member's self-record ARRIVES (the announce route and the gossip read of the member's answer), inside that
- * site's own write. `adoptAnnouncedSpaces` is not the place: it adopts only from an upstream, and a decliner is a subscriber.
+ * site's own write. `adoptAnnouncedSpaces` is not the place: it adopts only from an upstream, and a decliner is often a subscriber.
  * Reads the announced list totally (anything but strings is ignored). Returns whether the record changed.
  */
 export function liftDeclinesFromAnnounce(net: NetworkConfig, memberId: string, announcedSpaces: unknown): boolean {
-  if (!Array.isArray(announcedSpaces)) return false;
-  const member = net.members.find(m => m.instanceId === memberId) as (NetworkMember & { declinedSpaces?: string[] }) | undefined;
-  const declined = member?.declinedSpaces;
-  if (!member || !Array.isArray(declined) || declined.length === 0) return false;
+  const member = net.members.find(m => m.instanceId === memberId);
+  if (!member || !Array.isArray(announcedSpaces) || !Array.isArray(member.declinedSpaces)) return false;
   const announced = new Set(announcedSpaces.filter((s): s is string => typeof s === 'string'));
-  const kept = declined.filter(id => !announced.has(id));
-  if (kept.length === declined.length) return false;
-  if (kept.length > 0) member.declinedSpaces = kept; else delete member.declinedSpaces;
-  return true;
+  return member.declinedSpaces.filter(id => announced.has(id)).map(id => liftDecline(net, member, id)).some(Boolean);
 }
 
 /**
  * The spaces of `net` (the LIVE network, read after the governance pass) to exchange with `member` this cycle, the held ones
- * with why, and the ones the member declined (left out without a request, and never counted as held).
+ * with why, and the ones the member declined with its reason (left out without a request, and never counted as held). A declined space that is due
+ * to be asked for again but is held here is still declined: it cannot be asked for, so nobody has said that the member carries it now.
  */
 export function exchangeVerdicts(net: NetworkConfig, member: NetworkMember): {
-  exchange: string[]; held: { spaceId: string; reason: HoldReason }[]; declined: string[];
+  exchange: string[]; held: { spaceId: string; reason: HoldReason }[]; declined: DeclinedSpace[];
 } {
   const cfg = getConfig();
-  const exchange: string[] = [], held: { spaceId: string; reason: HoldReason }[] = [], declined: string[] = [];
+  const exchange: string[] = [], held: { spaceId: string; reason: HoldReason }[] = [], declined: DeclinedSpace[] = [];
   for (const spaceId of net.spaces) {
-    if (declinedBy(net, member, spaceId)) { declined.push(spaceId); continue; }
     const reason = spaceHold(cfg, spaceId, member.instanceId, net.id);
-    if (reason) held.push({ spaceId, reason }); else exchange.push(spaceId);
+    const decline = reason ? storedDecline(net, member, spaceId) : standingDecline(net, member, spaceId);
+    if (decline) declined.push({ spaceId, ...(decline.reason ? { reason: decline.reason } : {}) });
+    else if (reason) held.push({ spaceId, reason }); else exchange.push(spaceId);
   }
   return { exchange, held, declined };
 }
@@ -221,13 +225,26 @@ export function exchangeVerdicts(net: NetworkConfig, member: NetworkMember): {
  * not held - its alert would start and never end (X10).
  */
 export function heldExchangePairs(): Map<string, number> {
+  return pairsPerNetwork((net, member) => exchangeVerdicts(net, member).held.length);
+}
+
+/**
+ * (member, space) pairs per network the member declined WITH a reason, from the live config: what `ythril_space_exchange_declined` reports. They
+ * are spaces that never reach the member, which is what to alert on. A space a member left has no reason and is not counted: it is over.
+ */
+export function declinedExchangePairs(): Map<string, number> {
+  return pairsPerNetwork((net, member) => net.spaces.filter(s => storedDecline(net, member, s)?.reason).length);
+}
+
+/** `count` summed over the members of each network of the live config. */
+function pairsPerNetwork(count: (net: NetworkConfig, member: NetworkMember) => number): Map<string, number> {
   const out = new Map<string, number>();
   if (!isConfigLoaded()) return out;
   for (const net of getConfig().networks ?? []) {
     // A scrape reads whatever the config holds: a network whose members or spaces are not a list counts nothing, and stops nothing.
     if (!Array.isArray(net?.members) || !Array.isArray(net.spaces)) continue;
     let pairs = 0;
-    for (const member of net.members) pairs += exchangeVerdicts(net, member).held.length;
+    for (const member of net.members) pairs += count(net, member);
     out.set(net.id, pairs);
   }
   return out;
@@ -239,7 +256,7 @@ export function mayExchangeNow(networkId: string, peerId: string, localSpaceId: 
   const net = cfg.networks.find(n => n.id === networkId);
   if (!net || !net.spaces.includes(localSpaceId)) return false;
   const member = net.members.find(m => m.instanceId === peerId);
-  if (member && declinedBy(net, member, localSpaceId)) return false;
+  if (member && standingDecline(net, member, localSpaceId)) return false;
   return spaceHold(cfg, localSpaceId, peerId, networkId) === null;
 }
 

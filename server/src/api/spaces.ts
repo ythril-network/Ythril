@@ -49,7 +49,7 @@ import { spaceMetaAnswer, META_RESOLVE_DEFAULT } from '../spaces/space-meta-answ
 import { isNetworkSyncing } from '../sync/engine.js';
 import { spaceNetworkInfo } from '../spaces/network-status.js';
 import { z } from 'zod';
-import { log, peerText, refusalOfParse } from '../util/log.js';
+import { log, peerText, NAME_QUOTED, refusalOfParse } from '../util/log.js';
 import { notFoundSentence } from '../util/errors.js';
 import { reconcileSpaceSearchIndexes } from '../spaces/search-index-presence.js';
 import { searchReadinessSnapshot, isSearchDown } from '../spaces/search-readiness.js';
@@ -72,6 +72,7 @@ import { schemaRoomRefusal } from '../spaces/schema-room.js';
 import { beginSchemaValidate } from '../spaces/schema-validate-door.js';
 import { refuseFaceWidthChange } from '../spaces/face-width-change.js';
 import { planSpaceCreate, applySpaceCreate } from '../spaces/space-create.js';
+import { HELD_RENAME_STATUS, heldRenameRefusal } from '../spaces/space-op-marker.js';
 import type { TokenRights } from '../config/rights-shape.js';
 import { sendCaughtFailure, sendStoreFailure, sendRetryAfter } from './send-failure.js';
 import { answeredUnknownSpace, sendLostSpace } from './write-target-answer.js';
@@ -144,7 +145,14 @@ spacesRouter.post('/reorder', globalRateLimit, requireAdminMfa, (req, res) => {
     res.status(400).json(refusalOfParse(parsed.error));
     return;
   }
-  const reordered = reorderSpaces(parsed.data.ids);
+  // The route's own check, not a refinement of the body: a refinement answers with the code `custom`, and a caller reads this one.
+  const { ids } = parsed.data;
+  const repeated = ids.find((id, i) => ids.indexOf(id) !== i);
+  if (repeated !== undefined) {
+    res.status(400).json({ error: `ids names space '${peerText(repeated, { max: NAME_QUOTED })}' more than once; name each space once`, code: 'space_id_repeated' });
+    return;
+  }
+  const reordered = reorderSpaces(ids);
   if (!reordered) {
     res.status(400).json({ error: 'One or more space IDs not found' });
     return;
@@ -819,6 +827,11 @@ spacesRouter.delete('/:id', globalRateLimit, requireAdminMfaScoped('id'), async 
 
   if (space.builtIn) {
     res.status(400).json({ error: `Space '${id}' is a built-in space and cannot be deleted` });
+    return;
+  }
+  const held = heldRenameRefusal(cfg, [id], `delete space '${id}'`);
+  if (held) {
+    res.status(HELD_RENAME_STATUS).json({ error: held.message });
     return;
   }
 

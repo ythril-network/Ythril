@@ -16,7 +16,7 @@
  */
 
 import { getConfig, saveConfig, saveConfigSoon, getSecrets } from '../config/loader.js';
-import { CycleOutcome, REASONS, cycleStatusOf, refusedMemberCount, type MemberResult, type SyncVerdict } from './cycle-outcome.js';
+import { CycleOutcome, REASONS, cycleStatusOf, memberAnswered, refusedMemberCount, type MemberResult, type SyncVerdict } from './cycle-outcome.js';
 import { isShuttingDown } from '../lifecycle.js';
 import { boundedJson } from '../util/bounded-read.js';
 import { col, asFilter } from '../db/mongo.js';
@@ -25,7 +25,8 @@ import { shutdownBoundSignal } from './held-answer.js';
 import { recordSyncResult, type SyncSchemaRecording } from './history.js';
 import { announceCycle } from './cycle-webhook.js';
 import { mergeSummaries, NOTHING_RECORDED, type RecordedSummary } from './arrival-recording.js';
-import type { SyncHeldSpace, SyncDeclinedSpace } from './history.js';
+import type { SpacesNotExchanged } from './spaces-not-exchanged.js';
+import { hearAnnouncement, type GossipResult } from './announced-unknown.js';
 import { log, peerText } from '../util/log.js';
 import { emptyExchange, exchangeSpacesWithMember, type MemberExchange } from './space-exchange.js';
 import { liftDeclinesFromAnnounce } from './space-exchange-set.js';
@@ -104,8 +105,6 @@ async function _runSyncForNetworkImpl(networkId: string, progress: NetworkCycleP
   const triggeredAt = new Date().toISOString();
   // What the cycle's pulls stored against the local schemas' rules, per space across every member (`sync/arrival-recording.ts`, R6-9).
   const recordedBySpace = new Map<string, RecordedSummary>();
-  // Spaces not exchanged and why, per space across every member: a hold or a decline is not a failure (W9, X10).
-  const heldBySpace = new Map<string, SyncHeldSpace>(), declinedBySpace = new Map<string, SyncDeclinedSpace>();
 
   log.info(`Starting sync cycle for network '${peerText(net.label)}' (${net.members.length} members)`);
   // Every member's turn is read by the one classifier both doors use (`sync/cycle-outcome.ts`): its outcome, its counters, the cycle's tally.
@@ -118,9 +117,7 @@ async function _runSyncForNetworkImpl(networkId: string, progress: NetworkCycleP
     const { result: { outcome }, exchange: counts } = await cycle.runMember(net, member, () => runSyncForMember(net, member));
     if (!counts) continue;
     for (const r of counts.recorded) recordedBySpace.set(r.spaceId, mergeSummaries(recordedBySpace.get(r.spaceId) ?? NOTHING_RECORDED, r));
-    for (const h of counts.held) (heldBySpace.get(h.spaceId) ?? heldBySpace.set(h.spaceId, { spaceId: h.spaceId, members: [], reason: h.reason, ...(h.families ? { families: h.families } : {}) }).get(h.spaceId)!).members.push(member.instanceId);
-    for (const d of counts.declined) (declinedBySpace.get(d) ?? declinedBySpace.set(d, { spaceId: d, members: [] }).get(d)!).members.push(member.instanceId);
-    if (outcome !== 'success' && outcome !== 'catching-up' && outcome !== 'records-refused') continue;
+    if (!memberAnswered(outcome)) continue;
     // If any members were temporarily re-parented away from this peer while it was
     // offline, now is the right moment to surface the choice to the admin.
     const reparentedChildren = net.members.filter(
@@ -136,6 +133,8 @@ async function _runSyncForNetworkImpl(networkId: string, progress: NetworkCycleP
     }
   }
   const { synced, errors, members, pulled, pushed, errorMessages } = cycle;
+  // Spaces not exchanged and why, per space across every member: a hold or a decline is not a failure (W9, X10).
+  const notExchanged = cycle.notExchanged();
 
   // Q-135: pair with every club member a peer introduced this cycle (or earlier, and not yet paired). Never throws.
   if (!isShuttingDown()) await pairIntroduced(networkId);
@@ -158,11 +157,10 @@ async function _runSyncForNetworkImpl(networkId: string, progress: NetworkCycleP
     ...(errorMessages.length > 0 ? { errors: errorMessages } : {}),
     // Per space, in names and counts: what the pulled pages stored that the local schema does not accept (R6-9). Absent when nothing was.
     ...(recordedBySpace.size > 0 ? { schemaViolations: [...recordedBySpace].map(([spaceId, r]): SyncSchemaRecording => ({ spaceId, records: r.records, top: r.top })) } : {}),
-    ...(heldBySpace.size > 0 ? { held: [...heldBySpace.values()] } : {}),
-    ...(declinedBySpace.size > 0 ? { declined: [...declinedBySpace.values()] } : {}),
+    ...notExchanged,
   }).catch(err => log.error(`Failed to record sync history: ${peerText(err)}`));
   // Q-147: the cycle's webhook, after its row is written; queued, never awaited, and a throw building it never reaches the cycle.
-  announceCycle({ network: { id: networkId, label: net.label }, verdict: verdict.outcome, status, triggeredAt, completedAt, pulled, pushed, members, errorCount: errors, held: [...heldBySpace.values()], declined: [...declinedBySpace.values()] }, REASONS);
+  announceCycle({ network: { id: networkId, label: net.label }, verdict: verdict.outcome, status, triggeredAt, completedAt, pulled, pushed, members, errorCount: errors, catchingUp: cycle.catchingUp, ...notExchanged }, REASONS);
 
   // ── Orphan detection (braintree only) ──────────────────────────────────
   // After the sync loop finishes, check if any member's parentInstanceId points to
@@ -216,7 +214,7 @@ async function _runSyncForNetworkImpl(networkId: string, progress: NetworkCycleP
     }
   }
 
-  return { synced, errors, members, outcome: verdict.outcome };
+  return { synced, errors, members, outcome: verdict.outcome, ...notExchanged };
 }
 
 /**
@@ -241,12 +239,11 @@ export async function runSyncForPeer(peerId: string): Promise<PeerCycleResult> {
   await inCycle(async () => {
     for (const { net, member } of matches) await cycle.runMember(net, member, () => runSyncForMember(net, member));
   });
-  return { networksSynced: cycle.synced, errors: cycle.errors, refused: refusedMemberCount(cycle.members), notFound: false, members: cycle.members, outcome: cycle.verdict().outcome };
+  return { networksSynced: cycle.synced, errors: cycle.errors, refused: refusedMemberCount(cycle.members), notFound: false, members: cycle.members, outcome: cycle.verdict().outcome, ...cycle.notExchanged() };
 }
 
-/** What a network cycle answers: the members synced and errored, each member's outcome, and the cycle's verdict word (`syncVerdict`). */
-/** What a single-peer sync answers: the same, over every network the peer is a member of. */
-export type PeerCycleResult = {
+/** What a single-peer sync answers: what a network cycle does ({@link NetworkCycleResult}), over every network the peer is a member of. */
+export type PeerCycleResult = SpacesNotExchanged & {
   networksSynced: number; errors: number; refused: number; notFound: boolean; members: MemberResult[]; outcome: SyncVerdict['outcome'];
 };
 
@@ -323,8 +320,9 @@ async function runSyncForMember(
   // saturated peer could starve vote propagation indefinitely. Both calls are
   // internally best-effort (they catch their own errors); the extra guard here
   // keeps a data-plane failure below from ever masking governance progress.
+  let gossip: GossipResult = { answered: false };
   try {
-    if (!isShuttingDown()) await gossipWithPeer(net, member, fetchOpts);
+    if (!isShuttingDown()) gossip = await gossipWithPeer(net, member, fetchOpts);
     if (!isShuttingDown()) await propagateVotesWithPeer(net, member, fetchOpts);
     if (!isShuttingDown()) await deliverChangeNotes(net, member, fetchOpts); // F-42: only to a member below us; never throws, undelivered stays queued
   } catch (err) {
@@ -340,7 +338,7 @@ async function runSyncForMember(
   assertPeerAtFloor(net.id, member.instanceId, member.version);
 
   // The per-space turns, the hold that chooses them and the marks they write: `sync/space-exchange.ts`.
-  const exchanged = await exchangeSpacesWithMember(net, member, headers, fetchOpts, batchFetchOpts);
+  const exchanged = await exchangeSpacesWithMember(net, member, headers, fetchOpts, batchFetchOpts, gossip);
 
   // Update lastSyncAt
   const freshCfg = getConfig();
@@ -358,12 +356,16 @@ async function runSyncForMember(
  *  2. GET the peer's member list view; merge any updated records into our own config.
  *
  * Failures are non-fatal — gossip is best-effort and logged at warn level.
+ *
+ * Returns whether the peer answered either request with a 2xx, and the spaces it announced: only from a self-record that names the
+ * peer itself, so an announcement that did not arrive is absent and never an empty one (Q-1123, F4).
  */
 async function gossipWithPeer(
   net: NetworkConfig,
   member: NetworkMember,
   opts: () => RequestInit,
-): Promise<void> {
+): Promise<GossipResult> {
+  const heard: GossipResult = { answered: false };
   const cfg = getConfig();
   const base = `${member.url}/api/sync/networks/${encodeURIComponent(net.id)}`;
 
@@ -378,6 +380,7 @@ async function gossipWithPeer(
       body: JSON.stringify(selfRecord),
     });
     if (resp.ok) {
+      heard.answered = true;
       // Peer may piggyback its own self-record in the response so we can update our entry for it
       try {
         const body = await boundedJson<{ status: string; self?: Partial<NetworkMember> & { signingKeyRotation?: import('../util/signing.js').SigningKeyRotation } }>(resp, 'sync peer');
@@ -386,6 +389,7 @@ async function gossipWithPeer(
           // Q-133: heal a missing alias BEFORE adoption, or the network id would be adopted as a second space. It
           // swallows and logs its own failure, so a bad heal cannot skip the member-record update below.
           const announced = peerSelf as { spaces?: unknown; spaceNames?: unknown };
+          hearAnnouncement(heard, announced.spaces);
           await healAnnouncedAliases(net.id, member.instanceId, announced.spaces, announced.spaceNames);
           await adoptAnnouncedSpaces(net.id, member.instanceId, announced.spaces);
           const freshCfg = getConfig();
@@ -444,14 +448,15 @@ async function gossipWithPeer(
     const resp = await peerSafeFetch(`${base}/members`, opts());
     if (!resp.ok) {
       refusedGovernancePull(`members ${net.id} ${member.instanceId} ${resp.status}`, () => log.warn(`Gossip pull from ${peerText(member.label)} for network ${peerText(net.id)}: HTTP ${resp.status}`));
-      return;
+      return heard;
     }
+    heard.answered = true;
     const { members: peerView, removed: peerRemoved } = await boundedJson<{ members: Partial<NetworkMember>[]; removed?: unknown }>(resp, 'sync peer');
-    if (!Array.isArray(peerView)) return;
+    if (!Array.isArray(peerView)) return heard;
 
     const fresh = getConfig();
     const freshNet = fresh.networks.find(n => n.id === net.id);
-    if (!freshNet) return;
+    if (!freshNet) return heard;
 
     let changed = false;
     for (const peerRecord of peerView) {
@@ -489,6 +494,7 @@ async function gossipWithPeer(
   } catch (err) {
     log.warn(`Gossip pull from ${peerText(member.label)}: ${peerText(err)}`);
   }
+  return heard;
 }
 
 // ── Vote propagation via gossip ───────────────────────────────────────────────

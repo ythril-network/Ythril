@@ -1,7 +1,8 @@
 /**
  * Peer-facing space meta — the schema, purpose and notes a downstream instance merges into its copy (`F-39.1`).
  *
- * Served to a caller that may REACH the space (`refusePeerReach`) and may read its schema (`refuseSchemaRung`, the one check this door and
+ * A peer asking for a space this instance declines (left, not carried, not accepted yet) is told so first (`refuseDeclinedSpace`), as at the data
+ * doors, so its sender lists the space instead of warning and backing off from the schema. Served to a caller that may REACH the space (`refusePeerReach`) and may read its schema (`refuseSchemaRung`, the one check this door and
  * `GET /schema-snapshot` share): a peer that may sync the space's data may read what describes it, and nothing else. It is NOT held while a wipe is applied on one side (design v5 X17): a wipe changes no schema,
  * and a subscriber takes its type schemas through this door, so holding it would delay schema propagation for the hold's length. What is served is `replicatedMetaOf` — everything a network governs,
  * nothing the server owns — so the receiver keeps its own version counter and history.
@@ -13,7 +14,7 @@ import { getConfig } from '../../config/loader.js';
 import { replicatedMetaOf, servedMetaFor } from '../../sync/replicated-meta.js';
 import { isDirectionalNetwork } from '../../networks/network-spaces.js';
 import { servedNetworkPart } from '../../networks/schema-standing.js';
-import { refusePeerReach, refuseSchemaRung } from './_shared.js';
+import { refuseDeclinedSpace, refusePeerReach, refuseSchemaRung } from './_shared.js';
 import { registerSchemaSnapshotRoute } from './schema-snapshot.js';
 import { inlineResolvableRefs } from '../../spaces/schema-validation.js';
 import { sendCaughtFailure } from '../send-failure.js';
@@ -26,6 +27,7 @@ syncMetaRouter.get('/meta', syncRateLimit, requireAuth, (req, res) => {
   try {
     const { spaceId, networkId } = req.query as Record<string, string>;
     if (!spaceId) { res.status(400).json({ error: 'spaceId required' }); return; }
+    if (refuseDeclinedSpace(res, spaceId, networkId, req.authToken)) return;
     if (refusePeerReach(res, spaceId, networkId, req.authToken)) return;
     if (refuseSchemaRung(res, spaceId, req.authToken)) return;
     const space = getConfig().spaces.find(s => s.id === spaceId);

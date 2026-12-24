@@ -8,7 +8,9 @@
  */
 
 import type { Request, Response, NextFunction } from 'express';
-import { logAuditEntryInBackground } from './audit.js';
+import { logAuditEntryInBackground, logInternalAudit } from './audit.js';
+import { getMongo } from '../db/mongo.js';
+import { onSpaceRowsDropped } from '../config/duplicate-space-rows.js';
 import { auditChanges, explicitChanges, recordsChangesAtStatus, type AuditChange } from './audit-changes.js';
 import { getConfig } from '../config/loader.js';
 import { classifyOperation, recordSpaceCall } from '../metrics/space-activity.js';
@@ -651,15 +653,41 @@ export const AUTH_FAILED_OPERATION = 'auth.failed';
 export const MFA_LOCKED_OPERATION = 'mfa.locked';
 
 /**
+ * A second row of a space id already listed in `config.json`, dropped (Q-1122): at the start, on a reload, by a save, or by the merge of another
+ * hand's edit. One row per id dropped, whose path ends in the place that met it (`internal:config-duplicate-space:reload`).
+ */
+export const SPACE_RELOAD_DUPLICATE_DROPPED_OPERATION = 'space.reload_duplicate_dropped';
+
+/**
  * What a config reload does to each space (S-10), written by `applyConfigFromDisk` for the watcher and for
  * `POST /api/admin/reload-config` alike — outside the route rules, like `auth.failed`, so named here for the same
- * reason: the documentation gate derives the operations it checks from this module.
+ * reason: the documentation gate derives the operations it checks from this module. `duplicateDropped` is the exception:
+ * the config loader's own step writes it, below.
  */
 export const CONFIG_RELOAD_OPERATIONS = {
   added: 'space.reload_added',
   removed: 'space.reload_removed',
   kept: 'space.reload_kept',
+  duplicateDropped: SPACE_RELOAD_DUPLICATE_DROPPED_OPERATION,
 } as const;
+
+/** Is there a database to write to yet? The loader reads config.json, and drops a repeated id, before the server connects. */
+function storeIsOpen(): boolean {
+  try { getMongo(); return true; } catch { return false; }
+}
+
+// Registered from here and not called by the loader: the loader cannot import the audit writer, which imports it (`no-runtime-import-cycles`).
+onSpaceRowsDropped(({ spaceId, site }) => {
+  if (!storeIsOpen()) return false;
+  logInternalAudit({
+    method: 'CONFIG', path: `internal:config-duplicate-space:${site}`, spaceId, tokenLabel: `config ${site}`,
+    operation: SPACE_RELOAD_DUPLICATE_DROPPED_OPERATION,
+  });
+  return true;
+});
+
+/** A rename that was interrupted and can neither be finished nor undone, held until an operator settles it (`spaces/space-op-marker.ts`). */
+export const SPACE_RENAME_HELD_OPERATION = 'space.rename_held';
 
 /**
  * The recurring sweep (every TTL sweep cycle) of read spills older versions wrote into spaces (Q-92, `files/legacy-spill-sweep.ts`): one entry

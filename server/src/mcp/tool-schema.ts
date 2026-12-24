@@ -23,10 +23,11 @@ import { VIEW_CONSTRUCT_TOOLS } from '../config/views.js';
  *
  * Built from the spaces THIS token reaches, so the enum a caller reads is the set it may actually name.
  * Exported because `tools/list` needs the same object the validator was built from — two builders would be
- * a schema advertised that the validator does not enforce.
+ * a schema advertised that the validator does not enforce. Each id is named once, whatever the list holds: an enum
+ * with a repeated value is no valid schema, and one would make every tool call fail (Q-1122).
  */
 export function toolSchemasFor(accessibleSpaceIds: readonly string[]): ToolSchemas {
-  const spaceEnumBase = accessibleSpaceIds.length > 0 ? { enum: [...accessibleSpaceIds] } : {};
+  const spaceEnumBase = accessibleSpaceIds.length > 0 ? { enum: [...new Set(accessibleSpaceIds)] } : {};
   return {
     requiredSpace: { type: 'string' as const, ...spaceEnumBase, description: 'Space ID to operate on. Use list_spaces to discover available spaces. OPTIONAL when your token reaches exactly one space — there is no other space the call could mean, so it is filled in for you.' },
     optionalSpace: {

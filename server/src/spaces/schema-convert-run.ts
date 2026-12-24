@@ -40,6 +40,7 @@ import { readAfterPosition } from '../util/position-keyset.js';
 import { configuredSpaces, findSpace } from './space-lookup.js';
 import { readMetaForWrite, schemaFingerprintOf, SCHEMA_FINGERPRINT_FIELD } from './schema-stamp.js';
 import { peerSyncOutcome } from '../sync/trigger.js';
+import { memberAnswered } from '../sync/cycle-outcome.js';
 import { exchangeDirections } from '../sync/space-exchange.js';
 import { TYPE_FIELD } from '../brain/ttl.js';
 import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
@@ -582,9 +583,6 @@ function peersToAsk(spaceId: string): string[] {
   return [...peers].sort();
 }
 
-/** A peer's rows say it answered: its turn ended in an exchange (`success`, `catching-up`, `records-refused`). */
-const ANSWERED = new Set(['success', 'catching-up', 'records-refused']);
-
 /**
  * The first sync (design 5.3 step 0): one sync of each peer, together, each waited for; a peer that throws or did not answer is asked and not
  * answered, and holds nothing up. The lease is renewed as each peer's turn ends.
@@ -598,7 +596,7 @@ async function syncFirst(spaceId: string, run: SchemaConvertRunDoc, syncPeer: Sc
       // A sync is bounded by the peer's own request timeouts, as the manual trigger is: never by the pass's per-operation figure.
       const answer = await outsideWriteBound(() => syncPeer(peerId, { wait: true }));
       const rows = Array.isArray(answer.body['members']) ? answer.body['members'] as { outcome?: unknown }[] : [];
-      answered = answer.body['status'] === 'completed' && rows.some(r => typeof r.outcome === 'string' && ANSWERED.has(r.outcome));
+      answered = answer.body['status'] === 'completed' && rows.some(r => typeof r.outcome === 'string' && memberAnswered(r.outcome));
     } catch { /* a peer that cannot be reached is asked and not answered: it receives the converted records at its next sync */ }
     await updateRun(spaceId, run.generation, { $set: { sweepLeaseAt: Date.now() } });
     return answered;

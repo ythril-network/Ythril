@@ -23,7 +23,7 @@ export interface SyncMemberResult {
   networkId: string;
   instanceId: string;
   label: string;
-  /** success | catching-up | records-refused | peer-too-old | local-fault | interrupted | failed; a word this client does not know is not-success. */
+  /** success | catching-up | records-refused | not-carried | peer-too-old | local-fault | interrupted | failed; a word this client does not know is not-success. */
   outcome: string;
   reason?: string;
 }

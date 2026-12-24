@@ -108,6 +108,9 @@ export async function startConfiguredInstanceServices(): Promise<void> {
 
     const { initAuditCollection } = await import('./audit/audit.js');
     await initAuditCollection();
+    // A space id config.json listed twice was dropped before there was a database to audit it in: written now.
+    const { writeWaitingDrops } = await import('./config/duplicate-space-rows.js');
+    writeWaitingDrops();
 
     const { initWebhookDeliveryIndexes, retireWebhookSpaceIds } = await import('./webhooks/store.js');
     await initWebhookDeliveryIndexes();

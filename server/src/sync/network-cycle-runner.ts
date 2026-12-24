@@ -10,8 +10,10 @@ import { createCoalescingRunner } from './coalescing-runner.js';
 import { backgroundSettledWithin, backgroundWorkInFlight, trackInBackground, type BackgroundVerdict } from '../util/background-work.js';
 import { log, peerText } from '../util/log.js';
 import type { MemberResult, SyncVerdict } from './cycle-outcome.js';
+import type { SpacesNotExchanged } from './spaces-not-exchanged.js';
 
-export type NetworkCycleResult = { synced: number; errors: number; members: MemberResult[]; outcome: SyncVerdict['outcome'] };
+/** What a network cycle answers: the members synced and errored, each member's outcome, the cycle's verdict word, and the spaces it left out and why. */
+export type NetworkCycleResult = SpacesNotExchanged & { synced: number; errors: number; members: MemberResult[]; outcome: SyncVerdict['outcome'] };
 
 /**
  * What a running cycle has done so far, for a trigger that stops waiting for it (Q-675). The runner makes one holder per run and hands it to

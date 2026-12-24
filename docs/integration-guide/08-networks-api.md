@@ -74,7 +74,7 @@ Returns one network object (same shape as entries in `GET /api/networks`).
 on [`GET /api/networks/:id/vote-outcomes`](#vote-outcomes); `pendingRounds` is no longer a field of the network, and nothing
 on it, or on a member, ends in `Hash`.
 
-**A member is shown by an allow list per audience, never by subtraction** (6.0). The network views (`GET /api/networks`, `GET /api/networks/:id`, `network_get`) show a member's identity and topology (`instanceId`, `label`, `url`, `direction`, `parentInstanceId`, `originalParentInstanceId`, `children`, `signingPublicKey`, `version`, `versionCheckedAt`, `admittedAt`, `introducedBy`), its status (`lastSyncAt`, `consecutiveFailures`, `consecutiveLocalFaults`, `declinedSpaces`) and the computed `belowFloor` and `minPeerVersion`. **They carry no per-space mark** (the positions this instance has read from the member, sent to it and served it, the frozen 5.6 `lastSeq*` marks, the file-deletion acknowledgements, the re-read cursors and state) and no `lastSyncAtBy6`: those are this instance's bookkeeping about a peer, and every one that earlier builds returned is gone from the answer. The member list a joiner receives, the roster `GET /api/sync/networks/:id/members` serves a peer and the candidate a join round carries are identity and topology only. A member key nobody listed is not shown. `consecutiveFailures` counts the cycles in a row in which the PEER did not answer (it resets on a cycle in which the peer answered with a sync, whatever this instance then failed to do; a peer too old to sync with neither raises nor resets it); `consecutiveLocalFaults` counts the cycles in a row in which THIS instance's own database failed while it landed what the peer sent. It is stored with the member in `config.json` (written soon after each cycle, so a crash can lose a count) and survives a restart; it resets on a cycle with no local fault, except that an interrupted turn does not reset it and a member skipped because the store is not answering is a local fault of the cycle without moving its own counter; absent or `0` is none.
+**A member is shown by an allow list per audience, never by subtraction** (6.0). The network views (`GET /api/networks`, `GET /api/networks/:id`, `network_get`) show a member's identity and topology (`instanceId`, `label`, `url`, `direction`, `parentInstanceId`, `originalParentInstanceId`, `children`, `signingPublicKey`, `version`, `versionCheckedAt`, `admittedAt`, `introducedBy`), its status (`lastSyncAt`, `consecutiveFailures`, `consecutiveLocalFaults`, `declinedSpaces`, and `declineReasons`: per declined space that gave one, `{ reason, since, askedAt? }`) and the computed `belowFloor` and `minPeerVersion`. **They carry no per-space mark** (the positions this instance has read from the member, sent to it and served it, the frozen 5.6 `lastSeq*` marks, the file-deletion acknowledgements, the re-read cursors and state) and no `lastSyncAtBy6`: those are this instance's bookkeeping about a peer, and every one that earlier builds returned is gone from the answer. The member list a joiner receives, the roster `GET /api/sync/networks/:id/members` serves a peer and the candidate a join round carries are identity and topology only. A member key nobody listed is not shown. `consecutiveFailures` counts the cycles in a row in which the PEER did not answer (it resets on a cycle in which the peer answered with a sync, whatever this instance then failed to do; a peer too old to sync with neither raises nor resets it); `consecutiveLocalFaults` counts the cycles in a row in which THIS instance's own database failed while it landed what the peer sent. It is stored with the member in `config.json` (written soon after each cycle, so a crash can lose a count) and survives a restart; it resets on a cycle with no local fault, except that an interrupted turn does not reset it and a member skipped because the store is not answering is a local fault of the cycle without moving its own counter; absent or `0` is none.
 
 **An instance administrator also reads two fields, always present:** `rereadOwed`, the full re-reads this instance still has to run ([Re-read a Network](#re-read-a-network-d-20)), one `{ instanceId, space, state }` per member and space with `state` `owed` or `catching` (an empty array when none), and `spaceRecordCounts`, `{ <spaceId>: n }` over the network's spaces, an estimate of the records each holds (read from the collections' metadata, not counted) from which a client estimates a re-read's duration. A token that may only read the network sees neither, as with `owedSpaceActs`.
 
@@ -650,25 +650,10 @@ Notes:
 
 ---
 
-### Change Notes
-
-A change note travels with a downward sync — a publisher to its subscribers, a tree node to its children —
-attached with the `{ note, spaces }` body of `POST /api/networks/:id/sync` (see
-[Sync API → A sync can carry a change note](09-sync-api.md#a-sync-can-carry-a-change-note)).
-
-```http
-GET /api/networks/:id/change-notes?direction=in&limit=50
-```
-
-Instance-admin, like the sync door. Answers `{ networkId, direction, notes }`, newest first: `in` (default) what
-arrived here from the instance above, `out` what was written here with `pendingFor`, the members it has not
-reached. A note the network drafted itself (a schema update it carried, a space added) has `generated: true`.
-`400` for a `direction` other than `in`/`out` or a `limit` outside 1–200; `404` for an unknown network. MCP:
-`network_change_notes`.
-
----
-
 ### Sync History
+
+The change notes a sync carried, and `GET /api/networks/:id/change-notes`, are on
+[Sync API → A sync can carry a change note](09-sync-api.md#a-sync-can-carry-a-change-note).
 
 ```http
 GET /api/networks/:id/sync-history?limit=20
@@ -719,8 +704,14 @@ reads `refused` as an unknown word after a rollback). A client treats a status w
 not-success. A member counts as not completed when any of its transfers was refused or cut short (a `403`, a
 failed batch, no peer token) or when this instance's own database failed while it landed the peer's page (the
 peer is not counted as failing then), and `errors` names the member, the space, the direction and the transfers
-that stopped. A cycle stopped by shutdown is written `partial` with the error "stopped for shutdown". A space listed as `held` (a wipe or deletion of it is being applied here) or `declined` (a pub/sub member left it) is reported as such and is not a failure. `errors` is present
+that stopped. A cycle stopped by shutdown is written `partial` with the error "stopped for shutdown". A space listed as `held` (a wipe or deletion of it is being applied here) or `declined` is reported as such and is not a failure. `errors` is present
 only when something failed.
+
+**`declined` names the spaces members do not exchange**, `[{ "spaceId", "members", "reasons" }]`: `members` are instance
+ids, and `reasons` maps an instance id to why, `not-carried` (it does not have the space), `waiting` (its operator has
+not accepted the space yet) or `unknown`. A member without a reason left the space (pub/sub), which leaves the cycle
+`success`; a decline with a reason makes it `partial`, because the space never reaches that member. The list is absent
+when nothing was declined, and rows written before this release carry no `reasons`.
 
 `limit` defaults to 20, max 100. Ordered most-recent-first. The last 100 records per network are retained; older entries are pruned automatically.
 

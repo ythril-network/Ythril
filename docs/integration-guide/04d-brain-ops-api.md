@@ -271,10 +271,11 @@ want ordered — a space whose id is absent keeps its existing position relative
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `ids` | ✅ | Space ids in the desired order, 1–40 characters each, at least one entry |
+| `ids` | ✅ | Space ids in the desired order, 1–40 characters each, at least one entry, each id once |
 
 **Response** `200`: the reordered spaces as `{ id, label, builtIn, folders, … }`. `400` if any id names no space — the
-whole call is rejected rather than partially applied, so a typo cannot silently reorder a subset.
+whole call is rejected rather than partially applied, so a typo cannot silently reorder a subset. `400` with
+`code: "space_id_repeated"` if an id is named more than once; the sentence names it and nothing is changed.
 
 ---
 

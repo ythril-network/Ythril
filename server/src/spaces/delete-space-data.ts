@@ -33,6 +33,7 @@ import { queuedActBody, spaceActFailureAnswer } from './space-act-failure.js';
 import type { ToolResult } from '../mcp/tools/types.js';
 import { toolErrorResult } from '../mcp/tool-error-text.js';
 import { unknownSpaceAnswer } from './unknown-space.js';
+import { HELD_RENAME_STATUS, SpaceHeldByRenameError } from './space-op-marker.js';
 
 export interface DeleteSpaceDataArgs {
   space: string;
@@ -41,8 +42,8 @@ export interface DeleteSpaceDataArgs {
 }
 
 export type DeleteSpaceDataResult =
-  /** The caller got it wrong. `status` is the HTTP code the REST door answers; MCP renders the message. */
-  | { ok: false; status: 400 | 404 | 410; error: string }
+  /** The caller got it wrong, or a held rename names the space (`409`). `status` is the HTTP code the REST door answers; MCP renders the message. */
+  | { ok: false; status: 400 | 404 | 410 | typeof HELD_RENAME_STATUS; error: string }
   /** What the wipe came to (`wipeSpaceAsRequested`), and the canonical types it covered (`null` = all). */
   | { ok: true; outcome: WipeOutcome; types: WipeCollectionType[] | null };
 
@@ -80,8 +81,13 @@ export async function deleteSpaceData(args: DeleteSpaceDataArgs): Promise<Delete
    * goes in this request — which is why `confirm` is required. Elsewhere the data goes when the round passes, and one veto
    * stops it. A pub/sub subscriber's wipe is its own copy only (D-40): it opens no round and refills from the publisher.
    */
-  const outcome = await wipeSpaceAsRequested(space, covered);
-  return { ok: true, outcome, types: covered.length === WIPE_COLLECTION_TYPES.length ? null : covered };
+  try {
+    const outcome = await wipeSpaceAsRequested(space, covered);
+    return { ok: true, outcome, types: covered.length === WIPE_COLLECTION_TYPES.length ? null : covered };
+  } catch (err) {
+    if (err instanceof SpaceHeldByRenameError) return { ok: false, status: HELD_RENAME_STATUS, error: err.message };
+    throw err;
+  }
 }
 
 /** The types label both doors print — `all` when none were named, because that is what happens. */

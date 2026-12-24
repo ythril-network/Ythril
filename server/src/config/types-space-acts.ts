@@ -142,6 +142,23 @@ export interface SpaceActRound { networkId: string; roundId: string }
 /** What the completion does in the same write that removes the entry. */
 export type SpaceActPostSteps = SpaceActEntry['postSteps'];
 
+/** The write-ahead marker of a space rename or delete under way, so it survives a crash: `Config` holds one (`spaces/space-op-marker.ts`). */
+export interface PendingSpaceOp {
+  type: 'rename' | 'delete';
+  /** The space being operated on (its current, pre-commit id). */
+  spaceId: string;
+  /** Target id for a rename. Absent for a delete. */
+  newId?: string;
+  /** ISO timestamp the operation began, for diagnostics. */
+  startedAt: string;
+  /** A rename held for good: `newId` was given to another space, or `spaceId` left the config, after part of the data had moved (`spaces/space-op-marker.ts`). */
+  newIdTaken?: true;
+  /** A resume of this rename began to move data, so the collections alone no longer show whether anything moved: a start makes the missing ones anew. */
+  mayHaveMoved?: true;
+  /** The held rename this operation stands in front of; it is the marker again once this one is over. */
+  behind?: PendingSpaceOp;
+}
+
 export interface SpaceActEntry {
   /** The runner's handle (a uuid). */
   id: string;
