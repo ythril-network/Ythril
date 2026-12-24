@@ -384,6 +384,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Install:** the stack starts on a 2-core host: `OLLAMA_CPUS`, `WHISPER_CPUS` and `UNSTRUCTURED_CPUS` default to 2.0, not 8.0 and 4.0, which Docker refused; raise one in `.env` to your core count at most.
 - **SPARQL:** a `sparql_update` (and `POST .../sparql/update`) that states a relation into a record that exists answered `500`. It is now planned and judged: one Update can swap `sameAs` and `differentFrom` between two records, and a contradiction is refused `identity_contradiction`.
 - **Testing:** a re-run of failed CI jobs downloads the test image `prepare` built first, not failing with `Artifact not found`; standalone test units whose only failures are time-outs run once more, alone, all such reruns of a stage within 15 minutes.
+- **Testing:** the web client's speed tests give the same answer on a slow and on a fast machine: each limit is held in the milliseconds of GitHub's machines, scaled by a fixed piece of work timed beside it. No limit changed.
 
 ### Security
 

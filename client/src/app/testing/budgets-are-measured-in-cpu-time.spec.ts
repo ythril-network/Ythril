@@ -47,6 +47,7 @@ const THE_HELPER = 'src/app/testing/machine-speed.ts';
 /** The specs that may read this machine's own milliseconds, each with its reason. None of them holds a time to a limit in milliseconds of the machine's work. */
 const MAY_READ_THIS_MACHINES_MS: Readonly<Record<string, string>> = {
   'src/app/testing/thread-cpu-time.spec.ts': 'the reader\'s own spec: its bounds are on time spun off by that same clock',
+  'src/app/testing/machine-speed.spec.ts': 'the helper\'s own spec: it spins off a known time by that clock and times nothing with it',
   'src/app/core/diagram-layout/orthogonal-router.steps.spec.ts': 'prints the time to the router\'s first state and compares it with nothing',
 };
 
