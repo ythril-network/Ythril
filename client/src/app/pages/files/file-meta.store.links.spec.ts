@@ -168,6 +168,51 @@ describe('a file keeps its links through a save of its details', () => {
     expect(store.saving()).toBe(false);
   });
 
+  // A list is sent whole, so one older than the record undoes what was linked or detached meanwhile (Q-1065).
+  it.each(['linkEntities', 'linkFacts', 'linkChronos'] as const)('a save of %s changes only what was added and taken off, whatever happened to the list since the form was opened', (list) => {
+    const { store, files } = setUp();
+    files['a.md']![list] = ['kept', 'off', 'gone'];
+    store.load('work', 'a.md');
+    files['a.md']![list] = ['kept', 'off', 'meanwhile'];
+    const typed = ['kept', 'gone', 'added'];
+    Object.assign(store.model, { [list]: list === 'linkEntities' ? typed.join(', ') : typed });
+    store.save('work', 'a.md');
+    const stored = ['kept', 'meanwhile', 'added'];
+    expect(files['a.md']![list]).toEqual(stored);
+    expect(store.model[list], 'the form shows what is stored').toEqual(list === 'linkEntities' ? stored.join(', ') : stored);
+    expect(store.selectedMeta()?.[list]).toEqual(stored);
+  });
+
+  it('an edited list whose record cannot be read is not saved: the form keeps what was typed and says why', () => {
+    const { store, files, door } = setUp();
+    store.load('work', 'a.md');
+    const before = structuredClone(files['a.md']);
+    door.read = () => throwError(() => ({ status: 500, error: { error: 'down' } }));
+    const failed: unknown[] = [];
+    store.saveFailed.subscribe(f => failed.push(f.path));
+    store.model.linkEntities = 'e9';
+    store.save('work', 'a.md');
+    expect(files['a.md']).toEqual(before);
+    expect(store.model.linkEntities).toBe('e9');
+    expect(store.error()).toContain('down');
+    expect(store.saving()).toBe(false);
+    expect(failed).toEqual(['a.md']);
+  });
+
+  it('a file left while its save still reads the links is saved all the same', () => {
+    const { store, files, door } = setUp();
+    store.load('work', 'a.md');
+    store.model.linkFacts = ['f1', 'f2'];
+    const read = held();
+    door.read = read.through;
+    store.save('work', 'a.md');
+    door.read = a => a;
+    store.load('work', 'b.md');
+    read.go();
+    expect(files['a.md']!.linkFacts).toEqual(['f1', 'f2']);
+    expect(files['b.md']!.linkFacts).toEqual([]);
+  });
+
   it('a read asked for before the save was answered does not put the earlier text back', () => {
     const { store, door } = setUp();
     store.load('work', 'a.md');

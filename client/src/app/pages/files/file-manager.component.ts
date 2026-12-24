@@ -18,7 +18,7 @@ import { FileToolbarComponent, type BreadcrumbSegment } from './file-toolbar.com
 import { FileDetailPaneComponent, type DetailMode } from './file-detail-pane.component';
 import { FileTreeStore } from './file-tree.store';
 import { LiveAnnouncement } from '../../core/live-announcement';
-import { FileListingStore, FILE_REFUSAL_PREFIX, FILE_REFUSALS_WITH_REMEDY, listingFailureKey } from './file-listing.store';
+import { FileListingStore, FILE_REFUSAL_PREFIX, FILE_REFUSALS_WITH_REMEDY, listingFailureKey, type FileMove } from './file-listing.store';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
@@ -339,12 +339,13 @@ export class FileManagerComponent implements OnInit, OnDestroy {
     this.listing.listed.pipe(takeUntilDestroyed()).subscribe(({ path, entries }) => {
       this.tree.fillFrom(path, entries);
       this.progress.sync();
-      this.settleFocusAfterDelete();
+      // A late listing of a folder that was left is the tree's alone.
+      if (path === this.currentPath()) this.settleFocusAfterDelete();
     });
     this.listing.listingFailed.pipe(takeUntilDestroyed()).subscribe(({ path, reason }) => {
       this.tree.failFrom(path, reason);
       // The rows the focus was promised to are not coming: a later listing must not take the focus from wherever it is by then.
-      this.focusAfterDelete = null;
+      if (path === this.currentPath()) this.focusAfterDelete = null;
     });
 
     /*
@@ -354,7 +355,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
      * that is something a listing store could decide for the page.
      */
     this.listing.mutated.pipe(takeUntilDestroyed()).subscribe(change => {
-      const space = this.activeSpaceId();
+      const space = change.spaceId;
       if (change.kind === 'created') {
         // The form closes on the ANSWER, not on the attempt: a refused create keeps what was typed, so the
         // name can be corrected rather than retyped. Same for the rename below.
@@ -366,7 +367,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
       }
       if (change.kind === 'moved') {
         this.renamingEntry.set('');
-        this.followMove(space, change.from, change.to);
+        if (this.followMove(change)) this.readOpenAgain();
         // A moved folder leaves one parent and arrives in another (the same one for a rename in place).
         if (change.isDirectory) {
           const from = parentPath(change.from);
@@ -376,7 +377,8 @@ export class FileManagerComponent implements OnInit, OnDestroy {
         }
       }
       if (change.kind === 'removed') {
-        if (change.isDirectory) this.tree.removeByPath(change.path);
+        // The tree is the shown space's: another space's folder of the same path stays in it.
+        if (change.isDirectory && space === this.activeSpaceId()) this.tree.removeByPath(change.path);
         // The pane must not go on showing a file that is gone: the file itself, or any folder above it.
         const shown = this.preview.file() && this.previewSpace === space ? this.previewPath : '';
         if (shown === change.path || shown.startsWith(`${change.path}/`)) this.closePreview();
@@ -386,7 +388,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
       }
     });
     this.listing.mutationFailed.pipe(takeUntilDestroyed()).subscribe(failure => {
-      const { kind, error, bytesMoved } = failure;
+      const { kind, error, moved } = failure;
       if (kind === 'remove') {
         this.endDelete(failure.path);
         // No listing is coming to give the focus to: a later one (the progress poll) must not take it from wherever it is by then.
@@ -398,14 +400,17 @@ export class FileManagerComponent implements OnInit, OnDestroy {
       const remedy = FILE_REFUSALS_WITH_REMEDY.has(error?.error?.code ?? '');
       this.toast.error(refusalText(this.transloco, error, listingFailureKey(failure), FILE_REFUSAL_PREFIX), remedy ? 0 : undefined);
       // A refused move whose file DID move (its records are held back) is not being edited any more; the store reloads once.
-      if (bytesMoved) this.renamingEntry.set('');
+      if (moved) { this.renamingEntry.set(''); this.followMove(moved); }
     });
     // A move the server is finishing is not a failure: the bytes moved, so the row leaves edit mode and the page
     // says what is happening. The store reloads the listing once the server's wait is over.
-    this.listing.moveOwed.pipe(takeUntilDestroyed()).subscribe(() => {
+    this.listing.moveOwed.pipe(takeUntilDestroyed()).subscribe(moved => {
       this.renamingEntry.set('');
+      this.followMove(moved);
       this.toast.info(this.transloco.translate(`${FILE_REFUSAL_PREFIX}.move_still_owed`));
     });
+    // Until then the details may still stand under the old path, so what was read stays on screen and is read again only now.
+    this.listing.moveDue.pipe(takeUntilDestroyed()).subscribe(() => this.readOpenAgain());
 
     /*
      * What the META store publishes, and why each of these three stayed on the page.
@@ -434,8 +439,9 @@ export class FileManagerComponent implements OnInit, OnDestroy {
     this.metaStore.saved.pipe(takeUntilDestroyed()).subscribe(stillOpen => {
       // The edit face closes on the ANSWER, not on the attempt — same rule as the new-folder form above: a
       // refused save keeps what was typed so it can be corrected rather than retyped. A file opened meanwhile keeps its face;
-      // it may be the same file, read before the save was stored.
-      if (stillOpen) this.detailMode.set('preview'); else this.refreshOpen();
+      // it may be the same file, read before the save was stored. Either way the details are read once more: the answer names no
+      // links, and a job may have written to the file while it was edited.
+      if (stillOpen && this.detailMode() === 'meta') this.showMode('preview'); else this.readOpenAgain();
       this.toast.success(this.transloco.translate('files.detail.metaSaved'));
       this.reloadDir();
     });
@@ -448,7 +454,8 @@ export class FileManagerComponent implements OnInit, OnDestroy {
       this.toast.error(
         `${this.transloco.translate('files.detail.retryFailed')} ${this.metaStore.error() ?? ''}`.trim());
     });
-    this.metaStore.saveFailed.pipe(takeUntilDestroyed()).subscribe(({ path, error, stillOpen }) => {
+    // Not ended with the page: a save that fails after the page was left has only the toast to say so, and the store ends with it anyway.
+    this.metaStore.saveFailed.subscribe(({ path, error, stillOpen }) => {
       // The edit form shows the reason itself, and a toast as well would say it twice. Once the form was left, only the toast can.
       if (stillOpen && this.preview.file() && this.detailMode() === 'meta') return;
       this.toast.error(`${baseName(path)}: ${refusalText(this.transloco, error, 'refusal.failed.save')}`);
@@ -687,6 +694,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
   }
 
   selectSpace(id: string): void {
+    this.focusAfterDelete = null;
     this.activeSpaceId.set(id);
     this.currentPath.set('/');
     this.updateBreadcrumbs('/');
@@ -695,6 +703,8 @@ export class FileManagerComponent implements OnInit, OnDestroy {
   }
 
   navigate(path: string): void {
+    // The row the focus was promised to is in the folder that is left.
+    this.focusAfterDelete = null;
     this.currentPath.set(path);
     this.updateBreadcrumbs(path);
     this.listing.load(this.activeSpaceId(), path);
@@ -736,6 +746,13 @@ export class FileManagerComponent implements OnInit, OnDestroy {
     if (!open || this.detailMode() === 'meta') return;
     const { space, path } = this.placeOf(open);
     this.metaStore.refresh(space, path);
+  }
+
+  /** The open file's record changed or moved: a read under way may still answer with what stood there before, so it is asked again too. */
+  private readOpenAgain(): void {
+    const open = this.preview.file();
+    if (open && this.metaStore.reading()) this.loadSelectedMeta(open);
+    else this.refreshOpen();
   }
 
   @HostListener('dragover', ['$event'])
@@ -977,14 +994,15 @@ export class FileManagerComponent implements OnInit, OnDestroy {
     return { space: inPane ? this.previewSpace : this.activeSpaceId(), path: path.replace(/^\/+/, '') };
   }
 
-  /** The file in the pane was renamed, or a folder above it was: it is read and saved under its new path from here on. */
-  private followMove(space: string, from: string, to: string): void {
+  /** The file in the pane was renamed, or a folder above it was: it is read and saved under its new path from here on. False when it was another file. */
+  private followMove({ spaceId, from, to }: FileMove): boolean {
     const open = this.preview.file();
-    if (!open || this.previewSpace !== space) return;
-    if (this.previewPath !== from && !this.previewPath.startsWith(`${from}/`)) return;
+    if (!open || this.previewSpace !== spaceId) return false;
+    if (this.previewPath !== from && !this.previewPath.startsWith(`${from}/`)) return false;
     this.previewPath = to + this.previewPath.slice(from.length);
     const name = baseName(this.previewPath);
     if (name !== open.name) this.preview.file.set({ ...open, name });
+    return true;
   }
 
   /** Fetch the file's metadata record so the pane can show its description and (embedded) edit its links. */
@@ -1005,8 +1023,9 @@ export class FileManagerComponent implements OnInit, OnDestroy {
     this.picker?.resolveChronoTitles(model.linkChronos);
   }
 
-  /** Switch the pane to the file-meta edit face, re-seeding the form from the loaded record. */
+  /** Switch the pane to the file-meta edit face, re-seeding the form from the loaded record; its tab pressed again keeps what is typed. */
   showMetaMode(): void {
+    if (this.detailMode() === 'meta') return;
     this.metaStore.reseed();
     this.detailMode.set('meta');
   }
@@ -1087,6 +1106,8 @@ export class FileManagerComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    // No form is left to show a failed save in (see `saveFailed`).
+    this.detailMode.set('preview');
     document.removeEventListener('keydown', this._keyHandler);
     this.preview.objectUrl.release();
     // Abort any in-flight/queued uploads so their requests don't outlive the view. The store cannot do

@@ -347,6 +347,29 @@ describe('the Files page — a move the server is finishing is not a failure', (
     expect(listed).toEqual([]);
   });
 
+  // The bytes are under the new name, whatever the answer says about the records (Q-1065).
+  it.each([
+    ['a move the server is finishing', { error: 'x', code: 'move_still_owed' }],
+    ['a move whose records another file holds back', { error: 'x', code: 'destination_held_after_move' }],
+  ])('the open file is followed through %s: saved under its new name, and read there after the wait', (_which, body) => {
+    vi.useFakeTimers();
+    const sent: string[] = [], read: string[] = [];
+    const { c } = create({
+      moveFile: () => throwError(() => answer(503, body, { 'Retry-After': '5' })),
+      getFileMeta: (_s: string, path: string) => { read.push(path); return of(null); },
+      updateFileMeta: (_s: string, path: string) => { sent.push(path); return of({}); },
+    });
+    c.openPreview({ name: 'a.txt', isDirectory: false, size: 0 });
+    rename(c);
+    c.metaStore.model.description = 'typed';
+    c.saveMeta(c.preview.file());
+    expect(sent).toEqual(['b.txt']);
+    read.length = 0;
+    vi.advanceTimersByTime(5_000);
+    expect(read).toEqual(['b.txt']);
+    c.closePreview();
+  });
+
   it('does not reload after the page is gone', () => {
     vi.useFakeTimers();
     const { c, listed } = create({ moveFile: owed('5') });

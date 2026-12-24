@@ -64,14 +64,17 @@ function retryAfterSeconds(err: unknown): number {
   return seconds === null ? OWED_DEFAULT_SECONDS : Math.min(seconds, OWED_MAX_SECONDS);
 }
 
+/** One file or folder that moved, in the space it is in. */
+export interface FileMove { spaceId: string; from: string; to: string }
+
 /**
  * A write that failed: which one, and the answer exactly as the client received it (the page words it).
- * `bytesMoved` is true for a refused move whose file did move, so the row is no longer the one being edited.
+ * `moved` is set for a refused move whose file did move, so the row is no longer the one being edited.
  */
 export interface ListingMutationFailure {
   kind: ListingMutationKind;
   error: RefusedAnswer;
-  bytesMoved: boolean;
+  moved: FileMove | null;
   /** The path the write was about and whether it was a directory: the page words a folder's failure differently and clears that row's pending state. */
   path: string;
   isDirectory: boolean;
@@ -83,12 +86,12 @@ export interface ListingMutationFailure {
  * It says WHERE, because what the page does about a write depends on it: a created or removed folder changes one parent of the
  * tree, a move changes two (`from` and `to`), and a removal closes a preview that is at or under `path`. It used to be a bare
  * word, which left the page reloading the whole tree for a one-folder change and collapsing everything the operator had open.
- * For a move `path` is the destination.
+ * For a move `path` is the destination. `spaceId` is the space it was done in: the page may show another one when the answer comes.
  */
 export type ListingMutation =
-  | { kind: 'created'; path: string; isDirectory: true }
-  | { kind: 'moved'; path: string; isDirectory: boolean; from: string; to: string }
-  | { kind: 'removed'; path: string; isDirectory: boolean };
+  | { kind: 'created'; spaceId: string; path: string; isDirectory: true }
+  | ({ kind: 'moved'; path: string; isDirectory: boolean } & FileMove)
+  | { kind: 'removed'; spaceId: string; path: string; isDirectory: boolean };
 
 /** Which mutation failed. The MESSAGE is the page's business — this class holds no translations. */
 export type ListingMutationKind = 'create' | 'move' | 'remove';
@@ -215,10 +218,18 @@ export class FileListingStore {
    * A write was ACCEPTED and is being finished by the server (`move_still_owed`). Not a failure: the bytes moved.
    * The listing is reloaded once, after the seconds the server asked for, so no stale row outlives the move.
    */
-  readonly moveOwed = new Subject<void>();
+  readonly moveOwed = new Subject<FileMove>();
+
+  /** The wait of an unfinished move is over: its records should stand under the new path by now. */
+  readonly moveDue = new Subject<void>();
 
   /** The listing the page last asked for, so a delayed reload never drags the operator back to a folder they left. */
   private requested: { spaceId: string; path: string } | null = null;
+  private isRequested(spaceId: string, path: string): boolean { return this.requested?.spaceId === spaceId && this.requested.path === path; }
+
+  /** How many listings were asked for, and which of them was the last to land in the table. */
+  private asked = 0;
+  private landed = 0;
   private owedReload: ReturnType<typeof setTimeout> | undefined;
 
   constructor() {
@@ -247,12 +258,24 @@ export class FileListingStore {
      * cannot change an outcome is a condition no test can protect.
      */
     this.requested = { spaceId, path };
-    const place = `${spaceId}:${path}`;
-    const isRefresh = this.loadedPath === place && this.entries().length > 0;
-    if (isRefresh) this.refreshing.set(true);
-    else { this.loading.set(true); this.loadError.set(null); this.loadErrorCode.set(null); }
+    const place = `${spaceId}:${path}`, turn = ++this.asked;
+    const showsIt = (): boolean => this.loadedPath === place && this.entries().length > 0;
+    const isRefresh = showsIt();
+    // Both, each time: the answer to an earlier load may never end its own flag, because it may be about a place that was left.
+    this.refreshing.set(isRefresh);
+    this.loading.set(!isRefresh);
+    if (!isRefresh) { this.loadError.set(null); this.loadErrorCode.set(null); this.refreshFailed.set(false); }
+    /*
+     * An answer counts for the table only while the page still asks for its place, and only when no later one about it has landed: the
+     * rows' own acts (open, rename, delete) name their file by the folder on screen, so another folder's rows there reach another
+     * file (Q-1065). It is the PLACE that decides and not "the last one asked", or a listing slower than the poll would never land.
+     */
+    const counts = (): boolean => this.isRequested(spaceId, path) && turn > this.landed;
     this.filesApi.listFiles(spaceId, path).subscribe({
       next: ({ entries, metadataIncomplete }) => {
+        // The tree may still wait for a folder of its own space that was clicked and left.
+        if (!counts()) { if (this.requested?.spaceId === spaceId && this.requested.path !== path) this.listed.next({ path, entries }); return; }
+        this.landed = turn;
         this.entries.set(entries);
         this.metadataIncomplete.set((metadataIncomplete?.length ?? 0) > 0);
         this.loadedPath = place;
@@ -265,8 +288,11 @@ export class FileListingStore {
       },
       error: (e) => {
         const reason = loadFailureText(this.transloco, e);
+        if (!counts()) { if (this.requested?.spaceId === spaceId && this.requested.path !== path) this.listingFailed.next({ path, reason }); return; }
+        this.landed = turn;
         this.listingFailed.next({ path, reason });
-        if (isRefresh) {
+        // Asked again: an earlier answer about this place may have filled the table since.
+        if (showsIt()) {
           // A failed POLL must not throw away good rows — that is the same defect in another dress, and a
           // transient failure during an ingest is exactly when it would happen. Keep the rows, mark them as
           // not-current, and let the next tick clear it.
@@ -302,8 +328,13 @@ export class FileListingStore {
     });
   }
 
+  /** List a folder again after a write to it, only while it is the one being shown: an operator who moved on is not pulled back. */
+  private reloadIfShown(spaceId: string, path: string): void {
+    if (this.isRequested(spaceId, path)) this.load(spaceId, path);
+  }
+
   /**
-   * The three writes, each followed by a reload of `reloadPath`.
+   * The three writes, each followed by a reload of `reloadPath` while it is still shown.
    *
    * The reload is HERE rather than at the three call sites for the same reason `load` classifies itself: it
    * was the same statement written three times, and the fourth copy is how one of them ends up missing. What
@@ -312,7 +343,7 @@ export class FileListingStore {
    */
   createDir(spaceId: string, path: string, reloadPath: string): void {
     this.filesApi.createDir(spaceId, path).subscribe({
-      next: () => { this.load(spaceId, reloadPath); this.mutated.next({ kind: 'created', path, isDirectory: true }); },
+      next: () => { this.reloadIfShown(spaceId, reloadPath); this.mutated.next({ kind: 'created', spaceId, path, isDirectory: true }); },
       error: (err) => this.settleUnsuccessfulWrite('create', err, spaceId, reloadPath, path, true),
     });
   }
@@ -320,8 +351,8 @@ export class FileListingStore {
   /** `isDirectory` is what the row was when the operator acted on it; it travels with the answer, and is not sent. */
   move(spaceId: string, from: string, to: string, reloadPath: string, isDirectory = false): void {
     this.filesApi.moveFile(spaceId, from, to).subscribe({
-      next: () => { this.load(spaceId, reloadPath); this.mutated.next({ kind: 'moved', path: to, isDirectory, from, to }); },
-      error: (err) => this.settleUnsuccessfulWrite('move', err, spaceId, reloadPath, from, isDirectory),
+      next: () => { this.reloadIfShown(spaceId, reloadPath); this.mutated.next({ kind: 'moved', spaceId, path: to, isDirectory, from, to }); },
+      error: (err) => this.settleUnsuccessfulWrite('move', err, spaceId, reloadPath, from, isDirectory, { spaceId, from, to }),
     });
   }
 
@@ -332,7 +363,7 @@ export class FileListingStore {
    */
   remove(spaceId: string, path: string, reloadPath: string, isDirectory = false): void {
     this.filesApi.deleteFile(spaceId, path, isDirectory).subscribe({
-      next: () => { this.load(spaceId, reloadPath); this.mutated.next({ kind: 'removed', path, isDirectory }); },
+      next: () => { this.reloadIfShown(spaceId, reloadPath); this.mutated.next({ kind: 'removed', spaceId, path, isDirectory }); },
       error: (err) => this.settleUnsuccessfulWrite('remove', err, spaceId, reloadPath, path, isDirectory),
     });
   }
@@ -350,17 +381,17 @@ export class FileListingStore {
    * listing reloads at once: the operator is told to delete it again, and has to be looking at the folder when they do.
    */
   private settleUnsuccessfulWrite(
-    kind: ListingMutationKind, err: unknown, spaceId: string, reloadPath: string, path: string, isDirectory: boolean,
+    kind: ListingMutationKind, err: unknown, spaceId: string, reloadPath: string, path: string, isDirectory: boolean, move: FileMove | null = null,
   ): void {
     const code = (err as { error?: { code?: string } | null } | null)?.error?.code;
-    if (kind === 'remove' && code === CONFIRM_REQUIRED) this.load(spaceId, reloadPath);
-    if (code === MOVE_STILL_OWED) this.moveOwed.next();
-    else this.mutationFailed.next({ kind, error: err as RefusedAnswer, bytesMoved: code === DESTINATION_HELD, path, isDirectory });
+    if (kind === 'remove' && code === CONFIRM_REQUIRED) this.reloadIfShown(spaceId, reloadPath);
+    if (move && code === MOVE_STILL_OWED) this.moveOwed.next(move);
+    else this.mutationFailed.next({ kind, error: err as RefusedAnswer, moved: code === DESTINATION_HELD ? move : null, path, isDirectory });
     if (code !== MOVE_STILL_OWED && code !== DESTINATION_HELD) return;
     clearTimeout(this.owedReload);
     this.owedReload = setTimeout(() => {
-      // Only if that folder is still the one being shown: an operator who moved on is not pulled back.
-      if (this.requested?.spaceId === spaceId && this.requested.path === reloadPath) this.load(spaceId, reloadPath);
+      this.reloadIfShown(spaceId, reloadPath);
+      this.moveDue.next();
     }, retryAfterSeconds(err) * 1000);
   }
 

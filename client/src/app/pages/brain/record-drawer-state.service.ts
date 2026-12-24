@@ -1,8 +1,8 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { Subject, type Observable } from 'rxjs';
+import { Subject, map, switchMap, type Observable } from 'rxjs';
 import { ChronoType, ChronoStatus, Fact, Entity, Edge, ChronoEntry, KnowledgeType } from '../../core/api.types';
 import { BrainApi } from '../../core/brain-api.service';
-import { editedFields, idsOf, takenBack } from '../../core/edited-links';
+import { editedFields, idsOf, linksToSave, mergedLinks, noteUnanswered, takenBack, type Unanswered } from '../../core/edited-links';
 import type { RefusalSource, WireRow } from '../../core/refusal-text';
 import { RetypeConfirmService } from '../../core/retype-confirm.service';
 import { splitWriteWarnings } from '../../core/write-warnings';
@@ -30,7 +30,7 @@ import { isRetypeCancelled, saveWithRetype, type PropertyEdit } from './retype-f
  * The drawer holds what the last save ANSWERED, as data: `drawerFailure` is the refused answer itself (the component that shows
  * it has the translation service and words it, and marks the property rows it names) and `drawerWarnings` the `warnings` of a
  * save that succeeded, kept until the next save replaces them. The answer carries neither a record's links nor the names of an
- * edge's ends, so the saved record keeps the ones it was opened with or edited to. Every save goes through `saveWithRetype`, so a
+ * edge's ends, so the saved record keeps the links as the save left them and the names it was opened with. Every save goes through `saveWithRetype`, so a
  * type change a strict space refuses for the keys it would leave behind can be confirmed and sent again with those keys removed.
  *
  * An answer belongs to the record it was asked for, whatever is open when it comes (Q-1065): the same record opened again takes it for
@@ -61,11 +61,36 @@ type Props = Record<string, string | number | boolean>;
 
 type LinkLists = { linkEntities?: string[]; linkFacts?: string[] };
 
+/** The link lists each kind has. An entity and an edge are joined by edges alone. */
+const LINK_LISTS: Record<DrawerKind, readonly (keyof LinkLists)[]> = { fact: ['linkEntities'], chrono: ['linkEntities', 'linkFacts'], entity: [], edge: [] };
+
+/** The links of a record; a list left out says "not read", never "linked to nothing". */
+function linksOf(record: object): LinkLists {
+  const { linkEntities, linkFacts } = record as LinkLists;
+  return { ...(linkEntities ? { linkEntities } : {}), ...(linkFacts ? { linkFacts } : {}) };
+}
+
+/** The links an edit model holds, whose entity field is one comma-separated text. */
+function linksIn(draft: object): LinkLists {
+  const { linkEntities, linkFacts } = draft as { linkEntities?: string; linkFacts?: string[] };
+  return { ...(linkEntities === undefined ? {} : { linkEntities: idsOf(linkEntities) }), ...(linkFacts ? { linkFacts: [...linkFacts] } : {}) };
+}
+
+/** An edit model with these links in it, in its own shape; a list that is absent leaves the field alone. New, because the link fields repaint only for another object. */
+const withFormLinks = <D extends object>(draft: D, { linkEntities, linkFacts }: LinkLists): D =>
+  ({ ...draft, ...(linkEntities ? { linkEntities: linkEntities.join(', ') } : {}), ...(linkFacts ? { linkFacts: [...linkFacts] } : {}) });
+
+/** Whether `a` is a later version of the record than `b`: the server counts every write of a record in `seq`. */
+const isNewer = (a: { seq?: number }, b: { seq?: number }): boolean => a.seq !== undefined && b.seq !== undefined && a.seq > b.seq;
+
+/** A list with a saved record in its row's place, unless the row was read from the server after that save. */
+const replacedBy = <T extends { _id: string; seq?: number }>(saved: T) => (rows: T[]): T[] => rows.map(row => row._id === saved._id && !isNewer(row, saved) ? saved : row);
+
 /**
  * One record's saves: the link lists sent without an answer so far (the server may hold them or not, `editedFields`), how many saves
  * were sent, and the newest one answered. Kept past the drawer's closing, because the answer may come after the record is open again.
  */
-type SaveHistory = { unanswered: Set<keyof LinkLists>; sent: number; answered: number };
+type SaveHistory = { unanswered: Unanswered<keyof LinkLists>; sent: number; answered: number };
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -100,13 +125,13 @@ export class RecordDrawerState {
   private keyOf(dr: DrawerRecord): string { return `${this.openedIn}/${dr.kind}/${dr.record._id}`; }
 
   private historyOf(key: string): SaveHistory {
-    const known: SaveHistory = this.histories.get(key) ?? { unanswered: new Set(), sent: 0, answered: 0 };
+    const known: SaveHistory = this.histories.get(key) ?? { unanswered: new Map(), sent: 0, answered: 0 };
     this.histories.set(key, known);
     return known;
   }
 
   /** A save failed whose record is not open any more, or was sent again since: the host says it, naming the record. */
-  readonly failedElsewhere = new Subject<{ record: DrawerRecord; error: RefusalSource | null }>();
+  readonly failedElsewhere = new Subject<{ record: DrawerRecord; error: RefusalSource }>();
 
   /**
    * The last record a `save()` persisted, for hosts that keep their OWN copies of records.
@@ -140,9 +165,8 @@ export class RecordDrawerState {
     return dr ? JSON.stringify(this.draftOf(dr.kind)) : '';
   }
 
-  /** The draft as it was when the record was opened, and as it was when the save that last succeeded was sent. */
+  /** The draft as it was when the record was opened, or as the save that last succeeded left it. */
   private openedWith = '';
-  private sentWith = '';
 
   /** True when the open record's edit differs from what it was opened with (or last saved): leaving now would lose it (Q-701). */
   isDirty(): boolean {
@@ -267,9 +291,10 @@ export class RecordDrawerState {
 
   /**
    * The open record was saved in an earlier opening and the answer is here: fill the form from it, and put back what was typed since
-   * this opening, field by field and property by property.
+   * this opening, field by field, property by property and link by link. A list the save's record says nothing about stays as `open` has it.
    */
-  private refill(saved: DrawerRecord): void {
+  private refill(open: DrawerRecord, answered: DrawerRecord): void {
+    const saved = { ...answered, record: { ...answered.record, ...linksOf(open.record), ...linksOf(answered.record) } } as DrawerRecord;
     const opened = JSON.parse(this.openedWith) as Record<string, unknown> & { properties: Props };
     const { properties: now, ...fields } = this.draftOf(saved.kind) as Record<string, unknown> & { properties: Props };
     const typed = Object.fromEntries(Object.entries(fields).filter(([key, value]) => !same(value, opened[key])));
@@ -279,6 +304,7 @@ export class RecordDrawerState {
     const form = this.draftOf(saved.kind);
     const kept = Object.entries(form.properties).filter(([key]) => !removed.has(key));
     Object.assign(form, typed, { properties: Object.fromEntries([...kept, ...typedProperties]) });
+    this.showLinks(saved, linksIn(fields), linksIn(opened));
   }
 
   close(): void {
@@ -293,48 +319,17 @@ export class RecordDrawerState {
     this.drawerWarningsTruncated.set(false);
   }
 
-  /** A link was added to a record whose links were never read: an absent list says "not read", never "linked to nothing". */
-  private addsToUnreadLinks(dr: DrawerRecord): boolean {
-    if (dr.kind === 'fact') return dr.record.linkEntities === undefined && idsOf(this.drawerEditMemory.linkEntities).length > 0;
-    if (dr.kind !== 'chrono') return false;
-    return (dr.record.linkEntities === undefined && idsOf(this.drawerEditChrono.linkEntities).length > 0)
-      || (dr.record.linkFacts === undefined && this.drawerEditChrono.linkFacts.length > 0);
-  }
-
-  /** Read the open record's links, put them before the added ones, then save: sent alone, the added ones would replace them (Q-1065). */
-  private readLinksThenSave(dr: DrawerRecord & { kind: 'fact' | 'chrono' }): void {
-    this.brainApi.withLinks<{ _id: string } & LinkLists>(this.openedIn, dr.kind, [{ _id: dr.record._id }]).subscribe({
-      next: ([read]) => {
-        // The draft this save was to send is gone, so nothing was saved.
-        if (this.drawerRecord() !== dr) { this.failedElsewhere.next({ record: dr, error: null }); return; }
-        const linkEntities = read?.linkEntities ?? [], linkFacts = read?.linkFacts ?? [];
-        const joined = (added: string[], had: string[]): string[] => [...new Set([...had, ...added])];
-        if (dr.kind === 'fact') {
-          this.drawerEditMemory.linkEntities = joined(idsOf(this.drawerEditMemory.linkEntities), linkEntities).join(', ');
-          this.drawerRecord.set({ kind: 'fact', record: { ...dr.record, linkEntities } });
-        } else {
-          this.drawerEditChrono.linkEntities = joined(idsOf(this.drawerEditChrono.linkEntities), linkEntities).join(', ');
-          this.drawerEditChrono.linkFacts = joined(this.drawerEditChrono.linkFacts, linkFacts);
-          this.drawerRecord.set({ kind: 'chrono', record: { ...dr.record, linkEntities, linkFacts } });
-          this.picker.resolveMemoryTitles(linkFacts);
-        }
-        this.picker.resolveEntityNames(linkEntities);
-        this.save();
-      },
-      error: err => {
-        if (this.drawerRecord() !== dr) { this.failedElsewhere.next({ record: dr, error: err }); return; }
-        this.drawerSaving.set(false);
-        this.drawerFailure.set(err);
-      },
-    });
-  }
-
-  /** The link lists of the open record a save has to send (`editedFields`), noted as unanswered while they are on their way. */
-  private linksToSend(dr: DrawerRecord, now: LinkLists, opened: LinkLists): LinkLists {
-    const { unanswered } = this.historyOf(this.keyOf(dr));
-    const sent = editedFields(now, opened, unanswered);
-    for (const field of Object.keys(sent) as (keyof LinkLists)[]) unanswered.add(field);
-    return sent;
+  /**
+   * One save of a record that has links: the edited lists are sent as the reader's changes to the stored ones (`linksToSave`), and the
+   * answer, which names no links, comes back with the lists as this save left them.
+   */
+  private savedWithLinks<T extends object>(dr: DrawerRecord & { kind: 'fact' | 'chrono' }, send: (links: LinkLists) => Observable<T>): Observable<T & LinkLists> {
+    const names = LINK_LISTS[dr.kind], { unanswered } = this.historyOf(this.keyOf(dr)), opened = linksOf(dr.record);
+    const edited = editedFields<LinkLists>(linksIn(this.draftOf(dr.kind)), opened, unanswered);
+    noteUnanswered<LinkLists>(unanswered, edited, opened);
+    const read = (): Observable<LinkLists | undefined> =>
+      this.brainApi.withLinks<{ _id: string } & LinkLists>(this.openedIn, dr.kind, [{ _id: dr.record._id }]).pipe(map(([links]) => links));
+    return linksToSave(names, edited, opened, unanswered, read).pipe(switchMap(({ sent, held }) => send(sent).pipe(map(answer => ({ ...answer, ...held })))));
   }
 
   save(): void {
@@ -342,13 +337,9 @@ export class RecordDrawerState {
     if (!dr) return;
     this.drawerSaving.set(true);
     this.drawerFailure.set(null);
-    if ((dr.kind === 'fact' || dr.kind === 'chrono') && this.addsToUnreadLinks(dr)) { this.readLinksThenSave(dr); return; }
-    // What this save sends: once it is stored, the draft is clean against it, and an edit typed while it was in flight is not.
-    this.sentWith = this.draftJson();
     const id = dr.record._id;
     const spaceId = this.openedIn;
     if (dr.kind === 'fact') {
-      const links = this.linksToSend(dr, { linkEntities: idsOf(this.drawerEditMemory.linkEntities) }, { linkEntities: dr.record.linkEntities });
       const props = this.store.stripEmptyOptionalProps(this.drawerEditMemory.properties, this.store.memorySchema(this.drawerEditMemory.type));
       const body: Parameters<BrainApi['updateFact']>[2] = {
         fact: this.drawerEditMemory.fact.trim(),
@@ -356,14 +347,12 @@ export class RecordDrawerState {
         // box has to reach the API as an explicit empty value or the type could be set and never unset.
         type: this.drawerEditMemory.type.trim(),
         tags: this.drawerEditMemory.tags,
-        ...links,
         description: this.drawerEditMemory.description.trim(),
         ...(Object.keys(props).length ? { properties: props } : {}),
       };
-      this.persist(saveWithRetype(this.retype, b => this.brainApi.updateFact(spaceId, id, b), body, body.type !== (dr.record.type ?? ''),
-        this.propertyEdit(dr)), dr, (answer, gone) => {
-        const updated = { ...answer, linkEntities: (links.linkEntities ?? dr.record.linkEntities)?.filter(e => !gone.has(e)) };
-        this.store.facts.update(list => list.map(m => m._id === id ? updated : m));
+      const typeChanged = body.type !== (dr.record.type ?? ''), edit = this.propertyEdit(dr);
+      this.persist(this.savedWithLinks(dr, links => saveWithRetype(this.retype, b => this.brainApi.updateFact(spaceId, id, b), { ...body, ...links }, typeChanged, edit)), dr, updated => {
+        this.store.facts.update(replacedBy(updated));
         return { kind: 'fact', record: updated };
       });
     } else if (dr.kind === 'entity') {
@@ -377,7 +366,7 @@ export class RecordDrawerState {
       };
       this.persist(saveWithRetype(this.retype, b => this.brainApi.updateEntity(spaceId, id, b), body, body.type !== (dr.record.type ?? ''),
         this.propertyEdit(dr)), dr, updated => {
-        this.store.entities.update(list => list.map(e => e._id === id ? updated : e));
+        this.store.entities.update(replacedBy(updated));
         return { kind: 'entity', record: updated };
       });
     } else if (dr.kind === 'edge') {
@@ -393,13 +382,11 @@ export class RecordDrawerState {
       this.persist(saveWithRetype(this.retype, b => this.brainApi.updateEdge(spaceId, id, b), body, body.label !== dr.record.label,
         this.propertyEdit(dr)), dr, answer => {
         // The names of the two ends are looked up for a list, not stored: the answer has none, and a save cannot move an end.
-        const updated = { ...answer, fromName: answer.fromName ?? dr.record.fromName, toName: answer.toName ?? dr.record.toName };
-        this.store.edges.update(list => list.map(e => e._id === id ? updated : e));
+        const updated: Edge = { ...answer, fromName: answer.fromName ?? dr.record.fromName, toName: answer.toName ?? dr.record.toName };
+        this.store.edges.update(replacedBy(updated));
         return { kind: 'edge', record: updated };
       });
     } else if (dr.kind === 'chrono') {
-      const links = this.linksToSend(dr, { linkEntities: idsOf(this.drawerEditChrono.linkEntities), linkFacts: [...this.drawerEditChrono.linkFacts] },
-        { linkEntities: dr.record.linkEntities, linkFacts: dr.record.linkFacts });
       const resolvedKind = this.drawerEditChrono.kind as ChronoType;
       const chronoProps = this.store.stripEmptyOptionalProps(this.drawerEditChrono.properties, this.store.chronoSchema(resolvedKind));
       const body: Parameters<BrainApi['updateChrono']>[2] = {
@@ -410,16 +397,12 @@ export class RecordDrawerState {
         ...(this.drawerEditChrono.endsAt ? { endsAt: new Date(this.drawerEditChrono.endsAt).toISOString() } : {}),
         description: this.drawerEditChrono.description.trim(),
         tags: this.drawerEditChrono.tags,
-        ...links,
         ...(this.drawerEditChrono.confidence != null ? { confidence: this.drawerEditChrono.confidence } : {}),
         ...(Object.keys(chronoProps).length ? { properties: chronoProps } : {}),
       };
-      this.persist(saveWithRetype(this.retype, b => this.brainApi.updateChrono(spaceId, id, b), body, body.type !== dr.record.type,
-        this.propertyEdit(dr)), dr, (answer, gone) => {
-        const updated = {
-          ...answer, linkEntities: (links.linkEntities ?? dr.record.linkEntities)?.filter(e => !gone.has(e)), linkFacts: links.linkFacts ?? dr.record.linkFacts,
-        };
-        this.store.chrono.update(list => list.map(c => c._id === id ? updated : c));
+      const typeChanged = body.type !== dr.record.type, edit = this.propertyEdit(dr);
+      this.persist(this.savedWithLinks(dr, links => saveWithRetype(this.retype, b => this.brainApi.updateChrono(spaceId, id, b), { ...body, ...links }, typeChanged, edit)), dr, updated => {
+        this.store.chrono.update(replacedBy(updated));
         return { kind: 'chrono', record: updated };
       });
     }
@@ -434,8 +417,10 @@ export class RecordDrawerState {
    * One save's outcome, the same for all four kinds: a saved record is split from its `warnings` (which the notice keeps), a
    * refusal is held as it was answered, and a type change the person declined puts the type control back.
    */
-  private persist<T extends Fact | Entity | Edge | ChronoEntry>(save: Observable<T>, was: DrawerRecord, onSaved: (record: T, gone: ReadonlySet<unknown>) => DrawerRecord): void {
+  private persist<T extends Fact | Entity | Edge | ChronoEntry>(save: Observable<T>, was: DrawerRecord, onSaved: (record: T) => DrawerRecord): void {
     const key = this.keyOf(was), history = this.historyOf(key), turn = ++history.sent;
+    // What this save sends: once it is stored, the draft is clean against it, and an edit typed while it was in flight is not.
+    const sentDraft = this.draftJson();
     const isOpen = (): boolean => { const dr = this.drawerRecord(); return dr !== null && this.keyOf(dr) === key; };
     save.subscribe({
       next: answer => {
@@ -444,49 +429,54 @@ export class RecordDrawerState {
         history.answered = turn;
         if (turn === history.sent) history.unanswered.clear();
         const { record, warnings, truncated } = splitWriteWarnings(answer);
-        const gone = takenBack(warnings);
-        const saved = onSaved(record, gone);
+        // Links the server did not keep leave the record and, through `showLinks`, the form: the next save would name a deleted entity.
+        const gone = takenBack(warnings), { linkEntities } = linksOf(record);
+        const saved = onSaved(linkEntities && gone.size ? { ...record, linkEntities: linkEntities.filter(id => !gone.has(id)) } : record);
         this.lastSaved.set(saved);
         // The drawer was closed or moved on while this was under way: put here, the answer would take the open record's place and
         // the next save would write that one's fields onto this one.
-        if (!isOpen()) return;
-        if (this.drawerRecord() === was) {
+        const open = this.drawerRecord();
+        if (!open || !isOpen()) return;
+        if (open === was) {
           this.drawerRecord.set(saved);
           // Its keys are stored now: a later type change must not take them for seeds.
           this.stored = new Set(Object.keys(record.properties ?? {}));
-          this.openedWith = this.sentWith;
-        } else {
-          this.refill(saved);
+          const sent = JSON.parse(sentDraft) as object;
+          this.showLinks(saved, linksIn(this.draftOf(saved.kind)), linksIn(sent));
+          this.openedWith = JSON.stringify(withFormLinks(sent, linksOf(saved.record)));
+        } else if (!isNewer(open.record, saved.record)) {
+          this.refill(open, saved);
         }
         if (turn === history.sent) this.drawerSaving.set(false);
         this.drawerWarnings.set(warnings);
         this.drawerWarningsTruncated.set(truncated);
-        this.dropFromForm(saved.kind, gone);
       },
       error: err => {
         const cancelled = isRetypeCancelled(err);
         if (!isOpen() || turn !== history.sent) { if (!cancelled) this.failedElsewhere.next({ record: was, error: err }); return; }
         this.drawerSaving.set(false);
         if (!cancelled) { this.drawerFailure.set(err); return; }
-        if (this.drawerRecord() === was) this.restoreType(was);
+        // The record as it is now: an earlier save's answer may have changed its type while the person was asked.
+        this.restoreType(this.drawerRecord() ?? was);
       },
     });
   }
 
-  /** Take links the server did not keep off the form too, or the next save would name a deleted entity; that is no edit of the reader's. */
-  private dropFromForm(kind: DrawerKind, gone: ReadonlySet<unknown>): void {
-    if (gone.size === 0 || (kind !== 'fact' && kind !== 'chrono')) return;
-    const wasClean = !this.isDirty();
-    const form = kind === 'fact' ? this.drawerEditMemory : this.drawerEditChrono;
-    form.linkEntities = idsOf(form.linkEntities).filter(id => !gone.has(id)).join(', ');
-    if (wasClean) this.openedWith = this.draftJson();
+  /** Put the links of a stored record into the form, with the changes the reader made to them in the form (`now`) since `before`. */
+  private showLinks(saved: DrawerRecord, now: LinkLists, before: LinkLists): void {
+    const held = linksOf(saved.record), shown: LinkLists = {};
+    for (const name of LINK_LISTS[saved.kind]) if (held[name]) shown[name] = mergedLinks(now[name] ?? [], before[name], held[name]);
+    if (saved.kind === 'fact') this.drawerEditMemory = withFormLinks(this.drawerEditMemory, shown);
+    else if (saved.kind === 'chrono') this.drawerEditChrono = withFormLinks(this.drawerEditChrono, shown);
+    if (shown.linkEntities?.length) this.picker.resolveEntityNames(shown.linkEntities);
+    if (shown.linkFacts?.length) this.picker.resolveMemoryTitles(shown.linkFacts);
   }
 
   /** Declining the removal puts the type control back to the record's own and re-seeds the properties for it: nothing was sent, nothing is lost. */
-  private restoreType(was: DrawerRecord): void {
-    if (was.kind === 'fact') this.onMemoryTypeChange(was.record.type ?? '');
-    else if (was.kind === 'entity') this.onEntityTypeChange(was.record.type ?? '');
-    else if (was.kind === 'edge') this.onEdgeLabelChange(was.record.label);
-    else this.onChronoKindChange(was.record.type);
+  private restoreType(open: DrawerRecord): void {
+    if (open.kind === 'fact') this.onMemoryTypeChange(open.record.type ?? '');
+    else if (open.kind === 'entity') this.onEntityTypeChange(open.record.type ?? '');
+    else if (open.kind === 'edge') this.onEdgeLabelChange(open.record.label);
+    else this.onChronoKindChange(open.record.type);
   }
 }

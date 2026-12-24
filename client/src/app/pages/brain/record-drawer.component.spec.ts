@@ -20,7 +20,7 @@ import { EntityRefPicker } from './entity-ref-picker.service';
 import { RecordDrawerState } from './record-drawer-state.service';
 import { RecordDrawerComponent } from './record-drawer.component';
 import { isOnPush } from '../../testing/onpush';
-import { aMemory, anEntity } from '../../testing/records';
+import { aChrono, aMemory, anEntity } from '../../testing/records';
 
 /** getEntitiesByIds is the only API the open() → resolveEntityNames path can touch here. */
 function makeApi() {
@@ -97,6 +97,26 @@ describe('RecordDrawerComponent', () => {
     expect(descField, 'description should be a <textarea>').toBeTruthy();
     expect(descField!.tagName).toBe('TEXTAREA');
     expect(descField!.value).toBe(multiline);
+  });
+
+  // The stored record had both links and the drawer went on showing one: the chip field is OnPush and got the same form object (Q-1065).
+  it('shows a link that somebody else added, once a save has read it', () => {
+    const fixture = create();
+    const state = TestBed.inject(RecordDrawerState);
+    Object.assign(TestBed.inject(BrainApi), {
+      withLinks: (_s: string, _k: string, rows: object[]) => of(rows.map(r => ({ ...r, linkEntities: ['e1', 'theirs'], linkFacts: ['f1'] }))),
+      updateChrono: (_s: string, id: string, { linkEntities: _e, linkFacts: _f, ...body }: any) => of({ ...aChrono({ _id: id }), ...body, linkEntities: undefined, linkFacts: undefined }),
+      getRecordsByIds: () => of([]),
+    });
+    const chips = () => [...(fixture.nativeElement as HTMLElement).querySelectorAll('app-entity-ref-field .chip')].map(c => c.getAttribute('title'));
+    state.open('chrono', aChrono({ _id: 'c1', linkEntities: ['e1'], linkFacts: ['f1'] }));
+    fixture.detectChanges();
+    expect(chips()).toEqual(['e1']);
+
+    state.drawerEditChrono.linkFacts = [];
+    state.save();
+    fixture.detectChanges();
+    expect(chips()).toEqual(['e1', 'theirs']);
   });
 
   describe('the Type definition row (b268, C3, design r4 §7.7)', () => {
