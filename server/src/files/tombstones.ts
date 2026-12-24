@@ -776,8 +776,8 @@ const pageOfMoves = createMoveMarkerPager();
  */
 async function clearFinishedMoveMarkers(spaceId: string, before: string): Promise<void> {
   const { markers } = await pageOfMoves(spaceId, before, FILE_TOMBSTONE_SETTLE_BATCH);
-  // A finished or abandoned move: forgotten through the one place that also takes back the links a batch converged onto the
-  // destination of a move that was abandoned (an owed move is refused there, and kept).
+  // A finished or abandoned move: forgotten through the one place that also settles the links of a move that was abandoned (an owed move is
+  // refused there, and kept).
   await eachUnitOfSpace(spaceId, 'file tombstone move markers', markers, m => abandonMove(spaceId, m.from, m.to), m => `${m.from} → ${m.to}`);
 }
 

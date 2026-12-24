@@ -59,8 +59,8 @@
  * ## An abandoned move
  *
  * A marker whose bytes at the destination are NOT the ones that moved (an unrelated file replaced them) is not owed and is never
- * finished: nothing is overwritten. The links the move had already converged onto the destination are removed when the marker is
- * cleared (`removeConvergedLinks`).
+ * finished: nothing is overwritten. When the marker is cleared, a file whose record had moved keeps its links, and those that the move
+ * had put at the destination for a file that did not move are removed (`settleAbandonedLinks`).
  */
 import { moveFile, finishHalfLinkedMove, listFilesRecursive } from './files.js';
 import { holdJobsForMove, releaseMoveHold, extendMoveHold, markSpaceMayHaveWork, rekeyJobsForMove } from './media/job-queue.js';
