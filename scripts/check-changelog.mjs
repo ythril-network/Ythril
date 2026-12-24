@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * A change to shipped code needs a CHANGELOG entry under `[Unreleased]`.
+ * A change to shipped code needs a changelog line in `changelog/UNRELEASED.md`.
  *
  * ## Why this exists
  *
@@ -11,7 +11,7 @@
  * ## What counts
  *
  * A diff that touches `server/src/`, `client/src/`, `sidecars/` or `scripts/` — the code that ships, and the programs
- * an operator runs — must also add at least one line inside the `[Unreleased]` section of `CHANGELOG.md`. `sidecars/`
+ * an operator runs — must also add at least one line to `changelog/UNRELEASED.md`. `sidecars/`
  * and `scripts/` were exempt or unlisted until Q-611/Q-612: a change to how much memory a rendered page may take, or to
  * which mode a script writes a secret with, went through with no line and nothing noticed.
  *
@@ -20,18 +20,26 @@
  * escape hatch: if a source change genuinely has no user-facing effect, saying so in one CHANGELOG line is cheap and
  * leaves a record, whereas a marker in a PR title leaves nothing and is used the moment it is inconvenient.
  *
- * ## Why "inside `[Unreleased]`" rather than "the file changed"
+ * ## Why "a line there" rather than "a changelog file changed"
  *
  * Touching `CHANGELOG.md` is easy to satisfy accidentally — a released section gets a typo fix and the check passes
- * while the actual change goes unrecorded. The added line has to land in the section that describes what is not
- * shipped yet.
+ * while the actual change goes unrecorded. The added line has to describe what is not shipped yet: a line of the unreleased
+ * file, or, on a patch release, a line of the version section the same change adds to `CHANGELOG.md`.
+ *
+ * ## A line under `[Unreleased]` in `CHANGELOG.md` is refused, whatever else the branch holds
+ *
+ * That was its place before the unreleased lines had a file of their own. A release is cut from that file, so a line left in
+ * the old place would be in no release, and `CHANGELOG.md` would grow against its limit on every branch again.
  *
  * Usage: node scripts/check-changelog.mjs <base-ref>
  *   e.g. node scripts/check-changelog.mjs origin/main
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { linesUnderUnshippedSections } from './_changelog-sections.mjs';
+import {
+  CHANGELOG_FILE, UNRELEASED_FILE, UNRELEASED_POINTER, isContentLine, misplacedLines, unreleasedBounds, unreleasedLines,
+} from './_changelog-files.mjs';
 import { runningUnderCi } from '../testing/_shared/running-under-ci.mjs';
 
 const base = process.argv[2] ?? 'origin/main';
@@ -84,15 +92,8 @@ try {
   process.exit(0);
 }
 
-const shipped = changed.filter(f => SHIPPED.some(re => re.test(f)) && !EXEMPT.some(re => re.test(f)));
-
-if (shipped.length === 0) {
-  console.log(`check-changelog: no shipped-code changes in ${changed.length} changed file(s) — nothing to require.`);
-  process.exit(0);
-}
-
-/** Line numbers added to CHANGELOG.md in this diff. */
-function addedChangelogLines() {
+/** Line numbers added to `file` in this diff. */
+function addedLines(file) {
   // `${base}` and NOT `${base}...HEAD`, to match how the changed-FILE list is built above.
   //
   // The two were inconsistent for exactly one commit: the file list was widened to include the working tree, and this
@@ -100,11 +101,11 @@ function addedChangelogLines() {
   // answering it was not — and the gate failed on correct code, on its own first real use. Half-widening a comparison
   // is worse than not widening it, because the halves disagree in the direction that reports a defect.
   //
-  // Line numbers here are compared against the CURRENT file (`unreleasedRange` reads it from disk), so a working-tree
+  // Line numbers here are compared against the CURRENT file (read from disk below), so a working-tree
   // diff is the consistent choice rather than a convenience.
   let patch;
   try {
-    patch = git('diff', '-U0', base, '--', 'CHANGELOG.md');
+    patch = git('diff', '-U0', base, '--', file);
   } catch {
     return [];
   }
@@ -118,31 +119,45 @@ function addedChangelogLines() {
   return lines;
 }
 
-/** The line range of the `[Unreleased]` section in the CURRENT file. */
-function unreleasedRange() {
-  const src = readFileSync('CHANGELOG.md', 'utf8').split(/\r?\n/);
-  const start = src.findIndex(l => /^##\s*\[Unreleased\]/i.test(l));
-  if (start < 0) return null;
-  let end = src.length;
-  for (let i = start + 1; i < src.length; i++) {
-    if (/^##\s*\[/.test(src[i])) { end = i; break; }
-  }
-  return { start: start + 1, end };   // 1-based, end exclusive
-}
+const changelog = readFileSync(CHANGELOG_FILE, 'utf8');
+const addedToChangelog = addedLines(CHANGELOG_FILE);
 
-const range = unreleasedRange();
-if (!range) {
-  console.error('check-changelog: CHANGELOG.md has no "## [Unreleased]" section — add one.');
+// Asked of every branch, one that ships nothing included: a line in the old place is in no release, whoever wrote it.
+const misplaced = misplacedLines(changelog).map(l => l.n).filter(n => addedToChangelog.includes(n));
+if (misplaced.length > 0) {
+  const one = misplaced.length === 1;
+  console.error(`check-changelog: line${one ? '' : 's'} ${misplaced.join(', ')} of ${CHANGELOG_FILE} stand${one ? 's' : ''} under [Unreleased], `
+    + `and a line that is not released belongs in ${UNRELEASED_FILE}, under the heading of its kind.`);
   process.exit(1);
 }
 
-// Under [Unreleased], or under a version section this change adds — a patch PR into a release branch writes its
-// entry under its own new `## [X.Y.Z]` (Q-56). A section that already existed is released and never counts.
-const added = linesUnderUnshippedSections(readFileSync('CHANGELOG.md', 'utf8').split(/\r?\n/), addedChangelogLines());
+const shipped = changed.filter(f => SHIPPED.some(re => re.test(f)) && !EXEMPT.some(re => re.test(f)));
+
+if (shipped.length === 0) {
+  console.log(`check-changelog: no shipped-code changes in ${changed.length} changed file(s) — nothing to require.`);
+  process.exit(0);
+}
+
+const unreleased = existsSync(UNRELEASED_FILE) ? readFileSync(UNRELEASED_FILE, 'utf8') : '';
+if (!unreleasedBounds(unreleased.split(/\r?\n/))) {
+  console.error(`check-changelog: ${UNRELEASED_FILE} has no "## [Unreleased]" section — add one.`);
+  process.exit(1);
+}
+
+// In the unreleased file, or under a version section this change adds — a patch PR into a release branch writes its
+// entry under its own new `## [X.Y.Z]` (Q-56). A section that already existed is released and never counts. The one line
+// under [Unreleased] in CHANGELOG.md that is not refused above is the sentence that points to the file: no entry either.
+const addedToUnreleased = new Set(addedLines(UNRELEASED_FILE));
+const changelogLines = changelog.split(/\r?\n/);
+const added = [
+  ...unreleasedLines(unreleased).filter(l => addedToUnreleased.has(l.n)),
+  ...linesUnderUnshippedSections(changelogLines, addedToChangelog)
+    .filter(n => isContentLine(changelogLines[n - 1]) && changelogLines[n - 1].trim() !== UNRELEASED_POINTER),
+];
 
 if (added.length === 0) {
   console.error('check-changelog: FAILED\n');
-  console.error(`These files change what ships, and CHANGELOG.md gained no line under [Unreleased]:\n`);
+  console.error(`These files change what ships, and ${UNRELEASED_FILE} gained no line:\n`);
   for (const f of shipped.slice(0, 20)) console.error(`  ${f}`);
   if (shipped.length > 20) console.error(`  … and ${shipped.length - 20} more`);
   console.error('\nAdd an entry describing the change from a user\'s point of view. If it genuinely has no');
@@ -152,4 +167,4 @@ if (added.length === 0) {
 }
 
 console.log(`check-changelog: OK — ${shipped.length} shipped file(s) changed, `
-  + `${added.length} line(s) added under [Unreleased].`);
+  + `${added.length} line(s) added to ${UNRELEASED_FILE} or a new version section.`);

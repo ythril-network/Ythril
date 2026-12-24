@@ -11,8 +11,8 @@
  * straight to `publish.yml`, so the sequence "cut the tag → build → push to two registries" had no documentation
  * precondition at all. Every one of these failures could have shipped:
  *
- *  - a version tagged with `[Unreleased]` still holding the entries, so the released CHANGELOG section is empty
- *    and every change in the release is filed under a heading that does not exist yet;
+ *  - a version tagged with `changelog/UNRELEASED.md` still holding the entries, so the released CHANGELOG section is empty
+ *    and every change in the release is filed as not released;
  *  - a version tagged where the four manifests disagree, so the image reports one number and the notes another;
  *  - a tag that names another number than the manifests (`v6.5.1` cut on a tree that says 6.5.0), so the image, the Release and
  *    the schema package's npm version all go out under the wrong number, and none of them can be taken back (Q-683);
@@ -27,7 +27,7 @@
  *
  *  1. **docs/ MUST match code** — every documentation-coverage gate, plus markdownlint.
  *  2. **CHANGELOG must be carrying** — this version has a dated section, that section has real content, and
- *     `[Unreleased]` has been emptied into it.
+ *     `changelog/UNRELEASED.md` has been emptied into it (`cut-changelog.mjs`).
  *  3. **NOTICE MUST contain all attribution** — every direct dependency of the redistributed trees.
  *
  * Run: `npm run release:gate`
@@ -40,6 +40,7 @@ import { dirname, join } from 'node:path';
 import { changelogSection, sectionContentLines, headingFor } from './changelog-section.mjs';
 import { changelogMechanisms, describeMechanisms } from './_changelog-mechanisms.mjs';
 import { codeSurfaces } from './_changelog-surfaces.mjs';
+import { CHANGELOG_FILE, UNRELEASED_FILE, unreleasedBounds, waitingLines } from './_changelog-files.mjs';
 import { tagMatchesVersion, releaseTagOf } from './_shared/release-tags.mjs';
 import { releaseDateProblem } from './_shared/release-date.mjs';
 
@@ -142,8 +143,9 @@ function checkVersion() {
  */
 function checkChangelog(version) {
   if (!version) return;
-  const eolSplit = read('CHANGELOG.md').split(/\r?\n/);
+  const eolSplit = read(CHANGELOG_FILE).split(/\r?\n/);
   const text = eolSplit.join('\n');
+  const waiting = existsSync(join(ROOT, UNRELEASED_FILE)) ? read(UNRELEASED_FILE).split(/\r?\n/).join('\n') : '';
 
   // (a) a dated section for THIS version.
   //
@@ -154,8 +156,8 @@ function checkChangelog(version) {
   const m = headingFor(version).exec(text);
   if (!m) {
     fail('changelog', `no dated section for ${version}. Expected a line like "## [${version}] — YYYY-MM-DD". `
-      + 'The version was bumped without closing [Unreleased] into it, so every change in this release is filed '
-      + 'under a heading that does not exist.');
+      + `The version was bumped without taking the lines of ${UNRELEASED_FILE} into it, so every change in this release is `
+      + `filed as not released. Run: node scripts/cut-changelog.mjs ${version} YYYY-MM-DD`);
     return;
   }
 
@@ -180,31 +182,32 @@ function checkChangelog(version) {
   }
 
   // (b2) the text it publishes names no internal mechanism (Q-975). The release notes are cut from this section, so what the
-  //      rule refuses must not get as far as the tag. It holds `[Unreleased]` and every release after 6.5.7, so a mid-cycle run
-  //      checks the entries before the cut, and a released section up to 6.5.7 stays as published.
-  const mechanisms = changelogMechanisms(text, codeSurfaces());
-  if (mechanisms.length > 0) fail('changelog', describeMechanisms(mechanisms));
+  //      rule refuses must not get as far as the tag. It holds the unreleased lines and every release after 6.5.7, so a mid-cycle
+  //      run checks the entries before the cut, and a released section up to 6.5.7 stays as published.
+  const surfaces = codeSurfaces();
+  for (const [file, body] of [[CHANGELOG_FILE, text], [UNRELEASED_FILE, waiting]]) {
+    const mechanisms = changelogMechanisms(body, surfaces);
+    if (mechanisms.length > 0) fail('changelog', describeMechanisms(mechanisms, file));
+  }
 
-  // (c) [Unreleased] has been emptied into it — but ONLY at release time.
+  // (c) the unreleased lines have been taken into it — but ONLY at release time.
   //
-  // Between releases `[Unreleased]` is supposed to be full; that is what it is for. The first version of this
+  // Between releases `changelog/UNRELEASED.md` is supposed to be full; that is what it is for. The first version of this
   // check demanded it be empty unconditionally and failed on a perfectly healthy mid-cycle tree, which would have
   // taught everyone to ignore the gate. So the question is not "is it empty" but "are we cutting a release right
   // now", and that has an answer in git rather than in a flag somebody remembers to pass.
-  const unrel = /^## \[Unreleased\]/m.exec(text);
-  if (!unrel) {
-    fail('changelog', 'the [Unreleased] heading is gone. It must exist so the next change has somewhere to go.');
+  for (const [file, body] of [[CHANGELOG_FILE, text], [UNRELEASED_FILE, waiting]]) {
+    if (unreleasedBounds(body.split('\n'))) continue;
+    fail('changelog', `the [Unreleased] heading of ${file} is gone. It must exist so the next change has somewhere to go.`);
     return;
   }
   if (!RELEASING) return;
 
-  const after = text.slice(unrel.index + unrel[0].length);
-  const nextSec = after.search(/^## \[/m);
-  const region = nextSec < 0 ? after : after.slice(0, nextSec);
-  const leftovers = region.split('\n').filter(l => l.trim() && !/^#{1,3} /.test(l.trim()));
+  const leftovers = waitingLines(text, waiting);
   if (leftovers.length > 0) {
+    const [first] = leftovers;
     fail('changelog', `[Unreleased] still holds ${leftovers.length} line(s) at release time. Those changes are `
-      + `IN ${version} but documented as unreleased.\n      first: ${leftovers[0].trim().slice(0, 90)}`);
+      + `IN ${version} but documented as unreleased.\n      first: ${first.file}:${first.n}  ${first.text.trim().slice(0, 90)}`);
   }
 }
 
@@ -213,7 +216,7 @@ function checkChangelog(version) {
  *
  * `true` when HEAD is exactly a tag (which is the state `publish.yml` runs in, since a tag push is what triggers
  * it) or when `--releasing` is passed by hand for a pre-tag check. Everything else is mid-cycle, where a populated
- * `[Unreleased]` is correct and demanding otherwise would just train people to ignore this.
+ * `changelog/UNRELEASED.md` is correct and demanding otherwise would just train people to ignore this.
  *
  * It answers a different question from `releaseTagOf` (which `v*` tag a run is on): this asks whether HEAD is on ANY tag, so it
  * names no `--match` and shares nothing with it.

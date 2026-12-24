@@ -1,7 +1,8 @@
 /**
  * Which added CHANGELOG lines describe something not yet shipped (`Q-56`).
  *
- * A line counts when it sits under `## [Unreleased]`, or under a version section whose HEADER this same change added —
+ * A line counts when it sits under `## [Unreleased]` (`check-changelog.mjs` refuses one there in `CHANGELOG.md` before it
+ * counts), or under a version section whose HEADER this same change added —
  * the patch case: a PR into `release/X.Y.x` writes its entry under the `## [X.Y.Z]` section it introduces. A line
  * added under a section that already existed does not count: that is an edit of a released section, the typo fix the
  * changelog check exists to refuse as a substitute for an entry. Header lines themselves are never entries.

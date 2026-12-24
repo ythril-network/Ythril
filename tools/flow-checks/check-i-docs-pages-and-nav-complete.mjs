@@ -10,7 +10,7 @@
  *     the README or another docs page links it. A page nothing links is an orphan.
  *   - A navigation entry without a file: a markdown link in the README or an index (`docs/x.md` with a sibling directory) to a `.md` file that git
  *     does not track.
- *   - A changelog feature without a page: in the newest section of `CHANGELOG.md` (the one under `## [Unreleased]`, else the first version), each
+ *   - A changelog feature without a page: in the newest section of the changelog (the lines of `changelog/UNRELEASED.md`, else the first version), each
  *     `### Added` bullet's routes (`METHOD /api/...`) and MCP tools (a backticked name the server's tool files define) must stand in the
  *     documentation: a route printed as `METHOD /api/path/:param` (or the shortened `POST …/tail`), a tool as a word of its own.
  *   - Exceptions live only in `check-i-docs-pages-and-nav-complete.allow.json` beside this file: `{ key, reason, reviewBy }`, where `key` is
@@ -26,6 +26,7 @@
 import { posix } from 'node:path';
 import { holds, violated, CannotAnswer, answer, isMain } from './_verdict.mjs';
 import { readTrackedSources } from '../../testing/standalone/_sources.mjs';
+import { readWholeChangelog } from '../../scripts/_changelog-files.mjs';
 import { pagesNamingRoutes, pagesNamingRoute, printsName, allowProblem, readAllowFile, exceptionTail } from './_docs-surface.mjs';
 
 const CHECK = 'check-i-docs-pages-and-nav-complete';
@@ -116,7 +117,7 @@ if (isMain(import.meta.url)) {
   await answer(() => decide({
     docs: readTrackedSources(['docs'], { ext: ['.md'], floor: 30 }),
     readme: readTrackedSources(['README.md'], { ext: ['.md'], floor: 1 }),
-    changelog: readTrackedSources(['CHANGELOG.md'], { ext: ['.md'], floor: 1 })[0].text,
+    changelog: readWholeChangelog(),
     toolNames: toolNamesOf(readTrackedSources(['server/src/mcp/tools'], { ext: ['.ts'], floor: 20, specs: false })),
     allow: readAllowFile(import.meta.url, CHECK),
     today: new Date().toISOString().slice(0, 10),

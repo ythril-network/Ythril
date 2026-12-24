@@ -36,7 +36,7 @@
  *
  * ## Which releases it holds
  *
- * `[Unreleased]` and every release after {@link EXEMPT_THROUGH}. The released sections up to it stay as published.
+ * `[Unreleased]` (`changelog/UNRELEASED.md`) and every release after {@link EXEMPT_THROUGH}. The released sections up to it stay as published.
  *
  * Pure: it reads no file. {@link file://./_changelog-surfaces.mjs} reads the code and hands the files here.
  */

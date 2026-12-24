@@ -32,7 +32,7 @@ const changelogText = readFileSync('CHANGELOG.md', 'utf8');
 const section = changelogSection(changelogText, version);
 if (!section) {
   console.error(`No dated CHANGELOG section for ${version}. Expected a line like "## [${version}] — YYYY-MM-DD".`);
-  console.error('The tag was pushed without closing [Unreleased] into a dated heading, so there are no notes to publish.');
+  console.error('The tag was pushed without taking the unreleased lines into a dated section (scripts/cut-changelog.mjs), so there are no notes to publish.');
   process.exit(1);
 }
 

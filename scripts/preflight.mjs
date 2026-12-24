@@ -310,7 +310,7 @@ stage('check-changelog', async () => {
   }
   // The base is an argument of the child, never part of a shell string: a ref name may hold `;` or `$(`.
   try { execFileSync('node', ['./scripts/check-changelog.mjs', changelogAgainst], { stdio: output.stdio(), env: testChildEnv() }); } catch {
-    failures.push({ name: 'check-changelog', why: 'a file that changes what ships, with no [Unreleased] line' });
+    failures.push({ name: 'check-changelog', why: 'a file that changes what ships with no line in changelog/UNRELEASED.md, or a line under [Unreleased] in CHANGELOG.md' });
   }
 });
 
