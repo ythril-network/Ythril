@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**A security patch: when a model server refuses a call and repeats the key it was sent, people who may only read a space no longer see that key, neither in the answer to a search nor in a stored error message.**
+
+| Changes on upgrade | Action |
+|---|---|
+| Every earlier release could show such a key in a search, which leaves no trace. It needs a provider that repeats keys; no real provider was tested | First replace the key, at the provider and in the settings, if yours repeats keys or you find one below: every copy is then worthless |
+| The first start repeats the failed embedding jobs of records, which replaces their messages (since 2.8.0); a restart drops those of ingest runs (since 5.2.0) | Look before you upgrade: the `lastError` of each job in `list_embed_jobs`, waiting ones included, and `ingest_status` |
+| A failed file keeps its message (since 1.3.0) until it is repeated | Find it with `filter` on `files`, field `mediaJobError`; after the upgrade `retry_embed_media` repeats a space's failed files |
+| Network members that fetched a file's details were sent its message too. From 5.5.0 on they do not store it; one that ran 4.0.0 to 5.4.3 may still hold it | Look through the files of such a member the same way. Repeating may not remove it there: the failed job was the other instance's |
+
+### Security
+
+- **Models:** a search, and a save that embeds before it writes, answer the refusal of the embedding server with `[key]` where it repeated a key.
+- **Models:** the stored messages show `[key]` too: those of records' embedding jobs, of files and of ingest runs. This holds for every model key of the settings or the environment.
+- **Models:** the stored message about an answer that is no valid JSON says so, and quotes the answer only when it is short, with `[key]` for a key.
+- **Models:** a password or a key inside a web address is hidden in these answers and in the message of an ingest run.
+
 ## [6.5.8] — 2026-12-24
 
 **A patch against data loss in every release from 5.0.0 to 6.5.7: saving a fact, a chrono entry or a file's details in the web client no longer detaches the links it had when it was opened.**

@@ -103,6 +103,16 @@ describe('the reply', () => {
     assert.ok(err, 'a refusal was returned as an answer');
     assert.equal(err.refused, true);
   });
+
+  it('an answer that is no JSON is refused without a piece of it: a piece of a key in it could not be recognised', async () => {
+    const broken = '{"error":{"message":"no","key": madeup-assist-0123456789}}';
+    assert.throws(() => JSON.parse(broken), /madeup/, 'fixture check: the parser quotes no piece of the key');
+    const answer = new Response(broken, { status: 200, headers: { 'content-type': 'application/json' } });
+    const err = await chatOnce(ENDPOINT, request, { post: transport(answer).post }, makeError).then(() => null, e => e);
+    assert.ok(err instanceof SyntaxError, `not refused as a broken answer: ${err}`);
+    assert.match(err.message, /is not valid JSON/);
+    assert.doesNotMatch(err.message, /madeup/);
+  });
 });
 
 describe('the OpenAI wire is unchanged', () => {
