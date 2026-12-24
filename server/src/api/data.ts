@@ -32,7 +32,7 @@ import { loadBackupConfig, BACKUP_CONFIG_PATH, BackupConfigSchema } from '../db/
 import { startBackupScheduler } from '../db/backup-scheduler.js';
 import { BackupNotWhole } from '../db/restore.js';
 import { backupsRoot, backupDirOf, isBackupId } from '../db/backup-location.js';
-import { planRestore, startRestore } from '../db/restore-act.js';
+import { planRestore, refuseRestoreBesideRename, RestoreBesideRename, startRestore } from '../db/restore-act.js';
 import { actSetReport, type ReportedActSetKind } from '../spaces/act-set-report.js';
 import { abandonActSet } from '../spaces/act-set-abandon.js';
 import { targetHoldsData, startMigrate } from '../db/migrate-act.js';
@@ -373,6 +373,8 @@ dataRouter.post('/restore', requireAdminMfa, async (req, res) => {
   }
 
   try {
+    // Asked before the backup is read, and by `startRestore` again in the turn that registers.
+    refuseRestoreBesideRename();
     const plan = await planRestore(backupId, backupDir, leaveOut);
     if (!plan.ok) {
       res.status(400).json({
@@ -391,6 +393,10 @@ dataRouter.post('/restore', requireAdminMfa, async (req, res) => {
   } catch (err) {
     if (err instanceof BackupNotWhole) {
       res.status(400).json({ error: `Backup '${backupId}' cannot be restored: ${err.message}.`, code: 'backup_not_whole' });
+      return;
+    }
+    if (err instanceof RestoreBesideRename) {
+      res.status(409).json({ error: err.message, code: 'restore_rename_stands' });
       return;
     }
     const closedAnswer = spaceActClosedAnswer(err);

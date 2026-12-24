@@ -279,7 +279,9 @@ The peers therefore send again what reached this instance after the backup. The 
 index that does not stand after the load, named in the server log: the space stays held rather than taking writes no unique
 index refuses. A backup that is no
 longer whole, or that holds records one of the space's unique indexes refuses, is not retried: the space shows
-`needsAbandon: true` and stays held until an operator [abandons the restore](#post-apiadmindatarestoreabandon).
+`needsAbandon: true` and stays held until an operator [abandons the restore](#post-apiadmindatarestoreabandon). The same holds for a
+space whose [rename](06-spaces-api.md#rename-a-space) stopped part way or ended after the restore was asked for: nothing of it is replaced, and the other spaces are
+restored. End the rename, then restore a space that has the id the backup knows.
 
 **What a restore does not restore:**
 
@@ -317,6 +319,7 @@ therefore keeps that edit instead of dropping it for the copy it already holds. 
 | `400` | `backup_not_whole` | The backup fails at its manifest (no readable manifest, a file it names is missing or holds no record where the manifest counts some, a secret that cannot open it); the sentence says what. A file-system error while reading is a server failure, not this code. A broken record is not found here: it fails the acts (see above) |
 | `404` | | Backup not found |
 | `409` | `space_being_restored`, `space_being_migrated` | A restore or a migrate already stands |
+| `409` | `restore_rename_stands` | A space is being renamed; the sentence names both ids. Nothing is registered. Send the restore again once the rename has ended ([rename a space](06-spaces-api.md#rename-a-space)) |
 | `503` | | The server is shutting down |
 
 > All data written after the backup was taken is lost on restore. This operation is not reversible.
