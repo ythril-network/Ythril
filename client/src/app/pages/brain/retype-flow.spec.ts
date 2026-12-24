@@ -255,8 +255,8 @@ describe.each(SURFACES)('retype from the $label editor', ({ kind, mode, a, b }) 
     expect(r.sent().at(-1)!.properties).toEqual({ drop: 'd' });
   });
 
-  // An inline row closes with its save; the drawer stays open.
-  it.runIf(mode === 'drawer')('after a yes the open form no longer shows the removed property, and the next save does not send it again', async () => {
+  // An inline row closes with its save; the drawer stays open. Not `runIf`: that reports a skipped case for each inline row, and CI allows none.
+  if (mode === 'drawer') it('after a yes the open form no longer shows the removed property, and the next save does not send it again', async () => {
     const r = await run(kind, mode, STORED, strictServer(), () => true);
     await r.setType(b);
     r.save();
