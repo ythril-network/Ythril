@@ -12,14 +12,18 @@
  * Only a property the form has shown as stored, or has stored itself, can be missing from it because the person removed it. The server here
  * is a record that merges and removes as the real one does, so each case reads what is stored at the end and not what was sent.
  */
+import { ChangeDetectorRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { of } from 'rxjs';
+import { Subject, of, throwError, type Observable } from 'rxjs';
+import type { PropertySchema, SpaceMetaResponse } from '../../core/api.types';
 import { BrainApi } from '../../core/brain-api.service';
 import { aChrono, aMemory, anEdge, anEntity } from '../../testing/records';
+import { getTranslocoModule } from '../../testing/transloco-testing';
 import { BrainStore } from './brain-store.service';
 import { EntityRefPicker } from './entity-ref-picker.service';
 import { RecordDrawerState } from './record-drawer-state.service';
+import { RecordDrawerComponent } from './record-drawer.component';
 
 type Props = Record<string, string | number | boolean>;
 type Stored = { _id: string; properties: Props };
@@ -29,17 +33,25 @@ type Form = { description: string; properties: Props };
 const KINDS = ['fact', 'entity', 'edge', 'chrono'] as const;
 type Kind = typeof KINDS[number];
 
-/** One stored record behind the drawer, opened in it; `elsewhere` is a write by somebody else. */
-function openOn(kind: Kind, properties: Props) {
+/** One stored record behind the drawer, opened in it, of a type that declares `schema`; `elsewhere` is a write by somebody else. */
+function openOn(kind: Kind, properties: Props, schema?: Record<string, PropertySchema>) {
   const fixture = { fact: aMemory, entity: anEntity, edge: anEdge, chrono: aChrono }[kind]({ _id: 'r1', properties: { ...properties } });
-  let row = { ...fixture } as unknown as Stored;
-  const update = (_space: string, _id: string, { deleteFields = [], properties: sent, ...fields }: Body) => {
+  let row = { ...fixture, ...(schema ? { [kind === 'edge' ? 'label' : 'type']: 'declared' } : {}) } as unknown as Stored;
+  let arrives = true;
+  let answers = true;
+  let late: Subject<Stored> | null = null;
+  const update = (_space: string, _id: string, { deleteFields = [], properties: sent, ...fields }: Body): Observable<Stored> => {
+    // A removal is a path: a name that ends in a dot has an empty part, which is refused, and one with a dot inside names something deeper.
+    if (deleteFields.some(path => path.split('.').includes(''))) return throwError(() => ({ status: 400 }));
+    if (!arrives) return throwError(() => ({ status: 503 }));
     const merged = { ...row.properties, ...sent };
-    for (const path of deleteFields) delete merged[path.replace(/^properties\./, '')];
+    for (const path of deleteFields.map(p => p.split('.'))) if (path.length === 2) delete merged[path[1]];
     row = { ...row, ...fields, properties: merged };
-    return of(structuredClone(row));
+    if (late) return late;
+    return answers ? of(structuredClone(row)) : throwError(() => ({ status: 0 }));
   };
   TestBed.configureTestingModule({
+    imports: [RecordDrawerComponent, getTranslocoModule()],
     providers: [RecordDrawerState, BrainStore, EntityRefPicker, {
       provide: BrainApi,
       useValue: {
@@ -51,10 +63,19 @@ function openOn(kind: Kind, properties: Props) {
   });
   const state = TestBed.inject(RecordDrawerState);
   state.spaceId.set('work');
+  // Beside the record's own type stands one that declares only an optional `room`.
+  if (schema) TestBed.inject(BrainStore).spaceMeta.set({
+    typeSchemas: { [kind]: { declared: { propertySchemas: schema }, other: { propertySchemas: { room: {} } } } },
+  } as unknown as SpaceMetaResponse);
   // The overloads pair a kind with its record; the table above did that already.
-  (state.open as (kind: Kind, record: object) => void)(kind, structuredClone(row));
+  const open = (record: Stored) => (state.open as (kind: Kind, record: object) => void)(kind, structuredClone(record));
+  open(row);
   const form = (): Form =>
     ({ fact: state.drawerEditMemory, entity: state.drawerEditEntity, edge: state.drawerEditEdge, chrono: state.drawerEditChrono })[kind];
+  const toType = (type: string) => ({
+    fact: () => state.onMemoryTypeChange(type), entity: () => state.onEntityTypeChange(type),
+    edge: () => state.onEdgeLabelChange(type), chrono: () => state.onChronoKindChange(type),
+  })[kind]();
   return {
     form,
     stored: (): Props => row.properties,
@@ -64,6 +85,64 @@ function openOn(kind: Kind, properties: Props) {
       state.save();
       expect(row, 'the save was stored').toMatchObject({ description });
     },
+    /** The save is stored, and the connection breaks before its answer comes. */
+    saveWithoutAnswer: (description: string) => {
+      answers = false;
+      form().description = description;
+      state.save();
+      answers = true;
+      expect(row, 'the save was stored').toMatchObject({ description });
+      expect(state.drawerFailure(), 'the drawer shows a failure').not.toBeNull();
+    },
+    /** The save does not reach the record: nothing is stored, and the drawer cannot know that. */
+    saveThatIsLost: (description: string) => {
+      arrives = false;
+      form().description = description;
+      state.save();
+      arrives = true;
+      expect(row, 'nothing was stored').not.toMatchObject({ description });
+      expect(state.drawerFailure(), 'the drawer shows a failure').not.toBeNull();
+    },
+    toOtherType: () => toType('other'),
+    /** The save is stored and the record opened again from the row of before; the function it returns brings the answer. */
+    openedAgainBeforeTheAnswer: (description: string) => {
+      const before = structuredClone(row), waits = late = new Subject<Stored>();
+      form().description = description;
+      state.save();
+      late = null;
+      const answer = structuredClone(row);
+      open(before);
+      return () => waits.next(answer);
+    },
+    /** The drawer as a person sees it. */
+    render: async () => {
+      const page = TestBed.createComponent(RecordDrawerComponent);
+      const settle = async () => { for (let i = 0; i < 3; i++) { page.detectChanges(); await page.whenStable(); } };
+      await settle();
+      const el = page.nativeElement as HTMLElement;
+      return {
+        settle,
+        values: () => [...el.querySelectorAll<HTMLInputElement>('.prop-val')].map(input => input.value),
+        /** The person chooses another type: the event of the control repaints the drawer, which the call alone does not. */
+        toType: async (name: string) => {
+          toType(name);
+          page.componentRef.injector.get(ChangeDetectorRef).markForCheck();
+          await settle();
+        },
+        add: async (key: string, text: string) => {
+          el.querySelector<HTMLButtonElement>('.prop-add')!.click();
+          await settle();
+          const fresh = [...el.querySelectorAll<HTMLElement>('.prop-row')].at(-1)!;
+          for (const [part, typed] of [['.prop-key', key], ['.prop-val', text]] as const) {
+            const input = fresh.querySelector<HTMLInputElement>(part)!;
+            input.value = typed;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            await settle();
+          }
+        },
+      };
+    },
+    empty: (key: string) => { form().properties = { ...form().properties, [key]: '' }; },
     remove: (key: string) => {
       const { [key]: _gone, ...kept } = form().properties;
       form().properties = kept;
@@ -111,6 +190,63 @@ describe.each(KINDS)('two saves of an open %s', (kind) => {
     expect(r.stored()).toEqual({ owner: 'Ada' });
   });
 
+  it.each<{ was: Props; how: string }>([{ was: {}, how: 'the record did not have' }, { was: { room: '' }, how: 'was stored empty' }])(
+    'keep a declared property that $how when somebody fills it', ({ was }) => {
+      const r = openOn(kind, { owner: 'Ada', ...was }, { owner: {}, room: {} });
+      r.elsewhere({ room: '12' });
+      r.save('first');
+      r.save('second');
+      expect(r.stored()).toEqual({ owner: 'Ada', room: '12' });
+    });
+
+  it('remove a declared property the person emptied, once: what somebody stores there afterwards stays', () => {
+    const r = openOn(kind, { owner: 'Ada', room: '12' }, { owner: {}, room: {} });
+    r.empty('room');
+    r.save('first');
+    expect(r.stored()).toEqual({ owner: 'Ada' });
+    r.elsewhere({ room: '14' });
+    r.save('second');
+    r.save('third');
+    expect(r.stored()).toEqual({ owner: 'Ada', room: '14' });
+  });
+
+  it('remove a property the person added in the first and takes out again, also when the answer to the first was lost', () => {
+    const r = openOn(kind, { owner: 'Ada' });
+    r.form().properties = { ...r.form().properties, desk: 'north' };
+    r.saveWithoutAnswer('first');
+    expect(r.stored()).toEqual({ owner: 'Ada', desk: 'north' });
+    r.remove('desk');
+    r.save('second');
+    expect(r.stored()).toEqual({ owner: 'Ada' });
+  });
+
+  it('keep a start value that a save without an answer stored when the record gets a type that does not declare it', () => {
+    const r = openOn(kind, { owner: 'Ada' }, { owner: {}, open: { type: 'boolean' } });
+    r.saveWithoutAnswer('first');
+    expect(r.stored()).toEqual({ owner: 'Ada', open: false });
+    r.toOtherType();
+    r.save('second');
+    expect(r.stored()).toEqual({ owner: 'Ada', open: false });
+  });
+
+  it('remove a value the person emptied in a save that was lost, once the record gets a type that does not require it', () => {
+    const r = openOn(kind, { owner: 'Ada', room: '12' }, { owner: {}, room: { required: true } });
+    r.empty('room');
+    r.saveThatIsLost('first');
+    expect(r.stored()).toEqual({ owner: 'Ada', room: '12' });
+    r.toOtherType();
+    r.save('second');
+    expect(r.stored()).toEqual({ owner: 'Ada' });
+  });
+
+  it.each(['No.', 'a.b'])('store the other edits when the person empties a property whose name has a dot ("%s"), which keeps its value', (key) => {
+    const r = openOn(kind, { owner: 'Ada', [key]: '7' }, { owner: {}, [key]: {} });
+    r.empty(key);
+    r.form().properties = { ...r.form().properties, owner: 'Bea' };
+    r.save('first');
+    expect(r.stored()).toEqual({ owner: 'Bea', [key]: '7' });
+  });
+
   it('keep a property the person took out in the first when somebody stores it again after it', () => {
     const r = openOn(kind, { owner: 'Ada', floor: '3' });
     r.remove('floor');
@@ -119,5 +255,30 @@ describe.each(KINDS)('two saves of an open %s', (kind) => {
     r.save('second');
     r.save('third');
     expect(r.stored()).toEqual({ owner: 'Ada', floor: '4' });
+  });
+
+  it('store what the person typed as the type they choose last declares it, without another edit', async () => {
+    const r = openOn(kind, { owner: 'Ada' }, { owner: {}, seats: { type: 'number' } });
+    const page = await r.render();
+    await page.toType('other');
+    await page.add('seats', '5');
+    await page.toType('declared');
+    r.save('first');
+    expect(r.stored()).toEqual({ owner: 'Ada', seats: 5 });
+  });
+
+  it('store it that way too when the answer to an earlier save of the record comes while they type', async () => {
+    const r = openOn(kind, { owner: 'Ada' }, { owner: {}, seats: { type: 'number' } });
+    const answer = r.openedAgainBeforeTheAnswer('first');
+    const page = await r.render();
+    await page.toType('other');
+    await page.add('seats', '5');
+    await page.add('', 'north');
+    answer();
+    await page.settle();
+    expect(page.values(), 'a value typed before its name is still there').toContain('north');
+    await page.toType('declared');
+    r.save('second');
+    expect(r.stored()).toEqual({ owner: 'Ada', seats: 5 });
   });
 });
