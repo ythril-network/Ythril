@@ -1,6 +1,8 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, inject, signal } from '@angular/core';
+import type { Observable } from 'rxjs';
 import { FilesApi } from '../../core/files-api.service';
 import { httpErrorReason } from '../../core/http-error';
+import { LatestWins } from '../../core/latest-wins';
 import type { FileExtract } from '../../core/api.types';
 
 /** One page of chunks. The server's own limit for this endpoint, and the only place it is stated. */
@@ -46,6 +48,8 @@ export class FileExtractStore {
   readonly extract = signal<FileExtract | null>(null);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
+  /** Every request of this store writes the one extract on screen, so the newest is the only one whose answer counts (Q-1161). */
+  private readonly request = new LatestWins(inject(DestroyRef));
 
   /**
    * Whether there is nothing to show and nothing on the way.
@@ -62,29 +66,33 @@ export class FileExtractStore {
    * Forget the current extract.
    *
    * Called when a new file is selected. The extract is fetched lazily, so a stale value here would show one
-   * file's chunks under another file's name until the tab was opened again.
+   * file's chunks under another file's name until the tab was opened again. A request under way is dropped for the same reason,
+   * and so that the next file's own text is asked for (`hasNothing`).
    */
   clear(): void {
+    this.request.cancel();
     this.extract.set(null);
     this.error.set(null);
   }
 
   /** Load a page. `skip = 0` replaces; anything else appends to what is already on screen. */
   load(spaceId: string, path: string, skip = 0): void {
+    this.ask(this.filesApi.getFileExtract(spaceId, path, PAGE, skip), x => {
+      const prev = skip > 0 ? this.extract() : null;
+      this.extract.set(prev ? { ...x, chunks: [...prev.chunks, ...x.chunks], skip: prev.skip } : x);
+    });
+  }
+
+  /** Ask for a part of the extract and hand its answer to `show`, unless another file was opened first. */
+  private ask(part: Observable<FileExtract>, show: (answer: FileExtract) => void): void {
     this.loading.set(true);
     this.error.set(null);
-    this.filesApi.getFileExtract(spaceId, path, PAGE, skip).subscribe({
-      next: (x) => {
-        const prev = skip > 0 ? this.extract() : null;
-        this.extract.set(prev ? { ...x, chunks: [...prev.chunks, ...x.chunks], skip: prev.skip } : x);
-        this.loading.set(false);
-      },
-      error: (e) => {
-        // The extract is left as it was rather than blanked: on a failed "show more" the chunks already read
-        // are still true, and clearing them would punish the reader for a request they did not make.
-        this.error.set(httpErrorReason(e));
-        this.loading.set(false);
-      },
+    this.request.run(part, {
+      next: show,
+      // The extract is left as it was rather than blanked: on a failed "show more" the chunks already read
+      // are still true, and clearing them would punish the reader for a request they did not make.
+      error: e => this.error.set(httpErrorReason(e)),
+      finally: superseded => { if (!superseded) this.loading.set(false); },
     });
   }
 
@@ -101,17 +109,11 @@ export class FileExtractStore {
     const x = this.extract();
     const next = x?.converted?.markdownNextSkip;
     if (!x?.converted || next === undefined) return;
-    this.loading.set(true);
-    this.error.set(null);
-    this.filesApi.getFileExtract(spaceId, path, PAGE, 0, next).subscribe({
-      next: (y) => {
-        const cur = this.extract();
-        if (cur?.converted && y.converted) {
-          this.extract.set({ ...cur, converted: { ...y.converted, markdown: cur.converted.markdown + y.converted.markdown, markdownSkip: cur.converted.markdownSkip } });
-        }
-        this.loading.set(false);
-      },
-      error: (e) => { this.error.set(httpErrorReason(e)); this.loading.set(false); },
+    this.ask(this.filesApi.getFileExtract(spaceId, path, PAGE, 0, next), y => {
+      const cur = this.extract();
+      if (cur?.converted && y.converted) {
+        this.extract.set({ ...cur, converted: { ...y.converted, markdown: cur.converted.markdown + y.converted.markdown, markdownSkip: cur.converted.markdownSkip } });
+      }
     });
   }
 }
