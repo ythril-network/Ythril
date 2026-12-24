@@ -162,15 +162,16 @@ async function moveReferencesToSurvivor(relink: Relink, spaceId: string, absorbe
     throw new Error(`more than ${maxRelinks} references name the merged-away entity '${peerText(absorbedId)}', more than a merge relinks: none was moved`);
   }
   const now = new Date().toISOString();
-  const { edges } = await inHeldTransaction(spaceId, 'entity.merge.settle', (session) => admitSpaceWrite(spaceId, undefined, async () => {
+  // One counted write around the whole transaction, its commit included: a wipe that waits for open writes waits for the commit too.
+  const { edges } = await admitSpaceWrite(spaceId, undefined, () => inHeldTransaction(spaceId, 'entity.merge.settle', async (session) => {
     const edges = await relink.relinkEdgesOfRecord(spaceId, { absorbedId, survivorId, kind: 'entity' }, { now, session });
     await relink.relinkLinksOfRecord(spaceId, { absorbedId, survivorId, kind: 'entity' }, { now, session });
     return { edges, witness: await relink.witnessOfRelinks(spaceId, [edges], session) };
-  }), {
+  }, {
     // A commit whose answer was lost may have landed. An edge it wrote says so; where it took none, no link names the absorbed entity any more.
     landed: async ({ witness }) => witness !== undefined ? await relink.relinkLanded(spaceId, witness)
       : await relink.countLinkRowsOfRecord(spaceId, absorbedId, 'entity', 1) === 0,
-  });
+  }));
   await relink.settleRekeyedEmbeds(spaceId, edges, (err) => {
     log.warn(`merge settle: the embed jobs of ${edges.rekeyed.length} edge(s) moved to '${peerText(survivorId)}' and ${edges.deletedDuplicateEdgeIds.length} removed one(s) in '${peerText(spaceId)}' were not retired: ${peerText(err)}`);
   });
