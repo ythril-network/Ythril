@@ -11,6 +11,7 @@
  *  2. Batches that land quickly grow back, so a store that hung for a while does not leave the index slow.
  *  3. Records that share one position land in one batch, however small the batches became.
  *  4. A rebuild reads a page that did not fit again with half the records, and goes on.
+ *  5. A run does not begin a batch when less time is left than the last one needed: it ends, and the next run goes on from there.
  *
  * ## How a batch is kept from landing
  *
@@ -22,6 +23,7 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { elapse } from '../_shared/sleep.mjs';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openSparqlDoors, rdfMeta } from './_sparql-doors.mjs';
 import { buildIndexes, entityDoc, followUntilReady, holdLease, landAll } from './_triple-index-read.mjs';
@@ -32,9 +34,9 @@ import { eventually, holdDocumentLock, settleWithin, withWriteBound } from './_w
 const skip = await mongoSkipReason();
 
 /** One space a case: the size of a space's batches is kept between runs. */
-const [HALF, GROWS, TIED, JOURNAL, REBUILD] = ['b491-half', 'b491-half-grows', 'b491-half-tied', 'b491-half-journal', 'b491-half-rebuild'];
+const [HALF, ROOM, GROWS, TIED, JOURNAL, REBUILD] = ['half', 'room', 'grows', 'tied', 'journal', 'rebuild'].map(name => `b491-half-${name}`);
 /** Every run of a failing case ends here; what it could have landed does not matter. */
-const SHORT = { writeTimeoutMs: 300, holdDeadlineMs: 300 };
+const SHORT = { writeTimeoutMs: 1_000, holdDeadlineMs: 1_000 };
 /** More failures than halvings from the full batch to the smallest. */
 const FAILURES = 10;
 /** Time enough for a part of the batch, and short enough for a run that is cut off. */
@@ -49,10 +51,10 @@ const posOf = async (space, n) => (await entities(space).findOne({ _id: rowId(n)
 const standsAt = async (space) => (await indexState(d, space)).appliedPos;
 const holdRecord = (space, n) => holdDocumentLock(d.door.mongo, `${space}_rdf_records`, { insert: { _id: `entity:${rowId(n)}` } });
 
-/** One full batch of records in `space` that its index does not have yet. */
-async function landFullBatch(space) {
+/** One full batch of records in `space`, and `more`, that its index does not have yet. */
+async function landFullBatch(space, more = 0) {
   await holdLease(d, space);
-  await landAll(d, space, Array.from({ length: follow.BATCH_RECORDS }, (_, n) => ['entities', entityDoc(space, rowId(n), `Name ${n}`, 'thing')]));
+  await landAll(d, space, Array.from({ length: follow.BATCH_RECORDS + more }, (_, n) => ['entities', entityDoc(space, rowId(n), `Name ${n}`, 'thing')]));
   await d.col(`${space}_rdf_state`).updateOne({ _id: 'lease' }, { $set: { until: 0 } });
 }
 
@@ -75,7 +77,7 @@ async function assertAllIndexed(space) {
 
 describe('an index batch that never fits its deadline is halved', { skip }, () => {
   before(async () => {
-    const spaces = [HALF, GROWS, TIED, JOURNAL, REBUILD];
+    const spaces = [HALF, ROOM, GROWS, TIED, JOURNAL, REBUILD];
     d = await openSparqlDoors({ suite: 'b491-half-batch', spaces: spaces.map(id => ({ id, meta: rdfMeta(id) })) });
     follow = await import('../../server/dist/rdf/triple-index/follow.js');
     await buildIndexes(spaces);
@@ -100,6 +102,30 @@ describe('an index batch that never fits its deadline is halved', { skip }, () =
       assert.ok(at < await posOf(HALF, held), 'fixture: the held record was applied');
     } finally { await lock.release(); }
     await assertAllIndexed(HALF);
+  });
+
+  it('a run ends before a batch it has no time left for, and is no failure', async () => {
+    const RUN_MS = 12_000;
+    const HELD_MS = 7_000;
+    const MORE = 100;
+    await landFullBatch(ROOM, MORE);
+    const lock = await holdRecord(ROOM, 0);
+    let run;
+    try {
+      run = await withWriteBound({ writeTimeoutMs: RUN_MS, holdDeadlineMs: RUN_MS }, async () => {
+        const running = settleWithin(follow.followTripleIndexNow(ROOM), WAIT_MS);
+        // The first batch lands after more than half of the run: a second one like it would be cut off and rolled back.
+        await elapse(HELD_MS, 'simulated latency: the database holds the first batch up for more than half of the run');
+        await lock.release();
+        return running;
+      });
+    } finally { await lock.release(); }
+    assert.ok(run.settled && run.ok, `the run ${run.settled ? `failed: ${run.error?.message}` : 'was still waiting'}`);
+    const at = await standsAt(ROOM);
+    assert.ok(at >= await posOf(ROOM, 0), 'fixture: the first batch did not land');
+    assert.ok(at < await posOf(ROOM, follow.BATCH_RECORDS + MORE - 1), 'the run began a batch although less time was left than the last one took');
+    await followUntilReady(d, ROOM);
+    assert.equal(await d.col(`${ROOM}_rdf_records`).countDocuments({ _id: /^entity:b-/ }), follow.BATCH_RECORDS + MORE, 'a record of the space is missing in the index');
   });
 
   it('batches made small by failed runs grow again once they land quickly', async () => {
@@ -127,7 +153,7 @@ describe('an index batch that never fits its deadline is halved', { skip }, () =
     let left = follow.BATCH_RECORDS;
     try {
       // The rows have no order, so the held one may be in the first half too: a few halvings, and a part without it lands.
-      for (let i = 0; i < 5 && left === follow.BATCH_RECORDS; i++) { await failedRun(JOURNAL, MIDDLE); left = await journal.countDocuments({}); }
+      for (let i = 0; i < 5 && left === follow.BATCH_RECORDS; i++) { await withWriteBound(MIDDLE, () => settleWithin(follow.followTripleIndexNow(JOURNAL), WAIT_MS)); left = await journal.countDocuments({}); }
     } finally { await lock.release(); }
     assert.ok(left > 0 && left < follow.BATCH_RECORDS, `${left} journal rows are left: every run took the same batch again`);
     await assertAllIndexed(JOURNAL);
