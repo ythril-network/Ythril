@@ -46,7 +46,6 @@ const MARKER_EXEMPT = new Map([
   ['server/src/spaces/lifecycle.ts', 'the delete body\'s own write-ahead and its crash resume (AM3: phase 1 reads ONLY this)'],
   ['server/src/spaces/rename.ts', 'the rename body\'s own write-ahead and its commit'],
   ['server/src/config/reload-space-diff.ts', 'a reload must not read the space a marker names as removed; it refuses nobody'],
-  ['server/src/networks/network-spaces.ts', 'defers one heal pass while a body is moving a space; it refuses nobody'],
 ]);
 
 /** The directories whose files REFUSE, HOLD or ADMIT a caller: none of them decides from a round's owed state. */

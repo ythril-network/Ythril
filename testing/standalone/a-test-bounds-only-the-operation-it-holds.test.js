@@ -87,11 +87,6 @@ const REASONED = [
     why: 'SPACE_ACT_FS_MS bounds only the file-tree step (fileTree), and R-X6b resets it before the second act\'s real removal, so no real step runs under 40 ms',
   },
   {
-    file: 'testing/standalone/a-refused-rename-leaves-the-space-whole-db.test.js', figure: 'SPACE_ACT_FS_MS', value: 40,
-    holds: 'the move of the renamed space\'s files folder, held by the test until it lets the call go on',
-    why: 'the files folder is the first file-tree step of a rename, and the held call lifts the bound when it begins, so no later step runs under 40 ms; a store operation never does',
-  },
-  {
     file: 'testing/standalone/a-filtered-recall-never-misses-a-match-db.test.js', figure: 'overrideStageTwoDeadlineForTest', value: 1,
     holds: 'stage two of a filtered recall, expired on purpose',
     why: 'the override reaches stage two alone (Q-142): stage one keeps its normal budget, so a slow host cannot end the stage whose hits the row asserts',
