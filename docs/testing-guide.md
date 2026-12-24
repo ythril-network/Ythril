@@ -19,7 +19,8 @@ own (the one the container runner starts for it, `YTHRIL_TEST_MONGO_HOST`, else 
 minutes of them; over that it runs the ones within two imports of a changed file, nearest first, while they fit the same 10 minutes, and
 names the rest as left to CI's Full run. A change
 to a package file, a lockfile, a tsconfig, the test harness (`testing/_init/`, `testing/_shared/`, `scripts/preflight.mjs`,
-`scripts/_shared/`) or a file it cannot place runs every file, and says which file. `npm run preflight:static` also leaves out the client
+`scripts/_shared/`) or a file it cannot place runs every file, and says which file. A deleted file does the same, except a deleted test, which
+only brings in the tests that name it. `npm run preflight:static` also leaves out the client
 unit tests, the production build and its budgets and the database files, and is never a push
 pass. Both end at the first stage that fails. `npm run preflight:static -- --keep-going` runs every static stage, also after a red one, and
 ends with a list of every red stage and the first failure line each printed; use it while you build, to see all red gates in one run. It is
