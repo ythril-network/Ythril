@@ -63,9 +63,12 @@ describe('an update answers with the record it stored', { skip }, () => {
   after(async () => { await rig?.stop(); await fx?.cleanup(); });
   beforeEach(async () => { await fx.clear(); });
 
-  for (const kind of Object.keys(REQUIRED)) {
-    it(`${kind}: the removed fields are in the answer and in the webhook exactly as they are stored`, async () => {
-      const removed = fields[kind];
+  // An edge's id is made from its period too: an edge that loses its period is stored under a new id, and one that keeps it is not.
+  const CASES = [...Object.keys(REQUIRED).map(kind => ({ kind, keeps: [] })), { kind: 'edge', keeps: ['validFrom', 'validUntil'] }];
+  const raised = {};
+  for (const { kind, keeps } of CASES) {
+    it(`${kind}${keeps.length ? ` that keeps ${keeps.join(' and ')}` : ''}: the removed fields are in the answer and in the webhook exactly as they are stored`, async () => {
+      const removed = fields[kind].filter(f => !keeps.includes(f));
       const values = Object.fromEntries(removed.map(f => {
         assert.ok(f in VALUES, `this test has no value for ${f}, a field an update of a ${kind} may remove`);
         return [f, VALUES[f]];
@@ -74,8 +77,11 @@ describe('an update answers with the record it stored', { skip }, () => {
         _id: ID, spaceId: SPACE, author: AUTHOR, createdAt: T0, updatedAt: T0, seq: 3, ...REQUIRED[kind], ...values,
       });
       const answer = await update[kind](SPACE, ID, {}, [...removed], { tokenLabel: 'test' });
-      const stored = await fx.coll(COLLECTION[kind]).findOne({ _id: ID });
-      const [event] = await rig.seen(`${kind}.updated`);
+      const stored = await fx.coll(COLLECTION[kind]).findOne({ _id: answer._id });
+      assert.ok(stored, 'the answer names a record that is not stored');
+      raised[kind] = (raised[kind] ?? 0) + 1;
+      const event = (await rig.seen(`${kind}.updated`, raised[kind])).at(-1);
+      assert.equal(event.entry._id, answer._id, 'premise: this is the webhook of another update');
 
       const read = (record) => Object.fromEntries(removed.map(f => [f, record[f]]));
       for (const f of removed) assert.notDeepEqual(stored[f], values[f], `premise: the update did not remove ${f} from the store`);
