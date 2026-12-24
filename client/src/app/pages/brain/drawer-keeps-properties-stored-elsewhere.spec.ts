@@ -28,9 +28,9 @@ import { RecordDrawerState } from './record-drawer-state.service';
 import { RecordDrawerComponent } from './record-drawer.component';
 
 type Props = Record<string, string | number | boolean>;
-type Stored = { _id: string; properties: Props };
-type Body = { properties?: Props; deleteFields?: string[] };
-type Form = { description: string; properties: Props };
+type Stored = { _id: string; properties: Props; tags?: string[] };
+type Body = { properties?: Props; tags?: string[]; deleteFields?: string[] };
+type Form = { description: string; tags: string[]; properties: Props };
 
 const KINDS = ['fact', 'entity', 'edge', 'chrono'] as const;
 type Kind = typeof KINDS[number];
@@ -57,7 +57,9 @@ function openOn(kind: Kind, properties: Props, schema?: Record<string, PropertyS
       const introduced = [{ field: `properties.${undeclared}`, value: merged[undeclared], reason: 'not declared on this type', declared: [] }];
       return throwError(() => httpFailure(422, refusalBody({ introduced })));
     }
-    row = { ...row, ...fields, properties: merged };
+    // The tags of these two kinds are united with the stored ones, so a shorter list takes none away.
+    const tags = kind === 'entity' || kind === 'edge' ? [...new Set([...row.tags ?? [], ...fields.tags ?? []])] : fields.tags;
+    row = { ...row, ...fields, tags, properties: merged };
     if (late) return late;
     return answers ? of(structuredClone(row)) : throwError(() => ({ status: 0 }));
   };
@@ -91,6 +93,7 @@ function openOn(kind: Kind, properties: Props, schema?: Record<string, PropertyS
     form,
     stored: (): Props => row.properties,
     elsewhere: (added: Props) => { row = { ...row, properties: { ...row.properties, ...added } }; },
+    tagElsewhere: (tag: string) => { row = { ...row, tags: [...row.tags ?? [], tag] }; },
     save: (description: string) => {
       form().description = description;
       state.save();
@@ -179,6 +182,36 @@ function openOn(kind: Kind, properties: Props, schema?: Record<string, PropertyS
     },
   };
 }
+
+describe.each(['entity', 'edge'] as const)('the tags in the form of an open %s, which the server unites with the stored ones', (kind) => {
+  it('are the stored ones after a save, one that somebody else added included', () => {
+    const r = openOn(kind, {});
+    r.form().tags = ['a'];
+    r.tagElsewhere('b');
+    r.save('first');
+    expect([...r.form().tags].sort()).toEqual(['a', 'b']);
+    expect(r.unsaved()).toBe(false);
+  });
+
+  it('show again what a save without an answer added and the next one could not take off', () => {
+    const r = openOn(kind, {});
+    r.form().tags = ['a'];
+    r.saveWithoutAnswer('first');
+    r.form().tags = ['b'];
+    r.save('second');
+    expect([...r.form().tags].sort()).toEqual(['a', 'b']);
+    expect(r.unsaved()).toBe(false);
+  });
+
+  it('are those of the answer and those typed since, when the record was opened again before the answer came', () => {
+    const r = openOn(kind, {});
+    r.form().tags = ['a', 'b'];
+    const answer = r.openedAgainBeforeTheAnswer('first');
+    r.form().tags = ['c'];
+    answer();
+    expect([...r.form().tags].sort()).toEqual(['a', 'b', 'c']);
+  });
+});
 
 describe.each(KINDS)('two saves of an open %s', (kind) => {
   beforeEach(() => TestBed.resetTestingModule());

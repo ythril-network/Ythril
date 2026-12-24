@@ -297,7 +297,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Record drawer, Files:** a save changes only the links you added or took off. Links that somebody else or a job added or detached while the form was open stay as they are; the save put the form's older list in their place.
 - **Record drawer, Files:** a save that fails after the record or file was left says so in a message naming it; it failed silently.
 - **Graph:** in the JSON editor, a field, property or tag taken out of the text is removed by the save, or named when it cannot be. The save said that it worked, and the value stayed.
-- **Graph:** a save in the JSON editor stores only what you changed. It sent every property again, and so wrote older values over what somebody else had stored meanwhile.
+- **Graph:** a save in the JSON editor stores only the fields and properties you changed. It sent every property again, and so wrote older values over what somebody else had stored meanwhile.
 - **Graph:** the JSON editor does not save text that is not valid JSON, and keeps it on screen; it saved the last valid text instead. After a save the relation's panel shows what was stored.
 - **Graph:** a large cloud loads a third faster; its 3D layout takes a quarter less time, same positions.
 - **Edges:** an edge's `type` is stored trimmed of surrounding whitespace on every door; `save_edge`, inline edges and `save_bulk` kept the spaces.

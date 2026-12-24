@@ -139,7 +139,7 @@ how many relations it has in the graph and its name, with **Open in Brain**, **C
 **Open in Brain** opens the record in an editor that shows its fields, or the whole record as JSON with **Raw JSON**; a record you save there is
 renamed and retyped in the cloud as well. In the JSON, a field, a property or a tag that you take out is removed by the save. When it cannot be
 removed there (a name, an entity's type, a date the server keeps, one tag of an entity or a relation), a message names it and nothing is saved;
-text that is not valid JSON is not saved either. Only what you changed is stored: what somebody else changed meanwhile stays. The record's own content is in two tabs, never one long page — use the Left and
+text that is not valid JSON is not saved either. Only the fields and properties that you changed are stored; the others keep what somebody else stored in them meanwhile. The record's own content is in two tabs, never one long page — use the Left and
 Right arrow keys on the tab strip to switch:
 
 - **Data** shows the record: its description (long text is cut to four lines, with **Show all**), when it was

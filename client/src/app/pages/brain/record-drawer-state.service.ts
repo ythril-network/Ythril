@@ -116,6 +116,9 @@ const filledIn = (kind: DrawerKind, draft: object): Record<string, unknown> =>
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
+/** The tags of a draft, whichever kind it is of. */
+const tagsIn = (draft: object): string[] => (draft as { tags?: string[] }).tags ?? [];
+
 /** Whether the stored properties hold what was sent as `key`: the server spells a language (`label@DE`) its own way. */
 const isStoredAs = (stored: Props, key: string): boolean =>
   Object.hasOwn(stored, key) || Object.keys(stored).some(other => other.toLowerCase() === key.toLowerCase());
@@ -343,7 +346,8 @@ export class RecordDrawerState {
     this.fill(saved);
     const form = this.draftOf(saved.kind);
     const kept = Object.entries(form.properties).filter(([key]) => !removed.has(key));
-    Object.assign(form, typed, { properties: sameRecord(Object.fromEntries([...kept, ...typedProperties]), now) });
+    const tags = mergedLinks(tagsIn(fields), tagsIn(opened), tagsIn(form));
+    Object.assign(form, typed, { tags, properties: sameRecord(Object.fromEntries([...kept, ...typedProperties]), now) });
     this.showLinks(saved, linksIn(fields), linksIn(opened));
   }
 
@@ -492,9 +496,18 @@ export class RecordDrawerState {
   /** The tags the person took off that a save would leave stored: the server unites the tags of an entity or an edge, and removes all or none. */
   tagsThatStay(): string[] {
     const dr = this.drawerRecord();
-    if (!dr) return [];
-    const { tags } = JSON.parse(this.openedWith) as { tags: string[] };
-    return removalOf(dr.kind, { tags }, { tags: (this.draftOf(dr.kind) as unknown as { tags: string[] }).tags }).impossible;
+    return dr ? removalOf(dr.kind, { tags: tagsIn(JSON.parse(this.openedWith) as object) }, { tags: tagsIn(this.draftOf(dr.kind)) }).impossible : [];
+  }
+
+  /**
+   * The form takes the tags the answer holds, with what was typed since the save was sent. The server unites the tags of two kinds, so the
+   * answer can hold one that the form does not show: added by somebody else, or by a save that got no answer.
+   */
+  private showTags(kind: DrawerKind, { tags }: { tags?: string[] }, asSent: object): void {
+    if (!tags) return;
+    const form = this.draftOf(kind);
+    Object.assign(form, { tags: mergedLinks(tagsIn(form), tagsIn(asSent), tags) });
+    Object.assign(asSent, { tags });
   }
 
   /** The properties the form knows as stored once `record` answered the save that sent `sent`: an empty field that was not sent is not one. */
@@ -546,6 +559,7 @@ export class RecordDrawerState {
           this.stored = this.storedAfter(record, sent);
           const asSent = JSON.parse(sentDraft) as { properties: Props };
           this.dropRemoved(whole.kind, record, sent, asSent);
+          this.showTags(whole.kind, record, asSent);
           this.showLinks(whole, linksIn(this.draftOf(whole.kind)), linksIn(asSent));
           this.openedWith = JSON.stringify(withFormLinks(asSent, linksOf(whole.record)));
         } else if (!isNewer(open.record, saved.record)) {
