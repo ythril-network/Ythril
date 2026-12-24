@@ -11,7 +11,7 @@
 import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ActivatedRoute } from '@angular/router';
@@ -387,6 +387,25 @@ describe('the Files page — a move the server is finishing is not a failure', (
     moved = true;
     vi.advanceTimersByTime(10_000);
     expect(c.metaStore.selectedMeta(), 'read under the new name once the wait is over').toMatchObject({ path: 'b.txt', description: 'about a' });
+    c.closePreview();
+  });
+
+  // The old name answers "no details" once the server has moved the records (Q-1176).
+  it('a read of the old name that is under way when the move starts does not empty the open file\'s details', () => {
+    vi.useFakeTimers();
+    const slow = new Subject<unknown>();
+    let reads = 0;
+    const { c } = create({
+      moveFile: owed('30'),
+      listFiles: (_s: string, path: string) => of({ entries: [{ name: 'c.pdf', isDirectory: false, size: 1, embeddingStatus: 'processing' }], path }),
+      getFileMeta: (_s: string, path: string) => (++reads === 1 ? of({ path, description: 'about a', tags: [], linkEntities: ['e1'], linkFacts: [], linkChronos: [] }) : slow),
+    });
+    c.openPreview({ name: 'a.txt', isDirectory: false, size: 0 });
+    vi.advanceTimersByTime(4_000);
+    expect(reads, 'the tick asked again').toBe(2);
+    rename(c);
+    slow.next(null);
+    expect(c.metaStore.selectedMeta()?.description).toBe('about a');
     c.closePreview();
   });
 
