@@ -616,8 +616,9 @@ unreleased file has no limit on its length: never shorten a line you did not wri
 
 The `changelog` job also holds the unreleased file as a whole. It refuses a line no rule reads (text above `## [Unreleased]` other
 than the file's opening, a further second-level heading, a heading that is none of the kinds), which the cut and the release gate refuse too.
-It refuses a line that stands word for word in a released section, and it lists every line the base has and the branch does not, as
-a question that refuses nothing: look at it after resolving a conflict. Both are asked only when the base has the unreleased file.
+It refuses a line that stands word for word in a released section, and it lists every line the branch dropped since it left the base
+or last merged it, as a question that refuses nothing: look at it after resolving a conflict. Both are asked only when the unreleased
+file stood at that point (the merge base).
 
 The text of both files is held by two standalone files that run in the static preflight:
 
