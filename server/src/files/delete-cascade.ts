@@ -263,7 +263,9 @@ export async function deleteDirectoryCascade(spaceId: string, dirPath: string, a
   // name one, before the rows and called directly, so a failure fails the delete with the rows still there to find it owed.
   const surviving = await filesStillUnder(spaceId, dirPath);
   await removeLinksOfDeletedFiles(spaceId, dirPath, 'directory', { surviving });
-  await removeEdgesOfDeletedFiles(spaceId, dirPath, 'directory', { surviving, writtenUntil: bytesGoFrom, actor });
+  // A file on disk after the tree went was uploaded since, so the edges written before the bytes began to go are not its own and none is spared for it. With the
+  // tree gone before this call it may be older than that instant, and keeps what names it.
+  await removeEdgesOfDeletedFiles(spaceId, dirPath, 'directory', { surviving: present ? [] : surviving, writtenUntil: bytesGoFrom, actor });
   // LAST, as for one file: the records under the folder are what tell a retry this delete is still owed. Soft-flag
   // the user-visible file records (retain for audit) or hard-delete them; derived chunk records are always removed.
   const rowsGoneBy = new Date().toISOString();   // BEFORE the removal, as for one file: a re-upload's link is written after the rows went

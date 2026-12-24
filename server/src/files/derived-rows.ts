@@ -19,13 +19,14 @@
  */
 import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { READ_CHUNK, readStoredById } from '../db/read-by-id.js';
+import { READ_CHUNK } from '../db/read-by-id.js';
 import { idKeysetPage } from '../db/id-keyset-page.js';
 import { inChunks } from '../util/chunks.js';
 import { MAX_ANCESTRY } from './ancestry.js';
 import { escapeRegex } from '../util/redos.js';
 import { derivedIdOwnerCandidate, idsUnder, isDerivedRowOf, movedRoot, type Sidecar } from './moved-paths.js';
 import { LIVE_FILE_ROW } from './live-file-row.js';
+import { topLevelFilesAmong } from './ids-of-path.js';
 import type { FileMetaDoc } from '../config/types.js';
 import { assertSpaceTakesWrites } from '../spaces/space-write-gate.js';
 /** What {@link rowsDerivedFrom} found: every row reached, and the ids among them that HAVE children. */
@@ -184,15 +185,6 @@ export async function* rootsOfDirectoryPages(spaceId: string, dir: string): Asyn
     cursor = distinct[distinct.length - 1];
     if (rows.length < READ_CHUNK) break;
   }
-}
-
-/**
- * Which of `ids` are TOP-LEVEL file rows — a row of the space with no `parentFileId`. The read behind {@link isDerivedRowOf}'s guard
- * (`files/moved-paths.ts`): `a#b.txt` is a derived row of `a` only when no file of that name stands by itself. A row flagged deleted is
- * still a top-level row here (it is a file's record, not a derived one); an id with no row is not in the answer. One `$in` per `READ_CHUNK`.
- */
-export async function topLevelFilesAmong(spaceId: string, ids: readonly string[]): Promise<Set<string>> {
-  return new Set((await readStoredById<{ _id: string }>(spaceCollection(spaceId, 'files'), ids, {}, { filter: { parentFileId: { $exists: false } } })).keys());
 }
 
 /**

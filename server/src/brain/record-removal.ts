@@ -33,13 +33,14 @@ import { spaceCollection } from '../db/space-collection.js';
 import { readStoredById } from '../db/read-by-id.js';
 import { andPredicates } from '../db/and-predicates.js';
 import { inChunks } from '../util/chunks.js';
-import { log, peerList, peerText, NAME_QUOTED } from '../util/log.js';
+import { log, peerText } from '../util/log.js';
+import { sayMayBeLeft } from './may-be-left.js';
 import { nextUnheldPosition } from '../util/position-clock.js';
 import { recordPositions } from '../sync/record-position-stream.js';
 import { inHeldTransaction } from './held-transaction.js';
 import { removeWithTombstones } from './tombstones.js';
 import { removeForksOf, settleRemovedForks } from './forks.js';
-import { removeEdgesNaming } from './edges-of-removed-records.js';
+import { takeEdgesNaming, type EdgeEndKind } from './edges-of-removed-records.js';
 import { retireEmbedJobs } from './embed-queue.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
 import type { WebhookActor } from '../webhooks/webhook-actor.js';
@@ -82,21 +83,16 @@ export const AFTER_REMOVAL: Readonly<Record<RemovableKind, (spaceId: string, ids
 /** When a removal happened, for what its cascade takes: the record position it began at, and the time by which it had committed (ISO). */
 export interface RemovalTimes { readonly began: number; readonly committedBy: string }
 
-/** How many of the removed records one warning names. */
-const NAMED_RECORDS = 5;
-
 /**
  * The links a removed fact or chrono entry starts, and the edges written here that name it. `committedBy` bounds the edges: the record can be stored under
- * its id again, and one written since is that record's. A failure is thrown, and said first with the records: they are gone, so the delete cannot be
- * repeated, and what still names them is found by this line only.
+ * its id again, and one written since is that record's. A failure is thrown, and said first with every record ({@link sayMayBeLeft}).
  */
 async function removeLinksAndEdgesOf(spaceId: string, kind: 'fact' | 'chrono', ids: readonly string[], actor: WebhookActor | undefined, { committedBy }: RemovalTimes): Promise<void> {
   try {
     await (await import('./links.js')).removeLinksFromMany(spaceId, ids, kind);
     await removeEdgesNaming(spaceId, kind, ids, { writtenUntil: committedBy, actor });
   } catch (err) {
-    log.warn(`${kind} removal: ${ids.length} ${kind} record(s) were deleted in '${peerText(spaceId)}', but links or edges of them may be left, and nothing tries again: `
-      + `${peerList(ids, ', ', { count: NAMED_RECORDS, each: NAME_QUOTED })}: ${peerText(err)}`);
+    sayMayBeLeft(spaceId, `${kind} removal: ${ids.length} ${kind} record(s) were deleted, but links or edges of them may be left`, ids, err);
     throw err;
   }
 }
@@ -129,6 +125,17 @@ export async function removeRecords(
     await afterRemovalCommitted(spaceId, kind, [...removed], forks, actor, { began, committedBy: new Date().toISOString() });
   }
   return gone;
+}
+
+/**
+ * Remove the edges written here, last written by `writtenUntil` (any time when absent), that name one of `ids` (records of `kind`) at either end, each
+ * with its tombstone and, for an `actor`, its `edge.deleted` (`edges-of-removed-records.ts`: which edges those are, and why). A failure is thrown. A file's
+ * delete is then still owed and its retry finishes it; a fact or a chrono entry is gone by then, so its remover says in the log what may be left. Returns how many went.
+ */
+export async function removeEdgesNaming(
+  spaceId: string, kind: EdgeEndKind, ids: readonly string[], { writtenUntil, actor }: { writtenUntil?: string | undefined; actor?: WebhookActor | undefined } = {},
+): Promise<number> {
+  return await takeEdgesNaming(spaceId, kind, ids, writtenUntil, async (page, filter) => (await removeRecords(spaceId, 'edge', page, actor, { filter })).size);
 }
 
 /**

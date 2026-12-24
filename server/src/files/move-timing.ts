@@ -48,8 +48,10 @@ export interface MoveTiming {
 /** The real figures. */
 export const MOVE_HOLD_MS = 10 * 60_000;
 export const FILE_MOVE_TXN_BYTES = 8 * 1024 * 1024;
+const EDGES_PER_MOVE_TXN = 100;
+const EDGE_IDS_PER_MOVE_TXN = 25;
 const DEFAULTS: Readonly<MoveTiming> = Object.freeze({
-  holdMs: MOVE_HOLD_MS, holdMarginMs: 2 * 60_000, txnBytes: FILE_MOVE_TXN_BYTES, maxReplans: 3, edgesPerTxn: 100, edgeIdsPerTxn: 25,
+  holdMs: MOVE_HOLD_MS, holdMarginMs: 2 * 60_000, txnBytes: FILE_MOVE_TXN_BYTES, maxReplans: 3, edgesPerTxn: EDGES_PER_MOVE_TXN, edgeIdsPerTxn: EDGE_IDS_PER_MOVE_TXN,
 });
 
 let current: MoveTiming = { ...DEFAULTS };

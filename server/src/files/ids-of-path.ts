@@ -19,7 +19,17 @@
 import { toDocId } from '../util/paths.js';
 import { escapeRegex } from '../util/redos.js';
 import { isDerivedRowOf, movedRoot, type PathKind } from './moved-paths.js';
-import { topLevelFilesAmong } from './derived-rows.js';
+import { readStoredById } from '../db/read-by-id.js';
+import { spaceCollection } from '../db/space-collection.js';
+
+/**
+ * Which of `ids` are TOP-LEVEL file rows — a row of the space with no `parentFileId`. The read behind {@link isDerivedRowOf}'s guard
+ * (`files/moved-paths.ts`): `a#b.txt` is a derived row of `a` only when no file of that name stands by itself. A row flagged deleted is
+ * still a top-level row here (it is a file's record, not a derived one); an id with no row is not in the answer. One `$in` per `READ_CHUNK`.
+ */
+export async function topLevelFilesAmong(spaceId: string, ids: readonly string[]): Promise<Set<string>> {
+  return new Set((await readStoredById<{ _id: string }>(spaceCollection(spaceId, 'files'), ids, {}, { filter: { parentFileId: { $exists: false } } })).keys());
+}
 
 /**
  * The ids that belong to `path` taken as a `kind`, among those a collection names: `matching` answers the distinct ids stored there that match

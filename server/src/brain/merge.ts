@@ -842,6 +842,7 @@ interface MergeWrite {
   seq: number;
   rekeyed: EdgeRekey[];
   deletedDuplicateEdgeIds: string[];
+  relinkedIds: string[];
 }
 
 /**
@@ -1032,7 +1033,7 @@ async function relinkAndAbsorb(
   // ── 1. Relink edges ──────────────────────────────────────────────────
   // The one relink (`brain/relink-references.ts`, shared with Review's fork resolve): duplicates deleted with their tombstones, the rest re-keyed, or
   // written in place where a peer authored the edge. Its collision reads are bounded by `MERGE_MAX_RELINKS`, the bound the merge was refused at.
-  const { rekeyed, deletedDuplicateEdgeIds } = await relinkEdgesOfRecord(spaceId, { absorbedId: absorbed._id, survivorId: survivor._id, kind: 'entity' }, { now, session });
+  const { rekeyed, deletedDuplicateEdgeIds, relinkedIds } = await relinkEdgesOfRecord(spaceId, { absorbedId: absorbed._id, survivorId: survivor._id, kind: 'entity' }, { now, session });
 
   /*
    * ── 2. Relink FILE metadata: the face labels ──────────────────────────
@@ -1076,6 +1077,7 @@ async function relinkAndAbsorb(
   const reminted = await remintForks(spaceId, 'entity', [{ oldSubject: absorbed._id, newSubject: survivor._id }], { session, now });
   rekeyed.push(...reminted.rekeyed);
   deletedDuplicateEdgeIds.push(...reminted.deletedDuplicateEdgeIds);
+  relinkedIds.push(...reminted.relinkedIds);
 
   // ── 4. Update the survivor, delete the absorbed entity + its tombstone ──
   const entityColl = col<EntityDoc>(spaceCollection(spaceId, 'entities'));
@@ -1099,7 +1101,7 @@ async function relinkAndAbsorb(
   await entityColl.deleteOne(asFilter<EntityDoc>({ _id: absorbed._id, spaceId }), { session });
   await writeTombstone(spaceId, absorbedTombstone, absorbedVersions, session);
 
-  return { seq, rekeyed, deletedDuplicateEdgeIds };
+  return { seq, rekeyed, deletedDuplicateEdgeIds, relinkedIds };
 }
 
 // ── The door ───────────────────────────────────────────────────────────────

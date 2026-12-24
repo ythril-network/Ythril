@@ -32,9 +32,7 @@ import { endIsOneOf } from './edge-ends-of-record.js';
 import { LANDING_ORDER } from './list-sort.js';
 import { writtenHereFilter } from '../sync/written-here.js';
 import { inChunks } from '../util/chunks.js';
-import type { WebhookActor } from '../webhooks/webhook-actor.js';
 import type { RefKind } from '../config/types-knowledge.js';
-import type { EdgeDoc } from '../config/types.js';
 
 /** The kinds of record whose edges go with it. */
 export type EdgeEndKind = Exclude<RefKind, 'entity'>;
@@ -43,17 +41,16 @@ export type EdgeEndKind = Exclude<RefKind, 'entity'>;
 const EDGES_PER_READ = 1_000;
 
 /**
- * Remove the edges written here, last written by `writtenUntil` (any time when absent), that name one of `ids` (records of `kind`) at either end, each
- * with its tombstone and, for an `actor`, its `edge.deleted`. A failure is thrown. A file's delete is then still owed and its retry finishes it; a fact or a chrono
- * entry is gone by then, so its remover says in the log what may be left (`record-removal.ts`). Returns how many went.
+ * Hand the ids of the edges written here, last written by `writtenUntil` (any time when absent), that name one of `ids` (records of `kind`) at either end to
+ * `remove`, a page at a time, with the condition each still has to meet when it goes; `remove` answers how many went. The remover is given and
+ * not imported, because it removes edges through this module itself (`removeEdgesNaming`, `record-removal.ts`). Returns how many went.
  */
-export async function removeEdgesNaming(
-  spaceId: string, kind: EdgeEndKind, ids: readonly string[], { writtenUntil, actor }: { writtenUntil?: string | undefined; actor?: WebhookActor | undefined } = {},
+export async function takeEdgesNaming(
+  spaceId: string, kind: EdgeEndKind, ids: readonly string[], writtenUntil: string | undefined,
+  remove: (edgeIds: readonly string[], stillMeeting: Record<string, unknown>) => Promise<number>,
 ): Promise<number> {
   if (ids.length === 0) return 0;
-  // Imported where it runs: `record-removal.ts` removes through this module after a fact or a chrono entry went.
-  const { removeRecords } = await import('./record-removal.js');
-  const edges = col<EdgeDoc>(spaceCollection(spaceId, 'edges'));
+  const edges = col<{ _id: string }>(spaceCollection(spaceId, 'edges'));
   let removed = 0;
   for (const part of inChunks(ids, READ_CHUNK)) {
     // The whole condition again in the delete itself (`filter`): an edge moved or saved again since it was read is not removed.
@@ -64,8 +61,8 @@ export async function removeEdgesNaming(
     )!;
     for (;;) {
       // The latest to land first: the embedder works through its jobs from the oldest, so the two meet once and not at every edge.
-      const page = (await edges.find(asFilter<EdgeDoc>(filter), { projection: { _id: 1 } }).sort(LANDING_ORDER).limit(EDGES_PER_READ).toArray()).map(e => String(e._id));
-      const gone = page.length === 0 ? 0 : (await removeRecords(spaceId, 'edge', page, actor, { filter })).size;
+      const page = (await edges.find(asFilter<{ _id: string }>(filter), { projection: { _id: 1 } }).sort(LANDING_ORDER).limit(EDGES_PER_READ).toArray()).map(e => String(e._id));
+      const gone = page.length === 0 ? 0 : await remove(page, filter);
       removed += gone;
       // A full page of which nothing went would be read again for ever: every edge of it was moved or saved again meanwhile, so it is not this act's.
       if (page.length < EDGES_PER_READ || gone === 0) break;
