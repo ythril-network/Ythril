@@ -30,6 +30,7 @@ import { propertyErrorsOf, refusalViewOf } from '../../core/refusal-signals';
 import { RetypeConfirmService } from '../../core/retype-confirm.service';
 import { RefusalAlertComponent } from '../../shared/refusal-alert.component';
 import { WriteWarningsComponent } from '../../shared/write-warnings.component';
+import { KnownProperties } from './known-properties';
 import { isRetypeCancelled, saveWithRetype } from './retype-flow';
 
 /**
@@ -318,7 +319,7 @@ export class FactsTabComponent extends RecordTabBase {
   readonly editRefusal = refusalViewOf(this.transloco, this.recordList.editFailure, 'refusal.failed.save');
   readonly editErrors = propertyErrorsOf(this.editRefusal);
   /** The properties the memory being edited STORED, and the type it had: what a type change must keep, and what Cancel on the retype confirmation goes back to. */
-  private editStored: ReadonlyMap<string, string | number | boolean> = new Map();
+  private editStored = new KnownProperties();
   private editOriginalType = '';
   memoryForm = { fact: '', type: '', tags: [] as string[], linkEntities: '', description: '', properties: {} as Record<string, string | number | boolean> };
   /** `type` is optional on the model: an edit model without one (an older caller's) leaves the memory's type alone. */
@@ -460,7 +461,7 @@ export class FactsTabComponent extends RecordTabBase {
   startEditMemory(mem: Fact): void {
     this.recordList.editingId.set(mem._id);
     this.recordList.clearEditFailure();
-    this.editStored = new Map(Object.entries(mem.properties ?? {}));
+    this.editStored = new KnownProperties(mem.properties);
     this.editOriginalType = mem.type ?? '';
     this.editMemory = {
       fact: mem.fact,
@@ -476,8 +477,8 @@ export class FactsTabComponent extends RecordTabBase {
   saveEditMemory(id: string): void {
     this.recordList.editSaving.set(true);
     this.recordList.clearEditFailure();
-    const schema = this.store.memorySchema(this.editMemory.type);
-    const memProps = this.store.stripEmptyOptionalProps(this.editMemory.properties, schema);
+    const known = this.editStored;
+    const properties = this.store.propertySave(this.editMemory.properties, known, this.store.memorySchema(this.editMemory.type));
     const body: Parameters<BrainApi['updateFact']>[2] = {
       fact: this.editMemory.fact.trim(),
       // Sent even when empty, as the drawer does: on an UPDATE an absent field means "leave it alone", so a cleared type has to
@@ -486,10 +487,10 @@ export class FactsTabComponent extends RecordTabBase {
       tags: this.editMemory.tags,
       linkEntities: this.editMemory.linkEntities.split(',').map(s => s.trim()).filter(Boolean),
       description: this.editMemory.description.trim(),
-      ...(Object.keys(memProps).length ? { properties: memProps } : {}),
+      ...properties.body,
     };
     saveWithRetype(this.retype, b => this.brainApi.updateFact(this.spaceId(), id, b), body, (body.type ?? this.editOriginalType) !== this.editOriginalType,
-      { stored: this.editStored.keys(), kept: this.store.withoutEmptied(this.editMemory.properties, this.editStored, schema) }).subscribe({
+      properties.edit).subscribe({
       next: (answer) => {
         const updated = this.takeWarnings(answer);
         this.recordList.editSaving.set(false);
@@ -500,6 +501,7 @@ export class FactsTabComponent extends RecordTabBase {
         this.recordList.editSaving.set(false);
         // Declining the removal puts the type back, and the properties with it: nothing was sent.
         if (isRetypeCancelled(err)) { this.onMemoryTypeChange(this.editOriginalType, 'inline'); return; }
+        known.failed(err, properties);
         this.recordList.failEdit(err);
       },
     });

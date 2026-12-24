@@ -3,6 +3,8 @@ import {
   Fact, Entity, Edge, ChronoEntry, FileMeta, SpaceMetaResponse, PropertySchema,
   KnowledgeType, ChronoType, ChronoStatus,
 } from '../../core/api.types';
+import { sameRecord, typedIn } from '../../shared/same-record';
+import type { KnownProperties, PropertySave } from './known-properties';
 
 /** The value a new record's property row starts with, from its declared schema: enum -> first option, number -> 0, boolean -> false, else ''. */
 function seedValue(schema: PropertySchema): string | number | boolean {
@@ -222,11 +224,12 @@ export class BrainStore {
   ): Record<string, string | number | boolean> {
     const from = this.schemaFor(type, fromType);
     const kept: Record<string, string | number | boolean> = {};
+    const typed = typedIn(current);
     for (const [key, value] of Object.entries(current)) {
-      const untouchedSeed = !!from && Object.hasOwn(from, key) && !storedKeys.has(key) && value === seedValue(from[key]);
+      const untouchedSeed = !!from && Object.hasOwn(from, key) && !storedKeys.has(key) && !typed.has(key) && value === seedValue(from[key]);
       if (!untouchedSeed) kept[key] = value;
     }
-    return this.buildPropertiesObject(type, kept, toType);
+    return sameRecord(this.buildPropertiesObject(type, kept, toType), current);
   }
 
   /** The property schemas of one type of a kind (an edge is keyed by its label, a chrono entry by its type); undefined when there are none. */
@@ -254,10 +257,23 @@ export class BrainStore {
    */
   withoutEmptied(
     form: Record<string, string | number | boolean>,
-    stored: ReadonlyMap<string, string | number | boolean>,
+    stored: Pick<KnownProperties, 'get'>,
     schema: Record<string, PropertySchema> | undefined,
   ): Record<string, string | number | boolean> {
     const sent = this.stripEmptyOptionalProps(form, schema);
     return Object.fromEntries(Object.entries(form).filter(([k]) => Object.hasOwn(sent, k) || k.includes('.') || (stored.get(k) ?? '') === ''));
+  }
+
+  /** What a save of `form` says about the properties: the values the person changed, and the ones they took out or emptied (Q-1209). */
+  propertySave(
+    form: Record<string, string | number | boolean>,
+    known: KnownProperties,
+    schema: Record<string, PropertySchema> | undefined,
+  ): PropertySave {
+    const properties = known.changed(this.stripEmptyOptionalProps(form, schema));
+    return {
+      body: Object.keys(properties).length ? { properties } : {},
+      edit: { stored: known.keys(), kept: this.withoutEmptied(form, known, schema) },
+    };
   }
 }

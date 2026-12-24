@@ -34,6 +34,7 @@ import { propertyErrorsOf, refusalViewOf } from '../../core/refusal-signals';
 import { RetypeConfirmService } from '../../core/retype-confirm.service';
 import { RefusalAlertComponent } from '../../shared/refusal-alert.component';
 import { WriteWarningsComponent } from '../../shared/write-warnings.component';
+import { KnownProperties } from './known-properties';
 import { isRetypeCancelled, saveWithRetype } from './retype-flow';
 
 /**
@@ -318,7 +319,7 @@ export class EntitiesTabComponent extends RecordTabBase {
   readonly editRefusal = refusalViewOf(this.transloco, this.recordList.editFailure, 'refusal.failed.save');
   readonly editErrors = propertyErrorsOf(this.editRefusal);
   /** The properties the entity being edited STORED, and the type it had: what a type change must keep, and what Cancel on the retype confirmation goes back to. */
-  private editStored: ReadonlyMap<string, string | number | boolean> = new Map();
+  private editStored = new KnownProperties();
   private editOriginalType = '';
   entityForm = { name: '', type: '', tags: [] as string[], description: '', properties: {} as Record<string, string | number | boolean> };
   editEntity = { name: '', type: '', tags: [] as string[], description: '', properties: {} as Record<string, string | number | boolean> };
@@ -420,7 +421,7 @@ export class EntitiesTabComponent extends RecordTabBase {
   startEditEntity(ent: Entity): void {
     this.recordList.editingId.set(ent._id);
     this.recordList.clearEditFailure();
-    this.editStored = new Map(Object.entries(ent.properties ?? {}));
+    this.editStored = new KnownProperties(ent.properties);
     this.editOriginalType = ent.type ?? '';
     this.editEntity = {
       name: ent.name,
@@ -435,17 +436,17 @@ export class EntitiesTabComponent extends RecordTabBase {
   saveEditEntity(id: string): void {
     this.recordList.editSaving.set(true);
     this.recordList.clearEditFailure();
-    const schema = this.store.entitySchema(this.editEntity.type);
-    const entProps = this.store.stripEmptyOptionalProps(this.editEntity.properties, schema);
+    const known = this.editStored;
+    const properties = this.store.propertySave(this.editEntity.properties, known, this.store.entitySchema(this.editEntity.type));
     const body: Parameters<BrainApi['updateEntity']>[2] = {
       name: this.editEntity.name.trim(),
       type: this.editEntity.type.trim(),
       tags: this.editEntity.tags,
       description: this.editEntity.description.trim(),
-      ...(Object.keys(entProps).length ? { properties: entProps } : {}),
+      ...properties.body,
     };
     saveWithRetype(this.retype, b => this.brainApi.updateEntity(this.spaceId(), id, b), body, body.type !== this.editOriginalType,
-      { stored: this.editStored.keys(), kept: this.store.withoutEmptied(this.editEntity.properties, this.editStored, schema) }).subscribe({
+      properties.edit).subscribe({
       next: (answer) => {
         const updated = this.takeWarnings(answer);
         this.recordList.editSaving.set(false);
@@ -456,6 +457,7 @@ export class EntitiesTabComponent extends RecordTabBase {
         this.recordList.editSaving.set(false);
         // Declining the removal puts the type back, and the properties with it: nothing was sent.
         if (isRetypeCancelled(err)) { this.onEntityTypeChange(this.editOriginalType, 'inline'); return; }
+        known.failed(err, properties);
         this.recordList.failEdit(err);
       },
     });

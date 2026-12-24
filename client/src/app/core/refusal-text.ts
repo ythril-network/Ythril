@@ -244,6 +244,15 @@ export function retypeKeys(err: unknown): { key: string; value: unknown }[] | nu
   return introduced.map(r => ({ key: r.field.slice(PROPERTIES_PREFIX.length), value: r.value }));
 }
 
+/** The properties a refusal reports as missing or empty in the record, as the write would have left it. */
+export function missingPropertyKeys(err: unknown): string[] {
+  const body = bodyOf(err);
+  if (!isSchemaViolation(body)) return [];
+  return [...rowsOf(body!['introduced']), ...rowsOf(body!['preExisting'])]
+    .filter(r => r.field.startsWith(PROPERTIES_PREFIX) && !isUndeclaredRow(r) && (r.value === null || r.value === ''))
+    .map(r => r.field.slice(PROPERTIES_PREFIX.length));
+}
+
 function describeViolation(transloco: Translate, language: string, body: Record<string, unknown>): { headline: string; rows: RefusalRow[]; more: string } {
   let introduced = rowsOf(body['introduced']);
   const preExisting = rowsOf(body['preExisting']);

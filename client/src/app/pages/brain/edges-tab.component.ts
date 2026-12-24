@@ -30,6 +30,7 @@ import { propertyErrorsOf, refusalViewOf } from '../../core/refusal-signals';
 import { RetypeConfirmService } from '../../core/retype-confirm.service';
 import { RefusalAlertComponent } from '../../shared/refusal-alert.component';
 import { WriteWarningsComponent } from '../../shared/write-warnings.component';
+import { KnownProperties } from './known-properties';
 import { isRetypeCancelled, saveWithRetype } from './retype-flow';
 
 /**
@@ -312,7 +313,7 @@ export class EdgesTabComponent extends RecordTabBase {
   readonly editRefusal = refusalViewOf(this.transloco, this.recordList.editFailure, 'refusal.failed.save');
   readonly editErrors = propertyErrorsOf(this.editRefusal);
   /** The properties the edge being edited STORED, and the label it had: what a relation change must keep, and what Cancel on the retype confirmation goes back to. */
-  private editStored: ReadonlyMap<string, string | number | boolean> = new Map();
+  private editStored = new KnownProperties();
   private editOriginalLabel = '';
   edgeForm = { from: '', fromDisplay: '', to: '', toDisplay: '', label: '', weight: null as number | null, tags: [] as string[], description: '', properties: {} as Record<string, string | number | boolean> };
   editEdge = { from: '', to: '', fromName: undefined as string | undefined, toName: undefined as string | undefined, label: '', weight: null as number | null, tags: [] as string[], description: '', properties: {} as Record<string, string | number | boolean> };
@@ -433,7 +434,7 @@ export class EdgesTabComponent extends RecordTabBase {
   startEditEdge(edge: Edge): void {
     this.recordList.editingId.set(edge._id);
     this.recordList.clearEditFailure();
-    this.editStored = new Map(Object.entries(edge.properties ?? {}));
+    this.editStored = new KnownProperties(edge.properties);
     this.editOriginalLabel = edge.label;
     this.editEdge = {
       from: edge.from,
@@ -452,17 +453,17 @@ export class EdgesTabComponent extends RecordTabBase {
   saveEditEdge(id: string): void {
     this.recordList.editSaving.set(true);
     this.recordList.clearEditFailure();
-    const schema = this.store.edgeSchema(this.editEdge.label);
-    const edgeProps = this.store.stripEmptyOptionalProps(this.editEdge.properties, schema);
+    const known = this.editStored;
+    const properties = this.store.propertySave(this.editEdge.properties, known, this.store.edgeSchema(this.editEdge.label));
     const body: Parameters<BrainApi['updateEdge']>[2] = {
       label: this.editEdge.label.trim(),
       tags: this.editEdge.tags,
       description: this.editEdge.description.trim(),
       ...(this.editEdge.weight != null ? { weight: this.editEdge.weight } : {}),
-      ...(Object.keys(edgeProps).length ? { properties: edgeProps } : {}),
+      ...properties.body,
     };
     saveWithRetype(this.retype, b => this.brainApi.updateEdge(this.spaceId(), id, b), body, body.label !== this.editOriginalLabel,
-      { stored: this.editStored.keys(), kept: this.store.withoutEmptied(this.editEdge.properties, this.editStored, schema) }).subscribe({
+      properties.edit).subscribe({
       next: (answer) => {
         const updated = this.takeWarnings(answer);
         this.recordList.editSaving.set(false);
@@ -473,6 +474,7 @@ export class EdgesTabComponent extends RecordTabBase {
         this.recordList.editSaving.set(false);
         // Declining the removal puts the relation back, and the properties with it: nothing was sent.
         if (isRetypeCancelled(err)) { this.onEdgeLabelChange(this.editOriginalLabel, 'inline'); return; }
+        known.failed(err, properties);
         this.recordList.failEdit(err);
       },
     });
