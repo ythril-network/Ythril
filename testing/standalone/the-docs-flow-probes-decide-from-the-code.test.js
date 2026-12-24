@@ -378,24 +378,35 @@ describe('check-i-docs-pages-and-nav-complete', () => {
     assert.match(v.reason, /docs\/integration-guide\/01-getting-ythril\.md is in no navigation/);
   });
 
+  it('reads the first section that has an Added bullet, so it has one to read right after a release', () => {
+    const released = ['## [Unreleased]', '', '## [2.0.0] — 2026-01-02', '', '### Fixed', '', '- b', '', '## [1.0.0] — 2026-01-01', '', '### Added', '',
+      '- **Sync:** a.', '', '### Fixed', '', '- c'];
+    for (const eol of ['\n', '\r\n']) assert.deepEqual(addedBullets(released.join(eol)), ['- **Sync:** a.']);
+  });
+
+  /** A real Added bullet that `pick` accepts and the changelog it stands in; a release without one is stood in for by `small`. */
+  const addedBulletOr = (pick, small) => {
+    const real = addedBullets(changelog).find(pick);
+    return real ? { bullet: real, text: changelog } : { bullet: small, text: ['## [9.9.9] — 2026-01-01', '', '### Added', '', small, ''].join('\n') };
+  };
+
   it('fails on a route the changelog adds that no page prints: a real changelog route renamed', () => {
-    const bullet = addedBullets(changelog).find(b => /\b(GET|POST|PUT|PATCH|DELETE)\s+\/api\/[a-z]/.test(b));
-    assert.ok(bullet, 'the newest Added section names a route');
-    const planted = changelog.replace(bullet, bullet.replace(/(\b(?:GET|POST|PUT|PATCH|DELETE)\s+\/api\/)([a-z])/, '$1zz-$2'));
+    const { bullet, text } = addedBulletOr(b => /\b(GET|POST|PUT|PATCH|DELETE)\s+\/api\/[a-z]/.test(b), '- **Sync:** `GET /api/spaces` lists them.');
+    const planted = text.replace(bullet, bullet.replace(/(\b(?:GET|POST|PUT|PATCH|DELETE)\s+\/api\/)([a-z])/, '$1zz-$2'));
     const v = decidePages({ ...input, changelog: planted });
     assert.equal(v.holds, false);
     assert.match(v.reason, /the changelog adds (GET|POST|PUT|PATCH|DELETE) \/api\/zz-/);
   });
 
   it('fails on a tool the changelog adds that no page names, and an allow entry for it holds', () => {
-    const toolBullet = addedBullets(changelog).find(b => [...b.matchAll(/`([a-z][a-z0-9_]+)`/g)].some(m => toolNames.has(m[1])));
-    assert.ok(toolBullet, 'the newest Added section names a tool');
+    const { bullet: toolBullet, text } = addedBulletOr(b => [...b.matchAll(/`([a-z][a-z0-9_]+)`/g)].some(m => toolNames.has(m[1])),
+      '- **Brain:** `save_fact` saves one.');
     const tool = [...toolBullet.matchAll(/`([a-z][a-z0-9_]+)`/g)].map(m => m[1]).find(n => toolNames.has(n));
     const planted = docs.map(d => ({ ...d, text: d.text.replace(new RegExp(`(?<![A-Za-z0-9_])${tool}(?![A-Za-z0-9_])`, 'g'), 'REMOVED') }));
-    const bad = decidePages({ ...input, docs: planted });
+    const bad = decidePages({ ...input, docs: planted, changelog: text });
     assert.equal(bad.holds, false);
     assert.ok(bad.reason.includes(`the changelog adds the tool ${tool}`), bad.reason);
-    const ok = decidePages({ ...input, docs: planted, allow: [{ key: `changelog ${tool}`, reason: 'planted', reviewBy: '2999-01-01' }] });
+    const ok = decidePages({ ...input, docs: planted, changelog: text, allow: [{ key: `changelog ${tool}`, reason: 'planted', reviewBy: '2999-01-01' }] });
     assert.ok(!ok.reason.includes(`the changelog adds the tool ${tool}`), ok.reason);
   });
 
