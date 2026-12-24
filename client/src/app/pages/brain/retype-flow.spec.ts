@@ -183,14 +183,20 @@ const typeOf = (body: UpdateBody): string | undefined => body.type ?? body.label
 const fail422 = (introduced: WireRow[], preExisting: WireRow[] = []) =>
   throwError(() => httpFailure(422, refusalBody({ introduced, preExisting })));
 
-/** A strict server: refuses a write that leaves a key the new type does not declare and the old type did, answers a write that does not. */
-function strictServer(oldDeclares: string[] = A_DECLARES): ServerFn {
+/**
+ * A strict server over a record that stores `stored`: it judges the record as the write leaves it, stored values included, and refuses a write
+ * that leaves one of them under a type that does not declare it. A write it takes is stored, and answered with the whole record.
+ */
+function strictServer(opened: Props = STORED): ServerFn {
+  let stored = opened;
   return body => {
     const gone = new Set((body.deleteFields ?? []).map(f => f.replace(/^properties\./, '')));
-    const introduced = Object.keys(body.properties ?? {})
-      .filter(k => !gone.has(k) && !B_DECLARES.includes(k) && oldDeclares.includes(k))
-      .map(k => undeclaredRow(k, (body.properties as Props)[k]));
-    return introduced.length ? fail422(introduced) : of({ _id: 'r1', ...body });
+    const after: Props = { ...stored, ...body.properties };
+    for (const k of gone) delete after[k];
+    const introduced = Object.keys(after).filter(k => !B_DECLARES.includes(k)).map(k => undeclaredRow(k, after[k]));
+    if (introduced.length) return fail422(introduced);
+    stored = after;
+    return of({ _id: 'r1', ...body, properties: after });
   };
 }
 
@@ -224,11 +230,44 @@ describe.each(SURFACES)('retype from the $label editor', ({ kind, mode, a, b }) 
     const [first, second] = r.sent();
     expect(typeOf(first)).toBe(b);
     expect(first.deleteFields ?? [], 'the first attempt must not delete anything').toEqual([]);
-    expect(first.properties).toHaveProperty('drop');
     expect(typeOf(second)).toBe(b);
     expect(second.deleteFields).toEqual(['properties.drop']);
-    expect(second.properties ?? {}).not.toHaveProperty('drop');
-    expect(second.properties).toHaveProperty('keep', 'k');
+    // `keep` is nobody's edit, and `extra`, the start value of the new type, is empty and so not sent.
+    for (const body of [first, second]) expect(body.properties ?? {}, 'a value the person did not change was sent').toEqual({});
+  });
+
+  it('a removed property goes back into the record with its old type, also when the answer to the removal was lost', async () => {
+    const strict = strictServer();
+    let lost = false;
+    const r = await run(kind, mode, STORED, body => {
+      if (lost) return of({ _id: 'r1', ...body });
+      const answer = strict(body);
+      lost = !!body.deleteFields?.length;
+      return lost ? throwError(() => ({ status: 0 })) : answer;
+    }, () => true);
+    await r.setType(b);
+    r.save();
+    await vi.waitFor(() => expect(lost, 'the removal was never sent').toBe(true));
+    await r.settled();
+    await r.setType(a);
+    r.save();
+    await r.settled();
+    expect(r.sent().at(-1)!.properties).toEqual({ drop: 'd' });
+  });
+
+  // An inline row closes with its save; the drawer stays open.
+  it.runIf(mode === 'drawer')('after a yes the open form no longer shows the removed property, and the next save does not send it again', async () => {
+    const r = await run(kind, mode, STORED, strictServer(), () => true);
+    await r.setType(b);
+    r.save();
+    await r.settled();
+    await r.settled();
+    expect(r.keys()).not.toContain('drop');
+    const before = r.sent().length;
+    r.save();
+    await r.settled();
+    expect(r.sent().slice(before).map(body => Object.keys(body.properties ?? {}))).toEqual([[]]);
+    expect(r.alerts()).toBe('');
   });
 
   it('on no, sends nothing more and puts the type control back to what it was', async () => {
@@ -295,27 +334,25 @@ describe.each(SURFACES)('retype from the $label editor', ({ kind, mode, a, b }) 
     expect(r.sent()[0].deleteFields ?? []).toEqual([]);
   });
 
-  it('more than 100 introduced keys: the first resend carries at most 100 deleteFields, the rest come back as a second refusal and a second confirm', async () => {
+  it('more than 100 introduced keys: the resend carries at most 100 deleteFields, the rest come back as a second refusal and a second confirm', async () => {
     const many = Array.from({ length: 130 }, (_v, i) => `k${String(i).padStart(3, '0')}`);
     const stored: Props = Object.fromEntries(many.map(k => [k, 'v']));
-    const r = await run(kind, mode, stored, strictServer(many), () => true, many);
+    // Declined the second time: the server refuses a write whole, so one after the other cannot remove more than 100 keys with a change of type.
+    let asks = 0;
+    const r = await run(kind, mode, stored, strictServer(stored), () => ++asks === 1, many);
     await r.setType(b);
     r.save();
     await vi.waitFor(() => expect(r.confirm, 'a second confirm was never asked for the keys beyond the cap').toHaveBeenCalledTimes(2), { timeout: 8000 });
-    await vi.waitFor(() => expect(r.sent().at(-1)?.deleteFields?.length ?? 0).toBeGreaterThan(0));
+    await r.settled();
 
-    const sent = r.sent();
-    expect(sent.length, 'one update per refusal plus the last').toBeGreaterThanOrEqual(3);
-    const resends = sent.slice(1);
-    for (const body of resends) {
-      expect(body.deleteFields!.length, 'a write may delete at most 100 fields').toBeLessThanOrEqual(100);
-    }
+    const [first, resend, ...more] = r.sent();
+    expect(more, 'an update went out after the person declined').toEqual([]);
+    expect(first.deleteFields ?? []).toEqual([]);
+    const removed = resend.deleteFields!.map(f => f.replace(/^properties\./, ''));
+    expect(removed, 'a write may delete at most 100 fields').toHaveLength(100);
     const asked = r.confirm.mock.calls.map((c: unknown[]) => (c[0] as { key: string }[]).map(k => k.key));
-    expect(asked[1].length, 'the second confirm lists what the first resend did not remove').toBeLessThan(asked[0].length);
-    const removed = new Set(resends.flatMap(b => b.deleteFields!.map(f => f.replace(/^properties\./, ''))));
-    expect([...removed].sort(), 'every introduced key is removed by the end').toEqual(many);
-    const last = sent.at(-1)!;
-    expect(Object.keys(last.properties ?? {}).filter(k => many.includes(k)), 'the last write still carries a removed key').toEqual([]);
+    expect([...asked[0]].sort()).toEqual(many);
+    expect([...asked[1]].sort(), 'the second confirm lists what the resend did not remove').toEqual(many.filter(k => !removed.includes(k)));
   });
 });
 
@@ -377,7 +414,7 @@ describe.each(SURFACES)('emptying a stored property in the $label editor', ({ ki
     await vi.waitFor(() => expect(r.sent()).toHaveLength(1));
     const [body] = r.sent();
     expect([...(body.deleteFields ?? [])].sort()).toEqual(['properties.note', 'properties.weight']);
-    expect(body.properties).toEqual({ keep: 'k' });
+    expect(body.properties ?? {}).toEqual({});
   });
 
   it('sends a required one as empty, so the server says what is missing', async () => {
@@ -386,7 +423,57 @@ describe.each(SURFACES)('emptying a stored property in the $label editor', ({ ki
     r.save();
     await vi.waitFor(() => expect(r.sent()).toHaveLength(1));
     expect(r.sent()[0].deleteFields ?? []).toEqual([]);
-    expect(r.sent()[0].properties).toEqual({ keep: 'k', weight: '' });
+    expect(r.sent()[0].properties).toEqual({ weight: '' });
+  });
+});
+
+/**
+ * An update merges `properties`, so a value that is not sent keeps what is stored. Sent although nobody changed it, the older value on the form
+ * replaces the one somebody stored since the form was filled, with no message (Q-1209).
+ */
+describe.each(SURFACES)('the properties of a save in the $label editor', ({ kind, mode }) => {
+  const answered = (body: UpdateBody) => of({ _id: 'r1', author: { instanceId: 'test-instance', instanceLabel: 'Test Instance' }, ...body });
+  const type = async (r: Run, key: string, text: string) => {
+    const row = [...r.host.querySelectorAll<HTMLElement>('.prop-row')].find(el => el.querySelector<HTMLInputElement>('.prop-key')?.value === key);
+    const field = row!.querySelector<HTMLInputElement>('.prop-val')!;
+    field.value = text;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await r.settled();
+  };
+
+  it('are the one the person changed, and none when they changed none', async () => {
+    const stored: Props = { keep: 'k', drop: 'd', seats: 5, open: false, undeclared: 'u' };
+    const untouched = await run(kind, mode, stored, answered, () => true);
+    untouched.save();
+    await vi.waitFor(() => expect(untouched.sent()).toHaveLength(1));
+    expect(untouched.sent()[0].properties ?? {}).toEqual({});
+
+    const r = await run(kind, mode, stored, answered, () => true);
+    await type(r, 'keep', 'changed');
+    r.save();
+    await vi.waitFor(() => expect(r.sent()).toHaveLength(1));
+    expect(r.sent()[0].properties).toEqual({ keep: 'changed' });
+  });
+
+  it('hold the start value of a required property the record lacks', async () => {
+    const r = await run(kind, mode, { keep: 'k' }, answered, () => true, { keep: {}, seats: { type: 'number', required: true } });
+    r.save();
+    await vi.waitFor(() => expect(r.sent()).toHaveLength(1));
+    expect(r.sent()[0].properties).toEqual({ seats: 0 });
+  });
+
+  it('hold a value the person set back after a save that got no answer, which may be stored', async () => {
+    let answers = false;
+    const r = await run(kind, mode, { keep: 'k', drop: 'd' }, body => (answers ? answered(body) : throwError(() => httpFailure(0, null))), () => true);
+    await type(r, 'keep', 'changed');
+    r.save();
+    await vi.waitFor(() => expect(r.sent()).toHaveLength(1));
+    await r.settled();
+    answers = true;
+    await type(r, 'keep', 'k');
+    r.save();
+    await vi.waitFor(() => expect(r.sent()).toHaveLength(2));
+    expect(r.sent()[1].properties).toEqual({ keep: 'k' });
   });
 });
 

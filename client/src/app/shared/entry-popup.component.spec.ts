@@ -104,6 +104,56 @@ describe('a save that succeeds with warnings', () => {
 
 });
 
+describe('the properties of a save', () => {
+  const stored = { ...RECORD, properties: { age: 36, room: '12', desk: 'north' } };
+
+  /** What is sent when the JSON of the open record becomes `next`. */
+  async function bodyOf(next: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const update = vi.fn((_space: unknown, _id: unknown, body: unknown) => of({ ...stored, ...(body as object) }));
+    const h = mount(update);
+    h.fixture.componentRef.setInput('record', structuredClone(stored));
+    await h.settle();
+    h.fixture.componentInstance.onRawJsonChange(JSON.stringify(next));
+    h.saveButton().click();
+    await h.settle();
+    expect(update).toHaveBeenCalledTimes(1);
+    return update.mock.calls[0]![2] as Record<string, unknown>;
+  }
+
+  // Sent whole, an old value replaces the one somebody stored since the popup was opened (Q-1209).
+  it('are only the ones the person changed or added', async () => {
+    const body = await bodyOf({ ...stored, properties: { ...stored.properties, age: 37, floor: '3' } });
+    expect(body['properties']).toEqual({ age: 37, floor: '3' });
+    expect(body['deleteFields'] ?? []).toEqual([]);
+  });
+
+  it('name the one the person took out as removed, and no other', async () => {
+    const body = await bodyOf({ ...stored, properties: { age: 36, room: '12' } });
+    expect(body['deleteFields']).toEqual(['properties.desk']);
+    expect(body['properties'] ?? {}).toEqual({});
+  });
+
+  it('remove nothing when the JSON holds no properties at all', async () => {
+    const { properties: _none, ...without } = stored;
+    const body = await bodyOf({ ...without, name: 'Bea' });
+    expect(body['deleteFields'] ?? []).toEqual([]);
+    expect(body).not.toHaveProperty('properties');
+  });
+
+  it('hold a value the person set back after a save that got no answer, which may be stored', async () => {
+    const update = vi.fn<(...args: unknown[]) => unknown>(() => throwError(() => ({ status: 0 })));
+    const h = mount(update);
+    h.fixture.componentInstance.onRawJsonChange(JSON.stringify({ ...RECORD, properties: { age: 37 } }));
+    h.saveButton().click();
+    await h.settle();
+    h.fixture.componentInstance.onRawJsonChange(JSON.stringify({ ...RECORD, name: 'Bea' }));
+    h.saveButton().click();
+    await h.settle();
+    expect(update).toHaveBeenCalledTimes(2);
+    expect((update.mock.calls[1]![2] as Record<string, unknown>)['properties']).toEqual({ age: 36 });
+  });
+});
+
 describe('a save that succeeds without warnings', () => {
   it('says Saved through a translation key, in a polite status container, and tells the host with `saved`', async () => {
     const h = mount(() => of(structuredClone(RECORD)));
