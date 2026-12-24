@@ -41,6 +41,12 @@
       "match": "respBody['embedding'] = { ...emb",
       "reason": "the `embedding` slot of the instance's model configuration, masked for an answer: a setting, never a stored vector",
       "reviewBy": "2027-06-01"
+    },
+    {
+      "file": "server/src/config/model-keys.ts",
+      "match": "embedding: [getEmbeddingApiKey]",
+      "reason": "the `embedding` slot in the table that names where each model slot's key is read: a reader of a setting, never a stored vector",
+      "reviewBy": "2027-06-01"
     }
   ]
 }
