@@ -338,7 +338,9 @@ export interface LinkReconcile {
  * call that added and removed the same link. The link stood below it then, and every peer that holds the mark refuses the link. So a row that still
  * stands gets a version above the mark. A row that is gone was removed by whoever left the mark, and both are left alone.
  *
- * One look after the write is enough: a removal that comes later finds the row, and removes it with its mark.
+ * One look after the write covers every removal that is made here: a later one finds the row, and removes it with its mark. Two cases stay open. A peer's
+ * deletion that was judged before the row was there and is stored after this look removes nothing, and its mark stays above the row. And a mark above
+ * {@link VERSION_FLOOR_CAP} that names this row, or a later one, as what it deleted stays where it is.
  */
 async function clearMarksOf(spaceId: string, rows: readonly LinkDoc[]): Promise<Map<string, LinkDoc>> {
   const lifted = new Map<string, LinkDoc>();

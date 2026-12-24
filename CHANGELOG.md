@@ -18,9 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | An edit, a merge of two entities or the removal of one link that lost against other writes eight times in a row answers `409` `write_race_lost`. Until now an edit then answered `404` for a record that is there | Send the call again |
 | The second of two calls that remove the same link at the same moment answers `404`, no longer `204` | Treat it as "already removed" |
 | A member of a network that still runs an older version can still remove a link that another call added at the same moment, and that removal reaches every member | Update every member |
-| Not repaired: a link removed from a file while the file is being moved can come back at the new path | Remove it again after the move |
+| Not repaired: a link removed from a file while the file is being moved, or after a restart cut the move off, can come back at the new path | Remove it again after the move |
 | Not repaired: links set through a file's details while the file is being moved stay at the old path, and the call answers `404` | Set them again at the new path |
-| Not repaired: after a restart cut off a file's move, a new file uploaded at the old path can show the links of the moved file | Remove them from the new file |
+| Not repaired: after a restart cut off a file's move, a new file uploaded at the old path can show the moved file's links, and a new version uploaded at the new path can lose them if the record had not moved yet | Check the links of the files at both paths |
 | Not repaired: saving a record under its existing id, with a save tool or a create call, can replace what a sync stored in it at the same moment under the same version | Change existing records with the update calls |
 | Not repaired: a save still sends the form's name, description and links, a fact's or chrono entry's tags, and start values nobody chose; they replace what was stored elsewhere meanwhile | Reload the page before you edit a record that something else writes to |
 
@@ -35,8 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Records:** an edit or the resolving of a version conflict no longer brings back the text of a chrono entry that the retention period cleared in the same moment.
 - **Files:** writing a file again while its record is being removed leaves a file with its record; the record was missing.
 - **Links:** adding or removing one link changes that link only, also when the face recogniser adds it. A link that another call added at the same moment was removed, on every member of the network, and one that another call removed came back.
-- **Links:** a link added to a file while the file is moved stands at the new path; it was removed. A move that stopped halfway and is finished later keeps every link. So does a file that gets a new version at the new path before that: it lost all its links.
-- **Links:** a link added at the moment when a deletion of the same link arrives is kept by every member of the network. The others refused it, and it stood on one instance only.
+- **Links:** a link added to a file while the file is moved stands at the new path; it was removed. A move that stopped halfway and is finished later keeps every link. So does a file whose record had moved already when a new version was uploaded at the new path: it lost all its links.
+- **Links:** a link gets a version above a deletion of the same link that arrives while the link is being written. The other members of the network refused such a link, so it stood on one instance only.
 - **Restore:** a restore asked for while a space was being renamed emptied that space and ended as completed. It is now refused with `409` `restore_rename_stands` until the rename has ended.
 - **Restore:** beside a rename that stopped part way, a restore leaves that space as it is, restores the other spaces, and its report says why. The same holds for a space whose rename ended after the restore was asked for. Until you abandon that restore, only an instance admin can use the instance.
 - **Web client:** a save sends only the properties somebody changed in the form. It sent all of them, so an older value on the form replaced one that a tool, another tab or a synced instance had stored meanwhile. This holds for the record form and the JSON window.

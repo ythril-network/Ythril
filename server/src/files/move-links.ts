@@ -29,7 +29,8 @@
  * A move can be given up half-way: the bytes at the new path were replaced before its remaining batches ran. {@link settleAbandonedLinks}
  * then judges each file by where its record stands, when the marker that would have finished the move is finally cleared:
  *
- *  - only at the new path: the file HAS moved, and the upload over it is its next version. Step 3 is made up for ({@link carryLeftLinks});
+ *  - only at the new path: the file HAS moved with its links, and an upload over it is its next version. The new path is left as it is, and the old one
+ *    loses the links that stand at both. Nothing is ADDED at the new path: by now another file can stand there, or somebody has removed a link;
  *  - anywhere else: what step 1 put at the new path describes a file that is not there, and exactly those links are taken back off.
  */
 import { reconcileLinkRows } from '../brain/write-plan/commit.js';
@@ -179,9 +180,17 @@ export async function settleAbandonedLinks(spaceId: string, moves: readonly Link
   for (const part of inChunks([...moves], READ_CHUNK)) {
     const standing = await filesStandingAt(spaceId, part.flatMap(m => [m.from, m.to]));
     const hasMoved = (m: LinkMove): boolean => standing.has(m.to) && !standing.has(m.from);
-    await carryLeftLinks(spaceId, part.filter(hasMoved));
+    await removeCarriedLinks(spaceId, part.filter(hasMoved));
     await removeConvergedLinks(spaceId, part.filter(m => !hasMoved(m)));
   }
+}
+
+/** Take off the OLD ids the links that their file holds at its new id too, with the tombstones that tell peers. Changes nothing at the new ids. One chunk. */
+async function removeCarriedLinks(spaceId: string, part: readonly LinkMove[]): Promise<void> {
+  const newIdOf = new Map(part.map(m => [m.from, m.to] as const));
+  const held = await targetsOf(spaceId, [...newIdOf.values()]);
+  const rows = (await fileLinksWithAuthors(spaceId, [...newIdOf.keys()])).filter(r => held.get(newIdOf.get(r.from)!)?.[r.toKind]?.includes(r.to) ?? false);
+  await removeWithTombstones(spaceId, 'links', rows.map(r => ({ _id: r._id, type: 'link' as const, originalSeq: r.seq })));
 }
 
 /**
