@@ -45,6 +45,7 @@ import { linkIdFor } from '../link-id.js';
 import { removeWithTombstones } from '../tombstones.js';
 import { takeBackEdgesToGoneEntities, takeBackLinksToGoneEntities } from '../gone-entity-references.js';
 import { atReadSeq } from '../../db/at-read-seq.js';
+import { withinWriteBound } from '../../db/write-bound.js';
 import { VERSION_FLOOR_CAP } from '../../util/seq.js';
 import { MAX_ATTEMPTS } from '../write-at-read-version.js';
 import { EndpointRemoved, ENDPOINT_REMOVED, RecordWriteRaceLost } from '../../util/errors.js';
@@ -472,7 +473,8 @@ export async function reconcileLinkRows(
         }
         return rows;
       }, 'link.reconcile.add');
-      const lifted = await clearMarksOf(spaceId, stored.filter((_, i) => !there.has(i)));
+      // In a bound of its own: the rows' hold is over, and a wipe or deletion of the space waits for this call (`admitSpaceWrite`).
+      const lifted = await withinWriteBound(() => clearMarksOf(spaceId, stored.filter((_, i) => !there.has(i))));
       const rows = stored.map(row => lifted.get(row._id) ?? row);
       rows.forEach((row, i) => { const c = counts[additions[i]!.at]!; if (there.has(i)) c.added--; else c.written.push(row); });
       // The writer's half of the two-sided check (Q-305): a row that names an entity deleted meanwhile is taken back, and the record that carried it keeps its write.

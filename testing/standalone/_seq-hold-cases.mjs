@@ -26,10 +26,12 @@
  * It does not derive the holders — `a-write-inside-a-seq-hold-always-ends-db` does, and fails when a derived holder has
  * no case here. Fixtures are literal on purpose: the derivation decides a case is owed, not this table.
  */
+import assert from 'node:assert/strict';
 import { build } from './_push-door.mjs';
 import { PEER_TOKEN } from './_push-door.mjs';
 import { holdForkLock, DIVERGENT } from './_stalled-write-doors.mjs';
 import { holdDocumentLock } from './_write-faults.mjs';
+import { parkDriverCall } from './_parked-driver-call.mjs';
 import { waitFor } from '../_shared/wait-for.mjs';
 import { seedClaim } from './_media-claim.mjs';
 import { forkIdOf } from './_fork-kinds.mjs';
@@ -160,7 +162,8 @@ export async function seedHolderSpace(door, space) {
  * One or more stalled runs per holder: `{ label, lock, collection, run }`, with `lock` a function returning the lock a write INSIDE the
  * hold waits on and `collection` the one it holds. `ctx` is `{ door, mods }` (and `fixture`, the door's fixture steps over the harness's own
  * client, when its test has one), read when a case RUNS, so the table can be built when the tests are registered, before the door is open.
- * Fixtures are literal on purpose — the derivation decides a case is owed, not this table.
+ * Fixtures are literal on purpose — the derivation decides a case is owed, not this table. `leaves`, when a case has one, throws unless the store holds
+ * what the ended write must have left; it is asked once the lock is gone.
  */
 /**
  * The server modules a holder case's `lock` may name, each with why it is not a write on the server's client. A `lock` is a FIXTURE step: it runs on
@@ -194,6 +197,9 @@ export function serverCallsOfLocks(holders) {
   }
   return { inspected, calls };
 }
+
+/** The version of a peer's deletion mark: above any the seeded space hands out before it, so a link written there stands below it. */
+const MARK_ABOVE_LINK = 50;
 
 /** The orphaned fork each space's `resolveOrphan` case seeded, by space: its id is derived when the lock seeds it, and the run resolves that row. */
 const orphanOf = new Map();
@@ -332,6 +338,36 @@ export function holderCases(ctx, S) {
       label: 'link rows reconciled (a new link row)', collection: `${S}_links`,
       lock: () => idLock('links', ctx.mods.linkId.linkIdFor(F, 'fact', E1, 'entity'))(),
       run: () => ctx.mods.commit.reconcileLinkRows(S, [{ from: F, fromKind: 'fact', desired: { entity: [E1] }, author: AUTHOR, minted: true }]),
+    }],
+    // Q-1208: a deletion mark that lands beside a link just written, and above it, gets the link a second write, above the mark. That second write is the one that
+    // stalls, so the lock cannot stand before the call: the call's first write waits for the same row. It is taken between the two, with the mark.
+    'server/src/brain/write-plan/commit.ts:liftLinkRow': [{
+      label: 'a link given a version above a deletion mark that landed beside it', collection: `${S}_links`,
+      // The two variants of the landing experiment put their odd clock on every bounded write, so on the first one too, which has to land before this one can stall.
+      baseOnly: true,
+      lock: async () => {
+        const id = ctx.mods.linkId.linkIdFor(F, 'fact', E1, 'entity');
+        const written = parkDriverCall(ctx.door.mongo, S, 'links', 'bulkWrite', () => true);
+        let taken = null;
+        written.reached.then(() => {
+          taken = (async () => {
+            await (ctx.fixture ?? ctx.door).coll(S, 'tombstones').insertOne(build.tombstone(S, id, 'link', MARK_ABOVE_LINK, { originalSeq: 1 }));
+            return holdDocumentLock(mongo(), `${S}_links`, { filter: { _id: id } });
+          })();
+          taken.then(written.release, written.release);
+        });
+        return { release: async (o) => { written.release(); await (await taken)?.release(o); } };
+      },
+      run: () => ctx.mods.commit.reconcileLinkRows(S, [{ from: F, fromKind: 'fact', desired: { entity: [E1] }, author: AUTHOR, minted: true }]),
+      // Not half a lift: the link stands whole as its first write stored it, and the mark as the peer sent it.
+      leaves: async () => {
+        const id = ctx.mods.linkId.linkIdFor(F, 'fact', E1, 'entity');
+        const [link, mark] = await Promise.all(['links', 'tombstones'].map(part => ctx.door.coll(S, part).findOne({ _id: id })));
+        assert.equal(mark?.seq, MARK_ABOVE_LINK, 'the deletion mark is not the one that landed');
+        assert.equal(link?.to, E1, 'the link its first write stored is gone');
+        assert.ok(link.seq > SEEDED_COUNTER && link.seq < MARK_ABOVE_LINK, `the ended write left the link at version ${link.seq}`);
+        assert.equal(link.posAtSeq, link.seq, 'the link has the position of another version');
+      },
     }],
     'server/src/files/file-meta.ts:upsertFileMeta': [{
       label: 'a file record created', collection: `${S}_files`, lock: idLock('files', 'new.md'),

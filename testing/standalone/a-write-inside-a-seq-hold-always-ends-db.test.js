@@ -50,13 +50,13 @@ import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { openPushDoor } from './_push-door.mjs';
+import { build, openPushDoor } from './_push-door.mjs';
 import { trackedSources } from './_sources.mjs';
 import { stripComments } from './_strip-comments.mjs';
 import { topLevelFunctionSpans } from './_call-graph.mjs';
 import { lineBefore } from './_structural-window.mjs';
 import { holdDocumentLock, holdCounterLock, settleWithin, eventually, setWriteBoundForTest } from './_write-faults.mjs';
-import { holderCases, loadHolderModules, seedHolderSpace, heldPositionTaken, F } from './_seq-hold-cases.mjs';
+import { holderCases, loadHolderModules, seedHolderSpace, heldPositionTaken, AUTHOR, E1, F } from './_seq-hold-cases.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -172,6 +172,7 @@ describe('a write inside a record-position hold always ends', { skip }, () => {
           + `(${BOUND.holdDeadlineMs} ms) ended it, so every position-paged pull of space '${S}' was held below position ${r.heldAt} for as long as the lock lived`);
         assert.equal(r.after, undefined,
           `${c.label}: the write ended after ${r.res.elapsedMs} ms but the hold on position ${r.after} was not released — the horizon is stuck`);
+        await c.leaves?.();
       });
     }
   }
@@ -201,6 +202,20 @@ describe('a write inside a record-position hold always ends', { skip }, () => {
       `${report.res.elapsedMs} ms after a write stalled inside the hold on position ${report.heldAt}, a pull of '${R}' still does not `
       + `serve ${report.later._id}, committed above it (served ${JSON.stringify(report.after)}). The bound `
       + `(${BOUND.holdDeadlineMs} ms) should have ended the stalled write and released the horizon.`);
+  });
+
+  // The write after a hold: a link that is added again takes its old deletion mark away once its own row has landed and the position is free. The call
+  // counts as an open write of the space until then, so without a bound a wipe or a deletion of the space waited as long as the mark stayed locked (Q-1208).
+  it('a link whose old deletion mark is locked: the call ends within the bound after its row has landed', { timeout: ENTER_MS + CAP_MS + 30_000 }, async () => {
+    const id = mods.linkId.linkIdFor(F, 'fact', E1, 'entity');
+    await door.coll(S, 'tombstones').insertOne(build.tombstone(S, id, 'link', 1));
+    const r = await stalled(S, {
+      lock: () => holdDocumentLock(door.mongo, `${S}_tombstones`, { filter: { _id: id } }),
+      run: () => mods.commit.reconcileLinkRows(S, [{ from: F, fromKind: 'fact', desired: { entity: [E1] }, author: AUTHOR, minted: true }]),
+    });
+    assert.ok(r.res.settled, `the call was still waiting ${r.res.elapsedMs} ms later behind the locked mark: no bound (${BOUND.holdDeadlineMs} ms) ended it`);
+    assert.equal(r.res.ok, false, 'fixture: the call succeeded, so the lock did not stall the removal of the mark');
+    assert.equal((await door.coll(S, 'links').findOne({ _id: id }))?.to, E1, 'fixture: the link was not stored, so the call ended before it came to the mark');
   });
 
   // The other half of the bound: a write takes its VERSION before it holds a position, so a stalled allocation (the counter row locked)
