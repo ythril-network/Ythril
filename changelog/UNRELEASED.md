@@ -8,6 +8,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 
 | Changes on upgrade | Action |
 |---|---|
+| A network where a member lacks a space reads `partial`, not `failed`, and sends no `sync.cycle.completed`; `sync.cycle.partial` fires when the missing or held spaces change | Accept or dismiss the space on that member; also alert on `ythril_space_exchange_declined` |
 | Records tied on a `sort` field of `POST /api/filter` or MCP `filter` come in landing order, no longer by id | None; page with `skip` as before |
 | A pub/sub subscriber's schema edit answers `200` and stays in its own definitions, not `202 vote_pending`; `targetNetwork` on it is `400` | Change the schema on the publisher; upgrade it (an older one passes a subscriber's round) |
 | An RDF import with `schema` set builds the space's schema from the file's classes and shapes and writes it only when the data passes; it needs `schema: write` | None; without `schema` an import is unchanged |
@@ -41,6 +42,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | A sync read needs `knowledge` or `files` read (`merkle` both) | Grant them to hand-made sync tokens |
 | Compose: ollama and whisper start after one-shot `ollama-models`/`whisper-models` fetched their models; the first `up` waits for the download | List other models in `OLLAMA_PULL_MODELS`/`WHISPER_PULL_MODELS`, then `docker compose up ollama-models` |
 | Compose: whisper uses the `ythril-whisper-models` volume; its first start copies the models of `ythril-whisper-cache` | None; remove `ythril-whisper-cache` after the upgrade if you like |
+| Compose: the database asks for 64000 open files; a rootless Docker whose user limit is lower refuses to start it | Raise the user's limit on the host, or set `YTHRIL_MONGO_NOFILE_LIMIT` to what it allows |
 | Webhooks with empty `events` get sync, member and vote events: `network`, no `spaceId`; a create or update naming an unknown space or network id, or one twice, is refused `400` (spaces were stored) | Read `group` first; send known ids |
 
 ### Added
@@ -304,6 +306,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Schema library:** a group named like a built-in object member (for example `constructor` or `__proto__`) behaves as any other, and a group's namespace goes with its last entry, not staying hidden and holding its prefix.
 - **Web:** the Brain Overview's pencil on a type opens the space's settings on that type for a token with the schema right; it was never drawn, and neither was the Usage panel's "Reset usage", which shows to the same tokens now.
 - **Web:** a property is "Eigenschaft" in German and "właściwość" in Polish in the schema tab, not "Eigentum" and "nieruchomość"; Polish words written without accents are corrected.
+- **Web:** the network page names the sync history in German and Polish as a history, not as a command to sync.
 - **Web:** a document-processing setting an environment variable pins is shown locked on the Media processing page, and a save no longer sends it; one pinned setting used to fail every save silently.
 - **Web:** a screen reader reads the token hint on the login page, and the password hint and mismatch message on the setup page, with their fields.
 - **Records:** `entityName`, `fromName` and `toName` on `POST /api/filter` and MCP `filter` narrow the caller's `filter`, not replace its `_id`, `$or`, `from` or `to`; the web fact list by ids and a name answers their intersection.
@@ -313,8 +316,12 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Spaces:** MCP `space_stats` answers `embedQueue` (`pending`, `processing`, `failed`: records not searchable yet) as REST stats does; the doors that count a space's records read one function and answer one number.
 - **Spaces:** `update_space` refused for a face width the space's stored descriptors rule out answers 409 and `Error: <sentence>` on MCP and `POST /api/update_space`, as `PATCH /api/spaces/:id` does.
 - **Spaces:** a refused rename leaves the space whole; of a create and a rename to one id, the second gets `409`.
+- **Spaces:** a reorder that names an id twice is refused `400` `space_id_repeated`; it listed the space twice before.
 - **Spaces:** the spaces list no longer answers 200 over a failed store once its usage cache is stale; it walks the files alone.
 - **Spaces:** with storage limits set, `GET /api/spaces` (each overview load) no longer reads every file twice; the storage total and the per-space figures come from one reading, kept 30 s.
+- **Spaces:** a space id listed twice in `config.json` no longer makes every MCP tool call fail: one entry is used (the first, but a space before a pre-6.0 proxy), the other is kept in `config.json.duplicate-spaces-<hash>`, and the audit log gets `space.reload_duplicate_dropped`.
+- **Spaces:** an interrupted rename whose new id was given to another space no longer lists that id twice. It ends if nothing had moved; else neither syncs, and both refuse a rename, delete, wipe or purge (`409`) until an admin settles them, and the audit log gets `space.rename_held`.
+- **Networks:** a space that one member does not carry, or has not accepted yet, no longer fails that member's whole sync: its other spaces sync, its failure count stays at 0, and the cycle is `partial`. The sync history, the sync answers, `network_peers` and the network page name the space and why.
 - **Data quality:** the link-violation list pages across spaces without dropping or repeating a row, and a contradiction dismissed in a space where its id is resolved reaches the space where it is open.
 - **Housekeeping:** a space set aside after a slow answer is checked again after its pause, even while it builds its positions; before, nothing did until a restart.
 - **Media:** a file whose run met an unavailable embedder waits without spending an attempt, and no file starts until a probe finds it back; counted by `ythril_media_jobs_handed_back_total` and `ythril_media_embedder_probes_total`.
@@ -341,6 +348,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Files:** details of a file renamed while it is open are saved under its new name, and the rename's Save button is no longer covered while a file is open.
 - **Database:** a transaction the write bound ends after it retried a write conflict always keeps it as the timeout's cause.
 - **Database:** a transaction the database ends at the write bound's deadline, or a moment before Ythril's clock reads it (a write or a single-document read), answers the bound's timeout, not the database's raw time-limit error.
+- **Database:** the bundled database no longer stops with "Too many open files" on a host whose Docker gives containers a limit of 1024; `docker-compose.yml` sets the limit to 64000 (`YTHRIL_MONGO_NOFILE_LIMIT`). A database run from your own Compose file needs `ulimits.nofile` too.
 - **Workstation:** `npm run local-connector:dev` builds the schema package it imports first and starts the local connector from a fresh clone, as the guide says.
 - **Sync:** a member that joins a club, closed or democratic network holds each joined space with the network's types and validation mode as its layer; one without them, or with only a vote's changed fields, takes them from its admitter next cycle.
 - **Sync:** an unreadable file or folder is named in the sync manifest (`unreadable`), not looking absent to peers, the hash cache and the restore check; a push over it answers `409 path_unreadable`, and the sender offers it again an hour later.
