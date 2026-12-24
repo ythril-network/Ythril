@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Links:** with strict linkage, adding a link is no longer refused because another link of the same record points at something that is gone.
+- **Links:** with strict linkage, adding a link is no longer refused when another link of the same record points at something that is gone.
 
 ### Fixed
 
@@ -36,10 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Files:** writing a file again while its record is being removed leaves a file with its record; the record was missing.
 - **Links:** adding or removing one link changes that link only, also when the face recogniser adds it. A link that another call added at the same moment was removed, on every member of the network, and one that another call removed came back.
 - **Links:** a link added to a file during its move stands at the new path; it was removed. A move that stopped halfway and is finished later keeps every link. A file whose record had moved keeps the links it had before the move when a new version is uploaded at the new path; it lost them all.
-- **Links:** a link gets a version above a deletion of the same link that arrives while the link is being written. The other members of the network refused such a link, so it stood on one instance only.
+- **Links:** a link gets a version above a deletion of the same link that arrives while the link is being written. The other members of the network refused such a link, and it stood on one instance only.
 - **Restore:** a restore asked for while a space was being renamed emptied that space and ended as completed. It is now refused with `409` `restore_rename_stands` until the rename has ended.
 - **Restore:** beside a rename that stopped part way, a restore leaves that space as it is, restores the other spaces, and its report says why. The same holds for a space whose rename ended after the restore was asked for. Until you abandon that restore, only an instance admin can use the instance.
-- **Web client:** a save sends only the properties somebody changed in the form. It sent all of them, so an older value on the form replaced one that a tool, another tab or a synced instance had stored meanwhile. This holds for the record form and the JSON window.
+- **Web client:** a save sends only the properties somebody changed in the form. It sent all of them, and an older value on the form replaced one that a tool, another tab or a synced instance had stored meanwhile. This holds for the record form and the JSON window.
 - **Web client:** a property that somebody removed elsewhere, or that a change of type removed, no longer comes back with the next save of an open record.
 - **Web client:** a property marked "not declared" keeps its value when it is renamed to a property the type declares. That property's start value, such as 0 or "false", was saved in its place, with no message. The upgrade does not restore a value lost that way.
 - **Web client:** a text typed in one record is no longer taken for typed in the next record that is opened, where it could be stored as a number.
