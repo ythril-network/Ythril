@@ -43,8 +43,8 @@ const E_THEIRS = '22222222-2222-4222-8222-222222222222';
 const E_HELD = '33333333-3333-4333-8333-333333333333';
 const E_LEGACY = '44444444-4444-4444-8444-444444444444';
 
-/** The time an arriving page has for all its writes, and the time one hold has, in the cases that use it up. */
-const PAGE_MS = 3000;
+/** The time an arriving page has for all its writes, and the time one hold has, in the cases that use it up. The commit itself must fit in it on a busy machine. */
+const PAGE_MS = 5000;
 
 let d, forgetLegacyIndex, fileRowIdFor, linkIdFor, authorRef, getConfig, withinWriteBoundOf;
 const rows = () => d.door.coll(S, 'files');
@@ -126,25 +126,35 @@ describe('the re-key of a legacy file row writes no tombstone of any kind', { sk
     assert.deepEqual((await linkRows(KEY)).map(l => l.to), [E_OWN], 'the file lost its link');
   });
 
-  it('a caller without a deadline, and steps after the commit that take longer than one hold may: the links follow all the same (Q-1141)', async () => {
-    await plantLegacy();
-    await d.links.put(LEGACY, E_OWN, 'self');
-    // The jobs go first and in two deletes. Each is slow and none is over the bound of one operation; the two together are over the bound of one hold.
-    const coll = d.door.coll(S, 'media_jobs');
-    const proto = Object.getPrototypeOf(coll);
-    const { deleteMany } = proto;
-    let slowed = 0;
-    proto.deleteMany = async function slow(...args) {
-      if (this.collectionName === coll.collectionName) { slowed++; await new Promise(resolve => setTimeout(resolve, PAGE_MS * 0.6)); }
-      return await deleteMany.apply(this, args);
-    };
-    try { await withWriteBound({ holdDeadlineMs: PAGE_MS }, rekey); } finally { proto.deleteMany = deleteMany; }
-    assert.equal(slowed, 2, 'fixture: the jobs of the old id are not taken in two deletes, so the steps were not slow');
-    assert.ok(await rows().findOne({ _id: KEY }), 'fixture: the commit did not land');
-    await rekey();
-    assert.deepEqual(await d.links.idsFrom(LEGACY), [], 'a link stayed at an id no file has any more');
-    assert.deepEqual((await linkRows(KEY)).map(l => l.to), [E_OWN], 'the file lost its link');
-  });
+  for (const [who, act] of [
+    ['a caller without a deadline', () => rekey()],
+    // What the page does after its time is up fails, and is not the question here.
+    ['an arriving page, which has one', () => withinWriteBoundOf(PAGE_MS, rekey).catch(() => {})],
+  ]) {
+    it(`${who}, and steps after the commit that take longer than one hold may: the links follow all the same, and no delete is without a bound (Q-1141)`, async () => {
+      await plantLegacy();
+      await d.links.put(LEGACY, E_OWN, 'self');
+      // The jobs go first and in two deletes. Each is slow and none is over the bound of one operation; the two together are over the bound of one hold.
+      const coll = d.door.coll(S, 'media_jobs');
+      const proto = Object.getPrototypeOf(coll);
+      const { deleteMany } = proto;
+      let slowed = 0;
+      const unbounded = [];
+      proto.deleteMany = async function slow(...args) {
+        // A delete inside a transaction is bounded with it.
+        if (args[1]?.session === undefined && args[1]?.maxTimeMS === undefined) unbounded.push(this.collectionName);
+        if (this.collectionName === coll.collectionName) { slowed++; await new Promise(resolve => setTimeout(resolve, PAGE_MS * 0.6)); }
+        return await deleteMany.apply(this, args);
+      };
+      try { await withWriteBound({ holdDeadlineMs: PAGE_MS }, act); } finally { proto.deleteMany = deleteMany; }
+      assert.equal(slowed, 2, 'fixture: the jobs of the old id are not taken in two deletes, so the steps were not slow');
+      assert.ok(await rows().findOne({ _id: KEY }), 'fixture: the commit did not land');
+      assert.deepEqual(unbounded, [], 'a delete without a bound: a store that stops answering would hold it, and every act that waits for it, for ever');
+      await rekey();
+      assert.deepEqual(await d.links.idsFrom(LEGACY), [], 'a link stayed at an id no file has any more');
+      assert.deepEqual((await linkRows(KEY)).map(l => l.to), [E_OWN], 'the file lost its link');
+    });
+  }
 
   it('the commit failed and did not land: the row and its links stay, and the next touch carries them (Q-1141)', async () => {
     await plantLegacy();

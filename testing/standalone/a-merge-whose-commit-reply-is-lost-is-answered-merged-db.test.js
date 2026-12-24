@@ -185,6 +185,15 @@ describe('a merge whose commit reply is lost is answered merged', { skip }, () =
       assert.ok(error, 'a settle that stored nothing was answered as done');
     });
 
+    it('the settle counts as an open write until its commit has ended, so a wipe of the space waits for it', async () => {
+      const { spaceTransfersRunning } = await import('../../server/dist/sync/space-transfer-fence.js');
+      let open;
+      const { error } = await settleWith({ meanwhile: async () => { open = spaceTransfersRunning(SPACE); } });
+      assert.equal(error, undefined);
+      assert.ok(open > 0, 'the settle did not count as open at its commit: what it moved would land in a space that a wipe had emptied');
+      assert.equal(spaceTransfersRunning(SPACE), 0, 'the finished settle still counts as open');
+    });
+
     it('the commit did not land, and the edge arrived from its author meanwhile at the version the settle had given it: still a failure', async () => {
       // An edge a peer wrote is changed in place, so the settle and the peer's next edit can give one id the same version.
       await coll('edges').updateOne({ _id: EDGE }, { $set: { author: { instanceId: 'a-peer', instanceLabel: 'Peer' }, seq: 900 } });
