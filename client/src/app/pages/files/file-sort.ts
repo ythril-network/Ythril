@@ -3,6 +3,12 @@ import type { FileEntry } from '../../core/api.types';
 /** The columns the listing sorts by; '' is the server's own order. */
 export type FileSortField = '' | 'name' | 'status' | 'size' | 'modified';
 
+/** What a click on a column's header sorts by: ascending, then descending, and the third click goes back to the server's own order. */
+export function sortAfterClick(field: FileSortField, dir: 'asc' | 'desc', clicked: FileSortField): { field: FileSortField; dir: 'asc' | 'desc' } {
+  if (field !== clicked) return { field: clicked, dir: 'asc' };
+  return dir === 'asc' ? { field, dir: 'desc' } : { field: '', dir: 'asc' };
+}
+
 /**
  * A directory listing in the order its column asks for.
  *
