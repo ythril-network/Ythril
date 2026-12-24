@@ -794,7 +794,8 @@ export class DataComponent implements OnInit {
       next: a => {
         this.abandoning.set(false);
         if (this.destroyed) return;
-        this.restoreNotice.set(this.transloco.translate('data.progress.abandoned', { spaces: a.halfRestored.join(', ') }));
+        // Nothing is half restored when a rename took every space that was left.
+        this.restoreNotice.set(this.transloco.translate(a.halfRestored.length ? 'data.progress.abandoned' : 'data.progress.state.abandoned', { spaces: a.halfRestored.join(', ') }));
         // Said here, in the region; the poll that sees the set end must not say it a second time.
         this.restoreReport.update(cur => (cur ? { ...cur, state: 'abandoned' } : cur));
         this.restorePoll?.stop();

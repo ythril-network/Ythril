@@ -34,7 +34,8 @@ const ABANDON_WORDS = {
 /**
  * Abandon the standing set of `kind` and answer as its door does:
  * - `200` `{ abandoned: true, <idKey>, backupId?, released, completed }`: `released` are the spaces whose acts had not completed (a
- *   restore's may be half restored, and its answer also names them `halfRestored`, the word its door has always used);
+ *   restore's may be half restored, and its answer also names them `halfRestored`, the word its door has always used; not a space that a rename gave
+ *   another id since the restore was asked for: the restore waits while a rename stands and never touches the space it left, `restore-act.ts`);
  * - `404` with the kind's `none` code when none stands; `409` with its `running` code while a member's body runs.
  */
 export async function abandonActSet(kind: ReportedActSetKind): Promise<ActSetAbandonAnswer> {
@@ -58,7 +59,7 @@ export async function abandonActSet(kind: ReportedActSetKind): Promise<ActSetAba
     status: 200,
     body: {
       abandoned: true, [words.idKey]: r.set.id, ...(r.set.backupId ? { backupId: r.set.backupId } : {}), released, completed,
-      ...(kind === 'restore' ? { halfRestored: released } : {}),
+      ...(kind === 'restore' ? { halfRestored: released.filter(id => Object.hasOwn(r.set.members, id)) } : {}),
     },
   };
 }

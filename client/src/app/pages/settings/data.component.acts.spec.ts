@@ -270,6 +270,16 @@ describe('abandon is offered for an owed member, and confirms (bundle-157)', () 
     expect(statusText(p)).toContain('data.progress.abandoned');
   });
 
+  it('an abandon that left no space half restored says that it ended, and names none', async () => {
+    const p = open({ restore: restoreReport() });
+    await p.c.confirmAbandon();
+    flushWire(p.http.expectOne(r => r.method === 'POST' && r.url === '/api/admin/data/restore/abandon'),
+      { ...ABANDON_ANSWERS.abandoned, body: { ...ABANDON_ANSWERS.abandoned.body, halfRestored: [] } });
+    p.fixture.detectChanges();
+    expect(statusText(p)).toContain('data.progress.state.abandoned');
+    expect(statusText(p)).not.toContain('data.progress.abandoned');
+  });
+
   it('a cancelled confirm abandons nothing', async () => {
     const p = open({ restore: restoreReport() });
     p.confirm.mockResolvedValueOnce(false);

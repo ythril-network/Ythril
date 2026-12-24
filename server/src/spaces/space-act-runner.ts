@@ -490,7 +490,7 @@ function endSetAbandoned(setId: string, lastError?: string): { left: string[]; e
       }
     }
     if (!set) return;
-    for (const id of left) set.members[id] = { state: 'abandoned' };
+    // Every member not done, by the id the set was asked for by: an entry that a rename gave another id is no second member.
     for (const m of Object.values(set.members)) if (m.state === 'standing') m.state = 'abandoned';
     set.endedAt = new Date().toISOString();
     set.outcome = 'abandoned';
