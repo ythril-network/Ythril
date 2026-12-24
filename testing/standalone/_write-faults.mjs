@@ -539,9 +539,12 @@ export async function injectStoreFault(proto, methods, collectionName) {
  * The commit itself is real; only the reply is replaced, by the shape the driver gives a `MaxTimeMSExpired`
  * (`MongoServerError`, code 50) — which `withTransaction` does not retry, so it reaches the caller.
  *
+ * @param opts `when(session)` picks the commit where a door makes several: asked inside each transaction that is about to commit, the first it says yes to
+ *   is the one (a read with the session sees what the transaction wrote). `lands: false` is the twin a caller must tell apart: the same error over a
+ *   transaction that stored nothing.
  * @returns {{ fired: () => boolean, restore: () => void }}
  */
-export async function loseNextCommitReply(mongo) {
+export async function loseNextCommitReply(mongo, { when = async () => true, lands = true } = {}) {
   const { MongoServerError } = await import('mongodb');
   const session = mongo.getMongo().startSession();
   const proto = Object.getPrototypeOf(session);
@@ -549,9 +552,9 @@ export async function loseNextCommitReply(mongo) {
   const original = proto.commitTransaction;
   let fired = false;
   proto.commitTransaction = async function lostReply(...args) {
-    const result = await original.apply(this, args);
-    if (fired) return result;
+    if (fired || !(await when(this)) || fired) return await original.apply(this, args);
     fired = true;
+    await (lands ? original.apply(this, args) : this.abortTransaction());
     throw new MongoServerError({ ok: 0, code: 50, codeName: 'MaxTimeMSExpired', errmsg: 'operation exceeded time limit' });
   };
   return { fired: () => fired, restore: () => { proto.commitTransaction = original; } };

@@ -26,6 +26,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
 import { seedClaim } from './_media-claim.mjs';
+import { loseNextCommitReply } from './_write-faults.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -83,6 +84,27 @@ describe('a derived description re-queues its file row for embedding (real Mongo
     assert.equal(job.recordId, FILE);
     assert.equal(job.priority, queue.EMBED_PRIORITY.write, 'a changed row is re-queued on the write lane, as the excerpt is');
   });
+
+  // The worker logs a failed write and completes the job, and a later run finds the text stored, so nothing would queue the row after that (Q-1141).
+  const WRITERS = {
+    description: async (claim) => derived.setDerivedDescriptionIfUnset(SPACE, claim, FILE, 'A harbour at dusk', 'generated'),
+    excerpt: async (claim) => derived.setDerivedExcerpt(SPACE, claim, FILE, 'A harbour at dusk'),
+  };
+  for (const [field, write] of Object.entries(WRITERS)) {
+    for (const lands of [true, false]) {
+      it(`the commit of a derived ${field} failed and ${lands ? 'had landed: the row is queued all the same' : 'did not land: the write fails and queues nothing'}`, async () => {
+        await embeddedRowWithNoText();
+        const claim = await seedClaim(SPACE, FILE);
+        const lost = await loseNextCommitReply(mongo, { lands });
+        let error;
+        try { await write(claim); } catch (err) { error = err; } finally { lost.restore(); }
+        assert.ok(lost.fired(), 'fixture: no commit was made, so no reply was lost');
+        assert.equal((await files().findOne({ _id: FILE }))[field], lands ? 'A harbour at dusk' : undefined, 'fixture: the commit did not end as the case says');
+        assert.equal(error === undefined, lands, `the writer answered the wrong outcome: ${error?.message}`);
+        assert.equal(await jobs().countDocuments({ _id: queue.embedJobId('file', FILE) }), lands ? 1 : 0);
+      });
+    }
+  }
 
   it('control: a derived description that declines (a person wrote one) queues nothing', async () => {
     await meta.upsertFileMeta(SPACE, FILE, 64, { description: 'written by a person' });
