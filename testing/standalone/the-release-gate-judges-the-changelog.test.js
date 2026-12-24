@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { REPO_ROOT } from './_sources.mjs';
 import { stripComments } from './_strip-comments.mjs';
 import { changelogProblems } from '../../scripts/_changelog-release.mjs';
+import { SECTION_MAX_LINES } from '../../scripts/changelog-section.mjs';
 import { CHANGELOG_FILE, UNRELEASED_FILE, UNRELEASED_POINTER, UPGRADE_TABLE_HEAD } from '../../scripts/_changelog-files.mjs';
 
 const VERSION = '9.9.9';
@@ -36,6 +37,20 @@ describe('the changelog check of the release gate', () => {
   it('wants a dated section with real content', () => {
     one(changelogProblems(CHANGELOG, EMPTY, '9.9.8'), /no dated section for 9\.9\.8/);
     one(problems(changelogOf(), EMPTY), /section has 1 content line/);
+  });
+
+  it('names the cut command only for a version that command takes', () => {
+    one(changelogProblems(CHANGELOG, EMPTY, '9.9.8'), /Run: node scripts\/cut-changelog\.mjs 9\.9\.8 /);
+    const found = changelogProblems(CHANGELOG, EMPTY, '7.0.0-rc.1');
+    one(found, /no dated section for 7\.0\.0-rc\.1/);
+    assert.doesNotMatch(found[0], /cut-changelog/);
+  });
+
+  it('refuses a section over its limit of lines, the heading and the blank lines counted', () => {
+    /** Heading, blank, sentence, blank, kind heading, blank and the closing blank stand around the entries. */
+    const entries = (n) => Array.from({ length: n }, (_, i) => `- **Sync:** entry ${i}.`);
+    assert.deepEqual(problems(changelogOf(...entries(SECTION_MAX_LINES - 7)), EMPTY), []);
+    one(problems(changelogOf(...entries(SECTION_MAX_LINES - 6)), EMPTY), new RegExp(`takes ${SECTION_MAX_LINES + 1} lines, over the limit of ${SECTION_MAX_LINES}`));
   });
 
   it('refuses a mechanism name in the section and in an unreleased line', () => {

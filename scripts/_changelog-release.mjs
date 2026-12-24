@@ -6,7 +6,9 @@
  * The gate reads this checkout and runs on start, so a test could only read its source or repeat its rules, and either stays
  * green when a rule is taken out. The day a section is dated stays in the gate, because it asks git for the tag.
  */
-import { changelogSection, sectionContentLines, headingFor } from './changelog-section.mjs';
+import {
+  RELEASE_VERSION, SECTION_MAX_LINES, changelogSection, sectionContentLines, sectionLineCount, headingFor,
+} from './changelog-section.mjs';
 import { changelogMechanisms, describeMechanisms } from './_changelog-mechanisms.mjs';
 import { codeSurfaces } from './_changelog-surfaces.mjs';
 import { CHANGELOG_FILE, UNRELEASED_FILE, describeStrayLines, strayLines, unreleasedBounds, waitingLines } from './_changelog-files.mjs';
@@ -40,7 +42,8 @@ export function changelogProblems(changelog, unreleased, version, { releasing = 
   if (!headingFor(version).test(text)) {
     problems.push(`no dated section for ${version}. Expected a line like "## [${version}] — YYYY-MM-DD". `
       + `The version was bumped without taking the lines of ${UNRELEASED_FILE} into it, so every change in this release is `
-      + `filed as not released. Run: node scripts/cut-changelog.mjs ${version} YYYY-MM-DD`);
+      + 'filed as not released.'
+      + (RELEASE_VERSION.test(version) ? ` Run: node scripts/cut-changelog.mjs ${version} YYYY-MM-DD` : ''));
     return problems;
   }
 
@@ -50,6 +53,12 @@ export function changelogProblems(changelog, unreleased, version, { releasing = 
   if (contentLines.length < 3) {
     problems.push(`the ${version} section has ${contentLines.length} content line(s). An empty release section `
       + 'claims nothing changed, which is a stronger and falser statement than saying nothing at all.');
+  }
+
+  // The limit of a released section, which the cut only says: a tag is where it holds.
+  const size = sectionLineCount(text, version);
+  if (size > SECTION_MAX_LINES) {
+    problems.push(`the ${version} section takes ${size} lines, over the limit of ${SECTION_MAX_LINES}. Tighten it before the tag.`);
   }
 
   // (b2) the text it publishes names no internal mechanism (Q-975). The release notes are cut from this section, so what the
