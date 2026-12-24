@@ -89,7 +89,7 @@ While processing, the filemeta record on the file reflects the current status. R
 | `"pending"` | Waiting in queue |
 | `"processing"` | Currently being processed by the worker, or waiting for an embedder that was unavailable (below) |
 | `"complete"` | Embedding finished successfully |
-| `"failed"` | All retry attempts exhausted; see `mediaJobError` field for details |
+| `"failed"` | All retry attempts exhausted; see `mediaJobError` field for details (`[key]` stands there for a configured model key) |
 
 #### When the embedder is unavailable
 
