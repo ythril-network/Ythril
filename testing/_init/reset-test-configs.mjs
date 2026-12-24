@@ -17,8 +17,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-/** The user the instance runs as in its container: `node` of the official Node image, which the Dockerfile ends on. */
-const INSTANCE_UID = 1000;
+/**
+ * The user the instance runs as in its container: `node` of the official Node image, which the Dockerfile ends on. `--instance-uid=<uid>` names
+ * another one, so a test of the folders' rights can name the user it runs as. Any other argument is refused before a folder is made.
+ */
+let instanceUid = 1000;
+for (const arg of process.argv.slice(2)) {
+  const uid = /^--instance-uid=(\d+)$/.exec(arg)?.[1];
+  if (uid === undefined) {
+    console.error(`reset-test-configs: ${arg} is not --instance-uid=<uid>`);
+    process.exit(2);
+  }
+  instanceUid = Number(uid);
+}
 
 const instances = ['a', 'b', 'c', 'd'];
 let removed = 0;
@@ -28,7 +39,7 @@ for (const x of instances) {
   // config.json there. Opened to every user only when this one is not the instance's: the folders come to hold the test tokens.
   fs.mkdirSync(dir, { recursive: true });
   try {
-    if (process.getuid !== undefined && process.getuid() !== INSTANCE_UID) fs.chmodSync(dir, 0o777);
+    if (process.getuid !== undefined && process.getuid() !== instanceUid) fs.chmodSync(dir, 0o777);
     fs.accessSync(dir, fs.constants.W_OK);
   } catch (err) {
     console.error(`${dir} belongs to another user (Docker made it at an earlier start), so the instance cannot write its config there: remove the folder and start again. ${err.message}`);
