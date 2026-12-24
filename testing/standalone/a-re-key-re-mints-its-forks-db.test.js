@@ -130,6 +130,51 @@ describe('a re-key re-mints its forks under ids that verify', { skip }, () => {
     assert.equal(remade.from, 'sv', 'the re-minted fork edge\'s endpoint was not moved to the survivor');
   });
 
+  /*
+   * A fork is embedded like any record, so its work follows it: a job left under the old id outlives its row (one that failed for good is claimed by
+   * nobody), and a job that was still waiting there is the only word that the fork has no vector yet.
+   */
+  describe('the embed work of a re-minted fork follows it to its new id', () => {
+    let queue;
+    before(async () => { queue = await import('../../server/dist/brain/embed-queue.js'); });
+    beforeEach(async () => { await door.coll(S, 'embed_jobs').deleteMany({}); });
+
+    /** A job that failed for good under the fork's old id, then `act`, then: no job there, and one under the id the fork has now. */
+    async function follows(kind, fork, act, subject) {
+      await queue.enqueueEmbedJob(S, kind, fork._id, { priority: queue.EMBED_PRIORITY.write });
+      await door.coll(S, 'embed_jobs').updateOne({ recordId: fork._id }, { $set: { status: 'failed' } });
+      await act();
+      const [now] = await forksOf(FORK_KINDS[kind].family, subject);
+      assert.ok(now, 'fixture check: the fork was not re-minted');
+      const jobs = (await door.coll(S, 'embed_jobs').find({ recordType: kind }).toArray()).map(j => j.recordId);
+      assert.ok(!jobs.includes(fork._id), 'the job of the old fork id outlives its row');
+      assert.ok(jobs.includes(now._id), 'the fork is not queued under the id it has now');
+    }
+
+    it('an entity merge, for the forks of the absorbed entity', async () => {
+      await door.coll(S, 'entities').insertMany([build.entity(S, 'sv', 4, { name: 'Survivor' }), build.entity(S, 'ab', 5, { name: 'Absorbed' })]);
+      const fork = await seedFork(door, S, 'entity', 'ab', 5, FORK_KINDS.entity.alt);
+      await follows('entity', fork, () => mods.merge.mergeEntities(S, 'sv', 'ab', []), 'sv');
+    });
+
+    it('an entity merge, for the forks of an edge it relinks', async () => {
+      await door.coll(S, 'entities').insertMany([build.entity(S, 'sv', 4), build.entity(S, 'ab', 4), build.entity(S, 'o1', 4)]);
+      const author = { instanceId: 'q624t3_rekey-receiver', instanceLabel: 'Receiver' };
+      const subject = edgeIdFor('ab', 'o1', 'cites', 'entity', 'entity');
+      await door.coll(S, 'edges').insertOne(edgeRow(subject, 5, 'ab', 'o1', 'cites', { author }));
+      const fork = await seedFork(door, S, 'edge', subject, 5, { from: 'ab', to: 'o1', label: 'cites', ...FORK_KINDS.edge.alt });
+      await follows('edge', fork, () => mods.merge.mergeEntities(S, 'sv', 'ab', []), edgeIdFor('sv', 'o1', 'cites', 'entity', 'entity'));
+    });
+
+    it('a relabel, for the forks of the edge', async () => {
+      await door.coll(S, 'entities').insertMany([build.entity(S, 'a1', 1), build.entity(S, 'b1', 1)]);
+      const subject = edgeIdFor('a1', 'b1', 'knows', 'entity', 'entity');
+      await door.coll(S, 'edges').insertOne(edgeRow(subject, 5, 'a1', 'b1', 'knows', { author: { instanceId: 'q624t3_rekey-receiver', instanceLabel: 'Receiver' } }));
+      const fork = await seedFork(door, S, 'edge', subject, 5, { from: 'a1', to: 'b1', label: 'knows', ...FORK_KINDS.edge.alt });
+      await follows('edge', fork, () => mods.edges.updateEdgeById(S, subject, { label: 'employs' }), edgeIdFor('a1', 'b1', 'employs', 'entity', 'entity'));
+    });
+  });
+
   it('a fork body the receiving subject already holds is not inserted twice, and the old id still goes', async () => {
     await door.coll(S, 'entities').insertMany([build.entity(S, 'sv', 4, { name: 'Survivor' }), build.entity(S, 'ab', 5, { name: 'Absorbed' })]);
     const held = await seedFork(door, S, 'entity', 'sv', 4, FORK_KINDS.entity.alt);
