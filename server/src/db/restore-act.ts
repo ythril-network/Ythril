@@ -55,10 +55,11 @@ import { assertUniqueIndexesStand } from '../spaces/space-indexes.js';
 import { reconcileSpaceSearchIndexes } from '../spaces/search-index-presence.js';
 import { restartLeakedRowScans } from '../files/leaked-rows-repair.js';
 import {
-  defineSpaceActBody, defineSpaceActSetHooks, registerSpaceActSet, runSpaceAct, instanceWideActStanding, spaceActSetOf, spaceActKnob,
+  defineSpaceActBody, defineSpaceActSetHooks, registerSpaceActSet, runSpaceAct, instanceWideActStanding, entriesOfSet, spaceActSetOf, spaceActsOfKind, spaceActKnob,
   SpaceActInputFailure, type SpaceActBodyContext, type SpaceActBodyOutcome,
 } from '../spaces/space-act-runner.js';
-import type { SpaceActKind, SpaceActSet } from '../config/types.js';
+import { getConfig } from '../config/loader.js';
+import type { SpaceActEntry, SpaceActKind, SpaceActSet } from '../config/types.js';
 import { currentSeq } from '../util/seq.js';
 import { highestVersionBelowCap, raiseVersionTo } from '../util/version-stamp.js';
 import { owePositions, finishPositionsOf } from '../sync/positions-owed.js';
@@ -187,12 +188,30 @@ export async function planRestore(backupId: string, dir: string, leaveOut: reado
 /** The answer of a restore the door registered. */
 export interface RestoreStarted { restoreId: string; backupId: string; spaces: string[]; emptied: string[]; leftOut: string[] }
 
+/** A restore asked for while a space is being renamed, refused before anything is registered. The message is ours and is the door's answer. */
+export class RestoreBesideRename extends Error {
+  override readonly name = 'RestoreBesideRename';
+}
+
+/**
+ * Refuse a restore while a rename waits or runs. A restore registered then waits behind the rename, whose commit gives the waiting act the space's new
+ * id: the backup knows the space by the old one, so the act emptied the space and loaded nothing (Q-1211). A rename that FAILED refuses none: it can
+ * stand until somebody repairs its cause, and the other spaces must stay restorable; {@link assertNoRenameTook} leaves the space of such a rename alone.
+ */
+export function refuseRestoreBesideRename(): void {
+  const rename = spaceActsOfKind(getConfig(), 'rename').find(e => e.state !== 'owed');
+  if (!rename) return;
+  throw new RestoreBesideRename(`A restore cannot start: the space '${rename.localId}' is being renamed to '${rename.newId ?? ''}'. `
+    + 'Restore again once the rename has ended.');
+}
+
 /**
  * Register the planned restore as one act per served space and start them; null when an instance-wide act stands (asked again here, in
- * the same turn as the registration, because the plan awaited the backup check).
+ * the same turn as the registration, because the plan awaited the backup check). Throws {@link RestoreBesideRename} while a rename waits or runs.
  */
 export function startRestore(plan: Extract<RestorePlan, { ok: true }>): RestoreStarted | null {
   if (instanceWideActStanding() !== null) return null;
+  refuseRestoreBesideRename();
   const { set, entryIds } = registerSpaceActSet({
     kind: KIND, localIds: plan.spaces, backupId: plan.backupId, emptied: plan.emptied, leftOut: plan.leftOut,
   });
@@ -293,6 +312,29 @@ async function backupCounterOf(dir: string, counters: BackupCollection | undefin
 }
 
 /**
+ * Refuse to replace a space that a rename has taken, or has begun to take, from the id this restore was asked for by (Q-1211). Read from the live config.
+ *
+ * - **The rename ended:** its commit gave this act the new id. The backup knows the space by the old one, so the act would empty it and load nothing.
+ * - **The rename stopped part way** (its write-ahead marker stands, whoever finishes it): the records are under the new id already. Loaded under the old
+ *   one, the backup's collections would stand in the way of the rename for good, and the records it had moved would be out of every door's reach.
+ *
+ * An input failure, so it is not tried again: neither state can become one in which this restore is right. The other spaces of the set go on.
+ */
+function assertNoRenameTook(entry: Readonly<SpaceActEntry>): void {
+  const cfg = getConfig();
+  const op = cfg.pendingSpaceOp;
+  if (op?.type === 'rename' && op.spaceId === entry.localId) {
+    throw new SpaceActInputFailure(`its rename to '${op.newId ?? ''}' stopped part way and has moved records already; nothing was replaced.`);
+  }
+  const set = spaceActSetOf(KIND);
+  if (!set || set.id !== entry.setId) return;
+  const idNow = entriesOfSet(set.id).find(e => e.id === entry.id)?.localId ?? entry.localId;
+  if (idNow !== entry.localId || !Object.hasOwn(set.members, idNow)) {
+    throw new SpaceActInputFailure(`a rename gave it the id '${idNow}' after the restore was asked for, and the backup is read by the earlier id; nothing was replaced.`);
+  }
+}
+
+/**
  * Replace one space's data with the backup's. See the module header for the order; every store operation is bounded by the runner.
  */
 async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutcome> {
@@ -316,6 +358,8 @@ async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutco
   const db = getDb();
   const present = (await db.listCollections({}, { nameOnly: true }).toArray()).map(c => c.name).filter(mine);
   const fromBackup = manifest.collections.filter(c => mine(c.name));
+  // Directly before the drop, with nothing awaited between: the check of the backup above can take minutes, and a rename can end or go on meanwhile.
+  assertNoRenameTook(ctx.entry);
   for (const name of new Set([...present, ...fromBackup.map(c => c.name)])) await db.collection(name).drop();
 
   // Every collection of the space again, empty, with every index - the unique ones included, so the load below meets them.

@@ -60,6 +60,14 @@ export function actSetReport(kind: ReportedActSetKind): ActSetReport | { [k in R
   const set = spaceActSetOf(kind);
   if (!set) return { [kind]: null };
   const entries = new Map(entriesOfSet(set.id).map(e => [e.localId, e]));
+  // A rename that ends while the set stands gives its entry the new id, and the set keeps the one it was asked for by. Such an entry is shown under the
+  // member that has none, or the space would read as waiting while its act has failed for good (Q-1211). Both lists are in the order of registration.
+  const renamed = [...entries.values()].filter(e => !Object.hasOwn(set.members, e.localId));
+  for (const [id, m] of Object.entries(set.members)) {
+    if (m.state === 'done' || entries.has(id)) continue;
+    const entry = renamed.shift();
+    if (entry) entries.set(id, entry);
+  }
   const spaces = Object.entries(set.members).map(([id, m]): ActSetSpaceReport => {
     if (m.state === 'done') return { id, state: 'done', attempts: 0, ...(m.completedAt ? { completedAt: m.completedAt } : {}), ...(m.report ?? {}) };
     const e = entries.get(id);
