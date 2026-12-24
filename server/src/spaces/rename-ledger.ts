@@ -33,7 +33,7 @@
  * claims the space whole: `staysFromEarlier` puts them in what it reports, which keeps the marker.
  */
 import { log, peerText } from '../util/log.js';
-import { isStoreSide } from '../brain/store-failure.js';
+import { isStoreSide, refusalText } from '../brain/store-failure.js';
 
 export class RenameLedger {
   private readonly done: Array<{ label: string; back: () => Promise<void> }> = [];
@@ -54,20 +54,23 @@ export class RenameLedger {
 
   /**
    * Move back everything recorded, last first. Returns the labels of what stays moved, in the order the rename moved it: empty
-   * when everything is back. Never throws: a step that cannot be undone ends the undoing and is said in the log, without the
-   * driver's text (the door's own line is the one place that text belongs).
+   * when everything is back. The label of the step that could not be undone carries the reason in our words: a repeat of the rename meets the same
+   * obstacle, and the caller can only take it away when the answer names it. Never throws: a step that cannot be undone ends the undoing and is said
+   * in the log, without the driver's text (the door's own line is the one place that text belongs).
    */
   async moveBack(): Promise<string[]> {
+    let why = '';
     while (this.done.length > 0) {
       const step = this.done[this.done.length - 1]!;
       try {
         await step.back();
       } catch (err) {
-        log.error(`A refused rename could not move back '${peerText(step.label)}': ${isStoreSide(err) ? 'the store refused it' : peerText(err)}`);
+        why = isStoreSide(err) ? 'the store refused it' : refusalText(err);
+        log.error(`A refused rename could not move back '${peerText(step.label)}': ${peerText(why)}`);
         break;
       }
       this.done.pop();
     }
-    return [...this.earlier, ...this.done.map(s => s.label)];
+    return [...this.earlier, ...this.done.map((s, i) => (i === this.done.length - 1 ? `${s.label} (${why})` : s.label))];
   }
 }

@@ -18,9 +18,12 @@
  *
  * ## What is inside so no caller drops it
  *
- * There is one marker, and another space's rename or delete needs it while a held one stands. {@link markSpaceOp} puts the new marker in
- * front of the held one and {@link clearSpaceOp} brings the held one back, in the same config write as the operation's own, so a crash
- * between them loses neither. A hand-written `delete cfg.pendingSpaceOp` would free x and y without anyone having looked.
+ * The markers are a LIST with one entry per operation, stored as a chain (`pendingSpaceOp`, then `behind`): several can stand, since a held rename waits
+ * for an operator and a hand can edit the file. Two that meet never replace each other: **whoever writes one changes only its own entry**, found by its
+ * operation wherever it stands ({@link ownSpaceOp}), in the config the write just read. So an entry an admin removed is never written back from an older
+ * copy, and another operation's entry never goes with this one's (Q-1149). Entries that can go on stand first and held ones last, because the resume stops
+ * at a held one. A reader asks {@link standingSpaceOps}, never the first entry alone, and a hand-written `delete cfg.pendingSpaceOp` would free x and y
+ * without anyone having looked.
  *
  * The verdict is STORED (`newIdTaken`), not judged again at each start: the start after it creates x's missing collections anew, empty, and
  * the rename would then look as if nothing had moved. For the same reason a resume stores that it begins to move (`mayHaveMoved`), before it does.
@@ -33,10 +36,41 @@ import { peerText } from '../util/log.js';
 /** What every door answers an act with that a rename which is not over refuses. */
 export const HELD_RENAME_STATUS = 409 as const;
 
-/** Record `op` as the operation under way, in front of a held rename if one stands. The caller saves. */
+/** Every marker that stands, in the order the resume takes them. */
+export function standingSpaceOps(cfg: Pick<Config, 'pendingSpaceOp'>): PendingSpaceOp[] {
+  const ops: PendingSpaceOp[] = [];
+  for (let op = cfg.pendingSpaceOp; op; op = op.behind) ops.push(op);
+  return ops;
+}
+
+/** Store `ops` as the chain, those that can go on before the held ones. Each is stored without the `behind` it was read with: the order is the list's. */
+function storeSpaceOps(cfg: Config, ops: readonly PendingSpaceOp[]): void {
+  let chain: PendingSpaceOp | undefined;
+  for (const { behind: _readWith, ...own } of [...ops.filter(op => !op.newIdTaken), ...ops.filter(op => op.newIdTaken)].reverse()) {
+    chain = chain ? { ...own, behind: chain } : own;
+  }
+  if (chain) cfg.pendingSpaceOp = chain;
+  else delete cfg.pendingSpaceOp;
+}
+
+/** What makes two markers the same operation. */
+export type SpaceOpIdentity = Pick<PendingSpaceOp, 'type' | 'spaceId' | 'newId'>;
+
+/** Only a rename is told by its new id: a delete marker written by hand can carry one, and its delete names none. */
+const sameSpaceOp = (a: SpaceOpIdentity, b: SpaceOpIdentity): boolean =>
+  a.type === b.type && a.spaceId === b.spaceId && (a.type !== 'rename' || a.newId === b.newId);
+
+/** The marker of `op` in `cfg`, wherever it stands, else undefined: the file was read again since `op` was, and a hand may have changed it. */
+export function ownSpaceOp(cfg: Pick<Config, 'pendingSpaceOp'>, op: SpaceOpIdentity): PendingSpaceOp | undefined {
+  return standingSpaceOps(cfg).find(standing => sameSpaceOp(standing, op));
+}
+
+/** Does an operation stand that can go on? A held rename moves nothing, and waits for an operator as long as it takes. */
+export const spaceOpUnderWay = (cfg: Pick<Config, 'pendingSpaceOp'>): boolean => standingSpaceOps(cfg).some(op => !op.newIdTaken);
+
+/** Record `op` as the operation under way, in front of every other. The caller saves. */
 export function markSpaceOp(cfg: Config, op: PendingSpaceOp): void {
-  const standing = cfg.pendingSpaceOp;
-  cfg.pendingSpaceOp = standing?.newIdTaken ? { ...op, behind: standing } : op;
+  storeSpaceOps(cfg, [op, ...standingSpaceOps(cfg).filter(standing => !sameSpaceOp(standing, op))]);
 }
 
 /** A marker that names an operation this instance can perform. */
@@ -49,37 +83,19 @@ export function isWorkableSpaceOp(op: PendingSpaceOp): op is WorkableSpaceOp {
 }
 
 /**
- * Drop a marker that names no operation, bringing back what stood behind it. Not told by its identity as {@link clearSpaceOp} tells an operation's own:
- * two readings of an id that is no text are never equal, so that end would leave the marker and the resume would meet it for ever.
+ * Drop every marker that names no operation. Not told by its identity as {@link clearSpaceOp} tells an operation's own: two readings of an id that is no
+ * text are never equal, so that end would leave the marker and the resume would meet it for ever.
  */
 export function dropUnworkableSpaceOp(cfg: Config): void {
-  const standing = cfg.pendingSpaceOp;
-  if (!standing || isWorkableSpaceOp(standing)) return;
-  if (standing.behind) cfg.pendingSpaceOp = standing.behind;
-  else delete cfg.pendingSpaceOp;
-}
-
-/** What makes two markers the same operation. */
-export type SpaceOpIdentity = Pick<PendingSpaceOp, 'type' | 'spaceId' | 'newId'>;
-
-/**
- * The marker of `op` when it is the one under way in `cfg`, else undefined: the file was read again since `op` was, and a hand may have changed it.
- * Only a rename is told by its new id: a delete marker written by hand can carry one, and its delete names none.
- */
-function ownSpaceOp(cfg: Pick<Config, 'pendingSpaceOp'>, op: SpaceOpIdentity): PendingSpaceOp | undefined {
-  const standing = cfg.pendingSpaceOp;
-  return standing && standing.type === op.type && standing.spaceId === op.spaceId && (op.type !== 'rename' || standing.newId === op.newId) ? standing : undefined;
+  storeSpaceOps(cfg, standingSpaceOps(cfg).filter(isWorkableSpaceOp));
 }
 
 /**
- * `op` is over: clear its marker, bringing back the held rename it stood in front of. The caller saves. A marker that is not `op`'s stays: `op`'s own is
- * gone already (a second end of it, or a hand that saved an older file), and what stands there can be a held rename nobody has settled.
+ * `op` is over: clear its marker, every entry of it (a file written by hand can hold two). The caller saves. Any other stays: when `op`'s own is gone
+ * already (a second end of it, or a hand that saved an older file), what stands there can be a held rename nobody has settled.
  */
 export function clearSpaceOp(cfg: Config, op: SpaceOpIdentity): void {
-  const own = ownSpaceOp(cfg, op);
-  if (!own) return;
-  if (own.behind) cfg.pendingSpaceOp = own.behind;
-  else delete cfg.pendingSpaceOp;
+  storeSpaceOps(cfg, standingSpaceOps(cfg).filter(standing => !sameSpaceOp(standing, op)));
 }
 
 /**
@@ -99,9 +115,9 @@ export function renameBeginsToMove(cfg: Config, op: SpaceOpIdentity & { newId: s
  */
 export function holdRename(cfg: Config, op: PendingSpaceOp, movedJustNow: boolean): boolean {
   const own = ownSpaceOp(cfg, op);
-  if (own) own.newIdTaken = true;
-  else if (movedJustNow) markSpaceOp(cfg, { ...op, newIdTaken: true });
-  return !!own || movedJustNow;
+  if (!own && !movedJustNow) return false;
+  markSpaceOp(cfg, { ...(own ?? op), newIdTaken: true });
+  return true;
 }
 
 /**
@@ -115,19 +131,16 @@ export function renameMayNotCommit(cfg: Config, op: SpaceOpIdentity & { newId: s
 
 /**
  * A rename that moved data ends without a commit and not moved back whole: its marker stands and says so, also when an edit dropped it during the move.
- * Without `mayHaveMoved` the start that creates x's collections anew, empty, would find nothing moved and end the rename.
+ * Without `mayHaveMoved` the start that creates x's collections anew, empty, would find nothing moved and end the rename. A marker that went with x's row
+ * while y has one is the other mover's commit: that rename is over, and a marker written now would close y for nothing. Answers whether the marker stands:
+ * a caller that says "repeat the rename" of one that is over sends an admin after a space that is not there.
  */
-export function keepMovedRename(cfg: Config, op: PendingSpaceOp): void {
+export function keepMovedRename(cfg: Config, op: PendingSpaceOp & { newId: string }): boolean {
   const own = ownSpaceOp(cfg, op);
-  if (own) own.mayHaveMoved = true;
-  else markSpaceOp(cfg, { ...op, mayHaveMoved: true });
-}
-
-/** The marker under way and every held rename behind it. */
-export function standingSpaceOps(cfg: Pick<Config, 'pendingSpaceOp'>): PendingSpaceOp[] {
-  const ops: PendingSpaceOp[] = [];
-  for (let op = cfg.pendingSpaceOp; op; op = op.behind) ops.push(op);
-  return ops;
+  if (own) { own.mayHaveMoved = true; return true; }
+  if (!cfg.spaces.some(s => s.id === op.spaceId) && cfg.spaces.some(s => s.id === op.newId)) return false;
+  storeSpaceOps(cfg, [...standingSpaceOps(cfg), { ...op, mayHaveMoved: true }]);
+  return true;
 }
 
 /** Where a rename that is not over is recorded: its marker, and its registered act. */

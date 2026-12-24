@@ -11,6 +11,7 @@
  * by id, so the caller restores what is kept and audits every one. Pure, so the decision is tested without a stack.
  */
 import type { PendingSpaceOp, SpaceConfig } from './types.js';
+import { standingSpaceOps } from '../spaces/space-op-marker.js';
 
 declare module './types.js' {
   interface Config {
@@ -42,8 +43,8 @@ export function reloadSpaceDiff(
   const afterIds = new Set(after.spaces.map(s => s.id));
   const beforeIds = new Set(before.map(s => s.id));
   const explicit = new Set(after.removeSpaces ?? []);
-  // A held rename (`newIdTaken`) moves nothing any more, so it is no reason for its space to be missing.
-  if (after.pendingSpaceOp && !after.pendingSpaceOp.newIdTaken) explicit.add(after.pendingSpaceOp.spaceId);
+  // Every operation that can go on, wherever its marker stands. A held rename (`newIdTaken`) moves nothing any more, so it is no reason for its space to be missing.
+  for (const op of standingSpaceOps(after)) if (!op.newIdTaken) explicit.add(op.spaceId);
   // A reserved id is the 6.0 proxy migration's own removal (it runs inside the reload): keeping it would make the proxy a writable space
   // again (Q-531).
   for (const id of after.retiredSpaceIds ?? []) explicit.add(id);

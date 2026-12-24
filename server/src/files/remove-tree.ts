@@ -38,6 +38,8 @@
  * a caller whose tree is upload staging that no configured space owns: a rename's `.chunks/<new>`, left by an old run or a late writer and
  * swept only after a day, which otherwise kept the rename's marker (and with it every other space operation) for that day. Never for a
  * tree that may hold a space's bytes: a non-empty `files/<new>` is refused. A destination that is not a directory is refused either way.
+ * `'merge'`: the same staging when an earlier attempt of the rename moved it there: what the destination holds is then the space's own uploads,
+ * and an upload that came under the old name since goes in beside them. Emptied, it lost every upload the first attempt had moved (Q-1152).
  *
  * The refusal is built as node builds one (`code`, `syscall`, `path`, `dest`) and its message names no path: a door words a file-system
  * error from its code alone (`util/fs-failure-words.ts`), which it can only do for an error that says it is one. Built with a `code` and no
@@ -46,6 +48,7 @@
  * `mustExist` keeps a caller's `force: false` meaning — a folder delete that should report a missing folder.
  */
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { lstatIfPresent, isMissingPath } from './stored-bytes.js';
 
 /** Retries (not attempts: one more attempt than this is made) for what a concurrent holder causes; see the docblock for the arithmetic. */
@@ -67,8 +70,8 @@ export async function removeTree(dir: string, opts: { mustExist?: boolean } = {}
   });
 }
 
-/** What a move may do about a destination that already exists: clear an empty directory, or clear upload staging of any content. Absent: refuse. */
-export type ReplaceDestination = 'if-empty' | 'staging';
+/** What a move may do about a destination that already exists: clear an empty directory, clear upload staging of any content, or move into it. Absent: refuse. */
+export type ReplaceDestination = 'if-empty' | 'staging' | 'merge';
 
 /**
  * Move a directory tree to a path that does not exist yet (or, by `replaceDestination`, to one that holds nothing worth keeping), waiting
@@ -82,6 +85,10 @@ export async function moveTree(
   src: string, dst: string, opts: { replaceDestination?: ReplaceDestination } = {},
 ): Promise<'moved' | 'absent' | 'replaced'> {
   if ((await lstatIfPresent(src)) === null) return 'absent';
+  if (opts.replaceDestination === 'merge' && (await lstatIfPresent(dst))?.isDirectory()) {
+    await mergeInto(src, dst);
+    return 'moved';
+  }
   const cleared = await clearDestination(src, dst, opts.replaceDestination);
   for (let attempt = 1; ; attempt++) {
     try {
@@ -96,6 +103,20 @@ export async function moveTree(
   }
 }
 
+/**
+ * Move every entry of the directory `src` into the directory `dst`, then remove `src`, empty. A directory both hold is merged; of a file both hold the
+ * one from `src` stays, the later one. A writer that adds an entry meanwhile makes the last `rmdir` fail: the caller's step fails and is repeated.
+ */
+async function mergeInto(src: string, dst: string): Promise<void> {
+  for (const entry of await fs.readdir(src, { withFileTypes: true })) {
+    const from = path.join(src, entry.name);
+    const to = path.join(dst, entry.name);
+    if (!entry.isDirectory()) await removeTree(to);
+    await moveTree(from, to, { replaceDestination: 'merge' });
+  }
+  await fs.rmdir(src);
+}
+
 /** The refusal of a destination that exists, as node words its own (`syscall`), with a message that names no path. */
 const destinationExists = (src: string, dst: string): Error =>
   Object.assign(new Error('EEXIST: file already exists, rename'), { code: 'EEXIST', syscall: 'rename', path: src, dest: dst });
@@ -104,7 +125,7 @@ const destinationExists = (src: string, dst: string): Error =>
 async function clearDestination(src: string, dst: string, policy: ReplaceDestination | undefined): Promise<boolean> {
   const there = await lstatIfPresent(dst);
   if (there === null) return false;
-  if (policy === undefined || !there.isDirectory()) throw destinationExists(src, dst);
+  if (policy === undefined || policy === 'merge' || !there.isDirectory()) throw destinationExists(src, dst);
   if ((await fs.readdir(dst)).length === 0) {
     // `rmdir` removes an empty directory and nothing else: a writer that put an entry there since the listing makes it fail, not lose it.
     try {
