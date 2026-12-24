@@ -30,6 +30,9 @@ import { typeNameOf } from '../../core/type-field';
 import { holdUnsavedEdits } from '../../core/unsaved-edits';
 import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES, RECORD_RELATIONS_STYLES } from './brain-form.styles';
 
+/** A fact's name is its whole text: the message about its failed save shows this much of it. */
+const TOAST_NAME_MAX_CHARS = 80;
+
 /**
  * The record detail drawer — edits one memory/entity/edge/chrono record, opened from every record tab.
  *
@@ -473,7 +476,7 @@ export class RecordDrawerComponent {
     this.destroyRef.onDestroy(() => this.state.close());
     this.state.failedElsewhere.subscribe(({ record, error }) => {
       const name = this.selfName(record);
-      this.toast.error(`${name.length > 80 ? `${name.slice(0, 80)}…` : name}: ${refusalText(this.transloco, error, 'refusal.failed.save')}`);
+      this.toast.error(`${name.length > TOAST_NAME_MAX_CHARS ? `${name.slice(0, TOAST_NAME_MAX_CHARS)}…` : name}: ${refusalText(this.transloco, error, 'refusal.failed.save')}`);
     });
     // A record opened (or another one opened from a row) reads its relations afresh; an edge has none of its own.
     effect(() => {
