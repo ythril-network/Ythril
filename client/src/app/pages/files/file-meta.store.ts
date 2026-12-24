@@ -1,16 +1,25 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { Subject, type Subscription } from 'rxjs';
-import { editedIds, idsOf, takenBack } from '../../core/edited-links';
+import { editedFields, idsOf, takenBack } from '../../core/edited-links';
 import { splitWriteWarnings } from '../../core/write-warnings';
 import { FilesApi } from '../../core/files-api.service';
 import { httpErrorReason } from '../../core/http-error';
 import type { FileMeta } from '../../core/api.types';
+import type { RefusalSource } from '../../core/refusal-text';
 // The model type lives with the EDITOR that binds to it, not here: a second declaration of one shape is
 // how the comma-joined `linkEntities` would end up an array on one side and a string on the other.
 import type { FileMetaModel } from './file-meta-editor.component';
 
-/** Which write failed, so the page can pick the wording. The MESSAGE is never this store's business. */
-export type MetaFailure = 'save' | 'requeue';
+/** What a save can send of the edit model, in the shape the request has. */
+interface MetaFields {
+  description: string;
+  tags: string[];
+  linkEntities: string[];
+  linkFacts: string[];
+  linkChronos: string[];
+}
+
+const fieldsOf = (model: FileMetaModel): MetaFields => ({ ...model, description: model.description.trim(), linkEntities: idsOf(model.linkEntities) });
 
 /**
  * A file's metadata record: the three requests, the edit model, and the rules that connect them.
@@ -62,17 +71,24 @@ export class FileMetaStore {
 
   /** The form model. Replaced wholesale rather than mutated — see the class note. */
   model: FileMetaModel = { description: '', tags: [], linkEntities: '', linkFacts: [], linkChronos: [] };
+  /** The model as it was seeded: a save sends what differs from it (`editedFields`). */
+  private seededWith: FileMetaModel = structuredClone(this.model);
 
   /** A fresh model was seeded. The page primes the picker's chip labels from it. */
   readonly seeded = new Subject<FileMetaModel>();
   /**
-   * A write succeeded — the page toasts and reloads the listing, both of which are its business. False when another file was opened
-   * meanwhile: that one's edit face stays open.
+   * A write succeeded — the page toasts and reloads the listing, both of which are its business. False when a file was opened
+   * meanwhile, the same one included: that opening's edit face stays open.
    */
   readonly saved = new Subject<boolean>();
   readonly requeued = new Subject<void>();
-  /** A write failed. The page owns the wording; this says only which one. */
-  readonly failed = new Subject<MetaFailure>();
+  /** A requeue failed; its reason is in `error`. The page owns the wording. */
+  readonly requeueFailed = new Subject<void>();
+  /**
+   * A save failed. The open form shows the reason (`error`) when `stillOpen`; otherwise a file was opened meanwhile, and only the page
+   * can say it, naming the file.
+   */
+  readonly saveFailed = new Subject<{ path: string; error: RefusalSource; stillOpen: boolean }>();
 
   /** Copy a record into the form model, or clear it when there is none. */
   seed(fm: FileMeta | null): void {
@@ -83,6 +99,7 @@ export class FileMetaStore {
       linkFacts: [...(fm?.linkFacts ?? [])],
       linkChronos: [...(fm?.linkChronos ?? [])],
     };
+    this.seededWith = structuredClone(this.model);
     // Copied, not referenced: editing the form must not reach back into the loaded record, or cancelling
     // would restore the edits it is supposed to discard.
     this.seeded.next(this.model);
@@ -100,14 +117,14 @@ export class FileMetaStore {
 
   /** Set while the open file's record is not known: `reason` is why the read failed, or null while it is still under way. */
   private unread: { reason: string | null } | null = null;
-  /** The file the form is about, and the read under way for it: an answer about a file that was left must not fill this one's form. */
-  private openFile = '';
+  /** This opening of the file the form is about, new with every `load`: the answer to a save made in an earlier one must not fill this form. */
+  private opening: object = {};
   private loading?: Subscription;
   private refreshing?: Subscription;
   /** The first read of the open file is under way: the form is not filled yet, so it takes no typing and no Save. */
   readonly reading = signal(false);
-  /** The link lists a save sent and no answer has come for: the server may hold them or not (`editedIds`). */
-  private readonly unanswered = new Set<'linkEntities' | 'linkFacts' | 'linkChronos'>();
+  /** The fields a save sent and no answer has come for: the server may hold them or not (`editedFields`). */
+  private readonly unanswered = new Set<keyof MetaFields>();
 
   /**
    * Load the record for one file.
@@ -119,9 +136,10 @@ export class FileMetaStore {
   load(spaceId: string, path: string): void {
     this.loading?.unsubscribe();
     this.refreshing?.unsubscribe();
-    this.openFile = `${spaceId}/${path}`;
+    this.opening = {};
     this.unread = { reason: null };
     this.reading.set(true);
+    this.saving.set(false);
     this.selectedMeta.set(null);
     this.error.set(null);
     this.loading = this.filesApi.getFileMeta(spaceId, path).subscribe({
@@ -156,34 +174,21 @@ export class FileMetaStore {
     this.seed(fm);
   }
 
-  /** `editedIds` for one list of the open file, noted as unanswered while it is on its way. */
-  private listToSend(field: 'linkEntities' | 'linkFacts' | 'linkChronos', now: string[]): string[] | undefined {
-    const ids = editedIds(now, this.selectedMeta()?.[field], this.unanswered.has(field));
-    if (ids) this.unanswered.add(field);
-    return ids;
-  }
-
   /**
    * Persist the edited model. Re-seeds from the RESPONSE on success — see the class note — and keeps the links it was sent
-   * or loaded with where the answer names none, which is today's answer. A link list goes out only when it was edited (`editedIds`).
+   * or loaded with where the answer names none, which is today's answer. Only what was edited goes out (`editedFields`): a
+   * description a job wrote while the form was open must not be replaced by the older one the form still shows.
    */
   save(spaceId: string, path: string): void {
     if (this.unread) { this.error.set(this.unread.reason); return; }
     this.saving.set(true);
     this.error.set(null);
-    const was = this.selectedMeta(), savedFile = this.openFile;
-    const linkEntities = this.listToSend('linkEntities', idsOf(this.model.linkEntities));
-    const linkFacts = this.listToSend('linkFacts', this.model.linkFacts);
-    const linkChronos = this.listToSend('linkChronos', this.model.linkChronos);
-    this.filesApi.updateFileMeta(spaceId, path, {
-      description: this.model.description.trim(),
-      tags: this.model.tags,
-      ...(linkEntities ? { linkEntities } : {}),
-      ...(linkFacts ? { linkFacts } : {}),
-      ...(linkChronos ? { linkChronos } : {}),
-    }).subscribe({
+    const was = this.selectedMeta(), savedIn = this.opening;
+    const sent = editedFields(fieldsOf(this.model), fieldsOf(this.seededWith), this.unanswered);
+    for (const field of Object.keys(sent) as (keyof MetaFields)[]) this.unanswered.add(field);
+    this.filesApi.updateFileMeta(spaceId, path, sent).subscribe({
       next: (answered) => {
-        const stillOpen = this.openFile === savedFile;
+        const stillOpen = this.opening === savedIn;
         if (stillOpen) {
           const { record: answer, warnings } = splitWriteWarnings(answered);
           const gone = takenBack(warnings);
@@ -192,20 +197,23 @@ export class FileMetaStore {
           this.refreshing?.unsubscribe();
           this.known({
             ...answer,
-            linkEntities: (answer.linkEntities ?? linkEntities ?? was?.linkEntities)?.filter(id => !gone.has(id)),
-            linkFacts: answer.linkFacts ?? linkFacts ?? was?.linkFacts,
-            linkChronos: answer.linkChronos ?? linkChronos ?? was?.linkChronos,
+            linkEntities: (answer.linkEntities ?? sent.linkEntities ?? was?.linkEntities)?.filter(id => !gone.has(id)),
+            linkFacts: answer.linkFacts ?? sent.linkFacts ?? was?.linkFacts,
+            linkChronos: answer.linkChronos ?? sent.linkChronos ?? was?.linkChronos,
           });
+          this.saving.set(false);
         }
-        this.saving.set(false);
         this.saved.next(stillOpen);
       },
       error: (e) => {
-        // The model is left as typed. Losing an edit to a failed request is the one outcome that cannot be
-        // undone by trying again.
-        if (this.openFile === savedFile) this.error.set(httpErrorReason(e));
-        this.saving.set(false);
-        this.failed.next('save');
+        const stillOpen = this.opening === savedIn;
+        if (stillOpen) {
+          // The model is left as typed. Losing an edit to a failed request is the one outcome that cannot be
+          // undone by trying again.
+          this.error.set(httpErrorReason(e));
+          this.saving.set(false);
+        }
+        this.saveFailed.next({ path, error: e, stillOpen });
       },
     });
   }
@@ -218,7 +226,7 @@ export class FileMetaStore {
       error: (e) => {
         this.requeueingPath.set('');
         this.error.set(httpErrorReason(e));
-        this.failed.next('requeue');
+        this.requeueFailed.next();
       },
     });
   }

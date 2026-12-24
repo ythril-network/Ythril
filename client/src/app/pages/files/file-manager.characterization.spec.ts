@@ -606,6 +606,133 @@ describe('FileManagerComponent — the metadata edit model (characterization for
     c.closePreview();
   });
 
+  it('a description the finished job wrote while the details were edited is not saved over, and is read once the edit face is left', () => {
+    const sent: any[] = [];
+    const c = createWithSave((_s: string, path: string, body: any) => { sent.push(body); return of({ path, description: 'by the job', tags: ['mine'] }); });
+    let stored = '';
+    const api = TestBed.inject(FilesApi) as any;
+    api.getFileMeta = (_s: string, path: string) => of({ path, description: stored, tags: [], linkEntities: [], linkFacts: [], linkChronos: [] });
+    c.openPreview(file('doc.bin'));
+    c.showMetaMode();
+    stored = 'by the job';
+    c.progress.refresh();
+    c.metaStore.model.tags = ['mine'];
+    c.saveMeta(c.preview.file());
+    expect(sent, 'only what was edited is sent').toEqual([{ tags: ['mine'] }]);
+
+    // No refresh follows: the last file finished while the form was open.
+    c.showMetaMode();
+    stored = 'later';
+    c.cancelMeta();
+    expect(c.metaStore.selectedMeta().description, 'after Cancel').toBe('later');
+    c.showMetaMode();
+    stored = 'latest';
+    c.showExtractMode();
+    expect(c.metaStore.selectedMeta().description, 'after another tab').toBe('latest');
+    c.closePreview();
+  });
+
+  it('an arrow key opens nothing while another folder or space is still loading: the rows it would step through are not that place\'s', () => {
+    for (const go of [(c: any) => c.navigate('/b'), (c: any) => c.selectSpace('other')]) {
+      const sent: string[] = [];
+      const c = createWithSave((space: string, path: string) => { sent.push(`${space}:${path}`); return of({}); });
+      const api = TestBed.inject(FilesApi) as any;
+      api.listFiles = () => of({ entries: [file('x.bin', { isFile: true })], path: '/' });
+      c.selectSpace('work');
+      api.listFiles = () => new Subject();
+      c.openPreview(c.listing.entries()[0]);
+      go(c);
+      c.onPreviewKey(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+      c.saveMeta(c.preview.file());
+      expect(sent).toEqual(['work:x.bin']);
+      c.closePreview();
+      TestBed.resetTestingModule();
+    }
+  });
+
+  it.each(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Escape'])('%s while the details are edited leaves the file and what is typed alone', (key) => {
+    const c = createWithSave(() => of({}));
+    (TestBed.inject(FilesApi) as any).listFiles = () => of({ entries: ['x.bin', 'y.bin', 'z.bin'].map(n => file(n, { isFile: true })), path: '/' });
+    c.selectSpace('work');
+    c.openPreview(c.listing.entries()[1]);
+    c.showMetaMode();
+    c.metaStore.model.description = 'typed';
+    c.onPreviewKey(new KeyboardEvent('keydown', { key }));
+    expect(c.preview.file()?.name).toBe('y.bin');
+    expect(c.detailMode()).toBe('meta');
+    expect(c.metaStore.model.description).toBe('typed');
+    c.closePreview();
+  });
+
+  it('the details of a file that was renamed, or whose folder was, are saved under the new name', () => {
+    const sent: string[] = [];
+    const c = createWithSave((space: string, path: string) => { sent.push(`${space}:${path}`); return of({}); });
+    c.selectSpace('work');
+    c.navigate('/a');
+    c.openPreview(file('x.bin'));
+    const moved = (from: string, to: string, isDirectory: boolean): void => { c.listing.mutated.next({ kind: 'moved', path: to, isDirectory, from, to }); c.saveMeta(c.preview.file()); };
+    moved('/a/x.bin', '/a/y.bin', false);
+    moved('/a', '/z', true);
+    moved('/z/y', '/other', true);
+    expect(sent).toEqual(['work:a/y.bin', 'work:z/y.bin', 'work:z/y.bin']);
+    c.closePreview();
+  });
+
+  it.each<[string, (c: any) => void, number]>([
+    ['another file was opened', c => c.openPreview(file('y.bin')), 1],
+    ['the pane was closed', c => c.closePreview(), 1],
+    ['the edit face was cancelled', c => c.cancelMeta(), 1],
+    ['nothing else happened', () => undefined, 0],
+  ])('a save that fails after %s is said once: in the form while it is open, else in a toast that names the file', (_when, leave, toasts) => {
+    const answer = new Subject<any>();
+    const c = createWithSave(() => answer);
+    const said: string[] = [];
+    (TestBed.inject(ToastService) as any).error = (m: string) => { said.push(m); return 0; };
+    c.openPreview(file('x.bin'));
+    c.showMetaMode();
+    c.saveMeta(c.preview.file());
+    leave(c);
+    const elsewhere = c.preview.file()?.name === 'y.bin';
+    if (elsewhere) expect(c.metaStore.saving(), 'the other file can be saved meanwhile').toBe(false);
+    answer.error({ status: 500, error: { error: 'down' } });
+    expect(said).toHaveLength(toasts);
+    if (toasts) expect(said[0]).toContain('x.bin');
+    if (elsewhere) expect(c.metaStore.error(), 'the open file did not fail').toBeNull();
+    if (!toasts) expect(c.metaStore.error()).toContain('down');
+    c.closePreview();
+  });
+
+  it('a save answered after the same file was opened again leaves what is typed, and is read when nothing is', () => {
+    let answer = new Subject<any>();
+    const sent: any[] = [];
+    const c = createWithSave((_s: string, _p: string, body: any) => { sent.push(body); return answer; });
+    let stored = 'before';
+    (TestBed.inject(FilesApi) as any).getFileMeta = (_s: string, path: string) => of({ path, description: stored, tags: [], linkEntities: [], linkFacts: [], linkChronos: [] });
+    const saveAndReopen = (words: string): void => {
+      c.openPreview(file('x.bin'));
+      c.showMetaMode();
+      c.metaStore.model.description = words;
+      c.saveMeta(c.preview.file());
+      c.openPreview(file('x.bin'));
+    };
+    const arrive = (words: string): void => { stored = words; answer.next({ path: 'x.bin', description: words, tags: [] }); answer = new Subject<any>(); };
+
+    saveAndReopen('first');
+    c.showMetaMode();
+    c.metaStore.model.tags = ['typed'];
+    arrive('first');
+    expect(c.detailMode()).toBe('meta');
+    expect(c.metaStore.model.tags).toEqual(['typed']);
+    c.saveMeta(c.preview.file());
+    expect(sent.at(-1), 'the old words in the form are not sent').toEqual({ tags: ['typed'] });
+    arrive('first');
+
+    saveAndReopen('second');
+    arrive('second');
+    expect(c.metaStore.selectedMeta().description).toBe('second');
+    c.closePreview();
+  });
+
   it('opening the edit face re-seeds too, so a previous cancel cannot leak into it', () => {
     const c = create();
     c.metaStore.selectedMeta.set({ description: 'saved', tags: [], linkEntities: [], linkFacts: [], linkChronos: [] });

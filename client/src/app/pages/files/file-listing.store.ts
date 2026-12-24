@@ -226,11 +226,12 @@ export class FileListingStore {
   }
 
   /**
-   * The path `entries()` currently describes, or null before the first successful listing.
+   * The space and path `entries()` currently describes, or null before the first successful listing.
    *
-   * This is what decides load-vs-refresh, rather than a flag at each call site. Comparing the PATH is the
+   * This is what decides load-vs-refresh, rather than a flag at each call site. Comparing the PLACE is the
    * only correct rule: rows from the directory you are leaving must not be shown under the name of the one
-   * you are entering, so a navigation is always a foreground load.
+   * you are entering, so a navigation is always a foreground load. The path alone is not the place: every
+   * space has a `/`.
    */
   private loadedPath: string | null = null;
 
@@ -246,14 +247,15 @@ export class FileListingStore {
      * cannot change an outcome is a condition no test can protect.
      */
     this.requested = { spaceId, path };
-    const isRefresh = this.loadedPath === path && this.entries().length > 0;
+    const place = `${spaceId}:${path}`;
+    const isRefresh = this.loadedPath === place && this.entries().length > 0;
     if (isRefresh) this.refreshing.set(true);
     else { this.loading.set(true); this.loadError.set(null); this.loadErrorCode.set(null); }
     this.filesApi.listFiles(spaceId, path).subscribe({
       next: ({ entries, metadataIncomplete }) => {
         this.entries.set(entries);
         this.metadataIncomplete.set((metadataIncomplete?.length ?? 0) > 0);
-        this.loadedPath = path;
+        this.loadedPath = place;
         this.loadError.set(null);
         this.loadErrorCode.set(null);
         this.refreshFailed.set(false);

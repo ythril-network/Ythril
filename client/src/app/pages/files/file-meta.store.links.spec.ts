@@ -103,6 +103,24 @@ describe('a file keeps its links through a save of its details', () => {
     expect(store.model).toMatchObject({ linkEntities: 'e1, e2', linkFacts: ['f1'] });
   });
 
+  it('a save sends what was edited, and what an earlier save sent without an answer', () => {
+    const { store, files, door } = setUp();
+    store.load('work', 'a.md');
+    files['a.md']!.description = 'written meanwhile';
+    store.model.tags = ['t', 'u'];
+    store.save('work', 'a.md');
+    expect(files['a.md']).toMatchObject({ description: 'written meanwhile', tags: ['t', 'u'] });
+    expect(store.model.description).toBe('written meanwhile');
+
+    door.save = () => throwError(() => ({ status: 502 }));
+    store.model.description = 'lost on the way';
+    store.save('work', 'a.md');
+    door.save = a => a;
+    store.model.description = 'written meanwhile';
+    store.save('work', 'a.md');
+    expect(files['a.md']!.description, 'put back after a save that was stored without an answer').toBe('written meanwhile');
+  });
+
   it('a link the server took back, because its entity was deleted meanwhile, leaves the form too', () => {
     const { store, door } = setUp();
     door.save = answer => answer.pipe(map(fm => ({ ...fm, warnings: [{ field: 'linkEntities', value: 'gone', code: 'link_target_removed', params: { entityId: 'gone' }, reason: 'link_target_removed: gone' }] })));

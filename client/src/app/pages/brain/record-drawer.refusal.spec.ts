@@ -22,7 +22,8 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { describe, it, expect, beforeEach } from 'vitest';
-import { of } from 'rxjs';
+import { Subject, of } from 'rxjs';
+import { ToastService } from '../../core/toast.service';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { dictionary, LOCALES } from '../../testing/i18n-dictionary';
 import { BrainApi } from '../../core/brain-api.service';
@@ -64,6 +65,23 @@ describe('RecordDrawerComponent: a refused save', () => {
     expect(alert, 'the refused save shows no alert').toBeTruthy();
     expect(alert!.textContent).toContain('RACE-LOST-SENTENCE for m1');
     expect(alert!.textContent).not.toContain('nothing was written. Retry it');
+  });
+
+  it('a save refused after another record was opened is said in a toast that names its record', () => {
+    create();
+    const state = TestBed.inject(RecordDrawerState);
+    const answer = new Subject<any>();
+    (TestBed.inject(BrainApi) as any).updateFact = () => answer;
+    const said: string[] = [];
+    (TestBed.inject(ToastService) as any).error = (m: string) => { said.push(m); return 0; };
+    state.open('fact', aMemory({ _id: 'm1', fact: 'the first fact' }));
+    state.save();
+    state.open('fact', aMemory({ _id: 'm2', fact: 'another' }));
+    answer.error({ status: 409, error: { error: SERVER_ENGLISH, code: 'write_race_lost', id: 'm1' } });
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('the first fact');
+    expect(said[0]).toContain('RACE-LOST-SENTENCE for m1');
+    expect(state.drawerFailure(), 'the open record did not fail').toBeNull();
   });
 
   // The refusals a save of a record can meet by code (bundle-81 decision 27, bundle-378): a missing sentence falls back to the server's English.

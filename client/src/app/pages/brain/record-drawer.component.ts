@@ -17,7 +17,10 @@ import { FactRefFieldComponent } from './fact-ref-field.component';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { RefusalAlertComponent } from '../../shared/refusal-alert.component';
 import { WriteWarningsComponent } from '../../shared/write-warnings.component';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { propertyErrorsOf, propertyReasonsOf, refusalViewOf } from '../../core/refusal-signals';
+import { refusalText } from '../../core/refusal-text';
+import { ToastService } from '../../core/toast.service';
 import { injectIsView } from '../../core/views.store';
 import { BrainStore } from './brain-store.service';
 import { EntityRefPicker } from './entity-ref-picker.service';
@@ -463,7 +466,14 @@ export class RecordDrawerComponent {
   /** The read of the record a row opens: one slot, so a second click replaces the first. */
   private readonly opening = new LatestWins(this.destroyRef);
 
+  private readonly toast = inject(ToastService);
+
   constructor() {
+    // A save that failed after its record was left has no drawer to say so in.
+    this.state.failedElsewhere.pipe(takeUntilDestroyed()).subscribe(({ record, error }) => {
+      const name = this.selfName(record);
+      this.toast.error(`${name.length > 80 ? `${name.slice(0, 80)}…` : name}: ${refusalText(this.transloco, error, 'refusal.failed.save')}`);
+    });
     // A record opened (or another one opened from a row) reads its relations afresh; an edge has none of its own.
     effect(() => {
       const dr = this.state.drawerRecord();
