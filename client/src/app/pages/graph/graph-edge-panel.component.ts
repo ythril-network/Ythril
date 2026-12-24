@@ -157,7 +157,7 @@ type EdgeRead =
       }
     </section>
     @if (editing(); as e) {
-      <app-entry-popup [record]="e" recordType="edge" [spaceId]="address().space" [canEdit]="canEdit()" (closed)="editing.set(null)" (saved)="editing.set(null)" />
+      <app-entry-popup [record]="e" recordType="edge" [spaceId]="address().space" [canEdit]="canEdit()" (closed)="editing.set(null)" (saved)="show($event); editing.set(null)" (savedWithWarnings)="show($event)" />
     }
   `,
 })
@@ -231,6 +231,11 @@ export class GraphEdgePanelComponent implements AfterViewInit {
     if (err instanceof TimeoutError) return gaveUpText(this.transloco);
     if (err instanceof TooManyEdgesError) return this.transloco.translate('graph.edge.tooMany');
     return loadFailureText(this.transloco, err);
+  }
+
+  /** The record as a save in the editor left it: a new label or start gives an edge a new id, so the one read first may be gone. */
+  protected show(saved: Record<string, unknown>): void {
+    this.read.set({ kind: 'shown', edge: saved as unknown as Edge });
   }
 
   protected open(): void {

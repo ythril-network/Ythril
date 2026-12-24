@@ -136,8 +136,10 @@ Where no cloud is drawn (a browser without WebGL2), the focus goes to the whole-
 
 **The record panel.** A pick opens the record beside the cloud, 380 px wide. Its header shows the record's type,
 how many relations it has in the graph and its name, with **Open in Brain**, **Copy name** and a close button.
-**Open in Brain** opens the record in the same editor the Brain tables use; a record you save there is renamed
-and retyped in the cloud as well. The record's own content is in two tabs, never one long page — use the Left and
+**Open in Brain** opens the record in an editor that shows its fields, or the whole record as JSON with **Raw JSON**; a record you save there is
+renamed and retyped in the cloud as well. In the JSON, a field, a property or a tag that you take out is removed by the save. When it cannot be
+removed there (a name, a date the server keeps, one tag of an entity or a relation), a message names it and nothing is saved; text that is not
+valid JSON is not saved either. The record's own content is in two tabs, never one long page — use the Left and
 Right arrow keys on the tab strip to switch:
 
 - **Data** shows the record: its description (long text is cut to four lines, with **Show all**), when it was

@@ -1,7 +1,10 @@
 import {
+  afterNextRender,
   Component,
+  ElementRef,
   EventEmitter,
   inject,
+  Injector,
   Input,
   Output,
   signal,
@@ -14,7 +17,10 @@ import { BrainApi } from '../core/brain-api.service';
 import { KnowledgeType } from '../core/api.types';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { ModalDirective } from './modal.directive';
-import { saveWithRetype, isRetypeCancelled, RetypeBody, type PropertyEdit } from '../pages/brain/retype-flow';
+import { MAX_DELETE_FIELDS, saveWithRetype, isRetypeCancelled, RetypeBody } from '../pages/brain/retype-flow';
+import { ActiveLanguage } from '../core/active-language';
+import { formatList } from '../core/list-format';
+import { removalOf } from '../core/removed-fields';
 import type { RefusalSource, WireRow } from '../core/refusal-text';
 import { refusalViewOf } from '../core/refusal-signals';
 import { splitWriteWarnings } from '../core/write-warnings';
@@ -29,6 +35,22 @@ interface FieldEntry {
   key: string;
   value: unknown;
   kind: 'scalar' | 'object' | 'array';
+}
+
+interface StatusLine {
+  key: string;
+  type: 'success' | 'error';
+  params: Record<string, unknown>;
+}
+
+/** The record a text holds: a JSON object. Null for half-typed text and for JSON that is something else (null, a list, a number). */
+function recordIn(text: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
 }
 
 @Component({
@@ -243,7 +265,7 @@ interface FieldEntry {
               <input
                 type="checkbox"
                 [checked]="showRaw()"
-                (change)="showRaw.set(!showRaw())"
+                (change)="toggleRaw($any($event.target))"
               />
               {{ 'entryPopup.rawJson' | transloco }}
             </label>
@@ -255,14 +277,16 @@ interface FieldEntry {
                  one row per thing wrong) and the shared notice that stays until dismissed or replaced by the next save's. -->
             <app-refusal-alert [view]="refusal()" idPrefix="entry-popup-refusal" />
             <app-write-warnings [warnings]="writeWarnings()" [truncated]="writeWarningsTruncated()" (dismissed)="dismissWriteWarnings()" />
-            @if (statusKey()) {
+            <!-- Tracked by the object, so the same sentence again is a new alert and is read aloud again. -->
+            @for (s of status(); track s) {
               <div
                 class="status-msg"
-                [attr.role]="statusType() === 'error' ? 'alert' : 'status'"
-                [class.success]="statusType() === 'success'"
-                [class.error]="statusType() === 'error'"
+                id="entry-popup-status"
+                [attr.role]="s.type === 'error' ? 'alert' : 'status'"
+                [class.success]="s.type === 'success'"
+                [class.error]="s.type === 'error'"
               >
-                {{ statusKey() | transloco }}
+                {{ s.key | transloco: s.params }}
               </div>
             }
 
@@ -271,6 +295,9 @@ interface FieldEntry {
                 <textarea
                   class="raw-json"
                   style="width: 100%; min-height: 300px; resize: vertical"
+                  [attr.aria-label]="'entryPopup.rawJson' | transloco"
+                  [attr.aria-describedby]="status().length ? 'entry-popup-status' : null"
+                  [readOnly]="saving()"
                   [ngModel]="rawJson()"
                   (ngModelChange)="onRawJsonChange($event)"
                 ></textarea>
@@ -294,21 +321,21 @@ interface FieldEntry {
                           type="checkbox"
                           [ngModel]="!!field.value"
                           (ngModelChange)="onFieldChange(field.key, $event)"
-                          [disabled]="!canEdit"
+                          [disabled]="!canEdit || saving()"
                         />
                       } @else if (isNumber(field.value)) {
                         <input
                           type="number"
                           [ngModel]="field.value"
                           (ngModelChange)="onFieldChange(field.key, $event)"
-                          [disabled]="!canEdit"
+                          [disabled]="!canEdit || saving()"
                         />
                       } @else {
                         <input
                           type="text"
                           [ngModel]="stringify(field.value)"
                           (ngModelChange)="onFieldChange(field.key, $event)"
-                          [disabled]="!canEdit"
+                          [disabled]="!canEdit || saving()"
                         />
                       }
                     </div>
@@ -371,10 +398,10 @@ interface FieldEntry {
             }
             <div class="spacer"></div>
             @if (canEdit) {
-              <button class="btn btn-secondary btn-sm" (click)="validate()">
+              <button class="btn btn-secondary btn-sm" [disabled]="saving()" (click)="validate()">
                 {{ 'common.confirm' | transloco }}
               </button>
-              <button class="btn btn-ghost btn-sm" (click)="undo()">
+              <button class="btn btn-ghost btn-sm" [disabled]="saving()" (click)="undo()">
                 {{ 'common.reset' | transloco }}
               </button>
               <button class="btn btn-sm" (click)="requestClose()">{{ 'common.cancel' | transloco }}</button>
@@ -398,6 +425,9 @@ export class EntryPopupComponent {
   private brainApi = inject(BrainApi);
   private retype = inject(RetypeConfirmService);
   private transloco = inject(TranslocoService);
+  private readonly language = inject(ActiveLanguage).language;
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
 
   @Input() record: Record<string, unknown> | null = null;
   @Input() recordType: RecordType = 'entity';
@@ -415,9 +445,8 @@ export class EntryPopupComponent {
 
   showRaw = signal(false);
   saving = signal(false);
-  /** The translation key of the popup's own status line ('' for none): a sentence is the translation's, never a literal here. */
-  statusKey = signal('');
-  statusType = signal<'success' | 'error'>('success');
+  /** The popup's own status line, or none: a translation key with its values, never a sentence written here. */
+  readonly status = signal<readonly StatusLine[]>([]);
   /** The refused answer of the last save, as the request gave it; `refusal` is its words and rows. */
   private failure = signal<RefusalSource | null>(null);
   readonly refusal = refusalViewOf(this.transloco, this.failure, 'refusal.failed.save');
@@ -429,18 +458,23 @@ export class EntryPopupComponent {
   /** Working copy that can be mutated by the user. */
   private draft = signal<Record<string, unknown>>({});
 
+  /** The JSON as the person typed it, or null while it is the working copy's own: it is never written anew under their hands. */
+  private readonly typed = signal<string | null>(null);
+  /** The typed text is no record: the working copy is then an older one than the person sees, so nothing may be sent or shown from it. */
+  private readonly unreadable = computed(() => { const text = this.typed(); return text !== null && recordIn(text) === null; });
+
   /** Snapshot of the record when it was last received/saved. */
   private snapshot = signal<Record<string, unknown>>({});
 
-  // Dirty while the working copy differs from the record as received or last saved (Reset and a successful save both restore it).
-  private readonly held = holdUnsavedEdits(() => !!this.record && JSON.stringify(this.draft()) !== JSON.stringify(this.snapshot()));
+  // Dirty while the text is no record, or the working copy differs from the record as received or last saved (Reset and a save restore both).
+  private readonly held = holdUnsavedEdits(() => !!this.record && (this.unreadable() || JSON.stringify(this.draft()) !== JSON.stringify(this.snapshot())));
 
   recordId = computed(() => {
     const id = this.draft()['_id'];
     return id != null ? String(id) : '';
   });
 
-  rawJson = computed(() => JSON.stringify(this.draft(), null, 2));
+  rawJson = computed(() => this.typed() ?? JSON.stringify(this.draft(), null, 2));
 
   fields = computed<FieldEntry[]>(() => {
     const d = this.draft();
@@ -470,6 +504,7 @@ export class EntryPopupComponent {
     if (this.record) {
       const copy = structuredClone(this.record);
       this.draft.set(copy);
+      this.typed.set(null);
       this.snapshot.set(structuredClone(this.record));
       this.clearStatus();
       // A different record: what the last save warned about was about the one before it.
@@ -516,31 +551,39 @@ export class EntryPopupComponent {
 
   onFieldChange(key: string, value: unknown): void {
     this.draft.update((d) => ({ ...d, [key]: value }));
+    this.clearStatus();
   }
 
+  /** The text is kept as typed, also while it is no record; the working copy follows it whenever it is one. */
   onRawJsonChange(raw: string): void {
-    try {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      this.draft.set(parsed);
-      this.clearStatus();
-    } catch {
-      // allow partial edits; don't overwrite draft with invalid JSON
+    this.typed.set(raw);
+    const parsed = recordIn(raw);
+    if (parsed) this.draft.set(parsed);
+    this.clearStatus();
+  }
+
+  /** Text or form. Text that is no record stays on screen: the form could only show an older one, and the typed text would be lost. */
+  toggleRaw(box: HTMLInputElement): void {
+    if (this.unreadable()) {
+      box.checked = true;
+      this.say('entryPopup.invalidJson', 'error');
+      return;
     }
+    this.typed.set(null);
+    this.showRaw.set(!this.showRaw());
   }
 
   // ── Actions ───────────────────────────────────────────────────────────────
 
+  /** Says whether Save would send this, by the same check that Save makes. */
   validate(): void {
-    try {
-      JSON.parse(JSON.stringify(this.draft()));
-      this.say('entryPopup.valid', 'success');
-    } catch {
-      this.say('entryPopup.invalidJson', 'error');
-    }
+    const why = this.whatHoldsTheSave();
+    if (why) this.say(why.key, 'error', why.params); else this.say('entryPopup.valid', 'success');
   }
 
   undo(): void {
     this.draft.set(structuredClone(this.snapshot()));
+    this.typed.set(null);
     this.clearStatus();
   }
 
@@ -550,11 +593,13 @@ export class EntryPopupComponent {
   }
 
   save(): void {
-    const id = this.recordId();
-    if (!id) {
-      this.say('entryPopup.noId', 'error');
+    const why = this.whatHoldsTheSave();
+    if (why) {
+      this.say(why.key, 'error', why.params);
       return;
     }
+    // The record as received, never the text, says which record this is.
+    const id = String(this.snapshot()['_id']);
 
     this.saving.set(true);
     this.clearStatus();
@@ -563,20 +608,23 @@ export class EntryPopupComponent {
     // Through the retype flow like every other brain update: a strict space refuses a type change that leaves keys the new type does
     // not declare, and the way out (remove them with the change) is asked of the person, not decided here.
     const call = saveWithRetype(this.retype, b => this.getUpdateCall(id, b), body as Record<string, unknown> & RetypeBody, this.retypes(body),
-      this.propertyEdit(body));
+      { stored: [] });
 
     call.subscribe({
       next: (result) => {
         this.saving.set(false);
         // The answer is the record AND the `warnings` it carried: the record is what the popup holds, the warnings are the notice's.
-        const { record, warnings, truncated } = splitWriteWarnings(result as Record<string, unknown>);
+        // What the server says about an edge it normalised is no field of the record either.
+        const { normalisedFrom: _note, ...answer } = result as Record<string, unknown>;
+        const { record, warnings, truncated } = splitWriteWarnings(answer);
         this.snapshot.set(structuredClone(record));
         this.draft.set(structuredClone(record));
+        this.typed.set(null);
         this.writeWarnings.set(warnings);
         this.writeWarningsTruncated.set(truncated);
         if (warnings.length) {
           // "Saved, with warnings" is the notice's sentence: a second "Saved" beside it would say the same thing twice.
-          this.statusKey.set('');
+          this.status.set([]);
           this.savedWithWarnings.emit(record);
         } else {
           this.say('entryPopup.saved', 'success');
@@ -607,28 +655,38 @@ export class EntryPopupComponent {
     return key in body && body[key] !== was[key];
   }
 
+  /** What the person took out of the record, as the request has to say it. */
+  private removal(): ReturnType<typeof removalOf> { return removalOf(this.recordType, this.snapshot(), this.draft()); }
+
   /**
-   * A stored property the JSON no longer holds is removed with `deleteFields`, as in the record editors. A JSON without `properties`
-   * at all states nothing about them, so it removes nothing (an update leaves an absent field alone).
+   * Why nothing may be sent, or null. A half-typed text, because what it lacks would count as taken out; another `_id`, because the save would
+   * go to another record; and a removal the server would not make, because the popup would say "Saved" over a value that is still stored.
    */
-  private propertyEdit(body: Record<string, unknown>): PropertyEdit {
-    const stored = this.snapshot()['properties'];
-    const storedKeys = stored && typeof stored === 'object' ? Object.keys(stored) : [];
-    const sent = body['properties'];
-    return { stored: sent && typeof sent === 'object' ? storedKeys : [] };
+  private whatHoldsTheSave(): { key: string; params?: Record<string, unknown> } | null {
+    const id = this.snapshot()['_id'];
+    if (id == null || id === '') return { key: 'entryPopup.noId' };
+    if (this.unreadable()) return { key: 'entryPopup.invalidJson' };
+    if (this.draft()['_id'] !== id) return { key: 'entryPopup.idFixed' };
+    const { impossible, deleteFields } = this.removal();
+    if (impossible.length) return { key: 'entryPopup.cannotRemove', params: { names: formatList(impossible, this.language()) } };
+    if (deleteFields.length > MAX_DELETE_FIELDS) {
+      return { key: 'entryPopup.tooManyRemovals', params: { max: MAX_DELETE_FIELDS, count: deleteFields.length } };
+    }
+    return null;
   }
 
   /**
-   * What the editor changed, and nothing else: a key the loaded record carries with the same value is not sent. A record as the server
+   * What the editor changed or took out, and nothing else: a key the loaded record carries with the same value is not sent. A record as the server
    * answers it holds fields no update takes (its space, author, stamps, seq); sent back untouched, each was answered "unknown field —
    * ignored" beside the warning that was about the edit. A key the person added or changed is sent, so the server still says what it
    * does not take.
    */
   private buildPatchBody(): Record<string, unknown> {
     const was = this.snapshot();
-    const body: Record<string, unknown> = {};
+    const { cleared, deleteFields } = this.removal();
+    const body: Record<string, unknown> = { ...cleared, ...(deleteFields.length ? { deleteFields } : {}) };
     for (const [key, value] of Object.entries(this.draft())) {
-      if (key === '_id') continue;
+      if (key === '_id' || deleteFields.includes(key)) continue;
       if (Object.hasOwn(was, key) && JSON.stringify(value) === JSON.stringify(was[key])) continue;
       body[key] = value;
     }
@@ -657,14 +715,15 @@ export class EntryPopupComponent {
   }
 
   /** The popup's own status line, by its translation key; it clears the refusal of an earlier save, which no longer describes the editor. */
-  private say(key: string, type: 'success' | 'error'): void {
+  private say(key: string, type: 'success' | 'error', params: Record<string, unknown> = {}): void {
     this.failure.set(null);
-    this.statusKey.set(key);
-    this.statusType.set(type);
+    this.status.set([{ key, type, params }]);
+    // The line stands above a long text, so it may be out of sight. jsdom has no `scrollIntoView`.
+    afterNextRender(() => this.host.nativeElement.querySelector('.status-msg')?.scrollIntoView?.({ block: 'nearest' }), { injector: this.injector });
   }
 
   private clearStatus(): void {
-    this.statusKey.set('');
+    this.status.set([]);
     this.failure.set(null);
   }
 }
