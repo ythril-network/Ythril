@@ -601,7 +601,8 @@ stage('client unit tests', async () => {
   const readers = reach.everything ? [] : reach.clientReaders;
   if (readers.length > 0) {
     console.log(`preflight: client specs: ran the ${readers.length} that read server source as text`);
-    try { run(`npm run test --workspace=client -- ${readers.map(f => f.slice('client/'.length)).join(' ')}`); } catch {
+    const specs = readers.map(f => f.slice('client/'.length));
+    try { execFileSync('node', ['node_modules/vitest/vitest.mjs', 'run', ...specs], { cwd: 'client', stdio: output.stdio(), env: testChildEnv() }); } catch {
       clientOutcome = 'failure';
       failures.push({ name: 'test:client (reads server source)', why: 'a client spec holds the client against server source that moved or changed' });
     }

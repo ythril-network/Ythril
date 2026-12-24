@@ -122,7 +122,7 @@ const NAMES_SERVER_SOURCE = /['"`][./]*server\/src\//;
 function clientSourceReaders(changed, sources, edges) {
   if (!changed.some(f => f.startsWith('server/src/'))) return [];
   const readers = sources.filter(s => s.file.startsWith('client/src/') && NAMES_SERVER_SOURCE.test(stripComments(s.code))).map(s => s.file);
-  return [...reachingTo(edges, readers)].filter(f => f.startsWith('client/src/') && f.endsWith('.spec.ts')).sort();
+  return [...reachingTo(edges, readers)].filter(f => f.startsWith('client/src/') && isTestFile(f)).sort();
 }
 
 /**
