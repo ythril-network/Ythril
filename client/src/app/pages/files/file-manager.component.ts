@@ -7,7 +7,7 @@ import { FilePreviewComponent } from './file-preview.component';
 import { UploadQueueComponent, type UploadItem } from './upload-queue.component';
 import type { FileMetaModel } from './file-meta-editor.component';
 import { FileListingComponent, type FileRow } from './file-listing.component';
-import { sortFileEntries, type FileSortField } from './file-sort';
+import { sortAfterClick, sortFileEntries, type FileSortField } from './file-sort';
 import { ViewsStore, injectIsView } from '../../core/views.store';
 import { openSpaceFromLink } from '../../core/space-param';
 import { FileProgressPoll } from './file-progress-poll';
@@ -18,7 +18,7 @@ import { FileToolbarComponent, type BreadcrumbSegment } from './file-toolbar.com
 import { FileDetailPaneComponent, type DetailMode } from './file-detail-pane.component';
 import { FileTreeStore } from './file-tree.store';
 import { LiveAnnouncement } from '../../core/live-announcement';
-import { FileListingStore, FILE_REFUSAL_PREFIX, FILE_REFUSALS_WITH_REMEDY, listingFailureKey } from './file-listing.store';
+import { FileListingStore, FILE_REFUSAL_PREFIX } from './file-listing.store';
 import { OpenFile } from './open-file';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -33,8 +33,8 @@ import { ToastService } from '../../core/toast.service';
 import { ConfirmDialogService } from '../../core/confirm-dialog.service';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { httpErrorReason } from '../../core/http-error';
-import { answerCode, refusalText } from '../../core/refusal-text';
-import { namedMessage } from '../../core/named-message';
+import { sayFailedFileActs } from './file-failure-messages';
+import { LeaveTheEditFace } from './leave-the-edit-face';
 // The docked detail pane reuses the Brain's file-metadata edit fields. These are dumb, shared
 // ref-field widgets; they resolve chip labels via EntityRefPicker, which the Brain provides — so the
 // "File meta" edit mode is available only when embedded in the Brain (embeddedSpaceId set).
@@ -248,9 +248,9 @@ import { PluralText } from '../../core/plural-text.service';
             [hasExtract]="hasExtract()"
             [mode]="detailMode()"
             (close)="closeByButton()"
-            (showPreview)="leaveEditing(showPreviewMode)"
+            (showPreview)="editFace.leave(showPreviewMode)"
             (showMeta)="showMetaMode()"
-            (showExtract)="leaveEditing(showExtractMode)"
+            (showExtract)="editFace.leave(showExtractMode)"
             (more)="moreChunks(preview.file()!)"
             (moreMarkdown)="moreMarkdown(preview.file()!)"
             (retryExtract)="loadExtract(preview.file()!)"
@@ -399,15 +399,8 @@ export class FileManagerComponent implements OnInit, OnDestroy {
       // A refused move whose file DID move (its records are held back) is not being edited any more; the store reloads once.
       if (moved) { this.renamingEntry.set(''); this.openFile.followUnfinishedMove(moved); }
     });
-    // Not ended with the page: a write that fails after the page was left has only this message to say so.
-    this.listing.mutationFailed.subscribe(failure => {
-      // The server's answer says WHY (`path_blocked`, `destination_exists`, ...): its code has words, and
-      // an answer without one still says the server's own sentence before the generic line. A refusal that
-      // tells the operator what to do stays until dismissed.
-      const remedy = FILE_REFUSALS_WITH_REMEDY.has(answerCode(failure.error));
-      const reason = refusalText(this.transloco, failure.error, listingFailureKey(failure), FILE_REFUSAL_PREFIX);
-      this.toast.error(namedMessage(baseName(failure.path), reason), remedy ? 0 : undefined);
-    });
+    sayFailedFileActs(this.listing, this.metaStore, this.toast, this.transloco, () => this.editing());
+    this.metaStore.saveFailed.subscribe(() => this.editFace.stay());
     // A move the server is finishing is not a failure: the bytes moved, so the row leaves edit mode and the page
     // says what is happening. The store reloads the listing once the server's wait is over.
     this.listing.moveOwed.pipe(takeUntilDestroyed()).subscribe(moved => {
@@ -446,26 +439,13 @@ export class FileManagerComponent implements OnInit, OnDestroy {
       // refused save keeps what was typed so it can be corrected rather than retyped. A file opened meanwhile keeps its face;
       // it may be the same file, read before the save was stored. Either way the details are read once more: the answer names no
       // links, and a job may have written to the file while it was edited.
-      const next = this.afterSave;
-      this.afterSave = null;
-      if (stillOpen && this.detailMode() === 'meta') { this.showMode('preview'); next?.(); } else this.openFile.readAgain();
+      if (stillOpen && this.detailMode() === 'meta') { this.showMode('preview'); this.editFace.goOn(); } else this.openFile.readAgain();
       this.toast.success(this.transloco.translate('files.detail.metaSaved'));
       this.reloadDir();
     });
     this.metaStore.requeued.pipe(takeUntilDestroyed()).subscribe(() => {
       this.toast.success(this.transloco.translate('files.detail.retryQueued'));
       this.reloadDir();
-    });
-    // A failed requeue has no form to show its reason in, and is said after the page was left too.
-    this.metaStore.requeueFailed.subscribe(({ path, error }) => {
-      this.toast.error(namedMessage(baseName(path), `${this.transloco.translate('files.detail.retryFailed')} ${httpErrorReason(error)}`.trim()));
-    });
-    // Not ended with the page: a save that fails after the page was left has only the toast to say so, and the store ends with it anyway.
-    this.metaStore.saveFailed.subscribe(({ path, error, stillOpen }) => {
-      this.afterSave = null;
-      // The edit form shows the reason itself, and a toast as well would say it twice. Once the form was left, only the toast can.
-      if (stillOpen && this.preview.file() && this.detailMode() === 'meta') return;
-      this.toast.error(namedMessage(baseName(path), refusalText(this.transloco, error, 'refusal.failed.save')));
     });
   }
 
@@ -489,13 +469,11 @@ export class FileManagerComponent implements OnInit, OnDestroy {
   sortField = signal<FileSortField>('');
   sortDir = signal<'asc' | 'desc'>('asc');
 
-  /** desc -> asc -> unsorted, matching the record tabs' shared header primitive. */
+  /** A click on a column's header. */
   setSort(field: string): void {
-    const f = field as FileSortField;
-    if (this.sortField() !== f) { this.sortField.set(f); this.sortDir.set('asc'); return; }
-    if (this.sortDir() === 'asc') { this.sortDir.set('desc'); return; }
-    this.sortField.set('');            // third click clears back to the server's own order
-    this.sortDir.set('asc');
+    const next = sortAfterClick(this.sortField(), this.sortDir(), field as FileSortField);
+    this.sortField.set(next.field);
+    this.sortDir.set(next.dir);
   }
 
   /**
@@ -720,7 +698,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
     } else {
       const place = this.relPlace(entry);
       // A row of the folder on screen: once the person moved on while a save was under way, that name would be another file.
-      this.leaveEditing(() => { if (this.relPlace(entry) === place) this.openPreview(entry); });
+      this.editFace.leave(() => { if (this.relPlace(entry) === place) this.openPreview(entry); });
     }
   }
 
@@ -960,7 +938,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
     // Selecting a file always shows the preview face first; the meta record loads alongside so the
     // description shows here and the (embedded-only) edit form is ready when the toggle is used.
     this.detailMode.set('preview');
-    this.afterSave = null;
+    this.editFace.stay();
     // The previous file's extract must not survive into this one — it is fetched lazily, so a stale value
     // here would show one file's chunks under another file's name until the tab was opened again.
     this.extractStore.clear();
@@ -998,22 +976,15 @@ export class FileManagerComponent implements OnInit, OnDestroy {
     this.detailMode.set('meta');
   }
 
-  /** Where the person wanted to go while a save was under way: there once it is stored, and nowhere when it is refused. */
-  private afterSave: (() => void) | null = null;
+  /** The edit face is on screen. */
+  private editing(): boolean { return !!this.preview.file() && this.detailMode() === 'meta'; }
 
-  /**
-   * Run `then`, which takes the edit face off the screen. Text typed there is dropped only after the person agreed (Q-1156). While a save
-   * is under way the text is not lost yet and nothing is asked: `then` waits for the answer, and the last one asked for counts.
-   */
-  leaveEditing(then: () => void): void {
-    const pane = this.detailPaneRef();
-    if (!pane || !this.preview.file() || this.detailMode() !== 'meta') { then(); return; }
-    if (this.metaStore.saving()) this.afterSave = then; else pane.leaveEditing(then);
-  }
+  /** Asks before an act takes the edit face, with what is typed there, off the screen. */
+  protected readonly editFace = new LeaveTheEditFace(() => this.editing() ? this.detailPaneRef() : undefined, () => this.metaStore.saving());
 
   /** The pane's close button goes with the pane, so the focus goes to the row of the file that was open. */
   closeByButton(): void {
-    this.leaveEditing(() => {
+    this.editFace.leave(() => {
       const name = this.preview.file()?.name;
       this.closePreview();
       if (name) afterNextRender(() => this.listingRef()?.focusRow(name), { injector: this.injector });
@@ -1029,7 +1000,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
 
   /** Discard edits and return to the preview face. */
   cancelMeta(): void {
-    this.afterSave = null;
+    this.editFace.stay();
     this.metaStore.reseed();
     this.showMode('preview');
   }
@@ -1062,7 +1033,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
   }
 
   closePreview(): void {
-    this.afterSave = null;
+    this.editFace.stay();
     this.preview.close();
     this.openFile.closed();
     document.removeEventListener('keydown', this._keyHandler);

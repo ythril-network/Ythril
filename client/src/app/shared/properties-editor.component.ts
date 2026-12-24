@@ -7,6 +7,7 @@ import { CompanionRulesService, type CompanionRules } from '../core/companion-ru
 import { localRefusalRows } from '../core/refusal-text';
 import { PhIconComponent } from './ph-icon.component';
 import { isSameRecord, noteTyped, storedIn } from './same-record';
+import { inStoredType, saysNumber, SHOWN_BY } from './typed-text';
 
 interface PropRow {
   key: string;
@@ -49,33 +50,14 @@ type Item =
   | { kind: 'languages'; row: PropRow; langs: PropRow[] }
   | { kind: 'quantity'; row: PropRow; unit: PropRow; usual: string };
 
-/**
- * A number as a person types it: digits with an optional sign, decimals (`.5` and `5.` too) and power of ten; `Number` alone would also take ""
- * and "0x10". Not one with a zero in front ("007"): that is a code, and as a number it would lose its digits.
- */
-const NUMBER_TEXT = /^[+-]?((0|[1-9]\d*)(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i;
-
-/** Does `text` say a number that can be stored without changing it: a whole number past the exact range would come out as another one. */
-function saysNumber(text: string): boolean {
-  const n = Number(text);
-  return NUMBER_TEXT.test(text) && Number.isFinite(n) && (!/^[+-]?\d+$/.test(text) || Number.isSafeInteger(n));
-}
-
-/** Whether a number or a date control shows `text`: it stays empty for every other one, a day that no calendar has included. */
-const SHOWN_BY: Record<'number' | 'date', (text: string) => boolean> = {
-  number: text => /^-?(\d+(\.\d+)?|\.\d+)(e[+-]?\d+)?$/i.test(text) && Number.isFinite(Number(text)),
-  date: text => /^(?!0000)\d{4}-\d\d-\d\d$/.test(text) && !Number.isNaN(Date.parse(text)) && new Date(text).toISOString().startsWith(text),
-};
+/** The digits shown of a value in its usual unit: enough to compare by, and short of the rest that a conversion leaves (0.30000000000000004). */
+const COMPARED_DIGITS = 10;
 
 /**
- * The text of a row whose type no schema says, in the type the value was stored with (`was`) when the text fits it, else as text: 5 changed to
- * 6 stays a number, 5 changed to "five" does not (Q-1200). A row added by hand has no stored value, so it stays text.
+ * How much a row says about its key: `nothing` without a value, or with only the unit the editor put there; `asStored` when nobody touched it;
+ * `byThePerson` when they typed or chose its value, or gave it its name.
  */
-function inStoredType(was: PropRow['was'], text: string): string | number | boolean {
-  if (typeof was === 'boolean' && (text === 'true' || text === 'false')) return text === 'true';
-  if (typeof was === 'number' && saysNumber(text.trim())) return Number(text);
-  return text;
-}
+const SAYS = { nothing: 0, asStored: 1, byThePerson: 2 } as const;
 
 /** Unique per editor on a page: the ids a refusal's message is wired to (`aria-describedby`) must not collide. */
 let editorSeq = 0;
@@ -573,7 +555,7 @@ export class PropertiesEditorComponent implements OnChanges, AfterViewChecked {
     let n: number | null = null;
     try { n = rules.comparesAs(item.row.val, unit, item.usual, table); } catch { n = null; }
     if (n === null) return '';
-    const value = new Intl.NumberFormat(this.transloco.getActiveLang() || 'en', { maximumSignificantDigits: 10 }).format(n);
+    const value = new Intl.NumberFormat(this.transloco.getActiveLang() || 'en', { maximumSignificantDigits: COMPARED_DIGITS }).format(n);
     return this.transloco.translate('propertiesEditor.comparesAs', { value, unit: item.usual });
   }
 
@@ -756,7 +738,7 @@ export class PropertiesEditorComponent implements OnChanges, AfterViewChecked {
   emit(): void {
     const sent = this.collect();
     this.shown = sent;
-    noteTyped(sent, [...this.senders()].filter(([key, row]) => Object.hasOwn(sent, key) && this.weight(row) === 2).map(([key]) => key));
+    noteTyped(sent, [...this.senders()].filter(([key, row]) => Object.hasOwn(sent, key) && this.weight(row) === SAYS.byThePerson).map(([key]) => key));
     this.check(sent);
     this.valueChange.emit(sent);
   }
@@ -804,18 +786,17 @@ export class PropertiesEditorComponent implements OnChanges, AfterViewChecked {
       if (!this.takesPart(row)) continue;
       const key = this.keyOf(row);
       const other = senders.get(key);
-      if (!other || (this.weight(row) > 0 && this.weight(row) >= this.weight(other))) senders.set(key, row);
+      if (!other || (this.weight(row) > SAYS.nothing &&this.weight(row) >= this.weight(other))) senders.set(key, row);
     }
     return senders;
   }
 
-  /** 0: the row holds no value, or only the unit the editor put there. 1: one that nobody touched. 2: one the person typed, chose or gave its name. */
-  private weight(row: PropRow): 0 | 1 | 2 {
-    if (this.isHeldBack(row)) return 1;
+  private weight(row: PropRow): (typeof SAYS)[keyof typeof SAYS] {
+    if (this.isHeldBack(row)) return SAYS.asStored;
     const { val, edited, named } = row.unreadable ? this.withoutEntry(row) : row;
-    if (String(val ?? '') === '') return 0;
-    if (edited || named) return 2;
-    return row.made ? 0 : 1;
+    if (String(val ?? '') === '') return SAYS.nothing;
+    if (edited || named) return SAYS.byThePerson;
+    return row.made ? SAYS.nothing : SAYS.asStored;
   }
 
   /** The value a row sends. A line held back is not edited as far as the record goes: the text the record stored stays under its key. */
