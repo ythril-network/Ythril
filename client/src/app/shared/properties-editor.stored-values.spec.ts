@@ -5,7 +5,8 @@
  * it from, so an edit of any row sent the others as text: a stored 5 became "5", a stored false became "false", and a search for the number
  * no longer found the record. Under a schema, a stored value that does not fit its declared type was rewritten the same way.
  *
- * The rule: a value the person did not change is sent as it is stored. One they did change follows the declared type, as before.
+ * The rule: a value the person did not change is sent as it is stored. One they did change follows the declared type, as before; where no
+ * schema says a type, it keeps the one it was stored with as long as the new text fits it.
  */
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
@@ -92,12 +93,30 @@ describe.each(SCHEMAS)('the untouched values of a record with %s', (_which, sche
   });
 });
 
-describe('a value the person comes back to', () => {
-  it('is the stored one again when an undeclared value is typed over and typed back', async () => {
-    const e = await openOn({ seats: 5, note: 'n' });
-    await e.edit('seats', '56');
-    await e.edit('seats', '5');
-    expect(e.sent()).toStrictEqual({ seats: 5, note: 'n' });
+describe('an edited value whose type no schema says', () => {
+  it.each<[string | number | boolean, string, string | number | boolean]>([
+    [5, '6', 6], [5, '0', 0], [5, '-0.25', -0.25], [5, '5', 5], [5, 'five', 'five'], [5, '5 kg', '5 kg'], [5, '0x10', '0x10'], [5, 'Infinity', 'Infinity'],
+    [true, 'false', false], [false, 'true', true], [true, 'yes', 'yes'], ['7', '8', '8'], ['x', 'true', 'true'],
+  ])('%j changed to "%s" is sent as %j', async (stored, typed, sent) => {
+    const schemas: (Schema | undefined)[] = [undefined, { note: {} }, { value: {}, note: {} }];
+    for (const schema of schemas) {
+      const e = await openOn({ value: stored, note: 'n' }, schema);
+      await e.edit('value', '1 more');
+      await e.edit('value', typed);
+      expect(e.sent()).toStrictEqual({ value: sent, note: 'n' });
+    }
+  });
+
+  it('takes an option of a list with the type the options were stored with', async () => {
+    const e = await openOn({ level: 1, note: 'n' }, { level: { enum: [1, 2] }, note: {} });
+    await e.edit('level', '2');
+    expect(e.sent()).toStrictEqual({ level: 2, note: 'n' });
+  });
+
+  it('is text in a row the person adds, whatever it looks like', async () => {
+    const e = await openOn({ note: 'n' });
+    await e.add('seats', '5');
+    expect(e.sent()).toStrictEqual({ note: 'n', seats: '5' });
   });
 });
 
