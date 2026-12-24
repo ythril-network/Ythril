@@ -286,6 +286,18 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
     await isFinished('dir', 'new');
   });
 
+  it('the write of the edges counts as open until its commit has ended, so a wipe of the space waits for it', async () => {
+    const { spaceTransfersRunning } = await import('../../server/dist/sync/space-transfer-fence.js');
+    await acts.seed('dir/a.txt');
+    await edges.put({ from: 'e1', to: 'dir/a.txt', toKind: 'file' });
+    let open;
+    const lost = await atTheEdgesCommit(true, async () => { open = spaceTransfersRunning(S); });
+    try { moved(await acts.move('REST', 'dir', 'new')); } finally { lost.restore(); }
+    assert.ok(lost.fired(), 'fixture: no commit of edges was made');
+    assert.ok(open > 0, 'nothing of the move counted as open at the commit of its edges: a wipe that waits for open writes would not wait for it, and the edges would land in a space it had emptied');
+    assert.equal(spaceTransfersRunning(S), 0, 'the finished move still counts as open');
+  });
+
   it('the edges\' commit failed and did not land: the move is answered as owed, and the retry finishes it', async () => {
     for (const p of ['dir/a.txt', 'dir/b.txt']) await acts.seed(p);
     // Alone: it is re-keyed once per end, so the second re-key names an id that nobody ever stored, and that says nothing about the commit.
