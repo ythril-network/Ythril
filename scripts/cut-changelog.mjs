@@ -59,7 +59,7 @@ function partsOf(body) {
  * The two files after the release `version` of `date` took the lines over, or why nothing may change.
  *
  * @param {{ changelog: string, unreleased: string, version: string, date: string }} o the two texts and the release
- * @returns {{ refused: string } | { changelog: string, unreleased: string, size: number }} `size` is the lines the new section takes
+ * @returns {{ refused: string } | { changelog: string, unreleased: string, size: number }} `size` is the lines the new section takes, its opening sentence included
  */
 export function cutRelease({ changelog, unreleased, version, date }) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) return { refused: `"${version}" is not a version; it is written x.y.z` };
@@ -82,7 +82,8 @@ export function cutRelease({ changelog, unreleased, version, date }) {
   return {
     changelog: [...above, '', ...section, ...below].join(endOf(changelog)),
     unreleased: [...waiting.slice(0, from.heading + 1), ...EMPTY_BODY, '', ...rest].join(endOf(unreleased)),
-    size: section.length,
+    // The one sentence a release opens with and its blank line are written by hand after the cut, and the section holds them.
+    size: section.length + 2,
   };
 }
 
@@ -100,7 +101,7 @@ if (isEntryPoint(import.meta.url)) {
   // The changelog first: when the second write fails, every line stands in both files and none is lost.
   writeFileSync(CHANGELOG_FILE, cut.changelog);
   writeFileSync(UNRELEASED_FILE, cut.unreleased);
-  console.log(`cut-changelog: ${CHANGELOG_FILE} has the section [${version}] of ${cut.size} lines, and ${UNRELEASED_FILE} is empty.`);
+  console.log(`cut-changelog: ${CHANGELOG_FILE} has the section [${version}] of ${cut.size} lines with its opening sentence, and ${UNRELEASED_FILE} is empty.`);
   const over = cut.size - SECTION_MAX_LINES;
   if (over > 0) console.log(`cut-changelog: the section is ${over} line${over === 1 ? '' : 's'} over the limit of ${SECTION_MAX_LINES}; tighten it before the tag.`);
   console.log(`cut-changelog: write the one sentence that says what ${version} is under its heading.`);

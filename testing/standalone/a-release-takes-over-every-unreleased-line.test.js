@@ -113,7 +113,8 @@ describe('a release takes over every unreleased line', () => {
       ['the version has a section already', CHANGELOG, PLANTED, ['6.5.6', DATE], /6\.5\.6 has a section/],
       ['the date has the wrong form', CHANGELOG, PLANTED, [VERSION, '30.12.2026'], /30\.12\.2026.*YYYY-MM-DD/],
       ['the date is no day', CHANGELOG, PLANTED, [VERSION, '2026-02-30'], /2026-02-30.*YYYY-MM-DD/],
-      ['no line waits', CHANGELOG, EMPTY, [VERSION, DATE], /UNRELEASED\.md holds no line/],
+      ['CHANGELOG.md has no [Unreleased] heading', CHANGELOG.replace('## [Unreleased]\n', ''), PLANTED, [VERSION, DATE], /CHANGELOG\.md has no "## \[Unreleased\]" heading/],
+      ['no line waits', CHANGELOG, EMPTY,[VERSION, DATE], /UNRELEASED\.md holds no line/],
       ['the version is no version', CHANGELOG, PLANTED, ['v7', DATE], /v7.*x\.y\.z/],
       ['an argument is missing', CHANGELOG, PLANTED, [VERSION], /usage:/],
     ];
@@ -130,8 +131,8 @@ describe('a release takes over every unreleased line', () => {
 
   describe('it says by how many lines the new section is over its limit', () => {
     const entries = (n) => Array.from({ length: n }, (_, i) => `- **Sync:** entry ${i}.`);
-    /** Heading, blank, kind heading, blank and the closing blank stand around the entries. */
-    const AROUND = 5;
+    /** Heading, blank, kind heading, blank and the closing blank stand around the entries; the opening sentence and its blank follow. */
+    const AROUND = 7;
 
     it('when it is over, and it still writes the section', () => {
       const r = cut(CHANGELOG, unreleasedOf([], { Added: entries(SECTION_MAX_LINES - AROUND + 7) }));
