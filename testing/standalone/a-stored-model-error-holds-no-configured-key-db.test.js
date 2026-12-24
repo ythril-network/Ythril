@@ -324,8 +324,8 @@ describe('a stored model error holds no configured key (real MongoDB, a model se
       });
 
       it('an empty key and one of spaces change nothing', async () => {
-        for (const name of Object.keys(ENV)) process.env[name] = '';
-        Object.assign(process.env, { STT_API_KEY: '          ', NLI_API_KEY: 'a' });
+        const empty = Object.fromEntries(Object.keys(ENV).map((name) => [name, '']));
+        Object.assign(process.env, empty, { STT_API_KEY: '          ', NLI_API_KEY: 'a' });
         const said = 'a plain   answer          with gaps';
         for (const t of await messagesAfter(fail, () => said)) assert.ok(t.includes(said), `changed: ${t}`);
       });
