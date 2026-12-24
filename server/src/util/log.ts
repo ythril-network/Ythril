@@ -49,7 +49,7 @@ const _subscribers = new Set<LogSubscriber>();
  * not be correlated, and anyone extending this should know `currentRequestId()` returns undefined there. The
  * audit writer, which runs in exactly such a callback, has to capture the id at middleware time instead.
  */
-const requestContext = new AsyncLocalStorage<{ requestId: string }>();
+const requestContext = new AsyncLocalStorage<{ requestId: string } | undefined>();
 
 /**
  * Run `fn` with `requestId` attached to every log line it and its descendants emit.
@@ -78,10 +78,11 @@ export function runWithRequestId<T>(requestId: string, fn: () => T): T {
  * (`a-background-tick-carries-no-request-id`). Work a REQUEST starts and awaits (a manual scan from a route) keeps the request's id on
  * purpose: it is the request's own work, which is why `runExclusive` does not use this.
  *
- * `fn`'s continuations are outside the request too. The caller's own context is untouched.
+ * `fn`'s continuations are outside the request too, also after a request context opened inside `fn`: "none" is stored, and `exit` is not
+ * called, which on Node 22 holds only until the next `run` (`outsideWriteBound`, `db/write-bound.ts`). The caller's own context is untouched.
  */
 export function outsideRequest<T>(fn: () => T): T {
-  return requestContext.exit(fn);
+  return requestContext.run(undefined, fn);
 }
 
 /** The current request's id, or undefined outside a request. Exported for the audit path and for tests. */
