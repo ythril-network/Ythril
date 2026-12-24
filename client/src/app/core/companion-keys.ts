@@ -28,7 +28,8 @@ export function isCompanionOfMarked(key: string, schema: Readonly<Record<string,
 /**
  * `key` with the letter case and the direction of what stands after its last `@` taken away: the same for all spellings of one language of a
  * property (`label@DE`, `label@de--ltr`). The name before it is left as it is, since `Room` and `room` are two properties. For a caller that has
- * no schema to ask: it cannot tell whether the property carries languages at all, so it suits only a question where two alike keys do no harm.
+ * no schema to ask: it cannot tell whether the property carries languages at all, so `note@DE` and `note@de` of an unmarked `note`, which are two
+ * properties, are alike to it too.
  */
 export function anySpellingOf(key: string): string {
   const at = key.lastIndexOf('@');
