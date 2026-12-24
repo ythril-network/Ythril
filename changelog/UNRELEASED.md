@@ -363,6 +363,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Files:** what is typed into a file's details stays while files are being processed; the page's refresh replaced it every few seconds. A description generated meanwhile is kept unless you edited it.
 - **Files:** a folder that is slow to list no longer puts its rows under the name of the folder or space opened since; renaming or deleting such a row could reach another file of the same name.
 - **Files:** arrow keys, Escape and a second press on the File meta tab no longer drop what is typed into a file's details, and arrow keys no longer open another folder's file while a folder loads.
+- **Files:** the folder tree says that it loads, a folder opened while the tree is read again no longer loads for ever, and a late answer no longer puts one space's folders into another's tree.
 - **Files:** Extract no longer shows the passages or images of the file that was open before when their answer comes late.
 - **Files:** details of a file renamed while it is open are saved under its new name, and the rename's Save button is no longer covered while a file is open.
 - **Database:** a transaction the write bound ends after it retried a write conflict always keeps it as the timeout's cause.

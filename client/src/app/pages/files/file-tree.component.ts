@@ -133,7 +133,7 @@ export interface TreeNode {
     /* Indented to the spinner's column so it reads as belonging to the folder above it, not to the tree. */
     .tree-error { font-size: 10px; color: var(--danger); padding: 2px 8px 4px 28px; word-break: break-word; }
     /* The root's has no folder above it to indent under. */
-    .tree-error-root { padding-left: 8px; }
+    .tree-error-root, .tree-spinner-root { padding-left: 8px; }
   `],
   template: `
     @if (rootError()) {
@@ -142,6 +142,10 @@ export interface TreeNode {
       <div class="tree-error tree-error-root" role="alert">
         {{ 'files.tree.loadFailed' | transloco }} — {{ rootError() }}
       </div>
+    }
+    @if (rootLoading() && nodes().length === 0) {
+      <!-- An empty tree would read as a space without folders. -->
+      <div class="tree-spinner tree-spinner-root" role="status">{{ 'files.tree.loading' | transloco }}</div>
     }
 
     <!-- A WAI-ARIA tree (Q-476): roles, ONE tab stop that travels with the focus, the arrow keys, aria-expanded and
@@ -199,6 +203,8 @@ export class FileTreeComponent {
   currentPath = input('');
   /** Why the ROOT listing failed, or null — see `TreeNode.error` for why the per-node one is per node. */
   rootError = input<string | null>(null);
+  /** The top folders are being listed; said while there are none to show. */
+  rootLoading = input(false);
 
   /**
    * One output for one gesture, and the page does two things with it: navigate, and expand or collapse.
