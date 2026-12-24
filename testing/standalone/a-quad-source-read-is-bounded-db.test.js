@@ -30,9 +30,11 @@ import { loadDistModule, needModule } from './_load-dist-module.mjs';
 import { openRdfExportDoors, rdfMeta, baseOf } from './_rdf-export-doors.mjs';
 import { drain, drainOf } from './_quad-source-fixture.mjs';
 import { recordProcessFaults } from './_quad-source-faults.mjs';
-import { holdsWithin } from '../_shared/wait-for.mjs';
+import { holdsWithin, waitForReading } from '../_shared/wait-for.mjs';
 import { elapse } from '../_shared/sleep.mjs';
 
+/** The first record has arrived, so its cursor is open on the server: the bound is for a slow answer to the look, not for the cursor. */
+const OPEN_WITHIN_MS = 10_000;
 const OPEN_BATCH_MS = 1_500;
 const CLOSE_WITHIN_MS = 2_000;
 const CLOSE_PROBE_MS = 50;
@@ -53,14 +55,24 @@ let d, caller, quadSource, sparql;
 const source = (opts = {}, members = [BULK]) => needModule(quadSource, ['createQuadSource'], 'the quad source')
   .createQuadSource({ members, caller }, { deadline: Date.now() + 60_000, ...opts });
 
-/** The idle server cursors open on the bulk entities collection: each one's filter and the documents it has handed out. */
-async function idleCursors() {
+/** A record cap only the case that uses it has. A narrowed find is sent with `limit: cap + 1`, so the cap marks the server cursors of that case. */
+const CAP_OF_THE_READ = 7_001;
+const CAP_OF_THE_DESTROYED_FINDS = 7_002;
+
+/**
+ * The server cursors open for a source of `cap`, idle or being read at this moment: each one's id and the documents it has handed out.
+ *
+ * Never a count of every cursor on the collection: one that an earlier case left closing was counted before the read and gone after it, so the
+ * new cursor only took its place in the number and the case failed by chance (Q-1221).
+ */
+async function cursorsOf(cap) {
   const { getMongo, getDb } = d.door.mongo;
   const ns = `${getDb().databaseName}.${d.spaceCollection(BULK, 'entities')}`;
-  const ops = await getMongo().db('admin').aggregate([{ $currentOp: { idleCursors: true, allUsers: true } }, { $match: { type: 'idleCursor', ns } }]).toArray();
-  return ops.map(op => JSON.stringify({ filter: op.cursor?.originatingCommand?.filter, returned: op.cursor?.nDocsReturned, batches: op.cursor?.nBatchesReturned }));
+  const ops = await getMongo().db('admin').aggregate([
+    { $currentOp: { idleCursors: true, allUsers: true } }, { $match: { ns, 'cursor.originatingCommand.limit': cap + 1 } },
+  ]).toArray();
+  return ops.map(({ cursor }) => ({ id: String(cursor.cursorId), returned: String(cursor.nDocsReturned), batches: String(cursor.nBatchesReturned) }));
 }
-const openCursors = async () => (await idleCursors()).length;
 
 describe('the quad source read is bounded and its estimate is never a false empty', { skip }, () => {
   before(async () => {
@@ -124,23 +136,22 @@ describe('the quad source read is bounded and its estimate is never a false empt
   });
 
   it('a narrowed find holds a cursor while read, and destroying its stream closes it at once', async () => {
-    const baseline = await openCursors();
-    const stream = source().match(undefined, RDF_TYPE, BULK_CLASS, undefined);
+    const stream = source({ maxRecordsRead: CAP_OF_THE_READ }).match(undefined, RDF_TYPE, BULK_CLASS, undefined);
     await new Promise((resolve, reject) => { stream.once('data', resolve); stream.once('error', reject); });
     stream.pause();
-    assert.ok(await openCursors() > baseline, 'no cursor was open while the stream was read (the fixture is too small to hold one)');
+    const [{ id }] = await waitForReading(() => cursorsOf(CAP_OF_THE_READ), (open) => open.length === 1, OPEN_WITHIN_MS, CLOSE_PROBE_MS,
+      { what: 'the one cursor of the stream being read (none: the fixture is too small to hold one)' });
     stream.destroy();
     // Closed at once: the server's own idle timeout is ten minutes, so two seconds can only pass through the source's close.
-    const closed = await holdsWithin(async () => (await openCursors()) <= baseline, CLOSE_WITHIN_MS, CLOSE_PROBE_MS);
-    assert.ok(closed, `the cursor stayed open after its stream was destroyed: ${(await idleCursors()).join(' ')}`);
+    const closed = await holdsWithin(async () => !(await cursorsOf(CAP_OF_THE_READ)).some(c => c.id === id), CLOSE_WITHIN_MS, CLOSE_PROBE_MS);
+    assert.ok(closed, `the cursor ${id} stayed open after its stream was destroyed: ${JSON.stringify(await cursorsOf(CAP_OF_THE_READ))}`);
   });
 
   it('a stream destroyed as its first read starts, before its find has answered, leaves no cursor open (S1 review)', async () => {
-    const baseline = await openCursors();
     // The destroy comes in the tick of the first read, and then a little later each round, so that some round lands while the find is on
     // its way to the server: there the cursor has no id to kill yet, and only a close after the first batch has arrived ends it.
     for (const offsetMs of [0, 0, 1, 2, 3, 5, 8, 13, 21]) {
-      const stream = source().match(undefined, RDF_TYPE, BULK_CLASS, undefined);
+      const stream = source({ maxRecordsRead: CAP_OF_THE_DESTROYED_FINDS }).match(undefined, RDF_TYPE, BULK_CLASS, undefined);
       const closed = new Promise((resolve) => stream.once('close', resolve));
       stream.read();
       if (offsetMs > 0) await elapse(offsetMs, 'pacing: the destroy follows the first read by this long, to land in the find\'s flight');
@@ -148,10 +159,11 @@ describe('the quad source read is bounded and its estimate is never a false empt
       await closed;
     }
     // The first batch of each find arrives after its stream is gone; a cursor that was closed too early stays open until the server's own
-    // ten-minute idle timeout, so the window is the time the batches need, and the cursors must be back at the baseline at its end.
+    // ten-minute idle timeout, so the window is the time the batches need, and no cursor of these finds may be open at its end. That the cap
+    // finds a cursor of its case is shown by the case above.
     await elapse(OPEN_BATCH_MS, 'absence window: the batches of the destroyed finds arrive, and a cursor left open shows idle');
-    const back = await holdsWithin(async () => (await openCursors()) <= baseline, CLOSE_WITHIN_MS, CLOSE_PROBE_MS);
-    assert.ok(back, `a cursor stayed open after its stream was destroyed with its find in flight: ${(await idleCursors()).join(' ')}`);
+    const none = await holdsWithin(async () => (await cursorsOf(CAP_OF_THE_DESTROYED_FINDS)).length === 0, CLOSE_WITHIN_MS, CLOSE_PROBE_MS);
+    assert.ok(none, `a cursor stayed open after its stream was destroyed with its find in flight: ${JSON.stringify(await cursorsOf(CAP_OF_THE_DESTROYED_FINDS))}`);
   });
 
   it('raised no unhandled rejection and no uncaught exception', async () => { await faults.quiet(); });
