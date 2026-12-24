@@ -584,7 +584,8 @@ async function renameSpaceUnqueued(ctx: SpaceActBodyContext): Promise<SpaceActBo
   // One that begins later stands aside for this body (`resumePendingSpaceOp`).
   await resumesSettled();
   // However the rename ends, an init that its space was left out of is due after the act has ended.
-  return { ...await renameOnce(ctx), afterCompletion: payLeftOutInits };
+  const { localId: oldId, newId = '' } = ctx.entry;
+  return { ...await renameOnce(ctx), afterCompletion: () => payLeftOutInits({ oldId, newId }) };
 }
 
 async function renameOnce(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutcome> {
