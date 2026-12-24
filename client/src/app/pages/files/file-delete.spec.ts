@@ -124,7 +124,7 @@ describe('a refused delete says what kind of thing it could not delete', () => {
         const page = await mountFilesPage({ [path]: kind }, { lang });
         page.server.forced.push({ method: 'DELETE', path, status: 500, body: null });
         await page.clickDelete(path.slice(1));
-        expect(page.toasts.filter(t => t.kind === 'error').map(t => t.message), `${lang} ${path}`).toEqual([words[key]]);
+        expect(page.toasts.filter(t => t.kind === 'error').map(t => t.message), `${lang} ${path}`).toEqual([`${path.slice(1)}: ${words[key]}`]);
         TestBed.resetTestingModule();
       }
     }
