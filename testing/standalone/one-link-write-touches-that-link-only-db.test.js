@@ -15,7 +15,8 @@
  *
  * ## Seen red
  *
- * On v6.5.10 (2b2362b1d): 7 of the first 28 cases. The one about strict linkage came later and was not run there.
+ * On v6.5.10 (2b2362b1d): 7 of the first 28 cases. The one about strict linkage came later and was not run there. The three cases about a
+ * deletion mark that lands right before the write were red on f45ab3fcd, which stored the link below the mark.
  *
  * Run: node --test testing/standalone/one-link-write-touches-that-link-only-db.test.js  (a server build and the test MongoDB)
  */
@@ -203,23 +204,40 @@ describe('one link write touches that link only', { skip }, () => {
     assert.ok(await markFor(from, held), 'the removal lost its deletion mark, so a peer brings the link back');
   });
 
-  it('a peer\'s deletion mark that arrives while the link is written does not stay beside the link', async () => {
-    const { from, mine } = await seedFact();
-    const { bulkWrite } = proto;
-    let met = false;
-    proto.bulkWrite = async function (...args) {
-      if (!met && this.collectionName === `${S}_links`) {
-        met = true;
-        await door.coll(S, 'tombstones').insertOne(build.tombstone(S, links.linkIdFor(from, 'fact', mine, 'entity'), 'link', 1_000_000, { originalSeq: 1 }));
-      }
-      return bulkWrite.apply(this, args);
-    };
-    undo.push(() => { proto.bulkWrite = bulkWrite; });
-    await add(from, mine);
-    assert.ok(met, 'fixture: the link was not written in one bulk, so nothing met');
-    assert.ok((await rowsOf(from)).includes(mine));
-    assert.equal(await markFor(from, mine), null, 'a stored link has a deletion mark');
-  });
+  // The call has its version and has not written yet. A peer refuses a link at or below a deletion mark, so the link has to end above the mark.
+  const peersMark = (originalSeq) => async (from, to) => {
+    const mark = build.tombstone(S, links.linkIdFor(from, 'fact', to, 'entity'), 'link', 1_000_000, { originalSeq });
+    await door.coll(S, 'tombstones').insertOne(mark);
+    return mark.seq;
+  };
+  for (const [what, lands] of [
+    ['a peer\'s deletion mark of an older link', peersMark(1)],
+    ['a peer\'s deletion mark of a newer link', peersMark(999_999)],
+    ['the same link, added and removed by two other calls', async (from, to) => {
+      await add(from, to);
+      assert.equal(await remove(from, to), true, 'fixture: the other link was not there to be removed');
+      return (await markFor(from, to)).seq;
+    }],
+  ]) {
+    it(`${what} lands right before the link is written: the link stands above it and without a mark`, async () => {
+      const { from, mine } = await seedFact();
+      const { bulkWrite } = proto;
+      let markSeq;
+      let met = false;
+      proto.bulkWrite = async function (...args) {
+        if (!met && this.collectionName === `${S}_links`) { met = true; markSeq = await lands(from, mine); }
+        return bulkWrite.apply(this, args);
+      };
+      undo.push(() => { proto.bulkWrite = bulkWrite; });
+      const answer = await add(from, mine);
+      assert.ok(met, 'fixture: the link was not written in one bulk, so nothing met');
+      const row = await door.coll(S, 'links').findOne({ from, to: mine });
+      assert.ok(row, 'the call was accepted and its link is not stored');
+      assert.equal(answer.seq, row.seq);
+      assert.equal(await markFor(from, mine), null, 'a stored link has a deletion mark');
+      assert.ok(row.seq > markSeq, `every peer refuses the link: its version ${row.seq} is not above the deletion mark ${markSeq}`);
+    });
+  }
 
   it('many calls add the same new link at once: all are accepted and one row is stored', async () => {
     const { from, held, mine } = await seedFact();
