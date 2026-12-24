@@ -28,6 +28,7 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { openFileActDoors } from './_file-act-doors.mjs';
 import { build } from './_push-door.mjs';
+import { loseNextCommitReply } from './_write-faults.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
@@ -42,7 +43,7 @@ const E_THEIRS = '22222222-2222-4222-8222-222222222222';
 const E_HELD = '33333333-3333-4333-8333-333333333333';
 const E_LEGACY = '44444444-4444-4444-8444-444444444444';
 
-let d, forgetLegacyIndex, fileRowIdFor, linkIdFor, authorRef;
+let d, forgetLegacyIndex, fileRowIdFor, linkIdFor, authorRef, getConfig;
 const rows = () => d.door.coll(S, 'files');
 const linkRows = (from) => d.door.coll(S, 'links').find({ from }).toArray();
 
@@ -65,10 +66,12 @@ describe('the re-key of a legacy file row writes no tombstone of any kind', { sk
     ({ fileRowIdFor } = await import('../../server/dist/files/file-meta.js'));
     ({ linkIdFor } = await import('../../server/dist/brain/link-id.js'));
     ({ authorRef } = await import('../../server/dist/config/author.js'));
+    ({ getConfig } = await import('../../server/dist/config/loader.js'));
   });
   after(async () => { await d?.close(); });
   beforeEach(async () => {
     await d.reset(); await d.links.reset(); forgetLegacyIndex(S);
+    await d.door.coll(S, 'embed_jobs').deleteMany({});
     const entities = d.door.coll(S, 'entities');
     await entities.deleteMany({});
     await entities.insertMany([E_OWN, E_THEIRS, E_HELD, E_LEGACY].map((_id, i) => ({
@@ -88,6 +91,34 @@ describe('the re-key of a legacy file row writes no tombstone of any kind', { sk
     assert.equal(authorOf(E_OWN), authorRef().instanceId, 'the link this instance wrote lost its author');
     assert.equal(authorOf(E_THEIRS), d.links.OTHER_INSTANCE.instanceId, 'the link another instance wrote was re-attributed');
     await nothingTombstoned('a legacy row that wins');
+  });
+
+  it('the commit landed and its answer was lost: the links and the embed work follow all the same, for no later touch finds a row to repair (Q-1141)', async () => {
+    await plantLegacy();
+    await d.links.put(LEGACY, E_OWN, 'self');
+    // The door's space suppresses embeddings; here the job is what is asked for.
+    const { meta } = getConfig().spaces.find(s => s.id === S);
+    const lost = await loseNextCommitReply(d.door.mongo);
+    meta.suppressEmbeddings = false;
+    try { await rekey(); } finally { lost.restore(); meta.suppressEmbeddings = true; }
+    assert.ok(lost.fired(), 'fixture: no commit was made, so no reply was lost');
+    assert.ok(await rows().findOne({ _id: KEY }), 'fixture: the commit did not land');
+    await rekey();
+    assert.deepEqual(await d.links.idsFrom(LEGACY), [], 'a link stayed at an id no file has any more');
+    assert.deepEqual((await linkRows(KEY)).map(l => l.to), [E_OWN], 'the file lost its link');
+    assert.ok(await d.door.coll(S, 'embed_jobs').findOne({ recordType: 'file', recordId: KEY }), 'the file is not queued for embedding under its key');
+  });
+
+  it('the commit failed and did not land: the row and its links stay, and the next touch carries them (Q-1141)', async () => {
+    await plantLegacy();
+    await d.links.put(LEGACY, E_OWN, 'self');
+    const lost = await loseNextCommitReply(d.door.mongo, { lands: false });
+    try { await rekey(); } finally { lost.restore(); }
+    assert.ok(lost.fired(), 'fixture: no commit was made');
+    assert.ok(await rows().findOne({ _id: LEGACY }), 'fixture: the commit landed');
+    assert.deepEqual((await linkRows(LEGACY)).map(l => l.to), [E_OWN], 'the links left a row that stayed');
+    await rekey();
+    assert.deepEqual((await linkRows(KEY)).map(l => l.to), [E_OWN]);
   });
 
   it('a legacy row that wins over a lower row at the key keeps what the key already held (1)', async () => {

@@ -27,7 +27,7 @@ import path from 'node:path';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { openFileActDoors } from './_file-act-doors.mjs';
-import { driverWriteFailures } from './_write-faults.mjs';
+import { driverWriteFailures, loseNextCommitReply } from './_write-faults.mjs';
 import { initForkFixtures, seedFork } from './_fork-kinds.mjs';
 import { edgesOf, failEdgeWrite } from './_file-edges.mjs';
 import { isFeedMarkerRow } from './_feed-marker-row.mjs';
@@ -242,6 +242,49 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
 
     const now = [edges.idOf({ from: 'new/a.txt', fromKind: 'file', to: 'new/b.txt', toKind: 'file' }), edges.idOf({ from: 'e1', to: 'new/b.txt', toKind: 'file' })];
     assert.deepEqual(await embedJobs(), now.sort());
+  });
+
+  /** The fault for the one commit of a move of `dir` that carries its edges: the first transaction in which no edge names a file under `dir` any more. */
+  const atTheEdgesCommit = (lands) => loseNextCommitReply(acts.door.mongo, {
+    lands, when: async (session) => await acts.door.coll(S, 'edges').countDocuments({ $or: [{ from: /^dir\// }, { to: /^dir\// }] }, { session }) === 0,
+  });
+
+  it('the edges\' commit landed and its answer was lost: the move is done, the embed work follows and the edge that went is announced', async () => {
+    for (const p of ['dir/a.txt', 'dir/b.txt']) await acts.seed(p);
+    const between = await edges.put({ from: 'dir/a.txt', fromKind: 'file', to: 'dir/b.txt', toKind: 'file' });
+    const into = await edges.put({ from: 'e1', to: 'dir/b.txt', toKind: 'file' });
+    // The new path already holds this one.
+    const twin = await edges.put({ from: 'e2', to: 'dir/b.txt', toKind: 'file' });
+    await edges.put({ from: 'e2', to: 'new/b.txt', toKind: 'file' });
+    for (const e of [between, into, twin]) await embedJobFor(e, { status: 'failed' });
+    const hooks = await acts.webhooks();
+    const lost = await atTheEdgesCommit(true);
+    try {
+      moved(await acts.move('REST', 'dir', 'new'));
+      assert.deepEqual(hooks.bus().filter(e => e.event === 'edge.deleted').map(e => e.entry?._id), [twin._id], 'the edge that went is not announced');
+    } finally { lost.restore(); await hooks.close(); }
+    assert.ok(lost.fired(), 'fixture: no commit of edges was made, so no reply was lost');
+
+    const now = [edges.idOf({ from: 'new/a.txt', fromKind: 'file', to: 'new/b.txt', toKind: 'file' }), edges.idOf({ from: 'e1', to: 'new/b.txt', toKind: 'file' })];
+    assert.deepEqual(await embedJobs(), now.sort(), 'an edge is queued by nobody under its new id, or a job outlives the id it names');
+    await isFinished('dir', 'new');
+  });
+
+  it('the edges\' commit failed and did not land: the move is answered as owed, and the retry finishes it', async () => {
+    for (const p of ['dir/a.txt', 'dir/b.txt']) await acts.seed(p);
+    // Alone: it is re-keyed once per end, so the second re-key names an id that nobody ever stored, and that says nothing about the commit.
+    const old = [(await edges.put({ from: 'dir/a.txt', fromKind: 'file', to: 'dir/b.txt', toKind: 'file' }))._id];
+    const lost = await atTheEdgesCommit(false);
+    let a;
+    try { a = await acts.move('REST', 'dir', 'new'); } finally { lost.restore(); }
+    assert.ok(lost.fired(), 'fixture: no commit of edges was made');
+    assert.ok(acts.failed(a), 'a move whose edges are still at the old path was answered as done');
+    assert.deepEqual(await edges.stored(old), old, 'fixture: the commit landed');
+    assert.equal(await markers.moveIsOwed(S, 'dir', 'new'), true);
+
+    assert.equal((await housekeeping()).finished, 1);
+    assert.deepEqual(await edges.stored(old), []);
+    await isFinished('dir', 'new');
   });
 
   it('an unresolved version that ends elsewhere follows its subject and keeps its own ends', async () => {

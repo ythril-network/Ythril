@@ -55,7 +55,7 @@ const EDGE = 'cccccccc-0000-4000-8000-0000000000c1';
 const AUTHOR = { instanceId: 'merge-lost-commit-test', instanceLabel: 'test' };
 const ACTOR = { tokenId: 'tok', tokenLabel: 'merge test' };
 
-let mongo, merge, events, unsubscribe;
+let mongo, merge, events, unsubscribe, gone, queue, linkIdFor;
 const seen = [];
 const coll = (n) => mongo.col(`${SPACE}_${n}`);
 
@@ -68,6 +68,9 @@ describe('a merge whose commit reply is lost is answered merged', { skip }, () =
     }, null, 2), { mode: 0o600 });
     (await import('../../server/dist/config/loader.js')).loadConfig();
     merge = await import('../../server/dist/brain/merge.js');
+    gone = await import('../../server/dist/brain/gone-entity-references.js');
+    queue = await import('../../server/dist/brain/embed-queue.js');
+    ({ linkIdFor } = await import('../../server/dist/brain/link-id.js'));
     events = await import('../../server/dist/brain/brain-events.js');
     unsubscribe = events.subscribeBrainChanges(SPACE, ev => { seen.push(ev); });
   });
@@ -118,5 +121,57 @@ describe('a merge whose commit reply is lost is answered merged', { skip }, () =
       'the re-keyed edge was never queued for embedding: the post-commit step did not run after a commit that landed');
     assert.ok(seen.some(e => e.event === 'entity.merged'),
       `no entity.merged was emitted for a merge that landed (events: ${JSON.stringify(seen.map(e => e.event))})`);
+  });
+
+  /*
+   * The merge's SECOND transaction (Q-1141): what was written to the absorbed entity while the merge ran moves to the survivor in one of its own
+   * (`settleReferencesToRemovedEntity`). Its error is a warning, so nothing but the skipped embed work showed that a landed commit was read as failed.
+   */
+  describe('the settle that follows a merge', () => {
+    const FACT = 'dddddddd-0000-4000-8000-0000000000d1';
+    /** What was written late: an edge with an embed job that failed for good, or a link alone. */
+    const LATE = {
+      edge: async () => {
+        await queue.enqueueEmbedJob(SPACE, 'edge', EDGE, { priority: queue.EMBED_PRIORITY.write });
+        await coll('embed_jobs').updateOne({ recordId: EDGE }, { $set: { status: 'failed' } });
+      },
+      link: async () => {
+        await coll('edges').deleteMany({});
+        await coll('links').insertOne({ _id: linkIdFor(FACT, 'fact', ABSORBED, 'entity'), spaceId: SPACE, from: FACT, fromKind: 'fact', to: ABSORBED,
+          toKind: 'entity', author: AUTHOR, seq: 5 });
+      },
+    };
+    const namingAbsorbed = async () => await coll('edges').countDocuments({ $or: [{ from: ABSORBED }, { to: ABSORBED }] }) + await coll('links').countDocuments({ to: ABSORBED });
+    async function settleWith(fault) {
+      // The merge itself has committed: only an entity that is gone is settled.
+      await coll('entities').deleteOne({ _id: ABSORBED });
+      const lost = await loseNextCommitReply(mongo, fault);
+      try {
+        return await gone.settleReferencesToRemovedEntity(SPACE, ABSORBED, { survivorId: SURVIVOR, maxRelinks: 10 }).then(value => ({ value }), error => ({ error }));
+      } finally {
+        lost.restore();
+        assert.ok(lost.fired(), 'fixture: no commit was made, so no reply was lost');
+      }
+    }
+
+    for (const what of ['edge', 'link']) {
+      it(`a late ${what}, the commit landed and was reported failed: settled, and the embed work follows`, async () => {
+        await LATE[what]();
+        const { value, error } = await settleWith({});
+        assert.equal(await namingAbsorbed(), 0, 'fixture: the commit did not land');
+        assert.equal(error, undefined, `a settle that landed was answered as failed: ${error?.message}`);
+        assert.equal(value.relinked, what === 'edge' ? 1 : 0);
+        const now = (await coll('edges').find({ from: SURVIVOR }).toArray()).map(e => e._id);
+        assert.deepEqual((await coll('embed_jobs').find({ recordType: 'edge' }).toArray()).map(j => j.recordId), now,
+          'the moved edge is queued by nobody, or the job of its old id outlives it');
+      });
+
+      it(`a late ${what}, the commit failed and did not land: still a failure, and nothing moved`, async () => {
+        await LATE[what]();
+        const { error } = await settleWith({ lands: false });
+        assert.equal(await namingAbsorbed(), 1, 'fixture: the commit landed');
+        assert.ok(error, 'a settle that stored nothing was answered as done');
+      });
+    }
   });
 });
