@@ -56,6 +56,13 @@ function configuredKeys(): string[] {
 /** The most backslashes that escape one character: `\"`, and `\\\"` inside a quoted JSON. */
 const MOST_ESCAPES = 3;
 
+/** What one backslash of a key becomes in a text that was written as JSON twice: doubled, and doubled again. */
+const BACKSLASH_IN_JSON_TWICE = 4;
+
+/** The hexadecimal digits of a `\uXXXX`. */
+const UNICODE_DIGITS = 4;
+const HEXADECIMAL = 16;
+
 /** One character of a key, or a run of its backslashes, in the ways a server may write it. */
 interface Piece {
   /** As it is. */
@@ -73,9 +80,9 @@ interface Piece {
 function piecesOf(key: string): Piece[] {
   return (key.match(/\\+|[^\\]/gu) ?? []).map((plain, i, all) => ({
     plain,
-    onlyPlain: /^[A-Za-z0-9]$/.test(plain),
+    onlyPlain: /^[A-Za-z\d]$/.test(plain),
     percent: Buffer.from(plain, 'utf8').toString('hex').replace(/../g, '%$&'),
-    unicode: Array.from({ length: plain.length }, (_, unit) => plain.charCodeAt(unit).toString(16).padStart(4, '0')),
+    unicode: Array.from({ length: plain.length }, (_, unit) => plain.charCodeAt(unit).toString(HEXADECIMAL).padStart(UNICODE_DIGITS, '0')),
     afterRun: i > 0 && all[i - 1]!.startsWith('\\'),
   }));
 }
@@ -91,7 +98,8 @@ function afterBackslashes(text: string, at: number, most: number): number {
 function afterUnicode(text: string, at: number, hex: string, bare: boolean): number {
   const u = bare ? at : afterBackslashes(text, at, MOST_ESCAPES);
   if ((u === at && !bare) || text[u] !== 'u') return -1;
-  return text.slice(u + 1, u + 5).toLowerCase() === hex ? u + 5 : -1;
+  const end = u + 1 + UNICODE_DIGITS;
+  return text.slice(u + 1, end).toLowerCase() === hex ? end : -1;
 }
 
 /** Where `piece` ends if it stands at `at` in any writing, or -1. */
@@ -123,7 +131,7 @@ function afterRunOfBackslashes(text: string, at: number, run: Piece): number {
     end = next;
   }
   if (encoded === count) return afterBackslashes(text, end, MOST_ESCAPES);
-  end = afterBackslashes(text, at, 4 * count + MOST_ESCAPES);
+  end = afterBackslashes(text, at, BACKSLASH_IN_JSON_TWICE * count + MOST_ESCAPES);
   return end - at >= count ? end : -1;
 }
 
