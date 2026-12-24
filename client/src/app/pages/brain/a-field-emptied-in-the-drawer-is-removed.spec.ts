@@ -48,9 +48,11 @@ function updated(row: Row, { deleteFields = [], properties, ...fields }: Body, r
 function openOn(kind: Kind, over: Row) {
   let row: Row = { ...(kind === 'edge' ? anEdge() : aChrono()), ...over };
   const sent: Body[] = [];
+  let answersLost = 0;
   const update = (_space: string, _id: string, body: Body) => {
     sent.push(structuredClone(body));
     row = updated(row, body, REMOVABLE[kind]);
+    if (answersLost-- > 0) return throwError(() => httpFailure(0, null));
     return of(structuredClone(row));
   };
   TestBed.configureTestingModule({
@@ -73,6 +75,8 @@ function openOn(kind: Kind, over: Row) {
       state.save();
     },
     elsewhere: (fields: Row) => { row = { ...row, ...fields }; },
+    /** The next save is stored, and its answer does not arrive. */
+    loseNextAnswer: () => { answersLost = 1; },
     stored: (field: string) => row[field],
     sent,
   };
@@ -97,6 +101,15 @@ describe.each(FIELDS)('the $field of the $kind in the drawer', ({ kind, field, v
 
   it('is removed when the person typed it in one save and empties it in the next', () => {
     const r = openOn(kind, {});
+    r.save({ [field]: typed });
+    expect(r.stored(field)).toBeTruthy();
+    r.save({ [field]: empty });
+    expect(r.stored(field)).toBe(gone);
+  });
+
+  it('is removed when the save that stored it got no answer and the person empties it after that', () => {
+    const r = openOn(kind, {});
+    r.loseNextAnswer();
     r.save({ [field]: typed });
     expect(r.stored(field)).toBeTruthy();
     r.save({ [field]: empty });
@@ -159,4 +172,5 @@ describe('a removal that is sent again after the question about undeclared prope
     const server = strictOn({ label: 'knows', weight: 0.5, properties }, ['weight']);
     await retype(server, properties);
     expect(server.stored()).toEqual({ label: 'works_at', properties: {} });
-  });});
+  });
+});
