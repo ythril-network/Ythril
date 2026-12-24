@@ -62,6 +62,17 @@ async function embedJobFor(e, state) {
   const { matchedCount } = await acts.door.coll(S, 'embed_jobs').updateOne({ recordId: e._id }, { $set: state });
   assert.equal(matchedCount, 1, 'fixture: the edge has no embed job');
 }
+/** An unresolved version of the edge `subject` that says what it says, but for `x`. Returns the stored row. */
+async function versionOf({ _id, seq, from, to, label, fromKind, toKind, validFrom }, description, x = {}) {
+  const row = await seedFork(acts.door, S, 'edge', _id, seq, { from, to, label, fromKind, toKind, ...(validFrom ? { validFrom } : {}), description, ...x });
+  // An entity end carries no kind; the driver stores a field that is undefined as null.
+  const absent = Object.fromEntries(['fromKind', 'toKind'].filter(k => row[k] === undefined).map(k => [k, '']));
+  if (Object.keys(absent).length > 0) await acts.door.coll(S, 'edges').updateOne({ _id: row._id }, { $unset: absent });
+  return row;
+}
+/** What a version must share with its subject to be kept: its ends, their kinds, the label and the start of the period. */
+const identityOf = ({ from, to, fromKind, toKind, label, validFrom }) => ({ from, to, fromKind, toKind, label, validFrom });
+
 /** The edges the embed queue holds a job for, sorted. */
 const embedJobs = async () => (await acts.door.coll(S, 'embed_jobs').find({ recordType: 'edge' }).toArray()).map(j => j.recordId).sort();
 
@@ -313,16 +324,12 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
         const other = beside && await edges.put(beside);
         const left = await edges.put(gone);
         const right = await edges.put(holder);
-        const version = async ({ _id, seq, from, to, label, fromKind, toKind, validFrom }, description, x = {}) => {
-          const row = await seedFork(acts.door, S, 'edge', _id, seq, { from, to, label, fromKind, toKind, ...(validFrom ? { validFrom } : {}), description, ...x });
-          // An entity end carries no kind; the driver stores a field that is undefined as null.
-          await acts.door.coll(S, 'edges').updateOne({ _id: row._id }, { $unset: { ...(fromKind ? {} : { fromKind: '' }), ...(toKind ? {} : { toKind: '' }) } });
-        };
-        await version(left, 'the other version');
+        await versionOf(left, 'the other version');
         // Whichever of the two goes, its versions follow.
-        await version(right, 'a version of the holder');
-        // One that ends elsewhere says another thing than its subject, so its own ends stay; it must still name an edge that is stored.
-        await version(left, 'elsewhere', { from: 'else.txt' });
+        await versionOf(right, 'a version of the holder');
+        // One that ends elsewhere, or under a label of its own, says another thing than its subject: it follows and still says it.
+        await versionOf(left, 'elsewhere', { from: 'else.txt' });
+        await versionOf(left, 'another label', { label: 'mentions' });
 
         moved(await acts.move('REST', 'a.txt', 'b.txt'));
 
@@ -330,8 +337,10 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
         const subjects = rows.filter(e => !e.forkOf && e._id !== other?._id);
         assert.equal(subjects.length, 1, `the relationship is stored ${subjects.length} times`);
         const versions = rows.filter(e => e.forkOf);
-        assert.deepEqual(versions.map(e => e.forkOf), Array(3).fill(subjects[0]._id), 'a version is lost, or does not name the edge that holds its relationship');
-        assert.equal(versions.filter(e => e.from === 'else.txt' || e.to === 'else.txt').length, 1, 'the version that ends elsewhere lost its own end');
+        assert.deepEqual(versions.map(e => e.forkOf), Array(4).fill(subjects[0]._id), 'a version is lost, or does not name the edge that holds its relationship');
+        const says = (description) => identityOf(versions.find(e => e.description === description));
+        assert.deepEqual(says('elsewhere'), { ...identityOf(left), from: 'else.txt' }, 'the version that ends elsewhere does not say what it said');
+        assert.deepEqual(says('another label'), { ...identityOf(left), from: 'b.txt', label: 'mentions' }, 'the version under a label of its own does not say what it said');
 
         const kept = versions.find(e => e.description === 'the other version');
         const { resolveFork } = await import('../../server/dist/brain/forks.js');
@@ -341,6 +350,79 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
       } finally { space.meta = meta; }
     });
   }
+
+  // A version that says the relationship in another form than its subject did, or whose new subject is stored in a form no door here writes: a peer
+  // sends either. What counts is the form of the edge the version goes to.
+  for (const { what, label, holder, version } of [
+    { what: 'said it the way the holder does already', label: 'relatedTo', holder: FILE_LAST, version: { from: 'e1', to: 'a.txt', fromKind: undefined, toKind: 'file' } },
+    { what: 'goes to an edge that spells the kind of an entity end', label: 'cites', holder: { from: 'b.txt', fromKind: 'file', to: 'e1' }, version: {}, spelled: true },
+    { what: 'spells the kind of an entity end itself', label: 'cites', holder: { from: 'b.txt', fromKind: 'file', to: 'e1' }, version: { toKind: 'entity' } },
+  ].map(c => ({ ...c, holder: { ...c.holder, label: c.label, ...(c.spelled ? { spelled: true } : {}) } }))) {
+    it(`a version that ${what} has the form of the edge it goes to`, async () => {
+      const meta = space.meta;
+      space.meta = { ...meta, typeSchemas: { edge: { relatedTo: { symmetric: true } } } };
+      try {
+        await acts.seed('a.txt');
+        const gone = await edges.put({ ...FILE_FIRST, label });
+        const { spelled, ...row } = holder;
+        const stays = await edges.put(row);
+        if (spelled) await acts.door.coll(S, 'edges').updateOne({ _id: stays._id }, { $set: { toKind: 'entity' } });
+        await versionOf(gone, 'the other version', version);
+
+        moved(await acts.move('REST', 'a.txt', 'b.txt'));
+
+        const rows = await acts.door.coll(S, 'edges').find({}).toArray();
+        const subject = rows.find(e => !e.forkOf);
+        assert.equal(rows.length, 2);
+        assert.equal(subject._id, stays._id);
+        assert.deepEqual(identityOf(rows.find(e => e.forkOf === stays._id)), identityOf(subject), 'the version cannot be kept: it has another form than its subject');
+      } finally { space.meta = meta; }
+    });
+  }
+
+  it('the embed work of an unresolved version follows it to the id it has when the move is done, and goes with one that is held already', async () => {
+    await acts.seed('dir/a.txt');
+    await acts.seed('dir/b.txt');
+    // Both ends move, so the version takes an id between two that nobody sees.
+    const between = await edges.put({ from: 'dir/a.txt', fromKind: 'file', to: 'dir/b.txt', toKind: 'file' });
+    const gone = await edges.put({ from: 'e1', to: 'dir/a.txt', toKind: 'file' });
+    const holder = await edges.put({ from: 'e1', to: 'new/a.txt', toKind: 'file' });
+    const versions = [await versionOf(between, 'a version'), await versionOf(gone, 'said twice'), await versionOf(holder, 'said twice')];
+    for (const v of versions.slice(0, 2)) await embedJobFor(v, { status: 'failed' });
+
+    moved(await acts.move('REST', 'dir', 'new'));
+
+    const rows = await acts.door.coll(S, 'edges').find({}).toArray();
+    const now = rows.filter(e => e.forkOf && e._id !== versions[2]._id).map(e => e._id);
+    assert.equal(now.length, 1, 'fixture: one version moved, and one was held already');
+    const relinked = edges.idOf({ from: 'new/a.txt', fromKind: 'file', to: 'new/b.txt', toKind: 'file' });
+    assert.deepEqual(await embedJobs(), [relinked, ...now].sort());
+  });
+
+  it('a move whose versions together pass the limit of one edge stays owed, loses none, and is finished once enough are resolved', async () => {
+    const { resolveFork } = await import('../../server/dist/brain/forks.js');
+    const { MAX_FORKS_PER_RECORD } = await import('../../server/dist/sync/upsert-plan.js');
+    await acts.seed('a.txt');
+    const gone = await edges.put({ from: 'e1', to: 'a.txt', toKind: 'file' });
+    const holder = await edges.put({ from: 'e1', to: 'b.txt', toKind: 'file' });
+    const OF_THE_HOLDER = 2;
+    for (let n = 0; n < OF_THE_HOLDER; n++) await versionOf(holder, `version ${n} of the holder`);
+    for (let n = 0; n < MAX_FORKS_PER_RECORD; n++) await versionOf(gone, `version ${n}`);
+    const versions = async () => (await acts.door.coll(S, 'edges').find({ forkOf: { $exists: true } }).toArray());
+
+    const a = await acts.move('REST', 'a.txt', 'b.txt');
+
+    assert.equal((a.body ?? a.sc).code, 'move_still_owed', body(a));
+    assert.equal((await versions()).length, OF_THE_HOLDER + MAX_FORKS_PER_RECORD, 'a version is lost');
+    assert.ok(await acts.door.coll(S, 'edges').findOne({ _id: gone._id }), 'the edge went, though its versions have no place');
+
+    for (const v of (await versions()).filter(e => e.forkOf === gone._id).slice(0, OF_THE_HOLDER)) {
+      await resolveFork(S, { kind: 'edge', forkId: v._id, keep: 'parent', ifMatchSeq: v.seq, ifMatchParentSeq: (await acts.door.coll(S, 'edges').findOne({ _id: gone._id })).seq });
+    }
+    assert.equal((await housekeeping()).finished, 1, 'housekeeping did not finish the move');
+    assert.deepEqual((await versions()).map(v => v.forkOf), Array(MAX_FORKS_PER_RECORD).fill(holder._id));
+    await isFinished('a.txt', 'b.txt');
+  });
 
   it('an edge that takes the id of a duplicate is embedded there, and the duplicate is the one announced', async () => {
     await acts.seed('c.txt');

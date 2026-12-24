@@ -101,7 +101,7 @@ describe('a received file tombstone removes no links (real MongoDB)', { skip }, 
   it('neither removeFileHere nor the peer\'s removal calls a link or an edge remover, through the functions of their own module', () => {
     const src = stripComments(readFileSync(join(REPO_ROOT, 'server/src/files/remove-file-here.ts'), 'utf8').replaceAll('\r\n', '\n'));
     const functions = topLevelFunctions(src);
-    const REMOVER_STEPS =['removeLinksOfDeletedFiles', 'removeFileLinksThisInstanceWrote', 'removeLinksFromMany', 'removeEdgesOfDeletedFiles', 'removeEdgesNaming'];
+    const REMOVER_STEPS = ['removeLinksOfDeletedFiles', 'removeFileLinksThisInstanceWrote', 'removeLinksFromMany', 'removeEdgesOfDeletedFiles', 'removeEdgesNaming'];
     /** Every name a function calls, and what the functions of this module it calls call, to exhaustion. */
     const reached = (root, seen = new Set()) => {
       if (seen.has(root)) return seen;
