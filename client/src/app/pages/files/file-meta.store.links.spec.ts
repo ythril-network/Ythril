@@ -97,10 +97,34 @@ describe('a file keeps its links through a save of its details', () => {
     store.save('work', 'a.md');
     expect(files['a.md'], 'the lost save was stored').toMatchObject({ linkEntities: [], linkFacts: [] });
     door.save = a => a;
-    store.reseed();
+    Object.assign(store.model, { linkEntities: 'e1, e2', linkFacts: ['f1'] });
     store.save('work', 'a.md');
     expect(files['a.md']).toMatchObject(LINKS);
     expect(store.model).toMatchObject({ linkEntities: 'e1, e2', linkFacts: ['f1'] });
+  });
+
+  // The record in hand is from before that save: sent again from it, the lists would undo what the save stored, and what others linked since.
+  it('the links of a save whose answer was lost are left alone once the form was cancelled and only the description is edited', () => {
+    const { store, files, door } = setUp();
+    store.load('work', 'a.md');
+    Object.assign(store.model, { linkEntities: 'e1, e2, e3', linkFacts: [] });
+    door.save = () => throwError(() => ({ status: 502 }));
+    store.save('work', 'a.md');
+    door.save = a => a;
+    store.reseed();
+    store.model.description = 'only this';
+    store.save('work', 'a.md');
+    expect(files['a.md']).toMatchObject({ description: 'only this', linkEntities: ['e1', 'e2', 'e3'], linkFacts: [] });
+  });
+
+  // The server moves a file's records after its bytes: for some seconds the new name answers "no details".
+  it('a link added while the details have not followed the file to its new name yet joins those the form shows', () => {
+    const { store, files, door } = setUp();
+    store.load('work', 'a.md');
+    door.read = () => of(null as unknown as FileMeta);
+    store.model.linkEntities = 'e1, e2, e3';
+    store.save('work', 'a.md');
+    expect(files['a.md']).toMatchObject({ ...LINKS, linkEntities: ['e1', 'e2', 'e3'] });
   });
 
   it('a save sends what was edited, and what an earlier save sent without an answer', () => {

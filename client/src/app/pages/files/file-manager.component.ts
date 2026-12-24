@@ -400,17 +400,16 @@ export class FileManagerComponent implements OnInit, OnDestroy {
       const remedy = FILE_REFUSALS_WITH_REMEDY.has(error?.error?.code ?? '');
       this.toast.error(refusalText(this.transloco, error, listingFailureKey(failure), FILE_REFUSAL_PREFIX), remedy ? 0 : undefined);
       // A refused move whose file DID move (its records are held back) is not being edited any more; the store reloads once.
-      if (moved) { this.renamingEntry.set(''); this.followMove(moved); }
+      if (moved) { this.renamingEntry.set(''); if (this.followMove(moved)) this.moveUnderWay = true; }
     });
     // A move the server is finishing is not a failure: the bytes moved, so the row leaves edit mode and the page
     // says what is happening. The store reloads the listing once the server's wait is over.
     this.listing.moveOwed.pipe(takeUntilDestroyed()).subscribe(moved => {
       this.renamingEntry.set('');
-      this.followMove(moved);
+      if (this.followMove(moved)) this.moveUnderWay = true;
       this.toast.info(this.transloco.translate(`${FILE_REFUSAL_PREFIX}.move_still_owed`));
     });
-    // Until then the details may still stand under the old path, so what was read stays on screen and is read again only now.
-    this.listing.moveDue.pipe(takeUntilDestroyed()).subscribe(() => this.readOpenAgain());
+    this.listing.moveDue.pipe(takeUntilDestroyed()).subscribe(() => { this.moveUnderWay = false; this.readOpenAgain(); });
 
     /*
      * What the META store publishes, and why each of these three stayed on the page.
@@ -740,10 +739,16 @@ export class FileManagerComponent implements OnInit, OnDestroy {
     this.refreshOpen();
   });
 
+  /**
+   * The server is finishing the open file's move: its details may still stand under the old path, and the new one answers "none". What was
+   * read stays on screen, and `moveDue` reads it again.
+   */
+  private moveUnderWay = false;
+
   /** Read the open file's details again, but not while they are edited: the answer would replace what is typed. */
   private refreshOpen(): void {
     const open = this.preview.file();
-    if (!open || this.detailMode() === 'meta') return;
+    if (!open || this.moveUnderWay || this.detailMode() === 'meta') return;
     const { space, path } = this.placeOf(open);
     this.metaStore.refresh(space, path);
   }
@@ -973,6 +978,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
     this.extractStore.clear();
     this.previewPath = this.join(this.currentPath(), entry.name);
     this.previewSpace = this.activeSpaceId();
+    this.moveUnderWay = false;
     this.preview.open(entry, this.fileApiUrl(entry));
     this.loadSelectedMeta(entry);
 

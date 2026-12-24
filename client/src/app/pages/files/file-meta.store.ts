@@ -113,6 +113,7 @@ export class FileMetaStore {
    */
   reseed(): void {
     this.refreshing?.unsubscribe();
+    this.unanswered.clear();
     this.seed(this.selectedMeta());
     this.error.set(this.unread?.reason ?? null);
   }
@@ -189,8 +190,10 @@ export class FileMetaStore {
     const savedIn = this.opening, opened = fieldsOf(this.seededWith);
     const sent = editedFields(fieldsOf(this.model), opened, this.unanswered);
     noteUnanswered(this.unanswered, sent, opened);
-    linksToSave<typeof LINK_LISTS[number]>(LINK_LISTS, sent, opened,this.unanswered, () => this.filesApi.getFileMeta(spaceId, path)).pipe(
-      switchMap(links => this.filesApi.updateFileMeta(spaceId, path, { ...sent, ...links.sent }).pipe(map(answered => ({ answered, held: links.held })))),
+    // No record there: the file was moved and its details have not followed yet, so the links in the form are the ones it has.
+    const read = () => this.filesApi.getFileMeta(spaceId, path).pipe(map(stored => stored ?? opened));
+    linksToSave<typeof LINK_LISTS[number]>(LINK_LISTS, sent, opened, this.unanswered, read).pipe(
+      switchMap(links => this.filesApi.updateFileMeta(spaceId, path, { ...sent, ...links.sent }).pipe(map(answered => ({ answered, held: { ...opened, ...links.held } })))),
     ).subscribe({
       next: ({ answered, held }) => {
         const stillOpen = this.opening === savedIn;
