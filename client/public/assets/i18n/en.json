@@ -433,6 +433,8 @@
   "common.searchMemoriesPlaceholder": "Search facts…",
   "brain.drawer.recordDetailsAriaLabel": "Record details",
   "brain.drawer.closeDetailsAriaLabel": "Close details",
+  "brain.drawer.fieldHalfTyped": "{{field}}: this value is not complete. Finish it or clear it, then save.",
+  "brain.drawer.fieldNeeded": "{{field}}: this field cannot be empty. Enter a value, then save.",
   "brain.drawer.viewNotice": "You are looking at this record through a personal view. A view only reads, so nothing here can be changed.",
   "brain.drawer.badge.fact": "fact",
   "brain.drawer.badge.entity": "entity",

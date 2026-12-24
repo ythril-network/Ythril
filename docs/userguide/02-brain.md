@@ -314,6 +314,10 @@ The create dialog has no **confidence** field: the number from 0 to 1 that says 
 > **starts at** cannot be cleared, because an entry without them could not be shown; change them instead, or
 > delete the entry.
 
+> **Emptying a field in the detail drawer removes its value**, on every kind of record: a relation's **type** and **weight**, for example, or
+> an entry's **ends at** and **confidence**. A number or date that is only half typed holds the save back, and so does an empty **starts at**:
+> the drawer names the field and goes to it. A property that something else stored while you had the record open stays.
+
 **Searching:** The top search bar is **Semantic** (ranks entries by meaning). Plain-text matching (title / description) is the **freetext box under the Title column**.
 
 **Filtering:** The filter bar above the table lets you narrow by tag text and status. Filters apply immediately.

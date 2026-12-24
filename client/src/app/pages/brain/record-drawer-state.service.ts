@@ -3,6 +3,7 @@ import { Subject, map, switchMap, type Observable } from 'rxjs';
 import { ChronoType, ChronoStatus, Fact, Entity, Edge, ChronoEntry, KnowledgeType } from '../../core/api.types';
 import { BrainApi } from '../../core/brain-api.service';
 import { editedFields, idsOf, linksToSave, mergedLinks, noteUnanswered, takenBack, type Unanswered } from '../../core/edited-links';
+import { removalOf, type Removal } from '../../core/removed-fields';
 import { faultOrNoAnswer, type RefusalSource, type WireRow } from '../../core/refusal-text';
 import { RetypeConfirmService } from '../../core/retype-confirm.service';
 import { splitWriteWarnings } from '../../core/write-warnings';
@@ -103,6 +104,13 @@ const replacedBy = <T extends { _id: string; seq?: number }>(saved: T) => (rows:
  */
 type SaveHistory = { unanswered: Unanswered<keyof LinkLists>; sent: number; answered: number };
 
+/** The fields a request leaves out while the form shows them empty; every other field is always sent, empty or not. */
+const LEFT_OUT: Record<DrawerKind, readonly string[]> = { fact: [], entity: [], edge: ['type', 'weight'], chrono: ['endsAt', 'confidence'] };
+
+/** The fields of `LEFT_OUT` that hold something in a draft: neither null nor an empty text, and 0 is a value. */
+const filledIn = (kind: DrawerKind, draft: object): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(draft).filter(([field, value]) => LEFT_OUT[kind].includes(field) && String(value ?? '').trim() !== ''));
+
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 @Injectable()
@@ -132,6 +140,8 @@ export class RecordDrawerState {
   private stored: ReadonlyMap<string, Props[string]> = new Map();
   /** What saves without an answer sent (a lost connection, a server error): it may be stored, so taking it out of the form is a removal too. */
   private unanswered: ReadonlyMap<string, Props[string]> = new Map();
+  /** The same for the fields beside the properties (`LEFT_OUT`). */
+  private unansweredFields: Record<string, unknown> = {};
 
   /** The space the open record was opened in: its saves go there, whatever space the page shows by then. */
   private openedIn = '';
@@ -245,6 +255,7 @@ export class RecordDrawerState {
     this.drawerSaving.set(false);
     this.histories.get(this.keyOf(target))?.unanswered.clear();
     this.unanswered = new Map();
+    this.unansweredFields = {};
     this.fill(target);
   }
 
@@ -393,9 +404,12 @@ export class RecordDrawerState {
       });
     } else if (dr.kind === 'edge') {
       const props = this.store.stripEmptyOptionalProps(this.drawerEditEdge.properties, this.store.edgeSchema(this.drawerEditEdge.label));
+      const { cleared, deleteFields } = this.emptied(dr.kind);
       const body: Parameters<BrainApi['updateEdge']>[2] = {
         label: this.drawerEditEdge.label.trim(),
         ...(this.drawerEditEdge.type.trim() ? { type: this.drawerEditEdge.type.trim() } : {}),
+        ...cleared,
+        ...(deleteFields.length ? { deleteFields } : {}),
         ...(this.drawerEditEdge.weight != null ? { weight: this.drawerEditEdge.weight } : {}),
         tags: this.drawerEditEdge.tags,
         description: this.drawerEditEdge.description.trim(),
@@ -411,7 +425,10 @@ export class RecordDrawerState {
     } else if (dr.kind === 'chrono') {
       const resolvedKind = this.drawerEditChrono.kind as ChronoType;
       const chronoProps = this.store.stripEmptyOptionalProps(this.drawerEditChrono.properties, this.store.chronoSchema(resolvedKind));
+      const { cleared, deleteFields } = this.emptied(dr.kind);
       const body: Parameters<BrainApi['updateChrono']>[2] = {
+        ...cleared,
+        ...(deleteFields.length ? { deleteFields } : {}),
         title: this.drawerEditChrono.title.trim(),
         type: resolvedKind,
         status: this.drawerEditChrono.status as ChronoStatus,
@@ -450,6 +467,16 @@ export class RecordDrawerState {
     return { stored: [...this.known()].filter(([key, value]) => !Object.hasOwn(form, key) || emptied(key, value)).map(([key]) => key) };
   }
 
+  /**
+   * What the person emptied beside the properties: the form held a value when it was opened or last saved, or a save without an answer sent one,
+   * and holds none now. The open record cannot be asked, for the reason given at `stored`.
+   */
+  private emptied(kind: DrawerKind): Removal {
+    const before = { ...this.unansweredFields, ...filledIn(kind, JSON.parse(this.openedWith) as object) };
+    const now = filledIn(kind, this.draftOf(kind));
+    return removalOf(kind, Object.fromEntries(Object.entries(before).filter(([field]) => !(field in now))), {});
+  }
+
   /** The properties the form knows as stored once `record` answered the save that sent `sent`: an empty field that was not sent is not one. */
   private storedAfter(record: { properties?: Props }, sent: Props): ReadonlyMap<string, Props[string]> {
     const known = new Map([...this.known(), ...Object.entries(sent)]);
@@ -485,7 +512,7 @@ export class RecordDrawerState {
         if (open === was) {
           this.drawerRecord.set(whole);
           this.stored = this.storedAfter(record, sent);
-          if (turn === history.sent) this.unanswered = new Map();
+          if (turn === history.sent) { this.unanswered = new Map(); this.unansweredFields = {}; }
           const asSent = JSON.parse(sentDraft) as object;
           this.showLinks(whole, linksIn(this.draftOf(whole.kind)), linksIn(asSent));
           this.openedWith = JSON.stringify(withFormLinks(asSent, linksOf(whole.record)));
@@ -499,7 +526,10 @@ export class RecordDrawerState {
       error: err => {
         const cancelled = isRetypeCancelled(err);
         const lost = !cancelled && faultOrNoAnswer((err as RefusalSource | null)?.status);
-        if (lost && this.drawerRecord() === was) this.unanswered = new Map([...this.unanswered, ...Object.entries(sent)]);
+        if (lost && this.drawerRecord() === was) {
+          this.unanswered = new Map([...this.unanswered, ...Object.entries(sent)]);
+          this.unansweredFields = { ...this.unansweredFields, ...filledIn(was.kind, JSON.parse(sentDraft) as object) };
+        }
         if (!isOpen() || turn !== history.sent) { if (!cancelled) this.failedElsewhere.next({ record: was, error: err }); return; }
         this.drawerSaving.set(false);
         if (!cancelled) { this.drawerFailure.set(err); return; }

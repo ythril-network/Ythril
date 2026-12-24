@@ -433,6 +433,8 @@
   "common.searchMemoriesPlaceholder": "Szukaj faktów…",
   "brain.drawer.recordDetailsAriaLabel": "Szczegóły rekordu",
   "brain.drawer.closeDetailsAriaLabel": "Zamknij szczegóły",
+  "brain.drawer.fieldHalfTyped": "{{field}}: ta wartość jest niepełna. Dokończ ją lub wyczyść, a potem zapisz.",
+  "brain.drawer.fieldNeeded": "{{field}}: to pole nie może być puste. Wpisz wartość, a potem zapisz.",
   "brain.drawer.viewNotice": "Ten rekord oglądasz przez widok osobisty. Widok tylko odczytuje, więc nic tu nie można zmienić.",
   "brain.drawer.badge.fact": "fakt",
   "brain.drawer.badge.entity": "podmiot",
