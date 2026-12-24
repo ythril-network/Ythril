@@ -330,7 +330,8 @@ describe('routeFocusPlane', () => {
   });
 
   describe('a plane too dense to route in full', () => {
-    const HUB_NEIGHBOURS = 299, DENSE_BOUND_MS = 3000;
+    // the time a case may take in all: five passes near the bound on a slow machine, and the fixed work beside each
+    const HUB_NEIGHBOURS = 299, DENSE_BOUND_MS = 3000, FIVE_PASSES_MS = 60_000;
     const names = ['Hub', ...Array.from({ length: HUB_NEIGHBOURS }, (_, i) => `T-${String(i).padStart(3, '0')}`)];
     const spokes = names.slice(1).map((n) => ['Hub', n] as const);
     const allJoined: (readonly [string, string])[] = [...spokes];
@@ -350,7 +351,7 @@ describe('routeFocusPlane', () => {
       expect(spokes.every(([a, b]) => r.paths.has(`${a}|${b}`))).toBe(true);
       expect(r.edges.every((e) => (r.paths.get(e.key)?.length ?? 0) >= 2)).toBe(true);
       expect(ms).toBeLessThanOrEqual(DENSE_BOUND_MS);
-    });
+    }, FIVE_PASSES_MS);
 
     it('is held inside the router: routeOrthogonal itself routes at most the cap and names the joins it left out', () => {
       const COLUMN = 25, BOX = { w: 200, h: 48 }, COLUMN_X = [16, 416];
@@ -364,7 +365,7 @@ describe('routeFocusPlane', () => {
       expect(r.paths.size).toBe(MAX_ROUTED_EDGES);
       expect(r.skipped).toEqual(edges.slice(MAX_ROUTED_EDGES).map((e) => e.key));
       expect(ms).toBeLessThanOrEqual(DENSE_BOUND_MS);
-    });
+    }, FIVE_PASSES_MS);
   });
 
   describe('a box shorter than its own loop', () => {
