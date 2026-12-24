@@ -250,6 +250,7 @@ export class BrainStore {
    * What the person kept of a record's properties: `form` without the optional ones they emptied. `stripEmptyOptionalProps` leaves an empty
    * one out of an update, and an update keeps what it does not name, so an emptied one has to be sent as a removal (Q-1200). Emptied means
    * that the form knew a value of it (`stored`): one that was empty all along may stand for a value somebody stored since.
+   * One with a dot in its name keeps its value: a removal is a path, so it would be refused with the whole save, or name something deeper.
    */
   withoutEmptied(
     form: Record<string, string | number | boolean>,
@@ -257,6 +258,6 @@ export class BrainStore {
     schema: Record<string, PropertySchema> | undefined,
   ): Record<string, string | number | boolean> {
     const sent = this.stripEmptyOptionalProps(form, schema);
-    return Object.fromEntries(Object.entries(form).filter(([k]) => Object.hasOwn(sent, k) || (stored.get(k) ?? '') === ''));
+    return Object.fromEntries(Object.entries(form).filter(([k]) => Object.hasOwn(sent, k) || k.includes('.') || (stored.get(k) ?? '') === ''));
   }
 }
