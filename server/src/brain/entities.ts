@@ -12,7 +12,7 @@ import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ, ERA_OF_PAIR } fro
 import { owedUnitSet, namedByPatch, landedEraOf } from './unit-stamp-on-touch.js';
 import { classifyEntityUpsertAgainst, recordAfterPatch, resultingEntityType, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { writeFilterFor, writeOutcome } from './write-precondition.js';
-import { applyDeleteFields, reflectDeleteFields, setUnlessDeleted, DELETABLE_FIELDS } from './delete-fields.js';
+import { reflectDeleteFields, setUnlessDeleted, DELETABLE_FIELDS } from './delete-fields.js';
 import { mergePropertiesOrKeep, mergeTagsOrKeep } from './merge-fields.js';
 import { enqueueEmbedJob, EMBED_PRIORITY } from './embed-queue.js';
 import { LINK_CLASSES, assertLinkRecords, linksPointingAt, docsFromCollection, type LinkClass }
@@ -240,7 +240,7 @@ export async function updateEntityById(
       properties: newProps,
     };
     // Reflect deletions back: the one helper the other writers and the planners share.
-    reflectDeleteFields(merged, deleteFieldsPaths, DELETABLE_FIELDS.entity, $set, $unset, write.meta?.typeSchemas?.entity?.[newType]);
+    reflectDeleteFields(merged, deleteFieldsPaths, DELETABLE_FIELDS.entity, $set, $unset, write.meta?.typeSchemas?.entity?.[newType], updates.properties);
     newTags = 'tags' in merged ? merged['tags'] as string[] : [];
     newProps = 'properties' in merged ? merged['properties'] as Record<string, string | number | boolean> : {};
   }
@@ -315,7 +315,9 @@ export async function updateEntityById(
   // The edges that name this entity were judged against its old type (the endpoint rule): a re-type takes their stamp (bundle-265 DI1).
   if (newType !== beforeWrite.type) await unstampEdgesOfRetypedEntity(spaceId, id);
 
-  const result = {
+  // The removed fields leave the answer by what the write unset, never by the request's paths a second time: `reflectDeleteFields` settled
+  // what they reach.
+  const result = recordAfterPatch({
     ...existing,
     name: newName,
     type: newType,
@@ -324,15 +326,9 @@ export async function updateEntityById(
     updatedAt: now,
     seq,
     ...(updates.description !== undefined ? { description: newDesc } : {}),
-  } as EntityDoc;
+  }, {}, $unset) as unknown as EntityDoc;
   if ('_expireAt' in $set) result._expireAt = $set['_expireAt'] as Date;
-  else if ('_expireAt' in $unset) delete (result as { _expireAt?: unknown })._expireAt;
   carryStamp(result, $set, $unset);
-
-  // Apply deleteFields to the returned doc for consistency
-  if (deleteFieldsPaths && deleteFieldsPaths.length > 0) {
-    applyDeleteFields(result as unknown as Record<string, unknown>, deleteFieldsPaths);
-  }
 
   // ONE enqueue, unconditionally, for every successful update.
   //

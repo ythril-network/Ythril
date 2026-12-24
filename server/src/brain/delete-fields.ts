@@ -128,9 +128,14 @@ export function applyDeleteFields(
  * that property and language, whatever its spelling or direction (Q-994): `deleteFields: ['properties.label@de']` removes `label@DE` and
  * `label@de--ltr` too, since RFC 5646 tags that differ in case are one tag. Every other path is kept as it is (`properties.weight@unit`
  * removes the unit only).
+ *
+ * A key that the same write states (`written`, its own properties) stays, unless a path names it as it is spelled there: an editor that
+ * corrects `label@DE` to `label@de`, or back, sends the new key and the removal of the old one, and the text it wrote went with it (Q-1195).
  */
-function languagePathsWhole(merged: Record<string, unknown>, paths: readonly string[], rule: CompanionRule): string[] {
-  const out = [...paths];
+function languagePathsWhole(merged: Record<string, unknown>, paths: readonly string[], rule: CompanionRule, written: Readonly<Record<string, unknown>>): string[] {
+  // The stated languages, by the key the merge stored each under.
+  const kept = new Set(Object.keys(written).filter(key => !paths.includes(`properties.${key}`)).map(key => languageKeyOf(rule, key)?.key ?? key));
+  const out = paths.filter(path => !(path.startsWith('properties.') && kept.has(path.slice('properties.'.length))));
   const bag = merged['properties'];
   if (typeof bag !== 'object' || bag === null || Array.isArray(bag)) return out;
   for (const path of paths) {
@@ -138,7 +143,7 @@ function languagePathsWhole(merged: Record<string, unknown>, paths: readonly str
     const named = languageKeyOf(rule, path.slice('properties.'.length));
     if (named === undefined) continue;
     for (const stored of Object.keys(bag)) {
-      if (languageKeyOf(rule, stored)?.id === named.id && !out.includes(`properties.${stored}`)) out.push(`properties.${stored}`);
+      if (languageKeyOf(rule, stored)?.id === named.id && !kept.has(stored) && !out.includes(`properties.${stored}`)) out.push(`properties.${stored}`);
     }
   }
   return out;
@@ -180,8 +185,10 @@ export function reflectDeleteFields(
   $unset: Record<string, unknown>,
   /** The type schema the record is left under (Q-994): a language companion's path removes every spelling of that language. */
   companions: CompanionRule,
+  /** The properties the same request writes: a removal of one spelling of a language leaves the spelling it writes. */
+  written: Readonly<Record<string, unknown>> = {},
 ): void {
-  applyDeleteFields(merged, languagePathsWhole(merged, paths, companions));
+  applyDeleteFields(merged, languagePathsWhole(merged, paths, companions, written));
   for (const field of fields) {
     if (!(field in merged)) {
       $unset[field] = '';

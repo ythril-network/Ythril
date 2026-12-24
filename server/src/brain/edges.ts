@@ -12,7 +12,7 @@ import { applyExpiryToUpdate } from './ttl.js';
 import { readMetaForWrite, stampOp, stampOpIfUnmoved, stampSetOf, stampUnsetOf, foldStampOp, carryStamp, foldConvertedAtLanding } from '../spaces/schema-stamp.js';
 import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ, ERA_OF_PAIR } from './converted-values.js';
 import { owedUnitSet, namedByPatch, landedEraOf } from './unit-stamp-on-touch.js';
-import { applyDeleteFields, reflectDeleteFields, setUnlessDeleted, DELETABLE_FIELDS } from './delete-fields.js';
+import { reflectDeleteFields, setUnlessDeleted, DELETABLE_FIELDS } from './delete-fields.js';
 import { mergePropertiesOrKeep, mergeTagsOrKeep } from './merge-fields.js';
 import { enqueueEmbedJob, retireEmbedJob, EMBED_PRIORITY } from './embed-queue.js';
 import { foldEdgeKinds } from './entity-refs.js';
@@ -201,7 +201,7 @@ export async function updateEdgeById(
       weight: newWeight, validFrom: existing.validFrom, validUntil: existing.validUntil,
     };
     // Reflect deletions back: the one helper the other writers and the planners share.
-    reflectDeleteFields(merged, deleteFieldsPaths, DELETABLE_FIELDS.edge, $set, $unset, write.meta?.typeSchemas?.edge?.[newLabel]);
+    reflectDeleteFields(merged, deleteFieldsPaths, DELETABLE_FIELDS.edge, $set, $unset, write.meta?.typeSchemas?.edge?.[newLabel], updates.properties);
     newDesc = 'description' in merged ? merged['description'] as string | undefined : undefined;
     newTags = 'tags' in merged ? merged['tags'] as string[] : [];
     newProps = 'properties' in merged ? merged['properties'] as Record<string, string | number | boolean> : undefined;
@@ -343,12 +343,8 @@ export async function updateEdgeById(
       brainWriteSeqTotal.labels({
         collection: 'edges', outcome: writeOutcome(true, ifMatchSeq !== undefined, false),
       }).inc();
-      // `rekeyEdge` has already applied the whole-field removals to the STORED document, so this copy needs
-      // only the dotted `deleteFields` paths, which reach inside `properties` rather than removing a field.
+      // The stored document: `rekeyEdge` wrote `$set` and took `$unset` out, and the dotted paths were settled in `$set.properties` above.
       const out = { ...moved.edge };
-      if (deleteFieldsPaths && deleteFieldsPaths.length > 0) {
-        applyDeleteFields(out as unknown as Record<string, unknown>, deleteFieldsPaths);
-      }
       if (actor) emitWebhookEvent({ event: 'edge.updated', spaceId, entry: eventEntryOf(out), ...actor });
       // `rekeyEdge` already strips, and this is still not redundant: a reader here cannot see that, and the
       // pairing of a stripped webhook with an unstripped return is exactly the shape that leaked on four
@@ -400,27 +396,19 @@ export async function updateEdgeById(
   if (kindChanged) await refuseEdgeToGoneEntity(spaceId, recordAfterPatch(existing, $set, $unset) as unknown as EdgeDoc);   // Q-305
 
   // The answer carries the schema stamp as the write left it (`carryStamp`).
-  const result = carryStamp({
+  // The removed fields leave it by what the write unset, never by the request's paths a second time: `reflectDeleteFields` settled what they reach.
+  const result = carryStamp(recordAfterPatch({
     ...withDeclaredEnds(existing, relabel),
     label: newLabel,
     tags: newTags,
     updatedAt: now,
     seq,
     ...(updates.description !== undefined ? { description: newDesc } : {}),
-    // Same `in` test as the write above. `applyDeleteFields` runs over this object a few lines down and would have
-    // removed the key anyway, so this was right by accident rather than by decision — and an accident that agrees
-    // with the write only while both stay wrong the same way.
-    ...(!('properties' in $unset) && (updates.properties !== undefined || deleteFieldsPaths) ? { properties: newProps } : {}),
+    ...(updates.properties !== undefined || deleteFieldsPaths ? { properties: newProps } : {}),
     ...(updates.type !== undefined ? { type: newType } : {}),
     ...(updates.weight !== undefined ? { weight: newWeight } : {}), ...period.kept,
-  } as EdgeDoc, $set, $unset);
+  }, {}, $unset) as unknown as EdgeDoc, $set, $unset);
   if ('_expireAt' in $set) result._expireAt = $set['_expireAt'] as Date;
-  else if ('_expireAt' in $unset) delete (result as { _expireAt?: unknown })._expireAt;
-
-  // Apply deleteFields to the returned doc for consistency
-  if (deleteFieldsPaths && deleteFieldsPaths.length > 0) {
-    applyDeleteFields(result as unknown as Record<string, unknown>, deleteFieldsPaths);
-  }
 
   // Toggling exclusion always ends in an embed job, and the job handles BOTH directions — it unsets
   // the vector when the flag is on and computes one when it is off. So this path never has to know
