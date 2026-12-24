@@ -155,3 +155,41 @@ describe('a peer that holds one family is classified, and does not end the space
     assert.ok(/'family-held'/.test(branch), 'push-family.ts does not decide what a family-held refusal does: handed to refusedBy it ends the whole space\'s turn for this member');
   });
 });
+
+/*
+ * Q-1123 (I2, S-S2, U5): a member that does not carry a space answers `423 { code: 'space_declined', reason }`, the reason `not-carried` or `waiting`.
+ * The ONE reader of a refusal's body (`refusalOf`) returns the reason beside the code and the sentence, so it reaches the turn and `recordDecline`;
+ * a reason outside the closed list is never echoed (it is `unknown`, or absent); the verdict is still `declined`, which every sender at the peer
+ * floor already reads as a skip. Red at d03b04db8: `refusalOf` drops every field but `code` and `error`.
+ */
+describe('a decline\'s reason is read by the one reader of a refusal', () => {
+  const answer = (status, body) => ({ status, clone: () => ({ text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) }) });
+  /** The verdict word, whether `transferRefusal` answers the word or `{ verdict, reason }`. */
+  const wordOf = (v) => (typeof v === 'string' ? v : v?.verdict);
+
+  it('refusalOf returns the reason of a space_declined answer, each of the closed list', async () => {
+    const { refusalOf } = await import('../../server/dist/sync/held-answer.js');
+    for (const reason of ['not-carried', 'waiting']) {
+      const got = await refusalOf(answer(423, { error: 'x', code: 'space_declined', reason }));
+      assert.deepEqual(got, { code: 'space_declined', error: 'x', reason }, `refusalOf dropped the reason ${reason}: the turn and recordDecline never learn why`);
+    }
+  });
+
+  it('a reason outside the closed list is never echoed, and a left space (no reason) reads as before', async () => {
+    const { refusalOf } = await import('../../server/dist/sync/held-answer.js');
+    const foreign = '<img src=x onerror=alert(1)>';
+    const got = await refusalOf(answer(423, { error: 'x', code: 'space_declined', reason: foreign }));
+    assert.ok(got.reason === undefined || got.reason === 'unknown', `a peer's own reason text was passed on: ${JSON.stringify(got)}`);
+    assert.deepEqual(await refusalOf(answer(423, { error: 'x', code: 'space_declined' })), { code: 'space_declined', error: 'x' });
+  });
+
+  it('transferRefusal still reads every space_declined as declined, whatever its reason, and a bare 403 as failed (Q-48)', async () => {
+    const { transferRefusal } = await import('../../server/dist/sync/held-answer.js');
+    for (const reason of ['not-carried', 'waiting', undefined]) {
+      const v = await transferRefusal(answer(423, { error: 'x', code: 'space_declined', ...(reason ? { reason } : {}) }));
+      assert.equal(wordOf(v), 'declined', `space_declined with reason ${reason} is not declined: ${JSON.stringify(v)}`);
+      if (typeof v === 'object' && reason) assert.equal(v.reason, reason, `transferRefusal answers an object without the reason: ${JSON.stringify(v)}`);
+    }
+    assert.equal(wordOf(await transferRefusal(answer(403, { error: 'Forbidden' }))), 'failed');
+  });
+});

@@ -15,6 +15,9 @@
  * - Each of `user` (non-root), `cap_drop: [ALL]`, `read_only: true`, `security_opt: [no-new-privileges:true]` and a `pids_limit` is
  *   carried by `docker-compose.yml`, OR the allow list of the hardening check holds an entry `docker-compose.yml#<service>#<control>`
  *   whose reason is the failing run: it starts `failing run` and quotes the line the database logged without the control.
+ * - The limit on open files (`ulimits.nofile`) is stated, soft and hard, at what MongoDB asks for. Unstated it is the Docker daemon's default, which
+ *   differs per host: under a soft limit of 1024 mongod aborted ("Too many open files") in the second database test file, and the container
+ *   ended with exit code 0. The same files under 64000 peaked at 2788 and ran to the end.
  * - The entry for `limits` stays (the cpus ceiling is refused by Docker on a smaller host than the default assumed), and it too names its run.
  * - The test stack's database services carry what production carries and what production's reasons did not excuse, and every tmpfs path
  *   production names, so a suite that runs against the test stack runs against the controlled database.
@@ -30,12 +33,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadCompose } from '../_shared/compose-file.mjs';
+import { resolvedValue } from '../_shared/compose-values.mjs';
 import { REPO_ROOT } from './_sources.mjs';
 import { rolesOf } from '../../tools/flow-checks/_compose-probe.mjs';
 
 const PRODUCTION = loadCompose('docker-compose.yml');
 const TEST = loadCompose('testing/docker-compose.test.yml');
 const ALLOW = JSON.parse(readFileSync(join(REPO_ROOT, 'tools/flow-checks/check-i-security-containers-hardened.allow.json'), 'utf8'));
+
+/** The open files MongoDB asks for at its start (its warning names 64000); mongod holds one per collection and per index, and aborts when it can open no more. */
+const OPEN_FILES = 64000;
 
 /** The controls a database service must carry, each with the id the hardening check gives its missing form and the test that it holds. */
 const CONTROLS = [
@@ -44,6 +51,7 @@ const CONTROLS = [
   ['read_only', 'read_only', (s) => s.read_only === true],
   ['no-new-privileges', 'no-new-privileges', (s) => (s.security_opt ?? []).some((o) => /^no-new-privileges(:true)?$/.test(String(o)))],
   ['pids_limit', null, (s) => Boolean(s.pids_limit)],
+  ['nofile', null, (s) => ['soft', 'hard'].every((k) => Number(resolvedValue(s.ulimits?.nofile, k)) >= OPEN_FILES)],
 ];
 
 const excuse = (service, control) => ALLOW.find((e) => e.id === `docker-compose.yml#${service}#${control}`);

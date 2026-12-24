@@ -199,6 +199,12 @@ describe('a member that joined before the fix heals — from its upstream, onto 
     assert.deepEqual(rec.spaces, ['y-twin', 'y-tickets']);
     assert.deepEqual(rec.spaceNames, { 'y-twin': 'y-project-template' });
   });
+
+  it('a space the network lists and this instance does not have is not announced (Q-1123)', () => {
+    const net = { id: 'n1', type: 'club', spaces: ['here', 'gone'], members: [{ instanceId: OTHER, direction: 'both' }] };
+    const rec = fn(selfRecord, 'selfRecordFor')({ instanceId: PUB, instanceLabel: 'pub', networks: [], spaces: [{ id: 'here' }] }, net, { instanceId: OTHER, direction: 'both' });
+    assert.deepEqual(rec.spaces, ['here'], 'announced, the space lifts at every cycle the decline this instance\'s own doors answer');
+  });
 });
 
 describe('rounds name their space by the network id too, additively', () => {

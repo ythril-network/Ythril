@@ -59,11 +59,13 @@ describe('both ends are wired', () => {
     // `sync-verdict-is-one-table.test.js`); here the refusal's own row: the member is `records-refused`, the cycle `partial`, and the counter resets.
     assert.match(src, /cycle\.runMember\(net, member, \(\) => runSyncForMember\(net, member\)\)/, 'the scheduled cycle no longer hands a member\'s turn to the one runner');
     assert.match(src, /this\.member\(net, member, exchange\)/, 'the one runner no longer hands a member\'s exchange to the one classifier');
-    const { classifyMemberTurn, syncVerdict } = await import('../../server/dist/sync/cycle-outcome.js');
+    const { classifyMemberTurn, memberAnswered, syncVerdict } = await import('../../server/dist/sync/cycle-outcome.js');
     const exchange = { pulled: {}, pushed: {}, incomplete: [], capped: [], refused: ['facts: 2 refused'], recorded: [], held: [], declined: [], localFaults: [], interrupted: [] };
     assert.equal(classifyMemberTurn(exchange), 'records-refused', 'records the peer refused fail the member');
     assert.equal(syncVerdict([{ outcome: 'records-refused' }]).outcome, 'partial', 'a refusal no longer makes the cycle partial');
-    assert.match(stripComments(readFileSync('server/src/sync/cycle-outcome.ts', 'utf8')), /outcome === 'records-refused'[^\n]*consecutiveFailures = 0/,
-      'a member whose records were refused no longer resets its failure counter (it answered)');
+    // Q-1123: the outcomes that reset the counter are the one list of the outcomes in which the peer answered.
+    assert.equal(memberAnswered('records-refused'), true, 'a member whose records were refused no longer counts as one that answered');
+    assert.match(stripComments(readFileSync('server/src/sync/cycle-outcome.ts', 'utf8')), /memberAnswered\(outcome\)[^\n]*consecutiveFailures = 0/,
+      'a member that answered no longer resets its failure counter');
   });
 });

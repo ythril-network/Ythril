@@ -152,3 +152,50 @@ describe('NetworkMemberRowComponent: the local-store badge is readable without a
     expect(ida, 'ids are per member, or two rows in one list would point at each other').not.toBe(idb);
   });
 });
+
+/**
+ * Q-1123 (U4, A1): a member that declined a space it does not carry shows a WARN status pill naming the space and the reason, never the red
+ * failing badge: the member answered, its counter reset, and the one space is not a failing peer. The member view carries `declinedSpaces`
+ * (string[]) and `declineReasons: { [spaceId]: { reason, since } }` beside it (S-D3, I1).
+ *
+ * Red at d03b04db8: the row shows nothing of a declined space.
+ */
+describe('NetworkMemberRowComponent: a space the member does not carry (Q-1123)', () => {
+  beforeEach(() => TestBed.resetTestingModule());
+
+  const since = '2026-12-19T00:00:00Z';
+  const declined = (reason: string) => member({ consecutiveFailures: 0, declinedSpaces: ['team-notes'], declineReasons: { 'team-notes': { reason, since } } });
+  /** The warn pills of the row, as the shared status pill renders them. */
+  const warnPills = (f: { nativeElement: HTMLElement }) => [...f.nativeElement.querySelectorAll<HTMLElement>('app-status-pill .pill.warn')];
+
+  for (const reason of ['not-carried', 'waiting']) {
+    it(`${reason}: a warn pill names the space, in words, and the red failing badge is not shown`, () => {
+      const f = make(declined(reason));
+      const pill = warnPills(f).find(p => (p.textContent ?? '').includes('team-notes'));
+      expect(pill, `no warn pill names team-notes; the row says: ${text(f)}`).toBeTruthy();
+      const said = (pill!.textContent ?? '').replace(/\s+/g, ' ');
+      expect(said, 'the pill shows a raw key or a placeholder').not.toMatch(/networks\.|\{\{|undefined/);
+      expect(said.replace('team-notes', '').trim().length, 'the pill names the space and says nothing of why').toBeGreaterThan(0);
+      expect(failingBadge(f), 'a declined space was shown as the red failing badge').toBeNull();
+    });
+  }
+
+  it('a reason this client does not know gets a sentence of its own, never the word', () => {
+    const f = make(declined('unknown'));
+    const said = warnPills(f).map(p => (p.textContent ?? '').replace(/\s+/g, ' ').trim());
+    expect(said).toEqual([EN['networks.member.declined.unknown']!.replace('{{space}}', 'team-notes')]);
+  });
+
+  it('a space the member left has no pill: its own choice, and nothing to act on', () => {
+    expect(warnPills(make(member({ consecutiveFailures: 0, declinedSpaces: ['team-notes'] })))).toEqual([]);
+  });
+
+  it('the two reasons are said differently', () => {
+    const say = (reason: string) => (warnPills(make(declined(reason))).find(p => (p.textContent ?? '').includes('team-notes'))?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    const notCarried = say('not-carried');
+    const waiting = say('waiting');
+    expect(notCarried).toBeTruthy();
+    expect(waiting).toBeTruthy();
+    expect(notCarried, 'not carried and waiting read the same: the operator cannot tell who acts').not.toBe(waiting);
+  });
+});

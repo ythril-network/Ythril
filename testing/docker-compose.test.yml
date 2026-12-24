@@ -80,6 +80,11 @@ x-mongo-confinement: &mongo-confinement
   tmpfs:
     - /tmp:size=256m,uid=1000,gid=1000
   pids_limit: "${YTHRIL_TEST_MONGO_PIDS:-1024}"
+  # As production. Under a soft limit of 1024 mongod aborted in the second database test file; nine files under 64000 peaked at 2788 open files.
+  ulimits:
+    nofile:
+      soft: 64000
+      hard: 64000
 
 services:
   # ──────────────────────────────────────────

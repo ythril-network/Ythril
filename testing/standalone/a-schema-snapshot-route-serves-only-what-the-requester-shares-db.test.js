@@ -8,7 +8,8 @@
  * In the order the design gives the handler's steps:
  *
  * 1. `400 { code: 'bad_fingerprint' }` unless `fp` is 64 lowercase hex;
- * 2. reach: a peer that does not reach the space is refused `403` (`refusePeerReach`) - before the rung, before the row is looked at;
+ * 2. reach, before the rung and before the row is looked at: a peer naming a network that does not have the space is told so, `423 { code: 'space_declined' }`
+ *    (`refuseDeclinedSpace`, Q-1123); any other caller that does not reach it is refused `403` (`refusePeerReach`);
  * 3. the schema rung: `satisfies(effectiveRung(rights, space, 'schema'), 'read')`, else `403 { code: 'schema_rung' }`. A files-only token holds none, a
  *    token holding `knowledge: write` holds it by implication, a token with no matrix is refused;
  * 4. an unknown space: what `sendLostSpace` answers, as `/meta` answers it (404 with the sentence and no code; 410 `space_retired` for a retired id), after reach and
@@ -61,6 +62,9 @@ const peerHolding = (rungs) => Object.freeze({
   peerInstanceId: PEER,
 });
 
+/** A token of this instance's own, bound to no peer, that reads the schema of `S` and nothing of any other space. */
+const LOCAL_TOKEN_OF_S = Object.freeze({ rights: peerHolding({ schema: 'read' }).rights });
+
 let door, routers, syncRouter;
 
 const route = (token, query = {}) => callRoute(routers.meta, 'get', '/schema-snapshot', { query: { spaceId: S, networkId: door.NET, ...query }, authToken: token });
@@ -76,6 +80,7 @@ describe('GET /api/sync/schema-snapshot', { skip }, () => {
   beforeEach(async () => {
     await door.reset();
     await snapshotsOf(door.mongo, S).deleteMany({});
+    await snapshotsOf(door.mongo, OUTSIDE).deleteMany({});
   });
 
   it('is registered on syncMetaRouter, which the exempt syncRouter mounts', () => {
@@ -144,25 +149,24 @@ describe('GET /api/sync/schema-snapshot', { skip }, () => {
       }
     });
 
-    it('a caller that does not reach the space is answered alike whether the space exists or not: reach comes before the lookup, so the door does not say which spaces exist', async () => {
-      const { text, fp } = await snapshotNamed('exists-outside');
-      await snapshotsOf(door.mongo, OUTSIDE).insertOne(snapshotRow({ fp, text, origin: 'own', links: linksOf(fp) }));
-      const exists = await route(peerToken(PEER), { spaceId: OUTSIDE, fp });
-      const gone = await route(peerToken(PEER), { spaceId: 'a-space-this-instance-never-had', fp });
-      assert.equal(exists.code, 403, JSON.stringify(exists.body));
-      assert.equal(gone.code, exists.code, `a space that does not exist was answered ${gone.code} ${JSON.stringify(gone.body)}, one that exists ${exists.code}: the door tells a caller without reach which spaces exist`);
-      assert.deepEqual(gone.body, exists.body);
-      await snapshotsOf(door.mongo, OUTSIDE).deleteMany({});
-    });
-
-    it('403 for a peer that does not reach the space - before its rung and before the row is looked at', async () => {
-      const { text, fp } = await snapshotNamed('outside');
-      await snapshotsOf(door.mongo, OUTSIDE).insertOne(snapshotRow({ fp, text, origin: 'own', links: linksOf(fp) }));
-      const r = await route(peerToken(PEER), { spaceId: OUTSIDE, fp });
-      assert.equal(r.code, 403);
-      assert.notEqual(r.body.code, 'schema_rung', 'the rung was asked of a peer that does not even reach the space: reach is the first question');
-      await snapshotsOf(door.mongo, OUTSIDE).deleteMany({});
-    });
+    // Each caller that does not reach the space, with the one refusal it is given: a member that names its network is told that network does not have
+    // the space (Q-1123); a member that names none, and a token bound to no member, are forbidden.
+    const WITHOUT_REACH = [
+      ['a member naming its network', peerToken(PEER), {}, 423, 'space_declined'],
+      ['a member naming no network', peerToken(PEER), { networkId: undefined }, 403, undefined],
+      ['a token bound to no member', LOCAL_TOKEN_OF_S, {}, 403, undefined],
+    ];
+    for (const [who, token, query, status, code] of WITHOUT_REACH) {
+      it(`${who} is answered ${status} for a space it does not reach, alike whether the space exists or not, before its rung and before the row is looked at`, async () => {
+        const { text, fp } = await snapshotNamed('exists-outside');
+        await snapshotsOf(door.mongo, OUTSIDE).insertOne(snapshotRow({ fp, text, origin: 'own', links: linksOf(fp) }));
+        const exists = await route(token, { ...query, spaceId: OUTSIDE, fp });
+        const gone = await route(token, { ...query, spaceId: 'a-space-this-instance-never-had', fp });
+        assert.deepEqual([exists.code, exists.body.code], [status, code], JSON.stringify(exists.body));
+        assert.equal(gone.code, exists.code, `a space that does not exist was answered ${gone.code} ${JSON.stringify(gone.body)}, one that exists ${exists.code}: the door tells a caller without reach which spaces exist`);
+        assert.deepEqual(gone.body, exists.body);
+      });
+    }
   });
 
   describe('the schema rung', () => {

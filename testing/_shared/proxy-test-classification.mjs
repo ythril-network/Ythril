@@ -210,4 +210,8 @@ export const PROXY_TEST_CLASSIFICATION = Object.freeze([
     why: 'a b451 test: spells targetSpace on an edge nested in a bulk item only to see it refused by name; it calls no proxy helper' },
   { file: 'testing/standalone/an-inline-edge-key-is-answered-alike-on-every-single-record-door-db.test.js', verdict: 'unaffected',
     why: 'a b451 test: spells targetSpace on an edge written inline with a single record only to see it refused by name; it calls no proxy helper' },
+  { file: 'testing/standalone/a-config-holding-a-space-id-twice-boots-with-one-row.test.js', verdict: 'unaffected',
+    why: 'a Q-1122 test: writes a 5.x proxyFor row beside a space of the same id, to see the space win before the migration reads either' },
+  { file: 'testing/standalone/a-config-reload-over-a-repeated-space-id-lists-it-once-db.test.js', verdict: 'unaffected',
+    why: 'a Q-1122 test: hand-edits a 5.x proxyFor row onto an existing id, to see the reload keep the space; it calls no proxy helper' },
 ]);

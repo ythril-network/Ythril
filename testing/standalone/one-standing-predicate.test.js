@@ -29,16 +29,20 @@ import assert from 'node:assert/strict';
 import { RUNNER, requireSource, bodyOf, filesMatching } from './_space-act-sources.mjs';
 
 const WRITE_GATE = 'server/src/spaces/space-write-gate.ts';
+/** The marker's own module: written, cleared and listed there. */
+const MARKER_MODULE = 'server/src/spaces/space-op-marker.ts';
 
 /** Files that may name `pendingSpaceActs` besides the runner, and why. Each must still match (else this table is stale). */
 const ACT_LIST_EXEMPT = new Map([
   ['server/src/config/types.ts', 'the declaration of the field and of SpaceActEntry; it decides nothing'],
   ['server/src/spaces/rename.ts', 'applySpaceRenameToConfig rewrites an entry\'s localId inside the rename\'s one commit (X3); a rewrite, never a refusal, hold or admission'],
+  [MARKER_MODULE, 'asks another question than the predicate: is this the NEW id of a rename that is not over (Q-1122); the predicate answers for the id an act is registered on'],
 ]);
 
 /** Files that may name `pendingSpaceOp` besides the write gate and the runner, and why. Each must still match. */
 const MARKER_EXEMPT = new Map([
   ['server/src/config/types.ts', 'the declaration of the marker'],
+  [MARKER_MODULE, 'writes, clears and lists the marker; it refuses only a rename or delete of a space a held rename names (Q-1122), never a write'],
   ['server/src/spaces/lifecycle.ts', 'the delete body\'s own write-ahead and its crash resume (AM3: phase 1 reads ONLY this)'],
   ['server/src/spaces/rename.ts', 'the rename body\'s own write-ahead and its commit'],
   ['server/src/config/reload-space-diff.ts', 'a reload must not read the space a marker names as removed; it refuses nobody'],
@@ -52,7 +56,15 @@ describe('one standing predicate: spaceActStands answers, everything else asks',
   it('the predicate exists, in the runner, with the signature the design gives', () => {
     const src = requireSource(RUNNER);
     assert.match(src, /export\s+function\s+spaceActStands\s*\(\s*cfg\s*:\s*Config\s*,\s*localId\s*:\s*string/, 'the runner exports no spaceActStands(cfg, localId, …)');
-    assert.match(src, /\bpendingSpaceOp\b/, 'the predicate does not include the body\'s pendingSpaceOp write-ahead (AM3, §2.5a)');
+    // Through the marker's own module (Q-1122): a held rename can stand BEHIND the marker under way, and a read of the field alone misses it.
+    assert.match(bodyOf(RUNNER, 'spaceActStands'), /\bstandingSpaceOps\s*\(\s*cfg\s*\)/, 'the predicate does not include every standing pendingSpaceOp write-ahead (AM3, §2.5a)');
+    assert.match(bodyOf(MARKER_MODULE, 'standingSpaceOps'), /\bpendingSpaceOp\b[\s\S]*\bbehind\b/, 'standingSpaceOps does not answer the marker and what stands behind it');
+  });
+
+  it('standingSpaceOps( is asked by the runner, the marker\'s module and the exempt bodies only', () => {
+    const askers = filesMatching(/(?<![\w.$])standingSpaceOps\s*\(/).map(([f]) => f);
+    const stray = askers.filter(f => f !== RUNNER && !MARKER_EXEMPT.has(f));
+    assert.deepEqual(stray, [], `a module decides from the standing markers instead of asking the predicate: ${stray.join(', ')}`);
   });
 
   it('only the runner reads pendingSpaceActs, except the exemption table, and every exemption still matches', () => {

@@ -199,3 +199,110 @@ describe('NetworkSyncHistoryComponent: status words, counts and plurals (bundle-
     expect(t, `'${t}'`).toMatch(/↑\s*3\b/);
   });
 });
+
+/**
+ * Q-1123 (U3, U5, A3, A4): a history row lists each space a member declined, with its reason and the member, behind a toggle that says whether it
+ * is open (`aria-expanded`).
+ *
+ * The words are found by what they ARE, not by a key name the change has yet to choose: the reason sentences are the keys whose English text holds
+ * both a `{{member}}` and a `{{space}}` placeholder (A4: one each for not carried, waiting and left, plus a fallback for an older row with no
+ * reason). U5 words the waiting state "announced, waiting for <member>", never "pending".
+ *
+ * Red at d03b04db8: no key holds both placeholders in any language, the client's history row has no declined list, and a row with one shows
+ * nothing of it.
+ */
+describe('NetworkSyncHistoryComponent: the spaces a member declined, with the reason (Q-1123)', () => {
+  const dictOf = (lang: string) => JSON.parse(readFileSync(`public/assets/i18n/${lang}.json`, 'utf8')) as Record<string, string>;
+  const EN = dictOf('en');
+  /** The reason sentences: every key whose English text names a member and a space. */
+  const reasonKeys = () => Object.keys(EN).filter(k => EN[k]!.includes('{{member}}') && EN[k]!.includes('{{space}}'));
+  const fill = (text: string, space: string, member: string) => text.replace(/\{\{\s*space\s*\}\}/g, space).replace(/\{\{\s*member\s*\}\}/g, member);
+
+  it('A4: en, de and pl carry a sentence for not carried, waiting and left, and a fallback, each naming the member and the space', () => {
+    const keys = reasonKeys();
+    expect(keys.length, `the reason sentences in en.json (keys holding {{member}} and {{space}}): ${JSON.stringify(keys)}`).toBeGreaterThanOrEqual(4);
+    const words = keys.map(k => EN[k]!);
+    expect(words.some(w => /not carr/i.test(w)), `no English sentence says a member does not carry the space: ${JSON.stringify(words)}`).toBe(true);
+    expect(words.some(w => /waiting/i.test(w)), `no English sentence says the space is announced and waiting (U5): ${JSON.stringify(words)}`).toBe(true);
+    expect(words.some(w => /\bleft\b/i.test(w)), `no English sentence says the member left the space: ${JSON.stringify(words)}`).toBe(true);
+    expect(words.filter(w => /pending/i.test(w)), 'U5: the waiting state is not called pending (that word names votes and the syncing pill)').toEqual([]);
+    for (const lang of ['de', 'pl']) {
+      const dict = dictOf(lang);
+      for (const k of keys) {
+        expect(dict[k], `${k} is missing in ${lang}.json`).toBeTruthy();
+        expect(dict[k]!.includes('{{member}}') && dict[k]!.includes('{{space}}'), `${lang}.json ${k} drops a placeholder: ${dict[k]}`).toBe(true);
+        expect(dict[k], `${lang}.json ${k} is the English sentence`).not.toBe(EN[k]);
+      }
+    }
+  });
+
+  /** The component, opened, against the real English words; `members` is given when the component takes the network's members to label them. */
+  function open(history: unknown[]) {
+    const api = { getSyncHistory: vi.fn(() => of({ history })) };
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      imports: [NetworkSyncHistoryComponent, getTranslocoModule({ translation: { en: EN } })],
+      providers: [{ provide: NetworksApi, useValue: api }],
+    });
+    const fixture = TestBed.createComponent(NetworkSyncHistoryComponent);
+    fixture.componentRef.setInput('networkId', 'net');
+    fixture.detectChanges();
+    fixture.componentInstance.toggle();
+    fixture.detectChanges();
+    return fixture;
+  }
+  const flat = (el: Element) => (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const record = {
+    _id: 'r1', networkId: 'net', status: 'partial', completedAt: '2026-12-19T00:00:00Z', startedAt: '2026-12-19T00:00:00Z',
+    pulled: { facts: 1, files: 0 }, pushed: { facts: 0, files: 0 },
+    declined: [
+      { spaceId: 'team-notes', members: ['i-member-b'], reasons: { 'i-member-b': 'not-carried' } },
+      { spaceId: 'y-later', members: ['i-member-b'], reasons: { 'i-member-b': 'waiting' } },
+    ],
+  };
+
+  it('U3: behind a toggle with aria-expanded, the row lists each declined space with its reason and the member', () => {
+    const f = open([record]);
+    const root = f.nativeElement as HTMLElement;
+    const title = root.querySelector('.title-button');
+    const toggles = [...root.querySelectorAll<HTMLElement>('[aria-expanded]')].filter(b => b !== title);
+    expect(toggles.length, 'the row offers no toggle (with aria-expanded) for its declined spaces').toBeGreaterThan(0);
+    const toggle = toggles[0]!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    toggle.click();
+    f.detectChanges();
+    expect(toggle.getAttribute('aria-expanded'), 'the toggle does not say it opened').toBe('true');
+    const t = flat(root);
+    const keys = reasonKeys();
+    const said = (space: string, word: RegExp) => keys.filter(k => word.test(EN[k]!)).some(k => [fill(EN[k]!, space, 'i-member-b'), fill(EN[k]!, space, 'member-b')].some(s => t.includes(s)));
+    expect(said('team-notes', /not carr/i), `the row does not say team-notes is not carried by the member: '${t}'`).toBe(true);
+    expect(said('y-later', /waiting/i), `the row does not say y-later is announced and waiting for the member: '${t}'`).toBe(true);
+  });
+
+  it('an older row with no reasons says the fallback, never a raw key or "undefined"', () => {
+    const older = { ...record, declined: [{ spaceId: 'team-notes', members: ['i-member-b'] }] };
+    const f = open([older]);
+    const root = f.nativeElement as HTMLElement;
+    const toggle = [...root.querySelectorAll<HTMLElement>('[aria-expanded]')].find(b => b !== root.querySelector('.title-button'));
+    expect(toggle, 'the row offers no toggle for its declined spaces').toBeTruthy();
+    toggle!.click();
+    f.detectChanges();
+    const t = flat(root);
+    expect(t).toContain('team-notes');
+    expect(t).not.toMatch(/undefined|networks\.network\.|\{\{/);
+  });
+
+  it('names the member by its label, says a space it left as left, and never shows a reason of a later version as its word', () => {
+    const f = open([{ ...record, declined: [
+      { spaceId: 'y-new', members: ['i-member-b'], reasons: { 'i-member-b': 'a-word-of-a-later-version' } },
+      { spaceId: 'y-left', members: ['i-member-b'] },
+    ] }]);
+    f.componentRef.setInput('members', [{ instanceId: 'i-member-b', label: 'member-b' }]);
+    f.componentInstance.toggleDeclined('r1');
+    f.detectChanges();
+    const t = flat(f.nativeElement as HTMLElement);
+    expect(t).toContain(fill(EN['networks.declined.unknown']!, 'y-new', 'member-b'));
+    expect(t).toContain(fill(EN['networks.declined.left']!, 'y-left', 'member-b'));
+    expect(t, 'the word of a peer was shown as it came').not.toContain('a-word-of-a-later-version');
+  });
+});

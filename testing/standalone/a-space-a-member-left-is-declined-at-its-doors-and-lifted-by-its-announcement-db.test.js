@@ -8,8 +8,10 @@
  * - **The doors (R-D40b).** A subscriber's deletion takes the space out of the network on its own record and adds the NETWORK's space id to
  *   `dismissedSpaces`. The publisher still pushes it (it stores subscribers as `push`), so every sync data door - push, pages, manifest, tombstones -
  *   answers a peer request for a space the network no longer carries here, but the member dismissed, `423 { code: 'space_declined' }` - not the `403`
- *   of a space nobody reaches, which the publisher counts as a failed transfer every cycle. The refusal is for a PEER on a DISMISSED space only: the
- *   carried space is served as ever, a space that was never carried keeps its `403`, and an instance-admin token is the operator's own tooling.
+ *   of a space nobody reaches, which the publisher counts as a failed transfer every cycle. The refusal is for a PEER on a space this member does
+ *   not carry: the carried space is served as ever, and an instance-admin token is the operator's own tooling. A space that was never carried is
+ *   declined too when the request names its network, with the reason `not-carried` (Q-1123, T1); with no networkId it keeps its `403` (F3), and a
+ *   carried space the token does not reach keeps its `403` either way (Q-48).
  * - **The lift (R-X10a, AM2).** The publisher keeps `declinedSpaces` on the member's record and stops asking for those spaces. A member that announces
  *   the space again lifts it. `adoptAnnouncedSpaces` discards a subscriber's announced list (it adopts only from an upstream), so the lift is its own
  *   helper called where a member's self-record ARRIVES - the announce route and the gossip read. Each path is driven with an announcement that lists
@@ -26,7 +28,8 @@
  * ## Seen red
  *
  * On the base a dismissed, uncarried space is `403` on every door, nothing lifts a decline (the announce route keeps the field), and there is no
- * gauge. The controls (carried space, never-carried space, admin token, the keep rows, the declined-pair-alone gauge) pass on purpose. After the
+ * gauge. The controls (carried space, admin token, the keep rows, the declined-pair-alone gauge) pass on purpose; the never-carried control with a
+ * networkId (T1) is red at d03b04db8, where that space answers `403` on every door (Q-1123). After the
  * fix, by hand: answer `space_held` for a dismissed space -> the door rows red; clear every decline on any announcement -> the keep rows red;
  * count a decline in the gauge -> the declined-alone row red.
  *
@@ -67,11 +70,13 @@ function doors() {
   }
   return out;
 }
-async function ask(d, space, token) {
+/** Ask door `d` for `space` with `token`, naming the door's network unless `networkId` is given (`null`: the request names none, F3). */
+async function ask(d, space, token, { networkId = door.NET } = {}) {
+  const net = networkId === null ? {} : { networkId };
   const req = {
     params: { id: 'nothing' },
-    query: { spaceId: space, networkId: door.NET, full: 'true', sinceSeq: '0', limit: '10' },
-    body: { spaceId: space, networkId: door.NET, tombstones: [], facts: [build.fact(space, 'declined-f1', 7)] },
+    query: { spaceId: space, ...net, full: 'true', sinceSeq: '0', limit: '10' },
+    body: { spaceId: space, ...net, tombstones: [], facts: [build.fact(space, 'declined-f1', 7)] },
     authToken: token,
   };
   try { const { code, body } = await callRoute(d.router, d.method, d.path, req); return { code, body }; } catch (err) { return { code: -1, body: { error: String(err) } }; }
@@ -126,16 +131,43 @@ describe('a space a member left: declined at its doors, lifted by its announceme
       assert.equal(await door.coll(GONE, 'facts').findOne({ _id: 'declined-f1' }), null, 'a push into a space the member left was stored');
     });
 
-    it('control: the carried space is not declined on any door, and a space that was never carried keeps its 403', async () => {
+    it('control: the carried space is not declined on any door', async () => {
       const peer = peerToken(PEER);
-      const declinedCarried = []; const neverNot403 = [];
-      for (const d of doors()) {
-        if (isDeclined(await ask(d, FREE, peer))) declinedCarried.push(d.label);
-        const r = await ask(d, NEVER, peer);
-        if (isDeclined(r) || r.code !== 403) neverNot403.push(`${d.label} -> ${r.code}`);
-      }
+      const declinedCarried = [];
+      for (const d of doors()) if (isDeclined(await ask(d, FREE, peer))) declinedCarried.push(d.label);
       assert.deepEqual(declinedCarried, [], 'a carried space was declined');
-      assert.deepEqual(neverNot403, [], 'a space that was never carried and never dismissed stopped answering 403: the decline is for a DISMISSED space only');
+    });
+
+    // T1 (Q-1123): this control said "a space that was never carried keeps its 403" with a networkId; the never-carried space is now declined with
+    // its reason when the request names its network, and keeps its 403 when it names none (F3) - and a carried space the token does not reach keeps
+    // its 403 either way (Q-48).
+    it('control (T1): a space that was never carried, asked with a networkId, is declined with the reason not-carried', async () => {
+      const peer = peerToken(PEER);
+      const wrong = [];
+      for (const d of doors()) {
+        const r = await ask(d, NEVER, peer);
+        if (!isDeclined(r) || r.body?.reason !== 'not-carried') wrong.push(`${d.label} -> ${r.code} ${JSON.stringify(r.body).slice(0, 80)}`);
+      }
+      assert.deepEqual(wrong, [], 'a space this member never carried, asked for on a network that does not carry it, was not answered 423 space_declined '
+        + 'with the reason not-carried: the sender counts the 403 as a failed transfer of the whole member, every cycle:\n  ' + wrong.join('\n  '));
+    });
+
+    it('control (T1, F3): asked with no networkId, the never-carried space keeps its 403 on every door', async () => {
+      const peer = peerToken(PEER);
+      const not403 = [];
+      for (const d of doors()) { const r = await ask(d, NEVER, peer, { networkId: null }); if (isDeclined(r) || r.code !== 403) not403.push(`${d.label} -> ${r.code}`); }
+      assert.deepEqual(not403, [], 'a request that names no network was answered a decline: a refusal on another network would be read as a skip');
+    });
+
+    it('control (T1, Q-48): a carried space the token does not reach keeps its 403 on every door, with or without a networkId', async () => {
+      // A peer token whose reach is one other space: the network carries FREE, the token does not reach it.
+      const narrow = Object.freeze({ rights: { perSpace: {}, spaceAdmin: { floor: false, spaces: [HELD] } }, peerInstanceId: PEER });
+      const not403 = [];
+      for (const d of doors()) for (const networkId of [door.NET, null]) {
+        const r = await ask(d, FREE, narrow, { networkId });
+        if (isDeclined(r) || r.code !== 403) not403.push(`${d.label} (networkId ${networkId}) -> ${r.code} ${JSON.stringify(r.body).slice(0, 60)}`);
+      }
+      assert.deepEqual(not403, [], 'a carried space the token does not reach stopped answering 403: a refused sync would read as a skip (Q-48)');
     });
 
     it('control: an instance-admin token (the operator\'s own tooling) is not answered space_declined', async () => {

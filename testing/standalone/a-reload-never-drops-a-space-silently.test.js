@@ -44,6 +44,12 @@ describe('what a reload does to the space list', () => {
     }
   });
 
+  it('a rename held for good takes no space away: its space is kept when the file lacks it (Q-1122)', () => {
+    const held = { type: 'rename', spaceId: 'old', newId: 'new', startedAt: 'x', newIdTaken: true };
+    const d = reloadSpaceDiff([sp('general'), sp('old')], { spaces: [sp('general')], pendingSpaceOp: held });
+    assert.deepEqual([d.kept.map(s => s.id), d.removed], [['old'], []], 'a held rename moves nothing any more, so it is no reason for its space to go');
+  });
+
   it('a space the reload\'s proxy migration retired is not kept against it (Q-531)', () => {
     // The 6.0 migration runs inside the reload and takes a 5.x proxy out of `spaces`, reserving its id. Putting it back as "missing
     // from the file" made the proxy a plain writable space again. Seen in the sync suite (Full run 39571993393).
