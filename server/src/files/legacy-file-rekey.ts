@@ -9,7 +9,7 @@
 import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { readStoredById, READ_CHUNK } from '../db/read-by-id.js';
-import { boundOperationMs, boundTimeLeft, detachedWrite } from '../db/write-bound.js';
+import { boundTimeLeft, detachedWrite, withinHousekeepingBound } from '../db/write-bound.js';
 import { inHeldTransaction } from '../brain/held-transaction.js';
 import { withLandingStamp, arrivalRow } from '../sync/record-position-stream.js';
 import { rekeyedRow } from '../sync/local-only-fields.js';
@@ -76,10 +76,10 @@ export async function rekeyLegacy(spaceId: string, key: string, ids: readonly st
     await removeWhatTheOldIdsHold(spaceId, [...ids], wins ? ids.filter(id => id !== best) : [...ids], wins ? { from: best, to: key } : undefined);
     if (wins) await embedArrivedFiles(spaceId, [key]);
   };
-  // The row has left its old id, so what is not carried now is carried by nobody: each step is bounded on its own, and no deadline runs across them. A
-  // housekeeping scope (the sync cycle) is that already, with its own figure; an arriving page has a deadline, a user's move or delete has no bound at all.
-  const boundedOneByOne = boundOperationMs() !== undefined && boundTimeLeft() === undefined;
-  await (boundedOneByOne ? finish() : detachedWrite(finish));
+  // The row has left its old id, so what is not carried now is carried by nobody: each step is bounded on its own, and no deadline runs across them. An
+  // arriving page has a deadline, which is left behind: a sender waits, so a step has the time of one write. Any other caller (a user's move or delete,
+  // the sync cycle) has none, and a slow step cut off would never be finished: it has the longer time of a background step.
+  await (boundTimeLeft() === undefined ? withinHousekeepingBound(finish) : detachedWrite(finish));
 }
 
 /** Whether a held file tombstone at `key` shadows a metadata arrival of this row's version: the question every arrival at the key is asked (`decideArrivals`). A path that cannot be looked at is thrown, and the row stays. */
