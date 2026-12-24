@@ -317,8 +317,8 @@ export class EntitiesTabComponent extends RecordTabBase {
   readonly createErrors = propertyErrorsOf(this.createRefusal);
   readonly editRefusal = refusalViewOf(this.transloco, this.recordList.editFailure, 'refusal.failed.save');
   readonly editErrors = propertyErrorsOf(this.editRefusal);
-  /** The keys the entity being edited STORED, and the type it had: what a type change must keep, and what Cancel on the retype confirmation goes back to. */
-  private editStored: ReadonlySet<string> = new Set();
+  /** The properties the entity being edited STORED, and the type it had: what a type change must keep, and what Cancel on the retype confirmation goes back to. */
+  private editStored: ReadonlyMap<string, string | number | boolean> = new Map();
   private editOriginalType = '';
   entityForm = { name: '', type: '', tags: [] as string[], description: '', properties: {} as Record<string, string | number | boolean> };
   editEntity = { name: '', type: '', tags: [] as string[], description: '', properties: {} as Record<string, string | number | boolean> };
@@ -420,7 +420,7 @@ export class EntitiesTabComponent extends RecordTabBase {
   startEditEntity(ent: Entity): void {
     this.recordList.editingId.set(ent._id);
     this.recordList.clearEditFailure();
-    this.editStored = new Set(Object.keys(ent.properties ?? {}));
+    this.editStored = new Map(Object.entries(ent.properties ?? {}));
     this.editOriginalType = ent.type ?? '';
     this.editEntity = {
       name: ent.name,
@@ -435,7 +435,8 @@ export class EntitiesTabComponent extends RecordTabBase {
   saveEditEntity(id: string): void {
     this.recordList.editSaving.set(true);
     this.recordList.clearEditFailure();
-    const entProps = this.store.stripEmptyOptionalProps(this.editEntity.properties, this.store.entitySchema(this.editEntity.type));
+    const schema = this.store.entitySchema(this.editEntity.type);
+    const entProps = this.store.stripEmptyOptionalProps(this.editEntity.properties, schema);
     const body: Parameters<BrainApi['updateEntity']>[2] = {
       name: this.editEntity.name.trim(),
       type: this.editEntity.type.trim(),
@@ -444,7 +445,7 @@ export class EntitiesTabComponent extends RecordTabBase {
       ...(Object.keys(entProps).length ? { properties: entProps } : {}),
     };
     saveWithRetype(this.retype, b => this.brainApi.updateEntity(this.spaceId(), id, b), body, body.type !== this.editOriginalType,
-      { stored: this.editStored, kept: this.editEntity.properties }).subscribe({
+      { stored: this.editStored.keys(), kept: this.store.withoutEmptied(this.editEntity.properties, this.editStored, schema) }).subscribe({
       next: (answer) => {
         const updated = this.takeWarnings(answer);
         this.recordList.editSaving.set(false);

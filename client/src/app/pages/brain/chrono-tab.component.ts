@@ -311,8 +311,8 @@ export class ChronoTabComponent extends RecordTabBase {
   readonly createErrors = propertyErrorsOf(this.createRefusal);
   readonly editRefusal = refusalViewOf(this.transloco, this.recordList.editFailure, 'refusal.failed.save');
   readonly editErrors = propertyErrorsOf(this.editRefusal);
-  /** The keys the entry being edited STORED, and the kind it had: what a kind change must keep, and what Cancel on the retype confirmation goes back to. */
-  private editStored: ReadonlySet<string> = new Set();
+  /** The properties the entry being edited STORED, and the kind it had: what a kind change must keep, and what Cancel on the retype confirmation goes back to. */
+  private editStored: ReadonlyMap<string, string | number | boolean> = new Map();
   private editOriginalKind = '';
   chronoForm = { title: '', kind: 'event' as string, startsAt: '', endsAt: '', description: '', tags: [] as string[], linkEntities: '', linkFacts: [] as string[], properties: {} as Record<string, string | number | boolean> };
   editChrono = { title: '', kind: '' as string, status: '' as string, startsAt: '', endsAt: '', description: '', tags: [] as string[], linkEntities: '', linkFacts: [] as string[], properties: {} as Record<string, string | number | boolean> };
@@ -476,7 +476,7 @@ export class ChronoTabComponent extends RecordTabBase {
   startEditChrono(entry: ChronoEntry): void {
     this.recordList.editingId.set(entry._id);
     this.recordList.clearEditFailure();
-    this.editStored = new Set(Object.keys(entry.properties ?? {}));
+    this.editStored = new Map(Object.entries(entry.properties ?? {}));
     this.editOriginalKind = entry.type;
     this.editChrono = {
       title: entry.title,
@@ -497,6 +497,7 @@ export class ChronoTabComponent extends RecordTabBase {
   saveEditChrono(id: string): void {
     this.recordList.editSaving.set(true);
     this.recordList.clearEditFailure();
+    const schema = this.store.chronoSchema(this.editChrono.kind);
     const body: Parameters<BrainApi['updateChrono']>[2] = {
       title: this.editChrono.title.trim(),
       type: this.editChrono.kind as ChronoType,
@@ -507,10 +508,10 @@ export class ChronoTabComponent extends RecordTabBase {
       tags: this.editChrono.tags,
       linkEntities: this.editChrono.linkEntities.split(',').map(s => s.trim()).filter(Boolean),
       linkFacts: this.editChrono.linkFacts,
-      properties: this.store.stripEmptyOptionalProps(this.editChrono.properties, this.store.chronoSchema(this.editChrono.kind)),
+      properties: this.store.stripEmptyOptionalProps(this.editChrono.properties, schema),
     };
     saveWithRetype(this.retype, b => this.brainApi.updateChrono(this.spaceId(), id, b), body, body.type !== this.editOriginalKind,
-      { stored: this.editStored, kept: this.editChrono.properties }).subscribe({
+      { stored: this.editStored.keys(), kept: this.store.withoutEmptied(this.editChrono.properties, this.editStored, schema) }).subscribe({
       next: (answer) => {
         const updated = this.takeWarnings(answer);
         this.recordList.editSaving.set(false);
