@@ -148,6 +148,14 @@
     # a peak of 530 with 120 client connections open (mongod takes a thread per connection, mongot a few hundred), so 1024 is about
     # twice the peak of a busy instance. NO `cpus` default: Docker refuses one above the host's cores (see the `ythril` service).
     pids_limit: ${YTHRIL_MONGO_PIDS_LIMIT:-1024}
+    # The limit on open files, at what MongoDB asks for at its start. mongod holds a file per collection and per index, and aborts when it
+    # can open no more: under a soft limit of 1024 (the default of some Docker installs, 1048576 on others) it stopped with "Too many open
+    # files" after a few spaces. Stated here, so it never depends on the host's default. A rootless Docker cannot go above its user's own limit
+    # and refuses to start the container: raise that limit, or set YTHRIL_MONGO_NOFILE_LIMIT to what the host allows.
+    ulimits:
+      nofile:
+        soft: ${YTHRIL_MONGO_NOFILE_LIMIT:-64000}
+        hard: ${YTHRIL_MONGO_NOFILE_LIMIT:-64000}
     # "none": mongod's slow-operation lines carry command bodies, and json-file would keep them in host files outside
     # Ythril's retention. Why the database stopped is read from mongot.log on ythril-mongo-logs instead.
     logging:

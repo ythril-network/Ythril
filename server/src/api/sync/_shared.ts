@@ -16,7 +16,8 @@ import { decodePositionCursor, parsePositionText, type PositionStart } from '../
 import type { FileMetaDoc, AuthorRef } from '../../config/types.js';
 import { LOCAL_ONLY_FIELDS } from '../../sync/local-only-fields.js';
 import { spaceHold } from '../../sync/space-exchange-set.js';
-import { SPACE_DECLINED_ANSWER } from '../../sync/held-answer.js';
+import { SPACE_DECLINED_ANSWER, SPACE_NOT_CARRIED_ANSWERS } from '../../sync/held-answer.js';
+import { isConfiguredSpace } from '../../spaces/space-lookup.js';
 import { admitPeerOnResponse, answerSpaceHeld } from '../../sync/peer-space-admission.js';
 import { isSpaceNotWritable } from '../../spaces/space-write-gate.js';
 import { holdsRung, rungRefusal } from '../../auth/reachable-spaces.js';
@@ -318,22 +319,47 @@ export function refuseSyncRung(
 }
 
 /**
- * Did the PEER `peerId` dismiss network space `spaceId` (it is a network space id this instance left, pub/sub): asked in the
- * network the request names, or in every network that lists the peer. A space never carried and never dismissed is not declined.
+ * What this instance answers the PEER `peerId` for a network space it does not exchange, or null when the space is not declined:
+ *
+ * - it LEFT the space (`dismissedSpaces`): asked in the network the request names, or in every network that lists the peer; no reason;
+ * - the network does not carry the space here, or lists it with no configured space behind it: `not-carried`;
+ * - the space was announced and waits for this instance's operator (`pendingSpaces`): `waiting`.
+ *
+ * The two with a reason are asked only of the network the request NAMES. Asked over every network of the peer, one network without the space
+ * would decline what another carries, and a token that reaches nothing would read as a decline instead of a failure (Q-48).
  */
-function declinedByThisMember(spaceId: string, networkId: string | undefined, peerId: string): boolean {
-  return getConfig().networks.some(n => (!networkId || n.id === networkId)
-    && n.members.some(m => m.instanceId === peerId)
-    && !n.spaces.includes(spaceId)
-    && (n.dismissedSpaces ?? []).includes(spaceId));
+function declineAnswer(spaceId: string, networkId: string | undefined, peerId: string): { error: string; code: string; reason?: string } | null {
+  const cfg = getConfig();
+  const shared = cfg.networks.filter(n => (!networkId || n.id === networkId) && n.members.some(m => m.instanceId === peerId));
+  if (shared.some(n => !n.spaces.includes(spaceId) && (n.dismissedSpaces ?? []).includes(spaceId))) return SPACE_DECLINED_ANSWER;
+  const named = networkId ? shared[0] : undefined;
+  if (!named) return null;
+  if (named.spaces.includes(spaceId)) return isConfiguredSpace(spaceId) ? null : SPACE_NOT_CARRIED_ANSWERS['not-carried'];
+  const waiting = (named.pendingSpaces ?? []).some(p => p.networkId === spaceId || p.localId === spaceId);
+  return SPACE_NOT_CARRIED_ANSWERS[waiting ? 'waiting' : 'not-carried'];
+}
+
+/**
+ * Is `spaceId` one this instance declines to the calling peer? Answers `423 space_declined` itself, with the reason where there is one, and returns
+ * true. Every door a peer names a space at asks this BEFORE reach: a decline is an answer about the network's own list, which the peer
+ * shares, while a bare `403` reads as a failed transfer every cycle. A token bound to no peer is never declined.
+ */
+export function refuseDeclinedSpace(
+  res: import('express').Response, spaceId: string, networkId: string | undefined, authToken: unknown,
+): boolean {
+  const peerId = peerBoundTo(authToken as Record<string, unknown> | undefined);
+  const answer = peerId ? declineAnswer(spaceId, networkId, peerId) : null;
+  if (!answer) return false;
+  res.status(DECLINED_STATUS).json(answer);
+  return true;
 }
 
 /**
  * The question every sync DATA door asks before it serves or stores a space for a caller, answering the refusal itself
  * (returns true) or admitting the request (false):
  *
- * - a peer asking for a network space this instance LEFT (pub/sub) is answered `423 space_declined`, which a new sender records
- *   and stops asking for (a `403` would read as a failed transfer every cycle);
+ * - a peer asking for a network space this instance LEFT, does not carry or has not accepted yet is answered `423 space_declined`
+ *   ({@link refuseDeclinedSpace}), which a sender records and stops asking for;
  * - a caller that may not reach the space is answered `403` (`refusePeerReach`);
  * - a PEER token is answered `423 space_held` while the space is held with that peer (`spaceHold`, the one answer); an admin or
  *   local token is the operator's own tooling, not the exchange, and is never held;
@@ -345,7 +371,7 @@ export function refusePeerSpace(
 ): boolean {
   const token = authToken as Record<string, unknown>;
   const peerId = peerBoundTo(token);
-  if (peerId && declinedByThisMember(spaceId, networkId, peerId)) { res.status(423).json(SPACE_DECLINED_ANSWER); return true; }
+  if (refuseDeclinedSpace(res, spaceId, networkId, token)) return true;
   if (refusePeerReach(res, spaceId, networkId, token)) return true;
   if (!peerId) return false;
   if (!admit) {
@@ -355,13 +381,13 @@ export function refusePeerSpace(
   return admitPeerOnResponse(res, spaceId, peerId, networkId, door, false);
 }
 
-/** The statuses the file door's peer guard and the sync rung answer: authenticated and not permitted (403); a space this member declined (423). */
+/** The statuses the peer guards and the sync rung answer: authenticated and not permitted (403); a space this member declines (423). */
 const NOT_PERMITTED_STATUS = 403;
 const DECLINED_STATUS = 423;
 
 /**
  * The file door's peer guards (`GET` and `POST /api/files/:spaceId`, file sync's target), the same the sync doors ask: a peer asking for a
- * space it dismissed is `423 space_declined`, a space no network shared with that peer carries is `403` (`spaceAllowed`), and an upload
+ * space this instance declines is `423 space_declined`, a space no network shared with that peer carries is `403` (`spaceAllowed`), and an upload
  * from a peer this instance only pushes to is `403` (`isDirectionalWriteBlocked`). Answers itself and returns true when it refused.
  *
  * ## What it prevents
@@ -371,15 +397,16 @@ const DECLINED_STATUS = 423;
  * shared networks still listed, downloaded and wrote the space it left. A token bound to no peer is the operator's own and is not asked;
  * the hold is asked by the door's rights guard (`refuseHeldPeer`), not here.
  *
- * File sync names no network on this door, so reach is asked over every network that lists the peer, as the sync doors do without one.
+ * `networkId` is the one file sync names in the request's query, asked only of the decline (a peer in two networks is not declined in one for
+ * what the other lacks). Reach is still asked over every network that lists the peer, as the sync doors do without one.
  */
 export function refusePeerFileDoor(
-  res: import('express').Response, spaceId: string, authToken: unknown, act: 'read' | 'write',
+  res: import('express').Response, spaceId: string, authToken: unknown, act: 'read' | 'write', networkId?: unknown,
 ): boolean {
   const token = authToken as Record<string, unknown> | undefined;
   const peerId = peerBoundTo(token);
   if (!peerId) return false;
-  if (declinedByThisMember(spaceId, undefined, peerId)) { res.status(DECLINED_STATUS).json(SPACE_DECLINED_ANSWER); return true; }
+  if (refuseDeclinedSpace(res, spaceId, typeof networkId === 'string' && networkId ? networkId : undefined, token)) return true;
   if (refusePeerReach(res, spaceId, undefined, token)) return true;
   if (act === 'write' && isDirectionalWriteBlocked(spaceId, token)) {
     res.status(NOT_PERMITTED_STATUS).json({ error: 'Directional network: write not permitted from this peer' });

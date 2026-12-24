@@ -177,10 +177,10 @@ leaving the request hanging; this brain keeps its place and sends the page again
 stopped until the peer's database recovers. The peer's own Server Log names the stalled write
 (`record position held …`).
 
-Each member row in the expanded card also shows its **last successful sync** (or *Never synced*) and, when a peer's recent sync attempts have been failing, a red **Failing (N)** badge counting the consecutive cycles in which the peer did not answer — so you can spot a stuck peer without opening the full history. A **Local store failing (N)** badge counts the consecutive cycles in which this brain's own database failed while it stored what the peer sent; the network's status chip turns *degraded* at 3. It is about this brain, not the peer: look at this brain's database and Server Log, not at the peer.
+Each member row in the expanded card also shows its **last successful sync** (or *Never synced*) and, when a peer's recent sync attempts have been failing, a red **Failing (N)** badge counting the consecutive cycles in which the peer did not answer, or answered with an error — so you can spot a stuck peer without opening the full history. A **Local store failing (N)** badge counts the consecutive cycles in which this brain's own database failed while it stored what the peer sent; the network's status chip turns *degraded* at 3. It is about this brain, not the peer: look at this brain's database and Server Log, not at the peer.
 
 **A *Version too old* badge is a different thing from *Failing (N)*, and telling them apart saves an
-afternoon.** *Failing* means the peer was called and did not answer. *Version too old* means it was never
+afternoon.** *Failing* means the peer was called and did not answer, or answered with an error. *Version too old* means it was never
 called: nothing was attempted, so there is no failure to count and no timestamp to show — which is also
 what a brand-new member looks like. See *The version a peer has to be running* below.
 
@@ -189,6 +189,24 @@ against its own schema. In a space whose validation is **warn** or **strict**, t
 name and count, never a value — how many it stored that carried something the copy they replaced did not (an undeclared
 property, a wrong value). This history panel does not list it; it is `schemaViolations` on the sync-history API and the
 `network_sync_history` tool, and a count in the server log. To see them, run **Validate → Stored data** on the Schema tab.
+
+### Spaces a member does not have
+
+A network can carry a space that one of its members does not have. Only that space is left out: the member's other
+spaces sync, and the member is not shown as *Failing*. The cycle shows **partial**, and you can read which space and why
+in two places: the *spaces declined* button on the cycle's row in the sync history, and an amber mark on the member's
+row. **Sync now** itself only says that the sync started; open the sync history to see what it came to. On the Brain page
+the space's network sign turns amber and says *Not reaching every member*.
+
+| What it says | What happened | What to do |
+|---|---|---|
+| *not carried by* the member | That brain does not have the space in this network | Its operator adds the space, or you leave it as it is |
+| *announced, waiting for* the member | That brain was told about the space and nobody accepted it there yet | Its operator accepts or dismisses it under **Announced, waiting for you** on the network card |
+| the member *left the space* | A subscriber chose not to have it | Nothing; the cycle still shows **success** |
+
+This brain asks again once a day, and at once when the other brain announces the space. When the member has it, the space
+is sent from the start. A space shown as **held** is a different thing: it is being wiped or deleted on one side, and it
+goes on by itself.
 
 ### Re-reading everything from peers
 

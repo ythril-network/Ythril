@@ -47,6 +47,15 @@ export function forgetEveryMark(net: NetworkConfig, localSpaceId: string): void 
 }
 
 /**
+ * Forget every mark ONE member holds for `localSpaceId`: that member began to carry the space (it had declined it), so it is sent and read from the
+ * start, while the other members' marks stay. The frozen 5.6 marks go too, or the next carry would bring the forgotten position back. Mutates
+ * `net` in place; the caller saves.
+ */
+export function forgetMemberMarks(net: NetworkConfig, memberId: string, localSpaceId: string): void {
+  eachMemberMarkOf(net, localSpaceId, (marks, _mark, who) => { if (who === memberId) delete marks[localSpaceId]; });
+}
+
+/**
  * Forget only what this instance RECEIVED for `localSpaceId` (`RECEIVE_MARKS`): a restore went back to an older snapshot, so the peers
  * send again what arrived after it, while what this instance sent and what its peers acknowledged (`KEPT_ON_RESTORE`) stays true.
  * Mutates `net` in place; the caller saves.

@@ -400,7 +400,13 @@ export const FROZEN = {
   //
   // 490 -> 479 (Q-125, bundle-33): the file measured 491 over 490 (`TokenRecord.lastUsedIp`). The views migration types
   // (`UnclaimedViewRecord`, `ViewsMigrationReport`) moved WHOLE to `view-record.ts`, beside `ViewRecord`. The ceiling follows the file down.
-  'server/src/config/types.ts': 479,
+  //
+  // 479 -> 473 (Q-1122, bundle-460): the held rename's two fields took the file to 481. `PendingSpaceOp` moved WHOLE to `types-space-acts.ts`,
+  // beside the act entry it is the write-ahead of. The ceiling follows the file down.
+  //
+  // 473 -> 469 (bundle-460): `AuthorRef` moved to `types-knowledge.ts`, so `types-conflicts.ts` takes it from a leaf and not from this file, which
+  // imports it back. The ceiling follows the file down.
+  'server/src/config/types.ts': 469,
   'client/src/app/pages/settings/data.component.ts': 644,
   // RAISED 646 -> 647 by ONE line: the Q-6 narrowing swapped `resolveMemberSpaces` for `memberSpacesForRequest`,
   // and this file no longer needed the old import, so it gained an import line and lost none. Not growth in any

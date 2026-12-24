@@ -133,8 +133,9 @@ export interface Space {
   /** Aggregate sync/governance status across this space's networks (F8), for the
    *  chip indicator. 'vote' = an open round affects it; 'degraded' = a peer has
    *  failed repeatedly (investigate); 'syncing' = a cycle is running; 'idle' =
-   *  member, nothing active. There is no true "fully synced" state (eventual sync). */
-  networkStatus?: 'vote' | 'degraded' | 'syncing' | 'idle';
+   *  member, nothing active; 'incomplete' = a member does not carry this space, so
+   *  it never reaches it. There is no true "fully synced" state (eventual sync). */
+  networkStatus?: 'vote' | 'degraded' | 'syncing' | 'incomplete' | 'idle';
 }
 
 export type ValidationMode = 'off' | 'warn' | 'strict';
@@ -891,6 +892,10 @@ export interface NetworkMember {
   consecutiveFailures?: number;
   /** Consecutive sync cycles in which THIS instance's own database failed while landing what the peer sent (0/absent = none). Stored with the member, beside consecutiveFailures. */
   consecutiveLocalFaults?: number;
+  /** The spaces this member declined, by the network's ids: it left them, or (see `declineReasons`) does not carry them. Absent when none. */
+  declinedSpaces?: string[];
+  /** Per declined space, why: `not-carried`, `waiting` (not accepted there yet) or `unknown`, and since when. No entry means the member left it. */
+  declineReasons?: Record<string, { reason: string; since: string; askedAt?: string }>;
   /** The version this peer last reported over gossip; absent if it never has. */
   version?: string;
   /** Why this peer is refused on version grounds, or absent when it is fine. The SENTENCE, not a
@@ -1090,6 +1095,9 @@ export interface SyncCounts {
   [family: string]: number | undefined;
 }
 
+/** A space members declined in a cycle; `reasons` says why per instance id, and a member without one left the space. */
+export interface SyncDeclinedSpace { spaceId: string; members: string[]; reasons?: Record<string, string> }
+
 export interface SyncHistoryRecord {
   _id: string;
   networkId: string;
@@ -1100,6 +1108,8 @@ export interface SyncHistoryRecord {
   pulled: SyncCounts;
   pushed: SyncCounts;
   errors?: string[];
+  /** The spaces members declined. Absent when none. */
+  declined?: SyncDeclinedSpace[];
 }
 
 /** One optional component's liveness, from GET /api/about/health. */

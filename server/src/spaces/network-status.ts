@@ -1,10 +1,11 @@
 import type { NetworkConfig } from '../config/types.js';
 import { roundSpaceLocalId } from '../sync/space-map.js';
 import { roundIsOpen } from '../networks/round-state.js';
+import { storedDecline } from '../sync/stored-decline.js';
 
 export interface SpaceNetworkInfo {
   networks: { id: string; label: string; type: NetworkConfig['type'] }[];
-  networkStatus: 'vote' | 'degraded' | 'syncing' | 'idle';
+  networkStatus: 'vote' | 'degraded' | 'syncing' | 'incomplete' | 'idle';
 }
 
 /** Consecutive failed sync cycles (or turns this instance could not complete) before a peer reads as "degraded" rather than a
@@ -18,8 +19,9 @@ export const DEGRADE_THRESHOLD = 3;
  *
  * Membership lives on the network side (`network.spaces`), so this reverse-looks-up
  * across all networks the space belongs to. Status priority is
- *   degraded > syncing > vote > idle
- * A persistent failure ("investigate") is not masked by the doomed retry in flight
+ *   degraded > syncing > vote > incomplete > idle
+ * `incomplete` is this space's own: a member declined it with a reason (it does not carry the space, or has not accepted it yet), so the space never
+ * reaches that member (Q-1123). It lasts until the member's operator acts, so it masks none of the states above it. A persistent failure ("investigate") is not masked by the doomed retry in flight
  * (degraded above syncing), and the vote nudge sits below both transient/ops states.
  * There is no true "fully synced" signal (sync is eventual), so an idle-and-healthy
  * member is simply `idle` (the chip shows a muted, uncoloured icon).
@@ -66,7 +68,9 @@ export function spaceNetworkInfo(
     n.members.some(m => (m.consecutiveFailures ?? 0) >= DEGRADE_THRESHOLD || (m.consecutiveLocalFaults ?? 0) >= DEGRADE_THRESHOLD));
   const syncing = nets.some(n => isSyncing(n.id));
 
-  const networkStatus = degraded ? 'degraded' : syncing ? 'syncing' : awaitingMyVote ? 'vote' : 'idle';
+  const incomplete = nets.some(n => n.members.some(m => storedDecline(n, m, spaceId)?.reason));
+
+  const networkStatus = degraded ? 'degraded' : syncing ? 'syncing' : awaitingMyVote ? 'vote' : incomplete ? 'incomplete' : 'idle';
   return {
     networks: nets.map(n => ({ id: n.id, label: n.label, type: n.type })),
     networkStatus,

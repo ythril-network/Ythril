@@ -1,14 +1,14 @@
 import type { TokenRights } from './rights-shape.js';
 import type { ConfigLimits } from './config-limits.js';
 import type { ModelSlot, ModelSlotsConfig } from './model-slots.js';
-import type { AssistModelExtras } from './assist-backend.js';
+import type { AssistModelExtras } from './types-assist.js';
 import type { MachineMadeSource } from '../files/machine-made-sources.js';
-import type { SpaceActEntry, SpaceActSet } from './types-space-acts.js';
+import type { PendingSpaceOp, SpaceActEntry, SpaceActSet } from './types-space-acts.js';
 import type { DupeScannerConfig, ContradictionScannerConfig, DupeActionRule } from './types-scanners.js';
 import type { EmbeddingConfig } from './types-embedding.js';
 import type { FaceRecognitionConfig } from './types-face-recognition.js';
 import type { ViewRecord, UnclaimedViewRecord, ViewsMigrationReport } from './view-record.js';
-export type { SpaceActEntry, SpaceActKind, SpaceActState, SpaceActRound, SpaceActPostSteps, SpaceActSet, SpaceActSetMember } from './types-space-acts.js';
+export type { PendingSpaceOp, SpaceActEntry, SpaceActKind, SpaceActState, SpaceActRound, SpaceActPostSteps, SpaceActSet, SpaceActSetMember } from './types-space-acts.js';
 export interface TokenRecord {
   id: string;
   name: string;
@@ -111,8 +111,8 @@ export interface TokenRecord {
 // Moved to `types-knowledge.ts` — a LEAF that imports nothing, so it cannot become half of a cycle. See that
 // file for why that matters. Imported as well as re-exported, because `export ... from` does not bring a name
 // into local scope and `TtlBucket` below is built from `KnowledgeType`.
-import type { MergeFn, NumericMergeFn, BooleanMergeFn, PropertySchema, TypeSchema, ValidationMode, KnowledgeType, RecordType, TombstoneType, RefKind, SpaceMeta, StampSkewable, SchemaStamped, ForkMarked } from './types-knowledge.js';
-export type { MergeFn, NumericMergeFn, BooleanMergeFn, PropertySchema, TypeSchema, ValidationMode, KnowledgeType, SpaceMeta };
+import type { AuthorRef, MergeFn, NumericMergeFn, BooleanMergeFn, PropertySchema, TypeSchema, ValidationMode, KnowledgeType, RecordType, TombstoneType, RefKind, SpaceMeta, StampSkewable, SchemaStamped, ForkMarked } from './types-knowledge.js';
+export type { AuthorRef, MergeFn, NumericMergeFn, BooleanMergeFn, PropertySchema, TypeSchema, ValidationMode, KnowledgeType, SpaceMeta };
 // A VALUE, so it needs its own import and re-export: everything else above is a type. Re-exported from here
 // rather than importing the leaf directly, because `config/types.js` is the one path this codebase's modules
 // already reach for, and a second path to the same tuple is how a second copy of it starts.
@@ -694,7 +694,7 @@ export interface DecisionModelConfig {
 }
 
 /** F11-b — external assist-model configuration. OpenAI-compatible endpoint reached via `ssrfSafeFetch`. */
-/** `budget` and `fallback` (`F-33`) are declared beside their only reader, `config/assist-backend.ts`. */
+/** `budget` and `fallback` (`F-33`) are declared in `config/types-assist.ts`; their only reader is `config/assist-backend.ts`. */
 export interface DocAssistModelConfig extends AssistModelExtras {
   /** External OpenAI-compatible base URL (e.g. `https://api.example.com`). SSRF-validated on save. */
   baseUrl?: string;
@@ -1133,18 +1133,6 @@ export interface Config extends ConfigLimits {
 /** A personal view as `config.json` holds it, the unclaimed migrated views and the migration's report (all in `view-record.ts`, Q-125). */
 export type { ViewRecord, UnclaimedViewRecord, ViewsMigrationReport };
 
-/** Records an in-flight space rename/delete so it survives a crash. See the
- *  `pendingSpaceOp` field on {@link Config}. */
-export interface PendingSpaceOp {
-  type: 'rename' | 'delete';
-  /** The space being operated on (its current, pre-commit id). */
-  spaceId: string;
-  /** Target id for a rename. Absent for a delete. */
-  newId?: string;
-  /** ISO timestamp the operation began, for diagnostics. */
-  startedAt: string;
-}
-
 /** A dynamically-registered OAuth client for the MCP OAuth flow.
  *  Mirrors the subset of RFC 7591 client metadata Ythril persists; additional
  *  fields returned by the client registration are retained via the index signature. */
@@ -1185,11 +1173,6 @@ export interface SecretsFile {
 }
 
 // ── MongoDB document shapes ────────────────────────────────────────────────
-
-export interface AuthorRef {
-  instanceId: string;
-  instanceLabel: string;
-}
 
 export interface FactDoc extends StampSkewable, SchemaStamped, ForkMarked {
   /**

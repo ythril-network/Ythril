@@ -490,7 +490,8 @@ runs as uid 1000, with all capabilities dropped, no new privileges, a read-only 
 `ythril-mongo-configdb`, `ythril-mongo-logs` and `ythril-mongot-data` volumes (`/data/db`, `/data/configdb`,
 `/var/log/mongodb`, `/data/mongot`) and an in-memory `/tmp`. Without a mount at `/data/mongot` the search process stops
 with `unable to create directory at /data/mongot/trash` and the runner stops the database; an override that replaces
-the database's `volumes` keeps all five paths writable.
+the database's `volumes` keeps all five paths writable. Its limit on open files is 64000 (`YTHRIL_MONGO_NOFILE_LIMIT`): MongoDB
+holds a file per collection and per index and stops when it can open no more.
 
 Every one of these sidecars exists to parse **untrusted user-supplied input** — uploaded images, audio,
 PDFs — which makes them the highest-risk processes in the deployment. They are therefore confined the
@@ -577,6 +578,7 @@ YTHRIL_MEM_LIMIT=8g        # default 4g  — the app itself, and its embedding p
 YTHRIL_PIDS_LIMIT=2048     # default 1024 — the app's ceiling on processes and threads
 YTHRIL_MONGO_MEM_LIMIT=8g  # default 4g  — MongoDB and vector search; the database cache is sized from it
 YTHRIL_MONGO_PIDS_LIMIT=1024  # default 1024 — the database's ceiling on processes and threads (120 client connections peaked at 530)
+YTHRIL_MONGO_NOFILE_LIMIT=64000  # default 64000 — the files the database may hold open; lower it only where a rootless Docker refuses 64000
 YTHRIL_MONGOT_HEAP_PERCENT=25  # default 25 — the vector search heap, as a share of YTHRIL_MONGO_MEM_LIMIT (sensible range 1-90)
 OLLAMA_MEM_LIMIT=16g       # default 8g  / OLLAMA_PIDS_LIMIT 2048       / OLLAMA_CPUS 2.0
 WHISPER_MEM_LIMIT=8g       # default 4g  / WHISPER_PIDS_LIMIT 1024      / WHISPER_CPUS 2.0

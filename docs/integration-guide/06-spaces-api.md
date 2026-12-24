@@ -162,32 +162,7 @@ settle and, if it is still running, answers `503` `{ "error", "code": "space_sti
 
 ---
 
-### Group spaces under one id: a personal view
-
-A **personal view** is a named list of spaces that one token reads through as a single id, `@<name>`. It is not a space:
-it has no records, files or index, it reads and never writes, and it belongs to the token that made it. Any token may
-make one over spaces it reads, a read-only token included — **no space-creation right is needed, because creating a view
-creates no space.**
-
-```http
-POST /api/views
-```
-
-```json
-{ "name": "all-research", "members": ["bio-research", "physics-research"] }
-```
-
-`members` is a list of space ids, or `["*"]` for every space the caller reads. The same capability is `view_create` over
-MCP. A recall, a query, a file listing or any other read door takes `@all-research` where it takes a space, and reads each
-member the caller can read at that moment; the answer names them in `viewMembers`. **Every write and configuration door
-answers a view id as a missing space** — `404 Space '@all-research' not found`, with `'@all-research' is a view; write to
-one of its member spaces` added for the owner only — so a write names the member space it means. The whole reference —
-the doors, copying a view to another token, the caps, the refusal codes and the audit rows — is
-[Personal views](06d-personal-views.md).
-
-**`POST /api/spaces` and `save_space` refuse a body that carries the pre-6.0 grouping field**, by name, pointing at
-`POST /api/views` / `view_create`; a pre-6.0 grouping an instance already held was converted by the upgrade
-([Upgrading](02b-upgrading.md)).
+To read several spaces under one id, make a [personal view](06d-personal-views.md#make-one-over-several-spaces): it creates no space.
 
 ---
 
@@ -228,6 +203,7 @@ The rename atomically:
 | `400`  | Invalid `newId` format, or trying to rename a built-in space (e.g. `general`) |
 | `404`  | Source space does not exist |
 | `409`  | `newId` already exists |
+| `409`  | The space, or `newId`, is one of the two a held rename names: an earlier rename was interrupted after part of the data had moved, and before it could finish its new id was given to another space or its old space left the config. `DELETE /api/spaces/:id` and both wipe doors refuse both spaces the same way, and the wipe doors refuse `newId` while any rename to it is not over. The sentence names the two; an admin sorts out which data belongs to which space and then removes that rename's entry from `pendingSpaceOp` in `config.json` (an entry under its `behind` is another held rename and takes its place). Taking either space out of the config does not end it. Until then neither space syncs with a peer, and whoever may read `newId` can see what had moved into it. Every other space can be renamed, deleted and wiped meanwhile |
 | `409`  | `code: "space_name_in_use"` — another space already syncs under `newId` in one of this instance's networks; nothing is moved. Pick another name |
 | `409`  | `code: "space_being_restored"` or `"space_being_migrated"` — a restore or migration of the instance stands, so the rename is refused at once and nothing is registered; send it again once the act completes ([acts](06c-space-deletion-and-wipe-api.md#every-kind-of-act)). A standing deletion or wipe of the space is refused `409` as well, without a code |
 | `500`  | Rename refused part-way: what moved is moved back and the space stands whole under its old name, and the rename is over (repeat it). If a move back is refused too, the answer names what stays under `newId`, the space stays closed to writes, and repeating the same rename finishes it. The sentence names which step stopped, in our words, with no server path in it |

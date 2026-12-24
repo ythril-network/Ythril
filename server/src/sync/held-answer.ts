@@ -5,7 +5,8 @@
  * ## Why it exists
  *
  * A peer that holds a space answers `423` with `code: 'space_held'` (a wipe or deletion is being applied on one side),
- * and a subscriber that left a space answers `423` with `code: 'space_declined'`. A sender that read every non-2xx as a
+ * and a member that does not carry a space of the network answers `423` with `code: 'space_declined'`: it left the space, or, with a
+ * `reason` ({@link DECLINE_REASONS}), never carried it or has not accepted it yet (Q-1123). A sender that read every non-2xx as a
  * failed transfer turned a held space into a failed cycle for the WHOLE member - every space, `lastSyncAt` not written,
  * and `PEER UNREACHABLE` after `STALE_FAILURE_THRESHOLD` such cycles - for a space that was merely held. So every place a
  * transfer reads a peer's non-2xx for a space asks {@link transferRefusal}, and only `'failed'` is a failure.
@@ -20,29 +21,49 @@
  */
 import { POSITIONS_BUILDING, EDGE_IDENTITY_BUILDING } from '../util/errors.js';
 import { shutdownSignal } from '../lifecycle.js';
+import type { DeclineReason } from '../config/types-networks.js';
+
+/**
+ * Why a member declines a space it did not leave, as it says it on the wire: this network does not carry the space there (or lists it with no
+ * space behind it), or it was announced and the member's operator has not accepted it yet. A closed list: no peer's own word is ever stored,
+ * shown or logged as a reason ({@link refusalOf}).
+ */
+export const DECLINE_REASONS = ['not-carried', 'waiting'] as const satisfies readonly DeclineReason[];
+
+/** A `declined` refusal that says why. A member that LEFT the space gives no reason and is the bare word `'declined'`. */
+export interface ReasonedDecline { readonly verdict: 'declined'; readonly reason: DeclineReason }
 
 /**
  * What a refused transfer means to its sender. `held` and `declined` end the space's exchange with this member for the cycle
- * and move no failure counter. `family-held` (Q-624: `edge_identity_building`) holds ONE family of the space: the turn and every other family go on, the
+ * and move no failure counter; a decline with a reason is handed on whole, so the turn that records it cannot lose the reason. `family-held` (Q-624: `edge_identity_building`) holds ONE family of the space: the turn and every other family go on, the
  * family's transfer stops at its held position (`stopTransfer(..., 'held')`), and no failure is counted. Named for the refusal, not as a "Verdict": the arrival planner's verdicts (`upsert-plan.ts`)
  * are what a receiver did with a record, and the push-pull parity gate derives its rows from every `*Verdict` type.
  */
-export type TransferRefusal = 'held' | 'family-held' | 'declined' | 'failed';
+export type TransferRefusal = 'held' | 'family-held' | 'declined' | 'failed' | ReasonedDecline;
 
 /**
  * One space's exchange with one member, as the transfer modules see it: the unit in flight takes `signal`, the loops ask
- * `mayContinue()` between units, and a refusal the peer answered is handed to `refusedBy`.
+ * `mayContinue()` between units, a refusal the peer answered is handed to `refusedBy`, and `served` says that a door of the space answered 2xx.
  */
 export interface ExchangeTurn {
   readonly signal: AbortSignal;
   mayContinue(): boolean;
   refusedBy(verdict: TransferRefusal): void;
+  served?(): void;
 }
 
 /** The `423` body a peer gets for a space held while a deletion or wipe is applied on one side (design v5 section 3.3). */
 export const SPACE_HELD_ANSWER = { error: 'This space is held for this member while a wipe is applied on one side', code: 'space_held' } as const;
-/** The `423` body a peer gets for a network space this member left (pub/sub, design v5 section 2.9, X10). */
+/** The `423` body a peer gets for a network space this member left (design v5 section 2.9, X10). */
 export const SPACE_DECLINED_ANSWER = { error: 'This member left the space', code: 'space_declined' } as const;
+/**
+ * The `423` bodies for a space of the network this member does not carry, one per reason (Q-1123). The code is the one a sender has always
+ * read as "do not ask, and it is no failure", so an older sender stops failing the member without knowing the reason.
+ */
+export const SPACE_NOT_CARRIED_ANSWERS: Readonly<Record<(typeof DECLINE_REASONS)[number], { error: string; code: 'space_declined'; reason: string }>> = {
+  'not-carried': { error: 'This member does not carry the space', code: 'space_declined', reason: 'not-carried' },
+  'waiting': { error: 'This member has not accepted the space yet', code: 'space_declined', reason: 'waiting' },
+};
 
 /**
  * The codes a peer answers a refused space with (`423`, or `503` for a space that is only temporarily not ready), and what each means to the
@@ -72,23 +93,33 @@ export function transferRefusal(resp: Pick<Response, 'status' | 'clone'>): Promi
  * What a peer's refusal says in its own words: the `code` and the `error` sentence of its JSON body, each `undefined` when the body is not JSON, is cut
  * at 4096 characters into something that is not, or names none. The ONE reader of a refusal's body: it reads a CLONE (the caller still holds the response
  * to cancel or read), and it never throws. {@link transferRefusal} maps its code to a verdict, and a door that reads a refusal's code for its own
- * answers (the schema snapshot fetch) asks it too, so no second reader decides what a body that cannot be read means.
+ * answers (the schema snapshot fetch) asks it too, so no second reader decides what a body that cannot be read means. A decline's `reason` is one of
+ * ours or `unknown`, never the peer's own word ({@link declineReasonOf}).
  */
-export async function refusalOf(resp: Pick<Response, 'clone'>): Promise<{ code?: string; error?: string }> {
+export async function refusalOf(resp: Pick<Response, 'clone'>): Promise<{ code?: string; error?: string; reason?: DeclineReason }> {
   try {
     const text = await resp.clone().text();
-    const body = JSON.parse(text.slice(0, 4096)) as { code?: unknown; error?: unknown };
+    const body = JSON.parse(text.slice(0, 4096)) as { code?: unknown; error?: unknown; reason?: unknown };
+    const reason = body?.code === SPACE_DECLINED_ANSWER.code ? declineReasonOf(body.reason) : undefined;
     return {
       ...(typeof body?.code === 'string' ? { code: body.code } : {}),
       ...(typeof body?.error === 'string' ? { error: body.error } : {}),
+      ...(reason ? { reason } : {}),
     };
   } catch {
     return {};
   }
 }
 
+/** The reason a decline carries, against the closed list. None, or `left`, is a member that left the space: no reason to keep. */
+function declineReasonOf(said: unknown): DeclineReason | undefined {
+  if (said === undefined || said === null || said === 'left') return undefined;
+  return DECLINE_REASONS.find(r => r === said) ?? 'unknown';
+}
+
 async function readVerdict(resp: Pick<Response, 'clone'>): Promise<TransferRefusal> {
-  const { code } = await refusalOf(resp);
+  const { code, reason } = await refusalOf(resp);
+  if (reason) return { verdict: 'declined', reason };
   return code === undefined ? 'failed' : VERDICT_OF_CODE[code] ?? 'failed';
 }
 

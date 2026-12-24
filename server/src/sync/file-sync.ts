@@ -224,6 +224,7 @@ export async function syncFiles(
     const manifestReadAt = Date.now();
     const peerAnswer = await boundedJson<{ manifest: { path: string; sha256: string; size: number; modifiedAt: string }[]; unreadable?: unknown; unreadableTruncated?: unknown; spaceId?: string }>(resp, 'sync peer');
     const { manifest, spaceId: peerSpaceId } = peerAnswer;
+    if (Array.isArray(manifest)) turn?.served?.();   // the status alone proves nothing: a gateway answers 200 with a page of its own
     const fileSpaceId = peerFileSpaceId(peerSpaceId, remoteSpaceId); // Q-68: the plain file routes know only the peer's local id
     // What the peer could not look at (its manifest leaves such a path out, which is not "absent there"): typed, bounded and resolved to our keys
     // like an entry (`peerUnreadableOf`); only ever matched against our own keys. An older peer sends none: nothing is named.
@@ -590,9 +591,10 @@ async function pullFileTombstones(
       { ...init, signal: turnSignal(init.signal, turn) },
     );
     if (!tsResp.ok) {
-      turn?.refusedBy(await transferRefusal(tsResp));
+      const verdict = await transferRefusal(tsResp);
+      turn?.refusedBy(verdict);
       await tsResp.body?.cancel().catch(() => {});
-      log.warn(`File tombstones from ${peer}: ${tsResp.status}`);
+      if (verdict === 'failed') log.warn(`File tombstones from ${peer}: ${tsResp.status}`);
       return;
     }
     const data = await boundedJson<{ tombstones?: unknown; nextCursor?: unknown }>(tsResp, 'sync peer');

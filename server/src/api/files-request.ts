@@ -78,11 +78,12 @@ export function requireWritePath(req: Request, res: Response): WritePath | null 
 /**
  * The file door's peer guard as a middleware (Q-244): a peer token reaches only a space a network shared with that peer carries, and for
  * `write` only where the network lets it push here (`refusePeerFileDoor`, the sync doors' own checks). A token bound to no peer passes.
- * Placed after the auth guard, so `req.authToken` is set; a space this peer cannot reach is answered `403` before the handler looks it up.
+ * Placed after the auth guard, so `req.authToken` is set; a space this peer cannot reach is answered `403` before the handler looks it up, and one
+ * this instance does not carry in the network the request names (`?networkId=`, sent by file sync) `423 space_declined`.
  */
 export function peerFileDoor(act: 'read' | 'write') {
   return (req: Request, res: Response, next: NextFunction): void => {
-    if (refusePeerFileDoor(res, String(req.params['spaceId'] ?? ''), req.authToken, act)) return;
+    if (refusePeerFileDoor(res, String(req.params['spaceId'] ?? ''), req.authToken, act, req.query['networkId'])) return;
     next();
   };
 }

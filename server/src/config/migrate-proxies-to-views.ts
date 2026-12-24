@@ -24,6 +24,7 @@ import { isInstanceAdmin } from '../auth/instance-admin.js';
 import { takeSpaceOutOfNetwork } from '../networks/take-space-out-of-network.js';
 import { freeViewName, liveOwnerKeys, viewIdOf } from './view-shape.js';
 import { moveSpaceInToken } from './move-space-in-token.js';
+import { isLegacyProxyRow } from './space-rows-by-id.js';
 
 /** What a run did, for the boot log and the durable report. */
 export interface ProxyMigrationResult {
@@ -39,10 +40,8 @@ export interface ProxyMigrationResult {
   networksLeft: { networkId: string; spaceIds: string[] }[];
 }
 
-const isProxyEntry = (s: { proxyFor?: string[] }): boolean => Array.isArray(s.proxyFor) && s.proxyFor.length > 0;
-
 /** Whether a parsed config still holds a pre-6.0 proxy: what the boot asks before it takes the pre-6.0 copy of the file. */
-export const holdsLegacyProxies = (cfg: Pick<Config, 'spaces'>): boolean => (cfg.spaces ?? []).some(isProxyEntry);
+export const holdsLegacyProxies = (cfg: Pick<Config, 'spaces'>): boolean => (cfg.spaces ?? []).some(isLegacyProxyRow);
 
 /** The owner keys of the live instance-admin tokens, each once (two tokens of one connector are one owner). */
 function adminOwners(tokens: readonly TokenRecord[], now: number): string[] {
@@ -64,7 +63,7 @@ function convertProxies(cfg: Config, now: number): ProxyMigrationResult {
   cfg.networks ??= [];
   const result: ProxyMigrationResult = { config: cfg, changed: false, migrated: [], copies: 0, unclaimed: [], networksLeft: [] };
   const createdAt = new Date(now).toISOString();
-  const proxies = cfg.spaces.filter(isProxyEntry);
+  const proxies = cfg.spaces.filter(isLegacyProxyRow);
 
   if (proxies.length > 0) {
     cfg.views ??= [];

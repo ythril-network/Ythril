@@ -31,6 +31,7 @@ import { contradictionsRouter } from './api/contradictions.js';
 import { syncRouter } from './api/sync/index.js';
 import { editorScopeFor } from './auth/editor-scope.js';
 import { decidedBy, wipeSpaceAsRequested } from './spaces/wipe-vote.js';
+import { HELD_RENAME_STATUS, SpaceHeldByRenameError } from './spaces/space-op-marker.js';
 import { queuedActBody, spaceActFailureAnswer } from './spaces/space-act-failure.js';
 import { networksRouter } from './api/networks/index.js';
 import { notifyRouter } from './api/notify.js';
@@ -60,6 +61,7 @@ import { spaceActivityRouter } from './api/space-activity.js';
 import { maintenanceMiddleware } from './maintenance.js';
 import { globalRateLimit, ipFloodBackstop } from './rate-limit/middleware.js';
 import { isFirstRun, reloadConfig, getConfig, loadSecrets, saveConfig, startConfigWatcher, runConfigReload } from './config/loader.js';
+import { saveDroppedSpaceRows } from './config/duplicate-space-rows.js';
 import { reloadSpaceDiff } from './config/reload-space-diff.js';
 import { restoreViewsMissingAfterReload, snapshotViews } from './config/views.js';
 import { logInternalAudit } from './audit/audit.js';
@@ -423,6 +425,7 @@ export function createApp() {
         ...repeated, ...(outcome.refills ? { refills: true } : {}),
       });
     } catch (err) {
+      if (err instanceof SpaceHeldByRenameError) { res.status(HELD_RENAME_STATUS).json({ error: err.message }); return; }
       sendCaughtFailure(res, where, err, { error: 'The wipe did not complete; see the log.' });
     }
   });
@@ -483,6 +486,9 @@ export function createApp() {
       if (diff.kept.length || cfg.removeSpaces || viewsKept > 0 || diff.removed.length) {
         delete cfg.removeSpaces;
         saveConfig(cfg);
+      } else {
+        // Alone it is no reason to end the reload: the list in memory is right, and a file that cannot be written is said and tried again.
+        saveDroppedSpaceRows(cfg, saveConfig);
       }
       // Owed from here, so a reload that throws before its init step (the built-in space, a pending-op resume) still owes them.
       added = diff.added;

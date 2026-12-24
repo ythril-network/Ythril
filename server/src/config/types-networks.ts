@@ -33,13 +33,21 @@ export type VoteValue = 'yes' | 'veto';
 /** `space_rebase` (Q-748): a shared space's change of RDF base, counted like a deletion and applied at its deadline. */
 export type VoteRoundType = 'join' | 'remove' | 'space_deletion' | 'space_wipe' | 'meta_change' | 'space_addition' | 'space_rebase';
 
+/**
+ * Why a member declines a space it did not leave: it does not carry it, it has not accepted it yet, or a word this version does not know. The
+ * first two are what the wire says (`DECLINE_REASONS`, `sync/held-answer.ts`).
+ */
+export type DeclineReason = 'not-carried' | 'waiting' | 'unknown';
+/** One stored reason: `since` when the decline (with this reason) was first met, `askedAt` when the member last repeated it. ISO8601. */
+export interface StoredDeclineReason { reason: DeclineReason; since: string; askedAt?: string }
+
 export interface NetworkMember {
   instanceId: string;
   label: string;
   url: string;
   tokenHash: string;         // bcrypt of the token this instance uses to auth inbound from peer
   direction: SyncDirection;
-  lastSyncAt?: string;       // ISO8601 — set only on successful sync
+  lastSyncAt?: string;       // ISO8601 — the last turn that ran to its end, whatever its outcome (a turn that threw does not set it)
   /**
    * The same instant, written beside `lastSyncAt` by `stampLastSync` (`sync/member-status.ts`) and by nothing else of 6.0. A 5.6 build writes
    * `lastSyncAt` and has never heard of this, so `lastSyncAt != lastSyncAtBy6` says "a 5.6 build synced with this member since 6.0 last did",
@@ -103,11 +111,16 @@ export interface NetworkMember {
    */
   consecutiveLocalFaults?: number;
   /**
-   * LOCAL to a publisher: the network space ids this subscriber answered `423 space_declined` for — it left the space (design v5 §2.9,
-   * X10). The publisher stops requesting a declined space from it until the subscriber announces the space again. Never announced,
-   * never served.
+   * LOCAL to the sender: the network space ids this member answered `423 space_declined` for. It left the space (pub/sub, design v5 §2.9, X10),
+   * or does not carry it ({@link NetworkMember.declineReasons} says which). A declined space is not asked for until the member announces it
+   * again or, with a reason, a day has passed; one with no reason is asked for once after each start (`sync/stored-decline.ts`). Never announced, never served to a peer.
    */
   declinedSpaces?: string[];
+  /**
+   * network space id -> why the member declined it, for the declines that gave a reason (Q-1123); a declined space with no entry here is one the
+   * member left. Beside the list and not inside it, so an older version started after a rollback still reads `declinedSpaces`.
+   */
+  declineReasons?: Record<string, StoredDeclineReason>;
   parentInstanceId?: string; // braintree only
   /** Set during a temporary reparent; stores the original parent so it can be restored. */
   originalParentInstanceId?: string;
@@ -456,7 +469,7 @@ export interface NetworkConfig {
    * Spaces an upstream announced that were NOT adopted, each with why (S-9): the joining token could not have joined
    * it, the joiner is unknown, or a local space already has that id. The operator accepts or maps one explicitly.
    */
-  pendingSpaces?: { networkId: string; localId: string; why: string; from: string; at: string; meta?: import('./types.js').SpaceMeta }[];
+  pendingSpaces?: { networkId: string; localId: string; why: string; from: string; at: string; meta?: SpaceMeta }[];
   /**
    * Network space ids the operator dismissed from `pendingSpaces`. An announcement or a passed round never proposes
    * one again — dismissing is an answer, not a snooze — and accepting one later is still possible by its id.

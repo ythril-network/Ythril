@@ -19,6 +19,9 @@
  *  - **catching-up**: a transfer stopped at the cycle's page cap (decision 33): the member answered, its mark moved, the rest follows. Not success:
  *    a cycle with one is `partial`.
  *  - **records-refused**: the peer answered and discarded some records by its own rules (Q-59).
+ *  - **not-carried**: the peer declined a space because it does not carry it, or has not accepted it yet (Q-1123). It answered and every other space
+ *    moved, so it is no failure; but a space never reaches it, so it is no success either: a cycle with one is `partial`. A space the peer LEFT
+ *    (declined with no reason) is over, and leaves the turn a success.
  *  - **peer-too-old**: the peer answered in the 5.x shape (`PeerPagesBySeq`, `sync/wire-answer.ts`) or is below the version floor (`PeerBelowFloor`):
  *    its turn ended before any data moved, no mark was written, no failure is counted, and the member shows "Version too old".
  *  - **local-fault**: THIS instance failed (a page it could not land, its store failing at the turn, no token stored for the peer). Not the peer's
@@ -44,6 +47,7 @@ import { PeerBelowFloor } from './peer-floor.js';
 import { stopKindIfShutdownBegan } from './arrival-stop.js';
 import { COUNT_KEYS, addCounts, zeroCounts, type SyncCounts } from './replicated-families.js';
 import type { MemberExchange } from './space-exchange.js';
+import { mergeNotExchanged, notExchangedWith, type SpacesNotExchanged } from './spaces-not-exchanged.js';
 
 /** How a cycle is counted: `ythril_sync_cycles_total{status}` and the history row's `status`, the same word. */
 export type CycleStatus = typeof SYNC_CYCLE_STATUSES[number];
@@ -51,6 +55,16 @@ export type CycleStatus = typeof SYNC_CYCLE_STATUSES[number];
 /** Every way a member's turn can end, in the plan's order. A word added here is added to the verdict table and to the metric's series. */
 export const MEMBER_OUTCOMES = SYNC_MEMBER_OUTCOMES;
 export type MemberOutcome = typeof MEMBER_OUTCOMES[number];
+
+/**
+ * The outcomes in which the peer ANSWERED and the turn ran to its end, whatever it then left out. The one list behind the verdict's "did anyone
+ * answer", the failure counter's reset, the reparent notice and the conversion run's first sync: a word added to one of them alone would, for
+ * example, count a member as synced and never reset its counter.
+ */
+const ANSWERED_OUTCOMES: readonly string[] = ['success', 'catching-up', 'records-refused', 'not-carried'] satisfies MemberOutcome[];
+
+/** Did the peer answer, by its outcome? */
+export function memberAnswered(outcome: string): boolean { return ANSWERED_OUTCOMES.includes(outcome); }
 
 /** One member's turn, as every waited answer carries it (`members[]`). `reason` is our sentence for the outcome, never a driver's or a peer's text. */
 export interface MemberResult {
@@ -66,6 +80,7 @@ export const REASONS = {
   'success': 'every transfer with the peer completed',
   'catching-up': 'the peer answered; a transfer reached the cycle\'s page bound and continues next cycle',
   'records-refused': 'the peer answered and refused some records by its own rules',
+  'not-carried': 'the peer answered; it does not carry every space of the network, or has not accepted one yet',
   'peer-too-old': 'the peer runs a version this one cannot sync with',
   'local-fault': 'this instance\'s database failed while exchanging with the peer',
   'interrupted': 'stopped for shutdown',
@@ -88,18 +103,17 @@ export interface SyncVerdict {
  *
  *  1. any `interrupted` -> interrupted, 503 `shutting_down` (a shutdown is not a sync result);
  *  2. every member `success`, or none -> success, 200;
- *  3. nothing in {success, catching-up, records-refused} and every member `peer-too-old` -> refused, 200;
- *  4. nothing in {success, catching-up, records-refused} and every member that is not `peer-too-old` is `local-fault` -> failed, 503 `sync_store_failed`;
- *  5. nothing in {success, catching-up, records-refused} -> failed, 502 `sync_failed`;
- *  6. otherwise -> partial, 200 (catching-up alone is partial: decision 33).
+ *  3. no member answered ({@link memberAnswered}) and every member `peer-too-old` -> refused, 200;
+ *  4. no member answered and every member that is not `peer-too-old` is `local-fault` -> failed, 503 `sync_store_failed`;
+ *  5. no member answered -> failed, 502 `sync_failed`;
+ *  6. otherwise -> partial, 200 (catching-up alone is partial: decision 33; so is not-carried alone: Q-1123).
  *
  * Pure: it reads the members and changes nothing. `ok` is true for `success` and for nothing else.
  */
 export function syncVerdict(members: readonly Pick<MemberResult, 'outcome'>[]): SyncVerdict {
-  const has = (...words: MemberOutcome[]): boolean => members.some(m => words.includes(m.outcome));
-  if (has('interrupted')) return { outcome: 'interrupted', ok: false, status: 503, code: 'shutting_down' };
+  if (members.some(m => m.outcome === 'interrupted')) return { outcome: 'interrupted', ok: false, status: 503, code: 'shutting_down' };
   if (members.every(m => m.outcome === 'success')) return { outcome: 'success', ok: true, status: 200 };
-  if (!has('success', 'catching-up', 'records-refused')) {
+  if (!members.some(m => memberAnswered(m.outcome))) {
     if (members.every(m => m.outcome === 'peer-too-old')) return { outcome: 'refused', ok: false, status: 200 };
     return members.every(m => m.outcome === 'local-fault' || m.outcome === 'peer-too-old')
       ? { outcome: 'failed', ok: false, status: 503, code: 'sync_store_failed' }
@@ -126,7 +140,7 @@ const isExchange = (x: unknown): x is MemberExchange =>
 
 /**
  * A member's outcome from what its turn returned or threw, by one precedence: interrupted > failed > local-fault > peer-too-old > records-refused >
- * catching-up > success (v6 S13). A thrown `PeerPagesBySeq` / `PeerBelowFloor` is `peer-too-old`; a throw while shutdown is under way is `interrupted`;
+ * not-carried > catching-up > success (v6 S13). A thrown `PeerPagesBySeq` / `PeerBelowFloor` is `peer-too-old`; a throw while shutdown is under way is `interrupted`;
  * this instance's store failing (`isStoreSide`) is `local-fault`; any other throw is `failed`.
  */
 export function classifyMemberTurn(ended: MemberExchange | unknown): MemberOutcome {
@@ -135,6 +149,7 @@ export function classifyMemberTurn(ended: MemberExchange | unknown): MemberOutco
     if (ended.incomplete.length > 0) return 'failed';
     if ((ended.localFaults ?? []).length > 0) return 'local-fault';
     if (ended.refused.length > 0) return 'records-refused';
+    if ((ended.declined ?? []).some(d => d.reason)) return 'not-carried';
     if (ended.capped.length > 0) return 'catching-up';
     return 'success';
   }
@@ -175,7 +190,7 @@ function moveCounters(net: NetworkConfig, member: NetworkMember, outcome: Member
   const failuresBefore = row.consecutiveFailures ?? 0;
   if (outcome === 'failed') row.consecutiveFailures = failuresBefore + 1;
   // The counter measures the peer (D1 v2): a turn in which it answered resets it, whatever this instance then failed to do.
-  else if (outcome === 'success' || outcome === 'catching-up' || outcome === 'records-refused' || (outcome === 'local-fault' && peerAnswered)) row.consecutiveFailures = 0;
+  else if (memberAnswered(outcome) || (outcome === 'local-fault' && peerAnswered)) row.consecutiveFailures = 0;
   // The local streak resets only on a turn with no local fault (v6 S7): a page that fails to land every cycle stays visible.
   if (outcome === 'local-fault') row.consecutiveLocalFaults = (row.consecutiveLocalFaults ?? 0) + 1;
   else if (outcome !== 'interrupted') row.consecutiveLocalFaults = 0;
@@ -213,7 +228,10 @@ export class CycleOutcome {
   readonly pushed: SyncCounts = zeroCounts();
   synced = 0;
   errors = 0;
+  /** A transfer with some member stopped at the cycle's page cap, whatever word that member's outcome then got. */
+  catchingUp = false;
   private storeDown = false;
+  private readonly leftOut: SpacesNotExchanged[] = [];
 
   /**
    * Classify one member's turn (what it returned, or what it threw), move its counters, fold it into the cycle and return its result. The one
@@ -227,12 +245,14 @@ export class CycleOutcome {
     let reason: string = REASONS[outcome];
     if (exchange) {
       addCounts(this.pulled, exchange.pulled); addCounts(this.pushed, exchange.pushed);
+      this.leftOut.push(notExchangedWith(member.instanceId, exchange));
+      this.catchingUp ||= exchange.capped.length > 0;
       if (exchange.storeDown) { this.storeDown = true; reason = REASONS['store-down']; }
       if (exchange.localFaults.includes(REASONS['no-token'])) reason = REASONS['no-token'];
     } else if (outcome === 'local-fault' && storeIsNotAnswering(thrown)) { this.storeDown = true; reason = REASONS['store-down']; }
     const where = `${label} (${member.instanceId})`;
     switch (outcome) {
-      case 'success': case 'catching-up': case 'records-refused':
+      case 'success': case 'catching-up': case 'records-refused': case 'not-carried':
         this.synced++;
         if (exchange!.refused.length > 0) this.errorMessages.push(`${label} refused records: ${exchange!.refused.join('; ')}`);
         if (exchange!.capped.length > 0) this.errorMessages.push(`${label} is catching up: ${exchange!.capped.join('; ')}`);
@@ -305,6 +325,9 @@ export class CycleOutcome {
 
   /** The cycle's verdict, from its members. */
   verdict(): SyncVerdict { return syncVerdict(this.members); }
+
+  /** The spaces the cycle did not exchange and why, one entry per space across its members; each list absent when empty. */
+  notExchanged(): SpacesNotExchanged { return mergeNotExchanged(this.leftOut); }
 
   /** Count what the cycle moved, per count key, as `stored` — every key of the family list plus `files`, so a new family is counted without an edit. */
   countItems(): void {

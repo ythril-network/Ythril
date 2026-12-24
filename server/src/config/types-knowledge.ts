@@ -158,6 +158,12 @@ export const LINK_INPUT_FIELDS: Readonly<Record<RefKind, string>> = Object.freez
   })) as Record<RefKind, string>,
 );
 
+/** The instance that wrote a record, as every record carries it. */
+export interface AuthorRef {
+  instanceId: string;
+  instanceLabel: string;
+}
+
 /**
  * A recorded disagreement between a record's own timestamp and the server's write time.
  *

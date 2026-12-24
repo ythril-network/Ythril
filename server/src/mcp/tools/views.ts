@@ -209,7 +209,8 @@ export const view_purge_retiredTool: ToolHandler = {
   admin: true,
   heavy: true,
   description: 'Instance admin: drop everything a retired space id still holds (its collections, files and activity) and release the id for new spaces. '
-    + 'While OIDC maps spaces from a claim it refuses unless `confirmOidcClaims` is true: a user whose claim still names the id would reach a space created under it.',
+    + 'While OIDC maps spaces from a claim it refuses unless `confirmOidcClaims` is true: a user whose claim still names the id would reach a space created under it. '
+    + 'It also refuses while a rename from or to the id is not over: data of a space that is still wanted may stand there.',
   inputSchema: () => ({
     type: 'object',
     properties: {

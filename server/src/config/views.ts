@@ -272,6 +272,8 @@ export async function sweepOwnerlessViews(opts: { now?: number } = {}): Promise<
 const VIEW_SPARQL_REFUSED_STATUS = 400;
 /** A SPARQL view named at a door that does not read one (Q-762): the view is in a state that door cannot take. */
 const VIEW_IS_CONSTRUCT_STATUS = 409;
+/** A purge of a retired id that must wait: for a confirmation, or for the end of a rename that names the id. */
+const PURGE_REFUSED_STATUS = 409;
 
 /**
  * Every refusal the views doors answer, with its status and its code. The client has one sentence per code in each language
@@ -295,7 +297,8 @@ export const VIEW_REFUSALS = Object.freeze({
   copyNeedsMfa: { status: 403, code: 'view_copy_needs_mfa' },
   unclaimedUnknown: { status: 404, code: 'view_claim_unknown' },
   retiredUnknown: { status: 404, code: 'retired_id_unknown' },
-  purgeConfirmOidc: { status: 409, code: 'retired_purge_unconfirmed' },
+  purgeConfirmOidc: { status: PURGE_REFUSED_STATUS, code: 'retired_purge_unconfirmed' },
+  purgeRenameStands: { status: PURGE_REFUSED_STATUS, code: 'retired_purge_rename_stands' },
   // Q-762: a view's SPARQL CONSTRUCT, judged at save time (`rdf/view-construct.ts`), and the doors that do not read one.
   sparqlInvalid: { status: VIEW_SPARQL_REFUSED_STATUS, code: 'view_sparql_invalid' },
   sparqlNotConstruct: { status: VIEW_SPARQL_REFUSED_STATUS, code: 'view_sparql_not_construct' },

@@ -20,6 +20,7 @@ import { validateConfigLimits } from './config-limits.js';
 import { effectiveMongoUri, readConfiguredMongoUriFrom } from './mongo-uri.js';
 import { countConfigFlushFailure } from '../metrics/config-flush-count.js';
 import { configFileIdentity, configChangeVerdict, type ConfigFileSignature } from './config-file-identity.js';
+import { dropRepeatedSpaceRows, droppedSpaceRowsSaved, saveDroppedSpaceRows, type DropSite } from './duplicate-space-rows.js';
 // Re-exported: the watcher's verdict and the file signature are read through the loader by their specs and callers.
 export { configChangeVerdict, type ConfigFileSignature } from './config-file-identity.js';
 
@@ -68,8 +69,14 @@ function runOverlay(apply: ConfigOverlay, config: Config): void {
   try { apply(config); } catch (err) { log.error(`A config overlay failed on config.json: ${peerText(err)}`); }
 }
 
-/** Run every registered overlay on a config object the loader is taking in or writing out. */
-function applyConfigOverlays(config: Config): void {
+/**
+ * Run on every config object the loader is taking in or writing out: first the loader's own step, one row per space id (Q-1122), then every
+ * registered overlay. The step is here and not at each caller for the reason above: an id listed twice makes every tool call fail, and a
+ * reader or writer added later cannot forget it. The first row is kept; what is dropped is kept beside the file, said and audited
+ * (`duplicate-space-rows.ts`). `site` says which of them met it. Never throws.
+ */
+function applyConfigOverlays(config: Config, site: DropSite): void {
+  dropRepeatedSpaceRows(config, CONFIG_PATH, encodeStateFile, site);
   for (const apply of _overlays) runOverlay(apply, config);
 }
 
@@ -452,7 +459,7 @@ export function loadConfig(): Config {
   validateViews(parsed.views);
   validateConfigLimits(parsed);
   _config = parsed;
-  applyConfigOverlays(_config);
+  applyConfigOverlays(_config, 'load');
   validateOidcBlock(_config);
   // Derive the per-space rights matrix for any token that has none. IN MEMORY ONLY, and deliberately not
   // persisted: enforcement still reads the legacy fields, so this run is an observation rather than a
@@ -475,6 +482,10 @@ export function loadConfig(): Config {
       log.warn(`Could not persist the proxy-to-personal-view migration (will retry next boot): ${peerText(err)}`);
     }
   }
+
+  // A space id the file listed twice is listed once from here on (`applyConfigOverlays`). After the proxy conversion, which must find the file as it
+  // was when it fails.
+  saveDroppedSpaceRows(_config, saveConfig);
 
   // Durable one-time migration of the removed media-embedding master switch (writes config.json once).
   if (migrateMediaEmbeddingMasterSwitch(_config)) {
@@ -501,6 +512,8 @@ export function loadConfig(): Config {
   }
   // Q-1069: the RDF switch offers bundle-275 recorded read as base conflicts now; swept once (`retired-rdf-switch-offers.ts`).
   migrateRetiredRdfSwitchOffers(_config, saveConfig);
+  // Q-1123: a decline stored before the reasons existed is asked for once more, so the member says why (`reasonless-declines.ts`).
+  forgetReasonlessDeclinesOnBoot(_config, saveConfig);
   // A joined network that never stated a schedule — joined before the join default existed — gets the default, or it
   // syncs only when its peer starts a cycle and nothing says so. Manual chosen is stored as '' and left alone.
   {
@@ -598,6 +611,8 @@ export function reloadConfig(): Config {
   // function's contract): the next write, or the next boot, persists the result, so the file is copied aside first, by the step the boot
   // uses - a throw there refuses the reload and keeps the current config.
   backUpBeforeProxyMigration(parsed);
+  // Before the conversion, as at boot: a proxy sharing its id with a real space would take that id out of every network and token.
+  dropRepeatedSpaceRows(parsed, CONFIG_PATH, encodeStateFile, 'reload');
   migrateProxiesToViews(parsed);
   // Refresh the EXISTING object in place rather than swapping in a new one.
   //
@@ -622,7 +637,7 @@ export function reloadConfig(): Config {
   }
   // After the replace, on the object every holder of `getConfig()` sees: a mark this process holds that the file does not (an older copy put
   // back) is written into it, and a higher one the file holds is taken into memory.
-  applyConfigOverlays(parsed);
+  applyConfigOverlays(parsed, 'reload');
   // Fix permission bits without rewriting content — avoids overwriting a
   // host-side edit that hasn't propagated through the bind-mount yet.
   try { fs.chmodSync(CONFIG_PATH, 0o600); } catch { /* non-POSIX host — ignore */ }
@@ -699,7 +714,7 @@ export function mutateConfig(apply: (config: Config) => void): void {
 
 export function saveConfig(config: Config): void {
   _config = config;
-  applyConfigOverlays(config);
+  applyConfigOverlays(config, 'save');
   const gen = ++_writeGeneration;
   // Ensure parent directory exists
   fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
@@ -708,6 +723,7 @@ export function saveConfig(config: Config): void {
   const json = JSON.stringify(config, null, 2);
   fs.writeFileSync(tmp, encodeStateFile(json), { encoding: 'utf8', mode: 0o600 });
   configFile.replace(tmp, json, configFileNow());   // keeps an edit another hand made since the last read or write (Q-1044)
+  droppedSpaceRowsSaved();
   // Ensure permissions after write
   fs.chmodSync(CONFIG_PATH, 0o600);
   if (gen > _flushedGeneration) _flushedGeneration = gen;
@@ -866,7 +882,7 @@ export function startConfigWatcher(
  */
 export function saveConfigSoon(config: Config): void {
   _config = config;
-  applyConfigOverlays(config);
+  applyConfigOverlays(config, 'save');
   _writeGeneration++;
   if (_flushScheduled) return; // a flush is already queued — it will pick up the latest state
   _flushScheduled = true;
@@ -893,7 +909,7 @@ async function writeConfigAsync(): Promise<void> {
   const gen = _writeGeneration;
   const config = _config;
   if (!config || gen <= _flushedGeneration) return; // nothing new to persist
-  applyConfigOverlays(config);   // the snapshot carries what the overlays hold now, not what they held when the flush was asked for
+  applyConfigOverlays(config, 'save');   // the snapshot carries what the overlays hold now, not what they held when the flush was asked for
   const json = JSON.stringify(config, null, 2);
   const snapshot = encodeStateFile(json);
   fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
@@ -909,6 +925,7 @@ async function writeConfigAsync(): Promise<void> {
   // The snapshot was taken before the await: an edit another hand made since is merged into it here, never replaced (`configFile.replace`).
   // Recorded as ours unless it merged another hand's edit, so the watcher reacts only to what it must reload.
   configFile.replace(tmp, json, configFileNow());
+  droppedSpaceRowsSaved();
   try { fs.chmodSync(CONFIG_PATH, 0o600); } catch { /* non-POSIX host — ignore */ }
   if (gen > _flushedGeneration) _flushedGeneration = gen;
   judgeOwedChange();
@@ -1246,6 +1263,7 @@ import { migrateProviderApiKeysOnBoot } from './migrate-provider-keys.js';
 import { migrateMediaAliasesOnBoot } from './migrate-media-aliases.js';
 import { migrateNetworkSpaceKeys } from './migrate-network-space-keys.js';
 import { migrateRetiredRdfSwitchOffers } from './retired-rdf-switch-offers.js';
+import { forgetReasonlessDeclinesOnBoot } from './reasonless-declines.js';
 import { migrateFaceRecognitionSwitch } from './migrate-face-recognition-switch.js';
 export { migrateFaceRecognitionSwitch };
 import { migrateSyncScheduleShorthands, defaultUnstatedJoinedSchedules, DEFAULT_JOIN_SYNC_SCHEDULE } from '../sync/schedule.js';

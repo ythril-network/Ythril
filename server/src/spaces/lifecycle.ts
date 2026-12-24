@@ -25,8 +25,10 @@ import {
   runSpaceAct, registerOwnSpaceAct, releaseSpaceActWaiter, defineSpaceActBody, spaceActRunning, SpaceActsClosedError, canonicalWipeTypes,
   type SpaceActRequest, type SpaceRoundSettled, type SpaceActBodyContext, type SpaceActBodyOutcome,
 } from './space-act-runner.js';
-import { moveSpaceData, applySpaceRenameToConfig, isRenameTarget } from './rename.js';
-import { withIdClaimedForCreate } from './space-id-claim.js';
+import { moveSpaceData, applySpaceRenameToConfig } from './rename.js';
+import { withIdClaimedForCreate, spaceIdConfiguredOrRetired } from './space-id-claim.js';
+import { clearSpaceOp, keepMovedRename, markSpaceOp, refuseWhileRenameHeld, refuseWipeWhileRenameStands, renameBeginsToMove, renameMayNotCommit, renameNames } from './space-op-marker.js';
+import { endOrHoldRename, type ResumeResult } from './held-rename.js';
 import { configuredSpaceIds } from './space-lookup.js';
 import { assertNotRetiredSpaceId, unknownSpaceSentence } from './unknown-space.js';
 import { dropSpaceFromViews } from '../config/views.js';
@@ -428,12 +430,13 @@ export async function createSpace(opts: CreateSpaceOptions, creator: SpaceCreato
     throw new Error(`Space '${opts.id}' already exists`);
   }
   // The new name of a rename that is owed or running is taken, though no space is configured under it yet: collections of that rename stand under it
-  // (Q-978). A conflict in our words, like the id above; it is free again when the rename ends.
-  if (isRenameTarget(getConfig(), opts.id)) {
-    throw new Error(`Space '${opts.id}' already exists as the new name of a rename that is owed or running; create it once that rename has ended`);
+  // (Q-978); so is the old name of a held one that left the config, whose collections had not all moved (Q-1122). A conflict in our words, like the id
+  // above; it is free again when the rename ends.
+  if (renameNames(getConfig(), opts.id)) {
+    throw new Error(`Space '${opts.id}' already exists as an id of a rename that is owed, running or held; create it once that rename has ended`);
   }
   // The id is held from here, in the same step as the checks above (no await between them), until the space is configured or the create fails:
-  // a rename to it, or a second create of it, is refused meanwhile (`space-id-claim.ts`), so the config never holds the id twice.
+  // a rename to it, or a second create of it, is refused meanwhile (`space-id-claim.ts`), so neither of them puts the id into the config twice.
   return withIdClaimedForCreate(
     opts.id, () => new Error(`Space '${opts.id}' already exists: it is being created right now`), () => createClaimedSpace(opts, creator),
   );
@@ -509,7 +512,7 @@ async function createClaimedSpace(opts: CreateSpaceOptions, creator: SpaceCreato
   // (a path that does not know the claim) must not leave the config holding it twice.
   const cfg = getConfig();
   assertNotRetiredSpaceId(opts.id, cfg);
-  if (cfg.spaces.some(s => s.id === opts.id) || isRenameTarget(cfg, opts.id)) {
+  if (cfg.spaces.some(s => s.id === opts.id) || renameNames(cfg, opts.id)) {
     throw new Error(`Space '${opts.id}' already exists`);
   }
   cfg.spaces.push(space);
@@ -691,6 +694,7 @@ export async function removeSpace(spaceId: string): Promise<boolean> {
 function soloRemoval(spaceId: string): SpaceActRequest {
   const refusal = builtInRefusal(getConfig().spaces.find(s => s.id === spaceId), 'delete');
   if (refusal) throw refusal;
+  refuseWhileRenameHeld(getConfig(), [spaceId], `delete space '${spaceId}'`);
   return { kind: 'delete', localId: spaceId };
 }
 
@@ -738,13 +742,13 @@ async function removeOwnCopy(spaceId: string, ctx: SpaceActBodyContext): Promise
   const resuming = cfg.pendingSpaceOp?.type === 'delete' && cfg.pendingSpaceOp.spaceId === spaceId;
   if (cfg.pendingSpaceOp && !resuming) {
     // Another op's marker: finish it first, or refuse with why it still cannot be finished.
-    await settlePendingSpaceOpBefore(`delete space '${spaceId}'`);
+    await settlePendingSpaceOpBefore(`delete space '${spaceId}'`, [spaceId]);
     if (!getConfig().spaces.some(s => s.id === spaceId)) return false;   // the op it finished took this space too
   }
 
   // Write-ahead: record the intent (atomically) before touching MongoDB/fs.
   if (!resuming) {
-    cfg.pendingSpaceOp = { type: 'delete', spaceId, startedAt: new Date().toISOString() };
+    markSpaceOp(cfg, { type: 'delete', spaceId, startedAt: new Date().toISOString() });
     saveConfig(cfg);
   }
 
@@ -788,7 +792,7 @@ export function removeSpaceFromConfig(cfg: Config, spaceId: string): void {
 function commitSpaceDeletion(spaceId: string, write: (apply: (cfg: Config) => void) => void): void {
   write(cfg => {
     removeSpaceFromConfig(cfg, spaceId);
-    delete cfg.pendingSpaceOp;
+    clearSpaceOp(cfg, { type: 'delete', spaceId });
     // Only here, with the collections already dropped: a space created later under the id starts without a mark of the old one.
     forgetVersionMark(cfg, spaceId);
   });
@@ -888,11 +892,12 @@ export async function wipeSpace(spaceId: string, types?: WipeCollectionType[]): 
   return runSpaceAct(registerOwnSpaceAct(soloWipe(spaceId, types)), { waiter: true }).then(settled => actAnswer(settled, () => wipeResultOf(settled.counts)));
 }
 
-/** This instance's own wipe of `spaceId`, refused before anything is registered when the space is not here or its id is unsafe. */
+/** This instance's own wipe of `spaceId`, refused before anything is registered when the space is not here, its id is unsafe or a rename that is not over may have moved another space's data into it. */
 function soloWipe(spaceId: string, types?: WipeCollectionType[]): SpaceActRequest {
   if (!getConfig().spaces.some(s => s.id === spaceId)) throw new Error(unknownSpaceSentence(spaceId));
   // The id is embedded in a filesystem path, so it must match the pattern every id is created with (as for removeSpace).
   if (!/^[a-z0-9-]+$/.test(spaceId)) throw new Error(`Invalid spaceId '${spaceId}'`);
+  refuseWipeWhileRenameStands(getConfig(), spaceId);
   return { kind: 'wipe', localId: spaceId, ...(types && types.length > 0 ? { types } : {}) };
 }
 
@@ -915,12 +920,15 @@ export function wipeResultOf(counts?: { readonly [K in WipeCollectionType]?: num
 
 /**
  * The wipe body, run by the runner: every covered collection emptied in bounded batches, then what hangs off them. Its entry is its
- * write-ahead (it exists before any delete), so it writes no marker; a space no longer here is `absent` (nothing to wipe).
+ * write-ahead (it exists before any delete), so it writes no marker; a space no longer here is `absent` (nothing to wipe). A space that
+ * a rename which is not over moves into, or a held one names, is refused here too, for a wipe no door asked for: the documents of two spaces can stand
+ * in it, and the act stays owed until that rename has ended.
  */
 async function wipeSpaceUnqueued(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutcome> {
   const { entry } = ctx;
   const spaceId = entry.localId;
   if (!getConfig().spaces.some(s => s.id === spaceId)) return { absent: true, counts: {} };
+  refuseWipeWhileRenameStands(getConfig(), spaceId);
   const own = { except: entry.id };
 
   // Resolve which types to wipe — default to all when not specified.
@@ -1062,7 +1070,7 @@ defineSpaceActBody('wipe', wipeSpaceUnqueued);
  *  step still fails, the marker is kept and a loud error is logged for the operator;
  *  the next boot tries again. */
 export async function reconcilePendingSpaceOp(): Promise<void> {
-  await resumePendingSpaceOp();
+  await resumeStandingSpaceOps();
 }
 
 /**
@@ -1074,21 +1082,26 @@ export async function reconcilePendingSpaceOp(): Promise<void> {
  * behind it until a restart. The marker is forward-only — resuming a delete or a rename is always what was asked
  * for — so the next space operation is as good a moment to finish it as a boot. Throws the refusal, with the
  * reason, only when the resume still cannot complete.
+ *
+ * `ids` are the space ids the attempted operation touches. A rename HELD for good (`space-op-marker.ts`) refuses only an operation that touches one of
+ * its two spaces; behind any other the caller goes on and marks its own operation in front of it (`markSpaceOp`).
  */
-export async function settlePendingSpaceOpBefore(attempted: string): Promise<void> {
-  const pending = getConfig().pendingSpaceOp;
-  if (!pending) return;
-  const result = await resumePendingSpaceOp();
+export async function settlePendingSpaceOpBefore(attempted: string, ids: readonly string[]): Promise<void> {
+  if (!getConfig().pendingSpaceOp) return;
+  const result = await resumeStandingSpaceOps();
   if (result.completed) return;
+  const pending = getConfig().pendingSpaceOp;
+  if (!pending) return;   // cleared by a reload while the resume failed
+  if (pending.newIdTaken) {
+    refuseWhileRenameHeld(getConfig(), ids, attempted);
+    return;
+  }
   // The store's own failure is not a reason to put in a sentence: the door answers it (503, Retry-After), as it answers every store failure.
   if (result.cause !== undefined) throwIfStoreSide(result.cause);
   throw new Error(result.reason === 'in-flight'
     ? pendingOpConflictMessage(pending, attempted)
     : pendingOpStillFailingMessage(pending, attempted, result.reason));
 }
-
-/** What a resume did: finished (or found nothing to do), or did not, and why. */
-type ResumeResult = { completed: true } | { completed: false; reason: string; cause?: unknown };
 
 /**
  * A resume that threw: the reason in OUR words, and the error itself as `cause`.
@@ -1102,6 +1115,14 @@ function resumeThrew(err: unknown): ResumeResult {
   let reason: string;
   try { reason = refusalText(err); } catch { reason = 'the database did not answer'; }
   return { completed: false, reason, cause: err };
+}
+
+/** Resume the operation under way, and every one that stood behind it, until one cannot complete or none is left (each that completes clears its marker). */
+async function resumeStandingSpaceOps(): Promise<ResumeResult> {
+  for (;;) {
+    const result = await resumePendingSpaceOp();
+    if (!result.completed || !getConfig().pendingSpaceOp) return result;
+  }
 }
 
 async function resumePendingSpaceOp(): Promise<ResumeResult> {
@@ -1128,33 +1149,35 @@ async function resumePendingSpaceOp(): Promise<ResumeResult> {
 
   try {
     if (op.type === 'rename' && op.newId) {
-      const space = cfg.spaces.find(s => s.id === op.spaceId);
-      if (!space) {
-        // The space is no longer under its old id — the commit already happened and
-        // only the marker survived. Just clear it.
-        log.warn(`Pending rename target '${peerText(op.spaceId)}' not found in config — clearing stale marker`);
-        delete cfg.pendingSpaceOp;
-        saveConfig(cfg);
-        return { completed: true };
-      }
-      const errors = await moveSpaceData(op.spaceId, op.newId);
+      // Asked before anything moves (Q-1122): the new id was free and the space configured when the rename registered, and a hand edit can have changed
+      // either since. The commit clears the marker in its own write, so a marker whose space is gone is no finished rename.
+      if (op.newIdTaken || !cfg.spaces.some(s => s.id === op.spaceId) || spaceIdConfiguredOrRetired(cfg, op.newId)) return await endOrHoldRename({ ...op, newId: op.newId }, false);
+      // And again in the write that says it begins to move, which reads the file: an edit found there is judged from the start, and nothing moves on what stood before it.
+      const { spaceId: fromId, newId: toId } = { spaceId: op.spaceId, newId: op.newId };   // captured: the narrowing does not survive into a closure
+      let begins = false;
+      mutateConfig(fresh => { begins = renameBeginsToMove(fresh, { type: 'rename', spaceId: fromId, newId: toId }); });
+      if (!begins) return await resumePendingSpaceOp();
+      const keepMarker = (fresh: Config): void => { keepMovedRename(fresh, op); };
+      const errors = await moveSpaceData(fromId, toId).catch((err: unknown) => { mutateConfig(keepMarker); throw err; });
       if (errors.length > 0) {
+        mutateConfig(keepMarker);
         log.error(`Could not complete pending rename ${peerText(target)}; marker kept for the next space op or restart. Errors: ${peerList(errors, '; ')}`);
         return { completed: false, reason: errors.join('; ') };
       }
-      // Re-resolve inside the write. `space` was looked up before `moveSpaceData`, which renames
+      // Re-resolve inside the write. The space was looked up before `moveSpaceData`, which renames
       // every collection and takes seconds; a config reload in that window replaces cfg.spaces and
       // leaves it orphaned, so committing it would move the data, clear the marker, and keep the OLD
       // id — the same silent half-rename this recovery path exists to repair. This one runs ON the
       // reload path, so a reload is not just possible here, it is nearby by construction.
-      // Capture before the callback: the `op.newId` narrowing from the guard above does not survive
-      // into a closure.
-      const { spaceId: fromId, newId: toId } = { spaceId: op.spaceId, newId: op.newId };
+      let taken = false;
       mutateConfig(fresh => {
+        // And again in the commit: the move took seconds, and the config was read from the file again.
+        if (renameMayNotCommit(fresh, { type: 'rename', spaceId: fromId, newId: toId })) { taken = true; return; }
         const live = fresh.spaces.find(sp => sp.id === fromId);
         if (live) applySpaceRenameToConfig(fresh, live, fromId, toId);
-        delete fresh.pendingSpaceOp;
+        clearSpaceOp(fresh, op);
       });
+      if (taken) return await endOrHoldRename({ ...op, newId: toId }, true);
       // The id the space now carries owes the sweep what the old one did (a pass that ran under the old id writes nothing under the new).
       announceSpaceMetaStored(toId);
       log.info(`Completed interrupted rename ${peerText(target)}`);
@@ -1172,8 +1195,7 @@ async function resumePendingSpaceOp(): Promise<ResumeResult> {
       return { completed: true };
     } else {
       log.error(`Unknown pendingSpaceOp type '${op.type}' — clearing marker`);
-      delete cfg.pendingSpaceOp;
-      saveConfig(cfg);
+      mutateConfig(fresh => { clearSpaceOp(fresh, op); });
       return { completed: true };
     }
   } catch (err) {

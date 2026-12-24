@@ -837,7 +837,7 @@ export const delete_space_dataTool: ToolHandler = {
     const { args: a, callSpace } = ctx;
     const out = await deleteSpaceData({ space: callSpace, confirm: a['confirm'], types: a['types'] });
 
-    if (!out.ok) throw new Error(out.error);
+    if (!out.ok) throw new ToolRefusal(out.status, out.error);
     return wipeToolResult(callSpace, out.outcome, out.types);
   },
 };

@@ -55,8 +55,11 @@ export function reachesSpace(rights: TokenRights, spaceId: string): boolean {
  * **Reach is not permission.** This says which spaces exist for this token, never what it may do in them;
  * the area rung is a separate question and asking only this one is the mistake it is easy to make, because
  * the answer looks like an authorisation result. A caller with no matrix reaches NOTHING, not everything.
+ *
+ * **Each space once, in the order given.** The answer is counted ("exactly one space, so `space` may be left out") and becomes the enum of
+ * every tool, where a repeated id makes the schema invalid and every tool call fail (Q-1122).
  */
 export function reachableSpaceIds(rights: TokenRights | undefined, allSpaceIds: readonly string[]): string[] {
   if (!rights) return [];
-  return allSpaceIds.filter(id => reachesSpace(rights, id));
+  return [...new Set(allSpaceIds)].filter(id => reachesSpace(rights, id));
 }

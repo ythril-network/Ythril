@@ -8,17 +8,17 @@ import type { StatusVariant } from '../../shared/status-pill.component';
  */
 
 /** Aggregate sync/governance status; defaults to 'idle' when connected but unreported. */
-export function networkStatusOf(space: Signal<Space>): Signal<'idle' | 'syncing' | 'degraded' | 'vote'> {
+export function networkStatusOf(space: Signal<Space>): Signal<NonNullable<Space['networkStatus']>> {
   return computed(() => space().networkStatus ?? 'idle');
 }
 
-/** The pill colour of that status: a vote awaiting this instance needs attention; idle is connected and healthy. */
+/** The pill colour of that status: a vote awaiting this instance, and a space a member does not carry, need attention; idle is connected and healthy. */
 export function networkVariantOf(space: Signal<Space>): Signal<StatusVariant> {
   return computed(() => {
     switch (space().networkStatus) {
       case 'degraded': return 'error';
       case 'syncing': return 'pending';
-      case 'vote': return 'warn';
+      case 'vote': case 'incomplete': return 'warn';
       default: return 'ok';
     }
   });

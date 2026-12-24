@@ -22,7 +22,7 @@
  * content and the row stops being a row. Setting `display` on the host is what keeps the layout identical
  * to the markup it replaces.
  */
-import { Component, ChangeDetectionStrategy, inject, input, output } from '@angular/core';
+import { Component, ChangeDetectionStrategy, computed, inject, input, output } from '@angular/core';
 import { InstantComponent } from '../../shared/instant.component';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { PhIconComponent } from '../../shared/ph-icon.component';
@@ -30,6 +30,7 @@ import { StatusPillComponent } from '../../shared/status-pill.component';
 import type { NetworkMember } from '../../core/api.types';
 import { PluralText } from '../../core/plural-text.service';
 import type { RereadState } from './network-reread-view';
+import { declinedPills } from './declined-spaces';
 
 @Component({
   selector: 'app-network-member-row',
@@ -73,6 +74,11 @@ import type { RereadState } from './network-reread-view';
       <app-status-pill [variant]="state === 'catching' ? 'pending' : 'warn'" [dot]="true">
         {{ (state === 'catching' ? 'networks.reread.member.catchingUp' : 'networks.reread.member.owed') | transloco }}
       </app-status-pill>
+    }
+
+    <!-- A space this member does not carry (Q-1123): it answered and its other spaces sync, so it is a warning and not the red badge above. -->
+    @for (d of declined(); track d.space) {
+      <app-status-pill variant="warn" [dot]="true">{{ d.key | transloco: { space: d.space } }}</app-status-pill>
     }
 
     <span class="member-sync">
@@ -140,7 +146,9 @@ export class NetworkMemberRowComponent {
   readonly member = input.required<NetworkMember>();
   /** Whether this member still owes a re-read of the network (`owed`: spaces still to come, `catching`: one is being read now); null when nothing is owed. */
   readonly reread = input<RereadState | null>(null);
-  /** "N consecutive sync cycles in which the peer did not answer", in the plural form the reader's language uses for N. */
+  /** The spaces that never reach this member, each with why. */
+  protected readonly declined = computed(() => declinedPills(this.member()));
+  /** "N consecutive failed sync cycles with this peer", in the plural form the reader's language uses for N. */
   protected failingTitle(): string {
     return this.plural.text('networks.member.failingTitle', this.member().consecutiveFailures ?? 0);
   }

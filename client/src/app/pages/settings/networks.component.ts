@@ -204,7 +204,7 @@ import { NetworkSyncScheduleComponent } from './network-sync-schedule.component'
                 }
               </div>
 
-              <app-network-sync-history [networkId]="net.id" />
+              <app-network-sync-history [networkId]="net.id" [members]="net.members" />
 
               <!-- Spaces the network carries (F-38.1) -->
               <div style="margin-bottom:16px;">

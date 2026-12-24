@@ -13,6 +13,8 @@ import path from 'node:path';
 import { log, peerList, peerText } from '../util/log.js';
 import { renameOverSync } from '../util/rename-over.js';
 import { mergeConfigEdit } from './merge-config-edit.js';
+import { takeRepeatedSpaceRows } from './space-rows-by-id.js';
+import { keepDroppedSpaceRows } from './duplicate-space-rows.js';
 
 /**
  * What identifies one version of config.json on disk. The mtime alone is not enough: on a filesystem with coarse
@@ -67,7 +69,7 @@ export interface ConfigFileIdentity {
   claim(signature: ConfigFileSignature): void;
   /**
    * Put `tmp`, which holds `ours` (the config as JSON text), in place of the file. When the file is not the version known last, or a claimed
-   * version was not read yet, another hand wrote it: it is read and merged three ways (`mergeConfigEdit`) and the merged copy is written,
+   * version was not read yet, another hand wrote it: it is read and merged three ways (`mergeConfigEdit`), each space id once, and the merged copy is written,
    * answering `'merged'` and NOT recorded as ours, so the watcher's next poll reloads it through the full reload path. Otherwise `tmp`
    * replaces the file and is recorded as ours, answering `'ours'`. A file that does not parse is copied aside as `<file>.unmerged-<time>` and named in the log before ours replaces it. The
    * stat, the read and the rename run in one synchronous step: a write landing inside it is not seen.
@@ -111,7 +113,14 @@ export function configFileIdentity(file: string, codec: StateFileCodec, stat: ()
       if (foreign && lastKnownText !== null) {
         const { raw, theirs } = readTheirs();
         if (theirs !== null && typeof theirs === 'object' && !Array.isArray(theirs)) {
-          const { merged, conflicts } = mergeConfigEdit(JSON.parse(lastKnownText), theirs, JSON.parse(ours));
+          // Each space id once on every side first: a list with a repeated id is not merged row by row but kept whole from the server's side, and
+          // every space edit the other hand made would be lost with it (Q-1122). A row taken out of the base was dropped when it was read.
+          const base = JSON.parse(lastKnownText);
+          takeRepeatedSpaceRows(base);
+          const dropped = takeRepeatedSpaceRows(theirs);
+          const { merged, conflicts } = mergeConfigEdit(base, theirs, JSON.parse(ours));
+          dropped.push(...takeRepeatedSpaceRows(merged));
+          keepDroppedSpaceRows(file, codec.encode, dropped, 'merge');
           fs.writeFileSync(tmp, codec.encode(JSON.stringify(merged, null, 2)), { encoding: 'utf8', mode: 0o600 });
           renameOverSync(tmp, file);
           log.info(`${name} was changed by another hand while the server wrote it; both changes are kept, and the file is reloaded`);
