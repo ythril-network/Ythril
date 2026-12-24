@@ -167,6 +167,23 @@ export interface EdgeRelink {
   taken: number;
   /** The unresolved versions of edges that followed, by the ids they left and took. */
   forks: ForkIds;
+  /** The record the edges were taken from, and the ids they were stored under before: what {@link relinksLanded} asks the store about. */
+  left: { id: string; kind: RefKind; edgeIds: string[] };
+}
+
+/**
+ * Whether the transaction that ran `relinks`, in that order, landed: asked when its commit failed, since a commit whose answer was lost is stored and the
+ * work after it is still owed (`BoundedTransactionOptions.landed`). `undefined` where they took no edge, so the edges cannot say.
+ *
+ * It landed when no row the relink took names the record it was taken from any more. Not "its old id is gone": an edge changed in place keeps its id, and
+ * another edge of the same transaction can take the id it leaves. And the FIRST relink that took one is asked: a later one can name ids that existed only
+ * inside the transaction (an edge between two moved files is re-keyed once per end).
+ */
+export async function relinksLanded(spaceId: string, relinks: readonly Pick<EdgeRelink, 'left'>[]): Promise<boolean | undefined> {
+  const left = relinks.find(r => r.left.edgeIds.length > 0)?.left;
+  if (left === undefined) return undefined;
+  return await col<EdgeDoc>(spaceCollection(spaceId, 'edges'))
+    .countDocuments(andPredicates(edgesOfRecord(spaceId, left.id, left.kind), { _id: { $in: left.edgeIds } }) as never, { limit: 1 }) === 0;
 }
 
 /** What one relink, or several taken together, did to the edges. */
@@ -290,7 +307,7 @@ export async function relinkEdgesOfRecord(
   const rekeyed = moved.filter((m): m is EdgeRekey => m !== null);
   return {
     rekeyed, deletedDuplicateEdgeIds: duplicates.map(d => d.edge._id), relinkedIds: [...rekeyed.map(m => m.edge._id), ...inPlace.map(r => r.edge._id)],
-    taken: ids.length + alone.length, forks,
+    taken: ids.length + alone.length, forks, left: { id: absorbedId, kind, edgeIds: [...ids, ...forks.gone] },
   };
 }
 

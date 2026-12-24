@@ -66,7 +66,9 @@ export async function rekeyLegacy(spaceId: string, key: string, ids: readonly st
         });
       }, 'file.rekey-legacy');
       await carryPathKeyedCache(spaceId, session, [{ from: best, to: key }]);
-    }));
+      // A commit whose answer was lost may have landed: no live row at the old id IS the commit (what it leaves there is a feed marker). Read as failed, the
+      // links and jobs below stayed at the old id for good, since the next touch finds no legacy row and returns (Q-1141).
+    }, { landed: async () => (await readStoredById<{ _id: string }>(filesColl, [best], { _id: 1 }, { filter: LIVE_FILE_ROW })).size === 0 }));
   }
   // What the old ids still hold: a loser, a shadowed row, the rows the winner's old id derived. Taken off after the commit, so a failure leaves the row at its key.
   await removeWhatTheOldIdsHold(spaceId, [...ids], wins ? ids.filter(id => id !== best) : [...ids], wins ? { from: best, to: key } : undefined);

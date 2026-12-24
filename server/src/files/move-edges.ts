@@ -25,7 +25,7 @@
  *
  * A file whose bytes came back at the source keeps its edges, as it keeps its record: it is a new file at that path.
  */
-import { relinkEdgesOfRecord, settleRekeyedEmbeds, warnOfRelinkBreaks, type RelinkedEdges } from '../brain/relink-references.js';
+import { relinkEdgesOfRecord, relinksLanded, settleRekeyedEmbeds, warnOfRelinkBreaks, type EdgeRelink, type RelinkedEdges } from '../brain/relink-references.js';
 import { allForkIds } from '../brain/forks.js';
 import { countFileEdgeEnds, fileEdgeEndsOf } from '../brain/file-edge-ends.js';
 import { inHeldTransaction } from '../brain/held-transaction.js';
@@ -51,7 +51,7 @@ interface Slice {
   /** The ids of the group that may still have edges. */
   rest: IdMove[];
   /** What the relink of each id did, in the order they ran. */
-  relinks: RelinkedEdges[];
+  relinks: EdgeRelink[];
 }
 
 /**
@@ -101,7 +101,8 @@ async function carrySlice(spaceId: string, ids: readonly IdMove[]): Promise<Slic
     }
     out.rest = ids.slice(done);
     return out;
-  }));
+    // A commit whose answer was lost may have landed; read as failed, nothing would settle the slice, for the retry finds no edge at the old path.
+  }), { landed: async ({ relinks }) => await relinksLanded(spaceId, relinks) ?? true });
 }
 
 /** After the commit: the embed jobs of the edges that took a new id or went, the rules an edge breaks at its new path, and the events. None of it can fail the move. */

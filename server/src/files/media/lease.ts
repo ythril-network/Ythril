@@ -45,7 +45,7 @@
 import type { ClientSession } from 'mongodb';
 import { col, asFilter } from '../../db/mongo.js';
 import { inBoundedTransaction } from '../../db/bounded-transaction.js';
-import { inHeldTransaction } from '../../brain/held-transaction.js';
+import { inHeldTransaction, type HeldTransactionOptions } from '../../brain/held-transaction.js';
 import { outsideWriteBound, SERVER_FIRST_MARGIN_MS, withinWriteBoundOf, writeTimeoutMs } from '../../db/write-bound.js';
 import type { MediaJobDoc } from '../../config/types.js';
 import { spaceCollection } from '../../db/space-collection.js';
@@ -120,6 +120,9 @@ function heldBy(claim: JobClaim): Record<string, unknown> {
   return { _id: claim.jobId, status: 'processing', ...(claim.claimToken ? { claimToken: claim.claimToken } : {}) };
 }
 
+/** Whether a transaction whose commit failed landed after all, asked with what it returned. */
+type Landed<T> = HeldTransactionOptions<T>['landed'];
+
 /**
  * Run `writes` only if `claim` still holds its job, atomically with the check — or throw `JobLeaseLostError` and write
  * nothing.
@@ -136,6 +139,9 @@ function heldBy(claim: JobClaim): Record<string, unknown> {
  * row, which no position-paged reader waits for. (Of this module's callers only the derived description stamps one; the derived rows
  * themselves are local, carry no position, and are never paged.)
  *
+ * **`opts.landed` is for a caller that does something after the commit** (`db/bounded-transaction.ts`): a commit that landed while its answer was lost is
+ * otherwise a failed write to the run, which ends its job, and what should have followed is done by nobody. A write that holds the floor must give it.
+ *
  * A write refused by a conflict is retried by `withTransaction` from the top, so `writes` must be safe to run twice:
  * delete what it is about to insert rather than rely on the insert being the first. The transaction is ended by a bound
  * (`db/bounded-transaction.ts`, at {@link leasedWriteBoundMs}) — a job row locked elsewhere is a `StoreTimeout`, not a two-minute
@@ -145,7 +151,7 @@ export async function writeUnderClaim<T>(
   spaceId: string,
   claim: JobClaim,
   writes: (session: ClientSession) => Promise<T>,
-  opts: { positionHolder?: string } = {},
+  opts: { positionHolder?: undefined; landed?: Landed<T> } | { positionHolder: string; landed: Landed<T> } = {},
 ): Promise<T> {
   const fenced = async (session: ClientSession): Promise<T> => {
     const held = await col<MediaJobDoc>(spaceCollection(spaceId, 'mediaJobs')).updateOne(
@@ -154,10 +160,10 @@ export async function writeUnderClaim<T>(
     if (held.matchedCount === 0) throw new JobLeaseLostError(spaceId, claim.jobId);
     return await writes(session);
   };
-  const bound = { boundMs: leasedWriteBoundMs() };
+  const boundMs = leasedWriteBoundMs();
   return opts.positionHolder === undefined
-    ? inBoundedTransaction(fenced, bound)
-    : inHeldTransaction(spaceId, opts.positionHolder, fenced, bound);
+    ? inBoundedTransaction(fenced, { boundMs, ...(opts.landed ? { landed: opts.landed } : {}) })
+    : inHeldTransaction(spaceId, opts.positionHolder, fenced, { boundMs, landed: opts.landed });
 }
 
 /**
