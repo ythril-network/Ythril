@@ -216,8 +216,7 @@ describe('a resumed rename never gives a space id twice', { skip }, () => {
     assert.deepEqual(await factIds('s4-y_facts'), ['s4-x-f'], 'fixture: the resume that failed had moved nothing');
     assert.ok(loader.getConfig().pendingSpaceOp, 'fixture: the resume that failed cleared its marker');
 
-    await lifecycle.initSpace('s4-x', { waitForVectorReady: false });   // what the start does to every configured space
-    assert.ok((await collectionsOf('s4-x')).includes('s4-x_facts'), 'fixture: the start did not create the moved collection anew');
+    await mongo.getDb().createCollection('s4-x_facts');   // what the start of a version before Q-1152 did to every configured space
     const { renameMovedNothing } = await import('../../server/dist/spaces/held-rename.js');
     assert.equal(await renameMovedNothing('s4-x', 's4-y'), true, 'fixture: the move still shows in what stands, so this case asks nothing of the marker');
     loader.mutateConfig(cfg => { cfg.spaces.push(space('s4-y')); });

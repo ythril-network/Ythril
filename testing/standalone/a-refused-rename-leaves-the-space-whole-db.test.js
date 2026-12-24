@@ -639,7 +639,7 @@ describe('a refused rename leaves the space whole', { skip }, () => {
       return landed;
     };
     const land = async () => { letGo(); await landed; };
-    setSpaceActKnobsForTest({ SPACE_ACT_FS_MS: 40 });
+    setSpaceActKnobsForTest({ SPACE_ACT_FS_MS: 1000 });   // the looks at both folders, in the same step before the held call, are real and need their time
     try {
       const r = await refusedAfter(c, (id) => meanwhile(id, land));
       assert.ok(landed, `${c}: the folder's move never began, so nothing was slow`);

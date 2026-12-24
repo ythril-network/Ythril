@@ -40,7 +40,7 @@ const SITES = {
   'spaces/lifecycle.ts#removeOwnCopy': { asks: /\bsettlePendingSpaceOpBefore\(/ },
   'spaces/lifecycle.ts#wipeSpaceUnqueued': { asks: /\brefuseWipeWhileRenameStands\(/ },
   'spaces/lifecycle.ts#resumePendingSpaceOp': { asks: /\brenameBeginsToMove\([\s\S]*\brenameMayNotCommit\(/ },
-  'spaces/rename.ts#renameSpaceUnqueued': { asks: /\brenameRefusal\(/ },
+  'spaces/rename.ts#renameSpaceUnqueued': { asks: /\brenameOnce\(/ },
   'spaces/rename.ts#renameSpaceInner': { asks: /\bsettlePendingSpaceOpBefore\(/ },
   'spaces/rename.ts#commitRename': { asks: /\brenameMayNotCommit\(/ },
   'spaces/view-acts.ts#purgeRetiredSpaceId': { asks: /\brenameNames\(/ },
@@ -55,7 +55,7 @@ const SITES = {
   'spaces/import-act.ts#importBody': { why: 'adds records to a space open to its own users, and removes none' },
   'spaces/rdf-import-act.ts#rdfImportBody': { why: 'adds records to a space open to its own users, and removes none' },
   'db/migrate-act.ts#migrateInstance': { why: 'copies the whole database, documents of an unfinished rename and marker included' },
-  'db/restore-act.ts#restoreSpace': { why: 'replaces every served space with the backup\'s, the old and the new one alike, as the operator asked' },
+  'db/restore-act.ts#restoreSpace': { asks: /\brefuseRestoreWhileRenameStands\(/ },
 };
 
 /** `file#function` -> body, for every derived site; a primitive outside a top-level function is a site with no name. */
@@ -88,8 +88,13 @@ describe('every site that takes or empties a space asks for a rename that is not
     assert.deepEqual(silent, [], `these no longer ask whether a rename that is not over names the space: ${silent.join(', ')}`);
   });
 
+  it('the rename\'s body asks inside the function it hands on to', () => {
+    const [, src] = [...serverSources()].find(([file]) => file.endsWith('server/src/spaces/rename.ts'));
+    assert.match(topLevelFunctionSpans(src).get('renameOnce')?.body ?? '', /\brenameRefusal\(/, 'renameOnce starts a rename without asking why it may not');
+  });
+
   it('the questions answer by one rule over every shape a rename can stand in', async () => {
-    const { renameNames, refuseWipeWhileRenameStands } = await import('../../server/dist/spaces/space-op-marker.js');
+    const { renameNames, refuseWipeWhileRenameStands, refuseRestoreWhileRenameStands } = await import('../../server/dist/spaces/space-op-marker.js');
     const { spaceHold } = await import('../../server/dist/sync/space-exchange-set.js');
     const startedAt = new Date().toISOString();
     const marker = { type: 'rename', spaceId: 'ro-x', newId: 'ro-y', startedAt };
@@ -99,12 +104,13 @@ describe('every site that takes or empties a space asks for a rename that is not
       'the marker of a rename under way': [{ pendingSpaceOp: marker }, true, true],
       'a held marker': [{ pendingSpaceOp: { ...marker, newIdTaken: true } }, true, true],
       'a held marker behind another act\'s': [{ pendingSpaceOp: { type: 'delete', spaceId: 'ro-other', startedAt, behind: { ...marker, newIdTaken: true } } }, true, true],
-      'the act that moves data, its marker dropped by an edit': [{ pendingSpaceActs: [act('ro-x', 'running')] }, true, true],
+      'the act that moves data, its marker dropped by an edit': [{ pendingSpaceActs: [{ ...act('ro-x', 'running'), marked: true }] }, true, true],
       // Nothing moved yet: another rename can have given the id to a space in good order meanwhile, and that one must not close.
       'an act that waits its turn': [{ pendingSpaceActs: [act('ro-x', 'registered')] }, true, false],
       'an act that waits for transfers to end': [{ pendingSpaceActs: [act('ro-x', 'draining')] }, true, false],
       // A failed attempt leaves its marker; one without was ended by the admin, as the refusal of a held rename tells them to.
       'an owed act whose marker an admin removed': [{ pendingSpaceActs: [act('ro-x', 'owed')] }, true, false],
+      'an owed act that had marked its rename, the marker removed': [{ pendingSpaceActs: [{ ...act('ro-x', 'owed'), marked: true }] }, true, false],
       'the act of a rename that committed': [{ pendingSpaceActs: [act('ro-y', 'running')] }, false, false],
       'no rename': [{}, false, false],
     };
@@ -116,6 +122,11 @@ describe('every site that takes or empties a space asks for a rename that is not
       const expected = (named, closed) => ({ named, wipeRefused: closed, ...(shape.includes('committed') ? {} : { exchangeHeld: closed }) });
       assert.deepEqual(answers('ro-y'), expected(owned, stands), `${shape}: the new id, where documents of the old one can stand`);
       assert.deepEqual(answers('ro-z'), expected(false, false), `${shape}: a space the rename does not name`);
+      // The old id: closed while part of its data can stand elsewhere, which a marker says, or an act that wrote one once. A rename that waits took nothing.
+      const tookData = (cfg.pendingSpaceActs ?? []).some(a => a.marked) || cfg.pendingSpaceOp !== undefined;
+      assert.equal(wipeRefused('ro-x'), tookData, `${shape}: a wipe of the old id`);
+      const restoreRefused = (() => { try { refuseRestoreWhileRenameStands(cfg); return false; } catch (err) { assert.equal(err.name, 'SpaceHeldByRenameError'); return true; } })();
+      assert.equal(restoreRefused, owned, `${shape}: a restore of the whole instance`);
     }
   });
 });

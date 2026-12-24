@@ -24,7 +24,7 @@
  *
  * Since bundle-106 the guard is the space-act runner's (`spaces/space-act-runner.ts`): every rename and deletion is a runner act,
  * the runner counts a body while it runs and releases it in a `finally`, and recovery asks by KEY — is the marker's OWN op running
- * (`spaceActRunning(op.spaceId)`) — where it used to compare an instance-wide depth counter, which made a long wipe of an unrelated
+ * (`spaceActRunning(op.spaceId, op.type)`) — where it used to compare an instance-wide depth counter, which made a long wipe of an unrelated
  * space look like the marker's op.
  *
  * These tests pin the counter and the call sites, since the failure mode of getting this wrong is a recovery path that silently
@@ -75,7 +75,7 @@ describe('both space operations claim the guard, and recovery reads it', () => {
     const src = strip(readFileSync('server/src/spaces/lifecycle.ts', 'utf8'));
     // The work lives in `resumePendingSpaceOp`, which both the boot/reload reconciler and the op that meets a pending marker call.
     const fn = src.slice(src.indexOf('async function resumePendingSpaceOp'));
-    const guardAt = fn.indexOf('spaceActRunning(op.spaceId)');
+    const guardAt = fn.indexOf('spaceActRunning(op.spaceId, op.type, op.type === \'rename\' ? op.newId : undefined)');
     const workAt = fn.indexOf('moveSpaceData(');
     assert.ok(guardAt > 0, 'the reconciler must consult the guard, by the marker\'s own space');
     assert.ok(workAt > 0 && guardAt < workAt, 'and it must do so before moving any data');
