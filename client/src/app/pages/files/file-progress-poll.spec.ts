@@ -86,6 +86,35 @@ describe('FileProgressPoll', () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
+  // What a job wrote last is read once more when it is over (Q-1176).
+  it('says once that the work is over, however that was learnt, and never for an idle folder or a page that stops it', () => {
+    const ended = vi.fn();
+    const told = new FileProgressPoll(() => entries, refresh, ended);
+    const working = entries, done = [row({ embeddingStatus: 'complete' })];
+    entries = done;
+    told.sync();
+    expect(ended, 'an idle folder').not.toHaveBeenCalled();
+    entries = working;
+    told.sync();
+    told.stop();
+    entries = done;
+    told.sync();
+    expect(ended, 'stopped by the page').not.toHaveBeenCalled();
+
+    entries = working;
+    told.sync();
+    entries = done;
+    told.sync();
+    told.sync();
+    expect(ended, 'a listing before any tick').toHaveBeenCalledTimes(1);
+
+    entries = working;
+    told.sync();
+    refresh.mockImplementation(() => { entries = done; told.sync(); });
+    vi.advanceTimersByTime(PROGRESS_POLL_MS * 3);
+    expect(ended, 'the listing a tick asked for').toHaveBeenCalledTimes(2);
+  });
+
   it('stop() ends it, and a later sync with a row in flight starts a fresh one', () => {
     poll.sync();
     poll.stop();
