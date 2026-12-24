@@ -19,6 +19,8 @@
  * - Placed without an import edge: docs and Markdown (the text-only files and the source gates read them, and run whatever this answers), a
  *   client file (the client stage asks vitest's own `--changed`), and a file a standalone test or helper names by its path or file name (a
  *   test that reads it as text).
+ * - A deleted file answers everything, because what imported it is not in the graph any more, unless it was a test of any kind (`isTestFile`):
+ *   nothing imports a test, so a deleted one reaches the tests that name it and no others.
  * - **Tree readers** (Q-1100), returned apart as `readers` and run beside the reached files by the pure stage (`pureSelection`): a test that
  *   lists the tracked tree or walks a folder reads files no import names, so the import walk never selects it. bundle-429's preflight passed
  *   while its first Full run failed four such gates. A test is a reader when it, or a module it reaches by import in any directory, calls
@@ -165,12 +167,12 @@ export function selectReached({ changed, sources, deleted = [] }) {
     if (trigger) return all(trigger);
     if (edges.has(f)) { entries.push(f); continue; }
     if (TEXT_ONLY.test(f)) { placedBy.push(f); continue; }
-    if (gone.has(f) && isStandaloneTest(f)) { placedBy.push(f); continue; }
-    if (gone.has(f)) return all(`${f} was deleted, and what imported it cannot be read from the graph`);
+    if (gone.has(f) && !isTestFile(f)) return all(`${f} was deleted, and what imported it cannot be read from the graph`);
     const base = posix.basename(f);
     const mentions = helpers.filter(s => s.code.includes(f) || s.code.includes(base)).map(s => s.file);
     if (mentions.length > 0) { entries.push(...mentions); continue; }
-    if (f.startsWith('client/')) { placedBy.push(f); continue; }
+    // No standalone test names it: a deleted test reaches nothing (nothing imports a test), and a client file is the client stage's to place.
+    if (gone.has(f) || f.startsWith('client/')) { placedBy.push(f); continue; }
     return all(`${f} is in no import graph and no standalone test names it, so what it reaches is unknown`);
   }
   const files = [...reachingTo(edges, entries)].filter(isStandaloneTest).sort();
