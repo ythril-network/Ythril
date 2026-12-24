@@ -26,9 +26,10 @@
  *     derived from them, their hash cache entries (`files/path-keyed-cache.ts`) and the jobs are re-keyed together (`files/rekey-rows.ts`),
  *     after the batch's links were converged onto the new ids and before the old ids' links are removed (`files/move-links.ts`). Whatever
  *     fails, each file is wholly at its old path or wholly at its new one.
- *  5. **Re-queue the embed work** once every batch has committed (`files/file-embed-work.ts`): a moved file's embed text is built from
+ *  5. **Re-point the edges** that name a moved file (`files/move-edges.ts`), in slices, once every record is at its new path.
+ *  6. **Re-queue the embed work** once every batch has committed (`files/file-embed-work.ts`): a moved file's embed text is built from
  *     its path, so the vector it carried is the old path's. Read from the rows at the destination, best-effort, never making the move owed.
- *  6. **Forget the marker** only when nothing of the move is still owed.
+ *  7. **Forget the marker** only when nothing of the move is still owed.
  *
  * ## What a failure after the bytes moved is
  *
@@ -77,6 +78,7 @@ import { ActNotRecorded, DestinationExists, DestinationHeldAfterMove, FileSystem
 import { assertDestinationFree, assertDestinationReachable, assertNotMovedIntoItself } from './destination.js';
 import { batchesOf, holdsAtDestination, planMove, rebuiltFileRow, type MoveBatch, type MovePlan } from './move-plan.js';
 import { convergeLinks, retireLinks, type LinkMove } from './move-links.js';
+import { carryEdges } from './move-edges.js';
 import { moveTiming } from './move-timing.js';
 import { runMoveOnce } from './move-flight.js';
 import { StaleRekeyPlan, rekeyRows } from './rekey-rows.js';
@@ -264,7 +266,7 @@ function stillOwed(spaceId: string, src: string, dst: string, err: unknown): Mov
 
 /**
  * Everything that follows the bytes, in the order a retry can finish: the sidecars' bytes, the settle of the tombstones the move
- * left pending, then the records in batches. A failure of any of it is {@link MoveStillOwed} — the marker stays, the jobs stay held —
+ * left pending, then the records in batches, then the edges in slices. A failure of any of it is {@link MoveStillOwed} — the marker stays, the jobs stay held —
  * and nothing in here swallows one. The marker is forgotten only when the move is no longer owed.
  *
  * It is the move itself, so it meets its own destination and never refuses it as one: the sidecars move by the step of a move that has
@@ -273,7 +275,7 @@ function stillOwed(spaceId: string, src: string, dst: string, err: unknown): Mov
  * need: `DestinationHeldAfterMove`, thrown before the first batch (nothing is half-carried) and by a re-plan that finds one later,
  * unwrapped: the marker stays, the jobs stay held, the move stays owed and says so, and deleting that file lets it finish.
  */
-async function completeMove(spaceId: string, src: string, dst: string, held: readonly string[]): Promise<void> {
+async function completeMove(spaceId: string, src: string, dst: string, held: readonly string[], actor: WebhookActor | undefined): Promise<void> {
   let unplacedAtSource: readonly string[] = [];
   let kindMoved: PathKind = 'file';
   try {
@@ -320,8 +322,10 @@ async function completeMove(spaceId: string, src: string, dst: string, held: rea
       started = true;
       await carryBatchReplanning(spaceId, plan, batch, held);
     }
-    // The records have been carried: the tombstones a case-only rename kept pending (its old spelling answers on the disk whether or not the
-    // rename happened, so only the records say) are published now. For any other move this finds nothing pending.
+    // The edges, once every record is at its new path: one that names a path its file did not reach would be worse than one left behind.
+    await carryEdges(spaceId, { src, dst, kind }, { cameBack: () => cameBackAtSource(spaceId, plan), actor });
+    // Everything has been carried: the tombstones a case-only rename kept pending (its old spelling answers on the disk whether or not the
+    // rename happened, so only the records and edges say) are published now. For any other move this finds nothing pending.
     await settleBegunMove(spaceId, src, dst);
     // What no row carried: the cache entries of rowless files under the source (a conflict copy, unrecorded bytes) and of its sidecars'
     // trees. Forgotten, not carried — the next manifest walk hashes them at the destination once.
@@ -346,14 +350,14 @@ async function completeMove(spaceId: string, src: string, dst: string, held: rea
 }
 
 /** A source with no bytes: a move this instance began and a failure stopped is finished; anything else is an orphan beside whatever is at the destination. */
-async function finishOrRefuse(spaceId: string, src: string, dst: string): Promise<void> {
+async function finishOrRefuse(spaceId: string, src: string, dst: string, actor: WebhookActor | undefined): Promise<void> {
   // Without the marker this is an orphan `src` beside an unrelated `dst`; "completing" it would overwrite that file's jobs, chunks and
   // sidecars, so it is refused. A path that cannot be looked at is thrown, never read as "not owed".
   if (!(await moveIsOwed(spaceId, src, dst))) {
     await abandonMove(spaceId, src, dst);
     throw new NotFoundError(notFoundSentence('Path', src, { space: spaceId }));
   }
-  await finishBegunMove(spaceId, src, dst);
+  await finishBegunMove(spaceId, src, dst, actor);
 }
 
 /**
@@ -363,7 +367,7 @@ async function finishOrRefuse(spaceId: string, src: string, dst: string): Promis
  * have had their turn. Those of a sidecar that could not move were dropped then, because it was still here, so the ones that are left at the
  * source are noted again before this attempt moves them, under the marker of the move with all it holds. The bytes are at `dst`, so what the path IS is read there.
  */
-async function finishBegunMove(spaceId: string, src: string, dst: string): Promise<void> {
+async function finishBegunMove(spaceId: string, src: string, dst: string, actor: WebhookActor | undefined): Promise<void> {
   // A crash between the link and the removal of the old name left two names for the bytes, and `moveIsOwed` reads that as bytes moved:
   // the old name goes first, so what is carried below is carried from a file with one name. The clock its deletion is published by is read before
   // that: a move that cannot record the old name as gone leaves both names.
@@ -374,7 +378,7 @@ async function finishBegunMove(spaceId: string, src: string, dst: string): Promi
   // A sidecar that cannot be looked at or read cannot be noted, so nothing of this try begins.
   const sidecars = await sidecarsLeaving(spaceId, src, dst, kind).catch((err: unknown) => { throw stillOwed(spaceId, src, dst, err); });
   try {
-    await withPendingTombstones(spaceId, sidecars, { move }, async () => completeMove(spaceId, src, dst, await holdJobsForMove(spaceId, src, kind)));
+    await withPendingTombstones(spaceId, sidecars, { move }, async () => completeMove(spaceId, src, dst, await holdJobsForMove(spaceId, src, kind), actor));
   } catch (err) {
     // Its sentence says that nothing was moved, which is not true here. What stopped the note is in the log already.
     throw err instanceof ActNotRecorded ? new MoveStillOwed(src, dst, err) : err;
@@ -405,7 +409,7 @@ export async function finishOwedMove(spaceId: string, src: string, dst: string, 
   await resolveSafePathChecked(spaceId, dst);
   return await runMoveOnce(spaceId, src, dst, async () => {
     if (!(await moveIsOwed(spaceId, src, dst))) return false;
-    await finishBegunMove(spaceId, src, dst);
+    await finishBegunMove(spaceId, src, dst, actor);
     announceMove(spaceId, src, dst, actor);
     return true;
   });
@@ -453,7 +457,7 @@ async function makeMove(
       // A case-only rename publishes nothing at this step: its old spelling answers on the disk whether or not the rename happened, so the
       // tombstones of its old ids wait for the records to have been carried (`completeMove` settles them then: `whatBecameOfPath`).
     }, pendingAmong(pending, isOneNameUnderTwoSpellings(src, dst) ? [] : moved));
-    await completeMove(spaceId, src, dst, held);
+    await completeMove(spaceId, src, dst, held, actor);
   });
 }
 
@@ -468,7 +472,7 @@ export async function moveFileCascade(spaceId: string, src: string, dst: string,
   await adoptLegacyRowsUnder(spaceId, dst);
   await runMoveOnce(spaceId, src, dst, async () => {
     if (!(await bytesHeldAt(spaceId, src))) {   // under whichever spelling the bytes are held (Q-581)
-      await finishOrRefuse(spaceId, src, dst);
+      await finishOrRefuse(spaceId, src, dst, actor);
     } else {
       assertNotMovedIntoItself(spaceId, src, dst);
       await assertDestinationReachable(spaceId, dst);

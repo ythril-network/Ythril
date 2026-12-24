@@ -204,7 +204,7 @@ their own rather than relationships, and they still block — the refusal names 
 drop the reference. **That refusal comes before anything is removed:** a cascade a fact, chrono entry or file
 refuses deletes no edge either, and answers `409` with the current preview.
 
-**How the edges go:** a chunk at a time (500 a chunk), each chunk ONE transaction — the edges' delete and their
+**How the edges go:** a chunk at a time (100 a chunk), each chunk ONE transaction — the edges' delete and their
 tombstones land together or not at all, so an edge is never gone without the tombstone that tells peers to
 delete it too. Each tombstone carries the deleted edge's own `seq` (`originalSeq`). A failure part-way leaves
 the chunks before it removed and the rest untouched; preview again and repeat the delete to continue. Webhooks

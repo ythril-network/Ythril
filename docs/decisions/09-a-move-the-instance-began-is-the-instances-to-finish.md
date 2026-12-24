@@ -29,8 +29,8 @@ receiver's **tree**, which can change.
 ## Decision
 
 - **Whether a move is owed is one question, asked by everything that could forget it.** A move is owed when its marker is
-  present, its bytes are at the destination and not at the source, something of the file (a record, a link or a queued
-  job) is still at the source, and the bytes at the destination are the ones the move carried. Every remover of a marker
+  present, its bytes are at the destination and not at the source, something of the file (a record, a link, an edge
+  that names it or a queued job) is still at the source, and the bytes at the destination are the ones the move carried. Every remover of a marker
   and the media worker's "source is gone" reconcile ask it; none decides by age or by "no bytes here" — except the
   absent-bytes sweep ([decision 21](21-a-file-whose-bytes-are-gone-is-removed-here-only-after-evidence-and-an-explicit-delete-keeps-its-tombstone.md)),
   which alone removes a record for its lost bytes, and asks `moveIsOwed` and `pathsCarriedByOwedMoves` first. The media worker
@@ -49,10 +49,10 @@ receiver's **tree**, which can change.
   the bytes moved is `409` `destination_held_after_move`, and the move stays owed.
 - **An act that removes bytes records its tombstone first or does not begin.** A move and both delete doors (and the
   retention sweep's delete, which goes through the same cascade) refuse before any byte goes when the tombstone cannot be
-  written: a store failure is `503`, anything else is `500` with `code: "act_not_recorded"`. **A delete's link tombstones follow its
-  bytes**: the links this instance wrote from the file and from its derived ids are removed after the bytes and before the row, each
+  written: a store failure is `503`, anything else is `500` with `code: "act_not_recorded"`. **A delete's link and edge tombstones follow its
+  bytes**: the links this instance wrote from the file and from its derived ids, and the edges it wrote that name either, are removed after the bytes and before the row, each
   with a tombstone, and the file's own tombstone is published once they are gone, so a delete that failed in that step has told
-  no peer and its retry tells them once. Links another instance wrote stay with it (ADR 05).
+  no peer and its retry tells them once. Links and edges another instance wrote stay with it (ADR 05).
 - **A destination a file blocks, or where something already stands, is `409`** (`code: "path_blocked"` or
   `"destination_exists"`, `path` relative to the space), the same on every door, and refused before anything is
   written. Not `400`/`422`, for the sync reason above; not `404`, which says the **source** names nothing; and the error
@@ -82,6 +82,8 @@ receiver's **tree**, which can change.
 - **Moves stranded before this change are not repaired by the move; the rows they and deletes leaked are** — by a recurring
   cursor scan in the retention sweep (`files/leaked-rows-repair.ts`), which removes only derived rows of a file that is gone and
   the links this instance wrote from a path whose file tombstone it published, irreversibly, and never a row it cannot explain.
+  It takes no edges: one left at an old path by an earlier release stays.
+- **A file uploaded at the source of an owed move ends that move**, so the links and edges not yet carried stay with the new file.
 - **A `404` on a retried move can mean it was finished**, by housekeeping or by an earlier attempt the caller never saw.
   Integrators list the destination before moving again.
 - **A sync sender keeps retrying a `409`.** That is the point, and also the cost: a path that stays blocked on the

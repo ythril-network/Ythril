@@ -252,6 +252,10 @@ included (written as a new local version that replicates, and a colliding duplic
 relinks. A write whose edge or link a merge moved is not refused: it is written, on the survivor, and only a row that was actually taken back is refused or
 reported. See [Upsert an Edge](04b-graph-api.md#upsert-an-edge) and [Links](04g-links-api.md).
 
+**An edge follows a file that moves, and goes with a fact, chrono entry or file that is deleted.** `strictLinkage` changes neither for a
+file; for a fact or a chrono entry it refuses the delete while an edge names it, so only one that expires takes its edges there. A move gives an edge this instance wrote a new id, because an edge's id is made of its ends; a delete removes only the edges this
+instance wrote. See [Files](05-files-api.md#a-file-is-identified-by-its-path-and-that-is-the-one-record-type-where-it-is).
+
 **A connection the write cannot honour changes nothing — the other fields of the patch included.** An `edges` entry
 the space's schema refuses, or on a `strictLinkage` space whose far end names nothing (of any kind), answers `422`
 with the `schema_violation` body and `field` naming the entry (`edges[0].to`); a `link*` id that names nothing, or a

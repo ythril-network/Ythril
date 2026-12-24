@@ -4,9 +4,10 @@
  *
  * ## The question it answers
  *
- * "Every edge and link that names `absorbed` names `survivor` instead, and none is left naming a record that is about to go." Two doors ask it: the
- * entity merge (`executeMerge`: the absorbed entity's edges and the links that point at it) and Review's fork resolve (`brain/forks.ts`: the fork's
- * edges and the links on either side of it, to the parent). They differ in which links the record is on the end of — an entity is only ever a `to`
+ * "Every edge and link that names `absorbed` names `survivor` instead, and none is left naming a record that is about to go." The
+ * entity merge asks it (`executeMerge`: the absorbed entity's edges and the links that point at it), Review's fork resolve (`brain/forks.ts`: the fork's
+ * edges and the links on either side of it, to the parent) and, for the edges alone, a file's move (`files/move-edges.ts`: from the old path to the
+ * new one, a slice at a time). The first two differ in which links the record is on the end of — an entity is only ever a `to`
  * (`LinkClass`: nothing hangs off an entity), a fact is a `from` of entity links and a `to` of chrono and file links — and in nothing else, so the
  * kind is the one parameter ({@link RelinkKind}).
  *
@@ -34,6 +35,7 @@ import { readStoredById } from '../db/read-by-id.js';
 import { edgeIdFor } from './edge-id.js';
 import { edgeEndpointKind } from './entity-refs.js';
 import { edgeEndsAt, endIsRecord, endsOfRecord, relinkedEnds } from './edge-ends-of-record.js';
+import { LANDING_ORDER } from './list-sort.js';
 import { linkIdFor } from './links.js';
 import { rekeyEdges, embedQueueWorkFor, type EdgeRekey } from './edge-rekey.js';
 import { enqueueWriteEmbedJobs, retireEmbedJobs, EMBED_PRIORITY } from './embed-queue.js';
@@ -52,7 +54,7 @@ import type { LabelReadings } from '@ythril-network/schema/internal';
 import type { RefKind } from '../config/types-knowledge.js';
 import type { EdgeDoc, LinkDoc } from '../config/types.js';
 
-/** What kind of record is absorbed: it decides which links are on the end of it. */
+/** What kind of record is absorbed: it decides which links are on the end of it. A file is absorbed by nothing; its edges follow its move (`files/move-edges.ts`). */
 export type RelinkKind = Extract<RefKind, 'entity' | 'fact' | 'chrono'>;
 
 /**
@@ -61,7 +63,7 @@ export type RelinkKind = Extract<RefKind, 'entity' | 'fact' | 'chrono'>;
  * {@link relationshipEdgesOfRecord} instead. An end is matched by id AND kind (`edge-ends-of-record.ts`): an edge of a fact that holds the record's id
  * is not an edge of the record (Q-321).
  */
-export function edgesOfRecord(spaceId: string, id: string, kind: RelinkKind) {
+export function edgesOfRecord(spaceId: string, id: string, kind: RefKind) {
   return asFilter<EdgeDoc>({ spaceId, ...edgeEndsAt(id, kind) });
 }
 
@@ -70,7 +72,7 @@ export function edgesOfRecord(spaceId: string, id: string, kind: RelinkKind) {
  * relink read: a fork edge is not a second relationship of the record, so it is no duplicate, no endpoint-rule break and no contradiction of its subject (Q-624,
  * design rev 4 section 6). The clause is inside, so no detection can drop it.
  */
-export function relationshipEdgesOfRecord(spaceId: string, id: string, kind: RelinkKind) {
+export function relationshipEdgesOfRecord(spaceId: string, id: string, kind: RefKind) {
   return asFilter<EdgeDoc>({ spaceId, ...edgeEndsAt(id, kind), ...CHOSEN_VERSION_ROWS });
 }
 
@@ -153,22 +155,28 @@ export interface EdgeRelink {
   deletedDuplicateEdgeIds: string[];
   /** The ids the moved edges are stored under now (re-keyed and written in place): what `relink-rule-breaks.ts` judges once the transaction has committed. */
   relinkedIds: string[];
+  /** How many edges of the record this call dealt with, the forks that moved without their subject included: as many as its `limit` is "there may be more". */
+  taken: number;
 }
 
 /**
  * Every edge of `absorbedId` now ends at `survivorId`: a duplicate (the survivor already holds that identity) is deleted with its tombstone, the rest
  * are re-keyed onto the id their new identity derives, or written in place where the re-key declines (an edge a peer authored, unless `moveForeign`:
  * the fork resolve moves those too, see `rekeyEdges`).
+ *
+ * `limit` takes a SLICE: at most that many of them, the latest to land first (the embedder works from the oldest, so the two meet once and not at every
+ * edge), each with its forks, and once no other is left the forks whose subject does not end here, in the same measure. `taken` says how many it was, so `taken === limit` is "there may be more" and the caller asks again. The file move asks
+ * it (`files/move-edges.ts`): a file may be cited by more edges than one transaction can carry. Without it nothing is left, as a merge needs.
  */
 export async function relinkEdgesOfRecord(
-  spaceId: string, { absorbedId, survivorId, kind, moveForeign = false }: { absorbedId: string; survivorId: string; kind: RelinkKind; moveForeign?: boolean },
+  spaceId: string, { absorbedId, survivorId, kind, moveForeign = false, limit }: { absorbedId: string; survivorId: string; kind: RefKind; moveForeign?: boolean; limit?: number },
   { now, session }: { now: string; session: ClientSession },
 ): Promise<EdgeRelink> {
   const edgeColl = col<EdgeDoc>(spaceCollection(spaceId, 'edges'));
   // WITH their vectors: a re-key carries the stored document across, embedding included (`rekeyEdges`). The ids first, then the documents by id in
   // chunks: inside the transaction a read must come back in one batch (`db/write-bound.ts`), and a hub's edges with their vectors are far more than one batch holds.
   const ids = (await edgeColl
-    .find(relationshipEdgesOfRecord(spaceId, absorbedId, kind), { session, projection: { _id: 1 } })
+    .find(relationshipEdgesOfRecord(spaceId, absorbedId, kind), { session, projection: { _id: 1 }, ...(limit === undefined ? {} : { limit, sort: LANDING_ORDER }) })
     .toArray() as Array<Pick<EdgeDoc, '_id'>>).map(e => e._id);
   const edges = [...(await readStoredById<EdgeDoc>(spaceCollection(spaceId, 'edges'), ids, 'carried', { session })).values()];
   const relinked = edges.map(edge => ({ edge, ...relinkedEnds(edge, absorbedId, survivorId, kind) }));
@@ -229,8 +237,14 @@ export async function relinkEdgesOfRecord(
    * not a relationship of the record), and they are never edited in place: `remintForks` inserts each under an id that derives from its new subject,
    * version and body, and removes the old id behind a tombstone, in this transaction. Past the fork cap it throws, and the transaction writes nothing.
    */
-  const forkEdges = await edgeColl.find(asFilter<EdgeDoc>({ spaceId, ...edgeEndsAt(absorbedId, kind), forkOf: { $exists: true } }),
-    { session, projection: { _id: 1, forkOf: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 } }).toArray() as unknown as Array<Pick<EdgeDoc, '_id' | 'from' | 'to' | 'label' | 'fromKind' | 'toKind'> & { forkOf: string }>;
+  const forksHere = async (forkOf: Record<string, unknown>, atMost?: number) => await edgeColl.find(asFilter<EdgeDoc>({ spaceId, ...edgeEndsAt(absorbedId, kind), forkOf }),
+    { session, projection: { _id: 1, forkOf: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 }, ...(atMost === undefined ? {} : { limit: atMost }) })
+    .toArray() as unknown as Array<Pick<EdgeDoc, '_id' | 'from' | 'to' | 'label' | 'fromKind' | 'toKind'> & { forkOf: string }>;
+  // A slice takes the forks of ITS subjects: one of a later slice's would be re-minted under a subject that has not moved, and stay behind it when it does.
+  // The forks left when no subject is (their subject is gone, or ends elsewhere) fill what is left of the slice.
+  const forkEdges = limit === undefined ? await forksHere({ $exists: true }) : ids.length > 0 ? await forksHere({ $in: ids }) : [];
+  const alone = limit === undefined || ids.length >= limit ? [] : await forksHere({ $exists: true, $nin: ids }, limit - ids.length);
+  forkEdges.push(...alone);
   if (forkEdges.length > 0) {
     const becameOf = new Map<string, string>();
     toRelink.forEach((r, i) => becameOf.set(r.edge._id, moved[i]?.edge._id ?? r.edge._id));
@@ -254,7 +268,10 @@ export async function relinkEdgesOfRecord(
     await remintForks(spaceId, 'edge', [...repoints.values()], { session, now });
   }
   const rekeyed = moved.filter((m): m is EdgeRekey => m !== null);
-  return { rekeyed, deletedDuplicateEdgeIds: duplicates.map(e => e._id), relinkedIds: [...rekeyed.map(m => m.edge._id), ...inPlace.map(r => r.edge._id)] };
+  return {
+    rekeyed, deletedDuplicateEdgeIds: duplicates.map(e => e._id), relinkedIds: [...rekeyed.map(m => m.edge._id), ...inPlace.map(r => r.edge._id)],
+    taken: ids.length + alone.length,
+  };
 }
 
 /**

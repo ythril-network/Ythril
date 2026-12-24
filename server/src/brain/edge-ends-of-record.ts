@@ -37,6 +37,11 @@ export function endIsRecord(side: 'from' | 'to', id: string, kind: RefKind): Rec
   return { [side]: id, [`${side}Kind`]: kind === 'entity' ? { $in: [null, 'entity'] } : kind };
 }
 
+/** {@link endIsRecord} for any of several records of one `kind`. */
+export function endIsOneOf(side: 'from' | 'to', ids: readonly string[], kind: RefKind): Record<string, unknown> {
+  return { ...endIsRecord(side, '', kind), [side]: { $in: [...ids] } };
+}
+
 /** The filter fragment for "either end of this edge is record `id` of `kind`", to be spread into an edge filter beside `spaceId`. */
 export function edgeEndsAt(id: string, kind: RefKind): { $or: Record<string, unknown>[] } {
   return { $or: [endIsRecord('from', id, kind), endIsRecord('to', id, kind)] };

@@ -28,18 +28,21 @@
  *   every failure is logged and the next step still runs.
  *
  * It does NOT remove the bytes (the callers hold them under their own locks and their own tombstone ordering) and it does
- * NOT touch tombstones (a tombstone is the act's, written before and published after it). **And it does not remove the file's links,
- * on purpose**: a link is a record of whoever wrote it, so only a delete THIS instance makes takes the links this instance wrote
- * ({@link removeLinksOfDeletedFiles}, below, called by the local cascade around this one). The media worker's reconcile and a
- * peer's file tombstone come through here too, and a peer deleting its copy of a file is not this instance deciding that the people,
- * facts and chrono entries its links name are no longer the file's (ADR 05).
+ * NOT touch tombstones (a tombstone is the act's, written before and published after it). **And it does not remove the file's links or
+ * edges, on purpose**: each is a record of whoever wrote it, so only a delete THIS instance makes takes those this instance wrote
+ * ({@link removeLinksOfDeletedFiles} and {@link removeEdgesOfDeletedFiles}, below, called by the local cascade around this one). The media
+ * worker's reconcile and a peer's file tombstone come through here too, and a peer deleting its copy of a file is not this instance deciding
+ * that the people, facts and chrono entries its links and edges name are no longer the file's (ADR 05).
  */
 import { log, peerText } from '../util/log.js';
 import { toDocId } from '../util/paths.js';
 import { fileLinkSourcesOf } from '../brain/link-adjacency.js';
 import { removeFileLinksThisInstanceWrote } from '../brain/links.js';
-import { isDerivedRowOf, type PathKind } from './moved-paths.js';
-import { topLevelFilesAmong } from './derived-rows.js';
+import { fileEdgeEndsOf } from '../brain/file-edge-ends.js';
+import { removeEdgesNaming } from '../brain/edges-of-removed-records.js';
+import type { WebhookActor } from '../webhooks/webhook-actor.js';
+import type { PathKind } from './moved-paths.js';
+import { withoutTheIdsOf } from './ids-of-path.js';
 import { unlessTheStoreFailed } from '../brain/store-failure.js';
 import { invalidateUsageCache } from '../quota/quota.js';
 import { cancelMediaJob } from './media/job-queue.js';
@@ -156,17 +159,27 @@ export async function removeLinksOfDeletedFiles(
   spaceId: string, path: string, kind: PathKind,
   { surviving = [], createdUntil }: { surviving?: readonly string[]; createdUntil?: string } = {},
 ): Promise<number> {
-  let sources = await fileLinkSourcesOf(spaceId, path, kind);
-  if (surviving.length > 0) {
-    const alive = new Set(surviving.map(toDocId));
-    // A derived row of a file that is still there goes with that file, never ahead of it; one that is a top-level file of its own is read as that file.
-    const derived = sources.filter(s => s.includes('#') && !alive.has(s));
-    const topLevel = await topLevelFilesAmong(spaceId, derived);
-    const survivors = [...alive];
-    const ofSurvivor = (s: string): boolean => s.includes('#') && survivors.some(a => isDerivedRowOf(s, a, topLevel));
-    sources = sources.filter(s => !alive.has(s) && !ofSurvivor(s));
-  }
+  const sources = await withoutTheIdsOf(spaceId, await fileLinkSourcesOf(spaceId, path, kind), surviving);
   const removed = await removeFileLinksThisInstanceWrote(spaceId, sources, createdUntil === undefined ? {} : { createdUntil });
   if (kind === 'directory' && removed > 0) log.info(`Removed ${removed} link(s) of the files of directory ${peerText(path)} (space: ${peerText(spaceId)})`);
+  return removed;
+}
+
+/**
+ * Remove the edges THIS instance wrote that name a deleted file or a row derived from it, at either end, with their tombstones (Q-1141): the twin of
+ * {@link removeLinksOfDeletedFiles} for the other thing that names a file by its path, called beside it wherever that is and under the same rules. It
+ * runs after the bytes and before the row, called directly so its failure fails the delete, and a second time once the row is gone.
+ *
+ * `surviving` are the files still on disk, whose edges stay. `writtenUntil` bounds the second pass by when an edge was LAST written, where the
+ * links ask when a link was made: an edge saved again for a file uploaded at the path since keeps the time it was made (`brain/edges-of-removed-records.ts`,
+ * which also says why an edge goes with either end and an edge another instance wrote stays). `actor` is told of each edge that went. Returns how many.
+ */
+export async function removeEdgesOfDeletedFiles(
+  spaceId: string, path: string, kind: PathKind,
+  { surviving = [], writtenUntil, actor }: { surviving?: readonly string[]; writtenUntil?: string; actor?: WebhookActor | undefined } = {},
+): Promise<number> {
+  const named = await withoutTheIdsOf(spaceId, await fileEdgeEndsOf(spaceId, path, kind), surviving);
+  const removed = await removeEdgesNaming(spaceId, 'file', named, { writtenUntil, actor });
+  if (kind === 'directory' && removed > 0) log.info(`Removed ${removed} edge(s) of the files of directory ${peerText(path)} (space: ${peerText(spaceId)})`);
   return removed;
 }

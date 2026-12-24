@@ -626,6 +626,10 @@ DELETE /api/brain/spaces/:spaceId/facts/:id
 > **Changed in 4.0:** a linked chrono entry or file blocks this delete, so a script that deleted such a fact
 > on an older version now gets `409` — clear the link first. With `strictLinkage` off it always succeeds.
 
+**The edges that name the fact.** With `strictLinkage` on, an edge that names it at either end blocks the delete like a link does. With it
+off, and when the fact expires, those edges go with it: each one this instance wrote is removed with a tombstone and, for a delete somebody
+made, an `edge.deleted` webhook. An edge another instance wrote stays.
+
 Deleting a record deletes its **forks** too: the versions sync kept when a peer wrote it differently at the same version (they carry `forkOf` naming it).
 Each goes behind a tombstone of its own, for facts, entities, chrono entries and edges alike, and the entity delete preview counts them (`forks`). A
 fork alone is deleted by its own id, like any record.

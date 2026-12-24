@@ -389,6 +389,8 @@ export const delete_factTool: ToolHandler = {
     + 'because those two link fields had no reader anywhere in the server — the reference was stored and '
     + 'replicated and nothing could see it, so the referring record was quietly left pointing at a fact '
     + 'that no longer existed. With strict linkage OFF the delete still always succeeds.\n\n'
+    + 'THE EDGES THAT NAME IT GO WITH IT, at whichever end they name it, each with its own tombstone. Only those this instance wrote: '
+    + 'an edge another instance wrote stays. With strict linkage on, an edge that names it refuses the delete instead, as a link does.\n\n'
     + 'A TOMBSTONE IS WRITTEN, so the deletion propagates to peer instances on the next sync: ' + DELETION_REACH + ' The '
     + 'record is not quietly resurrected from a peer that still has it. That is also why this cannot be undone by '
     + 'writing the record back with the same id — the tombstone outranks it.\n\n'

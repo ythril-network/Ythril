@@ -47,13 +47,11 @@ import { MAX_PEER_PATH_LENGTH } from '../util/request-bounds.js';
 import { getConfig } from '../config/loader.js';
 import { andPredicates } from '../db/and-predicates.js';
 import { writtenHereFilter } from '../sync/written-here.js';
-import { toDocId } from '../util/paths.js';
 import type { RefKind } from '../config/types-knowledge.js';
 import type { AuthorRef, LinkDoc } from '../config/types.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { LIVE_FILE_ROW } from '../files/live-file-row.js';
-import { isDerivedRowOf } from '../files/moved-paths.js';
-import { topLevelFilesAmong } from '../files/derived-rows.js';
+import { fileIdsOfPath } from '../files/ids-of-path.js';
 import { escapeRegex } from '../util/redos.js';
 import { legacyField, LINK_TARGETS, linkLabelOf } from './link-labels.js';
 
@@ -351,44 +349,24 @@ export async function aFileUnderHoldsALink(spaceId: string, root: string): Promi
 }
 
 /**
- * The files under the directory `root` that are the `from` of a link row, each once — the file ids a directory move has links
- * to carry. {@link aFileUnderHoldsALink}'s question asked for the whole set instead of one hit, so what a move carries is what its
- * owed check looks for: a file's delete leaves its link rows behind, so a path can hold links and no record, and a move that carried
- * only the links of records it found would stay owed for ever. Same prefix, same refusal of an empty root.
- */
-export async function fileLinkSourcesUnder(spaceId: string, root: string): Promise<string[]> {
-  if (!root) throw new RangeError('fileLinkSourcesUnder: an empty root would ask about every file in the space');
-  return await distinctStringsOf(col<LinkDoc>(spaceCollection(spaceId, 'links')), 'from',
-    asFilter<LinkDoc>({ fromKind: 'file', from: { $regex: `^${escapeRegex(root)}/` } }));
-}
-
-/**
  * The file ids that are the `from` of a link row and belong to `path` taken as a `kind` — each once. THE selection of "the links a file
  * (or a directory's files) holds", asked by the move that carries them, the move whose abandon takes them back, and the delete that
  * removes them ({@link fileLinksThisInstanceWrote} reads the rows of what this returns).
  *
  * - `'file'`: the file's own id AND its derived ids (`path#…`: the chunk and face rows a conversion leaves, which a link can start
  *   from). On whole names — `a.txt` takes `a.txt` and `a.txt#chunk0`, never `a.txt.bak` — which is what a prefix of the TEXT would get wrong.
- * - `'directory'`: everything under `path/`, derived ids included ({@link fileLinkSourcesUnder}).
+ * - `'directory'`: everything under `path/`, derived ids included: {@link aFileUnderHoldsALink}'s question asked for the whole set, so what a
+ *   move carries is what its owed check looks for, also at a path that holds links and no record.
  *
  * ## What it prevents
  *
- * A file's links hang off its path, so a delete that leaves them gives them to whatever is uploaded at the path next. A selection that
- * read only the file's own id left its derived ids' links behind, and one that matched the text as a prefix took another file's. Written
- * here once, the three callers cannot disagree about which links a path owns. An empty path is refused rather than read as "every file".
+ * A file's links hang off its path, so a delete that leaves them gives them to whatever is uploaded at the path next. Which ids a path owns is
+ * decided in `files/ids-of-path.ts`, for the links here and for the edges (`file-edge-ends.ts`), so the callers cannot disagree. An empty path
+ * is refused rather than read as "every file".
  */
 export async function fileLinkSourcesOf(spaceId: string, path: string, kind: 'file' | 'directory'): Promise<string[]> {
-  const id = toDocId(path).replace(/\/+$/, '');
-  if (!id) throw new RangeError('fileLinkSourcesOf: an empty path would ask about every file in the space');
-  if (kind === 'directory') return await fileLinkSourcesUnder(spaceId, id);
-  const sources = await distinctStringsOf(col<LinkDoc>(spaceCollection(spaceId, 'links')), 'from',
-    asFilter<LinkDoc>({ fromKind: 'file', from: { $regex: `^${escapeRegex(id)}(?:#|$)` } }));
-  // `a#b.txt` spells a derived row of `a` AND a file whose own name holds a `#`: a source that is a top-level file row is that other
-  // file, and its links are not this file's to take ({@link isDerivedRowOf}, whose guard is the rows read here).
-  const others = sources.filter(s => s !== id);
-  if (others.length === 0) return sources;
-  const topLevel = await topLevelFilesAmong(spaceId, others);
-  return sources.filter(s => s === id || isDerivedRowOf(s, id, topLevel));
+  return await fileIdsOfPath(spaceId, path, kind, pattern => distinctStringsOf(
+    col<LinkDoc>(spaceCollection(spaceId, 'links')), 'from', asFilter<LinkDoc>({ fromKind: 'file', from: { $regex: pattern } })));
 }
 
 /**

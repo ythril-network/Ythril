@@ -468,6 +468,8 @@ export const delete_chronoTool: ToolHandler = {
     + '`suppressEmbeddings` — it stays listable by `filter` and reachable by traversal.\n\n'
     + 'THE ENTITIES AND FACTS IT LINKS ARE NOT TOUCHED. Its links are links rather than ownership; '
     + 'deleting the entry drops the references and leaves every referenced record in place.\n\n'
+    + 'THE EDGES THAT NAME IT GO WITH IT, at whichever end they name it, each with its own tombstone. Only those this instance wrote: '
+    + 'an edge another instance wrote stays. With strict linkage on, an edge that names it refuses the delete instead, as a link does.\n\n'
     + 'IT IS REFUSED IF SOMETHING STILL POINTS AT IT, in a space with strict linkage on — a file LINKED to '
     + 'this entry blocks the delete, and the error names it. Clear the link first (`linkChronos: []` on the '
     + 'file, or `delete_link`).\n\n'

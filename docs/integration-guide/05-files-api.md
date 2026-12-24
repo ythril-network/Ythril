@@ -410,8 +410,8 @@ Entities, facts, edges and chrono entries all carry a UUID. **A file's metadata 
 path. `sha256` changes on every save and `seq` is a sync counter, so neither is a handle either.
 
 **It is deliberate, and the reason is deletion.** A delete writes a sync tombstone per removed path so
-peers remove their copies; the link records a file takes part in hang off that same id, a rename
-re-keys them, and a delete removes the ones this instance wrote. A second identity would be a second thing each of those has to reconcile, and the one that
+peers remove their copies; the links and edges a file takes part in hang off that same id, a rename
+carries them along, and a delete removes the ones this instance wrote. A second identity would be a second thing each of those has to reconcile, and the one that
 disagreed would be found by an operator rather than by a test.
 
 **So a rename changes a file's identity, and two guarantees make that survivable.** Both are asserted by
@@ -422,6 +422,7 @@ them from outside and built a workaround they did not need.
 |---|---|
 | **A move carries the whole record, and re-embeds it** | `description`, `tags`, `properties`, `sha256` and the link arrays all arrive at the new path. The record is re-inserted under the new key with every field intact, and is then queued for embedding at the new path: a file's embedding text includes its path, so the vector it had described the old one. A passage or caption that had an embedding job waiting keeps it under its new name. A move never re-extracts text or re-runs media analysis. A move gives the moved records a new version (`seq`) above any deletion held for their new path; `updatedAt` and the author are kept. Asserted by `a-move-takes-everything-a-delete-would-db.test.js`. |
 | **What the file owns moves with it** | Its chunk records (`path#chunkN`), a converted document's Markdown (`_converted/…`) and extracted images (`_extracted/…`, with their captions and faces) are re-keyed to the new path, on disk and in the metadata, and each still names the moved file as its parent. A conversion still running when the move lands writes nothing under the old path: it is re-run where the file now is. Nothing is left under the old path to find with `filter`, and a later delete of the moved file removes all of it. The file's **links** (to entities, facts and chrono entries) follow it too, for a folder move as for a single rename. Asserted by `a-moved-file-leaves-nothing-at-its-old-path-db.test.js`. |
+| **The edges that name it follow it** | At either end, for the file and for its passages (`path#chunkN`), for a folder move as for a single rename; everything the edge says is kept. **An edge's id is made of its ends, so an edge this instance wrote has a new id after the move**, and the old id gets a tombstone: read the edge again rather than keep the id. An edge another instance wrote keeps its id and names the new path. Two edges that say the same thing after the move become one: the one already at the new path stays, and the other goes with its own properties, as in an entity merge, and is announced as `edge.deleted`. A new id is announced by no webhook. **An edge or a link that names a conversion sidecar itself** (`_converted/…`, `_extracted/…`) does not follow the file, and does not go with it: connect the file. Asserted by `a-files-edges-follow-its-move-db.test.js`. |
 | **A content rewrite touches only what you send** | `POST` with a body carrying no `description`, `tags` or `properties` changes the bytes, the size and the hash, and leaves those three exactly as they were. Sending a `description` or `tags` replaces that one. Sending `properties` **merges** them over the stored ones, as `update_file_meta` does: a key you name is set, every other stored key stays, and `{}` changes nothing. To remove a key, send `update_file_meta` with `deleteFields`. The one exception is a `description` the server made from the old bytes (`descriptionSource` `generated` or `extracted`): other bytes remove it, with the `excerpt` and the vector, in the same write, and the new run writes a new one ([Replacing a file with other bytes](05b-media-embedding.md#replacing-a-file-with-other-bytes)). A description a person wrote stays. |
 
 **To hold a stable handle onto a file, mint your own id into `properties` and resolve it with a query**
@@ -485,14 +486,18 @@ its derived records (each with a link tombstone, so a peer does not restore it),
 artifacts — chunk records plus the on-disk `_converted/<id>.md` and `_extracted/<id>/` sidecars —
 are removed from the file store. **A link another instance wrote stays with it**: the delete does not carry it, and a file
 uploaded at the path later is linked to what that instance linked, until that instance removes the link
-([Links API](04g-links-api.md)). A link a fact or a chrono entry holds *to* the file is the record's own and is not touched. **Everything derived from the file goes with it, however deep:** the records of an
+([Links API](04g-links-api.md)). A link a fact or a chrono entry holds *to* the file is the record's own and is not touched.
+**The edges this instance wrote that name the file, or a passage of it, go too**, at whichever end they name it, each with a
+tombstone and an `edge.deleted` webhook: an edge says how two things relate, and says nothing once one is gone. An edge another
+instance wrote stays, as its links do. `files: write` is enough for this, in a delete and in a move: it reaches the edges with
+that file as an end and no others. **Everything derived from the file goes with it, however deep:** the records of an
 extracted image's caption and faces hang from the image, not from the file, and are removed too; so are the metadata rows
 a sidecar left on this instance (one an older peer delivered before sidecars became instance-local included),
 flagged or removed as the file's own record is (`softDeleteFileMeta`), and the queued jobs of the extracted images.
 A directory `<id>.md/` standing beside the file is not the file's: its converted tree (`_converted/<id>.md/`) is never
-touched by the file's delete. Deleting a **directory** does the same for every file beneath it (their links included),
+touched by the file's delete. Deleting a **directory** does the same for every file beneath it (their links and edges included),
 including the `_converted/<path>` and `_extracted/<path>` subtrees, and writes a sync **tombstone**
-per removed file so peers delete their copies too (otherwise the next sync would push them back). The links go once the tree
+per removed file so peers delete their copies too (otherwise the next sync would push them back). The links and edges go once the tree
 has: those of a file a failure left standing stay with it, and a repeat of the delete removes the rest.
 
 **A delete takes what derives from the file even work running at that moment.** A media job that is processing the file
@@ -506,7 +511,8 @@ again at the same path in that instant can receive the link. **Records a previou
 running, a row a move did not re-root, a link a delete left) are **removed by a repair that runs in the background**,
 a few pages per sweep cycle (`TTL sweep: repairing rows a deleted file left`; see [Setup → Background jobs](11-setup-api.md#background-jobs-and-the-spaces-they-walk)):
 the derived rows whose file is gone (no record, a deleted file's audit record, or another file), and the links of a
-file **this instance** deleted that this instance wrote, with a tombstone so peers drop them. It never removes a row it
+file **this instance** deleted that this instance wrote, with a tombstone so peers drop them. **It does not take edges:** one that
+a move or a delete before 6.6.0 left at an old path stays there until you remove it. It never removes a row it
 cannot explain (a chain of derived rows deeper than the walk reads), a row newer than the scan, or anything of a file
 that is back, and a removal is irreversible. Until it reaches them they are invisible to the file listing, but a leaked
 face record is still matched by gallery search, and one can attach to a file re-uploaded at the same path.
