@@ -22,7 +22,7 @@
  * fallback without cooling the primary down — the endpoint is fine, it declined this content.
  */
 import Anthropic from '@anthropic-ai/sdk';
-import { boundedModelJson, boundedErrorText } from './bounded-read.js';
+import { boundedModelJson, boundedErrorText, brokenAnswer } from './bounded-read.js';
 import { chatUrlFor, claudeBaseFor, claudeModelsUrlFor } from '../files/converters/vlm-endpoint.js';
 import { postWithBackoff } from '../extractor/model-post.js';
 import { withBundledPullHint } from '../files/media/bundled-pull-hint.js';
@@ -172,6 +172,8 @@ async function claude(endpoint: ChatEndpoint, req: ChatRequest, transport: ChatT
         if (transport.sleep && retryable && attempt < CLAUDE_RETRIES) { await transport.sleep(backoffDelayMs(attempt, CLAUDE_BACKOFF_BASE_MS, CLAUDE_BACKOFF_CAP_MS)); continue; }
         throw fail(`HTTP ${err.status}: ${err.message}`, err.status);
       }
+      // The SDK parses the answer itself, and the parser quotes a piece of a broken one: refused in the words of the other wires.
+      if (err instanceof SyntaxError) throw new SyntaxError(brokenAnswer('Model'));
       throw err;
     }
   }

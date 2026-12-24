@@ -14,6 +14,7 @@ import { inChunks } from '../../util/chunks.js';
 import { toDocId } from '../../util/paths.js';
 import type { StepProgress } from '../converters/types.js';
 import type { MediaJobDoc, FileMetaDoc } from '../../config/types.js';
+import { withoutModelKeys } from '../../config/model-keys.js';
 import { log, peerText } from '../../util/log.js';
 import { withJitter } from '../../util/backoff.js';
 import { newClaimToken, revokingClaims, stalledJobWarning, writeUnderClaim, type JobClaim } from './lease.js';
@@ -1256,13 +1257,13 @@ export async function retryFailedJobs(spaceId: string): Promise<number> {
 // ── Helpers ───────────────────────────────────────────────────────────────
 
 /**
- * Strip internal service URLs, file paths and stack traces from error strings
+ * Strip model keys, internal service URLs, file paths and stack traces from error strings
  * before they are stored in `lastError` / returned to clients.
  * Logs the raw error server-side before sanitisation.
  */
 function sanitiseError(raw: string): string {
-  // Remove anything that looks like a URL
-  let s = raw.replace(/https?:\/\/[^\s,;)]+/g, '[url]');
+  // The model keys first, while they are whole; then anything that looks like a URL
+  let s = withoutModelKeys(raw).replace(/https?:\/\/[^\s,;)]+/g, '[url]');
   // Remove Unix-style absolute paths
   s = s.replace(/\/[a-z][a-z0-9_/-]+/gi, '[path]');
   // Bounded by the one renderer (redacted, cut on a code point, saying it was cut) — the URL and path scrubbing above

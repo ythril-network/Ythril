@@ -59,6 +59,7 @@ import { embeddingSuppressedFor } from './suppress-embeddings.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
 import type { BrainEmbedJobDoc, BrainEmbedRecordType } from '../config/types.js';
 import { RECORD_TYPES } from '../config/types.js';
+import { withoutModelKeys } from '../config/model-keys.js';
 import { spaceCollection } from '../db/space-collection.js';
 
 // The words rule and the message derivation live with the verdict (`embed-errors.ts`, which imports nothing). No server module imports them from
@@ -679,8 +680,8 @@ export async function failEmbedJob(
   const lostChildFailures = opts.lostChildFailures ?? 0;
   const endsJob = embedVerdictEndsJob(verdict, { attempts, lostChildFailures });
   // Stored, and read back by `list_embed_jobs`: the one renderer — redacted, cut on a code point, saying it was cut —
-  // rather than a code-unit slice that can split a surrogate (bundle-30 I6, C16).
-  const lastError = peerText(embedFailureMessage(failure), { max: 500 });
+  // rather than a code-unit slice that can split a surrogate (bundle-30 I6, C16). The model keys go first, while they are whole.
+  const lastError = peerText(withoutModelKeys(embedFailureMessage(failure)), { max: 500 });
 
   // The embedder refused THIS INPUT as too large (HTTP 413), or the record is a stored passage over the embedder's ceiling: neither
   // changes on a retry, so the job ends at once with its budget spent (`attempts` at the maximum is how every reader of a failed job
