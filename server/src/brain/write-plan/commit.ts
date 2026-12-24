@@ -44,7 +44,10 @@ import { enqueueWriteEmbedJobs, EMBED_PRIORITY } from '../embed-queue.js';
 import { linkIdFor } from '../link-id.js';
 import { removeWithTombstones } from '../tombstones.js';
 import { takeBackEdgesToGoneEntities, takeBackLinksToGoneEntities } from '../gone-entity-references.js';
-import { EndpointRemoved, ENDPOINT_REMOVED } from '../../util/errors.js';
+import { atReadSeq } from '../../db/at-read-seq.js';
+import { VERSION_FLOOR_CAP } from '../../util/seq.js';
+import { MAX_ATTEMPTS } from '../write-at-read-version.js';
+import { EndpointRemoved, ENDPOINT_REMOVED, RecordWriteRaceLost } from '../../util/errors.js';
 import type { AuthorRef, EdgeDoc, LinkDoc, TombstoneDoc } from '../../config/types.js';
 import type { RefKind } from '../../config/types-knowledge.js';
 import type { DesiredLinks } from '../links.js';
@@ -328,6 +331,55 @@ export interface LinkReconcile {
 }
 
 /**
+ * After link rows were written: no stored one of them keeps a deletion mark of its id, and none stands at or below one. Answers the rows that got a
+ * new version for that, by id.
+ *
+ * A row's version is above every mark that was held when it was given. A mark can still land between that and the write: a peer's, or that of another
+ * call that added and removed the same link. The link stood below it then, and every peer that holds the mark refuses the link. So a row that still
+ * stands gets a version above the mark. A row that is gone was removed by whoever left the mark, and both are left alone.
+ *
+ * One look after the write is enough: a removal that comes later finds the row, and removes it with its mark.
+ */
+async function clearMarksOf(spaceId: string, rows: readonly LinkDoc[]): Promise<Map<string, LinkDoc>> {
+  const lifted = new Map<string, LinkDoc>();
+  const tombstones = col<TombstoneDoc>(spaceCollection(spaceId, 'tombstones'));
+  for (const chunk of inChunks([...rows], READ_CHUNK)) {
+    let left: LinkDoc[] = chunk;
+    for (let tries = 1; left.length > 0; tries++) {
+      await tombstones.deleteMany(asFilter<TombstoneDoc>({ $or: left.map(row => ({ _id: row._id, seq: { $not: { $gte: row.seq } } })) }));
+      const marks = await readStoredById<Pick<TombstoneDoc, 'seq'>>(spaceCollection(spaceId, 'tombstones'), left.map(row => row._id), { seq: 1 });
+      const again: LinkDoc[] = [];
+      for (const row of left) {
+        const mark = marks.get(row._id);
+        if (mark === undefined) continue;
+        if (mark.seq > VERSION_FLOOR_CAP) {
+          // No version is given above the cap, so nothing can stand over this mark. It goes, unless it names this row, or a later one, as what it deleted.
+          await tombstones.deleteOne(asFilter<TombstoneDoc>({ _id: row._id, seq: mark.seq, originalSeq: { $not: { $gte: row.seq } } }));
+          continue;
+        }
+        if (tries >= MAX_ATTEMPTS) throw new RecordWriteRaceLost(row._id, tries, 'the link stands below a deletion of it, which other instances follow. Remove it and add it again');
+        const next = await liftLinkRow(spaceId, row);
+        if (next === null) continue;
+        lifted.set(row._id, next);
+        again.push(next);
+      }
+      left = again;
+    }
+  }
+  return lifted;
+}
+
+/** Give a link row a new version, above the deletion mark held for its id, only while it is the row that was written. `null` when it is not any more. */
+async function liftLinkRow(spaceId: string, row: LinkDoc): Promise<LinkDoc | null> {
+  const [stamp] = await versionsFor(spaceId, [row._id], { parts: ['links'] });
+  return withLandingStamp(spaceId, [localRow(stamp!.version)], async ([patch]) => {
+    const next: LinkDoc = { ...row, ...patch! };
+    const done = await col<LinkDoc>(spaceCollection(spaceId, 'links')).replaceOne(asFilter<LinkDoc>({ ...atReadSeq(row._id, row.seq), spaceId }), next);
+    return done.matchedCount === 1 ? next : null;
+  }, 'link.reconcile.lift');
+}
+
+/**
  * Make each record's link rows equal what its write says — the one writer of link rows.
  *
  * `desired` names only the classes the caller wrote; a class it omits is left alone, an empty array removes.
@@ -337,7 +389,7 @@ export interface LinkReconcile {
  *
  * A removal writes its TOMBSTONE — a link deleted without one comes back on the next pull from any peer that
  * still holds it — and a re-created link clears the tombstone that retired it, or the next pull would delete it
- * again on the strength of a deletion the caller has since reversed. A mark of a deletion that came AFTER the row stays (Q-1208).
+ * again on the strength of a deletion the caller has since reversed. A mark of a deletion that came AFTER the row stays ({@link clearMarksOf}, Q-1208).
  *
  * `written` holds the rows this call stored, the ones taken back since included; a row another call stored first is not among them.
  *
@@ -387,7 +439,6 @@ export async function reconcileLinkRows(
     return { added: added.length, removed: removed.length, takenBack: [] as string[], written: [] as LinkDoc[] };
   });
 
-  const tombstones = col<TombstoneDoc>(spaceCollection(spaceId, 'tombstones'));
   const now = new Date().toISOString();
   // The removals and the additions are ONE admitted and counted unit (`admitSpaceWrite`): the additions CREATE link rows.
   await admitSpaceWrite(spaceId, 'links', async () => {
@@ -401,7 +452,7 @@ export async function reconcileLinkRows(
       const versions = await versionsFor(spaceId, additions.map(a => a._id), { parts: ['links'] });
       /** The additions, by index, whose row another call stored first. */
       const there = new Set<number>();
-      await withLandingStamp(spaceId, versions.map(v => localRow(v.version)), async (patches) => {
+      const stored = await withLandingStamp(spaceId, versions.map(v => localRow(v.version)), async (patches) => {
         const rows = additions.map(({ _id, r, to, toKind }, i) => ({
           _id, spaceId, from: r.from, fromKind: r.fromKind, to, toKind, author: r.author,
           createdAt: now, updatedAt: now, ...patches[i]!,
@@ -417,15 +468,13 @@ export async function reconcileLinkRows(
           if (failures === null || !onlyDuplicateKeys(failures)) throw err;
           for (const f of failures) there.add(f.index);
         }
-        const mine = rows.filter((_, i) => !there.has(i));
-        rows.forEach((row, i) => { const c = counts[additions[i]!.at]!; if (there.has(i)) c.added--; else c.written.push(row); });
-        // Every mark of a written row's id goes, except one that names this row, or a later one, as what it deleted: somebody removed the link since.
-        for (const chunk of inChunks(mine, READ_CHUNK)) {
-          await tombstones.deleteMany(asFilter<TombstoneDoc>({ $or: chunk.map(row => ({ _id: row._id, originalSeq: { $not: { $gte: row.seq } } })) }));
-        }
+        return rows;
       }, 'link.reconcile.add');
+      const lifted = await clearMarksOf(spaceId, stored.filter((_, i) => !there.has(i)));
+      const rows = stored.map(row => lifted.get(row._id) ?? row);
+      rows.forEach((row, i) => { const c = counts[additions[i]!.at]!; if (there.has(i)) c.added--; else c.written.push(row); });
       // The writer's half of the two-sided check (Q-305): a row that names an entity deleted meanwhile is taken back, and the record that carried it keeps its write.
-      const taken = await takeBackLinksToGoneEntities(spaceId, additions.map((a, i) => ({ _id: a._id, to: a.to, toKind: a.toKind, seq: versions[i]!.version })));
+      const taken = await takeBackLinksToGoneEntities(spaceId, additions.map((a, i) => ({ _id: a._id, to: a.to, toKind: a.toKind, seq: rows[i]!.seq })));
       for (const [i, a] of additions.entries()) {
         const entityId = taken.get(a._id);
         if (entityId === undefined) continue;
