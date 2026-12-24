@@ -3957,7 +3957,7 @@
   "data.refusal.FEATURE_DISABLED": "Das ist auf dieser Instanz deaktiviert: Ein Administrator muss YTHRIL_DB_MIGRATION_ENABLED=true setzen.",
   "data.refusal.backup_names_unserved_spaces": "Das Backup enthält Spaces, die diese Instanz nicht mehr führt (nach dem Backup umbenannt oder gelöscht); ihre Daten haben kein Ziel. Ohne sie wiederherstellen oder abbrechen.",
   "data.refusal.backup_not_whole": "Dieses Backup kann nicht wiederhergestellt werden: Es ist unvollständig oder nicht lesbar. Es wurde nichts geändert.",
-  "data.refusal.restore_rename_stands": "Die Umbenennung eines Space ist nicht abgeschlossen, daher kann jetzt kein Backup wiederhergestellt werden. Versuchen Sie es erneut, wenn die Umbenennung beendet ist; wurde sie unterbrochen, wiederholen Sie sie oder starten Sie den Server neu.",
+  "data.refusal.restore_rename_stands": "Die Umbenennung eines Space ist nicht abgeschlossen, daher kann jetzt kein Backup wiederhergestellt werden. Versuchen Sie es erneut, wenn die Umbenennung beendet ist; wurde sie unterbrochen, wiederholen Sie sie oder starten Sie den Server neu. Wird auch die Wiederholung abgelehnt, muss zuerst ein Administrator der Instanz die Umbenennung klären.",
   "data.refusal.no_restore_standing": "Es läuft keine Wiederherstellung.",
   "data.refusal.restore_act_running": "Die Wiederherstellung eines Space läuft gerade; brechen Sie ab, sobald sie beendet ist.",
   "data.refusal.no_migrate_standing": "Es läuft keine Migration.",

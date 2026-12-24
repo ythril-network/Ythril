@@ -281,7 +281,8 @@ export async function finishPositionsOf(spaceId: string): Promise<SpaceBackfillR
     units: unitsOf(kind),
     unit: (u) => doUnit(spaceId, kind, u),
     label: unitName,
-    markDone: () => recordPositionsReady(spaceId, kind),
+    // Asked again: a rename that began during the pass took collections away before their unit came, and that unit found no row to carry.
+    markDone: () => !renameTakesAway(getConfig(), spaceId) && recordPositionsReady(spaceId, kind),
     onFinished: (changed) => log.info(`Space '${peerText(spaceId)}': ${kind === 'carry' ? 'carried' : 'repaired'} the positions of ${changed} row(s); the space takes part in sync again.`),
     when: 'next tick',
   });

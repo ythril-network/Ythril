@@ -29,6 +29,7 @@
  * the rename would then look as if nothing had moved. For the same reason a resume stores that it begins to move (`mayHaveMoved`), before it does.
  */
 import type { Config, PendingSpaceOp } from '../config/types.js';
+import type { SpaceActEntry } from '../config/types-space-acts.js';
 import type { SpaceActStanding } from './space-act-contract.js';
 import { spaceIdConfiguredOrRetired } from './space-id-claim.js';
 import { peerText } from '../util/log.js';
@@ -68,8 +69,20 @@ export function ownSpaceOp(cfg: Pick<Config, 'pendingSpaceOp'>, op: SpaceOpIdent
 /** Does an operation stand that can go on? A held rename moves nothing, and waits for an operator as long as it takes. */
 export const spaceOpUnderWay = (cfg: Pick<Config, 'pendingSpaceOp'>): boolean => standingSpaceOps(cfg).some(op => !op.newIdTaken);
 
+/**
+ * Say on the act of the rename `op`, if one is registered, that its marker was written ({@link SpaceActEntry.marked}). Every writer of a rename's marker
+ * does, so an act that an older version left owed carries it too once a resume has taken the rename up. Answers whether it changed one.
+ */
+export function noteMarkerOnAct(cfg: RenameRecords, op: SpaceOpIdentity): boolean {
+  if (op.type !== 'rename') return false;
+  const acts = (cfg.pendingSpaceActs ?? []).filter(act => act.kind === 'rename' && act.localId === op.spaceId && act.newId === op.newId && !act.marked);
+  for (const act of acts) act.marked = true;
+  return acts.length > 0;
+}
+
 /** Record `op` as the operation under way, in front of every other. The caller saves. */
 export function markSpaceOp(cfg: Config, op: PendingSpaceOp): void {
+  noteMarkerOnAct(cfg, op);
   storeSpaceOps(cfg, [op, ...standingSpaceOps(cfg).filter(standing => !sameSpaceOp(standing, op))]);
 }
 
@@ -106,6 +119,7 @@ export function renameBeginsToMove(cfg: Config, op: SpaceOpIdentity & { newId: s
   const own = ownSpaceOp(cfg, op);
   if (!own || own.newIdTaken || !cfg.spaces.some(s => s.id === op.spaceId) || spaceIdConfiguredOrRetired(cfg, op.newId)) return false;
   own.mayHaveMoved = true;
+  noteMarkerOnAct(cfg, op);
   return true;
 }
 
@@ -137,9 +151,10 @@ export function renameMayNotCommit(cfg: Config, op: SpaceOpIdentity & { newId: s
  */
 export function keepMovedRename(cfg: Config, op: PendingSpaceOp & { newId: string }): boolean {
   const own = ownSpaceOp(cfg, op);
-  if (own) { own.mayHaveMoved = true; return true; }
-  if (!cfg.spaces.some(s => s.id === op.spaceId) && cfg.spaces.some(s => s.id === op.newId)) return false;
-  storeSpaceOps(cfg, [...standingSpaceOps(cfg), { ...op, mayHaveMoved: true }]);
+  if (!own && !cfg.spaces.some(s => s.id === op.spaceId) && cfg.spaces.some(s => s.id === op.newId)) return false;
+  noteMarkerOnAct(cfg, op);
+  if (own) own.mayHaveMoved = true;
+  else storeSpaceOps(cfg, [...standingSpaceOps(cfg), { ...op, mayHaveMoved: true }]);
   return true;
 }
 
@@ -161,6 +176,11 @@ function renameActs(cfg: RenameRecords): (PendingSpaceOp & { moving: boolean; ma
   return (cfg.pendingSpaceActs ?? []).flatMap(act => (act.kind === 'rename' && act.newId && act.newId !== act.localId
     ? [{ type: 'rename' as const, spaceId: act.localId, newId: act.newId, startedAt: act.registeredAt, moving: act.state === 'running', marked: act.marked === true }] : []));
 }
+
+/** The acts of renames that an admin ended: owed, marked once, and their marker is gone. Each closes its space until it has run again, which ends it. */
+export const endedRenameActs = (cfg: RenameRecords): SpaceActEntry[] => (cfg.pendingSpaceActs ?? []).filter(act =>
+  act.kind === 'rename' && act.state === 'owed' && act.marked === true && act.newId !== undefined && act.newId !== act.localId
+    && !ownSpaceOp(cfg, { type: 'rename', spaceId: act.localId, newId: act.newId }));
 
 /**
  * Refuse a restore while any rename is not over, in the widest sense: marked, held or not, or registered in any state, one that waits its turn included.

@@ -10,6 +10,8 @@ import { moveVersionMark, versionMarkOf } from '../util/version-mark.js';
 import { moveScanCursors, undoOfScanCursorMove } from '../brain/scan-cursor.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { bytesPresent } from '../files/stored-bytes.js';
+import { withinFsBound } from '../util/time-bound.js';
+import { spaceActKnob } from './space-act-contract.js';
 import path from 'path';
 import { getDb } from '../db/mongo.js';
 import { getConfig, saveConfig, getDataRoot, mutateConfig, reloadConfig } from '../config/loader.js';
@@ -20,7 +22,7 @@ import { retargetSpaceAliases, spaceNameInUseRefusal, SpaceNameInUseError } from
 import { repairStaleSpaceIds, repairStaleSpaceIdsReporting } from './_shared.js';
 import { RenameLedger } from './rename-ledger.js';
 import { isIdBeingCreated } from './space-id-claim.js';
-import { clearSpaceOp, heldRenameRefusal, keepMovedRename, markSpaceOp, ownSpaceOp, renameMayNotCommit, SpaceHeldByRenameError, standingSpaceOps } from './space-op-marker.js';
+import { clearSpaceOp, heldRenameRefusal, keepMovedRename, markSpaceOp, noteMarkerOnAct, ownSpaceOp, renameMayNotCommit, renameTakesAway, SpaceHeldByRenameError, standingSpaceOps } from './space-op-marker.js';
 import { endOrHoldRename } from './held-rename.js';
 import { forgetHeld } from './schema-stamp.js';
 import {
@@ -101,6 +103,10 @@ type FileTreeStep = <T>(fn: () => Promise<T>) => Promise<T>;
  */
 interface FolderMove { state: 'not begun' | 'running' | 'landed' | 'refused' }
 
+/** Does this directory stand? Bounded as the move itself is: on a stuck mount the look alone would hold the lane, and every resume and rename after it. */
+const directoryThere = (p: string): Promise<boolean> =>
+  withinFsBound(() => bytesPresent(p), spaceActKnob('SPACE_ACT_FS_MS'), 'a look at a directory of a rename');
+
 /** Keep in `move` what becomes of `work`, the call that moves the directory; answers `work`. */
 function followed(move: FolderMove, work: ReturnType<typeof moveTree>): ReturnType<typeof moveTree> {
   move.state = 'running';
@@ -118,7 +124,7 @@ function followed(move: FolderMove, work: ReturnType<typeof moveTree>): ReturnTy
  */
 async function treeBack(fileTree: FileTreeStep, from: string, to: string, move: FolderMove): Promise<void> {
   if (move.state === 'running') throw new Error('its move did not end in time and is still running');
-  if (!(await bytesPresent(from)) || (move.state !== 'landed' && await bytesPresent(to))) return;
+  if (!(await directoryThere(from)) || (move.state !== 'landed' && await directoryThere(to))) return;
   await fileTree(() => moveTree(from, to, { replaceDestination: 'if-empty' }));
 }
 
@@ -148,7 +154,7 @@ export async function moveSpaceData(
     const [found] = await db.listCollections({ name }, { nameOnly: false }).toArray();
     return found ? String(found.info?.uuid) : null;
   };
-  const there = (p: string): Promise<boolean> => bytesPresent(p);
+  const there = directoryThere;
 
   // 1. Rename MongoDB collections ({oldId}_* → {newId}_*). Only collections still
   //    under the old prefix remain after a partial run, so this is idempotent.
@@ -668,18 +674,24 @@ async function renameSpaceInner(
     // Another op's marker: finish it first (`settlePendingSpaceOpBefore`), or refuse with why it cannot be. Imported
     // at the call because `lifecycle.ts` imports this module — a static import back would close a cycle.
     const { settlePendingSpaceOpBefore } = await import('./lifecycle.js');
-    await settlePendingSpaceOpBefore(`rename space '${oldId}'`, [oldId, newId]);
-    if (!cfg.spaces.some(s => s.id === oldId)) throw new Error(unknownSpaceSentence(oldId));
-    if (cfg.spaces.some(s => s.id === newId)) throw new Error(`Space '${newId}' already exists`);
+    const otherRenameOfIt = renameTakesAway(cfg, oldId);
+    try { await settlePendingSpaceOpBefore(`rename space '${oldId}'`, [oldId, newId]); }
+    catch (err) {
+      // Behind an earlier rename of its own space this one ends here, with nothing begun: left owed it would follow the space to the id that rename gives
+      // it, and rename it once more long after its caller was told that it failed.
+      if (otherRenameOfIt && err instanceof Error) throw new RenameMovedBack(err);
+      throw err;
+    }
+    if (!cfg.spaces.some(s => s.id === oldId)) throw new RenameMovedBack(new Error(unknownSpaceSentence(oldId)));
+    if (cfg.spaces.some(s => s.id === newId)) throw new RenameMovedBack(new Error(`Space '${newId}' already exists`));
   }
 
   // Write-ahead: record the intent (atomically) before touching MongoDB/fs, and on the act that its marker was written.
-  const act = cfg.pendingSpaceActs?.find(e => e.id === entryId);
-  if (!resuming || (act && !act.marked)) {
-    if (!resuming) markSpaceOp(cfg, { type: 'rename', spaceId: oldId, newId, startedAt: new Date().toISOString() });
-    if (act) act.marked = true;
+  const op = { type: 'rename' as const, spaceId: oldId, newId };
+  if (!resuming) {
+    markSpaceOp(cfg, { ...op, startedAt: new Date().toISOString() });
     saveConfig(cfg);
-  }
+  } else if (noteMarkerOnAct(cfg, op)) saveConfig(cfg);
 
   const ledger = new RenameLedger();
   // An attempt that found the marker stands on what an earlier attempt moved and could not move back. It cannot tell those collections from ones a
@@ -738,6 +750,8 @@ async function refusedRenameEnd(
   } else if (markerCleared) {
     log.info(`Rename of space '${peerText(oldId)}' to '${peerText(newId)}' was refused; what had moved was moved back and '${peerText(oldId)}' stands whole`);
   } else if (left.length === 0) {
+    const held = heldRenameRefusal(getConfig(), [oldId, newId], `rename space '${oldId}'`);
+    if (held) return held;
     log.error(`Rename of space '${peerText(oldId)}' to '${peerText(newId)}' was refused and moved back, but its marker could not be cleared. The marker is kept: repeating the same rename finishes it.`);
   } else {
     let over = false;

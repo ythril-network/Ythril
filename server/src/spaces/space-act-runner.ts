@@ -69,7 +69,7 @@ import { holdBootResume } from './boot-resume-holds.js';
 import { log, peerText } from '../util/log.js';
 import { logInternalAudit, logAuditEntryInBackground, internalAuditInput } from '../audit/audit.js';
 import { withinSpaceActScope } from './space-act-scope.js';
-import { markerStanding, standingSpaceOps } from './space-op-marker.js';
+import { markerStanding, SpaceHeldByRenameError, standingSpaceOps } from './space-op-marker.js';
 import { auditRoundEffect, ROUND_SPACE_ACT_OPERATION, SPACE_ACT_COMPLETED_OPERATION } from '../networks/round-audit.js';
 import type * as Registry from '../metrics/registry.js';
 import {
@@ -795,7 +795,8 @@ function failed(id: string, entry: SpaceActEntry, err: unknown, via: string): Sp
     ? `The ${entry.kind} of space '${entry.localId}' cannot complete: ${err.message} It is not retried; abandon it to lift the hold.`
     : wholeSet
       ? `The ${entry.kind} of this instance did not complete; it is retried automatically at ${retryAt}.`
-      : `The ${entry.kind} of space '${entry.localId}' did not complete; it is retried automatically at ${retryAt}.`;
+      // A rename that stands in the way is something the operator can end, so the sentence says which.
+      : `The ${entry.kind} of space '${entry.localId}' did not complete; it is retried automatically at ${retryAt}.${err instanceof SpaceHeldByRenameError ? ` ${err.message}` : ''}`;
   try {
     mutateConfig(cfg => {
       // One body for the whole set failed for every member alike, so every member carries the one retry clock and is due together.
@@ -922,11 +923,18 @@ export function reportSlowSpaceActs(now: number): void {
 
 // ── what the gauges and the stand-aside read ────────────────────────────────────────────────────────────────────
 
-/** A body for `localId` is in its lane NOW: of any kind, or of `kind` alone. */
-export function spaceActRunning(localId: string, kind?: SpaceActKind): boolean {
-  if (kind !== undefined) return [...startedAt.values()].some(s => s.localId === localId && s.kind === kind);
-  return (runningBySpace.get(localId) ?? 0) > 0;
+/**
+ * A body for `localId` is in its lane NOW: of any kind, or of `kind` alone, and of the rename to `newId` alone. Asked with a kind, the space is the one the
+ * act names today: a body goes on with a space whose rename it finished first.
+ */
+export function spaceActRunning(localId: string, kind?: SpaceActKind, newId?: string): boolean {
+  if (kind === undefined) return (runningBySpace.get(localId) ?? 0) > 0;
+  return [...startedAt].some(([id, started]) => started.kind === kind && (spaceOfAct(id) ?? started.localId) === localId
+    && (newId === undefined || readEntry(id)?.newId === newId));
 }
+
+/** The space the act of entry `id` names today, or undefined when it has ended: a rename's commit gives every act of the space the new id. */
+export const spaceOfAct = (id: string): string | undefined => readEntry(id)?.localId;
 
 /** THE counter: bodies running now, every kind. */
 export function spaceActsRunning(): number {
