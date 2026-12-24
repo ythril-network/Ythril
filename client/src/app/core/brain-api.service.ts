@@ -544,12 +544,14 @@ export class BrainApi {
     return this.filterOne<Edge>(spaceId, 'edges', id);
   }
 
+  /** One fact with its links, for a form: a save sends the lists the form holds, so they have to be the record's (Q-1140). */
   getMemory(spaceId: string, id: string): Observable<Fact> {
-    return this.filterOne<Fact>(spaceId, 'facts', id);
+    return this.filterOne<Fact>(spaceId, 'facts', id).pipe(switchMap(r => this.withLinks(spaceId, 'fact', [r])), map(rows => rows[0]!));
   }
 
+  /** One chrono entry with its links, as `getMemory`. */
   getChrono(spaceId: string, id: string): Observable<ChronoEntry> {
-    return this.filterOne<ChronoEntry>(spaceId, 'chrono', id);
+    return this.filterOne<ChronoEntry>(spaceId, 'chrono', id).pipe(switchMap(r => this.withLinks(spaceId, 'chrono', [r])), map(rows => rows[0]!));
   }
 
   /**
@@ -560,12 +562,14 @@ export class BrainApi {
    * than being re-derived by every view that meets a typed id — and an unknown type throws instead of
    * quietly requesting `/api/brain/spaces/x/undefined/y`, which 404s in a way that reads like a missing
    * record rather than a missing case.
+   *
+   * The record as it is stored, without its links: for a view that shows it. A form reads `getMemory` or `getChrono`.
    */
   getRecord(spaceId: string, type: string, id: string): Observable<Entity | Fact | ChronoEntry | Edge> {
     switch (type) {
       case 'entity': return this.getEntity(spaceId, id);
-      case 'fact': return this.getMemory(spaceId, id);
-      case 'chrono': return this.getChrono(spaceId, id);
+      case 'fact': return this.filterOne<Fact>(spaceId, 'facts', id);
+      case 'chrono': return this.filterOne<ChronoEntry>(spaceId, 'chrono', id);
       case 'edge':   return this.getEdge(spaceId, id);
       default: throw new Error(`getRecord: unknown record type '${type}'`);
     }

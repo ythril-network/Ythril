@@ -737,8 +737,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
         // The open file's own record goes stale in exactly the same way: the description a document gets
         // is written when its job finishes, so a detail pane opened during processing showed none until
         // the file was closed and reopened.
-        const open = this.preview.file();
-        if (open) this.loadSelectedMeta(open);
+        if (this.preview.file()) this.metaStore.refresh();
       }, FileManagerComponent.PROGRESS_POLL_MS);
     } else {
       this.stopProgressPolling();
