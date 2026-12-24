@@ -35,7 +35,7 @@ import { embedderOutagePause } from './embedder-outage-pause.js';
 import { waitOutLocalInferenceBackoff } from './local-inference.js';
 import { SERVER_VERSION } from '../util/server-version.js';
 import { embedStoredRecord } from './embed-record.js';
-import { configuredSpaceIds } from '../spaces/space-lookup.js';
+import { configuredSpaceIds, spaceIsMovingAway } from '../spaces/space-lookup.js';
 import { log, peerText } from '../util/log.js';
 import { startInBackground } from '../util/background-work.js';
 import { intervalJob, INTERVAL_JOB_WINDOW_MS } from '../util/interval-job.js';
@@ -149,6 +149,9 @@ export async function runOneEmbedJob(opts: { heartbeatMs?: number } = {}): Promi
     });
     // The embedder answered: the pause an outage began is over. Only a call that reached it says so (`unchanged`, `gone` and the rest never called it).
     if (outcome === 'embedded') embedderOutagePause.noteEmbedded();
+    // A rename began after the claim: the record may have moved, and `gone` may only mean that. The job stays claimed and moves with its space, where the
+    // stall sweep hands it back.
+    if (outcome !== 'embedded' && spaceIsMovingAway(job.spaceId)) return true;
     await completeEmbedJob(job.spaceId, job.recordType, job.recordId, job.claimToken);
 
     // A rebuild nobody wrote into is not an insert: running the insert rule for it would scan every record of a
@@ -169,6 +172,8 @@ export async function runOneEmbedJob(opts: { heartbeatMs?: number } = {}): Promi
     const msg = embedFailureMessage(err);
     // One failure stands for the queue: the loop claims nothing for a pause (see `embedder-outage-pause.ts`), instead of failing every queued job in turn.
     if (isEmbedUnreachableError(err)) embedderOutagePause.noteUnreachable();
+    // As above: what failed can be the space that moved under the job, which is no fault of the record.
+    if (spaceIsMovingAway(job.spaceId)) return true;
     // `transientFailures` comes from the job the worker already holds — no second read, and no
     // `findOneAndUpdate` to recover a post-increment value. The error itself is passed, not its message: the object is what says an outage.
     await failEmbedJob(job.spaceId, job.recordType, job.recordId, job.attempts, err, job.transientFailures ?? 0, {

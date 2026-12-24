@@ -268,7 +268,7 @@ async function initOwedSpaces(): Promise<OwedInitPass> {
       failures.set(spaceId, err);
       throw err;   // the walk reports it, once per window, and decides whether the store is the reason
     }
-  }, { when: 'next reload' });
+  }, { when: 'next reload', whileRenamed: true });
 
   const landed = initsLanded(walk.outcomes.filter(o => o.status === 'ok' && o.value).map(o => o.spaceId));
   // A space the walk never reached (it stopped, or the space is in quarantine) was not tried, and one a rename cut short is not whole: still owed.

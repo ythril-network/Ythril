@@ -26,6 +26,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { COLLECTION_SUFFIX } from '../config/types-knowledge.js';
 import type { KnowledgeType, SpaceMeta } from '../config/types.js';
 import { readMetaForWrite, carriedStampOf, SCHEMA_FINGERPRINT_FIELD } from '../spaces/schema-stamp.js';
+import { spaceIsMovingAway } from '../spaces/space-lookup.js';
 import { TYPE_FIELD } from './ttl.js';
 import { CHOSEN_VERSION_ROWS } from './chosen-versions.js';
 import { pageMemberList, type ListPage, type ListPageRequest } from './list-page.js';
@@ -322,7 +323,8 @@ export async function sweepStaleUnconvertedItems(spaceId: string, limit = UNCONV
         || definitionNow.get(key) !== item.typeDefinition) stale.push(item._id);
     }
   }
-  if (stale.length === 0) return 0;
+  // Asked after the lookup: a rename that began meanwhile has moved records, and one that moved was not found either.
+  if (stale.length === 0 || spaceIsMovingAway(spaceId)) return 0;
   const done = await items(spaceId).deleteMany(asFilter<UnconvertedItem>({ _id: { $in: stale } }));
   return done.deletedCount;
 }

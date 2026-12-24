@@ -47,7 +47,7 @@ import { col, asFilter } from '../db/mongo.js';
 import { readStoredById } from '../db/read-by-id.js';
 import { notFlaggedIfFile } from '../files/live-file-row.js';
 import { RECORD_COLLECTION as COLLECTION_SUFFIX } from '../config/types.js';
-import { configuredSpaces } from '../spaces/space-lookup.js';
+import { configuredSpaces, spaceIsMovingAway } from '../spaces/space-lookup.js';
 import { eachSpace, eachUnit, type WalkResult } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
 import { intervalJob } from '../util/interval-job.js';
@@ -142,6 +142,8 @@ async function pruneCandidateCollection(spaceId: string, suffix: (typeof CANDIDA
   }
 
   if (toDelete.length > 0) {
+    // Asked after the lookup: a rename that began meanwhile has moved records, and one that moved was not found either.
+    if (spaceIsMovingAway(spaceId)) return { merged: 0, orphaned: 0 };
     await coll.deleteMany(asFilter<{ _id: string }>({ _id: { $in: toDelete } }));
   }
   return result;
