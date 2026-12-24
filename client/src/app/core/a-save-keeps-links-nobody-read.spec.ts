@@ -281,6 +281,64 @@ describe('a save keeps the links its form has not read', () => {
       expect(store.model).toMatchObject({ description: 'of b', linkEntities: 'e7' });
     });
 
+    it('opened again while it is being saved: the form ends with what the save stored, so the next save detaches nothing', () => {
+      file('a.md', 'before');
+      const store = TestBed.inject(FileMetaStore);
+      store.load('work', 'a.md'); server.serve();
+      server.hold = 'path=a.md';
+      store.model.linkFacts = ['f1', 'f2'];
+      store.save('work', 'a.md');
+      store.load('work', 'a.md'); server.serve();
+      expect(store.model.linkFacts).toEqual(['f1']);
+      const locked: boolean[] = [];
+      const seen = store.saved.subscribe(() => locked.push(store.reading()));
+      server.hold = ''; server.serve();
+      seen.unsubscribe();
+      // Between the save's answer and the new read, the old list is on no form that can be saved.
+      expect(locked).toEqual([true]);
+      expect(store.model.linkFacts).toEqual(['f1', 'f2']);
+      store.save('work', 'a.md'); server.serve();
+      expect(server.links.get('a.md')).toEqual({ ...ALL, linkFacts: ['f1', 'f2'] });
+    });
+
+    it('opened again while it is being saved, and the save is stored but its answer is lost: the form ends with what is stored, and says why', () => {
+      file('a.md', 'before');
+      const store = TestBed.inject(FileMetaStore);
+      store.load('work', 'a.md'); server.serve();
+      store.model.linkFacts = ['f1', 'f2'];
+      store.save('work', 'a.md');
+      const saving = TestBed.inject(HttpTestingController).expectOne(r => r.method === 'PATCH');
+      store.load('work', 'a.md'); server.serve();
+      expect(store.model.linkFacts).toEqual(['f1']);
+      file('a.md', 'before', { ...ALL, linkFacts: ['f1', 'f2'] });
+      saving.flush({ error: 'the way back was cut' }, { status: 504, statusText: 'timeout' });
+      expect(store.reading()).toBe(true);
+      server.serve();
+      expect(store.model.linkFacts).toEqual(['f1', 'f2']);
+      expect(store.error()).toBeTruthy();
+      store.save('work', 'a.md'); server.serve();
+      expect(server.links.get('a.md')).toEqual({ ...ALL, linkFacts: ['f1', 'f2'] });
+    });
+
+    it('saved while the page reads it again: what a job wrote after the save is read once more', () => {
+      file('a.md', 'before');
+      const store = TestBed.inject(FileMetaStore);
+      store.load('work', 'a.md'); server.serve();
+      const http = TestBed.inject(HttpTestingController);
+      store.model.description = 'typed';
+      store.save('work', 'a.md');
+      const saving = http.expectOne(r => r.method === 'PATCH');
+      store.refresh();
+      const [asked] = http.match(r => JSON.stringify(r.body).includes('"collection":"files"'));
+      // The server took the save, then a job linked one more record; the save's answer was made between the two.
+      file('a.md', 'typed', { ...ALL, linkEntities: ['e1', 'e2', 'e3'] });
+      saving.flush({ _id: 'a.md', path: 'a.md', description: 'typed', tags: [] });
+      // The read from before the answer may hold what stood there before the save.
+      expect(asked!.cancelled).toBe(true);
+      server.serve();
+      expect(store.model).toMatchObject({ description: 'typed', linkEntities: 'e1, e2, e3' });
+    });
+
     it('closed, and another file put under its name: when that one cannot be read, a save writes nothing onto it', () => {
       file('a.md', 'of the first');
       const store = TestBed.inject(FileMetaStore);
@@ -330,7 +388,7 @@ describe('a save keeps the links its form has not read', () => {
       expect(store.model.description).toBe('before');
     });
 
-    it('read again by every tick of the page: a read slower than the ticks still fills the form', () => {
+    it('read again by every tick of the page: a read slower than the ticks is not ended, and one more follows it', () => {
       file('a.md', 'before');
       const store = TestBed.inject(FileMetaStore);
       store.load('work', 'a.md'); server.serve();
@@ -339,10 +397,13 @@ describe('a save keeps the links its form has not read', () => {
       const [first] = asked();
       store.refresh();
       expect(first!.cancelled).toBe(false);
-      first!.flush({ ok: true, data: { results: [{ _id: 'a.md', path: 'a.md', description: 'written by the job', tags: [] }], total: 1, limit: 1, skip: 0, truncated: false } });
+      first!.flush({ ok: true, data: { results: [{ _id: 'a.md', path: 'a.md', description: 'before', tags: [] }], total: 1, limit: 1, skip: 0, truncated: false } });
+      // The job wrote after that answer was made, and the page stopped its ticks: the one that found the read under way is made up for.
+      file('a.md', 'written by the job');
       server.serve();
       expect(store.model.description).toBe('written by the job');
-      // The next tick after an answer asks again.
+      // Nothing goes on asking by itself, and the next tick asks again.
+      expect(asked()).toEqual([]);
       store.refresh();
       expect(asked().length).toBe(1);
     });
