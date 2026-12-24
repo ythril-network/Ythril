@@ -15,8 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 |---|---|
 | Numbers and yes/no values that became text stay text (since 1.0.1) | `filter` with `{"properties.<key>": {"$type": "string"}}` lists the records of a space where one is text; store the value again through the API or a tool, the property rows keep a text as text |
 | Texts in a number or yes/no property stay replaced: "5 kg" became 5, "yes" became `false` (since 1.0.1) | No filter finds them. Check such properties in records that people edited in the web client |
-| Properties that a save removed stay removed: by the second save of an open record (since 6.0.0), and by any save of a fact (up to 2.4.0) or a chrono entry (2.0.0 to 2.4.0) | Check records that people edited in the web client while a tool, another tab or a synced instance wrote to them, and store what is missing again |
-| Texts and dates that somebody emptied, but that stayed stored, are still there (since 1.4.4) | Open the record again: it shows the stored value. Empty it and save |
+| Properties that a save removed stay removed: the second of an open record (since 6.0.0), any of a fact (up to 2.4.0) or chrono entry (2.0.0 to 2.4.0; 0.10.0 to 0.10.2 in the Graph page's JSON) | Check records edited in the web client while something else wrote to them; store what is missing |
+| Texts and dates that somebody emptied are still stored (since 1.4.4); a fact holds an empty text instead | Open the record again, empty the value and save; in a fact, take the property out. Neither removes a property with a dot in its name |
 | Numbers that somebody emptied or mistyped are stored as `null`: in a fact or edge (since 1.0.1), a chrono entry (since 2.0.0), an entity (1.0.1 to 3.4.0) | `filter` with `{"properties.<key>": {"$type": "null"}}` lists them. Take the property out in the web client, or with `deleteFields` |
 | Not repaired: a save still sends every value the form shows, also a start value nobody chose, and replaces one that was stored elsewhere meanwhile | Reload the page before you edit a record that something else writes to; opening the record again can show an older state |
 
