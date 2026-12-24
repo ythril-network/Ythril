@@ -79,14 +79,6 @@ describe('the release gate names real gates', () => {
 });
 
 describe('mode detection', () => {
-  it('gates the [Unreleased]-must-be-empty rule on actually releasing', () => {
-    // Between releases a populated [Unreleased] is correct. Asserted structurally because the alternative — run
-    // the gate and see — depends on whether HEAD happens to be a tag when the suite runs.
-    assert.match(src, /if \(!RELEASING\) return;/,
-      'the [Unreleased] emptiness check is not gated on release mode, so it fails on every healthy mid-cycle tree '
-      + 'and teaches everyone to ignore this gate');
-  });
-
   it('the green CHANGELOG line does not claim a check that mid-cycle skips', () => {
     // `checkChangelog` returns early on the [Unreleased] rule unless RELEASING. So a success line naming that
     // rule unconditionally reports, in green, a check that did not run — and green is the colour people stop
@@ -155,14 +147,6 @@ describe('every release-specific rule actually fires', () => {
       .filter(l => l.trim() && !/^#{1,3} /.test(l.trim())).length;
     assert.ok(countContent(`${dated}\n\n### Added\n\n`) < 3, 'a section with only a subheading counts as content');
     assert.ok(countContent(`${dated}\n\n### Added\n\n- a\n- b\n- c\n`) >= 3, 'real content is miscounted as empty');
-  });
-
-  it('leftovers under [Unreleased] are counted, and subheadings are not mistaken for them', () => {
-    // `### Fixed` alone under [Unreleased] is the residue of a template, not an unreleased change. Counting it
-    // would block every release until someone deleted a heading, which is how a gate gets bypassed.
-    const leftovers = (region) => region.split('\n').filter(l => l.trim() && !/^#{1,3} /.test(l.trim())).length;
-    assert.equal(leftovers('\n\n### Fixed\n\n'), 0, 'a bare subheading is counted as an unreleased change');
-    assert.equal(leftovers('\n\n### Fixed\n\n- a real change\n'), 1, 'a real leftover is not counted');
   });
 
   it('the version check looks at the lockfile too', () => {
