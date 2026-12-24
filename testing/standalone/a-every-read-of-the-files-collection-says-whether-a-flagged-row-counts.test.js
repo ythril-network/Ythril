@@ -119,6 +119,7 @@ const EXEMPT = {
   'server/src/brain/dupe-scanner.ts:recordMatchedText':'reads `matchedText` alone, which the flag write strips, so a flagged row already answers the empty string a predicate would answer for it',
   // ── it handles the collection, not the files in it
   'server/src/spaces/lay-working-lists.ts:layWorkingList': 'lays a working list (findings, jobs, run rows, a cache) of both names of a rename together; it throws for any name outside WORKING_COLLECTIONS, which does not hold the files',
+  'server/src/spaces/rename.ts:moveSpaceData': 'the repeat of a rename asks whether the collection left under the old id holds any row at all before it drops it: a flagged row is a stored record that must not be lost, so it counts',
   'server/src/spaces/lifecycle.ts:wipeSpaceUnqueued': 'the wipe body hands the collection to the runner\'s batched delete, which reads each batch\'s ids to delete EVERY row, flagged ones included, on purpose',
   'server/src/spaces/lifecycle.ts:initSpace': 'creates the space\'s collections and indexes and samples a fact for the embedding model; reads no file for any caller',
   'server/src/brain/chrono-redaction.ts:backfillTypedExpiry': 'walks the typed record collections (`KnowledgeType`: entity, fact, edge, chrono — a file is none of them) to stamp a retention window; names a suffix, never the files collection',
