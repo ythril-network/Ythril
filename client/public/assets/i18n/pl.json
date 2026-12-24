@@ -3054,6 +3054,7 @@
   "data.refusal.backup_names_unserved_spaces": "Kopia zawiera przestrzenie, których ta instancja już nie obsługuje (po kopii zmieniono im nazwę lub je usunięto), więc ich dane nie mają dokąd trafić. Przywróć bez nich albo anuluj.",
   "data.refusal.backup_not_whole": "Tej kopii nie można przywrócić: jest niekompletna lub nieczytelna. Nic nie zostało zmienione.",
   "data.refusal.no_restore_standing": "Żadne przywracanie nie trwa.",
+  "data.refusal.restore_rename_stands": "Nazwa jednej z przestrzeni jest właśnie zmieniana, więc przywracanie nie może się rozpocząć. Nic nie zostało zmienione. Przywróć ponownie po zakończeniu zmiany nazwy.",
   "data.refusal.restore_act_running": "Przywracanie jednej z przestrzeni właśnie trwa; porzuć po jego zakończeniu.",
   "data.refusal.no_migrate_standing": "Żadna migracja nie trwa.",
   "data.refusal.migrate_act_running": "Migracja właśnie kopiuje dane; porzuć po zakończeniu tej próby.",

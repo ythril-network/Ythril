@@ -3054,6 +3054,7 @@
   "data.refusal.backup_names_unserved_spaces": "The backup holds spaces this instance no longer serves (renamed or deleted after the backup), so their data has nowhere to go. Restore without them, or cancel.",
   "data.refusal.backup_not_whole": "This backup cannot be restored: it is incomplete or cannot be read. Nothing was changed.",
   "data.refusal.no_restore_standing": "No restore is running.",
+  "data.refusal.restore_rename_stands": "A space is being renamed, so a restore cannot start. Nothing was changed. Restore again once the rename has ended.",
   "data.refusal.restore_act_running": "A space's restore is running right now; abandon once it has ended.",
   "data.refusal.no_migrate_standing": "No migration is running.",
   "data.refusal.migrate_act_running": "The migration is copying right now; abandon once this attempt has ended.",
