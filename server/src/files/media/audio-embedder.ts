@@ -14,6 +14,7 @@
 import { runFfmpeg } from './transcode.js';
 import type { PlaintextFile } from '../plaintext-file.js';
 import { authorRef } from '../../config/author.js';
+import { withoutModelKeys } from '../../config/model-keys.js';
 import fs from 'fs/promises';
 import path from 'path';
 import { scratchDir } from '../stored-bytes.js';
@@ -352,8 +353,8 @@ export async function embedAudio(
         // segment and beats.
         if (isAbandonment(err)) throw err;
         failed++;
-        // Through `peerText` (redacted, escaped, bounded): a provider's error text is its own words, and `lastError` is stored and logged.
-        lastError = err instanceof Error ? peerText(err.message) : peerText(err);
+        // Without our model keys, then `peerText` (redacted, escaped, bounded): a provider's error text is its own words, and `lastError` is stored and logged.
+        lastError = peerText(withoutModelKeys(err instanceof Error ? err.message : String(err)));
         log.warn(`Audio embedder: chunk ${i} of ${fileId} failed: ${lastError}`);
         // Continue processing remaining chunks — a partial transcript beats none. The COUNT is what the
         // caller needs, though: without it the worker marked the job `complete` over audio that was

@@ -76,6 +76,7 @@ import { FFMPEG_STEP_TIMEOUT_MS, inputExtForDemuxer } from './transcode.js';
 import { providerHopMs } from './providers.js';
 import { slotTimeoutMs } from '../../config/model-slots.js';
 import { getModelSlots } from '../../config/loader.js';
+import { withoutModelKeys } from '../../config/model-keys.js';
 import { assistHopMs } from '../../config/assist-backend.js';
 import { AUDIO_STEPS, IMAGE_STEPS, VIDEO_STEPS } from './progress.js';
 import { runSlotPool } from './slot-pool.js';
@@ -703,8 +704,8 @@ async function processJob(
     mediaJobsCompletedTotal.labels({ space: spaceId, media_type: mediaType }).inc();
     log.info(`Media worker: completed ${mediaType} job ${spaceId}/${fileId} (${fileEmbeddingStatus})`);
   } catch (err) {
-    // A provider's error text is its own words: redacted, escaped and bounded before it is logged and stored as the job's `lastError`.
-    const message = err instanceof Error ? peerText(err.message) : peerText(err);
+    // A provider's error text is its own words: without our model keys, redacted, escaped and bounded before it is logged and stored as the job's `lastError`.
+    const message = peerText(withoutModelKeys(err instanceof Error ? err.message : String(err)));
     // A lost lease is not a failed job. Stall recovery has already put this file back in the queue with an
     // attempt spent, and another claimant is on it: calling failJob here would spend a SECOND attempt and
     // write a `lastError` describing nothing that went wrong, and calling completeJob would report a

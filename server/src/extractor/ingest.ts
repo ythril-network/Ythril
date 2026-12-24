@@ -20,6 +20,7 @@ import type { SpaceMeta, SchemaLibraryEntry, ValidationMode } from '../config/ty
 import { resolveMetaRefs } from '../spaces/schema-validation.js';
 import { validationModeOf } from '../spaces/validation-mode.js';
 import { shippedLibraryEntries } from '../config/shipped-library-entries.js';
+import { withoutModelKeys } from '../config/model-keys.js';
 import { loadConversation, ConversationSourceError, type ConversationSource, type LoadedConversation } from './conversation/load.js';
 import type { ExtractResult, ExtractVocabulary } from './conversation/extract.js';
 import type { Extraction } from './conversation/assemble.js';
@@ -208,7 +209,8 @@ export async function runIngest(
     run.phase = 'done';
   } catch (err) {
     run.phase = 'failed';
-    run.error = err instanceof Error ? err.message : String(err);
+    // Read back by whoever holds the run's id: no model key, no password of a web address, and bounded.
+    run.error = peerText(withoutModelKeys(err instanceof Error ? err.message : String(err)));
     log.warn(`ingest ${peerText(run.runId)} into ${peerText(spaceId)} failed: ${peerText(run.error)}`);
   } finally {
     run.finishedAt = new Date().toISOString();
