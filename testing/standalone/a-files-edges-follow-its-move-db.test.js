@@ -38,7 +38,7 @@ const S = 'edgemove';
 const T0 = '2026-09-01T00:00:00.000Z';
 const LATER = () => new Date(Date.now() + 24 * 3_600_000);
 
-let acts, edges, F, markers, finish, walk, timing, queue, upsertEdge, space;
+let acts, edges, F, markers, finish, walk, timing, queue, upsertEdge, updateEdgeById, space;
 
 const body = (a) => JSON.stringify(a.body ?? a.text);
 const moved = (a) => assert.ok(!acts.failed(a), `the move was refused: ${body(a)}`);
@@ -106,7 +106,7 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
     walk = await import('../../server/dist/util/housekeeping-walk.js');
     timing = await import('../../server/dist/files/move-timing.js');
     queue = await import('../../server/dist/brain/embed-queue.js');
-    ({ upsertEdge } = await import('../../server/dist/brain/edges.js'));
+    ({ upsertEdge, updateEdgeById } = await import('../../server/dist/brain/edges.js'));
     space = (await import('../../server/dist/config/loader.js')).getConfig().spaces.find(s => s.id === S);
   });
   after(async () => { timing?.setMoveTimingForTest(null); await acts?.close(); });
@@ -194,6 +194,13 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
     assert.deepEqual(await edges.stored([elsewhere, second, first].map(e => e._id)), [elsewhere, second, first].map(e => e._id).sort());
     assert.deepEqual(await edges.tombstoned(), [free._id], 'an edge that kept its id got a tombstone, or one that took a new id got none');
     await isFinished('c.txt', 'a.txt');
+  });
+
+  it('a new label is still refused where its id is held that way: only a move of the ends gives way', async () => {
+    await edges.put({ _id: edges.idOf({ from: 'e1', to: 'a.txt', toKind: 'file', label: 'quotes' }), from: 'e1', to: 'z.txt', toKind: 'file', label: 'quotes', who: 'peer' });
+    const edge = await edges.put({ from: 'e1', to: 'a.txt', toKind: 'file' });
+    await assert.rejects(() => updateEdgeById(S, edge._id, { label: 'quotes' }), { name: 'EdgeIdentityTaken' });
+    assert.equal((await acts.door.coll(S, 'edges').findOne({ _id: edge._id })).label, 'cites');
   });
 
   it('the new path already holds the same edge: one stays', async () => {

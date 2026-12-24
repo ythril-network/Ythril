@@ -33,7 +33,9 @@ with it**: the file's deletion does not carry it, and removing it here would be 
 uploaded at the path later is linked to what that instance linked until that instance removes the link. A link that points *at* a
 record from another record is that record's own and is left alone. **An edge belongs to neither end, so it goes with either:** deleting
 a fact, a chrono entry or a file removes every edge this instance wrote that names it, whichever end that is, with a tombstone for each;
-an edge another instance wrote stays. With `strictLinkage` on, an edge that names a fact or a chrono entry refuses its delete instead. The delete of a file is the
+an edge another instance wrote stays. With `strictLinkage` on, an edge that names a fact or a chrono entry refuses its delete instead. If the database fails while the links and edges of a deleted fact or
+chrono entry are removed, the call answers an error although the record is gone: a retry answers `404`, and what is left has to be deleted one by one
+(the server log names the record). The delete of a file is the
 [files API](05-files-api.md#delete-a-file); what a peer's copy of the deletion does to links is in the
 [sync protocol](../sync-protocol.md).
 

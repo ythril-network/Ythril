@@ -44,7 +44,8 @@ const EDGES_PER_READ = 1_000;
 
 /**
  * Remove the edges written here, last written by `writtenUntil` (any time when absent), that name one of `ids` (records of `kind`) at either end, each
- * with its tombstone and, for an `actor`, its `edge.deleted`. A failure is thrown: the caller's act is not done while one is left. Returns how many went.
+ * with its tombstone and, for an `actor`, its `edge.deleted`. A failure is thrown. A file's delete is then still owed and its retry finishes it; a fact or a chrono
+ * entry is gone by then, so its remover says in the log what may be left (`record-removal.ts`). Returns how many went.
  */
 export async function removeEdgesNaming(
   spaceId: string, kind: EdgeEndKind, ids: readonly string[], { writtenUntil, actor }: { writtenUntil?: string | undefined; actor?: WebhookActor | undefined } = {},

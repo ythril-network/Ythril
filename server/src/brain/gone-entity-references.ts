@@ -167,8 +167,8 @@ async function moveReferencesToSurvivor(relink: Relink, spaceId: string, absorbe
     await relink.relinkLinksOfRecord(spaceId, { absorbedId, survivorId, kind: 'entity' }, { now, session });
     return relinked;
   }));
-  await relink.settleRekeyedEmbeds(spaceId, edges.rekeyed, (err) => {
-    log.warn(`merge settle: the embed jobs of ${edges.rekeyed.length} edge(s) moved to '${peerText(survivorId)}' in '${peerText(spaceId)}' were not retired: ${peerText(err)}`);
+  await relink.settleRekeyedEmbeds(spaceId, edges, (err) => {
+    log.warn(`merge settle: the embed jobs of ${edges.rekeyed.length} edge(s) moved to '${peerText(survivorId)}' and ${edges.deletedDuplicateEdgeIds.length} removed one(s) in '${peerText(spaceId)}' were not retired: ${peerText(err)}`);
   });
   settled.relinked = edges.rekeyed.length;
   settled.collapsedEdgeIds = edges.deletedDuplicateEdgeIds;

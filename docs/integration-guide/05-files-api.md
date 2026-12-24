@@ -575,7 +575,7 @@ others stay. It never removes a record while a move of it is owed, a pending or 
 taking writes or a chunked upload is open at the path, nor when the last complete pass found nothing present or more than half of the space's
 records absent (the same per top-level folder whose records are all absent and which is gone from disk). A path the sweep cannot look at is
 never touched. It re-checks under the path lock and retires the row only if it is unchanged: with soft-delete off a feed marker carrying
-`retiredBy: "bytes-lost"`, with soft-delete on the `deletedAt` flag with the same mark. Links to the path stay. A peer holding the file
+`retiredBy: "bytes-lost"`, with soft-delete on the `deletedAt` flag with the same mark. Links and edges to the path stay. A peer holding the file
 re-delivers its bytes, and the next Merkle re-read brings the record's tags back; a record no peer has bytes for may be offered back by
 that re-read, wait again and be removed again, audited each time. **At most 200 records are removed per cycle across spaces**; a cycle
 that removed any is audited as `file.absent_bytes.sweep` ([Audit log](13-audit-log-api.md)); the metrics are `ythril_files_absent_bytes_removed_total`,

@@ -84,6 +84,10 @@ receiver's **tree**, which can change.
   the links this instance wrote from a path whose file tombstone it published, irreversibly, and never a row it cannot explain.
   It takes no edges: one left at an old path by an earlier release stays.
 - **A file uploaded at the source of an owed move ends that move**, so the links and edges not yet carried stay with the new file.
+  Of a moved folder, one upload into the old folder ends the whole move: edges of its other files that were not carried yet stay at
+  the old paths, where they name no file.
+- **A move can wait for a person.** Where an edge exists at the old and at the new path, one of the two stays and takes the unresolved
+  versions of both. If that is more than one record may hold (10), the move stays owed until some of them are resolved.
 - **A `404` on a retried move can mean it was finished**, by housekeeping or by an earlier attempt the caller never saw.
   Integrators list the destination before moving again.
 - **A sync sender keeps retrying a `409`.** That is the point, and also the cost: a path that stays blocked on the

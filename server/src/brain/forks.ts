@@ -175,7 +175,7 @@ export async function countForksOf(spaceId: string, kind: ForkKind, subjectId: s
 
 /**
  * Remove the unresolved versions of `subjectIds` with their subject (an explicit delete, the TTL sweep, the entity cascade): each fork goes behind a
- * tombstone issued here, its embed job retired and its links removed, as the subject's are. Called BEFORE the subject's own removal, so a refusal
+ * tombstone issued here, its embed job retired and its links and edges removed, as the subject's are. Called BEFORE the subject's own removal, so a refusal
  * (a version at the ceiling) leaves both. An arriving tombstone's cascade is not this: it removes the forks with NO tombstone, because every instance
  * that holds the subject applies the same tombstone and removes its own (`sync/tombstone-apply.ts`, design rev 4 §7, R7). Returns the ids removed.
  */
@@ -826,9 +826,9 @@ export async function resolveFork(spaceId: string, raw: Readonly<Record<string, 
   await relink.warnOfRelinkBreaks(spaceId, 'fork resolve', parentId, relinked.relinkedIds);
   // Never throws into the write it announces: a failed enqueue warns inside (`enqueueWriteEmbedJobs`), naming the repair.
   await enqueueEmbedJob(spaceId, kind, parentId, { priority: EMBED_PRIORITY.write });
-  await relink.settleRekeyedEmbeds(spaceId, relinked.rekeyed, (err) => {
+  await relink.settleRekeyedEmbeds(spaceId, relinked, (err) => {
     log.warn(`fork resolve: '${peerText(forkId)}' was resolved into '${peerText(parentId)}' in '${peerText(spaceId)}', but the embed jobs of `
-      + `${relinked.rekeyed.length} re-keyed edge(s) were not retired: ${peerText(err)}`);
+      + `${relinked.rekeyed.length} re-keyed and ${relinked.deletedDuplicateEdgeIds.length} removed edge(s) were not retired: ${peerText(err)}`);
   });
   if (actor) {
     emitWebhookEvent({ event: `${kind}.updated`, spaceId, entry: { _id: parentId }, ...actor });

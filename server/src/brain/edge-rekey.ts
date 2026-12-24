@@ -45,6 +45,7 @@ import type { ClientSession } from 'mongodb';
 import { versionsFor } from '../util/version-stamp.js';
 import { withLandingStamp, localRow } from '../sync/record-position-stream.js';
 import { inChunks, ROWS_PER_BULK_COMMAND } from '../util/chunks.js';
+import { readStoredById } from '../db/read-by-id.js';
 import { assertNewIdsFree } from '../files/rekey-rows.js';
 import { isWrittenHere } from '../sync/written-here.js';
 import { edgeIdFor } from './edge-id.js';
@@ -201,6 +202,21 @@ export interface EdgeNext {
 }
 
 /**
+ * The moves whose new id is free once the others have left theirs. An edge that stays keeps its own id taken, and another move may want that one, so the
+ * question is asked again until nothing more stays: each round drops at least one move.
+ */
+async function withoutTakenIds<M extends { existing: EdgeDoc; newId: string }>(collName: string, moves: readonly M[], session?: ClientSession): Promise<readonly M[]> {
+  const stored = await readStoredById<{ _id: string }>(collName, moves.map(m => m.newId), { _id: 1 }, session ? { session } : {});
+  let moving = moves;
+  for (;;) {
+    const leaving = new Set(moving.map(m => m.existing._id));
+    const free = moving.filter(m => !stored.has(m.newId) || leaving.has(m.newId));
+    if (free.length === moving.length) return moving;
+    moving = free;
+  }
+}
+
+/**
  * Move many edges onto the ids their identities derive — THE re-key, for one edge (`rekeyEdge`) or a merge's
  * thousands (`Q-107` part 3a). Each move is decided exactly as one is, and the writes are one command per chunk:
  * a delete, the tombstones, the inserts.
@@ -220,8 +236,11 @@ export interface EdgeNext {
  *          position the re-key holds (`convertedInForce`): when the converted key of the meta in force is not that pair's, each moved row states its value
  *          from the meta in force, so a relabel that read an older meta and lands after the sweep does not keep the old value under the new marker.
  *          Omitted by a move of the ends, which keeps the stored value of an unchanged label.
+ * @param stayWhereTaken an edge whose new id a stored edge holds stays under its own id (`null`) where a move otherwise throws {@link EdgeIdentityTaken}. For a
+ *          relink, which settled by identity that no stored edge says the same: the holder is another relationship that was changed in place earlier and kept
+ *          its id, and refusing would refuse the whole relink for as long as that edge exists. A relabel does not ask it: its caller chose the identity.
  * @returns one entry per move, in order: the re-key, or `null` where the edge stays under its id — the derived id
- *          is the one it already has, or a PEER authored it (see below). The caller writes those in place.
+ *          is the one it already has, a PEER authored it (see below), or its new id is taken (`stayWhereTaken`). The caller writes those in place.
  */
 export async function rekeyEdges(
   spaceId: string,
@@ -230,7 +249,7 @@ export async function rekeyEdges(
   alsoUnset: readonly string[] = [],
   session?: ClientSession,
   guards?: EdgeGuards,
-  { moveForeign = false, atReadVersion = false, convertedFrom }: { moveForeign?: boolean; atReadVersion?: boolean; convertedFrom?: StampedMeta } = {},
+  { moveForeign = false, atReadVersion = false, stayWhereTaken = false, convertedFrom }: { moveForeign?: boolean; atReadVersion?: boolean; stayWhereTaken?: boolean; convertedFrom?: StampedMeta } = {},
 ): Promise<Array<EdgeRekey | null>> {
   // Refused before the plan is read; the write below is admitted and counted again, at the instant it is made.
   assertSpaceTakesWrites(spaceId, 'edges');
@@ -286,10 +305,11 @@ export async function rekeyEdges(
     if (!moveForeign && !isWrittenHere(existing)) return null;
     return { existing, from, to, label, newId, kinds };
   });
-  const moving = planned.filter((m): m is NonNullable<typeof m> => m !== null);
+  const collName = spaceCollection(spaceId, 'edges');
+  const wanted = planned.filter((m): m is NonNullable<typeof m> => m !== null);
+  const moving = stayWhereTaken ? await withoutTakenIds(collName, wanted, session) : wanted;
   if (moving.length === 0) return planned.map(() => null);
 
-  const collName = spaceCollection(spaceId, 'edges');
   const coll = col<EdgeDoc>(collName);
   // BEFORE anything is written. After the delete, a refused move would have destroyed the edge it declined to
   // relocate. The guard is the one a file move asks (`files/rekey-rows.ts`): any row at a new id that is not itself moving is a

@@ -31,7 +31,8 @@
  * own tombstone is published after its links are gone and settled from the disk (bytes back at the path: dropped, never published over them), so a delete whose link step failed has told no peer yet and its retry tells them once.
  * A directory runs the same steps over its tree: its links are those of the files gone from disk (never of one a failure left standing).
  * **The edges go with them** (Q-1141; `removeEdgesOfDeletedFiles`): the edges this instance wrote that name the file at either end, beside each of
- * those two passes and under the same rules, each announced as `edge.deleted` where the delete has an actor.
+ * those two passes, each announced as `edge.deleted` where the delete has an actor. Both passes are bounded by when an edge was last written: the first by
+ * the instant before the bytes went, from which on another file can stand at the path and be given edges; the second by the row's, as the links are.
  *
  * **After the bytes, a store failure still fails the delete** (bundle-30 I14, verify-drive-4 D1). The job, the
  * artifacts and the metadata each used to be `.catch(log.warn)`: with the store paused, a delete unlinked the bytes,
@@ -100,7 +101,8 @@ export async function deleteFileCascade(spaceId: string, filePath: string, actor
   // for, and a peer told of a file still here deletes it and tells us back. REQUIRED: a tombstone that cannot be written
   // refuses the delete (`ActNotRecorded`) before a byte goes.
   let movedHere: MoveMarker[] = [];
-  await withPendingTombstones(spaceId, [filePath], {}, async (pending) => {
+  const bytesGoFrom = await withPendingTombstones(spaceId, [filePath], {}, async (pending) => {
+    const from = new Date().toISOString();   // from here on another file can be uploaded at the path, and an edge written since is that file's
     // A concurrent delete that got there first has done this half; anything else is the caller's failure.
     await actUnderPendingTombstones(pending, async () => {
       if (!present) return;
@@ -111,11 +113,12 @@ export async function deleteFileCascade(spaceId: string, filePath: string, actor
     // The links this instance wrote from the file and from its derived ids, and the edges it wrote that name either, with the tombstones that tell
     // peers: after the bytes and before the row, so a failure leaves the delete owed (the row finds it), called directly so it IS thrown.
     await removeLinksOfDeletedFiles(spaceId, filePath, 'file');
-    await removeEdgesOfDeletedFiles(spaceId, filePath, 'file', { actor });
+    await removeEdgesOfDeletedFiles(spaceId, filePath, 'file', { writtenUntil: from, actor });
     await steps?.afterLinks?.({ spaceId, path: filePath });
     // Settled from the DISK, never confirmed on the strength of the unlink above: a file uploaded at the path while the link step ran has
     // bytes again, and a tombstone published over them would tell every peer to delete a live file. No bytes: published; bytes: dropped.
     await settlePendingFileTombstones(pending);
+    return from;
   });
   // The job, the artefacts, the cached hash and — last, so a retry finds the delete still owed — the row: the one list of
   // what a file leaves, shared with the media worker's reconcile and a peer's file tombstone (`remove-file-here.ts`).
@@ -123,9 +126,11 @@ export async function deleteFileCascade(spaceId: string, filePath: string, actor
   await removeFileHere(spaceId, filePath, { failure: 'throw' });
   await steps?.afterRow?.({ spaceId, path: filePath });
   // A link written while the row was still live (a `save_link` between the pass above and the row's removal): the same removal, bounded to
-  // links written by the instant the row went, so a file uploaded at this path since keeps the links it is given. The edges alike.
+  // links written by the instant the row went, so a file uploaded at this path since keeps the links it is given. The edges alike, and where bytes
+  // are back at the path the upload may have come before the row went: then only what is older than the old bytes' end is known to be the old file's.
   await removeLinksOfDeletedFiles(spaceId, filePath, 'file', { createdUntil: rowGoneBy });
-  await removeEdgesOfDeletedFiles(spaceId, filePath, 'file', { writtenUntil: rowGoneBy, actor });
+  const edgesUntil = await bytesPresent(await storedAbsOf(spaceId, filePath)) ? bytesGoFrom : rowGoneBy;
+  await removeEdgesOfDeletedFiles(spaceId, filePath, 'file', { writtenUntil: edgesUntil, actor });
   for (const m of movedHere) await forgetFinishedMove(spaceId, m.from, m.to);
   // The brain family's one rule (`if (actor) emitWebhookEvent`): a delete no user made — the TTL sweep passes its own
   // actor, so it still reports; a caller with none is silent on the webhook AND the live view (bundle-48, Q-259).
@@ -239,7 +244,8 @@ export async function deleteDirectoryCascade(spaceId: string, dirPath: string, a
   // The tree's are published once the tree has gone, the sidecars' once THEY have — a later step, below (I16, P4-3) —
   // and a removal that stops part way publishes the files it did remove (P4-2): see `actUnderPendingTombstones`.
   let movedHere: MoveMarker[] = [];
-  await withPendingTombstones(spaceId, [...tree, ...sidecars], { named: dirPath }, async (pending) => {
+  const bytesGoFrom = await withPendingTombstones(spaceId, [...tree, ...sidecars], { named: dirPath }, async (pending) => {
+    const from = new Date().toISOString();   // as for one file: an edge written since may be a new file's
     await actUnderPendingTombstones(pending, async () => {
       if (!present) return;
       movedHere = await removeWhatAMovedFileLeftAtItsSource(spaceId, dirPath, 'directory', actor);
@@ -251,12 +257,13 @@ export async function deleteDirectoryCascade(spaceId: string, dirPath: string, a
     // That removal survives its own failure, so the sidecars' tombstones are settled from the disk: published where the
     // bytes went, dropped where they are still here.
     await settlePendingFileTombstones(pendingAmong(pending, sidecars));
+    return from;
   });
   // The links this instance wrote from the files that are gone from disk (those a failure left standing keep theirs), and the edges it wrote that
   // name one, before the rows and called directly, so a failure fails the delete with the rows still there to find it owed.
   const surviving = await filesStillUnder(spaceId, dirPath);
   await removeLinksOfDeletedFiles(spaceId, dirPath, 'directory', { surviving });
-  await removeEdgesOfDeletedFiles(spaceId, dirPath, 'directory', { surviving, actor });
+  await removeEdgesOfDeletedFiles(spaceId, dirPath, 'directory', { surviving, writtenUntil: bytesGoFrom, actor });
   // LAST, as for one file: the records under the folder are what tell a retry this delete is still owed. Soft-flag
   // the user-visible file records (retain for audit) or hard-delete them; derived chunk records are always removed.
   const rowsGoneBy = new Date().toISOString();   // BEFORE the removal, as for one file: a re-upload's link is written after the rows went
@@ -338,17 +345,18 @@ async function filesStillUnder(spaceId: string, dirPath: string): Promise<string
  */
 async function removeWhatAMovedFileLeftAtItsSource(spaceId: string, to: string, kind: PathKind, actor: WebhookActor | undefined): Promise<MoveMarker[]> {
   const carried: MoveMarker[] = [];
+  const writtenUntil = new Date().toISOString();   // the source holds no bytes, so another file can be uploaded there at any time: an edge written since is that file's
   for (const move of await movesBegunInto(spaceId, to)) {
     if (!(await moveIsOwed(spaceId, move.from, move.to))) continue;
     if (kind === 'directory') {
       await removeWhatADirectoryLeftBesideItsRows(spaceId, move.from);
       const surviving = await filesStillUnder(spaceId, move.from);
       await removeLinksOfDeletedFiles(spaceId, move.from, 'directory', { surviving });
-      await removeEdgesOfDeletedFiles(spaceId, move.from, 'directory', { surviving, actor });
+      await removeEdgesOfDeletedFiles(spaceId, move.from, 'directory', { surviving, writtenUntil, actor });
       await retireRowsUnderDirectory(spaceId, move.from);
     } else {
       await removeLinksOfDeletedFiles(spaceId, move.from, 'file');
-      await removeEdgesOfDeletedFiles(spaceId, move.from, 'file', { actor });
+      await removeEdgesOfDeletedFiles(spaceId, move.from, 'file', { writtenUntil, actor });
       await removeFileHere(spaceId, move.from, { failure: 'throw' });
     }
     carried.push(move);

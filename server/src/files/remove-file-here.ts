@@ -167,11 +167,11 @@ export async function removeLinksOfDeletedFiles(
 
 /**
  * Remove the edges THIS instance wrote that name a deleted file or a row derived from it, at either end, with their tombstones (Q-1141): the twin of
- * {@link removeLinksOfDeletedFiles} for the other thing that names a file by its path, called beside it wherever that is and under the same rules. It
+ * {@link removeLinksOfDeletedFiles} for the other thing that names a file by its path, called beside it wherever that is. It
  * runs after the bytes and before the row, called directly so its failure fails the delete, and a second time once the row is gone.
  *
- * `surviving` are the files still on disk, whose edges stay. `writtenUntil` bounds the second pass by when an edge was LAST written, where the
- * links ask when a link was made: an edge saved again for a file uploaded at the path since keeps the time it was made (`brain/edges-of-removed-records.ts`,
+ * `surviving` are the files still on disk, whose edges stay. `writtenUntil` bounds each pass by when an edge was LAST written, where the
+ * links ask when a link was made, and only in the second pass: an edge saved again for a file uploaded at the path since keeps the time it was made (`brain/edges-of-removed-records.ts`,
  * which also says why an edge goes with either end and an edge another instance wrote stays). `actor` is told of each edge that went. Returns how many.
  */
 export async function removeEdgesOfDeletedFiles(
