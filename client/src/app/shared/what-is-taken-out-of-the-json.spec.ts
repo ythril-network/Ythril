@@ -220,6 +220,15 @@ describe('a part of a field taken out of the JSON', () => {
     expect(p.sent.map(s => s.body)).toEqual([{ deleteFields: ['properties.label@DE'] }]);
   });
 
+  // The server takes every spelling of the language that the request does not write.
+  it('a removal the person writes themselves for one of two spellings in the text leaves the other one stored', async () => {
+    const record = { ...BASE.fact, properties: { 'label@DE': 'old', 'label@de': 'kept', 'label@fr': 'chaise' } };
+    const p = await openJson('fact', record);
+    await p.type(JSON.stringify({ ...record, deleteFields: ['properties.label@DE'] }));
+    await p.press('common.save');
+    expect(p.sent.map(s => s.body)).toEqual([{ deleteFields: ['properties.label@DE'], properties: { 'label@de': 'kept' } }]);
+  });
+
   it.each(['entity', 'edge'] as const)('%s: one tag cannot go, since the server unites the tags, so it is named', async (kind) => {
     const record = { ...BASE[kind], tags: ['red', 'blue'] };
     const p = await openJson(kind, record);
@@ -290,11 +299,19 @@ describe.each(KINDS)('the JSON of a %s and what else happens to its record', (ki
     expect(p.sent.map(s => s.body)).toEqual([{ deleteFields: ['properties.label@DE'], properties: { 'label@de': 'kept' } }]);
   });
 
-  // The server puts one spelling of a language in the place of the other, and refuses a request that names both.
+  it('leaves a property alone whose name differs from a changed or a removed one in letter case only', async () => {
+    const record = { ...BASE[kind], properties: { Room: '12', room: '13', Desk: 'a', desk: 'b' } };
+    const p = await openJson(kind, record);
+    await p.type(JSON.stringify({ ...record, properties: { Room: '14', room: '13', desk: 'b' } }));
+    await p.press('common.save');
+    expect(p.sent.map(s => s.body)).toEqual([{ deleteFields: ['properties.Desk'], properties: { Room: '14' } }]);
+  });
+
+  // The server puts one spelling of a language in the place of the other. In one request it refuses two of which one is new, and keeps two it stores.
   it.each([
     { how: 'added beside', was: { 'label@ar': 'kept', 'label@fr': 'chaise' }, now: { 'label@ar': 'kept', 'label@ar--rtl': 'new', 'label@fr': 'chaise' }, sent: { 'label@ar': 'kept', 'label@ar--rtl': 'new' } },
     { how: 'changed beside', was: { 'label@DE': 'old', 'label@de': 'kept' }, now: { 'label@DE': 'new', 'label@de': 'kept' }, sent: { 'label@DE': 'new', 'label@de': 'kept' } },
-  ])('sends the untouched spelling of a language with the one $how it, so the server refuses instead of dropping it', async ({ was, now, sent }) => {
+  ])('sends the untouched spelling of a language with the one $how it, so the server never drops it in silence', async ({ was, now, sent }) => {
     const record = { ...BASE[kind], properties: was };
     const p = await openJson(kind, record);
     await p.type(JSON.stringify({ ...record, properties: now }));
@@ -332,6 +349,19 @@ describe.each(KINDS)('the JSON of a %s and what else happens to its record', (ki
     await p.type(JSON.stringify(record));
     await p.press('common.save');
     expect(p.stored()).toEqual(record);
+  });
+
+  it.each([
+    { typed: 'properties', properties: { floor: 3, room: '12' }, again: { floor: 3, room: '12' } },
+    { typed: 'properties.label@DE', properties: { floor: 3, 'label@de': 'Stuhl' }, again: { 'label@de': 'Stuhl' } },
+  ])('sends again what a removal of "$typed", typed by the person and left without an answer, may have taken', async ({ typed, properties, again }) => {
+    const record = { ...BASE[kind], properties };
+    const p = await openWithALostAnswer(record);
+    await p.type(JSON.stringify({ ...record, deleteFields: [typed] }));
+    await p.press('common.save');
+    await p.type(JSON.stringify({ ...record, description: 'words' }));
+    await p.press('common.save');
+    expect(p.sent.map(s => s.body)).toEqual([{ deleteFields: [typed] }, { description: 'words', properties: again }]);
   });
 });
 
