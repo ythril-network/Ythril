@@ -26,6 +26,7 @@
  * A file whose bytes came back at the source keeps its edges, as it keeps its record: it is a new file at that path.
  */
 import { relinkEdgesOfRecord, settleRekeyedEmbeds, warnOfRelinkBreaks, type RelinkedEdges } from '../brain/relink-references.js';
+import { allForkIds } from '../brain/forks.js';
 import { countFileEdgeEnds, fileEdgeEndsOf } from '../brain/file-edge-ends.js';
 import { inHeldTransaction } from '../brain/held-transaction.js';
 import type { EdgeRekey } from '../brain/edge-rekey.js';
@@ -134,5 +135,5 @@ function netOf(relinks: readonly RelinkedEdges[]): RelinkedEdges {
     for (const m of taken) moved.set(m.edge._id, m);
     for (const id of relinkedIds) relinked.add(id);
   }
-  return { rekeyed: [...moved.values()], deletedDuplicateEdgeIds: collapsed, relinkedIds: [...relinked] };
+  return { rekeyed: [...moved.values()], deletedDuplicateEdgeIds: collapsed, relinkedIds: [...relinked], forks: allForkIds(relinks.map(r => r.forks)) };
 }

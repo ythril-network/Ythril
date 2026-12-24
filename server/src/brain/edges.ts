@@ -6,7 +6,7 @@ import { writeAtReadVersion } from './write-at-read-version.js';
 import { inHeldTransaction } from './held-transaction.js';
 import { removeRecords } from './record-removal.js';
 import { NEVER_RETURNED_PROJECTION, withoutVector, eventEntryOf } from './read-projection.js';
-import { refuseForkEdit, remintForks } from './forks.js';
+import { refuseForkEdit, remintForks, settleRemintedForks, forkIdsOf, NO_FORK_IDS } from './forks.js';
 import { classifyEdgeUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from './write-validation.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { readMetaForWrite, stampOp, stampOpIfUnmoved, stampSetOf, stampUnsetOf, foldStampOp, carryStamp, foldConvertedAtLanding } from '../spaces/schema-stamp.js';
@@ -320,6 +320,7 @@ export async function updateEdgeById(
     // Under the horizon hold, bounded, and read back inside the hold when the commit's answer is lost
     // (`brain/held-transaction.ts`): the moved edge under its new id at the seq the re-key gave it IS the commit.
     // A duplicate key on the guard (or on the identity it moves onto) is answered by `writeRelabel`, never raised raw.
+    let forks = NO_FORK_IDS;   // set by the attempt that commits, the last one
     const moved: EdgeRekey | null = await writeRelabel(spaceId, relabelTarget, guards, (stamped) => inHeldTransaction(spaceId, 'edge.relabel',
       async (session) => {
         // The schema stamp rides the re-key: the moved row is `existing` with this patch, exactly what the last classification judged.
@@ -327,7 +328,7 @@ export async function updateEdgeById(
         const rekeyed = await rekeyEdge(spaceId, existing, { from: relabel.from, to: relabel.to, label: newLabel, ...(relabel.swapped ? { kinds: relabel } : {}), validFrom: period.left.validFrom ?? null }, { ...carried, ...stampSetOf(relabelStamp) },
           [...Object.keys($unset), ...Object.keys(stampUnsetOf(relabelStamp))], session, stamped, { atReadVersion: ifMatchSeq !== undefined, convertedFrom: write });
         // The subject's forks follow it onto the new id by a re-mint, in this transaction; their own label is authored body and stays (Q-624 §7).
-        if (rekeyed) await remintForks(spaceId, 'edge', [{ oldSubject: existing._id, newSubject: rekeyed.edge._id }], { session, now });
+        forks = rekeyed ? forkIdsOf(await remintForks(spaceId, 'edge', [{ oldSubject: existing._id, newSubject: rekeyed.edge._id }], { session, now })) : NO_FORK_IDS;
         return rekeyed;
       },
       { landed: async (r) => r === null || (await collection.countDocuments(
@@ -340,6 +341,7 @@ export async function updateEdgeById(
       const work = embedQueueWorkFor(moved);
       await retireEmbedJob(spaceId, 'edge', work.retire);
       await enqueueEmbedJob(spaceId, 'edge', work.enqueue, { priority: EMBED_PRIORITY.write });
+      await settleRemintedForks(spaceId, 'edge', forks);
       brainWriteSeqTotal.labels({
         collection: 'edges', outcome: writeOutcome(true, ifMatchSeq !== undefined, false),
       }).inc();

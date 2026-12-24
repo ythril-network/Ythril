@@ -59,7 +59,7 @@ import { labelReadingsOfEdgeTypes } from '../spaces/schema-closure-memo.js';
 import { atReadSeq } from '../db/at-read-seq.js';
 import { isObjectInternalKey } from '../util/object-internal-keys.js';
 import { admitSpaceWrite } from '../spaces/space-write-gate.js';
-import { refuseForkEdit, assertForksFitTogether, remintForks } from './forks.js';
+import { refuseForkEdit, assertForksFitTogether, remintForks, settleRemintedForks, forkIdsOf, allForkIds, type ForkIds } from './forks.js';
 
 // ── Public types ───────────────────────────────────────────────────────────
 
@@ -843,6 +843,9 @@ interface MergeWrite {
   rekeyed: EdgeRekey[];
   deletedDuplicateEdgeIds: string[];
   relinkedIds: string[];
+  /** The unresolved versions of the edges it relinked, and those of the absorbed entity, by the ids they left and took. */
+  forks: ForkIds;
+  entityForks: ForkIds;
 }
 
 /**
@@ -986,6 +989,7 @@ export async function executeMerge(
    */
   // The survivor's own job. The write lane never throws into the write it announces (it warns inside), so the stored merge is not reported failed.
   if (survivorOwesJob) await enqueueEmbedJob(spaceId, 'entity', survivor._id, { priority: EMBED_PRIORITY.write });
+  await settleRemintedForks(spaceId, 'entity', written.entityForks);
   await settleRekeyedEmbeds(spaceId, written, (err) => {
     log.warn(`merge: '${peerText(absorbed._id)}' was merged into '${peerText(survivor._id)}' in '${peerText(spaceId)}', but the embed jobs of `
       + `${written.rekeyed.length} re-keyed and ${written.deletedDuplicateEdgeIds.length} removed edge(s) were not retired: ${peerText(err)}`);
@@ -1033,7 +1037,7 @@ async function relinkAndAbsorb(
   // ── 1. Relink edges ──────────────────────────────────────────────────
   // The one relink (`brain/relink-references.ts`, shared with Review's fork resolve): duplicates deleted with their tombstones, the rest re-keyed, or
   // written in place where a peer authored the edge. Its collision reads are bounded by `MERGE_MAX_RELINKS`, the bound the merge was refused at.
-  const { rekeyed, deletedDuplicateEdgeIds, relinkedIds } = await relinkEdgesOfRecord(spaceId, { absorbedId: absorbed._id, survivorId: survivor._id, kind: 'entity' }, { now, session });
+  const { rekeyed, deletedDuplicateEdgeIds, relinkedIds, forks } = await relinkEdgesOfRecord(spaceId, { absorbedId: absorbed._id, survivorId: survivor._id, kind: 'entity' }, { now, session });
 
   /*
    * ── 2. Relink FILE metadata: the face labels ──────────────────────────
@@ -1101,7 +1105,7 @@ async function relinkAndAbsorb(
   await entityColl.deleteOne(asFilter<EntityDoc>({ _id: absorbed._id, spaceId }), { session });
   await writeTombstone(spaceId, absorbedTombstone, absorbedVersions, session);
 
-  return { seq, rekeyed, deletedDuplicateEdgeIds, relinkedIds };
+  return { seq, rekeyed, deletedDuplicateEdgeIds, relinkedIds, forks: allForkIds([forks, reminted.edgeForks]), entityForks: forkIdsOf(reminted) };
 }
 
 // ── The door ───────────────────────────────────────────────────────────────

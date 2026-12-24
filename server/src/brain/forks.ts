@@ -41,7 +41,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { admitSpaceWrite } from '../spaces/space-write-gate.js';
 import { inHeldTransaction } from './held-transaction.js';
 import { removeWithTombstones, stampTombstones } from './tombstones.js';
-import { retireEmbedJobs, enqueueEmbedJob, EMBED_PRIORITY } from './embed-queue.js';
+import { retireEmbedJobs, enqueueEmbedJob, enqueueWriteEmbedJobs, EMBED_PRIORITY } from './embed-queue.js';
 import { listReadMaxMs } from './tag-filter.js';
 import { LANDING_ORDER } from './list-sort.js';
 import { PROXY_PAGE_CEILING } from './query.js';
@@ -243,6 +243,35 @@ export interface ForkRemint {
   rekeyed: Array<import('./edge-rekey.js').EdgeRekey>;
   deletedDuplicateEdgeIds: string[];
   relinkedIds: string[];
+  /** The forks of EDGES that followed an edge naming a removed fork; the forks this re-mint was asked for are {@link forkIdsOf}'s. */
+  edgeForks: ForkIds;
+}
+
+/** Forks that were re-minted, by id: the ones that are gone (one whose body was held already included) and the ones they have now. */
+export interface ForkIds { readonly gone: readonly string[]; readonly now: readonly string[] }
+export const NO_FORK_IDS: ForkIds = Object.freeze({ gone: [], now: [] });
+
+/** What `remintForks` did to the forks it was asked for, by id. */
+export const forkIdsOf = ({ reminted, alreadyHeld }: Pick<ForkRemint, 'reminted' | 'alreadyHeld'>): ForkIds =>
+  ({ gone: [...reminted.map(r => r.from), ...alreadyHeld], now: reminted.map(r => r.to) });
+
+/** Several of them as one, in the order they happened. */
+export const allForkIds = (parts: readonly ForkIds[]): ForkIds => ({ gone: parts.flatMap(p => p.gone), now: parts.flatMap(p => p.now) });
+
+/**
+ * The embed work of re-minted forks, once their transaction has COMMITTED: the job under an id that is gone is retired (one that failed for good is
+ * claimed by nobody, so it would outlive its row), and the fork is queued under the id it has now, because the text it is found by names its ends and
+ * because a job still waiting under the old id was the only word that it has no vector. An id that was only passed through is queued for nobody.
+ * Every caller of {@link remintForks} runs it, itself or through `settleRekeyedEmbeds`. Never thrown: the re-mint is stored.
+ */
+export async function settleRemintedForks(spaceId: string, kind: ForkKind, { gone, now }: ForkIds): Promise<void> {
+  if (gone.length === 0) return;
+  try { await retireEmbedJobs(spaceId, kind, gone); } catch (err) {
+    log.warn(`forks: ${gone.length} re-minted ${kind} fork(s) in '${peerText(spaceId)}' kept the embed jobs of their old ids: ${peerText(err)}`);
+  }
+  const left = new Set(gone);
+  const stored = now.filter(id => !left.has(id));
+  if (stored.length > 0) await enqueueWriteEmbedJobs(spaceId, stored.map(recordId => ({ recordType: kind, recordId })), { priority: EMBED_PRIORITY.background });
 }
 
 /**
@@ -263,7 +292,7 @@ export interface ForkRemint {
 export async function remintForks(
   spaceId: string, kind: ForkKind, repoints: readonly ForkRepoint[], { session, now }: { session: ClientSession; now: string },
 ): Promise<ForkRemint> {
-  const out: ForkRemint = { reminted: [], alreadyHeld: [], rekeyed: [], deletedDuplicateEdgeIds: [], relinkedIds: [] };
+  const out: ForkRemint = { reminted: [], alreadyHeld: [], rekeyed: [], deletedDuplicateEdgeIds: [], relinkedIds: [], edgeForks: NO_FORK_IDS };
   const moving = repoints.filter(r => r.oldSubject !== r.newSubject || r.patch);
   if (moving.length === 0) return out;
   const { family, tombstoneType } = rowOf(kind);
@@ -344,6 +373,7 @@ export async function remintForks(
       out.rekeyed.push(...edges.rekeyed);
       out.deletedDuplicateEdgeIds.push(...edges.deletedDuplicateEdgeIds);
       out.relinkedIds.push(...edges.relinkedIds);
+      out.edgeForks = allForkIds([out.edgeForks, edges.forks]);
       await relink.relinkLinksOfRecord(spaceId, { absorbedId: from, survivorId: to, kind }, { now, session });
     }
   }
@@ -816,18 +846,20 @@ export async function resolveFork(spaceId: string, raw: Readonly<Record<string, 
       const rekeyed: Array<import('./edge-rekey.js').EdgeRekey> = [];
       const deletedDuplicateEdgeIds: string[] = [];
       const relinkedIds: string[] = [];
+      let forks = NO_FORK_IDS;
       if (kind !== 'edge') {
         for (const g of gone) {
           const edges = await relink.relinkEdgesOfRecord(spaceId, { absorbedId: g._id, survivorId: parentId, kind, moveForeign: true }, { now, session });
           rekeyed.push(...edges.rekeyed);
           relinkedIds.push(...edges.relinkedIds);
           deletedDuplicateEdgeIds.push(...edges.deletedDuplicateEdgeIds);
+          forks = allForkIds([forks, edges.forks]);
           await relink.relinkLinksOfRecord(spaceId, { absorbedId: g._id, survivorId: parentId, kind }, { now, session });
         }
       }
       await removeWithTombstones(spaceId, family, [{ _id: forkId, type: tombstoneType, deletedAt: now, originalSeq: fork.seq }], { session, filter: { seq: fork.seq } });
       await removeWithTombstones(spaceId, family, siblings.map(s => ({ _id: s._id, type: tombstoneType, deletedAt: now, originalSeq: s.seq })), { session });
-      return { rekeyed, deletedDuplicateEdgeIds, relinkedIds };
+      return { rekeyed, deletedDuplicateEdgeIds, relinkedIds, forks };
     }),
     // A commit whose answer was lost may have landed: the fork being gone IS the commit.
     { landed: async () => (await coll.countDocuments(asFilter<{ _id: string }>({ _id: forkId }), { limit: 1 })) === 0 });
