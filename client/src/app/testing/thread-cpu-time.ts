@@ -61,12 +61,17 @@ const LEAST_OF_RUNS = 5;
  * input a pass would otherwise spoil. Absent, the pass gets `undefined`.
  * @param passesPerReading how many passes each reading times and divides, at least one; the default of one is a plain reading of a single pass. The
  * time of each pass is read on its own, so the `prepare` before it is never in a reading.
+ * @param beforeReading called before each reading and left out of its time: `machine-speed.ts` times its fixed work there.
+ *
+ * The answer is in this machine's milliseconds. A spec that holds it to a limit uses `leastGithubMs` (`machine-speed.ts`) instead, which answers the same
+ * on every machine; `budgets-are-measured-in-cpu-time.spec.ts` refuses a spec that imports this module.
  */
 export function leastThreadCpuMs<T, I = undefined>(
   pass: (input: I) => T,
   runs: number = LEAST_OF_RUNS,
   prepare?: () => I,
   passesPerReading: number = 1,
+  beforeReading?: () => void,
 ): { result: T; ms: number } {
   if (!Number.isInteger(runs) || runs < 1) throw new RangeError(`leastThreadCpuMs: runs must be a whole number of at least 1, got ${runs}`);
   if (!Number.isInteger(passesPerReading) || passesPerReading < 1) {
@@ -75,6 +80,7 @@ export function leastThreadCpuMs<T, I = undefined>(
   let least = Infinity;
   let result!: T;
   for (let n = 0; n < runs; n++) {
+    beforeReading?.();
     let spent = 0;
     for (let k = 0; k < passesPerReading; k++) {
       const input = prepare ? prepare() : (undefined as I);

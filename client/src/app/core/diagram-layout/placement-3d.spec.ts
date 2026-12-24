@@ -4,13 +4,13 @@
  * Each number below is a clause of the ticket's doneWhen: on the y-flows model (31 types, 55 pairs) and a 120-type synthetic model the
  * spread on each axis is at least 0.6 of the largest, no two centres are closer than 1.4 card widths, the mean distance of joined types is at
  * most 0.7 of that of unjoined ones, and two runs give the same output; 300 types and 600 pairs place in at most 1 s of the thread's CPU
- * time (threadCpuMs: a wall-clock reading counted the wait for a CPU on a busy host, 2139 ms with 14 of 20 CPUs booked). The test allows 2 s.
+ * time on GitHub's machines (leastGithubMs: a wall-clock reading counted the wait for a CPU on a busy host, and the thread's own time judged the processor).
  */
 import { describe, expect, it, vi } from 'vitest';
 import { placeTypes3d, type Vec3 } from './placement-3d';
 import { YFLOWS_MODEL, type DiagramModelFixture } from './yflows-model.fixture';
 import { syntheticModel } from './synthetic-model.fixture';
-import { leastThreadCpuMs } from '../../testing/thread-cpu-time';
+import { leastGithubMs } from '../../testing/machine-speed';
 
 const CARD = 208;
 
@@ -133,13 +133,11 @@ describe('placeTypes3d', () => {
     });
   });
 
-  // The ticket asks for 1 s, and GitHub's machines read 390 to 720 ms. A slower PC read 810 to 1170 ms with the same code, the most with every
-  // processor booked: threads that share a core all run slower, so all five passes do. 2 s fails only what costs 2.8 to 5.1 times as much on GitHub.
-  it('places 300 types and 600 pairs in at most 2 s of the thread\'s CPU time, also on a busy PC (the least of five passes)', () => {
+  it('places 300 types and 600 pairs in at most 1 s of the thread\'s CPU time on GitHub\'s machines (the least of five passes: contention only adds time)', () => {
     const big = syntheticModel(300, 600);
-    const { result: P, ms } = leastThreadCpuMs(() => placeTypes3d(big, { cardWidth: CARD }));
+    const { result: P, ms } = leastGithubMs(() => placeTypes3d(big, { cardWidth: CARD }));
     expect(P.length).toBe(300);
     console.log(`300 types, 600 pairs: placed in ${ms.toFixed(0)} ms`);
-    expect(ms).toBeLessThanOrEqual(2000);
+    expect(ms).toBeLessThanOrEqual(1000);
   });
 });
