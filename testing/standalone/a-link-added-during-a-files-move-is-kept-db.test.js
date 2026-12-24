@@ -18,7 +18,8 @@
  *
  * On v6.5.10 (2b2362b1d): 4 of the first 6 cases. Green there: the control and the link whose entity is gone. The two cases with an upload over
  * the new path of a stopped move were red on f45ab3fcd: giving the move up took every link off the file. The three about another file at the new
- * path and about a removed link were red on 58d9eb438, which carried the old path's links there again.
+ * path and about a removed link were red on 58d9eb438, which carried the old path's links there again. The one about another file at the old path was
+ * red on b56e2e730, which removed links there when it gave the move up; the two with an upload over the new path name both paths since then.
  *
  * Run: node --test testing/standalone/a-link-added-during-a-files-move-is-kept-db.test.js
  * (a server build, the test MongoDB, and a private IPv4 on the host)
@@ -46,13 +47,14 @@ async function seedLinked(path, tos = [HELD]) {
   for (const to of tos) await add(path, to);
 }
 
-/** Run `other` once, right after the first read of whole link rows that names `path`, whoever makes it. Answers whether it ran. */
-function afterLinkRead(path, other) {
+/** Run `other` once, right after the first read of whole rows of `part` that names each of `paths`, whoever makes it. Answers whether it ran. */
+function afterRead(part, paths, other) {
   const { find } = proto;
   let ran = false;
   proto.find = function (...args) {
     const cursor = find.apply(this, args);
-    if (this.collectionName !== `${S}_links` || !JSON.stringify(args[0] ?? {}).includes(JSON.stringify(path))) return cursor;
+    const asked = JSON.stringify(args[0] ?? {});
+    if (this.collectionName !== `${S}_${part}` || !paths.every(p => asked.includes(JSON.stringify(p)))) return cursor;
     const { toArray } = cursor;
     cursor.toArray = async () => {
       const rows = await toArray.call(cursor);
@@ -64,6 +66,7 @@ function afterLinkRead(path, other) {
   undo.push(() => { proto.find = find; });
   return () => ran;
 }
+const afterLinkRead = (path, other) => afterRead('links', [path], other);
 
 async function moved(src, dst) {
   const a = await acts.move('REST', src, dst);
@@ -145,10 +148,26 @@ describe('a link added during a file\'s move is kept', { skip }, () => {
       await endIt();
       assert.equal(await markers.moveMarkerOf(S, 'a.txt', 'b.txt'), undefined, 'fixture: the stopped move was not given up');
       assert.ok(await live('b.txt'), 'the file at the new path lost its record');
-      assert.deepEqual({ old: await targets('a.txt'), new: await targets('b.txt') }, { old: [], new: [HELD, OTHER] });
-      for (const to of [HELD, OTHER]) assert.equal(await mark('b.txt', to), null, 'a link that nobody removed has a deletion mark at the new path');
+      // The links at the old path stay there too: a file can stand at that path again, and giving a move up cannot tell its links from the old ones.
+      assert.deepEqual({ old: await targets('a.txt'), new: await targets('b.txt') }, { old: [HELD, OTHER], new: [HELD, OTHER] });
+      for (const path of ['a.txt', 'b.txt']) for (const to of [HELD, OTHER]) assert.equal(await mark(path, to), null, `a link that nobody removed has a deletion mark at ${path}`);
     });
   }
+
+  it('another file is uploaded at the old path and linked while a stopped move is given up: it keeps its links', async () => {
+    await seedLinked('a.txt', [HELD, OTHER]);
+    await stopWhileOldLinksGo([]);
+    await upload('b.txt', 'a new and longer version of the moved file');
+    // Right after the look at which of the two paths has a record.
+    const met = afterRead('files', ['a.txt', 'b.txt'], async () => { await upload('a.txt', 'another file'); await add('a.txt', HELD); await add('a.txt', NEW); });
+    await markers.abandonMove(S, 'a.txt', 'b.txt');
+    assert.ok(met(), 'fixture: the give-up never looked at the two records, so nothing met');
+    assert.equal(await markers.moveMarkerOf(S, 'a.txt', 'b.txt'), undefined, 'fixture: the stopped move was not given up');
+    const old = await targets('a.txt');
+    for (const to of [HELD, NEW]) assert.ok(old.includes(to), `a link that was added and answered as stored is gone from the other file: ${to}`);
+    assert.equal(await mark('a.txt', HELD), null, 'a link that nobody removed has a deletion mark at the old path');
+    assert.deepEqual(await targets('b.txt'), [HELD, OTHER]);
+  });
 
   for (const [what, takeAway] of [
     ['deleted', () => acts.del('REST', 'b.txt')],
