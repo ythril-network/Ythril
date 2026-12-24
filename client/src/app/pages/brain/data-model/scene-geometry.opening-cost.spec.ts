@@ -15,14 +15,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { manyTypes } from './er-model-many.fixture';
 import { sceneModelOf } from './er-scene-model';
+import { MIN_APART_CARDS, MIN_APART_SLACK, placeTypes3d, type Vec3 } from '../../../core/diagram-layout';
 import type { ErModel } from '../../../core/er-model.types';
 import { cloudOf, openingView, openingViewCache, placeScene, placeSceneCounted } from './scene-geometry';
-import { OPEN_MIN_TURN, OPEN_TILT_FROM, OPEN_TILT_STEP, OPEN_TILT_TO, OPEN_TURN_FROM, OPEN_TURN_STEP, OPEN_TURN_TO } from './look-defaults';
+import { BOX_W, OPEN_MIN_TURN, OPEN_TILT_FROM, OPEN_TILT_STEP, OPEN_TILT_TO, OPEN_TURN_FROM, OPEN_TURN_STEP, OPEN_TURN_TO } from './look-defaults';
 
-const turned = vi.hoisted(() => ({ calls: 0 }));
+const turned = vi.hoisted(() => ({ calls: 0, placements: 0 }));
 vi.mock('../../../core/diagram-layout', async (original) => {
   const real = await original<typeof import('../../../core/diagram-layout')>();
-  return { ...real, rotateToView: (...args: Parameters<typeof real.rotateToView>) => { turned.calls++; return real.rotateToView(...args); } };
+  return {
+    ...real,
+    rotateToView: (...args: Parameters<typeof real.rotateToView>) => { turned.calls++; return real.rotateToView(...args); },
+    placeTypes3d: (...args: Parameters<typeof real.placeTypes3d>) => { turned.placements++; return real.placeTypes3d(...args); },
+  };
 });
 
 /** The scene before a pick, and the scene a pick leaves once the details panel has taken its width (360 px). */
@@ -82,6 +87,33 @@ function manyTypesWithKinds(count: number): ErModel {
   return { ...m, entityTypes: m.entityTypes.map((t, i) => ({ ...t, linkedFrom: { facts: i % 4 === 0 ? 2 : 0, chrono: i % 7 === 0 ? 1 : 0, files: i % 5 === 0 ? 3 : 0 } })) };
 }
 
+/** The types of `model` placed by the engine as `placeScene` asks for them, in the order the scene draws them. */
+function placedTypes(model: ErModel): Vec3[] {
+  const m = sceneModelOf(model), types = cloudOf(m).filter((n) => n.kind !== 'kind'), ids = new Set(types.map((n) => n.id));
+  const pairs = m.pairs.filter((p) => !p.self && ids.has(p.a) && ids.has(p.b)).map((p) => [p.a, p.b] as const);
+  return placeTypes3d({ names: types.map((n) => n.id), pairs, heights: types.map((n) => n.height) }, { cardWidth: BOX_W });
+}
+
+/**
+ * A crowd of `count` placed types without placing them all (Q-1165): one real placement of `COPY_OF` types, repeated side by side in a block two wide
+ * and two high, a card's least distance between two copies. The unstack starts from placed types; placing 2,000 of them before it took five sixths of
+ * these cases' time and is judged by placement-3d.spec.ts. A type never moves for a kind box, so one crowd serves a model with kind boxes too.
+ */
+const COPY_OF = 250, COPIES_WIDE = 2;
+let copied: { readonly centres: readonly Vec3[]; readonly step: Vec3 } | undefined;
+function placedCopies(count: number): Vec3[] {
+  if (!copied) {
+    const centres = placedTypes(manyTypes(COPY_OF));
+    const extent = (k: 0 | 1 | 2): number => Math.max(...centres.map((p) => p[k])) - Math.min(...centres.map((p) => p[k])) + MIN_APART_CARDS * BOX_W * MIN_APART_SLACK;
+    copied = { centres, step: [extent(0), extent(1), extent(2)] };
+  }
+  const { centres, step } = copied;
+  return Array.from({ length: count }, (_, i): Vec3 => {
+    const copy = Math.floor(i / COPY_OF), row = Math.floor(copy / COPIES_WIDE), [x, y, z] = centres[i % COPY_OF]!;
+    return [x + step[0] * (copy % COPIES_WIDE), y + step[1] * (row % COPIES_WIDE), z + step[2] * Math.floor(row / COPIES_WIDE)];
+  });
+}
+
 /**
  * What the unstack (Q-1120) costs the tab's first paint: `placeScene` runs in a computed on the main thread, so its work is bounded and counted, never
  * timed. The count is pair visits (every pair the sorted sweeps look at, overlap and minimum-distance sweeps alike, and every pair the angle search's
@@ -90,21 +122,32 @@ function manyTypesWithKinds(count: number): ErModel {
  */
 describe('the unstack\'s work (Q-1120, finding 4)', () => {
   /** Pair visits the unstack may count, by the number of types, whether the model draws kind boxes, and whether its budget is what stops it: it is not at 120 types, and is at 2,000. */
-  const VISITS_MAX: readonly (readonly [number, boolean, number, boolean])[] = [[120, false, 500_000, false], [2000, false, 8_000_000, true], [2000, true, 8_000_000, true]];
+  const VISITS_MAX: readonly (readonly [number, boolean, number, boolean])[] = [[120, false, 500_000, false], [2000, false, 8_000_000, true], [2000, true, 6_000_000, true]];
   for (const [types, kinds, bar, spent] of VISITS_MAX) {
     it(`counts at most ${bar.toLocaleString('en-US')} pair visits on ${types} types${kinds ? ' with kind boxes' : ''}, and ${spent ? 'is stopped by its budget' : 'is not stopped by it'}`, () => {
-      const { work } = placeSceneCounted(sceneModelOf(kinds ? manyTypesWithKinds(types) : manyTypes(types)));
+      const crowd = sceneModelOf(kinds ? manyTypesWithKinds(types) : manyTypes(types));
+      // where the budget is what stops it, the types stand placed already (placedCopies)
+      const { work } = placeSceneCounted(crowd, undefined, spent ? placedCopies(types) : undefined);
       expect(work.visits, `the unstack looked at ${work.visits} pairs on ${types} types (stopped: ${work.stop}, ${work.overlapping} overlapping and ${work.near} too near left)`).toBeLessThanOrEqual(bar);
       expect(work.visits, 'premise: the unstack did work').toBeGreaterThan(0);
       // adversarial round, finding 3: the angle search is counted, and bounded by every view reading every pair
-      const drawn = cloudOf(sceneModelOf(kinds ? manyTypesWithKinds(types) : manyTypes(types))).length;
+      const drawn = cloudOf(crowd).length;
       expect(work.angle, 'the angle search read no pair, or was not counted').toBeGreaterThan(0);
       expect(work.angle, 'the angle search read more pairs than every view reading every pair').toBeLessThanOrEqual(views * drawn * (drawn - 1) / 2);
       expect(work.stop === 'budget', `the unstack stopped: ${work.stop}`).toBe(spent);
       // adversarial round, finding 5: the state a budget stop leaves is the best round's, not the half-pushed round the budget cut
       if (spent) expect(work.overlapping, `${work.overlapping} pairs overlapping left against the ${work.first.overlapping} the first round found`).toBeLessThanOrEqual(work.first.overlapping);
-    }, 300_000);
+      if (spent) expect(work.first.overlapping, 'premise: the crowd overlaps before the unstack').toBeGreaterThan(0);
+    }, 60_000);
   }
+
+  it('starts from placed types where it is given them: it places none itself and ends where it ends after placing them', () => {
+    const given = placedTypes(manyTypes());
+    turned.placements = 0;
+    const { points } = placeSceneCounted(scene, undefined, given);
+    expect(turned.placements, 'the types were placed again').toBe(0);
+    expect([...points]).toEqual([...home]);
+  });
 });
 
 /** The visits of the whole unstack, whatever the model: one budget, shared out between the angle search, each pass and the counting sweeps (adversarial round, findings 1 to 3). */
