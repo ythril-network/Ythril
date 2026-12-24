@@ -286,6 +286,11 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Search:** in the web client a file that matches by its name or description says so under its name, and is not counted as a passage. It was drawn as a block of raw JSON, and so was every passage without its text; that one now shows its heading or number.
 - **Record drawer:** taking the last linked fact off a chrono entry is stored, and a saved edge still shows the names of its two ends.
 - **Record drawer:** a record opened again while its own save is still under way shows what was saved once that save is answered, and keeps what was typed since; it kept showing the old text.
+- **Record drawer:** a second save no longer removes a property that a tool, another tab or a synced instance stored while the record was open. This lost the property with no message since 6.0.0; the upgrade does not bring it back.
+- **Record drawer:** a property marked "not declared" keeps its value when it is renamed to a property the type declares. That property's start value, such as 0 or "false", was saved in its place; the upgrade does not restore the value.
+- **Record drawer:** a text typed in one record is no longer taken for typed in the next record that is opened, where it could be stored as a number.
+- **Record drawer:** a value typed by hand is stored as the number, date or yes/no that the record's type declares, also when that type is chosen last. It was sent as text, which a strict space refused.
+- **Record drawer:** a property's value typed before its name, or before the record gets another type, is no longer lost, and a number stored as text stays text.
 - **Record drawer, Files:** a save changes only the links you added or took off. Links that somebody else or a job added or detached while the form was open stay as they are; the save put the form's older list in their place.
 - **Record drawer, Files:** a save that fails after the record or file was left says so in a message naming it; it failed silently.
 - **Graph:** a large cloud loads a third faster; its 3D layout takes a quarter less time, same positions.

@@ -1878,6 +1878,7 @@
   "propertiesEditor.removeTitle": "Entfernen",
   "propertiesEditor.addButton": "+ Hinzufügen",
   "propertiesEditor.notDeclared": "nicht deklariert",
+  "propertiesEditor.unreadable": "Kein vollständiger Wert. Geben Sie ihn ganz ein oder leeren Sie das Feld.",
   "propertiesEditor.keyLabel": "Name der Eigenschaft",
   "propertiesEditor.valueLabel": "Wert der Eigenschaft",
   "propertiesEditor.valueFor": "Wert von {{key}}",
