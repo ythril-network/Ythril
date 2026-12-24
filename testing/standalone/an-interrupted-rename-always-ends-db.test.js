@@ -28,6 +28,7 @@
  *  9. A restore is refused while a rename waits or stands, with its own code; one registered already empties nothing until the rename is over, and nothing
  *     at all when the rename gave its space another id.
  * 10. A rename to another id behind the failed rename of its space is refused for good: it is not owed, so it never renames the space later.
+ * 11. What a scan or a cache wrote under x after its list had moved does not stop the repeat: both lists are laid together.
  *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
  *      node --test testing/standalone/an-interrupted-rename-always-ends-db.test.js
@@ -47,7 +48,7 @@ const skip = await mongoSkipReason();
 const T = { timeout: 120_000 };
 const SUITE = 'renameends';
 /** One space per case: a failed rename leaves its data under two names. */
-const IDS = ['ia-x', 'ib-x', 'ic-x', 'id-x', 'ie-x', 'if-x', 'ig-x', 'ih-x', 'ij-x', 'ik-x', 'il-x', 'im-x', 'in-x', 'io-x', 'ip-x', 'iq-x', 'ir-x', 'is-x'];
+const IDS = ['ia-x', 'ib-x', 'ic-x', 'id-x', 'ie-x', 'if-x', 'ig-x', 'ih-x', 'ij-x', 'ik-x', 'il-x', 'im-x', 'in-x', 'io-x', 'ip-x', 'iq-x', 'ir-x', 'is-x', 'it-x', 'iu-x'];
 /** Past every retry date an act of this file can carry. */
 const LATER = () => Date.now() + 24 * 3_600_000;
 
@@ -371,7 +372,8 @@ describe('a rename that failed part way always ends', { skip }, () => {
     assert.deepEqual(configured('ip-x', 'ip-y'), ['ip-x'], 'the act of a rename an admin ended started it again');
   });
 
-  for (const [x, y] of [['iq-x', 'iq-y']]) {
+  // The second new id is a name every object has of its own: looked up carelessly among the restore's spaces it is found there.
+  for (const [x, y] of [['iq-x', 'iq-y'], ['iu-x', 'constructor']]) {
     it(`14. a restore whose space got the id '${y}' since empties nothing: the backup knows the old one`, T, async () => {
       await restoreModules();
       await seed(x);
@@ -388,6 +390,31 @@ describe('a rename that failed part way always ends', { skip }, () => {
       } finally { loader.mutateConfig(cfg => { delete cfg.spaceActSets; delete cfg.pendingSpaceActs; }); }
     });
   }
+
+  it('17. a finding and a file hash written under the old id after a failed rename do not stop its repeat, and stand beside the ones that had moved', T, async () => {
+    const { handlePair } = await import('../../server/dist/brain/dupe-scanner.js');
+    const { seedFileHash } = await import('../../server/dist/files/manifest.js');
+    const pairOf = (id, a, b) => handlePair(id, 'fact', { _id: a, type: 'fact', fact: a, seq: 1 }, { _id: b, type: 'fact', fact: b, seq: 1, score: 0.99 });
+    const hash = (sha256) => ({ size: 1, mtimeMs: 1, sha256, plainSize: 1 });
+    await seed('it-x');
+    await pairOf('it-x', 'moved-a', 'moved-b');
+    await seedFileHash('it-x', 'both.md', hash('moved'));
+    const moved = await idsIn('it-x', 'dupe_candidates');
+    await failPartWay('it-x', 'it-y');
+    // The two lists have moved, whatever the order in which the store named the collections to the rename.
+    for (const part of ['dupe_candidates', 'file_hashes']) if ((await names('it-x')).includes(part)) await db.collection(`it-x_${part}`).rename(`it-y_${part}`);
+    await pairOf('it-x', 'later-a', 'later-b');
+    await seedFileHash('it-x', 'both.md', hash('later'));
+    await seedFileHash('it-x', 'later.md', hash('later'));
+    const later = await idsIn('it-x', 'dupe_candidates');
+    assert.deepEqual([moved.length, later.length], [1, 1], 'fixture: the scanner wrote no finding before or after the rename failed');
+    const answer = await renameMod.renameSpaceAct('it-x', { newId: 'it-y' });
+    assert.equal(answer.status, 200, `the repeat is stopped by what was written meanwhile: ${JSON.stringify(answer)}`);
+    await assertWholeUnder('it-x', 'it-y');
+    assert.deepEqual(await idsIn('it-y', 'dupe_candidates'), [...moved, ...later].sort(), 'a finding is lost');
+    const hashes = await db.collection('it-y_file_hashes').find({}).sort({ _id: 1 }).toArray();
+    assert.deepEqual(hashes.map(h => [h._id, h.sha256]), [['both.md', 'moved'], ['later.md', 'later']], 'a hash is lost, or the later one took the place of the one that had moved');
+  });
 
   it('10. a restore that was registered before the rename was known to stand empties nothing until the rename is over', T, async () => {
     await restoreModules();
