@@ -220,7 +220,18 @@ describe('a part of a field taken out of the JSON', () => {
     expect(p.sent.map(s => s.body)).toEqual([{ deleteFields: ['properties.label@DE'] }]);
   });
 
-  // The server takes every spelling of the language that the request does not write.
+  it('sends a field again when a removal inside it, typed by the person, was left without an answer', async () => {
+    const record = { ...BASE.chrono, recurrence: { freq: 'weekly', interval: 1, until: T0 } };
+    let calls = 0;
+    const p = await openJson('chrono', record, () => calls++ === 0 ? throwError(() => ({ status: 0 })) : of(structuredClone(record)));
+    await p.type(JSON.stringify({ ...record, deleteFields: ['recurrence.until'] }));
+    await p.press('common.save');
+    await p.type(JSON.stringify({ ...record, description: 'words' }));
+    await p.press('common.save');
+    expect(p.sent.map(s => s.body)).toEqual([{ deleteFields: ['recurrence.until'] }, { description: 'words', recurrence: record.recurrence }]);
+  });
+
+  // The server takes the spellings of the language that the request does not write.
   it('a removal the person writes themselves for one of two spellings in the text leaves the other one stored', async () => {
     const record = { ...BASE.fact, properties: { 'label@DE': 'old', 'label@de': 'kept', 'label@fr': 'chaise' } };
     const p = await openJson('fact', record);
@@ -307,7 +318,7 @@ describe.each(KINDS)('the JSON of a %s and what else happens to its record', (ki
     expect(p.sent.map(s => s.body)).toEqual([{ deleteFields: ['properties.Desk'], properties: { Room: '14' } }]);
   });
 
-  // The server puts one spelling of a language in the place of the other. In one request it refuses two of which one is new, and keeps two it stores.
+  // The server puts one spelling of a language in the place of the other. A request that names both either keeps both or is refused by name.
   it.each([
     { how: 'added beside', was: { 'label@ar': 'kept', 'label@fr': 'chaise' }, now: { 'label@ar': 'kept', 'label@ar--rtl': 'new', 'label@fr': 'chaise' }, sent: { 'label@ar': 'kept', 'label@ar--rtl': 'new' } },
     { how: 'changed beside', was: { 'label@DE': 'old', 'label@de': 'kept' }, now: { 'label@DE': 'new', 'label@de': 'kept' }, sent: { 'label@DE': 'new', 'label@de': 'kept' } },

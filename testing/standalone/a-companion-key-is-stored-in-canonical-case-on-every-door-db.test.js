@@ -112,6 +112,26 @@ describe('an update that writes a language and removes another spelling of it ke
       });
     }
   }
+
+  // Two spellings in one write are stored as sent or refused, so the removal of a third one may take neither of them, nor leave itself out.
+  const { 'label@fr': _french, ...plain } = others;
+  for (const [kind, collection] of Object.entries(COLLECTION)) {
+    const send = change => d.rest('PATCH', `/api/brain/spaces/${space}/${collection}/${IDS[kind]}`, change);
+    it(`${kind}: of three stored spellings the removed one goes, and the two that are written stay`, async () => {
+      const two = { 'label@zh-hant': 'b', 'label@zh-HANT': 'c' };
+      await d.fresh(mode, { ...plain, 'label@zh-Hant': 'a', ...two });
+      const a = await send({ properties: two, deleteFields: ['properties.label@zh-Hant'] });
+      assert.ok(a.status < 400, a.text.slice(0, 300));
+      assert.deepEqual((await d.stored(mode, kind)).properties, { ...plain, ...two });
+    });
+    it(`${kind}: two new spellings in the place of a removed one are refused, and nothing changes`, async () => {
+      await d.fresh(mode, SEED);
+      const a = await send({ properties: { 'label@De': 'x', 'label@de--rtl': 'y' }, deleteFields: ['properties.label@DE'] });
+      assert.ok(a.status >= 400, a.text.slice(0, 300));
+      assert.match(a.text, /language_repeated/);
+      assert.deepEqual((await d.stored(mode, kind)).properties, SEED);
+    });
+  }
 });
 
 describe('deleteFields removes a language whole, and a unit alone', { skip }, () => {

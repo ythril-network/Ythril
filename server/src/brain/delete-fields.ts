@@ -13,7 +13,7 @@ import { isObjectInternalKey } from '../util/object-internal-keys.js';
 import { RequestRefusal } from '../util/errors.js';
 import { SCHEMA_FINGERPRINT_FIELD } from '../spaces/schema-stamp.js';
 import type { KnowledgeType } from '../config/types-knowledge.js';
-import { languageKeyOf, type CompanionRule } from './merge-fields.js';
+import { languageKeyOf, namesALanguageTwice, type CompanionRule } from './merge-fields.js';
 
 const SYSTEM_FIELDS = new Set([
   'id', '_id', 'name', 'type', 'spaceId', 'createdAt', 'updatedAt',
@@ -133,8 +133,9 @@ export function applyDeleteFields(
  * corrects `label@DE` to `label@de`, or back, sends the new key and the removal of the old one, and the text it wrote went with it (Q-1195).
  */
 function languagePathsWhole(merged: Record<string, unknown>, paths: readonly string[], rule: CompanionRule, written: Readonly<Record<string, unknown>>): string[] {
-  // The stated languages, by the key the merge stored each under.
-  const kept = new Set(Object.keys(written).filter(key => !paths.includes(`properties.${key}`)).map(key => languageKeyOf(rule, key)?.key ?? key));
+  // The stated keys, each as the merge stored it: in canonical case, or all as they are spelled when one language is written twice.
+  const asSpelled = namesALanguageTwice(rule, Object.keys(written));
+  const kept = new Set(Object.keys(written).filter(key => !paths.includes(`properties.${key}`)).map(key => (asSpelled ? undefined : languageKeyOf(rule, key)?.key) ?? key));
   const out = paths.filter(path => !(path.startsWith('properties.') && kept.has(path.slice('properties.'.length))));
   const bag = merged['properties'];
   if (typeof bag !== 'object' || bag === null || Array.isArray(bag)) return out;

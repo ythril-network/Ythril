@@ -107,7 +107,7 @@ export function editOf(kind: KnowledgeType, was: Fields, now: Fields, unanswered
   const deleteFields = [...new Set([...found, ...typed as string[]])];
   const body: Record<string, unknown> = Object.assign({}, ...maybe.map(r => r.cleared), cleared, deleteFields.length ? { deleteFields } : {});
 
-  const touched = (field: string): boolean => unanswered.some(b => Object.hasOwn(b, field) || pathsIn(b).includes(field));
+  const touched = (field: string): boolean => unanswered.some(b => Object.hasOwn(b, field) || pathsIn(b).some(path => String(path).split('.')[0] === field));
   /** The paths an unanswered request wrote to or took out. */
   const maybeTouched = unanswered.flatMap(b => [...(isBag(b['properties']) ? Object.keys(b['properties']).map(pathOf) : []), ...pathsIn(b).map(String)]);
 

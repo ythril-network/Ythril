@@ -80,6 +80,12 @@ export function languagesOf(rule: CompanionRule, props: Readonly<Record<string, 
   }));
 }
 
+/** Whether `keys`, those of one write, name a language twice: the merge then stores every one of them as it is spelled, for the validator to judge. */
+export function namesALanguageTwice(rule: CompanionRule, keys: readonly string[]): boolean {
+  const ids = keys.flatMap(key => languageKeyOf(rule, key)?.id ?? []);
+  return new Set(ids).size < ids.length;
+}
+
 /**
  * The incoming bag with each language companion of a marked property in canonical case (`companionKey`), and the stored keys it replaces:
  * a stored key of a language the write names under another spelling (`label@DE` when the write says `label@de`, `label@ar` when it says
@@ -90,13 +96,9 @@ export function languagesOf(rule: CompanionRule, props: Readonly<Record<string, 
 function canonicalIncoming(rule: CompanionRule, stored: RecordProperties, incoming: RecordProperties): { incoming: RecordProperties; replaced: string[] } {
   if (rule === NO_TYPE || !rule?.propertySchemas) return { incoming, replaced: [] };
   const languageOf = (key: string) => languageKeyOf(rule, key);
-  const named = new Map<string, number>();
-  for (const key of Object.keys(incoming)) {
-    const l = languageOf(key);
-    if (l) named.set(l.id, (named.get(l.id) ?? 0) + 1);
-  }
+  const named = new Set(Object.keys(incoming).flatMap(key => languageOf(key)?.id ?? []));
   // No language named: nothing is rewritten and no stored key is replaced, so the stored keys are never scanned (most writes name none).
-  if (named.size === 0 || [...named.values()].some(n => n > 1)) return { incoming, replaced: [] };
+  if (named.size === 0 || namesALanguageTwice(rule, Object.keys(incoming))) return { incoming, replaced: [] };
   const out: RecordProperties = {};
   const canonical = new Set<string>();
   for (const [key, value] of Object.entries(incoming)) {
