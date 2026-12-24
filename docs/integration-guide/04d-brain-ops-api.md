@@ -348,7 +348,7 @@ in. `counts` is returned whether or not you filtered, so a caller can filter to 
 
 **An embedder's refusal that no retry changes ends the job at once.** A job whose embedder answers **HTTP 413** (payload too large)
 is `failed` after its first claim, with `attempts` at `maxAttempts` and the embedder's own message in `lastError`
-(`Embedding request failed (HTTP 413): …`), where it used to spend five attempts and about twelve minutes. A **400** keeps the
+(`Embedding request failed (HTTP 413): …`, with `[key]` where it repeated a configured model key), where it used to spend five attempts and about twelve minutes. A **400** keeps the
 attempt budget on purpose: an embedder that is misconfigured (a wrong model name, a missing header) answers 400 for every
 record, and ending each at once would end a whole backlog on its first claim. Reading `attempts === maxAttempts` as "the content
 needs fixing" is unchanged.
@@ -423,8 +423,8 @@ choked on, an input it answered 413 to; a fact over `embedding.maxInputBytes` is
 will each fail again hides the problem. If a whole space needs re-embedding — after changing the embedding model, for
 instance — use [Reindex Space](#reindex-space) instead.
 
-Requires `knowledge: write`. Audited as `brain.retry_embedding`, with the failure it was retried from in the snapshot: a
-successful retry clears `lastError`, so the audit entry is the only place the original reason survives.
+Requires `knowledge: write`. Audited as `brain.retry_embedding`. The audit entry does not hold the reason of the failure, and
+the retry clears `lastError`, so read the reason in the list before you retry.
 
 Both endpoints are also MCP tools — `list_embed_jobs` and `retry_embed_record`. See [MCP](16-mcp.md).
 
