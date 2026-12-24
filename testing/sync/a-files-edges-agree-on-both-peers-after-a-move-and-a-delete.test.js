@@ -43,9 +43,9 @@ const settled = (holds, what) => syncUntil(INSTANCES.a, tokenA, net.networkId, a
 /** A file on A, held by both, that A and B each cite once. Returns the two edges' ids. */
 async function citedByBoth(p) {
   const w = await post(INSTANCES.a, tokenA, fileUrl(p), { content: `the text of ${p}`, encoding: 'utf8' });
-  assert.ok(w.status === 200 || w.status === 201, `the file was refused: ${w.status} ${JSON.stringify(w.body)}`);
+  assert.ok(w.status >= 200 && w.status < 300, `the file was refused: ${w.status} ${JSON.stringify(w.body)}`);
   await syncUntil(INSTANCES.a, tokenA, net.networkId, async () => (await get(INSTANCES.b, tokenB, `/api/sync/filemeta/${encodeURIComponent(p)}?spaceId=${space.id}`)).status === 200
-    && (await get(INSTANCES.b, tokenB, `/api/brain/spaces/${space.id}/entities/${person}`)).status === 200, `B to hold ${p} and the person`, { timeoutMs: 60_000 });
+    && (await get(INSTANCES.b, tokenB, `/api/sync/entities/${person}?spaceId=${space.id}`)).status === 200, `B to hold ${p} and the person`, { timeoutMs: 60_000 });
   const ofA = await cite(INSTANCES.a, tokenA, p, 'cites');
   const ofB = await cite(INSTANCES.b, tokenB, p, 'mentions');
   await settled(a => a.includes(`${ofA}: ${person} -> ${p}`) && a.includes(`${ofB}: ${person} -> ${p}`), `both instances to hold both edges of ${p}`);
