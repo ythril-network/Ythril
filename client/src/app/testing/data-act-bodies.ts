@@ -21,6 +21,8 @@ export const UNSERVED_SENTENCE = 'The backup holds space(s) this instance does n
   + 'deleted after the backup, so their data has no space to be restored into. Name them in leaveOut to restore without them.';
 export const NOT_WHOLE_SENTENCE = 'Backup \'2026-10-18T10-00-00-000Z\' cannot be restored: the manifest names a file the backup does not hold.';
 export const RESTORING_SENTENCE = 'A restore cannot start: the instance is being restored from a backup; retry once the restore completes.';
+export const RESTORE_RENAME_SENTENCE = 'Cannot restore a backup: a rename of \'notes\' to \'journal\' is not over, and data of \'notes\' can stand in \'journal\'. '
+  + 'Try again once the rename has ended; an interrupted one is taken up again by the next rename or deletion of a space, or by a restart.';
 export const MIGRATE_DURING_RESTORE_SENTENCE = 'A migrate cannot start: the instance is being restored from a backup; retry once the restore completes.';
 export const INFRA_FLAG_SENTENCE = 'Database migration via API is disabled on this instance. The MongoDB connection is marked as infra-managed '
   + '(YTHRIL_MONGO_INFRA_MANAGED=true). Update the connection URI in your infrastructure configuration instead.';
@@ -33,7 +35,7 @@ export const MIGRATE_ABANDON_RUNNING_SENTENCE = 'The migrate is copying the data
 
 /** The server's English for these refusals, which the Data page must never show: a spec asserts its absence. */
 export const DATA_SERVER_SENTENCES = [
-  UNSERVED_SENTENCE, NOT_WHOLE_SENTENCE, RESTORING_SENTENCE, MIGRATE_DURING_RESTORE_SENTENCE, INFRA_FLAG_SENTENCE, INFRA_ENV_SENTENCE,
+  UNSERVED_SENTENCE, NOT_WHOLE_SENTENCE, RESTORING_SENTENCE, RESTORE_RENAME_SENTENCE, MIGRATE_DURING_RESTORE_SENTENCE, INFRA_FLAG_SENTENCE, INFRA_ENV_SENTENCE,
   TARGET_NOT_EMPTY_SENTENCE, ABANDON_RUNNING_SENTENCE, MIGRATE_ABANDON_RUNNING_SENTENCE,
 ];
 
@@ -49,6 +51,7 @@ export const RESTORE_ANSWERS = {
   unserved: { status: 400, body: { error: UNSERVED_SENTENCE, code: 'backup_names_unserved_spaces', spaces: ['old-notes', 'retired'] } },
   notWhole: { status: 400, body: { error: NOT_WHOLE_SENTENCE, code: 'backup_not_whole' } },
   restoring: { status: 409, body: { error: RESTORING_SENTENCE, code: 'space_being_restored' } },
+  renaming: { status: 409, body: { error: RESTORE_RENAME_SENTENCE, code: 'restore_rename_stands' } },
 } satisfies Record<string, WireAnswer>;
 
 /**

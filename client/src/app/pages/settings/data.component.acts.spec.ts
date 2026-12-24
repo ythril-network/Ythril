@@ -46,7 +46,7 @@ const WORDS: Record<string, string> = {
   // would be shown instead); each carries its own key so a case can see which one was chosen.
   ...Object.fromEntries([
     'backup_names_unserved_spaces', 'backup_not_whole', 'space_being_restored', 'space_being_migrated', 'restore_act_running',
-    'no_restore_standing', 'migrate_act_running', 'no_migrate_standing',
+    'no_restore_standing', 'restore_rename_stands', 'migrate_act_running', 'no_migrate_standing',
   ].map(code => [`data.refusal.${code}`, `data.refusal.${code} (words)`])),
 };
 
@@ -309,7 +309,7 @@ describe('a backup naming spaces this instance does not serve offers the leaveOu
   });
 
   it('any other refusal offers no leaveOut retry, and says it in our words', async () => {
-    for (const a of [RESTORE_ANSWERS.notWhole, RESTORE_ANSWERS.restoring]) {
+    for (const a of [RESTORE_ANSWERS.notWhole, RESTORE_ANSWERS.restoring, RESTORE_ANSWERS.renaming]) {
       const p = open();
       await restoreAnswered(p, a);
       expect(buttonWith(p, 'data.restore.leaveOutRetry')).toBeUndefined();
