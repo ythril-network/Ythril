@@ -24,7 +24,10 @@ import { RenameLedger } from './rename-ledger.js';
 import { isIdBeingCreated } from './space-id-claim.js';
 import { clearSpaceOp, heldRenameRefusal, keepMovedRename, markSpaceOp, noteMarkerOnAct, ownSpaceOp, renameMayNotCommit, renameTakesAway, SpaceHeldByRenameError, standingSpaceOps } from './space-op-marker.js';
 import { endOrHoldRename } from './held-rename.js';
-import { forgetHeld } from './schema-stamp.js';
+import { layWorkingList } from './lay-working-lists.js';
+import { isTripleIndexCollection } from '../rdf/triple-index/store.js';
+import { markTripleIndexStale } from '../rdf/triple-index/stale-mark.js';
+import { forgetHeld, readMetaForWrite } from './schema-stamp.js';
 import {
   runSpaceAct, registerSpaceAct, releaseSpaceActWaiter, defineSpaceActBody, spaceActStands, SpaceActsClosedError,
   type SpaceActBodyContext, type SpaceActBodyOutcome,
@@ -186,12 +189,21 @@ export async function moveSpaceData(
     }
     try {
       // A working list both names hold on a repeat: the earlier attempt moved it, and a scan or a job made it again under the old name since. The store moves
-      // nothing onto a collection that stands, so the rename could never end. Its rows go in beside the moved ones; of a row both hold the moved one stays,
-      // because only that one can carry what somebody decided about it. Never a first attempt: there the one under the new name is not this rename's.
+      // nothing onto a collection that stands, so the rename could never end. Its rows go in beside the moved ones (`lay-working-lists.ts`).
+      // Never a first attempt: there the one under the new name is not this rename's.
       if (earlierAttempt && standingNames.has(newName) && WORKING_COLLECTIONS.has(suffix)) {
-        await db.collection(coll.name).aggregate([{ $merge: { into: newName, whenMatched: 'keepExisting', whenNotMatched: 'insert' } }]).toArray();
-        await db.collection(coll.name).drop();
+        await layWorkingList(oldId, newId, suffix, () => readMetaForWrite(oldId).meta);
         log.debug(`Laid collection ${peerText(coll.name)} into ${peerText(newName)}`);
+        continue;
+      }
+      // The triple index made again the same way, by its follower's lease or a build that was under way. It is derived from the records, and two halves of it
+      // are no index: the one under the old id goes, and what stands is marked for a rebuild. The marks come first, under both ids since the state row may not
+      // have moved yet, so an end between them and the drop leaves nothing that reads as whole.
+      if (earlierAttempt && standingNames.has(newName) && isTripleIndexCollection(coll.name)) {
+        await markTripleIndexStale(oldId);
+        await markTripleIndexStale(newId);
+        await db.collection(coll.name).drop();
+        log.debug(`Dropped collection ${peerText(coll.name)}: ${peerText(newName)} stands, and its index is rebuilt`);
         continue;
       }
       await db.collection(coll.name).rename(newName);
@@ -406,27 +418,13 @@ export function applySpaceRenameToConfig(cfg: Config, space: SpaceConfig, oldId:
 
       // What this network keeps keyed by the LOCAL id follows the space, or the network's layer drops out of the
       // effective meta, the leave rule loses who established the membership, and a pending offer points at nothing.
-      if (net.schemaLayers?.[oldId] !== undefined && net.schemaLayers[newId] === undefined) {
-        net.schemaLayers[newId] = net.schemaLayers[oldId]!;
-        delete net.schemaLayers[oldId];
-      }
-      if (net.schemaLayerUnread?.[oldId] !== undefined && net.schemaLayerUnread[newId] === undefined) {
-        net.schemaLayerUnread[newId] = net.schemaLayerUnread[oldId]!;
-        delete net.schemaLayerUnread[oldId];
-      }
-      if (net.schemaLayerSeeded?.[oldId] !== undefined && net.schemaLayerSeeded[newId] === undefined) {
-        net.schemaLayerSeeded[newId] = net.schemaLayerSeeded[oldId]!;
-        delete net.schemaLayerSeeded[oldId];
-      }
-      if (net.spaceOrigins?.[oldId] !== undefined && net.spaceOrigins[newId] === undefined) {
-        net.spaceOrigins[newId] = net.spaceOrigins[oldId]!;
-        delete net.spaceOrigins[oldId];
-      }
-      // The RDF base conflict it recorded for the space: left under the old id, the export under the new id is served (the refusal is
+      // An RDF base conflict recorded for it (`rdfBaseConflicts`) left under the old id: the export under the new id is served (the refusal is
       // lifted silently) and a space created under the old id inherits it.
-      if (net.rdfBaseConflicts?.[oldId] !== undefined && net.rdfBaseConflicts[newId] === undefined) {
-        net.rdfBaseConflicts[newId] = net.rdfBaseConflicts[oldId]!;
-        delete net.rdfBaseConflicts[oldId];
+      // `hasOwn`, never `=== undefined`: an id is any `^[a-z0-9-]+$` word, `constructor` included, and an inherited property is no entry.
+      for (const kept of [net.schemaLayers, net.schemaLayerUnread, net.schemaLayerSeeded, net.spaceOrigins, net.rdfBaseConflicts] as (Record<string, unknown> | undefined)[]) {
+        if (!kept || !Object.hasOwn(kept, oldId) || Object.hasOwn(kept, newId)) continue;
+        kept[newId] = kept[oldId];
+        delete kept[oldId];
       }
       for (const p of net.pendingSpaces ?? []) if (p.localId === oldId) p.localId = newId;
     }

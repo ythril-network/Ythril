@@ -103,8 +103,9 @@ export type SpacePart = keyof typeof SPACE_COLLECTIONS;
 /**
  * The collections that hold a space's own working lists: findings, job queues, run rows, a cache. Their writers do not ask the write gate
  * (`every-space-writer-asks-the-write-gate.test.js` names each with its reason and holds this list to it), so one of them can come into being under the old id
- * of a rename that failed part way, after its collection has moved. The repeat of that rename lays the two together (`spaces/rename.ts`). The triple index
- * is not among them: nothing builds or follows it for a space that is closed, and two halves of it can not be laid together.
+ * of a rename that failed part way, after its collection has moved. The repeat of that rename lays the two together (`spaces/lay-working-lists.ts`). The triple index
+ * is not among them, although its follower can make it again the same way: two halves of it can not be laid together, so the repeat drops the one under the
+ * old id and has the index rebuilt (`spaces/rename.ts`).
  */
 export const WORKING_COLLECTIONS: ReadonlySet<string> = new Set([
   SPACE_COLLECTIONS.conflicts, SPACE_COLLECTIONS.dupeCandidates, SPACE_COLLECTIONS.contradictionCandidates, SPACE_COLLECTIONS.embedJobs,

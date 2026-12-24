@@ -263,10 +263,8 @@ export function spaceActsOfKind(cfg: Pick<Config, 'pendingSpaceActs'>, kind: Spa
   return (cfg.pendingSpaceActs ?? []).filter(e => e.kind === kind);
 }
 
-/** The entries standing for space `localId`, every kind, in registration order. */
-export function spaceActsOfSpace(cfg: Pick<Config, 'pendingSpaceActs'>, localId: string): readonly SpaceActEntry[] {
-  return (cfg.pendingSpaceActs ?? []).filter(e => e.localId === localId);
-}
+// The entries of one space are read beside the figures (`space-act-gauges.ts`), which need nothing of the runner; re-exported here for its importers.
+export { spaceActsOfSpace } from './space-act-gauges.js';
 
 /** The entries that carry a round of network `networkId`, or its deletion's network half: what the network answer lists as owed. */
 export function spaceActsOfNetwork(cfg: Pick<Config, 'pendingSpaceActs'>, networkId: string): readonly SpaceActEntry[] {

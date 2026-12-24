@@ -1,10 +1,18 @@
 /**
- * What the metrics say of the space acts on disk: how many are owed, how old the oldest is, how many wait for their space's transfers. Read from the live
- * config at each scrape and from nothing else, so it needs nothing of the runner's own state (`space-act-runner.ts` counts the bodies that run now).
+ * What the act entries on disk say, read and nothing else: the entries of one space, and the metrics (how many are owed, how old the oldest is, how many wait
+ * for their space's transfers). It needs nothing of the runner's own state (`space-act-runner.ts` counts the bodies that run now), so a module the runner's
+ * bodies reach can ask it without closing an import cycle.
  */
 import { getConfig, isConfigLoaded } from '../config/loader.js';
-import type { SpaceActEntry, SpaceActKind } from '../config/types.js';
+import type { Config, SpaceActEntry, SpaceActKind } from '../config/types.js';
 import { perSpaceActKind } from '../config/types-space-acts.js';
+
+const MS_PER_SECOND = 1_000;
+
+/** The entries standing for space `localId`, every kind, in registration order. */
+export function spaceActsOfSpace(cfg: Pick<Config, 'pendingSpaceActs'>, localId: string): readonly SpaceActEntry[] {
+  return (cfg.pendingSpaceActs ?? []).filter(e => e.localId === localId);
+}
 
 const entries = (): readonly SpaceActEntry[] => (isConfigLoaded() ? getConfig().pendingSpaceActs ?? [] : []);
 const owedEntries = (): SpaceActEntry[] => entries().filter(e => e.state === 'owed');
@@ -17,7 +25,7 @@ export function owedSpaceActCount(): number {
 /** Age in seconds of the oldest owed entry's registration, 0 when none is owed. */
 export function oldestOwedSpaceActSeconds(now: number = Date.now()): number {
   const owed = owedEntries().map(e => Date.parse(e.registeredAt)).filter(Number.isFinite);
-  return owed.length === 0 ? 0 : Math.max(0, Math.round((now - Math.min(...owed)) / 1000));
+  return owed.length === 0 ? 0 : Math.max(0, Math.round((now - Math.min(...owed)) / MS_PER_SECOND));
 }
 
 /** Entries waiting for their space's transfers to end, by kind. */

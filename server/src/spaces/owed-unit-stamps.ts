@@ -60,6 +60,17 @@ export async function markUnitStampsOwed(spaceId: string, stamps: OwedUnitStamps
   );
 }
 
+/** Mark what `fromId` owes owed in `toId` as well, beside what that owes already: both are one space under two names, while its rename is not over. */
+export async function carryOwedUnitStamps(fromId: string, toId: string): Promise<void> {
+  const doc = await owed(fromId).findOne(asFilter<OwedDoc>({ _id: OWED_ID }));
+  if (doc) await markUnitStampsOwed(toId, stampsOf(doc));
+}
+
+/** What a mark holds, as a start is given it. */
+const stampsOf = (doc: OwedDoc): OwedUnitStamps => ({
+  steps: doc.steps, types: doc.types, ...(doc.beforeText === undefined ? {} : { before: JSON.parse(doc.beforeText) as ConversionMeta }),
+});
+
 /** Clear the mark once the start was taken, but only the steps it held: a mark a later change added to stays. */
 export async function clearOwedUnitStamps(spaceId: string, held: readonly ConversionStep[]): Promise<void> {
   const doc = await owed(spaceId).findOne(asFilter<OwedDoc>({ _id: OWED_ID }));
@@ -80,8 +91,7 @@ export async function startOwedUnitStamps(
   try {
     const doc = await owed(spaceId).findOne(asFilter<OwedDoc>({ _id: OWED_ID }));
     if (!doc) return false;
-    const before = doc.beforeText === undefined ? undefined : JSON.parse(doc.beforeText) as ConversionMeta;
-    const out = await start({ spaceId, types: doc.types, steps: doc.steps, source: { kind: 'write' }, ...(before ? { before } : {}) });
+    const out = await start({ spaceId, ...stampsOf(doc), source: { kind: 'write' } });
     if (!out.ok) return true;
     await clearOwedUnitStamps(spaceId, doc.steps);
     return false;

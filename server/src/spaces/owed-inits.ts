@@ -17,8 +17,8 @@
  */
 import { getConfig } from '../config/loader.js';
 import { log, peerText } from '../util/log.js';
-import { spaceActsOfSpace } from './space-act-runner.js';
-import { renameTakesAway, standingSpaceOps } from './space-op-marker.js';
+import { spaceActsOfSpace } from './space-act-gauges.js';
+import { renameTakesAway, renameTaking } from './space-op-marker.js';
 
 /** The spaces owed an init: added by a reload and not yet initialised, or initialised and failed. */
 const owedInit = new Set<string>();
@@ -41,10 +41,11 @@ export function markSpacesOwedInit(ids: readonly string[]): void {
 
 /** Note each space that is owed an init and that a rename is taking away, and say so once. */
 export function leaveOutWhatARenameTakes(): void {
-  for (const op of standingSpaceOps(getConfig())) {
-    if (op.type !== 'rename' || !op.newId || !owedInit.has(op.spaceId) || leftOutInit.get(op.spaceId) === op.newId) continue;
-    leftOutInit.set(op.spaceId, op.newId);
-    log.warn(`Space '${peerText(op.spaceId)}' is not initialised: its rename to '${peerText(op.newId)}' is not over. It is initialised when the rename has ended.`);
+  for (const id of owedInit) {
+    const newId = renameTaking(getConfig(), id)?.newId;
+    if (!newId || leftOutInit.get(id) === newId) continue;
+    leftOutInit.set(id, newId);
+    log.warn(`Space '${peerText(id)}' is not initialised: its rename to '${peerText(newId)}' is not over. It is initialised when the rename has ended.`);
   }
 }
 
@@ -64,8 +65,8 @@ export function initsDue(): string[] {
 }
 
 /**
- * The walk initialised these spaces: they are owed no more. A rename that began during the walk took its space away from the init, which then did nothing,
- * or a part: that one stays owed. Answers those that landed.
+ * The walk initialised these spaces whole (`initSpace` says so itself: one that a rename cut short is not among them and stays owed, also when that rename
+ * is over again by now). They are owed no more, but for one that a rename is taking away since. Answers those that landed.
  */
 export function initsLanded(ids: readonly string[]): Set<string> {
   leaveOutWhatARenameTakes();
