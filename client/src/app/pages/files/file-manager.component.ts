@@ -18,7 +18,8 @@ import { FileToolbarComponent, type BreadcrumbSegment } from './file-toolbar.com
 import { FileDetailPaneComponent, type DetailMode } from './file-detail-pane.component';
 import { FileTreeStore } from './file-tree.store';
 import { LiveAnnouncement } from '../../core/live-announcement';
-import { FileListingStore, FILE_REFUSAL_PREFIX, FILE_REFUSALS_WITH_REMEDY, listingFailureKey, type FileMove } from './file-listing.store';
+import { FileListingStore, FILE_REFUSAL_PREFIX, FILE_REFUSALS_WITH_REMEDY, listingFailureKey } from './file-listing.store';
+import { OpenFile } from './open-file';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
@@ -367,7 +368,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
       }
       if (change.kind === 'moved') {
         this.renamingEntry.set('');
-        if (this.followMove(change)) this.readOpenAgain();
+        if (this.openFile.followMove(change)) this.openFile.readAgain();
         // A moved folder leaves one parent and arrives in another (the same one for a rename in place).
         if (change.isDirectory) {
           const from = parentPath(change.from);
@@ -380,8 +381,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
         // The tree is the shown space's: another space's folder of the same path stays in it.
         if (change.isDirectory && space === this.activeSpaceId()) this.tree.removeByPath(change.path);
         // The pane must not go on showing a file that is gone: the file itself, or any folder above it.
-        const shown = this.preview.file() && this.previewSpace === space ? this.previewPath : '';
-        if (shown === change.path || shown.startsWith(`${change.path}/`)) this.closePreview();
+        if (this.openFile.isAtOrUnder(space, change.path)) this.closePreview();
         this.endDelete(change.path);
         this.announcement.say(this.transloco.translate(change.isDirectory ? 'files.deleted.folder' : 'files.deleted.file', { name: baseName(change.path) }));
         this.filesChanged.emit();
@@ -400,16 +400,16 @@ export class FileManagerComponent implements OnInit, OnDestroy {
       const remedy = FILE_REFUSALS_WITH_REMEDY.has(error?.error?.code ?? '');
       this.toast.error(refusalText(this.transloco, error, listingFailureKey(failure), FILE_REFUSAL_PREFIX), remedy ? 0 : undefined);
       // A refused move whose file DID move (its records are held back) is not being edited any more; the store reloads once.
-      if (moved) { this.renamingEntry.set(''); if (this.followMove(moved)) this.moveUnderWay = true; }
+      if (moved) { this.renamingEntry.set(''); this.openFile.followUnfinishedMove(moved); }
     });
     // A move the server is finishing is not a failure: the bytes moved, so the row leaves edit mode and the page
     // says what is happening. The store reloads the listing once the server's wait is over.
     this.listing.moveOwed.pipe(takeUntilDestroyed()).subscribe(moved => {
       this.renamingEntry.set('');
-      if (this.followMove(moved)) this.moveUnderWay = true;
+      this.openFile.followUnfinishedMove(moved);
       this.toast.info(this.transloco.translate(`${FILE_REFUSAL_PREFIX}.move_still_owed`));
     });
-    this.listing.moveDue.pipe(takeUntilDestroyed()).subscribe(() => { this.moveUnderWay = false; this.readOpenAgain(); });
+    this.listing.moveDue.pipe(takeUntilDestroyed()).subscribe(() => this.openFile.moveDone());
 
     /*
      * What the META store publishes, and why each of these three stayed on the page.
@@ -440,7 +440,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
       // refused save keeps what was typed so it can be corrected rather than retyped. A file opened meanwhile keeps its face;
       // it may be the same file, read before the save was stored. Either way the details are read once more: the answer names no
       // links, and a job may have written to the file while it was edited.
-      if (stillOpen && this.detailMode() === 'meta') this.showMode('preview'); else this.readOpenAgain();
+      if (stillOpen && this.detailMode() === 'meta') this.showMode('preview'); else this.openFile.readAgain();
       this.toast.success(this.transloco.translate('files.detail.metaSaved'));
       this.reloadDir();
     });
@@ -450,8 +450,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
     });
     // A failed requeue has no form to show its reason in.
     this.metaStore.requeueFailed.pipe(takeUntilDestroyed()).subscribe(() => {
-      this.toast.error(
-        `${this.transloco.translate('files.detail.retryFailed')} ${this.metaStore.error() ?? ''}`.trim());
+      this.toast.error(`${this.transloco.translate('files.detail.retryFailed')} ${this.metaStore.error() ?? ''}`.trim());
     });
     // Not ended with the page: a save that fails after the page was left has only the toast to say so, and the store ends with it anyway.
     this.metaStore.saveFailed.subscribe(({ path, error, stillOpen }) => {
@@ -551,13 +550,6 @@ export class FileManagerComponent implements OnInit, OnDestroy {
    */
   private focusAfterDelete: { name: string | null } | null = null;
 
-  /**
-   * Where the file in the docked pane was opened: its space and its path there. The pane stays open while the list moves to another
-   * folder or space, so nothing about that file may be worked out from the folder on screen (`placeOf`).
-   */
-  private previewPath = '';
-  private previewSpace = '';
-
   breadcrumbs = signal<BreadcrumbSegment[]>([{ label: 'root', path: '/' }]);
 
   /** The docked preview: its state, its renderers and its one fetch — see `file-preview.store.ts`. */
@@ -569,6 +561,9 @@ export class FileManagerComponent implements OnInit, OnDestroy {
   /** The FileMeta record for the open file (its description + links); null until the fetch lands. */
   /** The file's metadata record, its edit model and its three requests — see `file-meta.store.ts`. */
   readonly metaStore = inject(FileMetaStore);
+  /** Where the file in the pane was opened, and when its details are read again. Its place never comes from the folder on screen. */
+  private readonly openFile = new OpenFile(this.preview, this.metaStore, () => this.detailMode() === 'meta',
+    name => [this.activeSpaceId(), this.join(this.currentPath(), name)]);
 
   // ── Extract face: what retrieval actually sees ─────────────────────────────
   /** The Extract face's state and its request — see `file-extract.store.ts`. */
@@ -598,24 +593,21 @@ export class FileManagerComponent implements OnInit, OnDestroy {
    * Load the extract for one file.
    *
    * The page keeps these two methods because they are what the template calls and they resolve the space and
-   * the path — `placeOf()` is the page's, and threading it into the store's
+   * the path — `openFile.placeOf()` is the page's, and threading it into the store's
    * constructor would give it two things to be wrong about instead of none.
    */
   loadExtract(entry: FileEntry, skip = 0): void {
-    const { space, path } = this.placeOf(entry);
-    this.extractStore.load(space, path, skip);
+    this.extractStore.load(...this.openFile.placeOf(entry), skip);
   }
 
   /** Next page of chunks. The store counts from what is on screen, not from the last response's own skip. */
   moreChunks(entry: FileEntry): void {
-    const { space, path } = this.placeOf(entry);
-    this.extractStore.more(space, path);
+    this.extractStore.more(...this.openFile.placeOf(entry));
   }
 
   /** The next window of the converted Markdown, whole paragraphs, appended (Q-128). */
   moreMarkdown(entry: FileEntry): void {
-    const { space, path } = this.placeOf(entry);
-    this.extractStore.moreMarkdown(space, path);
+    this.extractStore.moreMarkdown(...this.openFile.placeOf(entry));
   }
 
   /**
@@ -736,29 +728,8 @@ export class FileManagerComponent implements OnInit, OnDestroy {
   // tab, and is synced after every listing load and stopped on destroy. This page supplies its tick.
   private readonly progress = new FileProgressPoll(() => this.listing.entries(), () => {
     this.reloadDir();
-    this.refreshOpen();
+    this.openFile.refresh();
   });
-
-  /**
-   * The server is finishing the open file's move: its details may still stand under the old path, and the new one answers "none". What was
-   * read stays on screen, and `moveDue` reads it again.
-   */
-  private moveUnderWay = false;
-
-  /** Read the open file's details again, but not while they are edited: the answer would replace what is typed. */
-  private refreshOpen(): void {
-    const open = this.preview.file();
-    if (!open || this.moveUnderWay || this.detailMode() === 'meta') return;
-    const { space, path } = this.placeOf(open);
-    this.metaStore.refresh(space, path);
-  }
-
-  /** The open file's record changed or moved: a read under way may still answer with what stood there before, so it is asked again too. */
-  private readOpenAgain(): void {
-    const open = this.preview.file();
-    if (open && this.metaStore.reading()) this.loadSelectedMeta(open);
-    else this.refreshOpen();
-  }
 
   @HostListener('dragover', ['$event'])
   onDragOver(event: DragEvent): void {
@@ -976,11 +947,9 @@ export class FileManagerComponent implements OnInit, OnDestroy {
     // The previous file's extract must not survive into this one — it is fetched lazily, so a stale value
     // here would show one file's chunks under another file's name until the tab was opened again.
     this.extractStore.clear();
-    this.previewPath = this.join(this.currentPath(), entry.name);
-    this.previewSpace = this.activeSpaceId();
-    this.moveUnderWay = false;
+    this.openFile.opened(entry);
     this.preview.open(entry, this.fileApiUrl(entry));
-    this.loadSelectedMeta(entry);
+    this.openFile.load();
 
     document.addEventListener('keydown', this._keyHandler);
     // WHEN to focus is part of what opening means, so it stays here; the element is in the pane.
@@ -990,31 +959,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
   /** Space-relative path of an entry (matches the FileMeta `_id`/`path`; leading slashes stripped). */
   /** Public because the template compares it against `requeueingPath()` to disable one row's button. */
   relPath(entry: FileEntry): string {
-    return this.placeOf(entry).path;
-  }
-
-  /** The space and path of an entry: of the file in the pane, where it was opened; of a row, in the folder on screen. */
-  private placeOf(entry: FileEntry): { space: string; path: string } {
-    const inPane = this.previewPath !== '' && entry === this.preview.file();
-    const path = inPane ? this.previewPath : this.join(this.currentPath(), entry.name);
-    return { space: inPane ? this.previewSpace : this.activeSpaceId(), path: path.replace(/^\/+/, '') };
-  }
-
-  /** The file in the pane was renamed, or a folder above it was: it is read and saved under its new path from here on. False when it was another file. */
-  private followMove({ spaceId, from, to }: FileMove): boolean {
-    const open = this.preview.file();
-    if (!open || this.previewSpace !== spaceId) return false;
-    if (this.previewPath !== from && !this.previewPath.startsWith(`${from}/`)) return false;
-    this.previewPath = to + this.previewPath.slice(from.length);
-    const name = baseName(this.previewPath);
-    if (name !== open.name) this.preview.file.set({ ...open, name });
-    return true;
-  }
-
-  /** Fetch the file's metadata record so the pane can show its description and (embedded) edit its links. */
-  private loadSelectedMeta(entry: FileEntry): void {
-    const { space, path } = this.placeOf(entry);
-    this.metaStore.load(space, path);
+    return this.openFile.placeOf(entry)[1];
   }
 
   /**
@@ -1040,7 +985,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
   showMode(mode: DetailMode): void {
     const wasEditing = this.detailMode() === 'meta';
     this.detailMode.set(mode);
-    if (wasEditing) this.refreshOpen();
+    if (wasEditing) this.openFile.refresh();
   }
 
   /** Discard edits and return to the preview face. */
@@ -1051,8 +996,7 @@ export class FileManagerComponent implements OnInit, OnDestroy {
 
   /** Persist the edited metadata for the open file. The store writes; the toast and the reload are ours. */
   saveMeta(entry: FileEntry): void {
-    const { space, path } = this.placeOf(entry);
-    this.metaStore.save(space, path);
+    this.metaStore.save(...this.openFile.placeOf(entry));
   }
 
   /**
@@ -1074,13 +1018,12 @@ export class FileManagerComponent implements OnInit, OnDestroy {
    * the row would end up with a different toast, or without the list refresh that makes the new status show.
    */
   requeueEmbedding(entry: FileEntry): void {
-    const { space, path } = this.placeOf(entry);
-    this.metaStore.requeue(space, path);
+    this.metaStore.requeue(...this.openFile.placeOf(entry));
   }
 
   closePreview(): void {
     this.preview.close();
-    this.previewPath = '';
+    this.openFile.closed();
     document.removeEventListener('keydown', this._keyHandler);
   }
 
@@ -1097,18 +1040,11 @@ export class FileManagerComponent implements OnInit, OnDestroy {
     if (this.listing.loading()) return;
     const files = this.listing.entries().filter(f => f.isFile);
     const current = this.preview.file();
-    if (!current || files.length === 0) return;
-
+    const step = ['ArrowDown', 'ArrowRight'].includes(e.key) ? 1 : ['ArrowUp', 'ArrowLeft'].includes(e.key) ? -1 : 0;
+    if (!current || files.length === 0 || step === 0) return;
+    e.preventDefault();
     const idx = files.findIndex(f => f.name === current.name);
-    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
-      e.preventDefault();
-      const next = files[(idx + 1) % files.length];
-      this.openPreview(next);
-    } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
-      e.preventDefault();
-      const prev = files[(idx - 1 + files.length) % files.length];
-      this.openPreview(prev);
-    }
+    this.openPreview(files[(idx + step + files.length) % files.length]);
   }
 
   ngOnDestroy(): void {
