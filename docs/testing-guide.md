@@ -14,7 +14,7 @@ Two rules run through everything below, because both were learned the expensive 
 Run `npm run preflight` first, always. It runs the structural checks in one command, and `scripts/preflight.mjs` is the list. It runs the
 test files the branch's changes reach, as `testing/_shared/reached-test-files.mjs` answers from the import graph against the merge base
 with `origin/main`: the pure standalone files they reach (`ran N of M pure files: <why>`), the client specs vitest's `--changed <merge base>`
-reaches, and, in the stage `test:standalone (reached database files)`, the database test files they reach, against a MongoDB of the run's
+reaches and, when a server source changed, every client spec that reads server source as text, and, in the stage `test:standalone (reached database files)`, the database test files they reach, against a MongoDB of the run's
 own (the one the container runner starts for it, `YTHRIL_TEST_MONGO_HOST`, else one the stage starts and removes), at most 10 recorded
 minutes of them; over that it runs the ones within two imports of a changed file, nearest first, while they fit the same 10 minutes, and
 names the rest as left to CI's Full run. On a processor without AVX2 this stage and `npm run test:standalone:db` leave out the database files that

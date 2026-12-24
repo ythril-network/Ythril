@@ -238,6 +238,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Testing:** the CI-run recorder lists main's runs without GitHub's `status=completed` filter and keeps the completed ones itself; a run that filter still lacked is found.
 - **Testing:** the local preflight runs only the test files a branch's changes reach (pure, client and, against a database of its own, at most 10 recorded minutes of database files), and every file when a change touches the dependencies, the test harness or a file it cannot place.
 - **Testing:** on a processor without AVX2 the local database test runs leave out, and name, the files whose queries make the database run JavaScript, which ends it there; CI runs them all. A deleted test file no longer makes the preflight run every test.
+- **Testing:** when a branch changes the server, the local preflight also runs the client tests that compare the client with the server's source text; until now only CI found a difference there.
 - **Testing:** `--preflight-costs` also writes `test-results/file-times-all.json`, the per-file times of every CI test job on main (a rerun counts once), only when every job has times.
 - **Testing:** CI runs the pure standalone files as three jobs (`test:standalone:pure -- --shard=<k>/3`) and database files as six.
 - **Testing:** `--record-ci` records every attempt of a run and reads a run's artifact listing to its end; a record cut for size keeps every failed test's name and every file name, and says what it left out.
