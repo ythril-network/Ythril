@@ -14,7 +14,8 @@ import { BrainApi } from '../core/brain-api.service';
 import { KnowledgeType } from '../core/api.types';
 import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { ModalDirective } from './modal.directive';
-import { saveWithRetype, isRetypeCancelled, RetypeBody, type PropertyEdit } from '../pages/brain/retype-flow';
+import { KnownProperties, type PropertySave } from '../pages/brain/known-properties';
+import { saveWithRetype, isRetypeCancelled, RetypeBody } from '../pages/brain/retype-flow';
 import type { RefusalSource, WireRow } from '../core/refusal-text';
 import { refusalViewOf } from '../core/refusal-signals';
 import { splitWriteWarnings } from '../core/write-warnings';
@@ -432,6 +433,9 @@ export class EntryPopupComponent {
   /** Snapshot of the record when it was last received/saved. */
   private snapshot = signal<Record<string, unknown>>({});
 
+  /** What the snapshot knows of the record's properties: a save sends only those the JSON changes. */
+  private known = new KnownProperties();
+
   // Dirty while the working copy differs from the record as received or last saved (Reset and a successful save both restore it).
   private readonly held = holdUnsavedEdits(() => !!this.record && JSON.stringify(this.draft()) !== JSON.stringify(this.snapshot()));
 
@@ -468,9 +472,7 @@ export class EntryPopupComponent {
   /** React to input changes — reset draft + snapshot. */
   ngOnChanges(): void {
     if (this.record) {
-      const copy = structuredClone(this.record);
-      this.draft.set(copy);
-      this.snapshot.set(structuredClone(this.record));
+      this.hold(this.record);
       this.clearStatus();
       // A different record: what the last save warned about was about the one before it.
       this.dismissWriteWarnings();
@@ -559,19 +561,20 @@ export class EntryPopupComponent {
     this.saving.set(true);
     this.clearStatus();
 
-    const body = this.buildPatchBody();
+    const known = this.known;
+    const properties = this.propertySave();
+    const body: Record<string, unknown> = { ...this.buildPatchBody(), ...properties.body };
     // Through the retype flow like every other brain update: a strict space refuses a type change that leaves keys the new type does
     // not declare, and the way out (remove them with the change) is asked of the person, not decided here.
     const call = saveWithRetype(this.retype, b => this.getUpdateCall(id, b), body as Record<string, unknown> & RetypeBody, this.retypes(body),
-      this.propertyEdit(body));
+      properties.edit);
 
     call.subscribe({
       next: (result) => {
         this.saving.set(false);
         // The answer is the record AND the `warnings` it carried: the record is what the popup holds, the warnings are the notice's.
         const { record, warnings, truncated } = splitWriteWarnings(result as Record<string, unknown>);
-        this.snapshot.set(structuredClone(record));
-        this.draft.set(structuredClone(record));
+        this.hold(record);
         this.writeWarnings.set(warnings);
         this.writeWarningsTruncated.set(truncated);
         if (warnings.length) {
@@ -587,6 +590,7 @@ export class EntryPopupComponent {
         this.saving.set(false);
         // Declining the removal sends nothing and changes nothing: the JSON is still in the editor.
         if (isRetypeCancelled(err)) return;
+        known.failed(err, properties);
         this.failure.set((err ?? {}) as RefusalSource);
       },
     });
@@ -607,28 +611,37 @@ export class EntryPopupComponent {
     return key in body && body[key] !== was[key];
   }
 
+  /** `record` is what the popup holds now, as received or as the last save answered it. */
+  private hold(record: Record<string, unknown>): void {
+    this.draft.set(structuredClone(record));
+    this.snapshot.set(structuredClone(record));
+    const properties = record['properties'];
+    this.known = new KnownProperties(this.isObject(properties) ? properties as RetypeBody['properties'] : {});
+  }
+
   /**
-   * A stored property the JSON no longer holds is removed with `deleteFields`, as in the record editors. A JSON without `properties`
-   * at all states nothing about them, so it removes nothing (an update leaves an absent field alone).
+   * What a save says about the properties: those the JSON changes, and a stored one it no longer holds is removed with `deleteFields`, as in
+   * the record editors. A JSON without `properties` at all states nothing about them, so it removes nothing (an update leaves an absent field
+   * alone); one that is no object goes out as it is, for the server to refuse.
    */
-  private propertyEdit(body: Record<string, unknown>): PropertyEdit {
-    const stored = this.snapshot()['properties'];
-    const storedKeys = stored && typeof stored === 'object' ? Object.keys(stored) : [];
-    const kept = body['properties'];
-    return { stored: storedKeys, kept: kept && typeof kept === 'object' ? kept as Record<string, unknown> : Object.fromEntries(storedKeys.map(k => [k, true])) };
+  private propertySave(): PropertySave {
+    const form = this.draft()['properties'];
+    if (!this.isObject(form)) return { body: {}, edit: { stored: [], kept: {} } };
+    const properties = this.known.changed(form as NonNullable<RetypeBody['properties']>);
+    return { body: Object.keys(properties).length ? { properties } : {}, edit: { stored: this.known.keys(), kept: form } };
   }
 
   /**
    * What the editor changed, and nothing else: a key the loaded record carries with the same value is not sent. A record as the server
    * answers it holds fields no update takes (its space, author, stamps, seq); sent back untouched, each was answered "unknown field —
    * ignored" beside the warning that was about the edit. A key the person added or changed is sent, so the server still says what it
-   * does not take.
+   * does not take. The properties are compared one by one ({@link propertySave}).
    */
   private buildPatchBody(): Record<string, unknown> {
     const was = this.snapshot();
     const body: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(this.draft())) {
-      if (key === '_id') continue;
+      if (key === '_id' || (key === 'properties' && this.isObject(value))) continue;
       if (Object.hasOwn(was, key) && JSON.stringify(value) === JSON.stringify(was[key])) continue;
       body[key] = value;
     }

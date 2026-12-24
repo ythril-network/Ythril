@@ -3,8 +3,11 @@ import { FormsModule } from '@angular/forms';
 import { PropertySchema } from '../core/api.types';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { PhIconComponent } from './ph-icon.component';
+import { isSameRecord, noteTyped } from './same-record';
 
 interface PropRow {
+  /** Names the row's controls: it stays when a row above goes, so the browser's control stays with it. */
+  id: number;
   key: string;
   /** The key the row was built with: while it stands unchanged it is sent as it is stored, outer spaces included. */
   storedKey?: string;
@@ -13,13 +16,15 @@ interface PropRow {
   added: boolean;
   /** The value the row was built with (the record's own): what an unedited row sends. */
   was?: string | number | boolean;
+  /** What the row sent when the person typed: what they typed goes out as that again wherever no type is declared, whatever a type made of it. */
+  typed?: string | number | boolean;
   /** The person changed the value: it follows the declared type from then on, or without one the type it was stored with. */
   edited?: boolean;
   /** The number or date control holds an entry the browser cannot read, such as "5-10", which it reports as empty. */
   unreadable?: boolean;
-  /** What the row sent when the person last went into such a control: an unreadable entry leaves it at that. */
-  before?: string | number | boolean;
-  /** The text the row was filled with: it decides the control for as long as the row stands, so typing does not swap it. */
+  /** What the row held when the person last went into such a control: an unreadable entry leaves it at that. */
+  before?: Pick<PropRow, 'val' | 'edited' | 'typed'>;
+  /** The text the row was filled with, or held when its key or its declared type changed: it decides the control, so typing does not swap it. */
   filled?: string;
 }
 
@@ -68,9 +73,12 @@ let editorSeq = 0;
  *
  * ## Which rows it rebuilds
  *
- * `value` is read when it CHANGES to an object this editor did not just emit. A type change hands it a different object and the
- * rows follow; the echo of the editor's own emission (two-way binding hands every emitted object straight back) is not a change,
- * so a blank row the person just added is not thrown away mid-typing.
+ * `value` is read when it CHANGES to an object this editor did not just emit. The echo of the editor's own emission (two-way binding hands
+ * every emitted object straight back) is not a change, so a blank row the person just added is not thrown away mid-typing.
+ *
+ * An object that goes on from the last one for the same record ({@link isSameRecord}: another type, or a property that went out) changes only
+ * the rows it says something new about. Every other row stays, with its control and what the person is typing in it (Q-1209). Any other object
+ * is another record, and nothing is carried into it.
  *
  * ## What a refusal does to it
  *
@@ -83,25 +91,25 @@ let editorSeq = 0;
   imports: [FormsModule, TranslocoPipe, PhIconComponent],
   template: `
     <div class="prop-editor">
-      @for (row of rows; track $index; let i = $index) {
+      @for (row of rows; track row.id) {
         <div class="prop-row" [attr.data-undeclared]="isUndeclared(row.key) ? '' : null">
           <input class="prop-key" type="text" [placeholder]="'propertiesEditor.keyPlaceholder' | transloco"
             [attr.aria-label]="'propertiesEditor.keyLabel' | transloco"
-            [(ngModel)]="row.key" [name]="'propKey' + i"
+            [ngModel]="row.key" [name]="'propKey' + row.id"
             [readOnly]="!isRemovable(row) && !!schema?.[row.key]"
-            (ngModelChange)="emit()" />
+            (ngModelChange)="renamed(row, $event)" />
           @if (schema?.[row.key]?.enum?.length) {
-            <select class="prop-val" [(ngModel)]="row.val" [name]="'propVal' + i" (ngModelChange)="edited(row)"
+            <select class="prop-val" [(ngModel)]="row.val" [name]="'propVal' + row.id" (ngModelChange)="edited(row)"
               [attr.aria-label]="valueLabel(row) | transloco: { key: row.key }"
-              [attr.aria-invalid]="errorFor(row) ? 'true' : null" [attr.aria-describedby]="errorFor(row) ? errorId(i) : null">
+              [attr.aria-invalid]="errorFor(row) ? 'true' : null" [attr.aria-describedby]="errorFor(row) ? errorId(row) : null">
               @for (opt of schema![row.key].enum!; track opt) {
                 <option [value]="opt">{{ opt }}</option>
               }
             </select>
           } @else if (schema?.[row.key]?.type === 'boolean') {
-            <select class="prop-val" [(ngModel)]="row.val" [name]="'propVal' + i" (ngModelChange)="edited(row)"
+            <select class="prop-val" [(ngModel)]="row.val" [name]="'propVal' + row.id" (ngModelChange)="edited(row)"
               [attr.aria-label]="valueLabel(row) | transloco: { key: row.key }"
-              [attr.aria-invalid]="errorFor(row) ? 'true' : null" [attr.aria-describedby]="errorFor(row) ? errorId(i) : null">
+              [attr.aria-invalid]="errorFor(row) ? 'true' : null" [attr.aria-describedby]="errorFor(row) ? errorId(row) : null">
               <option value="true">true</option>
               <option value="false">false</option>
             </select>
@@ -109,21 +117,21 @@ let editorSeq = 0;
             <input class="prop-val" type="number" [(ngModel)]="row.val" #field
               [attr.aria-label]="valueLabel(row) | transloco: { key: row.key }"
               [attr.aria-invalid]="row.unreadable || errorFor(row) ? 'true' : null"
-              [attr.aria-describedby]="row.unreadable || errorFor(row) ? errorId(i) : null"
-              [name]="'propVal' + i" (focus)="entered(row, field.validity.badInput)" (ngModelChange)="edited(row, field.validity.badInput)"
+              [attr.aria-describedby]="row.unreadable || errorFor(row) ? errorId(row) : null"
+              [name]="'propVal' + row.id" (focus)="entered(row, field.validity.badInput)" (ngModelChange)="edited(row, field.validity.badInput)"
               (blur)="left(row, field.validity.badInput)" />
           } @else if (control(row) === 'date') {
             <input class="prop-val" type="date" [(ngModel)]="row.val" #field
               [attr.aria-label]="valueLabel(row) | transloco: { key: row.key }"
               [attr.aria-invalid]="row.unreadable || errorFor(row) ? 'true' : null"
-              [attr.aria-describedby]="row.unreadable || errorFor(row) ? errorId(i) : null"
-              [name]="'propVal' + i" (focus)="entered(row, field.validity.badInput)" (ngModelChange)="edited(row, field.validity.badInput)"
+              [attr.aria-describedby]="row.unreadable || errorFor(row) ? errorId(row) : null"
+              [name]="'propVal' + row.id" (focus)="entered(row, field.validity.badInput)" (ngModelChange)="edited(row, field.validity.badInput)"
               (blur)="left(row, field.validity.badInput)" />
           } @else {
             <input class="prop-val" type="text" [(ngModel)]="row.val"
               [attr.aria-label]="valueLabel(row) | transloco: { key: row.key }"
-              [attr.aria-invalid]="errorFor(row) ? 'true' : null" [attr.aria-describedby]="errorFor(row) ? errorId(i) : null"
-              [placeholder]="'propertiesEditor.valuePlaceholder' | transloco" [name]="'propVal' + i" (ngModelChange)="edited(row)" />
+              [attr.aria-invalid]="errorFor(row) ? 'true' : null" [attr.aria-describedby]="errorFor(row) ? errorId(row) : null"
+              [placeholder]="'propertiesEditor.valuePlaceholder' | transloco" [name]="'propVal' + row.id" (ngModelChange)="edited(row)" />
           }
           @if (isUndeclared(row.key)) {
             <span class="prop-undeclared">{{ 'propertiesEditor.notDeclared' | transloco }}</span>
@@ -131,14 +139,14 @@ let editorSeq = 0;
           @if (isRemovable(row)) {
             <button type="button" class="prop-remove" [attr.title]="'propertiesEditor.removeTitle' | transloco"
               [attr.aria-label]="(row.key ? 'propertiesEditor.removeFor' : 'propertiesEditor.removeTitle') | transloco: { key: row.key }"
-              (click)="removeRow(i)"><ph-icon name="x" [size]="14"/></button>
+              (click)="removeRow(row)"><ph-icon name="x" [size]="14"/></button>
           } @else {
             <span class="prop-req">{{ 'propertiesEditor.requiredBadge' | transloco }}</span>
           }
           @if (row.unreadable) {
-            <span class="prop-err" role="alert" [id]="errorId(i)">{{ 'propertiesEditor.unreadable' | transloco }}</span>
+            <span class="prop-err" role="alert" [id]="errorId(row)">{{ 'propertiesEditor.unreadable' | transloco }}</span>
           } @else if (errorFor(row)) {
-            <span class="prop-err" [id]="errorId(i)">{{ errorFor(row) }}</span>
+            <span class="prop-err" [id]="errorId(row)">{{ errorFor(row) }}</span>
           }
         </div>
       }
@@ -173,34 +181,53 @@ export class PropertiesEditorComponent implements OnChanges {
   rows: PropRow[] = [];
 
   private readonly uid = `prop-editor-${editorSeq++}`;
-  /** The object last emitted: when the parent hands it straight back it is an echo, not a new value. */
-  private lastEmitted: Props | null = null;
+  private rowSeq = 0;
+  /** The object the rows stand for, read or emitted last: when the parent hands it straight back it is an echo, not a new value. */
+  private shown: Props | null = null;
 
   ngOnChanges(changes: SimpleChanges): void {
-    const change = changes['value'];
-    if (change && this.value !== this.lastEmitted) this.rebuild();
+    const schema = changes['schema'];
+    const controls = schema ? new Map(this.rows.map(row => [row, this.controlUnder(schema.previousValue, row)])) : null;
+    const now = this.value ?? {};
+    const last = this.shown;
+    const isNew = !!changes['value'] && this.value !== last;
+    const follows = isNew && !!last && isSameRecord(now, last);
+    if (isNew && !follows) this.rows = Object.entries(now).map(([key, val]) => this.rowOf(key, val));
+    else if (follows) this.follow(now, last);
+    for (const [row, was] of controls ?? []) if (this.control(row) !== was) this.fit(row, was);
+    if (isNew) this.shown = this.value;
+    if (follows) this.sendInDeclaredTypes(now);
   }
 
-  private rebuild(): void {
-    const typed = this.typedTexts();
-    this.rows = Object.entries(this.value ?? {}).map(([key, val]) => {
-      const before = typed.get(key);
-      return { key, storedKey: key, val: String(val), filled: String(val ?? ''), added: false, ...(before ? { was: before.was, edited: true } : { was: val }) };
+  private rowOf(key: string, val: Props[string]): PropRow {
+    return { id: this.rowSeq++, key, storedKey: key, val: String(val), filled: String(val ?? ''), was: val, added: false };
+  }
+
+  /** `now` goes on from `last` for the same record: a row changes only where the two differ, and one without a key is in neither. */
+  private follow(now: Props, last: Props): void {
+    const kept = new Set<string>();
+    this.rows = this.rows.filter(row => {
+      const key = this.keyOf(row);
+      if (!key) return true;
+      if (!Object.hasOwn(now, key)) return false;
+      if (now[key] !== last[key]) {
+        if (kept.has(key)) return false;
+        const val = String(now[key]);
+        Object.assign(row, { val, filled: val, was: now[key], edited: false, typed: undefined, unreadable: false, before: undefined } satisfies Partial<PropRow>);
+      }
+      kept.add(key);
+      return true;
     });
+    for (const [key, val] of Object.entries(now)) if (!kept.has(key)) this.rows.push(this.rowOf(key, val));
   }
 
   /**
-   * The rows, by key, whose value in the new object is still the text the person typed here: a record that is given another type hands its
-   * properties over in a new object, and such a text is not a stored value there. It follows the type that is declared now, or the one its
-   * value was stored with. An object that says something else for any key both have is another record, and nothing is carried into it.
+   * What the person typed follows the type that is declared now, also when they edit nothing after the change of type: else a save sends the
+   * "5" of before as text. Not at once, because the parent is being rendered with `now`.
    */
-  private typedTexts(): Map<string, PropRow> {
-    const sent = this.lastEmitted;
-    const now = this.value ?? {};
-    if (!sent || Object.keys(now).some(k => Object.hasOwn(sent, k) && now[k] !== sent[k])) return new Map();
-    return new Map(this.rows
-      .map((row): [string, PropRow] => [this.keyOf(row), row])
-      .filter(([k, row]) => (row.edited || row.was === undefined) && Object.hasOwn(sent, k) && typeof now[k] === 'string'));
+  private sendInDeclaredTypes(now: Props): void {
+    const sent = this.collect();
+    if (Object.keys(sent).some(key => sent[key] !== now[key])) queueMicrotask(() => { if (this.value === now) this.emit(); });
   }
 
   /** The key a row is sent under. */
@@ -223,8 +250,8 @@ export class PropertiesEditorComponent implements OnChanges {
     return this.errors?.[row.key.trim()] ?? '';
   }
 
-  errorId(i: number): string {
-    return `${this.uid}-err-${i}`;
+  errorId(row: PropRow): string {
+    return `${this.uid}-err-${row.id}`;
   }
 
   /** The key of the translation that names a value control: with the key when the row has one. */
@@ -233,13 +260,11 @@ export class PropertiesEditorComponent implements OnChanges {
   }
 
   addRow(): void {
-    this.rows.push({ key: '', val: '', added: true });
+    this.rows.push({ id: this.rowSeq++, key: '', val: '', added: true });
   }
 
-  removeRow(i: number): void {
-    this.rows.splice(i, 1);
-    // The rows below move into other controls, which do not hold such an entry.
-    for (const row of this.rows) if (row.unreadable) this.dropEntry(row);
+  removeRow(row: PropRow): void {
+    this.rows = this.rows.filter(other => other !== row);
     this.emit();
   }
 
@@ -247,27 +272,54 @@ export class PropertiesEditorComponent implements OnChanges {
   protected edited(row: PropRow, unreadable = false): void {
     row.edited = true;
     row.unreadable = unreadable;
+    if (!unreadable) {
+      row.typed = undefined;
+      row.typed = this.sentBy(row);
+    }
     this.emit();
   }
 
   /** The person goes into a number or date control; one that was filled anew no longer holds their unreadable entry, and shows the kept value. */
   protected entered(row: PropRow, unreadable: boolean): void {
     if (row.unreadable && !unreadable) this.dropEntry(row);
-    const key = this.keyOf(row);
-    row.before = Object.hasOwn(this.value ?? {}, key) ? this.value[key] : undefined;
+    if (!row.unreadable) row.before = { val: row.val, edited: row.edited, typed: row.typed };
+  }
+
+  /** The person changed the key, and another key can have another control. */
+  protected renamed(row: PropRow, key: string): void {
+    const was = this.control(row);
+    row.key = key;
+    this.fit(row, was);
+    this.emit();
+  }
+
+  /**
+   * The row had the control `was` until its key or its declared type changed. It shows what it sends: a text the new control cannot hold
+   * keeps a text control, and an entry the browser could not read, which only its own control holds, gives way to the value it left.
+   */
+  private fit(row: PropRow, was: string): void {
+    if (!row.unreadable) row.filled = String(row.val ?? '');
+    else if (this.control(row) !== was) this.dropEntry(row);
   }
 
   /** The row shows what it sends, in place of an entry the browser could not read, and sends exactly that until the person types again. */
   private dropEntry(row: PropRow): void {
-    row.val = String(row.before ?? '');
-    row.was = row.before;
-    row.edited = false;
-    row.unreadable = false;
+    Object.assign(row, this.withoutEntry(row));
+    row.filled = String(row.val ?? '');
+  }
+
+  /** The row as it was before an entry the browser cannot read: with what it was filled with when nobody went into its control since. */
+  private withoutEntry(row: PropRow): PropRow {
+    return { ...row, ...(row.before ?? { val: row.filled ?? '', edited: false, typed: undefined }), unreadable: false };
   }
 
   /** The control a value is typed in: a number or date control shows nothing for a stored text it cannot hold, so such a text gets a text control. */
   protected control(row: PropRow): 'number' | 'date' | 'text' {
-    const type = this.schema?.[row.key]?.type;
+    return this.controlUnder(this.schema, row);
+  }
+
+  private controlUnder(schema: Record<string, PropertySchema> | undefined, row: PropRow): 'number' | 'date' | 'text' {
+    const type = schema?.[row.key]?.type;
     if (type !== 'number' && type !== 'date') return 'text';
     return !row.filled || SHOWN_BY[type](row.filled) ? type : 'text';
   }
@@ -278,34 +330,44 @@ export class PropertiesEditorComponent implements OnChanges {
   }
 
   emit(): void {
+    this.shown = this.collect();
+    noteTyped(this.shown, this.rows.filter(row => row.edited && String(row.val ?? '') !== '').map(row => this.keyOf(row)));
+    this.valueChange.emit(this.shown);
+  }
+
+  /** The values the rows send. */
+  private collect(): Props {
     const result: Props = {};
     for (const row of this.rows) {
       const k = this.keyOf(row);
       if (!k) continue;
-      const s = this.schema?.[k];
-      // A number input holds a number, or null once cleared: read as text here, whatever control the row has now.
-      const text = String(row.val ?? '');
       // Two rows of one name: an empty one says nothing about the value the other holds.
-      if (text === '' && Object.hasOwn(result, k)) continue;
-      if (row.was !== undefined && !row.edited) {
-        // Nobody changed it: sent as it is stored, whatever its text or the declared type would make of it (Q-1200).
-        result[k] = row.was;
-      } else if (row.unreadable) {
-        // Not emptied, though the control says so: a save would remove the stored value while the field shows what the person typed.
-        result[k] = row.before ?? '';
-      } else if (s?.type === 'number') {
-        // What a number field holds is a number already. A text comes from a row that had a text field, before it got this key or this type:
-        // it becomes the number it says, and "5 kg" stays as typed, never a 5 nobody typed.
-        const held: unknown = row.val;
-        result[k] = typeof held === 'number' ? held : saysNumber(text.trim()) ? Number(text) : text;
-      } else if (s?.type === 'boolean') {
-        // "yes" stays as typed for the same reason; an empty one is the "false" the form starts such a property with.
-        result[k] = text === 'true' ? true : text === 'false' || text === '' ? false : text;
-      } else {
-        result[k] = s?.type ? text : inStoredType(row.was, text);
-      }
+      if (String(row.val ?? '') === '' && Object.hasOwn(result, k)) continue;
+      result[k] = this.sentBy(row);
     }
-    this.lastEmitted = result;
-    this.valueChange.emit(result);
+    return result;
+  }
+
+  /** The value a row sends. */
+  private sentBy(row: PropRow): Props[string] {
+    // Not emptied, though the control says so: a save would remove the stored value while the field shows what the person typed.
+    if (row.unreadable) return this.sentBy(this.withoutEntry(row));
+    // Nobody changed it: sent as it is stored, whatever its text or the declared type would make of it (Q-1200).
+    if (row.was !== undefined && !row.edited) return row.was;
+    // A number input holds a number, or null once cleared: read as text here, whatever control the row has now.
+    const text = String(row.val ?? '');
+    const type = this.schema?.[this.keyOf(row)]?.type;
+    if (type === 'number') {
+      // What a number field holds is a number already. A text comes from a row that had a text field, before it got this key or this type:
+      // it becomes the number it says, and "5 kg" stays as typed, never a 5 nobody typed.
+      const held: unknown = row.val;
+      return typeof held === 'number' ? held : saysNumber(text.trim()) ? Number(text) : text;
+    }
+    if (type === 'boolean') {
+      // "yes" stays as typed for the same reason, and a value the person emptied stays empty; a new row starts with the "false" of the form.
+      if (text === '' && !row.edited) return false;
+      return text === 'true' ? true : text === 'false' ? false : text;
+    }
+    return type ? text : row.typed ?? inStoredType(row.was, text);
   }
 }

@@ -72,6 +72,8 @@ function resendBody<B extends RetypeBody>(body: B, keys: string[]): B {
 export interface PropertyEdit {
   stored: Iterable<string>;
   kept: Readonly<Record<string, unknown>>;
+  /** Filled in by `saveWithRetype`: the keys the person agreed to remove with the change of type. The form may still hold them. */
+  confirmed?: readonly string[];
 }
 
 /** The body with every stored key the editor removed added to `deleteFields` (and gone from `properties`), capped like a resend. */
@@ -108,6 +110,7 @@ export function saveWithRetype<R, B extends RetypeBody>(
             yes => {
               if (closed) return;
               if (!yes) { subscriber.error(new RetypeCancelled(err)); return; }
+              edit.confirmed = [...(edit.confirmed ?? []), ...keys.map(k => k.key)];
               attempt(resendBody(b, keys.map(k => k.key)));
             },
             failure => { if (!closed) subscriber.error(failure); },
