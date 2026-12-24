@@ -209,12 +209,17 @@ describe('a write inside a record-position hold always ends', { skip }, () => {
   it('a link whose old deletion mark is locked: the call ends within the bound after its row has landed', { timeout: ENTER_MS + CAP_MS + 30_000 }, async () => {
     const id = mods.linkId.linkIdFor(F, 'fact', E1, 'entity');
     await door.coll(S, 'tombstones').insertOne(build.tombstone(S, id, 'link', 1));
-    const r = await stalled(S, {
-      lock: () => holdDocumentLock(door.mongo, `${S}_tombstones`, { filter: { _id: id } }),
-      run: () => mods.commit.reconcileLinkRows(S, [{ from: F, fromKind: 'fact', desired: { entity: [E1] }, author: AUTHOR, minted: true }]),
-    });
-    assert.ok(r.res.settled, `the call was still waiting ${r.res.elapsedMs} ms later behind the locked mark: no bound (${BOUND.holdDeadlineMs} ms) ended it`);
-    assert.equal(r.res.ok, false, 'fixture: the call succeeded, so the lock did not stall the removal of the mark');
+    const lock = await holdDocumentLock(door.mongo, `${S}_tombstones`, { filter: { _id: id } });
+    let res;
+    try {
+      const op = mods.commit.reconcileLinkRows(S, [{ from: F, fromKind: 'fact', desired: { entity: [E1] }, author: AUTHOR, minted: true }]);
+      res = await settleWithin(op, CAP_MS);
+    } finally {
+      await lock.release();
+    }
+    if (!res.settled) await res.rest;
+    assert.ok(res.settled, `the call was still waiting ${res.elapsedMs} ms later behind the locked mark: no bound (${BOUND.holdDeadlineMs} ms) ended it`);
+    assert.equal(res.ok, false, 'fixture: the call succeeded, so the lock did not stall the removal of the mark');
     assert.equal((await door.coll(S, 'links').findOne({ _id: id }))?.to, E1, 'fixture: the link was not stored, so the call ended before it came to the mark');
   });
 
