@@ -235,7 +235,7 @@ function onRestoreEnd(set: Readonly<SpaceActSet>): void {
   });
   const left = Object.entries(set.members).filter(([, m]) => m.state === 'abandoned').map(([id]) => id);
   if (set.outcome === 'abandoned') {
-    log.warn(`restore of backup '${peerText(set.backupId ?? '')}' abandoned; possibly half restored: ${left.map(s => `'${peerText(s)}'`).join(', ') || 'none'}`);
+    log.warn(`restore of backup '${peerText(set.backupId ?? '')}' abandoned; not completed, so possibly half restored unless renamed since:${left.map(s => `'${peerText(s)}'`).join(', ') || 'none'}`);
   } else {
     const out = filesOutOfStepOf(set);
     log.info(`restore of backup '${peerText(set.backupId ?? '')}' completed for ${Object.keys(set.members).length} space(s); files out of step with their records: ${out.total}`

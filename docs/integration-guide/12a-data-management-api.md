@@ -411,8 +411,9 @@ restore whose backup cannot be read (`needsAbandon`). Admin and MFA; audited as 
 `data.restore.abandoned`.
 
 **Response `200`:** `{ "abandoned": true, "restoreId": "8f0c…", "backupId": "2026-04-23T10-00-00-000Z", "released": ["notes"], "halfRestored": ["notes"], "completed": ["general"] }`
-(`released` is the field every abandon answers with, [a migrate's](#post-apiadmindatamigrateabandon) too; `halfRestored` names the
-same spaces in the restore's words.)
+(`released` is the field every abandon answers with, [a migrate's](#post-apiadmindatamigrateabandon) too; `halfRestored` names those
+of them the restore can have touched: not a space that a rename gave another id meanwhile, which it leaves as it is. It can
+also name a space whose restore had not begun, which is unchanged.)
 
 | Status | `code` | Meaning |
 |---|---|---|
