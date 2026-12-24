@@ -50,17 +50,23 @@ const indexOf = (page, tracked) => {
   return m && tracked.has(`${m[1]}.md`) ? `${m[1]}.md` : null;
 };
 
-/** The newest changelog section's `### Added` bullets: the text between that heading and the next heading of its level or higher. */
+/**
+ * The `### Added` bullets of the first changelog section that has one: the text between that heading and the next heading of its
+ * level or higher. Not of the first section, which holds none right after a release.
+ */
 export function addedBullets(changelog) {
   const lines = changelog.split(/\r?\n/);
   const heads = lines.map((l, i) => (/^##\s+\[/.test(l) ? i : -1)).filter(i => i >= 0);
-  if (!heads.length) return [];
-  const section = lines.slice(heads[0], heads[1] ?? lines.length);
-  const from = section.findIndex(l => /^###\s+Added\b/.test(l));
-  if (from < 0) return [];
-  const rest = section.slice(from + 1);
-  const end = rest.findIndex(l => /^#{1,3}\s/.test(l));
-  return (end < 0 ? rest : rest.slice(0, end)).filter(l => /^\s*[-*]\s/.test(l));
+  for (const [n, head] of heads.entries()) {
+    const section = lines.slice(head, heads[n + 1] ?? lines.length);
+    const from = section.findIndex(l => /^###\s+Added\b/.test(l));
+    if (from < 0) continue;
+    const rest = section.slice(from + 1);
+    const end = rest.findIndex(l => /^#{1,3}\s/.test(l));
+    const bullets = (end < 0 ? rest : rest.slice(0, end)).filter(l => /^\s*[-*]\s/.test(l));
+    if (bullets.length > 0) return bullets;
+  }
+  return [];
 }
 
 /** The names the server's tool files define: `name: 'save_fact'` in each tracked tool source. */
