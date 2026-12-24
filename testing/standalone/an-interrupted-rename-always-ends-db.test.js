@@ -14,7 +14,8 @@
  * ## What is asserted
  *
  *  1. A start leaves the moved collections alone, does its work for every other space, and the rename then ends with every document under y and
- *     y complete. A rename that begins while x is being initialised stops that work, which is done under y once it has ended.
+ *     y complete. A rename that begins while x is being initialised stops that work, which is done under y once it has ended,
+ *     also when it ends before that work does.
  *  2. So does every repeating pass, after a failed rename and in the middle of a running one.
  *  3. A wipe of x after a failed rename empties nothing and stays owed, whoever asked (an admin, a network's vote) and for some kinds of records
  *     only; the rename can still be repeated, and the wipe then empties the whole space under y.
@@ -46,7 +47,7 @@ const skip = await mongoSkipReason();
 const T = { timeout: 120_000 };
 const SUITE = 'renameends';
 /** One space per case: a failed rename leaves its data under two names. */
-const IDS = ['ia-x', 'ib-x', 'ic-x', 'id-x', 'ie-x', 'if-x', 'ig-x', 'ih-x', 'ij-x', 'ik-x', 'il-x', 'im-x', 'in-x', 'io-x', 'ip-x', 'iq-x', 'ir-x'];
+const IDS = ['ia-x', 'ib-x', 'ic-x', 'id-x', 'ie-x', 'if-x', 'ig-x', 'ih-x', 'ij-x', 'ik-x', 'il-x', 'im-x', 'in-x', 'io-x', 'ip-x', 'iq-x', 'ir-x', 'is-x'];
 /** Past every retry date an act of this file can carry. */
 const LATER = () => Date.now() + 24 * 3_600_000;
 
@@ -149,6 +150,33 @@ describe('a rename that failed part way always ends', { skip }, () => {
     await assertWholeUnder('ir-x', 'ir-y');
     const parts = await names('ir-y');
     assert.deepEqual(['conflicts', 'dupe_candidates'].filter(p => !parts.includes(p)), [], 'the space cut short was not completed when its rename ended');
+  });
+
+  it('16. nor when that rename also ends before the initialisation does: nothing is made under an id no space has', T, async () => {
+    await seed('is-x');
+    for (const part of ['conflicts', 'dupe_candidates']) await db.collection(`is-x_${part}`).drop();
+    const proto = Object.getPrototypeOf(db);
+    const real = proto.createCollection;
+    const made = [];
+    let answer;
+    proto.createCollection = async function renamedMeanwhile(name, ...rest) {
+      const result = await real.call(this, name, ...rest);
+      if (name.startsWith('is-x_')) made.push(name);
+      if (name.startsWith('is-x_') && !answer) {
+        answer = {};
+        answer = await renameMod.renameSpaceAct('is-x', { newId: 'is-y' });
+      }
+      return result;
+    };
+    try { await lifecycle.initAddedSpaces({ added: ['is-x'], reservedBefore: [], audit: () => {}, rearm: async () => {} }); }
+    finally { proto.createCollection = real; }
+    assert.equal(answer?.status, 200, `fixture: the rename did not go through: ${JSON.stringify(answer)}`);
+    assert.equal(made.length, 1, `made under the old id after its rename had ended: ${made.slice(1)}`);
+    await untilRunnerIdle(runner, loader);
+    await waitFor(async () => (await names('is-y')).includes('dupe_candidates') && !lifecycle.spacesOwedInit().includes('is-y'), 30_000, 100, undefined,
+      { what: 'the space is completed under its new id' });
+    await assertWholeUnder('is-x', 'is-y');
+    assert.ok(!lifecycle.spacesOwedInit().includes('is-x'), 'an id no space has is still owed an init');
   });
 
   it('2. no repeating pass creates anything under the old id, after a failed rename', T, async () => {
