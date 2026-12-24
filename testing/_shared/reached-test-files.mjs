@@ -111,6 +111,20 @@ export function treeReaders(sources, edges = testGraph(sources)) {
   return [...reachingTo(edges, listers)].filter(isStandaloneTest).sort();
 }
 
+/** A string that names a server source by its path, as a client spec that reads one spells it. */
+const NAMES_SERVER_SOURCE = /['"`][./]*server\/src\//;
+
+/**
+ * The client specs that read server source as text, themselves or through a helper, when `changed` holds a server source; else none. The client
+ * holds its hand-written types against the server's text so, and no import shows it to vitest's `--changed`: code moved between two server files
+ * left such a spec red, and only the Full run said so. One that reads `schema/src` needs no rule here, a schema change runs everything.
+ */
+function clientSourceReaders(changed, sources, edges) {
+  if (!changed.some(f => f.startsWith('server/src/'))) return [];
+  const readers = sources.filter(s => s.file.startsWith('client/src/') && NAMES_SERVER_SOURCE.test(stripComments(s.code))).map(s => s.file);
+  return [...reachingTo(edges, readers)].filter(f => f.startsWith('client/src/') && f.endsWith('.spec.ts')).sort();
+}
+
 /**
  * The selection the pure stage runs: the reached files and the tree readers together, in one sorted list. An `everything` answer already
  * holds every file, and a branch that changed nothing selects nothing.
@@ -132,7 +146,8 @@ export function everythingReason(file) {
  * The selection for `changed` over `sources`: `{ everything, why, files, near, nearest }`. `files` are the standalone test files reached (every one when
  * `everything`), sorted; `near(steps)` the ones that import a changed file within `steps` imports (a changed test file is 0 steps from itself);
  * `nearest(steps)` the same files nearest first (0 steps, then 1, then 2), which is the order a budget narrows by. A partial answer also
- * carries `readers`, the tree readers (`treeReaders`), which the pure stage adds through `pureSelection`; `files` stays what imports reach.
+ * carries `readers`, the tree readers (`treeReaders`), which the pure stage adds through `pureSelection`, and `clientReaders`, which the client
+ * stage runs beside vitest's `--changed`; `files` stays what imports reach.
  * Never an empty set where the answer is unknown: an unplaced file answers everything, with that file in `why`.
  *
  * @param {{ changed: string[], sources: { file: string, code: string }[], deleted?: string[] }} input
@@ -178,7 +193,7 @@ export function selectReached({ changed, sources, deleted = [] }) {
   const files = [...reachingTo(edges, entries)].filter(isStandaloneTest).sort();
   const why = `${changed.length} changed file(s) reach ${files.length} standalone test file(s) through their imports`
     + (placedBy.length ? `; ${placedBy.length} reach none (docs, client or deleted tests)` : '');
-  return { everything: false, why, files, readers: treeReaders(sources, edges), near, nearest };
+  return { everything: false, why, files, readers: treeReaders(sources, edges), clientReaders: clientSourceReaders(changed, sources, edges), near, nearest };
 }
 
 const git = (root, args) => execFileSync('git', args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }).toString('utf8');

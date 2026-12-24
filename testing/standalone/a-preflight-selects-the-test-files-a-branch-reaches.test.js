@@ -212,6 +212,34 @@ describe('reached-test-files: the gates that read the tracked tree run in every 
   });
 });
 
+describe('reached-test-files: the client specs that read server source as text', () => {
+  const CLIENT_TREE = [
+    ...TREE,
+    S('client/src/app/testing/contract.spec.ts', "const SRC = readRepoSource('server/src/api/route.ts');"),
+    S('client/src/app/testing/codes.ts', "const F = resolve(__dirname, '../../../../server/src/api/other.ts');"),
+    S('client/src/app/pages/files/answers.spec.ts', "import { codes } from '../../testing/codes';"),
+    S('client/src/app/core/plain.spec.ts', "// what 'server/src/api/route.ts' answers\nimport { a } from './plain';"),
+  ];
+
+  it('a server change selects each spec that names a server source, itself or through a helper, and none that only mentions one in a comment', () => {
+    const r = selectReached({ changed: ['server/src/db/leaf.ts'], sources: CLIENT_TREE });
+    assert.deepEqual(r.clientReaders, ['client/src/app/pages/files/answers.spec.ts', 'client/src/app/testing/contract.spec.ts']);
+  });
+
+  it('a change outside the server selects none of them', () => {
+    const r = selectReached({ changed: ['client/src/app/core/plain.spec.ts'], sources: CLIENT_TREE });
+    assert.deepEqual(r.clientReaders, []);
+  });
+
+  it('the real checkout: a change to one server source selects the contract specs, and the client stage runs them', () => {
+    const r = selectReached({ changed: ['server/src/index.ts'], sources: graphSources() });
+    for (const f of ['conversion-contract', 'vote-round-contract', 'space-act-contract']) {
+      assert.ok(r.clientReaders?.includes(`client/src/app/testing/${f}.spec.ts`), `${f} reads server source and is not selected for a server/src change`);
+    }
+    assert.match(readFileSync(join(REPO_ROOT, 'scripts/preflight.mjs'), 'utf8'), /reach\.clientReaders/, 'the client stage does not run the specs that read server source');
+  });
+});
+
 describe('reached-test-files: the 10-minute database budget', () => {
   const times = { 'a-db.test.js': 400, 'b-db.test.js': 300, 'c-db.test.js': 100 };
   it('runs every reached file whose recorded seconds sum within the budget', () => {

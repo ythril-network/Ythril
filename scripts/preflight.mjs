@@ -597,6 +597,15 @@ stage('client unit tests', async () => {
     clientOutcome = 'failure';
     failures.push({ name: 'test:client', why: 'component behaviour, and translation keys missing from de/pl' });
   }
+  // A run of their own, because a file filter beside `--changed` narrows it instead of adding to it; it writes no report.
+  const readers = reach.everything ? [] : reach.clientReaders;
+  if (readers.length > 0) {
+    console.log(`preflight: client specs: ran the ${readers.length} that read server source as text`);
+    try { run(`npm run test --workspace=client -- ${readers.map(f => f.slice('client/'.length)).join(' ')}`); } catch {
+      clientOutcome = 'failure';
+      failures.push({ name: 'test:client (reads server source)', why: 'a client spec holds the client against server source that moved or changed' });
+    }
+  }
   stampRunnerOutcome(CLIENT_REPORT, clientOutcome);
 });
 
