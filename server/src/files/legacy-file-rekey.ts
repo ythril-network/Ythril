@@ -9,7 +9,7 @@
 import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { readStoredById, READ_CHUNK } from '../db/read-by-id.js';
-import { boundTimeLeft, outsideWriteBound, withinWriteBound } from '../db/write-bound.js';
+import { boundOperationMs, boundTimeLeft, detachedWrite } from '../db/write-bound.js';
 import { inHeldTransaction } from '../brain/held-transaction.js';
 import { withLandingStamp, arrivalRow } from '../sync/record-position-stream.js';
 import { rekeyedRow } from '../sync/local-only-fields.js';
@@ -76,9 +76,10 @@ export async function rekeyLegacy(spaceId: string, key: string, ids: readonly st
     await removeWhatTheOldIdsHold(spaceId, [...ids], wins ? ids.filter(id => id !== best) : [...ids], wins ? { from: best, to: key } : undefined);
     if (wins) await embedArrivedFiles(spaceId, [key]);
   };
-  // The row has left its old id, so what is not carried now is carried by nobody. A caller with a deadline (an arriving page) can have used up its time, so
-  // these steps get a time of their own; one without a deadline (a move, a delete, the sync cycle) is given none here, or a long carry would be cut off.
-  await (boundTimeLeft() === undefined ? finish() : outsideWriteBound(() => withinWriteBound(finish)));
+  // The row has left its old id, so what is not carried now is carried by nobody: each step is bounded on its own, and no deadline runs across them. A
+  // housekeeping scope (the sync cycle) is that already, with its own figure; an arriving page has a deadline, a user's move or delete has no bound at all.
+  const boundedOneByOne = boundOperationMs() !== undefined && boundTimeLeft() === undefined;
+  await (boundedOneByOne ? finish() : detachedWrite(finish));
 }
 
 /** Whether a held file tombstone at `key` shadows a metadata arrival of this row's version: the question every arrival at the key is asked (`decideArrivals`). A path that cannot be looked at is thrown, and the row stays. */

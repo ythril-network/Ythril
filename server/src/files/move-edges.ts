@@ -90,8 +90,9 @@ async function carryGroup(spaceId: string, move: MovedPath, group: readonly IdMo
 /** One transaction: the edges of `ids`, id after id, until `edgesPerTxn` of them are re-pointed. */
 async function carrySlice(spaceId: string, ids: readonly IdMove[]): Promise<Slice> {
   const now = new Date().toISOString();
-  // Everything the closure collects is made inside it: the transaction may run it more than once.
-  return await inHeldTransaction(spaceId, 'file.move.edges', (session) => admitSpaceWrite(spaceId, undefined, async () => {
+  // Everything the closure collects is made inside it: the transaction may run it more than once. One counted write around the whole transaction, its commit
+  // included: counted inside it, a wipe could stop waiting before the commit, and the edges would land in the space it had emptied.
+  return await admitSpaceWrite(spaceId, undefined, () => inHeldTransaction(spaceId, 'file.move.edges', async (session) => {
     const out: Slice = { rest: [], relinks: [] };
     let room = moveTiming().edgesPerTxn;
     let done = 0;
@@ -107,7 +108,7 @@ async function carrySlice(spaceId: string, ids: readonly IdMove[]): Promise<Slic
     out.witness = await witnessOfRelinks(spaceId, out.relinks, session);
     return out;
     // A commit whose answer was lost may have landed; read as failed, nothing would settle the slice, for the retry finds no edge at the old path.
-  }), { landed: async ({ witness }) => witness === undefined || await relinkLanded(spaceId, witness) });
+  }, { landed: async ({ witness }) => witness === undefined || await relinkLanded(spaceId, witness) }));
 }
 
 /** After the commit: the embed jobs of the edges that took a new id or went, the rules an edge breaks at its new path, and the events. None of it can fail the move. */
