@@ -1,6 +1,6 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { Subject, type Subscription } from 'rxjs';
-import { editedFields, idsOf, takenBack } from '../../core/edited-links';
+import { Subject, map, switchMap, type Subscription } from 'rxjs';
+import { editedFields, idsOf, linksToSave, noteUnanswered, takenBack, type Unanswered } from '../../core/edited-links';
 import { splitWriteWarnings } from '../../core/write-warnings';
 import { FilesApi } from '../../core/files-api.service';
 import { httpErrorReason } from '../../core/http-error';
@@ -18,6 +18,8 @@ interface MetaFields {
   linkFacts: string[];
   linkChronos: string[];
 }
+
+const LINK_LISTS = ['linkEntities', 'linkFacts', 'linkChronos'] as const;
 
 const fieldsOf = (model: FileMetaModel): MetaFields => ({ ...model, description: model.description.trim(), linkEntities: idsOf(model.linkEntities) });
 
@@ -54,8 +56,8 @@ const fieldsOf = (model: FileMetaModel): MetaFields => ({ ...model, description:
  * drop an id it cannot resolve, or return the description it actually stored — so re-seeding from the model
  * that was just sent shows the user what they asked for instead of what exists, and the difference only
  * surfaces on a later reload, by which time nobody connects the two. The links are the exception: the
- * answer carries none, so the ones sent, or loaded where none were sent, are kept beside it without those its warnings
- * say were not linked (`save`).
+ * answer carries none, so the lists as the save left them are kept beside it, without those its warnings say were not
+ * linked (`save`).
  */
 @Injectable()
 export class FileMetaStore {
@@ -124,7 +126,7 @@ export class FileMetaStore {
   /** The first read of the open file is under way: the form is not filled yet, so it takes no typing and no Save. */
   readonly reading = signal(false);
   /** The fields a save sent and no answer has come for: the server may hold them or not (`editedFields`). */
-  private readonly unanswered = new Set<keyof MetaFields>();
+  private readonly unanswered: Unanswered<keyof MetaFields> = new Map();
 
   /**
    * Load the record for one file.
@@ -175,19 +177,22 @@ export class FileMetaStore {
   }
 
   /**
-   * Persist the edited model. Re-seeds from the RESPONSE on success — see the class note — and keeps the links it was sent
-   * or loaded with where the answer names none, which is today's answer. Only what was edited goes out (`editedFields`): a
-   * description a job wrote while the form was open must not be replaced by the older one the form still shows.
+   * Persist the edited model. Re-seeds from the RESPONSE on success — see the class note — and from the links as the save left
+   * them where the answer names none, which is today's answer. Only what was edited goes out (`editedFields`), and an edited link list
+   * as the reader's changes to the stored one (`linksToSave`): what a job wrote while the form was open must not be replaced by what
+   * the form still shows.
    */
   save(spaceId: string, path: string): void {
     if (this.unread) { this.error.set(this.unread.reason); return; }
     this.saving.set(true);
     this.error.set(null);
-    const was = this.selectedMeta(), savedIn = this.opening;
-    const sent = editedFields(fieldsOf(this.model), fieldsOf(this.seededWith), this.unanswered);
-    for (const field of Object.keys(sent) as (keyof MetaFields)[]) this.unanswered.add(field);
-    this.filesApi.updateFileMeta(spaceId, path, sent).subscribe({
-      next: (answered) => {
+    const savedIn = this.opening, opened = fieldsOf(this.seededWith);
+    const sent = editedFields(fieldsOf(this.model), opened, this.unanswered);
+    noteUnanswered(this.unanswered, sent, opened);
+    linksToSave<typeof LINK_LISTS[number]>(LINK_LISTS, sent, opened,this.unanswered, () => this.filesApi.getFileMeta(spaceId, path)).pipe(
+      switchMap(links => this.filesApi.updateFileMeta(spaceId, path, { ...sent, ...links.sent }).pipe(map(answered => ({ answered, held: links.held })))),
+    ).subscribe({
+      next: ({ answered, held }) => {
         const stillOpen = this.opening === savedIn;
         if (stillOpen) {
           const { record: answer, warnings } = splitWriteWarnings(answered);
@@ -197,9 +202,9 @@ export class FileMetaStore {
           this.refreshing?.unsubscribe();
           this.known({
             ...answer,
-            linkEntities: (answer.linkEntities ?? sent.linkEntities ?? was?.linkEntities)?.filter(id => !gone.has(id)),
-            linkFacts: answer.linkFacts ?? sent.linkFacts ?? was?.linkFacts,
-            linkChronos: answer.linkChronos ?? sent.linkChronos ?? was?.linkChronos,
+            linkEntities: (answer.linkEntities ?? held.linkEntities)?.filter(id => !gone.has(id)),
+            linkFacts: answer.linkFacts ?? held.linkFacts,
+            linkChronos: answer.linkChronos ?? held.linkChronos,
           });
           this.saving.set(false);
         }

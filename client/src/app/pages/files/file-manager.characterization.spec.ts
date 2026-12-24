@@ -499,6 +499,9 @@ describe('FileManagerComponent — the metadata edit model (characterization for
     const c = createWithSave(() => of({ description: 'as stored', tags: ['kept'], linkEntities: ['e1'], linkFacts: [], linkChronos: [] }));
     c.preview.file.set(file('doc.pdf'));
     c.metaStore.model = { description: 'as typed', tags: ['dropped'], linkEntities: 'e1,e2', linkFacts: [], linkChronos: [] };
+    // The save asks for the stored links first. The read after the save never answers, so what the form shows is the save's answer.
+    let reads = 0;
+    (TestBed.inject(FilesApi) as any).getFileMeta = () => ((reads += 1) === 1 ? of(null) : new Subject());
     c.saveMeta(file('doc.pdf'));
     expect(c.metaStore.model.description).toBe('as stored');
     expect(c.metaStore.model.tags).toEqual(['kept']);
@@ -670,7 +673,7 @@ describe('FileManagerComponent — the metadata edit model (characterization for
     c.selectSpace('work');
     c.navigate('/a');
     c.openPreview(file('x.bin'));
-    const moved = (from: string, to: string, isDirectory: boolean): void => { c.listing.mutated.next({ kind: 'moved', path: to, isDirectory, from, to }); c.saveMeta(c.preview.file()); };
+    const moved = (from: string, to: string, isDirectory: boolean): void => { c.listing.mutated.next({ kind: 'moved', spaceId: 'work', path: to, isDirectory, from, to }); c.saveMeta(c.preview.file()); };
     moved('/a/x.bin', '/a/y.bin', false);
     moved('/a', '/z', true);
     moved('/z/y', '/other', true);
@@ -730,6 +733,93 @@ describe('FileManagerComponent — the metadata edit model (characterization for
     saveAndReopen('second');
     arrive('second');
     expect(c.metaStore.selectedMeta().description).toBe('second');
+    c.closePreview();
+  });
+
+  it('a save reads the details once more, so what a job wrote while they were edited is shown and not saved over', () => {
+    let stored: Record<string, unknown> = { description: 'first', tags: [], linkEntities: ['e1'], linkFacts: [], linkChronos: [] };
+    // As the server does: the answer carries no links.
+    const c = createWithSave((_s: string, path: string, body: any) => { stored = { ...stored, ...body }; return of({ path, description: stored['description'], tags: stored['tags'] }); });
+    (TestBed.inject(FilesApi) as any).getFileMeta = (_s: string, path: string) => of({ path, ...stored });
+    c.openPreview(file('doc.bin'));
+    c.showMetaMode();
+    c.metaStore.model.tags = ['mine'];
+    stored = { ...stored, linkEntities: ['e1', 'by the job'] };
+    c.saveMeta(c.preview.file());
+    expect(c.detailMode()).toBe('preview');
+    expect(c.metaStore.model).toMatchObject({ tags: ['mine'], linkEntities: 'e1, by the job' });
+    c.closePreview();
+  });
+
+  it('a file opened again while its save is under way is read once more when the save is stored: the first read may be from before it', () => {
+    const saved = new Subject<any>(), reads: Subject<any>[] = [];
+    const c = createWithSave(() => saved);
+    const api = TestBed.inject(FilesApi) as any;
+    const details = (description: string) => ({ path: 'x.bin', description, tags: [], linkEntities: [], linkFacts: [], linkChronos: [] });
+    api.getFileMeta = () => of(details('before'));
+    c.openPreview(file('x.bin'));
+    c.showMetaMode();
+    c.metaStore.model.description = 'after';
+    c.saveMeta(c.preview.file());
+    api.getFileMeta = () => { const read = new Subject<any>(); reads.push(read); return read; };
+    c.openPreview(file('x.bin'));
+    saved.next(details('after'));
+    expect(reads, 'asked again').toHaveLength(2);
+    reads[0]!.next(details('before'));
+    expect(c.metaStore.reading(), 'the form waits for the second read').toBe(true);
+    reads[1]!.next(details('after'));
+    expect(c.metaStore.model.description).toBe('after');
+    c.closePreview();
+  });
+
+  it('a save that fails after the page was left is still said, naming the file', () => {
+    const answer = new Subject<any>();
+    const c = createWithSave(() => answer);
+    const said: string[] = [];
+    (TestBed.inject(ToastService) as any).error = (m: string) => { said.push(m); return 0; };
+    c.openPreview(file('x.bin'));
+    c.showMetaMode();
+    c.saveMeta(c.preview.file());
+    TestBed.resetTestingModule();
+    answer.error({ status: 500, error: { error: 'down' } });
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('x.bin');
+  });
+
+  it('pressing the tab of the details while they are edited leaves what is typed', () => {
+    const c = createWithSave(() => of({}));
+    c.openPreview(file('x.bin'));
+    c.showMetaMode();
+    c.metaStore.model.description = 'typed';
+    c.showMetaMode();
+    expect(c.metaStore.model.description).toBe('typed');
+    c.closePreview();
+  });
+
+  it('a file renamed while its details are still being read is read under its new name', () => {
+    const c = createWithSave(() => of({}));
+    const asked: string[] = [];
+    (TestBed.inject(FilesApi) as any).getFileMeta = (space: string, path: string) => { asked.push(`${space}:${path}`); return new Subject(); };
+    c.selectSpace('work');
+    c.navigate('/a');
+    c.openPreview(file('x.bin'));
+    c.listing.move('work', '/a/x.bin', '/a/y.bin', '/a');
+    expect(asked).toEqual(['work:a/x.bin', 'work:a/y.bin']);
+    c.closePreview();
+  });
+
+  it('a move answered after the page went to another space is followed all the same', () => {
+    const sent: string[] = [];
+    const c = createWithSave((space: string, path: string) => { sent.push(`${space}:${path}`); return of({}); });
+    const moved = new Subject<any>();
+    (TestBed.inject(FilesApi) as any).moveFile = () => moved;
+    c.selectSpace('work');
+    c.openPreview(file('x.bin'));
+    c.listing.move('work', '/x.bin', '/y.bin', '/');
+    c.selectSpace('other');
+    moved.next({});
+    c.saveMeta(c.preview.file());
+    expect(sent).toEqual(['work:y.bin']);
     c.closePreview();
   });
 

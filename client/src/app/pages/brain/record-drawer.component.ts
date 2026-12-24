@@ -17,7 +17,6 @@ import { FactRefFieldComponent } from './fact-ref-field.component';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { RefusalAlertComponent } from '../../shared/refusal-alert.component';
 import { WriteWarningsComponent } from '../../shared/write-warnings.component';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { propertyErrorsOf, propertyReasonsOf, refusalViewOf } from '../../core/refusal-signals';
 import { refusalText } from '../../core/refusal-text';
 import { ToastService } from '../../core/toast.service';
@@ -469,8 +468,10 @@ export class RecordDrawerComponent {
   private readonly toast = inject(ToastService);
 
   constructor() {
-    // A save that failed after its record was left has no drawer to say so in.
-    this.state.failedElsewhere.pipe(takeUntilDestroyed()).subscribe(({ record, error }) => {
+    // A save that failed after its record was left has no drawer to say so in. That holds for a page that was left too, so this outlives
+    // the drawer (it ends with the state, which the page provides), and a drawer that goes away closes its record.
+    this.destroyRef.onDestroy(() => this.state.close());
+    this.state.failedElsewhere.subscribe(({ record, error }) => {
       const name = this.selfName(record);
       this.toast.error(`${name.length > 80 ? `${name.slice(0, 80)}…` : name}: ${refusalText(this.transloco, error, 'refusal.failed.save')}`);
     });

@@ -84,6 +84,21 @@ describe('RecordDrawerComponent: a refused save', () => {
     expect(state.drawerFailure(), 'the open record did not fail').toBeNull();
   });
 
+  it('a save refused after the page was left is still said in a toast that names its record', () => {
+    const fixture = create();
+    const state = TestBed.inject(RecordDrawerState);
+    const answer = new Subject<any>();
+    (TestBed.inject(BrainApi) as any).updateFact = () => answer;
+    const said: string[] = [];
+    (TestBed.inject(ToastService) as any).error = (m: string) => { said.push(m); return 0; };
+    state.open('fact', aMemory({ _id: 'm1', fact: 'the first fact' }));
+    state.save();
+    fixture.destroy();
+    answer.error({ status: 409, error: { error: SERVER_ENGLISH, code: 'write_race_lost', id: 'm1' } });
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('the first fact');
+  });
+
   // The refusals a save of a record can meet by code (bundle-81 decision 27, bundle-378): a missing sentence falls back to the server's English.
   it.each(['record_version_at_ceiling', 'write_race_lost'])('the shipped words hold a sentence for %s with its {{id}}, in every language', (code) => {
     for (const locale of LOCALES) {

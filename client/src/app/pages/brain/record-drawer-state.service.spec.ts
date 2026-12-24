@@ -17,12 +17,14 @@ import { BrainApi } from '../../core/brain-api.service';
 import { BrainStore } from './brain-store.service';
 import { EntityRefPicker } from './entity-ref-picker.service';
 import { RecordDrawerState } from './record-drawer-state.service';
+import { RetypeCancelled } from './retype-flow';
 import { aMemory, aChrono, anEdge, anEntity } from '../../testing/records';
 
 function makeApi() {
   return {
     getEntitiesByIds: () => of({ entities: [] }),
     getMemory: () => of({}),
+    withLinks: (_s: string, _k: string, rows: any[]) => of(rows.map(r => ({ ...r, linkEntities: [], linkFacts: [] }))),
     updateFact: (_s: string, id: string, body: any) => of({ _id: id, ...body, updatedAt: 'saved' }),
     updateChrono: (_s: string, id: string, body: any) => of({ _id: id, ...body, updatedAt: 'saved' }),
   } as any;
@@ -241,13 +243,14 @@ describe('RecordDrawerState — lastSaved', () => {
     const api = TestBed.inject(BrainApi) as any;
     const warnings = [{ field: 'linkEntities', value: 'gone', code: 'link_target_removed', params: { entityId: 'gone' }, reason: 'link_target_removed: gone' }];
     api.updateFact = api.updateChrono = (_s: string, id: string, body: any) => of({ _id: id, ...body, warnings });
+    api.withLinks = (_s: string, _k: string, rows: any[]) => of(rows.map(r => ({ ...r, linkEntities: ['e1'], linkFacts: [] })));
     if (kind === 'fact') state.open('fact', aMemory({ _id: 'r1', linkEntities: ['e1'] }));
     else state.open('chrono', aChrono({ _id: 'r1', linkEntities: ['e1'] }));
-    const form = kind === 'fact' ? state.drawerEditMemory : state.drawerEditChrono;
-    form.linkEntities = 'e1, gone';
+    const form = () => kind === 'fact' ? state.drawerEditMemory : state.drawerEditChrono;
+    form().linkEntities = 'e1, gone';
     state.save();
     expect(state.drawerRecord()?.record).toMatchObject({ linkEntities: ['e1'] });
-    expect(form.linkEntities).toBe('e1');
+    expect(form().linkEntities).toBe('e1');
     expect(state.isDirty()).toBe(false);
     expect(state.drawerWarnings(), 'the notice still says it').toHaveLength(1);
   });
@@ -378,6 +381,7 @@ describe('RecordDrawerState — lastSaved', () => {
     const api = TestBed.inject(BrainApi) as any;
     api.updateChrono = (_s: string, id: string, { linkFacts: _f, linkEntities: _e, ...body }: any) => of({ _id: id, ...body });
     api.updateFact = (_s: string, id: string, { linkEntities: _e, ...body }: any) => of({ _id: id, ...body });
+    api.withLinks = (_s: string, _k: string, rows: any[]) => of(rows.map(r => ({ ...r, linkEntities: ['e1'], linkFacts: ['f1', 'f2'] })));
 
     store.chrono.set([aChrono({ _id: 'c1', title: 'before', linkFacts: ['f1', 'f2'], linkEntities: ['e1'] })]);
     state.open('chrono', store.chrono()[0]!);
@@ -393,6 +397,98 @@ describe('RecordDrawerState — lastSaved', () => {
     state.drawerEditMemory.fact = 'after';
     state.save();
     expect(store.facts()[0]).toMatchObject({ fact: 'after', linkEntities: ['e1'] });
+  });
+
+  // A list is sent whole, so one older than the record undoes what was linked or detached meanwhile (Q-1065).
+  it.each([['fact', 'linkEntities'], ['chrono', 'linkEntities'], ['chrono', 'linkFacts']] as const)('a save of a %s changes only the %s that were added and taken off, however old the row was', (kind, list) => {
+    const state = create();
+    const api = TestBed.inject(BrainApi) as any;
+    const sent: any[] = [];
+    api.updateFact = api.updateChrono = (_s: string, id: string, { linkEntities, linkFacts, ...body }: any) => { sent.push({ linkEntities, linkFacts }); return of({ _id: id, ...body }); };
+    api.withLinks = (_s: string, _k: string, rows: any[]) => of(rows.map(r => ({ ...r, linkEntities: [], linkFacts: [], [list]: ['kept', 'off', 'meanwhile'] })));
+    if (kind === 'fact') state.open('fact', aMemory({ _id: 'r1', [list]: ['kept', 'off', 'gone'] }));
+    else state.open('chrono', aChrono({ _id: 'r1', linkEntities: [], linkFacts: [], [list]: ['kept', 'off', 'gone'] }));
+    const form = (): any => kind === 'fact' ? state.drawerEditMemory : state.drawerEditChrono;
+    const typed = ['kept', 'gone', 'added'], stored = ['kept', 'meanwhile', 'added'];
+    form()[list] = list === 'linkEntities' ? typed.join(', ') : typed;
+    state.save();
+    expect(sent).toHaveLength(1);
+    expect(sent[0][list]).toEqual(stored);
+    expect(form()[list], 'the form shows what is stored').toEqual(list === 'linkEntities' ? stored.join(', ') : stored);
+    expect((state.drawerRecord()?.record as any)[list]).toEqual(stored);
+    expect(state.isDirty()).toBe(false);
+  });
+
+  it('a link typed after the record was opened again joins those a late answer brings, and the next save takes none of them off', () => {
+    const state = create();
+    const api = TestBed.inject(BrainApi) as any;
+    const answer = new Subject<any>(), sent: any[] = [];
+    let stored = ['e1'], late = true;
+    api.withLinks = (_s: string, _k: string, rows: any[]) => of(rows.map(r => ({ ...r, linkEntities: stored })));
+    api.updateFact = (_s: string, id: string, { linkEntities, ...body }: any) => { sent.push(linkEntities); stored = linkEntities ?? stored; return late ? answer : of({ _id: id, ...body }); };
+    const row = aMemory({ _id: 'm1', linkEntities: ['e1'] });
+    state.open('fact', row);
+    state.drawerEditMemory.linkEntities = 'e1, first';
+    state.save();
+    state.open('fact', row);
+    state.drawerEditMemory.linkEntities = 'e1, second';
+    late = false;
+    answer.next({ ...row, linkEntities: undefined });
+    expect(state.drawerEditMemory.linkEntities).toBe('e1, first, second');
+    expect(state.isDirty()).toBe(true);
+    state.save();
+    expect(sent.at(-1)).toEqual(['e1', 'first', 'second']);
+  });
+
+  it('a record left while its save still reads the links is saved all the same', () => {
+    const state = create();
+    const api = TestBed.inject(BrainApi) as any;
+    const read = new Subject<any>(), sent: any[] = [];
+    api.withLinks = () => read;
+    api.updateFact = (_s: string, id: string, body: any) => { sent.push([id, body.fact, body.linkEntities]); return of({ _id: id, ...body }); };
+    state.open('fact', aMemory({ _id: 'm1', fact: 'mine', linkEntities: ['e1'] }));
+    state.drawerEditMemory.linkEntities = 'e1, e2';
+    state.save();
+    state.close();
+    state.open('fact', aMemory({ _id: 'm2', fact: 'another' }));
+    read.next([{ _id: 'm1', linkEntities: ['e1'] }]);
+    expect(sent).toEqual([['m1', 'mine', ['e1', 'e2']]]);
+    expect(state.drawerEditMemory.fact).toBe('another');
+  });
+
+  it('declining a type change puts back the type of the record as it is now, also when an earlier answer came while it was asked', () => {
+    const state = create();
+    const api = TestBed.inject(BrainApi) as any;
+    const answers = [new Subject<any>(), new Subject<any>()];
+    let nth = 0;
+    api.updateFact = () => answers[nth++];
+    const row = aMemory({ _id: 'm1', type: 'note' });
+    state.open('fact', row);
+    state.drawerEditMemory.type = 'decision';
+    state.save();
+    state.open('fact', row);
+    state.onMemoryTypeChange('lesson');
+    state.save();
+    answers[0]!.next({ ...row, type: 'decision' });
+    expect(state.drawerEditMemory.type, 'what was typed since stays').toBe('lesson');
+    answers[1]!.error(new RetypeCancelled(null));
+    expect(state.drawerEditMemory.type).toBe('decision');
+  });
+
+  it('a late answer older than the record as it was opened again changes neither the form nor the list', () => {
+    const state = create();
+    const store = TestBed.inject(BrainStore);
+    const answer = new Subject<any>();
+    (TestBed.inject(BrainApi) as any).updateFact = () => answer;
+    state.open('fact', aMemory({ _id: 'm1', description: 'old', seq: 1 }));
+    state.save();
+    store.facts.set([aMemory({ _id: 'm1', description: 'newest', seq: 3 })]);
+    state.open('fact', store.facts()[0]!);
+    answer.next(aMemory({ _id: 'm1', description: 'late', seq: 2 }));
+    expect(state.drawerEditMemory.description).toBe('newest');
+    expect(state.drawerRecord()?.record.seq).toBe(3);
+    expect(store.facts()[0]?.description).toBe('newest');
+    expect(state.isDirty()).toBe(false);
   });
 
   it('announces nothing when the save fails', () => {
