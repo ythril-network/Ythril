@@ -18,7 +18,7 @@ import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp, foldConver
 import { convertedOpOfUpdate, foldConvertedOp, CONVERTED_READ, ERA_OF_PAIR } from './converted-values.js';
 import { owedUnitSet, namedByPatch, landedEraOf } from './unit-stamp-on-touch.js';
 import { classifyFactUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from './write-validation.js';
-import { applyDeleteFields, reflectDeleteFields, DELETABLE_FIELDS } from './delete-fields.js';
+import { reflectDeleteFields, DELETABLE_FIELDS } from './delete-fields.js';
 import { mergePropertiesOrKeep } from './merge-fields.js';
 import { enqueueEmbedJob, EMBED_PRIORITY } from './embed-queue.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
@@ -187,7 +187,7 @@ export async function updateFact(
     };
     // Reflect deletions into $set/$unset: the one helper the other writers and the planners share.
     reflectDeleteFields(merged, deleteFieldsPaths, DELETABLE_FIELDS.fact, $set, $unset,
-      typeof factType === 'string' ? write.meta?.typeSchemas?.fact?.[factType] : undefined);
+      typeof factType === 'string' ? write.meta?.typeSchemas?.fact?.[factType] : undefined, updates.properties);
   }
 
   /*
@@ -258,13 +258,8 @@ export async function updateFact(
   // a write that did not happen.
   if (!before) return null;
 
-  const result = carryStamp({ ...existing, ...($set as Partial<FactDoc>) } as FactDoc, $set, $unset);
-  if ('_expireAt' in $unset) delete (result as { _expireAt?: unknown })._expireAt;
-
-  // Apply deleteFields to the returned doc for consistency
-  if (deleteFieldsPaths && deleteFieldsPaths.length > 0) {
-    applyDeleteFields(result as unknown as Record<string, unknown>, deleteFieldsPaths);
-  }
+  // The record as this write leaves it. Never the request's paths a second time: `reflectDeleteFields` settled what they reach.
+  const result = carryStamp(recordAfterPatch(existing, $set, $unset) as unknown as FactDoc, $set, $unset);
 
   // Toggling exclusion always ends in an embed job, and the job handles BOTH directions — it unsets
   // the vector when the flag is on and computes one when it is off. So this path never has to know

@@ -162,7 +162,7 @@ export async function updateChrono(
     // whole problem was that a property could not be removed and nothing said so. The REQUIRED fields (`title`, `startsAt`, `status`)
     // are refused by `validateDeleteFields` instead, so between the two lists every path a caller can send is either performed or reported.
     reflectDeleteFields(merged, deleteFieldsPaths, DELETABLE_FIELDS.chrono, $set, $unset,
-      typeof chronoType === 'string' ? write.meta?.typeSchemas?.chrono?.[chronoType] : undefined);
+      typeof chronoType === 'string' ? write.meta?.typeSchemas?.chrono?.[chronoType] : undefined, updates.properties);
   }
 
   // There is no longer a "did an embedding-relevant field change?" branch here. It existed to decide whether
@@ -217,8 +217,9 @@ export async function updateChrono(
   }).inc();
   // Nothing matched, so nothing was written; the response below is built from `existing`.
   if (!beforeWrite) return null;
-  const updatedChrono = carryStamp({ ...existing, ...($set as Partial<ChronoEntry>) } as ChronoEntry, $set, $unset);
-  if ('_expireAt' in $unset) delete (updatedChrono as { _expireAt?: unknown })._expireAt;
+  // The record as this write leaves it: a removed field is neither in the answer nor in the webhook, because a client that fills its form
+  // from the answer would write the old value back with its next save (Q-1155).
+  const updatedChrono = carryStamp(recordAfterPatch(existing, $set, $unset) as unknown as ChronoEntry, $set, $unset);
   // Toggling exclusion always ends in an embed job, and the job handles BOTH directions — it unsets
   // the vector when the flag is on and computes one when it is off. So this path never has to know
   // which way the toggle went, which is what keeps the rule in one place.

@@ -324,6 +324,8 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Web:** a screen reader reads the token hint on the login page, and the password hint and mismatch message on the setup page, with their fields.
 - **Records:** `entityName`, `fromName` and `toName` on `POST /api/filter` and MCP `filter` narrow the caller's `filter`, not replace its `_id`, `$or`, `from` or `to`; the web fact list by ids and a name answers their intersection.
 - **Records:** an edge written inline with a record, or nested in a bulk item, takes `suppressEmbeddings` (a non-boolean is now a `400`); any other key on it is warned about or, in a `refuse` space, refused; a retired name is refused by name; REST and MCP alike.
+- **Records:** the answer to a chrono update, and its `chrono.updated` webhook, no longer hold a field that the update removed with `deleteFields`.
+- **Records:** an update that writes a text under one spelling of a language tag and removes another (`label@DE` to `label@de`) keeps the text; it removed both.
 - **Records:** an edge update that changes its label no longer deletes a write that landed after the edge was read: it answers `412`, as a moved version does elsewhere. Before, the newer write was lost with a `200`.
 - **Spaces:** a search-index readiness check stops within a second when its database connection closes, not asking the closed connection for up to a minute.
 - **Spaces:** MCP `space_stats` answers `embedQueue` (`pending`, `processing`, `failed`: records not searchable yet) as REST stats does; the doors that count a space's records read one function and answer one number.
