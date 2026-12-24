@@ -2,6 +2,7 @@ import {
   AfterViewInit, Directive, ElementRef, EventEmitter, Input, OnDestroy, Output, booleanAttribute, inject,
 } from '@angular/core';
 import { FocusTrap, FocusTrapFactory } from '@angular/cdk/a11y';
+import { ignoreRestOfOpeningClick } from './rest-of-opening-click';
 
 /**
  * Makes a hand-rolled overlay panel an accessible modal dialog, in one attribute (U5).
@@ -57,6 +58,7 @@ export class ModalDirective implements AfterViewInit, OnDestroy {
   private trap?: FocusTrap;
   private previouslyFocused: HTMLElement | null = null;
   private backdrop: HTMLElement | null = null;
+  private readonly acceptEveryClick = ignoreRestOfOpeningClick();
   private onBackdropClick = (e: MouseEvent): void => {
     // Only a click that landed ON the backdrop itself — never one bubbling from inside the panel.
     if (this.appModalCloseOnBackdrop && e.target === this.backdrop) this.dismiss.emit();
@@ -73,6 +75,7 @@ export class ModalDirective implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.acceptEveryClick();
     this.trap?.destroy();
     this.backdrop?.removeEventListener('click', this.onBackdropClick);
     // Restore focus to whatever opened the dialog so keyboard users aren't dumped at the top.
