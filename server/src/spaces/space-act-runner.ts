@@ -889,7 +889,7 @@ export async function resumeSpaceActs(now: number = Date.now()): Promise<void> {
           if (!r.ok && !r.interrupted && !r.refused && readEntry(id)) throw r.cause ?? new Error(r.error);
         }
       } finally { reached(spaceId); }
-    }, { limit: bySpace.size });
+    }, { limit: bySpace.size, whileRenamed: true });
   } finally { end(); }
 }
 

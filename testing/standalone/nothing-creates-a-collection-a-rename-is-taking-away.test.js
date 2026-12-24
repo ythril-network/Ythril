@@ -26,6 +26,7 @@ import { bodyOf } from './_structural-window.mjs';
 
 const BUILDERS = 'server/src/spaces/space-indexes.ts';
 const LIFECYCLE = 'server/src/spaces/lifecycle.ts';
+const LOOKUP = 'server/src/spaces/space-lookup.ts';
 
 /** Who may create a collection, and why. */
 const CREATORS = new Map([
@@ -50,7 +51,8 @@ const OTHER_CALLERS = new Map([
 
 /** What can create a collection inside the three functions that ask. */
 const CREATES = /\b(?:createCollection|buildDeclaredIndexOn|buildKeysetIndex|ensureEdgeGuardIndex|buildEdgeIdentityIndex|ensurePartialEdgeIdentity|buildSpaceIndexesAtInit)\s*\(/;
-const ASKS = /\brenameTakesAway\s*\(/;
+/** The question, or the helper that asks it of the live config; that the helper does ask is held below. */
+const ASKS = /\b(?:renameTakesAway|spaceIsMovingAway)\s*\(/;
 
 const SOURCES = readTrackedSources(SERVER_SOURCE_ROOT, { untracked: true }).map(({ file, text }) => ({ file, text: blankComments(text) }));
 const textOf = (file) => {
@@ -88,11 +90,16 @@ describe('nothing creates a collection a rename is taking away', () => {
     });
   }
 
+  it('spaceIsMovingAway asks renameTakesAway of the live config', () => {
+    assert.match(bodyOf(textOf(LOOKUP), 'spaceIsMovingAway', `${LOOKUP} spaceIsMovingAway`), /\brenameTakesAway\s*\(\s*getConfig\(\)/);
+  });
+
   it('the check fails on a body that asks too late, and on one that never asks', () => {
     const create = 'await db.createCollection(name);';
-    const ask = 'if (renameTakesAway(getConfig(), spaceId)) return;';
-    assert.equal(unasked(`${ask}\n${create}`), null);
-    assert.match(unasked(`${create}\n${ask}`), /comes before it asks/);
+    for (const ask of ['if (renameTakesAway(getConfig(), spaceId)) return;', 'if (spaceIsMovingAway(spaceId)) return;']) {
+      assert.equal(unasked(`${ask}\n${create}`), null);
+      assert.match(unasked(`${create}\n${ask}`), /comes before it asks/);
+    }
     assert.match(unasked(create), /comes before it asks/);
   });
 });

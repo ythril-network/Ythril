@@ -27,6 +27,10 @@
  *    for the one hung space. It begins on the FIRST timeout, before the walk's next slot enters. A write to the space
  *    (`markSpaceMayHaveWork`) lifts it for ONE probe ({@link liftQuarantine}), and the probe is single-flight per space. A
  *    quarantined space is neither a success nor a timeout to the tick, and a claim walk neither notes it empty nor claimed.
+ *  - **a space whose rename is not over is left out** (`spaceIsMovingAway`, Q-1152): a part of its collections stands under the new id, so a job
+ *    would take the records it does not find for deleted ones and use up their embed jobs or delete their review findings. It is `skipped`,
+ *    as a quarantined one, so no caller counts it as answered, and the next walk after the rename finds the space under its new id. The few walks
+ *    that must reach it say `whileRenamed`: they create or end what the rename waits for, and ask about the rename themselves.
  *
  * ## `eachUnit`: the units inside a space
  *
@@ -69,6 +73,7 @@ import { housekeepingOpMs, withinHousekeepingBound } from '../db/write-bound.js'
 import { storeAnswers as defaultStoreAnswers } from '../db/store-answers.js';
 import { endpointCooldown, type EndpointCooldown } from './endpoint-cooldown.js';
 import { signalHousekeeping } from './housekeeping-signals.js';
+import { spaceIsMovingAway } from '../spaces/space-lookup.js';
 import { log, peerText } from './log.js';
 import { mapLimit } from './map-limit.js';
 import { SKIP_WARNING_WINDOW_MS } from './single-flight.js';
@@ -113,9 +118,9 @@ export interface WalkOutcome<R> { spaceId: string; status: WalkStatus; value?: R
 export interface WalkResult<R> {
   /** Every failure: a space's own, and each unit that failed inside one. */
   failed: FailedUnit[];
-  /** One entry per space the walk reached, in the order given: `skipped` for a quarantined one. A space after a stop has none. */
+  /** One entry per space the walk reached, in the order given: `skipped` for one in quarantine or being renamed. A space after a stop has none. */
   outcomes: WalkOutcome<R>[];
-  /** The ids of the quarantined spaces that were passed over. */
+  /** The ids of the spaces that were passed over: in quarantine, or being renamed. */
   skipped: string[];
   /** The walk stopped because the store is not answering. */
   storeDown?: true;
@@ -134,6 +139,8 @@ export interface WalkOptions<R> {
   stopAfterFirst?: (value: R, spaceId: string) => boolean;
   /** The tick's budget. Default the ambient one ({@link withWalkBudget}), else a budget of this walk's own. */
   budget?: WalkBudget;
+  /** Reach a space whose rename is not over too: for a walk whose callback knows what to do with one. */
+  whileRenamed?: true;
 }
 
 /**
@@ -333,7 +340,7 @@ export function createHousekeepingWalk(
   async function walkSpaces<S extends SpaceRef, R>(
     step: string, spaces: readonly S[], fn: (space: S, ctx: WalkContext) => Promise<R>, opts: WalkOptions<R> = {},
   ): Promise<WalkResult<R>> {
-    const { limit = 1, when = 'next cycle', opMs, stopAfterFirst } = opts;
+    const { limit = 1, when = 'next cycle', opMs, stopAfterFirst, whileRenamed } = opts;
     const budget = opts.budget ?? budgets.getStore() ?? new WalkBudget();
     const failed: FailedUnit[] = [];
     const slots: (WalkOutcome<R> | undefined)[] = new Array(spaces.length);
@@ -355,7 +362,8 @@ export function createHousekeepingWalk(
     await mapLimit(spaces, limit, async (space, index) => {
       if (stopped) return;
       const spaceId = idOf(space);
-      if (!admit(spaceId)) { slots[index] = { spaceId, status: 'skipped' }; return; }
+      // Asked before `admit`, whose one probe of a quarantined space must not be spent on a space that is then left out.
+      if ((!whileRenamed && spaceIsMovingAway(spaceId)) || !admit(spaceId)) { slots[index] = { spaceId, status: 'skipped' }; return; }
 
       const ctx = new Context(spaceId, step);
       const frame: Frame = { ctx, spaceId, when, storeAnswers, reporter, unitFailures: [] };

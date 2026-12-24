@@ -50,7 +50,8 @@ export function deferConfirmation(deferred: readonly string[]): void {
   if (deferred.length === 0) return;
   afterSearchUp(`confirm-deferred:${++lateWalks}`, async () => {
     const present = (): string[] => deferred.filter(spaceId => getConfig().spaces.some(s => s.id === spaceId));
-    await eachSpace(LATE_RECONCILE_STEP, present(), spaceId => reconcileSpaceSearchIndexes(spaceId), { limit: FINALIZE_CONCURRENCY, when: 'next boot' });
+    await eachSpace(LATE_RECONCILE_STEP, present(), spaceId => reconcileSpaceSearchIndexes(spaceId),
+      { limit: FINALIZE_CONCURRENCY, when: 'next boot', whileRenamed: true });
     const confirm = present();
     // Held under each space, so a wait for its confirmation finds it, and awaited, so this waiter ends with the walk.
     if (confirm.length > 0) await confirmIndexesBehind(confirm);
@@ -93,7 +94,7 @@ async function confirmSpaceIndexesInBackground(spaceIds: readonly string[]): Pro
     const verdict = await finalizeSpaceIndexReady(spaceId, { timeoutMs: STARTUP_INDEX_READY_TIMEOUT_MS });
     if (verdict === 'deferred') deferred.push(spaceId);
     else if (!verdict) failed.push(spaceId);
-  }, { limit: FINALIZE_CONCURRENCY, when: 'next boot' });
+  }, { limit: FINALIZE_CONCURRENCY, when: 'next boot', whileRenamed: true });
   // A space that threw, was in quarantine, or sat behind a stop was not confirmed: it did not reach ready.
   const answered = new Set(walk.outcomes.filter(o => o.status === 'ok').map(o => o.spaceId));
   for (const spaceId of spaceIds) if (!answered.has(spaceId) && !failed.includes(spaceId)) failed.push(spaceId);

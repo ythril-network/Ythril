@@ -1,5 +1,6 @@
 import { getConfig, isConfigLoaded } from '../config/loader.js';
 import type { SpaceConfig } from '../config/types.js';
+import { renameTakesAway } from './space-op-marker.js';
 
 /**
  * The configured spaces, as a fresh array: every entry of `config.spaces`, and nothing else.
@@ -38,6 +39,15 @@ export function configuredSpaceIds(): string[] {
  */
 export function isConfiguredSpace(spaceId: string): boolean {
   return isConfigLoaded() && getConfig().spaces.some(s => s.id === spaceId);
+}
+
+/**
+ * Is a rename taking this space's data away right now ({@link renameTakesAway})? Asked of the live config, and false before it is loaded, when no rename
+ * can be known. A part of the records stands under another id meanwhile, so a record that is not found is no deleted one: background work leaves the space
+ * out (`util/housekeeping-walk.ts`), and a job that began before the rename asks again before it acts on what it did not find.
+ */
+export function spaceIsMovingAway(spaceId: string): boolean {
+  return isConfigLoaded() && renameTakesAway(getConfig(), spaceId);
 }
 
 /** Get the SpaceConfig for a given id, or undefined. */
