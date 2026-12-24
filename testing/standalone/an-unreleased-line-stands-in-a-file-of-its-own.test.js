@@ -24,6 +24,7 @@ import { makeScratchRepo } from '../_shared/scratch-git-repo.mjs';
 import { testChildEnv } from '../_shared/test-child-env.mjs';
 import { REPO_ROOT } from './_sources.mjs';
 import { stripComments } from './_strip-comments.mjs';
+import { blockAfter } from './_structural-window.mjs';
 import { CHANGELOG_KINDS } from '../../scripts/changelog-section.mjs';
 import {
   CHANGELOG_FILE, UNRELEASED_FILE, UNRELEASED_POINTER, UPGRADE_TABLE_HEAD, unreleasedBounds, unreleasedLines, misplacedLines, waitingLines, wholeChangelog,
@@ -171,7 +172,7 @@ describe('a release is refused while a line waits', () => {
     const midCycle = code.indexOf('if (!RELEASING) return;');
     const asked = code.indexOf('waitingLines(text, waiting)');
     assert.ok(midCycle > 0 && asked > midCycle, 'the gate does not ask for the waiting lines, or asks on a tree that is not releasing');
-    assert.match(code.slice(asked, asked + 600), /fail\('changelog'/);
+    assert.match(blockAfter(code, asked, 'what the gate does with a waiting line'), /fail\('changelog'/);
   });
 });
 
