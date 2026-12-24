@@ -1,7 +1,7 @@
 import type { ToolHandler, ToolContext, ToolResult, ToolSchemas } from './types.js';
 import { shapeError } from '../../brain/write-shape.js';
 import { CHRONO_STATUSES } from '../../config/types.js';
-import { TTL_DAYS_SCHEMA, SUPPRESS_EMBEDDINGS_SCHEMA, SUPERSEDED_SCHEMA, ttlDaysFromArgs, recurrenceSchema, unitScoreSchema, uuidSchema, waitForEmbeddingSchema, DELETION_REACH, FORKS_GO_WITH_THEIR_SUBJECT, FORK_ROWS_ARE_READ_ONLY } from './shared.js';
+import { TTL_DAYS_SCHEMA, SUPPRESS_EMBEDDINGS_SCHEMA, SUPERSEDED_SCHEMA, ttlDaysFromArgs, recurrenceSchema, unitScoreSchema, uuidSchema, waitForEmbeddingSchema, DELETION_REACH, FORKS_GO_WITH_THEIR_SUBJECT, FORK_ROWS_ARE_READ_ONLY, OTHER_WRITES_MEANWHILE } from './shared.js';
 import { createChrono, deleteChrono, getChronoById, updateChrono, parseRecurrence } from '../../brain/chrono.js';
 import { readEditAudit } from '../../brain/edit-audit.js';
 // The API layer's write gate, imported rather than reimplemented — see the note in memory.ts.
@@ -270,6 +270,7 @@ export const update_chronoTool: ToolHandler = {
     + 'RESPONSE: one line with the entry\'s id and its new `seq` — the entry\'s version, which a peer compares to know '
     + 'whether this copy is newer. An entry whose next version would pass the ceiling is refused (`409` `record_version_at_ceiling`, nothing '
     + 'written). An id that does not exist is an error, not a silent no-op.\n\n'
+    + OTHER_WRITES_MEANWHILE
     + UNKNOWN_ARGUMENT_RULE,
   mutating: true,
   spaceRequired: true,

@@ -21,9 +21,11 @@ import { readRowsById, readStoredById, READ_CHUNK } from '../db/read-by-id.js';
 import { eachIdPage } from '../db/id-keyset-page.js';
 import { reconcileLinks, assertDesiredLinks } from '../brain/links.js';
 import { versionsFor, type VersionAllocation } from '../util/version-stamp.js';
-import { withLandingStamp, localRow, type LocalLanding } from '../sync/record-position-stream.js';
-import { writeAtReadVersion } from '../brain/write-at-read-version.js';
-import { writeFilterFor } from '../brain/write-precondition.js';
+import { withLandingStamp, localRow } from '../sync/record-position-stream.js';
+import { againWhenMoved, editFromMark, readMark, RecordMoved, writeAtReadVersion, type AtReadVersion } from '../brain/write-at-read-version.js';
+import { RecordWriteRaceLost } from '../util/errors.js';
+import { isDuplicateKey } from '../db/write-errors.js';
+import { bytesPresentAt } from './stored-bytes.js';
 import { expiryForCreate } from '../brain/ttl.js';
 import { enqueueEmbedJob, EMBED_PRIORITY } from '../brain/embed-queue.js';
 import { embedArrivedFiles } from '../sync/embed-arrived-files.js';
@@ -111,6 +113,10 @@ export async function fileDirPrefixFor(spaceId: string, dirPath: string): Promis
  * Create or update the metadata record for a file after a write.
  * On first write `createdAt` is set; subsequent writes update `updatedAt` and
  * `sizeBytes`.  `description`, `tags`, and `properties` are only updated when supplied.
+ *
+ * Another write to the record in between makes it start again from the read (`againWhenMoved`, Q-1207). A record that was removed meanwhile is made
+ * new only while the file's bytes are at the path: a delete that took both leaves no record. When every try is lost the refusal says that the upload
+ * is to be sent again, and never that nothing was written, because the bytes were stored before this is called.
  */
 export async function upsertFileMeta(
   spaceId: string,
@@ -123,9 +129,9 @@ export async function upsertFileMeta(
   const normalised = await fileRowIdFor(spaceId, filePath);
   const now = new Date().toISOString();
 
-  const existing = await col<FileMetaDoc>(spaceCollection(spaceId, 'files')).findOne(
-    asFilter<FileMetaDoc>({ _id: normalised }),
-  );
+  let removedMeanwhile = false;
+  const recorded = await againWhenMoved<boolean>('files', async () => {
+  const mark = await readMark(spaceId, 'files', normalised);
 
   // The embedding is ENQUEUED after the write, for the same reason as `updateFileMeta` below.
   //
@@ -134,7 +140,8 @@ export async function upsertFileMeta(
   // included it. So a re-upload silently dropped that prose out of the file's vector, and the only symptom
   // was that a document stopped being findable by its own opening words. Three copies of "what goes into a
   // file's embedding" existed and two of them disagreed; `buildEmbedText` is now the only one.
-  if (existing) {
+  if (mark) {
+    removedMeanwhile = true;   // true for the next try only: a row that stands now and is missing then was removed
     // `P-32`: an authored write advances the space counter, which is what pages this record to a peer.
     // A re-upload can change the description, the tags and the properties, so it is an authored write.
     const $set: Record<string, unknown> = { updatedAt: now, sizeBytes };
@@ -154,13 +161,13 @@ export async function upsertFileMeta(
       if (expireAt) $set['_expireAt'] = expireAt; else $unset['_expireAt'] = '';
     }
     // Each branch's store write is ONE admitted and counted unit, from its own check (`admitSpaceWrite`).
-    await admitSpaceWrite(spaceId, 'files', () => writeAtReadVersion(spaceId, 'files', normalised, undefined, async (at) => {
+    await admitSpaceWrite(spaceId, 'files', () => writeAtReadVersion(spaceId, mark, undefined, async (at) => {
       // A PIPELINE, because what OTHER bytes made goes in this same write (`replacedBytesStages`, files/derived-fields.ts): asked by the
       // database of the stored hash, before the stage that sets the new one, so the row never holds the new hash beside the old bytes'
       // description, excerpt or vector. Every value is a `$literal`: a description that starts with `$` is text, not a field path.
       const values = Object.fromEntries(Object.entries({ ...$set, ...at.patch }).map(([k, v]) => [k, { $literal: v }]));
       const res = await col<FileMetaDoc>(spaceCollection(spaceId, 'files')).updateOne(
-        asFilter<FileMetaDoc>(writeFilterFor(normalised, { readSeq: at.readSeq })),
+        asFilter<FileMetaDoc>(at.filter),
         [
           ...(opts.sha256 !== undefined ? replacedBytesStages(opts.sha256, 'authored') : []),
           { $set: values },
@@ -170,6 +177,8 @@ export async function upsertFileMeta(
       );
       return res.matchedCount > 0 ? res : null;
     }, 'file.upsert'));
+  } else if (removedMeanwhile && !(await bytesPresentAt(spaceId, normalised))) {
+    return false;
   } else {
     // A per-record ttlDays wins; otherwise the space's `file` retention bucket applies. Files have their OWN
     // bucket rather than sharing one with a knowledge collection: they are the largest and most obviously
@@ -193,8 +202,14 @@ export async function upsertFileMeta(
         ...(expireAt ? { _expireAt: expireAt } : {}),
       };
       return col<FileMetaDoc>(spaceCollection(spaceId, 'files')).insertOne(asDoc<FileMetaDoc>(doc));
-    }, 'file.upsert'));
+    }, 'file.upsert')).catch((err: unknown) => {
+      // Another write made the record first: this one goes over it.
+      throw isDuplicateKey(err) ? new RecordMoved(normalised) : err;
+    });
   }
+  return true;
+  }, { refusal: (id, tries) => new RecordWriteRaceLost(id, tries, 'the upload is not complete. Send the same upload again') });
+  if (!recorded) return;
 
   // Both branches, unconditionally. A create enqueues for the reason every brain create does — the write
   // should not pay the model's latency — and an update for the correctness reason above.
@@ -378,7 +393,9 @@ export async function updateFileMeta(
   });
 
   const normalised = await fileRowIdFor(spaceId, filePath);
-  // The flag is read HERE, where the edit is decided, so every write below it is governed by one read: a flagged row
+  // The whole edit from here on, made again from its first read when another write lands before it (Q-1207).
+  return editFromMark<FileMetaDoc>(spaceId, 'files', normalised, undefined, async (mark) => {
+  // The flag is read HERE, where the edit is decided, and the write below refuses a row flagged since: a flagged row
   // returns null and the doors answer 404. Editing one would write a description, tags and properties onto an audit
   // record, re-queue the embed job the strip removed, and reconcile links off a file that is gone.
   const existing = await col<FileMetaDoc>(spaceCollection(spaceId, 'files'))
@@ -469,22 +486,21 @@ export async function updateFileMeta(
   const authored = linksGiven
     || [...Object.keys($set), ...Object.keys($unset)].some(k => k !== 'updatedAt' && !isLocalFileField(k));
   if (!authored) delete $set['updatedAt'];
-  /** The one update, `landing` the stamp of an authored write (and its read version, which the filter names) or absent for a local-fields write. */
-  const write = async (landing?: { patch: LocalLanding; readSeq: number | null }) => {
-    const set = landing === undefined ? $set : { ...$set, ...landing.patch };
+  /** The one update: an authored write lands at the mark with its stamp (`at`); a local-fields write stamps nothing and so names no version. */
+  const write = async (at?: AtReadVersion) => {
+    const set = at === undefined ? $set : { ...$set, ...at.patch };
     const update = {
       ...(Object.keys(set).length > 0 ? { $set: set } : {}),
       ...(Object.keys($unset).length > 0 ? { $unset } : {}),
     };
     if (Object.keys(update).length === 0) return null;
-    // A local-fields write stamps nothing and so names no version; an authored one lands only on the version its stamp read.
-    const filter = landing === undefined ? { _id: normalised } : writeFilterFor(normalised, { readSeq: landing.readSeq });
+    const filter = { $and: [at === undefined ? { _id: normalised } : at.filter, NOT_A_FLAGGED_ROW] };
     const res = await col<FileMetaDoc>(spaceCollection(spaceId, 'files')).updateOne(asFilter<FileMetaDoc>(filter), asUpdate<FileMetaDoc>(update));
     return res.matchedCount > 0 ? res : null;
   };
   // ONE admitted and counted unit, from its own check (`admitSpaceWrite`).
   await admitSpaceWrite(spaceId, 'files', () => (authored
-    ? writeAtReadVersion(spaceId, 'files', normalised, undefined, (at) => write({ patch: at.patch, readSeq: at.readSeq }), 'file.update')
+    ? writeAtReadVersion(spaceId, mark, undefined, write, 'file.update')
     : write()));
 
   // ONE enqueue, unconditionally, after the write. Not gated on which fields moved: any such condition
@@ -558,8 +574,10 @@ export async function updateFileMeta(
     } catch { /* non-fatal — face side-effects must never block file meta write */ }
   }
 
+  // A file deleted while this ran is answered as one that is not there, as a flagged row is above.
   return col<FileMetaDoc>(spaceCollection(spaceId, 'files'))
-    .findOne(asFilter<FileMetaDoc>({ _id: normalised }), { projection: NEVER_RETURNED_PROJECTION }) as Promise<FileMetaDoc | null>;
+    .findOne(asFilter<FileMetaDoc>({ _id: normalised, ...NOT_A_FLAGGED_ROW }), { projection: NEVER_RETURNED_PROJECTION }) as Promise<FileMetaDoc | null>;
+  });
 }
 
 /** Remove the metadata record when a file is deleted: one `deleteMany` per `READ_CHUNK` ids, so many rows are never one write each. */

@@ -2,7 +2,7 @@ import { type RecordFlags } from './record-flag.js';
 import { rekeyEdge, embedQueueWorkFor, type EdgeRekey } from './edge-rekey.js';
 import { brainWriteSeqTotal } from '../metrics/registry.js';
 import { col, asFilter, asUpdate } from '../db/mongo.js';
-import { writeAtReadVersion } from './write-at-read-version.js';
+import { atMarks, editFromMark, RecordMoved, writeAtReadVersion } from './write-at-read-version.js';
 import { inHeldTransaction } from './held-transaction.js';
 import { removeRecords } from './record-removal.js';
 import { NEVER_RETURNED_PROJECTION, withoutVector, eventEntryOf } from './read-projection.js';
@@ -17,7 +17,6 @@ import { storedEdgeKind } from './entity-refs.js';
 import { emitWebhookEvent, type WebhookActor } from '../webhooks/dispatcher.js';
 import type { EdgeDoc } from '../config/types.js';
 import type { RefKind } from '../config/types-knowledge.js';
-import { writeFilterFor, writeOutcome } from './write-precondition.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { planEdge, edgeWant, resolveEdgeEndsForWrite, guardFor, type EdgeInput } from './write-plan/plan-edge.js';
 import { writeRelabel } from './write-plan/guarded-relabel.js';
@@ -140,7 +139,9 @@ export async function updateEdgeById(
 ): Promise<EdgeDoc | null> {
   // Refused before anything is read; the writes below (the re-key, or the in-place update) are admitted and counted again, at the instant they are made.
   assertSpaceTakesWrites(spaceId, 'edges');
-  const collection = col<EdgeDoc>(spaceCollection(spaceId, 'edges'));
+  // The whole edit from here on, made again from its first read when another write lands before it (Q-1207).
+  return editFromMark<EdgeDoc>(spaceId, 'edges', id, ifMatchSeq, async (mark) => {
+  const collection =col<EdgeDoc>(spaceCollection(spaceId, 'edges'));
   const existing = await collection.findOne(asFilter<EdgeDoc>({ _id: id, spaceId }),
     { projection: NEVER_RETURNED_PROJECTION }) as EdgeDoc | null;
   if (!existing) return null;
@@ -284,14 +285,11 @@ export async function updateEdgeById(
   if (relabelled) {
     /*
      * `If-Match` is checked HERE rather than by the filter below, because there is no `findOneAndUpdate` on
-     * this branch to carry `writeFilterFor`. Skipping it would make the precondition lapse on exactly one
+     * this branch to carry it. Skipping it would make the precondition lapse on exactly one
      * kind of patch — an option that silently stops working on one code path is the defect this file's
      * neighbours keep fixing.
      */
-    if (ifMatchSeq !== undefined && existing.seq !== ifMatchSeq) {
-      brainWriteSeqTotal.labels({ collection: 'edges', outcome: writeOutcome(false, true, true) }).inc();
-      return null;
-    }
+    if (ifMatchSeq !== undefined && existing.seq !== ifMatchSeq) throw new RecordMoved(id);
     const carried = { ...$set };   // no `seq`: `rekeyEdge` takes its own, after the tombstone's
     // The removals go too. Without them the re-inserted row keeps every field this patch deletes, while the
     // response says it does not — and for `ttlDays: null` that is an edge the sweep still expires.
@@ -306,15 +304,16 @@ export async function updateEdgeById(
     // Under the horizon hold, bounded, and read back inside the hold when the commit's answer is lost
     // (`brain/held-transaction.ts`): the moved edge under its new id at the seq the re-key gave it IS the commit.
     // A duplicate key on the guard (or on the identity it moves onto) is answered by `writeRelabel`, never raised raw.
+    const landed = async (r: EdgeRekey | null): Promise<boolean> => r === null || (await collection.countDocuments(
+      asFilter<EdgeDoc>(atReadSeq(r.edge._id, r.edge.seq)), { limit: 1 })) === 1;
     const moved: EdgeRekey | null = await writeRelabel(spaceId, relabelTarget, functionalGuard, () => inHeldTransaction(spaceId, 'edge.relabel',
-      async (session) => {
+      // Only the edge that was read is moved (`atMarks`): one that changed since is read again, never replaced by its older state.
+      atMarks<EdgeRekey | null>(spaceId, [mark], landed, async (session) => {
         const rekeyed = await rekeyEdge(spaceId, existing, { label: newLabel }, carried, Object.keys($unset), session, functionalGuard);
         // The subject's forks follow it onto the new id by a re-mint, in this transaction; their own label is authored body and stays (Q-624 §7).
         if (rekeyed) await remintForks(spaceId, 'edge', [{ oldSubject: existing._id, newSubject: rekeyed.edge._id }], { session, now });
         return rekeyed;
-      },
-      { landed: async (r) => r === null || (await collection.countDocuments(
-        asFilter<EdgeDoc>(atReadSeq(r.edge._id, r.edge.seq)), { limit: 1 })) === 1 }), classify);
+      }), { landed }), classify);
     if (moved) {
       if (kindChanged) await refuseEdgeToGoneEntity(spaceId, moved.edge);   // Q-305: an end changed to an entity that is gone
       // The queue AFTER the write, and here rather than inside `rekeyEdge` — see `embedQueueWorkFor`. There
@@ -323,9 +322,7 @@ export async function updateEdgeById(
       const work = embedQueueWorkFor(moved);
       await retireEmbedJob(spaceId, 'edge', work.retire);
       await enqueueEmbedJob(spaceId, 'edge', work.enqueue, { priority: EMBED_PRIORITY.write });
-      brainWriteSeqTotal.labels({
-        collection: 'edges', outcome: writeOutcome(true, ifMatchSeq !== undefined, false),
-      }).inc();
+      brainWriteSeqTotal.labels({ collection: 'edges', outcome: 'clean' }).inc();
       // `rekeyEdge` has already applied the whole-field removals to the STORED document, so this copy needs
       // only the dotted `deleteFields` paths, which reach inside `properties` rather than removing a field.
       const out = { ...moved.edge };
@@ -340,10 +337,7 @@ export async function updateEdgeById(
     }
   }
 
-  // Lost-update detection, identical to `updateFact` and for the same reason: `returnDocument: "before"`
-  // hands back the record as it was at WRITE time, so comparing its seq with the one read at the top of this
-  // function is exactly the test for another writer landing in the window. Observation only — no write that
-  // previously succeeded is now rejected.
+  // Written only over the edge this edit was made from (`at.filter`), so everything below describes a write that happened.
   // A relabel that stayed in place (a peer-authored edge): the guard follows the label in the same write — set for the new subject,
   // or dropped when the label no longer carries one (`_functionalGuard` is `WRITE_GUARD_FIELDS`' field).
   if (relabelled) {
@@ -351,23 +345,18 @@ export async function updateEdgeById(
   }
   let seq = 0;
   // Admitted and counted from its own check (`admitSpaceWrite`), each time it is attempted; a relabel that moved the edge was counted by `rekeyEdges`.
-  const writeInPlace = () => admitSpaceWrite(spaceId, 'edges', () => writeAtReadVersion<EdgeDoc>(spaceId, 'edges', id, ifMatchSeq, (at) => {
+  const writeInPlace = () => admitSpaceWrite(spaceId, 'edges', () => writeAtReadVersion<EdgeDoc>(spaceId, mark, ifMatchSeq, (at) => {
     seq = at.version;
     const updateOp: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
     if (Object.keys($unset).length > 0) updateOp['$unset'] = $unset;
     return collection.findOneAndUpdate(
-      asFilter<EdgeDoc>(writeFilterFor(id, { readSeq: at.readSeq, ifMatchSeq })),
+      asFilter<EdgeDoc>(at.filter),
       asUpdate<EdgeDoc>(updateOp),
       { returnDocument: 'before' },
-    );
-  }, 'edge.update')) as Promise<EdgeDoc | null>;
-  const beforeWrite = relabelled ? await writeRelabel(spaceId, relabelTarget, functionalGuard, writeInPlace, classify) : await writeInPlace();
-  brainWriteSeqTotal.labels({
-    collection: 'edges',
-    outcome: writeOutcome(!!beforeWrite, ifMatchSeq !== undefined, !!beforeWrite && beforeWrite.seq !== existing.seq),
-  }).inc();
-  // Nothing matched, so nothing was written; the response below is built from `existing`.
-  if (!beforeWrite) return null;
+    ) as Promise<EdgeDoc | null>;
+  }, 'edge.update'));
+  await (relabelled ? writeRelabel(spaceId, relabelTarget, functionalGuard, writeInPlace, classify) : writeInPlace());
+  brainWriteSeqTotal.labels({ collection: 'edges', outcome: 'clean' }).inc();
   if (kindChanged) await refuseEdgeToGoneEntity(spaceId, recordAfterPatch(existing, $set, $unset) as unknown as EdgeDoc);   // Q-305
 
   const result = {
@@ -401,4 +390,5 @@ export async function updateEdgeById(
   await enqueueEmbedJob(spaceId, 'edge', result._id, { priority: EMBED_PRIORITY.write });
   if (actor) emitWebhookEvent({ event: 'edge.updated', spaceId, entry: eventEntryOf(result), ...actor });
   return result;
+  });
 }

@@ -27,15 +27,14 @@
  * caller sent an `If-Match`. Without it an arrival landing between the read and the write was overwritten by a stamp BELOW
  * it, and since an arrival no longer lifts the counter nothing corrected that afterwards: a peer holding the arrival never
  * took this copy as newer. So `readSeq` is REQUIRED — a caller cannot ask for the unconditional filter, and there is none.
- * A miss without `If-Match` is retried by the writer (re-read, re-stamp, at most three attempts); with one, it is the
- * precondition refusal at once.
+ * An edit of one record goes further (`write-at-read-version.ts`): its filter names the whole state it was made from, a miss makes
+ * the edit again from its first read, and with an `If-Match` of another version the miss is the precondition refusal at once.
  *
  * ── The one thing the caller must get right ─────────────────────────────────────────────────────
  *
- * A `null` from `findOneAndUpdate` means the filter matched nothing. Under a precondition that means
- * "the record moved or is gone"; with no precondition it means "gone" or "moved again after every retry". The update
- * functions return `null` in both cases and the ROUTE decides between 404 and 412, because only the route knows
- * whether it read the record a moment earlier.
+ * A `null` from an update function means "gone", or under a precondition "the record is not at that version". The ROUTE decides
+ * between 404 and 412, because only the route knows whether it read the record a moment earlier. An edit that lost every try to
+ * other writes is neither: it throws `RecordWriteRaceLost`, `409 write_race_lost`.
  */
 
 import { atReadSeq } from '../db/at-read-seq.js';
@@ -73,22 +72,4 @@ export function writeFilterFor(
 ): Record<string, unknown> {
   const read = atReadSeq(id, readSeq);
   return ifMatchSeq === undefined || ifMatchSeq === readSeq ? read : { $and: [read, atReadSeq(id, ifMatchSeq)] };
-}
-
-/**
- * The metric outcome for a write that has just been attempted.
- *
- * Three values, and the third is new: `refused` is a write a precondition STOPPED. It is deliberately
- * not folded into `collision`, because the two mean opposite things to anyone reading the graph — a
- * collision is a lost update that happened, a refusal is one that did not. Folding them would also
- * corrupt the measurement the 412 work was prioritised on: the collision rate has been accumulating
- * since #674, and a series whose meaning changes halfway through cannot be compared with itself.
- */
-export function writeOutcome(
-  wrote: boolean,
-  hadPrecondition: boolean,
-  seqMoved: boolean,
-): 'clean' | 'collision' | 'refused' {
-  if (!wrote) return hadPrecondition ? 'refused' : 'collision';
-  return seqMoved ? 'collision' : 'clean';
 }

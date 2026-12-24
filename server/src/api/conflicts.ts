@@ -23,7 +23,7 @@ import type { TokenRights } from '../config/rights-shape.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { MAX_CONFLICT_IDS, countError } from '../util/request-bounds.js';
 import { sendCaughtFailure } from './send-failure.js';
-import { RequestRefusal } from '../util/errors.js';
+import { RecordWriteRaceLost, RequestRefusal } from '../util/errors.js';
 import { answerForCaught } from '../util/answer-for-caught.js';
 
 export const conflictsRouter = Router();
@@ -261,6 +261,8 @@ function failedResolution(id: string, err: unknown, where: string): FailedResolu
     return { id, error: act.body.error, code: act.body.code, status: act.status, ...(act.body.path !== undefined ? { path: act.body.path } : {}) };
   }
   if (err instanceof RequestRefusal) return { id, error: err.message, status: 400, ...(err instanceof NotAFileCopy ? { code: err.code } : {}) };
+  // The file's record was changed by another write on every try (Q-1207): the conflict stays open, and the same action can be sent again.
+  if (err instanceof RecordWriteRaceLost) return { id, error: err.message, code: err.code, status: err.status };
   const store = storeFailureAnswer(err, where);
   if (store) return { id, error: store.body.error, status: store.status };
   // Whatever is left is a fault, said by what it is (`answerForCaught`): a file-system failure is `file_system_fault`, a socket failure

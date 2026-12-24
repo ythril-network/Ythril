@@ -9,7 +9,7 @@ import { reconcileLinks, assertDesiredLinks } from './links.js';
 import { takenBackLinkWarnings } from './gone-entity-references.js';
 import { type ContradictionWarning } from './insert-contradictions.js';
 import { col, asFilter, asUpdate } from '../db/mongo.js';
-import { writeAtReadVersion } from './write-at-read-version.js';
+import { editFromMark, writeAtReadVersion } from './write-at-read-version.js';
 import { brainWriteSeqTotal } from '../metrics/registry.js';
 import { parseLimit, parseSkip } from '../util/pagination.js';
 import { toMongoSort, LANDING_ORDER, type SortSpec } from './list-sort.js';
@@ -26,7 +26,6 @@ import { refuseForkEdit } from './forks.js';
 import type { SimilarMatch } from './recall.js';
 import type { DupeCheckOpts } from './write-options.js';
 import { listReadMaxMs } from './tag-filter.js';
-import { writeFilterFor, writeOutcome } from './write-precondition.js';
 import { NEVER_RETURNED_PROJECTION, withoutVector, eventEntryOf } from './read-projection.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { planFact, factWant, type FactInput } from './write-plan/plan-fact.js';
@@ -127,6 +126,8 @@ export async function updateFact(
 ): Promise<FactDoc | null> {
   // Refused before anything is read; the store write below is admitted and counted again, at the instant it is made.
   assertSpaceTakesWrites(spaceId, 'facts');
+  // The whole edit from here on, made again from its first read when another write lands before it (Q-1207).
+  return editFromMark<FactDoc>(spaceId, 'facts', memoryId, ifMatchSeq, async (mark) => {
   // A link taken back because its entity was deleted while this was written is a warning on the answer (`link_target_removed`, Q-305).
   const takenBack = takenBackLinkWarnings(onValidation);
   const existing = await col<FactDoc>(spaceCollection(spaceId, 'facts'))
@@ -212,38 +213,21 @@ export async function updateFact(
 
   applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
     { collection: 'fact', existing: existing as unknown as Record<string, unknown> }); // F10
-  // findOneAndUpdate, not updateOne, so the PRE-image comes back in the same round trip.
-  //
-  // The update itself is unchanged — same filter, same operators, same result — but the returned document is
-  // the record as it was at WRITE time. Comparing its seq with the one read at the top of this function is
-  // exactly the lost-update test: if it moved, another writer landed in the window between our read and our
-  // write, and whatever they changed in a field we also set has just been overwritten with no trace.
-  //
-  // Observation for a caller that sent no `If-Match`: it must not reject a write that would previously have
-  // succeeded, so the counter records and the write lands. With an `If-Match` the same operation ALSO
-  // enforces it, because `seq` goes in this filter — see `write-precondition.ts` for why the check has to
-  // live here rather than in a comparison made before the embed call above.
+  // Written only over the record this edit was made from (`at.filter`), so everything below describes a write that happened. An
+  // `If-Match` is enforced there too — see `write-precondition.ts` for why the check has to live in the write's own filter.
   // ONE admitted and counted unit, from its own check (`admitSpaceWrite`).
-  const before = await admitSpaceWrite(spaceId, 'facts', () => writeAtReadVersion<FactDoc>(spaceId, 'facts', memoryId, ifMatchSeq, (at) => {
+  await admitSpaceWrite(spaceId, 'facts', () => writeAtReadVersion<FactDoc>(spaceId, mark, ifMatchSeq, (at) => {
     $set['seq'] = at.version;
     // The stamp's own fields ride in the write, not in `$set`: `result` below is built from `$set` and must not carry a position.
     const updateOp: Record<string, unknown> = { $set: { ...$set, ...at.patch } };
     if (Object.keys($unset).length > 0) updateOp['$unset'] = $unset;
     return col<FactDoc>(spaceCollection(spaceId, 'facts')).findOneAndUpdate(
-      asFilter<FactDoc>(writeFilterFor(memoryId, { readSeq: at.readSeq, ifMatchSeq })),
+      asFilter<FactDoc>(at.filter),
       asUpdate<FactDoc>(updateOp),
       { returnDocument: 'before' },
-    );
-  }, 'fact.update', aboveVersion)) as FactDoc | null;
-  brainWriteSeqTotal
-    .labels({
-      collection: 'facts',
-      outcome: writeOutcome(!!before, ifMatchSeq !== undefined, !!before && before.seq !== existing.seq),
-    })
-    .inc();
-  // Nothing matched, so nothing was written; the response below is built from `existing` and would describe
-  // a write that did not happen.
-  if (!before) return null;
+    ) as Promise<FactDoc | null>;
+  }, 'fact.update', aboveVersion));
+  brainWriteSeqTotal.labels({ collection: 'facts', outcome: 'clean' }).inc();
 
   const result = { ...existing, ...($set as Partial<FactDoc>) } as FactDoc;
   if ('_expireAt' in $unset) delete (result as { _expireAt?: unknown })._expireAt;
@@ -270,6 +254,7 @@ export async function updateFact(
   }
   if (actor) emitWebhookEvent({ event: 'fact.updated', spaceId, entry: eventEntryOf(result), ...actor });
   return result;
+  });
 }
 
 /** Delete a fact and record a tombstone */

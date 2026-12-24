@@ -22,7 +22,7 @@
  *
  * ## Seen red
  *
- * @RED@
+ * On v6.5.10 (2b2362b1d): all 6 cases.
  *
  * Run: node --test testing/standalone/writes-of-one-record-in-any-order-all-stay-db.test.js  (a server build and the test MongoDB)
  */

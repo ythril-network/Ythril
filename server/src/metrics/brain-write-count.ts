@@ -20,7 +20,10 @@ const write = countSink<[collection: string, outcome: string]>();
 /** Called once by the registry, at load. */
 export const setBrainWriteSink = write.set;
 
-/** One brain write's outcome, counted: `ceiling` (refused, the record's version is at the highest sync accepts) or `collision` (a retry). */
-export function countBrainWriteSeq(collection: string, outcome: 'ceiling' | 'collision'): void {
+/**
+ * One brain write's outcome, counted: `ceiling` (refused, the record's version is at the highest sync accepts), `collision` (another write landed
+ * first and this one is made again) or `refused` (its `If-Match` names a version the record no longer has).
+ */
+export function countBrainWriteSeq(collection: string, outcome: 'ceiling' | 'collision' | 'refused'): void {
   write.add(collection, outcome);
 }

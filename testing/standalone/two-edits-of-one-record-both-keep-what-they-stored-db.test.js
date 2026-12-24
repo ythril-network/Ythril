@@ -24,14 +24,15 @@
  *
  * ## Seen red
  *
- * On v6.5.9 (fdf9b1db6): 36 of the first 59 cases. The cases about a fork, a filled detail, another body under `If-Match`, an upload that a
- * delete overtook and the refused count came later: @RED@
+ * On 6.5.10 (2b2362b1d): 57 of the 74 cases it had then; three of the merge that meets an edit came later. The other 17 hold there and have to go on holding: a plain `If-Match`, a cleared text, an upload that a
+ * delete overtook, an edge a peer wrote, and the edits that change nothing of the record's own.
  *
  * Run: node --test testing/standalone/two-edits-of-one-record-both-keep-what-they-stored-db.test.js  (a server build and the test MongoDB)
  */
 import { describe, it, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { build, openPushDoor } from './_push-door.mjs';
 import { parkWrites } from './_write-faults.mjs';
@@ -119,20 +120,31 @@ async function meet(window, collName, id, edit, other) {
   return answer;
 }
 
-/**
- * A peer's body takes the row's place at the version it has: of two bodies at one version the one with the lower hash is stored on every member, so
- * bodies are pushed until one wins. Answers its properties.
- */
-async function swapBody(kind, id) {
+/** A peer's copy of the stored row, at the row's own version and with these properties, arrives. */
+async function pushBody(kind, id, properties) {
   const { part, row } = KINDS[kind];
-  const now = await stored(kind, id);
-  for (let n = 0; n < 64; n++) {
-    const properties = { arrived: n };
-    const { _id, seq, spaceId, pos, posAtSeq, ...body } = now;
-    await door.push('/batch-upsert', { [part]: [row(S, id, seq, { ...body, properties })] }, { spaceId: S });
-    if ((await stored(kind, id)).properties?.arrived === n) return properties;
-  }
-  throw new Error('fixture: none of 64 bodies won the tie, so nothing was swapped');
+  const { _id, seq, spaceId, pos, posAtSeq, ...body } = await stored(kind, id);
+  await door.push('/batch-upsert', { [part]: [row(S, id, seq, { ...body, properties })] }, { spaceId: S });
+}
+
+/**
+ * A row that another body at its own version takes the place of. Of two bodies at one version every member stores the same one, and which one is
+ * the server's to say: so one is pushed onto the other, and the row is put back with the one that lost. Answers `swap`, the arrival of the other.
+ */
+async function seedReplaceable(kind) {
+  const bodies = [{ old: 'kept' }, { arrived: 1 }];
+  const id = await seed(kind, { properties: bodies[0], author: { instanceId: 'a-peer', instanceLabel: 'Peer' } });
+  const seeded = await stored(kind, id);
+  await pushBody(kind, id, bodies[1]);
+  const winner = (await stored(kind, id)).properties;
+  const loser = bodies.find(b => !isDeepStrictEqual(b, winner));
+  await coll(kind).deleteMany({ $or: [{ _id: id }, { forkOf: id }] });
+  await coll(kind).insertOne({ ...seeded, properties: loser });
+  return { id, arrived: winner, swap: async () => {
+    await pushBody(kind, id, winner);
+    assert.deepEqual((await stored(kind, id)).properties, winner, 'fixture: the other body did not take the row\'s place');
+    return true;
+  } };
 }
 
 describe('two edits of one record both keep what they stored', { skip }, () => {
@@ -205,19 +217,17 @@ describe('two edits of one record both keep what they stored', { skip }, () => {
 
     for (const window of Object.keys(WINDOWS)) {
       it(`${kind}, a sync puts another body at the same version ${window}: the edit is made on that body`, async () => {
-        const id = await seed(kind, { author: { instanceId: 'a-peer', instanceLabel: 'Peer' } });
-        let arrived;
-        const answer = await meet(window, `${S}_${part}`, id, () => update(kind, id, { properties: { mine: 1 } }), async () => (arrived = await swapBody(kind, id)));
+        const { id, arrived, swap } = await seedReplaceable(kind);
+        const answer = await meet(window, `${S}_${part}`, id, () => update(kind, id, { properties: { mine: 1 } }), swap);
         const row = await stored(kind, id);
         assert.deepEqual(row.properties, { ...arrived, mine: 1 });
         assert.deepEqual(answer.properties, row.properties, 'the answer describes another record than the stored one');
       });
 
       it(`${kind}, a sync puts another body at the version of If-Match ${window}: the edit is accepted and made on that body`, async () => {
-        const id = await seed(kind, { author: { instanceId: 'a-peer', instanceLabel: 'Peer' } });
-        let arrived;
+        const { id, arrived, swap } = await seedReplaceable(kind);
         const answer = await meet(window, `${S}_${part}`, id,
-          () => update(kind, id, { properties: { mine: 1 } }, undefined, { ifMatchSeq: 5 }), async () => (arrived = await swapBody(kind, id)));
+          () => update(kind, id, { properties: { mine: 1 } }, undefined, { ifMatchSeq: 5 }), swap);
         assert.ok(answer, 'refused for a version that did not change');
         assert.deepEqual((await stored(kind, id)).properties, { ...arrived, mine: 1 });
       });
@@ -294,7 +304,9 @@ describe('two edits of one record both keep what they stored', { skip }, () => {
       await storage.writeFile(S, path, 'written');
       await meet(window, `${S}_files`, path,
         () => files.upsertFileMeta(S, path, 7, { description: 'new' }).then(() => true), () => files.deleteFileMeta(S, path).then(() => true));
-      const { sizeBytes, description, feedMarker, deletedAt, author, createdAt } = await fileRow(path);
+      const row = await fileRow(path);
+      assert.ok(row, 'the bytes stand at the path and no record names them');
+      const { sizeBytes, description, feedMarker, deletedAt, author, createdAt } = row;
       assert.deepEqual({ sizeBytes, description, feedMarker, deletedAt }, { sizeBytes: 7, description: 'new', feedMarker: undefined, deletedAt: undefined });
       assert.ok(author && createdAt, 'the record of the new file has no author or no date');
     });
@@ -323,14 +335,19 @@ describe('two edits of one record both keep what they stored', { skip }, () => {
     });
   }
 
-  it('a merge meets an edit that lands after its read: the merged record holds what the edit stored', async () => {
-    const [survivor, absorbed] = [await seed('entity'), await seed('entity')];
-    const outcome = await meet('after the read', `${S}_entities`, absorbed,
-      () => merge.mergeEntities(S, survivor, absorbed, []), () => update('entity', absorbed, { properties: { theirs: 2 } }));
-    assert.equal(outcome.kind, 'merged', JSON.stringify(outcome));
-    assert.deepEqual((await stored('entity', survivor)).properties, { old: 'kept', theirs: 2 });
-    assert.equal(await stored('entity', absorbed), null);
-  });
+  // "Before the write" is the place that needs the marks: by then the merge has decided from both records.
+  for (const window of Object.keys(WINDOWS)) {
+    for (const moved of ['survivor', 'absorbed']) {
+      it(`a merge meets an edit of the ${moved} record that lands ${window}: the merged record holds what the edit stored`, async () => {
+        const ids = { survivor: await seed('entity'), absorbed: await seed('entity') };
+        const outcome = await meet(window, `${S}_entities`, ids[moved],
+          () => merge.mergeEntities(S, ids.survivor, ids.absorbed, []), () => update('entity', ids[moved], { properties: { theirs: 2 } }));
+        assert.equal(outcome.kind, 'merged', JSON.stringify(outcome));
+        assert.deepEqual((await stored('entity', ids.survivor)).properties, { old: 'kept', theirs: 2 });
+        assert.equal(await stored('entity', ids.absorbed), null);
+      });
+    }
+  }
 
   it('a text cleared after a fork\'s parent was read is not written back by the resolve', async () => {
     const id = await seed('chrono', { _contentExpireAt: new Date(0) });

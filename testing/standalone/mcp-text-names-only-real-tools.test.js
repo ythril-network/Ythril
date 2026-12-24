@@ -76,7 +76,8 @@ before(async () => {
   const { RECORD_VERSION_AT_CEILING } = await import('../../server/dist/brain/write-precondition.js');
   // And the `code` an ordinary edit of a fork row, or a re-key past the fork cap, answers (Q-624: `fork_row_read_only`, `fork_cap`), from their one list.
   // And the code a link taken back because its entity was deleted meanwhile carries (`link_target_removed`, Q-305: a warning row, or the 409 of a link written on its own), from its constant beside the other.
-  const { FORK_REFUSAL_CODES, ENDPOINT_REMOVED, LINK_TARGET_REMOVED } = await import('../../server/dist/util/errors.js');
+  // And the code of a write that lost every attempt to other writes (`write_race_lost`, Q-1207).
+  const { FORK_REFUSAL_CODES, ENDPOINT_REMOVED, LINK_TARGET_REMOVED, WRITE_RACE_LOST } = await import('../../server/dist/util/errors.js');
   assert.ok(FORK_REFUSAL_CODES?.length >= 2, 'the fork refusal codes were not read');
   // And the `code` a create or a rename answers while a deleted space's search-index drop still runs (`space_still_being_removed`), from its constant.
   const { SPACE_STILL_BEING_REMOVED } = await import('../../server/dist/spaces/search-index-drops-in-flight.js');
@@ -88,7 +89,7 @@ before(async () => {
   const { DEGRADED_REASONS } = await import('../../server/dist/brain/degraded-reasons.js');
   assert.ok(DEGRADED_REASONS.length >= 2, 'the degraded reasons were not read');
   ANSWER_VALUES = [...DEGRADED_REASONS,...INCOMPLETE_ROW_REASONS, ...WALK_STOPS, ...NETWORK_REFUSAL_CODES, ...MERGE_REFUSAL_CODES, ...Object.keys(fileActAnswerCounts()),
-    ...actCodes, RECORD_VERSION_AT_CEILING, ...FORK_REFUSAL_CODES, ENDPOINT_REMOVED, LINK_TARGET_REMOVED, SPACE_STILL_BEING_REMOVED, ...SYNC_ANSWER_CODES];
+    ...actCodes, RECORD_VERSION_AT_CEILING, ...FORK_REFUSAL_CODES, ENDPOINT_REMOVED, LINK_TARGET_REMOVED, WRITE_RACE_LOST, SPACE_STILL_BEING_REMOVED, ...SYNC_ANSWER_CODES];
   assert.ok(ANSWER_VALUES.length >= 2, 'the answer values were not read');
 });
 

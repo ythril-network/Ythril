@@ -32,7 +32,7 @@ import { answerFileActFailure } from '../files/act-failure-answer.js';
 import { spaceActAnswer } from '../spaces/space-act-answer.js';
 import { writeRefusalAnswer } from '../brain/write-validation.js';
 import { RecordVersionAtCeiling } from '../brain/write-precondition.js';
-import { PositionClockUnusable, PositionsSeedUnavailable, PositionsBuilding, EdgeIdentityBuilding } from '../util/errors.js';
+import { PositionClockUnusable, PositionsSeedUnavailable, PositionsBuilding, EdgeIdentityBuilding, RecordWriteRaceLost } from '../util/errors.js';
 
 /**
  * Put a store failure's answer on the wire: status, `Retry-After` when the answer is retryable, and the body —
@@ -119,7 +119,9 @@ export function sendCaughtFailure(res: express.Response, where: string, err: unk
   // A page of fork edges for a space still rebuilding its edge identity index: the 503 a sender reads as the EDGES FAMILY held (`edge_identity_building`).
   if (err instanceof EdgeIdentityBuilding) { sendEdgeIdentityBuilding(res, err); return; }
   const stamp = writeRefusalAnswer(err, 'update');
-  if (stamp && (err instanceof RecordVersionAtCeiling || err instanceof PositionClockUnusable || err instanceof PositionsSeedUnavailable)) {
+  if (stamp && (err instanceof RecordVersionAtCeiling || err instanceof PositionClockUnusable || err instanceof PositionsSeedUnavailable
+    // Or the record was changed by another write on every try (409 `write_race_lost`, Q-1207).
+    || err instanceof RecordWriteRaceLost)) {
     res.status(stamp.status).json(stamp.body);
     return;
   }

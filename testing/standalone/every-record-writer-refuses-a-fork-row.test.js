@@ -17,12 +17,12 @@
  * The WRITERS are derived (`_record-writes.mjs`, the derivation `every-edge-writer-says-what-it-does-with-the-functional-guard`
  * uses): every function that writes the facts, entities, edges or chrono collection of a space, or a collection whose name is
  * computed, which may be one of them. Each must REACH `refuseForkEdit` through the call graph (an update reaches it through
- * `writeAtReadVersion`), or be in the exemption table below with its reason. The table is design section 8's writer table, and a
+ * `readMark`), or be in the exemption table below with its reason. The table is design section 8's writer table, and a
  * stale entry fails: an exemption outlives nothing it describes.
  *
  * Three claims the table makes are held beside it, because an exemption that says "refused elsewhere" is a claim:
  *
- *  - `writeAtReadVersion` reads the stored copy with a projection that names `forkOf`, or `refuseForkEdit` is handed a row that
+ *  - `readMark`, the first read of every edit, reads the stored copy with a projection that names `forkOf`, or `refuseForkEdit` is handed a row that
  *    never says it is a fork and passes everything;
  *  - `ReadSet.stored()` refuses a fork row for a forking kind, the one door every `save_*` and `save_bulk` planner reads a stored
  *    copy through (`writeStage` is exempt on that ground and carries no assertion of its own);
@@ -33,7 +33,7 @@
  *
  * On b857da8f `refuseForkEdit` does not exist, so every non-exempt writer fails and the three claims fail. After the change,
  * seen red by hand (put back by hand): the call removed from `updateEdgeById`'s read, and `forkOf` taken out of
- * `writeAtReadVersion`'s `{ seq: 1 }` projection.
+ * the projection of the shared read (`writeAtReadVersion`'s then, `readMark`'s since Q-1207).
  *
  * Run: node --test testing/standalone/every-record-writer-refuses-a-fork-row.test.js
  * (requires a prior `npm run build` in server/)
@@ -58,6 +58,9 @@ const REFUSAL = 'server/src/brain/forks.ts:refuseForkEdit';
 
 /** `file:function` -> reason, for a group of writers that share one. `file:*` excuses every function of a file (the fork module itself). */
 const reasoned = (reason, keys) => Object.fromEntries(keys.map(k => [`server/src/${k}`, reason]));
+
+/** The update functions: each is `return editFromMark(…, edit)` after its checks. "the claims the exemptions make" holds that. */
+const EDITS_FROM_A_MARK = ['brain/chrono.ts:updateChrono', 'brain/edges.ts:updateEdgeById', 'brain/entities.ts:updateEntityById', 'brain/fact.ts:updateFact'];
 
 /** Design section 8's writer table. A writer here is not an ordinary edit of a record's body. */
 const EXEMPT = {
@@ -103,6 +106,7 @@ const EXEMPT = {
   ...reasoned('the keep-writer writes the PARENT (never a fork row) through `writeAtReadVersion`, which refuses a fork row; the call is a callback the graph does not follow', [
     'brain/fork-keep.ts:writeKeptBody',
   ]),
+  ...reasoned('its whole body runs from the mark that `editFromMark` read, and no mark is made of a fork row; the call is a callback the graph does not follow', EDITS_FROM_A_MARK),
   // The fork module is the writer of fork rows: the keep-writer writes the PARENT, and the re-mint inserts a new row and removes the old one.
   'server/src/brain/forks.ts:*': 'the fork module itself: `writeKeptBody` and the re-mint, which change a fork only by resolve or re-mint',
 };
@@ -160,10 +164,18 @@ describe('every writer of a forking collection refuses a fork row or is a named 
 });
 
 describe('the claims the exemptions make are true', () => {
-  it('writeAtReadVersion reads the stored copy with a projection that names forkOf, and refuses', () => {
-    const body = bodyOfKey('server/src/brain/write-at-read-version.ts:writeAtReadVersion');
-    assert.ok(/\bforkOf\b/.test(body), 'writeAtReadVersion\'s read of the stored copy does not name forkOf: refuseForkEdit is handed a row that never says it is a fork, and passes everything');
-    assert.ok(/\brefuseForkEdit\b/.test(body), 'writeAtReadVersion does not refuse a fork row: every update and relabel reaches it');
+  it('an edit\'s first read of the stored copy names forkOf in its projection, and its mark refuses a fork row', () => {
+    const read = bodyOfKey('server/src/brain/write-at-read-version.ts:readMark');
+    assert.ok(/\bforkOf\b/.test(read), 'readMark\'s read of the stored copy does not name forkOf: refuseForkEdit is handed a row that never says it is a fork, and passes everything');
+    assert.ok(/\bmarkOf\(/.test(read), 'readMark makes its mark without markOf, which refuses a fork row');
+    assert.ok(/\brefuseForkEdit\(/.test(bodyOfKey('server/src/brain/write-at-read-version.ts:markOf')), 'a mark is made of a fork row: every update and relabel starts from one');
+    assert.ok(/\breadMark\(/.test(bodyOfKey('server/src/brain/write-at-read-version.ts:editFromMark')), 'an edit does not start from readMark');
+    for (const key of EDITS_FROM_A_MARK) {
+      const body = bodyOfKey(`server/src/${key}`);
+      const from = body.search(/\breturn editFromMark\b/);
+      assert.ok(from > 0, `${key} is excused as an edit made from a mark, and does not call editFromMark`);
+      assert.doesNotMatch(body.slice(0, from), /\b(?:col|collection|spaceCollection)\s*(?:<[^>]*>)?\(/, `${key} reaches its collection before it has the mark`);
+    }
   });
 
   it('ReadSet.stored() refuses a fork row of a forking kind', () => {
