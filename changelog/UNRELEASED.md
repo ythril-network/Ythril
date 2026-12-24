@@ -288,6 +288,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Record drawer:** a record opened again while its own save is still under way shows what was saved once that save is answered, and keeps what was typed since; it kept showing the old text.
 - **Record drawer:** a second save no longer removes a property that a tool, another tab or a synced instance stored while the record was open. This lost the property with no message since 6.0.0; the upgrade does not bring it back.
 - **Record drawer:** a field you empty is removed: an edge's type and weight, a chrono entry's end and confidence. The save said that it worked, and the old value stayed.
+- **Record drawer:** taking all tags off an entity or an edge removes them, and taking a single one off holds the save back with a message naming it. The save said that it worked, and the tags stayed.
 - **Record drawer:** a number or date that is only half typed holds the save back, and so does an empty start of a chrono entry; a message names the field.
 - **Record drawer:** a property marked "not declared" keeps its value when it is renamed to a property the type declares. That property's start value, such as 0 or "false", was saved in its place; the upgrade does not restore the value.
 - **Record drawer:** a text typed in one record is no longer taken for typed in the next record that is opened, where it could be stored as a number.
@@ -296,6 +297,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Record drawer, Files:** a save changes only the links you added or took off. Links that somebody else or a job added or detached while the form was open stay as they are; the save put the form's older list in their place.
 - **Record drawer, Files:** a save that fails after the record or file was left says so in a message naming it; it failed silently.
 - **Graph:** in the JSON editor, a field, property or tag taken out of the text is removed by the save, or named when it cannot be. The save said that it worked, and the value stayed.
+- **Graph:** a save in the JSON editor stores only what you changed. It sent every property again, and so wrote older values over what somebody else had stored meanwhile.
 - **Graph:** the JSON editor does not save text that is not valid JSON, and keeps it on screen; it saved the last valid text instead. After a save the relation's panel shows what was stored.
 - **Graph:** a large cloud loads a third faster; its 3D layout takes a quarter less time, same positions.
 - **Edges:** an edge's `type` is stored trimmed of surrounding whitespace on every door; `save_edge`, inline edges and `save_bulk` kept the spaces.
@@ -326,7 +328,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Web:** a screen reader reads the token hint on the login page, and the password hint and mismatch message on the setup page, with their fields.
 - **Records:** `entityName`, `fromName` and `toName` on `POST /api/filter` and MCP `filter` narrow the caller's `filter`, not replace its `_id`, `$or`, `from` or `to`; the web fact list by ids and a name answers their intersection.
 - **Records:** an edge written inline with a record, or nested in a bulk item, takes `suppressEmbeddings` (a non-boolean is now a `400`); any other key on it is warned about or, in a `refuse` space, refused; a retired name is refused by name; REST and MCP alike.
-- **Records:** the answer to a chrono update, and its `chrono.updated` webhook, no longer hold a field that the update removed with `deleteFields`.
+- **Records:** the answer to an update, and its webhook, is the record as stored. An entity's and an edge's left out what the update set in fields such as `superseded`; a chrono entry's kept a field removed with `deleteFields`.
 - **Records:** an update that writes a text under one spelling of a language tag and removes another (`label@DE` to `label@de`) keeps the text; it removed both.
 - **Records:** an edge update that changes its label no longer deletes a write that landed after the edge was read: it answers `412`, as a moved version does elsewhere. Before, the newer write was lost with a `200`.
 - **Spaces:** a search-index readiness check stops within a second when its database connection closes, not asking the closed connection for up to a minute.
@@ -364,11 +366,11 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Files:** a folder that is slow to list no longer puts its rows under the name of the folder or space opened since; renaming or deleting such a row could reach another file of the same name.
 - **Files:** arrow keys, Escape and a second press on the File meta tab no longer drop what is typed into a file's details, and arrow keys no longer open another folder's file while a folder loads.
 - **Files:** another file, the preview, Extract and the close button ask first when a file's details hold unsaved text; the text was dropped with no question.
-- **Dialogs:** a double click no longer answers the dialog that its first click opened; the second click closed it unseen, or pressed the button under the pointer.
 - **Files:** the message of a failed rename, move, delete or Retry begins with the name of the file or folder, a folder is called a folder, and a failed Retry no longer shows in the details of another file.
 - **Files:** the folder tree says that it loads, a folder opened while the tree is read again no longer loads for ever, and a late answer no longer puts one space's folders into another's tree.
 - **Files:** Extract no longer shows the passages or images of the file that was open before when their answer comes late.
 - **Files:** details of a file renamed while it is open are saved under its new name, and the rename's Save button is no longer covered while a file is open.
+- **Dialogs:** a double click no longer answers the dialog that its first click opened; the second click closed it unseen, or pressed the button under the pointer.
 - **Database:** a transaction the write bound ends after it retried a write conflict always keeps it as the timeout's cause.
 - **Database:** a transaction the database ends at the write bound's deadline, or a moment before Ythril's clock reads it (a write or a single-document read), answers the bound's timeout, not the database's raw time-limit error.
 - **Database:** the bundled database no longer stops with "Too many open files" on a host whose Docker gives containers a limit of 1024; `docker-compose.yml` sets the limit to 64000 (`YTHRIL_MONGO_NOFILE_LIMIT`). A database run from your own Compose file needs `ulimits.nofile` too.

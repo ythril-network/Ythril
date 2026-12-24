@@ -316,7 +316,10 @@ The create dialog has no **confidence** field: the number from 0 to 1 that says 
 
 > **Emptying a field in the detail drawer removes its value**, on every kind of record: a relation's **type** and **weight**, for example, or
 > an entry's **ends at** and **confidence**. A number or date that is only half typed holds the save back, and so does an empty **starts at**:
-> the drawer names the field and goes to it. A property that something else stored while you had the record open stays.
+> the drawer names the field and goes to it. A property that something else added while you had the record open stays, unless the drawer
+> shows a field for it (your save then stores what that field holds), or you change the record's type and agree to remove what the new type does
+> not declare. From an entity or a relation you can take all tags off, but not a
+> single one: the drawer then names the tag and does not save.
 
 **Searching:** The top search bar is **Semantic** (ranks entries by meaning). Plain-text matching (title / description) is the **freetext box under the Title column**.
 
