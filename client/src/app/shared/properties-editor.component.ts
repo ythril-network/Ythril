@@ -19,6 +19,8 @@ interface PropRow {
   unreadable?: boolean;
   /** What the row sent when the person last went into such a control: an unreadable entry leaves it at that. */
   before?: string | number | boolean;
+  /** The text the row was filled with: it decides the control for as long as the row stands, so typing does not swap it. */
+  filled?: string;
 }
 
 type Props = Record<string, string | number | boolean>;
@@ -34,6 +36,12 @@ function saysNumber(text: string): boolean {
   const n = Number(text);
   return NUMBER_TEXT.test(text) && Number.isFinite(n) && (!/^[+-]?\d+$/.test(text) || Number.isSafeInteger(n));
 }
+
+/** Whether a number or a date control shows `text`: it stays empty for every other one, a day that no calendar has included. */
+const SHOWN_BY: Record<'number' | 'date', (text: string) => boolean> = {
+  number: text => /^-?(\d+(\.\d+)?|\.\d+)(e[+-]?\d+)?$/i.test(text) && Number.isFinite(Number(text)),
+  date: text => /^(?!0000)\d{4}-\d\d-\d\d$/.test(text) && !Number.isNaN(Date.parse(text)) && new Date(text).toISOString().startsWith(text),
+};
 
 /**
  * The text of a row whose type no schema says, in the type the value was stored with (`was`) when the text fits it, else as text: 5 changed to
@@ -97,19 +105,19 @@ let editorSeq = 0;
               <option value="true">true</option>
               <option value="false">false</option>
             </select>
-          } @else if (schema?.[row.key]?.type === 'number') {
+          } @else if (control(row) === 'number') {
             <input class="prop-val" type="number" [(ngModel)]="row.val" #field
               [attr.aria-label]="valueLabel(row) | transloco: { key: row.key }"
               [attr.aria-invalid]="row.unreadable || errorFor(row) ? 'true' : null"
               [attr.aria-describedby]="row.unreadable || errorFor(row) ? errorId(i) : null"
-              [name]="'propVal' + i" (focus)="entered(row)" (ngModelChange)="edited(row, field.validity.badInput)"
+              [name]="'propVal' + i" (focus)="entered(row, field.validity.badInput)" (ngModelChange)="edited(row, field.validity.badInput)"
               (blur)="left(row, field.validity.badInput)" />
-          } @else if (schema?.[row.key]?.type === 'date') {
+          } @else if (control(row) === 'date') {
             <input class="prop-val" type="date" [(ngModel)]="row.val" #field
               [attr.aria-label]="valueLabel(row) | transloco: { key: row.key }"
               [attr.aria-invalid]="row.unreadable || errorFor(row) ? 'true' : null"
               [attr.aria-describedby]="row.unreadable || errorFor(row) ? errorId(i) : null"
-              [name]="'propVal' + i" (focus)="entered(row)" (ngModelChange)="edited(row, field.validity.badInput)"
+              [name]="'propVal' + i" (focus)="entered(row, field.validity.badInput)" (ngModelChange)="edited(row, field.validity.badInput)"
               (blur)="left(row, field.validity.badInput)" />
           } @else {
             <input class="prop-val" type="text" [(ngModel)]="row.val"
@@ -177,7 +185,7 @@ export class PropertiesEditorComponent implements OnChanges {
     const typed = this.typedTexts();
     this.rows = Object.entries(this.value ?? {}).map(([key, val]) => {
       const before = typed.get(key);
-      return { key, storedKey: key, val: String(val), added: false, ...(before ? { was: before.was, edited: true } : { was: val }) };
+      return { key, storedKey: key, val: String(val), filled: String(val ?? ''), added: false, ...(before ? { was: before.was, edited: true } : { was: val }) };
     });
   }
 
@@ -230,6 +238,8 @@ export class PropertiesEditorComponent implements OnChanges {
 
   removeRow(i: number): void {
     this.rows.splice(i, 1);
+    // The rows below move into other controls, which do not hold such an entry.
+    for (const row of this.rows) if (row.unreadable) this.dropEntry(row);
     this.emit();
   }
 
@@ -240,10 +250,26 @@ export class PropertiesEditorComponent implements OnChanges {
     this.emit();
   }
 
-  /** The person goes into a number or date control. */
-  protected entered(row: PropRow): void {
+  /** The person goes into a number or date control; one that was filled anew no longer holds their unreadable entry, and shows the kept value. */
+  protected entered(row: PropRow, unreadable: boolean): void {
+    if (row.unreadable && !unreadable) this.dropEntry(row);
     const key = this.keyOf(row);
     row.before = Object.hasOwn(this.value ?? {}, key) ? this.value[key] : undefined;
+  }
+
+  /** The row shows what it sends, in place of an entry the browser could not read, and sends exactly that until the person types again. */
+  private dropEntry(row: PropRow): void {
+    row.val = String(row.before ?? '');
+    row.was = row.before;
+    row.edited = false;
+    row.unreadable = false;
+  }
+
+  /** The control a value is typed in: a number or date control shows nothing for a stored text it cannot hold, so such a text gets a text control. */
+  protected control(row: PropRow): 'number' | 'date' | 'text' {
+    const type = this.schema?.[row.key]?.type;
+    if (type !== 'number' && type !== 'date') return 'text';
+    return !row.filled || SHOWN_BY[type](row.filled) ? type : 'text';
   }
 
   /** They leave it: a browser reports no change while a control stays empty to it, so a rest that is cleared or begun shows only here. */
@@ -259,6 +285,8 @@ export class PropertiesEditorComponent implements OnChanges {
       const s = this.schema?.[k];
       // A number input holds a number, or null once cleared: read as text here, whatever control the row has now.
       const text = String(row.val ?? '');
+      // Two rows of one name: an empty one says nothing about the value the other holds.
+      if (text === '' && Object.hasOwn(result, k)) continue;
       if (row.was !== undefined && !row.edited) {
         // Nobody changed it: sent as it is stored, whatever its text or the declared type would make of it (Q-1200).
         result[k] = row.was;
