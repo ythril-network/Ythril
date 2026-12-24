@@ -55,7 +55,7 @@ const EDGE = 'cccccccc-0000-4000-8000-0000000000c1';
 const AUTHOR = { instanceId: 'merge-lost-commit-test', instanceLabel: 'test' };
 const ACTOR = { tokenId: 'tok', tokenLabel: 'merge test' };
 
-let mongo, merge, events, unsubscribe, gone, queue, linkIdFor;
+let mongo, merge, events, unsubscribe, gone, queue, linkIdFor, positions;
 const seen = [];
 const coll = (n) => mongo.col(`${SPACE}_${n}`);
 
@@ -71,6 +71,7 @@ describe('a merge whose commit reply is lost is answered merged', { skip }, () =
     gone = await import('../../server/dist/brain/gone-entity-references.js');
     queue = await import('../../server/dist/brain/embed-queue.js');
     ({ linkIdFor } = await import('../../server/dist/brain/link-id.js'));
+    positions = await import('../../server/dist/sync/record-position-stream.js');
     events = await import('../../server/dist/brain/brain-events.js');
     unsubscribe = events.subscribeBrainChanges(SPACE, ev => { seen.push(ev); });
   });
@@ -182,6 +183,22 @@ describe('a merge whose commit reply is lost is answered merged', { skip }, () =
       const { error } = await settleWith({ lands: false, meanwhile: async () => { await coll('edges').deleteOne({ _id: EDGE }); } });
       assert.equal(await namingAbsorbed(), 1, 'fixture: the link moved');
       assert.ok(error, 'a settle that stored nothing was answered as done');
+    });
+
+    it('the commit did not land, and the edge arrived from its author meanwhile at the version the settle had given it: still a failure', async () => {
+      // An edge a peer wrote is changed in place, so the settle and the peer's next edit can give one id the same version.
+      await coll('edges').updateOne({ _id: EDGE }, { $set: { author: { instanceId: 'a-peer', instanceLabel: 'Peer' }, seq: 900 } });
+      let given;
+      const { error } = await settleWith({
+        lands: false,
+        when: async (session) => { given = (await coll('edges').findOne({ _id: EDGE }, { session })).seq; return true; },
+        meanwhile: () => positions.withLandingStamp(SPACE, [positions.arrivalRow(given)],
+          ([patch]) => coll('edges').updateOne({ _id: EDGE }, { $set: { seq: given, description: 'edited by the peer', ...patch } }), 'test.arrival'),
+      });
+      assert.ok(given > 900, 'fixture: the settle gave the edge no version of its own');
+      assert.equal((await coll('edges').findOne({ _id: EDGE })).seq, given, 'fixture: the arrival is not stored at the version the settle gave');
+      assert.equal(await namingAbsorbed(), 1, 'fixture: the edge moved');
+      assert.ok(error, 'a settle that stored nothing was answered as done, because a peer\'s edit has the same version');
     });
   });
 });

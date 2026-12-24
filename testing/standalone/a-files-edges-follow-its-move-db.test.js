@@ -270,6 +270,22 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
     await isFinished('dir', 'new');
   });
 
+  it('the only edge went as a duplicate, the commit landed and its answer was lost: the move is done and the edge is announced', async () => {
+    await acts.seed('dir/b.txt');
+    const twin = await edges.put({ from: 'e2', to: 'dir/b.txt', toKind: 'file' });
+    await edges.put({ from: 'e2', to: 'new/b.txt', toKind: 'file' });
+    await embedJobFor(twin, { status: 'failed' });
+    const hooks = await acts.webhooks();
+    const lost = await atTheEdgesCommit(true);
+    try {
+      moved(await acts.move('REST', 'dir', 'new'));
+      assert.deepEqual(hooks.bus().filter(e => e.event === 'edge.deleted').map(e => e.entry?._id), [twin._id], 'the edge that went is not announced');
+    } finally { lost.restore(); await hooks.close(); }
+    assert.ok(lost.fired(), 'fixture: no commit of edges was made, so no reply was lost');
+    assert.deepEqual(await embedJobs(), [], 'the job of an edge that went outlives it');
+    await isFinished('dir', 'new');
+  });
+
   it('the edges\' commit failed and did not land: the move is answered as owed, and the retry finishes it', async () => {
     for (const p of ['dir/a.txt', 'dir/b.txt']) await acts.seed(p);
     // Alone: it is re-keyed once per end, so the second re-key names an id that nobody ever stored, and that says nothing about the commit.
