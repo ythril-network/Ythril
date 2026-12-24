@@ -9,6 +9,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { leastGithubMs } from './machine-speed';
+import { threadCpuMs } from './thread-cpu-time';
 
 /** A reading may be off by a third of the truth, either way. */
 const LEAST_SHARE = 2 / 3, MOST_SHARE = 4 / 3;
@@ -31,7 +32,7 @@ function relax(): void {
   kept += at[0]!;
 }
 
-const NODES = 40_000, REACH = 3, WALKS = 5, SPREAD = 7_919;
+const NODES = 10_000, REACH = 3, WALKS = 8, SPREAD = 7_919;
 /** Small objects, texts and lists alone, as a router's or a parse's: a graph made and walked from its first node, breadth first. */
 function walk(): void {
   for (let w = 0; w < WALKS; w++) {
@@ -42,8 +43,10 @@ function walk(): void {
     kept += seen.size;
   }
 }
-/** What each costs on GitHub's machines, ms: provisional until this file has run there. */
-const RELAX_GITHUB_MS = 100, WALK_GITHUB_MS = 200;
+/** Work that takes `ms` of the thread's CPU time on every machine. */
+const spin = (ms: number) => (): void => { for (const end = threadCpuMs() + ms; threadCpuMs() < end;) kept++; };
+/** What each costs on GitHub's machines, ms: read through `leastGithubMs` on another machine, until this file's lines from GitHub's own say better. */
+const RELAX_GITHUB_MS = 145, WALK_GITHUB_MS = 105;
 const WORKS = [['arithmetic', RELAX_GITHUB_MS, relax], ['objects and texts', WALK_GITHUB_MS, walk]] as const;
 
 describe('leastGithubMs, the least time of several passes in GitHub\'s milliseconds', () => {
@@ -63,9 +66,10 @@ describe('leastGithubMs, the least time of several passes in GitHub\'s milliseco
   }, 60_000);
 
   it('takes a machine that is twice as slow for what it is: the same work reads half when the fixed work beside it takes twice as long', () => {
+    // spun off by the clock itself, so a busy moment between the two calls is in neither: this case holds the scaling, the works above hold the machine
     let calls = 0;
-    const plain = leastGithubMs(relax, undefined, undefined, undefined, () => { calls++; walk(); }).ms;
-    const slowMachine = leastGithubMs(relax, undefined, undefined, undefined, () => { walk(); walk(); }).ms;
+    const plain = leastGithubMs(spin(200), undefined, undefined, undefined, () => { calls++; spin(150)(); }).ms;
+    const slowMachine = leastGithubMs(spin(200), undefined, undefined, undefined, spin(300)).ms;
     expect(calls, 'the fixed work is timed before each of the five readings').toBe(5);
     expect(slowMachine / plain).toBeGreaterThan(LEAST_SHARE / 2);
     expect(slowMachine / plain).toBeLessThan(MOST_SHARE / 2);
@@ -79,7 +83,6 @@ describe('leastGithubMs, the least time of several passes in GitHub\'s milliseco
   });
 
   it('refuses a fixed work so short that a step of the clock (10 ms) is more than an eighth of it, which would make the scale a guess', () => {
-    const spin = (ms: number) => (): void => { for (const end = performance.now() + ms; performance.now() < end;) kept++; };
     expect(() => leastGithubMs(() => 0, 1, undefined, 1, spin(60))).toThrow(/fixed work/);
     expect(() => leastGithubMs(() => 0, 1, undefined, 1, () => undefined)).toThrow(/fixed work/);
   });
