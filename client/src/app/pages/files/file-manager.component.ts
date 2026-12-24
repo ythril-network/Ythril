@@ -728,8 +728,8 @@ export class FileManagerComponent implements OnInit, OnDestroy {
   // tab, and is synced after every listing load and stopped on destroy. This page supplies its tick.
   private readonly progress = new FileProgressPoll(() => this.listing.entries(), () => {
     this.reloadDir();
-    this.openFile.refresh();
-  });
+    this.openFile.follow();
+  }, () => this.openFile.readAgain());
 
   @HostListener('dragover', ['$event'])
   onDragOver(event: DragEvent): void {

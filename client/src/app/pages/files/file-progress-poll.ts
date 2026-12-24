@@ -33,12 +33,23 @@ export class FileProgressPoll {
    * @param entries what is on screen now, read at every sync and every answer
    * @param refresh one tick's work: reload the listing, and the open file's own record, which goes stale the same way (the description a document gets
    *   is written when its job finishes, so a detail pane opened during processing showed none until the file was closed and reopened)
+   * @param ended called when a listing shows that what was in flight no longer is, whoever asked for that listing; not when the page calls `stop`.
+   *   What a job wrote last stands by then, and a read that a tick asked for earlier may not hold it (Q-1176)
    */
-  constructor(private readonly entries: () => readonly FileEntry[], private readonly refresh: () => void) {}
+  constructor(
+    private readonly entries: () => readonly FileEntry[],
+    private readonly refresh: () => void,
+    private readonly ended: () => void = () => undefined,
+  ) {}
 
   /** Start or stop the poll to match what is on screen. Called after every listing load. */
   sync(): void {
-    if (!entriesInFlight(this.entries())) { this.stop(); return; }
+    if (!entriesInFlight(this.entries())) {
+      const ran = this.poll !== null;
+      this.stop();
+      if (ran) this.ended();
+      return;
+    }
     if (this.poll?.active) return;                                // already running — never stack timers
     /*
      * The request is not an Observable of its own: the listing store owns the request and publishes the answer through `listed`, which is what

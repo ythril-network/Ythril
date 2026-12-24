@@ -168,6 +168,12 @@ export class FileMetaStore {
     this.refreshing = this.filesApi.getFileMeta(spaceId, path).subscribe({ next: (fm) => this.known(fm), error: () => undefined });
   }
 
+  /** A read of the open file's record has not been answered yet, the first one or a refresh. */
+  readUnderWay(): boolean { return this.reading() || this.refreshing?.closed === false; }
+
+  /** Give up a refresh under way: its answer is not wanted any more. What was read stays. */
+  dropRefresh(): void { this.refreshing?.unsubscribe(); }
+
   /** A read or a save was answered: what the server holds is known, and the form shows it. */
   private known(fm: FileMeta | null): void {
     this.unread = null;

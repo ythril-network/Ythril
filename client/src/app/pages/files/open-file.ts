@@ -26,7 +26,7 @@ export class OpenFile {
   /** `editing`: the edit face is showing. `onScreen`: the space on screen, and the path of a name in the folder on screen. */
   constructor(
     private readonly preview: Pick<FilePreviewStore, 'file'>,
-    private readonly meta: Pick<FileMetaStore, 'load' | 'refresh' | 'reading'>,
+    private readonly meta: Pick<FileMetaStore, 'load' | 'refresh' | 'dropRefresh' | 'reading' | 'readUnderWay'>,
     private readonly editing: () => boolean,
     private readonly onScreen: (name: string) => FilePlace,
   ) {}
@@ -62,8 +62,20 @@ export class OpenFile {
     if (open && !this.moveUnderWay && !this.editing()) this.meta.refresh(...this.placeOf(open));
   }
 
-  /** Its record changed or moved: a read under way may still answer with what stood there before, so it is asked again too. */
+  /**
+   * As `refresh`, for a tick of the page while a job may be writing its details. A read under way is left to answer: ended by every
+   * tick, one slower than the ticks would never be answered (Q-1176). `readAgain` follows when the job is over.
+   */
+  follow(): void {
+    if (!this.meta.readUnderWay()) this.refresh();
+  }
+
+  /**
+   * Its record changed or moved, or the job that wrote it is over: a read under way may still answer with what stood there before, so
+   * it is asked again too. While the server is finishing its move there is nothing to ask yet; `moveDone` does.
+   */
   readAgain(): void {
+    if (this.moveUnderWay) return;
     if (this.meta.reading()) this.load(); else this.refresh();
   }
 
@@ -77,9 +89,11 @@ export class OpenFile {
     return true;
   }
 
-  /** As `followMove`, for a move whose records the server has not brought along yet. */
+  /** As `followMove`, for a move whose records the server has not brought along yet. A refresh of the old path may answer "none" by now. */
   followUnfinishedMove(move: FileMove): void {
-    if (this.followMove(move)) this.moveUnderWay = true;
+    if (!this.followMove(move)) return;
+    this.moveUnderWay = true;
+    this.meta.dropRefresh();
   }
 
   /** The server's wait for the unfinished move is over. */
