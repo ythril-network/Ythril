@@ -119,7 +119,7 @@ export function parentOfSidecar(key: string): { parent: string; role: Sidecar['r
  * id, a delete of `a` took the other file's links and one of `a`'s surviving files kept them; read by each caller in its own words, only one
  * of three had the guard. **The guard is the data it is handed:** `topLevelFiles` are ids known to be top-level file rows (no
  * `parentFileId`), and a row that is one is a file of its own, never a derived row of anything. Required HERE, at the one rule (it cannot be
- * asked without it): a caller that does not hold the rows reads them with `topLevelFilesAmong` (`files/derived-rows.ts`);
+ * asked without it): a caller that does not hold the rows reads them with `topLevelFilesAmong` (`files/ids-of-path.ts`);
  * {@link NO_TOP_LEVEL_FILES} says out loud, at the call, that the ids asked about are known derived (a row with a parent) or that the
  * caller is purely textual.
  *

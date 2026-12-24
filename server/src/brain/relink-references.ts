@@ -159,6 +159,9 @@ export interface EdgeRelink {
   taken: number;
 }
 
+/** What one relink, or several taken together, did to the edges. */
+export type RelinkedEdges = Readonly<Pick<EdgeRelink, 'rekeyed' | 'deletedDuplicateEdgeIds' | 'relinkedIds'>>;
+
 /**
  * Every edge of `absorbedId` now ends at `survivorId`: a duplicate (the survivor already holds that identity) is deleted with its tombstone, the rest
  * are re-keyed onto the id their new identity derives, or written in place where the re-key declines (an edge a peer authored, unless `moveForeign`:
@@ -233,23 +236,27 @@ export async function relinkEdgesOfRecord(
   }
 
   /*
-   * The FORK edges of the absorbed record follow what their subject became (Q-624, design rev 4 §7): the re-keyed id, the surviving holder when the
+   * The FORK edges follow what their subject became (Q-624, design rev 4 §7): the re-keyed id, the surviving holder when the
    * subject was deleted as a duplicate, or the subject's own id when it was written in place. They were partitioned out of the read above (a fork is
    * not a relationship of the record), and they are never edited in place: `remintForks` inserts each under an id that derives from its new subject,
    * version and body, and removes the old id behind a tombstone, in this transaction. Past the fork cap it throws, and the transaction writes nothing.
+   *
+   * Two kinds are asked for: every fork of a subject dealt with above, WHEREVER it ends (a peer's version can name another record than the subject does, and
+   * left out it would name a subject that is gone), and the forks that end here while their subject does not. Each changes by its own ends.
    */
-  const forksHere = async (forkOf: Record<string, unknown>, atMost?: number) => await edgeColl.find(asFilter<EdgeDoc>({ spaceId, ...edgeEndsAt(absorbedId, kind), forkOf }),
-    { session, projection: { _id: 1, forkOf: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1 }, ...(atMost === undefined ? {} : { limit: atMost }) })
-    .toArray() as unknown as Array<Pick<EdgeDoc, '_id' | 'from' | 'to' | 'label' | 'fromKind' | 'toKind'> & { forkOf: string }>;
+  const forkSubjects = async (where: Record<string, unknown>, atMost?: number) => (await edgeColl.find(asFilter<EdgeDoc>({ spaceId, ...where }),
+    { session, projection: { _id: 0, forkOf: 1 }, ...(atMost === undefined ? {} : { limit: atMost }) })
+    .toArray() as unknown as Array<{ forkOf: string }>).map(f => f.forkOf);
   // A slice takes the forks of ITS subjects: one of a later slice's would be re-minted under a subject that has not moved, and stay behind it when it does.
   // The forks left when no subject is (their subject is gone, or ends elsewhere) fill what is left of the slice.
-  const forkEdges = limit === undefined ? await forksHere({ $exists: true }) : ids.length > 0 ? await forksHere({ $in: ids }) : [];
-  const alone = limit === undefined || ids.length >= limit ? [] : await forksHere({ $exists: true, $nin: ids }, limit - ids.length);
-  forkEdges.push(...alone);
-  if (forkEdges.length > 0) {
+  const theirs = ids.length > 0 ? await forkSubjects({ forkOf: { $in: ids } }) : [];
+  const alone = limit !== undefined && ids.length >= limit ? []
+    : await forkSubjects({ ...edgeEndsAt(absorbedId, kind), forkOf: limit === undefined ? { $exists: true } : { $exists: true, $nin: ids } }, limit === undefined ? undefined : limit - ids.length);
+  const subjects = new Set([...theirs, ...alone]);
+  if (subjects.size > 0) {
     const becameOf = new Map<string, string>();
     toRelink.forEach((r, i) => becameOf.set(r.edge._id, moved[i]?.edge._id ?? r.edge._id));
-    for (const d of duplicates) {
+    for (const d of duplicates.filter(x => subjects.has(x._id))) {
       // The holder is the stored edge of the SAME identity: the relinked ends, and the kinds the duplicate carries (a holder of another end kind is no holder).
       const ends = relinkedEnds(d, absorbedId, survivorId, kind);
       const holder = await edgeColl.findOne(asFilter<EdgeDoc>({
@@ -257,16 +264,11 @@ export async function relinkEdgesOfRecord(
       }), { session, projection: { _id: 1 } });
       if (holder) becameOf.set(d._id, holder._id);
     }
-    const repoints = new Map<string, ForkRepoint>();
-    for (const f of forkEdges) {
-      if (repoints.has(f.forkOf)) continue;
-      const ends = endsOfRecord(f, absorbedId, kind);
-      repoints.set(f.forkOf, {
-        oldSubject: f.forkOf, newSubject: becameOf.get(f.forkOf) ?? f.forkOf,
-        patch: { ...(ends.from ? { from: survivorId } : {}), ...(ends.to ? { to: survivorId } : {}) },
-      });
-    }
-    await remintForks(spaceId, 'edge', [...repoints.values()], { session, now });
+    const patch: ForkRepoint['patch'] = (fork) => {
+      const ends = endsOfRecord(fork as unknown as EdgeDoc, absorbedId, kind);
+      return { ...(ends.from ? { from: survivorId } : {}), ...(ends.to ? { to: survivorId } : {}) };
+    };
+    await remintForks(spaceId, 'edge', [...subjects].map(id => ({ oldSubject: id, newSubject: becameOf.get(id) ?? id, patch })), { session, now });
   }
   const rekeyed = moved.filter((m): m is EdgeRekey => m !== null);
   return {
@@ -314,23 +316,24 @@ export async function relinkLinksOfRecord(
 
 /**
  * The embed-queue work a relink leaves, run once the transaction has COMMITTED: retire the jobs of the ids that are gone (a re-keyed edge's old one, and a
- * duplicate's: a job that failed for good is claimed by nobody, so it would outlive its edge), enqueue the new ones. Relinking changes
- * an edge's embed text either way, because it is built from the endpoint NAMES. Batched, and on the background lane: a hub's thousands of re-embeds must
- * not queue ahead of the writes people are waiting on. A failure to retire is `onRetireFailure`'s to say and never thrown: the relink is stored, and
- * reporting it failed would invite a retry of a change whose absorbed record no longer exists.
+ * duplicate's: a job that failed for good is claimed by nobody, so it would outlive its edge), enqueue every edge that was relinked, under the id it has now
+ * (`relinkedIds`): one written in place too, since relinking changes an edge's embed text either way, because it is built from the endpoint NAMES.
+ * Batched, and on the background lane: a hub's thousands of re-embeds must not queue ahead of the writes people are waiting on. A failure to retire is
+ * `onRetireFailure`'s to say and never thrown: the relink is stored, and reporting it failed would invite a retry of a change whose absorbed record no
+ * longer exists.
  */
 export async function settleRekeyedEmbeds(
-  spaceId: string, { rekeyed, deletedDuplicateEdgeIds }: Readonly<Pick<EdgeRelink, 'rekeyed' | 'deletedDuplicateEdgeIds'>>, onRetireFailure: (err: unknown) => void,
+  spaceId: string, { rekeyed, deletedDuplicateEdgeIds, relinkedIds }: RelinkedEdges, onRetireFailure: (err: unknown) => void,
 ): Promise<void> {
   const gone = [...rekeyed.map(m => embedQueueWorkFor(m).retire), ...deletedDuplicateEdgeIds];
-  if (gone.length === 0) return;
-  try {
-    await retireEmbedJobs(spaceId, 'edge', gone);
-  } catch (err) {
-    onRetireFailure(err);
+  if (gone.length > 0) {
+    try {
+      await retireEmbedJobs(spaceId, 'edge', gone);
+    } catch (err) {
+      onRetireFailure(err);
+    }
   }
-  if (rekeyed.length > 0) await enqueueWriteEmbedJobs(spaceId, rekeyed.map(m => ({ recordType: 'edge' as const, recordId: embedQueueWorkFor(m).enqueue })),
-    { priority: EMBED_PRIORITY.background });
+  if (relinkedIds.length > 0) await enqueueWriteEmbedJobs(spaceId, relinkedIds.map(recordId => ({ recordType: 'edge' as const, recordId })), { priority: EMBED_PRIORITY.background });
 }
 
 /** The fields of a violation row that are the identity and the count rules. */

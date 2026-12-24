@@ -253,7 +253,7 @@ relinks. A write whose edge or link a merge moved is not refused: it is written,
 reported. See [Upsert an Edge](04b-graph-api.md#upsert-an-edge) and [Links](04g-links-api.md).
 
 **An edge follows a file that moves, and goes with a fact, chrono entry or file that is deleted.** `strictLinkage` changes neither for a
-file; for a fact or a chrono entry it refuses the delete while an edge names it, so only one that expires takes its edges there. A move gives an edge this instance wrote a new id, because an edge's id is made of its ends; a delete removes only the edges this
+file; for a fact or a chrono entry it refuses the delete while an edge names it, so only one that expires takes its edges there. A move gives an edge this instance wrote a new id, because an edge's id is made of its ends (it keeps the old one only where another record already holds the new one); a delete removes only the edges this
 instance wrote. See [Files](05-files-api.md#a-file-is-identified-by-its-path-and-that-is-the-one-record-type-where-it-is).
 
 **A connection the write cannot honour changes nothing — the other fields of the patch included.** An `edges` entry

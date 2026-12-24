@@ -99,7 +99,7 @@ describe('many edges go in small transactions (real MongoDB)', { skip }, () => {
 
   it('the removal of a file, a fact or a chrono entry takes them a few at a time, the latest first', async () => {
     const ids = await citedBy('hub.txt', 'file');
-    const { removeEdgesNaming } = await import('../../server/dist/brain/edges-of-removed-records.js');
+    const { removeEdgesNaming } = await import('../../server/dist/brain/record-removal.js');
     const sent = await deletesOf(() => removeEdgesNaming(S, 'file', ['hub.txt']));
     assert.deepEqual(await edges.all(), []);
     inSmallTransactions(sent, 'the removal');

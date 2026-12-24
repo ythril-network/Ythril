@@ -25,7 +25,7 @@
  *
  * A file whose bytes came back at the source keeps its edges, as it keeps its record: it is a new file at that path.
  */
-import { relinkEdgesOfRecord, settleRekeyedEmbeds, warnOfRelinkBreaks } from '../brain/relink-references.js';
+import { relinkEdgesOfRecord, settleRekeyedEmbeds, warnOfRelinkBreaks, type RelinkedEdges } from '../brain/relink-references.js';
 import { countFileEdgeEnds, fileEdgeEndsOf } from '../brain/file-edge-ends.js';
 import { inHeldTransaction } from '../brain/held-transaction.js';
 import type { EdgeRekey } from '../brain/edge-rekey.js';
@@ -49,9 +49,8 @@ type IdMove = ReturnType<typeof movedPairs>[number];
 interface Slice {
   /** The ids of the group that may still have edges. */
   rest: IdMove[];
-  rekeyed: EdgeRekey[];
-  collapsed: string[];
-  relinkedIds: string[];
+  /** What the relink of each id did, in the order they ran. */
+  relinks: RelinkedEdges[];
 }
 
 /**
@@ -88,15 +87,13 @@ async function carrySlice(spaceId: string, ids: readonly IdMove[]): Promise<Slic
   const now = new Date().toISOString();
   // Everything the closure collects is made inside it: the transaction may run it more than once.
   return await inHeldTransaction(spaceId, 'file.move.edges', (session) => admitSpaceWrite(spaceId, undefined, async () => {
-    const out: Slice = { rest: [], rekeyed: [], collapsed: [], relinkedIds: [] };
+    const out: Slice = { rest: [], relinks: [] };
     let room = moveTiming().edgesPerTxn;
     let done = 0;
     while (done < ids.length && room > 0) {
       const { from, to } = ids[done]!;
       const edges = await relinkEdgesOfRecord(spaceId, { absorbedId: from, survivorId: to, kind: 'file', limit: room }, { now, session });
-      out.rekeyed.push(...edges.rekeyed);
-      out.collapsed.push(...edges.deletedDuplicateEdgeIds);
-      out.relinkedIds.push(...edges.relinkedIds);
+      out.relinks.push(edges);
       if (edges.taken >= room) break;   // full: this id may have more
       room -= edges.taken;
       done++;
@@ -108,25 +105,34 @@ async function carrySlice(spaceId: string, ids: readonly IdMove[]): Promise<Slic
 
 /** After the commit: the embed jobs of the edges that took a new id or went, the rules an edge breaks at its new path, and the events. None of it can fail the move. */
 async function settleSlice(spaceId: string, { src, dst }: MovedPath, slice: Slice, actor: WebhookActor | undefined): Promise<void> {
-  const { rekeyed, collapsed } = netOf(slice);
-  await settleRekeyedEmbeds(spaceId, { rekeyed, deletedDuplicateEdgeIds: collapsed }, (err) => {
+  const net = netOf(slice.relinks);
+  const { rekeyed, deletedDuplicateEdgeIds: collapsed } = net;
+  await settleRekeyedEmbeds(spaceId, net, (err) => {
     log.warn(`The move ${peerText(spaceId)}, ${peerText(src)} → ${peerText(dst)}: the embed jobs of ${rekeyed.length + collapsed.length} edge(s) under their old ids were not retired: ${peerText(err)}`);
   });
-  await warnOfRelinkBreaks(spaceId, 'file move', dst, slice.relinkedIds);
+  await warnOfRelinkBreaks(spaceId, 'file move', dst, net.relinkedIds);
   if (actor) for (const _id of collapsed) emitWebhookEvent({ event: 'edge.deleted', spaceId, entry: { _id }, ...actor });
 }
 
 /**
- * What a slice did to the edges that were stored before it: an edge between two moved files is re-pointed once per end, and the id it had in between
- * was seen by nobody, so its first id and its last one are what is retired, queued and announced.
+ * What the relinks of a slice did together to the edges that were stored before it: an edge between two moved files is re-pointed once per end, and the id
+ * it had in between was seen by nobody, so its first id and its last one are what is retired, queued and announced.
+ *
+ * Relink by relink, and what one of them did all at once: within one, an edge can take the id another edge is leaving, so an id names one edge before
+ * it and another after it. Read as one row of steps, the two would be one edge moved twice.
  */
-function netOf({ rekeyed, collapsed }: Slice): { rekeyed: EdgeRekey[]; collapsed: string[] } {
-  const byNow = new Map<string, EdgeRekey>();
-  const before = (id: string): string => {
-    const earlier = byNow.get(id);
-    byNow.delete(id);
-    return earlier?.previousId ?? id;
-  };
-  for (const m of rekeyed) byNow.set(m.edge._id, { edge: m.edge, previousId: before(m.previousId) });
-  return { collapsed: collapsed.map(before), rekeyed: [...byNow.values()] };
+function netOf(relinks: readonly RelinkedEdges[]): RelinkedEdges {
+  /** By the id an edge has now: its re-key from the id it had before the slice. */
+  const moved = new Map<string, EdgeRekey>();
+  const relinked = new Set<string>();
+  const collapsed: string[] = [];
+  for (const { rekeyed, deletedDuplicateEdgeIds, relinkedIds } of relinks) {
+    const before = (id: string): string => moved.get(id)?.previousId ?? id;
+    const taken = rekeyed.map(m => ({ edge: m.edge, previousId: before(m.previousId) }));
+    collapsed.push(...deletedDuplicateEdgeIds.map(before));
+    for (const left of [...rekeyed.map(m => m.previousId), ...deletedDuplicateEdgeIds]) { moved.delete(left); relinked.delete(left); }
+    for (const m of taken) moved.set(m.edge._id, m);
+    for (const id of relinkedIds) relinked.add(id);
+  }
+  return { rekeyed: [...moved.values()], deletedDuplicateEdgeIds: collapsed, relinkedIds: [...relinked] };
 }

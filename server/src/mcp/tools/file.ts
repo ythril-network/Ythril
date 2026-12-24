@@ -422,7 +422,7 @@ export const move_fileTool: ToolHandler = {
     + 'metadata still existed, at a path with no file.\n\n'
     + 'THE EDGES THAT NAME A MOVED FILE FOLLOW IT, at whichever end they name it, and so do those that name a passage of it. An edge\'s id is made of its ends, '
     + 'so an edge this instance wrote has a NEW ID after the move: read it again rather than keep the old id. An edge another instance wrote keeps its id here and '
-    + 'names the new path.\n\n'
+    + 'names the new path, and so does one whose new id another record already holds.\n\n'
     + 'THE OLD PATHS ARE TOMBSTONED, and that is not bookkeeping. Sync has no rename detection: it sees a '
     + 'file gone from one path and present at another, so without a tombstone the peer\'s manifest pushes the '
     + 'ORIGINAL back and you end up with both. A move carries what belongs to the path: the metadata, the derived '

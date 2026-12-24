@@ -273,6 +273,22 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
     assert.deepEqual(jobs.filter(j => j.status === 'failed'), [], 'an edge is left with the failed job of the edge that had its id before');
   });
 
+  it('the unresolved versions of an edge that takes the id another one is leaving are its own, whatever the other\'s say', async () => {
+    await acts.seed('c.txt');
+    const idAt = (from) => edges.idOf({ from, to: 'a.txt', toKind: 'file' });
+    const taking = await edges.put({ from: 'e1', to: 'c.txt', toKind: 'file' });
+    const leaving = await edges.put({ _id: idAt('e1'), from: 'e2', to: 'c.txt', toKind: 'file' });
+    // Both versions say the same thing, so one counted as held by the other's subject would be dropped.
+    for (const s of [taking, leaving]) {
+      await seedFork(acts.door, S, 'edge', s._id, s.seq, { from: 'e2', to: 'else.txt', label: 'cites', fromKind: undefined, toKind: 'file', description: 'the same version' });
+    }
+
+    moved(await acts.move('REST', 'c.txt', 'a.txt'));
+
+    const versions = (await acts.door.coll(S, 'edges').find({}).toArray()).filter(e => e.forkOf);
+    assert.deepEqual(versions.map(e => e.forkOf).sort(), [idAt('e1'), idAt('e2')].sort());
+  });
+
   it('an edge that takes the id of a duplicate is embedded there, and the duplicate is the one announced', async () => {
     await acts.seed('c.txt');
     const idAt = (from) => edges.idOf({ from, to: 'a.txt', toKind: 'file' });

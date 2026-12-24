@@ -71,6 +71,7 @@ import { emitWebhookEvent } from '../webhooks/dispatcher.js';
 import type { WebhookActor } from '../webhooks/webhook-actor.js';
 import { limitRefusal, skipRefusal } from '../util/strict-limit.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
+import { sayMayBeLeft } from './may-be-left.js';
 import type { AuditChange } from '../audit/audit-changes.js';
 import { convertedOpNow, ownedUnitsNow } from '../spaces/schema-stamp.js';
 import { landedEraOf } from './unit-stamp-on-touch.js';
@@ -205,14 +206,14 @@ export async function settleRemovedForks(spaceId: string, kind: ForkKind, ids: r
     const { removeLinksFromMany } = await import('./links.js');
     await removeLinksFromMany(spaceId, ids, kind);
   } catch (err) {
-    log.warn(`forks: the links of ${ids.length} removed ${kind} forks in '${peerText(spaceId)}' were not removed: ${peerText(err)}`);
+    sayMayBeLeft(spaceId, `forks: the links of ${ids.length} removed ${kind} fork(s) were not removed`, ids, err);
   }
   try {
     // No bound by time: a fork's id is made of its version and body, so no other record is ever stored under it.
-    const { removeEdgesNaming } = await import('./edges-of-removed-records.js');
+    const { removeEdgesNaming } = await import('./record-removal.js');
     await removeEdgesNaming(spaceId, kind, ids, { actor });
   } catch (err) {
-    log.warn(`forks: the edges that name ${ids.length} removed ${kind} forks in '${peerText(spaceId)}' were not removed: ${peerText(err)}`);
+    sayMayBeLeft(spaceId, `forks: the edges that name ${ids.length} removed ${kind} fork(s) were not all removed`, ids, err);
   }
 }
 
@@ -220,23 +221,28 @@ export async function settleRemovedForks(spaceId: string, kind: ForkKind, ids: r
 // The re-mint (section 7)
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
 
-/** One subject that moved: its forks follow it. `patch` is what changes in each fork's body (an edge's endpoints); a relabel leaves the fork's own label. */
+/**
+ * One subject that moved: its forks follow it. `patch` answers what changes in the body of ONE fork (an edge's endpoints), asked of each: two versions of
+ * an edge can end at different records. A relabel states none, so a fork keeps its own label. A fork whose subject keeps its id and whose patch is empty
+ * stays as it is.
+ */
 export interface ForkRepoint {
   readonly oldSubject: string;
   readonly newSubject: string;
-  readonly patch?: Readonly<Record<string, unknown>>;
+  readonly patch?: (fork: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>;
 }
 
 /**
  * What a re-mint did: the old fork id and the new one, the old ids whose body the receiving subject already held (removed, nothing inserted), and what
  * followed the old ids: the edges and links that NAMED a removed fork now name its new id, or the row that already held its body ({@link remintForks}).
- * `rekeyed` and `deletedDuplicateEdgeIds` are the edge half's, for the steps a caller runs once its transaction has committed (embeds, webhooks).
+ * `rekeyed`, `deletedDuplicateEdgeIds` and `relinkedIds` are the edge half's, for the steps a caller runs once its transaction has committed (embeds, webhooks).
  */
 export interface ForkRemint {
   reminted: Array<{ from: string; to: string }>;
   alreadyHeld: string[];
   rekeyed: Array<import('./edge-rekey.js').EdgeRekey>;
   deletedDuplicateEdgeIds: string[];
+  relinkedIds: string[];
 }
 
 /**
@@ -257,37 +263,41 @@ export interface ForkRemint {
 export async function remintForks(
   spaceId: string, kind: ForkKind, repoints: readonly ForkRepoint[], { session, now }: { session: ClientSession; now: string },
 ): Promise<ForkRemint> {
-  const out: ForkRemint = { reminted: [], alreadyHeld: [], rekeyed: [], deletedDuplicateEdgeIds: [] };
-  const moving = repoints.filter(r => r.oldSubject !== r.newSubject || (r.patch && Object.keys(r.patch).length > 0));
+  const out: ForkRemint = { reminted: [], alreadyHeld: [], rekeyed: [], deletedDuplicateEdgeIds: [], relinkedIds: [] };
+  const moving = repoints.filter(r => r.oldSubject !== r.newSubject || r.patch);
   if (moving.length === 0) return out;
   const { family, tombstoneType } = rowOf(kind);
   const coll = col<Record<string, unknown> & { _id: string }>(spaceCollection(spaceId, family));
   const byOld = new Map(moving.map(r => [r.oldSubject, r]));
-  const forks = await coll.find(asFilter<{ _id: string }>({ forkOf: { $in: [...byOld.keys()] } }), { session }).toArray() as Array<Record<string, unknown> & { _id: string; forkOf: string; seq?: number }>;
+  const forks = (await coll.find(asFilter<{ _id: string }>({ forkOf: { $in: [...byOld.keys()] } }), { session }).toArray() as Array<Record<string, unknown> & { _id: string; forkOf: string; seq?: number }>)
+    .map(row => { const rp = byOld.get(row.forkOf)!; return { row, newSubject: rp.newSubject, patch: rp.patch?.(row) ?? {} }; })
+    .filter(f => f.row.forkOf !== f.newSubject || Object.keys(f.patch).length > 0);
   if (forks.length === 0) return out;
   if (kind === 'edge' && !(await edgeIdentityAdmitsForks(spaceId))) throw new EdgeIdentityBuilding(spaceId);
 
-  // What each receiving subject already holds: its own body and its forks' bodies, and how many forks.
-  const targets = [...new Set(forks.map(f => byOld.get(f.forkOf)!.newSubject))];
+  // What each receiving subject already holds: its own body and its forks' bodies, and how many forks. A fork that is leaving is not held: the id a
+  // subject takes can be the one another subject of this call leaves, whose forks still name it.
+  const leaving = new Set(forks.map(f => f.row._id));
+  const targets = [...new Set(forks.map(f => f.newSubject))];
   const heldBodies = new Map<string, Map<string, string>>();
   const heldCount = new Map<string, number>();
   for (const t of targets) {
-    const rows = await coll.find(asFilter<{ _id: string }>({ $or: [{ _id: t }, { forkOf: t }] }), { session, projection: NEVER_RETURNED_PROJECTION }).toArray() as Array<Record<string, unknown>>;
+    const rows = (await coll.find(asFilter<{ _id: string }>({ $or: [{ _id: t }, { forkOf: t }] }), { session, projection: NEVER_RETURNED_PROJECTION }).toArray() as Array<Record<string, unknown>>)
+      .filter(r => !leaving.has(String(r['_id'])));
     heldBodies.set(t, new Map(rows.map(r => [authoredContentHash(family, r).hash, String(r['_id'])] as const)));
-    heldCount.set(t, rows.filter(r => typeof r['forkOf'] === 'string' && !byOld.has(String(r['forkOf']))).length);
+    heldCount.set(t, rows.filter(r => typeof r['forkOf'] === 'string').length);
   }
-  const plan: Array<{ old: typeof forks[number]; target: string; body: Record<string, unknown> }> = [];
+  const plan: Array<{ old: typeof forks[number]['row']; target: string; body: Record<string, unknown> }> = [];
   /** Per removed id whose body was already held: the row that held it (a planned fork is named by its old id here, and followed to its new one below). */
   const holders = new Map<string, string>();
-  for (const f of forks) {
-    const rp = byOld.get(f.forkOf)!;
-    const body = { ...f, ...(rp.patch ?? {}) };
+  for (const { row, newSubject, patch } of forks) {
+    const body = { ...row, ...patch };
     const hash = authoredContentHash(family, body).hash;
-    const held = heldBodies.get(rp.newSubject)!;
-    if (held.has(hash)) { out.alreadyHeld.push(f._id); holders.set(f._id, held.get(hash)!); continue; }
-    held.set(hash, f._id);
-    heldCount.set(rp.newSubject, (heldCount.get(rp.newSubject) ?? 0) + 1);
-    plan.push({ old: f, target: rp.newSubject, body });
+    const held = heldBodies.get(newSubject)!;
+    if (held.has(hash)) { out.alreadyHeld.push(row._id); holders.set(row._id, held.get(hash)!); continue; }
+    held.set(hash, row._id);
+    heldCount.set(newSubject, (heldCount.get(newSubject) ?? 0) + 1);
+    plan.push({ old: row, target: newSubject, body });
   }
   for (const [t, n] of heldCount) if (n > MAX_FORKS_PER_RECORD && plan.some(p => p.target === t)) throw new ForkCapRefusal(n, MAX_FORKS_PER_RECORD);
 
@@ -310,7 +320,7 @@ export async function remintForks(
     if (clash !== undefined) throw new ForkRefusal(409, `the re-minted ${kind} fork '${peerText(clash)}' is already held here; nothing was written`);
   }
   // 4. The old rows go behind tombstones issued here (stamped below the inserts), then the new rows land.
-  const gone = forks.map(f => ({ _id: f._id, type: tombstoneType, deletedAt: now, originalSeq: f.seq }));
+  const gone = forks.map(({ row }) => ({ _id: row._id, type: tombstoneType, deletedAt: now, originalSeq: row.seq }));
   await removeWithTombstones(spaceId, family, gone, { session });
   if (minted.length > 0) {
     await withLandingStamp(spaceId, minted.map(m => localRow(m.newSeq)), async (patches) => {
@@ -332,6 +342,7 @@ export async function remintForks(
       const edges = await relink.relinkEdgesOfRecord(spaceId, { absorbedId: from, survivorId: to, kind }, { now, session });
       out.rekeyed.push(...edges.rekeyed);
       out.deletedDuplicateEdgeIds.push(...edges.deletedDuplicateEdgeIds);
+      out.relinkedIds.push(...edges.relinkedIds);
       await relink.relinkLinksOfRecord(spaceId, { absorbedId: from, survivorId: to, kind }, { now, session });
     }
   }
