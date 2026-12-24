@@ -16,7 +16,8 @@
  *
  * ## Seen red
  *
- * On v6.5.10 (2b2362b1d): 4 of the 6 cases. Green there: the control and the link whose entity is gone.
+ * On v6.5.10 (2b2362b1d): 4 of the first 6 cases. Green there: the control and the link whose entity is gone. The two cases with an upload over
+ * the new path of a stopped move were red on f45ab3fcd: giving the move up took every link off the file.
  *
  * Run: node --test testing/standalone/a-link-added-during-a-files-move-is-kept-db.test.js
  * (a server build, the test MongoDB, and a private IPv4 on the host)
@@ -108,14 +109,13 @@ describe('a link added during a file\'s move is kept', { skip }, () => {
     });
   }
 
-  it('a move that stopped while it removed the old links is finished: all links stand at the new path', async () => {
-    await seedLinked('a.txt', [HELD, OTHER]);
-    // The stop: the record is at the new path, one of the two old links is gone, and the process dies.
+  /** Move a.txt to b.txt, and the process dies once the record is at the new path and the old links go: `gone` are the ones already removed. */
+  async function stopWhileOldLinksGo(gone) {
     const { deleteMany, deleteOne } = proto;
     let stopped = false;
     proto.deleteMany = async function (...args) {
       if (this.collectionName !== `${S}_links` || !await live('b.txt')) return deleteMany.apply(this, args);
-      if (!stopped) await deleteOne.call(this, { from: 'a.txt', to: HELD });
+      if (!stopped) for (const to of gone) await deleteOne.call(this, { from: 'a.txt', to });
       stopped = true;
       throw new Error('the process died');
     };
@@ -124,6 +124,30 @@ describe('a link added during a file\'s move is kept', { skip }, () => {
     proto.deleteMany = deleteMany;
     assert.ok(stopped, 'fixture: the move never removed an old link, so it did not stop there');
     assert.equal(a.code, 503, `the stopped move was not answered 503: ${JSON.stringify(a.body)}`);
+  }
+
+  for (const [who, endIt] of [
+    ['the move is asked for again', () => acts.move('REST', 'a.txt', 'b.txt')],
+    ['the housekeeping clears its marker', () => markers.abandonMove(S, 'a.txt', 'b.txt')],
+  ]) {
+    it(`a file is uploaded over the new path of a stopped move, and then ${who}: the file keeps its links`, async () => {
+      await seedLinked('a.txt', [HELD, OTHER]);
+      await stopWhileOldLinksGo([]);
+      assert.deepEqual({ old: await targets('a.txt'), new: await targets('b.txt') }, { old: [HELD, OTHER], new: [HELD, OTHER] }, 'fixture: the links are not at both paths');
+      const up = await acts.post('upload', { query: { path: 'b.txt' }, body: { content: 'a new and longer version of the moved file' }, headers: { 'content-type': 'application/json' } });
+      assert.ok(up.code < 300, `fixture: the upload was refused: ${JSON.stringify(up.body)}`);
+      assert.equal(await markers.moveIsOwed(S, 'a.txt', 'b.txt'), false, 'fixture: the move is still owed, so nothing gives it up');
+      await endIt();
+      assert.equal(await markers.moveMarkerOf(S, 'a.txt', 'b.txt'), undefined, 'fixture: the stopped move was not given up');
+      assert.ok(await live('b.txt'), 'the file at the new path lost its record');
+      assert.deepEqual({ old: await targets('a.txt'), new: await targets('b.txt') }, { old: [], new: [HELD, OTHER] });
+      for (const to of [HELD, OTHER]) assert.equal(await mark('b.txt', to), null, 'a link that nobody removed has a deletion mark at the new path');
+    });
+  }
+
+  it('a move that stopped while it removed the old links is finished: all links stand at the new path', async () => {
+    await seedLinked('a.txt', [HELD, OTHER]);
+    await stopWhileOldLinksGo([HELD]);
     const runner = walk.createHousekeepingWalk({ storeAnswers: async () => true });
     await runner.eachSpace('TTL sweep: finishing interrupted file moves', [{ id: S }], () => finish.finishOwedMoves(S, new Date(Date.now() + 24 * 3_600_000)));
     assert.equal(await markers.moveMarkerOf(S, 'a.txt', 'b.txt'), undefined, 'fixture: the move was not finished');

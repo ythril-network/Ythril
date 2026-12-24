@@ -37,7 +37,7 @@ import { READ_CHUNK } from '../db/read-by-id.js';
 import { log, peerText } from '../util/log.js';
 import { inChunks } from '../util/chunks.js';
 import { keyedLock } from '../util/keyed-lock.js';
-import { removeConvergedLinks } from './move-links.js';
+import { settleAbandonedLinks } from './move-links.js';
 import { isTheMovedBytes, movedBytesOf, somethingOfTheFileIsAt } from './move-marker-reads.js';
 import { fileLinkSourcesOf } from '../brain/link-adjacency.js';
 import { moveKey, movedPairs, parentOfSidecar } from './moved-paths.js';
@@ -97,9 +97,10 @@ export const markerDocOf = (m: MoveMarker): MoveMarker => ({
 });
 
 /**
- * Forget a move that is not owed, and take back the links it converged onto its destination. Called by the retry (a source with no
- * bytes and a move not owed) and by the settle sweep, so neither can forget a marker and leave the links a batch put at `to` behind
- * (a file arriving at that path later would inherit them). An owed move is left alone: `forgetFinishedMove` refuses it.
+ * Forget a move that is not owed, and settle its links: a file whose record had moved keeps them, and what was put at `to` for a file that did not
+ * move is taken back ({@link settleAbandonedLinks}). Called by the retry (a source with no bytes and a move not owed) and by the settle sweep, so
+ * neither can forget a marker and leave such links behind (a file arriving at that path later would inherit them). An owed move is left alone:
+ * `forgetFinishedMove` refuses it.
  * A move whose bytes are not at `to`, or are still at `from`, is not touched — it was not abandoned, it did not happen.
  *
  * Here and not in the cascade because the settle (`tombstones.ts`) cannot import the cascade (the cascade imports it).
@@ -110,7 +111,7 @@ export async function abandonMove(spaceId: string, from: string, to: string): Pr
   if (await moveIsOwed(spaceId, from, to)) return;
   const kind = await kindAt(spaceId, marker.to);
   const froms = await fileLinkSourcesOf(spaceId, from, kind);
-  await removeConvergedLinks(spaceId, movedPairs(froms, from, to));
+  await settleAbandonedLinks(spaceId, movedPairs(froms, from, to));
   await forgetFinishedMove(spaceId, from, to);
 }
 

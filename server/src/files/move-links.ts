@@ -26,9 +26,11 @@
  *
  * ## An abandoned move
  *
- * A move can be given up half-way: the bytes at the new path were replaced by an unrelated file before its remaining batches ran.
- * What step 1 put at the new path then describes a file that is not there. {@link removeConvergedLinks} takes exactly those links
- * back off, when the marker that would have finished the move is finally cleared.
+ * A move can be given up half-way: the bytes at the new path were replaced before its remaining batches ran. {@link settleAbandonedLinks}
+ * then judges each file by where its record stands, when the marker that would have finished the move is finally cleared:
+ *
+ *  - only at the new path: the file HAS moved, and the upload over it is its next version. Step 3 is made up for ({@link carryLeftLinks});
+ *  - anywhere else: what step 1 put at the new path describes a file that is not there, and exactly those links are taken back off.
  */
 import { reconcileLinkRows } from '../brain/write-plan/commit.js';
 import { fileLinksWithAuthors, linkClassesFrom, linksStartingFrom, type LinkEnd } from '../brain/link-adjacency.js';
@@ -170,10 +172,23 @@ async function addAtNewIds(spaceId: string, part: readonly LinkMove[], rows: Awa
 }
 
 /**
+ * Settle the links of a move that is given up, file by file: see "An abandoned move" in the module docblock. Taking the links of a file whose
+ * record had already moved off its new path left it without any, because the old path's links are the same ones.
+ */
+export async function settleAbandonedLinks(spaceId: string, moves: readonly LinkMove[]): Promise<void> {
+  for (const part of inChunks([...moves], READ_CHUNK)) {
+    const standing = await filesStandingAt(spaceId, part.flatMap(m => [m.from, m.to]));
+    const hasMoved = (m: LinkMove): boolean => standing.has(m.to) && !standing.has(m.from);
+    await carryLeftLinks(spaceId, part.filter(hasMoved));
+    await removeConvergedLinks(spaceId, part.filter(m => !hasMoved(m)));
+  }
+}
+
+/**
  * Take back off the NEW ids the links that {@link convergeLinks} put there: of each file's links at its new id, those that are also
  * links of its old id. Links the new id holds beyond them are not this move's, and stay.
  */
-export async function removeConvergedLinks(spaceId: string, moves: readonly LinkMove[]): Promise<void> {
+async function removeConvergedLinks(spaceId: string, moves: readonly LinkMove[]): Promise<void> {
   for (const part of inChunks([...moves], READ_CHUNK)) {
     const carried = await targetsOf(spaceId, part.map(m => m.from));
     const now = await targetsOf(spaceId, part.map(m => m.to));
