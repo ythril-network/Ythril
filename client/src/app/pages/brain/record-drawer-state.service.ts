@@ -4,7 +4,7 @@ import { ChronoType, ChronoStatus, Fact, Entity, Edge, ChronoEntry, KnowledgeTyp
 import { BrainApi } from '../../core/brain-api.service';
 import { httpErrorReason, type RefusalSource, type WireRow } from '../../core/refusal-text';
 import { RetypeConfirmService } from '../../core/retype-confirm.service';
-import { splitWriteWarnings } from '../../core/write-warnings';
+import { goneLinkTargets, splitWriteWarnings, withSavedLinks } from '../../core/write-warnings';
 import { BrainStore } from './brain-store.service';
 import { EntityRefPicker } from './entity-ref-picker.service';
 import { toLocalDatetime } from './brain-format';
@@ -256,13 +256,15 @@ export class RecordDrawerState {
         // box has to reach the API as an explicit empty value or the type could be set and never unset.
         type: this.drawerEditMemory.type.trim(),
         tags: this.drawerEditMemory.tags,
-        linkEntities: this.drawerEditMemory.linkEntities.split(',').map(s => s.trim()).filter(Boolean),
+        // An empty list means "detach all", so a list the record came without is not sent (Q-1140).
+        ...(dr.record.linkEntities ? { linkEntities: this.drawerEditMemory.linkEntities.split(',').map(s => s.trim()).filter(Boolean) } : {}),
         description: this.drawerEditMemory.description.trim(),
         ...(Object.keys(props).length ? { properties: props } : {}),
       };
       this.persist(saveWithRetype(this.retype, b => this.brainApi.updateFact(spaceId, id, b), body, body.type !== (dr.record.type ?? ''),
-        this.propertyEdit(dr, this.drawerEditMemory.properties)), dr, updated => {
-        this.drawerRecord.set({ kind: 'fact', record: updated });
+        this.propertyEdit(dr, this.drawerEditMemory.properties)), dr, answer => {
+        const updated = withSavedLinks(answer, dr.record, body, this.drawerWarnings());
+        if (this.drawerRecord() === dr) this.drawerRecord.set({ kind: 'fact', record: updated });
         this.store.facts.update(list => list.map(m => m._id === id ? updated : m));
         this.lastSaved.set({ kind: 'fact', record: updated });
       });
@@ -277,7 +279,7 @@ export class RecordDrawerState {
       };
       this.persist(saveWithRetype(this.retype, b => this.brainApi.updateEntity(spaceId, id, b), body, body.type !== (dr.record.type ?? ''),
         this.propertyEdit(dr, this.drawerEditEntity.properties)), dr, updated => {
-        this.drawerRecord.set({ kind: 'entity', record: updated });
+        if (this.drawerRecord() === dr) this.drawerRecord.set({ kind: 'entity', record: updated });
         this.store.entities.update(list => list.map(e => e._id === id ? updated : e));
         this.lastSaved.set({ kind: 'entity', record: updated });
       });
@@ -293,7 +295,7 @@ export class RecordDrawerState {
       };
       this.persist(saveWithRetype(this.retype, b => this.brainApi.updateEdge(spaceId, id, b), body, body.label !== dr.record.label,
         this.propertyEdit(dr, this.drawerEditEdge.properties)), dr, updated => {
-        this.drawerRecord.set({ kind: 'edge', record: updated });
+        if (this.drawerRecord() === dr) this.drawerRecord.set({ kind: 'edge', record: updated });
         this.store.edges.update(list => list.map(e => e._id === id ? updated : e));
         this.lastSaved.set({ kind: 'edge', record: updated });
       });
@@ -308,14 +310,16 @@ export class RecordDrawerState {
         ...(this.drawerEditChrono.endsAt ? { endsAt: new Date(this.drawerEditChrono.endsAt).toISOString() } : {}),
         description: this.drawerEditChrono.description.trim(),
         tags: this.drawerEditChrono.tags,
-        linkEntities: this.drawerEditChrono.linkEntities.split(',').map(s => s.trim()).filter(Boolean),
-        ...(this.drawerEditChrono.linkFacts.length ? { linkFacts: this.drawerEditChrono.linkFacts } : {}),
+        // A list the record came without is not sent, as for a fact.
+        ...(dr.record.linkEntities ? { linkEntities: this.drawerEditChrono.linkEntities.split(',').map(s => s.trim()).filter(Boolean) } : {}),
+        ...(dr.record.linkFacts && this.drawerEditChrono.linkFacts.length ? { linkFacts: [...this.drawerEditChrono.linkFacts] } : {}),
         ...(this.drawerEditChrono.confidence != null ? { confidence: this.drawerEditChrono.confidence } : {}),
         ...(Object.keys(chronoProps).length ? { properties: chronoProps } : {}),
       };
       this.persist(saveWithRetype(this.retype, b => this.brainApi.updateChrono(spaceId, id, b), body, body.type !== dr.record.type,
-        this.propertyEdit(dr, this.drawerEditChrono.properties)), dr, updated => {
-        this.drawerRecord.set({ kind: 'chrono', record: updated });
+        this.propertyEdit(dr, this.drawerEditChrono.properties)), dr, answer => {
+        const updated = withSavedLinks(answer, dr.record, body, this.drawerWarnings());
+        if (this.drawerRecord() === dr) this.drawerRecord.set({ kind: 'chrono', record: updated });
         this.store.chrono.update(list => list.map(c => c._id === id ? updated : c));
         this.lastSaved.set({ kind: 'chrono', record: updated });
       });
@@ -338,9 +342,13 @@ export class RecordDrawerState {
         this.drawerSaving.set(false);
         this.drawerWarnings.set(warnings);
         this.drawerWarningsTruncated.set(truncated);
-        // Its keys are stored now: a later type change must not take them for seeds.
-        this.stored = new Set(Object.keys(record.properties ?? {}));
-        this.openedWith = this.sentWith;
+        // Only while it is still the open one: put over a record opened meanwhile, the next save would write that one's fields onto it.
+        if (this.drawerRecord() === was) {
+          // Its keys are stored now: a later type change must not take them for seeds.
+          this.stored = new Set(Object.keys(record.properties ?? {}));
+          this.openedWith = this.sentWith;
+          this.dropFromForm(goneLinkTargets(warnings));
+        }
         onSaved(record);
       },
       error: err => {
@@ -349,6 +357,16 @@ export class RecordDrawerState {
         this.drawerFailure.set(err);
       },
     });
+  }
+
+  /** Take links the server did not keep out of the open form, or its next save sends them again. */
+  private dropFromForm(gone: ReadonlySet<unknown>): void {
+    const kind = this.drawerRecord()?.kind;
+    if (gone.size === 0 || (kind !== 'fact' && kind !== 'chrono')) return;
+    const without = <D extends { linkEntities: string }>(draft: D): D =>
+      ({ ...draft, linkEntities: draft.linkEntities.split(',').map(s => s.trim()).filter(id => id && !gone.has(id)).join(', ') });
+    if (kind === 'fact') this.drawerEditMemory = without(this.drawerEditMemory); else this.drawerEditChrono = without(this.drawerEditChrono);
+    this.openedWith = JSON.stringify(without(JSON.parse(this.openedWith) as { linkEntities: string }));
   }
 
   /** Declining the removal puts the type control back to the record's own and re-seeds the properties for it: nothing was sent, nothing is lost. */

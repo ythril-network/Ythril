@@ -106,7 +106,7 @@ export type DetailMode = 'preview' | 'meta' | 'extract';
               [model]="meta.model"
               [spaceId]="spaceId()"
               [error]="meta.error()"
-              [saving]="meta.saving()"
+              [saving]="meta.saving() || meta.reading()"
               [canRetryEmbedding]="pf.embeddingStatus === 'failed' || pf.embeddingStatus === 'partial'"
               [retryPending]="meta.requeueingPath() === relPath()"
               (save)="save.emit()"

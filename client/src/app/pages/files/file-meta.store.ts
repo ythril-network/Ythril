@@ -1,7 +1,8 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { Subject } from 'rxjs';
+import { Subject, type Subscription } from 'rxjs';
 import { FilesApi } from '../../core/files-api.service';
 import { httpErrorReason } from '../../core/http-error';
+import { splitWriteWarnings, withSavedLinks } from '../../core/write-warnings';
 import type { FileMeta } from '../../core/api.types';
 // The model type lives with the EDITOR that binds to it, not here: a second declaration of one shape is
 // how the comma-joined `linkEntities` would end up an array on one side and a string on the other.
@@ -84,50 +85,125 @@ export class FileMetaStore {
   /** Re-seed from the record as loaded, discarding edits. Used by both cancel and opening the edit face. */
   reseed(): void {
     this.seed(this.selectedMeta());
-    this.error.set(null);
+    this.error.set(this.at?.unread ?? null);
   }
+
+  /** The file the form is about, by where its details are read, new with every `load`. `unread`: why the first read failed, or null. */
+  private at: { spaceId: string; path: string; unread: string | null } | null = null;
+  private loading?: Subscription;
+  /** The page asked for a refresh while a read was under way: that read may still answer with what stood there before. */
+  private askedMeanwhile = false;
+  /** The first read of the open file is under way: the form does not hold its details yet, so it cannot be saved. */
+  readonly reading = signal(false);
 
   /**
    * Load the record for one file.
    *
    * A missing record is NOT an error: it means no description or links yet, so the model is seeded empty and
    * the error stays clear. Reporting it would put a red message on every file nobody has annotated.
+   *
+   * A read that FAILED says nothing about the file, so its reason is shown and `save` sends nothing: an empty form saved over a record
+   * nobody saw detaches all its links (Q-1140).
    */
   load(spaceId: string, path: string): void {
-    this.selectedMeta.set(null);
+    this.loading?.unsubscribe();
+    this.askedMeanwhile = false;
     this.error.set(null);
-    this.filesApi.getFileMeta(spaceId, path).subscribe({
-      next: (fm) => { this.selectedMeta.set(fm); this.seed(fm); },
-      error: () => { this.seed(null); },
+    this.selectedMeta.set(null);
+    this.reading.set(true);
+    const at = this.at = { spaceId, path, unread: null as string | null };
+    this.loading = this.filesApi.getFileMeta(spaceId, path).subscribe({
+      next: (fm) => { this.reading.set(false); this.selectedMeta.set(fm); this.seed(fm); this.readEnded(); },
+      error: (e) => {
+        this.reading.set(false);
+        at.unread = httpErrorReason(e);
+        this.seed(null);
+        this.error.set(at.unread);
+        this.readEnded();
+      },
     });
   }
 
-  /** Persist the edited model. Re-seeds from the RESPONSE on success — see the class note. */
+  /**
+   * Read the open file again, for what a finished job wrote: the file the form is about, not the one of its name in the folder on screen.
+   * When that fails, the form keeps what it holds. A read still under way is waited for: ended by every tick of the page, one slower than
+   * the ticks would never answer. One more follows it, because the tick that found it under way may have been the last.
+   */
+  refresh(): void {
+    const at = this.at;
+    if (!at) return;
+    if (this.loading?.closed === false) { this.askedMeanwhile = true; return; }
+    if (at.unread !== null) { this.load(at.spaceId, at.path); return; }
+    this.loading = this.filesApi.getFileMeta(at.spaceId, at.path).subscribe({
+      next: (fm) => { this.error.set(null); this.selectedMeta.set(fm); this.seed(fm); this.readEnded(); },
+      error: () => this.readEnded(),
+    });
+  }
+
+  /** A read was answered or failed: the one asked for meanwhile goes out. */
+  private readEnded(): void {
+    this.loading = undefined;
+    if (!this.askedMeanwhile) return;
+    this.askedMeanwhile = false;
+    this.refresh();
+  }
+
+  /**
+   * Persist the edited model. Re-seeds from the RESPONSE on success — see the class note — with the links as the save left them, which
+   * the response does not name. It goes to the file the details were read from: the page works its path out from the folder on screen,
+   * and that can hold another file of the same name by now.
+   */
   save(spaceId: string, path: string): void {
+    const at = this.at;
+    if (this.reading()) return;
+    if (at && at.unread !== null) { this.error.set(at.unread); return; }
     this.saving.set(true);
     this.error.set(null);
-    this.filesApi.updateFileMeta(spaceId, path, {
-      description: this.model.description.trim(),
-      tags: this.model.tags,
+    const links = {
       // Blanks dropped: a trailing comma would otherwise post an empty id.
       linkEntities: this.model.linkEntities.split(',').map(s => s.trim()).filter(Boolean),
-      linkFacts: this.model.linkFacts,
-      linkChronos: this.model.linkChronos,
+      linkFacts: [...this.model.linkFacts],
+      linkChronos: [...this.model.linkChronos],
+    };
+    this.filesApi.updateFileMeta(at?.spaceId ?? spaceId, at?.path ?? path, {
+      description: this.model.description.trim(),
+      tags: this.model.tags,
+      ...links,
     }).subscribe({
-      next: (fm) => {
-        this.selectedMeta.set(fm);
-        this.seed(fm);
+      next: (answer) => {
+        // Another file was opened meanwhile: its form must not be filled with this one's details.
+        if (this.at === at) {
+          // A read asked for before this answer may hold what stood there before the save, or what a job wrote after it: asked anew.
+          const askAgain = this.loading?.closed === false;
+          this.loading?.unsubscribe();
+          this.loading = undefined;
+          this.askedMeanwhile = false;
+          const { record, warnings } = splitWriteWarnings(answer);
+          const fm = withSavedLinks(record, null, links, warnings);
+          this.selectedMeta.set(fm);
+          this.seed(fm);
+          if (askAgain) this.refresh();
+        } else this.loadIfReopened(at);
         this.saving.set(false);
         this.saved.next();
       },
       error: (e) => {
         // The model is left as typed. Losing an edit to a failed request is the one outcome that cannot be
         // undone by trying again.
+        if (this.at !== at) this.loadIfReopened(at);
         this.error.set(httpErrorReason(e));
         this.saving.set(false);
         this.failed.next('save');
       },
     });
+  }
+
+  /**
+   * A save of an earlier opening is over. When the same file is open again, what that opening read may be older than the save, and no
+   * Save may send it: it is read anew. A save that failed on the way back may have been stored too.
+   */
+  private loadIfReopened(saved: { spaceId: string; path: string } | null): void {
+    if (saved && this.at?.spaceId === saved.spaceId && this.at.path === saved.path) this.load(saved.spaceId, saved.path);
   }
 
   /** Re-queue embedding for one file. Same request from the row and from the pane, so one method. */
