@@ -3,15 +3,15 @@
  *
  * ## The finding — Documentation & DX audit lens
  *
- * The house rule is an `[Unreleased]` entry for every user-facing change, and it was being followed — **28 PRs in the
+ * The house rule is a changelog line for every user-facing change, and it was being followed — **28 PRs in the
  * batch that added this check, every one with an entry**. Nothing enforced it. A rule kept alive by memory alone is one
  * distracted afternoon from lapsing, and the lapse is **invisible**: nobody notices the entry that was never written.
  *
  * ## What the check does, and the two decisions inside it
  *
- * A diff touching `server/src/` or `client/src/` must add at least one line **inside the `[Unreleased]` section**.
+ * A diff touching `server/src/` or `client/src/` must add at least one line **to `changelog/UNRELEASED.md`**.
  *
- * **Inside the section, not merely "the file changed".** Touching `CHANGELOG.md` is easy to satisfy by accident — a
+ * **A line there, not merely "a changelog file changed".** Touching `CHANGELOG.md` is easy to satisfy by accident — a
  * typo fix in a released section would pass while the actual change went unrecorded.
  *
  * **Exempt by path, with no "skip changelog" marker.** Tests, `docs/`, `scripts/`, `todo/`, workflows and any
@@ -157,27 +157,24 @@ describe('the check cannot pass vacuously', () => {
     assert.match(branch, /process\.exit\(1\)/, 'in CI, a check that cannot run must fail rather than report success');
   });
 
-  it('it requires the line to be INSIDE [Unreleased]', () => {
+  it('it counts lines that are not released yet, never that a changelog file was touched', () => {
     // "CHANGELOG.md was touched" is satisfiable by a typo fix in a released section.
-    assert.match(CODE, /\[Unreleased\]/, 'the script must locate the Unreleased section');
     // The WIRING, not the names. Renaming the declaration while leaving the call site passed a name-only check —
     // the script would have crashed at runtime and this gate would have stayed green.
-    assert.match(CODE, /const range = unreleasedRange\(\)/, 'the range must be computed');
-    // Q-56: the added lines are judged by `linesUnderUnshippedSections` — [Unreleased], or a version section the same
-    // change adds (a patch). What it counts is tested as behaviour in `a-patch-entry-counts-under-the-section-it-adds`;
-    // this pins that the check hands it the added lines rather than counting that the file was touched.
-    assert.match(CODE, /linesUnderUnshippedSections\([^;]*?addedChangelogLines\(\)\)/,
-      'the added line numbers must be judged by section — that is what makes it "an unshipped section" rather '
-      + 'than "the file was touched"');
-    assert.match(CODE, /function unreleasedRange\(\)/, 'the helper must still be declared');
-    assert.match(CODE, /function addedChangelogLines\(\)/, 'the helper must still be declared');
+    // What is counted is run as behaviour in `an-unreleased-line-stands-in-a-file-of-its-own`; this pins that both counts are made
+    // over the ADDED lines: the unreleased file's, and (Q-56) those of a version section the same change adds to CHANGELOG.md.
+    assert.match(CODE, /const addedToUnreleased = new Set\(addedLines\(UNRELEASED_FILE\)\)/,
+      'the lines of the unreleased file must be counted when the change added them, not because they are there');
+    assert.match(CODE, /linesUnderUnshippedSections\([^;]*?addedToChangelog\)/,
+      'the added line numbers of CHANGELOG.md must be judged by section — a typo fix in a released one is no entry');
+    assert.match(CODE, /function addedLines\(file\)/, 'the helper must still be declared');
   });
 
-  it('a missing [Unreleased] section fails rather than passing', () => {
-    const at = CODE.indexOf('if (!range)');
+  it('a missing unreleased section fails rather than passing', () => {
+    const at = CODE.indexOf('if (!unreleasedBounds(');
     assert.ok(at > 0, 'the missing-section branch is gone');
     assert.match(blockAfter(CODE, at, 'the missing-section branch'), /process\.exit\(1\)/,
-      'no Unreleased section must fail — otherwise deleting the heading disables the check');
+      'no unreleased section must fail — otherwise deleting the heading disables the check');
   });
 });
 

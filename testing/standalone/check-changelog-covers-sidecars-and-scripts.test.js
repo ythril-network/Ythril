@@ -1,5 +1,5 @@
 /**
- * `scripts/check-changelog.mjs` asks for an `[Unreleased]` entry for a change to a sidecar or to a script a user runs
+ * `scripts/check-changelog.mjs` asks for a line in `changelog/UNRELEASED.md` for a change to a sidecar or to a script a user runs
  * (Q-611, Q-612).
  *
  * ## What it missed
@@ -12,9 +12,9 @@
  *
  * ## How it is tested
  *
- * The script itself is run, in a scratch git repository with a base commit, a CHANGELOG with an `[Unreleased]` section and
- * a working-tree change under the path in question: exit 1 and the file named when no line was added under
- * `[Unreleased]`, exit 0 when one was. Paths that must stay exempt (docs, tests) and paths that were always covered
+ * The script itself is run, in a scratch git repository with a base commit, the two changelog files and
+ * a working-tree change under the path in question: exit 1 and the file named when no line was added to
+ * `changelog/UNRELEASED.md`, exit 0 when one was. Paths that must stay exempt (docs, tests) and paths that were always covered
  * (`server/src`) are the controls, so a pass here is not "the check now fails everything".
  *
  * Run: node --test testing/standalone/check-changelog-covers-sidecars-and-scripts.test.js
@@ -27,10 +27,12 @@ import { dirname, join } from 'node:path';
 import { makeScratchRepo } from '../_shared/scratch-git-repo.mjs';
 import { testChildEnv } from '../_shared/test-child-env.mjs';
 import { REPO_ROOT } from './_sources.mjs';
+import { UNRELEASED_FILE, UNRELEASED_POINTER } from '../../scripts/_changelog-files.mjs';
 
-const CHANGELOG = '# Changelog\n\n## [Unreleased]\n\n## [1.0.0] — 2026-01-01\n\n- first\n';
+const CHANGELOG = `# Changelog\n\n## [Unreleased]\n\n${UNRELEASED_POINTER}\n\n## [1.0.0] — 2026-01-01\n\n- first\n`;
+const UNRELEASED = '# Changelog: the next release\n\n## [Unreleased]\n\n### Changed\n';
 /** Files the check needs next to it, copied from the repository under test. */
-const NEEDED = ['scripts/check-changelog.mjs', 'scripts/_changelog-sections.mjs', 'testing/_shared/running-under-ci.mjs'];
+const NEEDED = ['scripts/check-changelog.mjs', 'scripts/_changelog-sections.mjs', 'scripts/_changelog-files.mjs', 'testing/_shared/running-under-ci.mjs'];
 /** Tracked paths the base commit holds, so a change to one is a modification, not an addition. */
 const BASE_FILES = {
   'sidecars/doc-render/app.py': 'print("render")\n',
@@ -61,7 +63,7 @@ function check(edit) {
 const touch = (rel) => (dir) => writeFileSync(join(dir, rel), `${readFileSync(join(dir, rel), 'utf8')}// changed\n`);
 const withEntry = (edit) => (dir) => {
   edit(dir);
-  writeFileSync(join(dir, 'CHANGELOG.md'), CHANGELOG.replace('## [Unreleased]\n', '## [Unreleased]\n\n- a line that says what changed\n'));
+  writeFileSync(join(dir, UNRELEASED_FILE), `${UNRELEASED}\n- a line that says what changed\n`);
 };
 
 describe('the changelog check covers what runs in a container or on an operator\'s machine', () => {
@@ -72,6 +74,8 @@ describe('the changelog check covers what runs in a container or on an operator\
       copyFileSync(join(REPO_ROOT, rel), join(repo.dir, rel));
     }
     writeFileSync(join(repo.dir, 'CHANGELOG.md'), CHANGELOG);
+    mkdirSync(join(repo.dir, 'changelog'));
+    writeFileSync(join(repo.dir, UNRELEASED_FILE), UNRELEASED);
     for (const [rel, text] of Object.entries(BASE_FILES)) {
       mkdirSync(dirname(join(repo.dir, rel)), { recursive: true });
       writeFileSync(join(repo.dir, rel), text);
@@ -91,13 +95,13 @@ describe('the changelog check covers what runs in a container or on an operator\
     'scripts/enable-networks-workstation.ps1',
   ];
   for (const rel of MUST_NEED_AN_ENTRY) {
-    it(`a change to ${rel} with no [Unreleased] line fails and names the file`, () => {
+    it(`a change to ${rel} with no changelog line fails and names the file`, () => {
       const r = check(touch(rel));
       assert.equal(r.status, 1, `expected the check to refuse, got ${r.status}:\n${r.out}`);
       assert.ok(r.out.includes(rel), `the failure must name ${rel}:\n${r.out}`);
     });
 
-    it(`the same change with a line under [Unreleased] passes`, () => {
+    it(`the same change with a line in changelog/UNRELEASED.md passes`, () => {
       const r = check(withEntry(touch(rel)));
       assert.equal(r.status, 0, r.out);
     });

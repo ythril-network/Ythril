@@ -28,6 +28,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CHANGELOG_FILE, readWholeChangelog } from '../../scripts/_changelog-files.mjs';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..');
 /**
@@ -43,6 +44,8 @@ const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..', '..');
  * no longer contains the number, which is the exact bug (#489) this file exists for.
  */
 const read = (rel) => {
+  // The changelog stands in two files until a release; a row naming it asks what it says, in whichever of the two.
+  if (rel === CHANGELOG_FILE) return readWholeChangelog();
   // `.md` stripped and then tested for being a DIRECTORY, not merely existing: rows also pass source
   // paths through here (`server/src/config/types.ts`), and an existence check alone matches the file
   // itself and hands it to `readdirSync`.

@@ -24,7 +24,7 @@
  *    points to).
  *  - (b) A page that states THE SET says so with `<!-- file-act-codes -->` on the line before its list, and the list (the
  *    block up to the next blank line or heading: a table, one bullet, a paragraph) names every code. The pages are every
- *    page of `docs/integration-guide/` and the `[Unreleased]` section of the changelog (a released section is history and
+ *    page of `docs/integration-guide/` and the unreleased lines of the changelog (a released section is history and
  *    names what was true then). The COMPLEMENT is derived, not listed: an UNMARKED page that names at least
  *    `NAMES_ENOUGH_TO_BE_THE_SET` distinct codes fails, so a page that quietly became a list of the codes cannot stay
  *    unmarked and stop one short. At least `MARKED_PAGES_FLOOR` marked pages must exist, or the marker is a convention
@@ -48,6 +48,7 @@ import { join } from 'node:path';
 import { allDocsText, docFiles, DOCS_ROOT } from './_docs.mjs';
 import { stripComments } from './_strip-comments.mjs';
 import { readTrackedSources, SERVER_CODE_ROOTS } from './_sources.mjs';
+import { UNRELEASED_FILE, readWholeChangelog } from '../../scripts/_changelog-files.mjs';
 
 const ANSWERS = 'server/src/files/act-answers.ts';
 const PAGES = ['docs/integration-guide/03-auth-and-limits.md', 'docs/integration-guide/05-files-api.md'];
@@ -103,16 +104,11 @@ function listProblems(name, text, all = codes) {
   });
 }
 
-/** The pages the rule governs: every integration-guide page, and the changelog's `[Unreleased]` section. */
+/** The pages the rule governs: every integration-guide page, and the changelog's unreleased lines. */
 function governedPages() {
   const pages = docFiles().filter(f => f.startsWith('integration-guide/'))
     .map(f => ({ name: `docs/${f}`, text: readFileSync(join(DOCS_ROOT, f), 'utf8') }));
-  const changelog = readFileSync('CHANGELOG.md', 'utf8');
-  const start = changelog.search(/^## \[Unreleased\]/m);
-  assert.ok(start > -1, 'CHANGELOG.md has no `## [Unreleased]` section: re-anchor this gate');
-  const rest = changelog.slice(start + 1);
-  const next = rest.search(/^## \[/m);
-  pages.push({ name: 'CHANGELOG.md [Unreleased]', text: next === -1 ? rest : rest.slice(0, next) });
+  pages.push({ name: UNRELEASED_FILE, text: readFileSync(UNRELEASED_FILE, 'utf8') });
   return pages;
 }
 
@@ -138,7 +134,7 @@ describe('the codes a file act answers are in the integrator docs', () => {
   }
 
   it('no page of the docs or the changelog names a retired code', () => {
-    const text = `${allDocsText()}\n${readFileSync('CHANGELOG.md', 'utf8')}`;
+    const text = `${allDocsText()}\n${readWholeChangelog()}`;
     const named = RETIRED.filter(code => text.includes(code));
     assert.deepEqual(named, [], `still documented: ${named.join(', ')}`);
   });
@@ -182,7 +178,7 @@ describe('a page that states the set of codes marks its list, and the list holds
   it('finds the pages it governs, and the changelog section among them', () => {
     assert.ok(pages.length >= 10, `only ${pages.length} pages found: the page scan is broken`);
     assert.ok(pages.some(p => p.name.endsWith('02b-upgrading.md')), 'the upgrade page is governed');
-    assert.ok(pages.some(p => p.name === 'CHANGELOG.md [Unreleased]'), 'the changelog section is governed');
+    assert.ok(pages.some(p => p.name === UNRELEASED_FILE), 'the unreleased changelog is governed');
   });
 
   it('enough pages state the set under the marker (the complement has something to compare against)', () => {
@@ -214,7 +210,7 @@ describe('no doc names a code the server source does not spell', () => {
   });
 
   it('every `code` form in the docs and the changelog is a code the server source spells', () => {
-    const text = `${allDocsText()}\n${readFileSync('CHANGELOG.md', 'utf8')}`;
+    const text = `${allDocsText()}\n${readWholeChangelog()}`;
     const forms = codeFormsIn(text);
     assert.ok(forms.length >= codes.length, 'the docs hold fewer `code` forms than the file act alone has codes: the form read is broken');
     const invented = forms.filter(c => !spelled.has(c));

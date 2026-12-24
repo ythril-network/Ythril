@@ -85,7 +85,7 @@ describe('the changelog holds one major, and the archives are frozen', () => {
       const own = Number(f.match(/CHANGELOG-(\d+)\.x\.md/)[1]);
 
       assert.doesNotMatch(src, /^## \[Unreleased\]/m,
-        `${f} has an [Unreleased] section — an archive is closed, so anything unreleased belongs in ${CURRENT}`);
+        `${f} has an [Unreleased] section — an archive is closed; an unreleased line belongs in changelog/UNRELEASED.md`);
 
       const strays = [...new Set(majorsIn(src))].filter(m => m !== own);
       assert.deepEqual(strays, [],

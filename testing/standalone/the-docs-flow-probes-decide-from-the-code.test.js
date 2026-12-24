@@ -42,6 +42,7 @@ import {
 } from '../../tools/flow-checks/check-i-docs-userguide-half-present.mjs';
 import { decide as decidePages, linksOf, addedBullets, toolNamesOf } from '../../tools/flow-checks/check-i-docs-pages-and-nav-complete.mjs';
 import { CAPABILITIES } from './_capability-map.mjs';
+import { readWholeChangelog } from '../../scripts/_changelog-files.mjs';
 
 const today = new Date().toISOString().slice(0, 10);
 const probe = (name) => join(REPO_ROOT, 'tools', 'flow-checks', `${name}.mjs`);
@@ -343,7 +344,7 @@ describe('check-i-docs-pages-and-nav-complete', () => {
   const allow = allowOf('check-i-docs-pages-and-nav-complete');
   const docs = readTrackedSources(['docs'], { ext: ['.md'], floor: 30 });
   const readme = readTrackedSources(['README.md'], { ext: ['.md'], floor: 1 });
-  const changelog = readTrackedSources(['CHANGELOG.md'], { ext: ['.md'], floor: 1 })[0].text;
+  const changelog = readWholeChangelog();
   const toolNames = toolNamesOf(readTrackedSources(['server/src/mcp/tools'], { ext: ['.ts'], floor: 20, specs: false }));
   const input = { docs, readme, changelog, toolNames, allow, today };
 

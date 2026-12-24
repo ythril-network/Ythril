@@ -24,6 +24,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { readWholeChangelog } from '../../scripts/_changelog-files.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 /** A file of the repository, or '' where it does not exist (a module a case names and the tree lacks fails that case's assertion). */
@@ -104,7 +105,7 @@ describe('the pages say what the import and its shared checks do to existing cal
     assert.equal(status, '507');
     const mib = /JSON_BODY_MAX_BYTES = (\d+) \* 1024 \* 1024;/.exec(read('server/src/config/body-limits.ts'))?.[1];
     const size = `${mib} MiB`;
-    const changelog = read('CHANGELOG.md');
+    const changelog = readWholeChangelog();
     const unreleased = changelog.slice(changelog.indexOf('## [Unreleased]'));
     const entry = unreleased.split('\n').find(l => l.startsWith('- **Brain:** a record over '));
     assert.ok(entry, 'the changelog has the Brain entry that names the new refusals');

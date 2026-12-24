@@ -1,0 +1,92 @@
+/**
+ * The two files the changelog of the current major stands in, and how to read them as one.
+ *
+ * `CHANGELOG.md` holds the released sections. The lines of the next release stand in `changelog/UNRELEASED.md`, under the same
+ * `## [Unreleased]` heading, table and `### ` kinds a release section has, until `scripts/cut-changelog.mjs` moves them.
+ *
+ * ## What it prevents
+ *
+ * The unreleased lines stood in `CHANGELOG.md`, under its limit in bytes and its limit in lines, and both were reached. Each
+ * branch that added a line then shortened lines it did not write, and that lost their meaning unseen. The file of its own has no
+ * limit on its length: a line is held to its form when it is written, and a section to its size when it is released.
+ *
+ * ## Which reading a caller wants
+ *
+ *  - {@link unreleasedLines}: what is waiting for the next release, with the line numbers of its own file.
+ *  - {@link misplacedLines}: what stands under `[Unreleased]` in `CHANGELOG.md` beside the sentence that points here.
+ *  - {@link waitingLines}: both of these together, which is what a release may not leave behind.
+ *  - {@link readWholeChangelog}: both files as one text, for a gate that asks what the changelog SAYS. Its line numbers are no
+ *    file's own, so a gate that names a line reads the two files one after the other instead.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const CHANGELOG_FILE = 'CHANGELOG.md';
+export const UNRELEASED_FILE = 'changelog/UNRELEASED.md';
+
+/** The one sentence `CHANGELOG.md` keeps under `## [Unreleased]`, for a reader who looks there. */
+export const UNRELEASED_POINTER = `The changes of the next release are in [${UNRELEASED_FILE}](${UNRELEASED_FILE}).`;
+
+/** The head of the table of breaking changes, in a release section and in the unreleased one. */
+export const UPGRADE_TABLE_HEAD = Object.freeze(['| Changes on upgrade | Action |', '|---|---|']);
+
+const UNRELEASED_HEADING = /^## \[Unreleased\]/i;
+
+/**
+ * Where the `## [Unreleased]` section of `lines` starts and ends, as 0-based indexes: `{ heading, end }` with `end` exclusive, or
+ * `null` when there is no such heading.
+ */
+export function unreleasedBounds(lines) {
+  const heading = lines.findIndex(l => UNRELEASED_HEADING.test(l));
+  if (heading < 0) return null;
+  const next = lines.findIndex((l, i) => i > heading && /^## /.test(l));
+  return { heading, end: next < 0 ? lines.length : next };
+}
+
+/** Does this line say something of its own? A blank line, a heading and the head of the upgrade table do not. */
+export function isContentLine(line) {
+  const text = line.trim();
+  return text !== '' && !/^#{1,6} /.test(text) && !UPGRADE_TABLE_HEAD.includes(text);
+}
+
+/** The content lines under `## [Unreleased]`: `{ n, text }` with `n` the 1-based line in the file. None without the heading. */
+export function unreleasedLines(text) {
+  const lines = text.split(/\r?\n/);
+  const at = unreleasedBounds(lines);
+  if (!at) return [];
+  return lines.slice(at.heading + 1, at.end)
+    .map((line, i) => ({ n: at.heading + 2 + i, text: line }))
+    .filter(l => isContentLine(l.text));
+}
+
+/** The lines under `## [Unreleased]` in `CHANGELOG.md` that belong in {@link UNRELEASED_FILE}: all but the pointer. */
+export function misplacedLines(changelogText) {
+  return unreleasedLines(changelogText).filter(l => l.text.trim() !== UNRELEASED_POINTER);
+}
+
+/** Every line that is in no release yet, in either file: `{ file, n, text }`. A release may leave none behind. */
+export function waitingLines(changelogText, unreleasedText) {
+  return [
+    ...unreleasedLines(unreleasedText).map(l => ({ file: UNRELEASED_FILE, ...l })),
+    ...misplacedLines(changelogText).map(l => ({ file: CHANGELOG_FILE, ...l })),
+  ];
+}
+
+/** `CHANGELOG.md` with the body of the unreleased file in the place of the sentence that points to it. */
+export function wholeChangelog(changelogText, unreleasedText) {
+  const lines = changelogText.split(/\r?\n/);
+  const waiting = unreleasedText.split(/\r?\n/);
+  const at = unreleasedBounds(lines);
+  const from = unreleasedBounds(waiting);
+  if (!at) throw new Error(`${CHANGELOG_FILE} has no "## [Unreleased]" heading`);
+  if (!from) throw new Error(`${UNRELEASED_FILE} has no "## [Unreleased]" heading`);
+  const kept = lines.slice(at.heading + 1, at.end).filter(l => l.trim() !== UNRELEASED_POINTER);
+  return [...lines.slice(0, at.heading + 1), ...waiting.slice(from.heading + 1, from.end), ...kept, ...lines.slice(at.end)].join('\n');
+}
+
+/** {@link wholeChangelog} of the checkout at `root`, default the one this module stands in. */
+export function readWholeChangelog(root = fileURLToPath(new URL('..', import.meta.url))) {
+  const read = (file) => readFileSync(join(root, file), 'utf8');
+  return wholeChangelog(read(CHANGELOG_FILE), read(UNRELEASED_FILE));
+}

@@ -11,7 +11,7 @@
  *
  * ## What it holds
  *
- * Over `[Unreleased]` and every release after 6.5.7 (the released sections up to it stay as published), a line names none of:
+ * Over `changelog/UNRELEASED.md` and every release after 6.5.7 (the released sections up to it stay as published), a line names none of:
  *
  * - a term of `MECHANISM_TERMS` (bitmap, posting list, journal, lease ... each with its reason);
  * - a source path (`server/src/...`, a `.ts` file);
@@ -37,6 +37,7 @@ import {
   MECHANISM_TERMS, EXEMPT_THROUGH, holdsMechanismRule, surfacesOf, mechanismsIn, changelogMechanisms, describeMechanisms,
 } from '../../scripts/_changelog-mechanisms.mjs';
 import { codeSurfaces } from '../../scripts/_changelog-surfaces.mjs';
+import { CHANGELOG_FILE, UNRELEASED_FILE } from '../../scripts/_changelog-files.mjs';
 
 /** The collections a space owns, in the shape the server declares them, plus any extra `key: 'value'` rows. */
 const collectionsFile = (extra = {}) => ({
@@ -174,7 +175,6 @@ describe('a changelog entry names no internal mechanism', () => {
 
   describe('over this checkout', () => {
     const surfaces = codeSurfaces();
-    const text = readFileSync('CHANGELOG.md', 'utf8');
 
     it('reads the code well enough to mean something (the derivation works)', () => {
       assert.ok(surfaces.publicNames.size >= 3000, `only ${surfaces.publicNames.size} public names were read`);
@@ -192,10 +192,13 @@ describe('a changelog entry names no internal mechanism', () => {
       assert.ok(found.some(o => o.rule === 'term' && o.found === 'triple index'));
     });
 
-    it('holds over every entry of [Unreleased] and of any release after the last exempt one', () => {
-      const offences = changelogMechanisms(text, surfaces);
-      assert.ok(/^## \[Unreleased\]/m.test(text), '`## [Unreleased]` is missing');
-      assert.equal(offences.length, 0, describeMechanisms(offences));
-    });
+    for (const file of [UNRELEASED_FILE, CHANGELOG_FILE]) {
+      it(`holds over every entry of [Unreleased] and of any release after the last exempt one, in ${file}`, () => {
+        const text = readFileSync(file, 'utf8');
+        const offences = changelogMechanisms(text, surfaces);
+        assert.ok(/^## \[Unreleased\]/m.test(text), `${file} has no \`## [Unreleased]\``);
+        assert.equal(offences.length, 0, describeMechanisms(offences, file));
+      });
+    }
   });
 });
