@@ -163,9 +163,12 @@ describe('a save keeps the links its form has not read', () => {
     it('a link the server did not keep, because its entity was deleted meanwhile, is not sent again', () => {
       seed(); listed();
       const state = drawer();
-      server.warnings = [{ field: 'linkEntities', value: 'e1', code: 'link_target_removed', params: { entityId: 'e1' }, reason: 'link_target_removed: e1' }];
+      // The row as the server writes it (`linkTargetRemovedWarnings`): the reason starts with the code.
+      server.warnings = [{ field: 'linkEntities', value: 'e1', reason: "link_target_removed: the entity 'e1' was deleted while this record was written" }];
       openFromTheList(state);
       state.save(); server.serve();
+      expect(entityIds(state), 'in the form that stays open').toBe('e2');
+      expect(state.isDirty()).toBe(false);
       state.close();
       openFromTheList(state);
       expect(entityIds(state)).toBe('e2');
@@ -194,6 +197,12 @@ describe('a save keeps the links its form has not read', () => {
     state.drawerEditChrono.linkFacts.push('f2');
     state.save(); server.serve();
     expect(server.links.get('r1')).toEqual({ linkEntities: ['e1'], linkFacts: ['f1', 'f2'] });
+    // Added in the form that is still open, and thrown away by closing it.
+    state.drawerEditChrono.linkFacts.push('f3');
+    state.close();
+    state.open('chrono', store.chrono()[0]!);
+    state.save(); server.serve();
+    expect(server.links.get('r1')).toMatchObject({ linkFacts: ['f1', 'f2'] });
   });
 
   it('a record opened while the one before is still being saved keeps its place, and its save writes nothing onto the first', () => {
@@ -272,16 +281,53 @@ describe('a save keeps the links its form has not read', () => {
       expect(store.model).toMatchObject({ description: 'of b', linkEntities: 'e7' });
     });
 
+    it('closed, and another file put under its name: when that one cannot be read, a save writes nothing onto it', () => {
+      file('a.md', 'of the first');
+      const store = TestBed.inject(FileMetaStore);
+      store.load('work', 'a.md'); server.serve();
+      file('a.md', 'of the second', { linkEntities: ['e7'] });
+      server.down = 'a.md';
+      store.load('work', 'a.md'); server.serve();
+      server.down = '';
+      store.save('work', 'a.md'); server.serve();
+      expect(server.records.get('a.md')).toMatchObject({ description: 'of the second' });
+      expect(server.links.get('a.md')).toEqual({ linkEntities: ['e7'] });
+    });
+
     it('read again while it is edited, as the page does for a file in work: a read that fails empties nothing', () => {
       file('a.md', 'before');
       const store = TestBed.inject(FileMetaStore);
       store.load('work', 'a.md'); server.serve();
       server.down = 'a.md';
-      store.load('work', 'a.md'); server.serve();
+      store.refresh(); server.serve();
       server.down = '';
       store.save('work', 'a.md'); server.serve();
       expect(server.records.get('a.md')).toMatchObject({ description: 'before' });
       expect(server.links.get('a.md')).toEqual(ALL);
+    });
+
+    it('a link added while the save runs is not shown as saved', () => {
+      file('a.md', 'before');
+      const store = TestBed.inject(FileMetaStore);
+      store.load('work', 'a.md'); server.serve();
+      server.hold = 'path=a.md';
+      store.save('work', 'a.md');
+      store.model.linkFacts.push('f2');
+      server.hold = ''; server.serve();
+      expect(store.selectedMeta()).toMatchObject({ linkFacts: ['f1'] });
+      expect(server.links.get('a.md')).toEqual(ALL);
+    });
+
+    it('read again before the first read answered: that read still fills the form', () => {
+      file('a.md', 'before');
+      const store = TestBed.inject(FileMetaStore);
+      server.hold = '"collection":"files"';
+      store.load('work', 'a.md');
+      store.refresh();
+      expect(store.reading()).toBe(true);
+      server.hold = ''; server.serve();
+      expect(store.reading()).toBe(false);
+      expect(store.model.description).toBe('before');
     });
 
     it('opened while the one before is still being read: the late answer does not fill this form', () => {

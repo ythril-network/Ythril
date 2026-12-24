@@ -1155,7 +1155,7 @@ describe('FileManagerComponent — live refresh on the shell tick', () => {
     const fixture = TestBed.createComponent(FileManagerComponent);
     fixture.componentRef.setInput('embeddedSpaceId', 'work');
     fixture.detectChanges();
-    return { fixture, store, listFiles };
+    return { fixture, store, listFiles, api };
   }
 
   const PROCESSING: FileEntry[] = [
@@ -1290,6 +1290,20 @@ describe('FileManagerComponent — live refresh on the shell tick', () => {
       vi.advanceTimersByTime(4_000);
       fixture.detectChanges();
       expect(fixture.componentInstance.listing.entries().length).toBe(1);
+    });
+
+    it('re-reads the OPEN file, not the file of its name in the folder on screen, and a save goes to it', () => {
+      const { fixture, api } = create([...PROCESSING, fileEntry('a.md')]);
+      const page = fixture.componentInstance;
+      api.getFileMeta = vi.fn((_space: string, path: string) => of({ path, description: `of ${path}`, tags: [], linkEntities: [`links of ${path}`] }));
+      api.updateFileMeta = vi.fn((_space: string, path: string, body: object) => of({ path, ...body }));
+      page.navigate('one');
+      page.openPreview(fileEntry('a.md'));
+      page.navigate('two');
+      vi.advanceTimersByTime(4_000);
+      expect(api.getFileMeta.mock.calls.map((c: unknown[]) => c[1]), 'opened, then polled').toEqual(['one/a.md', 'one/a.md']);
+      page.saveMeta(fileEntry('a.md'));
+      expect(api.updateFileMeta).toHaveBeenCalledExactlyOnceWith('work', 'one/a.md', expect.objectContaining({ linkEntities: ['links of one/a.md'] }));
     });
 
     it('is cleared on destroy, so it cannot outlive the view', () => {
