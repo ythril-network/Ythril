@@ -26,7 +26,8 @@ import { UNCONVERTED_REASONS, UNCONVERTED_REASON_CLASS, UNCONVERTED_CLASSES } fr
 
 // ── the server's source, read once ──────────────────────────────────────────────────────────────────────────────────
 
-const RUN = readRepoSource('server/src/spaces/schema-convert-run.ts');
+/** The run in its two files: what runs it, and its document with the rule a restart follows. */
+const RUN = readRepoSource('server/src/spaces/schema-convert-run.ts') + readRepoSource('server/src/spaces/schema-convert-restart.ts');
 const TERMS = readRepoSource('server/src/spaces/unconverted-terms.ts');
 const CONVERT_TERMS = readRepoSource('server/src/spaces/schema-convert-terms.ts');
 const CONVERT_ACTS = readRepoSource('server/src/spaces/schema-convert-acts.ts');
