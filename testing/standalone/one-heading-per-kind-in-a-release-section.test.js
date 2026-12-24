@@ -12,7 +12,7 @@
  * because sync entries sat in twenty separate `Fixed` blocks in whatever order the pull requests happened to
  * land. The section read as a merge log rather than as release notes.
  *
- * ## Why only `[Unreleased]`
+ * ## Why only `[Unreleased]`, which stands in `changelog/UNRELEASED.md`
  *
  * **A tagged release is history and is not rewritten.** Four sections in this file and four in the 2.x archive
  * already carry duplicates; correcting them would edit notes that have been published, which is a worse
@@ -35,25 +35,22 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { CHANGELOG_KINDS as KINDS } from '../../scripts/changelog-section.mjs';
+import { UNRELEASED_FILE, unreleasedBounds } from '../../scripts/_changelog-files.mjs';
 
-const CHANGELOG = 'CHANGELOG.md';
-
-/** The body of `## [Unreleased]`, up to the first tagged release. */
+/** The body of `## [Unreleased]`, or null when the file has no such heading. */
 function unreleasedBody(src) {
-  const at = src.indexOf('## [Unreleased]');
-  if (at < 0) return null;
-  const rest = src.slice(at + 1);
-  const next = rest.search(/^## \[/m);
-  return next < 0 ? rest : rest.slice(0, next);
+  const lines = src.split(/\r?\n/);
+  const at = unreleasedBounds(lines);
+  return at && lines.slice(at.heading + 1, at.end).join('\n');
 }
 
 describe('the unreleased section carries one heading per kind', () => {
-  const src = readFileSync(CHANGELOG, 'utf8');
+  const src = readFileSync(UNRELEASED_FILE, 'utf8');
   const body = unreleasedBody(src);
 
   it('there is an [Unreleased] section to check (the check itself works)', () => {
     // Without this the gate passes on a file it never found — the vacuity every coverage check here has had.
-    assert.ok(body !== null, '`## [Unreleased]` is missing from CHANGELOG.md, so this gate checked nothing');
+    assert.ok(body !== null, `\`## [Unreleased]\` is missing from ${UNRELEASED_FILE}, so this gate checked nothing`);
   });
 
   it('no kind appears twice', () => {

@@ -20,6 +20,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { readWholeChangelog } from '../../scripts/_changelog-files.mjs';
 
 const { SPARQL_LIMIT_DEFAULTS, SPARQL_LIMIT_BOUNDS } = await import('../../server/dist/config/sparql-limits.js');
 const { SPARQL_QUERY_MAX_BYTES } = await import('../../server/dist/rdf/sparql-engine.js');
@@ -30,7 +31,7 @@ const read = (path) => readFileSync(path, 'utf8').replace(/^\u{FEFF}/u, '').repl
 const sparqlGuide = read('docs/integration-guide/04j-sparql-api.md');
 const mcpGuide = read('docs/integration-guide/16-mcp.md');
 const userGuide = read('docs/userguide/02-brain.md');
-const changelog = read('CHANGELOG.md');
+const changelog = readWholeChangelog();
 const exampleConfig = JSON.parse(read('config/config.example.json'));
 
 const WORDS = { 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five' };

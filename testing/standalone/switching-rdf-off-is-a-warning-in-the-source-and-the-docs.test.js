@@ -18,14 +18,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackedSources, REPO_ROOT, SERVER_CODE_ROOTS } from './_sources.mjs';
+import { CHANGELOG_FILE, UNRELEASED_FILE, readWholeChangelog } from '../../scripts/_changelog-files.mjs';
 
 const RETIRED = Object.freeze(['rdf_switch_off_refused', 'refusedBecause', 'askFixedEdges', 'arrivingSwitchRefusal']);
 const EMBARGOED = 'server/src/rdf/star/';
 const read = (file) => readFileSync(join(REPO_ROOT, file), 'utf8');
 
 describe('switching RDF off is a warning, in the source and the docs', () => {
-  it('no retired name of the refusal or the hold is left in server/src, schema/src, client/src, docs or CHANGELOG.md', () => {
-    const files = trackedSources([...SERVER_CODE_ROOTS, 'client/src', 'client/public/assets/i18n', 'docs', 'CHANGELOG.md'],
+  it('no retired name of the refusal or the hold is left in server/src, schema/src, client/src, docs or the changelog', () => {
+    const files = trackedSources([...SERVER_CODE_ROOTS, 'client/src', 'client/public/assets/i18n', 'docs', CHANGELOG_FILE, UNRELEASED_FILE],
       { ext: ['.ts', '.json', '.md', '.html'], floor: 500, untracked: true }).filter(f => !f.startsWith(EMBARGOED));
     const hits = [];
     for (const file of files) {
@@ -35,8 +36,8 @@ describe('switching RDF off is a warning, in the source and the docs', () => {
     assert.deepEqual(hits, [], 'a retired name of the switch-off refusal or its hold is still there');
   });
 
-  it('CHANGELOG.md has no "Changes on upgrade" row for the switch, and 02b-upgrading names none', () => {
-    const changelog = read('CHANGELOG.md');
+  it('the changelog has no "Changes on upgrade" row for the switch, and 02b-upgrading names none', () => {
+    const changelog = readWholeChangelog();
     const upgradeRows = changelog.split('\n').filter(l => l.startsWith('|') && /Switching RDF off|rdf\.enabled: false/.test(l));
     assert.deepEqual(upgradeRows, [], 'a "Changes on upgrade" row still names the RDF switch');
     assert.doesNotMatch(read('docs/integration-guide/02b-upgrading.md'), /Switching RDF off/, '02b-upgrading still describes the switch-off');

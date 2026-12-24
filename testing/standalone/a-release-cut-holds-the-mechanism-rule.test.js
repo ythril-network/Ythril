@@ -3,8 +3,8 @@
  *
  * ## Why this exists (Q-975)
  *
- * `a-changelog-entry-names-no-internal-mechanism` holds `[Unreleased]` in the static preflight. A release is cut from a
- * section that is `[Unreleased]` renamed, and what the cut publishes is the public text: the GitHub Release body
+ * `a-changelog-entry-names-no-internal-mechanism` holds the unreleased lines in the static preflight. A release takes them
+ * over as they are (`scripts/cut-changelog.mjs`), and what the cut publishes is the public text: the GitHub Release body
  * (`scripts/release-notes.mjs`) and the section the gate checks before the tag (`scripts/release-gate.mjs`). A rule that
  * lived in the preflight alone would let an entry written straight into a release section, or a preflight that was skipped,
  * reach the Releases page, which nobody can take back. So both doors ask the same module the preflight asks.
@@ -78,7 +78,8 @@ describe('the release gate asks the same module', () => {
   it('release-gate.mjs imports the rule and the code-derived names, and fails the changelog gate with the description', () => {
     assert.match(code, /import \{[^}]*\bchangelogMechanisms\b[^}]*\bdescribeMechanisms\b[^}]*\} from '\.\/_changelog-mechanisms\.mjs'/);
     assert.match(code, /import \{ codeSurfaces \} from '\.\/_changelog-surfaces\.mjs'/);
-    assert.match(code, /changelogMechanisms\(text, codeSurfaces\(\)\)/);
+    assert.match(code, /\[\[CHANGELOG_FILE, text\], \[UNRELEASED_FILE, waiting\]\]/, 'the gate reads the released sections and the unreleased lines');
+    assert.match(code, /changelogMechanisms\(body, surfaces\)/);
     assert.match(code, /fail\('changelog', describeMechanisms\(/);
   });
 

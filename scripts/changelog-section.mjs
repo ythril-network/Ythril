@@ -23,6 +23,12 @@
  */
 export const CHANGELOG_KINDS = Object.freeze(['Added', 'Changed', 'Removed', 'Fixed', 'Security', 'Internal']);
 
+/**
+ * The most lines a released section takes in `CHANGELOG.md`, its heading included; it is lowered, never raised. The unreleased
+ * file has no limit: the section is measured when it is cut (`cut-changelog.mjs`) and before its tag.
+ */
+export const SECTION_MAX_LINES = 250;
+
 /** Match a dated release heading for `version`, e.g. `## [3.1.0] — 2026-08-17`. Both dash forms. */
 export function headingFor(version) {
   return new RegExp(`^## \\[${version.replace(/\./g, '\\.')}\\]\\s+[—-]\\s+(\\d{4}-\\d{2}-\\d{2})`, 'm');
