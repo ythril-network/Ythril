@@ -11,7 +11,7 @@
  *
  * `scripts/check-changelog.mjs` is run as a program in a scratch repository, over each kind of branch: a line in the new file, one in
  * the old place, none, a patch release's own section, the release cut, and the branch that moved the lines. The two files of this
- * checkout are read for their form. What the release gate refuses is asked of the function it calls, and that it calls it is read from its code.
+ * checkout are read for their form. What the release gate refuses is in `the-release-gate-judges-the-changelog.test.js`.
  *
  * Run: node --test testing/standalone/an-unreleased-line-stands-in-a-file-of-its-own.test.js
  */
@@ -23,8 +23,6 @@ import { dirname, join } from 'node:path';
 import { makeScratchRepo } from '../_shared/scratch-git-repo.mjs';
 import { testChildEnv } from '../_shared/test-child-env.mjs';
 import { REPO_ROOT } from './_sources.mjs';
-import { stripComments } from './_strip-comments.mjs';
-import { blockAfter } from './_structural-window.mjs';
 import { CHANGELOG_KINDS } from '../../scripts/changelog-section.mjs';
 import {
   CHANGELOG_FILE, UNRELEASED_FILE, UNRELEASED_POINTER, UPGRADE_TABLE_HEAD, unreleasedBounds, unreleasedLines, misplacedLines, waitingLines, wholeChangelog,
@@ -165,14 +163,6 @@ describe('a release is refused while a line waits', () => {
       { file: CHANGELOG_FILE, n: 7, text: '- **Sync:** misplaced.' },
     ]);
     assert.deepEqual(waitingLines(CHANGELOG, UNRELEASED.replace('- **Sync:** waiting.\n', '')), []);
-  });
-
-  it('release-gate.mjs asks that of the two files, after its mid-cycle return, and fails the changelog gate on each', () => {
-    const code = stripComments(readFileSync(join(REPO_ROOT, 'scripts/release-gate.mjs'), 'utf8'));
-    const midCycle = code.indexOf('if (!RELEASING) return;');
-    const asked = code.indexOf('waitingLines(text, waiting)');
-    assert.ok(midCycle > 0 && asked > midCycle, 'the gate does not ask for the waiting lines, or asks on a tree that is not releasing');
-    assert.match(blockAfter(code, asked, 'what the gate does with a waiting line'), /fail\('changelog'/);
   });
 });
 

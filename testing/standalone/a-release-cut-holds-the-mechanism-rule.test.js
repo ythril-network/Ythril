@@ -13,8 +13,8 @@
  *
  * - `release-notes.mjs` exits 1 and names the line when the section it cuts for a release after 6.5.7 names a mechanism,
  *   writes nothing, and cuts a clean section as before. It is run as a program, in a directory that holds only a changelog.
- * - `release-gate.mjs` imports the rule and fails the `changelog` gate with its description (read from the code, comments out:
- *   the gate is a script that runs on import, so the call is read, not made).
+ * - `release-gate.mjs` fails the `changelog` gate with its description: `the-release-gate-judges-the-changelog.test.js` asks
+ *   the function the gate calls.
  *
  * Run: node --test testing/standalone/a-release-cut-holds-the-mechanism-rule.test.js
  */
@@ -71,17 +71,8 @@ describe('the release cut holds the mechanism rule', () => {
   });
 });
 
-describe('the release gate asks the same module', () => {
-  const code = stripComments(readFileSync('scripts/release-gate.mjs', 'utf8'));
+describe('the release notes ask the same module', () => {
   const notes = stripComments(readFileSync('scripts/release-notes.mjs', 'utf8'));
-
-  it('release-gate.mjs imports the rule and the code-derived names, and fails the changelog gate with the description', () => {
-    assert.match(code, /import \{[^}]*\bchangelogMechanisms\b[^}]*\bdescribeMechanisms\b[^}]*\} from '\.\/_changelog-mechanisms\.mjs'/);
-    assert.match(code, /import \{ codeSurfaces \} from '\.\/_changelog-surfaces\.mjs'/);
-    assert.match(code, /\[\[CHANGELOG_FILE, text\], \[UNRELEASED_FILE, waiting\]\]/, 'the gate reads the released sections and the unreleased lines');
-    assert.match(code, /changelogMechanisms\(body, surfaces\)/);
-    assert.match(code, /fail\('changelog', describeMechanisms\(/);
-  });
 
   it('release-notes.mjs asks the same two modules for the section it cuts', () => {
     assert.match(notes, /from '\.\/_changelog-mechanisms\.mjs'/);

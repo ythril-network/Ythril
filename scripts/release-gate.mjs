@@ -37,10 +37,9 @@ import { readFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { changelogSection, sectionContentLines, headingFor } from './changelog-section.mjs';
-import { changelogMechanisms, describeMechanisms } from './_changelog-mechanisms.mjs';
-import { codeSurfaces } from './_changelog-surfaces.mjs';
-import { CHANGELOG_FILE, UNRELEASED_FILE, unreleasedBounds, waitingLines } from './_changelog-files.mjs';
+import { headingFor } from './changelog-section.mjs';
+import { CHANGELOG_FILE, UNRELEASED_FILE } from './_changelog-files.mjs';
+import { changelogProblems } from './_changelog-release.mjs';
 import { tagMatchesVersion, releaseTagOf } from './_shared/release-tags.mjs';
 import { releaseDateProblem } from './_shared/release-date.mjs';
 
@@ -143,23 +142,14 @@ function checkVersion() {
  */
 function checkChangelog(version) {
   if (!version) return;
-  const eolSplit = read(CHANGELOG_FILE).split(/\r?\n/);
-  const text = eolSplit.join('\n');
+  const text = read(CHANGELOG_FILE).split(/\r?\n/).join('\n');
   const waiting = existsSync(join(ROOT, UNRELEASED_FILE)) ? read(UNRELEASED_FILE).split(/\r?\n/).join('\n') : '';
 
-  // (a) a dated section for THIS version.
-  //
-  // The locating is `changelog-section.mjs`'s, shared with `release-notes.mjs`, which turns the same section
-  // into a GitHub Release body. Two copies of "where does this version's section start and stop" would let
-  // this gate keep passing on a correct CHANGELOG while the workflow published a truncated one — and nobody
-  // compares a release body against anything.
+  // What the two texts must hold is `_changelog-release.mjs`'s, a function a test can ask over made-up files.
+  for (const why of changelogProblems(text, waiting, version, { releasing: RELEASING })) fail('changelog', why);
+
   const m = headingFor(version).exec(text);
-  if (!m) {
-    fail('changelog', `no dated section for ${version}. Expected a line like "## [${version}] — YYYY-MM-DD". `
-      + `The version was bumped without taking the lines of ${UNRELEASED_FILE} into it, so every change in this release is `
-      + `filed as not released. Run: node scripts/cut-changelog.mjs ${version} YYYY-MM-DD`);
-    return;
-  }
+  if (!m) return;
 
   // (a2) dated the day its tag is cut, on the Europe/Berlin calendar (Q-717): 6.4.0 and 6.5.0 were dated the day their bump was
   //      written and each needed a follow-up commit. On the tag a wrong date fails; before the tag exists it is said, not failed,
@@ -170,44 +160,6 @@ function checkChangelog(version) {
     const problem = releaseDateProblem({ sectionDate: m[1], tagInstant: datedBy.tagInstant, now: new Date() });
     if (problem?.level === 'fail') fail('changelog', problem.why);
     else if (problem) warn('changelog', problem.why);
-  }
-
-  // (b) that section has real content — a version can be tagged with an empty one, and an empty release section
-  //     is worse than none: it asserts that nothing changed.
-  const body = changelogSection(text, version);
-  const contentLines = sectionContentLines(body);
-  if (contentLines.length < 3) {
-    fail('changelog', `the ${version} section has ${contentLines.length} content line(s). An empty release section `
-      + 'claims nothing changed, which is a stronger and falser statement than saying nothing at all.');
-  }
-
-  // (b2) the text it publishes names no internal mechanism (Q-975). The release notes are cut from this section, so what the
-  //      rule refuses must not get as far as the tag. It holds the unreleased lines and every release after 6.5.7, so a mid-cycle
-  //      run checks the entries before the cut, and a released section up to 6.5.7 stays as published.
-  const surfaces = codeSurfaces();
-  for (const [file, body] of [[CHANGELOG_FILE, text], [UNRELEASED_FILE, waiting]]) {
-    const mechanisms = changelogMechanisms(body, surfaces);
-    if (mechanisms.length > 0) fail('changelog', describeMechanisms(mechanisms, file));
-  }
-
-  // (c) the unreleased lines have been taken into it — but ONLY at release time.
-  //
-  // Between releases `changelog/UNRELEASED.md` is supposed to be full; that is what it is for. The first version of this
-  // check demanded it be empty unconditionally and failed on a perfectly healthy mid-cycle tree, which would have
-  // taught everyone to ignore the gate. So the question is not "is it empty" but "are we cutting a release right
-  // now", and that has an answer in git rather than in a flag somebody remembers to pass.
-  for (const [file, body] of [[CHANGELOG_FILE, text], [UNRELEASED_FILE, waiting]]) {
-    if (unreleasedBounds(body.split('\n'))) continue;
-    fail('changelog', `the [Unreleased] heading of ${file} is gone. It must exist so the next change has somewhere to go.`);
-    return;
-  }
-  if (!RELEASING) return;
-
-  const leftovers = waitingLines(text, waiting);
-  if (leftovers.length > 0) {
-    const [first] = leftovers;
-    fail('changelog', `[Unreleased] still holds ${leftovers.length} line(s) at release time. Those changes are `
-      + `IN ${version} but documented as unreleased.\n      first: ${first.file}:${first.n}  ${first.text.trim().slice(0, 90)}`);
   }
 }
 
