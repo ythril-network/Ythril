@@ -25,7 +25,9 @@
  *
  * A file whose bytes came back at the source keeps its edges, as it keeps its record: it is a new file at that path.
  */
-import { relinkEdgesOfRecord, relinksLanded, settleRekeyedEmbeds, warnOfRelinkBreaks, type EdgeRelink, type RelinkedEdges } from '../brain/relink-references.js';
+import {
+  relinkEdgesOfRecord, relinkLanded, settleRekeyedEmbeds, warnOfRelinkBreaks, witnessOfRelinks, type EdgeRelink, type RelinkedEdges, type RelinkWitness,
+} from '../brain/relink-references.js';
 import { allForkIds } from '../brain/forks.js';
 import { countFileEdgeEnds, fileEdgeEndsOf } from '../brain/file-edge-ends.js';
 import { inHeldTransaction } from '../brain/held-transaction.js';
@@ -52,6 +54,8 @@ interface Slice {
   rest: IdMove[];
   /** What the relink of each id did, in the order they ran. */
   relinks: EdgeRelink[];
+  /** What says that its transaction landed; none where it took no edge. */
+  witness?: RelinkWitness | undefined;
 }
 
 /**
@@ -100,9 +104,10 @@ async function carrySlice(spaceId: string, ids: readonly IdMove[]): Promise<Slic
       done++;
     }
     out.rest = ids.slice(done);
+    out.witness = await witnessOfRelinks(spaceId, out.relinks, session);
     return out;
     // A commit whose answer was lost may have landed; read as failed, nothing would settle the slice, for the retry finds no edge at the old path.
-  }), { landed: async ({ relinks }) => await relinksLanded(spaceId, relinks) ?? true });
+  }), { landed: async ({ witness }) => witness === undefined || await relinkLanded(spaceId, witness) });
 }
 
 /** After the commit: the embed jobs of the edges that took a new id or went, the rules an edge breaks at its new path, and the events. None of it can fail the move. */
