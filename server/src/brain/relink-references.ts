@@ -32,7 +32,6 @@ import { versionsFor } from '../util/version-stamp.js';
 import { withLandingStamp, localRow } from '../sync/record-position-stream.js';
 import { writeInOneCommands } from '../db/one-command.js';
 import { readStoredById } from '../db/read-by-id.js';
-import { atReadSeq, readSeqOf } from '../db/at-read-seq.js';
 import { edgeIdFor } from './edge-id.js';
 import { edgeEndpointKind } from './entity-refs.js';
 import { edgeEndsAt, endIsRecord, endsOfRecord, relinkedEnds } from './edge-ends-of-record.js';
@@ -170,8 +169,8 @@ export interface EdgeRelink {
   forks: ForkIds;
 }
 
-/** One row a relink wrote, at the version it gave it: what the store holds only if the transaction landed. */
-export interface RelinkWitness { part: 'edges' | 'tombstones'; id: string; seq: number | null }
+/** One row a relink wrote, at the position it gave it: what the store holds only if the transaction landed. */
+export interface RelinkWitness { part: 'edges' | 'tombstones'; id: string; pos: number }
 
 /**
  * The witness of the transaction that ran `relinks`, in that order; asked INSIDE it, as its last step. {@link relinkLanded} asks for it when the commit
@@ -179,24 +178,27 @@ export interface RelinkWitness { part: 'edges' | 'tombstones'; id: string; seq: 
  * they took no edge, so the edges cannot say.
  *
  * A row that was written, never one that is gone: another writer can remove an edge the transaction only meant to move, or bring one back under the id it
- * left. A version is given out once, also when the transaction that took it is rolled back, so no one else writes this row at this version. Of the LAST
- * relink that took an edge: a row of an earlier one can have moved on inside the transaction (an edge between two moved files is re-keyed once per end).
- * A moved row before a tombstone: one of these can be older than the transaction, where an edge took the id that another one left.
+ * left. And by its POSITION, never its version: a space's clock hands a position out once, also when the transaction that took it is rolled back
+ * (`util/position-clock.ts`), and every write and every arrival takes its own (`withLandingStamp`). A version is no such mark: a peer's edit can carry the
+ * same one, and a held tombstone lifts a row's version without moving the counter, so the next writer of a rolled-back row is given it again.
+ *
+ * Of the LAST relink that took an edge: a row of an earlier one can have moved on inside the transaction (an edge between two moved files is re-keyed
+ * once per end). A tombstone only where that relink moved no row: every edge it took was a duplicate, or a version the holder had already.
  */
 export async function witnessOfRelinks(spaceId: string, relinks: readonly EdgeRelink[], session: ClientSession): Promise<RelinkWitness | undefined> {
   const last = relinks.filter(r => r.taken > 0).at(-1);
   if (last === undefined) return undefined;
   const moved = [...last.relinkedIds, ...last.forks.now];
   const [part, ids] = moved.length > 0 ? ['edges', moved] as const : ['tombstones', [...last.deletedDuplicateEdgeIds, ...last.forks.gone]] as const;
-  const row = await col<{ _id: string; seq?: number }>(spaceCollection(spaceId, part))
-    .findOne(asFilter<{ _id: string }>({ _id: { $in: ids } }), { session, projection: { _id: 1, seq: 1 } });
-  if (row === null) throw new Error(`relink: none of the ${ids.length} row(s) it wrote to ${part} is stored in its own transaction`);
-  return { part, id: row._id, seq: readSeqOf(row) };
+  const row = await col<{ _id: string; pos?: number }>(spaceCollection(spaceId, part))
+    .findOne(asFilter<{ _id: string }>({ _id: { $in: ids } }), { session, projection: { _id: 1, pos: 1 } });
+  if (typeof row?.pos !== 'number') throw new Error(`relink: none of the ${ids.length} row(s) it wrote to ${part} is stored with a position in its own transaction`);
+  return { part, id: row._id, pos: row.pos };
 }
 
 /** Whether the transaction a {@link RelinkWitness} was taken in landed. */
-export async function relinkLanded(spaceId: string, { part, id, seq }: RelinkWitness): Promise<boolean> {
-  return await col<{ _id: string }>(spaceCollection(spaceId, part)).countDocuments(asFilter<{ _id: string }>(atReadSeq(id, seq)), { limit: 1 }) === 1;
+export async function relinkLanded(spaceId: string, { part, id, pos }: RelinkWitness): Promise<boolean> {
+  return await col<{ _id: string }>(spaceCollection(spaceId, part)).countDocuments(asFilter<{ _id: string }>({ _id: id, pos }), { limit: 1 }) === 1;
 }
 
 /** What one relink, or several taken together, did to the edges. */
