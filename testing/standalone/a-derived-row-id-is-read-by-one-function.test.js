@@ -30,6 +30,7 @@ describe('isDerivedRowOf and the id rules built on it', () => {
     assert.equal(moved.isDerivedRowOf('a#b.txt', 'a', moved.NO_TOP_LEVEL_FILES), true, 'with nothing known, the id reads as derived');
     assert.equal(moved.isDerivedRowOf('a#b.txt', 'a', OWN), false, 'a top-level file named a#b.txt was read as a derived row of a');
     assert.equal(moved.isDerivedRowOf('a#b.txt#chunk0', 'a#b.txt', OWN), true, 'a derived row OF the top-level file is its own');
+    assert.equal(moved.isDerivedRowOf('a#b.txt#chunk0', 'a', OWN), false, 'a derived row of the top-level file was read as one of a');
     for (const id of ['ab', 'a.txt', 'a', 'b#a']) assert.equal(moved.isDerivedRowOf(id, 'a', moved.NO_TOP_LEVEL_FILES), false, id);
   });
 

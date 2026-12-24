@@ -36,7 +36,7 @@ async function seedNeighbours() {
   await acts.seed('a');
   await acts.seed(OWN);
   await files().insertOne(derivedRow(S, 'a#chunk0', 'a', { createdAt: T0, updatedAt: T0 }));
-  await acts.links.putMany(['a', 'a#chunk0', OWN], 'e1', 'self');
+  await acts.links.putMany(['a', 'a#chunk0', OWN, `${OWN}#chunk0`], 'e1', 'self');
 }
 
 describe('a top-level file named a#b.txt is not a derived row of a (real MongoDB)', { skip }, () => {
@@ -65,6 +65,7 @@ describe('a top-level file named a#b.txt is not a derived row of a (real MongoDB
     assert.ok(acts.onDisk(OWN), 'the bytes of the file named a#b.txt moved with a');
     assert.equal(acts.onDisk('c#b.txt'), false);
     assert.equal((await acts.links.idsFrom(OWN)).length, 1, 'the link of the file named a#b.txt was taken by the move of a');
+    assert.equal((await acts.links.idsFrom(`${OWN}#chunk0`)).length, 1, 'the link of a passage of a#b.txt was taken by the move of a');
     assert.equal((await rowOf('c#chunk0'))?.parentFileId, 'c', 'the real derived row did not follow a');
     assert.equal(await rowOf('a#chunk0'), null);
   });
@@ -79,6 +80,7 @@ describe('a top-level file named a#b.txt is not a derived row of a (real MongoDB
     assert.ok(await rowOf(OWN), 'the file named a#b.txt lost its record to the delete of a');
     assert.ok(acts.onDisk(OWN), 'the bytes of the file named a#b.txt went with a');
     assert.equal((await acts.links.idsFrom(OWN)).length, 1, 'the delete of a took the link of the file named a#b.txt');
+    assert.equal((await acts.links.idsFrom(`${OWN}#chunk0`)).length, 1, 'the delete of a took the link of a passage of a#b.txt');
     assert.deepEqual(await acts.links.idsFrom('a', 'a#chunk0'), [], 'a link of a or of its derived row stayed');
     assert.equal(await rowOf('a#chunk0'), null, 'the real derived row stayed');
   });

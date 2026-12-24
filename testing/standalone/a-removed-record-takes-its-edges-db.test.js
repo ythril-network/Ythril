@@ -21,6 +21,8 @@
  */
 import { describe, it, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { openFileActDoors } from './_file-act-doors.mjs';
@@ -29,6 +31,7 @@ import { driverWriteFailures } from './_write-faults.mjs';
 import { FORK_KINDS, initForkFixtures, seedFork } from './_fork-kinds.mjs';
 import { edgesOf, failEdgeWrite } from './_file-edges.mjs';
 import { isFeedMarkerRow } from './_feed-marker-row.mjs';
+import { logLinesDuring } from './_log-lines.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
@@ -103,8 +106,37 @@ describe('a removed record takes the edges written here that name it (real Mongo
       await acts.seed('a.md');
       const own = await edgesNaming('a.md', 'file');
       done(await acts.del('MCP', 'a.md'));
-      assert.deepEqual(hooks.bus().filter(e => e.event === 'edge.deleted').map(e => e.entry?._id).sort(), ids(own.gone));
+      const told = () => hooks.bus().filter(e => e.event === 'edge.deleted').map(e => e.entry?._id).sort();
+      assert.deepEqual(told(), ids(own.gone), 'a file');
+
+      hooks.clear();
+      await acts.seed('dir/a.md');
+      const under = await edges.put({ from: 'e1', to: 'dir/a.md', toKind: 'file' });
+      done(await acts.rest('DELETE', { path: 'dir' }, { confirm: true }));
+      assert.deepEqual(told(), [under._id], 'a folder');
+
+      hooks.clear();
+      await acts.door.coll(S, 'facts').insertOne(build.fact(S, 'told', 5, { pos: 5, posAtSeq: 5 }));
+      const fork = await seedFork(acts.door, S, 'fact', 'told', 5, FORK_KINDS.fact.alt);
+      const naming = [await edges.put({ from: 'e1', to: 'told', toKind: 'fact' }), await edges.put({ from: 'e1', to: fork._id, toKind: 'fact' })];
+      const { deleteFact } = await import('../../server/dist/brain/fact.js');
+      assert.equal(await deleteFact(S, 'told', { tokenId: 't', tokenLabel: 'someone' }), true, 'fixture: nothing was deleted');
+      await hooks.control();
+      assert.deepEqual(told(), ids(naming), 'a fact and its unresolved version');
     } finally { await hooks.close(); }
+  });
+
+  it('a fact whose edges the store refuses to remove is gone all the same: the delete fails, and the log says what was left', async () => {
+    const { deleteFact } = await import('../../server/dist/brain/fact.js');
+    await acts.door.coll(S, 'facts').insertOne(build.fact(S, 'half', 5, { pos: 5, posAtSeq: 5 }));
+    const left = await edges.put({ from: 'e1', to: 'half', toKind: 'fact' });
+    const fault = failEdgeWrite(acts.door, S, 'deleteMany', 1, F.storeGone.single);
+    let lines;
+    try { ({ lines } = await logLinesDuring(() => assert.rejects(() => deleteFact(S, 'half')))); } finally { fault.restore(); }
+    assert.equal(fault.fired(), 1, 'fixture: no edge was being removed');
+    assert.equal(await acts.door.coll(S, 'facts').findOne({ _id: 'half' }), null, 'fixture: the fact is still stored');
+    assert.deepEqual(await edges.stored([left._id]), [left._id], 'fixture: the edge went');
+    assert.ok(lines.some(l => /edge/.test(l) && l.includes('half') && l.includes(S)), `nothing says that edges of the removed fact are left: ${lines.join(' | ')}`);
   });
 
   it('a folder takes the edges of every file under it, and none of its neighbour\'s', async () => {
@@ -148,6 +180,39 @@ describe('a removed record takes the edges written here that name it (real Mongo
     await holds({ gone: [late], kept: [fresh, again] });
   });
 
+  it('the first pass takes no edge written since the bytes began to go, of a file or of a folder\'s', async () => {
+    // Stored before the delete and dated after it: what a file uploaded at the path while the pass runs is given.
+    const since = new Date(Date.now() + 60_000).toISOString();
+    for (const [name, remove] of [['a.txt', () => acts.del('REST', 'a.txt')], ['dir/a.txt', () => acts.rest('DELETE', { path: 'dir' }, { confirm: true })]]) {
+      await edges.reset();
+      await acts.seed(name);
+      const old = await edges.put({ from: 'e1', to: name, toKind: 'file' });
+      const fresh = await edges.put({ from: 'e2', to: name, toKind: 'file', at: since });
+      done(await remove());
+      await holds({ gone: [old], kept: [fresh] });
+    }
+  });
+
+  it('a file uploaded at the path before the row went keeps the edge it was given', async () => {
+    await acts.seed('a.txt');
+    const old = await edges.put({ from: 'e1', to: 'a.txt', toKind: 'file' });
+    let fresh;
+    steps({ afterLinks: async () => {
+      fs.writeFileSync(path.join(acts.root(), 'a.txt'), 'another document');
+      fresh = await edges.put({ from: 'e2', to: 'a.txt', toKind: 'file', at: new Date().toISOString() });
+    } });
+    done(await acts.del('REST', 'a.txt'));
+    await holds({ gone: [old], kept: [fresh] });
+  });
+
+  it('a delete of a file leaves the edges of one whose name goes on with a #, and those of its passages', async () => {
+    for (const p of ['h/a', 'h/a#b.txt']) await acts.seed(p);
+    const own = [await edges.put({ from: 'e1', to: 'h/a', toKind: 'file' }), await edges.put({ from: 'e1', to: 'h/a#chunk0', toKind: 'file' })];
+    const others = [await edges.put({ from: 'e1', to: 'h/a#b.txt', toKind: 'file' }), await edges.put({ from: 'e1', to: 'h/a#b.txt#chunk0', toKind: 'file' })];
+    done(await acts.del('REST', 'h/a'));
+    await holds({ gone: own, kept: others });
+  });
+
   it('a failure while the edges go leaves the delete owed and tells no peer; the retry finishes it', async () => {
     await acts.seed('a.txt');
     const own = await edgesNaming('a.txt', 'file');
@@ -164,18 +229,25 @@ describe('a removed record takes the edges written here that name it (real Mongo
     assert.deepEqual((await acts.published()).served, ['a.txt']);
   });
 
-  it('deleting a file at the destination of an owed move takes the edges still at its source', async () => {
-    await acts.seed('from.txt');
-    const own = await edgesNaming('from.txt', 'file');
+  for (const [what, at, name, remove] of [
+    ['a file', 'from.txt', 'from.txt', () => acts.del('REST', 'to.txt')],
+    ['a folder', 'from.txt/in.md', 'from.txt', () => acts.rest('DELETE', { path: 'to.txt' }, { confirm: true })],
+  ]) it(`deleting ${what} at the destination of an owed move takes the edges still at its source`, async () => {
+    await acts.seed(at);
+    const own = await edgesNaming(at, 'file');
+    // The neighbour of the file, `<name>.bak`, is under the folder too when a folder moved.
+    if (at !== name) own.gone.push(own.kept.pop());
+    // The source is free for another file while the move is owed: an edge written since the delete began is that file's.
+    own.kept.push(await edges.put({ from: 'e4', to: at, toKind: 'file', at: new Date(Date.now() + 60_000).toISOString() }));
     const proto = Object.getPrototypeOf(acts.door.mongo.col('probe'));
     const original = proto.insertMany;
     proto.insertMany = async function refused(...args) {
       if (this.collectionName === `${S}_files` && !(args[0] ?? []).every(isFeedMarkerRow)) throw F.storeGone.single;
       return original.apply(this, args);
     };
-    try { assert.equal(acts.statusOf(await acts.move('REST', 'from.txt', 'to.txt')), 503); } finally { proto.insertMany = original; }
+    try { assert.equal(acts.statusOf(await acts.move('REST', name, 'to.txt')), 503); } finally { proto.insertMany = original; }
 
-    done(await acts.del('REST', 'to.txt'));
+    done(await remove());
 
     await holds(own);
   });

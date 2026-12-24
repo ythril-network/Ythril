@@ -85,10 +85,23 @@ describe('a received file tombstone removes no links (real MongoDB)', { skip }, 
     });
   }
 
+  it('a peer\'s tombstone for a fact or a chrono entry takes the record, and every edge that names it stays', async () => {
+    for (const [kind, family] of [['fact', 'facts'], ['chrono', 'chrono']]) {
+      const id = `theirs-${kind}`;
+      await door.coll(S, family).insertOne(build[kind](S, id, 3, { author: PEER_AUTHOR }));
+      const named = [await edges.put({ from: 'e-ours', to: id, toKind: kind }), await edges.put({ from: id, fromKind: kind, to: 'e-theirs', who: 'peer' })].map(e => e._id).sort();
+      const answer = await door.push('/tombstones', { tombstones: [build.tombstone(S, id, kind, 9, { instanceId: PEER })] }, { spaceId: S, token: peerToken(PEER) });
+      assert.equal(answer.code, 200, JSON.stringify(answer.body));
+      assert.equal(await door.coll(S, family).findOne({ _id: id }), null, `fixture: the peer's tombstone did not take the ${kind}`);
+      assert.deepEqual(await edges.stored(named), named, `a received ${kind} tombstone removed edges: this instance did not delete the record`);
+    }
+    assert.deepEqual(await edges.tombstoned(), [], 'an edge tombstone was written for a peer\'s delete');
+  });
+
   it('neither removeFileHere nor the peer\'s removal calls a link or an edge remover, through the functions of their own module', () => {
     const src = stripComments(readFileSync(join(REPO_ROOT, 'server/src/files/remove-file-here.ts'), 'utf8').replaceAll('\r\n', '\n'));
     const functions = topLevelFunctions(src);
-    const LINK_STEPS = ['removeLinksOfDeletedFiles', 'removeFileLinksThisInstanceWrote', 'removeLinksFromMany', 'removeEdgesOfDeletedFiles'];
+    const REMOVER_STEPS =['removeLinksOfDeletedFiles', 'removeFileLinksThisInstanceWrote', 'removeLinksFromMany', 'removeEdgesOfDeletedFiles', 'removeEdgesNaming'];
     /** Every name a function calls, and what the functions of this module it calls call, to exhaustion. */
     const reached = (root, seen = new Set()) => {
       if (seen.has(root)) return seen;
@@ -100,7 +113,7 @@ describe('a received file tombstone removes no links (real MongoDB)', { skip }, 
       assert.ok(functions.has(root), `remove-file-here.ts has no ${root}: re-anchor this gate`);
       const calls = reached(root);
       assert.ok(calls.has('retireFileMeta') || calls.has('removeFileHere'), `${root}: the walk reached nothing the removal does: the matcher reads nothing`);
-      assert.deepEqual(LINK_STEPS.filter(s => calls.has(s)), [], `${root} reaches a link or an edge remover: a peer's delete would take this instance's own`);
+      assert.deepEqual(REMOVER_STEPS.filter(s => calls.has(s)), [], `${root} reaches a link or an edge remover: a peer's delete would take this instance's own`);
     }
   });
 });
