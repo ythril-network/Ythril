@@ -39,6 +39,26 @@ export function markSpaceOp(cfg: Config, op: PendingSpaceOp): void {
   cfg.pendingSpaceOp = standing?.newIdTaken ? { ...op, behind: standing } : op;
 }
 
+/** A marker that names an operation this instance can perform. */
+type WorkableSpaceOp = PendingSpaceOp & ({ type: 'delete' } | { type: 'rename'; newId: string });
+
+/** Does `op`, read from a file a hand can edit, name a rename or a delete with its ids as text? */
+export function isWorkableSpaceOp(op: PendingSpaceOp): op is WorkableSpaceOp {
+  const named = (id: unknown): boolean => typeof id === 'string' && id !== '';
+  return named(op.spaceId) && (op.type === 'delete' || (op.type === 'rename' && named(op.newId)));
+}
+
+/**
+ * Drop a marker that names no operation, bringing back what stood behind it. Not told by its identity as {@link clearSpaceOp} tells an operation's own:
+ * two readings of an id that is no text are never equal, so that end would leave the marker and the resume would meet it for ever.
+ */
+export function dropUnworkableSpaceOp(cfg: Config): void {
+  const standing = cfg.pendingSpaceOp;
+  if (!standing || isWorkableSpaceOp(standing)) return;
+  if (standing.behind) cfg.pendingSpaceOp = standing.behind;
+  else delete cfg.pendingSpaceOp;
+}
+
 /** What makes two markers the same operation. */
 export type SpaceOpIdentity = Pick<PendingSpaceOp, 'type' | 'spaceId' | 'newId'>;
 

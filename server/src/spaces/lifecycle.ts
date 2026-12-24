@@ -27,7 +27,7 @@ import {
 } from './space-act-runner.js';
 import { moveSpaceData, applySpaceRenameToConfig } from './rename.js';
 import { withIdClaimedForCreate, spaceIdConfiguredOrRetired } from './space-id-claim.js';
-import { clearSpaceOp, keepMovedRename, markSpaceOp, refuseWhileRenameHeld, refuseWipeWhileRenameStands, renameBeginsToMove, renameMayNotCommit, renameNames } from './space-op-marker.js';
+import { clearSpaceOp, dropUnworkableSpaceOp, isWorkableSpaceOp, keepMovedRename, markSpaceOp, refuseWhileRenameHeld, refuseWipeWhileRenameStands, renameBeginsToMove, renameMayNotCommit, renameNames } from './space-op-marker.js';
 import { endOrHoldRename, type ResumeResult } from './held-rename.js';
 import { configuredSpaceIds } from './space-lookup.js';
 import { assertNotRetiredSpaceId, unknownSpaceSentence } from './unknown-space.js';
@@ -1129,6 +1129,11 @@ async function resumePendingSpaceOp(): Promise<ResumeResult> {
   const cfg = getConfig();
   const op = cfg.pendingSpaceOp;
   if (!op) return { completed: true };
+  if (!isWorkableSpaceOp(op)) {
+    log.error(`"pendingSpaceOp" in config.json names no rename or deletion that can be resumed (type '${peerText(op.type)}'); the entry is dropped`);
+    try { mutateConfig(dropUnworkableSpaceOp); } catch (err) { return resumeThrew(err); }
+    return { completed: true };
+  }
 
   // A live operation in THIS process is not an interrupted one. The marker is written BEFORE the collection
   // work, and this function also runs on the config-reload path — so a reload during a rename would start a
@@ -1148,7 +1153,7 @@ async function resumePendingSpaceOp(): Promise<ResumeResult> {
   log.warn(`Resuming interrupted space ${op.type} ${peerText(target)} (started ${peerText(op.startedAt)})`);
 
   try {
-    if (op.type === 'rename' && op.newId) {
+    if (op.type === 'rename') {
       // Asked before anything moves (Q-1122): the new id was free and the space configured when the rename registered, and a hand edit can have changed
       // either since. The commit clears the marker in its own write, so a marker whose space is gone is no finished rename.
       if (op.newIdTaken || !cfg.spaces.some(s => s.id === op.spaceId) || spaceIdConfiguredOrRetired(cfg, op.newId)) return await endOrHoldRename({ ...op, newId: op.newId }, false);
@@ -1182,7 +1187,7 @@ async function resumePendingSpaceOp(): Promise<ResumeResult> {
       announceSpaceMetaStored(toId);
       log.info(`Completed interrupted rename ${peerText(target)}`);
       return { completed: true };
-    } else if (op.type === 'delete') {
+    } else {
       const errors = await dropSpaceData(op.spaceId);
       if (errors.length > 0) {
         log.error(`Could not complete pending delete ${peerText(target)}; marker kept for the next space op or restart. Errors: ${peerList(errors, '; ')}`);
@@ -1192,10 +1197,6 @@ async function resumePendingSpaceOp(): Promise<ResumeResult> {
       // a spaces array captured before it - and the same commit as the direct delete, forgetting included.
       commitSpaceDeletion(op.spaceId, mutateConfig);
       log.info(`Completed interrupted deletion ${peerText(target)}`);
-      return { completed: true };
-    } else {
-      log.error(`Unknown pendingSpaceOp type '${op.type}' — clearing marker`);
-      mutateConfig(fresh => { clearSpaceOp(fresh, op); });
       return { completed: true };
     }
   } catch (err) {
