@@ -139,11 +139,15 @@ const recordFor = (kind: Kind, type: string, properties: Props): Record<string, 
 const tabEditor = (kind: Kind): TabEditor => TAB_EDITORS.find(e => e.kind === kind)!;
 const drawerEditor = (kind: Kind): DrawerEditor => DRAWER_EDITORS.find(e => e.kind === kind)!;
 
-/** What the write carried: the `properties` of the last call of `fn` (the body is argument `at`). */
-async function writtenProps(fn: ReturnType<typeof vi.fn>, at: number): Promise<Props> {
+/**
+ * The properties the record holds after the last call of `fn` (the body is argument `at`). An update merges, and removes only what
+ * `deleteFields` names, so a stored property the save does not send is still there (Q-1209).
+ */
+async function writtenProps(fn: ReturnType<typeof vi.fn>, at: number, stored: Props = {}): Promise<Props> {
   await vi.waitFor(() => expect(fn, 'the save never reached the API').toHaveBeenCalled());
-  const body = fn.mock.calls.at(-1)![at] as { properties?: Props };
-  return body.properties ?? {};
+  const body = fn.mock.calls.at(-1)![at] as { properties?: Props; deleteFields?: string[] };
+  const removed = body.deleteFields ?? [];
+  return Object.fromEntries(Object.entries({ ...stored, ...body.properties }).filter(([key]) => !removed.includes(`properties.${key}`)));
 }
 
 /** Open the editor of `mode` for `kind`, on type `a`, holding `stored` when it is an edit. */
@@ -158,7 +162,7 @@ async function openRaw(kind: Kind, mode: Mode, stored: Props = {}): Promise<Open
     await settle(m.fixture);
     return view(m.fixture, m.host, kind, mode, async () => {
       m.state.save();
-      return writtenProps(m.api[editor.updateApi], 2);
+      return writtenProps(m.api[editor.updateApi], 2, stored);
     });
   }
   const editor = tabEditor(kind);
@@ -172,7 +176,7 @@ async function openRaw(kind: Kind, mode: Mode, stored: Props = {}): Promise<Open
     await settle(m.fixture);
     return view(m.fixture, m.host, kind, mode, async () => {
       editor.submitEdit(m.c, 'r1');
-      return writtenProps(m.api[editor.updateApi], 2);
+      return writtenProps(m.api[editor.updateApi], 2, stored);
     });
   }
   // create: the form opens on the space's first type (a memory has none), with the least valid input filled.

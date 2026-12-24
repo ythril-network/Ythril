@@ -13,7 +13,8 @@
  */
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
-import type { PropertySchema } from '../core/api.types';
+import type { PropertySchema, SpaceMetaResponse } from '../core/api.types';
+import { BrainStore } from '../pages/brain/brain-store.service';
 import { locale } from '../testing/files-page-harness';
 import { getTranslocoModule } from '../testing/transloco-testing';
 import { PropertiesEditorComponent } from './properties-editor.component';
@@ -25,6 +26,7 @@ async function openOn(value: Props, schema?: Schema) {
   TestBed.resetTestingModule();
   TestBed.configureTestingModule({
     imports: [PropertiesEditorComponent, getTranslocoModule({ translation: { en: locale('en') } })],
+    providers: [BrainStore],
   });
   const fixture = TestBed.createComponent(PropertiesEditorComponent);
   const el = fixture.nativeElement as HTMLElement;
@@ -42,10 +44,20 @@ async function openOn(value: Props, schema?: Schema) {
   };
   return {
     sent: () => sent,
-    /** What a form does when the record gets another type, or another record is opened: a new object of values with the schema of that type. */
-    give: async (next: Props, nextSchema: Schema) => {
+    /** Another record is opened in the same form: its values, with the schema of its type. */
+    open: async (next: Props, nextSchema: Schema) => {
       fixture.componentRef.setInput('schema', nextSchema);
       fixture.componentRef.setInput('value', next);
+      await settle();
+    },
+    /** The record gets another type, by the function every form calls for that. */
+    retype: async (nextSchema: Schema) => {
+      const store = TestBed.inject(BrainStore);
+      const types = { was: { propertySchemas: fixture.componentInstance.schema ?? {} }, next: { propertySchemas: nextSchema } };
+      store.spaceMeta.set({ typeSchemas: { entity: types } } as unknown as SpaceMetaResponse);
+      sent = store.retypeProperties('entity', sent, 'was', 'next', new Set(Object.keys(value)));
+      fixture.componentRef.setInput('schema', nextSchema);
+      fixture.componentRef.setInput('value', sent);
       await settle();
     },
     rename: async (key: string, to: string) => {
@@ -85,6 +97,7 @@ async function openOn(value: Props, schema?: Schema) {
     },
     /** What the value control shows. */
     shown: (key: string): string => row(key).querySelector<HTMLInputElement>('.prop-val')!.value,
+    control: (key: string): Element => row(key).querySelector('.prop-val')!,
     /** The person goes into the value and out again, without typing. */
     passThrough: async (key: string) => {
       for (const event of ['focus', 'blur']) { row(key).querySelector('.prop-val')!.dispatchEvent(new Event(event)); await settle(); }
@@ -271,19 +284,31 @@ describe.each<{ type: 'number' | 'date'; stored: string | number; next: string; 
   });
 
   it('gives way to the kept value when its control is filled anew, and going through the field changes nothing', async () => {
-    const takeRowAbove = await openOn({ note: 'n', value: stored }, SCHEMA);
-    await takeRowAbove.typeUnreadable('value');
-    await takeRowAbove.remove('note');
-    const otherControl = await openOn({ value: stored }, SCHEMA);
-    await otherControl.typeUnreadable('value');
-    await otherControl.setSchema({ value: {}, note: {} });
-    await otherControl.setSchema(SCHEMA);
-    for (const e of [takeRowAbove, otherControl]) {
-      await e.passThrough('value');
-      expect(e.sent()).toStrictEqual({ value: stored });
-      expect(e.shown('value')).toBe(String(stored));
-      expect(e.fault('value')).toBe('');
-    }
+    const e = await openOn({ value: stored }, SCHEMA);
+    await e.typeUnreadable('value');
+    await e.setSchema({ value: {}, note: {} });
+    await e.setSchema(SCHEMA);
+    await e.passThrough('value');
+    expect(e.sent()).toStrictEqual({ value: stored });
+    expect(e.shown('value')).toBe(String(stored));
+    expect(e.fault('value')).toBe('');
+  });
+
+  it('stays in its own control when the row above is taken out, and goes with its row when that one is', async () => {
+    const above = await openOn({ note: 'n', value: stored }, SCHEMA);
+    await above.typeUnreadable('value');
+    const control = above.control('value');
+    await above.remove('note');
+    expect(above.control('value')).toBe(control);
+    expect(above.fault('value')).toBe(locale('en')['propertiesEditor.unreadable']);
+    expect(above.sent()).toStrictEqual({ value: stored });
+
+    const own = await openOn({ value: stored, next: '' }, { value: { type }, next: { type } });
+    await own.typeUnreadable('value');
+    const below = own.control('next');
+    await own.remove('value');
+    expect(own.control('next'), 'the row below keeps its control, so the rest of the entry is not in it').toBe(below);
+    expect(own.sent()).toStrictEqual({ next: '' });
   });
 
   it.each<Props[string]>(type === 'number' ? ['5', '007', 1e20, 0] : ['2026-03-01'])(
@@ -302,7 +327,7 @@ describe.each<{ type: 'number' | 'date'; stored: string | number; next: string; 
   it('is not carried into another record', async () => {
     const e = await openOn({ value: stored, note: 'n' }, SCHEMA);
     await e.typeUnreadable('value');
-    await e.give({ value: saved, note: 'm' }, SCHEMA);
+    await e.open({ value: saved, note: 'm' }, SCHEMA);
     expect(e.fault('value')).toBe('');
     await e.edit('note', 'changed');
     expect(e.sent()).toStrictEqual({ value: saved, note: 'changed' });
@@ -344,15 +369,120 @@ describe('after the record is given another type', () => {
   it('a value the person typed by hand takes the type that is declared now', async () => {
     const e = await openOn({ note: 'n' });
     await e.add('seats', '5');
-    await e.give({ ...e.sent() }, SEATS);
+    await e.retype(SEATS);
     await e.edit('note', 'changed');
     expect(e.sent()).toStrictEqual({ note: 'changed', seats: 5 });
+  });
+
+  it('a value the person typed by hand takes the type that is declared now, also when the change of type is the last thing they do', async () => {
+    const e = await openOn({ note: 'n', seats: 4 }, { note: {}, seats: {} });
+    await e.add('desk', '5');
+    await e.edit('seats', 'five');
+    await e.edit('seats', '6');
+    await e.retype({ ...SEATS, desk: { type: 'number' } });
+    expect(e.sent()).toStrictEqual({ note: 'n', seats: 6, desk: 5 });
+    await e.retype({ note: {}, seats: { type: 'string' }, desk: { type: 'string' } });
+    expect(e.sent()).toStrictEqual({ note: 'n', seats: '6', desk: '5' });
+  });
+
+  it('a stored value stays as it is stored when the change of type is the last thing they do', async () => {
+    const e = await openOn({ note: 'n', seats: '5' });
+    await e.edit('note', 'changed');
+    await e.retype(SEATS);
+    expect(e.sent()).toStrictEqual({ note: 'changed', seats: '5' });
+  });
+
+  it('a number the person typed stays a number where nothing declares its type', async () => {
+    const e = await openOn({ note: 'n' }, SEATS);
+    await e.add('seats', '5');
+    await e.retype({ note: {} });
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ note: 'changed', seats: 5 });
+  });
+
+  it.each(['1.10', '1e3', '5.0', '0'])('the text "%s" the person typed is that text again once no type declares it, whatever the types in between made of it', async (text) => {
+    const e = await openOn({ note: 'n' }, { note: {} });
+    await e.add('seats', text);
+    await e.retype(SEATS);
+    expect(e.sent()).toStrictEqual({ note: 'n', seats: Number(text) });
+    await e.retype({ note: {} });
+    expect(e.sent()).toStrictEqual({ note: 'n', seats: text });
+    expect(e.shown('seats')).toBe(text);
+  });
+
+  it('a start value the person chose stays, and one nobody touched goes with its type', async () => {
+    const e = await openOn({ note: 'n' }, { note: {} });
+    await e.retype({ ...SEATS, lit: { type: 'boolean' }, open: { type: 'boolean' } });
+    await e.edit('seats', '0');
+    await e.edit('lit', 'false');
+    await e.retype({ note: {} });
+    expect(e.sent()).toStrictEqual({ note: 'n', seats: 0, lit: false });
+  });
+
+  it('a yes/no value the person emptied is still empty', async () => {
+    const e = await openOn({ open: true, note: 'n' }, { note: {} });
+    await e.edit('open', '');
+    await e.retype({ note: {}, open: { type: 'boolean' } });
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ open: '', note: 'changed' });
+  });
+
+  it('a value typed under a type that made it text stays text where nothing declares its type', async () => {
+    const e = await openOn({ seats: 5, note: 'n' }, { seats: { type: 'string' }, note: {} });
+    await e.edit('seats', '6');
+    expect(e.sent()).toStrictEqual({ seats: '6', note: 'n' });
+    await e.retype({ note: {} });
+    expect(e.sent()).toStrictEqual({ seats: '6', note: 'n' });
+  });
+
+  it('a value the person typed before its name is still there', async () => {
+    const e = await openOn({ note: 'n' }, { note: {} });
+    await e.add('', 'north');
+    await e.retype(SEATS);
+    await e.rename('', 'desk');
+    expect(e.sent()).toStrictEqual({ note: 'n', seats: 0, desk: 'north' });
+  });
+
+  it('an entry the browser cannot read stays in its control, over the value the person typed before it', async () => {
+    const e = await openOn({ seats: '4', note: 'n' });
+    await e.edit('seats', '5');
+    await e.retype(SEATS);
+    await e.typeUnreadable('seats');
+    await e.retype({ ...SEATS, room: {} });
+    expect(e.fault('seats')).toBe(locale('en')['propertiesEditor.unreadable']);
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ seats: 5, note: 'changed', room: '' });
+  });
+
+  it('a stored text is still not a typed one when the person added an empty row of the same name', async () => {
+    const e = await openOn({ seats: '5', note: 'n' });
+    await e.add('seats', '');
+    await e.retype(SEATS);
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ seats: '5', note: 'changed' });
+  });
+
+  it('a value the person typed by hand is still theirs after two changes of the type in a row', async () => {
+    const e = await openOn({ note: 'n' });
+    await e.add('seats', '5');
+    await e.retype({ note: {} });
+    await e.retype(SEATS);
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ note: 'changed', seats: 5 });
+  });
+
+  it('a stored text that was kept under an unreadable entry is sent as it is stored', async () => {
+    const e = await openOn({ seats: '5', note: 'n' }, SEATS);
+    await e.typeUnreadable('seats');
+    await e.retype({ ...SEATS, room: {} });
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ seats: '5', note: 'changed', room: '' });
   });
 
   it('a value the person had changed to another kind of text still keeps the type it was stored with', async () => {
     const e = await openOn({ seats: 5, note: 'n' });
     await e.edit('seats', 'five');
-    await e.give({ ...e.sent() }, { note: {} });
+    await e.retype({ note: {} });
     await e.edit('seats', '6');
     expect(e.sent()).toStrictEqual({ seats: 6, note: 'n' });
   });
@@ -361,7 +491,8 @@ describe('after the record is given another type', () => {
     const e = await openOn({ note: 'n' });
     await e.add('seats', '5 kg');
     await e.add('open', 'yes');
-    await e.give({ ...e.sent() }, { ...SEATS, open: { type: 'boolean' } });
+    await e.retype({ ...SEATS, open: { type: 'boolean' } });
+    expect(e.shown('seats'), 'the person sees what is sent').toBe('5 kg');
     await e.edit('note', 'changed');
     expect(e.sent()).toStrictEqual({ note: 'changed', seats: '5 kg', open: 'yes' });
     await e.edit('seats', '6');
@@ -372,7 +503,7 @@ describe('after the record is given another type', () => {
   it('a text of the next record that equals the one typed in the last is not rewritten by the type of the next', async () => {
     const e = await openOn({ open: 'no', note: 'n' });
     await e.edit('open', 'yes');
-    await e.give({ open: 'yes', note: 'n' }, { open: { type: 'boolean' }, note: {} });
+    await e.open({ open: 'yes', note: 'n' }, { open: { type: 'boolean' }, note: {} });
     await e.edit('note', 'changed');
     expect(e.sent()).toStrictEqual({ open: 'yes', note: 'changed' });
   });
@@ -380,8 +511,36 @@ describe('after the record is given another type', () => {
   it('nothing typed in one record is taken over into another that is opened after it', async () => {
     const e = await openOn({ seats: '4', note: 'n' });
     await e.edit('seats', '5');
-    await e.give({ seats: '5', note: 'of another record' }, SEATS);
+    await e.open({ seats: '5', note: 'of another record' }, SEATS);
     await e.edit('note', 'changed');
     expect(e.sent()).toStrictEqual({ seats: '5', note: 'changed' });
+  });
+
+  it('nothing typed in one record is taken over into another whose properties are all equal to it', async () => {
+    const e = await openOn({ seats: '4', note: 'n' });
+    await e.edit('seats', '5');
+    await e.open({ seats: '5', note: 'n' }, SEATS);
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ seats: '5', note: 'changed' });
+  });
+});
+
+/** The row sends a value its new control would not show: a person who types there and clears it again would remove what they never saw. */
+describe('a row whose control changes with its new name', () => {
+  it('shows the value it kept under an entry the browser could not read', async () => {
+    const e = await openOn({ seats: 5, note: 'n' }, { seats: { type: 'number' }, note: {} });
+    await e.typeUnreadable('seats');
+    await e.rename('seats', 'places');
+    expect(e.sent()).toStrictEqual({ places: 5, note: 'n' });
+    expect(e.shown('places')).toBe('5');
+    expect(e.fault('places')).toBe('');
+  });
+
+  it('shows a text that a number field cannot hold, when the new name is one of a declared number', async () => {
+    const e = await openOn({ note: 'n' }, { note: {}, weight: { type: 'number' } });
+    await e.add('load', '5 kg');
+    await e.rename('load', 'weight');
+    expect(e.sent()).toStrictEqual({ note: 'n', weight: '5 kg' });
+    expect(e.shown('weight')).toBe('5 kg');
   });
 });
