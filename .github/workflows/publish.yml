@@ -39,7 +39,7 @@ jobs:
       # an image on two public registries, notes that do not describe it, and an attribution that was owed.
       #
       # Two of its checks are only true at release time and therefore cannot be enforced per PR: that the four
-      # manifests agree on one version, and that `[Unreleased]` has been closed into a dated section. The rest
+      # manifests agree on one version, and that `changelog/UNRELEASED.md` has been cut into a dated section. The rest
       # (docs coverage, NOTICE) also runs in CI, and repeating it here costs ~2 minutes against a ~30-minute
       # multi-arch build — worth it, because it also catches a tag cut from a commit whose CI never ran.
       - name: Set up Node
@@ -231,7 +231,7 @@ jobs:
       #
       # The notes come from the CHANGELOG section for this tag, through the same extraction `release-gate.mjs`
       # uses to check it is dated and non-empty. `release-notes.mjs` exits non-zero when the section is
-      # missing or thin, so a tag pushed without closing `[Unreleased]` fails here instead of publishing a
+      # missing or thin, so a tag pushed without cutting `changelog/UNRELEASED.md` fails here instead of publishing a
       # release that describes nothing.
       - name: Create the GitHub Release from the CHANGELOG
         env:
