@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.5.11] — 2026-12-24
+
+**A patch against data loss: two changes of one record at the same moment both stay, a save in the web client sends only the properties somebody changed, and a restore beside a rename no longer empties the space.**
+
+| Changes on upgrade | Action |
+|---|---|
+| What was lost when two calls changed one record at the same moment stays lost: tags (since 0.1.0), property values (since 0.2.0), links (a file's beside a move since 4.0.0, all since 5.0.0) | Check records that several programs write at once, and send again what is missing |
+| A space that a restore emptied beside a rename stays empty (since 6.0.0) | Back up now. Then rename the space to its old id and restore the older backup. This sets **every** space back: what was written since stands only in the new backup |
+| An edit, a merge of two entities or the removal of one link that lost against other writes eight times in a row answers `409` `write_race_lost`. Until now an edit then answered `404` for a record that is there | Send the call again |
+| The second of two calls that remove the same link at the same moment answers `404`, no longer `204` | Treat it as "already removed" |
+| Not repaired: a link removed from a file while the file is being moved can come back at the new path | Remove it again after the move |
+| Not repaired: links set through a file's details while the file is being moved stay at the old path, and the call answers `404` | Set them again at the new path |
+| Not repaired: saving a record under its existing id, with a save tool or a create call, can replace what a sync stored in it at the same moment under the same version | Change existing records with the update calls |
+| Not repaired: a save still sends the form's name, description and links, a fact's or chrono entry's tags, and start values nobody chose; they replace what was stored elsewhere meanwhile | Reload the page before you edit a record that something else writes to |
+
+### Changed
+
+- **Links:** with strict linkage, adding a link is no longer refused because another link of the same record points at something that is gone.
+
+### Fixed
+
+- **Records:** two edits of one entity, fact, chrono entry, edge or file's details at the same moment both keep the properties they set, for entities and edges the tags too. The later one overwrote the other, and both answered success. An edit that meets a sync is covered too.
+- **Records:** a merge of two entities keeps what another call stored in one of them while the merge ran.
+- **Records:** an edit or the resolving of a version conflict no longer brings back the text of a chrono entry that the retention period cleared in the same moment.
+- **Files:** writing a file again while its record is being removed leaves a file with its record; the record was missing.
+- **Links:** adding or removing one link changes that link only, also when the face recogniser adds it. A link that another call added at the same moment was removed, on every member of the network, and one that another call removed came back.
+- **Links:** a link added to a file while the file is moved stands at the new path; it was removed. A move that stopped halfway and is finished later keeps every link.
+- **Restore:** a restore asked for while a space was being renamed emptied that space and ended as completed. It is now refused with `409` `restore_rename_stands` until the rename has ended.
+- **Restore:** beside a rename that stopped part way, a restore leaves that space as it is, restores the other spaces, and its report says why. The same holds for a space whose rename ended after the restore was asked for. Until you abandon that restore, only an instance admin can use the instance.
+- **Web client:** a save sends only the properties somebody changed in the form. It sent all of them, so an older value on the form replaced one that a tool, another tab or a synced instance had stored meanwhile. This holds for the record form and the JSON window.
+- **Web client:** a property that somebody removed elsewhere, or that a change of type removed, no longer comes back with the next save of an open record.
+- **Web client:** a property marked "not declared" keeps its value when it is renamed to a property the type declares. That property's start value, such as 0 or "false", was saved in its place, with no message. The upgrade does not restore a value lost that way.
+- **Web client:** a text typed in one record is no longer taken for typed in the next record that is opened, where it could be stored as a number.
+- **Web client:** a number stored as text stays text when its field holds an unreadable entry, such as "5-10", and the record gets another type.
+- **Web client:** a value typed by hand is stored as the number, date or yes/no that the record's type declares, also when choosing that type is the last step before the save. It was sent as text, which a strict space refused.
+- **Web client:** answering no to the question about removed properties no longer changes the type of another record that was opened meanwhile.
+- **Web client:** a value typed before the name of its property is no longer lost when the record gets another type.
+- **Web client:** renaming a property no longer leaves its value field empty while a value is still stored under it.
+
 ## [6.5.10] — 2026-12-24
 
 **A patch against damaged properties in every release up to 6.5.9: saving a record in the web client no longer turns numbers and yes/no values into text, removes a property that was stored elsewhere meanwhile, or keeps the old value of a field somebody emptied.**
