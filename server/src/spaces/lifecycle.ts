@@ -85,7 +85,11 @@ export async function initSpace(
   spaceId: string,
   opts: { waitForVectorReady?: boolean } = {},
 ): Promise<void> {
-  if (renameTakesAway(getConfig(), spaceId)) return;
+  const isConfigured = (): boolean => getConfig().spaces.some(s => s.id === spaceId);
+  // A rename can also end while this runs: then no marker stands, and the id it had is gone from the config. (A new space is initialised before it is in it.)
+  const servedAtFirst = isConfigured();
+  const takenAway = (): boolean => renameTakesAway(getConfig(), spaceId) || (servedAtFirst && !isConfigured());
+  if (takenAway()) return;
   const waitForVectorReady = opts.waitForVectorReady ?? true;
   const db = getDb();
   // Before anything reads a collection: from here on every write to a record collection is followed, so the
@@ -101,7 +105,7 @@ export async function initSpace(
   for (const suffix of SPACE_COLLECTIONS) {
     const name = `${spaceId}_${suffix}`;
     if (!existing.has(name)) {
-      if (renameTakesAway(getConfig(), spaceId)) return;
+      if (takenAway()) return;
       // Made by another init of the space meanwhile: it stands, which is all this wants.
       await db.createCollection(name).catch((err: unknown) => { if (!isNamespaceExists(err)) throw err; });
       createdNow.add(name);
@@ -109,6 +113,7 @@ export async function initSpace(
     }
   }
 
+  if (takenAway()) return;
   // Self-heal data left invisible by an older rename / aliased sync (see above).
   await repairStaleSpaceIds(spaceId);
 
@@ -296,6 +301,8 @@ async function initOwedSpaces(): Promise<OwedInitPass> {
   const toInit = [...owedInit].filter(id => !renameTakesAway(cfg, id) && !deletionStands(id));
   const failures = new Map<string, unknown>();
   const walk = await eachSpace(SPACE_INIT_STEP, toInit, async (spaceId) => {
+    // Renamed or removed since the walk began: an init now would make its collections anew under an id no space has.
+    if (!getConfig().spaces.some(s => s.id === spaceId)) return;
     log.debug(`Initialising space: ${spaceId}`);
     try {
       // Collections, regular indexes and the vector-index create/update are awaited here; only the READY *poll* is deferred to the
@@ -333,9 +340,13 @@ async function initOwedSpaces(): Promise<OwedInitPass> {
  * Initialise the spaces an init walk had left out and whose rename is over by now, however it ended: under the new id once it committed, under the old one
  * when it was moved back or an admin ended it. Never throws: the rename has ended whatever this comes to, and a space whose init fails stays owed to the
  * next reload, as any other.
+ *
+ * `ended`: the rename that has just ended. A walk that runs right now can have met its space part way and been told to do nothing, and it looks for a
+ * standing rename only when it is through. A space that walk still owes is therefore taken as left out, whatever the walk made of it.
  */
-export async function payLeftOutInits(): Promise<void> {
+export async function payLeftOutInits(ended?: { oldId: string; newId: string }): Promise<void> {
   const cfg = getConfig();
+  if (ended && owedInit.has(ended.oldId)) leftOutInit.set(ended.oldId, ended.newId);
   let due = false;
   for (const [oldId, newId] of [...leftOutInit]) {
     if (renameTakesAway(cfg, oldId)) continue;
@@ -1257,6 +1268,8 @@ async function resumePendingSpaceOp(): Promise<ResumeResult> {
         log.error(`Could not complete pending rename ${peerText(target)}; marker kept for the next space op or restart. Errors: ${peerList(errors, '; ')}`);
         return { completed: false, reason: errors.join('; ') };
       }
+      // While the marker still says it: an init walk that runs now looks for it only when it is through, and would count the old id as done.
+      leaveOutWhatARenameTakes();
       // Re-resolve inside the write. The space was looked up before `moveSpaceData`, which renames
       // every collection and takes seconds; a config reload in that window replaces cfg.spaces and
       // leaves it orphaned, so committing it would move the data, clear the marker, and keep the OLD
