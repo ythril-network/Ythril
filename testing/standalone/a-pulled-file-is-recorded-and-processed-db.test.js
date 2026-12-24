@@ -137,6 +137,13 @@ describe('a file the pull delivers is recorded and processed, or it is not kept'
     });
   });
 
+  it('the download names its network, as the manifest and the upload do: a peer in two networks answers for the one that asks', async () => {
+    door.seedPeerFile(S, 'named.html', 'bytes');
+    await door.sync();
+    assert.deepEqual(door.state.fileDownloads.map(d => [d.path, d.networkId]), [['named.html', door.NET]],
+      'the peer cannot tell which network asks, so a space it left in another network is declined here');
+  });
+
   describe('a pulled CHANGED version replaces what the previous one left (Q-260)', () => {
     it('its job is a fresh pending one, its passages and sidecar rows go when the new run starts, and a neighbour that did not change keeps all of it', async () => {
       const V1 = (n) => `first version of ${n}`;
