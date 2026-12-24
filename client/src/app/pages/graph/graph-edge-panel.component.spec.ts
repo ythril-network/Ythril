@@ -244,6 +244,27 @@ describe('what the edge panel shows (Q-1091)', () => {
     expect((popup.componentInstance as EntryPopupComponent).recordType).toBe('edge');
   });
 
+  // A new label or start gives an edge a new id: opened again from the record read first, the next save went to an id that is gone (Q-1195).
+  it.each(['saved', 'savedWithWarnings'] as const)('holds the record of the last save (`%s`), not the one it read first', async (told) => {
+    const { p, built } = await loadedEdges();
+    clickLine(p, built, 'hub', 'a');
+    answerEdge(theRead(p));
+    p.fixture.detectChanges();
+    const popup = () => p.fixture.debugElement.query(By.directive(EntryPopupComponent))?.componentInstance as EntryPopupComponent | undefined;
+    inPanel(p, 'graph.record.openInBrain')?.click();
+    p.fixture.detectChanges();
+    const stored = { ...EDGE_DOC, _id: 'e-2', label: 'likes', properties: { since: '2024' } };
+    popup()![told].emit(structuredClone(stored));
+    p.fixture.detectChanges();
+    expect(!!popup(), 'warnings are read in the popup, so it stays for them').toBe(told === 'savedWithWarnings');
+    popup()?.closed.emit();
+    p.fixture.detectChanges();
+    expect(norm(edgePanel(p)), 'the panel shows the stored value').toContain('2024');
+    inPanel(p, 'graph.record.openInBrain')?.click();
+    p.fixture.detectChanges();
+    expect(popup()?.record).toMatchObject({ _id: 'e-2', label: 'likes' });
+  });
+
   // Pre-ship lens sweep, I3: the two end buttons were named by the record alone, with the direction mark hidden, so a reader could not tell the start from the end.
   it('names each end button by its direction as well as its record', async () => {
     const { p, built } = await loadedEdges();

@@ -9,6 +9,7 @@
  * - A write naming one language twice (`label@de` and `label@DE`) is refused with the package's `language_repeated` sentence, every mode.
  * - A write of `label@de` onto a record holding `label@DE` (a peer's spelling) replaces it: one key per language is left.
  * - `deleteFields: ['properties.label@de']` removes every spelling of German and nothing else; `properties.weight@unit` removes the unit only.
+ * - An update that writes `label@de` and removes `properties.label@DE` renames the key: the text it writes stays (Q-1195).
  * - A quantity's default fills the plain value only when neither the value nor its unit is given, and never writes a unit.
  * - A merge of `300 g` and `1 kg` with `fn:avg` stores `0.65` in kg and no unit; `300 g` and `0.3 kg` are no conflict; `absorbed` takes the
  *   value and its unit together; a resolution naming `weight@unit` is refused.
@@ -86,8 +87,8 @@ describe('deleteFields removes a language whole, and a unit alone', { skip }, ()
   const mode = 'strict';
   const space = spaceOf(mode);
   const DOORS = {
-    'REST update': (paths) => d.rest('PATCH', `/api/brain/spaces/${space}/entities/${IDS.entity}`, { deleteFields: paths }).then(a => ({ ok: a.status < 400, text: a.text })),
-    'MCP update_entity': (paths) => d.mcp('update_entity', { space, id: IDS.entity, deleteFields: paths }).then(a => ({ ok: !a.isError, text: a.text })),
+    'REST update': (paths, properties) => d.rest('PATCH', `/api/brain/spaces/${space}/entities/${IDS.entity}`, { deleteFields: paths, ...(properties ? { properties } : {}) }).then(a => ({ ok: a.status < 400, text: a.text })),
+    'MCP update_entity': (paths, properties) => d.mcp('update_entity', { space, id: IDS.entity, deleteFields: paths, ...(properties ? { properties } : {}) }).then(a => ({ ok: !a.isError, text: a.text })),
     // No bulk case: a bulk item takes no `deleteFields` (it answers `unknown_field`); the planners' removal path is reached by RDF Update.
   };
   for (const [name, del] of Object.entries(DOORS)) {
@@ -98,6 +99,15 @@ describe('deleteFields removes a language whole, and a unit alone', { skip }, ()
       const rec = await d.stored(mode, 'entity');
       assert.equal(Object.hasOwn(rec.properties, 'label@DE'), false, JSON.stringify(rec.properties));
       assert.equal(rec.properties['label@fr'], 'chaise');
+    });
+    // What an editor sends when somebody corrects the case of a tag: the new key, and the removal of the one that is no longer there.
+    it(`${name}: a write of label@de that removes label@DE keeps the text it writes`, async () => {
+      await d.fresh(mode, SEED);
+      const a = await del(['properties.label@DE'], { 'label@de': 'Stuhl' });
+      assert.equal(a.ok, true, a.text.slice(0, 300));
+      const rec = await d.stored(mode, 'entity');
+      assert.equal(rec.properties['label@de'], 'Stuhl', JSON.stringify(rec.properties));
+      assert.equal(Object.hasOwn(rec.properties, 'label@DE'), false, JSON.stringify(rec.properties));
     });
     it(`${name}: properties.weight@unit removes the unit only`, async () => {
       await d.fresh(mode, SEED);
