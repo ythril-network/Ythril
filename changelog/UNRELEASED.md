@@ -274,6 +274,13 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 
 ### Fixed
 
+- **Entity search:** the A-Z mode lists an entity for any part of its name, in any case: the name typed whole first, then names that start with the words. It found only a whole, exactly typed name.
+- **Entity search:** switching between Semantic and A-Z searches again, the list opens for the next words typed after a pick, a search without a match says so, and the list never shows rows found for other words.
+- **Record drawer:** a fact or a chrono entry keeps its linked entities when it is saved after it was opened from the Graph page, a relation or Review, or opened again right after a save; that save detached them all.
+- **Record drawer:** taking the last linked fact off a chrono entry is stored, and a saved edge still shows the names of its two ends.
+- **Record drawer:** a record opened while an earlier save is still under way stays open when that save is answered; the earlier record took its place, and the next save wrote the opened record's fields onto it. The same record opened again shows what was saved and keeps what was typed since.
+- **Record drawer, Files:** a save changes only the links you added or took off. Links that somebody else or a job added or detached while the form was open stay as they are; the save put the form's older list in their place.
+- **Record drawer, Files:** a save that fails after the record or file was left says so in a message naming it; it failed silently.
 - **Graph:** a large cloud loads a third faster; its 3D layout takes a quarter less time, same positions.
 - **Edges:** an edge's `type` is stored trimmed of surrounding whitespace on every door; `save_edge`, inline edges and `save_bulk` kept the spaces.
 - **Translations:** German says "Bezeichnung" (a space or token), "Label" (an edge), "Tags" and "Speicher", no longer "Etikett", "Schlagworte" or "Lagerung"; Polish says "tag" and "Pamięć", no longer "etykietka", "Składowanie" or "Magazyn", and its Refresh buttons say "Odśwież".
@@ -326,6 +333,12 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Files:** a folder delete or move over an unreadable subtree answers `500 file_system_fault` and changes nothing.
 - **Files:** a resumed import whose spool cannot be read is retried, not failed and deleted; the at-rest file pass names an unreadable folder and goes on.
 - **Files:** a delete, move or space wipe that waits for a media job's write waits half a second longer than that write may take; before, it could fail with a store timeout while the write was finishing.
+- **Files:** a file keeps its linked records when its details are saved a second time without opening it again; that save detached them all. When a file's details cannot be read, the form says why and a save no longer replaces them with an empty form.
+- **Files:** saving a file's details after moving to another folder saves them to the file that was opened; they went to the file of the same name in the folder on screen.
+- **Files:** what is typed into a file's details stays while files are being processed; the page's refresh replaced it every few seconds. A description generated meanwhile is kept unless you edited it.
+- **Files:** a folder that is slow to list no longer puts its rows under the name of the folder or space opened since; renaming or deleting such a row could reach another file of the same name.
+- **Files:** arrow keys, Escape and a second press on the File meta tab no longer drop what is typed into a file's details, and arrow keys no longer open another folder's file while a folder loads.
+- **Files:** details of a file renamed while it is open are saved under its new name, and the rename's Save button is no longer covered while a file is open.
 - **Database:** a transaction the write bound ends after it retried a write conflict always keeps it as the timeout's cause.
 - **Database:** a transaction the database ends at the write bound's deadline, or a moment before Ythril's clock reads it (a write or a single-document read), answers the bound's timeout, not the database's raw time-limit error.
 - **Workstation:** `npm run local-connector:dev` builds the schema package it imports first and starts the local connector from a fresh clone, as the guide says.
