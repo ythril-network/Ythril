@@ -183,5 +183,8 @@ and an older client must still show the space as closed rather than fail on the 
 with the standing act's own write-refusal code (`space_being_restored` or `space_being_migrated`), the sentence the space's writes are
 refused with, and nothing registered. It is never queued behind the act with its request held open for the act's length; send it again
 once the act has completed. A rename meeting a deletion or wipe of its space is refused too (`409`, no code), and so is a
-rename, deletion or wipe of a space that a [held rename](06-spaces-api.md#rename-a-space) names. A wipe of the new id is refused
-as long as any rename to it is not over, because data of the old space can stand there.
+rename, deletion or wipe of a space that a [held rename](06-spaces-api.md#rename-a-space) names. A wipe of
+either space, whole or of some `types`, is refused (`409`, no code) while an interrupted rename between them is not over,
+because data of the old space can stand under both ids. A wipe asked for while the rename is running waits for it and
+then wipes the space under its new id. A restore is refused while any rename is not over
+([restore](12a-data-management-api.md#post-apiadmindatarestore)).
