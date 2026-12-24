@@ -20,7 +20,7 @@ import { retargetSpaceAliases, spaceNameInUseRefusal, SpaceNameInUseError } from
 import { repairStaleSpaceIds, repairStaleSpaceIdsReporting } from './_shared.js';
 import { RenameLedger } from './rename-ledger.js';
 import { isIdBeingCreated } from './space-id-claim.js';
-import { clearSpaceOp, heldRenameRefusal, keepMovedRename, markSpaceOp, renameMayNotCommit, SpaceHeldByRenameError } from './space-op-marker.js';
+import { clearSpaceOp, heldRenameRefusal, keepMovedRename, markSpaceOp, ownSpaceOp, renameMayNotCommit, SpaceHeldByRenameError, standingSpaceOps } from './space-op-marker.js';
 import { forgetHeld } from './schema-stamp.js';
 import {
   runSpaceAct, registerSpaceAct, releaseSpaceActWaiter, defineSpaceActBody, spaceActStands, SpaceActsClosedError,
@@ -91,12 +91,42 @@ class RenameMovedBack extends Error {
   }
 }
 
+/** Runs one step on the files tree within the bound of the act that asks (a stuck mount fails the attempt instead of holding the lane). */
+type FileTreeStep = <T>(fn: () => Promise<T>) => Promise<T>;
+
+/**
+ * How far the move of one directory came, read from the call itself: the act's bound ends the wait for it and never the call, so a step that failed can
+ * still move its directory afterwards.
+ */
+interface FolderMove { state: 'not begun' | 'running' | 'landed' | 'refused' }
+
+/** Keep in `move` what becomes of `work`, the call that moves the directory; answers `work`. */
+function followed(move: FolderMove, work: ReturnType<typeof moveTree>): ReturnType<typeof moveTree> {
+  move.state = 'running';
+  return work.then(
+    (outcome) => { move.state = outcome === 'absent' ? 'refused' : 'landed'; return outcome; },
+    (err: unknown) => { move.state = 'refused'; throw err; },
+  );
+}
+
+/**
+ * Move a directory of a refused rename back. Once its move landed, what stands under the new name is this rename's, whatever stands under the old one:
+ * an empty directory made there again gives way, one that holds something makes this throw, so the ledger names what stays (Q-1152). A move that was
+ * refused is put back only when the old name is free: with both standing it never happened, and the new name's directory is not ours. While the call
+ * still runs nobody can say where the directory will stand, so this throws and the rename stays unfinished.
+ */
+async function treeBack(fileTree: FileTreeStep, from: string, to: string, move: FolderMove): Promise<void> {
+  if (move.state === 'running') throw new Error('its move did not end in time and is still running');
+  if (!(await bytesPresent(from)) || (move.state !== 'landed' && await bytesPresent(to))) return;
+  await fileTree(() => moveTree(from, to, { replaceDestination: 'if-empty' }));
+}
+
 /** Physically move a space's MongoDB collections and file directories from
  *  {oldId}_* / files/oldId to {newId}_* / files/newId. Idempotent — after a partial
  *  run, only the collections/dirs still under `oldId` remain to move, so re-running
  *  completes it. Returns hard errors (empty on full success). */
 export async function moveSpaceData(
-  oldId: string, newId: string, fileTree: <T>(fn: () => Promise<T>) => Promise<T> = (fn) => fn(),
+  oldId: string, newId: string, fileTree: FileTreeStep = (fn) => fn(),
   /**
    * Every step that moves something records it here with the call that moves it back (`rename-ledger.ts`): the caller that ends a
    * rename which did not commit moves it all back. A caller that only finishes a rename (the boot resume) passes none and never undoes.
@@ -112,7 +142,11 @@ export async function moveSpaceData(
 ): Promise<string[]> {
   const db = getDb();
   const errors: string[] = [];
-  const stands = async (name: string): Promise<boolean> => (await db.listCollections({ name }, { nameOnly: true }).toArray()).length > 0;
+  /** The store's own id of the collection that stands under `name`, which a rename keeps; null when none stands there. */
+  const collectionIdOf = async (name: string): Promise<string | null> => {
+    const [found] = await db.listCollections({ name }, { nameOnly: false }).toArray();
+    return found ? String(found.info?.uuid) : null;
+  };
   const there = (p: string): Promise<boolean> => bytesPresent(p);
 
   // 1. Rename MongoDB collections ({oldId}_* → {newId}_*). Only collections still
@@ -122,7 +156,7 @@ export async function moveSpaceData(
   //    so `_` cannot occur inside an id and separates cleanly (`work-archive_facts` does not start with
   //    `work_`). See the fuller note on the drop path in `lifecycle.ts`, which has the same dependency with
   //    worse consequences. Pinned by `space-id-prefix-safety.test.js`.
-  const existingColls = await db.listCollections().toArray();
+  const existingColls = await db.listCollections({}, { nameOnly: false }).toArray();
   const standingNames = new Set(existingColls.map(c => c.name));
   const prefix = `${oldId}_`;
   /** The collections this attempt may have moved: what its `spaceId` rewrite covers, and the only ones its move back rewrites. */
@@ -131,12 +165,15 @@ export async function moveSpaceData(
     const suffix = coll.name.slice(prefix.length);
     const newName = `${newId}_${suffix}`;
     // A collection already standing at the destination is not this step's: the store refuses a move onto it, and the move back must not take it.
-    // Recorded before the call, and moved back only when the collection is under the new name and the old one is gone: a move that landed and then
-    // threw is put back, one that never landed is not.
+    // Recorded before the call, and moved back when what stands under the new name IS this collection (the store's id, which a move keeps): a move that
+    // landed and then threw is put back, one that never landed is not. Never judged by whether the old name stands: an index build can have made an empty
+    // collection there meanwhile, and a back that returned then said "moved back" of documents still under the new name (Q-1152). It throws instead.
     if (!standingNames.has(newName)) {
       movedNames.push(newName);
+      const movedId = String(coll.info?.uuid);
       ledger.did(`collection ${newName}`, async () => {
-        if (!(await stands(newName)) || await stands(coll.name)) return;
+        if (await collectionIdOf(newName) !== movedId) return;
+        if (await collectionIdOf(coll.name) !== null) throw new Error(`a collection was made again under its old name '${coll.name}'`);
         await db.collection(newName).rename(coll.name);
       });
     }
@@ -276,16 +313,12 @@ export async function moveSpaceData(
   // empty directory is moved into, a non-empty one fails the step and is never deleted.
   try {
     // Bounded when an act runs it (`fileTree`): a stuck mount fails the attempt instead of holding the lane.
-    // Recorded before the call, and put back only when the tree is under the new name and gone from the old one: a directory that was never at the old
-    // name, or one that never moved, is not the step's to move (a directory that stood under the new name before is not touched).
-    const hadFiles = await there(oldDir);
-    if (hadFiles) {
-      ledger.did(`files directory of ${newId}`, async () => {
-        if (await there(oldDir) || !(await there(newDir))) return;
-        await fileTree(() => moveTree(newDir, oldDir, { replaceDestination: 'if-empty' }));
-      });
-    }
-    if (await fileTree(() => moveTree(oldDir, newDir, { replaceDestination: 'if-empty' })) === 'moved') {
+    // Recorded before the call, and put back by `treeBack`: a directory that was never at the old name, or one that never moved, is not the step's to
+    // move (a directory that stood under the new name before is not touched).
+    const move: FolderMove = { state: 'not begun' };
+    if (await there(oldDir)) ledger.did(`files directory of ${newId}`, () => treeBack(fileTree, newDir, oldDir, move));
+    const moved = await fileTree(() => followed(move, moveTree(oldDir, newDir, { replaceDestination: 'if-empty' })));
+    if (moved !== 'absent') {
       log.debug(`Moved files directory ${peerText(oldDir)} → ${peerText(newDir)}`);
     }
   } catch (err) {
@@ -296,13 +329,10 @@ export async function moveSpaceData(
   const oldChunks = path.resolve(dataRoot, '.chunks', oldId);
   const newChunks = path.resolve(dataRoot, '.chunks', newId);
   try {
-    if (await there(oldChunks)) {
-      ledger.did(`chunk uploads directory of ${newId}`, async () => {
-        if (await there(oldChunks) || !(await there(newChunks))) return;
-        await fileTree(() => moveTree(newChunks, oldChunks, { replaceDestination: 'staging' }));
-      });
-    }
-    const moved = await fileTree(() => moveTree(oldChunks, newChunks, { replaceDestination: 'staging' }));
+    const move: FolderMove = { state: 'not begun' };
+    if (await there(oldChunks)) ledger.did(`chunk uploads directory of ${newId}`, () => treeBack(fileTree, newChunks, oldChunks, move));
+    // On a repeat the directory under the new name holds what the first attempt moved: the space's own uploads, never emptied.
+    const moved = await fileTree(() => followed(move, moveTree(oldChunks, newChunks, { replaceDestination: earlierAttempt ? 'merge' : 'staging' })));
     if (moved === 'replaced') {
       log.warn(`Removed leftover chunked-upload staging of '${peerText(newId)}' (no configured space owns it) to move the chunk uploads of '${peerText(oldId)}' into its place`);
     }
@@ -534,9 +564,8 @@ async function renameSpaceUnqueued(ctx: SpaceActBodyContext): Promise<SpaceActBo
   const { entry } = ctx;
   const oldId = entry.localId;
   const newId = entry.newId ?? '';
-  const marker = getConfig().pendingSpaceOp;
   // A held rename is not resumed from here: its act ends with the refusal, or it would be tried again for ever.
-  const resuming = marker?.type === 'rename' && marker.spaceId === oldId && !marker.newIdTaken;
+  const resuming = standingSpaceOps(getConfig()).some(op => op.type === 'rename' && op.spaceId === oldId && !op.newIdTaken);
   if (!resuming) {
     const refusal = renameRefusal(getConfig(), oldId, newId, entry.id);
     if (refusal) return { refusal };
@@ -608,9 +637,7 @@ async function renameSpaceInner(
   const refusal = renameRefusal(cfg, oldId, newId, entryId);
   if (refusal) throw refusal;
 
-  const resuming = cfg.pendingSpaceOp?.type === 'rename'
-    && cfg.pendingSpaceOp.spaceId === oldId
-    && cfg.pendingSpaceOp.newId === newId;
+  const resuming = ownSpaceOp(cfg, { type: 'rename', spaceId: oldId, newId }) !== undefined;
   if (cfg.pendingSpaceOp && !resuming) {
     // Another op's marker: finish it first (`settlePendingSpaceOpBefore`), or refuse with why it cannot be. Imported
     // at the call because `lifecycle.ts` imports this module — a static import back would close a cycle.
@@ -685,8 +712,14 @@ async function refusedRenameEnd(
   } else if (left.length === 0) {
     log.error(`Rename of space '${peerText(oldId)}' to '${peerText(newId)}' was refused and moved back, but its marker could not be cleared. The marker is kept: repeating the same rename finishes it.`);
   } else {
-    try { mutateConfig(fresh => { keepMovedRename(fresh, { type: 'rename', spaceId: oldId, newId, startedAt: new Date().toISOString() }); }); }
+    let over = false;
+    try { mutateConfig(fresh => { over = !keepMovedRename(fresh, { type: 'rename', spaceId: oldId, newId, startedAt: new Date().toISOString() }); }); }
     catch (err) { log.error(`Could not store the marker of the refused rename of '${peerText(oldId)}' to '${peerText(newId)}': ${peerText(err)}`); }
+    // An edit of config.json made it so while this rename moved its data back: nothing is owed, and a repeat would find no space of the old name.
+    if (over) {
+      log.error(`Rename of space '${peerText(oldId)}' to '${peerText(newId)}' was refused, but config.json names the space '${peerText(newId)}' by now and holds no marker of the rename. Its data stands under '${peerText(newId)}' in part (${peerText(left.join('; '))}); what was moved back stands under '${peerText(oldId)}'.`);
+      return new RenameMovedBack(new Error(`Space '${newId}' already exists: config.json was changed while the rename ran, and part of the data of '${oldId}' stands under each name. An instance admin finds the parts named in the server log.`));
+    }
     log.error(`Rename of space '${peerText(oldId)}' to '${peerText(newId)}' was refused and could not all be moved back; ${peerText(left.join('; '))} stay under '${peerText(newId)}'. The marker is kept: repeating the same rename finishes it.`);
   }
   const owed = !markerCleared;

@@ -15,8 +15,8 @@ import { log, peerText } from '../util/log.js';
 import { warnOnce } from '../util/warn-once.js';
 import { clearSpaceOp, END_A_HELD_RENAME, HELD_RENAME_STATUS, holdRename, whyARenameIsHeld } from './space-op-marker.js';
 
-/** What a resume did: finished (or found nothing to do), or did not, and why. */
-export type ResumeResult = { completed: true } | { completed: false; reason: string; cause?: unknown };
+/** What a resume did: finished (or found nothing to do), or did not, and why. `held`: this rename waits for an operator, and no other operation waits for it. */
+export type ResumeResult = { completed: true } | { completed: false; reason: string; cause?: unknown; held?: true };
 
 /** Said once per held rename: every later start, reload and space operation meets its marker again. */
 const heldSaid = warnOnce<string>();
@@ -59,5 +59,5 @@ export async function endOrHoldRename(op: PendingSpaceOp & { newId: string }, mo
   heldSaid(`${spaceId}\0${newId}`, () => log.error(`The interrupted rename of ${names} is held: part of the data had moved, and ${whyARenameIsHeld(op)}, `
     + 'so it can neither be finished nor undone. Neither space can be renamed, deleted or wiped until an operator has settled which data belongs to which space and '
     + `${END_A_HELD_RENAME}; every other space goes on.`));
-  return { completed: false, reason: `${whyARenameIsHeld(op)}, after part of the data had moved` };
+  return { completed: false, held: true, reason: `${whyARenameIsHeld(op)}, after part of the data had moved` };
 }

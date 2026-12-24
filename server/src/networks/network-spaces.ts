@@ -49,6 +49,7 @@ import { startInBackground } from '../util/background-work.js';
 import { networkRole } from './network-role.js';
 import { spaceAdditionOwed } from './round-state.js';
 import { retiredSpaceIdRefusal } from '../spaces/unknown-space.js';
+import { spaceOpUnderWay } from '../spaces/space-op-marker.js';
 
 /** The shape a space id has everywhere else it is accepted — create, rename, the join's space map. */
 const SPACE_ID = /^[a-z0-9-]{1,40}$/;
@@ -404,7 +405,7 @@ export async function healAnnouncedAliases(networkId: string, fromInstanceId: st
     const cfg = getConfig();
     // A rename or delete is moving a space: the next cycle heals against its result. A held rename moves nothing and stands for as long as an
     // operator leaves it, so it stops no heal.
-    if (cfg.pendingSpaceOp && !cfg.pendingSpaceOp.newIdTaken) return;
+    if (spaceOpUnderWay(cfg)) return;
     const net = cfg.networks.find(n => n.id === networkId);
     if (!net) return;
     const heals = healSpaceAliases(net, fromInstanceId, announced, spaceNames);

@@ -13,7 +13,7 @@ import { getConfig, saveConfig, mutateConfig, getEmbeddingConfig, getDataRoot } 
 import { ensureSpaceFilesDir } from '../files/files.js';
 import { invalidateUsageCache } from '../quota/quota.js';
 import { log, peerList, peerText } from '../util/log.js';
-import type { Config, SpaceConfig, FactDoc } from '../config/types.js';
+import type { Config, PendingSpaceOp, SpaceConfig, FactDoc } from '../config/types.js';
 import type { ParsedSpaceMeta } from './body-schemas.js';
 import { VECTOR_INDEXED_COLLECTIONS, dropCollectionSearchIndexes } from './vector-index.js';
 import { spaceActKnob } from './space-act-contract.js';
@@ -27,7 +27,7 @@ import {
 } from './space-act-runner.js';
 import { moveSpaceData, applySpaceRenameToConfig } from './rename.js';
 import { withIdClaimedForCreate, spaceIdConfiguredOrRetired } from './space-id-claim.js';
-import { clearSpaceOp, dropUnworkableSpaceOp, isWorkableSpaceOp, keepMovedRename, markSpaceOp, refuseWhileRenameHeld, refuseWipeWhileRenameStands, renameBeginsToMove, renameMayNotCommit, renameNames } from './space-op-marker.js';
+import { clearSpaceOp, dropUnworkableSpaceOp, isWorkableSpaceOp, keepMovedRename, markSpaceOp, ownSpaceOp, refuseWhileRenameHeld, refuseWipeWhileRenameStands, renameBeginsToMove, renameMayNotCommit, renameNames, spaceOpUnderWay, standingSpaceOps } from './space-op-marker.js';
 import { endOrHoldRename, type ResumeResult } from './held-rename.js';
 import { configuredSpaceIds } from './space-lookup.js';
 import { assertNotRetiredSpaceId, unknownSpaceSentence } from './unknown-space.js';
@@ -739,7 +739,7 @@ async function removeOwnCopy(spaceId: string, ctx: SpaceActBodyContext): Promise
   const builtIn = builtInRefusal(space, 'delete');
   if (builtIn) throw builtIn;
 
-  const resuming = cfg.pendingSpaceOp?.type === 'delete' && cfg.pendingSpaceOp.spaceId === spaceId;
+  const resuming = ownSpaceOp(cfg, { type: 'delete', spaceId }) !== undefined;
   if (cfg.pendingSpaceOp && !resuming) {
     // Another op's marker: finish it first, or refuse with why it still cannot be finished.
     await settlePendingSpaceOpBefore(`delete space '${spaceId}'`, [spaceId]);
@@ -1090,7 +1090,7 @@ export async function settlePendingSpaceOpBefore(attempted: string, ids: readonl
   if (!getConfig().pendingSpaceOp) return;
   const result = await resumeStandingSpaceOps();
   if (result.completed) return;
-  const pending = getConfig().pendingSpaceOp;
+  const pending = nextSpaceOp(getConfig());
   if (!pending) return;   // cleared by a reload while the resume failed
   if (pending.newIdTaken) {
     refuseWhileRenameHeld(getConfig(), ids, attempted);
@@ -1117,17 +1117,24 @@ function resumeThrew(err: unknown): ResumeResult {
   return { completed: false, reason, cause: err };
 }
 
-/** Resume the operation under way, and every one that stood behind it, until one cannot complete or none is left (each that completes clears its marker). */
+/**
+ * Resume every operation that stands, until one cannot complete or none is left (each that completes clears its marker). A rename that this holds stops
+ * nothing: its marker says so from then on, and the next one that can go on is taken.
+ */
 async function resumeStandingSpaceOps(): Promise<ResumeResult> {
   for (;;) {
     const result = await resumePendingSpaceOp();
-    if (!result.completed || !getConfig().pendingSpaceOp) return result;
+    if (!getConfig().pendingSpaceOp) return result;
+    if (!result.completed && !(result.held && spaceOpUnderWay(getConfig()))) return result;
   }
 }
 
+/** The operation the resume takes next: the first that can go on, wherever a hand put it, else the first held rename. */
+const nextSpaceOp = (cfg: Config): PendingSpaceOp | undefined => standingSpaceOps(cfg).find(op => !op.newIdTaken) ?? cfg.pendingSpaceOp;
+
 async function resumePendingSpaceOp(): Promise<ResumeResult> {
   const cfg = getConfig();
-  const op = cfg.pendingSpaceOp;
+  const op = nextSpaceOp(cfg);
   if (!op) return { completed: true };
   if (!isWorkableSpaceOp(op)) {
     log.error(`"pendingSpaceOp" in config.json names no rename or deletion that can be resumed (type '${peerText(op.type)}'); the entry is dropped`);
@@ -1162,7 +1169,7 @@ async function resumePendingSpaceOp(): Promise<ResumeResult> {
       let begins = false;
       mutateConfig(fresh => { begins = renameBeginsToMove(fresh, { type: 'rename', spaceId: fromId, newId: toId }); });
       if (!begins) return await resumePendingSpaceOp();
-      const keepMarker = (fresh: Config): void => { keepMovedRename(fresh, op); };
+      const keepMarker = (fresh: Config): void => { keepMovedRename(fresh, { ...op, newId: toId }); };
       const errors = await moveSpaceData(fromId, toId).catch((err: unknown) => { mutateConfig(keepMarker); throw err; });
       if (errors.length > 0) {
         mutateConfig(keepMarker);
