@@ -59,7 +59,11 @@ function openOn(kind: Kind, properties: Props) {
     form,
     stored: (): Props => row.properties,
     elsewhere: (added: Props) => { row = { ...row, properties: { ...row.properties, ...added } }; },
-    save: (description: string) => { form().description = description; state.save(); },
+    save: (description: string) => {
+      form().description = description;
+      state.save();
+      expect(row, 'the save was stored').toMatchObject({ description });
+    },
     remove: (key: string) => {
       const { [key]: _gone, ...kept } = form().properties;
       form().properties = kept;
@@ -97,11 +101,11 @@ describe.each(KINDS)('two saves of an open %s', (kind) => {
     expect(r.stored()).toEqual({});
   });
 
-  it('remove a property the person added in the first and takes out again in the second', () => {
+  it.each([{ value: 'north' }, { value: '' }, { value: 0 }, { value: false }])('remove a property the person added in the first, with the value "$value", and takes out again in the second', ({ value }) => {
     const r = openOn(kind, { owner: 'Ada' });
-    r.form().properties = { ...r.form().properties, desk: 'north' };
+    r.form().properties = { ...r.form().properties, desk: value };
     r.save('first');
-    expect(r.stored()).toEqual({ owner: 'Ada', desk: 'north' });
+    expect(r.stored()).toEqual({ owner: 'Ada', desk: value });
     r.remove('desk');
     r.save('second');
     expect(r.stored()).toEqual({ owner: 'Ada' });
