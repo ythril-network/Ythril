@@ -84,8 +84,8 @@ export class FileMetaStore {
    */
   readonly saved = new Subject<boolean>();
   readonly requeued = new Subject<void>();
-  /** A requeue failed; its reason is in `error`. The page owns the wording. */
-  readonly requeueFailed = new Subject<void>();
+  /** A requeue of the file at `path` failed. The page owns the wording; `error` is the open form's, which may be about another file (Q-1159). */
+  readonly requeueFailed = new Subject<{ path: string; error: unknown }>();
   /**
    * A save failed. The open form shows the reason (`error`) when `stillOpen`; otherwise a file was opened meanwhile, and only the page
    * can say it, naming the file.
@@ -239,8 +239,7 @@ export class FileMetaStore {
       next: () => { this.requeueingPath.set(''); this.requeued.next(); },
       error: (e) => {
         this.requeueingPath.set('');
-        this.error.set(httpErrorReason(e));
-        this.requeueFailed.next();
+        this.requeueFailed.next({ path, error: e });
       },
     });
   }

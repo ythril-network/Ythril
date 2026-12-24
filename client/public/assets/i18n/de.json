@@ -2440,6 +2440,7 @@
   "files.loadSpacesError": "Ihre Spaces konnten nicht geladen werden.",
   "files.error.createFolderFailed": "Ordner konnte nicht erstellt werden.",
   "files.error.renameFailed": "Datei konnte nicht umbenannt werden.",
+  "files.error.renameFolderFailed": "Ordner konnte nicht umbenannt werden.",
   "files.error.deleteFailed": "Datei konnte nicht gelöscht werden.",
   "files.error.deleteFolderFailed": "Ordner konnte nicht gelöscht werden.",
   "files.deleted.file": "{{name}} gelöscht",

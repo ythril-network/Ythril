@@ -2440,6 +2440,7 @@
   "files.loadSpacesError": "Nie udało się załadować Twoich przestrzeni.",
   "files.error.createFolderFailed": "Nie udało się utworzyć folderu.",
   "files.error.renameFailed": "Nie udało się zmienić nazwy pliku.",
+  "files.error.renameFolderFailed": "Nie udało się zmienić nazwy folderu.",
   "files.error.deleteFailed": "Nie udało się usunąć pliku.",
   "files.error.deleteFolderFailed": "Nie udało się usunąć folderu.",
   "files.deleted.file": "Usunięto {{name}}",

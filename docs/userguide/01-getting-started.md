@@ -53,7 +53,8 @@ documentation are often the ones with no route to the outside. Each guide has it
 
 **Leaving a page with unsaved changes asks first.** If you have typed into a form and not yet saved it (a new memory, a change to a record,
 a network's sync schedule, a space's settings), clicking another page in the sidebar, going Back, switching the Brain's tab or space,
-reloading or closing the browser tab asks before discarding it. Choose **Keep editing** to go back to the form.
+reloading or closing the browser tab asks before discarding it. So does everything that leaves the details of a file you are editing: another
+file, the preview, **Extract** and the close button. Choose **Keep editing** to go back to the form.
 
 There is no global space selector in the sidebar. Space switching happens per page — the Brain page shows a row of space chips **above the tab strip**, and every tab inside it, the Graph included, follows that choice. Everything you see is scoped to the space you pick there.
 

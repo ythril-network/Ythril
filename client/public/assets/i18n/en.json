@@ -2440,6 +2440,7 @@
   "files.loadSpacesError": "Couldn't load your spaces.",
   "files.error.createFolderFailed": "Failed to create folder.",
   "files.error.renameFailed": "Failed to rename file.",
+  "files.error.renameFolderFailed": "Failed to rename folder.",
   "files.error.deleteFailed": "Failed to delete file.",
   "files.error.deleteFolderFailed": "Failed to delete folder.",
   "files.deleted.file": "Deleted {{name}}",

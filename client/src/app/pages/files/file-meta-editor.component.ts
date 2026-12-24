@@ -122,14 +122,20 @@ export class FileMetaEditorComponent {
    */
   private seededWith = '';
 
+  private readonly draft = holdUnsavedEdits(() => {
+    const m = this.model();
+    return m !== null && JSON.stringify(m) !== this.seededWith;
+  });
+
   constructor() {
     effect(() => {
       const m = this.model();
       this.seededWith = m ? JSON.stringify(m) : '';
     });
-    holdUnsavedEdits(() => {
-      const m = this.model();
-      return m !== null && JSON.stringify(m) !== this.seededWith;
-    });
+  }
+
+  /** Run `then`, which leaves this form: at once when nothing is typed, else after the person agreed to discard it. */
+  leave(then: () => void): void {
+    void this.draft.closeIfConfirmed(then);
   }
 }

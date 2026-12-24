@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ElementRef, inject, input, model, output, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, inject, input, output, viewChild } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { FilePreviewComponent } from './file-preview.component';
@@ -34,8 +34,8 @@ export type DetailMode = 'preview' | 'meta' | 'extract';
  * that belongs to a fourth store. A component that owned any of those would be reaching past its own
  * template.
  *
- * `mode` is two-way rather than owned here for the same reason the toolbar's folder form is: the page sets
- * it when a file is opened, and the tab strip sets it when a tab is clicked.
+ * `mode` is the page's for the same reason: a tab only reports that it was pressed. Leaving the edit face can ask first, and a tab strip
+ * that switched by itself would have dropped the typed text before the answer (Q-1156).
  */
 @Component({
   selector: 'app-file-detail-pane',
@@ -49,7 +49,7 @@ export type DetailMode = 'preview' | 'meta' | 'extract';
         <div class="detail-header">
           @if (embedded()) {
             <div class="seg-toggle" role="tablist" [attr.aria-label]="'files.detail.tabsAriaLabel' | transloco">
-              <button type="button" role="tab" [class.active]="mode() === 'preview'" [attr.aria-selected]="mode() === 'preview'" (click)="mode.set('preview')">{{ 'files.detail.previewTab' | transloco }}</button>
+              <button type="button" role="tab" [class.active]="mode() === 'preview'" [attr.aria-selected]="mode() === 'preview'" (click)="showPreview.emit()">{{ 'files.detail.previewTab' | transloco }}</button>
               <button type="button" role="tab" [class.active]="mode() === 'meta'" [attr.aria-selected]="mode() === 'meta'" (click)="showMeta.emit()">{{ 'files.detail.metaTab' | transloco }}</button>
               <!-- Extract: what retrieval actually sees. Only for files that HAVE been through the
                    pipeline — offering it on a file with no chunks and no conversion would be a tab
@@ -131,9 +131,10 @@ export class FileDetailPaneComponent {
   readonly relPath = input('');
   readonly hasExtract = input(false);
 
-  readonly mode = model<DetailMode>('preview');
+  readonly mode = input<DetailMode>('preview');
 
   readonly close = output<void>();
+  readonly showPreview = output<void>();
   readonly showMeta = output<void>();
   readonly showExtract = output<void>();
   readonly more = output<void>();
@@ -144,6 +145,13 @@ export class FileDetailPaneComponent {
   readonly retryEmbedding = output<void>();
 
   private readonly pane = viewChild<ElementRef<HTMLDivElement>>('pane');
+  private readonly editor = viewChild(FileMetaEditorComponent);
+
+  /** Run `then`, which leaves the edit face: it asks first when something is typed there. */
+  leaveEditing(then: () => void): void {
+    const editor = this.editor();
+    if (editor) editor.leave(then); else then();
+  }
 
   /**
    * Move keyboard focus to the pane, so Escape reaches it.
