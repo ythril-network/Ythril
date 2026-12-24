@@ -32,7 +32,10 @@ interface FileHitFields {
   parentFileId?: unknown;
   parentFile?: { path?: unknown; description?: unknown; tags?: unknown };
   headingText?: unknown;
+  chunkIndex?: unknown;
   path?: unknown;
+  description?: unknown;
+  tags?: unknown;
 }
 
 /** A parent document, when a group represents one. */
@@ -50,7 +53,7 @@ export interface RecallGroup {
   file?: RecallGroupFile;
   /** The underlying hits, best first. Exactly one for a non-file group. */
   hits: RecallResult[];
-  /** How many passages matched. 1 for everything that is not a grouped document. */
+  /** How many passages matched; a hit on the file itself is none. 1 for everything that is not a grouped document, and for a file found alone. */
   hitCount: number;
 }
 
@@ -90,25 +93,33 @@ export function fileGroupKey(r: RecallResult): string | null {
   return str(f.parentFileId) ?? str(f._id) ?? null;
 }
 
-/** The parent document description for a group, from whichever hit carries it. */
+/** Does this hit name the document it was cut from? One that names none is the file's own record. */
+const isPartOfAFile = (r: RecallResult): boolean => str((recordOf(r) as FileHitFields).parentFileId) !== undefined;
+
+/** A group's document as one record describes it, or undefined when that record names no path. */
+function describedBy(key: string, f: NonNullable<FileHitFields['parentFile']> | undefined): RecallGroupFile | undefined {
+  const path = str(f?.path);
+  if (!path) return undefined;
+  const description = str(f?.description);
+  return {
+    id: key, path,
+    ...(description ? { description } : {}),
+    ...(Array.isArray(f?.tags) ? { tags: f.tags as string[] } : {}),
+  };
+}
+
+/** The document of a group, from whichever hit carries it. */
 function fileOf(hits: RecallResult[], key: string): RecallGroupFile {
-  for (const h of hits) {
-    const f = recordOf(h) as FileHitFields;
-    const p = str(f.parentFile?.path);
-    if (p) {
-      return {
-        id: key, path: p,
-        ...(str(f.parentFile?.description) ? { description: str(f.parentFile?.description)! } : {}),
-        ...(Array.isArray(f.parentFile?.tags) ? { tags: f.parentFile?.tags as string[] } : {}),
-      };
-    }
+  const records = hits.map(h => recordOf(h) as FileHitFields);
+  for (const f of records) {
+    const parent = describedBy(key, f.parentFile);
+    if (parent) return parent;
   }
-  // A non-chunk file hit has no `parentFile` — it IS the file, so its own path is the document's path.
-  for (const h of hits) {
-    const p = str((recordOf(h) as FileHitFields).path);
-    if (p) return { id: key, path: p };
-  }
-  return { id: key, path: key };
+  // The file's own record has no `parentFile`: it IS the document. A part's own path and description are not the document's,
+  // so of a part only the path is taken, and only when nothing better came.
+  const own = records[hits.findIndex(h => !isPartOfAFile(h))];
+  const partPath = records.map(f => str(f.path)).find(p => p !== undefined);
+  return describedBy(key, own) ?? { id: key, path: partPath ?? key };
 }
 
 /**
@@ -130,7 +141,6 @@ export function groupRecallResults(results: readonly RecallResult[]): RecallGrou
     const existing = byKey.get(key);
     if (existing) {
       existing.hits.push(r);
-      existing.hitCount++;
       continue;
     }
     const group: RecallGroup = { hits: [r], hitCount: 1, ...(r.score != null ? { score: r.score } : {}) };
@@ -140,8 +150,45 @@ export function groupRecallResults(results: readonly RecallResult[]): RecallGrou
 
   // The parent is resolved after collection so a group whose FIRST hit lacked `parentFile` can still be
   // named from a later one.
-  for (const [key, g] of byKey) g.file = fileOf(g.hits, key);
+  for (const [key, g] of byKey) {
+    g.file = fileOf(g.hits, key);
+    g.hitCount = Math.max(1, g.hits.filter(isPartOfAFile).length);
+  }
   return groups;
+}
+
+/** What stands under a document's name for one of its hits. No field is set when the passage's heading says it already. */
+export interface FileHitView {
+  /** The passage's text, a picture's description, or, beside `itself`, the text that matched when diagnostics were asked for. */
+  text?: string;
+  /** The file's own record matched: its name, description and tags, not a passage of it. */
+  itself?: true;
+  /** The passage's place in the document, counted from 1. */
+  passage?: number;
+  /** A part that has neither text nor a number, by its own path. */
+  path?: string;
+  /** Nothing readable is known about this hit, so the record is shown as it came. */
+  record?: true;
+}
+
+/**
+ * What to show for a hit of a file (`Q-1213`).
+ *
+ * `fieldsChosen` says that the person sent a projection. A record then lacks what they did not ask for, so a missing
+ * `parentFileId` no longer means "this is the file itself", and the fields they did ask for are what they want to see.
+ */
+export function fileHitView(r: RecallResult, fieldsChosen: boolean): FileHitView {
+  const f = recordOf(r) as FileHitFields;
+  const text = passageText(r);
+  if (!fieldsChosen && !isPartOfAFile(r)) return { itself: true, ...(text ? { text } : {}) };
+  if (text) return { text };
+  if (fieldsChosen) return { record: true };
+  const description = str(f.description);
+  if (description) return { text: description };
+  if (chunkLabel(r)) return {};
+  if (typeof f.chunkIndex === 'number') return { passage: f.chunkIndex + 1 };
+  const path = str(f.path);
+  return path ? { path } : { record: true };
 }
 
 /** A short label for where in the document a chunk matched — its heading, when the chunker recorded one. */

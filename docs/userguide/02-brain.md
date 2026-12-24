@@ -574,7 +574,9 @@ than one that lands nowhere.
 **File results are grouped by document.** Searching over files matches *passages*, not whole documents, so a
 long paper that is relevant in five places would otherwise fill the list with five near-identical rows. Each
 document instead appears once — named, with a badge saying how many passages matched, and each passage listed
-under the heading it sits beneath with its text.
+under the heading it sits beneath with its text. When the file itself matches, by its name or its description, a line
+under its name says so; that match is not counted as a passage. With **Include passage text** off, a passage without a
+heading is named by its number.
 
 Because several rows collapse into one, the header states both counts: *"1 result from 6 matching passages"*.
 So a **topK** of 10 can legitimately show fewer than ten rows — the passage count tells you nothing was lost.

@@ -75,6 +75,13 @@ describe('a file in the search results (Q-1213)', () => {
     expect(trees()).toBe(0);
   });
 
+  it('keeps the text that matched on the file itself when the person asked for diagnostics', () => {
+    const { text, trees } = search([fileHit({ _id: 'a.pdf', path: 'a.pdf', matchedText: 'a.pdf yearly report' })]);
+    expect(text()).toContain('THE FILE ITSELF');
+    expect(text()).toContain('a.pdf yearly report');
+    expect(trees()).toBe(0);
+  });
+
   it('names a passage by its heading, else by its number, when the answer left its text out', () => {
     const { text, trees } = search([passage(0, { headingText: 'Method' }), passage(4)]);
     expect(text()).toContain('Method');

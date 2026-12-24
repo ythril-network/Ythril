@@ -2081,6 +2081,8 @@
   "brain.query.resultsFrom.other": "{{count}} Ergebnisse aus {{collection}}",
   "brain.superseded.badge": "überholt",
   "brain.superseded.hint": "Dieser Eintrag ist nicht mehr aktuell. Er bleibt erhalten und bleibt durchsuchbar — etwas Späteres hat ihn ersetzt oder zurückgezogen.",
+  "brain.query.fileItself": "Die Datei selbst passt, nicht eine Passage daraus.",
+  "brain.query.passageNumber": "{{number}}. Passage",
   "brain.query.passages.one": "{{count}} Passage",
   "brain.query.passages.few": "{{count}} Passagen",
   "brain.query.passages.many": "{{count}} Passagen",
