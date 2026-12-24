@@ -46,6 +46,7 @@ import { getConfig, saveConfig } from '../config/loader.js';
 import type { SpaceCounterDoc } from '../config/types.js';
 import { configuredSpaceIds } from '../spaces/space-lookup.js';
 import { POSITION_WORK_INDEXES, buildSpaceIndex, spaceIndexUnit, type SpaceIndex } from '../spaces/space-indexes.js';
+import { renameTakesAway } from '../spaces/space-op-marker.js';
 import { SEQ_CARRYING } from '../util/seq.js';
 import { tieThenRange } from '../util/seq-keyset.js';
 import { repairPoisonedCounter } from '../util/version-stamp.js';
@@ -271,6 +272,9 @@ async function doUnit(spaceId: string, kind: PositionsOwed, unit: Unit): Promise
 export async function finishPositionsOf(spaceId: string): Promise<SpaceBackfillResult> {
   const kind = await positionsOwed(spaceId);
   if (!kind) return { finished: true, changed: 0, stop: false };
+  // The collections a rename has moved are missing under this id: a pass would find no row in them and record the space ready. What it owes moves with
+  // its counter document, and the job finds it under the new id.
+  if (renameTakesAway(getConfig(), spaceId)) return { finished: false, changed: 0, stop: false };
   const result = await backfillSpaceOnce<Unit>({
     step: STEP,
     spaceId,

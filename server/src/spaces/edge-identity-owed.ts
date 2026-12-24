@@ -49,8 +49,7 @@ export async function runEdgeIdentityOwedTick(): Promise<void> {
   // The builds are outside the walk's bound (an index build scales with the collection: no one figure is right), but each is its own space and its own unit.
   await eachSpace(BUILD_STEP, owed, async (spaceId) => {
     await eachUnit(['edge identity'], async () => {
-      await swapEdgeIdentity(spaceId);
-      log.info(`Space '${peerText(spaceId)}': the edge identity index is the partial one now; fork edges are stored.`);
+      if (await swapEdgeIdentity(spaceId)) log.info(`Space '${peerText(spaceId)}': the edge identity index is the partial one now; fork edges are stored.`);
     }, (unit) => unit);
   }, { when: 'next tick' });
 }

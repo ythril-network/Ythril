@@ -21,6 +21,7 @@ import { repairStaleSpaceIds, repairStaleSpaceIdsReporting } from './_shared.js'
 import { RenameLedger } from './rename-ledger.js';
 import { isIdBeingCreated } from './space-id-claim.js';
 import { clearSpaceOp, heldRenameRefusal, keepMovedRename, markSpaceOp, ownSpaceOp, renameMayNotCommit, SpaceHeldByRenameError, standingSpaceOps } from './space-op-marker.js';
+import { endOrHoldRename } from './held-rename.js';
 import { forgetHeld } from './schema-stamp.js';
 import {
   runSpaceAct, registerSpaceAct, releaseSpaceActWaiter, defineSpaceActBody, spaceActStands, SpaceActsClosedError,
@@ -518,6 +519,15 @@ export class RenameBlockedError extends Error {
   }
 }
 
+/** A rename that failed after its data had begun to move, and whose marker an admin took out of config.json since: it is over, and nothing of it is started again. */
+export class RenameEndedError extends Error {
+  override readonly name = 'RenameEndedError';
+  constructor(oldId: string, newId: string) {
+    super(`The rename of '${oldId}' to '${newId}' that had failed was ended: its entry is gone from "pendingSpaceOp" in config.json. '${oldId}' keeps its name; `
+      + 'repeat the rename to begin it anew.');
+  }
+}
+
 /** Why `oldId` may not be renamed to `newId` now, as the error the doors answer, or null. `except`: the rename's own entry. */
 function renameRefusal(cfg: Config, oldId: string, newId: string, except?: string): Error | null {
   const space = cfg.spaces.find(s => s.id === oldId);
@@ -536,7 +546,8 @@ function renameRefusal(cfg: Config, oldId: string, newId: string, except?: strin
   // space indistinguishable from that one to every peer. Checked before anything moves.
   const inUse = spaceNameInUseRefusal(cfg.networks.filter(n => n.spaces.includes(oldId)), newId);
   if (inUse) return new SpaceNameInUseError(inUse);
-  const stands = spaceActStands(cfg, oldId, { except });
+  const overWipes = ownSpaceOp(cfg, { type: 'rename', spaceId: oldId, newId }) !== undefined;
+  const stands = spaceActStands(cfg, oldId, { except, overWipes });
   if (stands && (stands.kind === 'delete' || stands.kind === 'wipe')) return new RenameBlockedError(oldId);
   // A restore or a migration standing on every space closes this space's identity as it closes its writes: the write gate's own error
   // and code (`SPACE_ACT_KINDS`), refused before anything registers, never a rename queued behind the act with its request held open (Q-559).
@@ -561,9 +572,24 @@ function registerRename(oldId: string, newId: string): string {
 
 /** The rename body, run by the runner in the `space-op` lane. Asks again inside its job: a deletion or wipe may have stood up meanwhile. */
 async function renameSpaceUnqueued(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutcome> {
+  // Imported at the call because `lifecycle.ts` imports this module: a static import back would close a cycle.
+  const { payLeftOutInits, resumesSettled } = await import('./lifecycle.js');
+  // One rename has one mover. A resume that began before this body moves the same data: this waits for it and then looks at what it came to.
+  // One that begins later stands aside for this body (`resumePendingSpaceOp`).
+  await resumesSettled();
+  // However the rename ends, an init that its space was left out of is due after the act has ended.
+  return { ...await renameOnce(ctx), afterCompletion: payLeftOutInits };
+}
+
+async function renameOnce(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutcome> {
   const { entry } = ctx;
   const oldId = entry.localId;
   const newId = entry.newId ?? '';
+  // The commit gives the act the new id as its own (`applySpaceRenameToConfig`): a resume has finished this rename.
+  const mine = getConfig().pendingSpaceActs?.find(e => e.id === entry.id);
+  const committed = mine?.localId === newId ? getConfig().spaces.find(s => s.id === newId) : undefined;
+  if (committed) return { renamed: committed };
+  if (mine?.marked && !ownSpaceOp(getConfig(), { type: 'rename', spaceId: oldId, newId })) return { refusal: new RenameEndedError(oldId, newId) };
   // A held rename is not resumed from here: its act ends with the refusal, or it would be tried again for ever.
   const resuming = standingSpaceOps(getConfig()).some(op => op.type === 'rename' && op.spaceId === oldId && !op.newIdTaken);
   if (!resuming) {
@@ -609,7 +635,7 @@ export async function renameSpaceAct(oldId: string, body: unknown): Promise<Rena
   } catch (err) {
     // Typed, not matched on wording (Q-133): a refusal whose sentence changes must not fall through to a 500.
     if (err instanceof SpaceNameInUseError) return { status: 409, error: err.message, code: err.code };
-    if (err instanceof RenameBlockedError || err instanceof SpaceHeldByRenameError) return { status: 409, error: err.message };
+    if (err instanceof RenameBlockedError || err instanceof SpaceHeldByRenameError || err instanceof RenameEndedError) return { status: 409, error: err.message };
     // A restore or migration standing: the write gate's answer, the same function REST and MCP writes use (Q-559).
     const closed = spaceWriteClosedAnswer(err);
     if (closed) return { status: closed.status, error: closed.body.error, code: closed.body.code };
@@ -647,9 +673,11 @@ async function renameSpaceInner(
     if (cfg.spaces.some(s => s.id === newId)) throw new Error(`Space '${newId}' already exists`);
   }
 
-  // Write-ahead: record the intent (atomically) before touching MongoDB/fs.
-  if (!resuming) {
-    markSpaceOp(cfg, { type: 'rename', spaceId: oldId, newId, startedAt: new Date().toISOString() });
+  // Write-ahead: record the intent (atomically) before touching MongoDB/fs, and on the act that its marker was written.
+  const act = cfg.pendingSpaceActs?.find(e => e.id === entryId);
+  if (!resuming || (act && !act.marked)) {
+    if (!resuming) markSpaceOp(cfg, { type: 'rename', spaceId: oldId, newId, startedAt: new Date().toISOString() });
+    if (act) act.marked = true;
     saveConfig(cfg);
   }
 
@@ -704,8 +732,8 @@ async function refusedRenameEnd(
   forgetHeld(newId);
   // The act ends only when the data is whole AND the marker is gone: a marker that stands closes the space to writes and is rolled forward by the
   // next space operation, so an act that ended over it would leave the space closed with nothing owed, and the answer would say "not renamed".
-  const markerCleared = left.length === 0 && clearRenameMarker(oldId, newId);
-  if (markerCleared && !getConfig().spaces.some(s => s.id === oldId)) {
+  const markerCleared = left.length === 0 && (clearRenameMarker(oldId, newId) || await endedAsGivenAway(oldId, newId, false));
+  if (markerCleared &&!getConfig().spaces.some(s => s.id === oldId)) {
     log.error(`Rename of space '${peerText(oldId)}' to '${peerText(newId)}' was refused and what had moved was moved back, but '${peerText(oldId)}' is not configured any more: its data stands under that id. Add the space to config.json again to reach it.`);
   } else if (markerCleared) {
     log.info(`Rename of space '${peerText(oldId)}' to '${peerText(newId)}' was refused; what had moved was moved back and '${peerText(oldId)}' stands whole`);
@@ -720,7 +748,11 @@ async function refusedRenameEnd(
       log.error(`Rename of space '${peerText(oldId)}' to '${peerText(newId)}' was refused, but config.json names the space '${peerText(newId)}' by now and holds no marker of the rename. Its data stands under '${peerText(newId)}' in part (${peerText(left.join('; '))}); what was moved back stands under '${peerText(oldId)}'.`);
       return new RenameMovedBack(new Error(`Space '${newId}' already exists: config.json was changed while the rename ran, and part of the data of '${oldId}' stands under each name. An instance admin finds the parts named in the server log.`));
     }
-    log.error(`Rename of space '${peerText(oldId)}' to '${peerText(newId)}' was refused and could not all be moved back; ${peerText(left.join('; '))} stay under '${peerText(newId)}'. The marker is kept: repeating the same rename finishes it.`);
+    // A repeat can finish it only while the new id is free. Given away, the rename waits for an operator from now on, and the first answer says so.
+    await endedAsGivenAway(oldId, newId, true);
+    const held = heldRenameRefusal(getConfig(), [oldId, newId], `rename space '${oldId}'`);
+    log.error(`Rename of space '${peerText(oldId)}' to '${peerText(newId)}' was refused and could not all be moved back; ${peerText(left.join('; '))} stay under '${peerText(newId)}'. ${held ? 'It is held.' : 'The marker is kept: repeating the same rename finishes it.'}`);
+    if (held) return held;
   }
   const owed = !markerCleared;
   const error = !failure ? new RenameRefusedError(oldId, newId, errors, left, owed)
@@ -740,6 +772,23 @@ function clearRenameMarker(oldId: string, newId: string): boolean {
   } catch (err) {
     log.warn(`Could not clear the marker of the refused rename of '${peerText(oldId)}' to '${peerText(newId)}'; a retry or the next start resumes it: ${peerText(err)}`);
     try { reloadConfig(); } catch { /* the next write reloads it */ }
+    return false;
+  }
+}
+
+/**
+ * The verdict on a refused rename whose marker stands, asked at once and not by the next start (Q-1154): when its new id was given away (or its space left
+ * the config) no repeat can finish it, so it is ended, when nothing of it stands under the new id, or held. `movedJustNow`: part of its data does stand
+ * there. Says whether it was ended. A verdict that cannot be stored leaves the marker as it is, for the next resume to judge.
+ */
+async function endedAsGivenAway(oldId: string, newId: string, movedJustNow: boolean): Promise<boolean> {
+  const cfg = getConfig();
+  const op = ownSpaceOp(cfg, { type: 'rename', spaceId: oldId, newId });
+  if (!op || !renameMayNotCommit(cfg, { type: 'rename', spaceId: oldId, newId })) return false;
+  try {
+    return (await endOrHoldRename({ ...op, newId }, movedJustNow)).completed;
+  } catch (err) {
+    log.error(`Could not store that the refused rename of '${peerText(oldId)}' to '${peerText(newId)}' cannot be finished; the next start or space operation judges it: ${peerText(err)}`);
     return false;
   }
 }

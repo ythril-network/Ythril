@@ -30,7 +30,7 @@ import { proposeRound, ownSpaceRoundInProgress } from '../networks/propose-round
 import { actsLocallyOn } from '../networks/network-role.js';
 import type { RoundAnswer } from '../networks/vote-acts.js';
 import type { SettledSpaceRound } from '../networks/round-conclusion.js';
-import { canonicalWipeTypes, registerOwnSpaceAct, spaceActJoinedBy } from './space-act-runner.js';
+import { canonicalWipeTypes, registerOwnSpaceAct, spaceActJoinedBy, spaceActRunning } from './space-act-runner.js';
 import { wipeResultOf, wipeTypesOf, type WipeCollectionType, type WipeResult } from './lifecycle.js';
 import { awaitDoorRounds, localAct, openedRound, repeatedRound, type DoorRound } from './door-acts.js';
 import type { ActRounds } from './space-act-failure.js';
@@ -98,7 +98,7 @@ export function decidedBy(outcome: Extract<WipeOutcome, { status: 'passed' | 'fa
  * (shutdown: the doors answer `503`) and, before any round opens, `SpaceHeldByRenameError` (a rename that is not over may have moved data there: they answer `409`).
  */
 export async function wipeSpaceAsRequested(spaceId: string, types: readonly WipeCollectionType[]): Promise<WipeOutcome> {
-  refuseWipeWhileRenameStands(getConfig(), spaceId);
+  refuseWipeWhileRenameStands(getConfig(), spaceId, { renameRuns: spaceActRunning(spaceId, 'rename') });
   const opened = openSpaceWipeRounds(spaceId, types);
   const local = opened.length === 0;
   const end = await awaitDoorRounds(local ? [wipeLocally(spaceId, types)] : opened);
