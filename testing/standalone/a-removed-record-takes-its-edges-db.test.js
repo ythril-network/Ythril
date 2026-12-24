@@ -139,6 +139,29 @@ describe('a removed record takes the edges written here that name it (real Mongo
     assert.ok(lines.some(l => /edge/.test(l) && l.includes('half') && l.includes(S)), `nothing says that edges of the removed fact are left: ${lines.join(' | ')}`);
   });
 
+  it('whatever number of facts went, the log names each one whose edges may be left, and each unresolved version', async () => {
+    const { removeRecords } = await import('../../server/dist/brain/record-removal.js');
+    const { settleRemovedForks } = await import('../../server/dist/brain/forks.js');
+    /** What is logged while `act` runs and the store refuses to remove an edge. */
+    const saidWhileRefused = async (act) => {
+      const fault = failEdgeWrite(acts.door, S, 'deleteMany', 1, F.storeGone.single);
+      let lines;
+      try { ({ lines } = await logLinesDuring(act)); } finally { fault.restore(); }
+      assert.equal(fault.fired(), 1, 'fixture: no edge was being removed');
+      return lines.join('\n');
+    };
+    // More than one line of the log can hold.
+    const names = Array.from({ length: 150 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+    for (const id of names) await acts.door.coll(S, 'facts').insertOne(build.fact(S, id, 5, { pos: 5, posAtSeq: 5 }));
+    await edges.put({ from: 'e1', to: names[0], toKind: 'fact' });
+    const said = await saidWhileRefused(() => assert.rejects(() => removeRecords(S, 'fact', names)));
+    assert.deepEqual(names.filter(id => !said.includes(id)), [], 'facts whose edges may be left are not named');
+
+    const version = 'a-version-that-went';
+    await edges.put({ from: 'e1', to: version, toKind: 'fact' });
+    assert.ok((await saidWhileRefused(() => settleRemovedForks(S, 'fact', [version]))).includes(version), 'the unresolved version whose edges are left is not named');
+  });
+
   it('a folder takes the edges of every file under it, and none of its neighbour\'s', async () => {
     for (const p of ['dir/a.txt', 'dir/sub/b.txt', 'dir2/c.txt']) await acts.seed(p);
     const a = await edgesNaming('dir/a.txt', 'file');
@@ -202,6 +225,24 @@ describe('a removed record takes the edges written here that name it (real Mongo
       fresh = await edges.put({ from: 'e2', to: 'a.txt', toKind: 'file', at: new Date().toISOString() });
     } });
     done(await acts.del('REST', 'a.txt'));
+    await holds({ gone: [old], kept: [fresh] });
+  });
+
+  it('a file uploaded into a folder while it is deleted inherits no edge of the file that was at its path, and keeps its own', async () => {
+    await acts.seed('dir/a.txt');
+    const old = await edges.put({ from: 'e1', to: 'dir/a.txt', toKind: 'file' });
+    const fresh = await edges.put({ from: 'e2', to: 'dir/a.txt', toKind: 'file', at: new Date(Date.now() + 60_000).toISOString() });
+    const dir = path.join(acts.root(), 'dir');
+    const proto = Object.getPrototypeOf(acts.door.mongo.col('probe'));
+    const original = proto.find;
+    let uploaded = false;
+    // At the first read of the store after the tree went.
+    proto.find = function uploading(...args) {
+      if (!uploaded && !fs.existsSync(dir)) { uploaded = true; fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'a.txt'), 'another document'); }
+      return original.apply(this, args);
+    };
+    try { done(await acts.rest('DELETE', { path: 'dir' }, { confirm: true })); } finally { proto.find = original; }
+    assert.ok(uploaded && fs.existsSync(path.join(dir, 'a.txt')), 'fixture: the uploaded file is not there');
     await holds({ gone: [old], kept: [fresh] });
   });
 
