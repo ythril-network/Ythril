@@ -97,7 +97,7 @@ describe('the Files page — a refused file act says why', () => {
       moveFile: () => throwError(() => answer(409, { error: 'server words', code: 'path_blocked', path: 'docs/a.txt' })),
     });
     rename(c);
-    expect(toasts.error).toEqual([said('path_blocked', 'docs/a.txt')]);
+    expect(toasts.error).toEqual([`a.txt: ${said('path_blocked', 'docs/a.txt')}`]);
     expect(toasts.error[0]).toContain('docs/a.txt');
     expect(toasts.info).toEqual([]);
     expect(c.renamingEntry()).toBe('a.txt');
@@ -108,9 +108,9 @@ describe('the Files page — a refused file act says why', () => {
       moveFile: () => throwError(() => answer(409, { error: 'server words', code: 'destination_exists', path: 'b.txt' })),
     });
     rename(c);
-    expect(toasts.error).toEqual([said('destination_exists', 'b.txt')]);
+    expect(toasts.error).toEqual([`a.txt: ${said('destination_exists', 'b.txt')}`]);
     expect(toasts.error[0]).toContain('b.txt');
-    expect(toasts.error[0]).not.toBe(en['files.error.renameFailed']);
+    expect(toasts.error[0]).not.toContain(en['files.error.renameFailed']);
     expect(toasts.info).toEqual([]);
     expect(c.renamingEntry()).toBe('a.txt');
   });
@@ -151,7 +151,7 @@ describe('the Files page — a refused file act says why', () => {
   it('destination_held_after_move names the held id and the file that holds it, and says the move finishes once that file is deleted', () => {
     const { c, toasts } = create({ moveFile: held });
     rename(c);
-    expect(toasts.error).toEqual([said('destination_held_after_move', 'b.txt').replace('{{heldBy}}', 'other/c.txt')]);
+    expect(toasts.error).toEqual([`a.txt: ${said('destination_held_after_move', 'b.txt').replace('{{heldBy}}', 'other/c.txt')}`]);
     expect(toasts.error[0]).toContain('b.txt');
     expect(toasts.error[0]).toContain('other/c.txt');
     expect(toasts.error[0]).toMatch(/moved/);
@@ -221,13 +221,13 @@ describe('the Files page — a refused file act says why', () => {
       moveFile: () => throwError(() => answer(500, { error: 'x', code: 'act_not_recorded', path: 'a.txt' }, { 'X-Request-Id': 'req-77' })),
     });
     rename(c);
-    expect(toasts.error).toEqual([`${said('act_not_recorded', 'a.txt')} (request req-77)`]);
+    expect(toasts.error).toEqual([`a.txt: ${said('act_not_recorded', 'a.txt')} (request req-77)`]);
     TestBed.resetTestingModule();
     const again = create({
       moveFile: () => throwError(() => answer(409, { error: 'x', code: 'destination_exists', path: 'b.txt' }, { 'X-Request-Id': 'req-78' })),
     });
     rename(again.c);
-    expect(again.toasts.error).toEqual([said('destination_exists', 'b.txt')]);
+    expect(again.toasts.error).toEqual([`a.txt: ${said('destination_exists', 'b.txt')}`]);
   });
 
   it('the remedy codes are all codes the server answers', () => {
@@ -247,8 +247,8 @@ describe('the Files page — a refused file act says why', () => {
         deleteFile: () => throwError(() => answer(status, { error: 'server words', code, path })),
       });
       c.listing.remove(c.activeSpaceId(), path, '/');
-      expect(toasts.error, code).toEqual([said(code, path)]);
-      expect(toasts.error[0], code).not.toBe(en['files.error.deleteFailed']);
+      expect(toasts.error, code).toEqual([`${path}: ${said(code, path)}`]);
+      expect(toasts.error[0], code).not.toContain(en['files.error.deleteFailed']);
     }
   });
 
@@ -259,7 +259,7 @@ describe('the Files page — a refused file act says why', () => {
         moveFile: () => throwError(() => answer(500, { error: 'server words', code, path: 'a.txt' })),
       });
       rename(c);
-      expect(toasts.error, code).toEqual([said(code, 'a.txt')]);
+      expect(toasts.error, code).toEqual([`a.txt: ${said(code, 'a.txt')}`]);
     }
   });
 
@@ -268,13 +268,13 @@ describe('the Files page — a refused file act says why', () => {
       moveFile: () => throwError(() => answer(409, { error: 'The server says why.', code: 'some_future_code' })),
     });
     rename(c);
-    expect(toasts.error).toEqual(['The server says why.']);
+    expect(toasts.error).toEqual(['a.txt: The server says why.']);
   });
 
   it('an answer with no body keeps the generic failure text', () => {
     const { c, toasts } = create({ moveFile: () => throwError(() => answer(0, null)) });
     rename(c);
-    expect(toasts.error).toEqual([en['files.error.renameFailed']]);
+    expect(toasts.error).toEqual([`a.txt: ${en['files.error.renameFailed']}`]);
   });
 
   it('a refused new folder and a refused delete read the same answer', async () => {
@@ -286,7 +286,7 @@ describe('the Files page — a refused file act says why', () => {
     c.newFolderName.set('new');
     c.createFolder();
     c.listing.remove(c.activeSpaceId(), 'a.txt', '/');
-    expect(toasts.error).toEqual([said('path_blocked', 'a.txt/new'), said('act_not_recorded', 'a.txt')]);
+    expect(toasts.error).toEqual([`new: ${said('path_blocked', 'a.txt/new')}`, `a.txt: ${said('act_not_recorded', 'a.txt')}`]);
   });
 });
 
