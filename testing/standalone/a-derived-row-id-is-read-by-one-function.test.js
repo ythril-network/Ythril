@@ -8,8 +8,8 @@
  *     are not (whole names), and `movedId`, `belongsTo` and `idAfterMove` ask the same function, so a top-level `a#b.txt` is not re-keyed
  *     with `a` and is still re-keyed when it is under a moved DIRECTORY (an `a/…` path has no `#` rule to consult).
  *  2. **The reading is not spelled twice**: no server source outside `moved-paths.ts` takes an id apart at its `#` (`lastIndexOf('#')`,
- *     or a `startsWith` of `<x>#`; the database prefix query that SELECTS the candidates of a file's links is not a reading), and the
- *     three consumers each call it. A reading spelled a second time is the weaker copy this module exists to remove: the delete's own `lastIndexOf('#')`
+ *     or a `startsWith` of `<x>#`; the database prefix query that SELECTS the candidates of what names a path is not a reading), and its
+ *     consumers call it: the move rule, and `files/ids-of-path.ts` for the links, the edges and the delete. A reading spelled a second time is the weaker copy this module exists to remove: the delete's own `lastIndexOf('#')`
  *     had no guard for a file named `a#b.txt`.
  *
  * Mutations seen red (restored by hand): make `isDerivedRowOf` ignore `topLevelFiles`; spell `id.lastIndexOf('#')` in `remove-file-here.ts`.
@@ -56,10 +56,12 @@ describe('the reading of a derived id\'s # is spelled once', () => {
     assert.deepEqual(spelling, [], 'an id is taken apart at its # outside isDerivedRowOf: it is the second copy, and it lacks the guard');
   });
 
-  it('the three consumers call it (floor)', () => {
-    const calling = sources.filter(s => /\bisDerivedRowOf\(/.test(s.text) || /\bmovedId\(/.test(s.text)).map(s => s.file);
-    for (const file of ['server/src/brain/link-adjacency.ts', 'server/src/files/remove-file-here.ts', 'server/src/files/moved-paths.ts']) {
-      assert.ok(calling.includes(file), `${file} no longer asks the one function: its own reading is back, or the file moved`);
-    }
+  it('its consumers call it: the move rule, and the one selection of what names a path, which the links, the edges and the delete ask (floor)', () => {
+    const askedIn = (file, name) => new RegExp(`\\b${name}\\(`).test(sources.find(s => s.file === file)?.text ?? '');
+    for (const [file, name] of [
+      ['server/src/files/moved-paths.ts', 'isDerivedRowOf'], ['server/src/files/ids-of-path.ts', 'isDerivedRowOf'],
+      ['server/src/brain/link-adjacency.ts', 'fileIdsOfPath'], ['server/src/brain/file-edge-ends.ts', 'fileIdsOfPath'],
+      ['server/src/files/remove-file-here.ts', 'withoutTheIdsOf'], ['server/src/files/move-edges.ts', 'withoutTheIdsOf'],
+    ]) assert.ok(askedIn(file, name), `${file} no longer asks ${name}: its own reading is back, or the file moved`);
   });
 });

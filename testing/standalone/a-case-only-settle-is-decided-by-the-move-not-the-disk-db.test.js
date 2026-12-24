@@ -11,7 +11,7 @@
  * failed). For a pair that IS one entry under two spellings the settle asks what the entry is CALLED and, once it has the new name, the MOVE:
  *
  *  - still the old spelling: the rename did not happen, the path is still here, the tombstone is dropped and the move is not owed;
- *  - the new spelling, and something of the file (a live record, a link row, a job) is still at the old id: the records have not been carried, so
+ *  - the new spelling, and something of the file (a live record, a link row, a job, an edge) is still at the old id: the move has not carried it, so
  *    nothing is published and nothing is dropped; the move is owed and the next run of it, or housekeeping, finishes it and publishes;
  *  - the new spelling, and nothing of the file is at the old id: the records left, so the old ids are published.
  *
@@ -27,6 +27,7 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { openFileActDoors } from './_file-act-doors.mjs';
+import { edgesOf } from './_file-edges.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
@@ -48,11 +49,11 @@ const both = [SIDECAR, FROM].sort();
  * What a case-only rename that has begun leaves, made by hand: the bytes and a sidecar answering at the OLD spelling (which, on a
  * case-insensitive disk, is what they do whether or not the rename happened), and the marker's pending tombstones for both ids.
  */
-async function aCaseOnlyMoveBegun({ recordsAt }) {
+async function aCaseOnlyMoveBegun({ recordsAt, movedBytesAt = FROM }) {
   await acts.files.writeFile(S, FROM, 'content');
   await acts.files.writeFile(S, SIDECAR, '# converted');
   await files().insertOne(record(recordsAt));
-  const identity = await reads.bytesIdentityAt(S, FROM);
+  const identity = await reads.bytesIdentityAt(S, movedBytesAt);
   await tombstones.writePendingFileTombstones(S, [FROM, SIDECAR], { from: FROM, to: TO, ...identity });
 }
 
@@ -94,6 +95,24 @@ describe('the settle of a case-only rename asks the move, not the disk (real Mon
     assert.deepEqual(await publishedPaths(), both, 'the old ids were not published although the move\'s records are at the new one');
     assert.deepEqual(await pendingPaths(), []);
     assert.deepEqual(await acts.published(), { served: both, pushed: both }, 'a peer is not told the old ids are gone');
+  });
+
+  it('one entry with the NEW spelling, an edge still at the old id (Q-894): nothing is published, and the finished move carries the edge and publishes both', async () => {
+    reads.setPairReaderForTest(async () => 'one-entry-new-spelling');
+    // On this disk the new spelling is an entry of its own; where the seam's answer is true it is the same bytes, so the marker names these.
+    await acts.files.writeFile(S, TO, 'content');
+    await aCaseOnlyMoveBegun({ recordsAt: TO, movedBytesAt: TO });
+    const edges = await edgesOf(acts.door, S);
+    await edges.reset();
+    await edges.put({ from: 'e1', to: FROM, toKind: 'file' });
+
+    await tombstones.settleBegunMove(S, FROM, TO);
+    assert.deepEqual(await pendingPaths(), both, 'the old ids were published or dropped while an edge still names the old path');
+
+    const { finishOwedMove } = await import('../../server/dist/files/move-cascade.js');
+    assert.equal(await finishOwedMove(S, FROM, TO), true, 'an edge at the old id does not keep the move owed');
+    assert.deepEqual(await edges.all(), [`e1 -> ${TO}`]);
+    assert.deepEqual(await publishedPaths(), both, 'the move is finished and its old ids are still pending');
   });
 
   it('one entry that still has the OLD spelling (the rename did not happen): the tombstones are dropped, nothing is published, and the move is not owed', async () => {

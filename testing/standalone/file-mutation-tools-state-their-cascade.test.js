@@ -82,7 +82,7 @@ const handlerOf = (name) => {
 
 describe('delete_file describes the cascade it really performs', () => {
   it('names the derived things that go with the blob', () => {
-    for (const claim of [/tombstone/i, /job/i, /artifact/i, /webhook/i, /usage/i, /\blinks?\b/i]) {
+    for (const claim of [/tombstone/i, /job/i, /artifact/i, /webhook/i, /usage/i, /\blinks?\b/i, /\bedges?\b/i]) {
       assert.match(DELETE, claim, 'a caller deleting by other means needs to know what this cleans up');
     }
   });
@@ -92,7 +92,7 @@ describe('delete_file describes the cascade it really performs', () => {
     // Both halves are literal on purpose: the case exists to compare a description against an implementation.
     // Pinned to the implementation: prose about a cascade is worthless if the cascade changed underneath it.
     for (const fn of ['withPendingTombstones', 'actUnderPendingTombstones', 'cancelMediaJob', 'deleteConversionArtifacts',
-      'invalidateUsageCache', 'emitWebhookEvent', 'removeLinksOfDeletedFiles']) {
+      'invalidateUsageCache', 'emitWebhookEvent', 'removeLinksOfDeletedFiles', 'removeEdgesOfDeletedFiles']) {
       assert.match(CASCADE, new RegExp(`${fn}\\(`), `${fn} left the cascade — the description now overclaims`);
     }
   });
@@ -137,18 +137,21 @@ describe('delete_file describes the cascade it really performs', () => {
       'the not-found refusal is no longer conditional on a LIVE file record at the path being absent too — an orphan would be refused, or a flagged one completed');
   });
 
-  it('removes the links of what it deleted after the bytes and before the row, calling the remover directly so its failure fails the delete (Q-464)', () => {
+  // The two things that name a file by its path go in the same two passes: its links (Q-464) and its edges (Q-1141).
+  for (const [what, remover, bound] of [['links', 'removeLinksOfDeletedFiles', 'createdUntil'], ['edges', 'removeEdgesOfDeletedFiles', 'writtenUntil']])
+  it(`removes the ${what} of what it deleted after the bytes and before the row, calling the remover directly so its failure fails the delete`, () => {
     const body = (fn) => {
       const exported = CASCADE.indexOf(`export async function ${fn}`);
       const at = exported > -1 ? exported : CASCADE.indexOf(`\nasync function ${fn}`);
       assert.ok(at > -1, `${fn} is no longer in delete-cascade.ts — re-anchor this gate`);
       return CASCADE.slice(at, CASCADE.indexOf('\n}\n', at));
     };
-    /** Every call of the link remover in `text`, as its offset and whether it is the second pass (bounded by `createdUntil`). */
-    const callsOfLinkRemover = (text) => [...text.matchAll(/(?<![.\w$])removeLinksOfDeletedFiles\(/g)].map(m => {
-      const statement = statementAround(text, m.index, 'the link remover\'s statement');
-      return { at: m.index, secondPass: /createdUntil/.test(statement) };
+    /** Every call of the remover in `text`, as its offset and whether it is the second pass (bounded in time). */
+    const callsOfRemover = (text) => [...text.matchAll(new RegExp(`(?<![.\\w$])${remover}\\(`, 'g'))].map(m => {
+      const statement = statementAround(text, m.index, `the ${what} remover's statement`);
+      return { at: m.index, secondPass: statement.includes(bound) };
     });
+    const awaited = new RegExp(`^await\\s+${remover}\\(`);
     const file = body('deleteFileCascade');
     const bytes = file.indexOf('deleteStoredIfPresent(');
     const row = file.indexOf('removeFileHere(');
@@ -157,29 +160,29 @@ describe('delete_file describes the cascade it really performs', () => {
     const rows = dir.indexOf('retireRowsUnderDirectory(');
     assert.ok(bytes > -1 && row > -1, `a file's delete must remove the bytes and the row (deleteStoredIfPresent ${bytes}, removeFileHere ${row})`);
     assert.ok(tree > -1 && rows > -1, `a directory delete must remove the tree and the rows (removeTree ${tree}, retireRowsUnderDirectory ${rows})`);
-    // EVERY call of the link remover in the cascades — never the first alone: the first pass stands after the bytes and before the row (the
-    // row is last because it is what tells a retry the delete is still owed), the second pass (`createdUntil`) after the row, and each is
+    // EVERY call of the remover in the cascades — never the first alone: the first pass stands after the bytes and before the row (the
+    // row is last because it is what tells a retry the delete is still owed), the second pass (bounded in time) after the row, and each is
     // awaited directly and sits in no try or catch (a failure in it fails the delete, it is never logged and survived).
     for (const [where, text, first, last] of [['deleteFileCascade', file, bytes, row], ['deleteDirectoryCascade', dir, tree, rows]]) {
-      const calls = callsOfLinkRemover(text);
-      assert.deepEqual(calls.map(c => c.secondPass), [false, true], `${where} must call the link remover twice: once before the row and once, bounded by createdUntil, after it (found ${calls.length} calls)`);
+      const calls = callsOfRemover(text);
+      assert.deepEqual(calls.map(c => c.secondPass), [false, true], `${where} must call ${remover} twice: once before the row and once, bounded by ${bound}, after it (found ${calls.length} calls)`);
       for (const { at, secondPass } of calls) {
         assert.ok(secondPass ? at > last : (at > first && at < last),
-          `${where}: the ${secondPass ? 'second' : 'first'} link pass stands ${secondPass ? 'before' : 'outside bytes-then-row'}: it must run ${secondPass ? 'after the row' : 'after the bytes and before the row'}`);
+          `${where}: the ${secondPass ? 'second' : 'first'} pass over the ${what} stands ${secondPass ? 'before' : 'outside bytes-then-row'}: it must run ${secondPass ? 'after the row' : 'after the bytes and before the row'}`);
         // The statement the call sits in is the call itself, awaited: wrapped in a step that survives a failure it would be `unlessTheStoreFailed(…)` or `.catch(…)`.
-        const statement = statementAround(text, at, `${where}: the link remover's statement`);
-        assert.match(statement.trimStart(), /^await\s+removeLinksOfDeletedFiles\(/,`${where} does not await the link remover directly: a failure in it must fail the delete, never be logged and survived — ${statement.slice(0, 120)}`);
-        assert.deepEqual(enclosingBlocksMatching(text, at, /\b(?:try|catch)\b[^{]*\{$/, `${where}: blocks around the link remover`), [],
-          `${where} calls the link remover inside a try or a catch: the delete would answer done with the links left`);
+        const statement = statementAround(text, at, `${where}: the ${what} remover's statement`);
+        assert.match(statement.trimStart(), awaited, `${where} does not await ${remover} directly: a failure in it must fail the delete, never be logged and survived — ${statement.slice(0, 120)}`);
+        assert.deepEqual(enclosingBlocksMatching(text, at, /\b(?:try|catch)\b[^{]*\{$/, `${where}: blocks around the ${what} remover`), [],
+          `${where} calls ${remover} inside a try or a catch: the delete would answer done with the ${what} left`);
       }
     }
-    // The delete of a path a move carried a file to takes the source's links too, as the cascades do: awaited directly, in no try or catch.
+    // The delete of a path a move carried a file to takes what is left at the source too, as the cascades do: awaited directly, in no try or catch.
     const carried = body('removeWhatAMovedFileLeftAtItsSource');
-    const carriedCalls = callsOfLinkRemover(carried);
-    assert.ok(carriedCalls.length >= 2, `removeWhatAMovedFileLeftAtItsSource calls the link remover ${carriedCalls.length} times: a kind of move source went without it`);
+    const carriedCalls = callsOfRemover(carried);
+    assert.ok(carriedCalls.length >= 2, `removeWhatAMovedFileLeftAtItsSource calls ${remover} ${carriedCalls.length} times: a kind of move source went without it`);
     for (const { at } of carriedCalls) {
-      assert.match(statementAround(carried, at, 'the moved source\'s link remover statement').trimStart(), /^await\s+removeLinksOfDeletedFiles\(/, 'a moved source\'s link remover is not awaited directly');
-      assert.deepEqual(enclosingBlocksMatching(carried, at, /\b(?:try|catch)\b[^{]*\{$/, 'blocks around the moved source\'s link remover'), [], 'a moved source\'s link remover sits in a try or a catch');
+      assert.match(statementAround(carried, at, `the moved source's ${what} remover statement`).trimStart(), awaited, `a moved source's ${remover} is not awaited directly`);
+      assert.deepEqual(enclosingBlocksMatching(carried, at, /\b(?:try|catch)\b[^{]*\{$/, `blocks around the moved source's ${what} remover`), [], `a moved source's ${remover} sits in a try or a catch`);
     }
   });
 

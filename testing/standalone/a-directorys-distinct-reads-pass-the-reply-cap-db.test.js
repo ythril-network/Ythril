@@ -4,7 +4,7 @@
  * ## The defect
  *
  * A directory move, the abandon of one and a directory delete take their roots from two reads: the parents every derived row under
- * the directory names (`rootsOfDirectory`) and the files its links start from (`fileLinkSourcesUnder`). Both were the driver's
+ * the directory names (`rootsOfDirectory`) and the files its links start from (`fileLinkSourcesOf`). Both were the driver's
  * `distinct`, which answers in ONE reply of at most 16 MB; a directory with enough files under it made the act fail with a size
  * error where the cursor reads they replaced had no ceiling. Both are `distinctStringsOf` now (`db/distinct-strings.ts`), an
  * aggregation read as a cursor.
@@ -13,7 +13,7 @@
  *
  * - The fixture is past the cap: the driver's own `distinct` over it is REFUSED. Without that the cases below prove nothing about
  *   size.
- * - `distinctStringsOf` returns every distinct value, once, over the same data; `rootsOfDirectory` and `fileLinkSourcesUnder` do the
+ * - `distinctStringsOf` returns every distinct value, once, over the same data; `rootsOfDirectory` and `fileLinkSourcesOf` do the
  *   same through their real collections, with the empty-root refusal and the anchored, escaped prefix kept.
  * - Only matching string values come back: a filter, an absent, null or non-string value and a repeated value change nothing but what
  *   they should; a dotted field works; a failing read throws instead of returning part of the answer.
@@ -83,16 +83,16 @@ describe('what a directory holds is read past the one-reply cap (real MongoDB)',
     await assert.rejects(() => derived.rootsOfDirectory(S, '/'), RangeError);
   });
 
-  it('fileLinkSourcesUnder answers a directory whose link sources pass the cap, escaped and anchored, empty root refused', async () => {
+  it('fileLinkSourcesOf answers a directory whose link sources pass the cap, escaped and anchored, empty root refused', async () => {
     await insertInBatches(links(), [
       ...Array.from({ length: VALUES }, (_, i) => ({ _id: `link${i}`, from: big('d.r', i), fromKind: 'file', to: 'e', toKind: 'entity' })),
       { _id: 'o1', from: `dXr/${PAD}`, fromKind: 'file', to: 'e', toKind: 'entity' },   // `.` is not a wildcard
       { _id: 'o2', from: `d.r/${PAD}`, fromKind: 'entity', to: 'e', toKind: 'entity' },   // not a file's link
     ]);
-    const sources = await adjacency.fileLinkSourcesUnder(S, 'd.r');
+    const sources = await adjacency.fileLinkSourcesOf(S, 'd.r', 'directory');
     assert.equal(sources.length, VALUES, 'a link source is missing, or one that is not the directory\'s was returned');
     assert.equal(sources.every(s => s.startsWith('d.r/')), true);
-    await assert.rejects(() => adjacency.fileLinkSourcesUnder(S, ''), RangeError);
+    await assert.rejects(() => adjacency.fileLinkSourcesOf(S, '', 'directory'), RangeError);
   });
 
   it('only matching string values come back: a filter, absent, null and non-string values, repeats, a dotted field', async () => {

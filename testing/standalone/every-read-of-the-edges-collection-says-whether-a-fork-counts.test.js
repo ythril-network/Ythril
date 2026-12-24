@@ -135,6 +135,10 @@ const EXEMPT = {
   ...reasoned('a fork edge written here that still names the removed entity is a reference to a gone record, taken back with the rest (delete) or found so the relink moves it (merge)', [
     'brain/gone-entity-references.ts:takeBackReferencesWrittenHere', 'brain/gone-entity-references.ts:moveReferencesToSurvivor',
   ]),
+  // ── Q-894, Q-1141: a file that moved, and a file, fact or chrono entry that was removed: what names it follows it or goes, a fork edge included
+  ...reasoned('a fork edge names the record as its subject does: the move carries both and the removal takes both, so a reader that left the forks out would leave them at an id nothing has', [
+    'brain/file-edge-ends.ts:fileEdgeEndsOf', 'brain/file-edge-ends.ts:countFileEdgeEnds', 'brain/edges-of-removed-records.ts:removeEdgesNaming',
+  ]),
   // ── it reads by id: the id was chosen by something that already decided whether a fork counts
   ...reasoned('by id: the caller names the row, so the question whether a fork counts was answered where the id was chosen', [
     'brain/edges.ts:getEdgeById', 'brain/edges.ts:updateEdgeById', 'brain/traverse-bodies.ts:withTraverseBodies',

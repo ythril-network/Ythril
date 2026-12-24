@@ -6,20 +6,20 @@
  *
  * The cascade deletes the entity's blocking edges one at a time through `deleteEdge`: a read, a delete, an embed-job
  * retire, a counter allocation and a tombstone write PER EDGE — five commands an edge, so a 1 500-edge hub is about
- * 7 500 round trips while the caller waits. The plan removes the edges in chunks of 500, each chunk one transaction
+ * 7 500 round trips while the caller waits. The edges go in chunks of 100, each chunk one transaction
  * (`deleteMany` + the batched `writeTombstones`), so the cost is a constant per chunk.
  *
  * ## The two rules
  *
- *  1. **Whole, and every deletion replicates — a PIN, green today.** After a cascade of a hub spanning three chunks,
+ *  1. **Whole, and every deletion replicates — a PIN, green today.** After a cascade of a hub spanning many chunks,
  *     no edge of it remains, the entity is gone, and there is exactly one tombstone per removed edge — each under the
  *     edge's id, each with its own seq, each carrying `originalSeq` = the deleted edge's seq (the pull filters a
  *     tombstone out for a peer whose watermark never reached the record; without it that peer is sent deletions for
  *     records it never had). A chunk loop that stops after its first chunk, or a batched tombstone writer that
  *     forgets `originalSeq` — the half `tombstoneDoc` calls forgettable — fails here.
- *  2. **The cost grows by the chunk.** A hub of 1 499 edges costs exactly as many database commands as one of 1 001:
- *     both are three chunks of at most 500 (and two of at most 1 000, one of at most 1 500), so a writer that is
- *     batched by the chunk cannot make them differ, and one that goes edge by edge differs by about 2 500 commands.
+ *  2. **The cost grows by the chunk.** A hub of 1 099 edges costs exactly as many database commands as one of 1 001:
+ *     both are eleven chunks of at most 100 (and three of at most 500, two of at most 1 000), so a writer that is
+ *     batched by the chunk cannot make them differ, and one that goes edge by edge differs by about 500 commands.
  *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
  *      node --test testing/standalone/an-entity-cascade-removes-a-hub-by-the-chunk-db.test.js
@@ -76,7 +76,7 @@ describe('an entity cascade removes a hub by the chunk', { skip }, () => {
   after(async () => { await door?.close(); });
   beforeEach(async () => { await door.wipe(S); });
 
-  it('PIN — a hub of three chunks is removed whole, with one tombstone per edge carrying its originalSeq', { timeout: 300_000 }, async () => {
+  it('PIN — a hub of many chunks is removed whole, with one tombstone per edge carrying its originalSeq', { timeout: 300_000 }, async () => {
     const { hub, edges } = await hubWith(1_201);
     await runCascade(hub);
     assert.equal(await coll('entities').findOne({ _id: hub }), null, 'the hub entity is still stored');
@@ -97,7 +97,7 @@ describe('an entity cascade removes a hub by the chunk', { skip }, () => {
     assert.ok(tombs.every(t => t.seq > Math.max(...edges.map(e => e.seq))), 'a tombstone took a seq at or below a record it deletes');
   });
 
-  it('a hub of 1 499 edges costs as many commands as one of 1 001', { timeout: 300_000 }, async () => {
+  it('a hub of 1 099 edges costs as many commands as one of 1 001', { timeout: 300_000 }, async () => {
     const cost = async (n) => {
       const { hub } = await hubWith(n);
       return door.commandsDuring(() => runCascade(hub));
@@ -109,10 +109,10 @@ describe('an entity cascade removes a hub by the chunk', { skip }, () => {
     await door.wipe(S);
     const smaller = await cost(1_001);
     await door.wipe(S);
-    const larger = await cost(1_499);
+    const larger = await cost(1_099);
     assert.ok(smaller.length > 0, 'command monitoring recorded nothing, so the comparison would pass vacuously');
     assert.equal(larger.length, smaller.length,
-      `a cascade of 1 001 edges cost ${smaller.length} commands and 1 499 cost ${larger.length} — the hub is removed one `
+      `a cascade of 1 001 edges cost ${smaller.length} commands and 1 099 cost ${larger.length} — the hub is removed one `
       + `edge at a time. First commands: ${larger.slice(0, 8).join('; ')}`);
   });
 });
