@@ -20,6 +20,8 @@ interface PropRow {
   typed?: string | number | boolean;
   /** The person changed the value: it follows the declared type from then on, or without one the type it was stored with. */
   edited?: boolean;
+  /** The person gave the row its name, also when that is the one it had at first. */
+  named?: boolean;
   /** The number or date control holds an entry the browser cannot read, such as "5-10", which it reports as empty. */
   unreadable?: boolean;
   /** What the row held when the person last went into such a control: an unreadable entry leaves it at that. */
@@ -219,8 +221,11 @@ export class PropertiesEditorComponent implements OnChanges {
     });
     for (const [key, val] of Object.entries(now)) if (!kept.has(key)) this.rows.push(this.rowOf(key, val));
     // What the person typed is stored by now: it is a stored value like any other, and an entry the browser cannot read stays over it.
+    // The record has one value there, so another row of the name goes: it would speak again for a value that was not stored.
+    const stored = storedIn(now);
     const senders = this.senders();
-    for (const key of storedIn(now)) {
+    this.rows = this.rows.filter(row => !stored.has(this.keyOf(row)) || senders.get(this.keyOf(row)) === row);
+    for (const key of stored) {
       const row = senders.get(key);
       if (row) this.holdStored(row, now[key], row.unreadable);
     }
@@ -229,7 +234,9 @@ export class PropertiesEditorComponent implements OnChanges {
   /** The row holds `value` as the record stores it. */
   private holdStored(row: PropRow, value: Props[string], unreadable = false): void {
     const text = String(value);
-    Object.assign(row, { filled: text, was: value, edited: false, typed: undefined, before: undefined, unreadable } satisfies Partial<PropRow>);
+    Object.assign(row, {
+      filled: text, was: value, edited: false, named: false, typed: undefined, before: undefined, unreadable,
+    } satisfies Partial<PropRow>);
     if (!unreadable) row.val = text;
   }
 
@@ -301,6 +308,7 @@ export class PropertiesEditorComponent implements OnChanges {
   protected renamed(row: PropRow, key: string): void {
     const was = this.control(row);
     row.key = key;
+    row.named = true;
     this.fit(row, was);
     this.emit();
   }
@@ -369,9 +377,9 @@ export class PropertiesEditorComponent implements OnChanges {
 
   /** 0: the row holds no value. 1: one that nobody touched. 2: one the person typed, chose or gave its name. */
   private weight(row: PropRow): 0 | 1 | 2 {
-    const { val, edited } = row.unreadable ? this.withoutEntry(row) : row;
+    const { val, edited, named } = row.unreadable ? this.withoutEntry(row) : row;
     if (String(val ?? '') === '') return 0;
-    return edited || this.keyOf(row) !== row.storedKey ? 2 : 1;
+    return edited || named ? 2 : 1;
   }
 
   /** The value a row sends. */
