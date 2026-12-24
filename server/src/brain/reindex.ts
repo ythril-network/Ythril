@@ -57,6 +57,8 @@
 import { col, asFilter, asUpdate } from '../db/mongo.js';
 import { needsReindex, clearReindexFlag, setReindexNeeded } from '../spaces/_shared.js';
 import { configuredSpaces } from '../spaces/space-lookup.js';
+import { renameTakesAway } from '../spaces/space-op-marker.js';
+import { getConfig } from '../config/loader.js';
 import { reindexInProgress } from '../metrics/registry.js';
 import { log, peerText } from '../util/log.js';
 import { startInBackground } from '../util/background-work.js';
@@ -250,6 +252,7 @@ async function takeSweepLease(spaceId: string): Promise<ReindexRunDoc | null> {
 async function resumeRun(run: ReindexRunDoc, target: ReindexTarget): Promise<boolean> {
   const retargeted = !sameTarget(run.target, target);
   if (run.sweepComplete && !retargeted) return false;
+  if (renameTakesAway(getConfig(), run.spaceId)) return false;
   const held = await takeSweepLease(run.spaceId);
   if (!held) return false;
   if (!sameTarget(held.target, target)) {
@@ -263,11 +266,28 @@ async function resumeRun(run: ReindexRunDoc, target: ReindexTarget): Promise<boo
   return true;
 }
 
+/**
+ * Is a rename taking the space away? Its collections move one by one, and a sweep over one that has moved finds it empty and calls it done, so none is
+ * made until the rename is over. Then the run stands under the id the space has, and the watcher takes it: the lease is given back here for that.
+ */
+async function leftToRename(spaceId: string): Promise<boolean> {
+  if (!renameTakesAway(getConfig(), spaceId)) return false;
+  await runs(spaceId).updateOne(asFilter<ReindexRunDoc>({ _id: RUN_ID }), { $set: { sweepLeaseAt: 0 } })
+    .catch(() => { /* the lease goes stale by itself (`SWEEP_LEASE_STALE_MS`) */ });
+  return true;
+}
+
+/** Asked AFTER a read, since a rename is recorded before it moves anything: what was read without one is of the whole space. */
+function assertNotTakenAway(spaceId: string): void {
+  if (renameTakesAway(getConfig(), spaceId)) throw new Error('a rename is taking the space away');
+}
+
 /** Walk the space and queue every record as a rebuild, saving the cursor as it goes; retry, then record the error. */
 async function sweepRun(spaceId: string): Promise<void> {
   let lastError = '';
   for (let attempt = 1; attempt <= SWEEP_ATTEMPTS; attempt++) {
     try {
+      if (await leftToRename(spaceId)) return;
       const run = await activeRun(spaceId);
       if (!run || run.sweepComplete) return;
       // A retry waited out its backoff: say the sweep is alive before it goes on.
@@ -278,16 +298,19 @@ async function sweepRun(spaceId: string): Promise<void> {
         rebuild: true,
         ...(run.cursor ? { after: { kind: run.cursor.kind as BrainEmbedRecordType, lastId: run.cursor.lastId } } : {}),
         onBatch: async (cursor) => {
+          assertNotTakenAway(spaceId);
           // The lease is renewed in the SAME write as the cursor: a sweep that is making progress is never one a tick may take.
           await runs(spaceId).updateOne(asFilter<ReindexRunDoc>({ _id: RUN_ID }), { $set: { cursor, sweepLeaseAt: Date.now() } });
         },
       });
+      assertNotTakenAway(spaceId);
       await runs(spaceId).updateOne(
         asFilter<ReindexRunDoc>({ _id: RUN_ID }),
         { $set: { sweepComplete: true }, $inc: { queued: swept.enqueued, skippedSuppressed: swept.skippedSuppressed } },
       );
       return;
     } catch (err) {
+      if (await leftToRename(spaceId)) return;   // no failure of the sweep
       lastError = err instanceof Error ? err.message : String(err);
       if (attempt < SWEEP_ATTEMPTS) await new Promise(r => setTimeout(r, backoffDelayMs(attempt - 1, 1_000, 10_000)));
     }
@@ -393,6 +416,8 @@ export async function reindexRunTick(): Promise<void> {
     // Started or reset: the document read above is out of date, and finishing from it would end a run that was just restarted.
     if (await resumeRun(run, target)) return;
     const { remaining, failed } = await rebuildCounts(space.id);
+    // Asked after the count: the jobs may have moved, and a run with none left would count as finished and open recall.
+    if (renameTakesAway(getConfig(), space.id)) return;
     const now = Date.now();
     if (!run.sweepComplete || remaining > 0) {
       if (run.lastRemaining === undefined || remaining < run.lastRemaining) {

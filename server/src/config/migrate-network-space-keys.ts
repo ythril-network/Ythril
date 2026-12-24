@@ -30,7 +30,7 @@ function rekey(map: Keyed | undefined, carried: readonly string[], alias: Record
   for (const key of Object.keys(map)) {
     if (carried.includes(key)) continue;
     const target = alias[key];
-    if (target !== undefined && carried.includes(target) && next[target] === undefined) {
+    if (target !== undefined && carried.includes(target) && !Object.hasOwn(next, target)) {
       next[target] = next[key];
       delete next[key];
       changed = true;

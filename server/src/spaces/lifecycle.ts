@@ -52,7 +52,7 @@ import { buildSpaceIndexesAtInit, forgetSpaceIndexWarnings } from './space-index
 import { edgesHoldNoRow } from './edge-identity-index.js';
 import { RECORD_TYPE_OF } from '../sync/replicated-families.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { eachSpace, type WalkResult } from '../util/housekeeping-walk.js';
+import { walkSpaces, type WalkResult } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
 import { reportSpaceFailure } from '../util/space-failure.js';
 import { trackSearchIndexDrop, settleSearchIndexDropsOf } from './search-index-drops-in-flight.js';
@@ -80,17 +80,18 @@ import { initsDue, initsFailed, initsLanded, initsLeftOut, initsOfEndedRenamesDu
  * the superseded edge identity are dropped before the declaration runs; an index a declared one replaces goes with that one's build.
  *
  * A space that a rename is taking away is left as it stands (`renameTakesAway`): a collection missing there has moved. The walk that owes it an init asks
- * before it calls, keeps the debt and pays it when the rename is over (`initOwedSpaces`).
+ * before it calls, keeps the debt and pays it when the rename is over (`initOwedSpaces`). Answers whether the space was initialised whole: `false` when a
+ * rename took it away before or meanwhile, whatever became of that rename since.
  */
 export async function initSpace(
   spaceId: string,
   opts: { waitForVectorReady?: boolean } = {},
-): Promise<void> {
+): Promise<boolean> {
   const isConfigured = (): boolean => getConfig().spaces.some(s => s.id === spaceId);
   // A rename can also end while this runs: then no marker stands, and the id it had is gone from the config. (A new space is initialised before it is in it.)
   const servedAtFirst = isConfigured();
   const takenAway = (): boolean => renameTakesAway(getConfig(), spaceId) || (servedAtFirst && !isConfigured());
-  if (takenAway()) return;
+  if (takenAway()) return false;
   const waitForVectorReady = opts.waitForVectorReady ?? true;
   const db = getDb();
   // Before anything reads a collection: from here on every write to a record collection is followed, so the
@@ -106,7 +107,7 @@ export async function initSpace(
   for (const suffix of SPACE_COLLECTIONS) {
     const name = `${spaceId}_${suffix}`;
     if (!existing.has(name)) {
-      if (takenAway()) return;
+      if (takenAway()) return false;
       // Made by another init of the space meanwhile: it stands, which is all this wants.
       await db.createCollection(name).catch((err: unknown) => { if (!isNamespaceExists(err)) throw err; });
       createdNow.add(name);
@@ -114,7 +115,7 @@ export async function initSpace(
     }
   }
 
-  if (takenAway()) return;
+  if (takenAway()) return false;
   // Self-heal data left invisible by an older rename / aliased sync (see above).
   await repairStaleSpaceIds(spaceId);
 
@@ -191,6 +192,7 @@ export async function initSpace(
     const { reindexRunFlags } = await import('../brain/reindex.js');
     setReindexNeeded(spaceId, await reindexRunFlags(spaceId));
   }
+  return !takenAway();
 }
 
 /** The step names the walks below report under (`util/housekeeping-walk.ts`), declared once so their counters start at 0. */
@@ -224,7 +226,7 @@ interface OwedInitPass {
   landed: ReadonlySet<string>;
   /** The init failure of each space that threw. */
   failures: ReadonlyMap<string, unknown>;
-  walk: WalkResult<void>;
+  walk: WalkResult<boolean>;
 }
 
 /**
@@ -240,7 +242,7 @@ interface OwedInitPass {
  *
  * ## What it does, for each owed space
  *
- *  - **its own walk step** (`eachSpace`): a failure is said once through the shared reporter (`space init failed for space '<id>': …
+ *  - **its own walk step** (`walkSpaces`): a failure is said once through the shared reporter (`space init failed for space '<id>': …
  *    — retried next reload`), the others are still initialised, and a store that is not answering ends the walk once;
  *  - **owed until it lands**: a failed space stays in {@link spacesOwedInit} and the next reload initialises it again;
  *  - **confirmed**: every space whose init landed is marked `building` and handed to the confirmation (`index-confirmation.ts`), which settles it
@@ -254,22 +256,22 @@ interface OwedInitPass {
 async function initOwedSpaces(): Promise<OwedInitPass> {
   const toInit = initsDue();
   const failures = new Map<string, unknown>();
-  const walk = await eachSpace(SPACE_INIT_STEP, toInit, async (spaceId) => {
+  const walk = await walkSpaces(SPACE_INIT_STEP, toInit, async (spaceId) => {
     // Renamed or removed since the walk began: an init now would make its collections anew under an id no space has.
-    if (!getConfig().spaces.some(s => s.id === spaceId)) return;
+    if (!getConfig().spaces.some(s => s.id === spaceId)) return false;
     log.debug(`Initialising space: ${spaceId}`);
     try {
       // Collections, regular indexes and the vector-index create/update are awaited here; only the READY *poll* is deferred to the
       // confirmation below — the schema work must be done before the instance serves traffic, and it is fast.
-      await initSpace(spaceId, { waitForVectorReady: false });
+      return await initSpace(spaceId, { waitForVectorReady: false });
     } catch (err) {
       failures.set(spaceId, err);
       throw err;   // the walk reports it, once per window, and decides whether the store is the reason
     }
   }, { when: 'next reload' });
 
-  const landed = initsLanded(walk.outcomes.filter(o => o.status === 'ok').map(o => o.spaceId));
-  // A space the walk never reached (it stopped, or the space is in quarantine) was not tried: still owed.
+  const landed = initsLanded(walk.outcomes.filter(o => o.status === 'ok' && o.value).map(o => o.spaceId));
+  // A space the walk never reached (it stopped, or the space is in quarantine) was not tried, and one a rename cut short is not whole: still owed.
 
   if (landed.size > 0) {
     // Ids, not space objects: a config reload during these awaits replaces cfg.spaces and every held object becomes an orphan —
@@ -303,7 +305,7 @@ export async function payLeftOutInits(ended?: { oldId: string; newId: string }):
  * The reload's guarantees (bundle-53 G21; the init walk itself is `initOwedSpaces`, which boot shares), each of which the bare loop it
  * replaced lacked:
  *
- *  - **isolation.** Each space is initialised inside its own walk step (`eachSpace`): one space's failure is reported and the
+ *  - **isolation.** Each space is initialised inside its own walk step (`walkSpaces`): one space's failure is reported and the
  *    next is still initialised; a store that is not answering ends the walk once instead of once per space.
  *  - **honest audit.** The `space.reload_added` entry is written AFTER the init, with its real status: 200 only for a space
  *    whose init landed. It used to be written before, so a space that then threw was audited as applied.
@@ -337,7 +339,8 @@ export async function initAddedSpaces({ added, audit, rearm, reservedBefore }: A
 
   await rearm();
 
-  const stillOwed = initsFailed();
+  // Of those this reload was to initialise: a space that a rename gave its new id meanwhile is owed under that id, and the rename's own end initialises it.
+  const stillOwed = initsFailed().filter(id => toInit.includes(id));
   if (stillOwed.length === 0) return;
   const why = walk.storeDown ? ' The database is not answering.' : walk.stalled ? ' The database looks stalled.' : '';
   throw new AggregateError([...failures.values()],

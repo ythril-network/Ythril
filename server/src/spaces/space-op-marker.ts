@@ -175,8 +175,11 @@ export function keepMovedRename(cfg: Config, op: PendingSpaceOp & { newId: strin
  * `space-indexes.ts`. A caller that is told so does nothing and reports no failure; the start's part is done when the rename is over (`lifecycle.ts`).
  * The new id is not asked about: when it is configured, as after a hold, it is a working space of its own.
  */
-export const renameTakesAway = (cfg: Pick<Config, 'pendingSpaceOp'> | null, id: string): boolean =>
-  cfg !== null && standingSpaceOps(cfg).some(op => op.type === 'rename' && op.spaceId === id);
+export const renameTakesAway = (cfg: Pick<Config, 'pendingSpaceOp'> | null, id: string): boolean => cfg !== null && renameTaking(cfg, id) !== undefined;
+
+/** That rename: it says which id the space will have. */
+export const renameTaking = (cfg: Pick<Config, 'pendingSpaceOp'>, id: string): PendingSpaceOp | undefined =>
+  standingSpaceOps(cfg).find(op => op.type === 'rename' && op.spaceId === id);
 
 /** Where a rename that is not over is recorded: its marker, and its registered act. */
 type RenameRecords = Pick<Config, 'pendingSpaceOp' | 'pendingSpaceActs'>;

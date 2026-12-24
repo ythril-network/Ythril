@@ -36,6 +36,7 @@ import { COLLECTION_SUFFIX } from '../config/types-knowledge.js';
 import type { KnowledgeType, SpaceMeta, TypeSchema } from '../config/types.js';
 import { readMetaForWrite, stampOp, stampSetOf, SCHEMA_FINGERPRINT_FIELD, type MetaForWrite } from '../spaces/schema-stamp.js';
 import { evaluateCondition } from '../spaces/schema-rules.js';
+import type { QuantityMark } from '../spaces/schema-convert-restart.js';
 import { admitSpaceWrite, SpaceNotWritableError } from '../spaces/space-write-gate.js';
 import { recordViewOf, viewSourceProjection } from './record-view.js';
 import { CHOSEN_VERSION_ROWS } from './chosen-versions.js';
@@ -167,9 +168,6 @@ const namesOf = (violations: readonly SchemaViolation[]): UnconvertedViolation[]
   violations.map(v => ({ field: v.field, reason: v.reason, code: v.code, params: v.params }));
 const unconverted = (reason: UnconvertedReason, violations: readonly SchemaViolation[] = [], proposed?: RecordChange): SchemaConvertOutcome =>
   ({ outcome: 'unconverted', reason, violations: namesOf(violations), ...(proposed ? { proposed } : {}) });
-
-/** A quantity mark as the run stores it for a split's source type (`splitUnits`). */
-export interface QuantityMark { readonly kind: 'quantity'; readonly unit: string }
 
 /**
  * The judge of one split condition on one record, with the declared properties the run stored for the split's source type, and (D5) its quantity
