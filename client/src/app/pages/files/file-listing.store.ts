@@ -111,10 +111,13 @@ export const LISTING_FAILURE_KEYS: Record<ListingMutationKind, string> = {
 
 /**
  * The translation key for a write that failed, one lookup for every caller. A refused delete says what KIND of thing it could not
- * delete: "Failed to delete file" over a folder, with everything in it, is a sentence that is wrong about the thing that matters.
+ * delete: "Failed to delete file" over a folder, with everything in it, is a sentence that is wrong about the thing that matters. A refused
+ * rename does the same.
  */
 export function listingFailureKey(failure: Pick<ListingMutationFailure, 'kind' | 'isDirectory'>): string {
-  return failure.kind === 'remove' && failure.isDirectory ? 'files.error.deleteFolderFailed' : LISTING_FAILURE_KEYS[failure.kind];
+  if (failure.isDirectory && failure.kind === 'remove') return 'files.error.deleteFolderFailed';
+  if (failure.isDirectory && failure.kind === 'move') return 'files.error.renameFolderFailed';
+  return LISTING_FAILURE_KEYS[failure.kind];
 }
 
 /**

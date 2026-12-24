@@ -80,7 +80,8 @@ call gets without `confirm: true`. This page meets it only when a row that was a
 folder since (a stale row): nothing is deleted, the list reloads, and the message says the entry is now a folder. The root folder of a space cannot be deleted at all. Except
 for the half-done rename, all of these change nothing: the file is still there under its old name and trying again is safe. An answer the
 page has no words for shows the server's own sentence, and one with none shows *Failed to rename file.*, *Failed to
-delete file.* or *Failed to create folder.*
+delete file.* or *Failed to create folder.*, or the same about a folder. Each of these messages begins with the name of the file or folder it is
+about.
 
 **Renaming only the capitals** (`a.txt` to `A.txt`, or `Docs/a.txt` to `docs/a.txt`) is never *Something already exists*: on a
 file system that ignores case it is the same file under a new spelling and succeeds, record included, and on one that does
@@ -204,7 +205,7 @@ Clicking a file opens a **docked detail pane** to the right of the list (the lis
   inside a file still finds it — even when the description is a generated summary that does not contain
   that phrase.
 
-- **File meta** *(in the Brain)* — the editable metadata record: **description**, **tags**, and links to **entities**, **facts** and **chrono** entries, plus a **Retry** action to re-queue embedding for a failed or partial file. This is where the former *File Meta* tab's editing now lives. (On the standalone Files page, outside the Brain, the pane shows preview + description only.) The chrono search box under the links picks the chrono entries the file is linked to, and **Save** sends the chips left in the box as the file's `linkChronos`, so a chip you remove is unlinked.
+- **File meta** *(in the Brain)* — the editable metadata record: **description**, **tags**, and links to **entities**, **facts** and **chrono** entries, plus a **Retry** action to re-queue embedding for a failed or partial file. This is where the former *File Meta* tab's editing now lives. The chrono search box under the links picks the chrono entries the file is linked to, and **Save** sends the chips left in the box as the file's `linkChronos`, so a chip you remove is unlinked.
 
   The Files page has no change feed. A tool that mirrors a space's files reads one through the API and sends back the `nextCursor` its last answer gave, as `cursor`, to be told only what changed since; with no `cursor` the feed pages from the start, and the listing is whole once it has been paged to the end.
 
@@ -223,7 +224,9 @@ Clicking a file opens a **docked detail pane** to the right of the list (the lis
 
   A file with no chunks is worth noticing on its own: it means **nothing from that file is searchable yet**.
 
-Press **Escape** or the close button to dismiss the pane. Use arrow keys to move to the previous or next file in the directory.
+Press **Escape** or the close button to dismiss the pane. Use arrow keys to move to the previous or next file in the directory. While you edit
+the **File meta** side these keys belong to the form, and the close button, another file or another tab of the pane asks first when something is
+not saved.
 
 ---
 
@@ -231,7 +234,8 @@ Press **Escape** or the close button to dismiss the pane. Use arrow keys to move
 the store is briefly unreachable, or the folder was removed by somebody else — and until 3.7 the only sign was
 the little arrow springing back: no message, anywhere. Now the reason appears in red under the folder that
 refused, and clicking it again retries. If the whole tree cannot load, the message sits at the top of the
-sidebar instead, so a space whose folders could not be fetched no longer looks like a space with no folders.
+sidebar instead, so a space whose folders could not be fetched no longer looks like a space with no folders. Until the first answer
+is there, the sidebar says *Loading…*.
 
 **And the file list beside it is emptied rather than left behind.** Opening a folder whose listing fails used
 to leave the previous folder's files on screen under the new folder's name, with nothing to say the listing
