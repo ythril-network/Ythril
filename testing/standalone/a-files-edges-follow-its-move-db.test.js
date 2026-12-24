@@ -230,7 +230,8 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
         assert.equal(byId.get(f.forkOf)?.to, f.to, `the fork of ${f.from} does not name its subject, or is at another path than it`);
       }
     };
-    await stopAtEdges('a.txt', 'b.txt', 2);
+    // The first transaction inserts twice, its edges and then their forks, so the third insert is the second transaction's first.
+    await stopAtEdges('a.txt', 'b.txt', 3);
     const subjects = (await edges.all()).filter(e => !e.endsWith('(fork)'));
     assert.equal(subjects.length, 5, 'an edge is at both paths, or at neither');
     assert.equal(subjects.filter(e => e.endsWith('-> b.txt')).length, 2, 'the first transaction did not take two edges');

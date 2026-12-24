@@ -8,7 +8,7 @@
  * delete the edge, THEN write its tombstone. A tombstone write that fails after the delete leaves the edge gone
  * with no tombstone — and an edge deleted without one comes back on the next pull from every peer that still holds
  * it, pointing at the entity being deleted: the dangling reference `strictLinkage` refused the plain delete for.
- * The plan puts each chunk of up to 500 edges in ONE held transaction (`deleteMany` + `writeTombstones`), so a
+ * Each chunk of up to 100 edges goes in ONE held transaction (`deleteMany` + `writeTombstones`), so a
  * failure loses nothing and a re-run continues.
  *
  * ## The rule this file holds — over every edge, whatever the chunking
