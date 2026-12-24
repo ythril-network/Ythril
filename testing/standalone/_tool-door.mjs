@@ -29,6 +29,11 @@ import { openPushDoor } from './_push-door.mjs';
  */
 export async function openToolDoor({ suite, spaces, monitorCommands = false }) {
   const door = await openPushDoor({ suite, spaces, monitorCommands });
+  return { ...door, ...await doorCallers(suite) };
+}
+
+/** The callers alone, for a test whose instance another helper has opened. */
+export async function doorCallers(suite) {
   const { callTool } = await import('../../server/dist/mcp/call-tool.js');
   const { SPACE_AREAS } = await import('../../server/dist/config/rights-shape.js');
   const ADMIN = { instanceAdmin: true, createSpaces: true, perSpace: {}, floor: Object.fromEntries(SPACE_AREAS.map(a => [a, 'admin'])) };
@@ -76,5 +81,5 @@ export async function openToolDoor({ suite, spaces, monitorCommands = false }) {
     return { status: res.statusCode, body: res.body };
   }
 
-  return { ...door, ADMIN, call, routeHandler, request };
+  return { ADMIN, call, routeHandler, request };
 }
