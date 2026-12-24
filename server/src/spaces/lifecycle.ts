@@ -18,6 +18,7 @@ import type { ParsedSpaceMeta } from './body-schemas.js';
 import { VECTOR_INDEXED_COLLECTIONS, dropCollectionSearchIndexes } from './vector-index.js';
 import { spaceActKnob } from './space-act-contract.js';
 import { withinTimeBound } from '../util/time-bound.js';
+import { startInBackground } from '../util/background-work.js';
 import { armSearchIndexPresence, reconcileSpaceSearchIndexes, forgetSpaceSearchIndexWaiters } from './search-index-presence.js';
 import { confirmIndexesBehind } from './index-confirmation.js';
 import { SPACE_COLLECTIONS, repairStaleSpaceIds, dropLegacyPrefixedIndexes, dropSupersededEdgeIdentityIndex, pendingOpConflictMessage, pendingOpStillFailingMessage, setReindexNeeded } from './_shared.js';
@@ -27,7 +28,7 @@ import {
 } from './space-act-runner.js';
 import { moveSpaceData, applySpaceRenameToConfig } from './rename.js';
 import { withIdClaimedForCreate, spaceIdConfiguredOrRetired } from './space-id-claim.js';
-import { clearSpaceOp, dropUnworkableSpaceOp, isWorkableSpaceOp, keepMovedRename, markSpaceOp, ownSpaceOp, refuseWhileRenameHeld, refuseWipeWhileRenameStands, renameBeginsToMove, renameMayNotCommit, renameNames, spaceOpUnderWay, standingSpaceOps } from './space-op-marker.js';
+import { clearSpaceOp, dropUnworkableSpaceOp, isWorkableSpaceOp, keepMovedRename, markSpaceOp, ownSpaceOp, refuseWhileRenameHeld, refuseWipeWhileRenameStands, renameBeginsToMove, renameMayNotCommit, renameNames, renameTakesAway, spaceOpUnderWay, standingSpaceOps } from './space-op-marker.js';
 import { endOrHoldRename, type ResumeResult } from './held-rename.js';
 import { configuredSpaceIds } from './space-lookup.js';
 import { assertNotRetiredSpaceId, unknownSpaceSentence } from './unknown-space.js';
@@ -75,11 +76,15 @@ import { announceSpaceMetaStored } from './meta-stored-listeners.js';
  * index, the link pair and the plain indexes stop the space initialising, the write guard and the TTL indexes are said and
  * skipped, the text index is a warning. The steps that are not builds stay here, in their order: the legacy prefixed indexes and
  * the superseded edge identity are dropped before the declaration runs; an index a declared one replaces goes with that one's build.
+ *
+ * A space that a rename is taking away is left as it stands (`renameTakesAway`): a collection missing there has moved. The walk that owes it an init asks
+ * before it calls, keeps the debt and pays it when the rename is over (`initOwedSpaces`).
  */
 export async function initSpace(
   spaceId: string,
   opts: { waitForVectorReady?: boolean } = {},
 ): Promise<void> {
+  if (renameTakesAway(getConfig(), spaceId)) return;
   const waitForVectorReady = opts.waitForVectorReady ?? true;
   const db = getDb();
   // Before anything reads a collection: from here on every write to a record collection is followed, so the
@@ -198,6 +203,12 @@ const INDEX_DROP_RETRIED = 'by the collection drop that follows';
  */
 const owedInit = new Set<string>();
 
+/**
+ * The spaces an init walk left out because a rename is taking them away, by old id, each with the new one. The debt follows the space: whatever this
+ * start or reload would have made for it (a collection or an index that a new version brought) is made when the rename is over ({@link payLeftOutInits}).
+ */
+const leftOutInit = new Map<string, string>();
+
 /** The ids a reload owes an init, in the order they became owed. A copy. */
 export function spacesOwedInit(): string[] {
   return [...owedInit];
@@ -258,13 +269,20 @@ interface OwedInitPass {
  *    explains why), so the confirmation is how a space gets a verdict, whichever of the three ways it was initialised.
  *
  * Never throws for a space's failure: a caller that must say so reads `failures` and `walk`. A space the config no longer holds owes nothing
- * (removed, or renamed, between the reload that added it and this one).
+ * (removed, or renamed, between the reload that added it and this one). A space that a rename is taking away is left out and stays owed; it is neither
+ * tried nor failed ({@link leftOutInit}).
  */
 async function initOwedSpaces(): Promise<OwedInitPass> {
-  const configured = new Set(getConfig().spaces.map(s => s.id));
+  const cfg = getConfig();
+  const configured = new Set(cfg.spaces.map(s => s.id));
   for (const id of [...owedInit]) if (!configured.has(id)) owedInit.delete(id);
 
-  const toInit = [...owedInit];
+  for (const op of standingSpaceOps(cfg)) {
+    if (op.type !== 'rename' || !op.newId || !owedInit.has(op.spaceId) || leftOutInit.get(op.spaceId) === op.newId) continue;
+    leftOutInit.set(op.spaceId, op.newId);
+    log.warn(`Space '${peerText(op.spaceId)}' is not initialised: its rename to '${peerText(op.newId)}' is not over. It is initialised when the rename has ended.`);
+  }
+  const toInit = [...owedInit].filter(id => !renameTakesAway(cfg, id));
   const failures = new Map<string, unknown>();
   const walk = await eachSpace(SPACE_INIT_STEP, toInit, async (spaceId) => {
     log.debug(`Initialising space: ${spaceId}`);
@@ -296,6 +314,25 @@ async function initOwedSpaces(): Promise<OwedInitPass> {
     void confirmIndexesBehind(ids);
   }
   return { toInit, landed, failures, walk };
+}
+
+/**
+ * Initialise the spaces an init walk had left out and whose rename is over by now, however it ended: under the new id once it committed, under the old one
+ * when it was moved back or an admin ended it. Never throws: the rename has ended whatever this comes to, and a space whose init fails stays owed to the
+ * next reload, as any other.
+ */
+export async function payLeftOutInits(): Promise<void> {
+  const cfg = getConfig();
+  let due = false;
+  for (const [oldId, newId] of [...leftOutInit]) {
+    if (renameTakesAway(cfg, oldId)) continue;
+    leftOutInit.delete(oldId);
+    if (!cfg.spaces.some(s => s.id === oldId)) { owedInit.delete(oldId); owedInit.add(newId); }
+    due = true;
+  }
+  if (!due) return;
+  try { await initOwedSpaces(); }
+  catch (err) { log.error(`The spaces left out while a rename of them stood could not be initialised; the next reload tries again: ${peerText(err)}`); }
 }
 
 /**
@@ -338,7 +375,8 @@ export async function initAddedSpaces({ added, audit, rearm, reservedBefore }: A
 
   await rearm();
 
-  const stillOwed = [...owedInit];
+  // A space left out for its rename is owed too, and no reload can help it before the rename is over: it fails none.
+  const stillOwed = [...owedInit].filter(id => !leftOutInit.has(id));
   if (stillOwed.length === 0) return;
   const why = walk.storeDown ? ' The database is not answering.' : walk.stalled ? ' The database looks stalled.' : '';
   throw new AggregateError([...failures.values()],
@@ -740,10 +778,16 @@ async function removeOwnCopy(spaceId: string, ctx: SpaceActBodyContext): Promise
   if (builtIn) throw builtIn;
 
   const resuming = ownSpaceOp(cfg, { type: 'delete', spaceId }) !== undefined;
-  if (cfg.pendingSpaceOp && !resuming) {
+  // A rename of this very space is settled whatever else stands: part of its data can be under the new id, where this deletion would not look.
+  if ((cfg.pendingSpaceOp && !resuming) || renameTakesAway(cfg, spaceId)) {
     // Another op's marker: finish it first, or refuse with why it still cannot be finished.
     await settlePendingSpaceOpBefore(`delete space '${spaceId}'`, [spaceId]);
-    if (!getConfig().spaces.some(s => s.id === spaceId)) return false;   // the op it finished took this space too
+    if (!getConfig().spaces.some(s => s.id === spaceId)) {
+      // The rename it finished gave the space its new id, and the entry of this act with it (`applySpaceRenameToConfig`): the space somebody asked to
+      // delete is that one, as for a deletion that waited behind a running rename. Any other operation took the space itself.
+      const nowId = getConfig().pendingSpaceActs?.find(e => e.id === ctx.entry.id)?.localId ?? spaceId;
+      return nowId === spaceId ? false : removeOwnCopy(nowId, ctx);
+    }
   }
 
   // Write-ahead: record the intent (atomically) before touching MongoDB/fs.
@@ -897,7 +941,7 @@ function soloWipe(spaceId: string, types?: WipeCollectionType[]): SpaceActReques
   if (!getConfig().spaces.some(s => s.id === spaceId)) throw new Error(unknownSpaceSentence(spaceId));
   // The id is embedded in a filesystem path, so it must match the pattern every id is created with (as for removeSpace).
   if (!/^[a-z0-9-]+$/.test(spaceId)) throw new Error(`Invalid spaceId '${spaceId}'`);
-  refuseWipeWhileRenameStands(getConfig(), spaceId);
+  refuseWipeWhileRenameStands(getConfig(), spaceId, { renameRuns: spaceActRunning(spaceId, 'rename') });
   return { kind: 'wipe', localId: spaceId, ...(types && types.length > 0 ? { types } : {}) };
 }
 
@@ -921,8 +965,8 @@ export function wipeResultOf(counts?: { readonly [K in WipeCollectionType]?: num
 /**
  * The wipe body, run by the runner: every covered collection emptied in bounded batches, then what hangs off them. Its entry is its
  * write-ahead (it exists before any delete), so it writes no marker; a space no longer here is `absent` (nothing to wipe). A space that
- * a rename which is not over moves into, or a held one names, is refused here too, for a wipe no door asked for: the documents of two spaces can stand
- * in it, and the act stays owed until that rename has ended.
+ * a rename which is not over moves into or out of, or a held one names, is refused here too, for a wipe no door asked for: the documents of two spaces can
+ * stand in it, or a part of its own under another id, and the act stays owed until that rename has ended.
  */
 async function wipeSpaceUnqueued(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutcome> {
   const { entry } = ctx;
@@ -1071,6 +1115,8 @@ defineSpaceActBody('wipe', wipeSpaceUnqueued);
  *  the next boot tries again. */
 export async function reconcilePendingSpaceOp(): Promise<void> {
   await resumeStandingSpaceOps();
+  // Asked whatever stood: a reload also comes after an admin took the marker of a rename out of the file, which ends it.
+  await payLeftOutInits();
 }
 
 /**
@@ -1089,6 +1135,7 @@ export async function reconcilePendingSpaceOp(): Promise<void> {
 export async function settlePendingSpaceOpBefore(attempted: string, ids: readonly string[]): Promise<void> {
   if (!getConfig().pendingSpaceOp) return;
   const result = await resumeStandingSpaceOps();
+  if (leftOutInit.size > 0) startInBackground('space-act', ids[0] ?? null, payLeftOutInits);
   if (result.completed) return;
   const pending = nextSpaceOp(getConfig());
   if (!pending) return;   // cleared by a reload while the resume failed
@@ -1120,8 +1167,22 @@ function resumeThrew(err: unknown): ResumeResult {
 /**
  * Resume every operation that stands, until one cannot complete or none is left (each that completes clears its marker). A rename that this holds stops
  * nothing: its marker says so from then on, and the next one that can go on is taken.
+ *
+ * One run at a time, in the order they were asked for: a start, a reload and any act that meets a marker ask, and two runs would move the same
+ * collections, each failing on what the other had moved. The act of a rename waits for them too ({@link resumesSettled}), since it moves what they move.
  */
-async function resumeStandingSpaceOps(): Promise<ResumeResult> {
+function resumeStandingSpaceOps(): Promise<ResumeResult> {
+  const run = resumes.then(resumeEverySpaceOp);
+  resumes = run.catch(() => undefined);
+  return run;
+}
+
+let resumes: Promise<unknown> = Promise.resolve();
+
+/** Ends when no resume runs that was asked for before this call. Never rejects. */
+export const resumesSettled = (): Promise<unknown> => resumes;
+
+async function resumeEverySpaceOp(): Promise<ResumeResult> {
   for (;;) {
     const result = await resumePendingSpaceOp();
     if (!getConfig().pendingSpaceOp) return result;
@@ -1150,8 +1211,9 @@ async function resumePendingSpaceOp(): Promise<ResumeResult> {
   // situation this function exists for.
   //
   // Asked by KEY: is the marker's OWN op running now? A count would let a long wipe of an unrelated space make every rename and
-  // delete that meets a marker refuse.
-  if (spaceActRunning(op.spaceId)) {
+  // delete that meets a marker refuse. And by its KIND: a deletion that meets the interrupted rename of its own space asks for this resume itself, and
+  // counted as the marker's operation it would wait for a rename nobody performs.
+  if (spaceActRunning(op.spaceId, op.type)) {
     log.debug(`Pending space ${op.type} for '${peerText(op.spaceId)}' is being performed right now — recovery stands aside`);
     return { completed: false, reason: 'in-flight' };
   }

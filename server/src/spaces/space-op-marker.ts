@@ -143,14 +143,32 @@ export function keepMovedRename(cfg: Config, op: PendingSpaceOp & { newId: strin
   return true;
 }
 
+/**
+ * Is `id` the OLD id of a rename that is not over, running, failed or held? Then what is missing of its collections has moved, and creating one anew puts
+ * an empty collection in the way: the store moves nothing onto a collection that stands, so the rename could neither end nor be moved back (Q-1152). An
+ * index build creates its collection too, so whatever can create one asks this first, where it creates: `initSpace` and the builders of
+ * `space-indexes.ts`. A caller that is told so does nothing and reports no failure; the start's part is done when the rename is over (`lifecycle.ts`).
+ * The new id is not asked about: when it is configured, as after a hold, it is a working space of its own.
+ */
+export const renameTakesAway = (cfg: Pick<Config, 'pendingSpaceOp'> | null, id: string): boolean =>
+  cfg !== null && standingSpaceOps(cfg).some(op => op.type === 'rename' && op.spaceId === id);
+
 /** Where a rename that is not over is recorded: its marker, and its registered act. */
 type RenameRecords = Pick<Config, 'pendingSpaceOp' | 'pendingSpaceActs'>;
 
 /** The registered renames that are not over. The commit gives the act the new id as its own, so an act whose two ids are one is a rename that is over. */
-function renameActs(cfg: RenameRecords): (PendingSpaceOp & { moving: boolean })[] {
+function renameActs(cfg: RenameRecords): (PendingSpaceOp & { moving: boolean; marked: boolean })[] {
   return (cfg.pendingSpaceActs ?? []).flatMap(act => (act.kind === 'rename' && act.newId && act.newId !== act.localId
-    ? [{ type: 'rename' as const, spaceId: act.localId, newId: act.newId, startedAt: act.registeredAt, moving: act.state === 'running' }] : []));
+    ? [{ type: 'rename' as const, spaceId: act.localId, newId: act.newId, startedAt: act.registeredAt, moving: act.state === 'running', marked: act.marked === true }] : []));
 }
+
+/**
+ * The first rename that is not over in the widest sense: marked, held or not, or registered in any state, one that waits its turn included. What replaces
+ * the whole database (a restore) asks this: the backup knows a space by its old id and no folder that had moved, and a rename that waits would run on what
+ * the restore put there.
+ */
+export const anyRenameNotOver = (cfg: RenameRecords): PendingSpaceOp | undefined =>
+  standingSpaceOps(cfg).find(op => op.type === 'rename') ?? renameActs(cfg)[0];
 
 /**
  * The rename whose data can stand under `id`, its new one: marked, held or not, or moving data now while an edit of config.json dropped its marker. An act
@@ -221,12 +239,24 @@ export function refuseWhileRenameHeld(cfg: Pick<Config, 'pendingSpaceOp'>, ids: 
 }
 
 /**
- * Refuse a wipe of `spaceId` while a held rename names it, or while any rename that is not over moves into it. A rename and a delete resume the marker
- * first, so they meet a verdict; a wipe does not, and a refused commit whose move back failed leaves another space's documents here without one.
+ * The rename that took part of `id`'s data away and is not over: marked, or registered and marked once ({@link SpaceActEntry.marked}), so it counts until
+ * its act has ended also when an admin took the marker away. One that waits its turn has moved nothing.
  */
-export function refuseWipeWhileRenameStands(cfg: RenameRecords, spaceId: string): void {
+function renameOutOf(cfg: RenameRecords, id: string): PendingSpaceOp | undefined {
+  return standingSpaceOps(cfg).find(op => op.type === 'rename' && op.spaceId === id) ?? renameActs(cfg).find(op => op.marked && op.spaceId === id);
+}
+
+/**
+ * Refuse a wipe of `spaceId` while a held rename names it, or while any rename that is not over moves into it or out of it. A rename and a delete resume
+ * the marker first, so they meet a verdict; a wipe does not. Into it: a refused commit whose move back failed leaves another space's documents here without
+ * a verdict. Out of it: the wipe would empty what is left and answer success, and the documents that had moved are there again once the rename ends (Q-1153).
+ *
+ * `renameRuns`: a door asks while the rename's own body runs. The wipe is then registered behind it, follows the space to its new id and empties it whole.
+ * The wipe's body never says so: no other body of the space runs beside it, so a marker it meets is of a rename that failed.
+ */
+export function refuseWipeWhileRenameStands(cfg: RenameRecords, spaceId: string, { renameRuns = false }: { renameRuns?: boolean } = {}): void {
   const attempted = `wipe space '${spaceId}'`;
   refuseWhileRenameHeld(cfg, [spaceId], attempted);
-  const into = renameInto(cfg, spaceId);
-  if (into) throw new SpaceHeldByRenameError(into, attempted);
+  const standing = renameInto(cfg, spaceId) ?? (renameRuns ? undefined : renameOutOf(cfg, spaceId));
+  if (standing) throw new SpaceHeldByRenameError(standing, attempted);
 }

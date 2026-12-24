@@ -171,6 +171,11 @@ export interface SpaceActEntry {
   networkId?: string;
   /** A rename's new id. */
   newId?: string;
+  /**
+   * A rename that wrote its marker (`pendingSpaceOp`), so data of the space can have moved. An owed one that finds its marker gone was ended by an admin:
+   * its next attempt starts nothing and the act leaves, and until then the space is not wiped (Q-1153).
+   */
+  marked?: true;
   /** Every round this act carries out; a round that joins the act is appended in the same save. */
   rounds: SpaceActRound[];
   /** What the completion does in the same write that removes the entry. */

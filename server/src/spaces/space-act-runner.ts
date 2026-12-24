@@ -219,7 +219,7 @@ export function closeEveryWriteUntilExit(kind: SpaceActKind): void {
  * closure {@link closeEveryWriteUntilExit}, which stands for EVERY space, before any entry, until the process ends.
  */
 export function spaceActStands(
-  cfg: Config, localId: string, opts: { types?: readonly BrainCollection[]; except?: string } = {},
+  cfg: Config, localId: string, opts: { types?: readonly BrainCollection[]; except?: string; overWipes?: boolean } = {},
 ): SpaceActStanding | null {
   if (leavingFor) return { entryId: '', kind: leavingFor, types: 'all', state: 'running' };
   const list = cfg.pendingSpaceActs ?? [];
@@ -229,6 +229,8 @@ export function spaceActStands(
   for (const [i, e] of list.entries()) {
     if (e.localId !== localId || e.id === opts.except) continue;
     if (asker >= 0 && i > asker) continue;
+    // `overWipes`: asked by a repeated rename whose own marker stands. A wipe of the space waits for that rename, and would block the one thing it waits for.
+    if (opts.overWipes && e.kind === 'wipe') continue;
     // Only a kind keyed by its types stores them (a wipe): an act that names no types closes every family.
     if (opts.types && e.types && !opts.types.some(t => e.types!.includes(t))) continue;
     return {
@@ -920,8 +922,9 @@ export function reportSlowSpaceActs(now: number): void {
 
 // ── what the gauges and the stand-aside read ────────────────────────────────────────────────────────────────────
 
-/** A body for `localId` is in its lane NOW. */
-export function spaceActRunning(localId: string): boolean {
+/** A body for `localId` is in its lane NOW: of any kind, or of `kind` alone. */
+export function spaceActRunning(localId: string, kind?: SpaceActKind): boolean {
+  if (kind !== undefined) return [...startedAt.values()].some(s => s.localId === localId && s.kind === kind);
   return (runningBySpace.get(localId) ?? 0) > 0;
 }
 

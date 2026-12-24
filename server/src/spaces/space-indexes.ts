@@ -65,6 +65,9 @@ import {
   EDGE_IDENTITY_INDEX, EDGE_FROM_INDEX, ensurePartialEdgeIdentity, buildPartialEdgeIdentity, confirmPartialEdgeIdentity, dropFullEdgeIdentity,
   edgeIdentityState, edgesHoldNoRow, someEdgeIdentityStands,
 } from './edge-identity-index.js';
+import type { Config } from '../config/types.js';
+import { getConfig, isConfigLoaded } from '../config/loader.js';
+import { renameTakesAway } from './space-op-marker.js';
 import { VECTOR_INDEXED_COLLECTIONS } from './vector-index.js';
 import { STAMP_INDEX, REPLACED_STAMP_INDEX, STAMP_PRESENT, STAMPED_COLLECTIONS, stampTypeFieldOf } from './schema-snapshot-carried.js';
 import { LINK_INDEXES } from '../brain/link-adjacency.js';
@@ -385,13 +388,18 @@ export async function buildDeclaredIndexOn(spaceId: string, ix: SpaceIndex, copy
   await col(collName).createIndex({ ...ix.keys }, { ...ix.options });
 }
 
+/** The config as it stands, for {@link renameTakesAway}: null before it is loaded, when no rename can be known. */
+const configNow = (): Config | null => (isConfigLoaded() ? getConfig() : null);
+
 /**
  * Build one declared index on one space. Idempotent: an index already there is a no-op. Throws what the build threw; the policy is
- * the caller's to apply. Answers what a keyset build did (for the background pass's line), nothing for the others.
+ * the caller's to apply. Answers what a keyset build did (for the background pass's line), nothing for the others. A space that a rename is taking away
+ * gets no index: the build would create the collection that has moved ({@link renameTakesAway}).
  */
 export async function buildSpaceIndex(
   spaceId: string, ix: SpaceIndex, hooks: { onKeysetBuild?: () => void } = {},
 ): Promise<KeysetBuild | undefined> {
+  if (renameTakesAway(configNow(), spaceId)) return undefined;
   if (ix.builder === 'keyset') return buildKeysetIndex(spaceId, { part: ix.part, keys: ix.keys as Readonly<Record<string, 1>> }, { onBuild: hooks.onKeysetBuild });
   if (ix.builder === 'guard') { await ensureEdgeGuardIndex(spaceId, ix.guard); return undefined; }
   if (ix.builder === 'edge-identity') { await buildEdgeIdentityIndex(spaceId); return undefined; }
@@ -404,11 +412,15 @@ export async function buildSpaceIndex(
 
 /**
  * The edge identity swap as the owed job and the build run it: `{ from: 1 }` first (declared above, built by the one builder), then the three steps
- * (`ensurePartialEdgeIdentity`). Idempotent; a swap that stopped anywhere is finished by running it again.
+ * (`ensurePartialEdgeIdentity`). Idempotent; a swap that stopped anywhere is finished by running it again. `false`: a rename is taking the space away, and
+ * nothing was built ({@link renameTakesAway}); asked again before the second step, since the first can run for as long as the collection is large.
  */
-export async function swapEdgeIdentity(spaceId: string): Promise<void> {
+export async function swapEdgeIdentity(spaceId: string): Promise<boolean> {
+  if (renameTakesAway(configNow(), spaceId)) return false;
   await buildSpaceIndex(spaceId, EDGE_FROM_ENTRY);
+  if (renameTakesAway(configNow(), spaceId)) return false;
   await ensurePartialEdgeIdentity(spaceId);
+  return true;
 }
 
 /**
@@ -504,11 +516,13 @@ function bestEffortStands(spaceId: string, ix: SpaceIndex): void {
 /**
  * Build `indexes` on one space, each its own unit (`eachUnitOfSpace`): a failure is said with the index named and the rest are
  * built; a store that stopped answering ends the run. Inside a walk of this space it is the walk's unit loop and step. A
- * `best-effort` index that is not built is not a unit failure: it is said once as a warning ({@link bestEffortMissing}).
+ * `best-effort` index that is not built is not a unit failure: it is said once as a warning ({@link bestEffortMissing}). For a space a rename is taking
+ * away nothing is built and nothing failed ({@link renameTakesAway}).
  */
-export function buildSpaceIndexUnits(
+export async function buildSpaceIndexUnits(
   spaceId: string, indexes: readonly SpaceIndex[], hooks: { onBuilt?: (ix: SpaceIndex, keyset: KeysetBuild | undefined) => void; onKeysetBuild?: () => void } = {},
 ): Promise<{ failed: { unit: string; reason: string }[] }> {
+  if (renameTakesAway(configNow(), spaceId)) return { failed: [] };
   return eachUnitOfSpace(spaceId, SPACE_INDEX_STEP, indexes, async (ix) => {
     let keyset: KeysetBuild | undefined;
     try {
