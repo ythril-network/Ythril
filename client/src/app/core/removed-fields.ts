@@ -1,4 +1,5 @@
 import type { KnowledgeType } from './api.types';
+import { anySpellingOf } from './companion-keys';
 
 /**
  * What an update has to send when a field is taken out of a record (Q-1155, Q-1195): the one answer for every editor.
@@ -78,9 +79,6 @@ export function removalOf(kind: KnowledgeType, was: Fields, now: Fields): Remova
 
 const pathsIn = (body: Fields): readonly unknown[] => Array.isArray(body['deleteFields']) ? body['deleteFields'] : [];
 
-/** The property and language a path names, whatever its letter case and direction: the server removes all spellings of a language together. */
-const languageOf = (path: string): string => path.toLowerCase().replace(/--(?:ltr|rtl)$/, '');
-
 export interface Edit {
   /** The request: what was changed, added or taken out, and nothing else. */
   body: Record<string, unknown>;
@@ -92,29 +90,38 @@ export interface Edit {
  * The update that makes the stored record `was` into `now`, for an editor that shows the whole record.
  *
  * A field or a property with the value it was loaded with is not sent: somebody may have stored another one since, and a record as the server
- * answers it holds fields that no update takes. It is sent after all in two cases. One of the `unanswered` requests, which the server may or
- * may not have stored, changed it. Or another spelling of the same language is sent or taken out: the server would silently put the one in
- * the place of the other, or take both, and refuses a request that names both. What an unanswered request added is taken out like a stored
- * value, but is not called impossible: nobody knows that it is stored. A removal the person typed as `deleteFields` goes out as typed.
+ * answers it holds fields that no update takes. It is sent after all when one of the `unanswered` requests, which the server may or may not
+ * have stored, changed it or took it out. What such a request added is taken out like a stored value, but is not called impossible: nobody
+ * knows that it is stored.
+ *
+ * All spellings of a language are one unit, because the server treats them as one: it takes them all with a removal and puts a new one in the
+ * place of the others, except those the request writes. So when one is changed or taken out, every spelling the text holds is sent.
+ *
+ * A removal the person typed as `deleteFields` goes out as typed: a property it names is not sent beside it, unless they changed it as well.
  */
 export function editOf(kind: KnowledgeType, was: Fields, now: Fields, unanswered: readonly Fields[]): Edit {
   const { deleteFields: known, cleared, impossible } = removalOf(kind, was, now);
   const maybe = unanswered.map(({ deleteFields: _paths, ...sent }) => removalOf(kind, sent, now));
   const found = [...known, ...maybe.flatMap(r => r.deleteFields)];
-  const deleteFields = [...new Set([...found, ...pathsIn(now) as string[]])];
+  const typed = pathsIn(now);
+  const deleteFields = [...new Set([...found, ...typed as string[]])];
   const body: Record<string, unknown> = Object.assign({}, ...maybe.map(r => r.cleared), cleared, deleteFields.length ? { deleteFields } : {});
 
   const touched = (field: string): boolean => unanswered.some(b => Object.hasOwn(b, field) || pathsIn(b).includes(field));
-  const touchedKey = (key: string): boolean =>
-    unanswered.some(b => (isBag(b['properties']) && Object.hasOwn(b['properties'], key)) || pathsIn(b).includes(pathOf(key)));
+  /** The paths an unanswered request wrote to or took out. */
+  const maybeTouched = unanswered.flatMap(b => [...(isBag(b['properties']) ? Object.keys(b['properties']).map(pathOf) : []), ...pathsIn(b).map(String)]);
 
   for (const [field, value] of Object.entries(now)) {
     if (field === '_id' || deleteFields.includes(field) || (field === 'deleteFields' && (value === null || Array.isArray(value)))) continue;
     const stored = was[field];
     if (field === 'properties' && isBag(value) && (stored === undefined || isBag(stored))) {
-      const changed = Object.keys(value).filter(key => !stored || !Object.hasOwn(stored, key) || !same(value[key], stored[key]) || touchedKey(key));
-      const languages = new Set([...found, ...changed.map(pathOf)].map(languageOf));
-      const sent = Object.entries(value).filter(([key]) => languages.has(languageOf(pathOf(key))));
+      const paths = Object.keys(value).map(pathOf);
+      const changed = new Set(Object.keys(value).filter(key => !stored || !Object.hasOwn(stored, key) || !same(value[key], stored[key])).map(pathOf));
+      const units = new Set([...found, ...changed, ...maybeTouched, ...paths.filter(path => typed.includes(path))].map(anySpellingOf));
+      const sent = Object.entries(value).filter(([key]) => {
+        const path = pathOf(key);
+        return (units.has(field) || units.has(anySpellingOf(path))) && (changed.has(path) || !typed.includes(path));
+      });
       if (sent.length) body[field] = Object.fromEntries(sent);
     } else if (!Object.hasOwn(was, field) || !same(value, stored) || touched(field)) {
       body[field] = value;
