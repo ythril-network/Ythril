@@ -395,20 +395,10 @@ export async function updateEdgeById(
   if (!beforeWrite) return null;
   if (kindChanged) await refuseEdgeToGoneEntity(spaceId, recordAfterPatch(existing, $set, $unset) as unknown as EdgeDoc);   // Q-305
 
-  // The answer carries the schema stamp as the write left it (`carryStamp`).
-  // The removed fields leave it by what the write unset, never by the request's paths a second time: `reflectDeleteFields` settled what they reach.
-  const result = carryStamp(recordAfterPatch({
-    ...withDeclaredEnds(existing, relabel),
-    label: newLabel,
-    tags: newTags,
-    updatedAt: now,
-    seq,
-    ...(updates.description !== undefined ? { description: newDesc } : {}),
-    ...(updates.properties !== undefined || deleteFieldsPaths ? { properties: newProps } : {}),
-    ...(updates.type !== undefined ? { type: newType } : {}),
-    ...(updates.weight !== undefined ? { weight: newWeight } : {}), ...period.kept,
-  }, {}, $unset) as unknown as EdgeDoc, $set, $unset);
-  if ('_expireAt' in $set) result._expireAt = $set['_expireAt'] as Date;
+  // The edge as this write leaves it (`$set`, `$unset`, the schema stamp in them), never the request a second time: `reflectDeleteFields` settled what
+  // its paths reach, and a field named here by hand is one that the next new field is not. Less what no read answers.
+  const result = withoutVector(carryStamp(
+    recordAfterPatch({ ...withDeclaredEnds(existing, relabel), tags: newTags, seq, ...period.kept }, $set, $unset) as unknown as EdgeDoc, $set, $unset));
 
   // Toggling exclusion always ends in an embed job, and the job handles BOTH directions — it unsets
   // the vector when the flag is on and computes one when it is off. So this path never has to know

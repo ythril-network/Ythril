@@ -91,6 +91,8 @@ export function foldRemovals(
   removal: Removals,
   /** The type schema the record is left under (Q-994): a language companion's path removes every spelling of that language. */
   companions: CompanionRule,
+  /** The properties the request itself states: the removal of one spelling of a language leaves the spelling it writes (Q-1195). */
+  written: Readonly<Record<string, unknown>> | undefined,
 ): FoldedRemovals {
   const paths = removal.deleteFields ?? [];
   refuseUndeletableFields(paths);
@@ -126,7 +128,7 @@ export function foldRemovals(
     left[f] = f === 'tags' ? (v ?? []) : f === 'properties' ? (v ?? {}) : v;
   }
   const unset: Record<string, unknown> = {};
-  reflectDeleteFields(left, paths, fields, data, unset, companions);
+  reflectDeleteFields(left, paths, fields, data, unset, companions, written);
   for (const f of fields) if (left[f] === undefined) delete left[f];
   return { data, unset, left, removing: true };
 }

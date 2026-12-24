@@ -86,7 +86,7 @@ export async function planEntity(spaceId: string, input: EntityInput, view: Read
   // The removals, after the merge: what the record is LEFT with, and what the converge sets and unsets (`foldRemovals`).
   const folded = foldRemovals('entity', existing, {
     tags: merged.tags, properties: merged.properties, ...(description !== undefined ? { description } : {}),
-  }, input, write.meta?.typeSchemas?.entity?.[type]);
+  }, input, write.meta?.typeSchemas?.entity?.[type], input.properties);
   // Q-1002: the unit each unit-less quantity was stored in, when the stored entity's stamp is older than the usual unit, folded into this converge;
   // the check classifies against the entity as it means (Q5), so a bound the stamp exposes is pre-existing.
   const meant = await owedUnitsOfConverge(spaceId, write, 'entity', existing, folded, namedByPatch(input.properties, input.deleteFields));

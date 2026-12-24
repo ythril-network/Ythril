@@ -565,7 +565,7 @@ export function edgeRefusal(
     ...(input.weight !== undefined ? { weight: input.weight } : {}),
     ...periodOf(input),
     ...(properties !== undefined ? { properties: mergePropertiesOrKeep(existing.properties, withDefaults, write.meta?.typeSchemas?.edge?.[label]) } : {}),
-  } : {}, input, write.meta?.typeSchemas?.edge?.[label]);
+  } : {}, input, write.meta?.typeSchemas?.edge?.[label], properties);
   // Q-877: the period the edge is LEFT with (a stated bound over the stored other one, a removal applied) holds for some instant, or nothing is written.
   const leftPeriod = (existing ? folded.left : input) as { validFrom?: string; validUntil?: string };
   refusePeriodOutOfOrder(leftPeriod.validFrom, leftPeriod.validUntil, asWritten);
