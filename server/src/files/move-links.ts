@@ -29,8 +29,10 @@
  * A move can be given up half-way: the bytes at the new path were replaced before its remaining batches ran. {@link settleAbandonedLinks}
  * then judges each file by where its record stands, when the marker that would have finished the move is finally cleared:
  *
- *  - only at the new path: the file HAS moved with its links, and an upload over it is its next version. The new path is left as it is, and the old one
- *    loses the links that stand at both. Nothing is ADDED at the new path: by now another file can stand there, or somebody has removed a link;
+ *  - only at the new path: it is taken as moved with the links that step 1 carried, and an upload over it is its next version. No link is touched, at
+ *    neither path. Nothing is ADDED at the new one: by now another file can stand there, or somebody has removed a link. Nothing is REMOVED at the old
+ *    one: a file can come back there at any moment, and its links cannot be told from the old ones. So a link that was added during the move and not
+ *    carried is left at the old path with the others, until the repair of leaked rows removes them (`leaked-rows-repair.ts`);
  *  - anywhere else: what step 1 put at the new path describes a file that is not there, and exactly those links are taken back off.
  */
 import { reconcileLinkRows } from '../brain/write-plan/commit.js';
@@ -180,17 +182,8 @@ export async function settleAbandonedLinks(spaceId: string, moves: readonly Link
   for (const part of inChunks([...moves], READ_CHUNK)) {
     const standing = await filesStandingAt(spaceId, part.flatMap(m => [m.from, m.to]));
     const hasMoved = (m: LinkMove): boolean => standing.has(m.to) && !standing.has(m.from);
-    await removeCarriedLinks(spaceId, part.filter(hasMoved));
     await removeConvergedLinks(spaceId, part.filter(m => !hasMoved(m)));
   }
-}
-
-/** Take off the OLD ids the links that their file holds at its new id too, with the tombstones that tell peers. Changes nothing at the new ids. One chunk. */
-async function removeCarriedLinks(spaceId: string, part: readonly LinkMove[]): Promise<void> {
-  const newIdOf = new Map(part.map(m => [m.from, m.to] as const));
-  const held = await targetsOf(spaceId, [...newIdOf.values()]);
-  const rows = (await fileLinksWithAuthors(spaceId, [...newIdOf.keys()])).filter(r => held.get(newIdOf.get(r.from)!)?.[r.toKind]?.includes(r.to) ?? false);
-  await removeWithTombstones(spaceId, 'links', rows.map(r => ({ _id: r._id, type: 'link' as const, originalSeq: r.seq })));
 }
 
 /**
