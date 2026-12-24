@@ -3957,6 +3957,7 @@
   "data.refusal.FEATURE_DISABLED": "Ta funkcja jest wyłączona na tej instancji: administrator musi ustawić YTHRIL_DB_MIGRATION_ENABLED=true.",
   "data.refusal.backup_names_unserved_spaces": "Kopia zawiera przestrzenie, których ta instancja już nie obsługuje (po kopii zmieniono im nazwę lub je usunięto), więc ich dane nie mają dokąd trafić. Przywróć bez nich albo anuluj.",
   "data.refusal.backup_not_whole": "Tej kopii nie można przywrócić: jest niekompletna lub nieczytelna. Nic nie zostało zmienione.",
+  "data.refusal.restore_rename_stands": "Zmiana nazwy przestrzeni nie została ukończona, dlatego nie można teraz przywrócić kopii zapasowej. Spróbuj ponownie po jej zakończeniu; jeśli została przerwana, powtórz ją lub uruchom serwer ponownie.",
   "data.refusal.no_restore_standing": "Żadne przywracanie nie trwa.",
   "data.refusal.restore_act_running": "Przywracanie jednej z przestrzeni właśnie trwa; porzuć po jego zakończeniu.",
   "data.refusal.no_migrate_standing": "Żadna migracja nie trwa.",

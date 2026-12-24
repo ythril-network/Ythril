@@ -60,6 +60,8 @@ import {
   defineSpaceActBody, defineSpaceActSetHooks, registerSpaceActSet, instanceWideActStanding, spaceActSetOf, spaceActKnob,
   SpaceActInputFailure, type SpaceActBodyContext, type SpaceActBodyOutcome,
 } from '../spaces/space-act-runner.js';
+import { refuseRestoreWhileRenameStands } from '../spaces/space-op-marker.js';
+import { getConfig } from '../config/loader.js';
 import { startSpaceAct } from '../spaces/door-acts.js';
 import type { SpaceActKind, SpaceActSet } from '../config/types.js';
 import { currentSeq } from '../util/seq.js';
@@ -196,10 +198,11 @@ export interface RestoreStarted { restoreId: string; backupId: string; spaces: s
 
 /**
  * Register the planned restore as one act per served space and start them; null when an instance-wide act stands (asked again here, in
- * the same turn as the registration, because the plan awaited the backup check).
+ * the same turn as the registration, because the plan awaited the backup check). Throws `SpaceHeldByRenameError` while a rename is not over.
  */
 export function startRestore(plan: Extract<RestorePlan, { ok: true }>): RestoreStarted | null {
   if (instanceWideActStanding() !== null) return null;
+  refuseRestoreWhileRenameStands(getConfig());
   const { set, entryIds } = registerSpaceActSet({
     kind: KIND, localIds: plan.spaces, backupId: plan.backupId, emptied: plan.emptied, leftOut: plan.leftOut,
   });
@@ -328,6 +331,8 @@ async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutco
   const db = getDb();
   const present = (await db.listCollections({}, { nameOnly: true }).toArray()).map(c => c.name).filter(mine);
   const fromBackup = manifest.collections.filter(c => mine(c.name));
+  // A rename that failed part way has this space under two names. The door refused such a restore; one registered before that waits here, and stays owed.
+  refuseRestoreWhileRenameStands(getConfig());
   for (const name of new Set([...present, ...fromBackup.map(c => c.name)])) await db.collection(name).drop();
 
   // Every collection of the space again, empty, with every index - the unique ones included, so the load below meets them.

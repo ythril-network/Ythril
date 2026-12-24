@@ -23,7 +23,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
-import { getDataRoot } from '../config/loader.js';
+import { getConfig, getDataRoot } from '../config/loader.js';
+import { refuseRestoreWhileRenameStands, SpaceHeldByRenameError } from '../spaces/space-op-marker.js';
 import { requireAdmin, requireAdminMfa } from '../auth/middleware.js';
 import { globalRateLimit } from '../rate-limit/middleware.js';
 import { isMaintenanceActive, maintenanceState, setMaintenanceActive } from '../maintenance.js';
@@ -383,6 +384,8 @@ dataRouter.post('/restore', requireAdminMfa, async (req, res) => {
   }
 
   try {
+    // Asked before the backup is read, and by `startRestore` again in the turn that registers.
+    refuseRestoreWhileRenameStands(getConfig());
     const plan = await planRestore(backupId, backupDir, leaveOut);
     if (!plan.ok) {
       res.status(400).json({
@@ -401,6 +404,10 @@ dataRouter.post('/restore', requireAdminMfa, async (req, res) => {
   } catch (err) {
     if (err instanceof BackupNotWhole) {
       res.status(400).json({ error: `Backup '${backupId}' cannot be restored: ${err.message}.`, code: 'backup_not_whole' });
+      return;
+    }
+    if (err instanceof SpaceHeldByRenameError) {
+      res.status(409).json({ error: err.message, code: 'restore_rename_stands' });
       return;
     }
     const closedAnswer = spaceActClosedAnswer(err);
