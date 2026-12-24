@@ -678,7 +678,8 @@ All five parameters are required: `kind`, the `forkId` in the path, `keep`, and 
 - **this instance's copy of the fork is deleted** behind a tombstone this instance issues, with any fork of the same body under another id. A peer applies that
   tombstone only where its deletion rules accept it (the fork's author's own, on a mesh); every other instance keeps its copy, lists it as resolved elsewhere,
   and its own user decides it with the same call;
-- every **edge and link that pointed at the fork points at the parent** instead (one the parent already has is not duplicated, and an edge is re-keyed onto the id its new endpoints derive).
+- every **edge and link that pointed at the fork points at the parent** instead (one the parent already has is not duplicated, and an edge is re-keyed onto the id its new endpoints
+  derive, unless another edge still holds that id: then it keeps its own).
 
 For an orphan, `keep: "parent"` lets the deletion stand (the fork goes as an ordinary delete) and `keep: "fork"` makes the fork the record (an edge is
 re-keyed onto the id its identity derives). The parent is written first, so a failure part-way leaves the fork stored and the same call resolves it again.

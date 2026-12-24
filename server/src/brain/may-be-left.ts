@@ -5,7 +5,7 @@
  *
  * *"These records are gone, and the step that removes what named them failed. Which ones does an operator have to look at?"* A removed record cannot be
  * deleted again, so nothing repeats the step, and what still names one is found by this log alone. It therefore names every id, in as many lines as that
- * takes, where another warning names a few and a count.
+ * takes, where another warning names a few and a count. One limit is left: an id longer than any quoted value may be (`LOG_VALUE_MAX`) is cut there.
  */
 import { inChunks } from '../util/chunks.js';
 import { log, peerList, peerText, NAME_QUOTED } from '../util/log.js';
