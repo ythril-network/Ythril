@@ -333,6 +333,11 @@ async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutco
   const fromBackup = manifest.collections.filter(c => mine(c.name));
   // A rename that failed part way has this space under two names. The door refused such a restore; one registered before that waits here, and stays owed.
   refuseRestoreWhileRenameStands(getConfig());
+  // Such a rename has given this act the space's new id when it ended. The backup knows the space by the old one: a restore now would empty it and load nothing.
+  const set = spaceActSetOf(KIND);
+  if (set && set.id === ctx.entry.setId && !(spaceId in set.members)) {
+    throw new SpaceActInputFailure(`the space got the id '${spaceId}' after the restore was asked for, and the backup is read by the ids of then.`);
+  }
   for (const name of new Set([...present, ...fromBackup.map(c => c.name)])) await db.collection(name).drop();
 
   // Every collection of the space again, empty, with every index - the unique ones included, so the load below meets them.
