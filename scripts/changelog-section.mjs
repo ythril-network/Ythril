@@ -29,6 +29,18 @@ export const CHANGELOG_KINDS = Object.freeze(['Added', 'Changed', 'Removed', 'Fi
  */
 export const SECTION_MAX_LINES = 250;
 
+/** A version a release is cut under: `x.y.z`. A pre-release such as `7.0.0-rc.1` gets no section of its own from the cut. */
+export const RELEASE_VERSION = /^\d+\.\d+\.\d+$/;
+
+/** The lines the section of `version` takes, from its heading to the next `## ` heading; 0 when there is none. */
+export function sectionLineCount(changelogText, version) {
+  const lines = changelogText.split(/\r?\n/);
+  const heading = lines.findIndex(l => headingFor(version).test(l));
+  if (heading < 0) return 0;
+  const next = lines.findIndex((l, i) => i > heading && /^## /.test(l));
+  return (next < 0 ? lines.length : next) - heading;
+}
+
 /** Match a dated release heading for `version`, e.g. `## [3.1.0] — 2026-08-17`. Both dash forms. */
 export function headingFor(version) {
   return new RegExp(`^## \\[${version.replace(/\./g, '\\.')}\\]\\s+[—-]\\s+(\\d{4}-\\d{2}-\\d{2})`, 'm');

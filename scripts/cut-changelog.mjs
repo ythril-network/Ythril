@@ -22,7 +22,7 @@
  *   e.g. node scripts/cut-changelog.mjs 7.0.0 2026-12-30
  */
 import { readFileSync, writeFileSync } from 'node:fs';
-import { CHANGELOG_KINDS, SECTION_MAX_LINES } from './changelog-section.mjs';
+import { CHANGELOG_KINDS, RELEASE_VERSION, SECTION_MAX_LINES } from './changelog-section.mjs';
 import {
   CHANGELOG_FILE, UNRELEASED_FILE, UPGRADE_TABLE_HEAD, describeStrayLines, isContentLine, strayLines, unreleasedBounds,
 } from './_changelog-files.mjs';
@@ -62,7 +62,7 @@ function partsOf(body) {
  * @returns {{ refused: string } | { changelog: string, unreleased: string, size: number }} `size` is the lines the new section takes, its opening sentence included
  */
 export function cutRelease({ changelog, unreleased, version, date }) {
-  if (!/^\d+\.\d+\.\d+$/.test(version)) return { refused: `"${version}" is not a version; it is written x.y.z` };
+  if (!RELEASE_VERSION.test(version)) return { refused: `"${version}" is not a version; it is written x.y.z` };
   if (!isDay(date)) return { refused: `"${date}" is not a date; it is a day of the calendar, written YYYY-MM-DD` };
   const lines = changelog.split(/\r?\n/);
   if (lines.some(l => l.startsWith(`## [${version}]`))) return { refused: `${version} has a section in ${CHANGELOG_FILE} already` };
