@@ -104,8 +104,8 @@ const RULE_FIELDS = /^(?:meta\.)?rules\./;
 /** A single token with no space: a machine code (`schema_violation`, `MFA_REQUIRED`), not a sentence. */
 const CODE_LIKE = /^[A-Za-z][A-Za-z0-9_]*$/;
 
-/** Errors worth correlating: a server fault, or a request that never got an answer at all. */
-function worthCorrelating(status: number | undefined): boolean {
+/** A server fault, or a request that never got an answer at all: worth correlating, and a write that failed so may still be stored. */
+export function faultOrNoAnswer(status: number | undefined): boolean {
   return status === 0 || status === undefined || status >= 500;
 }
 
@@ -116,7 +116,7 @@ function worthCorrelating(status: number | undefined): boolean {
  */
 export function withRequestId(text: string, err: unknown): string {
   const e = err as RefusalSource | null;
-  if (!e || !worthCorrelating(e.status)) return text;
+  if (!e || !faultOrNoAnswer(e.status)) return text;
   let id: string | null = null;
   // Defensive: `headers.get` throws on nothing real, but this runs inside every error path in the app and must never be
   // the reason an error message fails to render.

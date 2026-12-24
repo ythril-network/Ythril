@@ -59,10 +59,14 @@ const B_DECLARES = ['keep', 'extra'];
 
 const schemaOf = (keys: string[]): Record<string, PropertySchema> => Object.fromEntries(keys.map(k => [k, {}]));
 
-function metaFor(aKeys: string[] = A_DECLARES): SpaceMetaResponse {
+/** What type A declares: the keys alone, or each with its schema. */
+type Declared = string[] | Record<string, PropertySchema>;
+
+function metaFor(declared: Declared = A_DECLARES): SpaceMetaResponse {
+  const ofA = Array.isArray(declared) ? schemaOf(declared) : declared;
   const typeSchemas: Record<string, Record<string, { propertySchemas: Record<string, PropertySchema> }>> = {};
   for (const { kind, a, b } of KINDS) {
-    typeSchemas[kind] = { [a]: { propertySchemas: schemaOf(aKeys) }, [b]: { propertySchemas: schemaOf(B_DECLARES) } };
+    typeSchemas[kind] = { [a]: { propertySchemas: ofA }, [b]: { propertySchemas: schemaOf(B_DECLARES) } };
   }
   return { typeSchemas } as unknown as SpaceMetaResponse;
 }
@@ -121,7 +125,7 @@ type ServerFn = (body: UpdateBody) => Observable<unknown>;
 /** Open the editor of `mode` for `kind` on a record of type `a` storing `stored`, with the update API answered by `server`. */
 async function run(
   kind: Kind, mode: Mode, stored: Props, server: ServerFn, answer: (k: { key: string; value: unknown }[]) => boolean,
-  aKeys: string[] = A_DECLARES,
+  aKeys: Declared = A_DECLARES,
 ): Promise<Run> {
   const { a } = KINDS.find(k => k.kind === kind)!;
   const over = { [kind === 'edge' ? 'label' : 'type']: a, properties: stored };
@@ -346,6 +350,43 @@ describe.each(SURFACES)('removing a stored property in the $label editor', ({ ki
     r.save();
     await vi.waitFor(() => expect(r.sent()).toHaveLength(1));
     expect(r.sent()[0].deleteFields ?? []).toEqual([]);
+  });
+});
+
+/**
+ * A stored property whose field the person emptied is a removal too (Q-1200): the update leaves an empty optional property out, so without
+ * one the save succeeds, the field looks empty and the old value stays stored. What the person did not empty is not removed: a field that
+ * was empty when the form opened may stand for a value somebody stored since.
+ */
+describe.each(SURFACES)('emptying a stored property in the $label editor', ({ kind, mode }) => {
+  const answered = (body: UpdateBody) => of({ _id: 'r1', author: { instanceId: 'test-instance', instanceLabel: 'Test Instance' }, ...body });
+  const clear = async (r: Run, key: string) => {
+    const row = [...r.host.querySelectorAll<HTMLElement>('.prop-row')].find(el => el.querySelector<HTMLInputElement>('.prop-key')?.value === key);
+    const field = row!.querySelector<HTMLInputElement>('.prop-val')!;
+    field.value = '';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await r.settled();
+  };
+
+  it('removes an optional number and an optional text, and nothing that was empty before', async () => {
+    const r = await run(kind, mode, { keep: 'k', weight: 5, note: 'n', blank: '' }, answered, () => true,
+      { keep: {}, weight: { type: 'number' }, note: {}, blank: {}, never: {} });
+    await clear(r, 'weight');
+    await clear(r, 'note');
+    r.save();
+    await vi.waitFor(() => expect(r.sent()).toHaveLength(1));
+    const [body] = r.sent();
+    expect([...(body.deleteFields ?? [])].sort()).toEqual(['properties.note', 'properties.weight']);
+    expect(body.properties).toEqual({ keep: 'k' });
+  });
+
+  it('sends a required one as empty, so the server says what is missing', async () => {
+    const r = await run(kind, mode, { keep: 'k', weight: 5 }, answered, () => true, { keep: {}, weight: { type: 'number', required: true } });
+    await clear(r, 'weight');
+    r.save();
+    await vi.waitFor(() => expect(r.sent()).toHaveLength(1));
+    expect(r.sent()[0].deleteFields ?? []).toEqual([]);
+    expect(r.sent()[0].properties).toEqual({ keep: 'k', weight: '' });
   });
 });
 

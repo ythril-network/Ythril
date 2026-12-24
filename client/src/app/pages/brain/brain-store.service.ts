@@ -218,7 +218,7 @@ export class BrainStore {
     current: Record<string, string | number | boolean>,
     fromType: string | undefined,
     toType: string | undefined,
-    storedKeys: ReadonlySet<string> = new Set(),
+    storedKeys: Pick<ReadonlySet<string>, 'has'> = new Set<string>(),
   ): Record<string, string | number | boolean> {
     const from = this.schemaFor(type, fromType);
     const kept: Record<string, string | number | boolean> = {};
@@ -244,5 +244,19 @@ export class BrainStore {
     return Object.fromEntries(
       Object.entries(props).filter(([k, v]) => v !== '' || (schema[k]?.required ?? false)),
     );
+  }
+
+  /**
+   * What the person kept of a record's properties: `form` without the optional ones they emptied. `stripEmptyOptionalProps` leaves an empty
+   * one out of an update, and an update keeps what it does not name, so an emptied one has to be sent as a removal (Q-1200). Emptied means
+   * that the form knew a value of it (`stored`): one that was empty all along may stand for a value somebody stored since.
+   */
+  withoutEmptied(
+    form: Record<string, string | number | boolean>,
+    stored: ReadonlyMap<string, string | number | boolean>,
+    schema: Record<string, PropertySchema> | undefined,
+  ): Record<string, string | number | boolean> {
+    const sent = this.stripEmptyOptionalProps(form, schema);
+    return Object.fromEntries(Object.entries(form).filter(([k]) => Object.hasOwn(sent, k) || (stored.get(k) ?? '') === ''));
   }
 }

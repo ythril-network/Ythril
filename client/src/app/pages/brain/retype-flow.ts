@@ -62,7 +62,8 @@ function resendBody<B extends RetypeBody>(body: B, keys: string[]): B {
 }
 
 /**
- * What the editor did to the record's properties: the keys the record STORED when it was opened, and the map the editor holds now.
+ * What the editor did to the record's properties: the keys the record STORED when it was opened, and what the person KEPT of them (the map
+ * the editor holds now, without the optional ones they emptied: `BrainStore.withoutEmptied`).
  *
  * An update MERGES `properties`, so a stored key the editor leaves out of the PATCH is kept: "Remove property" on a stored key did
  * nothing on save (b23 verify D6). A stored key absent from `kept` is a removal and travels as `deleteFields`, the same path the retype

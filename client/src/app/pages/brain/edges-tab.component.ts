@@ -311,8 +311,8 @@ export class EdgesTabComponent extends RecordTabBase {
   readonly createErrors = propertyErrorsOf(this.createRefusal);
   readonly editRefusal = refusalViewOf(this.transloco, this.recordList.editFailure, 'refusal.failed.save');
   readonly editErrors = propertyErrorsOf(this.editRefusal);
-  /** The keys the edge being edited STORED, and the label it had: what a relation change must keep, and what Cancel on the retype confirmation goes back to. */
-  private editStored: ReadonlySet<string> = new Set();
+  /** The properties the edge being edited STORED, and the label it had: what a relation change must keep, and what Cancel on the retype confirmation goes back to. */
+  private editStored: ReadonlyMap<string, string | number | boolean> = new Map();
   private editOriginalLabel = '';
   edgeForm = { from: '', fromDisplay: '', to: '', toDisplay: '', label: '', weight: null as number | null, tags: [] as string[], description: '', properties: {} as Record<string, string | number | boolean> };
   editEdge = { from: '', to: '', fromName: undefined as string | undefined, toName: undefined as string | undefined, label: '', weight: null as number | null, tags: [] as string[], description: '', properties: {} as Record<string, string | number | boolean> };
@@ -433,7 +433,7 @@ export class EdgesTabComponent extends RecordTabBase {
   startEditEdge(edge: Edge): void {
     this.recordList.editingId.set(edge._id);
     this.recordList.clearEditFailure();
-    this.editStored = new Set(Object.keys(edge.properties ?? {}));
+    this.editStored = new Map(Object.entries(edge.properties ?? {}));
     this.editOriginalLabel = edge.label;
     this.editEdge = {
       from: edge.from,
@@ -452,7 +452,8 @@ export class EdgesTabComponent extends RecordTabBase {
   saveEditEdge(id: string): void {
     this.recordList.editSaving.set(true);
     this.recordList.clearEditFailure();
-    const edgeProps = this.store.stripEmptyOptionalProps(this.editEdge.properties, this.store.edgeSchema(this.editEdge.label));
+    const schema = this.store.edgeSchema(this.editEdge.label);
+    const edgeProps = this.store.stripEmptyOptionalProps(this.editEdge.properties, schema);
     const body: Parameters<BrainApi['updateEdge']>[2] = {
       label: this.editEdge.label.trim(),
       tags: this.editEdge.tags,
@@ -461,7 +462,7 @@ export class EdgesTabComponent extends RecordTabBase {
       ...(Object.keys(edgeProps).length ? { properties: edgeProps } : {}),
     };
     saveWithRetype(this.retype, b => this.brainApi.updateEdge(this.spaceId(), id, b), body, body.label !== this.editOriginalLabel,
-      { stored: this.editStored, kept: this.editEdge.properties }).subscribe({
+      { stored: this.editStored.keys(), kept: this.store.withoutEmptied(this.editEdge.properties, this.editStored, schema) }).subscribe({
       next: (answer) => {
         const updated = this.takeWarnings(answer);
         this.recordList.editSaving.set(false);
