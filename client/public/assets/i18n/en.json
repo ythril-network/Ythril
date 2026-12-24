@@ -1878,6 +1878,7 @@
   "propertiesEditor.removeTitle": "Remove",
   "propertiesEditor.addButton": "+ Add",
   "propertiesEditor.notDeclared": "not declared",
+  "propertiesEditor.unreadable": "Not a complete value. Finish it, or clear it.",
   "propertiesEditor.keyLabel": "Property name",
   "propertiesEditor.valueLabel": "Property value",
   "propertiesEditor.valueFor": "Value of {{key}}",
