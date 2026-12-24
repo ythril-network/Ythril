@@ -1,7 +1,8 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 import { FilesApi } from '../../core/files-api.service';
 import { joinPath, parentPath } from './file-format';
 import { httpErrorReason } from '../../core/http-error';
+import { LatestWins } from '../../core/latest-wins';
 import { readStored, writeStored } from '../../core/guarded-storage';
 import type { TreeNode } from './file-tree.component';
 import type { FileEntry } from '../../core/api.types';
@@ -82,23 +83,34 @@ export class FileTreeStore {
    */
   readonly rootError = signal<string | null>(null);
 
+  /** The space's top folders are being listed: until they are there, an empty tree is not a space without folders. */
+  readonly rootLoading = signal(false);
+
+  /** Every listing of the top folders writes the one root on screen, so the newest is the only one whose answer counts (Q-1157). */
+  private readonly rootRequest = new LatestWins(inject(DestroyRef));
+
   /**
    * Load the space's top-level directories.
    *
    * It used to swallow its error on the reasoning that the listing beside it reports the same failure for the
    * same path. That is true for the ROOT and false for everything else, and it left an operator unable to tell
    * a space with no folders from a tree that could not load.
+   *
+   * Another space's folders leave the screen at once, and no folder of it waits any more.
    */
   loadRoot(spaceId: string): void {
     if (!spaceId) return;
+    if (spaceId !== this.loadedFor) {
+      this.treeRoot.set([]);
+      this.pending.clear();
+    }
     this.loadedFor = spaceId;
     this.rootError.set(null);
-    this.filesApi.listFiles(spaceId, '/').subscribe({
-      next: ({ entries }) => {
-        this.rootError.set(null);
-        this.treeRoot.set(this.nodesFrom(entries, '/'));
-      },
+    this.rootLoading.set(true);
+    this.rootRequest.run(this.filesApi.listFiles(spaceId, '/'), {
+      next: ({ entries }) => this.treeRoot.set(this.nodesFrom(entries, '/')),
       error: (e: unknown) => this.rootError.set(httpErrorReason(e)),
+      finally: superseded => { if (!superseded) this.rootLoading.set(false); },
     });
   }
 
@@ -194,14 +206,13 @@ export class FileTreeStore {
 
   /** The node waiting for a listing of `path`, claimed — a listing resolves the wait exactly once. */
   private takePending(path: string): TreeNode | null {
-    const node = this.pending;
-    if (!node || node.path !== path) return null;
-    this.pending = null;
+    const node = this.pending.get(path) ?? null;
+    this.pending.delete(path);
     return node;
   }
 
-  /** The node waiting for a listing somebody else started, if any. */
-  private pending: TreeNode | null = null;
+  /** The nodes waiting for a listing somebody else started, by path: a second folder can be clicked before the first is answered (Q-1160). */
+  private readonly pending = new Map<string, TreeNode>();
 
   /**
    * Mark a node as waiting for a listing that is already in flight.
@@ -211,7 +222,7 @@ export class FileTreeStore {
    * that did nothing.
    */
   awaitFrom(node: TreeNode): void {
-    this.pending = node;
+    this.pending.set(node.path, node);
     node.loading = true;
     node.error = null;
     this.bump();
@@ -262,20 +273,23 @@ export class FileTreeStore {
   reloadParent(spaceId: string, path: string): void {
     const loadable = path === '/' || this.find(path)?.children != null;
     if (!loadable || spaceId !== this.loadedFor) return;
-    this.filesApi.listFiles(spaceId, path).subscribe({
-      next: ({ entries }) => {
-        if (spaceId !== this.loadedFor) return;
-        // Looked up again: the node the request was made for may have been replaced while it was in flight.
-        const parent = path === '/' ? null : this.find(path);
-        const current = parent ? parent.children : this.treeRoot();
-        if (!current) return;
-        const known = new Map(current.map(node => [node.path, node]));
-        const merged = this.nodesFrom(entries, path).map(fresh => known.get(fresh.path) ?? fresh);
-        if (parent) parent.children = merged;
-        else this.treeRoot.set(merged);
-        this.bump();
-      },
-    });
+    // The first listing is still under way and may be older than this change: it is asked for again.
+    if (path === '/' && this.rootLoading()) { this.loadRoot(spaceId); return; }
+    const listing = this.filesApi.listFiles(spaceId, path);
+    const merge = ({ entries }: { entries: FileEntry[] }): void => {
+      if (spaceId !== this.loadedFor) return;
+      // Looked up again: the node the request was made for may have been replaced while it was in flight.
+      const parent = path === '/' ? null : this.find(path);
+      const current = parent ? parent.children : this.treeRoot();
+      if (!current) return;
+      const known = new Map(current.map(node => [node.path, node]));
+      const merged = this.nodesFrom(entries, path).map(fresh => known.get(fresh.path) ?? fresh);
+      if (parent) parent.children = merged;
+      else this.treeRoot.set(merged);
+      this.bump();
+    };
+    if (path === '/') this.rootRequest.run(listing, merge);
+    else listing.subscribe({ next: merge, error: () => undefined });
   }
 
   /**

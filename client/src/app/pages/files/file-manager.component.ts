@@ -201,6 +201,7 @@ import { PluralText } from '../../core/plural-text.service';
               [nodes]="tree.treeRoot()"
               [currentPath]="currentPath()"
               [rootError]="tree.rootError()"
+              [rootLoading]="tree.rootLoading()"
               (nodeClick)="onTreeClick($event)"
               (toggleNode)="tree.toggle($event, activeSpaceId())" />
           }
