@@ -3957,6 +3957,7 @@
   "data.refusal.FEATURE_DISABLED": "This is disabled on this instance: an administrator must set YTHRIL_DB_MIGRATION_ENABLED=true.",
   "data.refusal.backup_names_unserved_spaces": "The backup holds spaces this instance no longer serves (renamed or deleted after the backup), so their data has nowhere to go. Restore without them, or cancel.",
   "data.refusal.backup_not_whole": "This backup cannot be restored: it is incomplete or cannot be read. Nothing was changed.",
+  "data.refusal.restore_rename_stands": "The rename of a space is not finished, so no backup can be restored now. Try again when the rename has ended; if it was interrupted, repeat it or restart the server.",
   "data.refusal.no_restore_standing": "No restore is running.",
   "data.refusal.restore_act_running": "A space's restore is running right now; abandon once it has ended.",
   "data.refusal.no_migrate_standing": "No migration is running.",

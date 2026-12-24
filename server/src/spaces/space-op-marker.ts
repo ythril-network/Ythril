@@ -163,12 +163,14 @@ function renameActs(cfg: RenameRecords): (PendingSpaceOp & { moving: boolean; ma
 }
 
 /**
- * The first rename that is not over in the widest sense: marked, held or not, or registered in any state, one that waits its turn included. What replaces
- * the whole database (a restore) asks this: the backup knows a space by its old id and no folder that had moved, and a rename that waits would run on what
+ * Refuse a restore while any rename is not over, in the widest sense: marked, held or not, or registered in any state, one that waits its turn included.
+ * A restore replaces the whole database: the backup knows a space by its old id and no folder that had moved, and a rename that waits would run on what
  * the restore put there.
  */
-export const anyRenameNotOver = (cfg: RenameRecords): PendingSpaceOp | undefined =>
-  standingSpaceOps(cfg).find(op => op.type === 'rename') ?? renameActs(cfg)[0];
+export function refuseRestoreWhileRenameStands(cfg: RenameRecords): void {
+  const standing = standingSpaceOps(cfg).find(op => op.type === 'rename') ?? renameActs(cfg)[0];
+  if (standing) throw new SpaceHeldByRenameError(standing, 'restore a backup');
+}
 
 /**
  * The rename whose data can stand under `id`, its new one: marked, held or not, or moving data now while an edit of config.json dropped its marker. An act
@@ -208,7 +210,7 @@ export const whyARenameIsHeld = (op: PendingSpaceOp): string =>
   `'${peerText(op.newId ?? '')}' was given to another space or '${peerText(op.spaceId)}' left the config since`;
 
 /**
- * A rename, delete or wipe of a space a rename that is not over names. A held rename's refusal only an operator can lift, and the sentence says how;
+ * A rename, delete or wipe of a space a rename that is not over names, or a restore of the whole instance while one stands. A held rename's refusal only an operator can lift, and the sentence says how;
  * any other rename still ends by itself, so its sentence says to wait and never to edit the config under it.
  */
 export class SpaceHeldByRenameError extends Error {

@@ -733,7 +733,7 @@ async function refusedRenameEnd(
   // The act ends only when the data is whole AND the marker is gone: a marker that stands closes the space to writes and is rolled forward by the
   // next space operation, so an act that ended over it would leave the space closed with nothing owed, and the answer would say "not renamed".
   const markerCleared = left.length === 0 && (clearRenameMarker(oldId, newId) || await endedAsGivenAway(oldId, newId, false));
-  if (markerCleared &&!getConfig().spaces.some(s => s.id === oldId)) {
+  if (markerCleared && !getConfig().spaces.some(s => s.id === oldId)) {
     log.error(`Rename of space '${peerText(oldId)}' to '${peerText(newId)}' was refused and what had moved was moved back, but '${peerText(oldId)}' is not configured any more: its data stands under that id. Add the space to config.json again to reach it.`);
   } else if (markerCleared) {
     log.info(`Rename of space '${peerText(oldId)}' to '${peerText(newId)}' was refused; what had moved was moved back and '${peerText(oldId)}' stands whole`);
