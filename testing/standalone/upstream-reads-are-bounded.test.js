@@ -31,15 +31,24 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { trackedSources, SERVER_CODE_ROOTS } from './_sources.mjs';
 
 const ROOT = process.cwd();
 const HELPER = 'server/src/util/bounded-read.ts';
 
+// The OS temp directory: the harness points TEMP/TMP where a run's files belong, and a container's /tmp is discarded with it.
+// (A hard-coded Windows path was created literally as a folder inside the checkout when this ran in a Linux container.)
+const CONFIG_DIR = mkdtempSync(join(tmpdir(), 'q363-'));
+
 let mod;
-before(async () => { mod = await import('../../server/dist/util/bounded-read.js'); });
+before(async () => {
+  // Before the first import: the helper knows the configured model keys, so it loads the config module, which reads this path once.
+  process.env.CONFIG_PATH = join(CONFIG_DIR, 'config.json');
+  mod = await import('../../server/dist/util/bounded-read.js');
+});
 
 /**
  * Every .ts under server/src that is part of the repo — tracked **and** untracked-but-not-ignored.
@@ -275,15 +284,16 @@ describe('Q-363 the gate: a model server\'s JSON is read through boundedModelJso
     assert.ok(sites >= 6, `only ${sites} boundedModelJson call sites outside the helper; the six model-server reads were not routed`);
   });
 
-  it('the two P5 sites bound their error text through peerText', () => {
+  it('the two P5 sites bound their error text through peerText, and take the model keys out before it', () => {
+    const cleaned = /peerText\(withoutModelKeys\(/;
     const audio = code('server/src/files/media/audio-embedder.ts');
-    const lastError = audio.match(/\blastError\s*=\s*err instanceof Error[^;]+;/g) ?? [];
+    const lastError = audio.match(/\blastError\s*=[^;]*\berr instanceof Error[^;]+;/g) ?? [];
     assert.ok(lastError.length > 0, 'audio-embedder.ts no longer assigns lastError; the gate lost its subject');
-    for (const s of lastError) assert.match(s, /peerText\(/, `a chunk's provider error is stored raw in lastError: ${s}`);
+    for (const s of lastError) assert.match(s, cleaned, `a chunk's provider error is stored raw in lastError: ${s}`);
     const worker = code('server/src/files/media/worker.ts');
-    const message = worker.match(/\bconst message\s*=\s*err instanceof Error[^;]+;/g) ?? [];
+    const message = worker.match(/\bconst message\s*=[^;]*\berr instanceof Error[^;]+;/g) ?? [];
     assert.ok(message.length > 0, 'worker.ts no longer derives `message` from the caught error; the gate lost its subject');
-    for (const s of message) assert.match(s, /peerText\(/, `a job's failure text goes to failJob unbounded: ${s}`);
+    for (const s of message) assert.match(s, cleaned, `a job's failure text goes to failJob unbounded: ${s}`);
   });
 });
 
@@ -308,6 +318,15 @@ describe('Q-363 boundedModelJson', () => {
     needsHelper();
     await assert.rejects(() => mod.boundedModelJson(jsonRes({ error: { message: 'quota exceeded', type: 'x' } }), 'Whisper'),
       (err) => { assert.match(err.message, /quota exceeded/); return true; });
+  });
+
+  it('an error nested too deeply to be written out is still refused in our words, through the caller\'s fail()', async () => {
+    needsHelper();
+    const deep = `{"error":${'['.repeat(100_000)}${']'.repeat(100_000)}}`;
+    const answer = () => new Response(deep, { headers: { 'content-type': 'application/json' } });
+    await assert.rejects(() => mod.boundedModelJson(answer(), 'Embedding'), /^Error: Embedding error: /);
+    class Mine extends Error {}
+    await assert.rejects(() => mod.boundedModelJson(answer(), 'Model', { fail: (m) => new Mine(m) }), (err) => err instanceof Mine);
   });
 
   it('a megabyte error text, string or object, is cut: the thrown message stays a line', async () => {
@@ -343,25 +362,21 @@ describe('Q-363 boundedModelJson', () => {
 });
 
 describe('Q-363 embed() against a model server whose error text is a megabyte', () => {
-  let server; let local; let dir; let emb;
+  let server; let local; let emb;
   const saved = {};
-  const ENV = ['CONFIG_PATH', 'EMBEDDING_URL', 'EMBEDDING_DIMENSIONS', 'EMBEDDING_PROVIDER'];
+  const ENV = ['EMBEDDING_URL', 'EMBEDDING_DIMENSIONS', 'EMBEDDING_PROVIDER'];
   const MEGABYTE = 'X'.repeat(1_000_000);
   let answer = { error: { message: MEGABYTE } };
 
   before(async () => {
-    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { writeFileSync } = await import('node:fs');
     const { listenOnLoopback } = await import('../_shared/local-server.mjs');
     const http = await import('node:http');
-    // The OS temp directory: the harness points TEMP/TMP where a run's files belong, and a container's /tmp is discarded with it.
-    // (A hard-coded Windows path was created literally as a folder inside the checkout when this ran in a Linux container.)
-    dir = mkdtempSync(join((await import('node:os')).tmpdir(), 'q363-'));
     for (const k of ENV) saved[k] = process.env[k];
-    writeFileSync(join(dir, 'config.json'), JSON.stringify({ instanceId: 'q363', instanceLabel: 'q363', tokens: [], networks: [],
+    writeFileSync(join(CONFIG_DIR, 'config.json'), JSON.stringify({ instanceId: 'q363', instanceLabel: 'q363', tokens: [], networks: [],
       spaces: [{ id: 'general', label: 'G', builtIn: true, folders: [], meta: {} }] }), { mode: 0o600 });
     server = http.createServer((q, r) => { q.resume(); q.on('end', () => { r.writeHead(200, { 'content-type': 'application/json' }); r.end(JSON.stringify(answer)); }); });
     local = await listenOnLoopback(server);
-    process.env.CONFIG_PATH = join(dir, 'config.json');
     process.env.EMBEDDING_DIMENSIONS = '8';
     delete process.env.EMBEDDING_PROVIDER;
     process.env.EMBEDDING_URL = local.url;
@@ -372,7 +387,7 @@ describe('Q-363 embed() against a model server whose error text is a megabyte', 
 
   after(async () => {
     await local?.close();
-    if (dir) (await import('node:fs')).rmSync(dir, { recursive: true, force: true });
+    (await import('node:fs')).rmSync(CONFIG_DIR, { recursive: true, force: true });
     for (const k of ENV) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
   });
 
