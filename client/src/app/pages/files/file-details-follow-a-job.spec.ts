@@ -17,11 +17,13 @@ import { ActivatedRoute } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Observable, of } from 'rxjs';
 import { AuthService } from '../../core/auth.service';
+import { BrainApi } from '../../core/brain-api.service';
 import { seededRandom } from '../../core/diagram-layout/seeded-random';
 import { FilesApi } from '../../core/files-api.service';
 import { SpacesApi } from '../../core/spaces-api.service';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { BrainStore } from '../brain/brain-store.service';
+import { EntityRefPicker } from '../brain/entity-ref-picker.service';
 import { FileManagerComponent } from './file-manager.component';
 import { PROGRESS_POLL_MS } from './file-progress-poll';
 
@@ -71,6 +73,12 @@ function open() {
       { provide: AuthService, useValue: { token: () => '' } },
       { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: { get: () => '' } } } },
       { provide: BrainStore, useValue: brain },
+      // The edit face's reference fields ask the Brain shell's picker, which stands above this page wherever a file can be edited.
+      EntityRefPicker,
+      { provide: BrainApi, useValue: {
+        listEntities: () => of({ entities: [] }), getEntitiesByIds: () => of({ entities: [] }), listFacts: () => of({ facts: [] }),
+        getMemoriesByIds: () => of({ facts: [] }), listChrono: () => of({ chrono: [] }), getChrono: () => of({}),
+      } },
     ],
   });
   const fixture = TestBed.createComponent(FileManagerComponent);
