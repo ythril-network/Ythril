@@ -137,6 +137,9 @@ describe('a merge whose commit reply is lost is answered merged', { skip }, () =
       },
       link: async () => {
         await coll('edges').deleteMany({});
+        await LATE.linkToo();
+      },
+      linkToo: async () => {
         await coll('links').insertOne({ _id: linkIdFor(FACT, 'fact', ABSORBED, 'entity'), spaceId: SPACE, from: FACT, fromKind: 'fact', to: ABSORBED,
           toKind: 'entity', author: AUTHOR, seq: 5 });
       },
@@ -173,5 +176,12 @@ describe('a merge whose commit reply is lost is answered merged', { skip }, () =
         assert.ok(error, 'a settle that stored nothing was answered as done');
       });
     }
+
+    it('a late edge and a late link, the commit did not land, and the edge\'s writer took it back meanwhile: still a failure, for the link has not moved', async () => {
+      await LATE.linkToo();
+      const { error } = await settleWith({ lands: false, meanwhile: async () => { await coll('edges').deleteOne({ _id: EDGE }); } });
+      assert.equal(await namingAbsorbed(), 1, 'fixture: the link moved');
+      assert.ok(error, 'a settle that stored nothing was answered as done');
+    });
   });
 });
