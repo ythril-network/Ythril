@@ -17,7 +17,9 @@ with `origin/main`: the pure standalone files they reach (`ran N of M pure files
 reaches, and, in the stage `test:standalone (reached database files)`, the database test files they reach, against a MongoDB of the run's
 own (the one the container runner starts for it, `YTHRIL_TEST_MONGO_HOST`, else one the stage starts and removes), at most 10 recorded
 minutes of them; over that it runs the ones within two imports of a changed file, nearest first, while they fit the same 10 minutes, and
-names the rest as left to CI's Full run. A change
+names the rest as left to CI's Full run. On a processor without AVX2 this stage and `npm run test:standalone:db` leave out the database files that
+make the database run JavaScript (`$function`, `$where`), because one such query ends the database there: they are found from the imports
+(`testing/_shared/server-side-js.mjs`), the run's last lines name them, and CI runs them. A change
 to a package file, a lockfile, a tsconfig, the test harness (`testing/_init/`, `testing/_shared/`, `scripts/preflight.mjs`,
 `scripts/_shared/`) or a file it cannot place runs every file, and says which file. A deleted file does the same, except a deleted test, which
 only brings in the tests that name it. `npm run preflight:static` also leaves out the client

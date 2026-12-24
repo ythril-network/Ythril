@@ -28,7 +28,10 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason, openTestMongo, closeTestMongo } from './_mongo-harness.mjs';
-import * as faults from './_write-faults.mjs';
+import * as writeFaults from './_write-faults.mjs';
+import * as stalledReads from './_stalled-reads.mjs';
+
+const faults = { ...writeFaults, ...stalledReads };
 
 const skip = await mongoSkipReason();
 const MS = 600;

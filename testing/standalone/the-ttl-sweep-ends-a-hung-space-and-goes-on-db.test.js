@@ -48,7 +48,8 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openPushDoor } from './_push-door.mjs';
-import { setWriteBoundForTest, withStalledReadsMany } from './_write-faults.mjs';
+import { setWriteBoundForTest } from './_write-faults.mjs';
+import { withStalledReadsMany } from './_stalled-reads.mjs';
 
 const skip = await mongoSkipReason();
 const PAST = new Date('2020-01-01T00:00:00Z');
@@ -59,7 +60,7 @@ const BOUND_MS = 2500;
 // (2820 ms, bundle-211). The fixture's guard waits the stall out once per case, however many views the case stalls
 // (`withStalledReadsMany` guards them together), so a longer stall costs the run its length once per case.
 const STALL_MS = 8000;
-/** What `withStalledReads` costs one source document, ms (`_write-faults.mjs`). */
+/** What `withStalledReads` costs one source document, ms (`_stalled-reads.mjs`). */
 const STALL_STEP_MS = 200;
 
 const factDoc = (space, id) => ({ _id: id, spaceId: space, content: `expired ${id}`, seq: 1, createdAt: '2020-01-01T00:00:00.000Z', _expireAt: PAST });

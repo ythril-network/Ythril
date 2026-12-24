@@ -39,9 +39,8 @@ import { randomUUID } from 'node:crypto';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
 import { auditRowsOf, untilAuditWritesLanded } from './_audit-rows.mjs';
 import { stripComments } from './_strip-comments.mjs';
-import {
-  failWrites, withWriteBound, settleWithin, withCollectionAsView, withStalledReads, HUNG_READ_STALL_MS, hungReadLookMs,
-} from './_write-faults.mjs';
+import { failWrites, withWriteBound, settleWithin, withCollectionAsView } from './_write-faults.mjs';
+import { withStalledReads, HUNG_READ_STALL_MS, hungReadLookMs } from './_stalled-reads.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
 import { holdsWithin } from '../_shared/wait-for.mjs';
 import { elapse } from '../_shared/sleep.mjs';

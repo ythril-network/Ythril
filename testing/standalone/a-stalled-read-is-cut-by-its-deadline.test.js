@@ -18,14 +18,14 @@
  * `deadlineVerdict` answers `'cut'` only for code 50 before the stall was over; `'busy'` for the two ends that show nothing (the
  * JavaScript interrupt no sooner than the deadline, and code 50 only after the stall); `'not-cut'` for every other end, each
  * planted here. `readCutByItsDeadline` makes a `'busy'` read again and is what the guard and the fixture's own test ask, against a
- * real server (`_write-faults.mjs`, `the-stall-fixtures-stall-db.test.js`: the non-interruptible form must still be refused).
+ * real server (`_stalled-reads.mjs`,`the-stall-fixtures-stall-db.test.js`: the non-interruptible form must still be refused).
  *
  * Run: node --test testing/standalone/a-stalled-read-is-cut-by-its-deadline.test.js
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { MongoServerError } from 'mongodb';
-import * as faults from './_write-faults.mjs';
+import * as faults from './_stalled-reads.mjs';
 
 /** How the server's answer ended in the measured runs, after the command and namespace it names first. */
 const JS_INTERRUPT = 'on namespace: ythril_probe_b346.view_collapse :: caused by :: JavaScript execution interrupted';
@@ -56,7 +56,7 @@ const ENDS = [
 
 describe('a deadline-bound read of a stalled view is cut, busy or not cut', () => {
   it('says which for every end of a read', () => {
-    assert.equal(typeof faults.deadlineVerdict, 'function', 'deadlineVerdict is not exported by _write-faults.mjs');
+    assert.equal(typeof faults.deadlineVerdict, 'function', 'deadlineVerdict is not exported by _stalled-reads.mjs');
     const wrong = ENDS
       .map(([label, error, tookMs, expected]) => [label, expected, faults.deadlineVerdict(error, { limit: LIMIT, tookMs, ms: MS })])
       .filter(([, expected, got]) => got !== expected)
@@ -65,7 +65,7 @@ describe('a deadline-bound read of a stalled view is cut, busy or not cut', () =
   });
 
   it('refuses figures it cannot judge by, so a caller that drops one is not answered at all', () => {
-    assert.equal(typeof faults.deadlineVerdict, 'function', 'deadlineVerdict is not exported by _write-faults.mjs');
+    assert.equal(typeof faults.deadlineVerdict, 'function', 'deadlineVerdict is not exported by _stalled-reads.mjs');
     for (const figures of [{ tookMs: 273, ms: MS }, { limit: LIMIT, ms: MS }, { limit: LIMIT, tookMs: 273 }, { limit: Number.NaN, tookMs: 273, ms: MS }]) {
       assert.throws(() => faults.deadlineVerdict(interrupted(), figures), /limit, tookMs and ms/, `figures ${JSON.stringify(figures)} were accepted`);
     }

@@ -75,6 +75,7 @@ import { slowFirstUnits } from './_shared/slow-first-units.mjs';
 import { buildPreflightRunPayload, preflightRunIdentity, recordPreflightRun } from './_shared/preflight-run-record.mjs';
 import { changelogBase } from './_shared/changelog-base.mjs';
 import { reachedTestFiles, onlyReached, pureSelection, boundDatabaseFiles, NEAR_STEPS } from '../testing/_shared/reached-test-files.mjs';
+import { leaveOutHere, leftOutNote } from '../testing/_shared/server-side-js.mjs';
 
 /**
  * `--static`, `--keep-going` beside it, and nothing else: an unknown argument is refused rather than ignored, because `--statc` falling through
@@ -138,6 +139,9 @@ const STARTED_AT = new Date().toISOString();
 let reachedCache;
 const reached = () => (reachedCache ??= reachedTestFiles({ root: process.cwd() }));
 
+/** The database files this branch reaches that this processor's database cannot run (`testing/_shared/server-side-js.mjs`): the verdict names them. */
+let leftOutHere = [];
+
 /**
  * The builder of this run's `Test-Run` records, from the recorder script. Loaded here, once, in a try: a script that cannot be loaded
  * (it is the recorder's, not the preflight's) costs the run the test records and a line at its end, never its verdict or its exit status.
@@ -195,6 +199,7 @@ function conclude(notRun) {
     console.log(STATIC
       ? 'Preflight STATIC passed - not a push pass. The client unit tests, the production build and the bundle budgets did not run.'
       : 'Preflight PASSED. The database test files it did not reach and the Docker-dependent suites (integration, sync, red-team) run in CI.');
+    if (leftOutHere.length > 0) console.log(leftOutNote(leftOutHere));
     finish(0);
     return;
   }
@@ -692,9 +697,13 @@ stage('test:standalone (reached database files)', async () => {
   const dbFiles = runs.flatMap(r => r.files);
   const recorded = readSnapshot(RESULTS_DIR, FILE_TIMES_ALL_FILE, { validate: (s) => s && typeof s.files === 'object' });
   const seconds = recorded.snapshot ? Object.fromEntries(Object.entries(recorded.snapshot.files).map(([f, ms]) => [f, ms / 1000])) : null;
-  const bound = boundDatabaseFiles(onlyReached(runs, reach).flatMap(r => r.files), { times: seconds, near: reach.nearest(NEAR_STEPS) });
+  // Before the budget, so its minutes go to files that can run here.
+  const here = leaveOutHere(onlyReached(runs, reach).flatMap(r => r.files));
+  leftOutHere = here.leftOut;
+  const bound = boundDatabaseFiles(here.run, { times: seconds, near: reach.nearest(NEAR_STEPS) });
   console.log(`preflight: ran ${bound.run.length} of ${dbFiles.length} database files: ${reach.why}; ${bound.why}${seconds ? '' : ` (no recorded times: ${recorded.why})`}`);
   if (bound.left.length > 0) console.log(`  left to the Full run (${bound.left.length}): ${bound.left.slice(0, 20).map(f => f.split('/').pop()).join(', ')}${bound.left.length > 20 ? ', ...' : ''}`);
+  if (leftOutHere.length > 0) console.log(`  ${leftOutNote(leftOutHere)}`);
   if (bound.run.length === 0) return;
 
   // What `own-up` printed (`<name> <port>`) while a database this stage started is up, else null: the one thing the removal and the interrupt handler read.

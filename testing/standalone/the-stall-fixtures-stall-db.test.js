@@ -30,9 +30,12 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { MongoClient, MongoServerError } from 'mongodb';
 import { mongoSkipReason, openTestMongo, closeTestMongo, testMongoUri, TEST_MONGO_HOST, TEST_MONGO_PORT } from './_mongo-harness.mjs';
-import * as faults from './_write-faults.mjs';
+import * as writeFaults from './_write-faults.mjs';
+import * as stalledReads from './_stalled-reads.mjs';
 import { startTcpRelay } from './_tcp-relay.mjs';
 import { holdsWithin } from '../_shared/wait-for.mjs';
+
+const faults = { ...writeFaults, ...stalledReads };
 
 const skip = await mongoSkipReason();
 // Loaded by name, so a module that is missing is a named failure in the cases that need it and not one for the whole file.

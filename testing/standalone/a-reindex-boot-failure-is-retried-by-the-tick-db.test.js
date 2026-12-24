@@ -49,7 +49,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
-import { withWriteBound, settleWithin, withCollectionAsView, withStalledReads, HUNG_READ_STALL_MS, hungReadLookMs } from './_write-faults.mjs';
+import { withWriteBound, settleWithin, withCollectionAsView } from './_write-faults.mjs';
+import { withStalledReads, HUNG_READ_STALL_MS, hungReadLookMs } from './_stalled-reads.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
 import { trackedSources, SERVER_CODE_ROOTS } from './_sources.mjs';
 import { stripComments } from './_strip-comments.mjs';
@@ -61,7 +62,7 @@ const skip = await mongoSkipReason();
 const DIMS = 8;
 const BOUND_MS = 1_000;
 const STALL_STEP_MS = 200;
-/** How long the hung read stalls: the shared figure and the rule for its length are `HUNG_READ_STALL_MS` and `hungReadLookMs` in `_write-faults.mjs`. */
+/** How long the hung read stalls: the shared figure and the rule for its length are `HUNG_READ_STALL_MS` and `hungReadLookMs` in `_stalled-reads.mjs`. */
 const STALL_MS = HUNG_READ_STALL_MS;
 
 // A space that is FAULTY sits BEFORE the healthy one in the config: a walk that stops at the first failure leaves exactly the

@@ -38,9 +38,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
-import {
-  holdDocumentLock, withWriteBound, settleWithin, withCollectionAsView, withStalledReads, HUNG_READ_STALL_MS, hungReadLookMs,
-} from './_write-faults.mjs';
+import { holdDocumentLock, withWriteBound, settleWithin, withCollectionAsView } from './_write-faults.mjs';
+import { withStalledReads, HUNG_READ_STALL_MS, hungReadLookMs } from './_stalled-reads.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
 
 const skip = await mongoSkipReason();
@@ -60,7 +59,7 @@ const OK = 'healthy';
 const ALL = [FAILING, LOOKUP, HUNG_CANDIDATES, LOCKED, GENERAL, OK];
 
 const BOUND_MS = 1000;
-/** How long the hung read stalls: the shared figure and the rule for its length are `HUNG_READ_STALL_MS` and `hungReadLookMs` in `_write-faults.mjs`. */
+/** How long the hung read stalls: the shared figure and the rule for its length are `HUNG_READ_STALL_MS` and `hungReadLookMs` in `_stalled-reads.mjs`. */
 const STALL_MS = HUNG_READ_STALL_MS;
 const CANDIDATE_STEP = 'Candidate prune';
 const TOMBSTONE_STEP = 'Tombstone prune';

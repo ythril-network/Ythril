@@ -34,7 +34,8 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openSchemaRdfImportDoors, spaceWith, actModule, knobs } from './_schema-rdf-import-doors.mjs';
-import { withCollectionAsView, withStalledReads } from './_write-faults.mjs';
+import { withCollectionAsView } from './_write-faults.mjs';
+import { withStalledReads } from './_stalled-reads.mjs';
 
 const skip = await mongoSkipReason();
 const EX = 'http://example.org/onto#';

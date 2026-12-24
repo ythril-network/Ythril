@@ -32,7 +32,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
-import { failWrites, setWriteBoundForTest, withStalledReads } from './_write-faults.mjs';
+import { failWrites, setWriteBoundForTest } from './_write-faults.mjs';
+import { withStalledReads } from './_stalled-reads.mjs';
 
 const skip = await mongoSkipReason();
 
