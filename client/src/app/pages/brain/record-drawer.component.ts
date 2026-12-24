@@ -4,6 +4,7 @@ import { HttpClient } from '@angular/common/http';
 import type { Edge, Entity } from '../../core/api.types';
 import { BrainApi } from '../../core/brain-api.service';
 import { LatestWins } from '../../core/latest-wins';
+import { formatList } from '../../core/list-format';
 import { PluralPipe } from '../../core/plural.pipe';
 import { RELATIONS_PAGE_SIZE, RelationGroup, recordIsGone, relationEndKind, type Relation, type RelationEndKind } from '../../core/record-relations';
 import { InstantComponent } from '../../shared/instant.component';
@@ -444,7 +445,8 @@ export class RecordDrawerComponent {
 
   /**
    * Save, unless a number or a date is half typed. The browser gives such a field an empty value, the same as a field the person emptied, and
-   * an emptied field is removed from the record. An empty start holds the save back too: a chrono entry cannot be without one.
+   * an emptied field is removed from the record. An empty start holds the save back too: a chrono entry cannot be without one. So does a tag
+   * taken off that the server would keep.
    */
   protected save(): void {
     const inputs = Array.from(this.host.nativeElement.querySelectorAll<HTMLInputElement>('.drawer input'));
@@ -452,8 +454,10 @@ export class RecordDrawerComponent {
     const noStart = this.state.drawerRecord()?.kind === 'chrono' && !this.state.drawerEditChrono.startsAt;
     const input = halfTyped ?? (noStart ? inputs.find(i => i.name === 'drwChronoStarts') : undefined);
     if (!input) {
-      this.held.set([]);
-      this.state.save();
+      const tags = this.state.tagsThatStay();
+      this.held.set(tags.length ? [{ key: 'brain.drawer.tagsStay', field: formatList(tags, this.transloco.getActiveLang()) }] : []);
+      if (tags.length) this.host.nativeElement.querySelector<HTMLInputElement>('.drawer app-tag-input input')?.focus();
+      else this.state.save();
       return;
     }
     // A property is called by its key, which stands in its row; every other field has its label as its name.
