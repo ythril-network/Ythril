@@ -57,14 +57,16 @@ export async function layWorkingList(oldId: string, newId: string, suffix: strin
   await from.drop();
 }
 
-/** The reindex asked for under the old id takes the place of the earlier one. Recall stays closed until it is through when either run asked for that. */
+/**
+ * The reindex asked for under the old id takes the place of the earlier one. Recall stays closed until it is through when either run asked for that: the
+ * later run is told so first, where it stands, and is then carried over as it is, so nothing is written back from an older reading.
+ */
 async function joinReindexRuns(oldId: string, newId: string): Promise<void> {
   const from = col<Row>(spaceCollection(oldId, 'reindexRun'));
   const into = col<Row>(spaceCollection(newId, 'reindexRun'));
+  if (await into.findOne({ _id: 'run', flagged: true }, { projection: { _id: 1 } })) await from.updateOne({ _id: 'run' }, { $set: { flagged: true } });
   const later = await from.findOne({ _id: 'run' });
-  if (!later) return;
-  const moved = await into.findOne({ _id: 'run' });
-  await into.replaceOne({ _id: 'run' }, { ...later, flagged: later['flagged'] === true || moved?.['flagged'] === true }, { upsert: true });
+  if (later) await into.replaceOne({ _id: 'run' }, later, { upsert: true });
 }
 
 /** The conversion asked for under the old id, made due under the new one, joined to an earlier one that is not through. Nothing asked for: nothing changes. */

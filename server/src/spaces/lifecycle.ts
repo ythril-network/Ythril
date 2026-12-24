@@ -29,7 +29,7 @@ import {
 } from './space-act-runner.js';
 import { moveSpaceData, applySpaceRenameToConfig } from './rename.js';
 import { withIdClaimedForCreate, spaceIdConfiguredOrRetired } from './space-id-claim.js';
-import { clearSpaceOp, dropUnworkableSpaceOp, endedRenameActs, isWorkableSpaceOp, keepMovedRename, markSpaceOp, ownSpaceOp, refuseWhileRenameHeld, refuseWipeWhileRenameStands, renameBeginsToMove, renameMayNotCommit, renameNames, renameTakesAway, nextSpaceOp, spaceOpUnderWay } from './space-op-marker.js';
+import { clearSpaceOp, dropUnworkableSpaceOp, isWorkableSpaceOp, keepMovedRename, markSpaceOp, ownSpaceOp, refuseWhileRenameHeld, refuseWipeWhileRenameStands, renameBeginsToMove, renameMayNotCommit, renameNames, renameTakesAway, nextSpaceOp, spaceOpUnderWay } from './space-op-marker.js';
 import { endOrHoldRename, type ResumeResult } from './held-rename.js';
 import { configuredSpaceIds } from './space-lookup.js';
 import { assertNotRetiredSpaceId, unknownSpaceSentence } from './unknown-space.js';
@@ -1079,8 +1079,6 @@ defineSpaceActBody('wipe', wipeSpaceUnqueued);
  *  the next boot tries again. */
 export async function reconcilePendingSpaceOp(): Promise<void> {
   await resumeStandingSpaceOps();
-  // The act of a rename an admin ended closes its space until it has run once more: due now, not at its next retry, which can be an hour away.
-  if (endedRenameActs(getConfig()).length > 0) mutateConfig(fresh => { for (const act of endedRenameActs(fresh)) delete act.retryAt; });
   // Asked whatever stood: a reload also comes after an admin took the marker of a rename out of the file, which ends it.
   await payLeftOutInits();
 }

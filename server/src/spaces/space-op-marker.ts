@@ -190,10 +190,10 @@ function renameActs(cfg: RenameRecords): (PendingSpaceOp & { moving: boolean; ma
     ? [{ type: 'rename' as const, spaceId: act.localId, newId: act.newId, startedAt: act.registeredAt, moving: act.state === 'running', marked: act.marked === true }] : []));
 }
 
-/** The acts of renames that an admin ended: owed, marked once, and their marker is gone. Each closes its space until it has run again, which ends it. */
-export const endedRenameActs = (cfg: RenameRecords): SpaceActEntry[] => (cfg.pendingSpaceActs ?? []).filter(act =>
+/** Did an admin end the rename of this act: owed, marked once, and its marker is gone? It closes its space until it has run again, which ends it. */
+export const renameActEnded = (cfg: RenameRecords, act: SpaceActEntry): boolean =>
   act.kind === 'rename' && act.state === 'owed' && act.marked === true && act.newId !== undefined && act.newId !== act.localId
-    && !ownSpaceOp(cfg, { type: 'rename', spaceId: act.localId, newId: act.newId }));
+    && !ownSpaceOp(cfg, { type: 'rename', spaceId: act.localId, newId: act.newId });
 
 /**
  * Refuse a restore while any rename is not over, in the widest sense: marked, held or not, or registered in any state, one that waits its turn included.

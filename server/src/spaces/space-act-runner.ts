@@ -69,7 +69,7 @@ import { holdBootResume } from './boot-resume-holds.js';
 import { log, peerText } from '../util/log.js';
 import { logInternalAudit, logAuditEntryInBackground, internalAuditInput } from '../audit/audit.js';
 import { withinSpaceActScope } from './space-act-scope.js';
-import { markerStanding, SpaceHeldByRenameError, standingSpaceOps } from './space-op-marker.js';
+import { markerStanding, renameActEnded, SpaceHeldByRenameError, standingSpaceOps } from './space-op-marker.js';
 import { auditRoundEffect, ROUND_SPACE_ACT_OPERATION, SPACE_ACT_COMPLETED_OPERATION } from '../networks/round-audit.js';
 import type * as Registry from '../metrics/registry.js';
 import {
@@ -859,10 +859,11 @@ function contextFor(entry: SpaceActEntry): SpaceActBodyContext {
 /**
  * Is an act entry due to start at `now`: anything but an owed one whose `retryAt` is still ahead. The one answer to "may this act
  * start now" for the runner's resume and tick, the apply step, a door's repeat and a proposer's second click — written four times it
- * let a door start an act the tick was holding back, or hold back one the tick would have run.
+ * let a door start an act the tick was holding back, or hold back one the tick would have run. The act of a rename an admin ended is due whatever its
+ * clock says, which can be an hour ahead: it closes its space until it has run once more ({@link renameActEnded}).
  */
-export const spaceActDueAt = (e: Pick<SpaceActEntry, 'state' | 'retryAt' | 'needsAbandon'>, now: number): boolean =>
-  e.state !== 'owed' || (!e.needsAbandon && (e.retryAt === undefined || Date.parse(e.retryAt) <= now));
+export const spaceActDueAt = (e: SpaceActEntry, now: number): boolean =>
+  e.state !== 'owed' || (!e.needsAbandon && (e.retryAt === undefined || Date.parse(e.retryAt) <= now || renameActEnded(getConfig(), e)));
 
 /**
  * Run every entry on disk that is due, after listen, one walk over their spaces: each space isolated (a failure in one never stops the
