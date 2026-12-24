@@ -16,7 +16,7 @@
  *
  * ## Seen red
  *
- * @RED@
+ * On v6.5.10 (2b2362b1d): 4 of the 6 cases. Green there: the control and the link whose entity is gone.
  *
  * Run: node --test testing/standalone/a-link-added-during-a-files-move-is-kept-db.test.js
  * (a server build, the test MongoDB, and a private IPv4 on the host)

@@ -337,13 +337,15 @@ export interface LinkReconcile {
  *
  * A removal writes its TOMBSTONE — a link deleted without one comes back on the next pull from any peer that
  * still holds it — and a re-created link clears the tombstone that retired it, or the next pull would delete it
- * again on the strength of a deletion the caller has since reversed.
+ * again on the strength of a deletion the caller has since reversed. A mark of a deletion that came AFTER the row stays (Q-1208).
+ *
+ * `written` holds the rows this call stored, the ones taken back since included; a row another call stored first is not among them.
  *
  * @param opts.additive create and never delete — the link conversion's question, see `reconcileLinks`.
  */
 export async function reconcileLinkRows(
   spaceId: string, records: readonly LinkReconcile[], opts: { additive?: boolean } = {},
-): Promise<Array<{ added: number; removed: number; takenBack: string[] }>> {
+): Promise<Array<{ added: number; removed: number; takenBack: string[]; written: LinkDoc[] }>> {
   // Refused before the rows are read; the removals and additions below are admitted and counted again, at the instant they are made.
   assertSpaceTakesWrites(spaceId, 'links');
   const wantedBy = records.map(r => {
@@ -382,7 +384,7 @@ export async function reconcileLinkRows(
     const added = [...wantedBy[i]!].filter(([id]) => !have.has(id));
     removals.push(...removed);
     for (const [_id, { to, toKind }] of added) additions.push({ _id, r, at: i, to, toKind });
-    return { added: added.length, removed: removed.length, takenBack: [] as string[] };
+    return { added: added.length, removed: removed.length, takenBack: [] as string[], written: [] as LinkDoc[] };
   });
 
   const tombstones = col<TombstoneDoc>(spaceCollection(spaceId, 'tombstones'));
@@ -397,25 +399,37 @@ export async function reconcileLinkRows(
     if (additions.length > 0) {
       // Each row's version above any tombstone held for its id (a re-created link clears the one that retired it, below).
       const versions = await versionsFor(spaceId, additions.map(a => a._id), { parts: ['links'] });
+      /** The additions, by index, whose row another call stored first. */
+      const there = new Set<number>();
       await withLandingStamp(spaceId, versions.map(v => localRow(v.version)), async (patches) => {
-        await linksColl.bulkWrite(asBulk(additions.map(({ _id, r, to, toKind }, i) => ({
-          replaceOne: {
-            filter: { _id, spaceId },
-            replacement: {
-              _id, spaceId, from: r.from, fromKind: r.fromKind, to, toKind, author: r.author,
-              createdAt: now, updatedAt: now, ...patches[i]!,
-            } satisfies LinkDoc,
-            upsert: true,
-          },
-        }))), { ordered: false });
-        await tombstones.deleteMany(asFilter<TombstoneDoc>({ _id: { $in: additions.map(a => a._id) } }));
+        const rows = additions.map(({ _id, r, to, toKind }, i) => ({
+          _id, spaceId, from: r.from, fromKind: r.fromKind, to, toKind, author: r.author,
+          createdAt: now, updatedAt: now, ...patches[i]!,
+        } satisfies LinkDoc));
+        try {
+          // Never over a row that another call wrote meanwhile at a later version: that one is the same link, and its version must not go back.
+          await linksColl.bulkWrite(asBulk(rows.map(row => ({
+            replaceOne: { filter: { _id: row._id, spaceId, seq: { $lt: row.seq } }, replacement: row, upsert: true },
+          }))), { ordered: false });
+        } catch (err) {
+          // A duplicate key is that other call's row: the link is there. Anything else is a failure of the write.
+          const failures = bulkWriteFailures(err);
+          if (failures === null || !onlyDuplicateKeys(failures)) throw err;
+          for (const f of failures) there.add(f.index);
+        }
+        const mine = rows.filter((_, i) => !there.has(i));
+        rows.forEach((row, i) => { const c = counts[additions[i]!.at]!; if (there.has(i)) c.added--; else c.written.push(row); });
+        // Every mark of a written row's id goes, except one that names this row, or a later one, as what it deleted: somebody removed the link since.
+        for (const chunk of inChunks(mine, READ_CHUNK)) {
+          await tombstones.deleteMany(asFilter<TombstoneDoc>({ $or: chunk.map(row => ({ _id: row._id, originalSeq: { $not: { $gte: row.seq } } })) }));
+        }
       }, 'link.reconcile.add');
       // The writer's half of the two-sided check (Q-305): a row that names an entity deleted meanwhile is taken back, and the record that carried it keeps its write.
       const taken = await takeBackLinksToGoneEntities(spaceId, additions.map((a, i) => ({ _id: a._id, to: a.to, toKind: a.toKind, seq: versions[i]!.version })));
-      for (const a of additions) {
+      for (const [i, a] of additions.entries()) {
         const entityId = taken.get(a._id);
         if (entityId === undefined) continue;
-        counts[a.at]!.added--;
+        if (!there.has(i)) counts[a.at]!.added--;
         counts[a.at]!.takenBack.push(entityId);
       }
     }

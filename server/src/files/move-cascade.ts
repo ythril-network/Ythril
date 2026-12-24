@@ -76,7 +76,7 @@ import { bytesIdentityAt, pairOnDisk } from './move-marker-reads.js';
 import { DestinationExists, DestinationHeldAfterMove, MoveStillOwed } from './act-answers.js';
 import { assertDestinationFree, assertDestinationReachable, assertNotMovedIntoItself } from './destination.js';
 import { batchesOf, holdsAtDestination, planMove, rebuiltFileRow, type MoveBatch, type MovePlan } from './move-plan.js';
-import { convergeLinks, retireLinks, type LinkMove } from './move-links.js';
+import { carryLeftLinks, convergeLinks, type LinkMove } from './move-links.js';
 import { moveTiming } from './move-timing.js';
 import { runMoveOnce } from './move-flight.js';
 import { StaleRekeyPlan, rekeyRows } from './rekey-rows.js';
@@ -122,7 +122,7 @@ async function pathsLeaving(spaceId: string, src: string, dst: string): Promise<
  * Re-key one batch: converge the batch's links onto their new ids, then ONE transaction for the file rows, the rows derived from
  * them and the jobs (with the flagged audit rows at the destination removed, and the debris and the move's own late rows there
  * replaced: never a live file's), then — only once
- * it has committed — wake the worker and take the old ids' links off. The worker is never woken before the commit: it would find no
+ * it has committed — wake the worker, carry a link that was added meanwhile and take the old ids' links off. The worker is never woken before the commit: it would find no
  * row at the new id, report the job gone, and have it deleted.
  */
 async function carryBatch(spaceId: string, plan: MovePlan, batch: MoveBatch, held: readonly string[]): Promise<void> {
@@ -180,7 +180,7 @@ async function carryBatch(spaceId: string, plan: MovePlan, batch: MoveBatch, hel
   }
   if (jobsMoved > 0) markSpaceMayHaveWork(spaceId);
   if (batch.replaced.length > 0) fileMoveRowsReplacedTotal.labels({ space: spaceId }).inc(batch.replaced.length);
-  await retireLinks(spaceId, links.map(l => l.from));
+  await carryLeftLinks(spaceId, links);
 }
 
 /** {@link carryBatch}, planned again (up to `maxReplans` times) when what stood at the destination changed between the plan and the transaction. */

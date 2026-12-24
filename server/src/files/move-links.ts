@@ -16,10 +16,13 @@
  *     exists is dropped first, where the space is strict about linkage: the reconcile asks every target to exist there, and a
  *     dangling link must not fail a move or be carried across it. A link at the new path before its record is there is accepted.
  *  2. **The transaction that moves the rows** (the cascade's).
- *  3. **{@link retireLinks} AFTER it commits**: the old path's links are removed, with the tombstones that stop a peer restoring them.
+ *  3. **{@link carryLeftLinks} AFTER it commits**: the old path's links are read again, one that was added since step 1 is added at the new path,
+ *     and exactly the rows that were read are removed, with the tombstones that stop a peer restoring them (Q-1208).
  *
- * A failure at 1 or 2 leaves the links at the old path; at 3, at both. Every step is a reconcile to a stated end state, so a retry
- * of any of them is the same call.
+ * A failure at 1 or 2 leaves the links at the old path; at 3, at both or at the new one. A finish that finds the record at the new path already
+ * leaves step 1 out: the links at the old path are then only a rest, and making the new path equal to it would remove what was carried before.
+ *
+ * What stays open: a link that is REMOVED at the old path after step 1 read it is at the new path when the move ends.
  *
  * ## An abandoned move
  *
@@ -29,7 +32,8 @@
  */
 import { reconcileLinkRows } from '../brain/write-plan/commit.js';
 import { fileLinksWithAuthors, linkClassesFrom, linksStartingFrom, type LinkEnd } from '../brain/link-adjacency.js';
-import { removeLinksFromMany } from '../brain/links.js';
+import { removeWithTombstones } from '../brain/tombstones.js';
+import { NOT_A_FLAGGED_ROW } from './live-file-row.js';
 import { missingRefs } from '../brain/entity-refs.js';
 import { isStrictLinkage } from '../spaces/space-lookup.js';
 import { readStoredById, READ_CHUNK } from '../db/read-by-id.js';
@@ -76,9 +80,20 @@ async function withoutGoneTargets(spaceId: string, have: ReadonlyMap<string, Tar
   }
 }
 
-/** Make each file's links at its NEW id equal its links at the old one. Non-additive; see the module docblock, step 1. */
+/** Of `ids`, those that a live file record stands at. */
+async function filesStandingAt(spaceId: string, ids: readonly string[]): Promise<ReadonlySet<string>> {
+  return new Set((await readStoredById(spaceCollection(spaceId, 'files'), ids, { _id: 1 }, { filter: { ...NOT_A_FLAGGED_ROW } })).keys());
+}
+
+/**
+ * Make each file's links at its NEW id equal its links at the old one. Non-additive; see the module docblock, step 1. A file whose record an
+ * earlier attempt of the move already carried is left out: {@link carryLeftLinks} adds what is left of its links.
+ */
 export async function convergeLinks(spaceId: string, moves: readonly LinkMove[]): Promise<void> {
-  for (const part of inChunks([...moves], READ_CHUNK)) {
+  for (const all of inChunks([...moves], READ_CHUNK)) {
+    const standing = await filesStandingAt(spaceId, all.flatMap(m => [m.from, m.to]));
+    const part = all.filter(m => standing.has(m.from) || !standing.has(m.to));
+    if (part.length === 0) continue;
     const have = await targetsOf(spaceId, part.map(m => m.from));
     await withoutGoneTargets(spaceId, have);
     const authors = await readStoredById<{ author?: AuthorRef }>(spaceCollection(spaceId, 'files'), part.map(m => m.from), { author: 1 });
@@ -89,9 +104,30 @@ export async function convergeLinks(spaceId: string, moves: readonly LinkMove[])
   }
 }
 
-/** Remove every link the files had at their OLD ids, with the tombstones that tell peers. After the rows have moved (step 3). */
-export async function retireLinks(spaceId: string, froms: readonly string[]): Promise<void> {
-  await removeLinksFromMany(spaceId, froms, 'file');
+/**
+ * How often the links at the old path are read again after the record has moved. A call that adds a link reads the file again after its write and
+ * takes the link back when the file is gone (`addLink`), so only calls already running can still leave one.
+ */
+const LEFT_LINK_ROUNDS = 3;
+
+/**
+ * After the rows have moved (step 3): add the links that still hang off the OLD ids to the new ones, and remove exactly the rows that were read,
+ * with the tombstones that tell peers. At an old path where a file stands again the links are removed and not carried: they are not the moved file's.
+ */
+export async function carryLeftLinks(spaceId: string, moves: readonly LinkMove[]): Promise<void> {
+  for (const part of inChunks([...moves], READ_CHUNK)) {
+    const froms = part.map(m => m.from);
+    let back: ReadonlySet<string> | undefined;
+    for (let round = 0; round < LEFT_LINK_ROUNDS; round++) {
+      // Removed once from a path where a file stands again, and then left to that file.
+      const rows = (await fileLinksWithAuthors(spaceId, froms)).filter(r => CLASSES.includes(r.toKind) && !(back?.has(r.from) ?? false));
+      if (rows.length === 0) break;
+      const standing = await filesStandingAt(spaceId, froms);
+      back = standing;
+      await addAtNewIds(spaceId, part, rows.filter(r => !standing.has(r.from)));
+      await removeWithTombstones(spaceId, 'links', rows.map(r => ({ _id: r._id, type: 'link' as const, originalSeq: r.seq })));
+    }
+  }
 }
 
 /**
@@ -109,23 +145,28 @@ export async function retireLinks(spaceId: string, froms: readonly string[]): Pr
  */
 export async function carryLinksToKey(spaceId: string, moves: readonly LinkMove[]): Promise<void> {
   for (const part of inChunks([...moves], READ_CHUNK)) {
-    const rows = await fileLinksWithAuthors(spaceId, part.map(m => m.from));
-    const byAuthor = new Map<string, { to: string; author: AuthorRef; targets: Targets }>();
-    for (const row of rows) {
-      if (!CLASSES.includes(row.toKind)) continue;
-      const to = part.find(m => m.from === row.from)!.to;
-      const author = row.author ?? authorRef();
-      const k = `${to}\u0000${author.instanceId}\u0000${author.instanceLabel}`;
-      const group = byAuthor.get(k) ?? { to, author, targets: emptyTargets() };
-      (group.targets[row.toKind] ??= []).push(row.to);
-      byAuthor.set(k, group);
-    }
-    await withoutGoneTargets(spaceId, new Map([...byAuthor].map(([k, g]) => [k, g.targets])));
-    if (byAuthor.size === 0) continue;
-    await reconcileLinkRows(spaceId, [...byAuthor.values()].map(g => ({
-      from: g.to, fromKind: 'file' as RefKind, desired: g.targets, author: g.author, minted: false,
-    })), { additive: true });
+    await addAtNewIds(spaceId, part, await fileLinksWithAuthors(spaceId, part.map(m => m.from)));
   }
+}
+
+/** Add the link rows `rows` of the files in `part` at their new ids, each under the author that wrote it. Removes nothing. One chunk. */
+async function addAtNewIds(spaceId: string, part: readonly LinkMove[], rows: Awaited<ReturnType<typeof fileLinksWithAuthors>>): Promise<void> {
+  const newIdOf = new Map(part.map(m => [m.from, m.to] as const));
+  const byAuthor = new Map<string, { to: string; author: AuthorRef; targets: Targets }>();
+  for (const row of rows) {
+    if (!CLASSES.includes(row.toKind)) continue;
+    const to = newIdOf.get(row.from)!;
+    const author = row.author ?? authorRef();
+    const k = `${to}\u0000${author.instanceId}\u0000${author.instanceLabel}`;
+    const group = byAuthor.get(k) ?? { to, author, targets: emptyTargets() };
+    (group.targets[row.toKind] ??= []).push(row.to);
+    byAuthor.set(k, group);
+  }
+  if (byAuthor.size === 0) return;
+  await withoutGoneTargets(spaceId, new Map([...byAuthor].map(([k, g]) => [k, g.targets])));
+  await reconcileLinkRows(spaceId, [...byAuthor.values()].map(g => ({
+    from: g.to, fromKind: 'file' as RefKind, desired: g.targets, author: g.author, minted: false,
+  })), { additive: true });
 }
 
 /**

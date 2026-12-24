@@ -42,8 +42,11 @@ import { col, asFilter } from '../db/mongo.js';
 import { notFlaggedIfFile } from '../files/live-file-row.js';
 import { reconcileLinkRows } from './write-plan/commit.js';
 import { linkLabel, linkIdFor } from './link-id.js';
-import { LINK_CLASSES, linkClassesFrom, linksStartingFrom, fileLinksThisInstanceWrote, legacyField } from './link-adjacency.js';
-import { removeWithTombstones } from './tombstones.js';
+import { LINK_CLASSES, linkClassesFrom, fileLinksThisInstanceWrote, legacyField } from './link-adjacency.js';
+import { removeWithTombstones, stampTombstones } from './tombstones.js';
+import { inHeldTransaction } from './held-transaction.js';
+import { againWhenMoved, atMarks, markOf, RecordMoved } from './write-at-read-version.js';
+import { authorRef } from '../config/author.js';
 import { admitSpaceWrite } from '../spaces/space-write-gate.js';
 import { READ_CHUNK } from '../db/read-by-id.js';
 import { inChunks } from '../util/chunks.js';
@@ -51,7 +54,7 @@ import { assertRefs, missingRefs, missingRefsRefusal, ReferenceRefusal } from '.
 import { isStrictLinkage } from '../spaces/space-lookup.js';
 import { emitWebhookEvent, type WebhookActor } from '../webhooks/dispatcher.js';
 import { LinkTargetRemoved } from '../util/errors.js';
-import type { AuthorRef, LinkDoc } from '../config/types.js';
+import type { AuthorRef, LinkDoc, TombstoneDoc } from '../config/types.js';
 // `RefKind` is re-exported by `types.ts` as a type only, so it comes from the leaf that DECLARES it —
 // the same import every other `brain/` module that needs it uses.
 import type { RefKind } from '../config/types-knowledge.js';
@@ -181,15 +184,16 @@ export async function reconcileLinks(
    * repair it. Measured: a space with one such link converted to zero and reported `-1 link(s) created`.
    */
   opts: { additive?: boolean } = {},
-): Promise<{ added: number; removed: number; takenBack: string[] }> {
+): Promise<{ added: number; removed: number; takenBack: string[]; written: LinkDoc[] }> {
   const classes = Object.keys(desired) as RefKind[];
-  if (classes.length === 0) return { added: 0, removed: 0, takenBack: [] };
+  if (classes.length === 0) return { added: 0, removed: 0, takenBack: [], written: [] };
 
   /*
    * Skipped for the CONVERSION, and both halves of that are deliberate. It is additive and reads its
    * desired set off records that already exist, so re-validating a space's whole link graph on every boot
    * would be a query per class per record — and the classes it names come from the collection it is
-   * walking rather than from a caller, so there is no seventh class for it to invent.
+   * walking rather than from a caller, so there is no seventh class for it to invent. `addLink`, the other
+   * additive caller, asks the assertion itself.
    */
   if (!opts.additive) await assertDesiredLinks(spaceId, fromKind, desired);
 
@@ -213,7 +217,7 @@ export async function removeLinksFrom(spaceId: string, from: string, fromKind: R
 
 /**
  * {@link removeLinksFrom} for many records of one kind: the batched form, and the only one — the single call is this with one id, so
- * a file's links retired by a move (`files/move-links.ts`) and a deleted fact's cannot be removed by two implementations. Chunked
+ * one deleted fact's links and a batch's cannot be removed by two implementations. Chunked
  * (`READ_CHUNK`): each chunk is one reconcile of the link rows. Returns how many rows were removed.
  */
 export async function removeLinksFromMany(spaceId: string, froms: readonly string[], fromKind: RefKind): Promise<number> {
@@ -352,21 +356,28 @@ export const LINK_PAIRS: readonly (readonly [RefKind, RefKind])[] = Object.entri
   .flatMap(([from, tos]) => (tos ?? []).map(to => [from as RefKind, to] as const));
 
 /**
- * Add ONE link — by writing the array entry, and letting the ordinary reconcile derive the row.
+ * Remove one link row, only while it is still at the version that was read, together with its deletion mark. Throws `RecordMoved` when it is not.
+ * It does not ask `removeWithTombstones` with a filter for the version: that one writes the mark also when no row matched.
+ */
+async function removeLinkRowAsRead(spaceId: string, row: Pick<LinkDoc, '_id' | 'seq'>): Promise<void> {
+  const tombs = [{ _id: row._id, type: 'link' as const, originalSeq: row.seq }];
+  const versions = await stampTombstones(spaceId, tombs);
+  // The mark at the version this removal gives it says that the commit landed.
+  const landed = async () => (await col<TombstoneDoc>(spaceCollection(spaceId, 'tombstones'))
+    .findOne(asFilter<TombstoneDoc>({ _id: row._id, seq: versions[0]!.version }), { projection: { _id: 1 } })) !== null;
+  await inHeldTransaction(spaceId, 'link.remove', atMarks(spaceId, [markOf('links', row)], landed,
+    session => removeWithTombstones(spaceId, 'links', tombs, { session, versions })), { landed });
+}
+
+/**
+ * Add ONE link: its own row, and no other row of the record (Q-1208).
  *
- * ## Why it does not just insert the row
+ * It read the record's links, added its own and handed the whole set to `reconcileLinks`, which removes what is not in the set: a link another
+ * call added in between was removed, with a deletion mark that peers take over. So it uses the ADDITIVE form, which removes nothing, and asks
+ * `assertDesiredLinks` itself, which that form leaves out: for this one target, so another link that points at something gone refuses nothing.
  *
- * Because the row would not survive. `reconcileLinks` makes the stored rows equal what the arrays say, so a
- * row the array never claimed is deleted by the next ordinary write to that record — an unrelated PATCH of a
- * fact's `fact`, hours later, by somebody who has never heard of this link. The insert succeeds, the edit
- * succeeds, and the link is gone with nothing in between reporting anything.
- *
- * So the array is written first and the row is derived from it, which also means this door cannot disagree
- * with the six writers about what a link record looks like. It is the caller most tempted to bypass
- * `reconcileLinks` — it knows exactly which row it wants — and therefore the one that must not.
- *
- * The arrays stay for the whole transition: a peer on an older build understands nothing else, which is why
- * the conversion script may not delete them either.
+ * The record is read again after the write. When it is gone (deleted, or a file that was moved), a row that still stands is taken back and the call
+ * is refused as it is for a record that was never there; a row that is gone too was carried or removed with the record, after the link was added.
  */
 export async function addLink(
   spaceId: string,
@@ -387,59 +398,58 @@ export async function addLink(
    * link. With the arrays gone, `reconcileLinks` is driven by the set its caller names and a write that
    * names no link class leaves the links entirely alone, so a directly-created row survives.
    */
-  const doc = await sourceDoc(spaceId, suffix as string, from);
-  if (!doc) throw new Error(`${fromKind} '${from}' not found`);
+  const id = linkIdFor(from, fromKind, to, toKind);
+  const link = await againWhenMoved('links', async () => {
+    const doc = await sourceDoc(spaceId, suffix as string, from);
+    if (!doc) throw new Error(`${fromKind} '${from}' not found`);
+    const desired: DesiredLinks = { [toKind]: [to] };
+    await assertDesiredLinks(spaceId, fromKind, desired);
 
-  // Existing ∪ {to}, because `reconcileLinks` REPLACES the class it is given. Adding one link by handing
-  // it a one-element set would remove every other link of that class — the same trap the file move and
-  // the face recogniser hit, and the reason this reads the rows first.
-  const existing = (await linksStartingFrom(spaceId, [from]))
-    .filter(r => r.fromKind === fromKind && r.toKind === toKind).map(r => r.to);
+    // The link's author is the SOURCE RECORD's, not the caller's — the same value the six writers pass. A
+    // link belongs to the record that claims it, and a door that stamped itself instead would give one
+    // connection two different authors depending on which way it happened to be created. A record without
+    // one was written here before authorship was stamped.
+    const { takenBack, written: [mine] } = await reconcileLinks(spaceId, from, fromKind, desired, (doc['author'] as AuthorRef) ?? authorRef(), { additive: true });
+    // The entity was deleted while the row was written and the reconcile took the row back (Q-305): nothing is stored under the link's id, and the one
+    // write whose whole job is this link is refused (`409 link_target_removed`), and no `updated` goes out for a record that did not change.
+    if (takenBack.length > 0) throw new LinkTargetRemoved(takenBack[0]!);
 
-  // The link's author is the SOURCE RECORD's, not the caller's — the same value the six writers pass. A
-  // link belongs to the record that claims it, and a door that stamped itself instead would give one
-  // connection two different authors depending on which way it happened to be created.
-  const { takenBack } = await reconcileLinks(spaceId, from, fromKind, { [toKind]: [...new Set([...existing, to])] },
-    (doc['author'] as AuthorRef) ?? NO_AUTHOR);
-  // The entity was deleted while the row was written and the reconcile took the row back (Q-305): nothing is stored under the link's id, and the one write
-  // whose whole job is this link is refused (`409 link_target_removed`) rather than answered with a record that is not there, and no `updated` goes out for a
-  // record that did not change. A row that is absent without being taken back was moved by a merge's settle: the link is on the survivor, not under this id.
-  const link = await col<LinkDoc>(spaceCollection(spaceId, 'links'))
-    .findOne(asFilter<LinkDoc>({ _id: linkIdFor(from, fromKind, to, toKind), spaceId }));
-  if (takenBack.length > 0 || !link) throw new LinkTargetRemoved(takenBack[0] ?? to);
+    const stored = await col<LinkDoc>(spaceCollection(spaceId, 'links')).findOne(asFilter<LinkDoc>({ _id: id, spaceId })) as LinkDoc | null;
+    if (!await sourceDoc(spaceId, suffix as string, from)) {
+      // `RecordMoved`: the row is not there any more, so whoever took the record took the link with it.
+      const stood = mine === undefined || await removeLinkRowAsRead(spaceId, mine).then(() => true, (err: unknown) => {
+        if (err instanceof RecordMoved) return false;
+        throw err;
+      });
+      if (stood) throw new Error(`${fromKind} '${from}' not found`);
+    }
+    if (stored) return stored;
+    // Written and gone again. With its target gone, a merge moved it to the survivor, so it is not under this id; otherwise somebody removed it.
+    if ((await missingRefs(spaceId, toKind, [to])).length > 0) throw new LinkTargetRemoved(to);
+    // It was there when the rows were read, and was removed before this call wrote anything: add it again.
+    if (!mine) throw new RecordMoved(id);
+    return mine;
+  });
   emitRecordUpdated(spaceId, fromKind, from, actor);
-  return link as LinkDoc;
+  return link;
 }
 
 /**
- * Remove ONE link by its id — the same way round, through the array.
+ * Remove ONE link by its id: that row, at the version that was read, and no other row of the record (Q-1208).
  *
- * The id is enough on its own: it is derived from the connection, so the stored row is where the four parts
- * of it are read back from. `false` means no such link, which is the honest answer to a delete of something
- * that is not there and is what lets a caller answer 404 without a second read.
+ * The id is enough on its own: it is derived from the connection. `false` means no such link, also when another call removed it first, so a
+ * second deletion mark is never written. A row that was written anew since it was read is read again; after the last try the call is refused with
+ * `RecordWriteRaceLost`.
  */
 export async function removeLink(spaceId: string, id: string, actor?: WebhookActor): Promise<boolean> {
-  /*
-   * NO SEQ IS CLAIMED HERE ANY MORE, and the reason it used to be is worth keeping.
-   *
-   * This wrote the source record's array, so the seq was claimed BEFORE the row was read — nothing awaited
-   * between learning which array the link named and writing to it, because the `nextSeq` round trip was a
-   * window a concurrent writer's change landed in. `no-read-modify-write.test.js` asks for that, and it was
-   * right to. 5.0 removed the arrays, so this door does not write the source record at all: the link rows
-   * carry their own seqs and `reconcileLinks` claims them.
-   */
-  const link = await col<LinkDoc>(spaceCollection(spaceId, 'links')).findOne(asFilter<LinkDoc>({ _id: id, spaceId }));
-  if (!link) return false;
-
-  const suffix = COLLECTION_OF[link.fromKind];
-  if (!suffix) return false;
-
-  // Existing MINUS this one, for the same reason the add reads them: the class is replaced wholesale.
-  const remaining = (await linksStartingFrom(spaceId, [link.from]))
-    .filter(r => r.fromKind === link.fromKind && r.toKind === link.toKind && r.to !== link.to)
-    .map(r => r.to);
-  await reconcileLinks(spaceId, link.from, link.fromKind, { [link.toKind]: remaining }, link.author);
-  emitRecordUpdated(spaceId, link.fromKind, link.from, actor);
+  const removed = await againWhenMoved('links', async () => {
+    const link = await col<LinkDoc>(spaceCollection(spaceId, 'links')).findOne(asFilter<LinkDoc>({ _id: id, spaceId })) as LinkDoc | null;
+    if (!link || !COLLECTION_OF[link.fromKind]) return null;
+    await removeLinkRowAsRead(spaceId, link);
+    return link;
+  });
+  if (!removed) return false;
+  emitRecordUpdated(spaceId, removed.fromKind, removed.from, actor);
   return true;
 }
 

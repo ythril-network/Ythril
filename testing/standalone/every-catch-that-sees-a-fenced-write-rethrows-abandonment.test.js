@@ -96,7 +96,7 @@ describe('the catches around a fenced write are found', () => {
   it('the subjects are in more than one file, so a single file\'s shape is not what is being read', () => {
     const files = new Set(SUBJECTS.map(s => s.file));
     assert.ok(files.size >= 4, `the subjects are all in ${[...files]}: the derivation reads one corner of the media path`);
-    for (const f of ['video-embedder.ts', 'audio-embedder.ts', 'face-embedder.ts']) {
+    for (const f of ['video-embedder.ts', 'audio-embedder.ts']) {
       assert.ok([...files].some(x => x.endsWith(f)), `no catch around a write was found in ${f}: the derivation lost a file it must read`);
     }
   });
@@ -115,5 +115,12 @@ describe('every catch around a write lets an abandonment through', () => {
     const silent = SUBJECTS.filter(s => !/\bisAbandonment\s*\(/.test(s.handler)).map(s => `${s.key} (${s.form}, around ${[...new Set(s.writers.map(w => w.name))].join(', ')})`);
     assert.deepEqual(silent, [],
       'these catches can see a write that throws the loss of the run\'s claim and do not ask isAbandonment: a run that lost its claim absorbs the loss and goes on for a file that is not its');
+  });
+
+  // The face label writes a link and no file row (Q-1208), so its catch is found by the claim it asks for, not by what it writes.
+  it('asks isAbandonment also where the guarded code asks for the claim itself, the face label among them', () => {
+    const asking = CATCHES.filter(c => /\bassertHoldsClaim\s*\(/.test(c.guarded));
+    assert.ok(asking.some(c => c.file.endsWith('face-embedder.ts')), 'the catch around the face label was not found: the scan is broken, not the code');
+    assert.deepEqual(asking.filter(c => !/\bisAbandonment\s*\(/.test(c.handler)).map(c => `${c.key} (${c.form})`), []);
   });
 });
