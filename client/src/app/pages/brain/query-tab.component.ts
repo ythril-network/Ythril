@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, QueryList, ViewChildren, computed, inject, input, output, signal } from '@angular/core';
 import { SupersededBadgeComponent } from '../../shared/superseded-badge.component';
-import { groupRecallResults, chunkLabel, passageText, relatedOf } from './recall-grouping';
+import { groupRecallResults, fileHitView, relatedOf, type FileHitView } from './recall-grouping';
+import { FileHitTextComponent } from './file-hit-text.component';
 import { ResultOrderingComponent } from './result-ordering.component';
 import { recordOf } from './recall-hits';
 import { CommonModule } from '@angular/common';
@@ -38,7 +39,7 @@ import { PluralPipe } from '../../core/plural.pipe';
   selector: 'app-query-tab',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [PluralPipe, CommonModule, FormsModule, TranslocoPipe, PhIconComponent, RecallFormComponent, JsonTreeComponent, SupersededBadgeComponent, SpillEndingComponent, ResultOrderingComponent],
+  imports: [PluralPipe, CommonModule, FormsModule, TranslocoPipe, PhIconComponent, RecallFormComponent, JsonTreeComponent, SupersededBadgeComponent, SpillEndingComponent, ResultOrderingComponent, FileHitTextComponent],
   styles: [`
     .query-panel {
       display: flex;
@@ -304,8 +305,8 @@ import { PluralPipe } from '../../core/plural.pipe';
                     <span><strong>{{ recallGroups().length | plural:'brain.query.resultsCount' }}</strong></span>
                     <!-- Grouping makes a topK of 10 look like 6, so the passage count is stated rather than
                          left for the reader to wonder about. Only shown when grouping actually happened. -->
-                    @if (recallResults().length !== recallGroups().length) {
-                      <span>{{ groupedPassagesText(recallResults().length) }}</span>
+                    @if (matchedPassages() !== recallGroups().length) {
+                      <span>{{ groupedPassagesText(matchedPassages()) }}</span>
                     }
                     @if (answerSize(); as size) {
                       <span>{{ size }}</span>
@@ -357,16 +358,14 @@ import { PluralPipe } from '../../core/plural.pipe';
                       <ul style="margin:0; padding-left:16px;">
                         @for (h of g.hits; track $index) {
                           <li style="margin:2px 0;">
-                            @if (chunkHeading(h); as heading) {
-                              <span style="font-size:11px; color:var(--text-secondary); font-weight:550;">{{ heading }}</span>
-                            }
                             <!-- The passage's own text, not the raw record: a JSON dump per passage is
-                                 unreadable stacked six deep, and the text is what actually matched.
-                                 Falls back to the record only when a hit carries no text at all. -->
-                            @if (passageOf(h); as text) {
-                              <div style="white-space:pre-wrap; word-break:break-word; font-size:12px;">{{ text }}</div>
-                            } @else {
-                              <app-json-tree [value]="h" [openTo]="1" />
+                                 unreadable stacked six deep, and the text is what actually matched. A hit without
+                                 text says what it is instead (Q-1213). -->
+                            @if (fileHit(h); as v) {
+                              <app-file-hit-text [hit]="h" [view]="v" />
+                              @if (v.record) {
+                                <app-json-tree [value]="h" [openTo]="1" />
+                              }
                             }
                           </li>
                         }
@@ -705,6 +704,12 @@ export class QueryTabComponent {
    */
   recallGroups = computed(() => groupRecallResults(this.recallResults()));
 
+  /** How many matches the groups stand for, a file's own record beside its passages not counted. */
+  matchedPassages = computed(() => this.recallGroups().reduce((n, g) => n + g.hitCount, 0));
+
+  /** Whether the answer on screen was asked for with a projection. The form may have changed since. */
+  private recallFieldsChosen = signal(false);
+
   /** A match's neighbourhood, grouped by kind — rendered under the match, never beside it in the ranking. */
   relatedOf(hit: RecallResult) { return relatedOf(hit); }
 
@@ -722,14 +727,9 @@ export class QueryTabComponent {
     return recordOf(hit)['superseded'] === true ? true : undefined;
   }
 
-  /** The heading a passage sits under, when the chunker recorded one. */
-  chunkHeading(r: RecallResult): string | undefined {
-    return chunkLabel(r);
-  }
-
-  /** The passage's own text for display, or undefined when the hit carries none. */
-  passageOf(r: RecallResult): string | undefined {
-    return passageText(r);
+  /** What stands under the document's name for this hit. */
+  fileHit(r: RecallResult): FileHitView {
+    return fileHitView(r, this.recallFieldsChosen());
   }
 
   runQuery(): void {
@@ -799,6 +799,7 @@ export class QueryTabComponent {
         this.recallRunning.set(false);
         this.recallRan.set(true);
         this.recallTookMs.set(Math.round(performance.now() - startedAt));
+        this.recallFieldsChosen.set(body.projection !== undefined);
         this.recallResults.set(res.results);
         if (res.results.length) this.recallFormOpen.set(false);
         // THE WHOLE RESPONSE, kept for the JSON view. The rendered view reads the result list; the JSON view

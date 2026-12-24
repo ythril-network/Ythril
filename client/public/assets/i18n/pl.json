@@ -2077,6 +2077,8 @@
   "brain.query.resultsFrom.other": "{{count}} wyników z {{collection}}",
   "brain.superseded.badge": "nieaktualne",
   "brain.superseded.hint": "Ten rekord nie jest już aktualny. Pozostaje zapisany i nadal jest wyszukiwalny — coś późniejszego go zastąpiło lub wycofało.",
+  "brain.query.fileItself": "Pasuje sam plik, a nie jego fragment.",
+  "brain.query.passageNumber": "Fragment {{number}}",
   "brain.query.passages.one": "{{count}} fragment",
   "brain.query.passages.few": "{{count}} fragmenty",
   "brain.query.passages.many": "{{count}} fragmentów",

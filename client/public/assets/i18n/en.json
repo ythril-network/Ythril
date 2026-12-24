@@ -2077,6 +2077,8 @@
   "brain.query.resultsFrom.other": "{{count}} results from {{collection}}",
   "brain.superseded.badge": "superseded",
   "brain.superseded.hint": "This record is no longer true. It is kept and still searchable — something later replaced or retired it.",
+  "brain.query.fileItself": "The file itself matches, not a passage of it.",
+  "brain.query.passageNumber": "Passage {{number}}",
   "brain.query.passages.one": "{{count}} passage",
   "brain.query.passages.few": "{{count}} passages",
   "brain.query.passages.many": "{{count}} passages",
