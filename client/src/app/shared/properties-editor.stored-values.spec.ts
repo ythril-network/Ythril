@@ -38,13 +38,16 @@ async function openOn(value: Props, schema?: Schema) {
   fixture.componentRef.setInput('schema', schema);
   fixture.componentRef.setInput('value', value);
   await settle();
-  const row = (key: string): HTMLElement => {
-    const found = [...el.querySelectorAll<HTMLElement>('.prop-row')].find(r => r.querySelector<HTMLInputElement>('.prop-key')!.value === key);
+  let stored: Props = value;
+  const row = (key: string, nth = 0): HTMLElement => {
+    const found = [...el.querySelectorAll<HTMLElement>('.prop-row')].filter(r => r.querySelector<HTMLInputElement>('.prop-key')!.value === key)[nth];
     if (!found) throw new Error(`no row of ${key}`);
     return found;
   };
   return {
     sent: () => sent,
+    /** A save stored what the form holds now. */
+    saved: () => { stored = sent; },
     /** Another record is opened in the same form: its values, with the schema of its type. */
     open: async (next: Props, nextSchema: Schema) => {
       fixture.componentRef.setInput('schema', nextSchema);
@@ -56,7 +59,7 @@ async function openOn(value: Props, schema?: Schema) {
       const store = TestBed.inject(BrainStore);
       const types = { was: { propertySchemas: fixture.componentInstance.schema ?? {} }, next: { propertySchemas: nextSchema } };
       store.spaceMeta.set({ typeSchemas: { entity: types } } as unknown as SpaceMetaResponse);
-      sent = store.retypeProperties('entity', sent, 'was', 'next', new KnownProperties(value));
+      sent = store.retypeProperties('entity', sent, 'was', 'next', new KnownProperties(stored));
       fixture.componentRef.setInput('schema', nextSchema);
       fixture.componentRef.setInput('value', sent);
       await settle();
@@ -68,8 +71,8 @@ async function openOn(value: Props, schema?: Schema) {
       await settle();
     },
     setSchema: async (next: Schema) => { fixture.componentRef.setInput('schema', next); await settle(); },
-    edit: async (key: string, text: string) => {
-      const control = row(key).querySelector<HTMLInputElement | HTMLSelectElement>('.prop-val')!;
+    edit: async (key: string, text: string, nth = 0) => {
+      const control = row(key, nth).querySelector<HTMLInputElement | HTMLSelectElement>('.prop-val')!;
       Object.defineProperty(control, 'validity', { configurable: true, value: { badInput: false } });
       control.value = text;
       control.dispatchEvent(new Event(control.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
@@ -381,6 +384,26 @@ describe('a property the person gives the name of a declared one that has only i
     await e.rename('old', 'value');
     await e.retype({ note: {} });
     expect(e.sent()).toStrictEqual({ value: 0, note: 'n' });
+  });
+
+  it('keeps its value when it gets back the name it is stored under, which a new type declares meanwhile', async () => {
+    const e = await openOn({ limit: 5, note: 'n' }, { note: {} });
+    await e.rename('limit', 'old');
+    await e.retype({ limit: { type: 'number' }, note: {} });
+    await e.rename('old', 'limit');
+    expect(e.sent()).toStrictEqual({ limit: 5, note: 'n' });
+  });
+
+  it('does not come back after a change of type over the value a save stored under that name', async () => {
+    const e = await openOn({ old: 7, limit: 5, note: 'n' }, { limit: { type: 'number' }, note: {} });
+    await e.rename('old', 'limit');
+    await e.edit('limit', '6', 1);
+    expect(e.sent()).toStrictEqual({ limit: 6, note: 'n' });
+    e.saved();
+    await e.retype({ limit: { type: 'number' }, note: {}, room: {} });
+    expect(e.sent()).toStrictEqual({ limit: 6, note: 'n', room: '' });
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ limit: 6, note: 'changed', room: '' });
   });
 });
 
