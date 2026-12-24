@@ -178,7 +178,7 @@ describe('a key', () => {
 });
 
 describe('a declared number that the person clears', () => {
-  it('is sent as an empty text, which a save takes for "no value", and never as null', async () => {
+  it('is sent as an empty text, which a save reads as "emptied", and never as null', async () => {
     const e = await openOn({ weight: 5, note: 'n' }, { weight: { type: 'number' }, note: {} });
     await e.edit('weight', '');
     expect(e.sent()).toStrictEqual({ weight: '', note: 'n' });
@@ -202,6 +202,26 @@ describe('after the record is given another type', () => {
     await e.give({ ...e.sent() }, { note: {} });
     await e.edit('seats', '6');
     expect(e.sent()).toStrictEqual({ seats: 6, note: 'n' });
+  });
+
+  it('a text the person typed that the declared type cannot hold stays that text until they edit it', async () => {
+    const e = await openOn({ note: 'n' });
+    await e.add('seats', '5 kg');
+    await e.add('open', 'yes');
+    await e.give({ ...e.sent() }, { ...SEATS, open: { type: 'boolean' } });
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ note: 'changed', seats: '5 kg', open: 'yes' });
+    await e.edit('seats', '6');
+    await e.edit('open', 'false');
+    expect(e.sent()).toStrictEqual({ note: 'changed', seats: 6, open: false });
+  });
+
+  it('a text of the next record that equals the one typed in the last is not rewritten by the type of the next', async () => {
+    const e = await openOn({ open: 'no', note: 'n' });
+    await e.edit('open', 'yes');
+    await e.give({ open: 'yes', note: 'n' }, { open: { type: 'boolean' }, note: {} });
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ open: 'yes', note: 'changed' });
   });
 
   it('nothing typed in one record is taken over into another that is opened after it', async () => {
