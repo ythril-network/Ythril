@@ -70,6 +70,16 @@ export function ownSpaceOp(cfg: Pick<Config, 'pendingSpaceOp'>, op: SpaceOpIdent
 export const spaceOpUnderWay = (cfg: Pick<Config, 'pendingSpaceOp'>): boolean => standingSpaceOps(cfg).some(op => !op.newIdTaken);
 
 /**
+ * The operation the resume takes next: the first that can go on, wherever a hand put it, else the first held rename. A rename goes before the deletion of its
+ * own space: that deletion waits for the resume, which would stand aside for it, and neither would ever end.
+ */
+export function nextSpaceOp(cfg: Pick<Config, 'pendingSpaceOp'>): PendingSpaceOp | undefined {
+  const ready = standingSpaceOps(cfg).filter(op => !op.newIdTaken);
+  const first = ready[0] ?? cfg.pendingSpaceOp;
+  return first?.type === 'delete' ? ready.find(op => op.type === 'rename' && op.spaceId === first.spaceId) ?? first : first;
+}
+
+/**
  * Say on the act of the rename `op`, if one is registered, that its marker was written ({@link SpaceActEntry.marked}). Every writer of a rename's marker
  * does, so an act that an older version left owed carries it too once a resume has taken the rename up. Answers whether it changed one.
  */
@@ -222,8 +232,8 @@ export function markerStanding(op: PendingSpaceOp): SpaceActStanding {
   return { entryId: '', kind: op.type, types: 'all', state: 'running', ...(op.newId ? { newId: op.newId } : {}) };
 }
 
-/** How an admin ends one held rename: its own entry only, since another held rename can stand behind it. */
-export const END_A_HELD_RENAME = 'removed the entry of this rename from "pendingSpaceOp" in config.json (an entry under its "behind" is another held rename and takes its place)';
+/** How an admin ends one held rename: its own entry only, since another operation can stand behind it. */
+export const END_A_HELD_RENAME = 'removed the entry of this rename from "pendingSpaceOp" in config.json (an entry under its "behind" is another operation and takes its place)';
 
 /** What made an interrupted rename impossible to finish, as a clause of a sentence. */
 export const whyARenameIsHeld = (op: PendingSpaceOp): string =>

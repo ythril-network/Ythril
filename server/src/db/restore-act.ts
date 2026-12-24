@@ -335,7 +335,7 @@ async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutco
   refuseRestoreWhileRenameStands(getConfig());
   // Such a rename has given this act the space's new id when it ended. The backup knows the space by the old one: a restore now would empty it and load nothing.
   const set = spaceActSetOf(KIND);
-  if (set && set.id === ctx.entry.setId && !(spaceId in set.members)) {
+  if (set && set.id === ctx.entry.setId && !Object.hasOwn(set.members, spaceId)) {
     throw new SpaceActInputFailure(`the space got the id '${spaceId}' after the restore was asked for, and the backup is read by the ids of then.`);
   }
   for (const name of new Set([...present, ...fromBackup.map(c => c.name)])) await db.collection(name).drop();
