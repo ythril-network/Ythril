@@ -313,7 +313,7 @@ The create dialog has no **confidence** field: the number from 0 to 1 that says 
 > you do not touch are kept — and removing a property in the editor removes it from the entry. The entry's **title**, **type** and
 > **starts at** cannot be cleared, because an entry without them could not be shown; change them instead, or
 > delete the entry.
-
+>
 > **Emptying a field in the detail drawer removes its value**, on every kind of record: a relation's **type** and **weight**, for example, or
 > an entry's **ends at** and **confidence**. A number or date that is only half typed holds the save back, and so does an empty **starts at**:
 > the drawer names the field and goes to it. A property that something else added while you had the record open stays, unless the drawer
