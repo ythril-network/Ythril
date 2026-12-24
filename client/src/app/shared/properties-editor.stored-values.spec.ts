@@ -57,9 +57,37 @@ async function openOn(value: Props, schema?: Schema) {
     setSchema: async (next: Schema) => { fixture.componentRef.setInput('schema', next); await settle(); },
     edit: async (key: string, text: string) => {
       const control = row(key).querySelector<HTMLInputElement | HTMLSelectElement>('.prop-val')!;
+      Object.defineProperty(control, 'validity', { configurable: true, value: { badInput: false } });
       control.value = text;
       control.dispatchEvent(new Event(control.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
       await settle();
+    },
+    /**
+     * The person goes into the value and types what the browser cannot read, after `on the way` of it was still readable. A browser then says
+     * that the control holds nothing (`value` is '') and that its input is bad; jsdom has no such input, so the case sets what a browser says.
+     */
+    typeUnreadable: async (key: string, onTheWay: string[] = []) => {
+      const control = row(key).querySelector<HTMLInputElement>('.prop-val')!;
+      control.dispatchEvent(new Event('focus'));
+      for (const [text, badInput] of [...onTheWay.map(t => [t, false] as const), ['', true] as const]) {
+        Object.defineProperty(control, 'validity', { configurable: true, value: { badInput } });
+        control.value = text;
+        control.dispatchEvent(new Event('input', { bubbles: true }));
+        await settle();
+      }
+    },
+    /** The person clears the rest of it and leaves: the control said '' before and says it now, so there is no `input` event. */
+    clearTheRest: async (key: string) => {
+      const control = row(key).querySelector<HTMLInputElement>('.prop-val')!;
+      Object.defineProperty(control, 'validity', { configurable: true, value: { badInput: false } });
+      control.dispatchEvent(new Event('blur'));
+      await settle();
+    },
+    /** What the row says about its value, by the sentence its control points at; '' when it says nothing. */
+    fault: (key: string): string => {
+      const control = row(key).querySelector<HTMLInputElement>('.prop-val')!;
+      const id = control.getAttribute('aria-invalid') === 'true' ? control.getAttribute('aria-describedby') : null;
+      return (id && el.querySelector(`#${id}`)?.textContent?.trim()) || '';
     },
     remove: async (key: string) => { row(key).querySelector<HTMLButtonElement>('.prop-remove')!.click(); await settle(); },
     add: async (key: string, text: string) => {
@@ -182,6 +210,67 @@ describe('a declared number that the person clears', () => {
     const e = await openOn({ weight: 5, note: 'n' }, { weight: { type: 'number' }, note: {} });
     await e.edit('weight', '');
     expect(e.sent()).toStrictEqual({ weight: '', note: 'n' });
+  });
+});
+
+/**
+ * A number or date field that holds something the browser cannot read ("5-10", a date without its day) says the same '' as an emptied one.
+ * Taken for emptied, the next save removed the stored value while the field still showed what the person had typed.
+ */
+describe.each<{ type: 'number' | 'date'; stored: string | number; next: string; saved: string | number; way: string }>([
+  { type: 'number', stored: 5, next: '7', saved: 7, way: '12' },
+  { type: 'date', stored: '2026-03-01', next: '2026-04-02', saved: '2026-04-02', way: '2026-05-03' },
+])('an entry the browser cannot read, in a declared $type', ({ type, stored, next, saved, way }) => {
+  const SCHEMA: Schema = { value: { type }, note: {} };
+
+  it('leaves the value as it was before that entry, and the row says so', async () => {
+    const e = await openOn({ value: stored, note: 'n' }, SCHEMA);
+    expect(e.fault('value')).toBe('');
+    await e.typeUnreadable('value', [way]);
+    expect(e.sent()).toStrictEqual({ value: stored, note: 'n' });
+    expect(e.fault('value')).toBe(locale('en')['propertiesEditor.unreadable']);
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ value: stored, note: 'changed' });
+  });
+
+  it('leaves an earlier edit of the person as it was', async () => {
+    const e = await openOn({ value: stored, note: 'n' }, SCHEMA);
+    await e.edit('value', next);
+    await e.typeUnreadable('value', [way]);
+    expect(e.sent()).toStrictEqual({ value: saved, note: 'n' });
+  });
+
+  it('counts no longer once the person types a readable one', async () => {
+    const e = await openOn({ value: stored, note: 'n' }, SCHEMA);
+    await e.typeUnreadable('value', [way]);
+    await e.edit('value', next);
+    expect(e.sent()).toStrictEqual({ value: saved, note: 'n' });
+    expect(e.fault('value')).toBe('');
+  });
+
+  it('is an emptied value once the person clears the rest of it, also when the browser reports no further input', async () => {
+    const e = await openOn({ value: stored, note: 'n' }, SCHEMA);
+    await e.typeUnreadable('value');
+    await e.clearTheRest('value');
+    expect(e.sent()).toStrictEqual({ value: '', note: 'n' });
+    expect(e.fault('value')).toBe('');
+  });
+
+  it('is nothing in a row the person added', async () => {
+    const e = await openOn({ note: 'n' }, { note: {}, value: { type } });
+    await e.add('value', '');
+    await e.typeUnreadable('value');
+    expect(e.sent()).toStrictEqual({ note: 'n', value: '' });
+    expect(e.fault('value')).toBe(locale('en')['propertiesEditor.unreadable']);
+  });
+
+  it('is not carried into another record', async () => {
+    const e = await openOn({ value: stored, note: 'n' }, SCHEMA);
+    await e.typeUnreadable('value');
+    await e.give({ value: saved, note: 'm' }, SCHEMA);
+    expect(e.fault('value')).toBe('');
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ value: saved, note: 'changed' });
   });
 });
 
