@@ -90,7 +90,7 @@ export function describeStrayLines(stray) {
     + `kind, below "## [Unreleased]": ${places}`;
 }
 
-/** The content lines under `## [Unreleased]`:`{ n, text }` with `n` the 1-based line in the file. None without the heading. */
+/** The content lines under `## [Unreleased]`: `{ n, text }` with `n` the 1-based line in the file. None without the heading. */
 export function unreleasedLines(text) {
   const lines = text.split(/\r?\n/);
   const at = unreleasedBounds(lines);
