@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.5.9] — 2026-12-24
+
 **A security patch: when a model server refuses a call and repeats the key it was sent, people who may only read a space no longer see that key, neither in the answer to a search nor in a stored error message.**
 
 | Changes on upgrade | Action |
@@ -15,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | The first start repeats the failed embedding jobs of records, which replaces their messages (since 2.8.0); a restart drops those of ingest runs (since 5.2.0) | Look before you upgrade: the `lastError` of each job in `list_embed_jobs`, waiting ones included, and `ingest_status` |
 | A failed file keeps its message (since 1.3.0) until it is repeated | Find it with `filter` on `files`, field `mediaJobError`; after the upgrade `retry_embed_media` repeats a space's failed files |
 | Network members that fetched a file's details were sent its message too. From 5.5.0 on they do not store it; one that ran 4.0.0 to 5.4.3 may still hold it | Look through the files of such a member the same way. Repeating may not remove it there: the failed job was the other instance's |
+
+### Changed
+
+- **Docs:** changed: the brain operations and media embedding pages. The first said that a retry's audit entry holds the failure's message; it does not.
 
 ### Security
 
