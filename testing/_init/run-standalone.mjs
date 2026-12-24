@@ -55,6 +55,7 @@ import { timingReporterFlags, clearTimingResults } from '../_shared/timing-repor
 import { testChildEnv } from '../_shared/test-child-env.mjs';
 import { boundedTestArgs, batchTimeoutMs } from '../_shared/test-file-bound.mjs';
 import { runTestUnits } from '../_shared/run-test-units.mjs';
+import { leaveOutHere, leftOutNote } from '../_shared/server-side-js.mjs';
 import { planDbShards, unitsOf, dbShardPort, dbFilesThisProcessRuns, dbBatchLabel } from '../_shared/db-shard-plan.mjs';
 import { resolveDbShardConfig, startDbShards, stopDbShards, attachDbShards, dbShardProject } from './db-shard-stack.mjs';
 import { reportContainerState, reportThenStop, TEST_STACK_PROJECT } from './container-state.mjs';
@@ -118,7 +119,15 @@ if (shardArgs.length > 0) {
 if (only !== 'text') refuseStaleDist();
 const wants = (third) => only === null || only === third;
 
-const split = splitStandalone();
+const path = (f) => `testing/standalone/${f}`;
+
+/**
+ * The split, without the database files whose JavaScript this processor's database cannot run (`_shared/server-side-js.mjs`): one of them ends the
+ * database for every file after it. They leave before anything is planned, so no shard is weighed with a file it does not run.
+ */
+const whole = splitStandalone();
+const { run: dbFiles, leftOut } = wants('db') ? leaveOutHere(whole.offlineDb.map(path)) : { run: whole.offlineDb.map(path), leftOut: [] };
+const split = { ...whole, offlineDb: whole.offlineDb.filter(f => dbFiles.includes(path(f))) };
 const { all, offline, offlineDb, needsInstance } = split;
 
 /**
@@ -135,8 +144,6 @@ if (oneShardFiles !== null && only !== 'db') {
   console.error('standalone: YTHRIL_TEST_DB_SHARD_INDEX selects one shard of the -db third, which only --only=db runs');
   process.exit(1);
 }
-
-const path = (f) => `testing/standalone/${f}`;
 
 console.log(`standalone: ${all.length} files — ${offline.length} offline (parallel; the ${offlineDb.length} `
   + `database-backed ones ${DB_TEST_CONCURRENCY} at a time), ${needsInstance.length} need a running instance (serial)`);
@@ -260,6 +267,7 @@ if (ran === 0) {
 }
 
 console.log(`standalone finished in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+if (leftOut.length > 0) console.log(leftOutNote(leftOut));
 if (failed > 0) {
   console.error(`standalone: ${failed} batch(es) failed`);
   // Q-792: the stack the single-Mongo -db path, a CI shard job and the instance third ran against. Shards were reported before their removal.

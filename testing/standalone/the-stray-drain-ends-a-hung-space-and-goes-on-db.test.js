@@ -29,7 +29,8 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { auditRowsOf } from './_audit-rows.mjs';
 import { openPushDoor, build } from './_push-door.mjs';
-import { failWrites, setWriteBoundForTest, settleWithin, withCollectionAsView, withStalledReads } from './_write-faults.mjs';
+import { failWrites, setWriteBoundForTest, settleWithin, withCollectionAsView } from './_write-faults.mjs';
+import { withStalledReads } from './_stalled-reads.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
 
 const skip = await mongoSkipReason();

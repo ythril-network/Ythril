@@ -49,14 +49,15 @@
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openPushDoor } from './_push-door.mjs';
-import { withWriteBound, settleWithin, withCollectionAsView, withStalledReads, HUNG_READ_STALL_MS, hungReadLookMs } from './_write-faults.mjs';
+import { withWriteBound, settleWithin, withCollectionAsView } from './_write-faults.mjs';
+import { withStalledReads, HUNG_READ_STALL_MS, hungReadLookMs } from './_stalled-reads.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
 
 const skip = await mongoSkipReason();
 const BOUND_MS = 1000;
-/** How long the hung read stalls: the shared figure and the rule for its length are `HUNG_READ_STALL_MS` and `hungReadLookMs` in `_write-faults.mjs`. */
+/** How long the hung read stalls: the shared figure and the rule for its length are `HUNG_READ_STALL_MS` and `hungReadLookMs` in `_stalled-reads.mjs`. */
 const STALL_MS = HUNG_READ_STALL_MS;
-/** What `withStalledReads` costs one source document, ms (`_write-faults.mjs`). */
+/** What `withStalledReads` costs one source document, ms (`_stalled-reads.mjs`). */
 const STALL_STEP_MS = 200;
 const SEEDS = 4;
 
