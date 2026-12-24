@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**A patch against data loss: saving a fact, a chrono entry or a file's details in the web client no longer detaches the links it had when it was opened. Every release from 5.0.0 to 6.5.7 is affected.**
+## [6.5.8] — 2026-12-24
+
+**A patch against data loss in every release from 5.0.0 to 6.5.7: saving a fact, a chrono entry or a file's details in the web client no longer detaches the links it had when it was opened.**
 
 | Changes on upgrade | Action |
 |---|---|
