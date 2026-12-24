@@ -51,7 +51,7 @@ class LinkServer {
     for (let round = 0; round < 20; round += 1) {
       const asked = this.http.match(r => !this.hold || !`${r.urlWithParams}${JSON.stringify(r.body)}`.includes(this.hold));
       if (asked.length === 0) return;
-      for (const request of asked) this.answer(request);
+      for (const request of asked) if (!request.cancelled) this.answer(request);
     }
     throw new Error('requests never end');
   }
@@ -81,7 +81,7 @@ class LinkServer {
       return ids.flatMap(from => FIELDS.flatMap(field => (this.links.get(from)?.[field] ?? []).map(to => ({ from, to, toKind: KIND_OF[field] }))));
     }
     const wanted = path ?? filter?.['_id'], ids = typeof wanted === 'string' ? [wanted] : (wanted as { $in: string[] }).$in;
-    return ids.flatMap(id => this.records.get(id) ?? []);
+    return ids.flatMap((id): object[] => { const record = this.records.get(id); return record ? [record] : []; });
   }
 }
 

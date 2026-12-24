@@ -179,10 +179,14 @@ describe('BrainApi — list sort, filters and freetext reach `filter` (2b)', () 
     expect('deriveStatus' in e.body).toBe(false);
     e.r.flush({ ok: true, data: { results: [{ _id: 'e-1' }], total: 1, limit: 1, skip: 0, truncated: false } });
 
-    api.getChrono('work', 'c-1').subscribe();
+    let chrono: unknown = null;
+    api.getChrono('work', 'c-1').subscribe(r => { chrono = r; });
     const c = expectFilter('chrono');
     expect(c.body['deriveStatus']).toBe(true);
     c.r.flush({ ok: true, data: { results: [{ _id: 'c-1' }], total: 1, limit: 1, skip: 0, truncated: false } });
+    // Its links are records of their own, read after it: a form that saved without them would detach them (Q-1140).
+    expectFilter('links').r.flush({ ok: true, data: { results: [{ from: 'c-1', to: 'e-1', toKind: 'entity' }], total: 1, limit: 1, skip: 0, truncated: false } });
+    expect(chrono).toMatchObject({ _id: 'c-1', linkEntities: ['e-1'] });
   });
 
   it('and a record that is not there reaches the ERROR path, not the success path', () => {
