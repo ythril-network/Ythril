@@ -334,6 +334,7 @@ export async function updateEdgeById(
       { landed: async (r) => r === null || (await collection.countDocuments(
         asFilter<EdgeDoc>(atReadSeq(r.edge._id, r.edge.seq)), { limit: 1 })) === 1 }), classify);
     if (moved) {
+      await settleRemintedForks(spaceId, 'edge', forks);   // first, and it never throws: the relabel is stored, whatever the steps below answer
       if (kindChanged) await refuseEdgeToGoneEntity(spaceId, moved.edge);   // Q-305: an end changed to an entity that is gone
       // The queue AFTER the write, and here rather than inside `rekeyEdge` — see `embedQueueWorkFor`. There
       // is no transaction on this path, so the write is already durable. The embed text is built from the
@@ -341,7 +342,6 @@ export async function updateEdgeById(
       const work = embedQueueWorkFor(moved);
       await retireEmbedJob(spaceId, 'edge', work.retire);
       await enqueueEmbedJob(spaceId, 'edge', work.enqueue, { priority: EMBED_PRIORITY.write });
-      await settleRemintedForks(spaceId, 'edge', forks);
       brainWriteSeqTotal.labels({
         collection: 'edges', outcome: writeOutcome(true, ifMatchSeq !== undefined, false),
       }).inc();
