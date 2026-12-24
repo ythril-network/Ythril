@@ -107,8 +107,8 @@ const EXEMPT = {
   ...reasoned('whole-collection removal, or an offline tool that unsets 6.0 fields on every row', [
     'spaces/lifecycle.ts:wipeSpaceUnqueued', 'sync/positions-rollback.ts:rollBackPositions', 'sync/positions-rollback.ts:rollBackForks',
   ]),
-  ...reasoned('its collection name is computed and is never one of the four (candidate rows, a file move)', [
-    'brain/candidate-prune.ts:pruneCandidateCollection', 'files/rekey-rows.ts:rekeyRows',
+  ...reasoned('its collection name is computed and is never one of the four (candidate rows, a file move, a working list)', [
+    'brain/candidate-prune.ts:pruneCandidateCollection', 'files/rekey-rows.ts:rekeyRows', 'spaces/lay-working-lists.ts:layWorkingList',
   ]),
   ...reasoned('the triple index (Q-764): its collections are named by the caller (the live ones, or a rebuild\'s own before its swap) and are never one of the four', [
     'rdf/triple-index/store.ts:applyRecordChanges', 'rdf/triple-index/terms.ts:termIds',

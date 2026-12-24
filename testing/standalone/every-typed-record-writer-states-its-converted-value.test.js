@@ -85,6 +85,7 @@ const EXEMPT = {
   // Writers whose collection is computed and is never a typed record collection.
   'server/src/spaces/_shared.ts:repairStaleSpaceIdsReporting': 'rewrites a stale spaceId field; properties and type stay',
   'server/src/db/keyed-move-undo.ts:snapshotKeyedMove': 'the undo of a refused rename puts back documents it read (counters, floors, cursors), never a record',
+  'server/src/spaces/lay-working-lists.ts:layWorkingList': 'lays a working list together; it throws for any name outside WORKING_COLLECTIONS, which holds no record collection',
   'server/src/rdf/triple-index/store.ts:applyRecordChanges': 'the triple index\'s own collections',
   'server/src/rdf/triple-index/terms.ts:termIds': 'the triple index\'s dictionary',
   'server/src/files/rekey-rows.ts:rekeyRows': 'file rows of a file move; no typed record',

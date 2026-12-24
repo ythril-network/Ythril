@@ -438,6 +438,7 @@ const SITES = [
   { file: 'server/src/sync/linkage-check.ts', sites: 1, kind: 'request-capped', reason: 'one row of about 300 bytes per dangling end of ONE accepted page, a page being counted' },
   { file: 'server/src/brain/converted-sweep.ts', sites: 1, kind: 'sliced', reason: 'the restamp of one page of a space\'s rows (Q-992): one seq-filtered `$set` or `$unset` of `_converted` per row, a page being PAGE rows and a count the store\'s, cut by the one-command limits' },
   { file: 'server/src/sync/positions-owed.ts', sites: 1, kind: 'sliced', reason: 'the repair\'s positions of one chunk of rows: a space\'s count is the store\'s, so the write is sliced to one command each (`writeInOneCommands`)' },
+  { file: 'server/src/spaces/lay-working-lists.ts', sites: 1, kind: 'sliced', reason: 'one page of a working list both names of a rename hold: a finding or an embedding job is of any size, so the page is cut by the one-command limits (`writeInOneCommands`)' },
   // The edges and links of the absorbed record moved out of the merge into the relink the fork resolve shares (`brain/relink-references.ts`): one site each, the
   // merge keeps the file rows of the absorbed entity's faces.
   { file: 'server/src/brain/merge.ts', sites: 1, kind: 'sliced', reason: 'every face label of the absorbed entity: a hub\'s count is the store\'s, not a request\'s' },

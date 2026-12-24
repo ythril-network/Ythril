@@ -44,7 +44,7 @@ const COMMIT = 'server/src/brain/write-plan/commit.ts';
 const SWEEP_ENQUEUE = 'server/src/brain/embed-queue.ts:enqueueEmbedJobs';
 const JOBS = SPACE_COLLECTIONS.embedJobs;
 
-/** A batched write whose collection name is computed, and why it is not the jobs collection. */
+/** A batched write whose collection name is computed, and why it is not a second runner that queues jobs. */
 const COMPUTED_BULK_WRITES = {
   // Was `sync/engine.ts:batchUpsertBySeq`, the pull's page write, until the arrival writer took every door's
   // record write (`Q-107` part 1). It queues its landed records through `enqueueIngestedRecords`, not a bulkWrite.
@@ -58,6 +58,8 @@ const COMPUTED_BULK_WRITES = {
     + 'one $set or $unset of `_converted`, a local-only field, on rows held; queues no job',
   'server/src/rdf/triple-index/store.ts:applyRecordChanges': 'the triple index (Q-764): statements and record rows into the collections the caller names '
     + '(the live ones, or a rebuild\'s own before its swap), never the jobs collection; queues no job',
+  'server/src/spaces/lay-working-lists.ts:layWorkingList': 'the repeat of a rename puts the rows of a working list beside the ones that had moved: the jobs collection '
+    + 'can be the one, and then each job goes in as it was queued, under its own id and only where none stands; queues no job of its own',
   'server/src/brain/write-plan/commit.ts:writeStage':'the write commit\'s record stage: the collection is a record kind\'s '
     + '(`PLAN_KINDS`), never the jobs collection — the commit queues its jobs through the runner, which the last case holds',
 };

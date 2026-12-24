@@ -97,6 +97,7 @@ const { SPACE_COLLECTIONS, WORKING_COLLECTIONS } = await import('../../server/di
 /** Files whose writers need no ask, and why. Each must still hold a writer (else the table is stale). */
 const EXEMPT = new Map([
   ['server/src/spaces/lifecycle.ts', 'the act bodies: the removal and the wipe ARE the act'],
+  ['server/src/spaces/lay-working-lists.ts', 'a step of the rename\'s act body, on the working lists alone: it throws for any name outside WORKING_COLLECTIONS, which holds no covered collection'],
   ['server/src/files/stored-bytes.ts', 'a primitive beneath the file door, which asks before it reaches it'],
   ['server/src/files/remove-tree.ts', 'a primitive beneath the file door and the act bodies'],
   ['server/src/files/plaintext-file.ts', 'a primitive beneath the file door'],
@@ -252,7 +253,8 @@ describe('every function that writes a space asks the write gate before its firs
 
   it('every exempted collection but the triple index is one the repeat of a failed rename lays together, since its writers can make it again meanwhile', () => {
     // A writer that asks nothing also writes while a failed rename closes the space: its collection comes into being again under the old id, and the store
-    // moves nothing onto one that stands (Q-1152). Nothing builds or follows the triple index of a closed space.
+    // moves nothing onto one that stands (Q-1152). The triple index comes back the same way and is
+    // dropped and rebuilt instead: case 22 of `an-interrupted-rename-always-ends-db`.
     const written = [...EXEMPT_COLLECTIONS.keys()].filter(s => !s.startsWith('rdf_')).sort();
     assert.deepEqual([...(WORKING_COLLECTIONS ?? [])].sort(), written, 'WORKING_COLLECTIONS (`db/space-collection.ts`) and the exemptions differ: a rename that failed could never end');
   });
