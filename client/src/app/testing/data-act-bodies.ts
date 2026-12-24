@@ -41,6 +41,9 @@ export const DATA_SERVER_SENTENCES = [
 
 export const BACKUP_ID = '2026-10-18T10-00-00-000Z';
 
+/** The status of a door that is closed while another act of the instance, or a rename, is not over. */
+const CONFLICT = 409;
+
 export const RESTORE_ANSWERS = {
   accepted: { status: 202, body: { restoreId: 'set-1', backupId: BACKUP_ID, spaces: ['general', 'notes', 'proj'], emptied: ['proj'], leftOut: [] } },
   acceptedOne: { status: 202, body: { restoreId: 'set-1', backupId: BACKUP_ID, spaces: ['general'], emptied: [], leftOut: [] } },
@@ -51,7 +54,7 @@ export const RESTORE_ANSWERS = {
   unserved: { status: 400, body: { error: UNSERVED_SENTENCE, code: 'backup_names_unserved_spaces', spaces: ['old-notes', 'retired'] } },
   notWhole: { status: 400, body: { error: NOT_WHOLE_SENTENCE, code: 'backup_not_whole' } },
   restoring: { status: 409, body: { error: RESTORING_SENTENCE, code: 'space_being_restored' } },
-  renaming: { status: 409, body: { error: RESTORE_RENAME_SENTENCE, code: 'restore_rename_stands' } },
+  renaming: { status: CONFLICT, body: { error: RESTORE_RENAME_SENTENCE, code: 'restore_rename_stands' } },
 } satisfies Record<string, WireAnswer>;
 
 /**
