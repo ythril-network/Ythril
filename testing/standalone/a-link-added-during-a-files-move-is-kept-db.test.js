@@ -17,7 +17,8 @@
  * ## Seen red
  *
  * On v6.5.10 (2b2362b1d): 4 of the first 6 cases. Green there: the control and the link whose entity is gone. The two cases with an upload over
- * the new path of a stopped move were red on f45ab3fcd: giving the move up took every link off the file.
+ * the new path of a stopped move were red on f45ab3fcd: giving the move up took every link off the file. The three about another file at the new
+ * path and about a removed link were red on 58d9eb438, which carried the old path's links there again.
  *
  * Run: node --test testing/standalone/a-link-added-during-a-files-move-is-kept-db.test.js
  * (a server build, the test MongoDB, and a private IPv4 on the host)
@@ -126,6 +127,11 @@ describe('a link added during a file\'s move is kept', { skip }, () => {
     assert.equal(a.code, 503, `the stopped move was not answered 503: ${JSON.stringify(a.body)}`);
   }
 
+  async function upload(path, content) {
+    const up = await acts.post('upload', { query: { path }, body: { content }, headers: { 'content-type': 'application/json' } });
+    assert.ok(up.code < 300, `fixture: the upload was refused: ${JSON.stringify(up.body)}`);
+  }
+
   for (const [who, endIt] of [
     ['the move is asked for again', () => acts.move('REST', 'a.txt', 'b.txt')],
     ['the housekeeping clears its marker', () => markers.abandonMove(S, 'a.txt', 'b.txt')],
@@ -134,8 +140,7 @@ describe('a link added during a file\'s move is kept', { skip }, () => {
       await seedLinked('a.txt', [HELD, OTHER]);
       await stopWhileOldLinksGo([]);
       assert.deepEqual({ old: await targets('a.txt'), new: await targets('b.txt') }, { old: [HELD, OTHER], new: [HELD, OTHER] }, 'fixture: the links are not at both paths');
-      const up = await acts.post('upload', { query: { path: 'b.txt' }, body: { content: 'a new and longer version of the moved file' }, headers: { 'content-type': 'application/json' } });
-      assert.ok(up.code < 300, `fixture: the upload was refused: ${JSON.stringify(up.body)}`);
+      await upload('b.txt', 'a new and longer version of the moved file');
       assert.equal(await markers.moveIsOwed(S, 'a.txt', 'b.txt'), false, 'fixture: the move is still owed, so nothing gives it up');
       await endIt();
       assert.equal(await markers.moveMarkerOf(S, 'a.txt', 'b.txt'), undefined, 'fixture: the stopped move was not given up');
@@ -144,6 +149,35 @@ describe('a link added during a file\'s move is kept', { skip }, () => {
       for (const to of [HELD, OTHER]) assert.equal(await mark('b.txt', to), null, 'a link that nobody removed has a deletion mark at the new path');
     });
   }
+
+  for (const [what, takeAway] of [
+    ['deleted', () => acts.del('REST', 'b.txt')],
+    ['moved away', () => acts.move('REST', 'b.txt', 'c.txt')],
+  ]) {
+    it(`the file of a stopped move is ${what} and another file is uploaded there: that file gets none of its links`, async () => {
+      await seedLinked('a.txt', [HELD, OTHER]);
+      await stopWhileOldLinksGo([]);
+      await upload('b.txt', 'a new and longer version of the moved file');
+      const away = await takeAway();
+      assert.ok(!acts.failed(away), `fixture: the file was not ${what}: ${JSON.stringify(away.body)}`);
+      await upload('b.txt', 'another file');
+      assert.deepEqual(await targets('b.txt'), [], 'fixture: the other file has links before the move is given up');
+      await markers.abandonMove(S, 'a.txt', 'b.txt');
+      assert.equal(await markers.moveMarkerOf(S, 'a.txt', 'b.txt'), undefined, 'fixture: the stopped move was not given up');
+      assert.deepEqual(await targets('b.txt'), []);
+    });
+  }
+
+  it('a link is removed from the file of a stopped move before the move is given up: it stays removed', async () => {
+    await seedLinked('a.txt', [HELD, OTHER]);
+    await stopWhileOldLinksGo([]);
+    await upload('b.txt', 'a new and longer version of the moved file');
+    assert.equal(await links.removeLink(S, links.linkIdFor('b.txt', 'file', HELD, 'entity')), true, 'fixture: the link was not there to be removed');
+    await markers.abandonMove(S, 'a.txt', 'b.txt');
+    assert.equal(await markers.moveMarkerOf(S, 'a.txt', 'b.txt'), undefined, 'fixture: the stopped move was not given up');
+    assert.deepEqual(await targets('b.txt'), [OTHER]);
+    assert.ok(await mark('b.txt', HELD), 'the removal lost its deletion mark, so a peer brings the link back');
+  });
 
   it('a move that stopped while it removed the old links is finished: all links stand at the new path', async () => {
     await seedLinked('a.txt', [HELD, OTHER]);
