@@ -6,7 +6,7 @@
  * and the index never moves on. So a batch that failed is followed by one of half the records, and one that took less than a quarter of
  * the deadline by one of twice as many, which then still fits into half of it.
  */
-import { holdDeadlineMs } from '../../db/write-bound.js';
+import { boundTimeLeft, holdDeadlineMs } from '../../db/write-bound.js';
 
 /** The most records one batch takes, and what every writer starts with. */
 export const FULL_BATCH = 500;
@@ -37,8 +37,15 @@ export class BatchSize {
   /**
    * A batch of `took` records that began at `began` (ms) has landed: the next one is larger when this one was quick. One that took fewer
    * records than it could says nothing about a larger one, and an empty one before each batch that fails would undo every halving.
+   *
+   * Answers whether what is left of the caller's deadline is enough for the next batch, by how long this one took for its records. For a
+   * writer with one deadline over several batches: a batch begun without the time for it is cut off, rolled back and counted as too large.
    */
-  landed(began: number, took: number): void {
-    if (took >= this.#records && Date.now() - began < holdDeadlineMs() * QUICK_SHARE) this.grow();
+  landed(began: number, took: number): boolean {
+    const [elapsed, records] = [Date.now() - began, this.#records];
+    const full = took >= records;
+    if (full && elapsed < holdDeadlineMs() * QUICK_SHARE) this.grow();
+    const next = full ? elapsed * this.#records / records : elapsed;
+    return next < (boundTimeLeft() ?? Infinity);
   }
 }

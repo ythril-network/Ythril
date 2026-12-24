@@ -305,6 +305,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **RDF:** the RDF import lands typed entities and chrono entries without `rdfs:label`, named by their address's local name; a refused record names its cause (`missing-required-field`, `end-refused`, `stored-link-dangling`, `address-gives-no-name`).
 - **RDF:** a peer can no longer push a space's base epoch to the maximum: an epoch above half of it is refused as an offer, as a shared space's first enable (no base adopted) and as a `space_rebase` round's epoch.
 - **RDF:** an RDF import no longer logs a query index rebuild each minute; the index rebuilds once it ends.
+- **RDF:** when the database stops answering, a save, merge or file move waits only a limited time (`YTHRIL_HOLD_DEADLINE_MS`) for the space's index, and a wipe or deletion of the space goes on; queries read the records until the index has caught up. A space of very large records gets its index too.
 - **Schema library:** a group named like a built-in object member (for example `constructor` or `__proto__`) behaves as any other, and a group's namespace goes with its last entry, not staying hidden and holding its prefix.
 - **Web:** the Brain Overview's pencil on a type opens the space's settings on that type for a token with the schema right; it was never drawn, and neither was the Usage panel's "Reset usage", which shows to the same tokens now.
 - **Web:** a property is "Eigenschaft" in German and "właściwość" in Polish in the schema tab, not "Eigentum" and "nieruchomość"; Polish words written without accents are corrected.
@@ -361,7 +362,6 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Schema:** a passed round keeps a later edge-label declaration; a local RDF switch is not logged as the networks', and `rdf_switched_off` is answered only when RDF stops; a conversion write conflict is retried, not listed `functional_taken`; a resumed conversion counts every record.
 - **Install:** the stack starts on a 2-core host: `OLLAMA_CPUS`, `WHISPER_CPUS` and `UNSTRUCTURED_CPUS` default to 2.0, not 8.0 and 4.0, which Docker refused; raise one in `.env` to your core count at most.
 - **SPARQL:** a `sparql_update` (and `POST .../sparql/update`) that states a relation into a record that exists answered `500`. It is now planned and judged: one Update can swap `sameAs` and `differentFrom` between two records, and a contradiction is refused `identity_contradiction`.
-- **RDF:** when the database stops answering, a save, merge or file move waits only a limited time (`YTHRIL_HOLD_DEADLINE_MS`) for the space's index, and a wipe or deletion of the space goes on; queries read the records until the index has caught up. A space of very large records gets its index too.
 - **Testing:** a re-run of failed CI jobs downloads the test image `prepare` built first, not failing with `Artifact not found`; standalone test units whose only failures are time-outs run once more, alone, all such reruns of a stage within 15 minutes.
 
 ### Security

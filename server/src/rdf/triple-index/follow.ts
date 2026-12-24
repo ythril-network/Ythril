@@ -5,8 +5,9 @@
  * ## The question it answers
  *
  * "Bring this space's index up to the records as they are now." The records stream (`sync/record-position-stream.ts`) calls it after every
- * write it held has settled (`afterSettle`, `util/position-clock.ts`), so a door answers after its statements are indexed. A failure here
- * never fails the write: the clock logs it, and the next run applies what this one did not.
+ * write it held has settled (`afterSettle`, `util/position-clock.ts`), so a door answers after its statements are indexed, unless the run
+ * fails or takes too long ("How long a run may take"). A failure here never fails the write: the clock logs it, and the next run applies
+ * what this one did not.
  *
  * ## How
  *
@@ -38,8 +39,11 @@
  * A run that is cut off rejects, which frees its place in the queue. What it committed stays, since each batch moves `appliedPos` in its
  * own transaction, and the next run goes on from there; until then the queries read the records.
  *
+ * A write that stands in a scope (a peer's page has one for all its records) waits for its run at most half of the time that scope has
+ * left, so what comes after the write still has time; the run then goes on as the space's background work.
+ *
  * A batch that does not fit the deadline would be cut off by every run, so the run after a failed one takes half as many records, and batches
- * that land quickly grow back (`batch-size.ts`).
+ * that land quickly grow back (`batch-size.ts`). A run ends before a batch it has no time left for; the next run goes on from there.
  *
  * A space with RDF off has no index and the follower does nothing for it; a space whose RDF is on but unsettled (a contested base, a term
  * clash) is not followed until it is settled. Nor does it start an index: a space whose index has no state row, or one no rebuild wrote, is
@@ -51,9 +55,12 @@ import { getConfig } from '../../config/loader.js';
 import { col, asFilter } from '../../db/mongo.js';
 import { spaceCollection } from '../../db/space-collection.js';
 import { readStoredById } from '../../db/read-by-id.js';
-import { CLAIM_OP_MS, outsideWriteBound, withinHousekeepingBound, withinWriteBound, writeTimeoutMs } from '../../db/write-bound.js';
+import {
+  boundTimeLeft, CLAIM_OP_MS, outsideWriteBound, withinHousekeepingBound, withinWriteBound, writeTimeoutMs,
+} from '../../db/write-bound.js';
 import { log, peerText } from '../../util/log.js';
 import { holdInBackground } from '../../util/background-work.js';
+import { settledWithin } from '../../util/time-bound.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
 import { RDF_READ_FIELDS, recordTriples, type RdfRecordKind } from '../record-triples.js';
 import { rdfEraReader, type RecordEra } from '../record-era.js';
@@ -110,8 +117,19 @@ export function followTripleIndex(spaceId: string, settledCap: () => Promise<num
   return run;
 }
 
+/** The share of its scope's remaining time a write may wait for the follower. */
+const WAIT_SHARE = 0.5;
+
+/** A settled write's wait for the follower: for its run, or for its share of what the write's scope has left. The run goes on without it. */
+async function followAfterSettle(spaceId: string, settledCap: () => Promise<number>): Promise<void> {
+  const run = followTripleIndex(spaceId, settledCap);
+  const left = boundTimeLeft();
+  if (left === undefined) return run;
+  if (!(await settledWithin(run, left * WAIT_SHARE)).finished) goOnInBackground(spaceId, run);
+}
+
 /** The hook the records stream runs after each settled write: one object, so registering it twice is a no-op. */
-const FOLLOW_AFTER_SETTLE: SettledHook<number> = { after: (spaceId, settledCap) => followTripleIndex(spaceId, settledCap) };
+const FOLLOW_AFTER_SETTLE: SettledHook<number> = { after: followAfterSettle };
 
 /**
  * Make every settled write of the records stream bring its space's index up before it returns. Called once by the application at its start
@@ -124,8 +142,8 @@ export function followRecordWrites(): void {
   catchUpTripleIndexWith(followTripleIndexNow);
 }
 
-/** A journal failure to wake the follower is said once per window and space: the next write, or the barrier's catch-up, runs it again. */
-const wakeFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
+/** A failed run no write waits for is said once per window and space: the next write, or the barrier's catch-up, runs it again. */
+const unawaitedFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
 
 /**
  * Run `spaceId`'s follower up to the records stream's settled cap now: the read side's catch-up (`read.ts`, the query barrier), which
@@ -135,11 +153,15 @@ export function followTripleIndexNow(spaceId: string): Promise<void> {
   return followTripleIndex(spaceId, () => settledPositionCap(recordPositions, spaceId));
 }
 
+/** Hold a run no write waits for as the space's background work: a wait for the space and the shutdown's drain see the index rows it writes. */
+function goOnInBackground(spaceId: string, run: Promise<void>): void {
+  holdInBackground('triple-index-follow', spaceId, run.catch((err: unknown) => unawaitedFailed(spaceId,
+    () => log.warn(`Triple index of space '${peerText(spaceId)}': an update no write waited for failed; the next one runs it again: ${peerText(String(err))}`))));
+}
+
 /** Run `spaceId`'s follower after a journaled write, not awaited: the write has answered, and its rows keep the space outstanding meanwhile. */
 function wakeFollower(spaceId: string): void {
-  // Held as the space's background work, so a wait for the space and the shutdown's drain see the index rows this run writes.
-  holdInBackground('triple-index-follow', spaceId, followTripleIndexNow(spaceId).catch((err: unknown) => wakeFailed(spaceId,
-    () => log.warn(`Triple index of space '${peerText(spaceId)}': the follower after a journaled write failed; the next one runs it again: ${peerText(String(err))}`))));
+  goOnInBackground(spaceId, followTripleIndexNow(spaceId));
 }
 
 /** Per space: how many records its next batch takes, kept from run to run (`batch-size.ts`). A space whose batches are full has no entry. */
@@ -150,13 +172,16 @@ async function followOnce(spaceId: string, settledCap: () => Promise<number>): P
   if (formMetaOf(spaceId) === null) return;
   await outsideWriteBound(async () => {
     let leased = false;
+    // A take the store carried out and never answered holds the lease too, so the release asks whether one was sent.
+    let mayHold = false;
     const size = batchSizes.get(spaceId) ?? new BatchSize();
     try {
       await withinWriteBound(async () => {
         // An index no rebuild built is never read and the upkeep's rebuild replaces it: applying records to one (P2) was work thrown away inside
         // every write of the space until the rebuild landed. The rebuild's swap writes the state; the follower takes over from its `appliedPos`.
         if (typeof (await readTripleIndexState(spaceId))?.buildId !== 'string') return;
-        leased = await takeTripleIndexLease(spaceId, OWNER, LEASE_MS);
+        mayHold = true;
+        leased = mayHold = await takeTripleIndexLease(spaceId, OWNER, LEASE_MS);
         if (!leased) return;
         // The state is read again under the lease: a swap or a restore may have come between.
         const state = await readTripleIndexState(spaceId);
@@ -170,7 +195,7 @@ async function followOnce(spaceId: string, settledCap: () => Promise<number>): P
       throw err;
     } finally {
       if (size.reduced) batchSizes.set(spaceId, size); else batchSizes.delete(spaceId);
-      if (leased) await giveLeaseBack(spaceId);
+      if (mayHold) await giveLeaseBack(spaceId);
     }
   });
 }
@@ -215,13 +240,13 @@ async function followJournal(spaceId: string, size: BatchSize): Promise<void> {
       formKey: formKeyOf(meta), owner: OWNER, changes: await currentForms(spaceId, meta, named), appliedPos: 0, clearJournal: rows.map(r => r._id),
     });
     if (outcome !== 'applied') return;
-    size.landed(began, rows.length);
-    if (rows.length < limit) return;
+    const roomForNext = size.landed(began, rows.length);
+    if (rows.length < limit || !roomForNext) return;
     if (!(await takeTripleIndexLease(spaceId, OWNER, LEASE_MS))) return;
   }
 }
 
-/** The positioned part of a run: false when the run must stop (the index went stale, the lease was lost, the space lost its form). */
+/** The positioned part of a run: false when the run must stop (the index went stale, the lease or the space's form was lost, the time is short). */
 async function followPositions(spaceId: string, appliedPos: number, settledCap: () => Promise<number>, size: BatchSize): Promise<boolean> {
   // The cap is read before any row: every record below it was visible when the rows were read.
   const cap = await settledCap();
@@ -250,8 +275,8 @@ async function followPositions(spaceId: string, appliedPos: number, settledCap: 
       status: full ? 'catching-up' : 'ready',
     });
     if (outcome !== 'applied') return false;
-    size.landed(began, read.length);
-    if (!more) return true;
+    const roomForNext = size.landed(began, read.length);
+    if (!more || !roomForNext) return roomForNext;
     after = lastPos;
     if (!(await takeTripleIndexLease(spaceId, OWNER, LEASE_MS))) return false;
   }

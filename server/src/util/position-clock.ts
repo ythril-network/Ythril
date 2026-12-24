@@ -52,6 +52,9 @@ import { warnOnce, SAY_ONCE_WINDOW_MS } from './warn-once.js';
 import { MAX_SYNC_SEQ } from './seq.js';
 import { PositionClockUnusable, PositionsSeedUnavailable } from './errors.js';
 import { timePhase } from '../http/phase-timer.js';
+import { boundTimeLeft, outsideWriteBound, withinHousekeepingBound } from '../db/write-bound.js';
+import { StoreTimeout } from '../db/write-timeout.js';
+import { settledWithin } from './time-bound.js';
 
 /** The unit a stream counts in: microseconds are a number (the records), milliseconds an ISO instant (the file tombstones). */
 export type PositionUnit = 'microseconds' | 'milliseconds';
@@ -164,7 +167,8 @@ export function createPositionStream(cfg: PositionStreamConfig<PositionUnit>): P
 
 /**
  * Run `hook` after every write `stream` holds has settled, before the write returns: the records stream's triple index follower registers
- * here at the application's start (`rdf/triple-index/follow.ts`), so a door answers after its statements are indexed. Not run for a stamp
+ * here at the application's start (`rdf/triple-index/follow.ts`), so a door answers after its statements are indexed or that hook's wait
+ * for them is over. Not run for a stamp
  * inside a floor of the same space ({@link withPositionFloorHeld}: the transaction has not committed; the floor's own settle runs after
  * it). Its failure is logged and never fails the write. One hook per stream: registering the same one again is a no-op, another throws.
  */
@@ -214,15 +218,24 @@ export function setPositionClockSourceForTest(stream: PositionStream, fn: (() =>
 /**
  * The space's clock, seeded ONCE from `stream.seed` — so a restart with the wall clock behind what an earlier run handed out cannot
  * stamp below a position a peer holds a mark for. A seed that fails is not remembered: the next caller reads again.
+ *
+ * Every caller that comes meanwhile waits for the one read, so the read and the wait are bounded apart (Q-1192). The read leaves the scope
+ * of whoever came first, which would cut it off for the others, and each of its operations ends at the housekeeping figure: a space whose
+ * position indexes are still being built scans, and a shorter figure would end that scan at every try. A caller waits for it no longer than
+ * its own scope lasts; the read goes on, and the next caller finds what it read.
  */
-function clockOf(stream: PositionStream, spaceId: string): Promise<Clock> {
+async function clockOf(stream: PositionStream, spaceId: string): Promise<Clock> {
   let clock = stream.clocks.get(spaceId);
   if (!clock) {
-    clock = stream.seed(spaceId).then((top) => ({ last: Math.max(0, top) }));
+    clock = outsideWriteBound(() => withinHousekeepingBound(() => stream.seed(spaceId))).then((top) => ({ last: Math.max(0, top) }));
     stream.clocks.set(spaceId, clock);
     clock.catch(() => { if (stream.clocks.get(spaceId) === clock) stream.clocks.delete(spaceId); });
   }
-  return clock;
+  const left = boundTimeLeft();
+  if (left === undefined) return clock;
+  const waited = await settledWithin(clock, left);
+  if (!waited.finished) throw new StoreTimeout(`the first read of the ${stream.name}s of space '${peerText(spaceId)}'`);
+  return waited.value;
 }
 
 /**
