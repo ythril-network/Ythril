@@ -150,8 +150,8 @@ describe('a removed record takes the edges written here that name it (real Mongo
       assert.equal(fault.fired(), 1, 'fixture: no edge was being removed');
       return lines.join('\n');
     };
-    // More than one line of the log can hold.
-    const names = Array.from({ length: 150 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+    // More than one line of the log can hold, and one id longer than a list shows of a name: a peer chooses its ids.
+    const names = [...Array.from({ length: 150 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`), `${'a-long-name-'.repeat(30)}end`];
     for (const id of names) await acts.door.coll(S, 'facts').insertOne(build.fact(S, id, 5, { pos: 5, posAtSeq: 5 }));
     await edges.put({ from: 'e1', to: names[0], toKind: 'fact' });
     const said = await saidWhileRefused(() => assert.rejects(() => removeRecords(S, 'fact', names)));

@@ -23,14 +23,14 @@ export async function edgesOf(door, S) {
   const api = {
     PEER,
     /** The id the edge `from -> to` has by its identity. */
-    idOf: ({ from, to, fromKind = 'entity', toKind = 'entity', label = 'cites' }) => {
+    idOf: ({ from, to, fromKind = 'entity', toKind = 'entity', label = 'cites', validFrom }) => {
       const k = kinds(fromKind, toKind);
-      return edgeIdFor(from, to, label, k.fromKind, k.toKind);
+      return edgeIdFor(from, to, label, k.fromKind, k.toKind, validFrom);
     },
     /** One edge, `who` wrote it (`self` or `peer`). Returns the stored row. */
     async put({ from, to, fromKind = 'entity', toKind = 'entity', label = 'cites', who = 'self', at = T0, updatedAt = at, ...rest }) {
       const seq = 100 + (++n);
-      const row = { _id: api.idOf({ from, to, fromKind, toKind, label }), spaceId: S, from, to, label, ...kinds(fromKind, toKind),
+      const row = { _id: api.idOf({ from, to, fromKind, toKind, label, validFrom: rest.validFrom }), spaceId: S, from, to, label, ...kinds(fromKind, toKind),
         tags: [], author: who === 'self' ? authorRef() : PEER, createdAt: at, updatedAt, seq, pos: seq, posAtSeq: seq, ...rest };
       await coll().insertOne(row);
       return row;

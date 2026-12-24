@@ -289,6 +289,59 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
     assert.deepEqual(versions.map(e => e.forkOf).sort(), [idAt('e1'), idAt('e2')].sort());
   });
 
+  /*
+   * A move can find its relationship at the new path already, and then one edge goes and the other holds it. The holder can be stored in another
+   * form than the one that goes: the other way round (a symmetric label), under the inverse name, or beside another period of the same relationship.
+   * `gone` is at the old path and has the versions, `holder` is what must have them after the move, `beside` is an edge it must not be taken for.
+   */
+  const FILE_FIRST = { from: 'a.txt', fromKind: 'file', to: 'e1' };
+  const FILE_LAST = { from: 'e1', to: 'b.txt', toKind: 'file' };
+  const IN_2021 = { validFrom: '2021-01-01T00:00:00.000Z' };
+  for (const { form, gone, holder, beside } of [
+    { form: 'the other way round', gone: { ...FILE_FIRST, label: 'relatedTo' }, holder: { ...FILE_LAST, label: 'relatedTo' } },
+    { form: 'under the inverse name', gone: { ...FILE_FIRST, label: 'owns' }, holder: { ...FILE_LAST, label: 'ownedBy' } },
+    { form: 'under the declared name', gone: { ...FILE_FIRST, label: 'ownedBy' }, holder: { ...FILE_LAST, label: 'owns' } },
+    { form: 'beside another period of it', gone: { ...FILE_FIRST, ...IN_2021 }, holder: { from: 'b.txt', fromKind: 'file', to: 'e1', ...IN_2021 }, beside: { from: 'b.txt', fromKind: 'file', to: 'e1' } },
+    // Both name the old path: which of the two holds the relationship is decided while they are moved.
+    { form: 'the other way round, at the old path too', gone: { ...FILE_FIRST, label: 'relatedTo' }, holder: { from: 'e1', to: 'a.txt', toKind: 'file', label: 'relatedTo' } },
+  ]) {
+    it(`the unresolved versions of an edge that goes belong to the one that holds the relationship, stored ${form}, and can be kept there`, async () => {
+      const meta = space.meta;
+      space.meta = { ...meta, typeSchemas: { edge: { relatedTo: { symmetric: true }, owns: { inverseOf: 'ownedBy' } } } };
+      try {
+        await acts.seed('a.txt');
+        const other = beside && await edges.put(beside);
+        const left = await edges.put(gone);
+        const right = await edges.put(holder);
+        const version = async ({ _id, seq, from, to, label, fromKind, toKind, validFrom }, description, x = {}) => {
+          const row = await seedFork(acts.door, S, 'edge', _id, seq, { from, to, label, fromKind, toKind, ...(validFrom ? { validFrom } : {}), description, ...x });
+          // An entity end carries no kind; the driver stores a field that is undefined as null.
+          await acts.door.coll(S, 'edges').updateOne({ _id: row._id }, { $unset: { ...(fromKind ? {} : { fromKind: '' }), ...(toKind ? {} : { toKind: '' }) } });
+        };
+        await version(left, 'the other version');
+        // Whichever of the two goes, its versions follow.
+        await version(right, 'a version of the holder');
+        // One that ends elsewhere says another thing than its subject, so its own ends stay; it must still name an edge that is stored.
+        await version(left, 'elsewhere', { from: 'else.txt' });
+
+        moved(await acts.move('REST', 'a.txt', 'b.txt'));
+
+        const rows = await acts.door.coll(S, 'edges').find({}).toArray();
+        const subjects = rows.filter(e => !e.forkOf && e._id !== other?._id);
+        assert.equal(subjects.length, 1, `the relationship is stored ${subjects.length} times`);
+        const versions = rows.filter(e => e.forkOf);
+        assert.deepEqual(versions.map(e => e.forkOf), Array(3).fill(subjects[0]._id), 'a version is lost, or does not name the edge that holds its relationship');
+        assert.equal(versions.filter(e => e.from === 'else.txt' || e.to === 'else.txt').length, 1, 'the version that ends elsewhere lost its own end');
+
+        const kept = versions.find(e => e.description === 'the other version');
+        const { resolveFork } = await import('../../server/dist/brain/forks.js');
+        await resolveFork(S, { kind: 'edge', forkId: kept._id, keep: 'fork', ifMatchSeq: kept.seq, ifMatchParentSeq: subjects[0].seq });
+        const now = await acts.door.coll(S, 'edges').findOne({ _id: subjects[0]._id });
+        assert.equal(now.description, 'the other version');
+      } finally { space.meta = meta; }
+    });
+  }
+
   it('an edge that takes the id of a duplicate is embedded there, and the duplicate is the one announced', async () => {
     await acts.seed('c.txt');
     const idAt = (from) => edges.idOf({ from, to: 'a.txt', toKind: 'file' });
