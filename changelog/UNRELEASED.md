@@ -43,6 +43,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | Compose: whisper uses the `ythril-whisper-models` volume; its first start copies the models of `ythril-whisper-cache` | None; remove `ythril-whisper-cache` after the upgrade if you like |
 | Compose: the database asks for 64000 open files; a rootless Docker whose user limit is lower refuses to start it | Raise the user's limit on the host, or set `YTHRIL_MONGO_NOFILE_LIMIT` to what it allows |
 | Webhooks with empty `events` get sync, member and vote events: `network`, no `spaceId`; a create or update naming an unknown space or network id, or one twice, is refused `400` (spaces were stored) | Read `group` first; send known ids |
+| Beside an unfinished rename of a space, 6.5.11 restored the other spaces; this version restores nothing and answers `409` `restore_rename_stands` | Finish the rename first: restart, or repeat it. If that cannot finish it, an admin removes its entry from `pendingSpaceOp` in `config.json` |
 
 ### Added
 

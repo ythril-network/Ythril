@@ -206,6 +206,14 @@ export async function moveSpaceData(
         log.debug(`Dropped collection ${peerText(coll.name)}: ${peerText(newName)} stands, and its index is rebuilt`);
         continue;
       }
+      // Any other collection made again after it had moved, and empty: up to 6.5 a start and the index jobs made them, and such a rename comes here with the
+      // upgrade. No record is written to one while the marker stands (the write gate). One that holds a row is no leftover: the store refuses the move below,
+      // and the answer names it.
+      if (earlierAttempt && standingNames.has(newName) && await db.collection(coll.name).findOne({}, { projection: { _id: 1 } }) === null) {
+        await db.collection(coll.name).drop();
+        log.debug(`Dropped the empty collection ${peerText(coll.name)}: ${peerText(newName)} stands`);
+        continue;
+      }
       await db.collection(coll.name).rename(newName);
       log.debug(`Renamed collection ${peerText(coll.name)} → ${peerText(newName)}`);
     } catch (err) {
