@@ -1,4 +1,4 @@
-import { map, of, type Observable } from 'rxjs';
+import { defer, map, of, type Observable } from 'rxjs';
 import type { WireRow } from './refusal-text';
 
 /** The ids an entity field holds as one comma-separated text. */
@@ -7,6 +7,9 @@ export const idsOf = (field: string): string[] => field.split(',').map(s => s.tr
 /**
  * The fields saves sent and no answer came for (the server may hold them or not), each with the links those saves added or took off.
  * A field that is no link list has an empty set.
+ *
+ * It belongs to ONE opening of a form, whose reader still sees what they sent. A form opened again, or put back by Cancel, shows an older
+ * record: sending a field again from there would undo what the save stored, and what others linked since.
  */
 export type Unanswered<Key> = Map<Key, Set<string>>;
 
@@ -58,18 +61,20 @@ export function mergedLinks(now: readonly string[], opened: readonly string[] | 
 type Lists<Name extends string> = { [K in Name]?: string[] };
 
 /**
- * The link lists of one save: those it sends, and what every list of the record holds once it is stored (absent where nobody read it).
+ * The link lists of one save: those it sends, and what every list of the record holds once it is stored (none when no list was edited:
+ * nothing was read then, so whoever shows the record keeps the lists it has).
  *
  * An edited list is merged into the one `read` finds at that moment, in the same request chain as the save, so what the reader wanted is
- * fixed when Save is pressed and leaving the form changes nothing about it. A read that fails is a save that failed.
+ * fixed when Save is pressed and leaving the form changes nothing about it. Each subscriber reads anew, for a save that is sent twice.
+ * A read that fails is a save that failed.
  */
 export function linksToSave<Name extends string>(
   names: readonly Name[], edited: Lists<Name>, opened: Lists<Name>, unanswered: Pick<ReadonlyMap<Name, ReadonlySet<string>>, 'get'>, read: () => Observable<Lists<Name> | null | undefined>,
 ): Observable<{ sent: Lists<Name>; held: Lists<Name> }> {
-  if (names.every(name => edited[name] === undefined)) return of({ sent: {}, held: Object.fromEntries(names.map(name => [name, opened[name]])) as Lists<Name> });
+  if (names.every(name => edited[name] === undefined)) return of({ sent: {}, held: {} });
   // Copied: another record's answer may clear it while the read is under way.
   const touched = new Map(names.map(name => [name, new Set(unanswered.get(name))]));
-  return read().pipe(map(stored => {
+  return defer(read).pipe(map(stored => {
     const sent: Lists<Name> = {}, held: Lists<Name> = {};
     for (const name of names) {
       const now = edited[name];

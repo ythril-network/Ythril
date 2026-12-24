@@ -370,6 +370,26 @@ describe('the Files page — a move the server is finishing is not a failure', (
     c.closePreview();
   });
 
+  // The server answers "no details" for the new name until it has moved the records: read then, they would leave the screen (Q-1065).
+  it('the open file\'s details stay on screen while the server is finishing its move, however often the listing is polled', () => {
+    vi.useFakeTimers();
+    let moved = false;
+    const about = { description: 'about a', tags: [], linkEntities: ['e1'], linkFacts: [], linkChronos: [] };
+    const { c } = create({
+      moveFile: owed('30'),
+      listFiles: (_s: string, path: string) => of({ entries: [{ name: 'c.pdf', isDirectory: false, size: 1, embeddingStatus: 'processing' }], path }),
+      getFileMeta: (_s: string, path: string) => of(path === 'a.txt' || moved ? { ...about, path } : null),
+    });
+    c.openPreview({ name: 'a.txt', isDirectory: false, size: 0 });
+    rename(c);
+    vi.advanceTimersByTime(20_000);
+    expect(c.metaStore.selectedMeta()?.description).toBe('about a');
+    moved = true;
+    vi.advanceTimersByTime(10_000);
+    expect(c.metaStore.selectedMeta(), 'read under the new name once the wait is over').toMatchObject({ path: 'b.txt', description: 'about a' });
+    c.closePreview();
+  });
+
   it('does not reload after the page is gone', () => {
     vi.useFakeTimers();
     const { c, listed } = create({ moveFile: owed('5') });

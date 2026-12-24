@@ -22,7 +22,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { describe, it, expect, beforeEach } from 'vitest';
-import { Subject, of } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { ToastService } from '../../core/toast.service';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { dictionary, LOCALES } from '../../testing/i18n-dictionary';
@@ -39,7 +39,7 @@ const SERVER_ENGLISH = 'was changed by other writes on each of this write\'s 3 a
 function create() {
   const api = {
     getEntitiesByIds: () => of({ entities: [] }),
-    updateFact: () => ({ subscribe: (h: any) => h.error({ status: 409, error: { error: `'m1' ${SERVER_ENGLISH}`, code: 'write_race_lost', id: 'm1' } }) }),
+    updateFact: () => throwError(() => ({ status: 409, error: { error: `'m1' ${SERVER_ENGLISH}`, code: 'write_race_lost', id: 'm1' } })),
   } as any;
   TestBed.configureTestingModule({
     imports: [RecordDrawerComponent, getTranslocoModule({ translation: { en: { networks: { refusal: { write_race_lost: SENTINEL } } } } })],

@@ -10,7 +10,8 @@
  *
  * The two real forms (`FileMetaStore`, `RecordDrawerState`) against one modelled server, through random orders drawn from a seed. A
  * request waits until the run delivers it; a save can be stored without an answer, or refused. The reader only touches the links `r*`,
- * everybody else only `x*`, so what the `x*` must be is known without asking the code under test.
+ * everybody else only `x*`, so what the `x*` must be is known without asking the code under test. A save pressed in a form whose links
+ * were not touched since it was opened or cancelled must send no list at all, whatever an earlier opening's save came to.
  *
  * One order is left out on purpose: another change between a save's own read of the links and its write. The request has no way to say
  * "add this one", so that gap of one round trip stays.
@@ -30,13 +31,13 @@ import { EntityRefPicker } from '../pages/brain/entity-ref-picker.service';
 import { RecordDrawerState } from '../pages/brain/record-drawer-state.service';
 import { aMemory } from '../testing/records';
 
-const SEEDS = 150;
-const STEPS = 40;
+const SEEDS = 300;
+const STEPS = 60;
 /** How many answered saves with an edited link each form must have been judged on, over all seeds: fewer proves nothing. */
 const JUDGED_AT_LEAST = 100;
 
 /** One press of Save: what the reader wanted of each link they changed, and whether no other save was under way beside it. */
-interface Save { wanted: Map<string, boolean>; alone: boolean; done: boolean }
+interface Save { wanted: Map<string, boolean>; alone: boolean; done: boolean; untouched?: boolean }
 type Outcome = 'answered' | 'lost' | 'refused';
 interface Request { save: Save | null; writesLinks: boolean; deliver: (outcome: Outcome) => void }
 
@@ -50,6 +51,7 @@ class Server {
   /** The save whose press or whose answered read is running right now. */
   during: Save | null = null;
   onStored: (save: Save) => void = () => undefined;
+  onSentUntouched: (links: string[]) => void = () => undefined;
 
   private request<T>(answer: (send: Subscriber<T>, outcome: Outcome) => void, writesLinks = false): Observable<T> {
     return new Observable<T>(send => {
@@ -70,6 +72,7 @@ class Server {
   }
 
   write<T>(links: string[] | undefined, answered: T): Observable<T> {
+    if (links && this.during?.untouched) this.onSentUntouched(links);
     return this.request<T>((to, outcome) => {
       if (outcome !== 'refused' && links) { this.links.clear(); for (const id of links) this.links.add(id); }
       const save = this.during;
@@ -96,6 +99,8 @@ interface Form {
   save(): void;
   /** A read of the open record while nothing is typed. */
   refresh(): void;
+  /** What was typed is thrown away. */
+  cancel(): void;
 }
 
 function fileForm(server: Server): Form {
@@ -113,6 +118,7 @@ function fileForm(server: Server): Form {
     type: ids => { store.model.linkEntities = ids.join(', '); },
     save: () => store.save('work', 'a.md'),
     refresh: () => store.refresh('work', 'a.md'),
+    cancel: () => store.reseed(),
   };
 }
 
@@ -127,19 +133,21 @@ function drawerForm(server: Server, random: () => number): Form {
   state.spaceId.set('work');
   const listAgain = (links: string[] | undefined): void => store.facts.set([aMemory({ _id: 'm1', linkEntities: links })]);
   listAgain([...server.links]);
+  const openRow = (): void => state.open('fact', store.facts()[0]!);
   return {
     // The drawer opens a row of the page's list: read just now, some time ago, or without its links.
     open: () => {
       const how = random();
       if (how < 0.4) listAgain([...server.links]);
       else if (how < 0.5) listAgain(undefined);
-      state.open('fact', store.facts()[0]!);
+      openRow();
     },
     ready: () => state.drawerRecord() !== null,
     ids: () => idsOf(state.drawerEditMemory.linkEntities),
     type: ids => { state.drawerEditMemory.linkEntities = ids.join(', '); },
     save: () => { if (!state.drawerSaving()) state.save(); },
     refresh: () => undefined,
+    cancel: () => { state.close(); openRow(); },
   };
 }
 
@@ -151,6 +159,8 @@ function run(seed: number, make: (server: Server, random: () => number) => Form)
   let judged = 0;
   /** The links as the reader found them in the form, and whether they typed since. */
   let found = new Set<string>(), typing = false;
+  /** No link was typed since the form was opened or cancelled. */
+  let untouched = true;
   const fail = (why: string): never => { throw new Error(`seed ${seed}: ${why}\n${steps.join('\n')}`); };
   const sorted = (ids: Iterable<string>): string => [...ids].sort().join(' ');
   server.onStored = save => {
@@ -158,6 +168,9 @@ function run(seed: number, make: (server: Server, random: () => number) => Form)
     judged += 1;
     for (const [id, linked] of save.wanted) if (server.links.has(id) !== linked) fail(`${id} should be ${linked ? 'linked' : 'gone'} after the save, stored: ${sorted(server.links)}`);
   };
+  // Kept and judged after the step: thrown here, inside the form's request chain, it would only become a save that failed.
+  let sentUntouched = '';
+  server.onSentUntouched = links => { sentUntouched ||= `a save sent ${sorted(links) || 'an empty list'} though no link was touched`; };
   const deliver = (outcome: Outcome): void => {
     if (server.waiting.length === 0) return;
     const [request] = server.waiting.splice(Math.floor(random() * server.waiting.length), 1);
@@ -165,20 +178,22 @@ function run(seed: number, make: (server: Server, random: () => number) => Form)
     request!.deliver(outcome);
   };
   const acts: Record<string, () => void> = {
-    open: () => { form.open(); typing = false; steps.push('open'); },
+    open: () => { form.open(); typing = false; untouched = true; steps.push('open'); },
+    cancel: () => { if (form.ready()) { form.cancel(); typing = false; untouched = true; steps.push('cancel'); } },
     refresh: () => { if (!typing && form.ready()) { form.refresh(); steps.push('refresh'); } },
     type: () => {
       if (!form.ready()) return;
-      if (!typing) { found = new Set(form.ids()); typing = true; }
+      if (!typing) { found = new Set(form.ids()); typing = true; untouched = false; }
       const id = pick(['r0', 'r1', 'r2', 'r3']), now = form.ids();
       form.type(now.includes(id) ? now.filter(other => other !== id) : [...now, id]);
       steps.push(`type: ${sorted(form.ids())}`);
     },
     save: () => {
-      if (!typing || !form.ready()) return;
+      if ((!typing && !untouched) || !form.ready() || (untouched && random() < 0.5)) return;
       const now = new Set(form.ids());
+      if (untouched) found = now;
       const wanted = new Map([...now, ...found].filter(id => id.startsWith('r') && now.has(id) !== found.has(id)).map(id => [id, now.has(id)]));
-      const save: Save = { wanted, alone: server.saves.every(other => other.done), done: false };
+      const save: Save = { wanted, alone: server.saves.every(other => other.done), done: false, untouched };
       server.saves.push(save);
       steps.push(`save ${server.saves.length}: ${sorted(now)}`);
       server.during = save; form.save(); server.during = null;
@@ -194,8 +209,9 @@ function run(seed: number, make: (server: Server, random: () => number) => Form)
     answer: () => deliver('answered'),
     fail: () => deliver(pick(['lost', 'refused'])),
   };
-  const deck = ['open', 'refresh', 'type', 'type', 'type', 'save', 'save', 'others', 'others', 'answer', 'answer', 'answer', 'answer', 'fail'];
+  const deck = ['open', 'cancel', 'refresh', 'type', 'type', 'type', 'save', 'save', 'others', 'others', 'answer', 'answer', 'answer', 'answer', 'fail', 'fail', 'cancel'];
   const judgeOthers = (): void => {
+    if (sentUntouched) fail(sentUntouched);
     const held = [...server.links].filter(id => id.startsWith('x'));
     if (sorted(held) !== sorted(server.others)) fail(`the others' links should be ${sorted(server.others)}, stored: ${sorted(held)}`);
   };

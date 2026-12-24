@@ -36,7 +36,7 @@ const ENTRIES = ALLOW.entries;
 const FILE_FLOOR = 150;
 const SERVICE = 'client/src/app/pages/settings/media-processing/media-processing-state.service.ts';
 const FACTS_TAB = 'client/src/app/pages/brain/facts-tab.component.ts';
-const PLANT ='client/src/app/zz-planted-members.ts';
+const PLANT = 'client/src/app/zz-planted-members.ts';
 
 const label = (m) => `${m.cls}.${m.member}`;
 const planted = (source) => unreadClientMembers({ overrides: { [PLANT]: source } }).filter(m => m.file === PLANT).map(label);
