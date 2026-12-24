@@ -258,8 +258,8 @@ export async function updateFact(
   // a write that did not happen.
   if (!before) return null;
 
-  // The record as this write leaves it. Never the request's paths a second time: `reflectDeleteFields` settled what they reach.
-  const result = carryStamp(recordAfterPatch(existing, $set, $unset) as unknown as FactDoc, $set, $unset);
+  // The record as this write leaves it, less what no read answers. Never the request's paths a second time: `reflectDeleteFields` settled what they reach.
+  const result = withoutVector(carryStamp(recordAfterPatch(existing, $set, $unset) as unknown as FactDoc, $set, $unset));
 
   // Toggling exclusion always ends in an embed job, and the job handles BOTH directions — it unsets
   // the vector when the flag is on and computes one when it is off. So this path never has to know

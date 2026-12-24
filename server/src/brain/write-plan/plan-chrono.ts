@@ -109,7 +109,7 @@ export async function planChrono(spaceId: string, input: ChronoInput, view: Read
     ...(fields.confidence !== undefined ? { confidence: fields.confidence } : {}),
     ...(withDefaults !== undefined ? { properties: mergeProperties(existing.properties, withDefaults, write.meta?.typeSchemas?.chrono?.[fields.type]) } : {}),
     ...(fields.recurrence !== undefined ? { recurrence: fields.recurrence } : {}),
-  } : {}, input, write.meta?.typeSchemas?.chrono?.[fields.type]);
+  } : {}, input, write.meta?.typeSchemas?.chrono?.[fields.type], fields.properties);
   // Q-1002: the owed units folded into this converge, and the check against the entry as it means (Q5).
   const meant = await owedUnitsOfConverge(spaceId, write, 'chrono', existing, folded, namedByPatch(fields.properties, input.deleteFields));
   // A converge is judged on the entry it LEAVES, built from what it stores (`folded.data`, the owed units in it), as a PATCH is (final review, N1).

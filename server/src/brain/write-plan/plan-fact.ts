@@ -92,7 +92,7 @@ export async function planFact(spaceId: string, input: FactInput, view: ReadSet,
     tags: mergeTags(existing.tags, tags),
     ...(description !== undefined ? { description } : {}),
     ...(properties !== undefined ? { properties: mergeProperties(existing.properties, properties, factType) } : {}),
-  } : {}, input, factType);
+  } : {}, input, factType, input.properties);
   // Q-1002: the owed units folded into this converge, and the check against the fact as it means (Q5).
   const meant = await owedUnitsOfConverge(spaceId, write, 'fact', existing, folded, namedByPatch(input.properties, input.deleteFields));
   // A converge is judged on the record it LEAVES, built from what it stores (`folded.data`, the owed units in it), as a PATCH is (final review, N1).

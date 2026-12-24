@@ -315,20 +315,10 @@ export async function updateEntityById(
   // The edges that name this entity were judged against its old type (the endpoint rule): a re-type takes their stamp (bundle-265 DI1).
   if (newType !== beforeWrite.type) await unstampEdgesOfRetypedEntity(spaceId, id);
 
-  // The removed fields leave the answer by what the write unset, never by the request's paths a second time: `reflectDeleteFields` settled
-  // what they reach.
-  const result = recordAfterPatch({
-    ...existing,
-    name: newName,
-    type: newType,
-    tags: newTags,
-    properties: newProps,
-    updatedAt: now,
-    seq,
-    ...(updates.description !== undefined ? { description: newDesc } : {}),
-  }, {}, $unset) as unknown as EntityDoc;
-  if ('_expireAt' in $set) result._expireAt = $set['_expireAt'] as Date;
-  carryStamp(result, $set, $unset);
+  // The record as this write leaves it (`$set`, `$unset`), never the request a second time: `reflectDeleteFields` settled what its paths reach,
+  // and a field named here by hand is one that the next new field is not. Less what no read answers.
+  const result = withoutVector(carryStamp(
+    recordAfterPatch({ ...existing, tags: newTags, properties: newProps, seq }, $set, $unset) as unknown as EntityDoc, $set, $unset));
 
   // ONE enqueue, unconditionally, for every successful update.
   //

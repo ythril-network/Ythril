@@ -218,8 +218,8 @@ export async function updateChrono(
   // Nothing matched, so nothing was written; the response below is built from `existing`.
   if (!beforeWrite) return null;
   // The record as this write leaves it: a removed field is neither in the answer nor in the webhook, because a client that fills its form
-  // from the answer would write the old value back with its next save (Q-1155).
-  const updatedChrono = carryStamp(recordAfterPatch(existing, $set, $unset) as unknown as ChronoEntry, $set, $unset);
+  // from the answer would write the old value back with its next save (Q-1155). Less what no read answers.
+  const updatedChrono = withoutVector(carryStamp(recordAfterPatch(existing, $set, $unset) as unknown as ChronoEntry, $set, $unset));
   // Toggling exclusion always ends in an embed job, and the job handles BOTH directions — it unsets
   // the vector when the flag is on and computes one when it is off. So this path never has to know
   // which way the toggle went, which is what keeps the rule in one place.
