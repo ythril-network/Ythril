@@ -29,8 +29,8 @@
  *
  * ## Its time alone
  *
- * With a Mongo of its own and two processors it takes 99 s (measured 2026-12-24): each case renames a whole space, and no single one takes
- * over 5 s. In a database job it runs beside the other files of its shard on one Mongo, and a recorded run can read more than that: the
+ * Alone it takes 99 s (measured 2026-12-24), with a Mongo of its own and two processors: each case renames a whole space, and no single one
+ * takes over 5 s. In a database job it runs beside the other files of its shard on one Mongo, and a recorded run can read more than that: the
  * time of the crowd, not of this file.
  *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then

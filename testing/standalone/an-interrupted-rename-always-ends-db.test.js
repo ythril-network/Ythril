@@ -34,6 +34,10 @@
  *     then made for the whole space, beside or in place of the one the space had before.
  * 13. A rename that got stuck in release 6.5, where a start made the moved collections again under x, ends at the next start and when an admin repeats it:
  *     an empty collection under x gives way to the one that moved. One that holds a record never does; the answer names it.
+ * 14. A run that had moved goes on when the rename ends, also after a start in between. A rename begun anew after an admin ended one names what stands
+ *     under y already and never calls the space whole; the admin who puts the entry back ends the rename whole.
+ * 15. No background job works on x while the rename stands: it would take the records that have moved for deleted ones, and use up their embed jobs,
+ *     review findings and conversion items.
  *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
  *      node --test testing/standalone/an-interrupted-rename-always-ends-db.test.js
@@ -49,13 +53,13 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openToolDoor } from './_tool-door.mjs';
 import { auditRowsOf } from './_audit-rows.mjs';
 import { clearActEntries, deferred, entriesOf,netFixture, passedSpaceRound, resetRunnerForTest, roundOf, untilRunnerIdle } from './_space-act-harness.mjs';
-import { restoreModules, requestRestore, restoreReportBody, settleRestoreActs, takeBackup } from './_restore-act.mjs';
+import { callDataDoor, restoreModules, requestRestore, restoreReportBody, settleRestoreActs, takeBackup } from './_restore-act.mjs';
 
 const skip = await mongoSkipReason();
 const T = { timeout: 120_000 };
 const SUITE = 'renameends';
 /** One space per case: a failed rename leaves its data under two names. */
-const IDS = ['ia-x', 'ib-x', 'ic-x', 'id-x', 'ie-x', 'if-x', 'ig-x', 'ih-x', 'ij-x', 'ik-x', 'il-x', 'im-x', 'in-x', 'io-x', 'ip-x', 'iq-x', 'ir-x', 'is-x', 'it-x', 'iu-x', 'iv-x', 'iw-x', 'ix-x', 'iy-x', 'iz-x', 'ja-x', 'jb-x', 'jc-x', 'jd-x', 'je-x'];
+const IDS = ['ia-x', 'ib-x', 'ic-x', 'id-x', 'ie-x', 'if-x', 'ig-x', 'ih-x', 'ij-x', 'ik-x', 'il-x', 'im-x', 'in-x', 'io-x', 'ip-x', 'iq-x', 'ir-x', 'is-x', 'it-x', 'iu-x', 'iv-x', 'iw-x', 'ix-x', 'iy-x', 'iz-x', 'ja-x', 'jb-x', 'jc-x', 'jd-x', 'je-x', 'jf-x', 'jg-x', 'jh-x', 'ji-x'];
 /** A schema a conversion can go by, for every space: one type of facts and the entities' one. */
 const META = { suppressEmbeddings: true, typeSchemas: { fact: { note: { propertySchemas: { early: { type: 'number' }, late: { type: 'number' } } } }, entity: { t: { propertySchemas: {} } } } };
 /** Past every retry date an act of this file can carry. */
@@ -398,6 +402,10 @@ describe('a rename that failed part way always ends', { skip }, () => {
         assert.deepEqual(entriesOf(loader).map(e => [e.state, e.needsAbandon]), [['owed', true]], 'the operator is not told to end it');
         const row = (await restoreReportBody(dataRouter)).spaces.find(s => s.id === x);
         assert.deepEqual([row?.needsAbandon, row?.lastError?.includes(`a rename gave it the id '${y}'`)], [true, true], `the report does not say why: ${JSON.stringify(row)}`);
+        const abandoned = await callDataDoor(dataRouter, 'post', '/restore/abandon');
+        assert.deepEqual([abandoned.status, abandoned.body?.released, abandoned.body?.halfRestored], [200, [y], []], 'a space the restore never touched is named as half restored');
+        const after = (await restoreReportBody(dataRouter)).spaces.map(s => [s.id, s.state]);
+        assert.deepEqual(after, [[x, 'restore_abandoned']], 'the report does not name the one space once');
       } finally { loader.mutateConfig(cfg => { delete cfg.spaceActSets; delete cfg.pendingSpaceActs; }); }
     });
   }
@@ -568,6 +576,117 @@ describe('a rename that failed part way always ends', { skip }, () => {
       const joined = await runOf('ix-y');
       assert.deepEqual([joined.members, joined.sweepComplete, joined.error, joined.flagged], [['ix-y'], false, undefined, true], 'the reindex asked for meanwhile is lost, or recall opens before it is through');
     } finally { reindex.stopReindexWatcher(); }
+  });
+
+  it('25. a reindex and a conversion that had moved when the instance stopped go on when the rename ends after the start, not at the next start', T, async () => {
+    const reindex = await import('../../server/dist/brain/reindex.js');
+    const conversion = await import('../../server/dist/spaces/schema-convert-run.js');
+    const y = 'jf-y';
+    const rowOf = (part) => db.collection(`${y}_${part}`).findOne({ _id: 'run' });
+    try {
+      await seed('jf-x');
+      await conversion.startSchemaConvertRun({ spaceId: 'jf-x', types: [{ kind: 'entity', type: 't' }], source: { kind: 'act' } });
+      await conversionSettled('jf-x');
+      await failPartWay('jf-x', y);
+      for (const part of ['schema_convert_run', 'reindex_run']) if ((await names('jf-x')).includes(part)) await db.collection(`jf-x_${part}`).rename(`${y}_${part}`);
+      // Both cut short by the stop: nobody holds their leases.
+      await db.collection(`${y}_schema_convert_run`).updateOne({ _id: 'run' }, { $set: { state: 'running', types: [{ kind: 'entity', type: 't', done: false }], cursor: null, sweepLeaseAt: 0 } });
+      await db.collection(`${y}_reindex_run`).replaceOne({ _id: 'run' },
+        { spaceId: y, members: [y], flagged: false, target: {}, startedAt: new Date(0).toISOString(), cursor: null, sweepComplete: false }, { upsert: true });
+      // The start: no timer of an earlier process is armed, and the resume of the rename has failed.
+      reindex.stopReindexWatcher();
+      conversion.stopSchemaConvertWatcher();
+      await reindex.resumeReindexRuns();
+      await conversion.resumeSchemaConvertRuns();
+      const answer = await renameMod.renameSpaceAct('jf-x', { newId: y });
+      assert.equal(answer.status, 200, `the repeat is stopped: ${JSON.stringify(answer)}`);
+      await waitFor(async () => (await rowOf('schema_convert_run'))?.state === 'complete' && await rowOf('reindex_run') === null, 45_000, 250, undefined,
+        { what: 'the reindex and the conversion are taken up under the new id' });
+    } finally { reindex.stopReindexWatcher(); conversion.stopSchemaConvertWatcher(); }
+  });
+
+  it('26. a rename begun anew after an admin ended a failed one never calls the space whole while a part of it stands under the new id, and names that part', T, async () => {
+    await seed('jg-x');
+    await failPartWay('jg-x', 'jg-y');
+    loader.mutateConfig(cfg => { delete cfg.pendingSpaceOp; });
+    await lifecycle.reconcilePendingSpaceOp();
+    await runner.retryOwedSpaceActs(LATER());
+    await untilRunnerIdle(runner, loader);
+    assert.deepEqual([entriesOf(loader), marker()], [[], undefined], 'fixture: the failed rename is not over');
+    for (const pass of Object.values(PASSES)) await pass();
+    assert.ok((await names('jg-x')).includes('facts'), 'fixture: no job made the collection that had moved again');
+    const answer = await renameMod.renameSpaceAct('jg-x', { newId: 'jg-y' });
+    assert.equal(answer.status, 500, `the rename took facts it cannot tell from a foreign space's: ${JSON.stringify(answer)}`);
+    assert.doesNotMatch(String(answer.error), /stands whole/, 'the answer calls a space whole whose facts stand under another id');
+    assert.match(String(answer.error), /Already under 'jg-y'[^.]*jg-y_facts/, 'the answer does not name what stood under the new id');
+    assert.deepEqual([await idsIn('jg-y', 'facts'), await idsIn('jg-x', 'entities')], [['jg-x-f'], ['jg-x-e']], 'a record is lost');
+    // The way out the answer gives.
+    assert.match(String(answer.error), /"pendingSpaceOp"/, 'the answer does not say how the rename can still end');
+    loader.mutateConfig(cfg => { cfg.pendingSpaceOp = { type: 'rename', spaceId: 'jg-x', newId: 'jg-y', startedAt: new Date().toISOString() }; });
+    const ended = await renameMod.renameSpaceAct('jg-x', { newId: 'jg-y' });
+    assert.equal(ended.status, 200, `the rename does not end with its entry back in place: ${JSON.stringify(ended)}`);
+    await assertWholeUnder('jg-x', 'jg-y');
+  });
+
+  /** Work of the background jobs that names a fact of `id`: an embed job, a dismissed review finding and an item a conversion could not write. */
+  async function workOnFact(id) {
+    const { enqueueEmbedJob } = await import('../../server/dist/brain/embed-queue.js');
+    const { spaceCollection } = await import('../../server/dist/db/space-collection.js');
+    const worker = await import('../../server/dist/brain/embed-worker.js');
+    const prune = await import('../../server/dist/brain/candidate-prune.js');
+    const conversion = await import('../../server/dist/spaces/schema-convert-run.js');
+    const items = spaceCollection(id, 'schemaConvertItems');
+    await db.collection(`${id}_dupe_candidates`).insertOne({ _id: 'c', type: 'fact', status: 'dismissed', aId: `${id}-f`, bId: `${id}-f` });
+    await db.collection(items).insertOne({ _id: 'i', kind: 'fact', recordId: `${id}-f`, type: 'note', seq: 1, typeDefinition: '', status: 'open' });
+    await enqueueEmbedJob(id, 'fact', `${id}-f`, { priority: 0 });
+    return {
+      jobs: {
+        embed: async () => { while (await worker.runOneEmbedJob()) { /* until nothing is claimed */ } },
+        prune: async () => { await prune.pruneAllSpaces(); },
+        items: async () => { await conversion.schemaConvertRunTick(); conversion.stopSchemaConvertWatcher(); },
+      },
+      left: async () => ({
+        embed: await db.collection(`${id}_embed_jobs`).countDocuments({ recordId: `${id}-f` }),
+        prune: await db.collection(`${id}_dupe_candidates`).countDocuments({ _id: 'c' }),
+        items: await db.collection(items).countDocuments({ _id: 'i' }),
+      }),
+    };
+  }
+
+  it('27. while a failed rename stands no job uses up the embed jobs, the review findings or the open conversion items of records that have moved', T, async () => {
+    await seed('jh-x');
+    await failPartWay('jh-x', 'jh-y');
+    const work = await workOnFact('jh-x');
+    for (const run of Object.values(work.jobs)) await run();
+    assert.deepEqual(await work.left(), { embed: 1, prune: 1, items: 1 }, 'a job took a record that had moved for a deleted one');
+  });
+
+  it('28. nor when the rename begins after the job has looked at the space', T, async () => {
+    await seed('ji-x');
+    const work = await workOnFact('ji-x');
+    await db.collection('ji-x_facts').rename('ji-y_facts');
+    const proto = Object.getPrototypeOf(db.collection('probe'));
+    const reads = { find: proto.find, findOne: proto.findOne };
+    try {
+      for (const [what, run] of Object.entries(work.jobs)) {
+        for (const [name, real] of Object.entries(reads)) {
+          proto[name] = function renamedMeanwhile(...args) {
+            if (this.collectionName === 'ji-x_facts' && !marker()) {
+              loader.mutateConfig(cfg => { cfg.pendingSpaceOp = { type: 'rename', spaceId: 'ji-x', newId: 'ji-y', startedAt: new Date().toISOString() }; });
+            }
+            return real.apply(this, args);
+          };
+        }
+        await run();
+        assert.ok(marker(), `fixture: ${what} did not read the facts`);
+        Object.assign(proto, reads);
+        loader.mutateConfig(cfg => { delete cfg.pendingSpaceOp; });
+      }
+      assert.deepEqual(await work.left(), { embed: 1, prune: 1, items: 1 }, 'a job took a record that had moved for a deleted one');
+    } finally {
+      Object.assign(proto, reads);
+      loader.mutateConfig(cfg => { delete cfg.pendingSpaceOp; });
+    }
   });
 
   it('21. a reindex whose jobs a rename takes away while they are counted does not end as finished', T, async () => {
