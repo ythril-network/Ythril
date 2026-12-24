@@ -22,9 +22,10 @@ import { TestBed } from '@angular/core/testing';
 import { TranslocoService } from '@jsverse/transloco';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { companionViolations, readUcumTable } from '@ythril-network/schema';
-import type { PropertySchema } from '../core/api.types';
+import type { PropertySchema, SpaceMetaResponse } from '../core/api.types';
 import { CompanionRulesService, UCUM_TABLE_TEXT } from '../core/companion-rules.service';
 import { describeRefusal } from '../core/refusal-text';
+import { BrainStore } from '../pages/brain/brain-store.service';
 import { getTranslocoModule } from '../testing/transloco-testing';
 import { locale } from '../testing/files-page-harness';
 import { provideUcumTableFromDisk, ucumTableText } from '../testing/ucum-table';
@@ -369,11 +370,95 @@ describe('stored keys the editor never drops', () => {
     expect(emitted.at(-1)).not.toHaveProperty('weight@unit');
   });
 
+  it('a quantity keeps its number while the browser cannot read what is typed, and says so', async () => {
+    const { el, fixture, emitted } = await make({ label: '', weight: 5, 'weight@unit': 'kg', colour: 'red' });
+    const amount = rowOf(el, 'weight')!.querySelector<HTMLInputElement>('.prop-val')!;
+    amount.dispatchEvent(new Event('focus'));
+    // jsdom reads no half-typed entry: the case says what a browser says about "5-10", an empty value and a bad input.
+    Object.defineProperty(amount, 'validity', { configurable: true, value: { badInput: true } });
+    type(amount, '');
+    await settle(fixture);
+    expect(emitted.at(-1)).toEqual({ label: '', weight: 5, 'weight@unit': 'kg', colour: 'red' });
+    expect(amount.getAttribute('aria-invalid')).toBe('true');
+    expect(describedText(el, amount)).toBe(locale('en')['propertiesEditor.unreadable']);
+  });
+
+  it('a quantity shows a stored text that a number field cannot hold, and sends it as it is', async () => {
+    const { el, fixture, emitted } = await make({ label: '', weight: '5 to 6', colour: 'red' });
+    expect(rowOf(el, 'weight')!.querySelector<HTMLInputElement>('.prop-val')!.value).toBe('5 to 6');
+    type(rowOf(el, 'colour')!.querySelector<HTMLInputElement>('.prop-val')!, 'blue');
+    await settle(fixture);
+    expect(emitted.at(-1)).toMatchObject({ weight: '5 to 6', colour: 'blue' });
+  });
+
   it('a cleared number input sends no number, never 0 or null', async () => {
     const { el, fixture, emitted } = await make({ label: '', weight: 5, colour: '', count: 3 }, { ...PRODUCT, count: { type: 'number' } });
     for (const key of ['weight', 'count']) type(rowOf(el, key)!.querySelector<HTMLInputElement>('.prop-val')!, '');
     await settle(fixture);
     expect(emitted.at(-1)!['weight']).toBe('');
     expect(emitted.at(-1)!['count']).toBe('');
+  });
+});
+
+/** The lines and the unit are values like any other: the person's own text is sent, also after the record gets another type. */
+describe('a text of a language and a unit the person changed', () => {
+  /** The record gets another type, by the function every form calls for that. */
+  async function retype(fixture: Awaited<ReturnType<typeof make>>['fixture'], from: Record<string, PropertySchema>, to: Record<string, PropertySchema>, current: Props) {
+    const store = new BrainStore();
+    store.spaceMeta.set({ typeSchemas: { entity: { was: { propertySchemas: from }, next: { propertySchemas: to } } } } as unknown as SpaceMetaResponse);
+    fixture.componentRef.setInput('schema', to);
+    fixture.componentRef.setInput('value', store.retypeProperties('entity', current, 'was', 'next', new Map(Object.entries(TYPICAL))));
+    await settle(fixture);
+  }
+  const edit = async ({ el, fixture }: Awaited<ReturnType<typeof make>>) => {
+    type(textOf(langNamed(el, 'de')!), 'Sessel');
+    type(rowOf(el, 'weight')!.querySelector<HTMLInputElement>('.prop-unit')!, 'mg', true);
+    await settle(fixture);
+  };
+  const EDITED: Props = { ...TYPICAL, 'label@de': 'Sessel', 'weight@unit': 'mg' };
+
+  it('are sent, beside the ones nobody touched', async () => {
+    const page = await make(TYPICAL);
+    await edit(page);
+    expect(page.emitted.at(-1)).toEqual(EDITED);
+  });
+
+  it('stay on their lines under a type that marks the same properties', async () => {
+    const page = await make(TYPICAL), { el, fixture, emitted } = page;
+    await edit(page);
+    await retype(fixture, PRODUCT, { ...PRODUCT, room: { type: 'string' } }, emitted.at(-1)!);
+    expect(keysOnScreen(el)).toEqual(['label', 'weight', 'colour', 'room']);
+    expect(langs(el).map(l => [tagOf(l).value, textOf(l).value])).toEqual([['de', 'Sessel'], ['fr', 'Chaise']]);
+    type(rowOf(el, 'colour')!.querySelector<HTMLInputElement>('.prop-val')!, 'blue');
+    await settle(fixture);
+    expect(emitted.at(-1)).toEqual({ ...EDITED, colour: 'blue', room: '' });
+  });
+
+  it('stand in rows of their own under a type that marks nothing, with no row the record has no value for', async () => {
+    const plain: Record<string, PropertySchema> = { label: { type: 'string' }, weight: { type: 'number' }, colour: { type: 'string' } };
+    const page = await make(TYPICAL), { el, fixture, emitted } = page;
+    await edit(page);
+    await retype(fixture, PRODUCT, plain, emitted.at(-1)!);
+    expect(langs(el)).toHaveLength(0);
+    expect(keysOnScreen(el).sort()).toEqual(Object.keys(TYPICAL).sort());
+    type(rowOf(el, 'colour')!.querySelector<HTMLInputElement>('.prop-val')!, 'blue');
+    await settle(fixture);
+    expect(emitted.at(-1)).toEqual({ ...EDITED, colour: 'blue' });
+
+    const unitless = await make({ label: 'Chair', weight: 2 });
+    await retype(unitless.fixture, PRODUCT, plain, { label: 'Chair', weight: 2 });
+    expect(keysOnScreen(unitless.el), 'the usual unit was shown, never stored').toEqual(['label', 'weight', 'colour']);
+  });
+
+  it('a line held back keeps its stored text and what was typed into it under another type', async () => {
+    const { el, fixture, emitted } = await make(TYPICAL);
+    type(tagOf(langNamed(el, 'fr')!), 'de', true);
+    type(textOf(langs(el)[1]!), 'Tisch');
+    await settle(fixture);
+    await retype(fixture, PRODUCT, { ...PRODUCT, room: { type: 'string' } }, emitted.at(-1)!);
+    expect(textOf(langs(el)[1]!).value).toBe('Tisch');
+    type(rowOf(el, 'colour')!.querySelector<HTMLInputElement>('.prop-val')!, 'blue');
+    await settle(fixture);
+    expect(emitted.at(-1)).toEqual({ ...TYPICAL, colour: 'blue', room: '' });
   });
 });
