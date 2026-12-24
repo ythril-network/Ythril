@@ -20,8 +20,8 @@ import { ModalDirective } from './modal.directive';
 import { MAX_DELETE_FIELDS, saveWithRetype, isRetypeCancelled, RetypeBody } from '../pages/brain/retype-flow';
 import { ActiveLanguage } from '../core/active-language';
 import { formatList } from '../core/list-format';
-import { removalOf } from '../core/removed-fields';
-import type { RefusalSource, WireRow } from '../core/refusal-text';
+import { editOf, type Edit } from '../core/removed-fields';
+import { faultOrNoAnswer, type RefusalSource, type WireRow } from '../core/refusal-text';
 import { refusalViewOf } from '../core/refusal-signals';
 import { splitWriteWarnings } from '../core/write-warnings';
 import { RetypeConfirmService } from '../core/retype-confirm.service';
@@ -466,6 +466,9 @@ export class EntryPopupComponent {
   /** Snapshot of the record when it was last received/saved. */
   private snapshot = signal<Record<string, unknown>>({});
 
+  /** The requests since then that got no answer (a lost connection, a server error): the record may hold what they sent, beside the snapshot. */
+  private unanswered: Record<string, unknown>[] = [];
+
   // Dirty while the text is no record, or the working copy differs from the record as received or last saved (Reset and a save restore both).
   private readonly held = holdUnsavedEdits(() => !!this.record && (this.unreadable() || JSON.stringify(this.draft()) !== JSON.stringify(this.snapshot())));
 
@@ -506,6 +509,7 @@ export class EntryPopupComponent {
       this.draft.set(copy);
       this.typed.set(null);
       this.snapshot.set(structuredClone(this.record));
+      this.unanswered = [];
       this.clearStatus();
       // A different record: what the last save warned about was about the one before it.
       this.dismissWriteWarnings();
@@ -604,10 +608,11 @@ export class EntryPopupComponent {
     this.saving.set(true);
     this.clearStatus();
 
-    const body = this.buildPatchBody();
+    const { body } = this.edit();
+    let sent = body;
     // Through the retype flow like every other brain update: a strict space refuses a type change that leaves keys the new type does
     // not declare, and the way out (remove them with the change) is asked of the person, not decided here.
-    const call = saveWithRetype(this.retype, b => this.getUpdateCall(id, b), body as Record<string, unknown> & RetypeBody, this.retypes(body),
+    const call = saveWithRetype(this.retype, b => this.getUpdateCall(id, sent = b), body as Record<string, unknown> & RetypeBody, this.retypes(body),
       { stored: [] });
 
     call.subscribe({
@@ -618,6 +623,7 @@ export class EntryPopupComponent {
         const { normalisedFrom: _note, ...answer } = result as Record<string, unknown>;
         const { record, warnings, truncated } = splitWriteWarnings(answer);
         this.snapshot.set(structuredClone(record));
+        this.unanswered = [];
         this.draft.set(structuredClone(record));
         this.typed.set(null);
         this.writeWarnings.set(warnings);
@@ -635,7 +641,9 @@ export class EntryPopupComponent {
         this.saving.set(false);
         // Declining the removal sends nothing and changes nothing: the JSON is still in the editor.
         if (isRetypeCancelled(err)) return;
-        this.failure.set((err ?? {}) as RefusalSource);
+        const failure = (err ?? {}) as RefusalSource;
+        if (faultOrNoAnswer(failure.status)) this.unanswered = [...this.unanswered, sent];
+        this.failure.set(failure);
       },
     });
   }
@@ -655,8 +663,8 @@ export class EntryPopupComponent {
     return key in body && body[key] !== was[key];
   }
 
-  /** What the person took out of the record, as the request has to say it. */
-  private removal(): ReturnType<typeof removalOf> { return removalOf(this.recordType, this.snapshot(), this.draft()); }
+  /** What the person changed or took out, as the request has to say it. A key that the server does not take is sent, so the server says so. */
+  private edit(): Edit { return editOf(this.recordType, this.snapshot(), this.draft(), this.unanswered); }
 
   /**
    * Why nothing may be sent, or null. A half-typed text, because what it lacks would count as taken out; another `_id`, because the save would
@@ -667,30 +675,12 @@ export class EntryPopupComponent {
     if (id == null || id === '') return { key: 'entryPopup.noId' };
     if (this.unreadable()) return { key: 'entryPopup.invalidJson' };
     if (this.draft()['_id'] !== id) return { key: 'entryPopup.idFixed' };
-    const { impossible, deleteFields } = this.removal();
+    const { impossible, deleteFields } = this.edit();
     if (impossible.length) return { key: 'entryPopup.cannotRemove', params: { names: formatList(impossible, this.language()) } };
     if (deleteFields.length > MAX_DELETE_FIELDS) {
       return { key: 'entryPopup.tooManyRemovals', params: { max: MAX_DELETE_FIELDS, count: deleteFields.length } };
     }
     return null;
-  }
-
-  /**
-   * What the editor changed or took out, and nothing else: a key the loaded record carries with the same value is not sent. A record as the server
-   * answers it holds fields no update takes (its space, author, stamps, seq); sent back untouched, each was answered "unknown field —
-   * ignored" beside the warning that was about the edit. A key the person added or changed is sent, so the server still says what it
-   * does not take.
-   */
-  private buildPatchBody(): Record<string, unknown> {
-    const was = this.snapshot();
-    const { cleared, deleteFields } = this.removal();
-    const body: Record<string, unknown> = { ...cleared, ...(deleteFields.length ? { deleteFields } : {}) };
-    for (const [key, value] of Object.entries(this.draft())) {
-      if (key === '_id' || deleteFields.includes(key)) continue;
-      if (Object.hasOwn(was, key) && JSON.stringify(value) === JSON.stringify(was[key])) continue;
-      body[key] = value;
-    }
-    return body;
   }
 
   private getUpdateCall(
