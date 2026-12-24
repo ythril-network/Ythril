@@ -46,7 +46,7 @@ const E_LEGACY = '44444444-4444-4444-8444-444444444444';
 /** The time an arriving page has for all its writes, and the time one hold has, in the cases that use it up. The commit itself must fit in it on a busy machine. */
 const PAGE_MS = 5000;
 
-let d, forgetLegacyIndex, fileRowIdFor, linkIdFor, authorRef, getConfig, withinWriteBoundOf;
+let d, forgetLegacyIndex, fileRowIdFor, linkIdFor, authorRef, getConfig, withinWriteBoundOf, housekeepingOpMs, writeTimeoutMs;
 const rows = () => d.door.coll(S, 'files');
 const linkRows = (from) => d.door.coll(S, 'links').find({ from }).toArray();
 
@@ -70,7 +70,7 @@ describe('the re-key of a legacy file row writes no tombstone of any kind', { sk
     ({ linkIdFor } = await import('../../server/dist/brain/link-id.js'));
     ({ authorRef } = await import('../../server/dist/config/author.js'));
     ({ getConfig } = await import('../../server/dist/config/loader.js'));
-    ({ withinWriteBoundOf } = await import('../../server/dist/db/write-bound.js'));
+    ({ withinWriteBoundOf, housekeepingOpMs, writeTimeoutMs } = await import('../../server/dist/db/write-bound.js'));
   });
   after(async () => { await d?.close(); });
   beforeEach(async () => {
@@ -126,10 +126,11 @@ describe('the re-key of a legacy file row writes no tombstone of any kind', { sk
     assert.deepEqual((await linkRows(KEY)).map(l => l.to), [E_OWN], 'the file lost its link');
   });
 
-  for (const [who, act] of [
-    ['a caller without a deadline', () => rekey()],
+  // A step that is cut off is finished by nobody later. So where no deadline waits for the answer, each step has the long bound of background work.
+  for (const [who, act, stepMs] of [
+    ['a caller without a deadline', () => rekey(), () => housekeepingOpMs()],
     // What the page does after its time is up fails, and is not the question here.
-    ['an arriving page, which has one', () => withinWriteBoundOf(PAGE_MS, rekey).catch(() => {})],
+    ['an arriving page, which has one', () => withinWriteBoundOf(PAGE_MS, rekey).catch(() => {}), () => writeTimeoutMs()],
   ]) {
     it(`${who}, and steps after the commit that take longer than one hold may: the links follow all the same, and no delete is without a bound (Q-1141)`, async () => {
       await plantLegacy();
@@ -140,7 +141,9 @@ describe('the re-key of a legacy file row writes no tombstone of any kind', { sk
       const { deleteMany } = proto;
       let slowed = 0;
       const unbounded = [];
+      let linksBoundMs;
       proto.deleteMany = async function slow(...args) {
+        if (this.collectionName === `${S}_links` && args[1]?.session === undefined) linksBoundMs = args[1]?.maxTimeMS;
         // A delete inside a transaction is bounded with it.
         if (args[1]?.session === undefined && args[1]?.maxTimeMS === undefined) unbounded.push(this.collectionName);
         if (this.collectionName === coll.collectionName) { slowed++; await new Promise(resolve => setTimeout(resolve, PAGE_MS * 0.6)); }
@@ -150,6 +153,7 @@ describe('the re-key of a legacy file row writes no tombstone of any kind', { sk
       assert.equal(slowed, 2, 'fixture: the jobs of the old id are not taken in two deletes, so the steps were not slow');
       assert.ok(await rows().findOne({ _id: KEY }), 'fixture: the commit did not land');
       assert.deepEqual(unbounded, [], 'a delete without a bound: a store that stops answering would hold it, and every act that waits for it, for ever');
+      assert.equal(linksBoundMs, stepMs(), 'the delete of the old links does not have the time this caller can give it');
       await rekey();
       assert.deepEqual(await d.links.idsFrom(LEGACY), [], 'a link stayed at an id no file has any more');
       assert.deepEqual((await linkRows(KEY)).map(l => l.to), [E_OWN], 'the file lost its link');
