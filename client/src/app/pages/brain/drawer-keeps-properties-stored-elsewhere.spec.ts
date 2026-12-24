@@ -15,6 +15,7 @@
  * A value the form shows is out of date once somebody changes it elsewhere. A save therefore sends only what the person changed, or the old
  * value on the form replaces the newer one with no message (Q-1209).
  */
+import { ChangeDetectorRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { of, throwError } from 'rxjs';
@@ -80,8 +81,14 @@ function openOn(kind: Kind, properties: Props, schema?: Record<string, PropertyS
   (state.open as (kind: Kind, record: object) => void)(kind, structuredClone(row));
   const form = (): Form =>
     ({ fact: state.drawerEditMemory, entity: state.drawerEditEntity, edge: state.drawerEditEdge, chrono: state.drawerEditChrono })[kind];
+  const toType = (type: string) => ({
+    fact: () => state.onMemoryTypeChange(type), entity: () => state.onEntityTypeChange(type),
+    edge: () => state.onEdgeLabelChange(type), chrono: () => state.onChronoKindChange(type),
+  })[kind]();
   return {
     form,
+    toType,
+    toOtherType: () => toType('other'),
     stored: (): Props => row.properties,
     elsewhere: (added: Props) => { row = { ...row, properties: { ...row.properties, ...added } }; },
     removedElsewhere: (key: string) => {
@@ -125,8 +132,28 @@ function openOn(kind: Kind, properties: Props, schema?: Record<string, PropertyS
       await settle();
       const rows = () => [...(page.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('.prop-row')];
       const keyOf = (r: HTMLElement) => r.querySelector<HTMLInputElement>('.prop-key')!.value;
+      const type = async (row: HTMLElement, part: '.prop-key' | '.prop-val', text: string) => {
+        const input = row.querySelector<HTMLInputElement>(part)!;
+        input.value = text;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        await settle();
+      };
       return {
         settle,
+        /** The person chooses another type: the event of the control repaints the drawer, which the call alone does not. */
+        toType: async (name: string) => {
+          toType(name);
+          page.componentRef.injector.get(ChangeDetectorRef).markForCheck();
+          await settle();
+        },
+        rename: (key: string, to: string) => type(rows().find(r => keyOf(r) === key)!, '.prop-key', to),
+        add: async (key: string, text: string) => {
+          (page.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.prop-add')!.click();
+          await settle();
+          const fresh = rows().at(-1)!;
+          await type(fresh, '.prop-key', key);
+          await type(fresh, '.prop-val', text);
+        },
         keys: () => rows().map(keyOf),
         control: (key: string) => rows().find(r => keyOf(r) === key)!.querySelector<HTMLInputElement>('.prop-val')!,
       };
@@ -145,10 +172,6 @@ function openOn(kind: Kind, properties: Props, schema?: Record<string, PropertyS
       await new Promise(done => setTimeout(done));
       return { opened, now: form() };
     },
-    toOtherType: () => ({
-      fact: () => state.onMemoryTypeChange('other'), entity: () => state.onEntityTypeChange('other'),
-      edge: () => state.onEdgeLabelChange('other'), chrono: () => state.onChronoKindChange('other'),
-    })[kind](),
     empty: (key: string) => { form().properties = { ...form().properties, [key]: '' }; },
     remove: (key: string) => {
       const { [key]: _gone, ...kept } = form().properties;
@@ -353,6 +376,37 @@ describe.each(KINDS)('two saves of an open %s', (kind) => {
     await page.settle();
     r.save('second');
     expect(r.stored()).toEqual({ seats: 5 });
+  });
+
+  it('keep the value of a property the person gives the name the type declares', async () => {
+    const r = openOn(kind, { seat: 7 }, { seats: { type: 'number' } });
+    const page = await r.render();
+    await page.rename('seat', 'seats');
+    r.save('first');
+    expect(r.stored()).toEqual({ seats: 7 });
+  });
+
+  it('leave a value alone that somebody changed after the first, when the record then gets another type', async () => {
+    const r = openOn(kind, { owner: 'Ada' }, { owner: {}, seats: { type: 'number' } });
+    const page = await r.render();
+    await page.toType('other');
+    await page.add('seats', '5');
+    await page.toType('declared');
+    r.save('first');
+    expect(r.stored(), 'the first save stored what the person typed').toEqual({ owner: 'Ada', seats: 5 });
+    r.elsewhere({ seats: 7 });
+    await page.toType('other');
+    r.save('second');
+    expect(r.stored()).toEqual({ owner: 'Ada', seats: 7 });
+  });
+
+  it('leave a property removed that somebody removed elsewhere, when the record then gets a type without a schema', () => {
+    const r = openOn(kind, { seats: 5 }, { seats: { type: 'number' } });
+    r.removedElsewhere('seats');
+    r.save('first');
+    r.toType('free');
+    r.save('second');
+    expect(r.stored()).toEqual({});
   });
 
   it('leave a record alone that is opened while the question about the last one waits for its answer', async () => {

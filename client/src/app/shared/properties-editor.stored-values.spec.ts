@@ -15,6 +15,7 @@ import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
 import type { PropertySchema, SpaceMetaResponse } from '../core/api.types';
 import { BrainStore } from '../pages/brain/brain-store.service';
+import { KnownProperties } from '../pages/brain/known-properties';
 import { locale } from '../testing/files-page-harness';
 import { getTranslocoModule } from '../testing/transloco-testing';
 import { PropertiesEditorComponent } from './properties-editor.component';
@@ -55,7 +56,7 @@ async function openOn(value: Props, schema?: Schema) {
       const store = TestBed.inject(BrainStore);
       const types = { was: { propertySchemas: fixture.componentInstance.schema ?? {} }, next: { propertySchemas: nextSchema } };
       store.spaceMeta.set({ typeSchemas: { entity: types } } as unknown as SpaceMetaResponse);
-      sent = store.retypeProperties('entity', sent, 'was', 'next', new Set(Object.keys(value)));
+      sent = store.retypeProperties('entity', sent, 'was', 'next', new KnownProperties(value));
       fixture.componentRef.setInput('schema', nextSchema);
       fixture.componentRef.setInput('value', sent);
       await settle();
@@ -363,6 +364,26 @@ describe('a row the person adds under a name another row has', () => {
     });
 });
 
+/** The natural repair of a row marked "not declared": the declared name has a row with its start value already. */
+describe('a property the person gives the name of a declared one that has only its start value', () => {
+  it.each<[string, Props[string], Props[string], PropertySchema]>([
+    ['number', 7, 0, { type: 'number' }], ['yes/no', true, false, { type: 'boolean' }], ['list', 'b', 'a', { enum: ['a', 'b'] }],
+  ])('keeps its value (%s)', async (_what, stored, start, declared) => {
+    const e = await openOn({ old: stored, note: 'n', value: start }, { value: declared, note: {} });
+    await e.rename('old', 'value');
+    expect(e.sent()).toStrictEqual({ value: stored, note: 'n' });
+    await e.edit('note', 'changed');
+    expect(e.sent()).toStrictEqual({ value: stored, note: 'changed' });
+  });
+
+  it('keeps a value that equals the start value, also when the record then gets a type that does not declare it', async () => {
+    const e = await openOn({ old: 0, note: 'n' }, { value: { type: 'number' }, note: {} });
+    await e.rename('old', 'value');
+    await e.retype({ note: {} });
+    expect(e.sent()).toStrictEqual({ value: 0, note: 'n' });
+  });
+});
+
 describe('after the record is given another type', () => {
   const SEATS: Schema = { seats: { type: 'number' }, note: {} };
 
@@ -417,6 +438,26 @@ describe('after the record is given another type', () => {
     await e.edit('lit', 'false');
     await e.retype({ note: {} });
     expect(e.sent()).toStrictEqual({ note: 'n', seats: 0, lit: false });
+  });
+
+  it('a start value the person chose stays under an entry the browser cannot read, and one nobody touched still goes', async () => {
+    const e = await openOn({ note: 'n' }, { note: {} });
+    await e.retype({ ...SEATS, desks: { type: 'number' } });
+    await e.edit('seats', '0');
+    await e.typeUnreadable('seats');
+    await e.typeUnreadable('desks');
+    await e.retype({ note: {} });
+    expect(e.sent()).toStrictEqual({ note: 'n', seats: 0 });
+  });
+
+  it('the text the person typed is that text again, not what they typed on the way to an entry the browser cannot read', async () => {
+    const e = await openOn({ note: 'n' }, { note: {} });
+    await e.add('seats', '5');
+    await e.retype(SEATS);
+    await e.typeUnreadable('seats', ['12']);
+    await e.retype({ note: {} });
+    expect(e.sent()).toStrictEqual({ note: 'n', seats: '5' });
+    expect(e.shown('seats')).toBe('5');
   });
 
   it('a yes/no value the person emptied is still empty', async () => {
