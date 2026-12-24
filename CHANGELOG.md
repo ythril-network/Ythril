@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 | Changes on upgrade | Action |
 |---|---|
-| Links lost in the web client stay lost; edges between entities are not affected | Check facts, chrono entries and files saved in the web client on 5.0.0 to 6.5.7 for links that are missing or wrong, first those saved from the Graph page or saved twice, and correct them |
+| Links lost in the web client stay lost; no edge between entities was removed | Check facts, chrono entries and files saved in the web client on 5.0.0 to 6.5.7 for links that are missing or wrong, first those saved from the Graph page or saved twice, and correct them |
+| Fields overwritten by such a save stay overwritten | Check records of every kind, edges included, for fields of the record that was opened right after them, and files for an emptied description or tags or those of another file |
 
 ### Fixed
 
