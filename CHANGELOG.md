@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.5.10] — 2026-12-24
+
+**A patch against damaged properties in every release up to 6.5.9: saving a record in the web client no longer turns numbers and yes/no values into text, removes a property that was stored elsewhere meanwhile, or keeps the old value of a field somebody emptied.**
+
+| Changes on upgrade | Action |
+|---|---|
+| Numbers and yes/no values that became text stay text (since 1.0.1) | `filter` with `{"properties.<key>": {"$type": "string"}}` lists the records of a space where one is text; store the value again through the API or a tool, the property rows keep a text as text |
+| Texts in a number or yes/no property stay replaced: "5 kg" became 5, "yes" became `false` (since 1.0.1) | No filter finds them. Check such properties in records that people edited in the web client |
+| Properties that a save removed stay removed: by the second save of an open record (since 6.0.0), and by any save of a fact (up to 2.4.0) or a chrono entry (2.0.0 to 2.4.0) | Check records that people edited in the web client while a tool, another tab or a synced instance wrote to them, and store what is missing again |
+| Texts and dates that somebody emptied, but that stayed stored, are still there (since 1.4.4) | Open the record again: it shows the stored value. Empty it and save |
+| Numbers that somebody emptied or mistyped are stored as `null`: in a fact or edge (since 1.0.1), a chrono entry (since 2.0.0), an entity (1.0.1 to 3.4.0) | `filter` with `{"properties.<key>": {"$type": "null"}}` lists them. Take the property out in the web client, or with `deleteFields` |
+| Not repaired: a save still sends every value the form shows, also a start value nobody chose, and replaces one that was stored elsewhere meanwhile | Reload the page before you edit a record that something else writes to; opening the record again can show an older state |
+
+### Fixed
+
+- **Web client:** editing one property of a record no longer turns the undeclared numbers and yes/no values of its other properties into text, for example 5 into "5".
+- **Web client:** a stored or typed value that does not fit its declared type stays as it is until somebody edits it. "yes" in a yes/no property became `false`, "5 kg" in a number property 5. The row of a number or date now shows such a text; it was empty.
+- **Web client:** an edited number or yes/no value without a declared type keeps its type when the new text fits it.
+- **Web client:** a property whose name begins or ends with a space is no longer renamed when another property of the record is edited.
+- **Web client:** emptying an optional text or date removes it when the record's type declares properties. The save succeeded, but an entity, edge or chrono entry kept the old value, and a fact stored an empty text. A property with a dot in its name still keeps its value.
+- **Web client:** an optional declared number can be emptied too. The save of an entity was refused with an error; a fact, edge or chrono entry stored `null`.
+- **Web client:** a number or date that the browser cannot read, such as "5-10", is marked in its row, and saving keeps the value from before. Such a number was treated like an emptied one.
+- **Web client:** the second save of an open entity, edge, fact or chrono entry no longer removes a property that was stored elsewhere after the page had read the record.
+- **Web client:** a property that is added and taken out again in the drawer is removed also when the first save was stored but its answer was lost.
+
 ## [6.5.9] — 2026-12-24
 
 **A security patch: when a model server refuses a call and repeats the key it was sent, people who may only read a space no longer see that key, neither in the answer to a search nor in a stored error message.**
