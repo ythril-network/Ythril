@@ -38,8 +38,7 @@ import { col, asFilter } from '../../db/mongo.js';
 import type { PlaintextFile } from '../plaintext-file.js';
 import { getDataRoot, getFaceRecognitionConfig } from '../../config/loader.js';
 import { faceRecognitionAllowed } from '../converters/media-level.js';
-import { updateFileMeta } from '../file-meta.js';
-import { linksStartingFrom } from '../../brain/link-adjacency.js';
+import { addLink } from '../../brain/links.js';
 import { log, peerText } from '../../util/log.js';
 import { SAY_ONCE_WINDOW_MS, warnOnce } from '../../util/warn-once.js';
 import { isUsableDescriptor } from './face-descriptor.js';
@@ -633,7 +632,7 @@ export async function embedFaces(
 
   // ── 5. Auto-label parent file ───────────────────────────────────────────
   //
-  // NOT under the claim, and said so: linking an entity to the file is an authored, seq-carrying write (`updateFileMeta`) that cannot
+  // NOT under the claim, and said so: linking an entity to the file is an authored, seq-carrying write (`addLink`) that cannot
   // join the claim's transaction. It is guarded by a read of the claim just before it and by rethrowing abandonment, which narrows
   // the window in which a path reused in that instant could take the label and does not close it (see `parentIsLive`, which says the same).
   if (autoLabelEntityId) {
@@ -646,18 +645,9 @@ export async function embedFaces(
         { projection: { _id: 1 } },
       ) as FileMetaDoc | null;
 
-      /*
-       * READ THE LINK ROWS, because the file's `entityIds` array went in 5.0 and `linkEntities` REPLACES
-       * the class wholesale. Appending to what a projection returned would have quietly become "this file
-       * links to exactly the one face I just recognised", deleting every other entity link on it.
-       */
-      const linked = parent
-        ? (await linksStartingFrom(spaceId, [fileId])).filter(r => r.toKind === 'entity').map(r => r.to)
-        : [];
-      if (parent && !linked.includes(autoLabelEntityId)) {
-        await updateFileMeta(spaceId, fileId, {
-          linkEntities: [...linked, autoLabelEntityId],
-        });
+      // The one link, and never the file's whole set (`linkEntities` REPLACES it): a link added meanwhile would be removed (Q-1208).
+      if (parent) {
+        await addLink(spaceId, fileId, 'file', autoLabelEntityId, 'entity');
         log.info(`Face recogniser: auto-labeled ${spaceId}/${fileId} → entity ${autoLabelEntityId}`);
       }
     } catch (err) {

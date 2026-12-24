@@ -15,7 +15,7 @@
  *
  * ## Seen red
  *
- * On v6.5.9 (fdf9b1db6): 7 of the first 26 cases. The case of many adds at once and those about a mark that arrives came later: @RED@
+ * On v6.5.10 (2b2362b1d): 7 of the first 28 cases. The one about strict linkage came later and was not run there.
  *
  * Run: node --test testing/standalone/one-link-write-touches-that-link-only-db.test.js  (a server build and the test MongoDB)
  */
@@ -233,6 +233,16 @@ describe('one link write touches that link only', { skip }, () => {
     const { from, held } = await seedFact();
     const { author } = await door.coll(S, 'facts').findOne({ _id: from });
     assert.deepEqual((await door.coll(S, 'links').findOne({ from, to: held })).author, author);
+  });
+
+  it('strict linkage asks for the target of this link only', async () => {
+    const { from, held, mine } = await seedFact();
+    // The space says nothing about strict linkage, which means strict. The refusal is the reference's, not the one of an entity deleted meanwhile.
+    await assert.rejects(add(from, randomUUID()), err => err.constructor.name === 'ReferenceRefusal' && err.code !== 'link_target_removed');
+    assert.deepEqual(await rowsOf(from), [held]);
+    await door.coll(S, 'entities').deleteOne({ _id: held });
+    assert.equal((await add(from, mine)).to, mine);
+    assert.deepEqual(await rowsOf(from), [held, mine].sort());
   });
 
   it('removing a link that is not there answers false', async () => {

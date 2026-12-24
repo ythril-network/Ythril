@@ -427,15 +427,15 @@ export async function fileLinksThisInstanceWrote(
 /**
  * The link rows starting from any of the file ids `froms`, each with the author that wrote it (absent where a row was written before authorship was
  * stamped): what a re-key of a file's row carries to its key (`files/move-links.ts`, `carryLinksToKey`), which has to keep each link under the instance
- * that wrote it. Chunked by the caller (an `$in` of ids).
+ * that wrote it, and with its id and version, for a caller that removes exactly the rows it read. Chunked by the caller (an `$in` of ids).
  */
 export async function fileLinksWithAuthors(
   spaceId: string, froms: readonly string[],
-): Promise<Array<LinkEnd & { author?: AuthorRef }>> {
+): Promise<Array<LinkEnd & { _id: string; seq?: number; author?: AuthorRef }>> {
   if (froms.length === 0) return [];
   return await col<LinkDoc>(spaceCollection(spaceId, 'links'))
-    .find(asFilter<LinkDoc>({ fromKind: 'file', from: { $in: [...froms] } }), { projection: { from: 1, fromKind: 1, to: 1, toKind: 1, author: 1 } })
-    .toArray() as Array<LinkEnd & { author?: AuthorRef }>;
+    .find(asFilter<LinkDoc>({ fromKind: 'file', from: { $in: [...froms] } }), { projection: { from: 1, fromKind: 1, to: 1, toKind: 1, author: 1, seq: 1 } })
+    .toArray() as Array<LinkEnd & { _id: string; seq?: number; author?: AuthorRef }>;
 }
 
 /**
