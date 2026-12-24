@@ -38,7 +38,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { linesUnderUnshippedSections } from './_changelog-sections.mjs';
 import {
-  CHANGELOG_FILE, UNRELEASED_FILE, UNRELEASED_POINTER, isContentLine, misplacedLines, unreleasedBounds, unreleasedLines,
+  CHANGELOG_FILE, UNRELEASED_FILE, UNRELEASED_POINTER, describeStrayLines, isContentLine, misplacedLines, strayLines, unreleasedBounds,
+  unreleasedLines,
 } from './_changelog-files.mjs';
 import { runningUnderCi } from '../testing/_shared/running-under-ci.mjs';
 
@@ -120,7 +121,15 @@ function addedLines(file) {
 }
 
 const changelog = readFileSync(CHANGELOG_FILE, 'utf8');
+const unreleased = existsSync(UNRELEASED_FILE) ? readFileSync(UNRELEASED_FILE, 'utf8') : '';
 const addedToChangelog = addedLines(CHANGELOG_FILE);
+
+// Asked of every branch too: a line no rule reads is left behind or deleted by the release, whoever wrote it.
+const stray = strayLines(unreleased);
+if (stray.length > 0) {
+  console.error(`check-changelog: ${describeStrayLines(stray)}.`);
+  process.exit(1);
+}
 
 // Asked of every branch, one that ships nothing included: a line in the old place is in no release, whoever wrote it.
 const misplaced = misplacedLines(changelog).map(l => l.n).filter(n => addedToChangelog.includes(n));
@@ -138,7 +147,6 @@ if (shipped.length === 0) {
   process.exit(0);
 }
 
-const unreleased = existsSync(UNRELEASED_FILE) ? readFileSync(UNRELEASED_FILE, 'utf8') : '';
 if (!unreleasedBounds(unreleased.split(/\r?\n/))) {
   console.error(`check-changelog: ${UNRELEASED_FILE} has no "## [Unreleased]" section — add one.`);
   process.exit(1);

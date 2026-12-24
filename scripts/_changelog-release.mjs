@@ -9,7 +9,7 @@
 import { changelogSection, sectionContentLines, headingFor } from './changelog-section.mjs';
 import { changelogMechanisms, describeMechanisms } from './_changelog-mechanisms.mjs';
 import { codeSurfaces } from './_changelog-surfaces.mjs';
-import { CHANGELOG_FILE, UNRELEASED_FILE, unreleasedBounds, waitingLines } from './_changelog-files.mjs';
+import { CHANGELOG_FILE, UNRELEASED_FILE, describeStrayLines, strayLines, unreleasedBounds, waitingLines } from './_changelog-files.mjs';
 
 /**
  * Why `version` may not be released with these two texts; empty when nothing in them stands against it.
@@ -28,6 +28,9 @@ export function changelogProblems(changelog, unreleased, version, { releasing = 
 
   const headless = files.filter(([, body]) => !unreleasedBounds(body.split('\n')));
   for (const [file] of headless) problems.push(`the [Unreleased] heading of ${file} is gone. It must exist so the next change has somewhere to go.`);
+
+  const stray = strayLines(waiting);
+  if (stray.length > 0) problems.push(`${describeStrayLines(stray)}.`);
 
   // (a) a dated section for THIS version.
   //

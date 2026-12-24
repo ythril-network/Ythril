@@ -14,7 +14,8 @@
  *  - It says by how many lines the section is over the limit of a released section (`SECTION_MAX_LINES`). It never shortens one:
  *    which line to tighten is for a person to choose, with the whole section in sight.
  *
- * It changes nothing, says why and exits 1 when the version has a section, the version or the date is not one, or no line waits.
+ * It changes nothing, says why and exits 1 when the version has a section, the version or the date is not one, no line waits, or
+ * a line stands where no rule reads it (`strayLines`).
  * It runs over the two files of the working directory. The one sentence a release opens with is written by hand after it.
  *
  * Usage: node scripts/cut-changelog.mjs <version> <date>
@@ -22,7 +23,9 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { CHANGELOG_KINDS, SECTION_MAX_LINES } from './changelog-section.mjs';
-import { CHANGELOG_FILE, UNRELEASED_FILE, UPGRADE_TABLE_HEAD, isContentLine, unreleasedBounds } from './_changelog-files.mjs';
+import {
+  CHANGELOG_FILE, UNRELEASED_FILE, UPGRADE_TABLE_HEAD, describeStrayLines, isContentLine, strayLines, unreleasedBounds,
+} from './_changelog-files.mjs';
 import { isEntryPoint } from './_shared/script-cli.mjs';
 
 /** The body the unreleased file has when nothing waits. */
@@ -65,6 +68,8 @@ export function cutRelease({ changelog, unreleased, version, date }) {
   if (lines.some(l => l.startsWith(`## [${version}]`))) return { refused: `${version} has a section in ${CHANGELOG_FILE} already` };
   const at = unreleasedBounds(lines);
   if (!at) return { refused: `${CHANGELOG_FILE} has no "## [Unreleased]" heading to put the release under` };
+  const stray = strayLines(unreleased);
+  if (stray.length > 0) return { refused: describeStrayLines(stray) };
   const waiting = unreleased.split(/\r?\n/);
   const from = unreleasedBounds(waiting);
   const parts = from ? partsOf(waiting.slice(from.heading + 1, from.end)).filter(part => part.some(isContentLine)) : [];

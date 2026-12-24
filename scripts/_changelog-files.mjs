@@ -15,12 +15,14 @@
  *  - {@link unreleasedLines}: what is waiting for the next release, with the line numbers of its own file.
  *  - {@link misplacedLines}: what stands under `[Unreleased]` in `CHANGELOG.md` beside the sentence that points here.
  *  - {@link waitingLines}: both of these together, which is what a release may not leave behind.
+ *  - {@link strayLines}: what stands in the unreleased file where none of the readings above reaches it.
  *  - {@link readWholeChangelog}: both files as one text, for a gate that asks what the changelog SAYS. Its line numbers are no
  *    file's own, so a gate that names a line reads the two files one after the other instead.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CHANGELOG_KINDS } from './changelog-section.mjs';
 
 export const CHANGELOG_FILE = 'CHANGELOG.md';
 export const UNRELEASED_FILE = 'changelog/UNRELEASED.md';
@@ -30,6 +32,16 @@ export const UNRELEASED_POINTER = `The changes of the next release are in [${UNR
 
 /** The head of the table of breaking changes, in a release section and in the unreleased one. */
 export const UPGRADE_TABLE_HEAD = Object.freeze(['| Changes on upgrade | Action |', '|---|---|']);
+
+/** What stands above `## [Unreleased]` in {@link UNRELEASED_FILE}. A new wording is written here and there in one change. */
+export const UNRELEASED_OPENING = Object.freeze([
+  '# Changelog: the next release',
+  '',
+  'The changes that are in no release yet. Add a line under the heading of its kind, and a row to the table when an upgrade needs',
+  'an action or changes what a caller sees. A release takes these lines over word for word: `node scripts/cut-changelog.mjs <version> <date>`',
+  'moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.',
+  '',
+]);
 
 const UNRELEASED_HEADING = /^## \[Unreleased\]/i;
 
@@ -50,7 +62,35 @@ export function isContentLine(line) {
   return text !== '' && !/^#{1,6} /.test(text) && !UPGRADE_TABLE_HEAD.includes(text);
 }
 
-/** The content lines under `## [Unreleased]`: `{ n, text }` with `n` the 1-based line in the file. None without the heading. */
+/**
+ * The places of {@link UNRELEASED_FILE} that no rule reads, each `{ n, text, why }` with `n` the 1-based line: text above the
+ * `## [Unreleased]` heading that is not the {@link UNRELEASED_OPENING}, any further `## ` heading, and any heading under it that is
+ * not one of the six kinds. A release would leave a line there behind, or delete it. None without the heading: that is refused
+ * as such.
+ */
+export function strayLines(text) {
+  const lines = text.split(/\r?\n/);
+  const at = unreleasedBounds(lines);
+  if (!at) return [];
+  const opening = new Set(UNRELEASED_OPENING);
+  const kinds = new Set(CHANGELOG_KINDS.map(k => `### ${k}`));
+  const why = (line, i) => {
+    if (i === at.heading) return null;
+    if (/^\s*## /.test(line)) return 'a further "## " heading';
+    if (i < at.heading) return line.trim() === '' || opening.has(line.trimEnd()) ? null : 'text above "## [Unreleased]"';
+    return /^\s*#{1,6} /.test(line) && !kinds.has(line.trimEnd()) ? 'a heading that is none of the kinds' : null;
+  };
+  return lines.map((line, i) => ({ n: i + 1, text: line, why: why(line, i) })).filter(l => l.why);
+}
+
+/** The one refusal of {@link strayLines}, in the words the branch check, the cut and the release gate all use; no final period. */
+export function describeStrayLines(stray) {
+  const places = stray.map(l => `line ${l.n} (${l.why}): "${l.text.trim().slice(0, 90)}"`).join('; ');
+  return `${UNRELEASED_FILE} has lines where no rule reads them and a release would lose them; move each under the heading of its `
+    + `kind, below "## [Unreleased]": ${places}`;
+}
+
+/** The content lines under `## [Unreleased]`:`{ n, text }` with `n` the 1-based line in the file. None without the heading. */
 export function unreleasedLines(text) {
   const lines = text.split(/\r?\n/);
   const at = unreleasedBounds(lines);
