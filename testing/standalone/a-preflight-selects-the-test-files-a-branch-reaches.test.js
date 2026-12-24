@@ -226,9 +226,12 @@ describe('reached-test-files: the client specs that read server source as text',
     assert.deepEqual(r.clientReaders, ['client/src/app/pages/files/answers.spec.ts', 'client/src/app/testing/contract.spec.ts']);
   });
 
-  it('a change outside the server selects none of them', () => {
-    const r = selectReached({ changed: ['client/src/app/core/plain.spec.ts'], sources: CLIENT_TREE });
-    assert.deepEqual(r.clientReaders, []);
+  it('every partial answer names the list, empty for a change outside the server and for no change at all: the client stage reads it unasked', () => {
+    for (const changed of [[], ['client/src/app/core/plain.spec.ts'], ['docs/a.md'], ['testing/standalone/a-star-spec.test.js']]) {
+      const r = selectReached({ changed, sources: CLIENT_TREE });
+      assert.equal(r.everything, false, r.why);
+      assert.deepEqual(r.clientReaders, [], `changed: ${changed.join(', ') || 'nothing'}`);
+    }
   });
 
   it('the real checkout: a change to one server source selects the contract specs, and the client stage runs them', () => {
