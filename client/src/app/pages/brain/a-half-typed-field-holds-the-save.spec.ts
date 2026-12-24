@@ -41,7 +41,7 @@ const FIELDS: [what: string, kind: Kind, control: string, label: string][] = [
   ['a number among the properties', 'entity', '.prop-row input[type="number"]', 'seats'],
 ];
 
-async function openOn(kind: Kind) {
+async function openOn(kind: Kind, over: object = {}) {
   const sent: object[] = [];
   const update = (_space: string, _id: string, body: object) => { sent.push(body); return of({ ...RECORDS[kind], ...body }); };
   TestBed.configureTestingModule({
@@ -62,7 +62,7 @@ async function openOn(kind: Kind) {
   const settle = async () => { for (let i = 0; i < 3; i++) { fixture.detectChanges(); await fixture.whenStable(); } };
   const state = TestBed.inject(RecordDrawerState);
   state.spaceId.set('work');
-  (state.open as (kind: Kind, record: object) => void)(kind, structuredClone(RECORDS[kind]));
+  (state.open as (kind: Kind, record: object) => void)(kind, structuredClone({ ...RECORDS[kind], ...over }));
   await settle();
   return {
     el, sent, settle,
@@ -120,6 +120,37 @@ describe.each(FIELDS)('%s', (_what, kind, control, label) => {
     const d = await openOn(kind);
     expect(nameOf(d.field(control))).toContain(label);
   });
+});
+
+/** The tag's own remove button, as a person presses it. */
+const takeTag = async (d: Awaited<ReturnType<typeof openOn>>, tag: string): Promise<void> => {
+  d.el.querySelector<HTMLButtonElement>(`app-tag-input button[aria-label*="${tag}"]`)!.click();
+  await d.settle();
+};
+
+// The server unites the tags of these two kinds with the stored ones: a list with one tag less removes nothing, and said "saved" (Q-1198).
+it.each(['entity', 'edge'] as const)(
+  'one tag taken off an %s holds the save back and is named; all of them off is a removal', async kind => {
+    const d = await openOn(kind, { tags: ['red', 'blue'] });
+    await takeTag(d, 'blue');
+    await d.save();
+    expect(d.sent).toEqual([]);
+    expect(d.alerts()).toContain('blue');
+    expect(d.alerts(), 'a tag that stays is not named').not.toContain('red');
+    expect(document.activeElement).toBe(d.field('app-tag-input input'));
+    await takeTag(d, 'red');
+    await d.save();
+    expect(d.sent).toHaveLength(1);
+    expect(d.sent[0]).toMatchObject({ deleteFields: ['tags'] });
+    expect(d.alerts()).toBe('');
+  });
+
+it('one tag taken off a chrono entry is saved: there the list that is sent is the list that is stored', async () => {
+  const d = await openOn('chrono', { tags: ['red', 'blue'] });
+  await takeTag(d, 'blue');
+  await d.save();
+  expect(d.sent).toHaveLength(1);
+  expect(d.sent[0]).toMatchObject({ tags: ['red'] });
 });
 
 it('an emptied start holds the save back too: a chrono entry cannot be without one', async () => {

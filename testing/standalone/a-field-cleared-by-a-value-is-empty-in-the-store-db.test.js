@@ -31,7 +31,8 @@ const REQUIRED = {
 /** Per kind: the field, the value it is given first, and the value that clears it. */
 const ROWS = {
   fact: [['type', 'note', ''], ['linkEntities', [OTHER], []], ['superseded', true, false], ['suppressEmbeddings', true, false]],
-  entity: [['type', 'person', ''], ['superseded', true, false], ['suppressEmbeddings', true, false]],
+  // No type here: every door demands one of an entity, so the popup names it as a field that cannot go.
+  entity: [['superseded', true, false],['suppressEmbeddings', true, false]],
   edge: [['type', 'strong', ''], ['superseded', true, false], ['suppressEmbeddings', true, false]],
   chrono: [['linkEntities', [OTHER], []], ['linkFacts', [OTHER_FACT], []], ['superseded', true, false]],
 };
