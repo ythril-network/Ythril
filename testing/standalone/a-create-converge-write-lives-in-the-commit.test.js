@@ -115,6 +115,7 @@ const EXEMPT = {
   'server/src/sync/tombstone-apply.ts:applyPeerTombstones': 'sync: a peer\'s tombstones delete their records',
   'server/src/brain/candidate-prune.ts:pruneCandidateCollection': 'prunes candidate rows; the collection name is computed',
   'server/src/spaces/lifecycle.ts:wipeSpaceUnqueued': 'the space wipe (its body, run by the space-act runner)',
+  'server/src/spaces/lay-working-lists.ts:layWorkingList': 'the repeat of a rename lays a working list together; it throws for any name outside WORKING_COLLECTIONS, which holds no record collection',
   'server/src/spaces/_shared.ts:repairStaleSpaceIdsReporting': 'repair: rewrites a stale spaceId field in every collection',
   'server/src/db/keyed-move-undo.ts:snapshotKeyedMove': 'the undo of a refused rename: puts back documents it read before the move (a counter, a floor, scan cursors, usage buckets), never a record',
   // sync ingest and import: the receiver stores what a peer or a restore sent, through ONE writer (`Q-107` part 1;

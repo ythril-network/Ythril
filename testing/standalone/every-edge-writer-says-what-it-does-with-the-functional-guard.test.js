@@ -102,6 +102,7 @@ const WRITERS = {
   'server/src/db/drop-link-arrays.ts:dropLinkArrays': { marker: 'none-by-design', why: 'boot migration of the retired link arrays' },
   'server/src/db/rekey-memory-kind-to-fact.ts:rekeyMemoryKindToFact': { marker: 'none-by-design', why: 'boot migration of the memory kind' },
   'server/src/db/restore.ts:backupLoader': { marker: 'none-by-design', why: 'a dump restored verbatim into a collection emptied for it: every marker comes back with the from and label it was written with, and a restore act builds the guard index before it loads, so a duplicate marker in the backup fails the act' },
+  'server/src/spaces/lay-working-lists.ts:layWorkingList': { marker: 'none-by-design', why: 'lays a working list together (it throws for any name outside WORKING_COLLECTIONS); never edges' },
   'server/src/spaces/_shared.ts:repairStaleSpaceIdsReporting': { marker: 'none-by-design', why: 'rewrites a stale spaceId field in every collection' },
   'server/src/db/keyed-move-undo.ts:snapshotKeyedMove': { marker: 'none-by-design', why: 'puts back keyed documents of instance-wide collections (a counter, a floor, scan cursors, usage buckets) as they were read before a rename moved them; never an edge' },
   // Q-624 (slice I3): the fork module's writers of fork rows (section 7 and the orphan resolve of section 9), each a new row with no marker.

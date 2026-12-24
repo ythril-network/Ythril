@@ -29,8 +29,9 @@
  *
  * ## Its time alone
  *
- * Alone it takes 26 s (measured 2026-12-03). In a database job it runs beside the other files of its shard on one Mongo, and a
- * recorded run reads more than that: the time of the crowd, not of this file.
+ * With a Mongo of its own and two processors it takes 99 s (measured 2026-12-24): each case renames a whole space, and no single one takes
+ * over 5 s. In a database job it runs beside the other files of its shard on one Mongo, and a recorded run can read more than that: the
+ * time of the crowd, not of this file.
  *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
  *      node --test testing/standalone/a-refused-rename-leaves-the-space-whole-db.test.js
@@ -447,35 +448,39 @@ describe('a refused rename leaves the space whole', { skip }, () => {
     await assertRetryCompletes('repeat', r);
   });
 
+  /** Armed at the rename's last store step: the next write of config.json that names `newId` as a space (the commit's) fails, once. */
+  function failTheCommitOf(newId) {
+    const realWrite = fs.writeFileSync;
+    let failed = 0;
+    fs.writeFileSync = function failTheCommit(file, data, ...rest) {
+      if (failed === 0 && String(file).endsWith('config.json.tmp') && String(data).includes(`"id": "${newId}"`)) {
+        failed++;
+        fs.writeFileSync = realWrite;
+        throw Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO', syscall: 'write' });
+      }
+      return realWrite.call(this, file, data, ...rest);
+    };
+    return { failed: () => failed, lift: () => { fs.writeFileSync = realWrite; } };
+  }
+
   it('the config write that commits the rename fails and the move back is refused: the config is read again, so it still names the space by its old id and the same rename completes', async () => {
     const id = idOf('commitwrite');
     const newId = `${id}-moved`;
     const proto = Object.getPrototypeOf(door.mongo.col('probe'));
     const realBulk = proto.bulkWrite;
-    const realWrite = fs.writeFileSync;
-    let failed = 0;
-    // Armed at the last store step: the next write of config.json that names the new id (the commit's) fails, once.
+    let commit;
     proto.bulkWrite = async function plant(...args) {
-      if (this.collectionName === ACTIVITY && failed === 0) {
-        fs.writeFileSync = function failTheCommit(file, data, ...rest) {
-          if (failed === 0 && String(file).endsWith('config.json.tmp') && String(data).includes(`"id": "${newId}"`)) {
-            failed++;
-            fs.writeFileSync = realWrite;
-            throw Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO', syscall: 'write' });
-          }
-          return realWrite.call(this, file, data, ...rest);
-        };
-      }
+      if (this.collectionName === ACTIVITY) commit ??= failTheCommitOf(newId);
       return realBulk.apply(this, args);
     };
     try {
       const r = await refused('commitwrite', (n, cols) => { for (const c of cols) faults.fail('rename', `${n}_${c}`, failure(`back-${c}`)); });
-      assert.equal(failed, 1, 'the commit\'s config write was not failed, so the rename never reached its commit');
+      assert.equal(commit?.failed(), 1, 'the commit\'s config write was not failed, so the rename never reached its commit');
       assert.deepEqual(getConfig().spaces.map(s => s.id).filter(s => s === id || s === newId), [id], 'the config in memory names the space by its new id although the file does not');
       assert.ok(r.where[newId].collections.length > 0, 'nothing stays under the new name, so the move back was not the one refused');
       await assertRetryCompletes('commitwrite', r);
     } finally {
-      fs.writeFileSync = realWrite;
+      commit?.lift();
       proto.bulkWrite = realBulk;
     }
   });
@@ -559,28 +564,35 @@ describe('a refused rename leaves the space whole', { skip }, () => {
 
   /**
    * Refuse the rename of `c` at its commit, after `makeAgain(id)` made something under the old name at the rename's last store step: by then every
-   * collection and both folders have moved. `lift` takes the refusal away again.
+   * collection and both folders have moved. The commit is refused by its config write, which leaves the new id free, so that the repeat can finish the
+   * rename; `idGiven` refuses it by giving the new id away instead, and `stepFails` says that an earlier step has failed already, which refuses the rename
+   * before it tries its commit.
    */
-  async function refusedAfter(c, makeAgain) {
+  async function refusedAfter(c, makeAgain, { idGiven = false, stepFails = false } = {}) {
     const newId = `${idOf(c)}-moved`;
     const proto = Object.getPrototypeOf(door.mongo.col('probe'));
     const realBulk = proto.bulkWrite;
     let made = 0;
+    let commit;
     proto.bulkWrite = async function atTheLastStep(...args) {
       if (this.collectionName === ACTIVITY && made === 0) {
         made++;
         await makeAgain(idOf(c));
-        mutateConfig(cfg => { cfg.retiredSpaceIds = [...(cfg.retiredSpaceIds ?? []), newId]; });
+        if (idGiven) mutateConfig(cfg => { cfg.retiredSpaceIds = [...(cfg.retiredSpaceIds ?? []), newId]; });
+        else commit = failTheCommitOf(newId);
       }
       return realBulk.apply(this, args);
     };
     try {
       const r = await refused(c, () => {});
       assert.equal(made, 1, `${c}: the rename never reached its last store step, so nothing was made under the old name`);
+      if (stepFails) assert.equal(commit.failed(), 0, `${c}: the rename went on to its commit although a step had failed`);
+      else if (!idGiven) assert.equal(commit.failed(), 1, `${c}: the commit's config write was not failed`);
       return r;
     } finally {
       proto.bulkWrite = realBulk;
-      mutateConfig(cfg => { cfg.retiredSpaceIds = (cfg.retiredSpaceIds ?? []).filter(s => s !== newId); });
+      commit?.lift();
+      if (idGiven) mutateConfig(cfg => { cfg.retiredSpaceIds = (cfg.retiredSpaceIds ?? []).filter(s => s !== newId); });
     }
   }
   const lateFile = (dir) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'late.txt'), 'late'); };
@@ -609,7 +621,7 @@ describe('a refused rename leaves the space whole', { skip }, () => {
   }
 
   it('an empty files folder made again under the old name does not stop the move back: the space is whole', async () => {
-    const r = await refusedAfter('againempty', (id) => fs.mkdirSync(dirOf(id), { recursive: true }));
+    const r = await refusedAfter('againempty', (id) => fs.mkdirSync(dirOf(id), { recursive: true }), { idGiven: true });
     assert.equal(r.a.status, 409, `answered ${r.a.status}, not the commit's 409: ${r.a.raw}`);
     assertWhole('againempty', r.where, { home: r.id, away: r.newId, collections: r.collections });
     assert.deepEqual(standing(r.id), { marker: null, act: null }, 'a rename moved fully back still stands as an act or a marker');
@@ -641,7 +653,7 @@ describe('a refused rename leaves the space whole', { skip }, () => {
     const land = async () => { letGo(); await landed; };
     setSpaceActKnobsForTest({ SPACE_ACT_FS_MS: 1000 });   // the looks at both folders, in the same step before the held call, are real and need their time
     try {
-      const r = await refusedAfter(c, (id) => meanwhile(id, land));
+      const r = await refusedAfter(c, (id) => meanwhile(id, land), { stepFails: true });
       assert.ok(landed, `${c}: the folder's move never began, so nothing was slow`);
       return { r, land };
     } finally {

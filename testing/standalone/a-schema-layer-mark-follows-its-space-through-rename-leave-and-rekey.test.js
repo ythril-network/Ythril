@@ -33,6 +33,14 @@ describe('the seeded mark of a space', () => {
     assert.deepEqual(cfg.networks[0].schemaLayerSeeded, { new: 'layer', other: 'own' }, 'the mark stayed under the old id');
   });
 
+  it('moves, as every map kept by the space\'s id does, also to an id that every object has as a name of its own', () => {
+    const space = { id: 'old', label: 'old', folders: [], meta: {} };
+    const maps = ['schemaLayers', 'schemaLayerUnread', 'schemaLayerSeeded', 'spaceOrigins', 'rdfBaseConflicts'];
+    const net = network(Object.fromEntries(maps.map(m => [m, { old: `${m} of the space` }])));
+    applySpaceRenameToConfig({ spaces: [space], networks: [net], tokens: [], retiredSpaceIds: [] }, space, 'old', 'constructor');
+    for (const m of maps) assert.deepEqual(Object.entries(net[m]), [['constructor', `${m} of the space`]], `${m} stayed under the old id`);
+  });
+
   it('is cleared when the space leaves the network', () => {
     const net = network();
     const out = takeSpaceOutOfNetwork(net, 'old');

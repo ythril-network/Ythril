@@ -137,6 +137,7 @@ const KEEP = {
   ...keep('writes derived local fields (a vector, matchedText, embedding state): no schema reads them', [
     'brain/suppression-sweep.ts:sweepSuppressedVectors', 'files/derived-fields.ts:writeDerivedFields',
   ]),
+  ...keep('lays a working list together (it throws for any name outside WORKING_COLLECTIONS); it never writes a record row', ['spaces/lay-working-lists.ts:layWorkingList']),
   ...keep('writes or clears the write guard marker, a local-only lock', ['brain/write-plan/commit.ts:clearStaleWriteGuard']),
   ...keep('re-keys ids or space ids, or drops a retired array no schema declares: the content a rule reads is unchanged', [
     'db/drop-link-arrays.ts:dropLinkArrays', 'db/rekey-memory-kind-to-fact.ts:rekeyMemoryKindToFact', 'files/rekey-rows.ts:rekeyRows',

@@ -37,6 +37,7 @@ const ACT_LIST_EXEMPT = new Map([
   ['server/src/config/types.ts', 'the declaration of the field and of SpaceActEntry; it decides nothing'],
   ['server/src/spaces/rename.ts', 'applySpaceRenameToConfig rewrites an entry\'s localId inside the rename\'s one commit (X3); a rewrite, never a refusal, hold or admission'],
   [MARKER_MODULE, 'asks another question than the predicate: is this the NEW id of a rename that is not over (Q-1122); the predicate answers for the id an act is registered on'],
+  ['server/src/spaces/space-act-gauges.ts', 'lists the entries of one space and counts them all for the metrics; it refuses, holds and admits nothing'],
 ]);
 
 /** Files that may name `pendingSpaceOp` besides the write gate and the runner, and why. Each must still match. */
