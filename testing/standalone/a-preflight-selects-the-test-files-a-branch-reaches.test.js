@@ -9,6 +9,7 @@
  * - a package file, a lockfile, a tsconfig, a harness file (`testing/_init/**`, `testing/_shared/**`, `scripts/preflight.mjs`,
  *   `scripts/_shared/**`) and a file the graph cannot place each answer EVERYTHING, with that file named as the reason: the guard is inside
  *   the module, so no caller can drop it, and an unknown answer is never an empty selection;
+ * - a deleted test of any kind reaches only the tests that name it, because nothing imports a test; any other deleted file answers everything;
  * - the database budget runs every reached file within 10 recorded minutes, else the ones within two imports of a changed file, and names
  *   the rest as left to the Full run; the near files are kept nearest first and only while their recorded seconds fit the same budget, so no
  *   path runs past it.
@@ -94,6 +95,29 @@ describe('reached-test-files: which standalone files a change reaches', () => {
     assert.equal(r.everything, true);
     assert.match(r.why, /gone\.ts/);
   });
+
+  for (const test of ['client/src/app/pages/gone-page.component.spec.ts', 'testing/integration/gone.test.js', 'testing/standalone/gone-db.test.js']) {
+    it(`a deleted test (${test}) adds nothing to what the rest of the change reaches: nothing imports a test`, () => {
+      const alone = selectReached({ changed: ['server/src/db/leaf.ts'], sources: TREE });
+      const r = selectReached({ changed: [test, 'server/src/db/leaf.ts'], deleted: [test], sources: TREE });
+      assert.equal(r.everything, false, r.why);
+      assert.deepEqual(r.files, alone.files);
+    });
+
+    it(`a deleted test (${test}) that a standalone test names selects that test`, () => {
+      const r = selectReached({ changed: [test], deleted: [test], sources: [...TREE, S('testing/standalone/names-it.test.js', `readFileSync('${test}')`)] });
+      assert.equal(r.everything, false, r.why);
+      assert.deepEqual(r.files, ['testing/standalone/names-it.test.js']);
+    });
+  }
+
+  for (const file of ['client/src/app/pages/gone-page.component.ts', 'testing/standalone/_gone-helper.mjs']) {
+    it(`a deleted file that is no test (${file}) answers everything, also when a test names it`, () => {
+      const r = selectReached({ changed: [file], deleted: [file], sources: [...TREE, S('testing/standalone/names-it.test.js', `readFileSync('${file}')`)] });
+      assert.equal(r.everything, true, r.why);
+      assert.match(r.why, new RegExp(escapeRegExp(file)));
+    });
+  }
 
   it('near(2) holds the files within two imports of a changed file, and a changed test itself', () => {
     const r = selectReached({ changed: ['server/src/db/leaf.ts', 'testing/standalone/an-unrelated.test.js'], sources: TREE });
