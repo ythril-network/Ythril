@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | Not repaired: a link removed from a file while the file is being moved, or after a restart cut the move off, can come back at the new path | Remove it again after the move |
 | Not repaired: links set through a file's details while the file is being moved stay at the old path, and the call answers `404` | Set them again at the new path |
 | Not repaired: after a restart cut off a file's move, a new file at the old path can show the moved file's links. A new version at the new path can miss a link added during the move, and can lose all links while the old path has a record | Check the links of the files at both paths |
+| Not repaired: a file uploaded again at its path while its deletion still runs can lose the new description, tags and properties and its processing; the file itself stays | Upload it again once the deletion has answered |
 | Not repaired: saving a record under its existing id, with a save tool or a create call, can replace what a sync stored in it at the same moment under the same version | Change existing records with the update calls |
 | Not repaired: a save still sends the form's name, description and links, a fact's or chrono entry's tags, and start values nobody chose; they replace what was stored elsewhere meanwhile | Reload the page before you edit a record that something else writes to |
 
