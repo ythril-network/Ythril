@@ -330,6 +330,23 @@ describe('a save keeps the links its form has not read', () => {
       expect(store.model.description).toBe('before');
     });
 
+    it('read again by every tick of the page: a read slower than the ticks still fills the form', () => {
+      file('a.md', 'before');
+      const store = TestBed.inject(FileMetaStore);
+      store.load('work', 'a.md'); server.serve();
+      const asked = (): TestRequest[] => TestBed.inject(HttpTestingController).match(r => JSON.stringify(r.body).includes('"collection":"files"'));
+      store.refresh();
+      const [first] = asked();
+      store.refresh();
+      expect(first!.cancelled).toBe(false);
+      first!.flush({ ok: true, data: { results: [{ _id: 'a.md', path: 'a.md', description: 'written by the job', tags: [] }], total: 1, limit: 1, skip: 0, truncated: false } });
+      server.serve();
+      expect(store.model.description).toBe('written by the job');
+      // The next tick after an answer asks again.
+      store.refresh();
+      expect(asked().length).toBe(1);
+    });
+
     it('opened while the one before is still being read: the late answer does not fill this form', () => {
       file('a.md', 'of a'); file('b.md', 'of b', { linkEntities: ['e7'] });
       const store = TestBed.inject(FileMetaStore);
