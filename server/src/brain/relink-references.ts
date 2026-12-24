@@ -16,7 +16,7 @@
  * - **The collision is decided by identity, not by id** ({@link storedEdgeIdentities}): an edge from before 3.6, or a peer's edge relinked in place, is
  *   stored under an id its identity does not derive, and looked up by id its collision is invisible. A relink whose identity the survivor already holds
  *   is a duplicate: deleted with its tombstone, never moved into the unique index.
- * - **An edge moves by re-key, and where the re-key declines (a peer authored it) it is written in place** — dropping that write would leave the edge
+ * - **An edge moves by re-key, and where the re-key declines (a peer authored it, or its new id is held by another relationship) it is written in place** — dropping that write would leave the edge
  *   pointing at the record this call's caller deletes. The write guard is dropped on the in-place write, never restamped.
  * - **A link is RE-KEYED**: its id derives from both ends. The old id gets a tombstone below the new row's version, and a row the survivor already
  *   holds is kept as it is, author included.
@@ -208,12 +208,13 @@ export async function relinkEdgesOfRecord(
    * owns the delete-and-insert, the tombstones, and the seq ordering that makes one safe on a synced collection.
    *
    * Where it declines (`null`) the endpoints are written IN PLACE: an edge a PEER authored is not moved (its copy would refuse our tombstone and hold
-   * two rows), and dropping the write would leave the edge pointing at the record this relink's caller deletes.
+   * two rows), nor is one whose new id another relationship still holds (`stayWhereTaken`), and dropping the write would leave the edge pointing at the
+   * record this relink's caller deletes.
    */
   // UNSTAMP (Q-736, D-N1), re-keyed and in place alike: a relink moves an edge onto new ends, which an endpoint-kind rule or a functional label
   // may forbid there, and checks nothing, so the schema stamp ("conforms as stored") no longer holds and goes with the move.
   const moved = await rekeyEdges(spaceId, toRelink.map(r => ({ existing: r.edge, next: { from: r.from, to: r.to } })),
-    { updatedAt: now }, Object.keys(UNSTAMP.$unset), session, undefined, { moveForeign });
+    { updatedAt: now }, Object.keys(UNSTAMP.$unset), session, undefined, { moveForeign, stayWhereTaken: true });
   const inPlace = toRelink.filter((_, i) => moved[i] === null);
   if (inPlace.length > 0) {
     // A relink moves `from`, and the write guard (`_functionalGuard`, cleared by `UNSET_GUARD`) is a function of `(from, label)`: it is DROPPED, never
@@ -312,21 +313,23 @@ export async function relinkLinksOfRecord(
 }
 
 /**
- * The embed-queue work the re-keyed edges leave, run once the transaction has COMMITTED: retire the old ids' jobs, enqueue the new ones. Relinking changes
+ * The embed-queue work a relink leaves, run once the transaction has COMMITTED: retire the jobs of the ids that are gone (a re-keyed edge's old one, and a
+ * duplicate's: a job that failed for good is claimed by nobody, so it would outlive its edge), enqueue the new ones. Relinking changes
  * an edge's embed text either way, because it is built from the endpoint NAMES. Batched, and on the background lane: a hub's thousands of re-embeds must
  * not queue ahead of the writes people are waiting on. A failure to retire is `onRetireFailure`'s to say and never thrown: the relink is stored, and
  * reporting it failed would invite a retry of a change whose absorbed record no longer exists.
  */
 export async function settleRekeyedEmbeds(
-  spaceId: string, rekeyed: readonly EdgeRekey[], onRetireFailure: (err: unknown) => void,
+  spaceId: string, { rekeyed, deletedDuplicateEdgeIds }: Readonly<Pick<EdgeRelink, 'rekeyed' | 'deletedDuplicateEdgeIds'>>, onRetireFailure: (err: unknown) => void,
 ): Promise<void> {
-  if (rekeyed.length === 0) return;
+  const gone = [...rekeyed.map(m => embedQueueWorkFor(m).retire), ...deletedDuplicateEdgeIds];
+  if (gone.length === 0) return;
   try {
-    await retireEmbedJobs(spaceId, 'edge', rekeyed.map(m => embedQueueWorkFor(m).retire));
+    await retireEmbedJobs(spaceId, 'edge', gone);
   } catch (err) {
     onRetireFailure(err);
   }
-  await enqueueWriteEmbedJobs(spaceId, rekeyed.map(m => ({ recordType: 'edge' as const, recordId: embedQueueWorkFor(m).enqueue })),
+  if (rekeyed.length > 0) await enqueueWriteEmbedJobs(spaceId, rekeyed.map(m => ({ recordType: 'edge' as const, recordId: embedQueueWorkFor(m).enqueue })),
     { priority: EMBED_PRIORITY.background });
 }
 

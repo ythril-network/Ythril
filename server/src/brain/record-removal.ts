@@ -33,7 +33,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { readStoredById } from '../db/read-by-id.js';
 import { andPredicates } from '../db/and-predicates.js';
 import { inChunks } from '../util/chunks.js';
-import { log, peerText } from '../util/log.js';
+import { log, peerList, peerText, NAME_QUOTED } from '../util/log.js';
 import { nextUnheldPosition } from '../util/position-clock.js';
 import { recordPositions } from '../sync/record-position-stream.js';
 import { inHeldTransaction } from './held-transaction.js';
@@ -61,12 +61,12 @@ const REMOVED_PER_TRANSACTION: Readonly<Record<RemovableKind, number>> = { fact:
  * What a kind needs once its removal committed, besides the embed jobs every kind retires: the one place the per-kind difference lives. A kind with
  * nothing to add says so with a function that does nothing, so a new kind cannot be added without deciding.
  */
-export const AFTER_REMOVAL: Readonly<Record<RemovableKind, (spaceId: string, ids: readonly string[], actor: WebhookActor | undefined, went: Went) => Promise<void>>> = {
+export const AFTER_REMOVAL: Readonly<Record<RemovableKind, (spaceId: string, ids: readonly string[], actor: WebhookActor | undefined, times: RemovalTimes) => Promise<void>>> = {
   // The links a deleted fact or chrono entry STARTS describe a connection whose subject no longer exists, and nothing else would ever remove them.
   // Links pointing AT one belong to the readers' slice: removing them would delete another record's data. Its edges go whichever end it was: an edge is
   // no line in the other record's own list, and says nothing once one end is gone (Q-1141, `edges-of-removed-records.ts`).
-  fact: (spaceId, ids, actor, went) => takeWhatNamed(spaceId, 'fact', ids, actor, went),
-  chrono: (spaceId, ids, actor, went) => takeWhatNamed(spaceId, 'chrono', ids, actor, went),
+  fact: (spaceId, ids, actor, times) => removeLinksAndEdgesOf(spaceId, 'fact', ids, actor, times),
+  chrono: (spaceId, ids, actor, times) => removeLinksAndEdgesOf(spaceId, 'chrono', ids, actor, times),
   // Erasure has to reach the biometric copy too (`unlabelFacesForEntities`). Imported where it runs: `entities.ts` removes through this module.
   entity: async (spaceId, ids, actor, { began }) => {
     await (await import('./entities.js')).unlabelFacesForEntities(spaceId, [...ids]);
@@ -80,12 +80,25 @@ export const AFTER_REMOVAL: Readonly<Record<RemovableKind, (spaceId: string, ids
 };
 
 /** When a removal happened, for what its cascade takes: the record position it began at, and the time by which it had committed (ISO). */
-export interface Went { readonly began: number; readonly committedBy: string }
+export interface RemovalTimes { readonly began: number; readonly committedBy: string }
 
-/** A removed fact's or chrono entry's links and edges. `committedBy` bounds the edges: the record can be stored under its id again, and one written since is that record's. */
-async function takeWhatNamed(spaceId: string, kind: 'fact' | 'chrono', ids: readonly string[], actor: WebhookActor | undefined, { committedBy }: Went): Promise<void> {
-  await (await import('./links.js')).removeLinksFromMany(spaceId, ids, kind);
-  await removeEdgesNaming(spaceId, kind, ids, { writtenUntil: committedBy, actor });
+/** How many of the removed records one warning names. */
+const NAMED_RECORDS = 5;
+
+/**
+ * The links a removed fact or chrono entry starts, and the edges written here that name it. `committedBy` bounds the edges: the record can be stored under
+ * its id again, and one written since is that record's. A failure is thrown, and said first with the records: they are gone, so the delete cannot be
+ * repeated, and what still names them is found by this line only.
+ */
+async function removeLinksAndEdgesOf(spaceId: string, kind: 'fact' | 'chrono', ids: readonly string[], actor: WebhookActor | undefined, { committedBy }: RemovalTimes): Promise<void> {
+  try {
+    await (await import('./links.js')).removeLinksFromMany(spaceId, ids, kind);
+    await removeEdgesNaming(spaceId, kind, ids, { writtenUntil: committedBy, actor });
+  } catch (err) {
+    log.warn(`${kind} removal: ${ids.length} ${kind} record(s) were deleted in '${peerText(spaceId)}', but links or edges of them may be left, and nothing tries again: `
+      + `${peerList(ids, ', ', { count: NAMED_RECORDS, each: NAME_QUOTED })}: ${peerText(err)}`);
+    throw err;
+  }
 }
 
 /**
@@ -113,7 +126,7 @@ export async function removeRecords(
     const { removed, forks } = await removeChunk(spaceId, kind, chunk, opts.filter);
     if (removed.size === 0) continue;
     for (const id of removed) gone.add(id);
-    await afterRemovalCommitted(spaceId, kind, [...removed], forks, actor, began);
+    await afterRemovalCommitted(spaceId, kind, [...removed], forks, actor, { began, committedBy: new Date().toISOString() });
   }
   return gone;
 }
@@ -123,13 +136,12 @@ export async function removeRecords(
  * per kind (`Q-963`, vet-2 S7): one batched `retireEmbedJobs` (a failure is said, never undone), what the removed forks leave
  * (`settleRemovedForks`), the kind's own cascade ({@link AFTER_REMOVAL}, its straggler take-back bounded by `began`, the position the removal
  * began at) and one `<kind>.deleted` per removed record when an `actor` is given. The cascade is thrown, as it always was; the events go out
- * either way (see the module docblock).
+ * either way (see the module docblock). The caller takes `committedBy` directly after its commit, before anything else it does.
  */
 export async function afterRemovalCommitted(
-  spaceId: string, kind: RemovableKind, removed: readonly string[], forks: readonly string[], actor: WebhookActor | undefined, began: number,
+  spaceId: string, kind: RemovableKind, removed: readonly string[], forks: readonly string[], actor: WebhookActor | undefined, times: RemovalTimes,
 ): Promise<void> {
   if (removed.length === 0) return;
-  const committedBy = new Date().toISOString();
   try {
     await retireEmbedJobs(spaceId, kind, [...removed]);
   } catch (err) {
@@ -137,7 +149,7 @@ export async function afterRemovalCommitted(
   }
   try {
     if (forks.length > 0) await settleRemovedForks(spaceId, kind, forks, actor);
-    await AFTER_REMOVAL[kind](spaceId, [...removed], actor, { began, committedBy });
+    await AFTER_REMOVAL[kind](spaceId, [...removed], actor, times);
   } finally {
     // The records are gone and their tombstones are written, whatever the cascade after them did: the event a subscriber mirrors the graph by is sent either way,
     // and a failed cascade still fails the call (the throw leaves through here).

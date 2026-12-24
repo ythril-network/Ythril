@@ -9,9 +9,9 @@
  * ## How an edge is re-pointed
  *
  * By the relink an entity merge uses (`relinkEdgesOfRecord`), never by a second one: an edge written here takes the id its new ends derive, behind
- * a tombstone for the old id; one another instance wrote is changed in place and keeps its id; where the new path already holds the same
+ * a tombstone for the old id; one another instance wrote, or one whose new id is still held by an edge changed that way, is changed in place and keeps its id; where the new path already holds the same
  * relationship one of the two stays; an unresolved version follows its subject. A move refuses nothing here: a rule of the space an edge breaks at
- * its new path is said once as a warning, as after a merge.
+ * its new path is said as a warning, one per slice, as after a merge.
  *
  * ## In slices, after the records
  *
@@ -106,11 +106,11 @@ async function carrySlice(spaceId: string, ids: readonly IdMove[]): Promise<Slic
   }));
 }
 
-/** After the commit: the embed jobs of the edges that took a new id, the rules an edge breaks at its new path, and the events. None of it can fail the move. */
+/** After the commit: the embed jobs of the edges that took a new id or went, the rules an edge breaks at its new path, and the events. None of it can fail the move. */
 async function settleSlice(spaceId: string, { src, dst }: MovedPath, slice: Slice, actor: WebhookActor | undefined): Promise<void> {
   const { rekeyed, collapsed } = netOf(slice);
-  await settleRekeyedEmbeds(spaceId, rekeyed, (err) => {
-    log.warn(`The move ${peerText(spaceId)}, ${peerText(src)} → ${peerText(dst)}: the embed jobs of ${rekeyed.length} edge(s) under their old ids were not retired: ${peerText(err)}`);
+  await settleRekeyedEmbeds(spaceId, { rekeyed, deletedDuplicateEdgeIds: collapsed }, (err) => {
+    log.warn(`The move ${peerText(spaceId)}, ${peerText(src)} → ${peerText(dst)}: the embed jobs of ${rekeyed.length + collapsed.length} edge(s) under their old ids were not retired: ${peerText(err)}`);
   });
   await warnOfRelinkBreaks(spaceId, 'file move', dst, slice.relinkedIds);
   if (actor) for (const _id of collapsed) emitWebhookEvent({ event: 'edge.deleted', spaceId, entry: { _id }, ...actor });

@@ -123,6 +123,9 @@ export function parentOfSidecar(key: string): { parent: string; role: Sidecar['r
  * {@link NO_TOP_LEVEL_FILES} says out loud, at the call, that the ids asked about are known derived (a row with a parent) or that the
  * caller is purely textual.
  *
+ * `a#b.txt#chunk0` is a derived row too, and of `a#b.txt`, never of `a`: the file is what stands before the LAST `#`
+ * ({@link derivedIdOwnerCandidate}). No list of top-level files names such an id, so the text alone has to say it.
+ *
  * **The wrappers over it default the set** ({@link movedId}, {@link belongsTo}, {@link idAfterMove}), and that is deliberate: their callers
  * ask about ids that are known derived or about a path that is not a row (a job id, a marker's path, the end of a chain the walk read
  * as a live top-level row), and a required argument at every one of them would be `NO_TOP_LEVEL_FILES` typed eight times. The callers
@@ -130,7 +133,7 @@ export function parentOfSidecar(key: string): { parent: string; role: Sidecar['r
  * place it was wrong (a `#` name read as a derived row) is the one place the rows are in hand.
  */
 export function isDerivedRowOf(id: string, fileId: string, topLevelFiles: ReadonlySet<string>): boolean {
-  return id.startsWith(`${fileId}#`) && !topLevelFiles.has(id);
+  return derivedIdOwnerCandidate(id) === fileId && !topLevelFiles.has(id);
 }
 
 /**

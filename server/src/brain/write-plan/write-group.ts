@@ -393,7 +393,8 @@ export async function commitWriteGroup(
     leave();
   }
 
-  // Committed: what follows a write runs now, over what landed.
+  // Committed: what follows a write runs now, over what landed. The time is taken first: an edge written from here on is no straggler of a deleted record.
+  const committedBy = new Date().toISOString();
   const written = plans.filter(p => p.op !== 'delete');
   const report = await runAfterCommit(spaceId, {
     edges: written.filter(p => p.kind === 'edge').map(landedEdgeOf),
@@ -406,7 +407,7 @@ export async function commitWriteGroup(
   const failedEffects = [...report.failed];
   for (const { kind, ids, forks } of value.removed) {
     try {
-      await afterRemovalCommitted(spaceId, kind, ids, forks, opts.actor, value.began!);
+      await afterRemovalCommitted(spaceId, kind, ids, forks, opts.actor, { began: value.began!, committedBy });
     } catch (error) {
       failedEffects.push({ effect: 'removal', count: ids.length, error });
       log.warn(`write group: ${ids.length} ${kind}(s) removed from '${peerText(spaceId)}' were not settled after the commit: ${peerText(error)}`);

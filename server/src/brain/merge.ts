@@ -985,9 +985,9 @@ export async function executeMerge(
    */
   // The survivor's own job. The write lane never throws into the write it announces (it warns inside), so the stored merge is not reported failed.
   if (survivorOwesJob) await enqueueEmbedJob(spaceId, 'entity', survivor._id, { priority: EMBED_PRIORITY.write });
-  await settleRekeyedEmbeds(spaceId, written.rekeyed, (err) => {
+  await settleRekeyedEmbeds(spaceId, written, (err) => {
     log.warn(`merge: '${peerText(absorbed._id)}' was merged into '${peerText(survivor._id)}' in '${peerText(spaceId)}', but the embed jobs of `
-      + `${written.rekeyed.length} re-keyed edge(s) were not retired: ${peerText(err)}`);
+      + `${written.rekeyed.length} re-keyed and ${written.deletedDuplicateEdgeIds.length} removed edge(s) were not retired: ${peerText(err)}`);
   });
 
   // Centralised webhook emission: a merge is an update to the survivor, deletion of the absorbed entity, and
