@@ -66,8 +66,15 @@ describe('recall grouping — chunk hits collapse to their document', () => {
       chunk('paper-1', 'c1', 0.9, 'Method'),
     ]);
     expect(groups).toHaveLength(1);
-    expect(groups[0]!.hitCount).toBe(2);
+    expect(groups[0]!.hits, 'both hits stay').toHaveLength(2);
+    expect(groups[0]!.hitCount, 'the file itself is no passage of it').toBe(1);
     expect(groups[0]!.file?.path).toBe('papers/study.pdf');
+  });
+
+  it('gives a file that is found alone its own description, as a passage gives its parent\'s', () => {
+    const alone = asHit('file', 0.9, { _id: 'f1', path: 'a.pdf', description: 'The yearly report', tags: ['report'] });
+    expect(groupRecallResults([alone])[0]!.file)
+      .toEqual({ id: 'f1', path: 'a.pdf', description: 'The yearly report', tags: ['report'] });
   });
 });
 
