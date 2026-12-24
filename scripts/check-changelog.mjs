@@ -31,6 +31,13 @@
  * That was its place before the unreleased lines had a file of their own. A release is cut from that file, so a line left in
  * the old place would be in no release, and `CHANGELOG.md` would grow against its limit on every branch again.
  *
+ * ## The unreleased file is also held as a whole, on every branch
+ *
+ * A line no rule reads is refused: the cut would leave it behind or delete it. A line that stands word for word in a released
+ * section is refused: a conflict resolved wrongly brought it back. A line the branch dropped is asked about and refuses nothing,
+ * because a line may be corrected before its release; what counts as dropped is read at the merge base, so a branch that is only
+ * behind is not asked about what it never had. The last two are asked only when the unreleased file stood there.
+ *
  * Usage: node scripts/check-changelog.mjs <base-ref>
  *   e.g. node scripts/check-changelog.mjs origin/main
  */
