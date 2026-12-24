@@ -97,11 +97,11 @@ describe('each space operation keeps its own marker', () => {
 
   it('a failed rename that somebody else finished meanwhile gets no marker', () => {
     const finished = configOf([], ['b', 'c']);
-    keepMovedRename(finished, rename('a', 'b'));
+    assert.equal(keepMovedRename(finished, rename('a', 'b')), false, 'the caller is told that a marker stands, and tells the admin to repeat a rename that is over');
     assert.deepEqual(row(finished), [], 'the space that has the new id is closed by a rename that is over');
     // The control: with the old space still configured the same call keeps it.
     const open = configOf([], ['a', 'c']);
-    keepMovedRename(open, rename('a', 'b'));
+    assert.equal(keepMovedRename(open, rename('a', 'b')), true);
     assert.deepEqual(row(open), ['a>b']);
   });
 

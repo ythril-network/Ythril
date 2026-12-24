@@ -21,7 +21,10 @@
  *  4. An admin who removes the marker ends the rename: its act starts it no more, and a wipe that waited for it then empties x.
  *  5. A rename whose new id was given away and that cannot be moved back is held at once, with its audit row; the answer names the step that ends it,
  *     and the repeat gives the same answer.
- *  6. A restore is refused while a rename waits or stands, with its own code.
+ *  6. A deletion of x ends the failed rename first and then deletes the space whole, wherever its parts stood.
+ *  7. One rename has one mover: a repeat that meets a resume waits for it and answers what it came to.
+ *  8. A rename moved back whole ends also when its marker could not be cleared at first and its new id was given away.
+ *  9. A restore is refused while a rename waits or stands, with its own code; one registered already empties nothing until the rename is over.
  *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
  *      node --test testing/standalone/an-interrupted-rename-always-ends-db.test.js
@@ -29,17 +32,19 @@
  */
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { holdsWithin, waitFor } from '../_shared/wait-for.mjs';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openToolDoor } from './_tool-door.mjs';
 import { auditRowsOf } from './_audit-rows.mjs';
-import { clearActEntries, entriesOf, netFixture, passedSpaceRound, resetRunnerForTest, roundOf, untilRunnerIdle } from './_space-act-harness.mjs';
+import { clearActEntries, deferred, entriesOf,netFixture, passedSpaceRound, resetRunnerForTest, roundOf, untilRunnerIdle } from './_space-act-harness.mjs';
 import { restoreModules, requestRestore, settleRestoreActs, takeBackup } from './_restore-act.mjs';
 
 const skip = await mongoSkipReason();
 const T = { timeout: 120_000 };
 const SUITE = 'renameends';
 /** One space per case: a failed rename leaves its data under two names. */
-const IDS = ['ia-x', 'ib-x', 'ic-x', 'id-x', 'ie-x', 'if-x', 'ig-x', 'ih-x', 'io-x'];
+const IDS = ['ia-x', 'ib-x', 'ic-x', 'id-x', 'ie-x', 'if-x', 'ig-x', 'ih-x', 'ij-x', 'ik-x', 'il-x', 'io-x'];
 /** Past every retry date an act of this file can carry. */
 const LATER = () => Date.now() + 24 * 3_600_000;
 
@@ -203,7 +208,88 @@ describe('a rename that failed part way always ends', { skip }, () => {
     assert.deepEqual([again.status, again.error], [first.status, first.error], 'the repeat gives another reason');
   });
 
-  it('7. a restore is refused while a rename waits its turn and while a failed one stands (last: a restore that is let through rebuilds every space)', T, async () => {
+  it('7. a deletion that meets the failed rename of its own space ends it first, and then deletes the whole space', T, async () => {
+    await seed('ij-x');
+    await failPartWay('ij-x', 'ij-y');
+    assert.equal(await lifecycle.removeSpace('ij-x'), true, 'the deletion is answered as not done');
+    await runner.retryOwedSpaceActs(LATER());
+    await untilRunnerIdle(runner, loader);
+    assert.deepEqual(configured('ij-x', 'ij-y'), [], 'the space somebody deleted is still served, under one of its two names');
+    assert.deepEqual([await names('ij-x'), await names('ij-y')], [[], []], 'documents of the deleted space stay');
+    assert.deepEqual([marker(), entriesOf(loader)], [undefined, []], 'a marker or an act of a space that is gone stands');
+  });
+
+  it('8. a rename repeated while a resume of it moves data waits for that resume: one mover, and both end well', T, async () => {
+    await seed('ik-x');
+    await failPartWay('ik-x', 'ik-y');
+    const proto = Object.getPrototypeOf(db.collection('probe'));
+    const real = proto.rename;
+    const held = deferred();
+    let moves = 0;
+    proto.rename = async function counted(...args) {
+      if (this.collectionName === 'ik-x_entities' && ++moves === 1) { held.arrive(); await held.promise; }
+      return real.apply(this, args);
+    };
+    let answer;
+    try {
+      const resumed = lifecycle.reconcilePendingSpaceOp();
+      await held.reached;
+      const asked = renameMod.renameSpaceAct('ik-x', { newId: 'ik-y' });
+      await waitFor(() => runner.spaceActsRunning() === 1, 15_000, 10);
+      await holdsWithin(() => moves > 1, 300, 15);   // a second mover comes at once, or never
+      held.release();
+      [, answer] = await Promise.all([resumed, asked]);
+    } finally { held.release(); proto.rename = real; }
+    assert.equal(moves, 1, 'two movers took the same collection');
+    assert.deepEqual([answer.status, answer.space?.id], [200, 'ik-y'], `the repeat of a rename that ended well is refused: ${answer.error}`);
+    await assertWholeUnder('ik-x', 'ik-y');
+    assert.deepEqual(entriesOf(loader), [], 'an act stays owed');
+  });
+
+  it('9. a rename that is moved back whole ends although its marker could not be cleared at first, when its new id was given away', T, async () => {
+    await seed('il-x');
+    const proto = Object.getPrototypeOf(db.collection('probe'));
+    const realMove = proto.rename;
+    const realWrite = fs.writeFileSync;
+    let given = false, failed = 0;
+    proto.rename = async function givenAway(...args) {
+      if (!given) { given = true; loader.mutateConfig(cfg => { cfg.spaces.push({ id: 'il-y', label: 'il-y', folders: [] }); }); }
+      return realMove.apply(this, args);
+    };
+    // The first write of config.json without a marker, once the new id was given away, is the one that clears it.
+    fs.writeFileSync = function failTheClear(file, data, ...rest) {
+      if (given && failed === 0 && String(file).endsWith('config.json.tmp') && !String(data).includes('"pendingSpaceOp"')) {
+        failed++;
+        throw Object.assign(new Error('EIO: i/o error, write'), { code: 'EIO', syscall: 'write' });
+      }
+      return realWrite.call(this, file, data, ...rest);
+    };
+    let answer;
+    try { answer = await renameMod.renameSpaceAct('il-x', { newId: 'il-y' }); } finally { proto.rename = realMove; fs.writeFileSync = realWrite; }
+    assert.equal(failed, 1, 'fixture: the clear of the marker was not failed');
+    assert.deepEqual([await idsIn('il-x', 'facts'), await idsIn('il-x', 'entities')], [['il-x-f'], ['il-x-e']], 'fixture: not everything was moved back');
+    assert.deepEqual([marker(), entriesOf(loader)], [undefined, []], 'a rename that left nothing behind closes both spaces');
+    assert.equal(answer.status, 409, `answered ${answer.status}: ${answer.error}`);
+  });
+
+  it('10. a restore that was registered before the rename was known to stand empties nothing until the rename is over', T, async () => {
+    await restoreModules();
+    const backup = await takeBackup(SUITE, 'rename-beside');
+    await seed('io-x');
+    loader.mutateConfig(cfg => { cfg.pendingSpaceOp = { type: 'rename', spaceId: 'io-x', newId: 'io-y', startedAt: new Date().toISOString(), mayHaveMoved: true }; });
+    const { entryIds: [id] } = runner.registerSpaceActSet({ kind: 'restore', localIds: ['io-x'], backupId: backup.id });
+    const settled = await runner.runSpaceAct(id);
+    assert.deepEqual([await idsIn('io-x', 'facts'), await idsIn('io-x', 'entities')], [['io-x-f'], ['io-x-e']], 'the restore replaced a space that stands under two names');
+    assert.equal(settled.ok, false, 'the restore is answered as done');
+    assert.match(String(settled.error), /'io-x'[\s\S]*'io-y'/, 'the reason does not name the rename');
+    assert.deepEqual(entriesOf(loader).map(e => [e.kind, e.state]), [['restore', 'owed']], 'the restore that waits for the rename is not owed');
+    loader.mutateConfig(cfg => { delete cfg.pendingSpaceOp; });
+    await runner.retryOwedSpaceActs(LATER());
+    await untilRunnerIdle(runner, loader);
+    assert.deepEqual([entriesOf(loader), await idsIn('io-x', 'facts')], [[], []], 'the restore never ran after the rename was over');
+  });
+
+  it('11. a restore is refused while a rename waits its turn and while a failed one stands (last: a restore that is let through rebuilds every space)', T, async () => {
     const modules = await restoreModules();
     const backup = await takeBackup(SUITE, 'rename-ends');
     const served = new Set(loader.getConfig().spaces.map(s => s.id));

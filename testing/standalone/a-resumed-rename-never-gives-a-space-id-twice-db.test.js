@@ -67,7 +67,8 @@ import { waitFor } from '../_shared/wait-for.mjs';
 const skip = await mongoSkipReason();
 const dir = tempInstanceDir('ythril-resume-repeat-q1122-');
 const T = { timeout: 120_000 };
-const IDS = ['rs-x', 'rs-y', 'f3-x', 's1-x', 's1-z', 's4-x', 's5-x', 's7-z', 's8-x', 's9-x', 's10-x', 's11-x', 's12-x', 's13-x', 's14-x', 's16-x', 's17-x', 's19-x'];
+const IDS = ['rs-x', 'rs-y', 'f3-x', 's1-x', 's1-z', 's4-x', 's5-x', 's7-z', 's8-x', 's9-x', 's10-x', 's11-x', 's12-x', 's13-x', 's14-x', 's16-x', 's17-x', 's19-x',
+  's21-x', 's21-c', 's22-x', 's22-c', 's23-x', 's23-c', 's23-z', 's24-x', 's24-c', 's24-z'];
 const space = id => ({ id, label: id, folders: [], completeLinkage: true });
 const dataPath = (...parts) => path.join(process.env['DATA_ROOT'], ...parts);
 const answer = r => (r.status === 200 ? 'ok' : `${r.status} ${r.error}`);
@@ -403,6 +404,51 @@ describe('a resumed rename never gives a space id twice', { skip }, () => {
       await assert.rejects(lifecycle.createSpace({ id, label: id }, { tokenId: null }), /already exists/, `${id} was created over the data of a held rename`);
       assert.equal(configured(id), 0, `the refused create configured ${id}`);
     }
+  });
+
+  /** A rename part moved onto an id that was given away, and a deletion that can go on, in the order `first` says. */
+  const besideADeletion = (x, y, gone, { held, first }) => {
+    loader.mutateConfig(cfg => {
+      if (!cfg.spaces.some(s => s.id === y)) cfg.spaces.push(space(y));
+      const rename = { ...marker(x, y), mayHaveMoved: true, ...(held ? { newIdTaken: true } : {}) };
+      const removal = { type: 'delete', spaceId: gone, startedAt: new Date().toISOString() };
+      cfg.pendingSpaceOp = first === 'rename' ? { ...rename, behind: removal } : { ...removal, behind: rename };
+    });
+  };
+  for (const [n, what, x, y, gone, held] of [
+    [19, 'a rename the same resume holds', 's21-x', 's21-y', 's21-c', false],
+    [20, 'a rename held before, in front of it in a file edited by hand', 's22-x', 's22-y', 's22-c', true],
+  ]) {
+    it(`${n}. a deletion is resumed past ${what}: its space does not stay closed until somebody settles the rename`, T, async () => {
+      besideADeletion(x, y, gone, { held, first: 'rename' });
+      await lifecycle.reconcilePendingSpaceOp();
+      assert.equal(configured(gone), 0, `the deletion of ${gone} was not resumed`);
+      assert.deepEqual(await collectionsOf(gone), [], `collections of ${gone} stay`);
+      assert.deepEqual(heldMarker(), [x, y, true], 'the rename is not held');
+      assert.equal(loader.getConfig().pendingSpaceOp.behind, undefined, 'the marker of a deletion that ended stands');
+    });
+  }
+
+  it('21. a space no marker names is renamed although a resume of it has to hold another rename and finish a deletion first', T, async () => {
+    besideADeletion('s23-x', 's23-y', 's23-c', { held: false, first: 'rename' });
+    const renamed = await renameMod.renameSpaceAct('s23-z', { newId: 's23-z9' });
+    assert.equal(renamed.status, 200, `an unrelated rename is refused over the held one: ${answer(renamed)}`);
+    assert.deepEqual([configured('s23-c'), heldMarker()], [0, ['s23-x', 's23-y', true]]);
+  });
+
+  it('22. a deletion that fails behind a held rename still stops the next operation, which is told of the deletion', T, async () => {
+    besideADeletion('s24-x', 's24-y', 's24-c', { held: true, first: 'rename' });
+    const collProto = Object.getPrototypeOf(mongo.col('probe'));
+    const real = collProto.drop;
+    collProto.drop = async function stays(...args) {
+      if (String(this.collectionName).startsWith('s24-c_')) throw new Error('scripted: this collection is not dropped');
+      return real.apply(this, args);
+    };
+    let renamed;
+    try { renamed = await renameMod.renameSpaceAct('s24-z', { newId: 's24-z9' }); } finally { collProto.drop = real; }
+    assert.notEqual(renamed.status, 200, 'the rename went on past a deletion that did not complete');
+    assert.match(renamed.error, /s24-c/, `the refusal does not name the deletion: ${renamed.error}`);
+    assert.equal(configured('s24-z'), 1);
   });
 
   // Last: where this fails, the resume never returns and the run's time bound ends the file.

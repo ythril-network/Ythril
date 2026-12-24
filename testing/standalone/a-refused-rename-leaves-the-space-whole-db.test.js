@@ -68,7 +68,7 @@ const FILE = 'probe.txt';
 /** One space per case: a refused rename leaves its mark on the space, and the next case must not read it. */
 const CASES = ['collection', 'repair', 'counter', 'floor', 'reindex', 'tree', 'commit', 'undo', 'split', 'mcp',
   'landcoll', 'landcounter', 'landfloor', 'keptcounter', 'leftover', 'repeat', 'commitwrite', 'markerclear', 'markerother', 'usage', 'warns',
-  'againcoll', 'againfiles', 'againchunks', 'againempty'];
+  'againcoll', 'againfiles', 'againchunks', 'againempty', 'latelanded', 'latehangs', 'repeatuploads'];
 const idOf = (c) => `rf-${c}`;
 const SPILLS = '_read_spills';
 const MARK = 250_000;
@@ -600,6 +600,7 @@ describe('a refused rename leaves the space whole', { skip }, () => {
       assert.ok(!r.lines.some(l => /stands whole/.test(l)), `${c}: the log says the space stands whole while its data is under '${r.newId}'`);
       assert.equal(r.a.status, 500, `${c}: answered ${r.a.status}, not 500: ${r.a.raw}`);
       assert.ok(r.a.raw.includes(left(r.newId)), `${c}: the answer does not name '${left(r.newId)}': ${r.a.raw}`);
+      assert.match(r.a.raw, /made again|EEXIST/, `${c}: the answer does not say what stands in the way, and every repeat fails on it: ${r.a.raw}`);
       assert.equal(standing(r.id).marker?.newId, r.newId, `${c}: the marker is gone: nothing says the rename is unfinished`);
       assert.equal(standing(r.id).act, 'rename', `${c}: the act of an unfinished rename has ended`);
       await takeAway(r.id);
@@ -613,6 +614,61 @@ describe('a refused rename leaves the space whole', { skip }, () => {
     assertWhole('againempty', r.where, { home: r.id, away: r.newId, collections: r.collections });
     assert.deepEqual(standing(r.id), { marker: null, act: null }, 'a rename moved fully back still stands as an act or a marker');
     await assertRetryCompletes('againempty', r);
+  });
+
+  it('the repeat of a refused rename keeps the uploads it had moved and those that came under the old name since', async () => {
+    const r = await refusedAfter('repeatuploads', (id) => lateFile(path.join(chunkDirOf(id), 'u2')));
+    assert.ok(r.where[r.newId].chunks, 'the first attempt left no uploads under the new name, so this case shows nothing');
+    await assertRetryCompletes('repeatuploads', r);
+    assert.ok(fs.existsSync(path.join(chunkDirOf(r.newId), 'u2', 'late.txt')), 'the upload that came under the old name is lost');
+  });
+
+  /**
+   * {@link refusedAfter} for a files folder whose move does not end within the act's bound. The call cannot be cancelled, so it goes on: `meanwhile(id, land)`
+   * runs at the last store step, and `land()` lets the move happen and waits for it. The bound is lifted when the held call begins, so it ends no other step.
+   */
+  async function refusedWithSlowFolder(c, meanwhile) {
+    const { setSpaceActKnobsForTest } = await import('../../server/dist/spaces/space-act-runner.js');
+    const realRename = fs.promises.rename;
+    let letGo, landed;
+    const gate = new Promise(resolve => { letGo = resolve; });
+    fs.promises.rename = function slowFolder(from, to) {
+      if (from !== dirOf(idOf(c)) || landed) return realRename.call(this, from, to);
+      setSpaceActKnobsForTest(null);
+      landed = gate.then(() => realRename.call(this, from, to));
+      return landed;
+    };
+    const land = async () => { letGo(); await landed; };
+    setSpaceActKnobsForTest({ SPACE_ACT_FS_MS: 40 });
+    try {
+      const r = await refusedAfter(c, (id) => meanwhile(id, land));
+      assert.ok(landed, `${c}: the folder's move never began, so nothing was slow`);
+      return { r, land };
+    } finally {
+      setSpaceActKnobsForTest(null);
+      fs.promises.rename = realRename;
+    }
+  }
+  const assertUnfinished = (c, r) => {
+    assert.ok(!r.lines.some(l => /stands whole/.test(l)), `${c}: the log says the space stands whole although its files folder went to '${r.newId}'`);
+    assert.equal(r.a.status, 500, `${c}: answered ${r.a.status}, not 500: ${r.a.raw}`);
+    assert.ok(r.a.raw.includes(`files directory of ${r.newId}`), `${c}: the answer does not name the files folder: ${r.a.raw}`);
+    assert.equal(standing(r.id).marker?.newId, r.newId, `${c}: the marker is gone: nothing says the rename is unfinished`);
+  };
+
+  it('a files folder that moves after its step was given up, with a new one made in its old place, is named as moved', async () => {
+    const { r } = await refusedWithSlowFolder('latelanded', async (id, land) => { await land(); lateFile(dirOf(id)); });
+    assert.ok(r.where[r.newId].dir, `the files are not under '${r.newId}', so this case shows nothing`);
+    assertUnfinished('latelanded', r);
+    removeDir(dirOf(r.id));
+    await assertRetryCompletes('latelanded', r);
+  });
+
+  it('a files folder whose move is still running when the rename is refused is never said to be back', async () => {
+    const { r, land } = await refusedWithSlowFolder('latehangs', () => {});
+    await land();
+    assertUnfinished('latehangs', r);
+    await assertRetryCompletes('latehangs', r);
   });
 
   it('a refused rename logs neither the repair of the move back nor an index build on a collection that moved away', async () => {
