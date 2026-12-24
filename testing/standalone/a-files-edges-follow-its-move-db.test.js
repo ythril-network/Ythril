@@ -233,6 +233,69 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
     assert.deepEqual(await embedJobs(), now.sort());
   });
 
+  it('an unresolved version that ends elsewhere follows its subject and keeps its own ends', async () => {
+    await acts.seed('a.txt');
+    const version = (subject, to, description) => seedFork(acts.door, S, 'edge', subject._id, subject.seq,
+      { from: subject.from, to, label: 'cites', fromKind: undefined, toKind: 'file', description });
+    // One edge whose only version ends elsewhere, and one with a version at each place.
+    const alone = await edges.put({ from: 'e1', to: 'a.txt', toKind: 'file' });
+    await version(alone, 'else.txt', 'a peer moved the file');
+    const both = await edges.put({ from: 'e2', to: 'a.txt', toKind: 'file' });
+    await version(both, 'a.txt', 'a version');
+    await version(both, 'else.txt', 'a version');
+
+    moved(await acts.move('REST', 'a.txt', 'b.txt'));
+
+    assert.deepEqual(await edges.all(), ['e1 -> b.txt', 'e1 -> else.txt (fork)', 'e2 -> b.txt', 'e2 -> b.txt (fork)', 'e2 -> else.txt (fork)']);
+    const rows = await acts.door.coll(S, 'edges').find({}).toArray();
+    for (const f of rows.filter(e => e.forkOf)) assert.equal(rows.find(e => e._id === f.forkOf)?.from, f.from, `the version ${f.from} -> ${f.to} names a subject that is gone`);
+  });
+
+  it('an edge that takes the id another one is leaving is embedded there, whichever of the two landed first', async () => {
+    await acts.seed('c.txt');
+    const idAt = (from) => edges.idOf({ from, to: 'a.txt', toKind: 'file' });
+    const rows = [];
+    // The leaving edge of each pair is stored under the id the taking one derives at the new path.
+    for (const [taking, leaving, takingFirst] of [['e1', 'e2', true], ['e3', 'e4', false]]) {
+      const puts = [
+        () => edges.put({ from: taking, to: 'c.txt', toKind: 'file' }),
+        () => edges.put({ _id: idAt(taking), from: leaving, to: 'c.txt', toKind: 'file' }),
+      ];
+      for (const put of takingFirst ? puts : puts.reverse()) rows.push(await put());
+    }
+    for (const e of rows) await embedJobFor(e, { status: 'failed' });
+
+    moved(await acts.move('REST', 'c.txt', 'a.txt'));
+
+    assert.deepEqual(await edges.all(), ['e1 -> a.txt', 'e2 -> a.txt', 'e3 -> a.txt', 'e4 -> a.txt']);
+    const jobs = await acts.door.coll(S, 'embed_jobs').find({ recordType: 'edge' }).toArray();
+    assert.deepEqual(jobs.map(j => j.recordId).sort(), ['e1', 'e2', 'e3', 'e4'].map(idAt).sort());
+    assert.deepEqual(jobs.filter(j => j.status === 'failed'), [], 'an edge is left with the failed job of the edge that had its id before');
+  });
+
+  it('an edge that takes the id of a duplicate is embedded there, and the duplicate is the one announced', async () => {
+    await acts.seed('c.txt');
+    const idAt = (from) => edges.idOf({ from, to: 'a.txt', toKind: 'file' });
+    await edges.put({ from: 'e2', to: 'a.txt', toKind: 'file' });
+    const duplicate = await edges.put({ _id: idAt('e1'), from: 'e2', to: 'c.txt', toKind: 'file' });
+    await edges.put({ from: 'e1', to: 'c.txt', toKind: 'file' });
+    const hooks = await acts.webhooks();
+    try {
+      moved(await acts.move('REST', 'c.txt', 'a.txt'));
+      assert.deepEqual(hooks.bus().filter(e => e.event === 'edge.deleted').map(e => e.entry?._id), [duplicate._id]);
+    } finally { await hooks.close(); }
+    assert.deepEqual(await edges.all(), ['e1 -> a.txt', 'e2 -> a.txt']);
+    assert.deepEqual(await embedJobs(), [idAt('e1')]);
+  });
+
+  it('an edge that is changed in place is embedded again: its text names the file', async () => {
+    await acts.seed('a.txt');
+    const theirs = await edges.put({ from: 'e1', to: 'a.txt', toKind: 'file', who: 'peer' });
+    moved(await acts.move('REST', 'a.txt', 'b.txt'));
+    assert.deepEqual(await edges.all(), ['e1 -> b.txt']);
+    assert.deepEqual(await embedJobs(), [theirs._id]);
+  });
+
   it('a file whose bytes come back at the old path while its move runs keeps the edges that name it there', async () => {
     await acts.seed('a.txt');
     await edges.put({ from: 'e1', to: 'a.txt', toKind: 'file' });
