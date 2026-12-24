@@ -166,7 +166,11 @@ async function moveReferencesToSurvivor(relink: Relink, spaceId: string, absorbe
     const relinked = await relink.relinkEdgesOfRecord(spaceId, { absorbedId, survivorId, kind: 'entity' }, { now, session });
     await relink.relinkLinksOfRecord(spaceId, { absorbedId, survivorId, kind: 'entity' }, { now, session });
     return relinked;
-  }));
+  }), {
+    // A commit whose answer was lost may have landed. The edges it took say so; where it took none, no link names the absorbed entity any more.
+    landed: async (relinked) => await relink.relinksLanded(spaceId, [relinked])
+      ?? await relink.countLinkRowsOfRecord(spaceId, absorbedId, 'entity', 1) === 0,
+  });
   await relink.settleRekeyedEmbeds(spaceId, edges, (err) => {
     log.warn(`merge settle: the embed jobs of ${edges.rekeyed.length} edge(s) moved to '${peerText(survivorId)}' and ${edges.deletedDuplicateEdgeIds.length} removed one(s) in '${peerText(spaceId)}' were not retired: ${peerText(err)}`);
   });

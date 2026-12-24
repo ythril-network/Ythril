@@ -322,6 +322,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Merging entities:** a merge no longer fails with `409 edge_identity_taken` because an edge that kept its id holds the one another edge needs. The unresolved versions of an edge that went as a duplicate go to the edge that holds the relationship; one that says the same can be kept there.
 - **Search:** an edge or an unresolved version that a merge or a resolved conflict changed is found by its new text; edges that kept their id, and versions, were still found by the old one.
 - **Files:** deleting a file `a` no longer removes the links of passages of a file named `a#b.txt`.
+- **Files:** when the database stores a file's generated description or excerpt but its answer is lost, search finds the file by that text all the same; a file record moved off an old spelling of its path keeps its links then.
 - **Edges:** an edge's `type` is stored trimmed of surrounding whitespace on every door; `save_edge`, inline edges and `save_bulk` kept the spaces.
 - **Translations:** German says "Bezeichnung" (a space or token), "Label" (an edge), "Tags" and "Speicher", no longer "Etikett", "Schlagworte" or "Lagerung"; Polish says "tag" and "Pamięć", no longer "etykietka", "Składowanie" or "Magazyn", and its Refresh buttons say "Odśwież".
 - **About:** the Components card checks the contradiction judge (NLI) by asking its endpoint for its models, cached 10 s and bounded at 3 s, not showing a configured judge as unknown, and amber, for ever; a judge with a URL but no model reads as not configured.

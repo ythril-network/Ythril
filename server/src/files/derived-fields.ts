@@ -525,9 +525,18 @@ export async function setDerivedExcerpt(spaceId: string, claim: JobClaim, filePa
   const _id = toDocId(filePath);
   const outcome = await writeUnderClaim(spaceId, claim, session => writeDerivedFields({
     spaceId, collectionSuffix: 'files', tier: 'top-level', filter: { _id }, set: { excerpt }, session,
-  }));
+  }), { landed: async (o) => o !== 'written' || await fileHoldsText(spaceId, _id, { excerpt }) });
   if (outcome === 'written') await requeueEmbedWorkOfChangedRow(spaceId, _id);
   return outcome;
+}
+
+/**
+ * Whether the live file row holds the text a run derived: what says that a write landed whose commit answer was lost (Q-1141). Read as failed, the text
+ * was stored and the row never queued: the worker completes the job over a failed text write, and a later run finds the text there.
+ */
+async function fileHoldsText(spaceId: string, _id: string, text: { excerpt: string } | { description: string }): Promise<boolean> {
+  return await col<FileMetaDoc>(spaceCollection(spaceId, 'files'))
+    .countDocuments(asFilter<FileMetaDoc>({ _id, ...NOT_A_FLAGGED_ROW, ...text }), { limit: 1 }) === 1;
 }
 
 /**
@@ -761,7 +770,7 @@ export async function setDerivedDescriptionIfUnset(
         ...(descriptionSource ? {} : { $unset: { descriptionSource: '' } }),
       }), { session }), 'file.describe');
     return r.modifiedCount > 0;
-  }, { positionHolder: 'file.describe' });
+  }, { positionHolder: 'file.describe', landed: async (wrote) => !wrote || await fileHoldsText(spaceId, _id, { description }) });
   if (landed) await requeueEmbedWorkOfChangedRow(spaceId, _id);
   return landed;
 }

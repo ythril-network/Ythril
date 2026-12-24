@@ -44,11 +44,18 @@ import { inBoundedTransaction, type BoundedTransactionOptions } from '../db/boun
 import { isWriteTimeout, StoreTimeout } from '../db/write-timeout.js';
 
 /**
+ * What a held transaction is run with. `landed` is REQUIRED here (Q-1141): a transaction that moves records is followed by work on what it moved (embed
+ * jobs, links, events), and without the read-back a commit that landed while its answer was lost skipped that work for good, because a repeat finds
+ * nothing left to move. A caller that leaves it out does not compile.
+ */
+export type HeldTransactionOptions<T> = BoundedTransactionOptions<T> & Required<Pick<BoundedTransactionOptions<T>, 'landed'>>;
+
+/**
  * Run `fn` as one transaction under a position floor on `spaceId` — see the module docblock. `holder` names it, as every
  * hold does (`util/position-clock.ts`). The callback's value is the transaction's value.
  */
 export async function inHeldTransaction<T>(
-  spaceId: string, holder: string, fn: (session: ClientSession) => Promise<T>, opts: BoundedTransactionOptions<T> = {},
+  spaceId: string, holder: string, fn: (session: ClientSession) => Promise<T>, opts: HeldTransactionOptions<T>,
 ): Promise<T> {
   return withPositionFloorHeld(recordPositions, spaceId, async () => {
     try {
