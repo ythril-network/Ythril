@@ -202,6 +202,24 @@ describe('a part of a field taken out of the JSON', () => {
     expect([...(p.sent[0]!.body['deleteFields'] as string[])].sort()).toEqual(['description', 'properties.room']);
   });
 
+  it.each([
+    { typed: [1], sent: ['description', 1], why: 'goes out as typed, so the server says what is wrong with it' },
+    { typed: null, sent: ['description'], why: 'says nothing, and does not take the place of what the popup finds' },
+  ])('a "deleteFields" of $typed in the text $why', async ({ typed, sent }) => {
+    const p = await openJson('fact', { ...BASE.fact, description: 'words' });
+    await p.type(JSON.stringify({ ...BASE.fact, deleteFields: typed }));
+    await p.press('common.save');
+    expect(p.sent.map(s => s.body)).toEqual([{ deleteFields: sent }]);
+  });
+
+  it('a removal the person writes themselves for a spelling the text still holds is sent alone', async () => {
+    const record = { ...BASE.fact, properties: { 'label@de': 'Stuhl' } };
+    const p = await openJson('fact', record);
+    await p.type(JSON.stringify({ ...record, deleteFields: ['properties.label@DE'] }));
+    await p.press('common.save');
+    expect(p.sent.map(s => s.body)).toEqual([{ deleteFields: ['properties.label@DE'] }]);
+  });
+
   it.each(['entity', 'edge'] as const)('%s: one tag cannot go, since the server unites the tags, so it is named', async (kind) => {
     const record = { ...BASE[kind], tags: ['red', 'blue'] };
     const p = await openJson(kind, record);
@@ -270,6 +288,18 @@ describe.each(KINDS)('the JSON of a %s and what else happens to its record', (ki
     await p.type(JSON.stringify({ ...record, properties: { 'label@de': 'kept', 'label@fr': 'chaise' } }));
     await p.press('common.save');
     expect(p.sent.map(s => s.body)).toEqual([{ deleteFields: ['properties.label@DE'], properties: { 'label@de': 'kept' } }]);
+  });
+
+  // The server puts one spelling of a language in the place of the other, and refuses a request that names both.
+  it.each([
+    { how: 'added beside', was: { 'label@ar': 'kept', 'label@fr': 'chaise' }, now: { 'label@ar': 'kept', 'label@ar--rtl': 'new', 'label@fr': 'chaise' }, sent: { 'label@ar': 'kept', 'label@ar--rtl': 'new' } },
+    { how: 'changed beside', was: { 'label@DE': 'old', 'label@de': 'kept' }, now: { 'label@DE': 'new', 'label@de': 'kept' }, sent: { 'label@DE': 'new', 'label@de': 'kept' } },
+  ])('sends the untouched spelling of a language with the one $how it, so the server refuses instead of dropping it', async ({ was, now, sent }) => {
+    const record = { ...BASE[kind], properties: was };
+    const p = await openJson(kind, record);
+    await p.type(JSON.stringify({ ...record, properties: now }));
+    await p.press('common.save');
+    expect(p.sent.map(s => s.body)).toEqual([{ properties: sent }]);
   });
 
   /** The record behind the popup: the first save is stored, and its answer does not arrive. */

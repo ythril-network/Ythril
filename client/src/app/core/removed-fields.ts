@@ -93,27 +93,29 @@ export interface Edit {
  *
  * A field or a property with the value it was loaded with is not sent: somebody may have stored another one since, and a record as the server
  * answers it holds fields that no update takes. It is sent after all in two cases. One of the `unanswered` requests, which the server may or
- * may not have stored, changed it. Or another spelling of the same language is taken out, and the server would take this one too. What an
- * unanswered request added is taken out like a stored value, but is not called impossible: nobody knows that it is stored.
+ * may not have stored, changed it. Or another spelling of the same language is sent or taken out: the server would silently put the one in
+ * the place of the other, or take both, and refuses a request that names both. What an unanswered request added is taken out like a stored
+ * value, but is not called impossible: nobody knows that it is stored. A removal the person typed as `deleteFields` goes out as typed.
  */
 export function editOf(kind: KnowledgeType, was: Fields, now: Fields, unanswered: readonly Fields[]): Edit {
   const { deleteFields: known, cleared, impossible } = removalOf(kind, was, now);
   const maybe = unanswered.map(({ deleteFields: _paths, ...sent }) => removalOf(kind, sent, now));
-  const deleteFields = [...new Set([...known, ...maybe.flatMap(r => r.deleteFields), ...pathsIn(now) as string[]])];
+  const found = [...known, ...maybe.flatMap(r => r.deleteFields)];
+  const deleteFields = [...new Set([...found, ...pathsIn(now) as string[]])];
   const body: Record<string, unknown> = Object.assign({}, ...maybe.map(r => r.cleared), cleared, deleteFields.length ? { deleteFields } : {});
 
   const touched = (field: string): boolean => unanswered.some(b => Object.hasOwn(b, field) || pathsIn(b).includes(field));
   const touchedKey = (key: string): boolean =>
     unanswered.some(b => (isBag(b['properties']) && Object.hasOwn(b['properties'], key)) || pathsIn(b).includes(pathOf(key)));
-  const taken = new Set(deleteFields.map(languageOf));
 
   for (const [field, value] of Object.entries(now)) {
-    if (field === '_id' || deleteFields.includes(field) || (field === 'deleteFields' && Array.isArray(value))) continue;
+    if (field === '_id' || deleteFields.includes(field) || (field === 'deleteFields' && (value === null || Array.isArray(value)))) continue;
     const stored = was[field];
     if (field === 'properties' && isBag(value) && (stored === undefined || isBag(stored))) {
-      const changed = Object.entries(value).filter(([key, v]) =>
-        !stored || !Object.hasOwn(stored, key) || !same(v, stored[key]) || touchedKey(key) || taken.has(languageOf(pathOf(key))));
-      if (changed.length) body[field] = Object.fromEntries(changed);
+      const changed = Object.keys(value).filter(key => !stored || !Object.hasOwn(stored, key) || !same(value[key], stored[key]) || touchedKey(key));
+      const languages = new Set([...found, ...changed.map(pathOf)].map(languageOf));
+      const sent = Object.entries(value).filter(([key]) => languages.has(languageOf(pathOf(key))));
+      if (sent.length) body[field] = Object.fromEntries(sent);
     } else if (!Object.hasOwn(was, field) || !same(value, stored) || touched(field)) {
       body[field] = value;
     }
