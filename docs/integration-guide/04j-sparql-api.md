@@ -163,7 +163,9 @@ makes queries faster. A query reads a space from its index when the index is rea
 records otherwise. The answer is the same either way: the same statements, the same rights (without `files: read` no file statement is
 read from either) and the same refusals. Nothing is lost when an index is missing or behind; the space is only read more slowly.
 A write waits for the index only for a limited time: when the database stops answering, one update of the index ends after
-`YTHRIL_HOLD_DEADLINE_MS` (plus some seconds to end it cleanly), the write stands, and the next write or query brings the index up to date.
+`YTHRIL_HOLD_DEADLINE_MS` (plus some seconds to end it cleanly). Each step of a write waits for at most two updates, the one that is
+running and its own; a deletion that also removes links has more than one step. The write stands, and the next writes or queries bring the
+index up to date.
 
 **Rebuilds.** Ythril builds the index itself, in the background, and needs no action: after an upgrade from a release that kept no index,
 after a restore, for a new space, and after a change of the space's schema. It also compares the index with the records from time to
