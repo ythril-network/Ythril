@@ -131,10 +131,15 @@ if (stray.length > 0) {
   process.exit(1);
 }
 
-/** The unreleased file of the comparison base, or `null` when the base has none: a branch made before the file existed. */
+/**
+ * The unreleased file where this branch left the comparison base or last merged it (their merge base), or `null` when git
+ * finds no merge base or the file did not exist there. The tip of the base would not do: a branch that is only behind it
+ * would be asked about every line it never had.
+ */
 function baseUnreleased() {
+  const quiet = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   try {
-    return execFileSync('git', ['show', `${base}:${UNRELEASED_FILE}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    return quiet('show', `${quiet('merge-base', base, 'HEAD').trim()}:${UNRELEASED_FILE}`);
   } catch {
     return null;
   }

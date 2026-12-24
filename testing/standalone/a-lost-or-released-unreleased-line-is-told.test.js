@@ -93,6 +93,28 @@ describe('the branch check tells a lost line and refuses a released one', () => 
     assert.doesNotMatch(r.out, QUESTION);
   });
 
+  it('asks nothing about a line the base gained after the branch left it, and asks once the branch merged it and dropped it', () => {
+    const THREE = '- **Flows:** the line main gained later.';
+    repo.git('reset', '-q', '--hard');
+    repo.git('clean', '-fdq');
+    repo.git('checkout', '-q', '-b', 'ahead');
+    write(UNRELEASED_FILE, unreleasedOf([ONE, TWO, THREE]));
+    repo.git('commit', '-q', '-a', '-m', 'main gains a line');
+    repo.git('checkout', '-q', '-b', 'topic', 'main');
+    repo.git('commit', '-q', '--allow-empty', '-m', 'work of the branch');
+
+    const behind = check(BASE, CHANGELOG, 'ahead');
+    assert.equal(behind.status, 0, behind.err);
+    assert.doesNotMatch(behind.out, /was that meant/);
+
+    repo.git('reset', '-q', '--hard');
+    repo.git('merge', '-q', '--no-edit', 'ahead');
+    const merged = check(BASE, CHANGELOG, 'ahead');
+    assert.equal(merged.status, 0, merged.err);
+    assert.match(merged.out, /ahead has 1 line in changelog\/UNRELEASED\.md that this branch does not have/);
+    assert.ok(merged.out.includes(THREE), merged.out);
+  });
+
   it('asks nothing and refuses nothing where the base has no unreleased file', () => {
     const r = check(unreleasedOf(['- **Sync:** released long ago.']), CHANGELOG, 'old');
     assert.equal(r.status, 0, r.err);
