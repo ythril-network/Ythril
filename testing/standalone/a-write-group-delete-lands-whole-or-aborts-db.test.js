@@ -28,6 +28,7 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
+import { elapse } from '../_shared/sleep.mjs';
 import {
   SPACE, openWriteGroupFixture, factId, entityId, factDoc, entityDoc, edgeDoc, insertFact, insertEdge, deleteRecord, settle, countTransactions,
 } from './_write-group.mjs';
@@ -124,6 +125,37 @@ describe('a write group delete lands whole or aborts', { skip }, () => {
     assert.equal(await fx.coll('entities').countDocuments({ _id: gone }), 0, 'the entity is still stored');
     assert.equal(await fx.coll('edges').countDocuments({ _id: late._id }), 0, 'the edge written to the deleted entity meanwhile was not taken back');
     assert.equal(await fx.coll('tombstones').countDocuments({ _id: late._id }), 1, 'the edge taken back has no tombstone');
+  });
+
+  it('a deleted fact takes an edge written to it while the group ran, and none written once the group had committed', async () => {
+    const gone = factId(1);
+    await fx.coll('facts').insertOne({ ...factDoc(gone, 'deleted by the group'), seq: 3 });
+    const naming = (from, at) => ({ ...edgeDoc(edgeIdFor, from, gone, 'cites'), _id: edgeIdFor(from, gone, 'cites', 'entity', 'fact'), toKind: 'fact', seq: 9, createdAt: at, updatedAt: at });
+    // An edge the group sees refuses it, so this one lands past its check, dated before the commit.
+    const old = naming(entityId(1), '2026-11-25T00:00:00.000Z');
+    // The group's first write after its commit is the embed job of the fact beside the delete. The id is stored again by then, and an edge names the new record.
+    const { ASYNC_MUTATORS } = await import('./_document-mutators.mjs');
+    const proto = Object.getPrototypeOf(fx.mongo.col('probe'));
+    const originals = Object.fromEntries(ASYNC_MUTATORS.map(m => [m, proto[m]]));
+    const tick = () => elapse(5, 'timestamps differ: the edge is dated in a later millisecond than the commit, and in an earlier one than whatever follows');
+    let since;
+    for (const m of ASYNC_MUTATORS) {
+      proto[m] = async function planted(...args) {
+        if (since === undefined && this.collectionName === `${SPACE}_embed_jobs`) {
+          await tick();
+          since = naming(entityId(2), new Date().toISOString());
+          await originals.insertMany.call(fx.coll('edges'), [old, since]);
+          await tick();
+        }
+        return originals[m].apply(this, args);
+      };
+    }
+    let out;
+    try { out = await settle(fx.commitGroup([insertFact(factId(2), 'beside it', { enqueue: true }), deleteRecord('fact', gone, 3)])); } finally { Object.assign(proto, originals); }
+    assert.equal(out.error, undefined, `the group failed: ${out.error?.name}: ${out.error?.message}`);
+    assert.ok(since, 'fixture: the group wrote no embed job after its commit');
+    assert.deepEqual((await fx.coll('edges').find({}).toArray()).map(e => e._id), [since._id], 'the edges left are not exactly the one written since');
+    assert.deepEqual((await fx.coll('tombstones').find({ type: 'edge' }).toArray()).map(t => t._id), [old._id]);
   });
 
   it('a delete counts its removal and its tombstone, and each fork it settles the same, in the group\'s ceilings', { timeout: SLOW }, async () => {

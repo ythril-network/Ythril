@@ -38,7 +38,7 @@ const S = 'edgemove';
 const T0 = '2026-09-01T00:00:00.000Z';
 const LATER = () => new Date(Date.now() + 24 * 3_600_000);
 
-let acts, edges, F, markers, finish, walk, timing, upsertEdge, space;
+let acts, edges, F, markers, finish, walk, timing, queue, upsertEdge, space;
 
 const body = (a) => JSON.stringify(a.body ?? a.text);
 const moved = (a) => assert.ok(!acts.failed(a), `the move was refused: ${body(a)}`);
@@ -55,6 +55,15 @@ function edgesATransaction(n) {
   assert.ok('edgesPerTxn' in timing.moveTiming(), 'a move has no figure for the edges of one transaction: it does not carry them in bounded slices');
   timing.setMoveTimingForTest({ edgesPerTxn: n });
 }
+
+/** An embed job for the edge `e`, with `state` on it. */
+async function embedJobFor(e, state) {
+  await queue.enqueueEmbedJob(S, 'edge', e._id, { priority: queue.EMBED_PRIORITY.write });
+  const { matchedCount } = await acts.door.coll(S, 'embed_jobs').updateOne({ recordId: e._id }, { $set: state });
+  assert.equal(matchedCount, 1, 'fixture: the edge has no embed job');
+}
+/** The edges the embed queue holds a job for, sorted. */
+const embedJobs = async () => (await acts.door.coll(S, 'embed_jobs').find({ recordType: 'edge' }).toArray()).map(j => j.recordId).sort();
 
 /** A repeatable source of numbers in [0, 1): the same seed draws the same run (mulberry32). */
 function random(seed) {
@@ -96,11 +105,12 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
     finish = await import('../../server/dist/files/finish-owed-moves.js');
     walk = await import('../../server/dist/util/housekeeping-walk.js');
     timing = await import('../../server/dist/files/move-timing.js');
+    queue = await import('../../server/dist/brain/embed-queue.js');
     ({ upsertEdge } = await import('../../server/dist/brain/edges.js'));
     space = (await import('../../server/dist/config/loader.js')).getConfig().spaces.find(s => s.id === S);
   });
   after(async () => { timing?.setMoveTimingForTest(null); await acts?.close(); });
-  beforeEach(async () => { await acts.reset(); await acts.links.reset(); await edges.reset(); });
+  beforeEach(async () => { await acts.reset(); await acts.links.reset(); await edges.reset(); await acts.door.coll(S, 'embed_jobs').deleteMany({}); });
   afterEach(() => { timing.setMoveTimingForTest(null); });
 
   for (const via of ['REST', 'TOOL', 'MCP']) {
@@ -147,23 +157,113 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
     for (const p of ['h/a', 'h/a#b.txt']) await acts.seed(p);
     await edges.put({ from: 'e1', to: 'h/a', toKind: 'file' });
     await edges.put({ from: 'e1', to: 'h/a#b.txt', toKind: 'file' });
+    // A passage of that other file begins with the moved path and a # as well.
+    await edges.put({ from: 'e1', to: 'h/a#b.txt#chunk0', toKind: 'file' });
 
     moved(await acts.move('REST', 'h/a', 'h/z'));
 
-    assert.deepEqual(await edges.all(), ['e1 -> h/a#b.txt', 'e1 -> h/z']);
+    assert.deepEqual(await edges.all(), ['e1 -> h/a#b.txt', 'e1 -> h/a#b.txt#chunk0', 'e1 -> h/z']);
     await isFinished('h/a', 'h/z');
+  });
+
+  it('a file that moves to its own name and a # is moved once: its passages are not read as the old path\'s again', async () => {
+    await acts.seed('a');
+    await acts.door.coll(S, 'files').insertOne(derived('a#chunk0', 'a'));
+    await edges.put({ from: 'e1', to: 'a', toKind: 'file' });
+    await edges.put({ from: 'e1', to: 'a#chunk0', toKind: 'file' });
+
+    moved(await acts.move('REST', 'a', 'a#b'));
+
+    assert.deepEqual(await edges.all(), ['e1 -> a#b', 'e1 -> a#b#chunk0']);
+    await isFinished('a', 'a#b');
+  });
+
+  it('an id that an edge changed in place still holds keeps no move from finishing: the edge that would take it is changed in place too', async () => {
+    await acts.seed('c.txt');
+    const idAt = (from, to) => edges.idOf({ from, to, toKind: 'file' });
+    // A peer's edge that once said e2 -> a.txt followed its file to z.txt under the id it had.
+    const elsewhere = await edges.put({ _id: idAt('e2', 'a.txt'), from: 'e2', to: 'z.txt', toKind: 'file', who: 'peer' });
+    // This one's new id is held by that edge, and its own id is the one the next edge would take.
+    const second = await edges.put({ _id: idAt('e1', 'a.txt'), from: 'e2', to: 'c.txt', toKind: 'file' });
+    const first = await edges.put({ from: 'e1', to: 'c.txt', toKind: 'file' });
+    const free = await edges.put({ from: 'e3', to: 'c.txt', toKind: 'file' });
+
+    moved(await acts.move('REST', 'c.txt', 'a.txt'));
+
+    assert.deepEqual(await edges.all(), ['e1 -> a.txt', 'e2 -> a.txt', 'e2 -> z.txt', 'e3 -> a.txt']);
+    assert.deepEqual(await edges.stored([elsewhere, second, first].map(e => e._id)), [elsewhere, second, first].map(e => e._id).sort());
+    assert.deepEqual(await edges.tombstoned(), [free._id], 'an edge that kept its id got a tombstone, or one that took a new id got none');
+    await isFinished('c.txt', 'a.txt');
   });
 
   it('the new path already holds the same edge: one stays', async () => {
     await acts.seed('a.txt');
     const old = await edges.put({ from: 'e1', to: 'a.txt', toKind: 'file' });
     const held = await edges.put({ from: 'e1', to: 'b.txt', toKind: 'file' });
+    // A job that failed for good is claimed by nobody, so nobody but the move finds that its edge is gone.
+    await embedJobFor(old, { status: 'failed' });
+    const hooks = await acts.webhooks();
+    try {
+      moved(await acts.move('REST', 'a.txt', 'b.txt'));
+      assert.deepEqual(hooks.bus().filter(e => e.event === 'edge.deleted').map(e => e.entry?._id), [old._id], 'the edge that went is not announced');
+    } finally { await hooks.close(); }
 
-    moved(await acts.move('REST', 'a.txt', 'b.txt'));
-
+    assert.deepEqual(await embedJobs(), [], 'the embed job of the edge that went outlives it');
     assert.deepEqual(await edges.all(), ['e1 -> b.txt']);
     assert.deepEqual(await edges.stored([held._id]), [held._id]);
     assert.deepEqual(await edges.tombstoned(), [old._id]);
+  });
+
+  it('the embed work follows an edge to the id it has when the move is done, one between two moved files included', async () => {
+    for (const p of ['dir/a.txt', 'dir/b.txt']) await acts.seed(p);
+    const between = await edges.put({ from: 'dir/a.txt', fromKind: 'file', to: 'dir/b.txt', toKind: 'file' });
+    const into = await edges.put({ from: 'e1', to: 'dir/b.txt', toKind: 'file' });
+    for (const e of [between, into]) await embedJobFor(e, { status: 'failed' });
+
+    moved(await acts.move('REST', 'dir', 'new'));
+
+    const now = [edges.idOf({ from: 'new/a.txt', fromKind: 'file', to: 'new/b.txt', toKind: 'file' }), edges.idOf({ from: 'e1', to: 'new/b.txt', toKind: 'file' })];
+    assert.deepEqual(await embedJobs(), now.sort());
+  });
+
+  it('a file whose bytes come back at the old path while its move runs keeps the edges that name it there', async () => {
+    await acts.seed('a.txt');
+    await edges.put({ from: 'e1', to: 'a.txt', toKind: 'file' });
+    // Uploaded once the records have been carried, and before the edges are.
+    const proto = Object.getPrototypeOf(acts.door.mongo.col('probe'));
+    const original = proto.insertMany;
+    let uploaded = false;
+    proto.insertMany = async function uploading(...args) {
+      const answer = await original.apply(this, args);
+      if (this.collectionName === `${S}_files` && !(args[0] ?? []).every(isFeedMarkerRow)) { uploaded = true; fs.writeFileSync(path.join(acts.root(), 'a.txt'), 'another document'); }
+      return answer;
+    };
+    try { await acts.move('REST', 'a.txt', 'b.txt'); } finally { proto.insertMany = original; }
+    assert.ok(uploaded, 'fixture: the move carried no record');
+    assert.deepEqual(await edges.all(), ['e1 -> a.txt']);
+  });
+
+  it('someone who keeps writing edges to the old path cannot keep the move running: it stops, is owed, and a retry finishes it', async () => {
+    await acts.seed('a.txt');
+    await edges.put({ from: 'e1', to: 'a.txt', toKind: 'file' });
+    const proto = Object.getPrototypeOf(acts.door.mongo.col('probe'));
+    const original = proto.insertMany;
+    let written = 0;
+    proto.insertMany = async function writing(...args) {
+      const answer = await original.apply(this, args);
+      // A bound of its own, so that a move with none ends in a failure and not in a hang.
+      if (this.collectionName === `${S}_edges` && written < 50) await edges.put({ from: 'e1', to: 'a.txt', toKind: 'file', label: `again-${++written}` });
+      return answer;
+    };
+    let a;
+    try { a = await acts.move('REST', 'a.txt', 'b.txt'); } finally { proto.insertMany = original; }
+    assert.ok(written > 0 && written < 50, `the move went on for ${written} edges`);
+    assert.equal(acts.statusOf(a), 503, body(a));
+    assert.equal(await markers.moveIsOwed(S, 'a.txt', 'b.txt'), true);
+
+    moved(await acts.move('REST', 'a.txt', 'b.txt'));
+    assert.equal((await edges.all()).filter(e => e.endsWith('a.txt')).length, 0, 'an edge is still at the old path');
+    await isFinished('a.txt', 'b.txt');
   });
 
   it('an edge another instance wrote follows in place: its id stays, and no tombstone is written for it', async () => {
