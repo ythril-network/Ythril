@@ -128,21 +128,21 @@ export class RecordDrawerState {
   onMemoryTypeChange(type: string): void {
     const from = this.drawerEditMemory.type;
     this.drawerEditMemory.type = type;
-    this.drawerEditMemory.properties = this.store.retypeProperties('fact', this.drawerEditMemory.properties, from, type, this.stored);
+    this.drawerEditMemory.properties = this.store.retypeProperties('fact', this.drawerEditMemory.properties, from, type, this.known());
   }
 
   /** A drawer entity's type changed: the old type's untouched seeds go, the new type's are added (mirrors the create/inline forms). */
   onEntityTypeChange(type: string): void {
     const from = this.drawerEditEntity.type;
     this.drawerEditEntity.type = type;
-    this.drawerEditEntity.properties = this.store.retypeProperties('entity', this.drawerEditEntity.properties, from, type, this.stored);
+    this.drawerEditEntity.properties = this.store.retypeProperties('entity', this.drawerEditEntity.properties, from, type, this.known());
   }
 
   /** A drawer edge's relation changed: an edge's properties belong to its label, so they follow it. */
   onEdgeLabelChange(label: string): void {
     const from = this.drawerEditEdge.label;
     this.drawerEditEdge.label = label;
-    this.drawerEditEdge.properties = this.store.retypeProperties('edge', this.drawerEditEdge.properties, from, label, this.stored);
+    this.drawerEditEdge.properties = this.store.retypeProperties('edge', this.drawerEditEdge.properties, from, label, this.known());
   }
 
   /** Effective chrono type for schema lookup. */
@@ -154,7 +154,7 @@ export class RecordDrawerState {
   onChronoKindChange(kind: string): void {
     const from = this.drawerEditChrono.kind;
     this.drawerEditChrono.kind = kind;
-    this.drawerEditChrono.properties = this.store.retypeProperties('chrono', this.drawerEditChrono.properties, from, kind, this.stored);
+    this.drawerEditChrono.properties = this.store.retypeProperties('chrono', this.drawerEditChrono.properties, from, kind, this.known());
   }
 
   /**
@@ -341,15 +341,23 @@ export class RecordDrawerState {
    * One save's outcome, the same for all four kinds: a saved record is split from its `warnings` (which the notice keeps), a
    * refusal is held as it was answered, and a type change the person declined puts the type control back.
    */
+  /**
+   * The properties the form knows as stored, with those a save without an answer may have stored. An empty one of that save does not hide the
+   * stored value: when the save did not arrive the value still stands, and the person has emptied it.
+   */
+  private known(): Map<string, Props[string]> {
+    return new Map([...this.stored, ...[...this.unanswered].filter(([key, value]) => value !== '' || !this.stored.has(key))]);
+  }
+
   /** What the drawer did to the record's properties: the ones the form knows as stored, or as sent, and those the person kept. */
   private propertyEdit(form: Props, schema: Record<string, PropertySchema> | undefined): PropertyEdit {
-    const known = new Map([...this.stored, ...this.unanswered]);
+    const known = this.known();
     return { stored: known.keys(), kept: this.store.withoutEmptied(form, known, schema) };
   }
 
   /** The properties the form knows as stored once `record` answered the save that sent `sent`: an empty field that was not sent is not one. */
   private storedAfter(record: { properties?: Props }, sent: Props): ReadonlyMap<string, Props[string]> {
-    const known = new Map([...this.stored, ...this.unanswered, ...Object.entries(sent)]);
+    const known = new Map([...this.known(), ...Object.entries(sent)]);
     return new Map([...known].filter(([key]) => Object.hasOwn(record.properties ?? {}, key)));
   }
 

@@ -1581,6 +1581,7 @@
   "propertiesEditor.removeTitle": "Usuń",
   "propertiesEditor.addButton": "+ Dodaj",
   "propertiesEditor.notDeclared": "niezadeklarowane",
+  "propertiesEditor.unreadable": "Niepełna wartość. Przy zapisie pozostanie wartość sprzed tego wpisu.",
   "propertiesEditor.keyLabel": "Nazwa właściwości",
   "propertiesEditor.valueLabel": "Wartość właściwości",
   "propertiesEditor.valueFor": "Wartość: {{key}}",

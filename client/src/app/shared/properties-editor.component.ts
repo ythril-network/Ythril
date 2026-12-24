@@ -15,6 +15,10 @@ interface PropRow {
   was?: string | number | boolean;
   /** The person changed the value: it follows the declared type from then on, or without one the type it was stored with. */
   edited?: boolean;
+  /** The number or date control holds an entry the browser cannot read, such as "5-10", which it reports as empty. */
+  unreadable?: boolean;
+  /** What the row sent when the person last went into such a control: an unreadable entry leaves it at that. */
+  before?: string | number | boolean;
 }
 
 type Props = Record<string, string | number | boolean>;
@@ -94,15 +98,19 @@ let editorSeq = 0;
               <option value="false">false</option>
             </select>
           } @else if (schema?.[row.key]?.type === 'number') {
-            <input class="prop-val" type="number" [(ngModel)]="row.val"
+            <input class="prop-val" type="number" [(ngModel)]="row.val" #field
               [attr.aria-label]="valueLabel(row) | transloco: { key: row.key }"
-              [attr.aria-invalid]="errorFor(row) ? 'true' : null" [attr.aria-describedby]="errorFor(row) ? errorId(i) : null"
-              [name]="'propVal' + i" (ngModelChange)="edited(row)" />
+              [attr.aria-invalid]="row.unreadable || errorFor(row) ? 'true' : null"
+              [attr.aria-describedby]="row.unreadable || errorFor(row) ? errorId(i) : null"
+              [name]="'propVal' + i" (focus)="entered(row)" (ngModelChange)="edited(row, field.validity.badInput)"
+              (blur)="left(row, field.validity.badInput)" />
           } @else if (schema?.[row.key]?.type === 'date') {
-            <input class="prop-val" type="date" [(ngModel)]="row.val"
+            <input class="prop-val" type="date" [(ngModel)]="row.val" #field
               [attr.aria-label]="valueLabel(row) | transloco: { key: row.key }"
-              [attr.aria-invalid]="errorFor(row) ? 'true' : null" [attr.aria-describedby]="errorFor(row) ? errorId(i) : null"
-              [name]="'propVal' + i" (ngModelChange)="edited(row)" />
+              [attr.aria-invalid]="row.unreadable || errorFor(row) ? 'true' : null"
+              [attr.aria-describedby]="row.unreadable || errorFor(row) ? errorId(i) : null"
+              [name]="'propVal' + i" (focus)="entered(row)" (ngModelChange)="edited(row, field.validity.badInput)"
+              (blur)="left(row, field.validity.badInput)" />
           } @else {
             <input class="prop-val" type="text" [(ngModel)]="row.val"
               [attr.aria-label]="valueLabel(row) | transloco: { key: row.key }"
@@ -119,7 +127,9 @@ let editorSeq = 0;
           } @else {
             <span class="prop-req">{{ 'propertiesEditor.requiredBadge' | transloco }}</span>
           }
-          @if (errorFor(row)) {
+          @if (row.unreadable) {
+            <span class="prop-err" role="alert" [id]="errorId(i)">{{ 'propertiesEditor.unreadable' | transloco }}</span>
+          } @else if (errorFor(row)) {
             <span class="prop-err" [id]="errorId(i)">{{ errorFor(row) }}</span>
           }
         </div>
@@ -223,10 +233,22 @@ export class PropertiesEditorComponent implements OnChanges {
     this.emit();
   }
 
-  /** The value control of `row` was changed by the person. */
-  protected edited(row: PropRow): void {
+  /** The value control of `row` was changed by the person; `unreadable` when the browser cannot read what it holds now. */
+  protected edited(row: PropRow, unreadable = false): void {
     row.edited = true;
+    row.unreadable = unreadable;
     this.emit();
+  }
+
+  /** The person goes into a number or date control. */
+  protected entered(row: PropRow): void {
+    const key = this.keyOf(row);
+    row.before = Object.hasOwn(this.value ?? {}, key) ? this.value[key] : undefined;
+  }
+
+  /** They leave it: a browser reports no change while a control stays empty to it, so a rest that is cleared or begun shows only here. */
+  protected left(row: PropRow, unreadable: boolean): void {
+    if (unreadable !== !!row.unreadable) this.edited(row, unreadable);
   }
 
   emit(): void {
@@ -240,6 +262,9 @@ export class PropertiesEditorComponent implements OnChanges {
       if (row.was !== undefined && !row.edited) {
         // Nobody changed it: sent as it is stored, whatever its text or the declared type would make of it (Q-1200).
         result[k] = row.was;
+      } else if (row.unreadable) {
+        // Not emptied, though the control says so: a save would remove the stored value while the field shows what the person typed.
+        result[k] = row.before ?? '';
       } else if (s?.type === 'number') {
         // What a number field holds is a number already. A text comes from a row that had a text field, before it got this key or this type:
         // it becomes the number it says, and "5 kg" stays as typed, never a 5 nobody typed.
