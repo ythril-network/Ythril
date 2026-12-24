@@ -137,6 +137,9 @@ if (await this.confirmDialog.confirm({ title, message, danger: true })) { /* …
 
 Cancel is the default action; Confirm is the one that has to be chosen.
 
+The second click of a double click does not answer the dialog that the first one opened (`shared/rest-of-opening-click.ts`). A new kind
+of dialog calls the same helper when it opens.
+
 ---
 
 ## `<ph-icon>` — icons

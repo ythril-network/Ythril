@@ -12,6 +12,7 @@ import { Injectable, inject } from '@angular/core';
 import { Dialog } from '@angular/cdk/dialog';
 import { firstValueFrom } from 'rxjs';
 import { ConfirmDialogComponent, ConfirmDialogData } from '../shared/confirm-dialog.component';
+import { ignoreRestOfOpeningClick } from '../shared/rest-of-opening-click';
 
 @Injectable({ providedIn: 'root' })
 export class ConfirmDialogService {
@@ -33,6 +34,7 @@ export class ConfirmDialogService {
       restoreFocus: true,
       hasBackdrop: true,
     });
+    ref.closed.subscribe(ignoreRestOfOpeningClick());
     const result = await firstValueFrom(ref.closed);
     return result === true;
   }

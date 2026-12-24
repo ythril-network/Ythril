@@ -1,6 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { Dialog } from '@angular/cdk/dialog';
 import { firstValueFrom } from 'rxjs';
+import { ignoreRestOfOpeningClick } from '../shared/rest-of-opening-click';
 import { RetypeConfirmDialogComponent, type RetypeKey } from '../shared/retype-confirm-dialog.component';
 
 /**
@@ -24,6 +25,7 @@ export class RetypeConfirmService {
       restoreFocus: true,
       hasBackdrop: true,
     });
+    ref.closed.subscribe(ignoreRestOfOpeningClick());
     return (await firstValueFrom(ref.closed)) === true;
   }
 }
