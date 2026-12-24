@@ -158,8 +158,9 @@ export async function openMediaJobDoor({ suite, faces = false, secret = false, v
    * Store a file through the file door, queue its job, run the worker until the job ends, and return the job row.
    * `source` is a Buffer or an iterable of Buffers (a stream: nothing holds the file whole). `sourceFile` streams a file off disk.
    * `whileRunning({ abs, rel })` runs alongside the worker (a test that acts on the stored file mid-job).
+   * `beforeWorker()` runs once the job is queued and before the worker starts (a test that changes the job's row first).
    */
-  async function runJob({ rel, mime, mediaType, source, sourceFile, until = ['complete', 'failed'], timeoutMs = 120_000, whileRunning }) {
+  async function runJob({ rel, mime, mediaType, source, sourceFile, until = ['complete', 'failed'], timeoutMs = 120_000, whileRunning, beforeWorker }) {
     const abs = path.join(spaceRoot(space), rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     const body = sourceFile ? fs.createReadStream(sourceFile) : (Buffer.isBuffer(source) ? [source] : source);
@@ -167,6 +168,7 @@ export async function openMediaJobDoor({ suite, faces = false, secret = false, v
     const now = new Date().toISOString();
     await door.coll(space, 'files').insertOne({ _id: rel, spaceId: space, path: rel, tags: [], createdAt: now, updatedAt: now, sizeBytes: size, seq: 1, mimeType: mime });
     await queue.enqueueMediaJob(space, rel, mime, mediaType);
+    await beforeWorker?.();
     worker.startMediaEmbeddingWorker();
     try {
       const running = whileRunning ? whileRunning({ abs, rel }) : Promise.resolve();
