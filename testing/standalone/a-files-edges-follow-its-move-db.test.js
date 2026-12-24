@@ -307,6 +307,7 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
    */
   const FILE_FIRST = { from: 'a.txt', fromKind: 'file', to: 'e1' };
   const FILE_LAST = { from: 'e1', to: 'b.txt', toKind: 'file' };
+  const IN_2020 = { validFrom: '2020-01-01T00:00:00.000Z' };
   const IN_2021 = { validFrom: '2021-01-01T00:00:00.000Z' };
   for (const { form, gone, holder, beside } of [
     { form: 'the other way round', gone: { ...FILE_FIRST, label: 'relatedTo' }, holder: { ...FILE_LAST, label: 'relatedTo' } },
@@ -327,9 +328,10 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
         await versionOf(left, 'the other version');
         // Whichever of the two goes, its versions follow.
         await versionOf(right, 'a version of the holder');
-        // One that ends elsewhere, or under a label of its own, says another thing than its subject: it follows and still says it.
+        // One that ends elsewhere, or under a label or for a period of its own, says another thing than its subject: it follows and still says it.
         await versionOf(left, 'elsewhere', { from: 'else.txt' });
         await versionOf(left, 'another label', { label: 'mentions' });
+        await versionOf(left, 'another period', IN_2020);
 
         moved(await acts.move('REST', 'a.txt', 'b.txt'));
 
@@ -337,10 +339,11 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
         const subjects = rows.filter(e => !e.forkOf && e._id !== other?._id);
         assert.equal(subjects.length, 1, `the relationship is stored ${subjects.length} times`);
         const versions = rows.filter(e => e.forkOf);
-        assert.deepEqual(versions.map(e => e.forkOf), Array(4).fill(subjects[0]._id), 'a version is lost, or does not name the edge that holds its relationship');
+        assert.deepEqual(versions.map(e => e.forkOf), Array(5).fill(subjects[0]._id), 'a version is lost, or does not name the edge that holds its relationship');
         const says = (description) => identityOf(versions.find(e => e.description === description));
         assert.deepEqual(says('elsewhere'), { ...identityOf(left), from: 'else.txt' }, 'the version that ends elsewhere does not say what it said');
         assert.deepEqual(says('another label'), { ...identityOf(left), from: 'b.txt', label: 'mentions' }, 'the version under a label of its own does not say what it said');
+        assert.deepEqual(says('another period'), { ...identityOf(left), from: 'b.txt', ...IN_2020 }, 'the version for a period of its own does not say what it said');
 
         const kept = versions.find(e => e.description === 'the other version');
         const { resolveFork } = await import('../../server/dist/brain/forks.js');

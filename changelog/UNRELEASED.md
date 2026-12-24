@@ -319,8 +319,8 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Graph:** the JSON editor does not save text that is not valid JSON, and keeps it on screen; it saved the last valid text instead. After a save the relation's panel shows what was stored.
 - **Graph:** a large cloud loads a third faster; its 3D layout takes a quarter less time, same positions.
 - **Edges:** an edge that names a file follows the file's move, and one this instance wrote goes with a deleted file, fact or chrono entry; both were left naming nothing, or the next file at that path. An entity with thousands of edges is deleted in less than half the time.
-- **Merging entities:** a merge no longer fails with `409 edge_identity_taken` because an edge that kept its id holds the one another edge needs. The unresolved versions of an edge that went as a duplicate go to the edge that holds the relationship, and can be kept there.
-- **Search:** an edge or an unresolved version that a merge, a resolved conflict or a new label changed is found by its new text; edges that kept their id, and versions, were still found by the old one.
+- **Merging entities:** a merge no longer fails with `409 edge_identity_taken` because an edge that kept its id holds the one another edge needs. The unresolved versions of an edge that went as a duplicate go to the edge that holds the relationship; one that says the same can be kept there.
+- **Search:** an edge or an unresolved version that a merge or a resolved conflict changed is found by its new text; edges that kept their id, and versions, were still found by the old one.
 - **Files:** deleting a file `a` no longer removes the links of passages of a file named `a#b.txt`.
 - **Edges:** an edge's `type` is stored trimmed of surrounding whitespace on every door; `save_edge`, inline edges and `save_bulk` kept the spaces.
 - **Translations:** German says "Bezeichnung" (a space or token), "Label" (an edge), "Tags" and "Speicher", no longer "Etikett", "Schlagworte" or "Lagerung"; Polish says "tag" and "Pamięć", no longer "etykietka", "Składowanie" or "Magazyn", and its Refresh buttons say "Odśwież".
