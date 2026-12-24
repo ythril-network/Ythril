@@ -8,7 +8,7 @@ import { moveCounterDoc, undoOfCounterMove } from '../sync/positions-owed.js';
 import { moveFileFeedFloor, undoOfFloorMove, FILE_FEED_FLOORS } from '../files/file-feed-floor.js';
 import { moveVersionMark, versionMarkOf } from '../util/version-mark.js';
 import { moveScanCursors, undoOfScanCursorMove } from '../brain/scan-cursor.js';
-import { spaceCollection } from '../db/space-collection.js';
+import { spaceCollection, WORKING_COLLECTIONS } from '../db/space-collection.js';
 import { bytesPresent } from '../files/stored-bytes.js';
 import { withinFsBound } from '../util/time-bound.js';
 import { spaceActKnob } from './space-act-contract.js';
@@ -185,6 +185,15 @@ export async function moveSpaceData(
       });
     }
     try {
+      // A working list both names hold on a repeat: the earlier attempt moved it, and a scan or a job made it again under the old name since. The store moves
+      // nothing onto a collection that stands, so the rename could never end. Its rows go in beside the moved ones; of a row both hold the moved one stays,
+      // because only that one can carry what somebody decided about it. Never a first attempt: there the one under the new name is not this rename's.
+      if (earlierAttempt && standingNames.has(newName) && WORKING_COLLECTIONS.has(suffix)) {
+        await db.collection(coll.name).aggregate([{ $merge: { into: newName, whenMatched: 'keepExisting', whenNotMatched: 'insert' } }]).toArray();
+        await db.collection(coll.name).drop();
+        log.debug(`Laid collection ${peerText(coll.name)} into ${peerText(newName)}`);
+        continue;
+      }
       await db.collection(coll.name).rename(newName);
       log.debug(`Renamed collection ${peerText(coll.name)} → ${peerText(newName)}`);
     } catch (err) {

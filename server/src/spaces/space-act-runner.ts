@@ -940,24 +940,7 @@ export const spaceOfAct = (id: string): string | undefined => readEntry(id)?.loc
 export function spaceActsRunning(): number {
   return runningCount;
 }
-
-/** Entries owed (failed, waiting for their retry), from the live config. */
-export function owedSpaceActCount(): number {
-  return standingEntries().filter(e => e.state === 'owed').length;
-}
-
-/** Age in seconds of the oldest owed entry's registration, 0 when none is owed. */
-export function oldestOwedSpaceActSeconds(now: number = Date.now()): number {
-  const owed = standingEntries().filter(e => e.state === 'owed').map(e => Date.parse(e.registeredAt)).filter(Number.isFinite);
-  return owed.length === 0 ? 0 : Math.max(0, Math.round((now - Math.min(...owed)) / 1000));
-}
-
-/** Entries waiting for their space's transfers to end, by kind. */
-export function waitingSpaceActs(): Record<SpaceActKind, number> {
-  const out = perSpaceActKind(0);
-  for (const e of standingEntries()) if (e.state === 'draining') out[e.kind]++;
-  return out;
-}
+export { oldestOwedSpaceActSeconds, owedSpaceActCount, waitingSpaceActs } from './space-act-gauges.js';
 
 // ── seams for tests ─────────────────────────────────────────────────────────────────────────────────────────────
 

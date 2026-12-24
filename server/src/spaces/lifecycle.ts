@@ -13,7 +13,7 @@ import { getConfig, saveConfig, mutateConfig, getEmbeddingConfig, getDataRoot } 
 import { ensureSpaceFilesDir } from '../files/files.js';
 import { invalidateUsageCache } from '../quota/quota.js';
 import { log, peerList, peerText } from '../util/log.js';
-import type { Config, PendingSpaceOp, SpaceConfig, FactDoc } from '../config/types.js';
+import type { Config, SpaceConfig, FactDoc } from '../config/types.js';
 import type { ParsedSpaceMeta } from './body-schemas.js';
 import { VECTOR_INDEXED_COLLECTIONS, dropCollectionSearchIndexes } from './vector-index.js';
 import { spaceActKnob } from './space-act-contract.js';
@@ -24,12 +24,12 @@ import { armSearchIndexPresence, reconcileSpaceSearchIndexes, forgetSpaceSearchI
 import { confirmIndexesBehind } from './index-confirmation.js';
 import { SPACE_COLLECTIONS, repairStaleSpaceIds, dropLegacyPrefixedIndexes, dropSupersededEdgeIdentityIndex, pendingOpConflictMessage, pendingOpStillFailingMessage, setReindexNeeded } from './_shared.js';
 import {
-  runSpaceAct, registerOwnSpaceAct, releaseSpaceActWaiter, defineSpaceActBody, spaceActRunning, spaceActsOfSpace, spaceOfAct, SpaceActsClosedError, canonicalWipeTypes,
+  runSpaceAct, registerOwnSpaceAct, releaseSpaceActWaiter, defineSpaceActBody, spaceActRunning, spaceOfAct, SpaceActsClosedError, canonicalWipeTypes,
   type SpaceActRequest, type SpaceRoundSettled, type SpaceActBodyContext, type SpaceActBodyOutcome,
 } from './space-act-runner.js';
 import { moveSpaceData, applySpaceRenameToConfig } from './rename.js';
 import { withIdClaimedForCreate, spaceIdConfiguredOrRetired } from './space-id-claim.js';
-import { clearSpaceOp, dropUnworkableSpaceOp, endedRenameActs, isWorkableSpaceOp, keepMovedRename, markSpaceOp, ownSpaceOp, refuseWhileRenameHeld, refuseWipeWhileRenameStands, renameBeginsToMove, renameMayNotCommit, renameNames, renameTakesAway, spaceOpUnderWay, standingSpaceOps } from './space-op-marker.js';
+import { clearSpaceOp, dropUnworkableSpaceOp, endedRenameActs, isWorkableSpaceOp, keepMovedRename, markSpaceOp, ownSpaceOp, refuseWhileRenameHeld, refuseWipeWhileRenameStands, renameBeginsToMove, renameMayNotCommit, renameNames, renameTakesAway, nextSpaceOp, spaceOpUnderWay } from './space-op-marker.js';
 import { endOrHoldRename, type ResumeResult } from './held-rename.js';
 import { configuredSpaceIds } from './space-lookup.js';
 import { assertNotRetiredSpaceId, unknownSpaceSentence } from './unknown-space.js';
@@ -66,6 +66,7 @@ import { CREATOR_GRANT_OPERATION } from '../audit/middleware.js';
 import { raiseFileFeedFloorToHead, dropFileFeedFloor } from '../files/file-feed-floor.js';
 import { convertedKeyOf } from '../brain/converted-values.js';
 import { announceSpaceMetaStored } from './meta-stored-listeners.js';
+import { initsDue, initsFailed, initsLanded, initsLeftOut, initsOfEndedRenamesDue, leaveOutWhatARenameTakes, markSpacesOwedInit, spacesOwedInit } from './owed-inits.js';
 
 /**
  * Create a space's collections and indexes, and check what a boot checks of it. Runs for EVERY space at EVERY boot, before the
@@ -198,48 +199,7 @@ const SPACE_INIT_STEP = declareStep('space init');
 const INDEX_DROP_STEP = declareStep('space delete search-index drop');
 const INDEX_DROP_RETRIED = 'by the collection drop that follows';
 
-/**
- * The spaces a config reload owes an init: added by a reload and not yet initialised, or initialised and failed.
- *
- * ## What it prevents
- *
- * The reload merges an added space into the config BEFORE it initialises it, so the next reload finds the space in its
- * "before" list and no longer sees it as added. A space whose init threw was therefore never initialised again until a restart,
- * and nothing said so. The debt is kept here, by id, until an init of the space lands; the next reload pays it together with
- * whatever that reload adds (Q-274). In memory only, deliberately: a restart initialises every space (`initAllSpaces`), so
- * what a restart forgets it also repays.
- */
-const owedInit = new Set<string>();
-
-/**
- * The spaces an init walk left out because a rename is taking them away, by old id, each with the new one. The debt follows the space: whatever this
- * start or reload would have made for it (a collection or an index that a new version brought) is made when the rename is over ({@link payLeftOutInits}).
- */
-const leftOutInit = new Map<string, string>();
-
-/** Note each space that is owed an init and that a rename is taking away, and say so once. */
-function leaveOutWhatARenameTakes(): void {
-  for (const op of standingSpaceOps(getConfig())) {
-    if (op.type !== 'rename' || !op.newId || !owedInit.has(op.spaceId) || leftOutInit.get(op.spaceId) === op.newId) continue;
-    leftOutInit.set(op.spaceId, op.newId);
-    log.warn(`Space '${peerText(op.spaceId)}' is not initialised: its rename to '${peerText(op.newId)}' is not over. It is initialised when the rename has ended.`);
-  }
-}
-
-const deletionStands = (id: string): boolean => spaceActsOfSpace(getConfig(), id).some(act => act.kind === 'delete');
-
-/** The ids a reload owes an init, in the order they became owed. A copy. */
-export function spacesOwedInit(): string[] {
-  return [...owedInit];
-}
-
-/**
- * Record that these spaces were added to the config and owe an init. Idempotent. `applyConfigFromDisk` calls it as soon as it
- * has the diff, so a reload that throws BEFORE its init step (the built-in space, a pending-op resume) still owes them.
- */
-export function markSpacesOwedInit(ids: readonly string[]): void {
-  for (const id of ids) owedInit.add(id);
-}
+export { markSpacesOwedInit, spacesOwedInit };
 
 /** What `initAddedSpaces` is handed that belongs to the reload and not to the lifecycle: the audit write and the scheduler re-arm. */
 export interface AddedSpacesInit {
@@ -289,16 +249,10 @@ interface OwedInitPass {
  *
  * Never throws for a space's failure: a caller that must say so reads `failures` and `walk`. A space the config no longer holds owes nothing
  * (removed, or renamed, between the reload that added it and this one). A space that a rename is taking away is left out and stays owed; it is neither
- * tried nor failed ({@link leftOutInit}).
+ * tried nor failed, and neither is one whose deletion stands (`owed-inits.ts`, which keeps the debts).
  */
 async function initOwedSpaces(): Promise<OwedInitPass> {
-  const cfg = getConfig();
-  const configured = new Set(cfg.spaces.map(s => s.id));
-  for (const id of [...owedInit]) if (!configured.has(id)) owedInit.delete(id);
-
-  leaveOutWhatARenameTakes();
-  // Nor one that is being deleted: an init beside the deletion makes again what it drops.
-  const toInit = [...owedInit].filter(id => !renameTakesAway(cfg, id) && !deletionStands(id));
+  const toInit = initsDue();
   const failures = new Map<string, unknown>();
   const walk = await eachSpace(SPACE_INIT_STEP, toInit, async (spaceId) => {
     // Renamed or removed since the walk began: an init now would make its collections anew under an id no space has.
@@ -314,10 +268,7 @@ async function initOwedSpaces(): Promise<OwedInitPass> {
     }
   }, { when: 'next reload' });
 
-  // A rename that began during the walk took its space away from the init, which then did nothing, or a part.
-  leaveOutWhatARenameTakes();
-  const landed = new Set(walk.outcomes.filter(o => o.status === 'ok' && !leftOutInit.has(o.spaceId)).map(o => o.spaceId));
-  for (const id of landed) owedInit.delete(id);
+  const landed = initsLanded(walk.outcomes.filter(o => o.status === 'ok').map(o => o.spaceId));
   // A space the walk never reached (it stopped, or the space is in quarantine) was not tried: still owed.
 
   if (landed.size > 0) {
@@ -337,24 +288,11 @@ async function initOwedSpaces(): Promise<OwedInitPass> {
 }
 
 /**
- * Initialise the spaces an init walk had left out and whose rename is over by now, however it ended: under the new id once it committed, under the old one
- * when it was moved back or an admin ended it. Never throws: the rename has ended whatever this comes to, and a space whose init fails stays owed to the
- * next reload, as any other.
- *
- * `ended`: the rename that has just ended. A walk that runs right now can have met its space part way and been told to do nothing, and it looks for a
- * standing rename only when it is through. A space that walk still owes is therefore taken as left out, whatever the walk made of it.
+ * Initialise the spaces an init walk had left out and whose rename is over by now ({@link initsOfEndedRenamesDue}; `ended` is the one that has just ended).
+ * Never throws: the rename has ended whatever this comes to, and a space whose init fails stays owed to the next reload, as any other.
  */
 export async function payLeftOutInits(ended?: { oldId: string; newId: string }): Promise<void> {
-  const cfg = getConfig();
-  if (ended && owedInit.has(ended.oldId)) leftOutInit.set(ended.oldId, ended.newId);
-  let due = false;
-  for (const [oldId, newId] of [...leftOutInit]) {
-    if (renameTakesAway(cfg, oldId)) continue;
-    leftOutInit.delete(oldId);
-    if (!cfg.spaces.some(s => s.id === oldId)) { owedInit.delete(oldId); owedInit.add(newId); }
-    due = true;
-  }
-  if (!due) return;
+  if (!initsOfEndedRenamesDue(ended)) return;
   try { await initOwedSpaces(); }
   catch (err) { log.error(`The spaces left out while a rename of them stood could not be initialised; the next reload tries again: ${peerText(err)}`); }
 }
@@ -399,8 +337,7 @@ export async function initAddedSpaces({ added, audit, rearm, reservedBefore }: A
 
   await rearm();
 
-  // A space left out for its rename or its deletion is owed too, and no reload can help it before that is over: it fails none.
-  const stillOwed = [...owedInit].filter(id => !leftOutInit.has(id) && !deletionStands(id));
+  const stillOwed = initsFailed();
   if (stillOwed.length === 0) return;
   const why = walk.storeDown ? ' The database is not answering.' : walk.stalled ? ' The database looks stalled.' : '';
   throw new AggregateError([...failures.values()],
@@ -1161,7 +1098,7 @@ export async function reconcilePendingSpaceOp(): Promise<void> {
 export async function settlePendingSpaceOpBefore(attempted: string, ids: readonly string[]): Promise<void> {
   if (!getConfig().pendingSpaceOp) return;
   const result = await resumeStandingSpaceOps();
-  if (leftOutInit.size > 0) startInBackground('space-act', ids[0] ?? null, payLeftOutInits);
+  if (initsLeftOut()) startInBackground('space-act', ids[0] ?? null, payLeftOutInits);
   if (result.completed) return;
   const pending = nextSpaceOp(getConfig());
   if (!pending) return;   // cleared by a reload while the resume failed
@@ -1215,9 +1152,6 @@ async function resumeEverySpaceOp(): Promise<ResumeResult> {
     if (!result.completed && !(result.held && spaceOpUnderWay(getConfig()))) return result;
   }
 }
-
-/** The operation the resume takes next: the first that can go on, wherever a hand put it, else the first held rename. */
-const nextSpaceOp = (cfg: Config): PendingSpaceOp | undefined => standingSpaceOps(cfg).find(op => !op.newIdTaken) ?? cfg.pendingSpaceOp;
 
 /** A resume's step on the files tree, with the bound an act's has: the acts wait for the resumes, so a stuck mount would hold every one of them for good. */
 const resumedFileTree = (spaceId: string) => <T>(fn: () => Promise<T>): Promise<T> =>
