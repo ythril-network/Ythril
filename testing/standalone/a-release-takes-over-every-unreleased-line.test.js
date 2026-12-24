@@ -28,9 +28,9 @@ const VERSION = '7.0.0';
 const DATE = '2026-12-30';
 const CHANGELOG = ['# Changelog', '', '## [Unreleased]', '', UNRELEASED_POINTER, '', '## [6.5.6] — 2026-11-20', '', '**A patch.**', '', '### Fixed', '',
   '- **Sync:** old.', '', '## Earlier releases', '', '- 5.x', ''].join('\n');
-const HEAD = ['# Changelog: the next release', '', 'What this file is.', ''];
+const OPENING = ['# Changelog: the next release', '', 'What this file is.', ''];
 /** The unreleased file with these table rows and these lines per kind; every kind keeps its heading. */
-const unreleasedOf = (rows, byKind) => [...HEAD, '## [Unreleased]', '', ...UPGRADE_TABLE_HEAD, ...rows, '',
+const unreleasedOf = (rows, byKind) => [...OPENING,'## [Unreleased]', '', ...UPGRADE_TABLE_HEAD, ...rows, '',
   ...CHANGELOG_KINDS.flatMap(k => [`### ${k}`, '', ...(byKind[k]?.length ? [...byKind[k], ''] : [])])].join('\n').replace(/\n+$/, '\n');
 const EMPTY = unreleasedOf([], {});
 const PLANTED = unreleasedOf(['| A field is gone | Send `x`  |', '| A row with trailing space |  None | '], {
