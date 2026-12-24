@@ -1,6 +1,6 @@
 /**
  * An update of a space's triple index that the database does not answer ends in a bound of its own, so no write and no wipe waits for it
- * without a limit, and the index catches up afterwards (bundle-484, Q-1192).
+ * without a limit, and the index catches up afterwards (bundle-491, Q-1192).
  *
  * ## The rule
  *
@@ -21,7 +21,9 @@
  *
  * ## Seen red
  *
- * NOT RUN YET on the unchanged follower. Expected red there: the cases of rules 1 and 2, the scope's, and the release that is said.
+ * On the unchanged follower (2026-12-24): the cases of rules 1 and 2 waited the whole {@link WAIT_MS}, the scope's run ended with the scope,
+ * and the release was not said. The file as a whole passes the runner's 120 s there, because every waiting case waits to its end.
+ * With the follower's bound alone, and `outsideWriteBound` still calling `exit`, the scope's case logged a release that failed at once: rule 4.
  *
  * Run: a Mongo the harness accepts, npm run build:server, then
  *      node --test testing/standalone/a-hung-index-update-ends-in-its-bound-db.test.js
@@ -41,11 +43,11 @@ import { logLinesDuring } from './_log-lines.mjs';
 const skip = await mongoSkipReason();
 
 /** The space of every case but two. */
-const S = 'b484-hung';
+const S = 'b491-hung';
 /** The space that is wiped. */
-const W = 'b484-hung-wipe';
+const W = 'b491-hung-wipe';
 /** The space with more rows than one batch. */
-const B = 'b484-hung-batches';
+const B = 'b491-hung-batches';
 
 /** One call 1 s, one run 1.5 s: a run on a healthy database of one record needs a few milliseconds. */
 const BOUND = { writeTimeoutMs: 1_000, holdDeadlineMs: 1_500 };
@@ -79,12 +81,12 @@ function assertEnded(outcome, what) {
 
 describe('an index update the database does not answer ends in its own bound', { skip }, () => {
   before(async () => {
-    d = await openSparqlDoors({ suite: 'b484-hung-index', spaces: [S, W, B].map(id => ({ id, meta: rdfMeta(id) })) });
+    d = await openSparqlDoors({ suite: 'b491-hung-index', spaces: [S, W, B].map(id => ({ id, meta: rdfMeta(id) })) });
     follow = await import('../../server/dist/rdf/triple-index/follow.js');
     merge = await import('../../server/dist/brain/merge.js');
     fence = await import('../../server/dist/sync/space-transfer-fence.js');
     runner = await import('../../server/dist/spaces/space-act-runner.js');
-    reader = await d.mint('b484-hung-reader', { [S]: d.row({ knowledge: 'read' }) });
+    reader = await d.mint('b491-hung-reader', { [S]: d.row({ knowledge: 'read' }) });
     await buildIndexes([S, W, B]);
     // One run each, so every space has the lease row the cases lock.
     for (const space of [W, B]) await followUntilReady(d, space);
@@ -112,6 +114,9 @@ describe('an index update the database does not answer ends in its own bound', {
     const { rekeyLegacy } = await import('../../server/dist/files/legacy-file-rekey.js');
     await writeFile(W, key, 'abc');
     await d.door.coll(W, 'files').insertOne(build.filemeta(W, legacy, 7, { sizeBytes: 3 }));
+    // The insert takes no position, so it woke the follower without waiting for it. That run ends before the lock is taken: one that met the
+    // lock would have started under the product's own bound, and the re-key's run would queue behind it for that long.
+    await followUntilReady(d, W);
     let drained;
     const pastDrain = new Promise(resolve => { drained = resolve; });
     runner.setSpaceActHooksForTest({ afterDrain: async () => { drained(); } });
@@ -119,8 +124,9 @@ describe('an index update the database does not answer ends in its own bound', {
     try {
       await whileLocked(W, 'lease', async () => {
         rekeying = rekeyLegacy(W, key, [legacy]).then(() => null, err => err);
-        // The re-key's commit is visible: from here on it only waits for the index, and it is counted.
-        assert.ok(await eventually(async () => await d.door.coll(W, 'files').countDocuments({ _id: key, pos: { $exists: true } }) === 1, WAIT_MS),
+        // The marker at the old spelling lands in the re-key's own transaction, so its commit is visible: from here on it only waits for the
+        // index, and it is counted. The row at the key says nothing, it was there before.
+        assert.ok(await eventually(async () => await d.door.coll(W, 'files').countDocuments({ _id: legacy, feedMarker: true }) === 1, WAIT_MS),
           'fixture: the re-key never landed its row');
         let entry;
         d.loader.mutateConfig(cfg => { ({ entry } = runner.registerSpaceAct(cfg, { kind: 'wipe', localId: W }, Date.now())); });
@@ -206,6 +212,7 @@ describe('an index update the database does not answer ends in its own bound', {
         await delay(4 * SCOPE_MS);
         await lock.release();
         assertEnded(await run, 'the run');
+        assert.equal((await lease(S)).until, 0, 'the run did not give its lease back: the release was sent in the scope that was over');
       });
     } finally { await lock.release(); }
     await assertIndexedAsStored(assert, d, S, 'entity', 'entities', 's-late');
