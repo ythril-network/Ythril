@@ -29,7 +29,7 @@ const T0 = '2026-11-25T00:00:00.000Z';
 const STAMPS = { _id: 'r1', spaceId: 'work', author: { instanceId: 'i1' }, createdAt: T0, updatedAt: T0, seq: 7 };
 const BASE: Record<KnowledgeType, Doc> = {
   fact: { ...STAMPS, fact: 'a fact' },
-  entity: { ...STAMPS, name: 'Ada' },
+  entity: { ...STAMPS, name: 'Ada', type: 'person' },
   edge: { ...STAMPS, from: 'a', to: 'b', label: 'knows' },
   chrono: { ...STAMPS, title: 'Standup', type: 'event', startsAt: T0, status: 'upcoming' },
 };
@@ -41,13 +41,13 @@ const VALUES: Doc = {
 /** The fields that are cleared by a value, since the server takes no removal by name for them. */
 const CLEARED: Record<KnowledgeType, [field: string, stored: unknown, cleared: unknown][]> = {
   fact: [['type', 'note', ''], ['linkEntities', ['e1'], []], ['superseded', true, false], ['suppressEmbeddings', true, false]],
-  entity: [['type', 'person', ''], ['superseded', true, false], ['suppressEmbeddings', true, false]],
+  entity: [['superseded', true, false], ['suppressEmbeddings', true, false]],
   edge: [['type', 'strong', ''], ['superseded', true, false], ['suppressEmbeddings', true, false]],
   chrono: [['linkEntities', ['e1'], []], ['linkFacts', ['f1'], []], ['superseded', true, false]],
 };
 /** The fields nobody can take out: what a kind cannot be without, the server's own stamps, and a name no table knows. */
 const FIXED: Record<KnowledgeType, string[]> = {
-  fact: ['fact'], entity: ['name'], edge: ['from', 'to', 'label'], chrono: ['title', 'type', 'startsAt', 'status'],
+  fact: ['fact'], entity: ['name', 'type'], edge: ['from', 'to', 'label'], chrono: ['title', 'type', 'startsAt', 'status'],
 };
 const OWN_STAMPS: Doc = { _expireAt: T0, forkOf: 'r0', somethingNew: 1 };
 
@@ -183,13 +183,23 @@ describe('a part of a field taken out of the JSON', () => {
     expect(p.sent.map(s => s.body['deleteFields'])).toEqual([['properties.room']]);
   });
 
-  it.each(KINDS)('%s: a property with a dot in its name has no path, so it is named', async (kind) => {
-    const record = { ...BASE[kind], properties: { 'room.no': '12', floor: 3 } };
+  // The server refuses an empty part of a path, and reads `*` as "every element of a list", which removes nothing here.
+  it.each(KINDS.flatMap(kind => ['room.no', '*', ''].map(key => ({ kind, key }))))('$kind: a property named "$key" has no path, so it is named', async ({ kind, key }) => {
+    const record = { ...BASE[kind], properties: { [key]: '12', floor: 3 } };
     const p = await openJson(kind, record);
     await p.type(JSON.stringify({ ...record, properties: { floor: 3 } }));
     await p.press('common.save');
     expect(p.sent).toEqual([]);
-    expect(p.alert()).toContain('room.no');
+    expect(p.alert()).toContain(key);
+    expect(p.alert()).not.toBe('');
+  });
+
+  it('a removal the person writes in the text themselves goes beside the ones the popup finds', async () => {
+    const record = { ...BASE.fact, description: 'words', properties: { room: '12', floor: 3 } };
+    const p = await openJson('fact', record);
+    await p.type(JSON.stringify({ ...BASE.fact, properties: record.properties, deleteFields: ['properties.room'] }));
+    await p.press('common.save');
+    expect([...(p.sent[0]!.body['deleteFields'] as string[])].sort()).toEqual(['description', 'properties.room']);
   });
 
   it.each(['entity', 'edge'] as const)('%s: one tag cannot go, since the server unites the tags, so it is named', async (kind) => {
@@ -231,6 +241,67 @@ describe('a part of a field taken out of the JSON', () => {
     await p.settle();
     expect(p.retype, 'the question about the key the new type does not declare').toHaveBeenCalledTimes(1);
     expect([...(p.sent[1]!.body['deleteFields'] as string[])].sort()).toEqual(['description', 'properties.age']);
+  });
+});
+
+/** `row` after one update, as the server stores it: properties are merged, and a path that names one takes it out. */
+function updated(row: Doc, { deleteFields = [], properties, ...fields }: Doc & { deleteFields?: string[] }): Doc {
+  const bag: Doc = { ...row['properties'] as Doc, ...properties as Doc };
+  const next: Doc = { ...row, ...fields };
+  for (const path of deleteFields) {
+    if (path.startsWith('properties.')) delete bag[path.slice('properties.'.length)]; else delete next[path];
+  }
+  return { ...next, properties: bag };
+}
+
+describe.each(KINDS)('the JSON of a %s and what else happens to its record', (kind) => {
+  it('sends only the properties that the person changed, so a value stored elsewhere since stays', async () => {
+    const record = { ...BASE[kind], properties: { room: '12', floor: 3 } };
+    let row: Doc = { ...record, properties: { room: '14', floor: 3 } };
+    const p = await openJson(kind, record, body => { row = updated(row, body); return of(structuredClone(row)); });
+    await p.type(JSON.stringify({ ...record, properties: { room: '12', floor: 4, desk: 'north' } }));
+    await p.press('common.save');
+    expect(row['properties']).toEqual({ room: '14', floor: 4, desk: 'north' });
+  });
+
+  it('sends a spelling that stays with the removal of another one, which would take it too', async () => {
+    const record = { ...BASE[kind], properties: { 'label@DE': 'old', 'label@de': 'kept', 'label@fr': 'chaise' } };
+    const p = await openJson(kind, record);
+    await p.type(JSON.stringify({ ...record, properties: { 'label@de': 'kept', 'label@fr': 'chaise' } }));
+    await p.press('common.save');
+    expect(p.sent.map(s => s.body)).toEqual([{ deleteFields: ['properties.label@DE'], properties: { 'label@de': 'kept' } }]);
+  });
+
+  /** The record behind the popup: the first save is stored, and its answer does not arrive. */
+  async function openWithALostAnswer(record: Doc) {
+    let row = record, calls = 0;
+    const p = await openJson(kind, record, body => {
+      row = updated(row, body);
+      return calls++ === 0 ? throwError(() => ({ status: 0 })) : of(structuredClone(row));
+    });
+    return { ...p, stored: () => row };
+  }
+
+  it('takes out what a save without an answer stored', async () => {
+    const record = { ...BASE[kind], properties: { floor: 3 } };
+    const p = await openWithALostAnswer(record);
+    await p.type(JSON.stringify({ ...record, description: 'words', properties: { floor: 3, desk: 'north' } }));
+    await p.press('common.save');
+    expect(p.stored()).toMatchObject({ description: 'words', properties: { floor: 3, desk: 'north' } });
+    await p.type(JSON.stringify(record));
+    await p.press('common.save');
+    expect(p.stored()).toEqual(record);
+  });
+
+  it('puts a value back that a save without an answer changed or took out', async () => {
+    const record = { ...BASE[kind], description: 'words', properties: { floor: 3, room: '12' } };
+    const p = await openWithALostAnswer(record);
+    await p.type(JSON.stringify({ ...BASE[kind], properties: { floor: 4 } }));
+    await p.press('common.save');
+    expect(p.stored()).toEqual({ ...BASE[kind], properties: { floor: 4 } });
+    await p.type(JSON.stringify(record));
+    await p.press('common.save');
+    expect(p.stored()).toEqual(record);
   });
 });
 

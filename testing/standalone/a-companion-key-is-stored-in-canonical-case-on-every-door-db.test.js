@@ -90,6 +90,8 @@ describe('an update that writes a language and removes another spelling of it ke
   const COLLECTION = { entity: 'entities', fact: 'facts', chrono: 'chrono', edge: 'edges' };
   const { 'label@DE': _peer, ...others } = SEED;
   const RENAMES = [['label@DE', 'label@de'], ['label@de', 'label@DE']];
+  let WITHHELD_FROM_ANSWERS;
+  before(async () => { ({ WITHHELD_FROM_ANSWERS } = await import('../../server/dist/brain/recall-shape.js')); });
   for (const [kind, collection] of Object.entries(COLLECTION)) for (const [was, now] of RENAMES) {
     const change = { properties: { [now]: 'Stuhl' }, deleteFields: [`properties.${was}`] };
     const DOORS = {
@@ -103,7 +105,10 @@ describe('an update that writes a language and removes another spelling of it ke
         assert.equal(a.ok, true, a.text.slice(0, 300));
         const { properties } = await d.stored(mode, kind);
         assert.deepEqual(properties, { ...others, 'label@de': 'Stuhl' });
-        if (door === 'REST') assert.deepEqual(JSON.parse(a.text).properties, properties, 'the answer holds what is stored');
+        if (door !== 'REST') return;
+        assert.deepEqual(JSON.parse(a.text).properties, properties, 'the answer holds what is stored');
+        // The record has a quantity, so this instance keeps an order-only value beside it, which no read answers either.
+        assert.deepEqual(WITHHELD_FROM_ANSWERS.filter(f => f in JSON.parse(a.text)), [], 'the answer holds a withheld field');
       });
     }
   }

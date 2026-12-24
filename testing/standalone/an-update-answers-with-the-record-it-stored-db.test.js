@@ -89,4 +89,23 @@ describe('an update answers with the record it stored', { skip }, () => {
       assert.deepEqual(read(event.entry), read(JSON.parse(JSON.stringify(stored))), 'the webhook differs from the stored record');
     });
   }
+
+  it('the answer and the webhook hold every value the update wrote, for each kind, and no field that a read withholds', async () => {
+    const { WITHHELD_FROM_ANSWERS } = await import('../../server/dist/brain/recall-shape.js');
+    for (const kind of Object.keys(REQUIRED)) {
+      await fx.coll(COLLECTION[kind]).insertOne({
+        _id: ID, spaceId: SPACE, author: AUTHOR, createdAt: T0, updatedAt: T0, seq: 3, ...REQUIRED[kind], tags: ['red'], properties: { room: '12' },
+      });
+      const written = { superseded: true, suppressEmbeddings: true, description: 'new', properties: { floor: 3 } };
+      const answer = await update[kind](SPACE, ID, written, undefined, { tokenLabel: 'test' });
+      raised[kind] = (raised[kind] ?? 0) + 1;
+      const { entry } = (await rig.seen(`${kind}.updated`, raised[kind])).at(-1);
+      const stored = await fx.coll(COLLECTION[kind]).findOne({ _id: ID });
+      const read = (record) => Object.fromEntries([...Object.keys(written), 'tags', 'seq', 'updatedAt'].map(f => [f, record[f]]));
+      assert.equal(stored.superseded, true, `premise: the update of the ${kind} was stored`);
+      assert.deepEqual(read(answer), read(stored), `the answer to the update of the ${kind} differs from the stored record`);
+      assert.deepEqual(read(entry), read(JSON.parse(JSON.stringify(stored))), `the webhook of the ${kind} differs from the stored record`);
+      assert.deepEqual(WITHHELD_FROM_ANSWERS.filter(f => f in answer), [], `the answer of the ${kind} holds a withheld field`);
+    }
+  });
 });

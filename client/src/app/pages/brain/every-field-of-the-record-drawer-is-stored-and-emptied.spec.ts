@@ -38,6 +38,8 @@ const LOCAL = '2026-05-02T10:00';
 const LATER = { next: new Date(LOCAL).toISOString(), typed: LOCAL };
 const TEXT: Field = { was: 'old', next: 'new', empty: '' };
 const TAGS: Field = { was: ['a', 'b'], next: ['c'], empty: [] };
+/** The tags of an entity or an edge: one more, or none; that one alone cannot go is held back by the drawer (`a-half-typed-field-…`). */
+const UNITED_TAGS: Field = { was: ['a', 'b'], next: ['a', 'b', 'c'], empty: [] };
 const ENTITIES: Field = { was: ['n1'], next: ['n1', 'n2'], typed: 'n1, n2', empty: '' };
 const PROPERTIES: Field = { was: { room: '12' }, next: { room: '14' }, empty: {} };
 
@@ -46,10 +48,10 @@ const FIELDS: Record<Kind, Record<string, Field>> = {
     fact: { was: 'old', next: 'new' }, type: TEXT, tags: TAGS, linkEntities: ENTITIES, description: TEXT, properties: PROPERTIES,
   },
   entity: {
-    name: { was: 'old', next: 'new' }, type: { was: 'old', next: 'new' }, tags: TAGS, description: TEXT, properties: PROPERTIES,
+    name: { was: 'old', next: 'new' }, type: { was: 'old', next: 'new' }, tags: UNITED_TAGS,description: TEXT, properties: PROPERTIES,
   },
   edge: {
-    label: { was: 'old', next: 'new' }, type: TEXT, weight: { was: 0.5, next: 0.25, empty: null }, tags: TAGS, description: TEXT, properties: PROPERTIES,
+    label: { was: 'old', next: 'new' }, type: TEXT, weight: { was: 0.5, next: 0.25, empty: null }, tags: UNITED_TAGS, description: TEXT, properties: PROPERTIES,
   },
   chrono: {
     title: { was: 'old', next: 'new' }, kind: { was: 'event', next: 'deadline', stored: 'type' }, status: { was: 'upcoming', next: 'completed' },
@@ -75,6 +77,8 @@ function openOn(kind: Kind, over: Record<string, unknown> = {}) {
     sent.push(structuredClone(body));
     const { deleteFields = [], properties, ...fields } = body;
     const next: Row = { ...row, ...fields, properties: { ...row.properties, ...properties } };
+    // The server unites the tags of these two kinds with the stored ones, so a shorter list takes none away.
+    if (kind === 'entity' || kind === 'edge') next['tags'] = [...new Set([...(row['tags'] as string[] ?? []), ...(fields['tags'] as string[] ?? [])])];
     for (const path of deleteFields) {
       const [first, key] = path.split('.');
       if (first === 'properties' && key) delete next.properties[key];

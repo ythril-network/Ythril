@@ -34,14 +34,17 @@ const ADA = '22222222-2222-4222-8222-222222222222';
 const BOB = '33333333-3333-4333-8333-333333333333';
 const STORED_TAGS = ['a', 'b', 'c'];
 
+/** A text in several languages: one key per language, whatever its spelling or direction. */
+const LABEL = { type: 'string', carries: { kind: 'languages' } };
+
 /** Strict, so a removal that breaks a required property is refused; `suppressEmbeddings` so no plan computes a vector. */
 const META = {
   validationMode: 'strict', suppressEmbeddings: true,
   typeSchemas: {
-    entity: { person: { propertySchemas: { born: { type: 'string', required: true }, nick: { type: 'string' }, note: { type: 'string' }, extra: { type: 'string' } } } },
-    fact: { claim: { propertySchemas: { source: { type: 'string', required: true }, note: { type: 'string' }, extra: { type: 'string' } } } },
-    chrono: { event: { propertySchemas: { place: { type: 'string', required: true }, note: { type: 'string' }, extra: { type: 'string' } } } },
-    edge: { knows: { propertySchemas: { since: { type: 'string', required: true }, note: { type: 'string' }, extra: { type: 'string' } } } },
+    entity: { person: { propertySchemas: { born: { type: 'string', required: true }, nick: { type: 'string' }, note: { type: 'string' }, extra: { type: 'string' }, label: LABEL } } },
+    fact: { claim: { propertySchemas: { source: { type: 'string', required: true }, note: { type: 'string' }, extra: { type: 'string' }, label: LABEL } } },
+    chrono: { event: { propertySchemas: { place: { type: 'string', required: true }, note: { type: 'string' }, extra: { type: 'string' }, label: LABEL } } },
+    edge: { knows: { propertySchemas: { since: { type: 'string', required: true }, note: { type: 'string' }, extra: { type: 'string' }, label: LABEL } } },
   },
 };
 
@@ -168,6 +171,13 @@ describe('the planners take field removals and tag replacements', { skip }, () =
         const { plan } = await k.plan(m, { properties: { note: 'restated', extra: 'y' }, deleteFields: ['properties.note'] });
         assert.deepEqual(plan.result.properties, { ...without(k.props, 'note'), extra: 'y' });
         assert.equal('note' in plan.set.properties, false);
+      });
+
+      it('a plan that writes a text in one direction and removes it in another keeps the text it writes (Q-1195; red: the plan does not tell the helper what it writes)', async () => {
+        await door.coll(SPACE, k.coll).updateOne({ _id: ID }, { $set: { 'properties.label@ar--rtl': 'old' } });
+        const { plan } = await k.plan(m, { properties: { 'label@ar': 'new' }, deleteFields: ['properties.label@ar--rtl'] });
+        assert.deepEqual(plan.result.properties, { ...k.props, 'label@ar': 'new' });
+        assert.deepEqual(plan.set.properties, plan.result.properties);
       });
 
       it('a removal of a property the strict schema requires is refused as a schema violation; one it only declares is not (red: the result is not judged)', async () => {
