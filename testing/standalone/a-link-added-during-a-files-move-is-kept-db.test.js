@@ -1,0 +1,160 @@
+/**
+ * A link added to a file while the file is moved is kept (bundle-497, Q-1208).
+ *
+ * ## The defect
+ *
+ * A move copied the links of the old path to the new one, moved the records in one transaction, and then removed every link of the old path. A
+ * link added after the copy was removed with the rest, with a deletion mark that peers take over. A move that stopped while it removed them and
+ * was finished later copied the rest that was left over the whole set at the new path.
+ *
+ * ## The rule
+ *
+ * The link is added right after the move has read the links (`afterLinkRead`), or the whole move lands inside the call that adds it. Afterwards
+ * the link stands at the new path only, or the call was refused and it stands nowhere. A finish adds what is left and removes nothing.
+ *
+ * What stays open on this line: a link REMOVED while the record is still at the old path can come back at the new one.
+ *
+ * ## Seen red
+ *
+ * @RED@
+ *
+ * Run: node --test testing/standalone/a-link-added-during-a-files-move-is-kept-db.test.js
+ * (a server build, the test MongoDB, and a private IPv4 on the host)
+ */
+import { describe, it, before, after, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mongoSkipReason } from './_mongo-harness.mjs';
+import { privateAddressSkipReason } from './_private-address.mjs';
+import { openFileActDoors } from './_file-act-doors.mjs';
+
+const skip = (await mongoSkipReason()) || privateAddressSkipReason();
+const S = 'movelinks';
+const [HELD, OTHER, NEW] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333'];
+
+let acts, links, markers, finish, walk, timing, proto;
+let undo = [];
+
+const targets = async (from) => (await acts.door.coll(S, 'links').find({ from }).toArray()).map(r => r.to).sort();
+const mark = (from, to) => acts.door.coll(S, 'tombstones').findOne({ _id: links.linkIdFor(from, 'file', to, 'entity') });
+const live = async (id) => { const row = await acts.door.coll(S, 'files').findOne({ _id: id }); return row && !row.deletedAt ? row : null; };
+const add = (from, to) => links.addLink(S, from, 'file', to, 'entity');
+
+async function seedLinked(path, tos = [HELD]) {
+  await acts.seed(path, { description: 'as seeded', seq: 1 });
+  for (const to of tos) await add(path, to);
+}
+
+/** Run `other` once, right after the first read of whole link rows that names `path`, whoever makes it. Answers whether it ran. */
+function afterLinkRead(path, other) {
+  const { find } = proto;
+  let ran = false;
+  proto.find = function (...args) {
+    const cursor = find.apply(this, args);
+    if (this.collectionName !== `${S}_links` || !JSON.stringify(args[0] ?? {}).includes(JSON.stringify(path))) return cursor;
+    const { toArray } = cursor;
+    cursor.toArray = async () => {
+      const rows = await toArray.call(cursor);
+      if (!ran) { ran = true; await other(); }
+      return rows;
+    };
+    return cursor;
+  };
+  undo.push(() => { proto.find = find; });
+  return () => ran;
+}
+
+async function moved(src, dst) {
+  const a = await acts.move('REST', src, dst);
+  assert.ok(!acts.failed(a), `the move was refused: ${JSON.stringify(a.body ?? a.text)}`);
+}
+
+describe('a link added during a file\'s move is kept', { skip }, () => {
+  before(async () => {
+    acts = await openFileActDoors({ suite: 'movelinks', space: S });
+    links = await import('../../server/dist/brain/links.js');
+    markers = await import('../../server/dist/files/move-markers.js');
+    finish = await import('../../server/dist/files/finish-owed-moves.js');
+    walk = await import('../../server/dist/util/housekeeping-walk.js');
+    timing = await import('../../server/dist/files/move-timing.js');
+    proto = Object.getPrototypeOf(acts.door.mongo.col('probe'));
+  });
+  after(async () => { timing?.setMoveTimingForTest(null); await acts?.close(); });
+  beforeEach(async () => {
+    await acts.reset();
+    for (const part of ['links', 'entities', 'media_jobs', 'tombstones']) await acts.door.coll(S, part).deleteMany({});
+    await acts.door.coll(S, 'entities').insertMany([HELD, OTHER, NEW].map((_id, i) => (
+      { _id, spaceId: S, name: `E${i}`, type: 'thing', tags: [], createdAt: '2026-09-01T00:00:00.000Z', seq: i + 1, author: { instanceId: 'x', instanceLabel: 'x' } })));
+  });
+  afterEach(() => { for (const f of undo.reverse()) f(); undo = []; timing.setMoveTimingForTest(null); });
+
+  it('control: a move that nobody meets takes all links along', async () => {
+    await seedLinked('a.txt', [HELD, OTHER]);
+    await moved('a.txt', 'b.txt');
+    assert.deepEqual({ old: await targets('a.txt'), new: await targets('b.txt') }, { old: [], new: [HELD, OTHER] });
+  });
+
+  for (const [which, src, dst, path, to, cut] of [
+    ['a file', 'a.txt', 'b.txt', 'a.txt', 'b.txt', false],
+    ['a file in the second batch of a folder', 'dir', 'moved', 'dir/b.txt', 'moved/b.txt', true],
+  ]) {
+    it(`${which}: a link added after the links were read stands at the new path`, async () => {
+      if (cut) { timing.setMoveTimingForTest({ txnBytes: 1 }); await seedLinked('dir/a.txt'); }
+      await seedLinked(path);
+      const met = afterLinkRead(path, () => add(path, NEW));
+      await moved(src, dst);
+      assert.ok(met(), 'fixture: the move never read the links, so nothing met');
+      assert.deepEqual({ old: await targets(path), new: await targets(to) }, { old: [], new: [HELD, NEW] });
+      assert.equal(await mark(to, NEW), null, 'a link that nobody removed has a deletion mark at the new path');
+    });
+  }
+
+  it('a move that stopped while it removed the old links is finished: all links stand at the new path', async () => {
+    await seedLinked('a.txt', [HELD, OTHER]);
+    // The stop: the record is at the new path, one of the two old links is gone, and the process dies.
+    const { deleteMany, deleteOne } = proto;
+    let stopped = false;
+    proto.deleteMany = async function (...args) {
+      if (this.collectionName !== `${S}_links` || !await live('b.txt')) return deleteMany.apply(this, args);
+      if (!stopped) await deleteOne.call(this, { from: 'a.txt', to: HELD });
+      stopped = true;
+      throw new Error('the process died');
+    };
+    undo.push(() => { proto.deleteMany = deleteMany; });
+    const a = await acts.move('REST', 'a.txt', 'b.txt');
+    proto.deleteMany = deleteMany;
+    assert.ok(stopped, 'fixture: the move never removed an old link, so it did not stop there');
+    assert.equal(a.code, 503, `the stopped move was not answered 503: ${JSON.stringify(a.body)}`);
+    const runner = walk.createHousekeepingWalk({ storeAnswers: async () => true });
+    await runner.eachSpace('TTL sweep: finishing interrupted file moves', [{ id: S }], () => finish.finishOwedMoves(S, new Date(Date.now() + 24 * 3_600_000)));
+    assert.equal(await markers.moveMarkerOf(S, 'a.txt', 'b.txt'), undefined, 'fixture: the move was not finished');
+    assert.deepEqual({ old: await targets('a.txt'), new: await targets('b.txt') }, { old: [], new: [HELD, OTHER] });
+    assert.equal(await mark('b.txt', HELD), null, 'a link that nobody removed has a deletion mark at the new path');
+  });
+
+  it('strict linkage: a link added during the move whose entity is gone by then is not carried', async () => {
+    await seedLinked('a.txt');
+    // The space says nothing about strict linkage, which means strict.
+    const met = afterLinkRead('a.txt', async () => { await add('a.txt', NEW); await acts.door.coll(S, 'entities').deleteOne({ _id: NEW }); });
+    await moved('a.txt', 'b.txt');
+    assert.ok(met(), 'fixture: the move never read the links, so nothing met');
+    assert.deepEqual({ old: await targets('a.txt'), new: await targets('b.txt') }, { old: [], new: [HELD] });
+  });
+
+  it('a link is written by a call that read the file before the move and ends after it: it is refused for the file, and no row hangs off the old path', async () => {
+    await seedLinked('a.txt');
+    // The call has read the file; the whole move runs before it writes its row.
+    const { bulkWrite } = proto;
+    let met = false;
+    proto.bulkWrite = async function (...args) {
+      if (!met && this.collectionName === `${S}_links`) { met = true; await moved('a.txt', 'b.txt'); }
+      return bulkWrite.apply(this, args);
+    };
+    undo.push(() => { proto.bulkWrite = bulkWrite; });
+    const outcome = await add('a.txt', NEW).then(() => 'stored', err => err);
+    assert.ok(met, 'fixture: the call never wrote a row, so nothing met');
+    assert.deepEqual(await targets('a.txt'), [], 'a link hangs off a path without a file');
+    assert.notEqual(outcome, 'stored', 'the caller was told that the link is stored');
+    assert.notEqual(outcome.code, 'link_target_removed', 'the refusal blames the entity, which is there');
+    assert.deepEqual(await targets('b.txt'), [HELD]);
+  });
+});
