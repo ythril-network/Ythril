@@ -9,6 +9,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 The changes of the next release are in [changelog/UNRELEASED.md](changelog/UNRELEASED.md).
 
+## [6.5.8] — 2026-12-24
+
+**A patch against data loss in every release from 5.0.0 to 6.5.7: saving a fact, a chrono entry or a file's details in the web client no longer detaches the links it had when it was opened.**
+
+| Changes on upgrade | Action |
+|---|---|
+| Links lost in the web client stay lost; no edge between entities was removed | Check facts, chrono entries and files saved in the web client on 5.0.0 to 6.5.7 for links that are missing or wrong, first those saved from the Graph page or saved twice, and correct them |
+| Fields overwritten by such a save stay overwritten | Check records of every kind, edges included, for fields of the record that was opened right after them, and files for an emptied description or tags or those of another file |
+
+### Fixed
+
+- **Record drawer:** a fact or a chrono entry opened from the Graph page keeps its links when it is saved; the first save there detached every linked entity, and adding a linked fact to a chrono entry replaced those it had.
+- **Record drawer:** a fact or a chrono entry saved, closed, opened again and saved keeps its links; the second save detached every linked entity. Opened again before the first save is done, it still shows the old text, and saving that takes off what the first save added.
+- **Record drawer:** a record opened while the one before it is still being saved stays open; the earlier record took its place, and the next save wrote the opened record's fields and links onto it.
+- **Files:** a file keeps its linked entities, facts and chrono entries when its details are saved a second time without opening it again; that save detached them all.
+- **Files:** details that could not be read are not saved over, and the form says why; the save replaced them with an empty form and detached every link. While they are being read, Save cannot be pressed; a file opened again while its save runs is read once more after it.
+- **Files:** details are saved to the file that was opened; after a change of folder they, links included, went to the file of the same name there, and a late answer could fill the form with another file's details.
+
+## [6.5.7] — 2026-11-26
+
+**A security patch: on a pub/sub network only the publisher decides a network vote, so a subscriber can no longer change the network's schema or remove a member for everyone.**
+
+| Changes on upgrade | Action |
+|---|---|
+| A pub/sub subscriber's schema edit answers `200` and stays in its own definitions, not `202 vote_pending`; `targetNetwork` on it is refused `400` | Change the network's schema on the publisher, and upgrade the publisher: an older one still passes a subscriber's round |
+
+### Changed
+
+- **Docs:** changed: network types, the sync protocol, the spaces, schema and networks API pages, the settings guide and decision 12.
+
+### Security
+
+- **Networks:** on a pub/sub network only the publisher's cast decides a round: a subscriber's yes or veto counts nothing, and the publisher adopts and passes only rounds it opened. Every 6.5.x let one subscriber change the network's schema for every member.
+- **Networks:** a pub/sub subscriber's schema edit lands in its own definitions, opens no round and never reaches the publisher; the publisher's schema outranks it.
+- **Networks:** a join or removal round on a club or pub/sub network, and a space addition on a pub/sub one, is never adopted and never passes. A club round passes on its proposer's yes: any member's yes passes that member's own round.
+- **Networks:** a pub/sub publisher takes no cast on a round it did not open (`409 round_not_opened_here`); a round a subscriber opened on an older release ends at its deadline.
+- **Networks:** rounds that passed before this release stand. On a publisher, a `passed` outcome on `vote-outcomes` with `yes: 1`, `eligible` above 1 and another member as `subjectLabel` is one; an edit on the publisher puts its schema back.
+
 ## [6.5.6] — 2026-11-20
 
 **A security patch: a `HEAD` request is now checked and audited as the `GET` of its route, and the audit log records a request however its path is spelled.**

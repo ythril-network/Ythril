@@ -10,7 +10,6 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 |---|---|
 | A network where a member lacks a space reads `partial`, not `failed`, and sends no `sync.cycle.completed`; `sync.cycle.partial` fires when the missing or held spaces change | Accept or dismiss the space on that member; also alert on `ythril_space_exchange_declined` |
 | Records tied on a `sort` field of `POST /api/filter` or MCP `filter` come in landing order, no longer by id | None; page with `skip` as before |
-| A pub/sub subscriber's schema edit answers `200` and stays in its own definitions, not `202 vote_pending`; `targetNetwork` on it is `400` | Change the schema on the publisher; upgrade it (an older one passes a subscriber's round) |
 | An RDF import with `schema` set builds the space's schema from the file's classes and shapes and writes it only when the data passes; it needs `schema: write` | None; without `schema` an import is unchanged |
 | A space import sent slower than 16 KiB/s or silent over a minute is refused `408`, then `429` with `Retry-After` for a minute | Send backups faster, without pauses |
 | With `softDeleteFileMeta` off, a deleted, moved or re-keyed file leaves a feed marker for `fileChangeFeedWindowDays` (default 30) | None; the key sets the window, 0 purges at the next sweep |
@@ -278,9 +277,8 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 
 - **Entity search:** the A-Z mode lists an entity for any part of its name, in any case: the name typed whole first, then names that start with the words. It found only a whole, exactly typed name.
 - **Entity search:** switching between Semantic and A-Z searches again, the list opens for the next words typed after a pick, a search without a match says so, and the list never shows rows found for other words.
-- **Record drawer:** a fact or a chrono entry keeps its linked entities when it is saved after it was opened from the Graph page, a relation or Review, or opened again right after a save; that save detached them all.
 - **Record drawer:** taking the last linked fact off a chrono entry is stored, and a saved edge still shows the names of its two ends.
-- **Record drawer:** a record opened while an earlier save is still under way stays open when that save is answered; the earlier record took its place, and the next save wrote the opened record's fields onto it. The same record opened again shows what was saved and keeps what was typed since.
+- **Record drawer:** a record opened again while its own save is still under way shows what was saved once that save is answered, and keeps what was typed since; it kept showing the old text.
 - **Record drawer, Files:** a save changes only the links you added or took off. Links that somebody else or a job added or detached while the form was open stay as they are; the save put the form's older list in their place.
 - **Record drawer, Files:** a save that fails after the record or file was left says so in a message naming it; it failed silently.
 - **Graph:** a large cloud loads a third faster; its 3D layout takes a quarter less time, same positions.
@@ -341,8 +339,6 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Files:** a folder delete or move over an unreadable subtree answers `500 file_system_fault` and changes nothing.
 - **Files:** a resumed import whose spool cannot be read is retried, not failed and deleted; the at-rest file pass names an unreadable folder and goes on.
 - **Files:** a delete, move or space wipe that waits for a media job's write waits half a second longer than that write may take; before, it could fail with a store timeout while the write was finishing.
-- **Files:** a file keeps its linked records when its details are saved a second time without opening it again; that save detached them all. When a file's details cannot be read, the form says why and a save no longer replaces them with an empty form.
-- **Files:** saving a file's details after moving to another folder saves them to the file that was opened; they went to the file of the same name in the folder on screen.
 - **Files:** what is typed into a file's details stays while files are being processed; the page's refresh replaced it every few seconds. A description generated meanwhile is kept unless you edited it.
 - **Files:** a folder that is slow to list no longer puts its rows under the name of the folder or space opened since; renaming or deleting such a row could reach another file of the same name.
 - **Files:** arrow keys, Escape and a second press on the File meta tab no longer drop what is typed into a file's details, and arrow keys no longer open another folder's file while a folder loads.
@@ -374,11 +370,6 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Tokens:** deleting a space removes it from every token's rights and space administration, and the first start after upgrade removes earlier ones; a token that names a space which does not exist is refused (`400`) on create and edit. A token left with no space reaches none.
 - **Tokens:** a token given full access to a space's data, and no space administration, stays that way across restarts; the 5.0 upgrade step that turned such tokens into space administrators now runs once.
 - **Embedding:** reindex asks what reembed asks: MFA on REST, `knowledge: admin` on MCP (was instance admin), where a PAT asked for MFA is refused.
-- **Networks:** on a pub/sub network only the publisher's cast decides a round: a subscriber's yes or veto counts nothing, and the publisher adopts and passes only rounds it opened. Every 6.5.x let one subscriber change the network's schema for every member.
-- **Networks:** a pub/sub subscriber's schema edit lands in its own definitions, opens no round and never reaches the publisher; the publisher's schema outranks it.
-- **Networks:** a join or removal round on a club or pub/sub network, and a space addition on a pub/sub one, is never adopted and never passes. A club round passes on its proposer's yes: any member's yes passes that member's own round.
-- **Networks:** a pub/sub publisher takes no cast on a round it did not open (`409 round_not_opened_here`); a round a subscriber opened on an older release ends at its deadline.
-- **Networks:** rounds that passed before this release stand. On a publisher, a `passed` outcome on `vote-outcomes` with `yes: 1`, `eligible` above 1 and another member as `subjectLabel` is one; an edit on the publisher puts its schema back.
 - **Security:** a not-found answer (a record id, an entry id, a file path, a backup or library name) quotes what the caller sent cut at 256 characters with the count cut, on REST and MCP.
 - **Data quality:** resolving a contradiction needs `knowledge: write`, and resolving a file conflict, one or in bulk, `files: write`, in the record's space; a dismiss or reopen that undoes a resolve's edge and mark needs `knowledge: write` too. Without it: `404`.
 - **Views:** saving a view whose SPARQL does not parse answers in time linear in its text. A few hundred bytes of repeated `PREFIX` could hold the server for minutes before.
