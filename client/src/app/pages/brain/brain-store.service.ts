@@ -3,8 +3,8 @@ import {
   Fact, Entity, Edge, ChronoEntry, FileMeta, SpaceMetaResponse, PropertySchema,
   KnowledgeType, ChronoType, ChronoStatus,
 } from '../../core/api.types';
-import { sameRecord, typedIn } from '../../shared/same-record';
-import type { KnownProperties, PropertySave } from './known-properties';
+import { noteStored, sameRecord, typedIn } from '../../shared/same-record';
+import { KnownProperties, type PropertySave } from './known-properties';
 
 /** The value a new record's property row starts with, from its declared schema: enum -> first option, number -> 0, boolean -> false, else ''. */
 function seedValue(schema: PropertySchema): string | number | boolean {
@@ -211,8 +211,9 @@ export class BrainStore {
    * One question, asked by every surface that changes a record's type (the four tabs' create forms and inline rows and the
    * drawer's four kinds): without it the next save carries the old type's seeds, which the new type does not declare, and a
    * strict space refuses it with a list of keys the person never typed. What counts as untouched is exact: the key is declared by
-   * the OLD type, its value is still the value that type would have seeded, and the record did not STORE it (`storedKeys`) - a
-   * stored key is data, even when its value happens to equal the old default, and a value the person edited is theirs. Whatever
+   * the OLD type, its value is still the value that type would have seeded, and the record did not STORE it (`known`) - a
+   * stored key is data, even when its value happens to equal the old default, and a value the person edited is theirs. An empty
+   * one, which stands for a property that is not there, goes as well unless the new type declares it too. Whatever
    * stays and the new type does not declare is shown marked "not declared" by the properties editor, never silently dropped.
    */
   retypeProperties(
@@ -220,16 +221,20 @@ export class BrainStore {
     current: Record<string, string | number | boolean>,
     fromType: string | undefined,
     toType: string | undefined,
-    storedKeys: Pick<ReadonlySet<string>, 'has'> = new Set<string>(),
+    known: Pick<KnownProperties, 'has' | 'get'> = new KnownProperties(),
   ): Record<string, string | number | boolean> {
     const from = this.schemaFor(type, fromType);
+    const seeds = this.buildPropertiesObject(type, {}, toType);
     const kept: Record<string, string | number | boolean> = {};
     const typed = typedIn(current);
     for (const [key, value] of Object.entries(current)) {
-      const untouchedSeed = !!from && Object.hasOwn(from, key) && !storedKeys.has(key) && !typed.has(key) && value === seedValue(from[key]);
-      if (!untouchedSeed) kept[key] = value;
+      const untouched = !!from && Object.hasOwn(from, key) && !known.has(key) && !typed.has(key);
+      const goes = untouched && (value === seedValue(from[key]) || (value === '' && !Object.hasOwn(seeds, key)));
+      if (!goes) kept[key] = value;
     }
-    return sameRecord(this.buildPropertiesObject(type, kept, toType), current);
+    const result = sameRecord(this.buildPropertiesObject(type, kept, toType), current);
+    noteStored(result, Object.keys(current).filter(key => known.has(key) && known.get(key) === current[key]));
+    return result;
   }
 
   /** The property schemas of one type of a kind (an edge is keyed by its label, a chrono entry by its type); undefined when there are none. */

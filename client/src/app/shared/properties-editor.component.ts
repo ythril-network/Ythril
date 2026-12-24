@@ -3,7 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { PropertySchema } from '../core/api.types';
 import { TranslocoPipe } from '@jsverse/transloco';
 import { PhIconComponent } from './ph-icon.component';
-import { isSameRecord, noteTyped } from './same-record';
+import { isSameRecord, noteTyped, storedIn } from './same-record';
 
 interface PropRow {
   /** Names the row's controls: it stays when a row above goes, so the browser's control stays with it. */
@@ -212,13 +212,25 @@ export class PropertiesEditorComponent implements OnChanges {
       if (!Object.hasOwn(now, key)) return false;
       if (now[key] !== last[key]) {
         if (kept.has(key)) return false;
-        const val = String(now[key]);
-        Object.assign(row, { val, filled: val, was: now[key], edited: false, typed: undefined, unreadable: false, before: undefined } satisfies Partial<PropRow>);
+        this.holdStored(row, now[key]);
       }
       kept.add(key);
       return true;
     });
     for (const [key, val] of Object.entries(now)) if (!kept.has(key)) this.rows.push(this.rowOf(key, val));
+    // What the person typed is stored by now: it is a stored value like any other, and an entry the browser cannot read stays over it.
+    const senders = this.senders();
+    for (const key of storedIn(now)) {
+      const row = senders.get(key);
+      if (row) this.holdStored(row, now[key], row.unreadable);
+    }
+  }
+
+  /** The row holds `value` as the record stores it. */
+  private holdStored(row: PropRow, value: Props[string], unreadable = false): void {
+    const text = String(value);
+    Object.assign(row, { filled: text, was: value, edited: false, typed: undefined, before: undefined, unreadable } satisfies Partial<PropRow>);
+    if (!unreadable) row.val = text;
   }
 
   /**
@@ -331,21 +343,35 @@ export class PropertiesEditorComponent implements OnChanges {
 
   emit(): void {
     this.shown = this.collect();
-    noteTyped(this.shown, this.rows.filter(row => row.edited && String(row.val ?? '') !== '').map(row => this.keyOf(row)));
+    noteTyped(this.shown, [...this.senders()].filter(([, row]) => this.weight(row) === 2).map(([key]) => key));
     this.valueChange.emit(this.shown);
   }
 
   /** The values the rows send. */
   private collect(): Props {
-    const result: Props = {};
+    return Object.fromEntries([...this.senders()].map(([key, row]) => [key, this.sentBy(row)]));
+  }
+
+  /**
+   * The row that speaks for each key. Of two rows of one name an empty one says nothing, and one that nobody touched gives way to one the
+   * person gave its value or its name: it may hold only the start value of a declared property.
+   */
+  private senders(): Map<string, PropRow> {
+    const senders = new Map<string, PropRow>();
     for (const row of this.rows) {
-      const k = this.keyOf(row);
-      if (!k) continue;
-      // Two rows of one name: an empty one says nothing about the value the other holds.
-      if (String(row.val ?? '') === '' && Object.hasOwn(result, k)) continue;
-      result[k] = this.sentBy(row);
+      const key = this.keyOf(row);
+      if (!key) continue;
+      const other = senders.get(key);
+      if (!other || (this.weight(row) > 0 && this.weight(row) >= this.weight(other))) senders.set(key, row);
     }
-    return result;
+    return senders;
+  }
+
+  /** 0: the row holds no value. 1: one that nobody touched. 2: one the person typed, chose or gave its name. */
+  private weight(row: PropRow): 0 | 1 | 2 {
+    const { val, edited } = row.unreadable ? this.withoutEntry(row) : row;
+    if (String(val ?? '') === '') return 0;
+    return edited || this.keyOf(row) !== row.storedKey ? 2 : 1;
   }
 
   /** The value a row sends. */

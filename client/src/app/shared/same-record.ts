@@ -7,6 +7,7 @@
  */
 const origins = new WeakMap<object, object>();
 const typed = new WeakMap<object, ReadonlySet<string>>();
+const stored = new WeakMap<object, ReadonlySet<string>>();
 
 /** `result` holds the values of the record that `from` held. */
 export function sameRecord<T extends object>(result: T, from: object): T {
@@ -30,4 +31,13 @@ export function noteTyped(values: object, keys: Iterable<string>): void {
 
 export function typedIn(values: object): ReadonlySet<string> {
   return typed.get(values) ?? new Set();
+}
+
+/** The record has the values of `keys` in `values` as they are, so a declared type no longer makes others of them: a save may have stored them. */
+export function noteStored(values: object, keys: Iterable<string>): void {
+  stored.set(values, new Set(keys));
+}
+
+export function storedIn(values: object): ReadonlySet<string> {
+  return stored.get(values) ?? new Set();
 }
