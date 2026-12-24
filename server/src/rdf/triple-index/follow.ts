@@ -27,6 +27,20 @@
  *  - **R7: no row filter.** The record collections are read whole (a fork row, a chunk, a soft delete, a feed marker included): a row the
  *    form leaves out is a record with no statements, and its statements are dropped.
  *
+ * ## How long a run may take
+ *
+ * A run ends at a deadline of its own (`withinWriteBound`, `db/write-bound.ts`), whoever started it. Every positioned write of the space
+ * waits for a run, some of them counted as open, and the runs of a space queue behind each other: one call the store never answered held
+ * every later write of the space, and a wipe or deletion that waits for the counted ones (Q-1192). The bound stands here and not in the
+ * hook, because a run the journal or a query started blocks the same queue. The starter's scope is left first: a request that is nearly
+ * over would cut the run off, and one that has ended would bound nothing.
+ *
+ * A run that is cut off rejects, which frees its place in the queue. What it committed stays, since each batch moves `appliedPos` in its
+ * own transaction, and the next run goes on from there; until then the queries read the records.
+ *
+ * A batch that does not fit the deadline would be cut off by every run, so the run after a failed one takes half as many records, and batches
+ * that land quickly grow back (`batch-size.ts`).
+ *
  * A space with RDF off has no index and the follower does nothing for it; a space whose RDF is on but unsettled (a contested base, a term
  * clash) is not followed until it is settled. Nor does it start an index: a space whose index has no state row, or one no rebuild wrote, is
  * left alone until the rebuild's swap writes the state (the upkeep builds it), so a write in it does no index work meanwhile (P2).
@@ -37,6 +51,7 @@ import { getConfig } from '../../config/loader.js';
 import { col, asFilter } from '../../db/mongo.js';
 import { spaceCollection } from '../../db/space-collection.js';
 import { readStoredById } from '../../db/read-by-id.js';
+import { CLAIM_OP_MS, outsideWriteBound, withinHousekeepingBound, withinWriteBound, writeTimeoutMs } from '../../db/write-bound.js';
 import { log, peerText } from '../../util/log.js';
 import { holdInBackground } from '../../util/background-work.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
@@ -53,9 +68,10 @@ import {
 } from './store.js';
 import { clearableJournalRows, journalAsksForRebuild, journalRecordWrites } from './journal.js';
 import { catchUpTripleIndexWith } from './read.js';
+import { BatchSize, FULL_BATCH } from './batch-size.js';
 
 /** The most records one batch applies, in one transaction. */
-export const BATCH_RECORDS = 500;
+export const BATCH_RECORDS = FULL_BATCH;
 /** The most batches one run applies: a space far behind (records landed in bulk above its rebuild) is caught up over several writes, `catching-up` meanwhile. */
 export const BATCHES_PER_RUN = 8;
 /** How long a follower's lease lasts; renewed each batch. */
@@ -126,21 +142,52 @@ function wakeFollower(spaceId: string): void {
     () => log.warn(`Triple index of space '${peerText(spaceId)}': the follower after a journaled write failed; the next one runs it again: ${peerText(String(err))}`))));
 }
 
-/** One run: see the module docblock. */
+/** Per space: how many records its next batch takes, kept from run to run (`batch-size.ts`). A space whose batches are full has no entry. */
+const batchSizes = new Map<string, BatchSize>();
+
+/** One run, in a bound of its own: see the module docblock, "How long a run may take". */
 async function followOnce(spaceId: string, settledCap: () => Promise<number>): Promise<void> {
   if (formMetaOf(spaceId) === null) return;
-  // An index no rebuild built is never read and the upkeep's rebuild replaces it: applying records to one (P2) was work thrown away inside
-  // every write of the space until the rebuild landed. The rebuild's swap writes the state; the follower takes over from its `appliedPos`.
-  if (typeof (await readTripleIndexState(spaceId))?.buildId !== 'string') return;
-  if (!(await takeTripleIndexLease(spaceId, OWNER, LEASE_MS))) return;
+  await outsideWriteBound(async () => {
+    let leased = false;
+    const size = batchSizes.get(spaceId) ?? new BatchSize();
+    try {
+      await withinWriteBound(async () => {
+        // An index no rebuild built is never read and the upkeep's rebuild replaces it: applying records to one (P2) was work thrown away inside
+        // every write of the space until the rebuild landed. The rebuild's swap writes the state; the follower takes over from its `appliedPos`.
+        if (typeof (await readTripleIndexState(spaceId))?.buildId !== 'string') return;
+        leased = await takeTripleIndexLease(spaceId, OWNER, LEASE_MS);
+        if (!leased) return;
+        // The state is read again under the lease: a swap or a restore may have come between.
+        const state = await readTripleIndexState(spaceId);
+        if (state === null || typeof state.buildId !== 'string' || state.status === 'stale') return;
+        if (!(await followPositions(spaceId, state.appliedPos, settledCap, size))) return;
+        await followJournal(spaceId, size);
+      });
+    } catch (err) {
+      // Whatever ended it: a smaller batch costs a healthy store little, and it grows back at once. A run that got no lease applied no batch.
+      if (leased) size.shrink();
+      throw err;
+    } finally {
+      if (size.reduced) batchSizes.set(spaceId, size); else batchSizes.delete(spaceId);
+      if (leased) await giveLeaseBack(spaceId);
+    }
+  });
+}
+
+/** A lease that could not be given back is said once per window and space: it runs out by itself, and this process may take it again at once. */
+const releaseFailed = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
+
+/**
+ * Give this process's lease back after a run, in a bound of its own: the run's deadline may be over, and nothing is sent past one. Never
+ * throws, so a failed release cannot stand in for the reason the run ended.
+ */
+async function giveLeaseBack(spaceId: string): Promise<void> {
   try {
-    // The state is read again under the lease: a swap or a restore may have come between.
-    const state = await readTripleIndexState(spaceId);
-    if (state === null || typeof state.buildId !== 'string' || state.status === 'stale') return;
-    if (!(await followPositions(spaceId, state.appliedPos, settledCap))) return;
-    await followJournal(spaceId);
-  } finally {
-    await releaseTripleIndexLease(spaceId, OWNER);
+    await withinHousekeepingBound(() => releaseTripleIndexLease(spaceId, OWNER), { opMs: Math.min(CLAIM_OP_MS, writeTimeoutMs()) });
+  } catch (err) {
+    releaseFailed(spaceId, () => log.warn(
+      `Triple index of space '${peerText(spaceId)}': the follower could not give its lease back; it runs out by itself: ${peerText(String(err))}`));
   }
 }
 
@@ -149,10 +196,11 @@ async function followOnce(spaceId: string, settledCap: () => Promise<number>): P
  * cleared (done, or abandoned) are read FIRST, then the records they name, and each batch applies those records' current forms and deletes
  * exactly those rows in one transaction. A row read as not done stays for a later run, so a write still in flight is never passed.
  */
-async function followJournal(spaceId: string): Promise<void> {
+async function followJournal(spaceId: string, size: BatchSize): Promise<void> {
   for (let batch = 1; batch <= BATCHES_PER_RUN; batch++) {
     if (await journalAsksForRebuild(spaceId)) { await markTripleIndexStale(spaceId); return; }
-    const rows = await clearableJournalRows(spaceId, BATCH_RECORDS);
+    const [limit, began] = [size.records, Date.now()];
+    const rows = await clearableJournalRows(spaceId, limit);
     if (rows.length === 0) return;
     const meta = formMetaOf(spaceId);
     if (meta === null) return;
@@ -166,25 +214,30 @@ async function followJournal(spaceId: string): Promise<void> {
     const outcome = await applyTripleIndexBatch(spaceId, {
       formKey: formKeyOf(meta), owner: OWNER, changes: await currentForms(spaceId, meta, named), appliedPos: 0, clearJournal: rows.map(r => r._id),
     });
-    if (outcome !== 'applied' || rows.length < BATCH_RECORDS) return;
+    if (outcome !== 'applied') return;
+    size.landed(began, rows.length);
+    if (rows.length < limit) return;
     if (!(await takeTripleIndexLease(spaceId, OWNER, LEASE_MS))) return;
   }
 }
 
 /** The positioned part of a run: false when the run must stop (the index went stale, the lease was lost, the space lost its form). */
-async function followPositions(spaceId: string, appliedPos: number, settledCap: () => Promise<number>): Promise<boolean> {
+async function followPositions(spaceId: string, appliedPos: number, settledCap: () => Promise<number>, size: BatchSize): Promise<boolean> {
   // The cap is read before any row: every record below it was visible when the rows were read.
   const cap = await settledCap();
   let after = appliedPos;
   for (let batch = 1; ; batch++) {
     const meta = formMetaOf(spaceId);
     if (meta === null) return false;
-    const read = await changesAfter(spaceId, after);
+    const [limit, began] = [size.records, Date.now()];
+    const read = await changesAfter(spaceId, after, limit);
     // A full batch may have rows after it: `appliedPos` stops at its last row (and below the cap), and the next batch reads on above it.
     // Rows tied at the last position (a legacy band can tie) are left whole to the next batch, or a row of the tie past the cut is never read.
-    const full = read.length === BATCH_RECORDS;
+    const full = read.length === limit;
     const rows = full ? withoutTrailingTie(read) : read;
     if (full && rows.length === 0) {
+      // Rows of one position land together: a smaller batch than theirs grows until it holds them.
+      if (size.reduced) { size.grow(); continue; }
       tiedBatch(spaceId, () => log.warn(`Triple index of space '${peerText(spaceId)}': more than ${BATCH_RECORDS} rows share one position; it stays catching-up until a rebuild`));
       return true;
     }
@@ -197,6 +250,7 @@ async function followPositions(spaceId: string, appliedPos: number, settledCap: 
       status: full ? 'catching-up' : 'ready',
     });
     if (outcome !== 'applied') return false;
+    size.landed(began, read.length);
     if (!more) return true;
     after = lastPos;
     if (!(await takeTripleIndexLease(spaceId, OWNER, LEASE_MS))) return false;
@@ -223,23 +277,23 @@ export const projectionOf = (kind: RdfRecordKind): Record<string, 1> => Object.f
 const TOMBSTONE_KINDS: ReadonlySet<string> = new Set<RdfRecordKind>(['entity', 'fact', 'chrono', 'edge', 'link']);
 
 /**
- * The first {@link BATCH_RECORDS} rows above `after`, by position, over the record collections (no row filter: R7) and the tombstones
+ * The first `limit` rows above `after`, by position, over the record collections (no row filter: R7) and the tombstones
  * (R4). Each source is read in its `pos` order with the same limit, so the merge holds the true first rows.
  */
-async function changesAfter(spaceId: string, after: number): Promise<PositionedRow[]> {
+async function changesAfter(spaceId: string, after: number, limit: number): Promise<PositionedRow[]> {
   const rows: PositionedRow[] = [];
   for (const { kind, collection } of RDF_KIND_COLLECTIONS) {
     const docs = await col<Record<string, unknown> & { _id: string }>(spaceCollection(spaceId, collection))
-      .find(asFilter({ pos: { $gt: after } }), { projection: projectionOf(kind), sort: { pos: 1 }, limit: BATCH_RECORDS }).toArray();
+      .find(asFilter({ pos: { $gt: after } }), { projection: projectionOf(kind), sort: { pos: 1 }, limit }).toArray();
     for (const doc of docs) rows.push({ pos: doc['pos'] as number, kind, id: String(doc._id), tombstone: false, doc });
   }
   const tombs = await col<{ _id: string; type: string; pos: number }>(spaceCollection(spaceId, 'tombstones'))
-    .find(asFilter({ pos: { $gt: after } }), { projection: { _id: 1, type: 1, pos: 1 }, sort: { pos: 1 }, limit: BATCH_RECORDS }).toArray();
+    .find(asFilter({ pos: { $gt: after } }), { projection: { _id: 1, type: 1, pos: 1 }, sort: { pos: 1 }, limit }).toArray();
   for (const t of tombs) {
     if (TOMBSTONE_KINDS.has(t.type)) rows.push({ pos: t.pos, kind: t.type as RdfRecordKind, id: String(t._id), tombstone: true, doc: null });
   }
   rows.sort((a, b) => a.pos - b.pos);
-  return rows.slice(0, BATCH_RECORDS);
+  return rows.slice(0, limit);
 }
 
 /**

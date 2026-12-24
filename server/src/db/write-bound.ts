@@ -222,7 +222,8 @@ interface BoundScope {
   readonly perOpMs: number;
   active: boolean;
 }
-const scopes = new AsyncLocalStorage<BoundScope>();
+/** `undefined` is a stored value: "outside every scope" ({@link outsideWriteBound}). */
+const scopes = new AsyncLocalStorage<BoundScope | undefined>();
 
 function activeScope(): BoundScope | undefined {
   const s = scopes.getStore();
@@ -291,9 +292,13 @@ export async function withinHousekeepingBound<T>(fn: () => Promise<T>, { opMs }:
 /**
  * Run `fn` outside every bound scope — for work that must not inherit a hold's deadline: one that is detached from
  * it, or a read-back that is given a fresh bound of its own (`db/bounded-transaction.ts`).
+ *
+ * It stores "no scope" and does not call `exit`. On Node 22 `exit` leaves the scope only until the next `run`: `fn` that opened a
+ * scope of its own was back in the scope it had left once that one ended, so its cleanup met a spent deadline and was never sent
+ * (Q-1192; `a-left-scope-stays-left-after-a-scope-inside-it`).
  */
 export function outsideWriteBound<T>(fn: () => T): T {
-  return scopes.exit(fn);
+  return scopes.run(undefined, fn);
 }
 
 /**

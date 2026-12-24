@@ -15,8 +15,9 @@
  *    marked as this build's (`seenBy`): each such write landed before any record is read.
  * 2. **Fill.** Every record of the six record collections is read by `_id` pages, rows without a `pos` included (the follower never reads
  *    those), and applied into `<space>_rdf_b<buildId>_{terms,quads,records}` (`store.ts` `applyRecordChanges`, the follower's one write)
- *    in one transaction per page. Each transaction is fenced first (`fenceTripleIndexBuild`, as `files/media/lease.ts` fences a job): a build
- *    whose lease ran out, or whose row another build took, writes nothing and stops (`RebuildFenced`), and its collections are dropped. A
+ *    in one transaction per page. A page that does not fit the transaction's deadline is read again with half the records
+ *    (`batch-size.ts`), or a space of large records would never get an index. Each transaction is fenced first
+ *    (`fenceTripleIndexBuild`, as `files/media/lease.ts` fences a job): a build whose lease ran out, or whose row another build took, writes nothing and stops (`RebuildFenced`), and its collections are dropped. A
  *    form change during the fill abandons the build (`form-changed`).
  * 3. **Swap.** Under the follower's lease (so no follower batch runs across it) and fenced, one transaction writes the state: this build's
  *    id and form, `appliedPos` one below the cap read at the start, status `stale`; deletes the journal rows marked as this build's and the
@@ -63,14 +64,14 @@ import {
 } from './store.js';
 import { formMetaOf, projectionOf, statementsOf } from './follow.js';
 import { rdfEraReader } from '../record-era.js';
+import { isWriteTimeout } from '../../db/write-timeout.js';
+import { BatchSize } from './batch-size.js';
 import { journalRowAbandonedMs } from './journal.js';
 
 export { RebuildFenced };
 
 /** How long a build holds its row without a batch; renewed by every fenced batch. */
 export const BUILD_LEASE_MS = 120_000;
-/** The records one fenced transaction of a fill applies. */
-export const REBUILD_BATCH_RECORDS = 500;
 /** How often, and how long apart, a swap asks for the follower's lease before it gives up (the follower holds it for one run). */
 const SWAP_LEASE_TRIES = 100;
 const SWAP_LEASE_WAIT_MS = 50;
@@ -143,14 +144,24 @@ export async function beginTripleIndexBuild(spaceId: string, opts: { leaseMs?: n
 export async function fillTripleIndexBuild(build: TripleIndexBuild): Promise<number> {
   try {
     let records = 0;
+    const size = new BatchSize();
     for (const { kind, collection } of RDF_KIND_COLLECTIONS) {
       let after: string | undefined;
       for (;;) {
         // The shutdown awaits this rebuild before the database closes: the fill stops at a page, never runs on into the close.
         if (isShuttingDown()) throw new RebuildStopped();
+        const began = Date.now();
         const page = await idKeysetPage<{ _id: string } & Record<string, unknown>>(
-          { collection: spaceCollection(build.spaceId, collection), filter: {}, projection: projectionOf(kind), size: REBUILD_BATCH_RECORDS }, after);
-        await writeBatch(build, kind, page.rows);
+          { collection: spaceCollection(build.spaceId, collection), filter: {}, projection: projectionOf(kind), size: size.records }, after);
+        try {
+          await writeBatch(build, kind, page.rows);
+        } catch (err) {
+          if (!isWriteTimeout(err) || !size.shrink()) throw err;
+          // The transaction renewed the build's lease and was rolled back. This renews it, and ends the build when the store answers nothing.
+          await fenceTripleIndexBuild(build.spaceId, build.buildId, build.leaseMs);
+          continue;
+        }
+        size.landed(began, page.rows.length);
         records += page.rows.length;
         if (page.end || page.last === undefined) break;
         after = page.last;
