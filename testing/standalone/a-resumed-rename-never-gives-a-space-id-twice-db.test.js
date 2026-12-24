@@ -43,6 +43,8 @@
  *  15. As 13 for a rename whose commit is refused and whose move back fails, also when its marker stood all the time.
  *  16. A resume that finds both rows and its marker gone at its commit is held: its data stands under an id anyone could create next.
  *  17. No space is created under either id of a held rename.
+ *  18. A marker written by hand that names no operation (an unknown type, an id that is no text) is dropped. The end of an operation clears only a
+ *     marker that is its own, told by its ids, and two readings of such an id are never equal: the start resumed it for ever.
  *
  * Red at d03b04db8: 1 moves into `rs-y` or keeps the marker (the move meets `rs-y_facts`), and either configures `rs-y` twice or refuses the
  * next rename; 3 moves the rest of `s1-x` and commits, configuring `s1-y` twice and clearing the marker; 2 commits onto the retired id (the
@@ -400,6 +402,23 @@ describe('a resumed rename never gives a space id twice', { skip }, () => {
     for (const id of ['s18-x', 's18-y']) {
       await assert.rejects(lifecycle.createSpace({ id, label: id }, { tokenId: null }), /already exists/, `${id} was created over the data of a held rename`);
       assert.equal(configured(id), 0, `the refused create configured ${id}`);
+    }
+  });
+
+  // Last: where this fails, the resume never returns and the run's time bound ends the file.
+  it('18. a marker nobody can act on is dropped once, and the held rename behind it stays: the start never waits for it', T, async () => {
+    const held = { ...marker('s20-x', 's20-y'), newIdTaken: true };
+    for (const [what, bad] of Object.entries({
+      'an unknown type': { type: 'move', spaceId: 's17-z' },
+      'an unknown type and an id that is no text': { type: 'move', spaceId: { id: 's17-z' } },
+      'a deletion whose id is no text': { type: 'delete', spaceId: ['s17-z'] },
+      'a rename whose new id is no text': { type: 'rename', spaceId: 's1-z9', newId: { id: 's20-z' } },
+      'a rename without a new id': { type: 'rename', spaceId: 's1-z9' },
+    })) {
+      loader.mutateConfig(cfg => { cfg.pendingSpaceOp = { ...bad, startedAt: new Date().toISOString(), behind: held }; });
+      await lifecycle.reconcilePendingSpaceOp();
+      assert.deepEqual(loader.getConfig().pendingSpaceOp, held, `after ${what}`);
+      assert.equal(configured('s1-z9'), 1, `${what} took a space out of the config`);
     }
   });
 });

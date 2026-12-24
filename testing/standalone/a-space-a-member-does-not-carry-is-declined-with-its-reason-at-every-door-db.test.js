@@ -23,7 +23,7 @@
  *
  * - with NO networkId the door answers as today: `403` for a space no network shared with the peer carries (F3, S-S1);
  * - a space the network carries but the token does not reach keeps its `403` (Q-48: a refused sync is not a skip);
- * - a peer in two networks is declined only for the network that lacks the space (S-S1);
+ * - a peer in two networks is declined only for the network that lacks the space or that this member left it in (S-S1), also when the request names none;
  * - the file door reads the networkId from its query, and without one keeps today's answer (S-S1, I8);
  * - the schema doors (`GET /meta`, `GET /schema-snapshot`) answer the same decline (F8).
  *
@@ -265,6 +265,24 @@ describe('a space a member does not carry is declined with its reason at every d
         const onB = await askFileDoor(ONLY_B, act, { networkId: NET_B });
         assert.ok(onB.passed, `the file door ${act} on network B refused a space network B carries: ${show(onB)}`);
       }
+    });
+
+    // A sender below this version names no network at its file download, so one network's dismissal ended the other network's file sync there.
+    it('a space this member left in one network and carries in another is declined on the first alone, also when the request names none', async () => {
+      loader.mutateConfig(cfg => { cfg.networks.find(n => n.id === NET_A).dismissedSpaces = [GONE, ONLY_B]; });
+      const answers = async (networkId) => {
+        const out = [];
+        for (const d of [...doors(), ...SCHEMA_DOORS()]) out.push([d.label, await ask(d, ONLY_B, { networkId })]);
+        for (const act of ['read', 'write']) out.push([`file door ${act}`, await askFileDoor(ONLY_B, act, { networkId })]);
+        return out;
+      };
+      const kept = (await answers(NET_A)).filter(([, r]) => !isDeclined(r)).map(([label, r]) => `${label} -> ${show(r)}`);
+      assert.deepEqual(kept, [], 'the network this member left the space in was not declined:\n  ' + kept.join('\n  '));
+      const wrong = [];
+      for (const networkId of [NET_B, null]) {
+        for (const [label, r] of await answers(networkId)) if (isDeclined(r) || r.code === 403) wrong.push(`${label} (networkId ${networkId}) -> ${show(r)}`);
+      }
+      assert.deepEqual(wrong, [], 'leaving the space in one network stopped its sync in the network that carries it:\n  ' + wrong.join('\n  '));
     });
 
     it('a carried space is never declined, on any door', async () => {

@@ -217,7 +217,7 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
     /** Every `GET /manifest` the receiver sent, and `(req, res) => …` to answer it INSTEAD of the real handler. */
     manifestRequests: [],
     manifest: null,
-    /** Every `GET /api/files/:space?path=` the receiver sent (the byte download), by `{ space, path }`. */
+    /** Every `GET /api/files/:space?path=` the receiver sent (the byte download), by `{ space, path, networkId }`. */
     fileDownloads: [],
     /**
      * Every `POST /api/files/:space?path=` the receiver sent (the byte push): `{ space, path, networkId, sha256, size }`. Answered
@@ -345,7 +345,7 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
     // The plain file routes: the bytes under the peer's disk, canned (what the byte door does is the door's own question).
     app.get('/api/files/:space', (req, res) => {
       const rel = String(req.query.path ?? '');
-      state.fileDownloads.push({ space: req.params.space, path: rel });
+      state.fileDownloads.push({ space: req.params.space, path: rel, networkId: req.query.networkId });
       const abs = path.join(peerFilesRoot(req.params.space.replace(/^peer-/, '')), rel);
       if (!fs.existsSync(abs)) { res.status(404).json({ error: 'not on the fake peer' }); return; }
       res.type('application/octet-stream').send(fs.readFileSync(abs));
