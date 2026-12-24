@@ -412,5 +412,10 @@ export const FILE_LISTING_STYLES = `
   .tag-list { display: inline-flex; gap: 4px; flex-wrap: wrap; }
   .tag-chip { font-size: 10.5px; padding: 1px 7px; border-radius: 20px; background: var(--bg-elevated);
     border: 1px solid var(--border); color: var(--text-secondary); white-space: nowrap; }
-  .rename-form { display: flex; gap: 6px; align-items: center; }
+  /*
+   * A rename keeps the width of its text box even where the name column is squeezed (the detail pane open beside the list), and its
+   * buttons go under the box there: in a column of 80px they lay below the cells to the right, and a click on Save hit a tag.
+   */
+  .rename-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .name-cell:has(.rename-form) { min-width: 220px; }
 `;

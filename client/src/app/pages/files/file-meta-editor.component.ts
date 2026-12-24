@@ -54,7 +54,7 @@ export interface FileMetaModel {
   styles: [FILE_META_EDITOR_STYLES],
   template: `
     @if (model(); as m) {
-      <form class="detail-meta-form" (ngSubmit)="save.emit()"><fieldset [disabled]="isView()" style="border:0;margin:0;padding:0;min-width:0;"><fieldset [disabled]="reading()" style="border:0;margin:0;padding:0;min-width:0;">
+      <form class="detail-meta-form" (ngSubmit)="save.emit()"><fieldset [disabled]="isView()" style="border:0;margin:0;padding:0;min-width:0;"><fieldset [disabled]="reading() || saving()" style="border:0;margin:0;padding:0;min-width:0;">
         <div class="field">
           <label>{{ 'brain.fileMeta.table.description' | transloco }}</label>
           <textarea [(ngModel)]="m.description" name="detailDesc" rows="3"></textarea>
@@ -98,6 +98,7 @@ export class FileMetaEditorComponent {
   /** THE flag: the file's space is a personal view, which never writes, so the fields are read-only and there is no Save (`injectIsView`). */
   readonly isView = injectIsView(() => this.spaceId());
   readonly error = input<string | null>(null);
+  /** A save is under way: its answer replaces the form, so nothing can be typed until it is there. */
   readonly saving = input<boolean>(false);
   /** The file's details are being read for the first time: the answer fills the form, so nothing can be typed or saved before it. */
   readonly reading = input<boolean>(false);

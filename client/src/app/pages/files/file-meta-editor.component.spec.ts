@@ -65,6 +65,16 @@ describe('FileMetaEditorComponent', () => {
     }
   });
 
+  it.each(['reading', 'saving'])('takes no typing and no Save while %s: the answer replaces the form', (state) => {
+    const fixture = mount(model());
+    const locked = (selector: string): boolean => (fixture.nativeElement.querySelector(selector) as Element).matches('fieldset[disabled] *, [disabled]');
+    expect(locked('textarea[name=detailDesc]')).toBe(false);
+    fixture.componentRef.setInput(state, true);
+    fixture.detectChanges();
+    expect(locked('textarea[name=detailDesc]')).toBe(true);
+    expect(locked('button[type=submit]')).toBe(true);
+  });
+
   it('renders nothing at all when there is no model', () => {
     const fixture = mount(null);
     expect(fixture.nativeElement.querySelector('form')).toBeNull();

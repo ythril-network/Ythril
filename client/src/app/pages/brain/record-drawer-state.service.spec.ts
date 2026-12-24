@@ -281,6 +281,97 @@ describe('RecordDrawerState — lastSaved', () => {
     }
   });
 
+  // The list still shows the row from before the save, so the same record opened again starts with the old text (Q-1065).
+  it('a save answered after its record was opened again fills every field not typed in since, for all four kinds', () => {
+    const state = create();
+    const api = TestBed.inject(BrainApi) as any;
+    const kinds = [
+      ['fact', 'updateFact', aMemory({ _id: 'a', description: 'old', tags: [] }), () => state.drawerEditMemory],
+      ['entity', 'updateEntity', anEntity({ _id: 'a', description: 'old', tags: [] }), () => state.drawerEditEntity],
+      ['edge', 'updateEdge', anEdge({ _id: 'a', description: 'old', tags: [] }), () => state.drawerEditEdge],
+      ['chrono', 'updateChrono', aChrono({ _id: 'a', description: 'old', tags: [] }), () => state.drawerEditChrono],
+    ] as const;
+    for (const [kind, update, row, form] of kinds) {
+      for (const typed of [true, false]) {
+        const answer = new Subject<any>();
+        api[update] = () => answer;
+        state.open(kind as 'entity', row as any);
+        form().description = 'saved';
+        state.save();
+        state.close();
+        state.open(kind as 'entity', row as any);
+        if (typed) form().tags = ['typed since'];
+        answer.next({ ...row, description: 'saved' });
+        expect(form(), `${kind}, typed since: ${typed}`).toMatchObject({ description: 'saved', tags: typed ? ['typed since'] : [] });
+        expect(state.isDirty(), `${kind}, typed since: ${typed}`).toBe(typed);
+      }
+    }
+  });
+
+  it('a property typed since the record was opened again stays, beside those the late answer brings', () => {
+    const state = create();
+    const answer = new Subject<any>();
+    (TestBed.inject(BrainApi) as any).updateEntity = () => answer;
+    const row = anEntity({ _id: 'a', properties: { saved: 'old', typed: 'old', dropped: 'old' } });
+    state.open('entity', row);
+    state.save();
+    state.open('entity', row);
+    state.drawerEditEntity.properties['typed'] = 'new';
+    delete state.drawerEditEntity.properties['dropped'];
+    answer.next({ ...row, properties: { saved: 'new', typed: 'old', dropped: 'old' } });
+    expect(state.drawerEditEntity.properties).toEqual({ saved: 'new', typed: 'new' });
+  });
+
+  it('answers to two saves of one record that arrive in the wrong order leave the later save standing', () => {
+    const state = create();
+    const answers = [new Subject<any>(), new Subject<any>()];
+    let nth = 0;
+    (TestBed.inject(BrainApi) as any).updateEntity = () => answers[nth++];
+    const row = anEntity({ _id: 'a', description: 'old' });
+    for (const words of ['first', 'second']) {
+      state.open('entity', row);
+      state.drawerEditEntity.description = words;
+      state.save();
+    }
+    answers[1]!.next({ ...row, description: 'second' });
+    expect(state.drawerSaving()).toBe(false);
+    answers[0]!.next({ ...row, description: 'first' });
+    expect(state.drawerEditEntity.description).toBe('second');
+    expect(state.lastSaved()?.record).toMatchObject({ description: 'second' });
+  });
+
+  it('a list sent without an answer is sent again after the record was opened again too, but never an empty one that was not read', () => {
+    const state = create();
+    const api = TestBed.inject(BrainApi) as any;
+    const sent: any[] = [];
+    let lost = true;
+    api.updateFact = (_s: string, id: string, body: any) => { sent.push(body); return lost ? throwError(() => ({ status: 502 })) : of({ _id: id, ...body }); };
+    const row = aMemory({ _id: 'm1', linkEntities: ['e1'] });
+    const loseTheLink = (): void => { lost = true; state.open('fact', row); state.drawerEditMemory.linkEntities = ''; state.save(); state.close(); lost = false; };
+    loseTheLink();
+    state.open('fact', row);
+    state.save();
+    expect(sent.at(-1).linkEntities, 'what the drawer shows').toEqual(['e1']);
+
+    loseTheLink();
+    state.open('fact', aMemory({ _id: 'm1', linkEntities: undefined }));
+    state.save();
+    expect(sent.at(-1), 'nobody read that list').not.toHaveProperty('linkEntities');
+  });
+
+  it('a save goes to the space the record was opened in, whatever space the page shows by then', () => {
+    const state = create();
+    const api = TestBed.inject(BrainApi) as any;
+    const spaces: string[] = [];
+    api.updateFact = (space: string, id: string, body: any) => { spaces.push(space); return of({ _id: id, ...body }); };
+    api.withLinks = (space: string, _k: string, rows: any[]) => { spaces.push(`links of ${space}`); return of(rows.map(r => ({ ...r, linkEntities: [] }))); };
+    state.open('fact', aMemory({ _id: 'm1', linkEntities: undefined }));
+    state.spaceId.set('other');
+    state.drawerEditMemory.linkEntities = 'e1';
+    state.save();
+    expect(spaces).toEqual(['links of work', 'work']);
+  });
+
   it('a saved record keeps its links though the answer to a save carries none, so opening it again shows them', () => {
     const state = create();
     const store = TestBed.inject(BrainStore);
