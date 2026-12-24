@@ -9,6 +9,7 @@
 import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { readStoredById, READ_CHUNK } from '../db/read-by-id.js';
+import { outsideWriteBound, withinWriteBound } from '../db/write-bound.js';
 import { inHeldTransaction } from '../brain/held-transaction.js';
 import { withLandingStamp, arrivalRow } from '../sync/record-position-stream.js';
 import { rekeyedRow } from '../sync/local-only-fields.js';
@@ -71,8 +72,11 @@ export async function rekeyLegacy(spaceId: string, key: string, ids: readonly st
     }, { landed: async () => (await readStoredById<{ _id: string }>(filesColl, [best], { _id: 1 }, { filter: LIVE_FILE_ROW })).size === 0 }));
   }
   // What the old ids still hold: a loser, a shadowed row, the rows the winner's old id derived. Taken off after the commit, so a failure leaves the row at its key.
-  await removeWhatTheOldIdsHold(spaceId, [...ids], wins ? ids.filter(id => id !== best) : [...ids], wins ? { from: best, to: key } : undefined);
-  if (wins) await embedArrivedFiles(spaceId, [key]);
+  // Under a bound of its own: the row has left its old id, so what is not carried now is carried by nobody, and an arriving page can have used up its time.
+  await outsideWriteBound(() => withinWriteBound(async () => {
+    await removeWhatTheOldIdsHold(spaceId, [...ids], wins ? ids.filter(id => id !== best) : [...ids], wins ? { from: best, to: key } : undefined);
+    if (wins) await embedArrivedFiles(spaceId, [key]);
+  }));
 }
 
 /** Whether a held file tombstone at `key` shadows a metadata arrival of this row's version: the question every arrival at the key is asked (`decideArrivals`). A path that cannot be looked at is thrown, and the row stays. */
