@@ -105,6 +105,22 @@ describe('a removal of languages', () => {
     // One more than the paths and the keys: a check of the type before the reading starts is no fault.
     assert.ok(type.reads <= (paths + stored + 1) * one.reads,`${type.reads / one.reads} languages read for ${paths} paths and ${stored} stored keys`);
   });
+
+  it('reads the list of paths as often for many written keys as for one', () => {
+    /** How often a path of the list is read when the same write states `count` keys. */
+    const readsWith = (count) => {
+      let reads = 0;
+      const paths = new Proxy(Array.from({ length: 40 }, (_, i) => `properties.gone${i}`), {
+        get: (list, name, self) => { if (typeof name === 'string' && /^\d+$/.test(name)) reads += 1; return Reflect.get(list, name, self); },
+      });
+      const merged = { properties: { gone7: 'v', note: 'n' } };
+      reflectDeleteFields(merged, paths, ['properties'], {}, {}, countedType(), Object.fromEntries(Array.from({ length: count }, (_, i) => [`k${i}`, 'v'])));
+      assert.deepEqual(merged.properties, { note: 'n' });
+      assert.ok(reads >= 40, 'the paths were not read, so this case proves nothing');
+      return reads;
+    };
+    assert.equal(readsWith(50), readsWith(1));
+  });
 });
 
 describe('no writer and no planner reflects a removal by a block of its own', () => {
