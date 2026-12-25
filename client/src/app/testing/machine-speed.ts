@@ -15,8 +15,8 @@
  * It holds the work's own cost, the least of the readings: what only the first pass costs (compiling, a table built once) is then in no limit. Work that a
  * page does once takes one reading (`runs` 1), which holds the first pass when nothing in the spec file has run that work before.
  *
- * Each call prints one line with the raw times and the answer, so any run shows what the fixed work costs where it ran. When Node or GitHub's machines
- * change, `machine-speed.spec.ts` goes red for all its works the same way, and {@link FIXED_WORK_GITHUB_MS} is read again from those lines.
+ * Each call prints one line with the raw times and the answer, so any run shows what the fixed work costs where it ran. No spec can tell that Node or
+ * GitHub's machines changed: {@link FIXED_WORK_GITHUB_MS} is read from the lines of a run on GitHub, and read again when they move away from it.
  */
 import { expect } from 'vitest';
 import { leastThreadCpuMs, threadCpuMs } from './thread-cpu-time';
@@ -26,8 +26,10 @@ export const FIXED_WORK_GITHUB_MS = 150;
 
 /** The fixed work is timed at least this often, however few readings the passes take: the least of one or two is a guess on a loaded host. */
 const LEAST_READINGS = 3;
-/** Below this many ms a step of the clock (10 ms) is more than an eighth of the fixed work, and the scale read from it is a guess: more work is then needed here. */
-const SHORTEST_FIXED_MS = 80;
+/** Below this many ms a step of the clock (10 ms) is more than an eighth of a reading, and the scale read from it is a guess: the fixed work is repeated until then. */
+const SHORTEST_READING_MS = 80;
+/** A fixed work repeated this often without reaching {@link SHORTEST_READING_MS} does nothing: no machine is that fast, and reading the clock so often takes far less. */
+const MOST_REPEATS = 100;
 
 /** The sizes of the three pieces, about equal shares of the whole: distances between points, reads over 8 MB, small objects in a map. */
 const POINTS = 300, ROUNDS = 140, CELLS = 1 << 21, STRIDE = 1_140_671, READS = 7_000_000, OBJECTS = 90_000, LOOKUP_STEP = 3, CELL_MASK = 1023;
@@ -55,18 +57,22 @@ export function fixedWork(): void {
   kept = sum;
 }
 
-/** Times `fixed` once at each `read`; `least` is the least of the readings, at least {@link LEAST_READINGS} of them, and throws when it is too short to scale by. */
+/**
+ * Times one pass of `fixed` at each `read`; `least` is the least of the readings, at least {@link LEAST_READINGS} of them. On a machine so fast that one pass
+ * is too short to scale by, a reading repeats the pass and divides: a fast machine is never a fault. Throws only for a fixed work that does nothing.
+ */
 function fixedWorkTimes(fixed: () => void): { read: () => void; least: () => number } {
   let ms = Infinity, readings = 0;
   const read = (): void => {
     const t0 = threadCpuMs();
-    fixed();
-    ms = Math.min(ms, threadCpuMs() - t0);
+    let passes = 0, spent = 0;
+    while (spent < SHORTEST_READING_MS && passes < MOST_REPEATS) { fixed(); passes++; spent = threadCpuMs() - t0; }
+    if (!Number.isFinite(kept) || spent < SHORTEST_READING_MS) throw new Error(`machine-speed: the fixed work took ${spent} ms in ${passes} passes, so it does nothing to scale by`);
+    ms = Math.min(ms, spent / passes);
     readings++;
   };
   const least = (): number => {
     while (readings < LEAST_READINGS) read();
-    if (!Number.isFinite(kept) || !(ms >= SHORTEST_FIXED_MS)) throw new Error(`machine-speed: the fixed work took ${ms} ms, too short to scale by (at least ${SHORTEST_FIXED_MS})`);
     return ms;
   };
   return { read, least };
