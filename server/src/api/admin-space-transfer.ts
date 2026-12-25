@@ -42,6 +42,7 @@ import { requireAdminMfaScoped } from '../auth/middleware.js';
 import { answeredUnknownSpace, sendLostSpace } from './write-target-answer.js';
 import { sendCaughtFailure } from './send-failure.js';
 import { col } from '../db/mongo.js';
+import { ExportBeforeFive } from '../db/before-five.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { NOT_CARRIED_BY_BACKUP, backupRow } from '../sync/local-only-fields.js';
 import { REPLICATED_FAMILIES } from '../sync/replicated-families.js';
@@ -176,8 +177,9 @@ function ceilingOf(max: number): Transform {
 }
 
 /** What a refused import answers, by what refused it; the spool is already gone. */
-function refusalOf(err: unknown, encoding: string): { status: number; error: string } | null {
+function refusalOf(err: unknown, encoding: string): { status: number; error: string; code?: string } | null {
   if (err instanceof OverCeiling || err instanceof ExportBodyTooLarge) return { status: 413, error: err.message };
+  if (err instanceof ExportBeforeFive) return { status: 400, error: `The import is refused: ${err.message}. Nothing was changed.`, code: 'export_before_5_0' };
   if (err instanceof ExportBodyMalformed) return { status: 400, error: err.message };
   if ((err as NodeJS.ErrnoException)?.code === 'ENOSPC') return { status: 507, error: 'The disk holding the import spool is full; nothing was written.' };
   const code = String((err as { code?: unknown })?.code ?? '');
@@ -266,7 +268,7 @@ async function importThroughDoor(req: Request, res: Response, spaceId: string, e
     }
     const cfg = getConfig();
     await spoolBody(req, file, encoding, importBodyMaxBytes(cfg));
-    const index = await indexSpool(file, importMaxDocuments(cfg));
+    const index = await indexSpool(file, spaceId, importMaxDocuments(cfg));
     const entryId = registerImport(spaceId, spoolId, index);
     registered = true;
     const wait = await settledWithin(runSpaceAct(entryId, { waiter: true, via: 'door' }), spaceActAnswerMs());
@@ -287,7 +289,8 @@ async function importThroughDoor(req: Request, res: Response, spaceId: string, e
       // The rest of a body this door will not read is drained, so the answer reaches a client still sending, and the connection then closes.
       res.setHeader('Connection', 'close');
       req.resume();
-      res.status(refused.status).json({ error: refused.error });
+      const { status, ...answer } = refused;
+      res.status(status).json(answer);
       return;
     }
     const closed = spaceActClosedAnswer(err);

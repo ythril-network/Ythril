@@ -36,6 +36,7 @@ import { isMissingPath } from '../files/stored-bytes.js';
 import { log, peerText } from '../util/log.js';
 import { ChunkedEnvelopeError } from '../config/secretbox.js';
 import { ExportBodyMalformed, indexExportBody, type ExportBodyIndex } from '../sync/export-stream.js';
+import { refuseOldExport } from '../db/before-five.js';
 import { arrivalRefusal } from '../sync/arrivals.js';
 import { importSpool, importTotals, restoreOriginOf, type ImportResult } from '../sync/space-import.js';
 import { defineSpaceActBody, defineSpaceActBootSweep, registerOwnSpaceAct, spaceActsOfKind, type SpaceActBodyOutcome } from './space-act-runner.js';
@@ -101,9 +102,12 @@ export async function holdImportDoor<T>(work: () => Promise<T>): Promise<{ held:
 /** Does a document take part in the repeated-id rule of a body: only one the writer would not refuse (it refuses before it collapses). */
 const competes = (family: string, doc: Record<string, unknown>): boolean => arrivalRefusal(doc, { seqOptional: family === 'files' }) === null;
 
-/** Index a spooled body for an import: the door's validation and the body's resume read it the same way. */
-export function indexSpool(file: string, maxDocuments: number): Promise<ExportBodyIndex> {
-  return indexExportBody(file, { maxDocuments, competes });
+/**
+ * Index a spooled body for an import into `spaceId`: the door's validation and the body's resume read it the same way. A body in the form from
+ * before 5.0 is refused here (`db/before-five.ts`), so nothing of it is registered or written.
+ */
+export function indexSpool(file: string, spaceId: string, maxDocuments: number): Promise<ExportBodyIndex> {
+  return indexExportBody(file, { maxDocuments, competes, check: refuseOldExport(spaceId) });
 }
 
 /** The index the door read, kept for the body's first run so the body is not read whole a third time. A resume reads it again. */
@@ -149,7 +153,7 @@ async function importBody({ entry }: { entry: Readonly<SpaceActEntry> }): Promis
   indexes.delete(spoolId);
   let result: ImportResult;
   try {
-    const index = held ?? await indexSpool(file, Number.MAX_SAFE_INTEGER);
+    const index = held ?? await indexSpool(file, entry.localId, Number.MAX_SAFE_INTEGER);
     const cfg = getConfig();
     result = await importSpool(entry.localId, file, index, { origin: restoreOriginOf(index.envelope, cfg.instanceId, entry.localId) });
   } catch (err) {

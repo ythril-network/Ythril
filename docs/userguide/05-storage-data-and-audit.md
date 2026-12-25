@@ -139,6 +139,12 @@ Three things to know before enabling it:
 Enabling it without a master secret configured fails the backup **before writing anything**, rather than leaving a
 half-plaintext directory that looks like a valid backup.
 
+### A backup from before 5.0
+
+A restore and an import refuse a backup or an export that holds facts or links the way a version before 5.0 stored them, and change
+nothing. Load it on the version that wrote it, upgrade that instance to 6.5, start it once, and make a new backup or export there.
+The refusal was tested with backups that 6.5 wrote and that were changed to the old form, not with one that a 4.x server wrote.
+
 ### Exporting and importing one space
 
 A whole-database backup restores everything. To move or restore **one space**, an administrator uses the space

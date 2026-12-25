@@ -46,6 +46,7 @@
  */
 import { getDb, reportDatabaseReplaced } from './mongo.js';
 import { backupIsWhole, backupManifestHolds, backupLoader, backupRecords, BackupNotWhole, type BackupCollection } from './restore.js';
+import { refuseOldFacts, refuseOldLinks } from './before-five.js';
 import { backupDirOf } from './backup-location.js';
 import { parseSpaceCollection } from './space-collection.js';
 import { isDuplicateKey } from './write-errors.js';
@@ -169,10 +170,12 @@ export type RestorePlan =
  * ({@link backupManifestHolds}: nothing is registered; no record is read, so the answer's time does not grow with the backup), and
  * answers which spaces it restores, which it empties (served, not in the backup) and which it leaves out (in the backup, not served, and
  * named in `leaveOut`). A space the backup holds that this instance does not serve was renamed or deleted after the backup: restoring
- * "equal to the backup" cannot place its data, so it is refused unless the operator acknowledges that it is not restored.
+ * "equal to the backup" cannot place its data, so it is refused unless the operator acknowledges that it is not restored. A backup whose
+ * facts lie under the name from before 5.0 is refused too, by its manifest (`before-five.ts`).
  */
 export async function planRestore(backupId: string, dir: string, leaveOut: readonly string[]): Promise<RestorePlan> {
   const manifest = await backupManifestHolds(dir);
+  refuseOldFacts(manifest.collections, leaveOut);
   const served = configuredSpaces().map(s => s.id);
   const inBackup = new Set(manifest.collections.map(c => spaceOfCollection(c.name)).filter((s): s is string => s !== null));
   const unserved = [...inBackup].filter(s => !served.includes(s)).sort();
@@ -278,7 +281,8 @@ function inputFailure(err: unknown, collection?: string): SpaceActInputFailure |
 const wholeBackupChecks = new Map<string, Promise<void>>();
 
 /**
- * Is the whole backup readable, once per restore SET: every record of every collection decrypts and parses and every count is the manifest's.
+ * Is the whole backup readable, once per restore SET: every record of every collection decrypts and parses, every count is the manifest's, and
+ * no record holds a link its space would lose (`refuseOldLinks`).
  * Every member's body awaits this before its own check, so no space is replaced over a backup that a later space would find broken, and a
  * backup found broken fails EVERY member alike through {@link inputFailure} (the one verdict is cached under the set id, so the members do not
  * each read the backup again).
@@ -293,7 +297,7 @@ const wholeBackupChecks = new Map<string, Promise<void>>();
 function wholeBackupOfSet(setId: string, dir: string): Promise<void> {
   let check = wholeBackupChecks.get(setId);
   if (!check) {
-    check = backupIsWhole(dir).then(() => undefined);
+    check = backupIsWhole(dir, { check: refuseOldLinks }).then(() => undefined);
     wholeBackupChecks.set(setId, check);
     check.catch((err: unknown) => { if (!(err instanceof BackupNotWhole) && wholeBackupChecks.get(setId) === check) wholeBackupChecks.delete(setId); });
   }
@@ -348,7 +352,7 @@ async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutco
   let manifest;
   try {
     await wholeBackupOfSet(ctx.entry.setId ?? ctx.entry.id, dir);
-    manifest = await backupIsWhole(dir, { only: n => mine(n) || n === COUNTERS });
+    manifest = await backupIsWhole(dir, { only: n => mine(n) || n === COUNTERS, check: refuseOldLinks });
   } catch (err) { throw inputFailure(err) ?? err; }
 
   // The floor, after the drain: no write of this space is in flight now, so no version above it can still be handed out. The counter and the

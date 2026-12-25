@@ -55,7 +55,7 @@ import { outsideWriteBound } from './write-bound.js';
 const LINK_ARRAY_DROP_STEP = declareStep('Link array drop');
 
 /** The six, written out: they no longer exist anywhere to derive them from. That is the point of this file. */
-const ARRAYS_BY_SUFFIX: Record<string, readonly string[]> = {
+export const ARRAYS_BY_SUFFIX: Record<string, readonly string[]> = {
   facts: ['entityIds'],
   chrono: ['entityIds', 'memoryIds'],
   files: ['entityIds', 'memoryIds', 'chronoIds'],

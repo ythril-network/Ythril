@@ -3052,6 +3052,7 @@
   "data.progress.abandonMigrateHint": "Beendet das Kopieren; die alte Datenbank bleibt in Gebrauch, es wird nichts umgestellt.",
   "data.refusal.FEATURE_DISABLED": "Das ist auf dieser Instanz deaktiviert: Ein Administrator muss YTHRIL_DB_MIGRATION_ENABLED=true setzen.",
   "data.refusal.backup_names_unserved_spaces": "Das Backup enthält Spaces, die diese Instanz nicht mehr führt (nach dem Backup umbenannt oder gelöscht); ihre Daten haben kein Ziel. Ohne sie wiederherstellen oder abbrechen.",
+  "data.refusal.backup_before_5_0": "Dieses Backup stammt aus einer Version vor 5.0, und diese Version kann es nicht lesen. Es wurde nichts geändert. Stellen Sie es auf der Version wieder her, die es geschrieben hat, aktualisieren Sie jene Instanz auf 6.5, starten Sie sie einmal und erstellen Sie dort ein neues Backup.",
   "data.refusal.backup_not_whole": "Dieses Backup kann nicht wiederhergestellt werden: Es ist unvollständig oder nicht lesbar. Es wurde nichts geändert.",
   "data.refusal.no_restore_standing": "Es läuft keine Wiederherstellung.",
   "data.refusal.restore_rename_stands": "Ein Space wird gerade umbenannt, daher kann keine Wiederherstellung beginnen. Es wurde nichts geändert. Starten Sie die Wiederherstellung erneut, sobald die Umbenennung beendet ist.",

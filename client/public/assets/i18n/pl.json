@@ -3052,6 +3052,7 @@
   "data.progress.abandonMigrateHint": "Przerywa kopiowanie; stara baza danych pozostaje w użyciu, nic nie zostanie przełączone.",
   "data.refusal.FEATURE_DISABLED": "Ta funkcja jest wyłączona na tej instancji: administrator musi ustawić YTHRIL_DB_MIGRATION_ENABLED=true.",
   "data.refusal.backup_names_unserved_spaces": "Kopia zawiera przestrzenie, których ta instancja już nie obsługuje (po kopii zmieniono im nazwę lub je usunięto), więc ich dane nie mają dokąd trafić. Przywróć bez nich albo anuluj.",
+  "data.refusal.backup_before_5_0": "Ta kopia pochodzi z wersji sprzed 5.0, a ta wersja nie potrafi jej odczytać. Nic nie zostało zmienione. Przywróć ją w wersji, która ją zapisała, zaktualizuj tamtą instancję do 6.5, uruchom ją raz i utwórz tam nową kopię.",
   "data.refusal.backup_not_whole": "Tej kopii nie można przywrócić: jest niekompletna lub nieczytelna. Nic nie zostało zmienione.",
   "data.refusal.no_restore_standing": "Żadne przywracanie nie trwa.",
   "data.refusal.restore_rename_stands": "Nazwa jednej z przestrzeni jest właśnie zmieniana, więc przywracanie nie może się rozpocząć. Nic nie zostało zmienione. Przywróć ponownie po zakończeniu zmiany nazwy.",

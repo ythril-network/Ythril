@@ -90,6 +90,8 @@ export interface IndexOptions {
    * non-negative integer. One the writer refuses must not win over a copy it would land (the writer refuses before it collapses).
    */
   competes?: (family: string, doc: Record<string, unknown>) => boolean;
+  /** Asked for every element of every array, a family's or not; an {@link ExportBodyMalformed} it throws refuses the body. */
+  check?: (key: string, doc: unknown) => void;
 }
 
 const defaultHash = (id: string): Buffer => crypto.createHash('sha1').update(id, 'utf8').digest().subarray(0, 8);
@@ -359,6 +361,7 @@ export async function indexExportBody(file: string, opts: IndexOptions = {}): Pr
     },
     element(key, index, bytes) {
       const doc = parseOrFail(bytes, `document ${index} of '${key.slice(0, 200)}'`);
+      opts.check?.(key, doc);
       const fam = families.get(key);
       const t = tables.get(key);
       if (!fam || !t) return;

@@ -4,7 +4,7 @@
  *
  * Where each shape comes from:
  * - `POST /api/admin/data/restore`: `startRestore`'s `RestoreStarted` (202), the route's `backup_names_unserved_spaces` and
- *   `backup_not_whole` 400s, and `instanceWideActRefusal('restore', kind)` (409, `space_being_restored` / `space_being_migrated`);
+ *   `backup_not_whole` / `backup_before_5_0` 400s, and `instanceWideActRefusal('restore', kind)` (409, `space_being_restored` / `space_being_migrated`);
  * - `GET /api/admin/data/restore`: `restoreReport()` (`RestoreReport`), or `{ restore: null }`;
  * - `POST /api/admin/data/restore/abandon`: `abandonRestore()` (200), `no_restore_standing` (404), `restore_act_running` (409);
  * - `POST /api/admin/data/migrate`: `startMigrate`'s `{ migrateId, spaces }` (202), the two `INFRA_MANAGED` 409s, `target_not_empty`;
@@ -20,6 +20,8 @@ import type { ActSetSpaceReport } from '../core/admin-data.types';
 export const UNSERVED_SENTENCE = 'The backup holds space(s) this instance does not serve: \'old-notes\', \'retired\'. They were renamed or '
   + 'deleted after the backup, so their data has no space to be restored into. Name them in leaveOut to restore without them.';
 export const NOT_WHOLE_SENTENCE = 'Backup \'2026-10-18T10-00-00-000Z\' cannot be restored: the manifest names a file the backup does not hold.';
+export const BEFORE_FIVE_SENTENCE = 'Backup \'2026-10-18T10-00-00-000Z\' cannot be restored: the backup holds facts (\'notes_memories\') in the form from before 5.0, '
+  + 'which this version does not read. Load it on the version that wrote it, upgrade that instance to 6.5, start it once and make a new backup there. Nothing was changed.';
 export const RESTORING_SENTENCE = 'A restore cannot start: the instance is being restored from a backup; retry once the restore completes.';
 export const MIGRATE_DURING_RESTORE_SENTENCE = 'A migrate cannot start: the instance is being restored from a backup; retry once the restore completes.';
 export const INFRA_FLAG_SENTENCE = 'Database migration via API is disabled on this instance. The MongoDB connection is marked as infra-managed '
@@ -33,7 +35,7 @@ export const MIGRATE_ABANDON_RUNNING_SENTENCE = 'The migrate is copying the data
 
 /** The server's English for these refusals, which the Data page must never show: a spec asserts its absence. */
 export const DATA_SERVER_SENTENCES = [
-  UNSERVED_SENTENCE, NOT_WHOLE_SENTENCE, RESTORING_SENTENCE, MIGRATE_DURING_RESTORE_SENTENCE, INFRA_FLAG_SENTENCE, INFRA_ENV_SENTENCE,
+  UNSERVED_SENTENCE, NOT_WHOLE_SENTENCE, BEFORE_FIVE_SENTENCE, RESTORING_SENTENCE, MIGRATE_DURING_RESTORE_SENTENCE, INFRA_FLAG_SENTENCE, INFRA_ENV_SENTENCE,
   TARGET_NOT_EMPTY_SENTENCE, ABANDON_RUNNING_SENTENCE, MIGRATE_ABANDON_RUNNING_SENTENCE,
 ];
 
@@ -48,6 +50,7 @@ export const RESTORE_ANSWERS = {
   },
   unserved: { status: 400, body: { error: UNSERVED_SENTENCE, code: 'backup_names_unserved_spaces', spaces: ['old-notes', 'retired'] } },
   notWhole: { status: 400, body: { error: NOT_WHOLE_SENTENCE, code: 'backup_not_whole' } },
+  beforeFive: { status: 400, body: { error: BEFORE_FIVE_SENTENCE, code: 'backup_before_5_0' } },
   restoring: { status: 409, body: { error: RESTORING_SENTENCE, code: 'space_being_restored' } },
 } satisfies Record<string, WireAnswer>;
 
