@@ -241,21 +241,30 @@ export interface StageOptions extends StoredWriteOptions {
  * With `expect`, the tap fails the pipeline in its `flush` when the stream is not the size or the hash expected, and a stream past
  * its declared size is stopped as it passes it (`util/sha256-tap.ts`): the temp file is then removed and the error thrown, so a body
  * that does not verify has written nothing anywhere a reader looks. A source that fails midway is the same.
+ *
+ * ## It owns the source from the call on
+ *
+ * Whoever feeds the source can fail at any moment, and what it fails with belongs to the caller. So the stage listens before its first wait.
+ * That listener only hears: the pipeline rejects with the failure, of a source that had failed before it started too. A stage that ends
+ * without a file closes the source, so nothing it reads from is held open.
  */
 export async function stageStored(abs: string, source: Readable | AsyncIterable<Buffer>, opts: StageOptions = {}): Promise<StagedStoredFile> {
-  const secret = activeSecret();
-  const tmp = await tmpPathFor(abs);
+  const src = source instanceof Readable ? source : Readable.from(source);
+  src.on('error', () => { /* the pipeline below rejects with it */ });
+  let tmp: string | undefined;
   try {
+    const secret = activeSecret();
+    tmp = await tmpPathFor(abs);
     const tap = sha256Tap(opts.expect);
     const out = fs.createWriteStream(tmp, { mode: FILE_MODE });
-    const src = source instanceof Readable ? source : Readable.from(source);
     if (secret) await pipeline(src, tap, createChunkedEncryptor(writerKey(secret)), out);
     else await pipeline(src, tap, out);
     const fh = await fsp.open(tmp, 'r+');
     try { await fh.sync(); } finally { await fh.close(); }
     return new StagedStoredFile(tap.hex(), tap.size, tmp);
   } catch (err) {
-    await fsp.rm(tmp, { force: true }).catch(() => undefined);
+    src.destroy();
+    if (tmp !== undefined) await fsp.rm(tmp, { force: true }).catch(() => undefined);
     throw err;
   }
 }
