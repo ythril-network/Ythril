@@ -407,6 +407,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Document rendering:** `doc-render` and `doc-office` 0.2.1 carry Pillow and python-multipart without known critical holes; `docker compose up` builds the new tag.
 - **Images:** the app, `doc-render`, `doc-office` and `doc-nlp` stand on newer base images without the critical holes of the old ones; `docker compose up` builds `ythril-doc-nlp:0.1.1`.
 - **Trusted proxies:** a `TRUST_PROXY` range written as an IPv4 address in IPv6 form no longer trusts every client (proxy-addr 2.0.8, GHSA-jqcg-44mw-7w3h).
+- **Face recognition:** pictures, uploaded or from a peer, are read by sharp 0.35.6, without known holes (GHSA-f88m-g3jw-g9cj, GHSA-rgj7-g3m4-5g8c, GHSA-wq5f-xc86-pv6w). It concerns servers with an image level of `recognition` or `auto`.
 - **Requests:** two faults are closed: one let a request without a login stop the server (body-parser 2.4.0, GHSA-27r3-jxmh-p828), one left memory behind on it (compression 1.8.2, GHSA-vc2v-76pw-4v95).
 - **Packages:** those for MCP, outgoing requests, rate limits and Markdown are raised to versions without their known holes rated high.
 - **Checks:** a weekly job searches every pinned image, the packages each sidecar's `requirements.txt` names, and the npm packages of server and client for critical security holes that have a fix. Those rated high are a warning.
