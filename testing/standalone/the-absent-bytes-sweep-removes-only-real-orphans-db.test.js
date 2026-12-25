@@ -275,6 +275,12 @@ describe('the absent-bytes sweep removes only real orphans (real MongoDB)', { sk
       return { _id: `ts-${p}`, spaceId: S, path: p, deletedAt: LONG_AGO, positionAt: LONG_AGO, writtenAt: LONG_AGO, origin, issuer: 'someone', ...(origin === 'relayed' ? { storedVia: 'someone' } : {}), ...extra };
     };
 
+    /** The note a removal wrote at `p`, as if written at `settleAt`: a pass settles it once it is ten minutes old. */
+    const notedAt = async (p, settleAt) => {
+      const { matchedCount } = await acts.door.coll(S, 'file_tombstones').updateOne({ path: p, pending: true }, { $set: { settleAt } });
+      assert.equal(matchedCount, 1, `fixture: the removal left no note at ${p}`);
+    };
+
     it('a published tombstone at the path, and a pending one of a delete made here, keep the row (a delete in flight owns it), and the pending one ends as a recorded deletion', async () => {
       const { writePendingFileTombstones } = await import('../../server/dist/files/tombstones.js');
       await healthy(4);
@@ -283,7 +289,7 @@ describe('the absent-bytes sweep removes only real orphans (real MongoDB)', { sk
       await tombstones.insertOne(publishedAt('held.txt', 'relayed'));
       // The delete stopped between the bytes and the row, long before the first pass: its note as the act itself writes it.
       await writePendingFileTombstones(S, ['pending.txt']);
-      assert.equal((await tombstones.updateOne({ path: 'pending.txt', pending: true }, { $set: { settleAt: LONG_AGO } })).matchedCount, 1, 'fixture: the delete left no note');
+      await notedAt('pending.txt', LONG_AGO);
 
       await passesAt(...THE_TWO_PASSES);
 
@@ -291,14 +297,32 @@ describe('the absent-bytes sweep removes only real orphans (real MongoDB)', { sk
       assert.ok(!retired(await rowOf('held.txt')), 'a row with a published tombstone at its path was removed');
       assert.ok(!retired(await rowOf('pending.txt')), 'a row with a pending tombstone at its path was removed');
       const [ended, ...more] = await tombstones.find({ path: 'pending.txt' }).toArray();
-      assert.deepEqual([ended?.pending, ended?.origin, more.length], [undefined, 'own', 0], 'a delete made here that stopped after the bytes went was not recorded: no peer hears of it, and one brings the file back');
+      assert.deepEqual([ended?.pending, ended?.origin, more.length], [undefined, 'own', 0], 'a delete made here that stopped after the bytes went was not recorded');
+      assert.ok((await acts.published()).served.includes('pending.txt'), 'the recorded deletion is served to no peer, and one brings the file back');
+    });
+
+    // The pass above settled its note before the sweep looked. This one is too young for that, so only the sweep's own look at the tombstones holds the row.
+    it('a pending one of a delete that has just begun keeps the row too, and stays pending', async () => {
+      const { writePendingFileTombstones } = await import('../../server/dist/files/tombstones.js');
+      await healthy(4);
+      await lose('running.txt', 'free.txt');
+      await writePendingFileTombstones(S, ['running.txt']);
+      await notedAt('running.txt', THE_TWO_PASSES[1].toISOString());
+
+      await passesAt(...THE_TWO_PASSES);
+
+      assert.equal((await rowOf('free.txt'))?.feedMarker, true, 'fixture: the row with no tombstone was not removed');
+      assert.deepEqual((await acts.raw()).filter(t => t.path === 'running.txt').map(t => t.pending), [true], 'fixture: the note was settled, so it is not what kept the row');
+      assert.ok(!retired(await rowOf('running.txt')), 'the row of a file whose delete is under way was removed');
     });
 
     // A peer's page that stopped was never answered, so it comes again and records its deletion then: its note says nothing the row must wait for.
     it('the note of a peer\'s deletion whose page stopped before the row went is taken back, and the row goes as an orphan with no deletion recorded', async () => {
+      const { noteRelayedFileTombstones } = await import('../../server/dist/files/tombstones.js');
       await healthy(4);
       await lose('noted.txt');
-      await acts.door.coll(S, 'file_tombstones').insertOne({ _id: 'ts-noted', spaceId: S, path: 'noted.txt', deletedAt: LONG_AGO, origin: 'relayed', issuer: 'someone', pending: true, settleAt: LONG_AGO });
+      await noteRelayedFileTombstones(S, [{ _id: 'ts-noted', path: 'noted.txt', deletedAt: LONG_AGO, issuer: 'someone', contentHash: SHA_ORPHAN }]);
+      await notedAt('noted.txt', LONG_AGO);
 
       await passesAt(...THE_TWO_PASSES);
 
