@@ -79,7 +79,7 @@ joinRouter.post('/:id/join', globalRateLimit, requireAdmin, async (req, res) => 
 //   • Ejected member — source network is gone (deleted on ejection); caller must
 //     supply spaces explicitly in the request body
 //
-// The source network is never modified. ejectedFromNetworks is never cleared.
+// The source network is never modified, and its id stays in ejectedFromNetworks: only joining or creating it again takes it off.
 
 // The act is shared with MCP `network_fork` (F-36 slice 3).
 joinRouter.post('/:id/fork', globalRateLimit, requireAdmin, (req, res) => {
