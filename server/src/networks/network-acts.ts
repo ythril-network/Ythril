@@ -34,6 +34,7 @@ import { syncScheduleRefusal } from '../sync/schedule.js';
 import { scheduleSyncForNetwork } from '../sync/scheduler.js';
 import { MIN_PEER_VERSION, peerFloorRefusal } from '../sync/peer-floor.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
+import { addNetwork } from './add-network.js';
 import { networkRole } from './network-role.js';
 import { introductionView } from './member-introductions.js';
 import { addSpacesToNetwork } from './network-spaces.js';
@@ -224,7 +225,7 @@ export function createNetworkAct(caller: Caller, input: unknown): NetworkActResu
     // for a network this instance joined.
     ...(caller.id ? { joinedBy: caller.id } : {}),
   };
-  cfg.networks.push(network);
+  addNetwork(cfg, network);
   saveConfig(cfg);
   log.info(`Created network '${peerText(label)}' (${type}) id=${peerText(network.id)}`);
   return { status: 201, body: networkView(network) };
@@ -561,7 +562,7 @@ export function forkNetworkAct(sourceId: string, input: unknown): NetworkActResu
     createdAt: new Date().toISOString(),
     origin: 'created',  // a fork is a new network this instance founded
   };
-  cfg.networks.push(forkedNet);
+  addNetwork(cfg, forkedNet);
   saveConfig(cfg);
   log.info(`Forked network ${peerText(sourceId)} → new network ${peerText(forkedNet.id)} ('${peerText(forkedNet.label)}')`);
   return { status: 201, body: networkView(forkedNet) };

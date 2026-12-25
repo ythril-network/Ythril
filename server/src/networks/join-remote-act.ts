@@ -26,6 +26,7 @@ import { createSpace } from '../spaces/lifecycle.js';
 import { throwIfStoreSide } from '../brain/store-failure.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
 import type { NetworkConfig, NetworkMember } from '../config/types.js';
+import { addNetwork } from './add-network.js';
 import { mergePeerRoster } from './member-introductions.js';
 import { peerSafeFetch } from '../sync/peer-fetch.js';
 import { BCRYPT_ROUNDS, SSRF_SAFE_URL } from '../api/networks/_shared.js';
@@ -335,7 +336,7 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
       myParentInstanceId: applyData.networkType === 'braintree' ? applyData.instanceId : undefined,
       origin: 'joined',
     };
-    freshCfg.networks.push(net);
+    addNetwork(freshCfg, net);
   } else {
     // Q-133: a join into a network this instance already carries MERGES the spaces it resolved, through the one alias
     // writer, instead of leaving them created but outside the network. `entries` is empty for an older inviter.
