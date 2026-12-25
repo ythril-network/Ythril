@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.5.14] — 2026-12-25
+
+**A security patch for every instance that shares a network with others: a member's address changes only by its own word or an administrator's, and a vote round passes only with the votes it needs.**
+
+| Changes on upgrade | Action |
+|---|---|
+| An address that another member changed here before the upgrade stays as it is (since 0.1.0) | Compare the address of each member under Settings → Networks with the one that member uses. The log line `Gossip: updated member` names members whose entry changed, also by harmless changes |
+| Where an address was wrong, the tokens between the two instances may be known to somebody else | Remove that member from every network the two share, then let it join them again: the address is then right, and both tokens are new |
+| A member of two networks waits in the second while introduced there at an address not on record in the first | Ask it for its address. Wrong in the first: enter it as in the next row. Wrong in the second: once its members list the right one, leave it and join again (with a vote where it has one) |
+| A member that moved is no longer found through the other members | Set `INSTANCE_URL` on it, and it tells its new address itself. If it cannot reach you, enter the address with an instance-admin token: `POST /api/sync/networks/:networkId/members` with `instanceId`, `label` and `url` |
+| On a tree, an instance below a removed parent keeps that parent until its own operator acts | Leave the network there. To go on under another parent, join again after that |
+| An instance that was removed by a vote and joined again before the upgrade still refuses the members (`401 ejected`) | Leave the network on that instance, then join it again |
+| Each instance applies the rules below itself | Update every member |
+
+### Fixed
+
+- **Security:** the address and the name of a member change only when that member announces them, answers with them, or an administrator enters them. Another member's list no longer changes them. A different address in such a list is said once in the log.
+- **Security:** no token goes to an instance that is already a member here unless the address it is introduced at is on record for it. Until then the pairing waits, and Settings → Networks shows why.
+- **Security:** a pairing that ended before it was complete stores no member, and the token made for it is revoked.
+- **Security:** a join or a removal passes only with a vote. On a tree, the path to the root decides alone only where this instance opened the round or knows the whole path. Otherwise every member has to agree.
+- **Security:** a removal that another instance of a tree opened takes a member off your list only with your own yes.
+- **Security:** a passed join puts the new member on the list only on the instance that opened the vote. In a closed or democratic network the others pair with it as before.
+- **Networks:** the notice to a removed member goes to the address on record. An instance that has no record of the member sends none.
+- **Networks:** an instance that was removed by a vote and joins the network again syncs with it again. Until now its members got `401 ejected` from it. One that joined again before this update leaves the network and joins it again.
+
 ## [6.5.13] — 2026-12-25
 
 **A security patch for every instance: a request without a login can no longer stop a server that others can reach; update every instance, those the internet reaches first.**
