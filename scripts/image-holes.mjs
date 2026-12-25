@@ -19,7 +19,7 @@
  * - What is in the finished images beyond that is not read: the system packages our Dockerfiles install (ffmpeg in the app,
  *   LibreOffice), and Python packages that the named ones pull in.
  * - A hole somebody looked at and accepted stands in `scripts/image-holes.allow.json`, with its reason and a day to look again.
- *   After that day it is open again. It holds for the exact versions named: another version can use the package differently.
+ *   After that day it is open again. It holds for the one build its digest names: another build can use the package differently.
  *
  * ## The command line
  *
@@ -41,6 +41,8 @@ const LONGEST_ACCEPTANCE_DAYS = 60;
 /** The shortest reason that can say something: "known" and "not relevant" do not. */
 const SHORTEST_REASON = 25;
 const DAY_MS = 86_400_000;
+/** A target that is always the same content: an image with its digest, or a file of this repository. */
+const ONE_BUILD = /@sha256:[0-9a-f]{64}$|(^|\/)(requirements\.txt|package-lock\.json)$/;
 
 /** Whether `text` is a real calendar day, written `YYYY-MM-DD`. */
 function isDay(text) {
@@ -76,7 +78,7 @@ function holesOf(severity, report) {
  *   its acceptance, where one has ended; `unused`: acceptances of this target that match no hole any more
  */
 export function judge({ target, report, accepted, today }) {
-  const here = accepted.filter((a) => a.targets.includes(target));
+  const here = accepted.filter((a) => a.target === target);
   const used = new Set();
   const verdict = { open: [], accepted: [], unused: [], high: holesOf('HIGH', report) };
   for (const hole of holesOf('CRITICAL', report)) {
@@ -93,8 +95,8 @@ export function judge({ target, report, accepted, today }) {
 export function acceptanceFaults(list, today) {
   const latest = Date.parse(`${today}T00:00:00Z`) + LONGEST_ACCEPTANCE_DAYS * DAY_MS;
   return list.flatMap((entry, i) => {
-    const wrong = ['id', 'package'].filter((k) => !entry[k]).map((k) => `no ${k}`);
-    if (!Array.isArray(entry.targets) || !entry.targets.length || !entry.targets.every(Boolean)) wrong.push('no list of targets');
+    const wrong = ['target', 'id', 'package'].filter((k) => !entry[k]).map((k) => `no ${k}`);
+    if (entry.target && !ONE_BUILD.test(entry.target)) wrong.push('the image has no digest, so a build nobody looked at can come under its name');
     if ((entry.reason ?? '').trim().length < SHORTEST_REASON) wrong.push('no reason that says why the hole is accepted');
     if (!isDay(entry.reviewBy)) wrong.push('reviewBy is not a day (YYYY-MM-DD)');
     else if (Date.parse(`${entry.reviewBy}T00:00:00Z`) > latest) wrong.push(`reviewBy is more than ${LONGEST_ACCEPTANCE_DAYS} days ahead`);
@@ -131,7 +133,7 @@ export function verdictLines(target, verdict) {
     const names = [...new Set(verdict.high.map((h) => h.package))].sort();
     lines.push(`warning   ${verdict.high.length} hole(s) rated high with a fix, in ${names.length} package(s) of ${target}: ${names.join(', ')}`);
   }
-  for (const a of verdict.unused) lines.push(`no longer there: ${a.id} ${a.package}; take ${target} out of its entry in ${ACCEPTED_FILE}`);
+  for (const a of verdict.unused) lines.push(`no critical hole with a fix any more: ${a.id} ${a.package}; take its entry for this target out of ${ACCEPTED_FILE}`);
   if (verdict.open.length) lines.push(`Raise the package or the image, or say in ${ACCEPTED_FILE} why the hole is accepted and until when.`);
   return lines.map(plain);
 }
