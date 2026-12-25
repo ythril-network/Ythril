@@ -62,6 +62,7 @@ import {
 import { log, peerText } from '../../util/log.js';
 import { holdInBackground } from '../../util/background-work.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
+import { outsideTheWalk } from '../../util/one-clock-wait.js';
 import { RDF_READ_FIELDS, recordTriples, type RdfRecordKind } from '../record-triples.js';
 import { rdfEraReader, type RecordEra } from '../record-era.js';
 import { RDF_KIND_COLLECTIONS, rdfKindCollection } from '../rdf-members.js';
@@ -154,9 +155,12 @@ function goOnInBackground(spaceId: string, run: Promise<void>): void {
     () => log.warn(`Triple index of space '${peerText(spaceId)}': an update no write waited for failed; the next one runs it again: ${peerText(String(err))}`))));
 }
 
-/** Run `spaceId`'s follower after a journaled write, not awaited: the write has answered, and its rows keep the space outstanding meanwhile. */
+/**
+ * Run `spaceId`'s follower after a journaled write, not awaited: the write has answered, and its rows keep the space outstanding meanwhile. Also when the
+ * write was a housekeeping walk's, which would have the run refused at once while the space's position clock is late.
+ */
 function wakeFollower(spaceId: string): void {
-  goOnInBackground(spaceId, followTripleIndexNow(spaceId));
+  goOnInBackground(spaceId, outsideTheWalk(() => followTripleIndexNow(spaceId)));
 }
 
 /** Per space: how many records its next batch takes, kept from run to run (`batch-size.ts`). A space whose batches are full has no entry. */

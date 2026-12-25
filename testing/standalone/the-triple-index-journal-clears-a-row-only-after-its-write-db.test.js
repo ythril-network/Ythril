@@ -13,6 +13,8 @@
  *    older than the write bound.
  * 4. **R6: the retype's unstamp and a file's link removal name their records.** Their filters (`edgeEndsAt`, `{ fromKind, from: $in }`) are not
  *    ids; each reads its ids first, so the journal names each record and the index stays ready.
+ * 5. **A run that a write wakes waits for the space's position clock**, also when the write was a housekeeping walk's, which itself is refused at
+ *    once while that clock is late (`util/one-clock-wait.ts`).
  *
  * ## Seen red
  *
@@ -24,6 +26,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
+import { holdTheSeedRead } from './_b81c-seed-fault.mjs';
 import { openSparqlDoors, rdfMeta } from './_sparql-doors.mjs';
 import { buildIndexes } from './_triple-index-read.mjs';
 import { assertIndexedAsStored, indexedStatements, indexState } from './_triple-index.mjs';
@@ -32,6 +35,7 @@ const skip = await mongoSkipReason();
 const SUITE = 'b273-tix-journal';
 const J = 'tixj-rows';
 const R6 = 'tixj-ids';
+const W = 'tixj-woken';
 const STAMP = '2026-03-04T05:06:07.000Z';
 
 let d, stream, clock, follow, journal, raw;
@@ -51,7 +55,7 @@ const followed = (space) => follow.followTripleIndex(space, () => clock.settledP
 
 describe('the triple index journal clears a row only after its write', { skip }, () => {
   before(async () => {
-    d = await openSparqlDoors({ suite: SUITE, spaces: [{ id: J, meta: rdfMeta(J) }, { id: R6, meta: rdfMeta(R6) }] });
+    d = await openSparqlDoors({ suite: SUITE, spaces: [J, R6, W].map(id => ({ id, meta: rdfMeta(id) })) });
     stream = await import('../../server/dist/sync/record-position-stream.js');
     clock = await import('../../server/dist/util/position-clock.js');
     follow = await import('../../server/dist/rdf/triple-index/follow.js');
@@ -59,7 +63,7 @@ describe('the triple index journal clears a row only after its write', { skip },
     raw = mongo.getMongo().db(`ythril_harness_${SUITE}`);
     journal = await import('../../server/dist/rdf/triple-index/journal.js').catch(() => ({}));
     // The follower applies to an index a rebuild built (pre-ship finding P2): build each space's, as the upkeep does.
-    await buildIndexes([J, R6]);
+    await buildIndexes([J, R6, W]);
   });
   after(async () => { await d?.close(); });
 
@@ -118,6 +122,29 @@ describe('the triple index journal clears a row only after its write', { skip },
     await assertIndexedAsStored(assert, d, R6, 'edge', 'edges', 'rt-edge');
     assert.equal((await indexState(d, R6)).status, 'ready', 'the index stays ready');
     assert.equal(await dirty(R6).countDocuments({ key: '*' }), 0, 'no row asks for a rebuild');
+  });
+
+  it('the run that a housekeeping walk\'s write wakes waits for the position clock, which the walk itself no longer waits for', async () => {
+    const { eachSpace } = await import('../../server/dist/util/housekeeping-walk.js');
+    const { withinWriteBoundOf } = await import('../../server/dist/db/write-bound.js');
+    const { backgroundSettledWithin, untilBackgroundSettled } = await import('../../server/dist/util/background-work.js');
+    const ofW = { kind: 'triple-index-follow', key: W };
+    const ask = () => clock.readPositionClock(stream.recordPositions, W);
+    await landed(W, 'entities', { ...common(W, 'woken'), name: 'Before', type: 'thing' });
+    await untilBackgroundSettled(ofW, 30_000);
+    stream.recordPositions.clocks.delete(W); // as after a start of the server
+    const held = holdTheSeedRead(await import('../../server/dist/db/mongo.js'), W);
+    try {
+      await eachSpace('Test step', [W], () => withinWriteBoundOf(300, ask));
+      const walked = await eachSpace('Test step', [W], async () => {
+        await assert.rejects(ask(), err => err.cause?.waited === false, 'fixture: the walk itself was to be refused at once');
+        await col(W, 'entities').updateOne({ _id: 'woken' }, { $set: { name: 'After' } });
+        assert.equal((await backgroundSettledWithin(ofW, 1_000)).finished, false, 'the run ended although the clock was not read: it was refused as the walk is');
+      });
+      assert.equal(walked.outcomes[0].status, 'ok', JSON.stringify(walked.failed));
+    } finally { held.end(); }
+    await untilBackgroundSettled(ofW, 30_000);
+    assert.ok((await indexedStatements(d, W, 'entity', 'woken')).some(s => s.includes('After')), 'the write is not in the index');
   });
 
   it('R6: a file\'s link removal names each link, and the index stays ready', async () => {

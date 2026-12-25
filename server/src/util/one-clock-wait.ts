@@ -17,6 +17,14 @@
  *
  * Work that forgot to say so is the walk's only until the walk's own work on the space has ended.
  *
+ * A walk that nothing repeats before the next start is not under the rule at all: no later walk would find what was read, so it waits in full.
+ *
+ * ## The longest wait
+ *
+ * One wait is at most `YTHRIL_HOUSEKEEPING_OP_TIMEOUT_MS` for each operation of the read. The first clock that is late ends the space, and K such spaces in a
+ * row end the walk (`util/housekeeping-walk.ts`): K waits, not one for each clock of each space. A repeated walk pays them once until those clocks are read,
+ * a walk at the start each time it runs. The boot's link conversion is such a walk, and the server does not listen before it has ended.
+ *
  * A module of its own, with no import of ours: the clock's holds are watched by an interval job, which is a walk, so neither side can import the other.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -36,9 +44,6 @@ export const outsideTheWalk = <T>(fn: () => T): T => inAWalk.run(undefined, fn);
 /** Whether the caller runs under that rule. */
 export const waitsOnceForAClock = (): boolean => inAWalk.getStore()?.ended === false;
 
-/** How long a walk waits for a clock of a space while only ANOTHER clock of the space is known to be late. */
-const OTHER_CLOCK_WAIT_MS = 1_000;
-
 /** The limit that ended the read of a clock, or a walk's wait for it. */
 export interface ClockLimit { readonly ms: number; readonly env?: string }
 
@@ -46,8 +51,8 @@ export interface ClockLimit { readonly ms: number; readonly env?: string }
  * The clocks that were not read in time, per space and by the stream's name, until a read of the clock works.
  *
  * A space has more than one clock (its records', its file deletions'), and a walk that waited for each of them would be ended by the same three spaces once
- * for each. So streams that share one of these answer a walk by the SPACE: any clock of it that is late is the walk's one full wait. A late clock says
- * nothing of the others, though, which a healthy store reads in milliseconds: the walk gives another clock {@link OTHER_CLOCK_WAIT_MS}.
+ * for each. So streams that share one of these answer a walk by the SPACE: any clock of it that is late is the walk's one wait. A clock
+ * that can be read is refused with the late one for that walk; its read is begun, and the next walk finds the answer.
  */
 export class LateClocks {
   readonly #spaces = new Map<string, Map<string, ClockLimit>>();
@@ -64,13 +69,10 @@ export class LateClocks {
     if (late?.delete(stream) && late.size === 0) this.#spaces.delete(spaceId);
   }
 
-  /** The limit that ended a wait for a clock of the space, the asked stream's own where it is late, and what a walk may still wait for the asked one. */
-  of(spaceId: string, stream: string): { limit: ClockLimit; waitMs: number } | undefined {
+  /** The limit that ended a wait for a clock of the space: the asked stream's own where it is late, else another's. */
+  of(spaceId: string, stream: string): ClockLimit | undefined {
     const late = this.#spaces.get(spaceId);
-    const own = late?.get(stream);
-    if (own) return { limit: own, waitMs: 0 };
-    const other = late?.values().next().value;
-    return other && { limit: other, waitMs: OTHER_CLOCK_WAIT_MS };
+    return late?.get(stream) ?? late?.values().next().value;
   }
 }
 

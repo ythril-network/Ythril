@@ -398,6 +398,20 @@ describe('a space whose position clock was not read in time, while the store ans
     assert.deepEqual(await walked(), ['ok']);
   });
 
+  it('a walk that runs only at the start of the server waits for a late clock, because no later walk would find it read', async () => {
+    const { walk } = make({ storeUp: true });
+    let end;
+    const slow = createPositionStream({ name: 'record position', unit: 'microseconds', seed: () => new Promise(resolve => { end = () => resolve(0); }) });
+    const write = () => withPositionHeld(slow, 'a', async () => {}, 'test');
+    const status = async (options) => (await walk.eachSpace(STEP, ['a'], write, options)).outcomes[0].status;
+    await walk.eachSpace(STEP, ['a'], () => wb.withinWriteBoundOf(400, write));
+    assert.equal(await status(), 'skipped', 'fixture: a repeated walk was to be refused at once');
+    const once = status({ when: 'next boot' });
+    await elapse(50, 'absence window: the walk is not refused before the read has ended');
+    end();
+    assert.equal(await once, 'ok');
+  });
+
   it('work that a walk starts and leaves running waits for the clock as it would without the walk', async () => {
     const { walk } = make({ storeUp: true });
     let end;
