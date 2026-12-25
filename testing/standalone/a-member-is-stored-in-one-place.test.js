@@ -22,7 +22,7 @@ const DOORS = {
   'server/src/networks/member-introductions.ts': ['a vote admits', 'a pairing is confirmed'],
   'server/src/networks/topology-acts.ts': ['this instance takes a new parent'],
 };
-/** A member put on a network's list: pushed, spliced in, or the list replaced by one that has more. Networks are named `net` in this code base. */
+/** A member put on a network's list: pushed at either end, or the list replaced by one that has more. Networks are named `net` in this code base. */
 const STORES = /\bnet\w*!?\.members\s*(?:\.\s*(?:push|unshift)\s*\(|=\s*\[\s*\.\.\.)|\b\w*Net!?\.members\s*(?:\.\s*(?:push|unshift)\s*\(|=\s*\[\s*\.\.\.)/;
 
 const files = trackedSources('server/src', { untracked: true, floor: 100 }).filter(f => f.endsWith('.ts'));
