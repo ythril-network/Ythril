@@ -7,12 +7,12 @@
  * Governance runs first in every sync cycle and names the peer in nearly every line it writes: `Gossip self-push to
  * <label>`, `Gossip pull from <label>`, `Gossip: updated member <label>`, `Vote pull from <label>`, `Vote gossip:
  * adopted round <id>`, `rejecting cast for '<voter>'`. Every one of those values is chosen by a peer — a member's
- * label is whatever its own instance announced, and gossip copies it into this instance's config. Interpolated raw, a
+ * label is whatever its own instance announced, and that announcement is stored in this instance's config. Interpolated raw, a
  * label of `peer\r\nFORGED [ERROR] …` ends the line and prints a second one that reads exactly like this server's
  * own, on every cycle, for as long as the label is stored.
  *
  * Asserted over the lines the server actually emitted (the ring, `_log-lines.mjs`), split the way a log reader splits
- * them, for the three ways such a value reaches a line: a label already stored, a label arriving by member gossip,
+ * them, for the three ways such a value reaches a line: a label already stored, an address in a member list,
  * and a round and a cast arriving by vote gossip. Each case also checks that the value DID reach the log — a case in
  * which nothing was logged would pass by saying nothing.
  *
@@ -78,6 +78,7 @@ describe('a peer label cannot forge a governance log line', { skip }, () => {
   beforeEach(async () => {
     await door.reset();
     door.member().label = PEER_LABEL;
+    network().members = [door.member()];
     network().pendingRounds = [];
   });
 
@@ -88,18 +89,21 @@ describe('a peer label cannot forge a governance log line', { skip }, () => {
     assertLinesNamed(lines, MARK, ['Gossip self-push to', 'Gossip pull from', 'Vote pull from']);
   });
 
-  it('a label arriving by member gossip: the line that records the update', async () => {
-    const MARK = 'FORGED-MEMBER';
+  it('a member list: the lines that record an update and name another address, and no label in it is stored', async () => {
+    const [MARK, OTHER, URL] = ['FORGED-MEMBER', 'FORGED-OTHER', 'FORGED-URL'];
+    door.member().label = forged(MARK);
+    network().members.push({ ...door.member(), instanceId: 'other-1', label: forged(OTHER) });
     door.state.network = (req, res, next) => {
       if (req.method === 'GET' && req.path.endsWith('/members')) {
-        res.json({ members: [{ instanceId: PEER, label: forged(MARK), url: door.url }] });
+        res.json({ members: [{ instanceId: PEER, label: 'listed', children: ['child-1'] }, { instanceId: 'other-1', label: 'listed', url: forged(URL) }] });
         return;
       }
       next();
     };
-    const lines = await cycleNaming(MARK);
-    assertLinesNamed(lines, MARK, ['Gossip: updated member']);
-    assert.equal(door.member().label, forged(MARK), 'fixture check: gossip did not store the label it was sent');
+    const lines = await cycleNaming(MARK, OTHER, URL);
+    assertLinesNamed(lines, MARK, ['Gossip: updated member', 'The address on record here stays']);
+    for (const marker of [OTHER, URL]) assertLinesNamed(lines, marker, ['The address on record here stays']);
+    assert.deepEqual(network().members.map(m => m.label), [forged(MARK), forged(OTHER)], 'a label in a member list was stored');
   });
 
   it('a round and a relayed cast arriving by vote gossip: the adopt and reject lines', async () => {
