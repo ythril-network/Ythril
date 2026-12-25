@@ -68,8 +68,8 @@
  * ## Positions, and what an arrival is compared with (bundle-51)
  *
  * A tombstone has no seq, so paging, acknowledgement and pruning key on a LOCAL position, `positionAt`: the publish time of
- * an own tombstone, the RECEIVE time of a relayed one ({@link fileTombstonePosition} is the one reading of it, falling back to
- * `deletedAt` for a row stored before positions existed). A relayed tombstone keyed by its sender's `deletedAt` was pruned
+ * an own tombstone, the RECEIVE time of a relayed one ({@link fileTombstonePosition} is the one reading of it). A row stored
+ * before positions existed gets one first ({@link positionLegacyFileTombstones}), and is neither sent nor pruned until then. A relayed tombstone keyed by its sender's `deletedAt` was pruned
  * before it was ever served when that was old, and a far-future one sat above every acknowledgement for ever.
  *
  * **A position is never handed out while an earlier one is uncommitted** (Q-346): a stamp is taken from this instance's
@@ -197,14 +197,20 @@ export const FILE_TOMBSTONE_INDEXES = [
   { keys: { positionAt: 1, _id: 1 }, options: { partialFilterExpression: { positionAt: { $exists: true } } } },
 ] as const;
 
+/** The most old deletions that get one position together: far below what one exchange sends (`MAX_TRANSFER_PAGES` pages of {@link FILE_TOMBSTONE_PAGE}). */
+const PLACED_AT_ONE_POSITION = 10_000;
+
 /**
  * Give every published tombstone stored before positions existed one (migration of LOCAL state: a file tombstone is never
  * hashed and its position is this instance's own). The position is NOW and not the row's `deletedAt`: an own tombstone's
  * `deletedAt` was its position, but a relayed one carried the SENDER's clock, which is exactly what a local position must
  * never hold — and now sorts above every acknowledgement recorded so far, so the one thing it can cost is that a row is kept
- * until its next acknowledgement, never pruned unsent. Idempotent and cheap when there is nothing to do, so the start
+ * until its next acknowledgement, never pruned unsent. Idempotent, and one read of the collection when there is nothing to do, so the start
  * runs it for every space, and so does every prune: the start passes a space over when this clock is not read in time, and a restore can bring
  * such rows back. A row with no `deletedAt` to carry is left alone.
+ *
+ * In slices ({@link PLACED_AT_ONE_POSITION}), each at a position of its own. An acknowledgement goes past a position only once every row at it was sent, so
+ * more rows at one position than an exchange sends could never be acknowledged, and nothing after them either.
  *
  * Until it has run, a page read does not see such a row (it reads `positionAt`); the push then sends fewer and
  * acknowledges only what it sent. No prune removes a row without a place, so the gap is a delay and never a loss.
@@ -213,14 +219,22 @@ export async function positionLegacyFileTombstones(spaceId: string): Promise<num
   // Housekeeping: a space an act owns is passed over (the act clears its tombstones or the space), never a failure.
   try { assertSpaceTakesWrites(spaceId, 'files'); } catch (err) { if (isActRefusal(err)) return 0; throw err; }
   const unplaced = asFilter<StoredFileTombstone>({ ...PUBLISHED, positionAt: { $exists: false }, deletedAt: { $type: 'string' } });
-  // Looked for first, so a space without such a row does not wait for the clock. One that cannot be read is the walk's to judge.
-  if (await tombstonesOf(spaceId).findOne(unplaced, { projection: { _id: 1 } }) === null) return 0;
-  // Its stamp is a position like any other, so it is held like any other: a page read between the stamp and the write's
-  // commit would hand a peer a position above a row that has not landed.
-  return withPositionHeld(spaceId, async (stamp) => {
-    const res = await tombstonesOf(spaceId).updateMany(unplaced, asUpdate<StoredFileTombstone>({ $set: { positionAt: stamp } }));
-    return res.modifiedCount;
-  }, 'file.tombstone.legacy');
+  let placed = 0;
+  for (;;) {
+    // Looked for first, so a space without such a row does not wait for the clock. One that cannot be read is the walk's to judge.
+    const ids = (await tombstonesOf(spaceId).find(unplaced, { projection: { _id: 1 } }).limit(PLACED_AT_ONE_POSITION).toArray()).map(t => t._id);
+    if (ids.length === 0) return placed;
+    // Its stamp is a position like any other, so it is held like any other: a page read between the stamp and the write's
+    // commit would hand a peer a position above a row that has not landed.
+    const moved = await withPositionHeld(spaceId, async (stamp) => {
+      const res = await tombstonesOf(spaceId).updateMany(asFilter<StoredFileTombstone>({ $and: [unplaced, { _id: { $in: ids } }] }),
+        asUpdate<StoredFileTombstone>({ $set: { positionAt: stamp } }));
+      return res.modifiedCount;
+    }, 'file.tombstone.legacy');
+    placed += moved;
+    // A short slice was the last one. One of which nothing was placed went to another pass meanwhile, which goes on with the rest.
+    if (moved === 0 || ids.length < PLACED_AT_ONE_POSITION) return placed;
+  }
 }
 
 // ── A position is never handed out while an earlier one is uncommitted (Q-346) ─────────────────────────────────────
