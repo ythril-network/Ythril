@@ -62,7 +62,7 @@ function storeDecline({ reason, sinceMs = Date.now() }) {
 
 describe('a stored not-carried decline keeps its reason, is asked again daily, and lifts with its marks', { skip }, () => {
   before(async () => {
-    rig = await openMemberLackingASpace('q1123stored');
+    rig = await openMemberLackingASpace('q1123stored', { files: true });
     door = rig.door;
     loader = rig.loader;
     members = (await import('../../server/dist/api/sync/members.js')).syncMembersRouter;
@@ -221,8 +221,10 @@ describe('a stored not-carried decline keeps its reason, is asked again daily, a
       await door.coll(CREW, 'tombstones').deleteMany({});   // the space holds nothing to send, so no push asks the member's door
       storeDecline({ reason: 'not-carried', sinceMs: Date.now() - 25 * HOUR });
       door.state.membersAnswer = { spaces: [FREE] };
+      door.state.manifest = (req) => { req.socket.destroy(); };   // the one door left to ask, and the connection breaks: no answer, and no refusal either
       const { row } = await door.cycle();
       assert.ok(door.state.memberPosts.length > 0, 'control: the member never answered its gossip');
+      assert.ok(door.state.manifestRequests.some(q => q.spaceId === CREW), 'control: the space was not asked for');
       assert.deepEqual(door.member().declinedSpaces, [CREW], 'a file route that answered nothing was read as "it carries the space now"');
       assert.equal(door.member().declineReasons?.[CREW]?.reason, 'not-carried');
       assert.deepEqual([row.status, declinedRow(row, CREW)?.reasons], ['partial', { [PEER]: 'not-carried' }], `the history row hides the space: ${JSON.stringify(row)}`);

@@ -104,7 +104,8 @@ const SERVING_TOKEN = Object.freeze({
  *   member is `LATERAL`: a space reached by a non-directional network as well. Toggled later by `configure`
  * @param {boolean} [o.files]  serve the file routes on the fake peer too — the REAL `GET`/`POST /api/sync/file-tombstones`
  *   and `GET /api/sync/manifest` handlers over the peer's own storage and disk, and the plain file routes
- *   (`GET`/`POST /api/files/:space`) as canned answers. Off by default: the existing callers never meet them
+ *   (`GET`/`POST /api/files/:space`) as canned answers. Off by default: the fake peer then holds no files and says so
+ *   (an empty manifest, no file deletions, a pushed deletion accepted), and nothing of it is recorded in `state`
  *
  * ONE DOOR PER PROCESS (the config, the Mongo layer and the engine are module singletons). A case that needs another
  * TOPOLOGY does not open another door: `configure` rewrites the live network config, and `reset` puts it back.
@@ -357,6 +358,14 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
       state.fileUploads.push(info);
       if (state.fileUpload?.(info, res)) return;
       res.json({ status: 'ok' });
+    });
+  } else {
+    // A member that holds no files answers its file routes (`api/sync/manifest.ts`, `api/sync/tombstones.ts`) with an empty list and no deletions. A 404
+    // here would be a REFUSAL, which no real member without files gives. A case with files of its own on disk asks for `files: true`: the sender offers them.
+    app.get('/api/sync/file-tombstones', (_req, res) => { res.json({ tombstones: [], nextCursor: null }); });
+    app.post('/api/sync/file-tombstones', express.json({ limit: '100mb' }), (_req, res) => { res.json({ refused: 0, declined: 0 }); });
+    app.get('/api/sync/manifest', (req, res) => {
+      res.json({ manifest: [], unreadable: [], unreadableTruncated: false, spaceId: String(req.query.spaceId ?? '') });
     });
   }
   // `meta` is no record family either: before the family route, which would 404 it, and counted whether or not a case scripts it.
