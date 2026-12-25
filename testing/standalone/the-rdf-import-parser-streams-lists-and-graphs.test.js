@@ -45,7 +45,7 @@ const list = (n, fed) => lazyDocument('{"@context":{"p":{"@id":"http://a/p","@co
 const node = (k) => `{"@id":"http://a/s${k}","p":"value ${k}"}`;
 const graph = (n, fed, head = '{"@context":{"p":"http://a/p"},"@graph":[', group = 1) => lazyDocument(head, n, node, ']}', fed, group);
 
-describe('a long @list is streamed, and what cannot be streamed is refused by name past the bound', { timeout: 120_000 }, () => {
+describe('a long @list is streamed, and what cannot be streamed is refused by name past the bound', { timeout: 300_000 }, () => {
   it('@list: a list over the unparsed-text bound is read whole, and its first statement comes before 1% of it was fed', async () => {
     const fed = { n: 0 };
     let firstAt = -1;

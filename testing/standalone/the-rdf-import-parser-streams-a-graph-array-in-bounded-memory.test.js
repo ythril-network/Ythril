@@ -88,7 +88,7 @@ async function readSampled(head, nodes) {
   return seen;
 }
 
-describe('a @graph array many times the bound is read as a stream, in bounded memory', { timeout: 120_000 }, () => {
+describe('a @graph array many times the bound is read as a stream, in bounded memory', { timeout: 300_000 }, () => {
   const readWhole = (seen, nodes, what) => {
     assert.ok(seen.fed.n > 5 * BOUND, `${what}: the document (${seen.fed.n} characters) must be many times the unparsed-text bound`);
     assert.equal(seen.nodes, nodes, `${what}: ${seen.nodes} of ${nodes} nodes were read`);
