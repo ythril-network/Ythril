@@ -57,6 +57,9 @@ spec:
               value: /tmp/huggingface
             - name: XDG_CACHE_HOME
               value: /tmp/.cache
+            # Ythril calls only the transcription API; docker-compose.yml turns the demo page off too.
+            - name: ENABLE_UI
+              value: "false"
           volumeMounts:
             - name: cache
               mountPath: /tmp
