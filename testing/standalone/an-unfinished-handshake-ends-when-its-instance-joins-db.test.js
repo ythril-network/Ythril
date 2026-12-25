@@ -279,6 +279,15 @@ describe('a start with a config that made an instance a member', { skip }, () =>
     assert.deepEqual(JSON.parse(readFileSync(`${dir}/config.json`, 'utf8')).tokens.filter(t => t.peerInstanceId === JOINER), [], 'the file still holds the token');
   });
 
+  it('ends its join that waits for a vote, and the vote then stores nobody', async () => {
+    const held = await joined(VOTED, 'ythril_of-somebody', { url: ELSEWHERE });
+    change(() => networkOf(OTHER).members.push(member(JOINER, { url: HOME })));
+    await starts();
+    assert.equal(await isValid(held.token), false);
+    await voteYes(VOTED, held.answer.roundId);
+    assert.equal(memberOf(VOTED), undefined);
+  });
+
   for (const [name, sentTo, stays] of [['stays when it went to the address on record', HOME, true], ['ends when it went to another address', ELSEWHERE, false]]) {
     it(`and the token that this instance sent out ${name}`, async () => {
       const { plaintext } = await tokens.createToken({ name: 'peer:Joiner (club pairing)', peerInstanceId: JOINER, spaces: ['general'], unfinished: { sentTo }, expiresAt: soon() });
@@ -469,6 +478,17 @@ describe('a step back to a version before this rule, and the update again', { sk
       await assertGoesOn(held.token);
     });
   }
+
+  it('an instance that was admitted meanwhile goes on with its token while another join of it still waits, and that join too', async () => {
+    const first = await joined(VOTED, 'ythril_first');
+    const held = await joined(THIRD, 'ythril_second', { proof: first.token });
+    await starts();
+    admittedByAnOlderVersion(VOTED, first.answer.roundId);
+    await assertGoesOn(held.token);
+    await voteYes(THIRD, held.answer.roundId);
+    assert.equal(memberOf(THIRD)?.url, HOME);
+    assert.ok(await isValid(held.token));
+  });
 
   it('an instance whose invite was finished meanwhile goes on with its token', async () => {
     const { token } = await applied(CLUB);
