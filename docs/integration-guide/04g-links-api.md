@@ -104,14 +104,12 @@ of it.
 
 A start renames `<space>_memories`, the name from before 5.0, to `<space>_facts`. When both exist and the old one holds facts, it leaves
 both as they are and says so in a `WARN` line. The instance serves `<space>_facts` and does not see the other. To bring the facts over
-**with their links**, do this for each such space, while no restore or import of it stands:
+**with their links**, do this for each such space, while no restore or import stands on the instance:
 
 1. Stop the server and leave the database running. Make a copy of the database (`mongodump`).
-2. Open `config.json`, find the space in `spaces` and remove its entry `"completeLinkage": true`, if it has one. This is the step that keeps
-   the links: a start clears the 4.x lists of a space that has the mark, and converts them first in a space that does not. **A `config.json`
-   that is encrypted** ([a master secret is set](02a-encryption-at-rest.md)) cannot be edited: leave it, and do step 4.
-3. Copy the facts, in `mongosh` on Ythril's database. A fact that is in both collections stays as it is in `<space>_facts` and takes over
-   the links of the older copy. The second command makes the next start give the copied facts their place in the sync with other instances:
+2. Copy the facts, in `mongosh` on Ythril's database. A fact that is in both collections stays as it is in `<space>_facts` and takes over
+   the links of the older copy. With the second command, the server gives the copied facts their place in the sync with other instances,
+   within a few minutes after its next start:
 
    ```js
    db.getCollection("<space>_memories").aggregate([
@@ -119,20 +117,27 @@ both as they are and says so in a `WARN` line. The instance serves `<space>_fact
        { $set: { entityIds: { $setUnion: [{ $ifNull: ["$entityIds", []] }, { $ifNull: ["$$new.entityIds", []] }] } } }
      ] } }
    ])
-   db.getCollection("ythril_counters").updateOne({ _id: "<space>" },
-     { $set: { positionsOwed: "repair" }, $unset: { positionsReadyAt: "" } })
+   db.getCollection("ythril_counters").updateOne({ _id: "<space>" }, [
+     { $set: { positionsOwed: { $cond: [{ $eq: ["$positionsOwed", "carry"] }, "carry", "repair"] } } },
+     { $unset: "positionsReadyAt" }
+   ], { upsert: true })
    ```
 
-4. *Only for an encrypted `config.json`:* run `npm run links:convert` from a source checkout of this version, with the server's environment.
-   It converts every space, also one that has the mark. Go on only when it ended without a failed space.
-5. Drop the old collection: `db.getCollection("<space>_memories").drop()`.
-6. Start the server. Without step 4, the log says `Link conversion: <space> converted` with the number of links it created, and the
+3. Open `config.json`, find the space in `spaces` and remove its entry `"completeLinkage": true`, if it has one. This is the step that keeps
+   the links: a start clears the 4.x lists of a space that has the mark, and converts them first in a space that does not. **A `config.json`
+   that is encrypted** ([a master secret is set](02a-encryption-at-rest.md)) cannot be edited. Instead, run `npm run links:convert` from a
+   source checkout of this version that is installed and built (`npm ci`, `npm run build:server`), with the server's environment. It converts
+   every space, also one that has the mark. Go on only when it ended without a failed space.
+4. Drop the old collection: `db.getCollection("<space>_memories").drop()`.
+5. Start the server. After an edit in step 3, the log says `Link conversion: <space> converted` with the number of links it created, and the
    space has the mark again. When the log says that the conversion of the space failed or was left out, its lists are not cleared.
+
+**When the server ran before step 4 was done, begin again at step 1.** Until then the old collection still holds every fact and its links.
 
 A fact or a link that was deleted from `<space>_facts` and is still in the older collection comes back.
 
-**A list that a start has cleared** comes back only from the older collection, while that exists, or from a copy of the database made before
-that start.
+**A list on a fact that a start has cleared** comes back only from the older collection, while that exists, or from a copy of the database
+made before that start.
 
 ---
 

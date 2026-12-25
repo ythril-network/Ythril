@@ -102,10 +102,10 @@ describe('a conflict is refused, never merged', { skip }, () => {
     assert.ok(page, `the line names no page of the guide: ${said[0]}`);
     const section = readFileSync(new URL(`../../${page}`, import.meta.url), 'utf8').split(/^### /m).find(s => s.startsWith(heading));
     assert.ok(section, `${page} has no section "${heading}"`);
-    // Each number is a place in the steps: whoever stops after any of them has lost nothing.
-    const order = [/^1\. Stop the server/m, /remove its entry `"completeLinkage": true`/, /\$merge/, /run `npm run links:convert`/, /\.drop\(\)/, /^6\. Start the server/m].map(step => section.search(step));
+    // Each number is a place in the steps. The old collection goes last, so whoever stops before that can begin again.
+    const order = [/^1\. Stop the server/m, /\$merge/, /positionsOwed/, /remove its entry `"completeLinkage": true`/, /run `npm run links:convert`/, /\.drop\(\)/, /^5\. Start the server/m].map(step => section.search(step));
     assert.ok(order.every((at, i) => at > (i === 0 ? -1 : order[i - 1])),
-      `a step is missing or out of order (stop, take the mark off, copy, convert, drop, start): ${order.join(', ')}`);
+      `a step is missing or out of order (stop, copy, owe the positions, take the mark off or convert, drop, start): ${order.join(', ')}`);
     assert.match(section, /whenMatched: \[[^\]]*\$setUnion/, 'a fact that is in both collections does not take over the links of the older copy');
   });
 
