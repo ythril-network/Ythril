@@ -2,8 +2,8 @@
 # Tiny, single-purpose, and hardened: it parses untrusted documents, so it runs non-root on an
 # internal-only network (no DB, no egress — enforced by compose/NetworkPolicy). pypdfium2 + Pillow ship
 # manylinux wheels, so no compiler/toolchain is needed in the image. All deps are permissively licensed
-# (Apache-2.0 / BSD / HPND / MIT) — see LICENSES.md. Base image digest-pinned for reproducibility.
-FROM python:3.13-slim@sha256:6771159cd4fa5d9bba1258caf0b82e6b73458c694d178ad97c5e925c2d0e1a91
+# (Apache-2.0 / BSD / MIT-CMU / MIT) — see LICENSES.md. Base image digest-pinned for reproducibility.
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 
 # Create an unprivileged user to run the service.
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin render

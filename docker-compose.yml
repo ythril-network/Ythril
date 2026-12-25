@@ -607,7 +607,8 @@
   # doc-render hardening: non-root, read-only rootfs (a tmpfs for the model cache), internal network, no egress.
   doc-nlp:
     build: ./sidecars/doc-nlp
-    image: ythril-doc-nlp:0.1.0
+    # Moves with the sidecar's source, as doc-render's does (0.1.1: the base image without its critical holes).
+    image: ythril-doc-nlp:0.1.1
     container_name: ythril-doc-nlp
     restart: unless-stopped
     deploy:

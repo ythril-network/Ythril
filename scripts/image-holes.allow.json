@@ -1,1 +1,86 @@
-[]
+[
+  {
+    "target": "node",
+    "id": "CVE-2026-137199",
+    "package": "cross-spawn",
+    "reason": "It is in npm, which our running image never starts, and the hole is in starting programs on Windows; the image is Linux. The newest node:22-slim still has it.",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "mongodb/mongodb-atlas-local",
+    "id": "CVE-2026-114406",
+    "package": "ca-certificates",
+    "reason": "It needs an outgoing TLS connection that somebody intercepts. The database is given no address to call and uses no TLS here. Closed by the step to version line 9.0 (Q-1236).",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "mongodb/mongodb-atlas-local",
+    "id": "CVE-2026-75595",
+    "package": "io.netty:netty-handler",
+    "reason": "It needs a TLS server that picks its rules by host name. The search process inside the image answers only the database beside it and uses no TLS. Closed by the step to version line 9.0 (Q-1236), not in 8.3.",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "mongodb/mongodb-atlas-local",
+    "id": "CVE-2026-8763",
+    "package": "org.bouncycastle:bc-fips",
+    "reason": "It needs a certificate that the search process checks. That process makes and takes no TLS connection here. Closed by the step to version line 9.0 (Q-1236), not in 8.3.",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "fedirz/faster-whisper-server",
+    "id": "CVE-2026-63374",
+    "package": "anyio",
+    "reason": "It needs a connection to a host name with non-ASCII letters. The only host the server connects to is huggingface.co, to fetch a model.",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "fedirz/faster-whisper-server",
+    "id": "CVE-2026-144304",
+    "package": "certifi",
+    "reason": "It needs somebody who intercepts the one download of a model from huggingface.co and holds a stolen certificate authority key. In Compose the running server has no internet; only the pull job does.",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "fedirz/faster-whisper-server",
+    "id": "CVE-2025-23042",
+    "package": "gradio",
+    "reason": "It needs a file system that ignores upper and lower case, as on Windows and macOS. The container runs on a Linux file system, and Compose switches the demo page off.",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "fedirz/faster-whisper-server",
+    "id": "CVE-2025-43859",
+    "package": "h11",
+    "reason": "It needs a faulty proxy in front of the server. Ythril calls the server directly, without a proxy between them.",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "fedirz/faster-whisper-server",
+    "id": "CVE-2026-112393",
+    "package": "pillow",
+    "reason": "It is in the picture library. The server gets sound from Ythril and opens or writes no picture.",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "fedirz/faster-whisper-server",
+    "id": "CVE-2026-112398",
+    "package": "pillow",
+    "reason": "It is in the picture library. The server gets sound from Ythril and opens or writes no picture.",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "fedirz/faster-whisper-server",
+    "id": "CVE-2026-112403",
+    "package": "pillow",
+    "reason": "It is in the picture library. The server gets sound from Ythril and opens or writes no picture.",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "fedirz/faster-whisper-server",
+    "id": "CVE-2026-112900",
+    "package": "pillow",
+    "reason": "It is in the picture library. The server gets sound from Ythril and opens or writes no picture.",
+    "reviewBy": "2027-02-19"
+  }
+]
