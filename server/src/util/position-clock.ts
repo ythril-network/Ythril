@@ -211,6 +211,13 @@ export function setPositionClockSourceForTest(stream: PositionStream, fn: (() =>
   stream.now = fn ?? Date.now;
 }
 
+/** How long the first read of a clock goes on before it is said: a healthy store answers in milliseconds, so a usual start says nothing. */
+const SLOW_READ_MS = 5_000;
+const slowReads = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
+/** Said while the read still runs, because its end can be minutes away and the server does not listen while the start waits for it. */
+const sayClockIsSlow = (stream: string, spaceId: string): void => void slowReads(`${stream}\0${spaceId}`, () => log.warn(
+  `The position clock of space '${peerText(spaceId)}' (${peerText(stream)}) is still being read from the database after ${SLOW_READ_MS / 1000} s; what needs it waits or is refused until then`));
+
 /**
  * The space's clock, seeded ONCE from `stream.seed` — so a restart with the wall clock behind what an earlier run handed out cannot
  * stamp below a position a peer holds a mark for. A seed that fails is not remembered: the next caller reads again.
@@ -237,7 +244,12 @@ async function clockOf(stream: PositionStream, spaceId: string): Promise<Clock> 
         throw new PositionClockTimeout(stream.name, spaceId, limit, { cause: err });
       });
     stream.clocks.set(spaceId, clock);
-    clock.catch(() => { if (stream.clocks.get(spaceId) === clock) stream.clocks.delete(spaceId); });
+    const slow = setTimeout(() => sayClockIsSlow(stream.name, spaceId), SLOW_READ_MS);
+    slow.unref();
+    clock.then(() => clearTimeout(slow), () => {
+      clearTimeout(slow);
+      if (stream.clocks.get(spaceId) === clock) stream.clocks.delete(spaceId);
+    });
   }
   const walking = waitsOnceForAClock();
   if (walking && late !== undefined && !(await answeredAlready(clock))) throw new PositionClockTimeout(stream.name, spaceId, late, { waited: false });

@@ -329,7 +329,7 @@ export async function convertAndMarkSpaces(spaces: readonly { id: string }[]): P
   const reached = new Set(walk.outcomes.filter(o => o.status !== 'skipped').map(o => o.spaceId));
   const notReached = walk.storeDown ? 'not reached: the store stopped answering before this space'
     : walk.stalled ? 'not reached: several spaces in a row ran past their time bound, so the walk stopped'
-      : 'skipped: a rename of it is not over, or it ran past its time bound recently and is waiting out its quarantine';
+      : 'skipped: its position clock was not read in time, a rename of it is not over, or it ran past its time bound recently and is waiting out its quarantine';
   const failedSpaces: FailedLinkConversion[] = [];
   for (const { id } of spaces) {
     const reason = threw.get(id) ?? unreconciled.get(id) ?? (reached.has(id) ? undefined : notReached);

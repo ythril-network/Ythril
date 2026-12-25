@@ -61,10 +61,11 @@ export async function ensureQueryIndexes(): Promise<number> {
       onBuilt: (_ix, k) => { issued++; if (k) keyset.push(k); },
     });
     const others: Array<{ name: string; run: () => Promise<unknown> }> = [
+      // The live file rows with no position (bytes that arrived before Q-725, pre-4.0 rows): the change feed's cursor-less listing reads by position (bundle-255).
+      // Before the tombstones: a clock that is not read in time ends the space, and few spaces have a tombstone that needs the other one.
+      { name: 'file row positions', run: () => positionUnpositionedFileRows(space.id) },
       // The local position a tombstone stored before positions existed lacks (bundle-51): the paged read and the push read it.
       { name: 'file tombstone positions', run: () => positionLegacyFileTombstones(space.id) },
-      // The live file rows with no position (bytes that arrived before Q-725, pre-4.0 rows): the change feed's cursor-less listing reads by position (bundle-255).
-      { name: 'file row positions', run: () => positionUnpositionedFileRows(space.id) },
     ];
     await eachUnit(others, async (unit) => {
       await unit.run();
