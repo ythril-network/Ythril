@@ -7,7 +7,9 @@
  *  - A join held for a vote is unfinished until the vote admits the instance. The same holds for it, and an instance that proves itself with the token
  *    of that join goes on with both. A join the administrator opened belongs to no handshake, so none can end it.
  *  - One handshake is answered once and finished once, also when two requests arrive at the same time.
- *  - The first start with this rule finds the joins that are held already, and they follow it from there on.
+ *  - An instance that left its last network here while a join of it waits starts again: until a network admits it, none of its handshakes is finished.
+ *  - The first start with this rule finds the joins that are held already, and they follow it from there on. A step back to an older version and the
+ *    update after it end no token of a member.
  *  - A pairing asks for the address on record again right before it calls, and one that ends without a member leaves no token.
  *
  * The invites, the votes and the members go through the mounted application; the pairings and this instance's own joins meet a real HTTP peer.
@@ -158,6 +160,25 @@ const memberOf = (id) => networkOf(id).members.find(m => m.instanceId === JOINER
 const outbound = () => loader.getSecrets().peerTokens[JOINER];
 const tokensOfJoiner = () => loader.getConfig().tokens.filter(t => t.peerInstanceId === JOINER);
 const isValid = async (token) => (await tokens.findMatchingToken(token)) !== null;
+/** When the token of a handshake in flight runs out. */
+const soon = () => new Date(Date.now() + 600_000).toISOString();
+/** The warnings that name this token while `step` runs. */
+async function warningsAbout(id, step) {
+  const { lines } = await logLinesDuring(step);
+  return lines.filter(l => l.includes('WARN') && l.includes(id));
+}
+/** As a version before this rule left the config: no token says that its handshake is unfinished, and no round names its token. */
+const beforeTheRule = () => change(cfg => {
+  for (const t of cfg.tokens) delete t.unfinished;
+  for (const r of cfg.networks.flatMap(n => n.pendingRounds)) delete r.joinerTokenId;
+});
+/** What a version before this rule does when the vote passes: it stores the member, and knows no mark and no note. */
+const admittedByAnOlderVersion = (networkId, roundId) => change(() => {
+  const net = networkOf(networkId);
+  const round = net.pendingRounds.find(r => r.roundId === roundId);
+  Object.assign(round, { concluded: true, passed: true, outcome: 'passed', concludedAt: new Date().toISOString() });
+  net.members.push(round.pendingMember);
+});
 /** What a refused step must leave as it was: the members, the token we call with, and every token of the id. As the file holds them: a reload can come any time. */
 const standing = () => JSON.parse(JSON.stringify({
   members: loader.getConfig().networks.map(n => n.members), outbound: outbound(),
@@ -260,7 +281,16 @@ describe('a start with a config that made an instance a member', { skip }, () =>
 
   for (const [name, sentTo, stays] of [['stays when it went to the address on record', HOME, true], ['ends when it went to another address', ELSEWHERE, false]]) {
     it(`and the token that this instance sent out ${name}`, async () => {
-      const { plaintext } = await tokens.createToken({ name: 'peer:Joiner (club pairing)', peerInstanceId: JOINER, spaces: ['general'], unfinished: { sentTo } });
+      const { plaintext } = await tokens.createToken({ name: 'peer:Joiner (club pairing)', peerInstanceId: JOINER, spaces: ['general'], unfinished: { sentTo }, expiresAt: soon() });
+      change(() => networkOf(OTHER).members.push(member(JOINER, { url: HOME })));
+      await starts();
+      assert.equal(await isValid(plaintext), stays);
+    });
+  }
+
+  for (const [name, stays] of [['peer:Joiner (handshake)', false], ['peer:Joiner (club pairing)', false], ['made by hand', true], ['peer:Joiner, made by hand', true]]) {
+    it(`and a token '${name}' that still expires ${stays ? 'stays' : 'ends'}, where a version before this rule left it`, async () => {
+      const { plaintext } = await tokens.createToken({ name, peerInstanceId: JOINER, spaces: ['general'], expiresAt: soon() });
       change(() => networkOf(OTHER).members.push(member(JOINER, { url: HOME })));
       await starts();
       assert.equal(await isValid(plaintext), stays);
@@ -315,6 +345,21 @@ describe('finishing an invite', { skip }, () => {
     assert.ok(await isValid(two.token));
   });
 
+  it('is refused when the token it was proven with is revoked by then, and the join that names that token is over', async () => {
+    const { token } = await joined(CLUB, 'ythril_first');
+    const [one, two] = [await applied(VOTED, { proof: token }), await applied(OTHER, { proof: token })];
+    const held = await finalize(one, 'ythril_one');
+    const proof = tokensOfJoiner().find(t => t.expiresAt === null);
+    assert.equal((await asAdmin('DELETE', `/api/tokens/${proof.id}`)).status, 204);
+    const was = standing();
+    const r = await finalize(two, 'ythril_two');
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.match(r.body.error, /revoked.*new invite/);
+    assert.deepEqual(standing(), { ...was, tokens: [] }, 'more than the token of the refused handshake changed');
+    await voteYes(VOTED, held.body.roundId);
+    assert.equal(memberOf(VOTED), undefined);
+  });
+
   it('happens once: of two requests at the same time one is refused', async (t) => {
     const handshake = await applied(VOTED);
     let first;
@@ -352,6 +397,98 @@ describe('answering an invite', { skip }, () => {
       assert.equal((await finalize(invite, 'ythril_again')).status, 401);
     });
   }
+});
+
+describe('an instance that left its last network here while a join of it waits', { skip }, () => {
+  /** A member by an invite, with a join held for a vote under the same token, and then no member any more. */
+  async function left() {
+    const { token } = await joined(CLUB, 'ythril_first');
+    const held = await joined(VOTED, 'ythril_second', { proof: token });
+    await removed(CLUB);
+    assert.ok(await isValid(held.token), 'its token is gone already, so this case asks nothing');
+    return held;
+  }
+
+  it('goes on with its token when the vote admits it', async () => {
+    const held = await left();
+    await voteYes(VOTED, held.answer.roundId);
+    assert.equal(memberOf(VOTED)?.url, HOME);
+    assert.ok(await isValid(held.token));
+    await starts();
+    assert.ok(await isValid(held.token));
+  });
+
+  for (const [name, joinsFirst] of [
+    ['another handshake under its id', () => joined(OTHER, 'ythril_of-somebody', { url: ELSEWHERE })],
+    ['the administrator', () => added(OTHER, ELSEWHERE)],
+  ]) {
+    it(`loses its token and that join when ${name} makes it a member first`, async () => {
+      const held = await left();
+      await joinsFirst();
+      assert.ok(memberOf(OTHER), 'nobody joined, so this case asks nothing');
+      assert.equal(await isValid(held.token), false);
+      await voteYes(VOTED, held.answer.roundId);
+      assert.equal(memberOf(VOTED), undefined);
+    });
+  }
+
+  for (const [name, handOver] of [['', async () => {}], [', also when an older version left it', async () => { beforeTheRule(); await starts(); }]]) {
+    it(`loses the token of its invite when a join that the administrator opened admits it, and none that was made by hand${name}`, async () => {
+      const opened = await added(VOTED, HOME);
+      const { token } = await joined(CLUB, 'ythril_of-somebody', { url: ELSEWHERE });
+      const made = [];
+      for (const byHand of ['made by hand', 'peer:Joiner, made by hand']) made.push(await tokens.createToken({ name: byHand, peerInstanceId: JOINER, spaces: ['general'] }));
+      await removed(CLUB);
+      await handOver();
+      assert.ok(await isValid(token), 'its token is gone already, so this case asks nothing');
+      await voteYes(VOTED, opened.body.roundId);
+      assert.equal(memberOf(VOTED)?.url, HOME);
+      assert.deepEqual([await isValid(token), await isValid(made[0].plaintext), await isValid(made[1].plaintext)], [false, true, true]);
+    });
+  }
+});
+
+describe('a step back to a version before this rule, and the update again', { skip }, () => {
+  /** The token stays and belongs to a finished handshake; the first start says so once. */
+  async function assertGoesOn(token) {
+    const [{ id }] = tokensOfJoiner();
+    const [line, ...more] = await warningsAbout(id, starts);
+    assert.deepEqual(more, []);
+    assert.match(line, /older version.*delete it under Settings, Tokens/);
+    assert.deepEqual(await warningsAbout(id, starts), [], 'a later start says it again');
+    assert.ok(await isValid(token), 'the only token of a member has ended');
+    assert.equal(tokensOfJoiner()[0].unfinished, undefined);
+  }
+
+  for (const [name, kept] of [['', true], [', also when its round is gone by then', false]]) {
+    it(`an instance that was admitted meanwhile goes on with its token${name}`, async () => {
+      const held = await joined(VOTED, 'ythril_first');
+      await starts();
+      admittedByAnOlderVersion(VOTED, held.answer.roundId);
+      if (!kept) change(() => { networkOf(VOTED).pendingRounds = []; });
+      await assertGoesOn(held.token);
+    });
+  }
+
+  it('an instance whose invite was finished meanwhile goes on with its token', async () => {
+    const { token } = await applied(CLUB);
+    change(() => { tokensOfJoiner()[0].expiresAt = null; networkOf(CLUB).members.push(member(JOINER, { url: HOME })); });
+    await assertGoesOn(token);
+  });
+
+  it('changes nothing for members that did nothing meanwhile, at none of the three starts', async () => {
+    for (const [id, name] of [[JOINER, 'peer:Joiner (handshake)'], [STRANGER, 'peer:Stranger (club pairing)'], [P1, 'peer:P1'], [PARENT, 'made by hand']]) {
+      await tokens.createToken({ name, peerInstanceId: id, spaces: ['general'] });
+      if (id !== PARENT) change(() => networkOf(CLUB).members.push(member(id, { url: HOME })));
+    }
+    const all = () => JSON.stringify([loader.getConfig().tokens, loader.getConfig().networks]);
+    const was = all();
+    for (const version of ['the update', 'the step back', 'the update again']) {
+      const { lines } = await logLinesDuring(starts);
+      assert.deepEqual(lines.filter(l => l.includes('WARN')), [], `${version} names a token`);
+      assert.equal(all(), was, `${version} changed something`);
+    }
+  });
 });
 
 describe('a join held for a vote', { skip }, () => {
@@ -404,12 +541,6 @@ describe('a join held for a vote', { skip }, () => {
     assert.ok(await isValid(held.token));
     const next = await joined(OTHER, 'ythril_second', { proof: held.token });
     assert.ok(await isValid(next.token));
-  });
-
-  /** As a version before this rule left the config: no token says that its handshake is unfinished, and no round names its token. */
-  const beforeTheRule = () => change(cfg => {
-    for (const t of cfg.tokens) delete t.unfinished;
-    for (const r of cfg.networks.flatMap(n => n.pendingRounds)) delete r.joinerTokenId;
   });
 
   for (const [name, recorded, stored] of [['another address', ELSEWHERE, false], ['the same address', HOME, true]]) {
@@ -548,11 +679,7 @@ describe('a join held for a vote', { skip }, () => {
     }
 
     describe('names the token of an invite that only the administrator can judge', () => {
-      const named = async (step = started) => {
-        const [{ id }] = tokensOfJoiner().filter(t => t.name.endsWith('(handshake)'));
-        const { lines } = await logLinesDuring(step);
-        return lines.filter(l => l.includes('WARN') && l.includes(id));
-      };
+      const named = (step = started) => warningsAbout(tokensOfJoiner().find(t => t.name.endsWith('(handshake)')).id, step);
 
       it('where its join still waits and its instance is a member by then', async () => {
         const held = await joined(VOTED, 'ythril_first', { url: ELSEWHERE });
@@ -574,8 +701,25 @@ describe('a join held for a vote', { skip }, () => {
         }
       });
 
+      it('where its instance is on record at two addresses', async () => {
+        const { token } = await joined(CLUB, 'ythril_first', { url: ELSEWHERE });
+        change(() => networkOf(OTHER).members.push(member(JOINER, { url: HOME })));
+        const [line, ...more] = await named();
+        assert.deepEqual(more, []);
+        assert.match(line, /two addresses/);
+        assert.ok(await isValid(token), 'the start ended a token that its instance may use');
+      });
+
       it('and no other', async () => {
         await joined(CLUB, 'ythril_first');
+        change(() => networkOf(OTHER).members.push(member(JOINER, { url: `${HOME}/` })));
+        assert.deepEqual(await named(), []);
+      });
+
+      it('and none whose join was voted in before the update', async () => {
+        const held = await joined(VOTED, 'ythril_first');
+        beforeTheRule();
+        admittedByAnOlderVersion(VOTED, held.answer.roundId);
         assert.deepEqual(await named(), []);
       });
     });
@@ -588,6 +732,14 @@ describe('a join held for a vote', { skip }, () => {
     const was = standing();
     await starts();
     assert.deepEqual(standing(), was);
+    await voteYes(VOTED, held.answer.roundId);
+    assert.equal(memberOf(VOTED)?.url, HOME);
+    assert.ok(await isValid(held.token), 'the token that its instance syncs with has ended');
+  });
+
+  it('goes on beside the network that its member joins next, whoever adds it there', async () => {
+    const { token } = await joined(CLUB, 'ythril_first');
+    const held = await joined(VOTED, 'ythril_second', { proof: token });
     assert.equal((await added(OTHER, ELSEWHERE)).status, 201);
     assert.ok(await isValid(held.token), 'the token that its instance syncs with has ended');
     await voteYes(VOTED, held.answer.roundId);
