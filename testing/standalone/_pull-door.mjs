@@ -219,7 +219,7 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
     fileDownloads: [],
     /**
      * Every `POST /api/files/:space?path=` the receiver sent (the byte push): `{ space, path, sha256, size }`. Answered
-     * `{ status: 'ok' }` unless `fileUpload` — `(info, res) => boolean` — answers it and returns true.
+     * `201 { path, sha256 }` as the real door does, unless `fileUpload` — `(info, res) => boolean` — answers it and returns true.
      */
     fileUploads: [],
     fileUpload: null,
@@ -321,7 +321,7 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
         sha256: createHash('sha256').update(bytes).digest('hex') };
       state.fileUploads.push(info);
       if (state.fileUpload?.(info, res)) return;
-      res.json({ status: 'ok' });
+      res.status(201).json({ path: info.path, sha256: info.sha256 });
     });
   }
   // `meta` is no record family either: before the family route, which would 404 it, and counted whether or not a case scripts it.

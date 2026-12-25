@@ -118,9 +118,18 @@ const errorOf = (answer: UploadAnswer): string | undefined => typeof answer.json
 /** Whether a status says the BYTES are what was refused, so asking again with the same bytes asks for the same refusal. */
 const aboutTheBytes = (status: number): boolean => status === 400 || status === 422;
 
+/**
+ * Does the answer itself say that the peer dealt with the file? Every release names the stored file's hash, and one that derives the file itself says that
+ * it ignored it. Only that is a delivery and sets the agreed hash; a success status alone is none.
+ */
+const saysTaken = (answer: UploadAnswer): boolean => typeof answer.json['sha256'] === 'string' || answer.json['ignored'] !== undefined;
+
 /** The outcome of an answer to the request that completed an upload (or the only request of one). */
 function settled(answer: UploadAnswer): PushOutcome {
-  if (answer.status >= 200 && answer.status < 300) return answer.json['tombstoned'] === true ? { kind: 'tombstoned' } : { kind: 'delivered' };
+  if (answer.status >= 200 && answer.status < 300) {
+    if (answer.json['tombstoned'] === true) return { kind: 'tombstoned' };
+    return saysTaken(answer) ? { kind: 'delivered' } : { kind: 'failed', status: answer.status, error: 'the answer does not say that the file was stored' };
+  }
   return aboutTheBytes(answer.status)
     ? { kind: 'refused', status: answer.status, error: errorOf(answer) }
     : { kind: 'failed', status: answer.status, error: errorOf(answer) };
@@ -186,12 +195,8 @@ async function sendRanges(peerId: string, abs: string, size: number, sha256: str
       first = false;
       if (answer.status < 200 || answer.status >= 300 || answer.json['tombstoned'] === true) return settled(answer);
       start += bytes.length;
-      if (start >= size) {
-        // The completing request answers with the stored file's hash; a bare `received` after the last range is a peer that did not complete it.
-        return typeof answer.json['sha256'] === 'string' || answer.json['received'] === undefined
-          ? settled(answer)
-          : { kind: 'failed', status: answer.status, error: 'the peer did not complete the upload after the last range' };
-      }
+      // The completing request answers with the stored file's hash; a bare `received` after the last range is a peer that did not complete it.
+      if (start >= size) return settled(answer);
       const announced = answer.json['maxBodyBytes'];
       window = isLimit(announced) ? Math.min(announced, MAX_RANGE_BYTES) : Math.min(window === PROBE_BYTES ? UNANNOUNCED_RANGE_BYTES : window, MAX_RANGE_BYTES);
       if (isLimit(announced)) peerBodyLimits.set(peerId, announced);
