@@ -1,7 +1,7 @@
 # Pinned for reproducible, auditable builds. All permissive licenses — NO copyleft (see LICENSES.md).
 # Bump deliberately (check changelogs / CVEs / license).
 pypdfium2==4.30.0        # Apache-2.0 / BSD-3-Clause (wraps PDFium, BSD-3-Clause)
-Pillow==11.0.0           # HPND (permissive)
+Pillow==13.0.0           # MIT-CMU (permissive; named HPND before)
 fastapi==0.115.6         # MIT
 uvicorn==0.34.0          # BSD-3-Clause
-python-multipart==0.0.20 # Apache-2.0
+python-multipart==0.0.37 # Apache-2.0

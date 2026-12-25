@@ -91,13 +91,13 @@ const SIDECAR_READS = `
         with:
           context: sidecars/doc-render
           load: true
-          tags: ythril-doc-render:0.2.0
+          tags: ythril-doc-render:0.2.1
           cache-from: type=gha,scope=ythril-doc-render
       - uses: docker/build-push-action@v6
         with:
           context: sidecars/doc-office
           load: true
-          tags: ythril-doc-office:0.2.0
+          tags: ythril-doc-office:0.2.1
           cache-from: type=gha,scope=ythril-doc-office`;
 
 /** The one condition of a job that stands down on a reused run, as the YAML text of its `if:`. */

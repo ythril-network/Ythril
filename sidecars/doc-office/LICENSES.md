@@ -10,12 +10,12 @@ so it does not impose copyleft on Ythril or its distribution. Enumerated for the
 | LibreOffice | (Debian `libreoffice-*`) | MPL-2.0 / LGPL-3.0 | Office → PDF conversion. Separate process, not linked. |
 | PDFium | (via pypdfium2) | BSD-3-Clause | Google's PDF renderer (used in Chromium). |
 | pypdfium2 | 4.30.0 | Apache-2.0 / BSD-3-Clause | Python bindings to PDFium. |
-| Pillow | 11.0.0 | HPND (MIT/BSD-style) | PNG encoding. |
+| Pillow | 13.0.0 | MIT-CMU (named HPND before) | PNG encoding. |
 | FastAPI | 0.115.6 | MIT | HTTP layer. |
 | Starlette | (via FastAPI) | BSD-3-Clause | ASGI framework. |
 | Pydantic | (via FastAPI) | MIT | |
 | Uvicorn | 0.34.0 | BSD-3-Clause | ASGI server. |
-| python-multipart | 0.0.20 | Apache-2.0 | multipart/form-data parsing. |
+| python-multipart | 0.0.37 | Apache-2.0 | multipart/form-data parsing. |
 | fonts-liberation | (Debian) | OFL-1.1 | Metric-compatible fonts for layout fidelity. |
 | Python (base image) | 3.13-slim | PSF License (+ Debian components) | Digest-pinned in the Dockerfile. |
 
