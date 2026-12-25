@@ -583,7 +583,9 @@ failure anywhere in the act answers `503` (retryable) on REST, and an error resu
 in MCP — it used to answer `204` or `200` when it came after the bytes, with the metadata left behind.
 
 - **Before the bytes.** The tombstone is written BEFORE the bytes are removed or moved, so a failure there
-  leaves the file exactly where it was, and the retry repeats the whole act. **A peer is never told to delete
+  leaves the file exactly where it was, and the retry repeats the whole act. The first delete or move of a space
+  after a start also asks the database where the space's deletions stand; until it can tell, the answer is `503`
+  and nothing has changed. **A peer is never told to delete
   a file that is still here**, because the tombstone is written *pending* and published — served on
   `GET /api/sync/file-tombstones` and pushed by a sync cycle — only once ITS path's bytes are gone or moved.
   That is per path, not per act: a move's or a directory delete's conversion sidecars (`_converted/…`,

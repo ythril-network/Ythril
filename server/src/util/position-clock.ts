@@ -12,15 +12,12 @@
  *
  * ## What a stream is
  *
- * A {@link PositionStream} is a clock, a registry of open holds and a policy, built by {@link createPositionStream} and declared
+ * A {@link PositionStream} is a clock and a registry of open holds, built by {@link createPositionStream} and declared
  * by the module that owns what its positions mean: `sync/record-position-stream.ts` (every record family and the brain
  * tombstones, microseconds, a number) and `files/tombstones.ts` (file tombstones, milliseconds, an ISO instant). The clock imports
  * nothing from `config/` or `sync/`; a stream brings its own seed. The differences are parameters of the stream, never of a call:
  *
  *  - **the unit and so the encoding**: microseconds are a safe integer, milliseconds an ISO instant of fixed width;
- *  - **what a failed seed does**: the records stream REFUSES the write (`positions_seed_unavailable`), because the stored maximum
- *    can be above the wall clock after a restore and a stamp below a position already handed out is the one thing the clock
- *    promises never to do; the file stream stamps from the wall clock alone and says so (its own docblock gives its reason);
  *  - **how many positions a stamp takes**: a block of `count` consecutive microseconds for the records (`withPositionHeld`'s
  *    `count`), one shared instant for a file slice.
  *
@@ -29,6 +26,9 @@
  *  - **A stamp and its hold are taken in one tick**, so no reader can be handed a position above the stamp between the two.
  *  - **The release is in a `finally`, inside the write bound** (`heldWhile`, `util/horizon-holds.ts`, the one primitive): a write
  *    that throws or never settles still ends the hold.
+ *  - **A write whose seed could not be read is refused** (`positions_seed_unavailable`), in every stream: the stored maximum can be above
+ *    the wall clock after a restore, and a stamp below a position already handed out is the one thing the clock promises never to do. So
+ *    an act with a step that cannot be undone asks for the clock before it ({@link readPositionClock}).
  *  - **A seed that fails is not remembered**: the next caller reads it again.
  *  - **A concurrent allocation never moves the bound back**: `last` only grows.
  *  - **Every reader is capped by {@link settledPositionCap}**, which is computed and never stored (a read must not move the clock).
@@ -50,18 +50,13 @@ import { HorizonHolds, heldWhile, type Hold, type HoldWording } from './horizon-
 import { log, peerText } from './log.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from './warn-once.js';
 import { MAX_SYNC_SEQ } from './seq.js';
-import { PositionClockUnusable, PositionsSeedUnavailable } from './errors.js';
+import { PositionClockTimeout, PositionClockUnusable, PositionsSeedUnavailable } from './errors.js';
 import { timePhase } from '../http/phase-timer.js';
-import { outsideWriteBound, waitForShared, withinHousekeepingBound } from '../db/write-bound.js';
-import { StoreTimeout } from '../db/write-timeout.js';
+import { housekeepingLimit, outsideWriteBound, waitForShared, withinHousekeepingBound } from '../db/write-bound.js';
+import { isWriteTimeout } from '../db/write-timeout.js';
 
 /** The unit a stream counts in: microseconds are a number (the records), milliseconds an ISO instant (the file tombstones). */
 export type PositionUnit = 'microseconds' | 'milliseconds';
-
-/** What a stream does with a seed it could not read: refuse the write, or stamp from the wall clock alone after saying so. */
-export type SeedFailurePolicy =
-  | { readonly policy: 'refuse' }
-  | { readonly policy: 'wall-clock'; readonly report: (err: unknown, spaceId: string) => void };
 
 export interface PositionStreamConfig<U extends PositionUnit> {
   /** Names the stream in its errors (`record position`, `file tombstone position`). */
@@ -76,8 +71,6 @@ export interface PositionStreamConfig<U extends PositionUnit> {
   readonly now?: () => number;
   /** How the hold's release lines and watchdog say it; defaults to words built from `name`. */
   readonly wording?: HoldWording;
-  /** Defaults to refusing. */
-  readonly onSeedFailure?: SeedFailurePolicy;
 }
 
 /**
@@ -126,7 +119,6 @@ export class PositionStream<P extends number | string = number | string> {
     readonly seed: (spaceId: string) => Promise<number>,
     now: () => number,
     holds: HorizonHolds<P>,
-    readonly onSeedFailure: SeedFailurePolicy,
   ) {
     this.holds = holds;
     this.now = now;
@@ -161,7 +153,7 @@ export function createPositionStream(cfg: PositionStreamConfig<PositionUnit>): P
   // The one construction of a hold registry in the server: every instance of the hold is built here
   // (`a-horizon-hold-has-one-primitive-and-every-instance-calls-it`).
   const holds: HorizonHolds<number | string> = new HorizonHolds<number | string>(cfg.wording ?? defaultWording(cfg.name));
-  return new PositionStream(cfg.name, cfg.unit, cfg.seed, cfg.now ?? Date.now, holds, cfg.onSeedFailure ?? { policy: 'refuse' });
+  return new PositionStream(cfg.name, cfg.unit, cfg.seed, cfg.now ?? Date.now, holds);
 }
 
 /**
@@ -218,43 +210,45 @@ export function setPositionClockSourceForTest(stream: PositionStream, fn: (() =>
  * The space's clock, seeded ONCE from `stream.seed` — so a restart with the wall clock behind what an earlier run handed out cannot
  * stamp below a position a peer holds a mark for. A seed that fails is not remembered: the next caller reads again.
  *
- * Every caller that comes meanwhile waits for the one read. In a stream that refuses without it, the read and the wait are bounded apart
- * (Q-1192). The read leaves the scope of whoever came first, which would cut it off for the others, and each of its operations ends at the
- * housekeeping figure: a space whose position indexes are still being built scans, and a shorter figure would end that scan at every try. A
- * caller waits for it only as long as its own scope allows (`waitForShared`); the read goes on, and the next caller finds what it read.
- *
- * A stream that stamps without its seed reads in the scope of whoever began the read, or in none; a caller that joins it waits as long as it
- * takes. Its fallback needs the read to have FAILED: a caller that only stopped waiting could stamp below a position the read is about to
- * find, or would have to refuse a deletion whose file is already gone.
+ * Every caller that comes meanwhile waits for the one read, and the read and the wait are bounded apart (Q-1192). The read leaves the scope
+ * of whoever came first, which would cut it off for the others, and each of its operations ends at the housekeeping figure: a space whose
+ * position indexes are still being built scans, and a shorter figure would end that scan at every try. A caller waits for it only as long as
+ * its own scope allows (`waitForShared`); the read goes on, and the next caller finds what it read. Either limit is said by one class, with
+ * the limit it was ({@link PositionClockTimeout}).
  */
 async function clockOf(stream: PositionStream, spaceId: string): Promise<Clock> {
-  const shared = stream.onSeedFailure.policy === 'refuse';
   let clock = stream.clocks.get(spaceId);
   if (!clock) {
-    const read = () => stream.seed(spaceId);
-    clock = (shared ? outsideWriteBound(() => withinHousekeepingBound(read)) : read()).then((top) => ({ last: Math.max(0, top) }));
+    clock = outsideWriteBound(() => withinHousekeepingBound(() => stream.seed(spaceId))).then(
+      (top) => ({ last: Math.max(0, top) }),
+      (err: unknown) => { throw isWriteTimeout(err) ? new PositionClockTimeout(stream.name, spaceId, housekeepingLimit(), { cause: err }) : err; });
     stream.clocks.set(spaceId, clock);
     clock.catch(() => { if (stream.clocks.get(spaceId) === clock) stream.clocks.delete(spaceId); });
   }
-  if (!shared) return clock;
+  const began = performance.now();
   const waited = await waitForShared(`${stream.name} of ${spaceId}`, clock);
-  if (!waited.finished) throw new StoreTimeout(`the first read of the ${stream.name}s of space '${peerText(spaceId)}'`);
+  if (!waited.finished) throw new PositionClockTimeout(stream.name, spaceId, { ms: Math.round(performance.now() - began) });
   return waited.value;
 }
 
 /**
- * The clock for a WRITE, by the stream's policy on a seed it could not read. The records stream refuses the write
- * (`positions_seed_unavailable`, whose cause the doors classify: a store that is down is the store's 503); a stream that stamps
- * from the wall clock says so through its own reporter and starts from nothing, and does not remember the seed.
+ * The clock for a WRITE: one that could not be read refuses it (`positions_seed_unavailable`), and the cause is what the doors classify, so a
+ * store that is down is the store's 503.
  */
 async function clockForWrite(stream: PositionStream, spaceId: string): Promise<Clock> {
   try {
     return await clockOf(stream, spaceId);
   } catch (err) {
-    if (stream.onSeedFailure.policy === 'refuse') throw new PositionsSeedUnavailable(stream.name, spaceId, err);
-    stream.onSeedFailure.report(err, spaceId);
-    return { last: 0 };
+    throw new PositionsSeedUnavailable(stream.name, spaceId, err);
   }
+}
+
+/**
+ * Have the space's clock read, and take nothing from it: for an act that will need a position AFTER a step that cannot be undone. Once this has
+ * returned, no stamp of the space is refused for want of the first read in this process.
+ */
+export async function readPositionClock(stream: PositionStream, spaceId: string): Promise<void> {
+  await clockForWrite(stream, spaceId);
 }
 
 /**

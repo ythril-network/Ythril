@@ -32,6 +32,7 @@ import { onHousekeepingSignal } from '../../server/dist/util/housekeeping-signal
 import * as wb from '../../server/dist/db/write-bound.js';
 import { StoreTimeout } from '../../server/dist/db/write-timeout.js';
 import { PositionsBuilding } from '../../server/dist/util/errors.js';
+import { createPositionStream, settledPositionCap, withPositionHeld } from '../../server/dist/util/position-clock.js';
 import { elapse } from '../_shared/sleep.mjs';
 
 const STEP = 'Test step';
@@ -309,6 +310,68 @@ describe('the store only LOOKS up: K spaces time out in a row, per tick', () => 
     await walk.eachSpace('Step one', ['a', 'b'], script({ a: timeout, b: timeout }).fn, { budget });
     const out = await walk.eachSpace('Step two', ['c'], script({ c: timeout }).fn, { budget });
     assert.equal(out.stalled, true);
+  });
+});
+
+/**
+ * A walk's callback that needs the clock of a space, and the clock's first read ends at its time limit: a write that takes a position, and a
+ * reader that asks how far it may read. The product's own clock, so a case holds whatever class of error the clock throws.
+ */
+const unreadClock = () => createPositionStream({ name: 'record position', unit: 'microseconds', seed: async () => { throw timeout(); } });
+const writes = (space) => withPositionHeld(unreadClock(), space, async () => {}, 'test');
+const reads = (space) => settledPositionCap(unreadClock(), space);
+
+describe('a space whose position clock was not read in time, while the store answers (Q-1227)', () => {
+  for (const [who, needsTheClock] of [['a write', writes], ['a reader', reads]]) {
+    it(`${who}: the space is passed over and not put aside, and the line names the clock and the limit of its read`, async () => {
+      const { walk, lines } = make({ storeUp: true });
+      const out = await walk.eachSpace(STEP, ['a', 'b'], async (space) => { if (space === 'a') await needsTheClock(space); });
+      assert.deepEqual(out.outcomes.map(o => [o.spaceId, o.status]), [['a', 'skipped'], ['b', 'ok']]);
+      assert.deepEqual(walk.quarantinedSpaces(), []);
+      assert.deepEqual(lines, [`${STEP} skipped space 'a': its position clock was not read within ${wb.housekeepingOpMs()} ms (YTHRIL_HOUSEKEEPING_OP_TIMEOUT_MS) — retried next cycle`]);
+    });
+  }
+
+  it('a caller that stopped waiting before the read ended: the line names how long it waited, and no setting', async () => {
+    const { walk, lines } = make({ storeUp: true });
+    const OWN_MS = 400;
+    let end;
+    const slow = createPositionStream({ name: 'record position', unit: 'microseconds', seed: () => new Promise(resolve => { end = () => resolve(0); }) });
+    await walk.eachSpace(STEP, ['a'], () => wb.withinWriteBoundOf(OWN_MS, () => withPositionHeld(slow, 'a', async () => {}, 'test')));
+    end();
+    assert.equal(lines.length, 1);
+    const ms = Number(/^Test step skipped space 'a': its position clock was not read within (\d+) ms — retried next cycle$/.exec(lines[0])?.[1]);
+    assert.ok(ms > 0 && ms < OWN_MS, `not a part of the ${OWN_MS} ms the caller had: ${lines[0]}`);
+  });
+
+  it('counts for the stalled store as a timeout does: the third such space ends the walk, said once, and the next tick asks them again', async () => {
+    const { walk, lines } = make({ storeUp: true });
+    const ran = [];
+    const tick = () => withWalkBudget(async () => {
+      const first = await walk.eachSpace(STEP, ['a', 'b', 'c', 'd'], async (space) => { ran.push(space); await writes(space); });
+      const second = await walk.eachSpace('Second step', ['a', 'd'], async (space) => { ran.push(space); });
+      return [first.stalled, second.stalled];
+    });
+    const stops = () => lines.filter(l => l.startsWith(`${STEP} stopped: 3 spaces timed out in a row`)).length;
+    assert.deepEqual(await tick(), [true, true]);
+    assert.deepEqual(ran, ['a', 'b', 'c'], 'every space paid a wait of its own');
+    assert.equal(stops(), 1);
+    ran.length = 0;
+    await tick();
+    assert.deepEqual(ran, ['a', 'b', 'c'], 'the next tick left a space out');
+    assert.equal(stops(), 1, 'the stop is said again in the same window');
+  });
+
+  it('a store that does not answer its ping is down', async () => {
+    const { walk } = make({ storeUp: false });
+    assert.equal((await walk.eachSpace(STEP, ['a', 'b'], writes)).storeDown, true);
+  });
+
+  it('a space that owes its positions counts for nothing: more of them than the budget allows end no walk', async () => {
+    const { walk, lines } = make({ storeUp: true });
+    const out = await walk.eachSpace(STEP, ['a', 'b', 'c', 'd'], async (space) => { throw new PositionsBuilding(space); });
+    assert.equal(out.stalled, undefined);
+    assert.equal(lines.filter(l => l.includes('positions building')).length, 4);
   });
 });
 

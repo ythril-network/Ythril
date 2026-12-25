@@ -15,6 +15,7 @@
  * | a CLASS or a server CODE of the store's condition (network, selection, pool, 11600, ...) | `store-down`, at once, no ping |
  * | only a LABEL says "the driver would try again" | `store-down` when the store does not answer a ping, else the space's own |
  * | a bound of ours ended it (`StoreTimeout`, `MongoOperationTimeoutError`, code 50) | `store-down` when the store does not answer a ping, else `space-timeout` |
+ * | the same, and what it ended is the first read of the space's position clock (`PositionClockTimeout`) | `store-down` when the store does not answer a ping, else `clock-timeout` |
  * | code 112 with `TransientTransactionError`: a hot document | `space-failure` while the store answers (one record, not the space) |
  * | anything else | `space-failure` |
  *
@@ -27,6 +28,7 @@ import {
 } from 'mongodb';
 import { walkVerdict } from '../../server/dist/util/space-failure.js';
 import { StoreTimeout } from '../../server/dist/db/write-timeout.js';
+import { PositionClockTimeout, PositionsSeedUnavailable } from '../../server/dist/util/errors.js';
 
 /** A `storeAnswers` that says what it is told and counts how often it was asked. */
 function store(answer) {
@@ -80,6 +82,21 @@ describe('walkVerdict: what the store itself says decides first', () => {
     assert.equal(await walkVerdict(err(), { storeAnswers: store(true).answers }), 'space-failure',
       'not a timeout, though the write-timeout classifier reads the last attempt of a bounded transaction that way');
     assert.equal(await walkVerdict(err(), { storeAnswers: store(false).answers }), 'store-down', 'and the store, when it does not answer');
+  });
+});
+
+describe('walkVerdict: a position clock that was not read in time', () => {
+  const unread = (cause) => new PositionClockTimeout('record position', 'a', { ms: 1 }, cause ? { cause } : undefined);
+
+  it('is clock-timeout for a reader and for a refused write, and never the timeout that puts a space aside', async () => {
+    for (const err of [unread(), new PositionsSeedUnavailable('record position', 'a', unread(new StoreTimeout()))]) {
+      assert.equal(await walkVerdict(err, { storeAnswers: store(true).answers }), 'clock-timeout', err.name);
+    }
+  });
+
+  it('is store-down when the store does not answer, or when its own condition is what ended the read', async () => {
+    assert.equal(await walkVerdict(unread(), { storeAnswers: store(false).answers }), 'store-down');
+    assert.equal(await walkVerdict(unread(new MongoNetworkError('x')), { storeAnswers: store(true).answers }), 'store-down');
   });
 });
 

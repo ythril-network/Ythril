@@ -155,6 +155,8 @@ export function writeTimeoutMs(): number { return bounds.writeTimeoutMs; }
 export function holdDeadlineMs(): number { return bounds.holdDeadlineMs; }
 /** The longest one operation inside a housekeeping bound scope (`withinHousekeepingBound`) may take. Read at start. */
 export function housekeepingOpMs(): number { return bounds.housekeepingOpMs; }
+/** {@link housekeepingOpMs} with the setting that moves it: what a line about an operation that ran into it names. */
+export const housekeepingLimit = (): { ms: number; env: string } => ({ ms: housekeepingOpMs(), env: 'YTHRIL_HOUSEKEEPING_OP_TIMEOUT_MS' });
 /**
  * The age past which a hold is reported — half the deadline, BELOW it, so a hold the bound is about to end has
  * already been named once, and every hold that ended late says so when it is released.

@@ -69,7 +69,7 @@ export interface SliceContext {
 export type AfterStep =
   /** A published row that covers a removed candidate takes the candidate's move marker, when it has none: the only thing that tells a retried move it is owed. */
   | { readonly kind: 'hand-over-marker'; readonly rowId: string; readonly move: MoveOf }
-  /** Remove the pending rows of `path` written no later than the winner (`writtenAt`, or by `deletedAt` for a winner written before `writtenAt` existed), but not `keep`. */
+  /** Remove the pending rows this instance's own acts put for `path` (never a peer's noted deletion) written no later than the winner (`writtenAt`, or by `deletedAt` for a winner written before `writtenAt` existed), but not `keep`. */
   | { readonly kind: 'remove-pending'; readonly path: string; readonly winnerId: string; readonly writtenAt: string | undefined; readonly deletedAt: string; readonly keep: readonly string[] };
 
 /** What a slice comes to. */

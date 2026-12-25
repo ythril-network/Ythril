@@ -49,7 +49,12 @@
  *   receiver applies like the first, deleting a re-upload of the path made in between (bundle-30 I17, verify-drive-5
  *   F1).
  *
- * **The invariants: a peer is told a path is gone only once it is gone here, and once per act.**
+ * - **A peer's deletion that is passed on is NOTED the same way** ({@link noteRelayedFileTombstones}): pending before the file goes, with the hash
+ *   of what is erased, and published as the peer's ({@link storeRelayedFileTombstones}). One left behind is settled by the file's row
+ *   ({@link settleRelayedNotes}), and no own publication takes it along.
+ *
+ * **The invariants: a peer is told a path is gone only once it is gone here, and once per act.** And the space's clock is read before the first
+ * step that cannot be undone ({@link readFileDeletionClock}), so a deletion whose bytes went is never refused its position.
  *
  * ## What crosses the wire
  *
@@ -116,12 +121,13 @@ import { inChunks } from '../util/chunks.js';
 import { encodeIsoCursor, ISO_READ_START, type IsoPosition } from '../util/seq-keyset.js';
 import {
   createPositionStream, withPositionHeld as holdPositionOn, settledPositionCap as capOf, nextUnheldPosition, lowestOpenPosition,
-  oldestPositionHoldSeconds, type PositionStream,
+  oldestPositionHoldSeconds, readPositionClock, type PositionStream,
 } from '../util/position-clock.js';
 import { highestStored } from '../util/index-top.js';
 import { keyedLock } from '../util/keyed-lock.js';
 import { eachUnitOfSpace } from '../util/housekeeping-walk.js';
-import { withinWriteBound } from '../db/write-bound.js';
+import { boundOperationMs, withinWriteBound } from '../db/write-bound.js';
+import { PositionsSeedUnavailable } from '../util/errors.js';
 import { bytesHeldAt } from './held-spelling.js';
 import { whatBecameOfPath } from './move-marker-reads.js';
 import { ActNotRecorded } from './act-answers.js';
@@ -132,13 +138,14 @@ import {
   type MoveMarker, type PrunableRow, type StoredFileTombstone,
 } from './tombstone-store.js';
 import { issuedHereStamp } from '../sync/issued-here.js';
-import { admitSpaceWrite, assertSpaceTakesWrites, isActRefusal } from '../spaces/space-write-gate.js';
+import { admitSpaceWrite, assertSpaceTakesWrites, isActRefusal, SpaceNotWritableError } from '../spaces/space-write-gate.js';
+import { SPACE_ACT_KINDS } from '../config/types-space-acts.js';
 import {
   abandonMove, createMoveMarkerPager, markerDocOf, moveMarker, MOVE_MARKER_KEEP_MS, movesStillOwed, removeUnlessOwed,
 } from './move-markers.js';
 import {
-  heldByPath, erasedContent, erasedBy, shadowDecision, cannotTellIfDeleted, metaDecidedByRow, pathsDecidingArrivals, parentShadows, recreatedSince, STORED_ROW_PROJECTION,
-  type HeldFileTombstone, type FileArrival, type ArrivalVerdicts, type StoredFileRow,
+  heldByPath, erasedContent, erasedBy, shadowDecision, cannotTellIfDeleted, metaDecidedByRow, pathsDecidingArrivals, parentShadows, recreatedSince, notedDeletionEnded, STORED_ROW_PROJECTION,
+  type NotedDeletion, type HeldFileTombstone, type FileArrival, type ArrivalVerdicts, type StoredFileRow,
 } from './tombstone-shadow.js';
 
 // The arrival decision lives in `tombstone-shadow.ts` (pure, over rows already read); these are its public names, here, where every caller reads them.
@@ -202,12 +209,15 @@ export const FILE_TOMBSTONE_INDEXES = [
 export async function positionLegacyFileTombstones(spaceId: string): Promise<number> {
   // Housekeeping: a space an act owns is passed over (the act clears its tombstones or the space), never a failure.
   try { assertSpaceTakesWrites(spaceId, 'files'); } catch (err) { if (isActRefusal(err)) return 0; throw err; }
+  const unplaced = asFilter<StoredFileTombstone>({ ...PUBLISHED, positionAt: { $exists: false }, deletedAt: { $type: 'string' } });
+  // Looked for first, so a space without such a row does not wait for the clock; and a clock that cannot be read is no reason to end the pass
+  // of the space (`spaces/ensure-query-indexes.ts`), which has other steps after this one: it is said, and the next start tries again.
+  if (await tombstonesOf(spaceId).findOne(unplaced, { projection: { _id: 1 } }) === null) return 0;
+  try { await readFileDeletionClock(spaceId); } catch (err) { if (err instanceof PositionsSeedUnavailable) return 0; throw err; }
   // Its stamp is a position like any other, so it is held like any other: a page read between the stamp and the write's
   // commit would hand a peer a position above a row that has not landed.
   return withPositionHeld(spaceId, async (stamp) => {
-    const res = await tombstonesOf(spaceId).updateMany(
-      asFilter<StoredFileTombstone>({ ...PUBLISHED, positionAt: { $exists: false }, deletedAt: { $type: 'string' } }),
-      asUpdate<StoredFileTombstone>({ $set: { positionAt: stamp } }));
+    const res = await tombstonesOf(spaceId).updateMany(unplaced, asUpdate<StoredFileTombstone>({ $set: { positionAt: stamp } }));
     return res.modifiedCount;
   }, 'file.tombstone.legacy');
 }
@@ -224,23 +234,9 @@ export async function positionLegacyFileTombstones(spaceId: string): Promise<num
  * from this file when the records needed it): the stamp and its hold are taken in ONE step ({@link withPositionHeld}), the write runs inside
  * the hold, and every reader that compares a position — a page, the prune — is capped below the lowest open one
  * ({@link settledPositionCap}). What is THIS module's is the stream: milliseconds as an ISO instant, one stamp per call shared by
- * a slice of rows, a seed from the highest published `positionAt`, and — unlike the records' — a seed that cannot be read stamps from the wall
- * clock alone, once it has said so, because the failure the doors answer for a store that is down is the write's own.
+ * a slice of rows, and a seed from the highest published `positionAt`. A stamp whose seed could not be read is refused, as the records' is; and
+ * because a deletion's bytes cannot be brought back, every act asks for the clock before it removes anything ({@link readFileDeletionClock}).
  */
-
-/**
- * THE file-tombstone stream. Its lines and its gauge (`ythril_file_tombstone_oldest_hold_seconds`) say `file tombstone position`.
- *
- * The seed reads the highest `positionAt` stored (the `{ positionAt, _id }` index, read backwards) through the store's own accessor, so a restart with
- * the wall clock behind what an earlier run handed out cannot stamp below a position a peer has acknowledged.
- */
-/** How many stamps each space took from the wall clock alone because its seed could not be read: the tally `ythril_file_tombstone_seed_fallback_total` mirrors. */
-const seedFallbacks = new Map<string, number>();
-
-/** The tally of {@link seedFallbacks}, per space, for the scrape (`metrics/registry.ts`, which this module cannot import: the registry imports it). */
-export function fileTombstoneSeedFallbackCounts(): Readonly<Record<string, number>> {
-  return Object.fromEntries(seedFallbacks);
-}
 
 /** The step a seed that could not be read is said under: every status of failure, through the shared reporter (one line per window and space). */
 const SEED_STEP = declareStep('File tombstone clock seed');
@@ -249,31 +245,52 @@ const SEED_STEP = declareStep('File tombstone clock seed');
  * Say a failed READ that comes before a write the act's door will answer (the clock's seed, the rows a tombstone erases): through the shared reporter for
  * every status, counted and once per window, but a failure on the STORE's side without the driver's text. That text is logged once, by the door that
  * answers the request (`a-store-failure-answers-alike-on-every-door-db`): said here too it is logged once per layer, with the internal names it carries,
- * in the first request of a window that meets a store that is down.
+ * in the first request of a window that meets a store that is down. Any other failure is said with its text, which no door logs. `meanwhile` says
+ * what the failure stops until the read works again.
  */
-function reportReadBeforeAnAnswer(step: string, spaceId: string, err: unknown, opts: Parameters<typeof reportSpaceFailure>[3]): void {
+function reportReadBeforeAnAnswer(step: string, spaceId: string, err: unknown, opts: Parameters<typeof reportSpaceFailure>[3], meanwhile = ''): void {
   const storeSide = classifyReadFailure(err).status >= 500;
-  reportSpaceFailure(step, spaceId, storeSide ? new Error('a store-side failure; the door that answers the request logs its text') : err,
+  const said = storeSide ? `a store-side failure${meanwhile}; the door that answers the request logs its text` : `${String(err)}${meanwhile}`;
+  reportSpaceFailure(step, spaceId, storeSide || meanwhile ? new Error(said) : err,
     storeSide && storeIsNotAnswering(err) ? { ...opts, kind: 'store-down' } : opts);
 }
 
+/**
+ * THE file-tombstone stream. Its lines and its gauge (`ythril_file_tombstone_oldest_hold_seconds`) say `file tombstone position`.
+ *
+ * The seed reads the highest `positionAt` stored (the `{ positionAt, _id }` index, read backwards) through the store's own accessor, so a restart with
+ * the wall clock behind what an earlier run handed out cannot stamp below a position a peer has acknowledged.
+ */
 const fileTombstonePositions: PositionStream<string> = createPositionStream({
   name: 'file tombstone position',
   unit: 'milliseconds',
   seed: async (spaceId) => Math.max(0, Date.parse(await highestStored<string>([tombstonesOf(spaceId)], 'positionAt', { $exists: true }) ?? '') || 0),
   wording: { noun: 'file tombstone position', floorKey: 'at', floorName: 'position', readers: 'every page and prune of the space\'s file tombstones' },
-  // A seed that could not be read is never the write's failure: it puts a READ before the write, and the failure the doors answer for a store
-  // that is down is the write's (`a-store-failure-answers-alike-on-every-door-db`, as for {@link readFileRows}). The write that follows meets
-  // the same fault. The stamp then comes from the wall clock alone — the restart guarantee is the seed's, and a store that answers the write
-  // but not the seed a moment before is the stated limit of it — and the seed is not remembered, so the next caller reads it again.
-  onSeedFailure: {
-    policy: 'wall-clock',
-    report: (err, spaceId) => {
-      seedFallbacks.set(spaceId, (seedFallbacks.get(spaceId) ?? 0) + 1);
-      reportReadBeforeAnAnswer(SEED_STEP, spaceId, err, { when: 'next write' });
-    },
-  },
 });
+
+/**
+ * Have the clock of the space's file deletions read BEFORE an act's first step that cannot be undone. A deletion removes bytes first and is
+ * published after, and the publish needs a position: refused there, the bytes would be gone with nothing on record. Refused here
+ * ({@link PositionsSeedUnavailable}, the doors' `503`), nothing has happened, and the same call repeated does the whole act. Asked outside the
+ * publish lock too, so a wipe or another publish never waits behind a read that does not end.
+ *
+ * What it prevents: an act that waits without a limit, or one that stamps from the wall clock alone. A stamp below a position a member has passed
+ * is a deletion that member is never sent, and its copy of the file comes back.
+ *
+ * A caller in no bound scope waits as long as a write may; one inside a scope waits by that scope's own time. The refusal is said and counted
+ * here, once per window and space, for every caller.
+ */
+export async function readFileDeletionClock(spaceId: string): Promise<void> {
+  const read = (): Promise<void> => readPositionClock(fileTombstonePositions, spaceId);
+  try {
+    await (boundOperationMs() === undefined ? withinWriteBound(read) : read());
+  } catch (err) {
+    // What failed to be read, not the refusal made of it: the refusal names no cause.
+    const cause = err instanceof PositionsSeedUnavailable ? err.cause : err;
+    reportReadBeforeAnAnswer(SEED_STEP, spaceId, cause, { when: 'next write' }, ', and file deletions are refused until the read works');
+    throw err;
+  }
+}
 
 /** The lowest stamp of an open position hold of `spaceId`, or undefined when none is open: what a page is capped below. For tests. */
 export function lowestUncommittedPosition(spaceId: string): string | undefined {
@@ -327,7 +344,8 @@ export async function forgetFileTombstonesOf(spaceId: string, opts: { except?: s
 const publishLock = keyedLock();
 
 /** A pending tombstone about to be published: while pending, `deletedAt` is when it was written. */
-type ToPublish = Pick<StoredFileTombstone, '_id' | 'path' | 'deletedAt' | 'move' | 'issuer' | 'rowSeq' | 'contentHash' | 'writtenAt' | 'versionUnknown'>;
+type ToPublish = Pick<StoredFileTombstone, '_id' | 'path' | 'deletedAt' | 'move' | 'issuer' | 'rowSeq' | 'contentHash' | 'writtenAt' | 'versionUnknown'
+  | 'origin' | 'storedVia' | 'settleAt' | 'nothingToErase'>;
 
 /**
  * THE one way a tombstone is published — confirmed by its act, settled from the disk by a failed step, a retried
@@ -362,7 +380,8 @@ type ToPublish = Pick<StoredFileTombstone, '_id' | 'path' | 'deletedAt' | 'move'
  */
 async function publishOnePerPath(spaceId: string, docs: readonly ToPublish[], generation: number): Promise<{ published: number; dropped: number }> {
   if (docs.length === 0) return { published: 0, dropped: 0 };
-  // One publisher per space, from its read of the rows to its last write: two that each read before the other wrote published
+  // The clock was asked for before this (`readFileDeletionClock`, by the act that wrote its rows and by the settle), so nothing waits for it under
+  // the lock. One publisher per space, from its read of the rows to its last write: two that each read before the other wrote published
   // the path twice, the older delete stamped after the newer (Q-352). The wipe takes the same lock, so a publish that begins
   // after a wipe sees the new generation and one in flight finishes before the delete (Q-406). Inside the write bound, so its
   // reads end too: an unbounded read under this lock held every delete of the space behind it.
@@ -437,11 +456,12 @@ async function writeSlice(spaceId: string, decision: SliceDecision<ToPublish>): 
     // slice is written, so it never arrives wrapped in a SlicedBulkWriteError after a slice landed (db/one-command.ts, Q-582).
     }, 'file.tombstone.publish')); } catch (err) { if (isActRefusal(err)) return { published: 0, dropped }; throw err; }
   }
-  // An update and a delete per path: sliced by type, so each slice is one command (`bulkCommandOf`).
+  // An update and a delete per path: sliced by type, so each slice is one command (`bulkCommandOf`). A peer's deletion noted for the path
+  // (`origin: 'relayed'`) is another act than ours, and is not taken with it.
   const afterOps = after.map(step => step.kind === 'hand-over-marker'
     ? { updateOne: { filter: asFilter<StoredFileTombstone>({ _id: step.rowId, move: { $exists: false } }), update: asUpdate<StoredFileTombstone>({ $set: { move: step.move } }) } }
     : { deleteMany: { filter: asFilter<StoredFileTombstone>({
-      path: step.path, pending: true, _id: { $nin: [step.winnerId, ...step.keep] },
+      path: step.path, pending: true, origin: { $ne: 'relayed' }, _id: { $nin: [step.winnerId, ...step.keep] },
       ...(step.writtenAt !== undefined
         ? { $or: [{ writtenAt: { $lte: step.writtenAt } }, { writtenAt: { $exists: false } }] }
         : { writtenAt: { $exists: false }, deletedAt: { $lte: step.deletedAt } }),
@@ -526,6 +546,7 @@ export async function writePendingFileTombstones(
   assertSpaceTakesWrites(spaceId, 'files');
   const unique = [...new Set(paths.map(toDocId))].filter(Boolean);
   const generation = wipeGenerationOf(spaceId);
+  await readFileDeletionClock(spaceId);
   // One stamp of the space's clock for the act: `writtenAt` is what the one-per-path rule orders by (against positions, which are
   // this clock's), and `deletedAt` — while pending — is the same instant. Not held: a pending row has no position.
   // `settleAt` is a TIMER, read against the wall clock by the settle, so it is the wall clock and never the position clock: that
@@ -658,7 +679,9 @@ interface Settled {
 const SETTLE_LOOK_STEP = declareStep('File tombstone settle: path cannot be looked at');
 
 /** The fields a settle reads of a pending tombstone: what {@link publishOnePerPath} needs to publish it. */
-const TO_PUBLISH = { _id: 1, path: 1, deletedAt: 1, move: 1, issuer: 1, rowSeq: 1, contentHash: 1, writtenAt: 1, versionUnknown: 1 } as const;
+const TO_PUBLISH = {
+  _id: 1, path: 1, deletedAt: 1, move: 1, issuer: 1, rowSeq: 1, contentHash: 1, writtenAt: 1, versionUnknown: 1, origin: 1, storedVia: 1, settleAt: 1, nothingToErase: 1,
+} as const;
 
 /**
  * THE settle rule, one copy for every caller: the disk decides each pending tombstone (`whatBecameOfPath`). Its path still has bytes, so
@@ -668,12 +691,19 @@ const TO_PUBLISH = { _id: 1, path: 1, deletedAt: 1, move: 1, issuer: 1, rowSeq: 
  * as `unresolved` for the caller to ask again, so a failed or stopped rename never tells a peer that a live file is gone. A path that cannot
  * be looked at is neither — it stays pending, served to nobody, and is returned as `unresolved` for the caller to decide when to ask again.
  * Only tombstones still pending are dropped, and one an act published meanwhile is left as it is. A store failure is thrown.
+ *
+ * The clock is asked for before the first look: a wait for it between the look and the publish is time in which a file can be uploaded at a
+ * path that was found empty. A peer's deletion that this instance only noted is settled by another rule ({@link settleRelayedNotes}).
  */
 async function settleFromTheDisk(spaceId: string, rows: readonly ToPublish[], generation: number): Promise<Settled> {
+  if (rows.length === 0) return { dropped: 0, confirmed: 0, superseded: 0, unresolved: [] };
+  await readFileDeletionClock(spaceId);
+  const notes = await settleRelayedNotes(spaceId, rows.filter(t => t.origin === 'relayed'), generation);
   const here: string[] = [];
   const gone: ToPublish[] = [];
   const unresolved: string[] = [];
   for (const t of rows) {
+    if (t.origin === 'relayed') continue;
     try {
       const after = await whatBecameOfPath(spaceId, t);
       if (after === 'gone') gone.push(t); else if (after === 'here') here.push(t._id); else unresolved.push(t._id);
@@ -687,7 +717,36 @@ async function settleFromTheDisk(spaceId: string, rows: readonly ToPublish[], ge
   }
   await dropPendingById(spaceId, here);
   const { published, dropped } = await publishOnePerPath(spaceId, gone, generation);
-  return { dropped: here.length, confirmed: published, superseded: dropped, unresolved };
+  return { dropped: here.length + notes.dropped, confirmed: published + notes.published, superseded: dropped, unresolved };
+}
+
+/**
+ * Settle a peer's deletions that were noted and not published ({@link noteRelayedFileTombstones}): the page that wrote them stopped. The file's live
+ * ROW decides, never the disk, because the row is the last thing a removal takes: gone, the removal ended, whatever stands at the path (a
+ * folder, bytes with no row), and the deletion is published as the peer's, with its issuer and its own `deletedAt`. A row of ANOTHER file says the same
+ * ({@link notedDeletionEnded}): that file came after the removal and stays, and the hash of the erased one stays on record. The row of the file that was to
+ * go says that the removal did not end: the note is dropped, and the page, which was never answered `200`, comes again and applies it whole.
+ *
+ * Both act only on a note as it was read (`settleAt`): the same page, come again meanwhile, has renewed it and is at work on it. A space an act
+ * took is passed over; a store failure is thrown and leaves the notes as they are.
+ */
+async function settleRelayedNotes(spaceId: string, notes: readonly ToPublish[], generation: number): Promise<{ dropped: number; published: number }> {
+  if (notes.length === 0) return { dropped: 0, published: 0 };
+  const rows = await readStoredById<StoredFileRow>(spaceCollection(spaceId, 'files'), [...new Set(notes.map(t => t.path))], STORED_ROW_PROJECTION);
+  const stands = (t: ToPublish): boolean => !notedDeletionEnded(t, rows.get(t.path));
+  let dropped = 0;
+  try {
+    await admitSpaceWrite(spaceId, 'files', () => writeInOneCommands(
+      notes.filter(stands).map(t => ({ deleteOne: { filter: asFilter<StoredFileTombstone>({ _id: t._id, ...RELAYED_NOTE, settleAt: t.settleAt }) } })),
+      async (slice, { ordered }) => { dropped += (await tombstonesOf(spaceId).bulkWrite(asBulk<StoredFileTombstone>(slice), { ordered })).deletedCount; },
+      { ordered: false, commandKindOf: bulkCommandOf }));
+    const gone = notes.filter(t => !stands(t));
+    await storeRelayedFileTombstones(spaceId, gone, generation);
+    return { dropped, published: gone.length };
+  } catch (err) {
+    if (isActRefusal(err)) return { dropped, published: 0 };
+    throw err;
+  }
 }
 
 /**
@@ -1233,35 +1292,106 @@ export interface RelayedFileTombstone {
   contentHash?: string;
   /** The upstream whose say-so it stood on, when it stood on the upstream ground. */
   storedVia?: string;
+  /** The `settleAt` of its note as a settle read it: that note is published only while it is still the same one. */
+  settleAt?: string;
+  /** This instance held no file for it to erase. Only its note says so. */
+  nothingToErase?: true;
+}
+
+/** A peer's deletion that is noted and not yet published. */
+const RELAYED_NOTE = { pending: true, origin: 'relayed' } as const;
+
+/** The notes a stopped page left for `ids`, by id: what the page, sent again, reads before it judges a file at their paths ({@link notedDeletionEnded}). */
+export function relayedNotes(spaceId: string, ids: readonly string[]): Promise<Map<string, NotedDeletion>> {
+  return readTombstonesById<NotedDeletion>(spaceId, ids, { path: 1, issuer: 1, rowSeq: 1, contentHash: 1, nothingToErase: 1 }, RELAYED_NOTE);
+}
+
+/** What a removal here adds to a peer's tombstone. */
+const erasedHere = (d: RelayedFileTombstone) => ({
+  ...(d.contentHash !== undefined ? { contentHash: d.contentHash } : {}),
+  ...(d.storedVia !== undefined ? { storedVia: d.storedVia } : {}),
+});
+
+/** The row of a tombstone a peer delivered, but for what says whether it is noted or published. */
+const relayedRow = (spaceId: string, d: RelayedFileTombstone) => ({
+  _id: d._id, spaceId, path: d.path, deletedAt: d.deletedAt, origin: 'relayed' as const,
+  ...(d.issuer !== undefined ? { issuer: d.issuer } : {}),
+  ...(d.rowSeq !== undefined ? { rowSeq: d.rowSeq } : {}),
+  ...erasedHere(d),
+});
+
+/**
+ * Note a peer's deletions BEFORE their files are removed: pending rows, served to nobody, that carry the hash of what is about to be erased. Only the
+ * file's row knows that hash, and the row goes with the file. Without the note, a store that fails after the removal leaves a deletion that the page,
+ * sent again, records with no hash, and a peer that still holds the bytes brings the file back.
+ *
+ * A note that is there already is renewed, and takes a new hash only from a `doc` that has one, which is a removal: a deletion that finds a
+ * re-created file has nothing to erase, and its note keeps what was erased before. A note says `nothingToErase` only from its first writing, and until
+ * a removal is noted on it. A published row is never touched. Returns the wipe
+ * generation the notes stand under, for {@link storeRelayedFileTombstones}.
+ */
+export async function noteRelayedFileTombstones(spaceId: string, docs: readonly RelayedFileTombstone[]): Promise<number> {
+  assertSpaceTakesWrites(spaceId, 'files');
+  const generation = wipeGenerationOf(spaceId);
+  // A timer, so the wall clock's, as for an own pending row.
+  const settleAt = new Date().toISOString();
+  for (const slice of inChunks(docs, FILE_TOMBSTONE_PAGE)) {
+    const ops = slice.flatMap(d => [
+      { updateOne: { filter: asFilter<StoredFileTombstone>({ _id: d._id }), update: asUpdate<StoredFileTombstone>({ $setOnInsert: { ...relayedRow(spaceId, d), pending: true, settleAt, ...(d.nothingToErase ? { nothingToErase: true } : {}) } }), upsert: true } },
+      { updateOne: { filter: asFilter<StoredFileTombstone>({ _id: d._id, ...RELAYED_NOTE }), update: asUpdate<StoredFileTombstone>({
+        $set: { settleAt, ...erasedHere(d) }, ...(d.nothingToErase ? {} : { $unset: { nothingToErase: '' as const } }),
+      }) } },
+    ]);
+    await admitSpaceWrite(spaceId, 'files', () => writeInOneCommands(ops,
+      (part, { ordered }) => tombstonesOf(spaceId).bulkWrite(asBulk<StoredFileTombstone>(part), { ordered }), { ordered: false, commandKindOf: bulkCommandOf }));
+  }
+  return generation;
+}
+
+/** Take back the note of a peer's deletion that is not applied after all. */
+export async function dropRelayedNote(spaceId: string, id: string): Promise<void> {
+  await dropPendingById(spaceId, [id]);
 }
 
 /**
  * Keep tombstones a peer delivered, to pass them on: the wire fields — with the ISSUER that signed the deletion, so the next
  * hop judges it as that issuer's — and this instance's own: the position (the RECEIVE time, never the sender's clock), the
- * hash of what was erased here, and the upstream it stood on. Inserted once by id (`$setOnInsert`), in the space the door
- * ADMITTED, in slices of one page each: a slice shares ONE receive time, taken and held with its write
+ * hash of what was erased here, and the upstream it stood on. A noted one ({@link noteRelayedFileTombstones}) becomes published as it was
+ * noted, one with no row is written whole, and a published one is left as it is, so the same page twice gives a deletion one place.
+ * In the space the door ADMITTED, in slices of one page each: a slice shares ONE receive time, taken and held with its write
  * ({@link withPositionHeld}), so a page of any length is never acknowledged above a row that has not landed. A relayed row is
  * marked `origin: 'relayed'`: it says a PEER deleted the path, and never covers a delete this instance made itself.
+ *
+ * `generation` is the wipe generation the deletions were applied under. A space wiped since refuses them as a wipe that still runs does: written now,
+ * they would stand in a space that was just emptied, and answered as stored, the sender would never send them again. Checked inside the admitted
+ * write, which a wipe waits for, so it needs no lock.
  */
-export async function storeRelayedFileTombstones(spaceId: string, docs: readonly RelayedFileTombstone[]): Promise<void> {
+export async function storeRelayedFileTombstones(
+  spaceId: string, docs: readonly RelayedFileTombstone[], generation: number = wipeGenerationOf(spaceId),
+): Promise<void> {
   assertSpaceTakesWrites(spaceId, 'files');
   for (const slice of inChunks(docs, FILE_TOMBSTONE_PAGE)) {
     // Each slice CREATES rows: ONE admitted and counted unit from its own check (`admitSpaceWrite`), so an act registered between slices refuses
     // the next and one registered during a slice waits for it.
-    await admitSpaceWrite(spaceId, 'files', () => withPositionHeld(spaceId, (receivedAt) => {
-      const ops = slice.map(d => ({ updateOne: {
-        filter: asFilter<StoredFileTombstone>({ _id: d._id }),
-        update: asUpdate<StoredFileTombstone>({ $setOnInsert: {
-          _id: d._id, spaceId, path: d.path, deletedAt: d.deletedAt, positionAt: receivedAt, origin: 'relayed' as const,
-          ...(d.issuer !== undefined ? { issuer: d.issuer } : {}),
-          ...(d.rowSeq !== undefined ? { rowSeq: d.rowSeq } : {}),
-          ...(d.contentHash !== undefined ? { contentHash: d.contentHash } : {}),
-          ...(d.storedVia !== undefined ? { storedVia: d.storedVia } : {}),
-        } }),
-        upsert: true,
-      } }));
-      return writeInOneCommands(ops, (part, { ordered }) => tombstonesOf(spaceId).bulkWrite(asBulk<StoredFileTombstone>(part), { ordered }),
-        { ordered: false, commandKindOf: bulkCommandOf });
-    }, 'file.tombstone.relayed'));
+    await admitSpaceWrite(spaceId, 'files', () => {
+      if (wipeGenerationOf(spaceId) !== generation) {
+        throw new SpaceNotWritableError(spaceId, SPACE_ACT_KINDS.wipe.writeRefusalWhy(), SPACE_ACT_KINDS.wipe.writeRefusalCode);
+      }
+      return withPositionHeld(spaceId, (receivedAt) => {
+        const ops = slice.flatMap(d => [
+          { updateOne: {
+            filter: asFilter<StoredFileTombstone>({ _id: d._id, ...RELAYED_NOTE, ...(d.settleAt !== undefined ? { settleAt: d.settleAt } : {}) }),
+            update: asUpdate<StoredFileTombstone>({ $set: { positionAt: receivedAt }, $unset: { pending: '' as const, settleAt: '' as const, nothingToErase: '' as const } }),
+          } },
+          { updateOne: {
+            filter: asFilter<StoredFileTombstone>({ _id: d._id }),
+            update: asUpdate<StoredFileTombstone>({ $setOnInsert: { ...relayedRow(spaceId, d), positionAt: receivedAt } }),
+            upsert: true,
+          } },
+        ]);
+        return writeInOneCommands(ops, (part, { ordered }) => tombstonesOf(spaceId).bulkWrite(asBulk<StoredFileTombstone>(part), { ordered }),
+          { ordered: false, commandKindOf: bulkCommandOf });
+      }, 'file.tombstone.relayed');
+    });
   }
 }

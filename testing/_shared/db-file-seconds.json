@@ -832,7 +832,6 @@
     "the-suppression-tiers-partition-every-record-db.test.js": 1.2,
     "the-sweep-heals-a-stored-retention-stamp-that-is-not-a-date-db.test.js": 3.8,
     "the-sync-manifest-names-what-it-could-not-look-at-db.test.js": 3.3,
-    "the-tombstone-clock-says-a-store-side-seed-failure-db.test.js": 3.8,
     "the-triple-index-drops-a-record-that-is-gone-db.test.js": 5.5,
     "the-triple-index-follower-leaves-an-index-no-rebuild-built-alone-db.test.js": 5,
     "the-triple-index-follower-passes-a-held-floor-and-stops-at-a-new-form-db.test.js": 3.8,

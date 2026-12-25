@@ -74,7 +74,6 @@ export const recordPositions: PositionStream<number> = createPositionStream({
   unit: 'microseconds',
   seed: positionFloor,
   wording: { noun: 'record position', floorKey: 'pos', floorName: 'position', readers: 'every position-paged reader of the space' },
-  onSeedFailure: { policy: 'refuse' },
 });
 
 /** How long the oldest open hold on the records stream of `spaceId` has been held, in seconds — 0 when none. For the gauge. */

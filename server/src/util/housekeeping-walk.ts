@@ -24,7 +24,9 @@
  *    makes its own. Five walks of two timeouts must not each look healthy.
  *  - **quarantine.** A space that timed out is not asked again for a while — 60 s doubling to 300 s, reset by its first success,
  *    built on `util/endpoint-cooldown.ts` — by ANY walk, a full scan included: without it, every claim of every space waits one bound
- *    for the one hung space. It begins on the FIRST timeout, before the walk's next slot enters. A write to the space
+ *    for the one hung space. A space whose position clock alone was not read in time (`clock-timeout`) is `skipped` and not put aside: its
+ *    other work does not need the clock. It counts towards K all the same, or a store that answers no reads would cost one wait per space
+ *    in every tick. Quarantine begins on the FIRST timeout, before the walk's next slot enters. A write to the space
  *    (`markSpaceMayHaveWork`) lifts it for ONE probe ({@link liftQuarantine}), and the probe is single-flight per space. A
  *    quarantined space is neither a success nor a timeout to the tick, and a claim walk neither notes it empty nor claimed.
  *  - **a space whose rename is not over is left out** (`spaceIsMovingAway`, Q-1152): a part of its collections stands under the new id, so a job
@@ -35,8 +37,8 @@
  * ## `eachUnit`: the units inside a space
  *
  * A sub-unit (a collection, an index, a half-step) is isolated INSIDE a space's callback by {@link eachUnit}: an ordinary unit
- * failure is reported and the loop goes on; a `store-down` or `space-timeout` verdict is RETHROWN to the enclosing walk, because
- * the next unit would only pay another bound against the same hung space. A unit failure makes the space `failed` (the caller is told) but
+ * failure is reported and the loop goes on; every other verdict is RETHROWN to the enclosing walk, because the next unit would only pay
+ * another bound against the same hung space, or meet the same positions that are not there. A unit failure makes the space `failed` (the caller is told) but
  * not a success (the throttle on its line is kept).
  *
  * ## The claim walk
@@ -69,7 +71,7 @@
  * until its quarantine ends or a write for it lifts it.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { housekeepingOpMs, withinHousekeepingBound } from '../db/write-bound.js';
+import { housekeepingLimit, withinHousekeepingBound } from '../db/write-bound.js';
 import { storeAnswers as defaultStoreAnswers } from '../db/store-answers.js';
 import { endpointCooldown, type EndpointCooldown } from './endpoint-cooldown.js';
 import { signalHousekeeping } from './housekeeping-signals.js';
@@ -88,8 +90,6 @@ export const STALLED_AFTER_TIMEOUTS = 3;
 export const QUARANTINE_BASE_MS = 60_000;
 /** The longest a quarantine grows to, ms. */
 export const QUARANTINE_MAX_MS = 300_000;
-
-const HOUSEKEEPING_ENV = 'YTHRIL_HOUSEKEEPING_OP_TIMEOUT_MS';
 
 /** A space as a walk is handed it: its id, or the config record (`concreteSpaces()`). */
 export type SpaceRef = string | { readonly id: string };
@@ -204,9 +204,9 @@ const unitLabel = <U>(unit: U, index: number): string => {
 
 /**
  * Run `fn` over the sub-units of the space being walked (collections, indexes, half-steps), isolating an ordinary failure per
- * unit: it is reported under the walk's step with the unit named, and the loop goes on. A `store-down` or `space-timeout`
- * verdict is RETHROWN, unreported, to the enclosing walk, which reports it once for the space and ends the callback (the next unit
- * would pay another bound against the same hung space).
+ * unit: it is reported under the walk's step with the unit named, and the loop goes on. Every other verdict is RETHROWN, unreported,
+ * to the enclosing walk, which reports it once for the space and ends the callback (the next unit would pay another bound against the
+ * same hung space).
  *
  * THROWS when called outside a walk's callback: it reports against the space being walked, and with no space there is nothing to
  * report against.
@@ -356,7 +356,7 @@ export function createHousekeepingWalk(
     if (budget.storeDown) { reporter.storeDown(step, budget.storeDown.err); result.storeDown = true; return finish(); }
     if (budget.tripped) { reporter.storeStalled(step, budget.max); result.stalled = true; return finish(); }
 
-    const bound: BoundNote = opMs === undefined ? { ms: housekeepingOpMs(), env: HOUSEKEEPING_ENV } : { ms: opMs };
+    const bound: BoundNote = opMs === undefined ? housekeepingLimit() : { ms: opMs };
     let stopped = false;
 
     await mapLimit(spaces, limit, async (space, index) => {
@@ -390,12 +390,21 @@ export function createHousekeepingWalk(
       const { err } = thrown;
       slots[index] = { spaceId, status: 'failed' };
       const verdict = await walkVerdict(err, { storeAnswers });
-      if (verdict === 'space-not-ready') {
-        // Not a failure and not a hang: the space owes its positions (`PositionsBuilding`). Skipped this tick, said once per window, and the store
-        // did answer, so a quarantine or a stall run is not begun and a hung one is not ended by it. Its probe is over all the same.
+      /** A timeout of this space is one of the run that ends the walk. */
+      const countTimeout = (): void => {
+        if (!budget.noteTimeout(spaceId)) return;
+        reporter.storeStalled(step, budget.max);
+        result.stalled = true;
+        stopped = true;
+      };
+      if (verdict === 'space-not-ready' || verdict === 'clock-timeout') {
+        // Skipped this tick and said once per window: the space has no positions to work with. No quarantine is begun and a standing one is not
+        // ended; its probe is over all the same. One that OWES its positions (`PositionsBuilding`) was answered by the store, so it counts for
+        // nothing; one whose clock was not read in time cost a wait, so it counts as a timeout does.
         endProbe(spaceId);
         slots[index] = { spaceId, status: 'skipped' };
         reporter.spaceFailure(ctx.step, spaceId, err, { kind: verdict, when });
+        if (verdict === 'clock-timeout') countTimeout();
         return;
       }
       if (verdict === 'store-down') {
@@ -411,11 +420,7 @@ export function createHousekeepingWalk(
       if (verdict === 'space-timeout') {
         const quarantineSec = startQuarantine(spaceId);
         reporter.spaceFailure(ctx.step, spaceId, err, { kind: verdict, when, quarantineSec, bound });
-        if (budget.noteTimeout(spaceId)) {
-          reporter.storeStalled(step, budget.max);
-          result.stalled = true;
-          stopped = true;
-        }
+        countTimeout();
         return;
       }
       endQuarantine(spaceId);

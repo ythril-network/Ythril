@@ -1,5 +1,6 @@
 /** Typed error classes for structured error handling across the codebase. */
 import { peerText, NAME_QUOTED } from '@ythril-network/schema/internal';
+import { StoreTimeout } from '../db/write-timeout.js';
 
 /**
  * What a door says when a record, a path or a space the caller NAMED is not there: `Fact 'abc' not found`, `File 'a.txt' not found in space
@@ -127,6 +128,19 @@ export class PositionsSeedUnavailable extends Error {
   readonly code = POSITIONS_SEED_UNAVAILABLE;
   constructor(stream: string, readonly spaceId: string, cause: unknown) {
     super(`The ${stream} of this space could not be read from the store, so the write was not made. Retry it.`, { cause });
+  }
+}
+
+/**
+ * The first read of a space's position clock did not end in time, for a writer and for a reader alike: the read ran into the housekeeping
+ * limit, or this caller's own share of time was over while the read goes on. `limit` is which of the two it was: `env` names the setting
+ * that moves it, and is absent for a caller that stopped waiting. A store timeout like any other to a door; a housekeeping walk tells it
+ * apart (`walkVerdict`: `clock-timeout`), because the space's other work does not need the clock.
+ */
+export class PositionClockTimeout extends StoreTimeout {
+  constructor(stream: string, spaceId: string, readonly limit: { readonly ms: number; readonly env?: string }, options?: { cause?: unknown }) {
+    super(`the first read of the ${stream}s of space '${peerText(spaceId)}'`, options);
+    this.name = 'PositionClockTimeout';
   }
 }
 

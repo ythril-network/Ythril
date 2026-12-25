@@ -527,10 +527,11 @@ The line has the same shape and the same limit as the one above — `at=` is the
 and the gauge `ythril_file_tombstone_oldest_hold_seconds` shows it as a number per space. Seen repeatedly, file
 deletions in that space are not reaching peers.
 
-**`File tombstone clock seed failed for space …` says a deletion was stamped from the server's clock alone.** The clock normally starts above the
-highest place already handed out; when the database cannot be read for it, the deletion still goes ahead, stamped from the wall clock, which is
-safe only while that clock is not behind an earlier run. The line comes once per window, and `ythril_file_tombstone_seed_fallback_total` counts
-every such stamp per space.
+**`File tombstone clock seed failed for space …` says that file deletions of the space are refused for now.** Before the first deletion after a
+start, the server asks the database for the place of the last one, so that no peer misses a deletion. While that cannot be read in time, deleting
+or moving a file answers `503` and changes nothing; repeat it, and it goes through once the database answers. A file whose retention ended stays
+until a later pass. The line comes once per window. Seen for long, look at the database: a very large space whose indexes are still being built can
+cause it too.
 
 **`Write bound: the server did not answer … by its own deadline` names a write the database had to be told to drop.**
 A write that is stopped (`ended=timeout`) is stopped by the database at its limit; if the database has not
@@ -648,6 +649,16 @@ tried again at the job's first turn after the quarantine ends, and sooner for a 
 into it. The
 gauge `ythril_housekeeping_quarantined_spaces` is how many spaces are in quarantine now. A write that the bound
 ended did not happen, and cannot land afterwards (see `Write bound` above).
+
+**A space whose position clock was not read in time is passed over for one round and not left alone.** The first job that writes to a space
+after a start asks the database where the space's order stands. When that answer takes too long, the job goes on with the next space, comes
+back at its next turn, and says:
+
+```text
+<job> skipped space '<id>': its position clock was not read within <n> ms (YTHRIL_HOUSEKEEPING_OP_TIMEOUT_MS) — retried <when>
+```
+
+It counts as a space that timed out: as `timeout` in the metric above, and for the stop below.
 
 **Two things stop the whole job for that round, and each says so in one line:**
 
