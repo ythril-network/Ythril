@@ -189,6 +189,38 @@ describe('a backup from before 5.0 is refused with no data replaced (real MongoD
       assert.deepEqual(await held(), live, 'a space was replaced');
     });
 
+    for (const [what, id, change] of [
+      ['links in an old list', 'done-list', b => b.last('old-a_facts', { entityIds: [ENTITY] })],
+      ['facts under the old name', 'done-names', b => b.rename('old-a_facts', 'old-a_memories')],
+    ]) {
+      it(`a restore that goes on after a restart ends, although the backup holds ${what} of a space it has already restored`, T, async () => {
+        const setId = `set-${id}`;
+        const backupId = backupAs(id, change);
+        mods.loader.mutateConfig(cfg => {
+          cfg.spaceActSets = [{
+            id: setId, kind: 'restore', startedAt: '2026-06-03T00:00:00.000Z', backupId,
+            members: { 'old-a': { state: 'done', completedAt: '2026-06-03T00:01:00.000Z' }, 'old-b': { state: 'standing' } },
+          }];
+        });
+        await seedActEntry(mods.loader, { kind: 'restore', localId: 'old-b', backupId, setId });
+        const live = await held();
+        const settled = await settleRestoreActs(mods.runner, mods.loader);
+        assert.deepEqual(settled.map(r => [r.localId, r.ok, r.error]), [['old-b', true, undefined]]);
+        assert.deepEqual(await idsOf(door, 'old-b'), ['old-b-facts-1', 'old-b-facts-2']);
+        assert.deepEqual(await idsOf(door, 'old-a'), live['old-a facts'], 'the space that was done was replaced again');
+      });
+    }
+
+    it('a restore that names no set is refused a link in an old list of its own space before it replaces anything', T, async () => {
+      const live = await held();
+      const backupId = backupAs('no-set', b => b.last('old-b_facts', { entityIds: [ENTITY] }));
+      await seedActEntry(mods.loader, { kind: 'restore', localId: 'old-b', backupId });
+      const [answer] = await Promise.all(startRestoreActs(mods.runner, mods.loader));
+      assert.equal(answer.ok, false, 'the restore took the old list');
+      saysTheWayOut(answer.error, /old-b_facts/);
+      assert.deepEqual(await held(), live, 'the space was replaced');
+    });
+
     it('empty lists, an empty old collection, one beside today\'s and the row of a deleted file are restored', T, async () => {
       const id = backupAs('nothing-old', b => {
         for (const [collection, list] of OLD_LISTS) b.last(`old-a_${collection}`, { [list]: [] });
