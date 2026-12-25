@@ -23,7 +23,8 @@
  * ## How the door is driven
  *
  * The REAL engine (`runSyncForPeer`) against a fake peer: an HTTP server in this process that answers the sync
- * routes from fixtures and 404s everything else (gossip, votes, warm, files — all best-effort on the engine side).
+ * routes from fixtures, holds no files and says so, and 404s everything else (gossip, votes, warm — all best-effort on
+ * the engine side).
  * It binds to this host's LAN address, because the peer fetch refuses loopback whatever the opt-in
  * (`_private-address.mjs` says why); `SYNC_ALLOW_PRIVATE_PEERS` admits the LAN address. The member is a `pull`
  * subscriber on a pubsub network, so the cycle pulls and never pushes.
@@ -89,6 +90,11 @@ function startPeer() {
     const url = new URL(req.url, 'http://x');
     const m = url.pathname.match(/^\/api\/sync\/([a-z]+)$/);
     const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    // A member that holds no files says so: an empty list and no deletions. A 404 would be a refusal, which no real member gives.
+    if (req.method === 'GET' && url.pathname === '/api/sync/manifest') {
+      return send(200, { manifest: [], unreadable: [], unreadableTruncated: false, spaceId: url.searchParams.get('spaceId') });
+    }
+    if (req.method === 'GET' && url.pathname === '/api/sync/file-tombstones') return send(200, { tombstones: [], nextCursor: null });
     if (req.method !== 'GET' || !m) return send(404, { error: 'not served by the fake peer' });
     const space = url.searchParams.get('spaceId');
     // The 6.0 answer (`sync/wire-answer.ts`): one `items` page, complete through a position, with the peer's head. This peer holds carried rows only, so a position is a seq.
