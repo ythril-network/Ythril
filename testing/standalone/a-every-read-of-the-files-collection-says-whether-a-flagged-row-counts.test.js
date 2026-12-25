@@ -148,7 +148,8 @@ const EXEMPT = {
   'server/src/files/tombstones.ts:shadowedByParent': 'the same shadow decision for a child path: reads the stored parent row, flagged included',
   'server/src/files/tombstones.ts:readFileRows': 'reads what a pending tombstone records of the version it erases (`rowSeq`, `contentHash`) at each path an act removes; a flagged row is the last version this instance held at that path, so it is what the tombstone erases, and a predicate would leave the tombstone bare, which shadows less',
   'server/src/sync/file-meta-write.ts:authoredKeysRestoreRemoves': 'counts the authored keys a restore takes off the rows it replaces; the restore replaces every stored row by id, flagged ones included (it is unguarded and brings the backup\'s flag back), so a predicate would leave a flagged row\'s removed keys uncounted while the write still removes them',
-  'server/src/files/peer-tombstone-apply.ts:applyPeerFileTombstones': 'applies a peer\'s file tombstone to the rows held; a row already flagged must be seen so it is not flagged a second time (markFileMetaDeleted)',
+  'server/src/files/tombstones.ts:settleRelayedNotes': 'asks whether a peer\'s noted deletion ended (`notedDeletionEnded`): a flagged row is the deletion carried out and answers as no row does, decided there on the flag and never on a filter here',
+  'server/src/files/peer-tombstone-apply.ts:readRows': 'the rows `applyPeerFileTombstones` judges: it applies a peer\'s file tombstone to the rows held; a row already flagged must be seen so it is not flagged a second time (markFileMetaDeleted)',
   'server/src/sync/tombstone-apply.ts:applyPeerTombstones': 'applies a peer\'s record tombstones; reads the stored rows it is about to remove',
   'server/src/files/file-meta.ts:upsertFileMeta': 'a re-upload of a path whose row is flagged REVIVES it, so the upload door has to read the flagged row to write over it',
   // ── it removes or moves rows, which includes the flagged ones

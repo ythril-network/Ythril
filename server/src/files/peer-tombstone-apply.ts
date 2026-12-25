@@ -139,8 +139,9 @@ export interface FileTombstoneApplyOutcome {
 /** The row of a file as the apply reads it: what authority reads, the version and the content hash it erases. */
 type HeldFile = Pick<FileMetaDoc, 'author' | 'seq' | 'sha256' | 'deletedAt'> & { deliveredBy?: string };
 
-const readRows = (spaceId: string, keys: readonly string[]): Promise<Map<string, HeldFile>> =>
-  readStoredById<HeldFile>(spaceCollection(spaceId, 'files'), keys, { author: 1, deliveredBy: 1, seq: 1, sha256: 1, deletedAt: 1 });
+function readRows(spaceId: string, keys: readonly string[]): Promise<Map<string, HeldFile>> {
+  return readStoredById<HeldFile>(spaceCollection(spaceId, 'files'), keys, { author: 1, deliveredBy: 1, seq: 1, sha256: 1, deletedAt: 1 });
+}
 
 /** What one element comes to against the row its path has: declined, kept with nothing to remove, or kept once the file is removed. */
 type Verdict =
