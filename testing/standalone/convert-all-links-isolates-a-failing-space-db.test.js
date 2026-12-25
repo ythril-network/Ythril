@@ -3,16 +3,13 @@
  *
  * ## What it pins
  *
- * `convertAllLinks` (the operator's script) and `convertLinksOnBoot` (every start) both convert each space and mark the ones that
- * finished clean. Two things were wrong with the walk.
+ * `convertAllLinks` (the operator's script) converts each space and marks the ones that finished clean. Two things were wrong with the walk.
  *
  * - **A space that THREW stopped it.** `convertAllLinks` had no catch at all: a space whose collection could not be read ended
- *   the loop, so every space after it was left unconverted and unmarked, and the script died with a stack trace. The boot walk had
- *   a catch of its own; the two were the same rule written twice, and the weaker one is the one an operator met.
+ *   the loop, so every space after it was left unconverted and unmarked, and the script died with a stack trace.
  * - **The answer to "which failed" was lost.** `convertAllLinks` returned reports only, so a space that failed to convert left no
  *   trace in what it returned: a caller could not tell "converted" from "never reached". Now it returns
- *   `{ reports, failedSpaces }`, a space that is not converted is named in `failedSpaces` WITH ITS REASON, and the boot ERROR line
- *   is built from the same list.
+ *   `{ reports, failedSpaces }`, and a space that is not converted is named in `failedSpaces` WITH ITS REASON.
  * - **A hung space cost a bound per document.** The per-document catch swallowed every failure, a timeout included, so a space whose
  *   store stopped answering paid one bound for each document it walked. A timeout (or a store that is down) now ends the SPACE.
  *
@@ -46,7 +43,7 @@ const SOURCE = 'g19_src';
 const ENTITY = 'aaaaaaaa-0000-4000-8000-000000000019';
 const AUTHOR = { instanceId: 'g19-test', instanceLabel: 'test' };
 
-let mongo; let loader; let conversion; let onBoot; let signals;
+let mongo; let loader; let conversion; let signals;
 let faults;
 let restoreBound = () => {};
 const lines = [];
@@ -83,7 +80,6 @@ describe('the link conversion isolates a failing space and names it (real MongoD
     loader = await import('../../server/dist/config/loader.js');
     configure(['boot']);
     conversion = await import('../../server/dist/brain/links-conversion.js');
-    onBoot = await import('../../server/dist/brain/links-convert-on-boot.js');
     await import('../../server/dist/db/drop-link-arrays.js');
     signals = await import('../../server/dist/util/housekeeping-signals.js');
     const { subscribeLogLines } = await import('../../server/dist/util/log.js');
@@ -160,19 +156,6 @@ describe('the link conversion isolates a failing space and names it (real MongoD
       assert.deepEqual(said(new RegExp(`Link conversion failed for space '${GOOD}'`), walkLines), []);
     });
 
-    it('convertLinksOnBoot says ONE ERROR line naming both, with their reasons and the remedy, and marks nothing it must not', async () => {
-      faults.fail('bulkWrite', `${SOFT}_links`, new Error('g19 simulated: the link write was refused'), { times: 50 });
-      lines.length = 0;
-      await onBoot.convertLinksOnBoot();
-      const errors = said(/Link conversion FAILED/);
-      assert.equal(errors.length, 1, `expected one ERROR summary, got:\n${errors.join('\n')}`);
-      assert.match(errors[0], new RegExp(`${BAD} \\(.+\\)`), 'the unreadable space is not named with its reason');
-      assert.match(errors[0], new RegExp(`${SOFT} \\(3 document\\(s\\) failed to reconcile\\)`));
-      assert.doesNotMatch(errors[0], new RegExp(GOOD), 'a converted space is named as failed');
-      assert.match(errors[0], /The next boot retries/);
-      assert.equal(marked(BAD), false);
-      assert.equal(marked(SOFT), false);
-    });
   });
 
   describe('a timeout inside a document ends the SPACE, not one document', () => {

@@ -211,16 +211,6 @@ function bootRoots() {
  * "it is only additive": additive protects the DATA, not the migration's premise.
  */
 const SANCTIONED = new Map([
-  ['server/src/brain/links-convert-on-boot.ts:convertLinksOnBoot', {
-    // `reconcileLinkRows` is the one link-row writer since `Q-99` part 3 (`reconcileLinks` delegates to it); the
-    // migration reaches the same writes it always did.
-    writes: ['server/src/brain/write-plan/commit.ts:reconcileLinkRows'],
-    why: 'The 5.0 link-array migration, owner-directed 2026-09-17 after the canary operator reported that '
-      + '`npm run links:convert` cannot run on a deployed instance (`scripts/` is not in the image). '
-      + '`MIN_PEER_VERSION` derives from our own major, so a 5.0 instance refuses every 4.x peer at the '
-      + 'handshake and no peer can write the arrays back. Additive on top of that: it creates link records '
-      + 'and removes no array, and a space is correct before, during and after. Removed at 6.0.',
-  }],
   /*
    * NOT a version-floor argument, and the gate has no way to say what this one is, so it is said here. The rule exists because a
    * peer on older code rewrites a whole synced document and undoes the migration. This write is `$unset: { _functionalGuard }`
@@ -261,15 +251,19 @@ describe('the sweep works before it is trusted', () => {
   it('the boot walk follows a call into another module, which is the whole of Q-24', () => {
     /*
      * The case the gate was blind to, asserted as a REACHABILITY rather than as the absence of a comment.
-     * `convertLinksOnBoot` is reached through a dynamic import, calls a local helper, and that helper
-     * calls into a second module — three hops, two modules and an `await import(…)`, every one of which
-     * was a reason the earlier attempts resolved nothing.
+     * `clearStaleWriteGuard` lies several calls and modules below `startConfiguredInstanceServices`, every one of which was a
+     * reason the earlier attempts resolved nothing.
      */
     const reach = reachableFrom(INDEX, bootRoots());
-    // `convertSpaceInWalk`, the conversion of ONE space inside the walk `convertAndMarkSpaces` runs (b53 G19): the boot reaches
-    // it through that walk, and `convertSpaceLinks` is the single-space entry the script uses.
-    assert.ok(reach.has('server/src/brain/links-conversion.ts:convertSpaceInWalk'),
-      'the boot walk no longer reaches the link conversion, so it is back to reading one body at a time');
+    assert.ok(reach.has('server/src/brain/write-plan/commit.ts:clearStaleWriteGuard'),
+      'the boot walk no longer reaches a write below the services, so it is back to reading one body at a time');
+  });
+
+  it('no start converts links: that is the operator\'s script alone', () => {
+    const converts = [...INDEX.bodies.keys()].filter(k => k.startsWith('server/src/brain/links-conversion.ts:convert'));
+    assert.ok(converts.length > 0, 'the conversion is not found in the source, so this case checks nothing');
+    const reach = reachableFrom(INDEX, bootRoots());
+    assert.deepEqual(converts.filter(k => reach.has(k)), [], 'a start reaches the link conversion');
   });
 
   it('the boot walk follows a call written INSIDE a walk callback, and not one inside any other closure', () => {

@@ -1,0 +1,132 @@
+/**
+ * A start converts no links: a space that still holds the 4.x link lists is named with the way out, and any other space is marked.
+ *
+ * ## The rule
+ *
+ * Until 5.0 a link was an id in a list on the fact, the chrono entry or the file. The 5.x and 6.x starts turned the lists into link records and
+ * marked the space (`completeLinkage`). From 7.0 on no start does; `dropLinkArrays` (`server/src/db/drop-link-arrays.ts`) asks each unmarked space
+ * one question instead:
+ *
+ * - **It holds a list with a link in it:** nothing of the space is touched and it stays unmarked. One ERROR line names every such space and the
+ *   version whose start converts it.
+ * - **It holds none:** there is nothing to convert, so it is marked, and its connections can be read. An empty list and the list of a deleted
+ *   file hold nothing a conversion would turn into a link.
+ * - **It cannot be read:** it stays unmarked and is named with the reason, and the space after it is still asked.
+ *
+ * A marked space with left-over lists is cleared as before (`the-retired-arrays-leave-the-disk-db.test.js`).
+ *
+ * Run: `node --test testing/standalone/a-start-converts-no-links-and-names-the-way-out-db.test.js` (a Mongo the harness accepts, a prior
+ * `npm run build` in server/).
+ */
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
+
+const skip = await mongoSkipReason();
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ythril-start-links-'));
+// The loader reads CONFIG_PATH when it is first imported.
+process.env['CONFIG_PATH'] = path.join(tmpDir, 'config.json');
+
+const ENTITY = 'aaaaaaaa-0000-4000-8000-000000000061';
+
+/** The six lists, by the collection of the record that held them: a space with a link in any one of them is held back. */
+const OLD_LISTS = [
+  ['facts', 'entityIds'], ['chrono', 'entityIds'], ['chrono', 'memoryIds'],
+  ['files', 'entityIds'], ['files', 'memoryIds'], ['files', 'chronoIds'],
+];
+const HOLDING = OLD_LISTS.map(([collection, list]) => ({ id: `holds-${collection}-${list.toLowerCase()}`, collection, list }));
+const NONE = 'holds-none';
+const EMPTY = 'holds-empty-lists';
+const GONE = 'holds-a-deleted-files-list';
+const UNREADABLE = 'cannot-be-read';
+const LAST = 'comes-last';
+const SPACES = [...HOLDING.map(h => h.id), NONE, EMPTY, GONE, UNREADABLE, LAST];
+
+let mongo, loader, outcome;
+const lines = [];
+
+const row = (space, collection, over = {}) => ({
+  _id: `${space}-${collection}`, spaceId: space, seq: 1,
+  ...(collection === 'facts' ? { fact: 'a fact' } : collection === 'chrono' ? { title: 'an entry' } : { path: `${space}.md` }), ...over,
+});
+const marked = id => loader.getConfig().spaces.find(s => s.id === id)?.completeLinkage === true;
+const errorLines = () => lines.filter(l => /\[ERROR/.test(l));
+
+describe('a start converts no links (real MongoDB)', { skip }, () => {
+  before(async () => {
+    mongo = await openTestMongo('startlinks');
+    const db = mongo.getDb();
+    for (const { id, collection, list } of HOLDING) {
+      await db.collection(`${id}_entities`).insertOne({ _id: ENTITY, spaceId: id, name: 'E', type: 'thing', seq: 1 });
+      // The list lies on the last of the space's records, so a read that stops at the first one shows.
+      await db.collection(`${id}_${collection}`).insertMany([row(id, collection), row(id, collection, { _id: `${id}-with-a-link`, [list]: [ENTITY], seq: 2 })]);
+    }
+    await db.collection(`${NONE}_facts`).insertOne(row(NONE, 'facts'));
+    for (const c of ['facts', 'chrono', 'files']) {
+      await db.collection(`${EMPTY}_${c}`).insertOne(row(EMPTY, c, Object.fromEntries(OLD_LISTS.filter(([of]) => of === c).map(([, list]) => [list, []]))));
+    }
+    await db.collection(`${GONE}_files`).insertOne(row(GONE, 'files', { entityIds: [ENTITY], deletedAt: '2026-01-01T00:00:00.000Z' }));
+    // A view whose one source record its pipeline cannot convert: every read that reaches the record fails.
+    await db.collection('startlinks_source').insertOne(row(UNREADABLE, 'facts', { entityIds: [ENTITY], a: 'not a number' }));
+    await db.createCollection(`${UNREADABLE}_facts`, { viewOn: 'startlinks_source', pipeline: [{ $match: { $expr: { $gt: [{ $toInt: '$a' }, 0] } } }] });
+    await db.collection(`${LAST}_facts`).insertOne(row(LAST, 'facts'));
+
+    fs.writeFileSync(process.env['CONFIG_PATH'], JSON.stringify({
+      instanceId: 'start-links-test', instanceLabel: 'test', tokens: [], networks: [], spaces: SPACES.map(id => ({ id, label: id, folders: [] })),
+    }), { mode: 0o600 });
+    loader = await import('../../server/dist/config/loader.js');
+    loader.loadConfig();
+    const { dropLinkArrays } = await import('../../server/dist/db/drop-link-arrays.js');
+    const { subscribeLogLines } = await import('../../server/dist/util/log.js');
+    const unsubscribe = subscribeLogLines(l => lines.push(l));
+    try { outcome = await dropLinkArrays(); } finally { unsubscribe(); }
+  });
+
+  after(async () => {
+    await closeTestMongo();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  for (const { id, collection, list } of HOLDING) {
+    it(`a link in ${collection}.${list} holds the space back, with nothing of it touched`, async () => {
+      assert.equal(marked(id), false, 'the space was marked while a list still holds a link');
+      assert.deepEqual((await mongo.getDb().collection(`${id}_${collection}`).findOne({ _id: `${id}-with-a-link` }))[list], [ENTITY]);
+      assert.equal(await mongo.getDb().collection(`${id}_links`).countDocuments({}), 0, 'a start wrote a link');
+      assert.ok(outcome.unconverted.includes(id), JSON.stringify(outcome));
+    });
+  }
+
+  it('one ERROR line names every space held back, and the version whose start converts it', () => {
+    const naming = errorLines().filter(l => HOLDING.some(h => l.includes(h.id)));
+    assert.equal(naming.length, 1, `expected one line, got:\n${naming.join('\n')}`);
+    for (const { id } of HOLDING) assert.ok(naming[0].includes(id), `${id} is not named: ${naming[0]}`);
+    assert.match(naming[0], /6\.5/, 'the line does not say which version converts the space');
+    for (const id of [NONE, EMPTY, GONE, LAST]) assert.ok(!naming[0].includes(id), `${id} holds nothing to convert and is named: ${naming[0]}`);
+  });
+
+  for (const [id, holds] of [[NONE, 'no list'], [EMPTY, 'only empty lists'], [GONE, 'only the list of a deleted file'], [LAST, 'no list, after one that cannot be read']]) {
+    it(`a space with ${holds} is marked`, async () => {
+      assert.equal(marked(id), true, JSON.stringify(outcome));
+      const { linkConversionRefusal } = await import('../../server/dist/brain/link-adjacency.js');
+      assert.equal(linkConversionRefusal(loader.getConfig().spaces.find(s => s.id === id)), null, 'its connections cannot be read');
+    });
+  }
+
+  it('a space that cannot be read stays unmarked and is named with the reason', () => {
+    assert.equal(marked(UNREADABLE), false, 'a space nobody could read was marked');
+    const failure = outcome.failed.find(f => f.spaceId === UNREADABLE);
+    assert.ok(failure?.reason, `the space is not among the failures: ${JSON.stringify(outcome)}`);
+    assert.equal(lines.filter(l => l.includes(`'${UNREADABLE}'`)).length, 1, lines.join('\n'));
+  });
+
+  it('the refusal of a link read says the way out', async () => {
+    const { linkConversionRefusal } = await import('../../server/dist/brain/link-adjacency.js');
+    const said = linkConversionRefusal(loader.getConfig().spaces.find(s => s.id === HOLDING[0].id));
+    assert.match(String(said), new RegExp(HOLDING[0].id));
+    assert.match(String(said), /6\.5/, 'the refusal does not say which version converts the space');
+    assert.doesNotMatch(String(said), /[Ee]very start/, 'the refusal promises a conversion no start makes');
+  });
+});

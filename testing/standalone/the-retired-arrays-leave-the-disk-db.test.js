@@ -1,5 +1,5 @@
 /**
- * The boot migration clears the 4.x link arrays off disk — AFTER the conversion has read them.
+ * A start clears the 4.x link arrays off disk — only in a space whose links were converted.
  *
  * Runs in the OFFLINE subset, like every other `-db` file here: it drives a real MongoDB through the
  * server's own data layer and needs no running instance.
@@ -14,12 +14,11 @@
  * advisory, so nothing ever contradicts it — and a permanent false alarm teaches an operator to ignore the
  * one signal that means data really is missing.
  *
- * ## The ORDER is the dangerous half
+ * ## The MARK is the dangerous half
  *
- * `convertLinksOnBoot` reads those arrays to create the link records that replace them. Run the clear
- * first and it deletes the only copy of an unconverted space's pre-upgrade links — silently, because an
- * empty array and a converted array look identical to everything downstream. So the clear runs last, and
- * only over spaces the conversion has MARKED.
+ * In an unconverted space those arrays are the only copy of its pre-upgrade links, and clearing them would be
+ * silent, because an empty array and a converted array look identical to everything downstream. So the clear runs
+ * only over spaces that are MARKED as converted.
  *
  * Both halves are asserted here: what it clears, and what it refuses to touch.
  *
