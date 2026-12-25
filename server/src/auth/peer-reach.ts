@@ -2,8 +2,8 @@
  * What the token of another instance reaches here: one rule, asked by the sync doors and by every other door.
  *
  * - **A member reaches the spaces of the networks it is a member of now**, those that its token names. It writes where a network that carries
- *   the space lets it send: every member of a club, a closed or a democratic network, the parent of this instance in a tree, the publisher in
- *   pub/sub. A child and a subscriber read.
+ *   the space lets it send: every member of a club, a closed or a democratic network, the parent of this instance in a tree, also one it took for a
+ *   time, and the publisher in pub/sub. A child and a subscriber read.
  * - **An instance whose handshake or whose join is not through reaches no space.**
  * - **An instance that no network and no join round here names has the rights of its token.** That is one whose network is set up on its side only.
  * - **A token that an administrator gave administrator rights keeps them** ({@link rightsInForce}), whoever made it. The start names it. At the sync
@@ -46,8 +46,10 @@ export function peerReach(cfg: Pick<Config, 'networks'>, token: object | null | 
   return (spaceId, networkId) => {
     const carrying = networksHolding(spaceId, { networks: networkId ? shared.filter(n => n.id === networkId) : shared });
     if (carrying.length === 0) return 'none';
-    // A direction is stored as this instance sees it: `push` is a member that it sends to and takes nothing from.
-    const sends = (n: NetworkConfig): boolean => !isDirectionalNetwork(n) || n.members.some(m => m.instanceId === id && m.direction !== 'push');
+    // A direction is stored as this instance sees it: `push` is a member that it sends to and takes nothing from. A parent taken for a time is stored
+    // so too (`reparentSelfAct`), and it sends all the same.
+    const sends = (n: NetworkConfig): boolean => !isDirectionalNetwork(n) || n.temporaryReparent?.newParentInstanceId === id
+      || n.members.some(m => m.instanceId === id && m.direction !== 'push');
     return carrying.some(sends) ? 'write' : 'read';
   };
 }
