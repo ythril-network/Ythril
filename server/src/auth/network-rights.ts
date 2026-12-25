@@ -39,7 +39,8 @@
  *
  * The remote network's space list arrives in the handshake's APPLY step, before anything is written locally and
  * before FINALIZE — so the check runs in that gap (`networkJoinRefusal`). Refused there, the handshake is simply
- * never finalized, and the token apply created on the inviter expires with the handshake.
+ * never finalized, and the token apply created on the inviter expires with the handshake. A token that could join no
+ * network, whatever that list says, is refused before the inviter is called (`everyJoinRefusal`).
  *
  * An instance admin passes both, as it always did.
  */
@@ -147,6 +148,22 @@ export function networkJoinRefusal(caller: Caller, spaces: { existing: string[];
     }
   }
   return reasons.length ? `This token may not join the network: ${reasons.join('; ')}.` : null;
+}
+
+/**
+ * Why this token may join NO remote network, whatever spaces it carries, or `null` when there is one it may join. Asked before the inviter
+ * is called. `here` is every space of this instance.
+ *
+ * It asks {@link networkJoinRefusal} for each single space a join could land on, so the two cannot disagree: the spaces here, those the token has
+ * a row for and that are not here yet, and one that nothing names, which only the floor covers.
+ */
+export function everyJoinRefusal(caller: Caller, here: string[]): string | null {
+  const notHereYet = Object.keys(caller.rights?.perSpace ?? {}).filter(s => !here.includes(s));
+  const mayJoinSome = here.some(s => networkJoinRefusal(caller, { existing: [s], toCreate: [] }) === null)
+    || [...notHereYet, ''].some(s => networkJoinRefusal(caller, { existing: [], toCreate: [s] }) === null);
+  if (mayJoinSome) return null;
+  return "This token may not join a network: that needs 'write' on networks for a space here, or administering one, or the right to create spaces "
+    + "with a floor of 'write' on networks.";
 }
 
 /**
