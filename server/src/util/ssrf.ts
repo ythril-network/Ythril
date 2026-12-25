@@ -35,6 +35,7 @@ import dns from 'node:dns/promises';
 import type { Readable } from 'node:stream';
 import { fetch as undiciFetch, Agent } from 'undici';
 import { log, peerText } from './log.js';
+import { maxUpstreamResponseBytes, readBounded, stopReading } from './bounded-bytes.js';
 
 /** Thrown by the async SSRF guards when a target resolves to a blocked address. */
 export class SsrfBlockedError extends Error {
@@ -541,6 +542,26 @@ async function normaliseBody(init: RequestInit): Promise<RequestInit> {
   return { ...init, body: bytes as unknown as BodyInit, headers };
 }
 
+/** The limit for a caller that reads the status alone: the short answer such a receiver gives, so that its connection ends in order. */
+export const STATUS_ONLY_MAX_BYTES = 64 * 1024;
+
+/**
+ * A response's body taken off its connection: its bytes, or a body that throws what stopped the read.
+ *
+ * 204/205/304 are null-body statuses — the Response constructor throws if given ANY body (even an empty buffer). A peer's `/api/notify`
+ * returns 204, so those get none. The failing body throws when it is READ and not before: a caller that cancels it unread has nothing to catch.
+ */
+async function detachedBody(resp: Response, maxBytes: number): Promise<BodyInit | null> {
+  if (resp.status === 204 || resp.status === 205 || resp.status === 304) return null;
+  if (!resp.body) return null;
+  try {
+    // A Buffer is a body at run time; this project's `BodyInit` predates that (see `normaliseBody`).
+    return await readBounded(resp, 'upstream', maxBytes) as unknown as BodyInit;
+  } catch (err) {
+    return new ReadableStream({ pull(body) { body.error(err); } }, { highWaterMark: 0 });
+  }
+}
+
 /**
  * SSRF-safe replacement for `fetch`. Before each request it resolves and
  * validates the target (via `assertUrlSafeResolved`), then **pins the connection
@@ -571,11 +592,17 @@ async function normaliseBody(init: RequestInit): Promise<RequestInit> {
  * connection delivers it, every guard above unchanged (the address validated and pinned, every redirect re-validated): the pinned
  * agent is told to close once the in-flight request finishes, which it does when the body is read to its end, cancelled or
  * aborted. Such a caller MUST read, cancel or abort the body; a body it never touches holds the connection until its signal fires.
+ *
+ * ## A buffered body ends at a limit, and a failed one is never an empty one
+ *
+ * At most `maxBytes` are read (`maxUpstreamResponseBytes` unless the caller names its own), counted while they arrive. A body that passes the
+ * limit, breaks off or times out does not fail this call: the status was received, and it is all some callers ask. What stopped the read is thrown
+ * to whoever reads the body of the response returned here.
  */
 export async function ssrfSafeFetch(
   rawUrl: string,
   init: SsrfRequestInit = {},
-  opts: { maxRedirects?: number; lookup?: DnsLookup; fetchImpl?: typeof fetch; allowPrivate?: boolean; streamBody?: boolean } = {},
+  opts: { maxRedirects?: number; lookup?: DnsLookup; fetchImpl?: typeof fetch; allowPrivate?: boolean; streamBody?: boolean; maxBytes?: number } = {},
 ): Promise<Response> {
   const maxRedirects = opts.maxRedirects ?? 3;
   const injected = opts.fetchImpl;
@@ -612,21 +639,15 @@ export async function ssrfSafeFetch(
         void agent.close().catch(() => { /* best-effort */ });
         return resp;
       }
-      // Detach from the pinned connection: buffer the (small) body and close the
-      // agent so no socket lingers past return. Webhook callers read only status.
-      const buf = await resp.arrayBuffer().catch(() => new ArrayBuffer(0));
-      await agent.close().catch(() => { /* best-effort */ });
-      // 204/205/304 are null-body statuses — the Response constructor throws if given ANY body
-      // (even an empty buffer). A peer's `/api/notify` returns 204, so reconstruct with a null body
-      // for those statuses. (The injected-fetchImpl test path returns `resp` directly above, which is
-      // why unit tests never exercised this branch.)
-      const nullBody = resp.status === 204 || resp.status === 205 || resp.status === 304;
-      return new Response(nullBody ? null : buf, { status: resp.status, statusText: resp.statusText, headers: resp.headers as unknown as HeadersInit });
+      // Detach from the pinned connection: take the body off it, up to the limit, and end the agent so no socket lingers past return.
+      const body = await detachedBody(resp, opts.maxBytes ?? maxUpstreamResponseBytes());
+      await agent.destroy().catch(() => { /* best-effort */ });
+      return new Response(body, { status: resp.status, statusText: resp.statusText, headers: resp.headers as unknown as HeadersInit });
     }
-    // Redirect: drain the body, close this hop's agent, then follow + re-validate.
+    // Redirect: its body says nothing we follow, so it is not read. End this hop's agent, then follow + re-validate.
     if (agent) {
-      await resp.arrayBuffer().catch(() => { /* ignore */ });
-      await agent.close().catch(() => { /* best-effort */ });
+      await stopReading(resp.body);
+      await agent.destroy().catch(() => { /* best-effort */ });
     }
     current = new URL(location, current).toString();
   }

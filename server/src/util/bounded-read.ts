@@ -31,36 +31,10 @@
 import { textOf } from '@ythril-network/schema/internal';
 import { withoutModelKeys } from '../config/model-keys.js';
 import { peerText, redactSecrets } from './log.js';
+import { maxUpstreamResponseBytes, readBounded } from './bounded-bytes.js';
 
-/**
- * Default ceiling for one upstream response body.
- *
- * 256 MiB: comfortably above a legitimate 50-page render at 600 DPI (the shipped `maxPages` default at the
- * schema's maximum quality), and far below anything that threatens the heap. Deliberately one generous number
- * rather than a per-caller guess — a cap tuned so tightly that it rejects real work would be reverted, and a
- * reverted cap protects nothing.
- *
- * `YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES` raises or lowers it. An operator who has set `maxPages: 2000` at 600 DPI
- * genuinely needs more than this, and the error message says so rather than leaving them to guess.
- */
-export const DEFAULT_MAX_UPSTREAM_RESPONSE_BYTES = 256 * 1024 * 1024;
-
-export function maxUpstreamResponseBytes(): number {
-  const raw = process.env['YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES']?.trim();
-  if (!raw) return DEFAULT_MAX_UPSTREAM_RESPONSE_BYTES;
-  const n = Number(raw);
-  // A malformed value must not silently remove the bound, so it falls back rather than becoming 0 or NaN.
-  if (!Number.isFinite(n) || n <= 0) return DEFAULT_MAX_UPSTREAM_RESPONSE_BYTES;
-  return n;
-}
-
-/**
- * The refusal of a body past its ceiling, a class of its own so a caller that has a word for "too large" (a schema snapshot over its cap, `over_cap`)
- * tells it from a body that failed to parse or a connection that broke, without reading the message.
- */
-export class ResponseTooLargeError extends Error {
-  constructor(message: string) { super(message); this.name = 'ResponseTooLargeError'; }
-}
+// The limit and its refusal, for the readers' callers: one door for everything about reading an answer.
+export { DEFAULT_MAX_UPSTREAM_RESPONSE_BYTES, maxUpstreamResponseBytes, ResponseTooLargeError } from './bounded-bytes.js';
 
 /** How much of an upstream error body is worth keeping. Three call sites chose 200 independently; that is the standard. */
 export const ERROR_BODY_CHARS = 200;
@@ -69,11 +43,7 @@ export const ERROR_BODY_CHARS = 200;
 const ERROR_READ_LIMIT = 1024 * 1024;
 
 /**
- * Read a JSON response with a hard size ceiling.
- *
- * Checks `content-length` first — a declared oversize body is refused without reading a byte — then streams and
- * aborts the moment the cap is passed. The `content-length` check is an optimisation, not the guard: it is
- * advisory and an upstream may omit or lie about it, which is why the streaming check exists regardless.
+ * Read a JSON response with a hard size ceiling (`readBounded`).
  *
  * @param label  Named in the error, because "response too large" without a source is an unactionable log line.
  */
@@ -82,41 +52,7 @@ export async function boundedJson<T>(
   label: string,
   maxBytes: number = maxUpstreamResponseBytes(),
 ): Promise<T> {
-  const tooBig = (detail: string): Error => new ResponseTooLargeError(
-    `${label} response ${detail} (max ${maxBytes} bytes). If this is legitimate, raise `
-    + 'YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES.',
-  );
-
-  const declared = res.headers.get('content-length');
-  if (declared && Number(declared) > maxBytes) {
-    throw tooBig(`too large: ${declared} bytes`);
-  }
-
-  if (!res.body) {
-    // Some runtimes buffer bodies and expose no stream. Fall back to text() with a post-hoc check — weaker,
-    // because the allocation has already happened, but it is the only option and it still refuses to PARSE.
-    const text = await res.text();
-    if (Buffer.byteLength(text, 'utf8') > maxBytes) throw tooBig(`exceeded ${maxBytes} bytes`);
-    return parsedAnswer<T>(text, label);
-  }
-
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      // Cancel rather than drain: the point is to stop paying for bytes we have already decided to refuse.
-      try { await reader.cancel(); } catch { /* the connection is going away anyway */ }
-      throw tooBig(`exceeded ${maxBytes} bytes`);
-    }
-    chunks.push(value);
-  }
-  const merged = Buffer.concat(chunks.map(c => Buffer.from(c.buffer, c.byteOffset, c.byteLength)));
-  return parsedAnswer<T>(merged.toString('utf8'), label);
+  return parsedAnswer<T>((await readBounded(res, label, maxBytes)).toString('utf8'), label);
 }
 
 /**
