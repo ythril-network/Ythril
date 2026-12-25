@@ -252,7 +252,8 @@ export async function moveSpaceData(
     if (back.failures[0]) throw back.failures[0].err;
   });
   try {
-    rewrite = await repairStaleSpaceIdsReporting(newId, newId, earlierAttempt ? undefined : movedNames);
+    // Quiet: every document it rewrites was moved by this rename or by an earlier attempt of it, while the space was closed. Nothing was damaged.
+    rewrite = await repairStaleSpaceIdsReporting(newId, newId, earlierAttempt ? undefined : movedNames, { quiet: true });
   } catch (err) {
     stepFailed(`Could not rewrite spaceId field for renamed space ${newId}`, err, errors);
   }
