@@ -410,7 +410,9 @@ describe('the conflict tools answer what the routes answer, from the same acts (
       const r = WRITER();
       // The caller builder every review tool shares (review-tool.ts, bundle-20 slice 5).
       const { callerOfToolCall } = await import('../../server/dist/mcp/tools/review-tool.js');
-      assert.deepEqual(callerOfToolCall(contextOf(tools['resolve_conflict'], {}, r)), { rights: r, tokenId: TOKEN_ID, tokenLabel: TOKEN_LABEL });
+      const { onActed, ...caller } = callerOfToolCall(contextOf(tools['resolve_conflict'], {}, r));
+      assert.equal(typeof onActed, 'function');
+      assert.deepEqual(caller, { rights: r, tokenId: TOKEN_ID, tokenLabel: TOKEN_LABEL });
     });
 
     it('answers a call of a connection without a rights matrix as a token that holds nothing: 200 with nothing, or the 404', async () => {

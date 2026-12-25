@@ -150,7 +150,9 @@ describe('the contradiction tools answer as the routes do (Q-1042)', { skip }, (
     it('carries the token\'s rights, id and label from the call (webhooks and resolvedBy read them)', () => {
       const rights = BOTH();
       const ctx = contextOf(tools.resolve, { id: ID }, { rights });
-      assert.deepEqual(tools.callerOf(ctx), { rights, tokenId: TOKEN.id, tokenLabel: TOKEN.label });
+      const { onActed, ...caller } = tools.callerOf(ctx);
+      assert.equal(typeof onActed, 'function');
+      assert.deepEqual(caller, { rights, tokenId: TOKEN.id, tokenLabel: TOKEN.label });
     });
 
     it('a resolve is recorded under the token\'s label: resolvedBy on the answer and on the candidate', async () => {
