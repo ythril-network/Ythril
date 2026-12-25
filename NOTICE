@@ -632,6 +632,23 @@ Copyright (c) 2020 Vladimir Mandic
 License: Apache License 2.0
 Copyright (c) 2013 Lovell Fuller and contributors
 
+Version 0.35.6. It loads the package below, a shared library of its own beside it (`@img/sharp-libvips-linux-x64`, or the build for
+the machine's processor and system).
+
+### @img/sharp-libvips-linux-x64
+
+License: GNU Lesser General Public License v3.0 or later
+Copyright the libvips authors, and the authors of the libraries it holds
+
+Version 1.3.5, built by the sharp project and shipped unmodified, as a file that can be replaced by another build. It holds libvips 8.18.8
+and the libraries that read and draw pictures. Corresponding source and build scripts: https://github.com/lovell/sharp-libvips
+(tag v1.3.5). Their licenses, as that project's THIRD-PARTY-NOTICES.md names them:
+
+- GNU Lesser General Public License v3.0: fribidi, glib, libexif, libheif, librsvg, libvips, pango, proxy-libintl
+- Mozilla Public License: cairo
+- BSD-like and permissive: aom (with the Alliance for Open Media Patent License 1.0), cgif, expat, fontconfig, freetype, harfbuzz, highway,
+  lcms, libarchive, libffi, libimagequant, libnsgif, libpng, libtiff, libultrahdr, libwebp, libxml2, mozjpeg, pixman, zlib-ng
+
 ### @jsverse/transloco
 
 License: MIT
