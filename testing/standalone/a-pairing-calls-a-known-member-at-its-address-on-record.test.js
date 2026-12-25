@@ -1,29 +1,38 @@
 /**
- * A pairing with an instance this one already knows, from any network, calls the address on record; only an unknown instance is called at the
- * address its introduction names.
+ * A pairing with an instance this one already knows, from any network, is opened and answered only when the introduced address is on record for
+ * it. An unknown instance is called at the address its introduction names.
  *
- * - A member's address is its own word, so an introduction does not change it.
+ * - Where the two addresses differ, nothing is sent and the introduction says why. The operator settles which one is right.
  * - A pairing that fails or is refused leaves the token held for that member, and the one it holds here, as they were.
- * - Any address on record counts, from any network; the introduced one is called when it is among them.
- * - A pairing called at an address on record is finished once it is confirmed, and stored at the address on record then.
- * - An instance that became known while its pairing was open is not paired at another address than the one on record.
- * - An unknown instance is stored at the address that was called, whatever its introduction says by then.
- * - A pairing replaces the tokens between two instances, so one runs at a time, whatever the network.
+ * - Any address on record counts, from any network. A slash at the end makes no other address.
+ * - An instance that became known at another address while its pairing was open is not paired.
+ * - A member is stored at the address that was called, whatever its introduction says by then.
+ * - A pairing that has ended is not stored, also when its confirmation came in time.
+ * - A pairing in one network does not wait for one in another.
  *
  * Run: node --test testing/standalone/a-pairing-calls-a-known-member-at-its-address-on-record.test.js  (requires a prior server build)
  */
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { tempInstanceDir, removeInstanceDir, bootInstance, startFakePeer, allowEngineToDialPrivatePeers } from './_vote-round-instance.mjs';
 import { SELF, P1 } from './_vote-round-sites.mjs';
 import { NET, member, network } from './_governance-cycle.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 
+const bcrypt = createRequire(new URL('../../server/package.json', import.meta.url))('bcrypt');
 const dir = tempInstanceDir('ythril-known-pairing-');
 /** Greater than SELF, so this instance is the one that opens. */
 const SUBJECT = 'ffffffff-0000-4000-8000-0000000000a2';
 const HELD = 'token-held-for-the-member';
 const HANDED = 'ythril_handed-over-by-the-pairing';
+
+/** A promise and the function that settles it. */
+function gate() {
+  let open;
+  const opened = new Promise(resolve => { open = resolve; });
+  return { opened, open };
+}
 
 describe('a pairing with an introduced instance', { skip: privateAddressSkipReason() }, () => {
   let onRecord, named, pairing;
@@ -32,8 +41,8 @@ describe('a pairing with an introduced instance', { skip: privateAddressSkipReas
   let meanwhile = () => {};
   before(async () => {
     allowEngineToDialPrivatePeers();
-    [onRecord, named] = await Promise.all([0, 1].map(() => startFakePeer(async () => {
-      await meanwhile();
+    [onRecord, named] = await Promise.all([0, 1].map(() => startFakePeer(async (...request) => {
+      await meanwhile(...request);
       return { status, body: status === 200 ? { status: 'paired' } : { error: 'refused' } };
     })));
     pairing = await import('../../server/dist/networks/member-introductions.js');
@@ -53,32 +62,57 @@ describe('a pairing with an introduced instance', { skip: privateAddressSkipReas
       ...(known ? [other()] : []),
     ],
   });
+  /** A second club that introduces the same instance as the first network does. */
+  const alsoIntroducedIn = (cfg, id, extra = {}) =>
+    cfg.networks.push(network('club', [member(P1)], { id, label: 'Another', introductions: [{ ...cfg.networks[0].introductions[0] }], ...extra }));
   const calls = () => ({ onRecord: onRecord.seen.length, named: named.seen.length });
   const held = (loader) => ({ outbound: loader.getSecrets().peerTokens[SUBJECT], inbound: loader.getConfig().tokens.filter(t => t.peerInstanceId === SUBJECT).map(t => t.id) });
-  const listed = (loader) => loader.getConfig().networks.find(n => n.id === NET).members.find(m => m.instanceId === SUBJECT);
+  const networkOf = (loader, id = NET) => loader.getConfig().networks.find(n => n.id === id);
+  const listed = (loader, id = NET) => networkOf(loader, id).members.find(m => m.instanceId === SUBJECT);
+  const reasonOf = (loader) => networkOf(loader).introductions[0].lastError ?? '';
   const UNTOUCHED = { outbound: HELD, inbound: ['token-of-the-member'] };
 
   for (const type of ['club', 'closed', 'democratic']) {
-    it(`${type}: opened here, calls a known member at the address on record, and a refusal changes no token`, async () => {
+    it(`${type}: opened here, a known member introduced at another address is not called, and the introduction says why`, async () => {
       const loader = await boot(type, true);
       await pairing.pairIntroduced(NET);
-      assert.deepEqual(calls(), { onRecord: 1, named: 0 });
+      assert.deepEqual(calls(), { onRecord: 0, named: 0 });
+      assert.match(reasonOf(loader), /address on record/);
       assert.deepEqual(held(loader), UNTOUCHED);
       assert.equal(listed(loader), undefined);
     });
 
-    it(`${type}: answered here, calls a known member at the address on record, and a refusal changes no token`, async () => {
+    it(`${type}: answered here, a known member introduced at another address is not called, and the introduction says why`, async () => {
       const loader = await boot(type, true);
       const answer = await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED });
-      assert.equal(answer.status, 502);
-      assert.deepEqual(calls(), { onRecord: 1, named: 0 });
+      assert.equal(answer.status, 403);
+      assert.doesNotMatch(JSON.stringify(answer.body), /http|on record/, 'the caller has no credential, so the answer does not say what is on record');
+      assert.deepEqual(calls(), { onRecord: 0, named: 0 });
+      assert.match(reasonOf(loader), /address on record/);
       assert.deepEqual(held(loader), UNTOUCHED);
       assert.equal(listed(loader), undefined);
     });
   }
 
-  it('stores a known member that confirmed at the address on record', async () => {
+  it('a known member without an address on record is not called either', async () => {
     const loader = await boot('club', true);
+    networkOf(loader, 'net-2').members[0].url = '';
+    await pairing.pairIntroduced(NET);
+    assert.equal((await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED })).status, 403);
+    assert.deepEqual(calls(), { onRecord: 0, named: 0 });
+    assert.deepEqual(held(loader), UNTOUCHED);
+  });
+
+  it('a refusal by a member called at the address on record changes no token', async () => {
+    const loader = await boot('club', true, { url: onRecord.url });
+    assert.equal((await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED })).status, 502);
+    assert.deepEqual(calls(), { onRecord: 1, named: 0 });
+    assert.deepEqual(held(loader), UNTOUCHED);
+    assert.equal(listed(loader), undefined);
+  });
+
+  it('stores a known member that confirmed at the address on record', async () => {
+    const loader = await boot('club', true, { url: onRecord.url });
     status = 200;
     assert.equal((await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED })).status, 200);
     assert.deepEqual(calls(), { onRecord: 1, named: 0 });
@@ -94,28 +128,44 @@ describe('a pairing with an introduced instance', { skip: privateAddressSkipReas
     assert.equal(listed(loader)?.url, named.url);
   });
 
-  it('calls the introduced address when it is on record in one network and an older one in another', async () => {
+  it('calls the introduced address when it is on record in one network and another one in a second', async () => {
     const loader = await boot('club', true);
-    const cfg = loader.getConfig();
-    cfg.networks.push(network('closed', [member(SUBJECT, { url: `${named.url}/` })], { id: 'net-3', label: 'Third' }));
+    loader.getConfig().networks.push(network('closed', [member(SUBJECT, { url: named.url })], { id: 'net-3', label: 'Third' }));
     status = 200;
     assert.equal((await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED })).status, 200);
     assert.deepEqual(calls(), { onRecord: 0, named: 1 });
   });
 
-  it('finishes a pairing confirmed at the address on record, also when the member announces a new one meanwhile', async () => {
+  it('pairs as soon as the operator has entered the introduced address', async () => {
     const loader = await boot('club', true);
+    assert.equal((await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED })).status, 403);
+    networkOf(loader, 'net-2').members[0].url = named.url;
     status = 200;
-    const moved = 'https://moved.example';
-    meanwhile = () => { loader.getConfig().networks.find(n => n.id === 'net-2').members[0].url = moved; };
     assert.equal((await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED })).status, 200);
-    assert.equal(listed(loader)?.url, moved);
+    assert.deepEqual(calls(), { onRecord: 0, named: 1 });
+    assert.equal(listed(loader)?.url, named.url);
+  });
+
+  it('a slash at the end makes no other address', async () => {
+    const loader = await boot('club', true, { url: `${onRecord.url}/` });
+    status = 200;
+    assert.equal((await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED })).status, 200);
+    assert.deepEqual(onRecord.seen.map(s => s.url), [`/api/sync/networks/${NET}/pair/confirm`]);
+    assert.equal(listed(loader)?.url, onRecord.url);
+  });
+
+  it('finishes a pairing confirmed at the address on record, also when the member announces a new one meanwhile', async () => {
+    const loader = await boot('club', true, { url: onRecord.url });
+    status = 200;
+    meanwhile = () => { networkOf(loader, 'net-2').members[0].url = 'https://moved.example'; };
+    assert.equal((await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED })).status, 200);
+    assert.equal(listed(loader)?.url, onRecord.url);
     assert.equal(held(loader).outbound, HANDED);
   });
 
   for (const [name, recorded, answered] of [
     ['is not paired when another address is on record by then', () => onRecord.url, 409],
-    ['is paired when the same address is on record by then', () => `${named.url}/`, 200],
+    ['is paired when the same address is on record by then', () => named.url, 200],
   ]) {
     it(`an instance that becomes known while its pairing is open ${name}`, async () => {
       const loader = await boot('club', false);
@@ -136,7 +186,7 @@ describe('a pairing with an introduced instance', { skip: privateAddressSkipReas
     const loader = await boot('club', false);
     status = 200;
     meanwhile = () => {
-      const net = loader.getConfig().networks.find(n => n.id === NET);
+      const net = networkOf(loader);
       const again = { instanceId: SUBJECT, label: 'Subject', url: onRecord.url, admittedAt: '2026-03-01T00:00:00.000Z' };
       pairing.mergePeerRoster(net, SELF, P1, [again], [{ instanceId: SUBJECT, removedAt: '2026-02-01T00:00:00.000Z' }]);
       assert.equal(net.introductions[0].url, onRecord.url, 'the introduction was not replaced, so this case asks nothing');
@@ -146,57 +196,37 @@ describe('a pairing with an introduced instance', { skip: privateAddressSkipReas
     assert.equal(listed(loader)?.url, named.url);
   });
 
-  it('keeps the introduced address after a failure, and calls it as soon as it is on record', async () => {
-    const loader = await boot('club', true);
-    await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED });
-    assert.deepEqual(calls(), { onRecord: 1, named: 0 });
-    loader.getConfig().networks.push(network('closed', [member(SUBJECT, { url: named.url })], { id: 'net-3', label: 'Third' }));
-    await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED });
-    assert.deepEqual(calls(), { onRecord: 1, named: 1 });
-  });
-
-  it('uses the spelling on record, and calls it without the slashes at its end', async () => {
-    const loader = await boot('club', true, { url: `${onRecord.url}///` });
-    loader.getConfig().networks.find(n => n.id === 'net-2').members[0].url = `${onRecord.url}/`;
-    status = 200;
-    assert.equal((await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED })).status, 200);
-    assert.deepEqual(onRecord.seen.map(s => s.url), [`/api/sync/networks/${NET}/pair/confirm`]);
-    assert.equal(listed(loader)?.url, `${onRecord.url}/`);
-  });
-
-  it('runs one pairing with an instance at a time, whatever the network', async () => {
+  it('answers one pairing at a time in a network, and does not keep another network waiting', async () => {
     const loader = await boot('club', false);
-    const cfg = loader.getConfig();
-    cfg.networks.push(network('club', [member(P1)], { id: 'net-4', label: 'Fourth', introductions: [{ ...cfg.networks[0].introductions[0] }] }));
+    alsoIntroducedIn(loader.getConfig(), 'net-4');
     status = 200;
-    let second;
-    meanwhile = async () => { second ??= await pairing.answerPairing('net-4', { instanceId: SUBJECT, token: 'ythril_of-the-second' }); };
+    let sameNetwork, otherNetwork;
+    meanwhile = async () => {
+      meanwhile = () => {};
+      sameNetwork = await pairing.answerPairing(NET, { instanceId: SUBJECT, token: 'ythril_of-the-second' });
+      otherNetwork = await pairing.answerPairing('net-4', { instanceId: SUBJECT, token: 'ythril_of-the-other-network' });
+    };
     assert.equal((await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED })).status, 200);
-    assert.equal(second.status, 409);
-    assert.deepEqual(calls(), { onRecord: 0, named: 1 });
-    assert.equal(held(loader).outbound, HANDED);
-    assert.equal(held(loader).inbound.length, 1);
+    assert.equal(sameNetwork.status, 409);
+    assert.equal(otherNetwork.status, 200);
+    assert.ok(listed(loader) && listed(loader, 'net-4'));
   });
 
   describe('confirmed to the opener', () => {
-    /** Confirms the pairing this instance has open, as the instance it called does. */
-    const confirm = (loader) => {
-      const { pairingTokenId } = loader.getConfig().networks.find(n => n.id === NET).introductions[0];
-      return pairing.confirmPairing(NET, { id: pairingTokenId, peerInstanceId: SUBJECT }, { instanceId: SUBJECT, token: HANDED });
+    /** Confirms the pairing this instance has open in a network, as the instance it called does. */
+    const confirm = (loader, id = NET) => {
+      const { pairingTokenId } = networkOf(loader, id).introductions[0];
+      return pairing.confirmPairing(id, { id: pairingTokenId, peerInstanceId: SUBJECT }, { instanceId: SUBJECT, token: HANDED });
     };
 
-    it('stores a known member at the address on record, also when it announces a new one meanwhile', async () => {
-      const loader = await boot('club', true);
+    it('stores a known member at the address that was called', async () => {
+      const loader = await boot('club', true, { url: onRecord.url });
       status = 200;
-      const moved = 'https://moved.example';
       let confirmed;
-      meanwhile = async () => {
-        loader.getConfig().networks.find(n => n.id === 'net-2').members[0].url = moved;
-        confirmed = await confirm(loader);
-      };
+      meanwhile = async () => { confirmed = await confirm(loader); };
       await pairing.pairIntroduced(NET);
       assert.equal(confirmed.status, 200);
-      assert.equal(listed(loader)?.url, moved);
+      assert.equal(listed(loader)?.url, onRecord.url);
       assert.equal(held(loader).outbound, HANDED);
     });
 
@@ -217,7 +247,7 @@ describe('a pairing with an introduced instance', { skip: privateAddressSkipReas
 
     it('is refused after a restart in the middle, stores nothing, and a later cycle starts the pairing anew', async () => {
       // The config a restart finds: the introduction with the token of a pairing whose request died with the process.
-      const loader = await boot('club', true, { pairingTokenId: 'token-of-the-pairing', attempts: 1, lastAttemptAt: '2026-01-01T00:00:00.000Z' });
+      const loader = await boot('club', true, { url: onRecord.url, pairingTokenId: 'token-of-the-pairing', attempts: 1, lastAttemptAt: '2026-01-01T00:00:00.000Z' });
       assert.equal((await confirm(loader)).status, 403);
       assert.deepEqual(held(loader), UNTOUCHED);
       assert.equal(listed(loader), undefined);
@@ -231,36 +261,51 @@ describe('a pairing with an introduced instance', { skip: privateAddressSkipReas
       assert.equal(held(loader).outbound, HANDED);
     });
 
-    it('a pairing that hangs ends at its deadline and frees the place for another network, and the first network keeps a live token', async (t) => {
-      const { findMatchingToken } = await import('../../server/dist/auth/tokens.js');
-      const loader = await boot('club', true);
-      const cfg = loader.getConfig();
-      cfg.networks.find(n => n.id === 'net-2').spaces = ['general'];
-      cfg.networks.push(network('club', [member(P1)], { id: 'net-4', label: 'Fourth', spaces: ['notes'], introductions: [{ ...cfg.networks[0].introductions[0] }] }));
-
-      const deadline = AbortSignal.timeout.bind(AbortSignal);
-      t.mock.method(AbortSignal, 'timeout', () => deadline(300));
-      let release;
-      let entered;
-      const called = new Promise(resolve => { entered = resolve; });
-      meanwhile = () => { entered(); return new Promise(resolve => { release = resolve; }); };
-      const hanging = pairing.pairIntroduced(NET);
-      await called;
-      await pairing.pairIntroduced('net-4');
-      assert.deepEqual(calls(), { onRecord: 1, named: 0 }, 'a second pairing with that instance was opened beside the first');
-      await hanging;
-      release();
-      t.mock.restoreAll();
+    it('stores nothing when the pairing ends before the confirmation is worked through', async (t) => {
+      const loader = await boot('club', true, { url: onRecord.url });
+      const hash = bcrypt.hash;
+      const ended = gate();
+      let confirming;
+      let hashed = 0;
+      meanwhile = () => {
+        // From here on the only hash is the one of the confirmation: it is finished once the pairing has ended.
+        t.mock.method(bcrypt, 'hash', async (...args) => { hashed++; await ended.opened; return hash.apply(bcrypt, args); });
+        confirming = confirm(loader);
+      };
+      await pairing.pairIntroduced(NET);
+      ended.open();
+      assert.equal((await confirming).status, 409);
+      assert.equal(hashed, 1, 'the confirmation was not held, so this case asks nothing');
+      assert.equal(listed(loader), undefined);
       assert.deepEqual(held(loader), UNTOUCHED);
+    });
+
+    it('a pairing that hangs keeps no other network waiting, ends at its deadline, and leaves the tokens in use alone', async (t) => {
+      const { findMatchingToken } = await import('../../server/dist/auth/tokens.js');
+      const loader = await boot('club', true, { url: onRecord.url });
+      networkOf(loader, 'net-2').spaces = ['general'];
+      alsoIntroducedIn(loader.getConfig(), 'net-4', { spaces: ['notes'] });
+
+      const deadline = new AbortController();
+      const mocked = t.mock.method(AbortSignal, 'timeout', () => deadline.signal);
+      const entered = gate();
+      const release = gate();
+      meanwhile = async () => { entered.open(); await release.opened; };
+      const hanging = pairing.pairIntroduced(NET);
+      await entered.opened;
+      mocked.mock.restore();
 
       status = 200;
       let confirmed;
-      meanwhile = async () => {
-        const { pairingTokenId } = loader.getConfig().networks.find(n => n.id === 'net-4').introductions[0];
-        confirmed = await pairing.confirmPairing('net-4', { id: pairingTokenId, peerInstanceId: SUBJECT }, { instanceId: SUBJECT, token: HANDED });
-      };
+      meanwhile = async () => { confirmed = await confirm(loader, 'net-4'); };
       await pairing.pairIntroduced('net-4');
-      assert.equal(confirmed.status, 200);
+      assert.equal(confirmed?.status, 200, 'the pairing in the other network waited for the one that hangs');
+
+      deadline.abort(new Error('the deadline'));
+      await hanging;
+      release.open();
+      assert.equal((await confirm(loader)).status, 403, 'the pairing that ended can still be confirmed');
+      assert.equal(listed(loader), undefined);
       const live = await findMatchingToken(JSON.parse(onRecord.seen.at(-1).body).token);
       assert.deepEqual(held(loader), { outbound: HANDED, inbound: [live?.id] });
       assert.equal(live.expiresAt, null);
