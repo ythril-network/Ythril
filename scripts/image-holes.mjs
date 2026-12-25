@@ -18,8 +18,8 @@
  *   maker's image as it is. docs/dependencies.md names what stays open there.
  * - What is in the finished images beyond that is not read: the system packages our Dockerfiles install (ffmpeg in the app,
  *   LibreOffice), and Python packages that the named ones pull in.
- * - A hole somebody looked at and accepted stands in `scripts/image-holes.allow.json`, for one image, with its reason and a day
- *   to look again. After that day it is open again.
+ * - A hole somebody looked at and accepted stands in `scripts/image-holes.allow.json`, with its reason and a day to look again.
+ *   After that day it is open again. It holds for the exact versions named: another version can use the package differently.
  *
  * ## The command line
  *
@@ -41,9 +41,6 @@ const LONGEST_ACCEPTANCE_DAYS = 60;
 /** The shortest reason that can say something: "known" and "not relevant" do not. */
 const SHORTEST_REASON = 25;
 const DAY_MS = 86_400_000;
-
-/** An image without its tag and digest: an acceptance outlives a new version of the image, up to its day. */
-const withoutVersion = (target) => target.replace(/@sha256:[0-9a-f]+$/, '').replace(/:[^:/]+$/, '');
 
 /** Whether `text` is a real calendar day, written `YYYY-MM-DD`. */
 function isDay(text) {
@@ -75,18 +72,18 @@ function holesOf(severity, report) {
  * @param {object} o.report      the scanner's JSON report
  * @param {object[]} o.accepted  the accepted holes of every target
  * @param {string} o.today       `YYYY-MM-DD`
- * @returns {{ open: object[], accepted: object[], unused: object[], high: object[] }} `unused`: acceptances of this target that
- *   match no hole any more
+ * @returns {{ open: object[], accepted: object[], unused: object[], high: object[] }} `open`: with `endedAfter`, the last day of
+ *   its acceptance, where one has ended; `unused`: acceptances of this target that match no hole any more
  */
 export function judge({ target, report, accepted, today }) {
-  const here = accepted.filter((a) => withoutVersion(a.target) === withoutVersion(target));
+  const here = accepted.filter((a) => a.targets.includes(target));
   const used = new Set();
   const verdict = { open: [], accepted: [], unused: [], high: holesOf('HIGH', report) };
   for (const hole of holesOf('CRITICAL', report)) {
     const acceptance = here.find((a) => a.id === hole.id && a.package === hole.package);
     if (acceptance) used.add(acceptance);
     if (acceptance && today <= acceptance.reviewBy) verdict.accepted.push(hole);
-    else verdict.open.push(hole);
+    else verdict.open.push({ ...hole, endedAfter: acceptance?.reviewBy });
   }
   verdict.unused = here.filter((a) => !used.has(a));
   return verdict;
@@ -96,7 +93,8 @@ export function judge({ target, report, accepted, today }) {
 export function acceptanceFaults(list, today) {
   const latest = Date.parse(`${today}T00:00:00Z`) + LONGEST_ACCEPTANCE_DAYS * DAY_MS;
   return list.flatMap((entry, i) => {
-    const wrong = ['target', 'id', 'package'].filter((k) => !entry[k]).map((k) => `no ${k}`);
+    const wrong = ['id', 'package'].filter((k) => !entry[k]).map((k) => `no ${k}`);
+    if (!Array.isArray(entry.targets) || !entry.targets.length || !entry.targets.every(Boolean)) wrong.push('no list of targets');
     if ((entry.reason ?? '').trim().length < SHORTEST_REASON) wrong.push('no reason that says why the hole is accepted');
     if (!isDay(entry.reviewBy)) wrong.push('reviewBy is not a day (YYYY-MM-DD)');
     else if (Date.parse(`${entry.reviewBy}T00:00:00Z`) > latest) wrong.push(`reviewBy is more than ${LONGEST_ACCEPTANCE_DAYS} days ahead`);
@@ -121,9 +119,22 @@ export function searchTargets(root) {
  * a command (`::`), and the runner finds its older form (`##[`) anywhere in a line.
  */
 const plain = (text) => text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replaceAll('##[', '## [');
-const say = (text) => console.log(plain(text));
 
 const line = (h) => `${h.id}  ${h.package} ${h.installed}, fixed in ${h.fixed}  ${h.title}`.trimEnd();
+
+/** What `judge` prints about its verdict on one target, line by line. */
+export function verdictLines(target, verdict) {
+  const lines = [`${target}: ${verdict.open.length} critical hole(s) with a fix open, ${verdict.accepted.length} accepted`];
+  for (const h of verdict.open) lines.push(`OPEN      ${line(h)}${h.endedAfter ? `  (its acceptance ended after ${h.endedAfter})` : ''}`);
+  for (const h of verdict.accepted) lines.push(`accepted  ${line(h)}`);
+  if (verdict.high.length) {
+    const names = [...new Set(verdict.high.map((h) => h.package))].sort();
+    lines.push(`warning   ${verdict.high.length} hole(s) rated high with a fix, in ${names.length} package(s) of ${target}: ${names.join(', ')}`);
+  }
+  for (const a of verdict.unused) lines.push(`no longer there: ${a.id} ${a.package}; take ${target} out of its entry in ${ACCEPTED_FILE}`);
+  if (verdict.open.length) lines.push(`Raise the package or the image, or say in ${ACCEPTED_FILE} why the hole is accepted and until when.`);
+  return lines.map(plain);
+}
 
 function runJudge(argv) {
   const { values, stray } = readFlags(argv, ['--target', '--report']);
@@ -134,18 +145,8 @@ function runJudge(argv) {
   const faults = acceptanceFaults(accepted, today);
   if (faults.length) throw new Error(`${ACCEPTED_FILE}: ${faults.join(' | ')}`);
   const verdict = judge({ target, report: JSON.parse(readFileSync(values['--report'], 'utf8')), accepted, today });
-  say(`${target}: ${verdict.open.length} critical hole(s) with a fix open, ${verdict.accepted.length} accepted`);
-  for (const h of verdict.open) say(`OPEN      ${line(h)}`);
-  for (const h of verdict.accepted) say(`accepted  ${line(h)}`);
-  if (verdict.high.length) {
-    const names = [...new Set(verdict.high.map((h) => h.package))].sort();
-    say(`warning   ${verdict.high.length} hole(s) rated high with a fix, in ${names.length} package(s) of ${target}: ${names.join(', ')}`);
-  }
-  for (const a of verdict.unused) say(`no longer there, take it out of ${ACCEPTED_FILE}: ${a.id} ${a.package}`);
-  if (verdict.open.length) {
-    say(`Raise the package or the image, or record in ${ACCEPTED_FILE} why the hole is accepted.`);
-    process.exitCode = 1;
-  }
+  for (const text of verdictLines(target, verdict)) console.log(text);
+  if (verdict.open.length) process.exitCode = 1;
 }
 
 function runTargets(argv) {

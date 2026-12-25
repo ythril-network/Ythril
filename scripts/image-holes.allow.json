@@ -1,132 +1,132 @@
 [
   {
-    "target": "downloads.unstructured.io/unstructured-io/unstructured-api",
+    "targets": ["downloads.unstructured.io/unstructured-io/unstructured-api:0.1.16@sha256:2cb743acbd3db1cc42f73cd76615500c413be11a7abc6a73e079382f7b58a5c4"],
     "id": "CVE-2026-112393",
     "package": "pillow",
     "reason": "Closed in Compose by our raised package. Open in Kubernetes, which runs the maker's newest image; docs/dependencies.md says so, and how to run ours there.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "downloads.unstructured.io/unstructured-io/unstructured-api",
+    "targets": ["downloads.unstructured.io/unstructured-io/unstructured-api:0.1.16@sha256:2cb743acbd3db1cc42f73cd76615500c413be11a7abc6a73e079382f7b58a5c4"],
     "id": "CVE-2026-112398",
     "package": "pillow",
     "reason": "Closed in Compose by our raised package. Open in Kubernetes, which runs the maker's newest image; docs/dependencies.md says so, and how to run ours there.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "downloads.unstructured.io/unstructured-io/unstructured-api",
+    "targets": ["downloads.unstructured.io/unstructured-io/unstructured-api:0.1.16@sha256:2cb743acbd3db1cc42f73cd76615500c413be11a7abc6a73e079382f7b58a5c4"],
     "id": "CVE-2026-112403",
     "package": "pillow",
     "reason": "Closed in Compose by our raised package. Open in Kubernetes, which runs the maker's newest image; docs/dependencies.md says so, and how to run ours there.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "downloads.unstructured.io/unstructured-io/unstructured-api",
+    "targets": ["downloads.unstructured.io/unstructured-io/unstructured-api:0.1.16@sha256:2cb743acbd3db1cc42f73cd76615500c413be11a7abc6a73e079382f7b58a5c4"],
     "id": "CVE-2026-112900",
     "package": "pillow",
     "reason": "Closed in Compose by our raised package. Open in Kubernetes, which runs the maker's newest image; docs/dependencies.md says so, and how to run ours there.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "downloads.unstructured.io/unstructured-io/unstructured-api",
+    "targets": ["downloads.unstructured.io/unstructured-io/unstructured-api:0.1.16@sha256:2cb743acbd3db1cc42f73cd76615500c413be11a7abc6a73e079382f7b58a5c4"],
     "id": "CVE-2026-96639",
     "package": "pillow",
     "reason": "Closed in Compose by our raised package. Open in Kubernetes, which runs the maker's newest image; docs/dependencies.md says so, and how to run ours there.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "downloads.unstructured.io/unstructured-io/unstructured-api",
+    "targets": ["downloads.unstructured.io/unstructured-io/unstructured-api:0.1.16@sha256:2cb743acbd3db1cc42f73cd76615500c413be11a7abc6a73e079382f7b58a5c4"],
     "id": "CVE-2026-63374",
     "package": "anyio",
     "reason": "Closed in Compose by our raised package. Open in Kubernetes, which runs the maker's newest image; docs/dependencies.md says so, and how to run ours there.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "downloads.unstructured.io/unstructured-io/unstructured-api",
+    "targets": ["downloads.unstructured.io/unstructured-io/unstructured-api:0.1.16@sha256:2cb743acbd3db1cc42f73cd76615500c413be11a7abc6a73e079382f7b58a5c4"],
     "id": "CVE-2026-71428",
     "package": "unstructured",
     "reason": "Closed in Compose by our raised package. Open in Kubernetes, which runs the maker's newest image; docs/dependencies.md says so, and how to run ours there.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "node",
+    "targets": ["node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e"],
     "id": "CVE-2026-137199",
     "package": "cross-spawn",
     "reason": "It is in npm, which our running image never starts, and the hole is in starting programs on Windows; the image is Linux. The newest node:22-slim still has it.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "mongodb/mongodb-atlas-local",
+    "targets": ["mongodb/mongodb-atlas-local:latest@sha256:1cd040bb201bb7f910c7c6ab7f6cb8ab9dd79331f6a213f37025adc6804e96aa"],
     "id": "CVE-2026-114406",
     "package": "ca-certificates",
     "reason": "It needs an outgoing TLS connection that somebody intercepts. The database is given no address to call and uses no TLS here. Closed by the step to version line 9.0 (Q-1236).",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "mongodb/mongodb-atlas-local",
+    "targets": ["mongodb/mongodb-atlas-local:latest@sha256:1cd040bb201bb7f910c7c6ab7f6cb8ab9dd79331f6a213f37025adc6804e96aa"],
     "id": "CVE-2026-75595",
     "package": "io.netty:netty-handler",
     "reason": "It needs a TLS server that picks its rules by host name. The search process inside the image answers only the database beside it and uses no TLS. Closed by the step to version line 9.0 (Q-1236), not in 8.3.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "mongodb/mongodb-atlas-local",
+    "targets": ["mongodb/mongodb-atlas-local:latest@sha256:1cd040bb201bb7f910c7c6ab7f6cb8ab9dd79331f6a213f37025adc6804e96aa"],
     "id": "CVE-2026-8763",
     "package": "org.bouncycastle:bc-fips",
     "reason": "It needs a certificate that the search process checks. That process makes and takes no TLS connection here. Closed by the step to version line 9.0 (Q-1236), not in 8.3.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "fedirz/faster-whisper-server",
+    "targets": ["fedirz/faster-whisper-server:latest-cpu@sha256:760e5e43d427dc6cfbbc4731934b908b7de9c7e6d5309c6a1f0c8c923a5b6030", "fedirz/faster-whisper-server:latest-cpu"],
     "id": "CVE-2026-63374",
     "package": "anyio",
     "reason": "It needs a connection to a host name with non-ASCII letters. Every host this server is set up to call, such as huggingface.co for a model, has an ASCII name.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "fedirz/faster-whisper-server",
+    "targets": ["fedirz/faster-whisper-server:latest-cpu@sha256:760e5e43d427dc6cfbbc4731934b908b7de9c7e6d5309c6a1f0c8c923a5b6030", "fedirz/faster-whisper-server:latest-cpu"],
     "id": "CVE-2026-144304",
     "package": "certifi",
     "reason": "It needs somebody who intercepts the download of a model from huggingface.co and holds a stolen certificate authority key. In Compose only the pull job downloads; in Kubernetes the server does, once in each new pod.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "fedirz/faster-whisper-server",
+    "targets": ["fedirz/faster-whisper-server:latest-cpu@sha256:760e5e43d427dc6cfbbc4731934b908b7de9c7e6d5309c6a1f0c8c923a5b6030", "fedirz/faster-whisper-server:latest-cpu"],
     "id": "CVE-2025-23042",
     "package": "gradio",
     "reason": "It needs a file system that ignores upper and lower case, as on Windows and macOS. The container runs on a Linux file system, and Compose and Kubernetes both switch the demo page off.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "fedirz/faster-whisper-server",
+    "targets": ["fedirz/faster-whisper-server:latest-cpu@sha256:760e5e43d427dc6cfbbc4731934b908b7de9c7e6d5309c6a1f0c8c923a5b6030", "fedirz/faster-whisper-server:latest-cpu"],
     "id": "CVE-2025-43859",
     "package": "h11",
     "reason": "It needs a faulty proxy in front of the server. Ythril calls the server directly, without a proxy between them.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "fedirz/faster-whisper-server",
+    "targets": ["fedirz/faster-whisper-server:latest-cpu@sha256:760e5e43d427dc6cfbbc4731934b908b7de9c7e6d5309c6a1f0c8c923a5b6030", "fedirz/faster-whisper-server:latest-cpu"],
     "id": "CVE-2026-112393",
     "package": "pillow",
     "reason": "It is in the picture library. The server gets sound from Ythril and opens or writes no picture.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "fedirz/faster-whisper-server",
+    "targets": ["fedirz/faster-whisper-server:latest-cpu@sha256:760e5e43d427dc6cfbbc4731934b908b7de9c7e6d5309c6a1f0c8c923a5b6030", "fedirz/faster-whisper-server:latest-cpu"],
     "id": "CVE-2026-112398",
     "package": "pillow",
     "reason": "It is in the picture library. The server gets sound from Ythril and opens or writes no picture.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "fedirz/faster-whisper-server",
+    "targets": ["fedirz/faster-whisper-server:latest-cpu@sha256:760e5e43d427dc6cfbbc4731934b908b7de9c7e6d5309c6a1f0c8c923a5b6030", "fedirz/faster-whisper-server:latest-cpu"],
     "id": "CVE-2026-112403",
     "package": "pillow",
     "reason": "It is in the picture library. The server gets sound from Ythril and opens or writes no picture.",
     "reviewBy": "2027-02-19"
   },
   {
-    "target": "fedirz/faster-whisper-server",
+    "targets": ["fedirz/faster-whisper-server:latest-cpu@sha256:760e5e43d427dc6cfbbc4731934b908b7de9c7e6d5309c6a1f0c8c923a5b6030", "fedirz/faster-whisper-server:latest-cpu"],
     "id": "CVE-2026-112900",
     "package": "pillow",
     "reason": "It is in the picture library. The server gets sound from Ythril and opens or writes no picture.",
