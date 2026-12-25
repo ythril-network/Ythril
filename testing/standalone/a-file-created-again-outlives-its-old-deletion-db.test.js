@@ -121,7 +121,7 @@ describe('a file created again outlives its old deletion', { skip }, () => {
     assert.equal(acked(), at(PAGE + 1), 'taken at last, and still not confirmed');
   });
 
-  it('deleted again: that deletion is sent, with a version', async () => {
+  it('deleted again: that deletion is sent, with a version, and the old one is held back no longer', async () => {
     await file('twice');
     await deletions().insertOne(old('twice', 0));
     assert.deepEqual(await served(), [], 'fixture: the old deletion was sent');
@@ -129,7 +129,7 @@ describe('a file created again outlives its old deletion', { skip }, () => {
     assert.equal((await tool('delete_file', { path: 'twice.txt' })).code, 200);
     const later = (await deletions().find({ path: 'twice.txt', rowSeq: { $exists: true } }).toArray()).map(t => t._id);
     assert.equal(later.length, 1, 'fixture: the second deletion is not on record');
-    assert.ok((await served()).includes(later[0]), 'the second deletion is not sent');
+    assert.deepEqual(await served(), ['twice', later[0]].sort(), 'one of the two deletions of the path is not sent');
   });
 
   it('a member keeps a file its issuer created after the deletion, and loses one that is older, whoever sends it', async () => {
