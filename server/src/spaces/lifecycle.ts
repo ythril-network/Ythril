@@ -40,6 +40,7 @@ import { retireEmbedWorkOfRemovedRows } from '../files/file-embed-work.js';
 import { buildSpaceIndexesAtInit, forgetSpaceIndexWarnings } from './space-indexes.js';
 import { edgesHoldNoRow } from './edge-identity-index.js';
 import { RECORD_TYPE_OF } from '../sync/replicated-families.js';
+import { forgetConflictCopies } from '../sync/told-tombstoned.js';
 import { envInt } from '../config/env-num.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { eachSpace, type WalkResult } from '../util/housekeeping-walk.js';
@@ -1032,6 +1033,7 @@ async function wipeSpaceUnqueued(ctx: SpaceActBodyContext): Promise<SpaceActBody
     // What hangs off the file rows: their conflict copies, what is keyed by their paths (the hash cache) and their embed jobs (a wiped
     // file's job answered `gone`, and a failed one stayed for ever) — each in the wipe's bounded batches.
     await ctx.deleteInBatches(spaceCollection(spaceId, 'conflicts'), {}, ids => col(spaceCollection(spaceId, 'conflicts')).deleteMany(byIds(ids)));
+    forgetConflictCopies();
     const inBatches = (coll: string, filter: Record<string, unknown>): Promise<number> => ctx.deleteInBatches(coll, filter, ids => col(coll).deleteMany(byIds(ids)));
     await forgetPathKeyedCache(spaceId, { everyPath: inBatches });
     await retireEmbedWorkOfRemovedRows(spaceId, { everyRow: inBatches });

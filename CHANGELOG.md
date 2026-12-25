@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Sync:** an uploaded file counts as delivered only when the member's own answer says so. Until then the file here stays, and it is offered again at the next sync.
 - **Sync:** a member on a newer version that keeps its own copy of a file is understood. Your file stays, and the member's version arrives beside it as a conflict copy.
-- **Sync:** while you and a member hold different versions of a file, each version of the member is stored beside yours once. Until now every sync stored it again. A restart costs at most one more copy for each such file.
+- **Sync:** while you and a member hold different versions of a file, the member's version is stored beside yours once as long as it stays the same. Until now every sync stored it again. A restart costs one more copy for each such file.
 - **Sync:** a file deletion is offered to a member again until the member has answered for it.
 - **Security:** the size limit for an answer from another server (`YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES`) holds while the answer arrives, and an answer that breaks off is an error, no longer an empty one.
 - **Networks:** a token that may join no network is refused before the inviting instance is called.

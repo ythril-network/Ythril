@@ -42,6 +42,7 @@ import { serverCursorOf } from './position-run-pager.js';
 import { MAX_TRANSFER_PAGES, stopAtPageBound, type TransferOutcome } from './watermark.js';
 import {
   noteToldTombstoned, wasToldTombstoned, noteRefusedUpload, wasRefusedUpload, noteKeptItsOwn, hasKeptItsOwn, noteConflictCopy, hasConflictCopy,
+  forgetConflictCopy,
 } from './told-tombstoned.js';
 import { pushStoredFile, type SendUpload } from './file-push.js';
 import { assertSpaceTakesWrites, isActRefusal } from '../spaces/space-write-gate.js';
@@ -290,6 +291,7 @@ export async function syncFiles(
       // records are. When ours is still the version this peer and we last agreed on, theirs replaces it (Q-66);
       // otherwise ours is kept and theirs lands beside it as a conflict copy.
       const action = decideFilePull(local, remote, bases.get(key));
+      if (action !== 'conflict-copy') forgetConflictCopy(member.instanceId, spaceId, key);
       if (action === 'skip') {
         if (bases.get(key) !== remote.sha256) await recordSyncBase(spaceId, key, member.instanceId, remote.sha256);
         // The bytes are here, and "the same hash on both sides" is not "recorded": a file an earlier cycle (or release) stored and

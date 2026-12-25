@@ -83,6 +83,19 @@ describe('an upload the member answered by keeping its own copy is no delivery',
       assert.equal(here(), ours);
     });
 
+    it(`"${what}": a member that changed its copy and went back to the version both held is offered ours again`, async () => {
+      door.state.fileUpload = (info, res) => { if (info.path !== FILE) return false; res.status(200).json(answer(info)); return true; };
+      await door.sync();
+      assert.equal(uploads(), 1, 'control: our edit was never sent');
+      door.seedPeerFile(S, FILE, THEIRS);
+      await door.sync();
+      door.seedPeerFile(S, FILE, AGREED);
+      door.state.fileUpload = null;
+      await door.sync();
+      assert.equal(uploads(), 2, 'our edit is not offered over the version both held');
+      assert.equal(here(), ours);
+    });
+
     it(`"${what}": a member that no longer has the file is offered ours again`, async () => {
       door.state.fileUpload = (info, res) => { if (info.path !== FILE) return false; res.status(200).json(answer(info)); return true; };
       await door.sync();
