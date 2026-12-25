@@ -16,7 +16,7 @@
  * - **Facts under the old name** are refused where nothing lies under today's name. A database that holds both serves today's
  *   (`rename-memories-to-facts.ts` says so at every start), so its backup restores what it served.
  * - **Old lists** are refused for a space whose links are converted. For one that is not, the lists are the links, and its next start
- *   converts them.
+ *   converts them. An import stores no list of a file (`fileMetaForWire`), so it refuses those for every space.
  */
 import { getConfig } from '../config/loader.js';
 import { ExportBodyMalformed } from '../sync/export-stream.js';
@@ -48,12 +48,12 @@ function oldLinkList(family: string, record: unknown): string | null {
 
 const linksAreConverted = (spaceId: string): boolean => getConfig().spaces.find(s => s.id === spaceId)?.completeLinkage === true;
 
-/** THROWS {@link BackupBeforeFive} when the backup's manifest lists a space's facts under the old name only. A space in `leaveOut` is not asked. */
-export function refuseOldFacts(collections: readonly BackupCollection[], leaveOut: readonly string[]): void {
+/** THROWS {@link BackupBeforeFive} when the backup's manifest lists the facts of a space that `asked` names under the old name only. */
+export function refuseOldFacts(collections: readonly BackupCollection[], asked: (spaceId: string) => boolean): void {
   for (const { name, count } of collections) {
     if (count === 0 || !name.endsWith(OLD_SUFFIX)) continue;
     const spaceId = name.slice(0, -OLD_SUFFIX.length);
-    if (leaveOut.includes(spaceId) || collections.some(c => c.name === spaceId + NEW_SUFFIX)) continue;
+    if (!asked(spaceId) || collections.some(c => c.name === spaceId + NEW_SUFFIX)) continue;
     throw new BackupBeforeFive(sentence('backup', `facts ('${name}')`));
   }
 }
@@ -70,7 +70,7 @@ export function refuseOldExport(spaceId: string): (key: string, doc: unknown) =>
   const converted = linksAreConverted(spaceId);
   return (key, doc) => {
     if (key === OLD_SUFFIX.slice(1)) throw new ExportBeforeFive(sentence('export', `facts ('${key}')`));
-    const list = converted ? oldLinkList(key, doc) : null;
+    const list = converted || key === 'files' ? oldLinkList(key, doc) : null;
     if (list) throw new ExportBeforeFive(sentence('export', `links ('${list}' in '${key}')`));
   };
 }

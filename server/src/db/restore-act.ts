@@ -175,8 +175,9 @@ export type RestorePlan =
  */
 export async function planRestore(backupId: string, dir: string, leaveOut: readonly string[]): Promise<RestorePlan> {
   const manifest = await backupManifestHolds(dir);
-  refuseOldFacts(manifest.collections, leaveOut);
   const served = configuredSpaces().map(s => s.id);
+  // A served space is restored whatever `leaveOut` says of it.
+  refuseOldFacts(manifest.collections, s => served.includes(s) || !leaveOut.includes(s));
   const inBackup = new Set(manifest.collections.map(c => spaceOfCollection(c.name)).filter((s): s is string => s !== null));
   const unserved = [...inBackup].filter(s => !served.includes(s)).sort();
   const notLeft = unserved.filter(s => !leaveOut.includes(s));
@@ -353,6 +354,8 @@ async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutco
   try {
     await wholeBackupOfSet(ctx.entry.setId ?? ctx.entry.id, dir);
     manifest = await backupIsWhole(dir, { only: n => mine(n) || n === COUNTERS, check: refuseOldLinks });
+    // The door asked this too, but not of an act that an earlier version registered.
+    refuseOldFacts(manifest.collections, s => s === spaceId);
   } catch (err) { throw inputFailure(err) ?? err; }
 
   // The floor, after the drain: no write of this space is in flight now, so no version above it can still be handed out. The counter and the
