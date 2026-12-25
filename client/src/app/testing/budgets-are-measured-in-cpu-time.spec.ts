@@ -27,15 +27,15 @@ import { CLIENT_ROOT, trackedAppSources, trackedAppSpecs } from './tracked-sourc
  * the usual ways to write these, not every one, and not a clock handed through a helper of another file.
  */
 export function timesABudgetByWallClock(text: string): boolean {
-  const code = stripComments(text).replace(/\bnew Date\(\)\.getTime\(\)/g, 'Date.now()');
+  // a sort is cut out, its parentheses three deep: `(a, b) => b.createdAt - a.createdAt` takes two dates apart and times nothing
+  const code = stripComments(text).replace(/\bnew Date\(\)\.getTime\(\)/g, 'Date.now()').replace(/\.(?:sort|toSorted)\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)/g, '');
   if ((/\b[A-Z0-9_]*BUDGET_MS\b/.test(code) && /performance\.now\(\)/.test(code)) || /performance\.now\(\)\s*-/.test(code) || /\b(?:cpuUsage\s*\(|hrtime\b)/.test(code)) return true;
   if (/\bperformance\.now\.bind\b|=\s*(?:performance|Date)\.now\s*[;,]/.test(code)) return true;
   if (/\bexpect\(\s*(?:performance|Date)\.now\(\)\s*\)\s*\.toBeLess/.test(code)) return true;
-  const readings = new Set([...code.matchAll(/\b(\w+)\s*(?::\s*number\b[^=;,)]*)?[=:]\s*\[?\s*(?:performance|Date)\.now\(\)/g)].map((m) => m[1]!));
+  const readings = new Set([...code.matchAll(/\b(\w+)\s*(?::\s*number(?:\s*\|\s*\w+)*\s*)?[=:]\s*\[?\s*(?:performance|Date)\.now\(\)/g)].map((m) => m[1]!));
   const isReading = (path: string): boolean => path.split(/\W+/).some((name) => readings.has(name));
   if ([...code.matchAll(/(?:=|\bexpect\()[\s(]*Date\.now\(\)\s*-\s*([\w.!?[\]]+)/g)].some(([, earlier]) => isReading(earlier!))) return true;
-  // the same field of two records (`b.createdAt - a.createdAt`) is a sort by date, no elapsed time
-  return [...code.matchAll(/([\w.!?[\]]+)\s*-\s*([\w.!?[\]]+)/g)].some(([, later, earlier]) => isReading(later!) && isReading(earlier!) && !/\.(\w+) .*\.\1$/.test(`${later} ${earlier}`));
+  return [...code.matchAll(/([\w.!?[\]]+)\s*-\s*([\w.!?[\]]+)/g)].some(([, later, earlier]) => isReading(later!) && isReading(earlier!));
 }
 
 /** The specs that may hold something to the wall clock, each with its reason. */
@@ -96,7 +96,11 @@ describe('a time budget in a client spec is measured in GitHub\'s milliseconds o
     expect(timesABudgetByWallClock('const start = { at: Date.now() }; run(); expect(Date.now() - start.at).toBeLessThan(9);')).toBe(true);
     expect(timesABudgetByWallClock('const t0 = new Date().getTime(); run(); expect(new Date().getTime() - t0).toBeLessThan(9);')).toBe(true);
     expect(timesABudgetByWallClock('const start = { at: Date.now() }; run(); const end = Date.now(); expect(end - start!.at).toBeLessThan(9);')).toBe(true);
-    expect(timesABudgetByWallClock('const rows = [{ createdAt: Date.now() }]; rows.sort((a, b) => b.createdAt - a.createdAt);')).toBe(false);
+    expect(timesABudgetByWallClock('const a = { at: Date.now() }; run(); const b = { at: Date.now() }; expect(b.at - a.at).toBeLessThan(9);')).toBe(true);
+    expect(timesABudgetByWallClock('const s = [Date.now()]; run(); expect(Date.now() - s[0]).toBeLessThan(9);')).toBe(true);
+    expect(timesABudgetByWallClock('const t0: number | undefined = Date.now(); run(); expect(Date.now() - t0!).toBeLessThan(9);')).toBe(true);
+    expect(timesABudgetByWallClock('interface Row { at: number }\nconst t0 = Date.now(); run(); expect(Date.now() - t0).toBeLessThan(9);')).toBe(true);
+    expect(timesABudgetByWallClock('const rows = [{ createdAt: Date.now() }]; rows.sort((a, b) => b.createdAt! - a.createdAt!);')).toBe(false);
     expect(timesABudgetByWallClock('const yesterday = Date.now() - oneDayMs; expect(rowOf(yesterday)).toBe(1);')).toBe(false);
   });
 
