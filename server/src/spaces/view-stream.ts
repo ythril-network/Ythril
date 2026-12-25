@@ -37,7 +37,8 @@ export interface StreamGuard { holds(): boolean }
  * unrelated event costs a number compare.
  */
 function streamGuard(token: StreamToken, stillReads: (rights: TokenRights | undefined, cfg: Config) => boolean): StreamGuard {
-  let judgedAt = configWriteGeneration();
+  /** Nothing is judged yet: the config can have changed since the token was looked up, so the first event is judged in any case. */
+  let judgedAt: number | undefined;
   /** The expiry of the token as last judged: expiry is not a config write, so the generation compare alone would never see it pass. */
   const expiryOf = (stored: { expiresAt?: string | null } | undefined): { expiresAt: string | null } =>
     ({ expiresAt: stored?.expiresAt ?? (token as { expiresAt?: string | null }).expiresAt ?? null });
