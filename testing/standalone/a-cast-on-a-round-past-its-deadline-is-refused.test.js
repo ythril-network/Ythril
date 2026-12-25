@@ -206,7 +206,7 @@ describe('a joiner polling its own round', () => {
   const body = { inviteKey: KEY, instanceId: JOINER, label: 'Joiner', url: 'https://joiner.example', token: 'token-for-the-inviter' };
   const joinRound = async (over = {}) => {
     const bcrypt = (await import('bcrypt')).default;
-    return round('join-round', { type: 'join', subjectInstanceId: JOINER, pendingMember: member(JOINER), inviteKeyHash: await bcrypt.hash(KEY, 4), ...over });
+    return round('join-round', { type: 'join', subjectInstanceId: JOINER, pendingMember: member(JOINER), proposedHere: true, inviteKeyHash: await bcrypt.hash(KEY, 4), ...over });
   };
 
   it('is told "vote pending" while the round is open', async () => {

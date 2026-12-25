@@ -57,7 +57,8 @@ export function scenario(roundType, netType, site, peerUrl) {
     roundId: ROUND_ID, type: roundType, subjectInstanceId: roundType === 'join' ? JOINER : roundType === 'remove' ? P2 : P1,
     subjectLabel: 'Subject', subjectUrl: roundType === 'remove' ? peerUrl : '', openedAt: '2026-10-09T10:00:00.000Z',
     deadline: '2099-01-01T00:00:00.000Z', votes: all.filter(c => c.instanceId !== decider), concluded: false,
-    ...(roundType === 'join' ? { pendingMember: member(JOINER) } : {}),
+    // Opened here: only the instance that opened a join puts the newcomer on its roster.
+    ...(roundType === 'join' ? { pendingMember: member(JOINER), proposedHere: true } : {}),
     ...(['space_deletion', 'space_wipe', 'meta_change'].includes(roundType) ? { spaceId: 'notes' } : {}),
     ...(roundType === 'space_addition' ? { spaceId: 'fresh' } : {}),
     ...(roundType === 'meta_change' ? { pendingMeta: { purpose: 'a purpose the network chose' }, metaChangedFields: ['purpose'], baseMetaVersion: 0 } : {}),

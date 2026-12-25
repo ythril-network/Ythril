@@ -125,7 +125,7 @@ describe('what settleRounds does for the rounds it is handed', { skip: privateAd
   const liveRound = (net, id) => net.pendingRounds.find(r => r.roundId === id);
 
   it('a round that concludes as passed is applied: a join admits its pending member, read from the live roster', async () => {
-    const r = open({ pendingMember: member(JOINER) });
+    const r = open({ pendingMember: member(JOINER), proposedHere: true });
     const loader = await boot([r]);
     const { out, net } = await settle(loader, ['r']);
     assert.deepEqual(out.concluded.map(x => x.roundId), ['r'], 'the step did not report the round it concluded');

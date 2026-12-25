@@ -54,7 +54,7 @@ import { widenPeerTokensOf } from './network-spaces.js';
 import { BCRYPT_ROUNDS } from '../api/networks/_shared.js';
 import { log, peerText } from '../util/log.js';
 import { boundedErrorText } from '../util/bounded-read.js';
-import type { NetworkConfig, NetworkMember } from '../config/types.js';
+import type { NetworkConfig, NetworkMember, VoteRound } from '../config/types.js';
 import type { MemberIntroduction, MemberRemoval } from '../config/types-networks.js';
 import { nominalBackoffMs } from '../util/backoff.js';
 
@@ -208,9 +208,8 @@ export function introduceFromPassedJoin(net: NetworkConfig, selfId: string, roun
  * What a join round that just PASSED here does to this instance's roster — the one rule for both places a passed round
  * lands (the gossip pull and the vote relay), which carried it as two copies.
  *
- * The instance holding the joiner's credentials (its pending member carries a token hash; gossip copies have it
- * stripped) admits it as a member. In a braintree only the direct parent does. Every other member of a voted network
- * INTRODUCES it, so the two pair (`Q-154`). Returns what it did; the caller saves.
+ * The instance that opened the round and holds the joiner's credential admits it as a member ({@link admitsFrom}). Every other member of a
+ * voted network INTRODUCES it, so the two pair (`Q-154`); in a braintree it does nothing. Returns what it did; the caller saves.
  */
 export function applyPassedJoin(
   net: NetworkConfig, selfId: string, round: import('../config/types.js').VoteRound,
@@ -218,15 +217,17 @@ export function applyPassedJoin(
   if (round.type !== 'join' || !round.concluded || !round.passed) return null;
   if (round.votes.some(v => v.vote === 'veto')) return null;
   if (net.members.some(m => m.instanceId === round.subjectInstanceId)) return null;
-  const pm = round.pendingMember;
-  // R11 (bundle-106): the instance whose operator added the member, holding its credential, admits it, whatever parent the operator
-  // recorded — the root recording a grandchild under its parent is a used capability (N-7's auto-adopt reads those records).
-  // `proposedHere` is local and stripped from every peer copy, and a gossip copy has no token hash, so no peer reaches this branch.
-  const mayAdmit = !!pm && (net.type === 'braintree'
-    ? (!pm.parentInstanceId || pm.parentInstanceId === selfId || (round.proposedHere === true && Boolean(pm.tokenHash)))
-    : Boolean(pm.tokenHash));
-  if (mayAdmit) { net.members.push(pm!); return 'admitted'; }
+  if (admitsFrom(round)) { net.members.push(round.pendingMember); return 'admitted'; }
   return introduceFromPassedJoin(net, selfId, round) ? 'introduced' : null;
+}
+
+/**
+ * May this instance put the round's pending member on its roster? Only where it opened the round (`proposedHere`, a local field no peer can
+ * set) and holds the joiner's credential, whatever the network's type and whatever parent the operator recorded: the root recording a
+ * grandchild under its parent is a used capability (N-7's auto-adopt reads those records).
+ */
+export function admitsFrom(round: VoteRound): round is VoteRound & { pendingMember: NetworkMember } {
+  return round.proposedHere === true && Boolean(round.pendingMember?.tokenHash);
 }
 
 /** The operator's OK on an introduction that only proposed (`Q-154`). Returns false when there is none to accept. */
