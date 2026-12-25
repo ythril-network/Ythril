@@ -36,7 +36,7 @@ import { pruneAt, sentThenAcknowledged } from './_position-hold.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
-const SPACES = ['sender', 'member', 'late', 'refused', 'blocked', 'alone', 'resend', 'resendmember'];
+const SPACES = ['sender', 'member', 'late', 'refused', 'blocked', 'alone', 'many', 'resend', 'resendmember'];
 const FIELD = { field: 'positionAt' };
 const LONG_AGO = '2026-09-01T00:00:00.000Z';
 
@@ -145,6 +145,15 @@ describe('an old file deletion is placed before a prune', { skip }, () => {
       await walk();
       assert.deepEqual(await idsIn('alone'), [], 'old deletions stay for good');
     });
+  });
+
+  it('more old deletions than belong at one position get several, so that an exchange can end each run and have it acknowledged', async () => {
+    const many = 10_001;
+    await storeOld('many', ...Array.from({ length: many }, (_, i) => `m${i}`));
+    assert.equal(await tombs.positionLegacyFileTombstones('many'), many);
+    const places = await coll('many', 'file_tombstones').distinct('positionAt');
+    assert.equal(places.length, 2, 'all of them share one position, which no exchange of a larger number could get acknowledged');
+    assert.equal(await coll('many', 'file_tombstones').countDocuments({ positionAt: { $exists: false } }), 0);
   });
 
   it('sent again to a member that has applied it: a file written there since stays, and so does a newer version of one it was sent', async () => {

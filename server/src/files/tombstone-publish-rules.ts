@@ -22,7 +22,8 @@ import { moveKey } from './moved-paths.js';
 
 /**
  * THE position of a tombstone: its own `positionAt`, or — for one stored before positions existed — its `deletedAt`, which
- * was the position then. What an acknowledgement, a prune and a page compare, and nothing else is. Pure. Named for the
+ * was the position then. What an acknowledgement and a page compare, and nothing else is; the prune asks for `positionAt` itself, so a
+ * row without one is never removed by its date. Pure. Named for the
  * tombstone because `util/seq-keyset.ts` and `sync/position-run-pager.ts` each read a position of their own kind.
  */
 export const fileTombstonePosition = (t: { positionAt?: unknown; deletedAt?: unknown }): string | undefined =>
