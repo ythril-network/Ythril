@@ -34,7 +34,7 @@ import { isPlainObject, ownValue, setOwn } from './plain-object.js';
 import { NAME_QUOTED, peerText, refusalOfParse } from './text.js';
 import type { FingerprintedMeta } from './schema-fingerprint.js';
 import { ucumComparable, UCUM_CODE_MAX } from './ucum.js';
-import { companionOf } from './companion-keys.js';
+import { companionOf, keysBesideProperties } from './companion-keys.js';
 
 // ── The shape ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -491,14 +491,16 @@ export function convertedRecord(
   // D7: the companions a rename moves with its value: the unit of a quantity the run's before type marks (or this run stamps), every language of
   // a languages property.
   const marks = current === undefined ? undefined : opts.companionsBefore?.[`${kind}:${current}`];
+  /** The record's keys by the property they stand beside; listed once, by the first rename that asks. */
+  let beside: Map<string, string[]> | undefined;
   const companionsOf = (from: string): string[] => {
     const mark = marks && hasOwn(marks, from) ? marks[from] : (hasOwn(stamps, unitKeyOf(from)) ? 'quantity' : undefined);
     if (mark === 'quantity') return hasOwn(properties, unitKeyOf(from)) ? [unitKeyOf(from)] : [];
     if (mark !== 'languages') return [];
-    // The one reader of a companion key (`companionOf`), against the before type's mark of `from` alone.
-    // A pass over the keys for each rename is no repeated reading: a tag is read only on a key of `from`, so each language is read once.
+    // The one reader of a companion key (`companionOf`), against the before type's mark of `from` alone, asked of the keys beside `from` only.
     const type = { propertySchemas: { [from]: { type: 'string', carries: { kind: 'languages' as const } } } };
-    return Object.keys(properties).filter(k => { const c = companionOf(k, type); return c.kind === 'language' && c.property === from; });
+    beside ??= keysBesideProperties(Object.keys(properties));
+    return (beside.get(from) ?? []).filter(k => { const c = companionOf(k, type); return c.kind === 'language' && c.property === from; });
   };
   for (const s of mine) {
     if (s.op !== 'renameProperty' || s.type !== after || !hasOwn(properties, s.from)) continue;
