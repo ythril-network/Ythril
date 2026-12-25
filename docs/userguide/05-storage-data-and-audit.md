@@ -865,7 +865,8 @@ counts those removals (`keysRemoved`).
 > itself. It is now a small record of its own, and 5.0 is where the old lists stop existing. Every restart
 > checks each space and converts anything still holding them; a space already converted is skipped, and a
 > space that could NOT be converted is named in an `ERROR` line in the server log rather than passed over
-> quietly. One space failing, or hanging, does not stop the others: each is converted on its own, and the
+> quietly. A space whose restore or import has not ended is left out and named in a `WARN` line: the first
+> restart after it has ended, or was abandoned, converts it. One space failing, or hanging, does not stop the others: each is converted on its own, and the
 > `ERROR` line gives every space that was not converted with the reason (an error, no answer from the
 > database, or left out because the database stopped answering). A failed space is tried again at the next
 > start, or at once with `npm run links:convert` (below), which converts the others, names each failed space

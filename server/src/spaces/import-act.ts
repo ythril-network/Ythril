@@ -36,7 +36,7 @@ import { isMissingPath } from '../files/stored-bytes.js';
 import { log, peerText } from '../util/log.js';
 import { ChunkedEnvelopeError } from '../config/secretbox.js';
 import { ExportBodyMalformed, indexExportBody, type ExportBodyIndex } from '../sync/export-stream.js';
-import { refuseOldExport } from '../db/before-five.js';
+import { ExportBeforeFive, refuseOldExport } from '../db/before-five.js';
 import { arrivalRefusal } from '../sync/arrivals.js';
 import { importSpool, importTotals, restoreOriginOf, type ImportResult } from '../sync/space-import.js';
 import { defineSpaceActBody, defineSpaceActBootSweep, registerOwnSpaceAct, spaceActsOfKind, type SpaceActBodyOutcome } from './space-act-runner.js';
@@ -162,8 +162,10 @@ async function importBody({ entry }: { entry: Readonly<SpaceActEntry> }): Promis
     return {
       failedFinally: {
         status: 422,
-        message: `The import into space '${entry.localId}' cannot complete: the body it was given can no longer be read (${why}). `
-          + 'What it landed before stays; import the export again.',
+        // A body from before 5.0 is met here only when an earlier version registered the act, and the same body is refused at the door.
+        message: `The import into space '${entry.localId}' cannot complete: `
+          + (err instanceof ExportBeforeFive ? `${why}. What it landed before stays.`
+            : `the body it was given can no longer be read (${why}). What it landed before stays; import the export again.`),
       },
       afterCompletion: forget,
     };
@@ -174,7 +176,7 @@ async function importBody({ entry }: { entry: Readonly<SpaceActEntry> }): Promis
 
 /**
  * Why a spool cannot be read, or null when `err` is not about the spool (a store failure, which the runner retries): a body that no longer
- * parses (corrupted on disk), or an envelope the configured master secret does not open (changed, removed, or the file tampered with).
+ * parses (corrupted on disk), one in the form from before 5.0, or an envelope the configured master secret does not open (changed, removed, or the file tampered with).
  */
 function unreadableSpool(err: unknown): string | null {
   if (err instanceof ExportBodyMalformed) return peerText(err.message);

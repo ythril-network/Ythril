@@ -282,8 +282,9 @@ function inputFailure(err: unknown, collection?: string): SpaceActInputFailure |
 const wholeBackupChecks = new Map<string, Promise<void>>();
 
 /**
- * Is the whole backup readable, once per restore SET: every record of every collection decrypts and parses, every count is the manifest's, and
- * no record holds a link its space would lose (`refuseOldLinks`).
+ * Is the whole backup readable, once per restore SET: every record of every collection decrypts and parses, every count is the manifest's, no
+ * record holds a link its space would lose (`refuseOldLinks`), and no space of the set would lose its facts (`refuseOldFacts`: the door asks
+ * that too, but it never asked an act that an earlier version registered).
  * Every member's body awaits this before its own check, so no space is replaced over a backup that a later space would find broken, and a
  * backup found broken fails EVERY member alike through {@link inputFailure} (the one verdict is cached under the set id, so the members do not
  * each read the backup again).
@@ -298,7 +299,8 @@ const wholeBackupChecks = new Map<string, Promise<void>>();
 function wholeBackupOfSet(setId: string, dir: string): Promise<void> {
   let check = wholeBackupChecks.get(setId);
   if (!check) {
-    check = backupIsWhole(dir, { check: refuseOldLinks }).then(() => undefined);
+    check = backupIsWhole(dir, { check: refuseOldLinks })
+      .then(manifest => refuseOldFacts(manifest.collections, s => Object.hasOwn(spaceActSetOf(KIND)?.members ?? {}, s)));
     wholeBackupChecks.set(setId, check);
     check.catch((err: unknown) => { if (!(err instanceof BackupNotWhole) && wholeBackupChecks.get(setId) === check) wholeBackupChecks.delete(setId); });
   }
@@ -354,7 +356,6 @@ async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutco
   try {
     await wholeBackupOfSet(ctx.entry.setId ?? ctx.entry.id, dir);
     manifest = await backupIsWhole(dir, { only: n => mine(n) || n === COUNTERS, check: refuseOldLinks });
-    // The door asked this too, but not of an act that an earlier version registered.
     refuseOldFacts(manifest.collections, s => s === spaceId);
   } catch (err) { throw inputFailure(err) ?? err; }
 
