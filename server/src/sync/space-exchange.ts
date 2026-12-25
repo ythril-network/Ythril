@@ -227,8 +227,9 @@ export async function exchangeSpacesWithMember(
     if (isShuttingDown()) { out.interrupted.push(spaceId); continue; }
     const stored = declineNow(liveNet, liveMember, spaceId);
     // A decline that was due is named all the same: it is read from the config, and without it the cycle reads as if the member had accepted the space.
+    // Named and not judged (`listDecline`): the member was not asked, so nothing here may count as its failure.
     if (out.storeDown) {
-      if (stored?.reason) listDecline(out, { spaceId, reason: stored.reason }, unknown);
+      if (stored?.reason) out.declined.push({ spaceId, reason: stored.reason });
       continue;
     }
     // The member was not asked, so a decline that was due still stands and is what the cycle fell short by (`exchangeVerdicts`), whatever holds the
