@@ -71,7 +71,7 @@ export async function renameMemoriesToFacts(): Promise<RenameOutcome> {
       out.conflicts.push(from);
       log.warn(`Rename skipped: both ${from} (${oldCount} documents) and ${to} exist. `
         + `A previous migration did not finish, or one was created by hand. This instance is serving ${to} and cannot see the other. `
-        + 'Do not only copy the facts over: without one more step the next start clears the links of the copied facts. '
+        + 'Do not only copy the facts over: without one more step a start can clear the links of the copied facts. '
         + 'The steps are in docs/integration-guide/04g-links-api.md, "Facts in two collections".');
       continue;
     }
