@@ -159,6 +159,8 @@ Members form a directed tree. The founder is the root. Data flows **top-down onl
 
 **Deletions follow the same direction.** A node applies its parent's deletion of a record that parent delivered to it, whoever wrote it, stores the deletion and passes it on, so something deleted at the root is deleted at every level below it. A node's own records are never deletable by its parent, and a record that reached a node by any other route is not either. Everything a node's parent can delete in the node, it can delete in the whole subtree below it, which is the trust a tree already places in its root; see [Tombstone deletion authorisation](sync-protocol.md#tombstone-deletion-authorisation).
 
+**A node below a removed parent keeps that parent until its own operator acts.** The members above vote on the removal, and it takes the parent off their rosters; a node below was not asked, and a removal it did not open changes its roster only with its own yes. It goes on syncing with that parent, cut off from the rest of the tree, until its operator leaves the network, removes the parent there, or joins again under another parent.
+
 If an intermediate node goes offline, its subtree is partitioned until it returns. The grandparent can issue a **reparent invite** so the grandchild temporarily or permanently moves up one level — see [Braintree: temporary and permanent re-parenting](#braintree-temporary-and-permanent-re-parenting).
 
 ```mermaid
