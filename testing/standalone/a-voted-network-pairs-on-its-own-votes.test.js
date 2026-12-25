@@ -91,13 +91,15 @@ describe('a voted network pairs on its own votes', () => {
 });
 
 describe('a passed join lands through one rule, wherever it concludes', () => {
+  /** This instance's config, as far as the rule reads it. */
+  const here = (net) => ({ instanceId: SELF, networks: [net], tokens: [] });
   for (const type of ['closed', 'democratic']) {
     it(`${type}: a member without the joiner's credentials introduces it rather than admitting it`, () => {
       // The copy a member learns by gossip has its token hash stripped. Admitted from that, the joiner is a member here
       // with no credential either way — listed, never paired, and every pairing it asks for refused (#1455's red run).
       const net = voted(type);
       const round = { ...passedJoin('cccc'), pendingMember: { ...member('cccc'), tokenHash: '' } };
-      assert.equal(applyPassedJoin(net, SELF, round), 'introduced');
+      assert.equal(applyPassedJoin(net, here(net), round), 'introduced');
       assert.ok(!net.members.some(m => m.instanceId === 'cccc'));
       assert.ok(net.introductions.some(i => i.instanceId === 'cccc'));
     });
@@ -105,14 +107,14 @@ describe('a passed join lands through one rule, wherever it concludes', () => {
     it(`${type}: a member that did not open the round introduces, whatever the round carries`, () => {
       const net = voted(type);
       const round = { ...passedJoin('cccc'), pendingMember: { ...member('cccc'), tokenHash: '$2b$hash' } };
-      assert.equal(applyPassedJoin(net, SELF, round), 'introduced');
+      assert.equal(applyPassedJoin(net, here(net), round), 'introduced');
       assert.ok(!net.members.some(m => m.instanceId === 'cccc'));
     });
 
     it(`${type}: the member that opened the round and holds them admits`, () => {
       const net = voted(type);
       const round = { ...passedJoin('cccc'), proposedHere: true, pendingMember: { ...member('cccc'), tokenHash: '$2b$hash' } };
-      assert.equal(applyPassedJoin(net, SELF, round), 'admitted');
+      assert.equal(applyPassedJoin(net, here(net), round), 'admitted');
       assert.ok(net.members.some(m => m.instanceId === 'cccc'));
     });
   }
@@ -126,7 +128,7 @@ describe('a passed join lands through one rule, wherever it concludes', () => {
      */
     const owners = ['server/src/networks/member-introductions.ts', 'server/src/networks/member-acts.ts'];
     const offenders = trackedSources(['server/src'], { untracked: true, exclude: owners })
-      .filter(f => /members\.push\(\s*\w*\.?pendingMember/.test(readFileSync(`${REPO_ROOT}/${f}`, 'utf8')));
+      .filter(f => /(?:members\.push|admitMember)\([^)]*\bpendingMember/.test(readFileSync(`${REPO_ROOT}/${f}`, 'utf8')));
     assert.deepEqual(offenders, [], `these admit a passed join themselves instead of through applyPassedJoin: ${offenders.join(', ')}`);
   });
 });

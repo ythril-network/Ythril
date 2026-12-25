@@ -7,8 +7,8 @@
  * handshake. Whichever token a side ends up holding, it has to reach every network the pair shares: so every peer
  * token either side keeps for the other must reach both networks' spaces once both joins are done.
  *
- * The two joins run at once, which is the case that raced. Run in sequence the assertion still holds the rule: the
- * first handshake's token must learn the second network too, since nothing says it is not the one kept.
+ * The two joins run at once. Of two first handshakes between one pair the first that finishes ends the other, whose
+ * refusal says what to do: repeated, it finishes too, and the two tokens reach both networks.
  *
  * Run: node --test testing/sync/two-handshakes-with-one-peer-keep-both-networks.test.js
  */
@@ -32,20 +32,31 @@ before(async () => {
   [tA, tB] = ['a', 'b'].map(token);
   idA = (await get(INSTANCES.a, tA, '/api/about')).body.instanceId;
   idB = (await get(INSTANCES.b, tB, '/api/about')).body.instanceId;
+  const invite = async (networkId) => {
+    const inv = await post(INSTANCES.a, tA, '/api/invite/generate', { networkId });
+    assert.equal(inv.status, 201, JSON.stringify(inv.body));
+    return { handshakeId: inv.body.handshakeId, inviteUrl: 'http://ythril-a:3200/api/invite/apply',
+      rsaPublicKeyPem: inv.body.rsaPublicKeyPem, networkId, myUrl: 'http://ythril-b:3200' };
+  };
+  const join = (bundle) => post(INSTANCES.b, tB, '/api/networks/join-remote', bundle);
   const bundles = [];
   for (const s of SPACES) {
     assert.equal((await post(INSTANCES.a, tA, '/api/spaces', { id: s, label: s })).status, 201);
     const n = await post(INSTANCES.a, tA, '/api/networks', { label: `${s}-net`, type: 'club', spaces: [s] });
     assert.equal(n.status, 201, JSON.stringify(n.body));
     nets.push(n.body.id);
-    const inv = await post(INSTANCES.a, tA, '/api/invite/generate', { networkId: n.body.id });
-    assert.equal(inv.status, 201, JSON.stringify(inv.body));
-    bundles.push({ handshakeId: inv.body.handshakeId, inviteUrl: 'http://ythril-a:3200/api/invite/apply',
-      rsaPublicKeyPem: inv.body.rsaPublicKeyPem, networkId: n.body.id, myUrl: 'http://ythril-b:3200' });
+    bundles.push(await invite(n.body.id));
   }
-  // At once: both applies can land before either finalize, which is the order that raced.
-  const joins = await Promise.all(bundles.map(b => post(INSTANCES.b, tB, '/api/networks/join-remote', b)));
-  for (const j of joins) assert.equal(j.status, 200, JSON.stringify(j.body));
+  // At once: both applies can land before either finalize.
+  const joins = await Promise.all(bundles.map(join));
+  assert.ok(joins.some(j => j.status === 200), JSON.stringify(joins.map(j => j.body)));
+  for (const [i, j] of joins.entries()) {
+    if (j.status === 200) continue;
+    // 409: the other one finished between its apply and its finalize. 403: it finished before the apply, which then showed no token.
+    assert.ok([403, 409].includes(j.status), JSON.stringify(j.body));
+    const again = await join(await invite(nets[i]));
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+  }
 });
 
 after(async () => {
