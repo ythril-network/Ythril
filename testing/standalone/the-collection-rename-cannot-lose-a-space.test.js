@@ -24,6 +24,7 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
 
 const skip = await mongoSkipReason();
@@ -81,6 +82,24 @@ describe('a conflict is refused, never merged', { skip }, () => {
     // And neither side was touched.
     assert.equal(await db.collection('rn3_memories').countDocuments(), 1);
     assert.equal(await db.collection('rn3_facts').countDocuments(), 1);
+  });
+
+  it('the line that names the pair sends the reader to the guide\'s steps, not into a merge that loses links', async () => {
+    // Merged and started again, a fact's 4.x link list is cleared in a converted space. The step that keeps it is in the guide, so the line
+    // names the page and the heading, and the heading stands there with that step.
+    const { subscribeLogLines } = await import('../../server/dist/util/log.js');
+    const lines = [];
+    const unsubscribe = subscribeLogLines(l => lines.push(l));
+    try { await renameMemoriesToFacts(); } finally { unsubscribe(); }
+    const said = lines.filter(l => l.includes('rn3_memories'));
+    assert.equal(said.length, 1, lines.join('\n'));
+    assert.match(said[0], /rn3_facts/, 'the line does not name both collections');
+    assert.doesNotMatch(said[0], /Merge them and remove/, 'the line tells the reader to merge and says nothing of the links');
+    const [, page, heading] = said[0].match(/(docs\/\S+\.md), "([^"]+)"/) ?? [];
+    assert.ok(page, `the line names no page of the guide: ${said[0]}`);
+    const section = readFileSync(new URL(`../../${page}`, import.meta.url), 'utf8').split(/^### /m).find(s => s.startsWith(heading));
+    assert.ok(section, `${page} has no section "${heading}"`);
+    assert.match(section, /completeLinkage/, 'the section leaves out the step that keeps the links');
   });
 
   it('but an EMPTY leftover is skipped quietly — there is nothing to lose', async () => {

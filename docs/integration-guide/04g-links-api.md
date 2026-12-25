@@ -100,6 +100,28 @@ second run recomputes the same ids, finds them stored, and writes nothing.
 with `collection: "links"` and the full filter grammar. A list endpoint here would be a second, weaker copy
 of it.
 
+### Facts in two collections
+
+A start renames `<space>_memories`, the name from before 5.0, to `<space>_facts`. When both exist and the old one holds facts, it leaves
+both as they are and says so in a `WARN` line. The instance serves `<space>_facts` and does not see the other. To bring the facts over
+**with their links**, for each such space:
+
+1. Stop the server and leave the database running. Make a copy of the database (`mongodump`).
+2. Copy the facts, in `mongosh` on Ythril's database. A fact that is in both collections stays as it is in `<space>_facts`:
+
+   ```js
+   db.getCollection("<space>_memories").aggregate([
+     { $merge: { into: "<space>_facts", on: "_id", whenMatched: "keepExisting", whenNotMatched: "insert" } }
+   ])
+   ```
+
+3. Drop the old collection: `db.getCollection("<space>_memories").drop()`.
+4. Open `config.json`, find the space in `spaces` and remove its entry `"completeLinkage": true`. This is the step that keeps the links:
+   a start clears the 4.x lists of a space that has the mark, and converts them first in a space that does not.
+5. Start the server. The log says `Link conversion: <space> converted` with the number of links it created, and sets the mark again.
+
+**A list that a start has cleared is gone.** It comes back only from a copy of the database that was made before that start.
+
 ---
 
 ### Create a Link
