@@ -472,7 +472,7 @@ Authorization: Bearer <token>
 
 **Response** `200 { "catalog": "acme-schemas", "entries": [ { name, knowledgeType, typeName, description, updatedAt } ] }`.
 
-Returns `404` if the catalog link is unknown. Returns `502` if the remote endpoint returns a non-200 response **or the request times out** (8 s). (A `504` is only produced when the remote itself responds with `504`.)
+Returns `404` if the catalog link is unknown. Returns `502` if the remote endpoint returns a non-200 response, sends an answer that breaks off or is not valid JSON, **or the request times out** (8 s). (A `504` is only produced when the remote itself responds with `504`.)
 
 ##### Fetch a single entry from a foreign catalog
 

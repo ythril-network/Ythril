@@ -28,6 +28,7 @@ import { mergeSummaries, NOTHING_RECORDED, type RecordedSummary } from './arriva
 import type { SpacesNotExchanged } from './spaces-not-exchanged.js';
 import { hearAnnouncement, type GossipResult } from './announced-unknown.js';
 import { log, peerText } from '../util/log.js';
+import { STATUS_ONLY_MAX_BYTES } from '../util/ssrf.js';
 import { emptyExchange, exchangeSpacesWithMember, type MemberExchange } from './space-exchange.js';
 import { liftDeclinesFromAnnounce } from './space-exchange-set.js';
 import { takeServedRounds, sayRefusedRounds } from './served-rounds.js';
@@ -283,7 +284,7 @@ async function runSyncForMember(
       method: 'POST',
       // The network's ids (Q-133): the peer maps them to its own spaces; a local name would warm nothing there.
       body: JSON.stringify({ networkId: net.id, spaces: announcedSpaces(net) }),
-    }).then(r => r.body?.cancel()).catch(() => {});
+    }, { maxBytes: STATUS_ONLY_MAX_BYTES }).then(r => r.body?.cancel()).catch(() => {});
 
     const localWarm = Promise.all(
       net.spaces.flatMap(sid => [
@@ -580,7 +581,7 @@ async function propagateVotesWithPeer(
           // valid, relay this cast onward — signed casts are relay-safe.
           // Both signatures travel (Q-138): the one shape the relay route reads back.
           body: JSON.stringify(castForWire(cast)),
-        }).catch(err => log.warn(`Vote push (${peerText(round.roundId)}) to ${peerText(member.label)}: ${peerText(err)}`));
+        }, { maxBytes: STATUS_ONLY_MAX_BYTES }).catch(err => log.warn(`Vote push (${peerText(round.roundId)}) to ${peerText(member.label)}: ${peerText(err)}`));
       }
     }
   } catch (err) {

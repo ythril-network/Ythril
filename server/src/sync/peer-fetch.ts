@@ -63,11 +63,14 @@ export function transferInit(init: RequestInit): RequestInit {
  *
  * `streamBody: true` is for a body that can be a FILE (the pull's download): the response comes back as the connection delivers it
  * instead of read whole first, with every guard above unchanged (`ssrfSafeFetch`). The caller then reads, cancels or aborts the body.
+ *
+ * `maxBytes` is for a caller whose answer has a limit of its own, higher or lower than the instance's: the body is read here, before the caller sees
+ * it, so a limit asked behind this call alone comes too late. A caller that reads the status alone gives `STATUS_ONLY_MAX_BYTES`.
  */
 export function peerSafeFetch(
   rawUrl: string,
   init: RequestInit = {},
-  opts: { timeoutMs?: number; streamBody?: boolean } = {},
+  opts: { timeoutMs?: number; streamBody?: boolean; maxBytes?: number } = {},
 ): Promise<Response> {
   let scheme = '';
   let host = rawUrl;
@@ -86,5 +89,7 @@ export function peerSafeFetch(
   // each call site because 18 of the 21 sites had forgotten it, which is what a default is for.
   // An explicit `signal` from the caller always wins; this only fills the gap.
   const signal = init.signal ?? AbortSignal.timeout(opts.timeoutMs ?? PEER_TIMEOUT_MS);
-  return ssrfSafeFetch(rawUrl, { ...init, signal }, { allowPrivate: allowPrivatePeers(), ...(opts.streamBody ? { streamBody: true } : {}) });
+  return ssrfSafeFetch(rawUrl, { ...init, signal }, {
+    allowPrivate: allowPrivatePeers(), ...(opts.streamBody ? { streamBody: true } : {}), ...(opts.maxBytes ? { maxBytes: opts.maxBytes } : {}),
+  });
 }
