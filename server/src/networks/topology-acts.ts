@@ -8,6 +8,7 @@ import { getConfig, saveConfig, getSecrets, saveSecrets } from '../config/loader
 import { log, peerText, refusalOfParse } from '../util/log.js';
 import { SSRF_SAFE_URL } from '../api/networks/_shared.js';
 import type { NetworkActResult } from './network-acts.js';
+import { admitMember } from './admit-member.js';
 
 export const ReparentSelfBody = z.object({
   /** instanceId of the new parent (e.g. grandparent) */
@@ -38,7 +39,7 @@ export function reparentSelfAct(networkId: string, input: unknown): NetworkActRe
   // Upsert the new parent in the local member list so the engine can report status
   const existing = net.members.find(m => m.instanceId === newParentInstanceId);
   if (!existing) {
-    net.members.push({
+    admitMember(cfg, net, {
       instanceId: newParentInstanceId,
       label: newParentLabel,
       url: newParentUrl,

@@ -214,6 +214,8 @@ export async function createToken(opts: {
    * caller's context, and a second copy of a rule infra owns is how the two answers drift.
    */
   rateLimitPerMinute?: number;
+  /** Given by a handshake that is not through yet, see `TokenRecord.unfinished`. */
+  unfinished?: TokenRecord['unfinished'];
 }): Promise<{ record: TokenRecord; plaintext: string }> {
   const plaintext = generateToken();
   const hash = await hashToken(plaintext);
@@ -226,6 +228,7 @@ export async function createToken(opts: {
     lastUsed: null,
     expiresAt: opts.expiresAt ?? null,
     peerInstanceId: opts.peerInstanceId,
+    ...(opts.unfinished ? { unfinished: opts.unfinished } : {}),
     ...(opts.schemaLibrary ? { schemaLibrary: true } : {}),
     // Stored only when it says something. `inherit` IS the absent state, so writing it would put a field on
     // every future token that means exactly what its absence already means.
@@ -318,7 +321,7 @@ export async function createOAuthToken(opts: {
 
 /** List all token records (hashes excluded) */
 export function listTokens(): (Omit<TokenRecord, 'hash'> & { rateLimitEffective: number })[] {
-  return getConfig().tokens.map(({ hash: _h, ...rest }) => ({
+  return getConfig().tokens.map(({ hash: _h, unfinished: _u, ...rest }) => ({
     ...rest,
     /*
      * The limit that ACTUALLY applies, derived here rather than at either door.

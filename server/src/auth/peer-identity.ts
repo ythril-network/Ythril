@@ -39,7 +39,7 @@ export function recordedOriginOf(cfg: Pick<Config, 'networks'>, instanceId: stri
 }
 
 /** Two spellings of one address: with or without slashes at the end. */
-function sameAddress(a: string, b: string): boolean {
+export function sameAddress(a: string, b: string): boolean {
   const plain = (u: string): string => (URL.canParse(u) ? new URL(u).href : u).replace(/\/+$/, '');
   return plain(a) === plain(b);
 }
@@ -53,15 +53,14 @@ export function mayPairAt(cfg: Pick<Config, 'networks'>, instanceId: string, url
 }
 
 /**
- * The inviter's check at apply: `claimedId` is unknown here, or `bearer` is a live token this instance issued to it.
- * `bearer` is the raw `Authorization` value, with or without its `Bearer ` prefix.
+ * The inviter's check at apply: the id of the live token this instance issued to `claimedId` that `bearer` is, or null where it is none. A peer
+ * known here needs one; an instance that waits for a vote may show one. `bearer` is the raw `Authorization` value, with or without its `Bearer ` prefix.
  */
-export async function claimedPeerIsProven(cfg: Pick<Config, 'networks'>, claimedId: string, bearer: string | undefined): Promise<boolean> {
-  if (!isKnownPeer(cfg, claimedId)) return true;
+export async function proofOfPeer(claimedId: string, bearer: string | undefined): Promise<string | null> {
   const raw = bearer?.replace(/^Bearer\s+/i, '').trim();
-  if (!raw) return false;
+  if (!raw) return null;
   const record = await findMatchingToken(raw);
-  return !!record && peerBoundTo(record) === claimedId;
+  return record && peerBoundTo(record) === claimedId ? record.id : null;
 }
 
 /**

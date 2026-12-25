@@ -56,7 +56,8 @@ import { widenPeerTokensOf } from './network-spaces.js';
 import { BCRYPT_ROUNDS } from '../api/networks/_shared.js';
 import { log, peerText } from '../util/log.js';
 import { boundedErrorText } from '../util/bounded-read.js';
-import type { NetworkConfig, NetworkMember, VoteRound } from '../config/types.js';
+import { admitMember, finishHandshake, handshakeIsOpen, heldJoinStands, HANDSHAKE_ENDED } from './admit-member.js';
+import type { Config, NetworkConfig, NetworkMember, VoteRound } from '../config/types.js';
 import type { MemberIntroduction, MemberRemoval } from '../config/types-networks.js';
 import { nominalBackoffMs } from '../util/backoff.js';
 
@@ -213,16 +214,21 @@ export function introduceFromPassedJoin(net: NetworkConfig, selfId: string, roun
  * lands (the gossip pull and the vote relay), which carried it as two copies.
  *
  * The instance that opened the round and holds the joiner's credential admits it as a member ({@link admitsFrom}). Every other member of a
- * voted network INTRODUCES it, so the two pair (`Q-154`); in a braintree it does nothing. Returns what it did; the caller saves.
+ * voted network INTRODUCES it, so the two pair (`Q-154`); in a braintree it does nothing. A join whose handshake ended while the vote ran stores
+ * nobody ({@link heldJoinStands}). `net` is a network of `cfg`. Returns what it did; the caller saves.
  */
-export function applyPassedJoin(
-  net: NetworkConfig, selfId: string, round: import('../config/types.js').VoteRound,
-): 'admitted' | 'introduced' | null {
+export function applyPassedJoin(net: NetworkConfig, cfg: Config, round: VoteRound): 'admitted' | 'introduced' | null {
   if (round.type !== 'join' || !round.concluded || !round.passed) return null;
   if (round.votes.some(v => v.vote === 'veto')) return null;
   if (net.members.some(m => m.instanceId === round.subjectInstanceId)) return null;
-  if (admitsFrom(round)) { net.members.push(round.pendingMember); return 'admitted'; }
-  return introduceFromPassedJoin(net, selfId, round) ? 'introduced' : null;
+  if (!admitsFrom(round)) return introduceFromPassedJoin(net, cfg.instanceId, round) ? 'introduced' : null;
+  if (!heldJoinStands(cfg, round)) {
+    log.warn(`Join round ${peerText(round.roundId)} passed, and ${peerText(round.subjectLabel)} (${peerText(round.subjectInstanceId)}) was not added to network ${peerText(net.id)}: ${HANDSHAKE_ENDED}`);
+    return null;
+  }
+  admitMember(cfg, net, round.pendingMember, round.joinerTokenId);
+  if (round.joinerTokenId) finishHandshake(cfg, round.joinerTokenId);
+  return 'admitted';
 }
 
 /**
@@ -286,13 +292,14 @@ async function admitIntroduced(networkId: string, instanceId: string, outboundTo
   const net = cfg.networks.find(n => n.id === networkId);
   const intro = net?.introductions?.find(i => i.instanceId === instanceId);
   if (!net || !intro || net.members.some(m => m.instanceId === instanceId)) return false;
-  if (!called.known && !mayPairAt(cfg, instanceId, called.url)) return false;
-  net.members.push(memberFrom({ ...intro, url: called.url }, tokenHash));
+  if (!handshakeIsOpen(cfg, tokenId) || (!called.known && !mayPairAt(cfg, instanceId, called.url))) return false;
+  admitMember(cfg, net, memberFrom({ ...intro, url: called.url }, tokenHash), tokenId);
   net.introductions = net.introductions!.filter(i => i.instanceId !== instanceId);
   const secrets = getSecrets();
   secrets.peerTokens[instanceId] = outboundToken;
   saveSecrets(secrets);
   widenPeerTokensOf(cfg, [instanceId], net.spaces);
+  finishHandshake(cfg, tokenId);
   saveConfig(cfg);
   await adoptPeerToken(tokenId);   // live now, and it replaces what an earlier handshake gave that peer (Q-163)
   log.info(`Club ${peerText(networkId)}: paired with ${peerText(intro.label)} (${peerText(instanceId)})`);
@@ -308,7 +315,8 @@ function noteAttempt(networkId: string, instanceId: string, patch: Partial<Membe
   saveConfig(cfg);
 }
 
-async function mintPairingToken(net: NetworkConfig, intro: MemberIntroduction) {
+/** The token of a pairing that calls `url`. */
+async function mintPairingToken(net: NetworkConfig, intro: MemberIntroduction, url: string) {
   return createToken({
     name: `peer:${intro.label} (club pairing)`,
     // Expires unless the pairing completes, which lifts it: a token minted for a pairing that never finished belongs
@@ -316,7 +324,14 @@ async function mintPairingToken(net: NetworkConfig, intro: MemberIntroduction) {
     expiresAt: new Date(Date.now() + PAIRING_TOKEN_TTL_MS).toISOString(),
     spaces: peerTokenSpaces(intro.instanceId, net.spaces),
     peerInstanceId: intro.instanceId,
+    unfinished: { sentTo: url },
   });
+}
+
+/** A pairing ended: its token goes, unless it made the instance a member. Read from the token itself, because the network may be gone by now. */
+async function endPairing(key: string, tokenId: string | undefined): Promise<void> {
+  openPairings.delete(key);
+  if (tokenId && getConfig().tokens.some(t => t.id === tokenId && t.unfinished)) await revokeToken(tokenId).catch(() => {});
 }
 
 type Answer = { status: number; body: Record<string, unknown> };
@@ -363,8 +378,10 @@ async function openPairing(networkId: string, instanceId: string): Promise<void>
   openPairings.set(key, { url, known: isKnownPeer(cfg, instanceId) });
   let tokenId: string | undefined;
   try {
-    const { record, plaintext } = await mintPairingToken(net, intro);
+    const { record, plaintext } = await mintPairingToken(net, intro, url);
     tokenId = record.id;
+    // Asked again: making a token takes a moment, and the instance may have become known at another address in it.
+    if (!mayPairAt(getConfig(), instanceId, url)) { noteAttempt(networkId, instanceId, { ...attempt, lastError: OTHER_ADDRESS }); return; }
     // Recorded BEFORE the call: the newcomer confirms by calling back while this request is still open.
     noteAttempt(networkId, instanceId, { pairingTokenId: record.id, ...attempt, lastError: undefined });
     const r = await peerSafeFetch(`${url}/api/sync/networks/${encodeURIComponent(networkId)}/pair`, {
@@ -373,7 +390,7 @@ async function openPairing(networkId: string, instanceId: string): Promise<void>
       body: JSON.stringify({ instanceId: cfg.instanceId, label: cfg.instanceLabel, token: plaintext }),
     });
     const paired = getConfig().networks.find(n => n.id === networkId)?.members.some(m => m.instanceId === instanceId);
-    if (paired) { tokenId = undefined; return; }
+    if (paired) return;
     const why = r.ok ? 'the newcomer answered without confirming the pairing' : await errorText(r);
     noteAttempt(networkId, instanceId, { lastError: why });
     log.warn(`Club ${peerText(networkId)}: pairing with ${peerText(intro.label)} (${peerText(instanceId)}) failed: ${peerText(why)}`);
@@ -381,9 +398,7 @@ async function openPairing(networkId: string, instanceId: string): Promise<void>
     noteAttempt(networkId, instanceId, { lastError: String(err) });
     throw err;
   } finally {
-    openPairings.delete(key);
-    const stillPending = getConfig().networks.find(n => n.id === networkId)?.members.every(m => m.instanceId !== instanceId);
-    if (tokenId && stillPending) await revokeToken(tokenId).catch(() => {});
+    await endPairing(key, tokenId);
   }
 }
 
@@ -411,8 +426,13 @@ export async function answerPairing(networkId: string, b: { instanceId: string; 
   openPairings.set(key, { url, known: isKnownPeer(cfg, instanceId) });
   let tokenId: string | undefined;
   try {
-    const { record, plaintext } = await mintPairingToken(net, intro);
+    const { record, plaintext } = await mintPairingToken(net, intro, url);
     tokenId = record.id;
+    // As in `openPairing`.
+    if (!mayPairAt(getConfig(), instanceId, url)) {
+      noteAttempt(networkId, instanceId, { lastAttemptAt: nowIso(), lastError: OTHER_ADDRESS });
+      return WAITS_FOR_OPERATOR;
+    }
     const r = await peerSafeFetch(`${url}/api/sync/networks/${encodeURIComponent(networkId)}/pair/confirm`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${b.token}` },
@@ -425,15 +445,13 @@ export async function answerPairing(networkId: string, b: { instanceId: string; 
     }
     // Not stored: the token that went out is revoked below, because its holder is no member here.
     if (!await admitIntroduced(networkId, instanceId, b.token, record.id)) return { status: 409, body: { error: 'The pairing is no longer pending here' } };
-    tokenId = undefined;
     return { status: 200, body: { status: 'paired', instanceId: cfg.instanceId } };
   } catch (err) {
     noteAttempt(networkId, instanceId, { lastAttemptAt: nowIso(), lastError: String(err) });
     log.warn(`member-introductions: could not reach the introduced address for ${peerText(instanceId)}: ${peerText(err)}`);
     return { status: 502, body: { error: 'Could not reach the introduced address; the reason is in the server log.' } };
   } finally {
-    openPairings.delete(key);
-    if (tokenId) await revokeToken(tokenId).catch(() => {});
+    await endPairing(key, tokenId);
   }
 }
 

@@ -131,7 +131,7 @@ export function applyRoundConclusion(
   // gossip copy, whose token hash is stripped, would add a member with no credential, which never paired.
   for (const round of rounds) {
     try {
-      if (applyPassedJoin(net, cfg.instanceId, round) === 'admitted') {
+      if (applyPassedJoin(net, cfg, round) === 'admitted') {
         wrote = true;
         log.info(`Join round ${peerText(round.roundId)} concluded via ${peerText(via)} — added ${peerText(round.subjectLabel)} to network ${peerText(net.id)}`);
         // No request of this instance's operator asked for this admission unless the via is one (VR7).

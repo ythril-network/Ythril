@@ -49,6 +49,10 @@ export interface HandshakeSession {
   tokenForPeerId?: string;
   /** B's instance info — stored at apply time, committed to config at finalize */
   pendingMember?: { instanceId: string; instanceLabel: string; instanceUrl: string };
+  /** Was B a peer here when it applied? Then it proved it, or this is a reparent of that member. A peer by finalize that was none here did not. */
+  peerWasKnown?: boolean;
+  /** The token of this instance that B showed at apply, if any: a join of B held for a vote under that token goes on with this one. */
+  provenBy?: string;
   expiresAt: number; // epoch ms
   /** When set, this session is a braintree reparent, not a new join. The instanceId of the grandchild being re-parented. */
   reparentInstanceId?: string;
@@ -104,7 +108,8 @@ export async function findSession(
 }
 
 export function updateSession(sessionKey: string, s: HandshakeSession): void { sessions.set(sessionKey, s); }
-export function dropSession(sessionKey: string): void { sessions.delete(sessionKey); }
+/** End a session. False when it had ended already, so of two requests that finish one handshake only one does. */
+export function dropSession(sessionKey: string): boolean { return sessions.delete(sessionKey); }
 
 /** Live redeemed sessions for `networkId`: all of them, and those opened by caller address `by`. */
 export function redeemedOpen(networkId: string, by: string): { network: number; caller: number } {

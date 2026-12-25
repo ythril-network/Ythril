@@ -75,6 +75,11 @@ at all, so each join left one more behind. A token still in a handshake keeps it
 way, since two joins with one peer can overlap. At start an instance also revokes the ones left from before: tokens a
 newer one with the same peer replaced, and that the peer has not presented since.
 
+**The first handshake an instance finishes ends its others.** When an instance becomes a member here and was a peer in no
+network before, every other unfinished handshake under its id ends and its token is revoked, also a join that waits for a
+vote. An instance that joins two networks one after the other is not affected; of two first joins at the same time one is
+refused with `409` and needs a new invite. A pairing at the address on record for that instance goes on.
+
 **Why the whole bundle travels rather than a short URL to fetch it from.** `rsaPublicKeyPem` is what pins
 the handshake to the intended instance. If the joiner fetched it instead, whoever controls that fetch could
 substitute their own key, and the joiner would encrypt to them. Carrying it keeps the key out of band and
@@ -163,8 +168,9 @@ the vote passes. If the round is vetoed or expires, the provisioned credentials 
 **Errors:** `401` for an invalid or expired handshake, `400` if `/apply` has not run for the session, and `400`
 `{ "error", "issues": [{ "code", "path" }] }` for a body that fails validation on any route of this page (the failing
 fields named, never a received value; [Error Format](03-auth-and-limits.md#error-format)),
+`409` when the same instance became a member here in another way since `/apply` (ask for a new invite and join again),
 and `409` **`Network was removed while the handshake was in flight`** if the target network is deleted
-between `/apply` and `/finalize`. The finalize commit re-reads the live config immediately before
+between `/apply` and `/finalize`. After either `409` the handshake has ended and its token is revoked. The finalize commit re-reads the live config immediately before
 writing, so a network removed mid-handshake fails cleanly rather than being silently recreated from a
 stale snapshot.
 
