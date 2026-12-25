@@ -457,11 +457,11 @@ async function writeSlice(spaceId: string, decision: SliceDecision<ToPublish>): 
     try { await admitSpaceWrite(spaceId, 'files', () => withPositionHeld(spaceId, (stamp) => {
       const ops = winners.map(w => ({ updateOne: {
         filter: asFilter<StoredFileTombstone>({ _id: w._id }),
-        // What the act knew of the version it erased travels with it, so an upsert (a tombstone the stale settle dropped
-        // while its act was still running) writes it again rather than publishing a bare one.
+        // What the act knew of the version it erased, and that the act was this instance's, travels with it, so an upsert (a tombstone the
+        // stale settle dropped while its act was still running) writes it again rather than publishing a bare one.
         update: asUpdate<StoredFileTombstone>({
           $set: {
-            deletedAt: stamp, positionAt: stamp, origin: 'own', spaceId, path: w.path,
+            deletedAt: stamp, positionAt: stamp, origin: 'own', ...issuedHereStamp(), spaceId, path: w.path,
             ...(w.issuer !== undefined ? { issuer: w.issuer } : {}),
             ...(w.rowSeq !== undefined ? { rowSeq: w.rowSeq } : {}),
             ...(w.contentHash !== undefined ? { contentHash: w.contentHash } : {}),
