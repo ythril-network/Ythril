@@ -117,14 +117,14 @@ const NAMES_SERVER_SOURCE = /['"`][./]*server\/src\//;
 /** A client file that reads files or lists the tree. */
 const READS_FILES = /\b(?:readFileSync|readFile|readdirSync|readdir|globSync)\s*\(|['"]ls-files['"]/;
 
-/** A string that names a source of the client: its folder, or a file of a kind it is written in, and not one of the server's. */
-const NAMES_CLIENT_SOURCE = /['"`](?![^'"`\n]*server\/src\/)[^'"`\n]*(?:\bsrc\/|\.(?:ts|html|s?css)\b)/;
+/** A string that names a source of the client: its folder, a file of a kind it is written in, or a fixture, and not one of the server's. */
+const NAMES_CLIENT_SOURCE = /['"`](?![^'"`\n]*server\/src\/)[^'"`\n]*(?:\bsrc\/|\.(?:ts|html|s?css)\b|\bfixtures\/)/;
 
 /**
  * The client specs that read source as text, themselves or through a helper: the server's when `changed` holds a server source, the client's own
  * when it holds a client source, else none. The client holds its hand-written types against the server's text so, and its rules over the whole
  * tree ("this question is asked in one module") against its own. No import shows either to vitest's `--changed`, so a branch was green here and
- * red in the Full run, twice. A spec that reads only translations or test data is no reader, and one that reads `schema/src` needs no rule here:
+ * red in the Full run, twice. A spec that reads only translations is no reader, and one that reads `schema/src` needs no rule here:
  * a schema change runs everything.
  */
 function clientSourceReaders(changed, sources, edges) {
