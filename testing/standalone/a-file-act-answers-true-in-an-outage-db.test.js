@@ -62,7 +62,7 @@ async function seed(p) {
   await door.mongo.col(`${S}_files`).insertOne({ _id: p, spaceId: S, path: p, sizeBytes: 10, tags: [], createdAt: T0, updatedAt: T0 });
 }
 
-/** The next calls of `method` on `S_<part>` fail as `failWrites` fails them (`land`, `lateMs`: see there). */
+/** The next calls of `method` on `S_<part>` fail as `failWrites` fails them (`land`, `late`: see there). */
 const fail = (method, part, err, opts) => faults.fail(method, `${S}_${part}`, err, opts);
 
 /** A route handler as a caller reaches it past rate limit and auth, with a response that records what was sent. */
@@ -354,13 +354,17 @@ describe('a file act answers true in an outage, and its retry repairs it', { ski
 
   it('a tombstone that lands after its clean-up was refused is never published, and the sweep\'s settle removes it', async () => {
     await seed('late.txt');
-    fail('insertMany', 'file_tombstones', F.storeGone.bulk, { lateMs: 400 });
+    const { promise: late, resolve: storeIsBack } = Promise.withResolvers();
+    fail('insertMany', 'file_tombstones', F.storeGone.bulk, { late });
     fail('deleteMany', 'file_tombstones', F.storeGone.single);
     const a = await restMove('late.txt', 'moved.txt');
     assertStoreAnswer('REST move', a);
-    assert.ok(await eventually(async () => (await door.mongo.col(`${S}_file_tombstones`).countDocuments()) > 0, 2_000),
-      'the late insert never landed — the case is not the one the drive saw');
+    // The act answers before its clean-up has run, so the refusal is waited for: the write lands after it.
     await tombstones.whenPendingFileTombstoneDropsSettle();
+    assert.equal(faults.fired('deleteMany', `${S}_file_tombstones`), 1, 'the clean-up was not refused — the case is not reached');
+    storeIsBack();
+    assert.ok(await eventually(async () => (await door.mongo.col(`${S}_file_tombstones`).countDocuments()) > 0, 10_000),
+      'the late insert never landed — the case is not the one the drive saw');
     assert.deepEqual(await tombstoned(), [], 'a tombstone the store applied after the act failed is served to peers');
     assert.ok(onDisk('late.txt'));
     await tombstones.settleStalePendingFileTombstones(S, new Date(Date.now() + 24 * 3_600_000));

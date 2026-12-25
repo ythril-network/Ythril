@@ -429,8 +429,9 @@ export async function driverWriteFailures(dbName) {
  * handed exactly what the driver hands it in an outage — for the next calls on one collection.
  *
  * Three ways an outage reports a write, because they leave three different stores (bundle-30 I14, verify-drive-4 D2):
- * it failed (the default); it LANDED and was reported failed (`land`); it was reported failed and lands `lateMs`
- * later (`lateMs`), which is how a paused store applies what it had buffered once it comes back.
+ * it failed (the default); it LANDED and was reported failed (`land`); it was reported failed and lands once the promise
+ * `late` resolves, which is how a paused store applies what it had buffered once it comes back. The test resolves it at the step
+ * its case names, never after a time: a write that landed 1.5 s later came before the retry it had to follow, on a loaded machine.
  *
  * ## The guard a hand-written copy drops
  *
@@ -457,16 +458,16 @@ export function failWrites(proto, methods) {
       f.times -= 1;
       firedCounts.set(key, (firedCounts.get(key) ?? 0) + 1);
       if (f.land) await orig.apply(this, args);
-      if (f.lateMs !== undefined) setTimeout(() => { void orig.apply(this, args).catch(() => {}); }, f.lateMs);
+      if (f.late) void f.late.then(() => orig.apply(this, args)).catch(() => {});
       throw f.err;
     };
   }
   return {
-    /** The next `times` calls of `method` on `collectionName` throw `err` (`land` / `lateMs`: see above). */
-    fail(method, collectionName, err, { times = 1, land = false, lateMs } = {}) {
+    /** The next `times` calls of `method` on `collectionName` throw `err` (`land` / `late`: see above). */
+    fail(method, collectionName, err, { times = 1, land = false, late } = {}) {
       assert.ok(methods.includes(method), `failWrites: ${method} is not wrapped (only ${methods.join(', ')}) — the fault would fail nothing`);
       assert.ok(err instanceof Error, `failWrites: the fault for ${method} is not an error: ${err}`);
-      armed.set(`${method} ${collectionName}`, { err, times, land, lateMs });
+      armed.set(`${method} ${collectionName}`, { err, times, land, late });
       firedCounts.delete(`${method} ${collectionName}`);
     },
     /**
