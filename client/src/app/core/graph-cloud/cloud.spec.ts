@@ -301,7 +301,7 @@ describe('parseGraphCloud on a kinds answer (bundle-443)', () => {
 
   it('parses a kinds answer of 100k records and its links within the parse budget, every record with its kind', () => {
     const answer = syntheticAnswer100k({ kinds: true });
-    const { result: cloud, ms: took } = leastGithubMs(() => parseGraphCloud(answer));
+    const { result: cloud, ms: took } = leastGithubMs(() => parseGraphCloud(answer), 1);
     const counts = [0, 0, 0, 0];
     for (const k of cloud.kind) counts[k]++;
     expect(counts, 'the kinds the answer\'s counts name').toEqual(answer.memberKindRecords);
@@ -314,7 +314,8 @@ describe('parseGraphCloud at 100k records', () => {
   it(`parses a synthetic cloud of ${SYNTH_RECORDS} records within ${PARSE_BUDGET_MS} ms`, () => {
     const answer = synthetic(SYNTH_RECORDS);
     // In GitHub's milliseconds of the thread's CPU time: the wall clock counts a wait for a CPU on a fully booked host as parse time.
-    const { result: cloud, ms: took } = leastGithubMs(() => parseGraphCloud(answer));
+    // One pass: a page parses its cloud once, so what the first pass costs is held too.
+    const { result: cloud, ms: took } = leastGithubMs(() => parseGraphCloud(answer), 1);
     expect(cloud.ids.length).toBe(SYNTH_RECORDS);
     expect(cloud.src.length + cloud.selfLoops).toBe(answer.edgeLabel.length);
     expect(took).toBeLessThanOrEqual(PARSE_BUDGET_MS);

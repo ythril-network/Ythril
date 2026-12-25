@@ -37,7 +37,7 @@ describe('the force layout on the y-flows export', () => {
     const { result: { layout, positions }, ms: took } = leastGithubMs(() => {
       const made = createForceLayout3d(cloud.ids.length, cloud.src, cloud.dst, { seed: SEED, ticks: TICKS });
       return { layout: made, positions: made.run() };
-    }, 2);
+    }, 1);
     console.log(`force layout: ${cloud.ids.length} records, ${cloud.src.length} edges, ${TICKS} ticks in ${took.toFixed(0)} ms of thread CPU time`);
     expect(layout.ticks).toBe(TICKS);
     expect(positions.every(Number.isFinite)).toBe(true);

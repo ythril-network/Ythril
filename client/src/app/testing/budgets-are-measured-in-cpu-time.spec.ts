@@ -20,16 +20,25 @@ import { CLIENT_ROOT, trackedAppSources, trackedAppSpecs } from './tracked-sourc
 
 /**
  * Whether a spec's code times work with a clock that counts the waiting too: a named budget beside `performance.now()`, an elapsed time made of two
- * readings of `performance.now()` or `Date.now()`, each kept in a name or read in place, or `process.cpuUsage()` (the whole process, every worker thread
- * of the pool together). A wait that gives up (`if (Date.now() - t0 > ms) throw`) times no work: it keeps no elapsed time and expects nothing of it.
+ * readings of `performance.now()` or `Date.now()`, each kept in a name or read in place, a reading expected to be under a deadline, the clock kept
+ * under another name (`performance.now.bind(performance)`), `process.hrtime`, or `process.cpuUsage()` (the whole process, every worker thread of the pool
+ * together). A wait that gives up (`if (Date.now() - t0 > ms) throw`) times no work: it keeps no elapsed time and expects nothing of it. Neither does a
+ * date some time ago (`Date.now() - DAY_MS`). It reads text, so a clock handed through a helper of another file is not seen.
  */
 export function timesABudgetByWallClock(text: string): boolean {
   const code = stripComments(text);
-  if ((/\b[A-Z0-9_]*BUDGET_MS\b/.test(code) && /performance\.now\(\)/.test(code)) || /performance\.now\(\)\s*-/.test(code) || /\bcpuUsage\s*\(/.test(code)) return true;
-  if (/(?:=|\bexpect\()\s*Date\.now\(\)\s*-\s*[a-z]\w*\b(?!\s*[*(])/.test(code)) return true;
+  if ((/\b[A-Z0-9_]*BUDGET_MS\b/.test(code) && /performance\.now\(\)/.test(code)) || /performance\.now\(\)\s*-/.test(code) || /\b(?:cpuUsage\s*\(|hrtime\b)/.test(code)) return true;
+  if (/\bperformance\.now\.bind\b|=\s*(?:performance|Date)\.now\s*[;,]/.test(code)) return true;
+  if (/\bexpect\(\s*(?:performance|Date)\.now\(\)\s*\)\s*\.toBeLess/.test(code)) return true;
   const readings = new Set([...code.matchAll(/\b(\w+)\s*=\s*(?:performance|Date)\.now\(\)/g)].map((m) => m[1]!));
+  if ([...code.matchAll(/(?:=|\bexpect\()[\s(]*Date\.now\(\)\s*-\s*(\w+)\b/g)].some(([, earlier]) => readings.has(earlier!))) return true;
   return [...code.matchAll(/\b(\w+)\s*-\s*(\w+)\b/g)].some(([, later, earlier]) => readings.has(later!) && readings.has(earlier!));
 }
+
+/** The specs that may hold something to the wall clock, each with its reason. */
+const MAY_READ_THE_WALL_CLOCK: Readonly<Record<string, string>> = {
+  'src/app/core/diagram-layout/route-steps.perf.spec.ts': 'the code it times reads the clock itself, so that clock runs in GitHub\'s milliseconds (timesSlowerThanGithub); the best of five runs counts',
+};
 
 /** Whether a file's code imports the reader of the thread's CPU time, whose milliseconds are this machine's own. */
 export function readsThisMachinesMs(text: string): boolean {
@@ -72,6 +81,15 @@ describe('a time budget in a client spec is measured in GitHub\'s milliseconds o
     expect(timesABudgetByWallClock('// const ms = performance.now() - t0;')).toBe(false);
   });
 
+  it('flags a clock under another name, a deadline, a time in seconds and process.hrtime, and passes a date some time ago', () => {
+    expect(timesABudgetByWallClock('const real = performance.now.bind(performance), t0 = real(); run(); expect(real() - t0).toBeLessThan(9);')).toBe(true);
+    expect(timesABudgetByWallClock('const now = Date.now; const t0 = now(); run(); expect(now() - t0).toBeLessThan(9);')).toBe(true);
+    expect(timesABudgetByWallClock('const t0 = Date.now(); run(); expect(Date.now()).toBeLessThan(t0 + 9);')).toBe(true);
+    expect(timesABudgetByWallClock('const t0 = Date.now(); run(); const s = (Date.now() - t0) / 1000; expect(s).toBeLessThan(9);')).toBe(true);
+    expect(timesABudgetByWallClock('const t0 = process.hrtime.bigint(); run(); expect(process.hrtime.bigint() - t0).toBeLessThan(9n);')).toBe(true);
+    expect(timesABudgetByWallClock('const yesterday = Date.now() - oneDayMs; expect(rowOf(yesterday)).toBe(1);')).toBe(false);
+  });
+
   it('flags an import of the thread\'s CPU time in every form, and not a comment that names it', () => {
     expect(readsThisMachinesMs('import { leastThreadCpuMs } from \'../../testing/thread-cpu-time\';')).toBe(true);
     expect(readsThisMachinesMs('import { threadCpuMs as t } from "./thread-cpu-time";')).toBe(true);
@@ -83,11 +101,13 @@ describe('a time budget in a client spec is measured in GitHub\'s milliseconds o
     expect(readsThisMachinesMs('// import { threadCpuMs } from \'./thread-cpu-time\';')).toBe(false);
   });
 
-  it('no tracked spec times a budget by the wall clock', () => {
-    const offenders = trackedAppSpecs()
+  it('no tracked spec times a budget by the wall clock, but for the exceptions named here, which still read it', () => {
+    const readers = trackedAppSpecs()
       .filter((f) => !f.endsWith('budgets-are-measured-in-cpu-time.spec.ts'))
       .filter((f) => timesABudgetByWallClock(textOf(f)));
+    const offenders = readers.filter((f) => !(f in MAY_READ_THE_WALL_CLOCK));
     expect(offenders, `measure these budgets with leastGithubMs (src/app/testing/machine-speed.ts): ${offenders.join(', ')}`).toEqual([]);
+    expect(Object.keys(MAY_READ_THE_WALL_CLOCK).filter((f) => !readers.includes(f)), 'an exception that reads no wall clock any more: take it off the list').toEqual([]);
   });
 
   it('no tracked spec reads this machine\'s own milliseconds, but for the exceptions named here, which still read them', () => {

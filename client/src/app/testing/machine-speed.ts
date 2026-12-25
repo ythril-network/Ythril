@@ -12,7 +12,8 @@
  * ## How a limit is written
  *
  * As the milliseconds it means on GitHub's machines, and compared with `ms` as it is. A limit is never raised for a slow machine.
- * It holds the work's own cost, the least of the readings: what only the first pass costs (compiling, a table built once) is in no limit.
+ * It holds the work's own cost, the least of the readings: what only the first pass costs (compiling, a table built once) is then in no limit. Work that a
+ * page does once takes one reading (`runs` 1), which holds the first pass.
  *
  * Each call prints one line with the raw times and the answer, so any run shows what the fixed work costs where it ran. When Node or GitHub's machines
  * change, `machine-speed.spec.ts` goes red for all its works the same way, and {@link FIXED_WORK_GITHUB_MS} is read again from those lines.
@@ -54,6 +55,33 @@ export function fixedWork(): void {
   kept = sum;
 }
 
+/** Times `fixed` once at each `read`; `least` is the least of the readings, at least {@link LEAST_READINGS} of them, and throws when it is too short to scale by. */
+function fixedWorkTimes(fixed: () => void): { read: () => void; least: () => number } {
+  let ms = Infinity, readings = 0;
+  const read = (): void => {
+    const t0 = threadCpuMs();
+    fixed();
+    ms = Math.min(ms, threadCpuMs() - t0);
+    readings++;
+  };
+  const least = (): number => {
+    while (readings < LEAST_READINGS) read();
+    if (!Number.isFinite(kept) || !(ms >= SHORTEST_FIXED_MS)) throw new Error(`machine-speed: the fixed work took ${ms} ms, too short to scale by (at least ${SHORTEST_FIXED_MS})`);
+    return ms;
+  };
+  return { read, least };
+}
+
+/**
+ * How many times longer work takes here, at this moment, than on GitHub's machines. For a spec whose code reads a clock itself, which {@link leastGithubMs}
+ * cannot time: such a spec divides its clock by this. A pass that can be timed is timed with {@link leastGithubMs}.
+ *
+ * @param fixed the fixed work; a spec gives its own only to stand for another machine.
+ */
+export function timesSlowerThanGithub(fixed: () => void = fixedWork): number {
+  return fixedWorkTimes(fixed).least() / FIXED_WORK_GITHUB_MS;
+}
+
 /**
  * The least time of `runs` readings of `pass`, in GitHub's milliseconds, with the result of the last pass. The arguments are {@link leastThreadCpuMs}'s,
  * and so is the loop. The fixed work is timed before each reading, so a busy moment of the host reaches both, and the least of each counts.
@@ -67,16 +95,9 @@ export function leastGithubMs<T, I = undefined>(
   passesPerReading?: number,
   fixed: () => void = fixedWork,
 ): { result: T; ms: number } {
-  let fixedMs = Infinity, readings = 0;
-  const readFixed = (): void => {
-    const t0 = threadCpuMs();
-    fixed();
-    fixedMs = Math.min(fixedMs, threadCpuMs() - t0);
-    readings++;
-  };
-  const { result, ms: threadMs } = leastThreadCpuMs(pass, runs, prepare, passesPerReading, readFixed);
-  while (readings < LEAST_READINGS) readFixed();
-  if (!Number.isFinite(kept) || !(fixedMs >= SHORTEST_FIXED_MS)) throw new Error(`leastGithubMs: the fixed work took ${fixedMs} ms, too short to scale by (at least ${SHORTEST_FIXED_MS})`);
+  const times = fixedWorkTimes(fixed);
+  const { result, ms: threadMs } = leastThreadCpuMs(pass, runs, prepare, passesPerReading, times.read);
+  const fixedMs = times.least();
   const ms = (threadMs * FIXED_WORK_GITHUB_MS) / fixedMs;
   console.log(`machine speed: ${ms.toFixed(2)} ms on GitHub, ${threadMs.toFixed(2)} ms here, the fixed work ${fixedMs.toFixed(0)} ms here (${expect.getState().currentTestName ?? 'before the first case'})`);
   return { result, ms };

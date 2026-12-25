@@ -15,6 +15,7 @@ import { routeFocusPlane, type RoutedPlane } from './focus-plane-routes';
 import { bench120Model } from './bench-120-model.fixture';
 import { startRouteRequest } from './route.worker';
 import { YFLOWS_MODEL, type DiagramModelFixture } from './yflows-model.fixture';
+import { timesSlowerThanGithub } from '../../testing/machine-speed';
 
 type Pairs = DiagramModelFixture['pairs'];
 const CARD = 208, VIEW = { width: 1280, height: 720 };
@@ -90,16 +91,19 @@ describe('the host hands progress apart from new states (Q-1115, speed round)', 
  * - the host posts that as `progress` with no index, at least once a second by its clock: an index there would differ between two runs of one
  *   request (it follows the clock), and the page's thread, taking over from a worker that died, skips the steps the worker handed over by index.
  *
- * The clock here moves with the work (round 5): it is this machine's own clock, run SLOWER times faster, as a page that is SLOWER times slower than
- * this machine would read it. A clock that moves only when it is read (a fixed step per read) cannot tell a set-up that posts nothing for seven
+ * The clock here moves with the work (round 5): it is this machine's own clock, run as a page that is SLOWER times slower than GitHub's machines would
+ * read it, whichever machine runs the spec (`timesSlowerThanGithub`): with every processor busy the best run's pause was 30 to 31 of the 33 ms the limit
+ * leaves in this machine's own milliseconds, and 11 ms alone. A clock that moves only when it is read (a fixed step per read) cannot tell a set-up that posts nothing for seven
  * seconds from one that reads the clock often, so the first drawing and the choice of ports counted as one read each. The plane is the bench's
  * 120-type plane of the most joined type, the busiest set-up there is.
  */
 describe('the router posts progress while it sets up its first state (Q-1115, perf round 4)', () => {
   const SLOWER = 30;
   const workClock = (): { now: () => number; restore: () => void } => {
+    // the machine is timed right before each run, so a busy moment reaches both
+    const rate = SLOWER / timesSlowerThanGithub();
     const real = performance.now.bind(performance), t0 = real();
-    const now = (): number => (real() - t0) * SLOWER;
+    const now = (): number => (real() - t0) * rate;
     const spy = vi.spyOn(performance, 'now').mockImplementation(now);
     return { now, restore: () => spy.mockRestore() };
   };
@@ -144,12 +148,12 @@ describe('the router posts progress while it sets up its first state (Q-1115, pe
       const times = [0, ...posted.slice(0, first + 1).map((p) => p.at)];
       return Math.max(...times.slice(1).map((t, i) => t - times[i]!));
     };
-    // The limit is 33 ms of real time, which one pause of a loaded machine passes. A pause hits one run; a set-up that posts too seldom is over
+    // The limit is 33 ms of real time on GitHub's machines, which one pause of a loaded machine passes. A pause hits one run; a set-up that posts too seldom is over
     // the limit in every run, so the best of up to five runs is held to it.
     const gaps: number[] = [];
     while (gaps.length < 5 && !gaps.some((g) => g <= 1000)) gaps.push(largestGap());
     expect(Math.min(...gaps), `the set-up went more than 1000 ms of the clock without a post in each of ${gaps.length} runs: ${gaps.map(Math.round).join(', ')}`).toBeLessThanOrEqual(1000);
-  });
+  }, 60_000);
 });
 
 /**
