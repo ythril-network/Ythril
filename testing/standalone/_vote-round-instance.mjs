@@ -140,7 +140,7 @@ export async function callRoute(router, method, routePath, { params = {}, body =
 
 /**
  * A peer the engine can reach: HTTP on this host's private address (`_private-address.mjs` — the one place that asks the host
- * for it). `answer(method, url)` returns `{ status?, body? }` and the peer records every request it saw. A suite that starts
+ * for it). `answer(method, url, body)` returns `{ status?, body? }`, or a promise of it, and the peer records every request it saw. A suite that starts
  * one skips with `privateAddressSkipReason()`, which THROWS on CI where there is no such address. Allow the engine to dial it
  * with `allowEngineToDialPrivatePeers()` first.
  */
@@ -151,9 +151,9 @@ export async function startFakePeer(answer) {
   const server = http.createServer((req, res) => {
     let raw = '';
     req.on('data', c => { raw += c; });
-    req.on('end', () => {
+    req.on('end', async () => {
       seen.push({ method: req.method, url: req.url, body: raw });
-      const { status = 404, body = { error: 'not found' } } = answer(req.method, req.url, raw) ?? {};
+      const { status = 404, body = { error: 'not found' } } = await answer(req.method, req.url, raw) ?? {};
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(body));
     });
