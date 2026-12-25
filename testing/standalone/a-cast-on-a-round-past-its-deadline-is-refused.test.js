@@ -234,6 +234,14 @@ describe('a joiner polling its own round', () => {
     assert.match(res.error, /denied|expired/);
   });
 
+  it('is answered only where its round was opened: a passed round opened elsewhere admits nobody by key', async () => {
+    const loader = await boot([await joinRound({ proposedHere: undefined, concluded: true, passed: true })]);
+    const { admitByInviteKeyAct } = await import('../../server/dist/networks/member-acts.js');
+    const res = await admitByInviteKeyAct('n', body);
+    assert.equal(res.status, 400, JSON.stringify(res));
+    assert.ok(!loader.getConfig().networks[0].members.some(m => m.instanceId === JOINER), 'the joiner was put on the list');
+  });
+
   it('and one who never had a round is not told it was denied', async () => {
     await boot([]);
     const { admitByInviteKeyAct } = await import('../../server/dist/networks/member-acts.js');

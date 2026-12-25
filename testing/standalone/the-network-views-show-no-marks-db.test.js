@@ -131,7 +131,7 @@ describe('the network views show no marks', { skip }, () => {
     const net = cfg.networks.find(n => n.id === NET);
     net.pendingRounds = [{
       roundId: 'r-join', type: 'join', subjectInstanceId: JOINER, subjectLabel: 'Joiner', subjectUrl: '', openedAt: '2026-10-09T10:00:00.000Z',
-      deadline: '2026-10-10T10:00:00.000Z', votes: [], concluded: true, passed: true, inviteKeyHash: await bcrypt.hash(KEY, 4),
+      deadline: '2026-10-10T10:00:00.000Z', votes: [], concluded: true, passed: true, proposedHere: true, inviteKeyHash: await bcrypt.hash(KEY, 4),
       pendingMember: { instanceId: JOINER, label: 'Joiner', url: 'https://b1.example.com', tokenHash: 'h', direction: 'both' },
     }];
     saveConfig(cfg);
