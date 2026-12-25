@@ -160,8 +160,12 @@ export async function syncFiles(
         if (turn && !turn.mayContinue()) break;
         // Published ones only: a tombstone whose act has not happened is pushed to no peer (bundle-30 I15). The page names the
         // row past it (`peek`), to know whether it ends inside a run of rows at one position, and whether there is a next one.
-        const { rows: sent, next, peek } = await publishedFileTombstonePage(spaceId, after);
-        if (sent.length === 0) break;
+        const { rows: sent, through, next, peek } = await publishedFileTombstonePage(spaceId, after);
+        const last = through[through.length - 1];
+        if (last === undefined) break;
+        after = { at: last.positionAt, id: last._id };
+        // Every deletion of the page has its file created again since: there is nothing to send, and nothing a peer could confirm.
+        if (sent.length === 0) { if (next === null) break; continue; }
         const ackInit = opts();
         const ackResp = await peerSafeFetch(endpoint, {
           ...ackInit,
@@ -171,15 +175,16 @@ export async function syncFiles(
         });
         // A 200 is a real acknowledgement, and it used to be thrown away. The peer judges every tombstone it receives and
         // re-propagates the ones it keeps, so a 200 proves this peer has dealt with them — which is what lets us
-        // drop ours (see `sync/file-tombstone-ack.ts`). The position is taken from the array we actually SENT,
+        // drop ours (see `sync/file-tombstone-ack.ts`). The position is taken from the page this body was built from,
         // never from a fresh query: a file deleted between building this body and reading the response was not in
         // the payload, and counting it as delivered would drop a tombstone no peer has seen. Rows of a run the page ends in
-        // are not proven yet: the rest of the run goes in the next page.
+        // are not proven yet: the rest of the run goes in the next page. A deletion that was left out of the page because its file was
+        // created again (`publishedFileTombstonePage`) counts with it: no peer is to have it.
         //
         // Anything other than 200 acknowledges nothing, and stops the pages: nothing after a page the peer did not
         // acknowledge is counted. A 403 means a direction-blocked peer that will never accept our tombstones, and pruning
         // on a rejected push is precisely how a deleted file comes back.
-        const ourTombstones = settledFileTombstones(sent, peek);
+        const ourTombstones = settledFileTombstones(through, peek);
         if (ackResp.ok) {
           recordFileTombstoneAck(member.instanceId, spaceId, ackedPositionFrom(ourTombstones));
           // `refused` and `declined` are additive: an older peer sends neither. A re-send is refused or declined again, so the
@@ -196,8 +201,6 @@ export async function syncFiles(
           break;
         }
         if (next === null) break;
-        const last = sent[sent.length - 1]!;
-        after = { at: last.positionAt, id: last._id };
         if (stopAtPageBound(outcome, (why) => log.warn(`${sentTo} stopped: ${logSafe(why)}; the rest is sent next cycle.`), pages, MAX_TRANSFER_PAGES)) break;
       }
       sayPeerRefused('file tombstones', member.label, spaceId, refused);

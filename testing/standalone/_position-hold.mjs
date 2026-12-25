@@ -44,8 +44,8 @@ export async function sentThenAcknowledged(spaceId) {
   const { publishedFileTombstonePage, settledFileTombstones } = await import('../../server/dist/files/tombstones.js');
   const { ackedPositionFrom } = await import('../../server/dist/sync/file-tombstone-ack.js');
   const { ISO_READ_START } = await import('../../server/dist/util/seq-keyset.js');
-  const { rows, next, peek } = await publishedFileTombstonePage(spaceId, ISO_READ_START);
-  const proven = settledFileTombstones(rows, peek);
+  const { rows, through, next, peek } = await publishedFileTombstonePage(spaceId, ISO_READ_START);
+  const proven = settledFileTombstones(through, peek);
   return { sent: rows.map(r => r.path), next, upTo: ackedPositionFrom(proven) };
 }
 

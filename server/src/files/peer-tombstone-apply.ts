@@ -37,7 +37,7 @@
  *     and is kept — the question every arrival door asks (`recreatedSince`, `files/tombstone-shadow.ts`; a tombstone that arrives
  *     carries no content hash, so only its version half speaks). A seq above `rowSeq` that ANOTHER author wrote says nothing about
  *     the erased content coming back (two instances' counters are not one clock), so that row goes (Q-409). A tombstone with no
- *     `rowSeq` keeps today's behaviour: the file at the path goes.
+ *     `rowSeq` (from before 6.0.0, or of a path whose record was missing or could not be read) takes the file at the path, unless its issuer created that file after the deletion (`createdAgainSince`).
  *  6. **Removed completely** (`removeOneStoredFileHere`, `removeFileHere` after the unlink): the bytes, then the job, the conversion artefacts and chunk rows, the cached
  *     hash, the usage figure and the row — the steps of the local delete, so a peer's deletion leaves what the owner's does.
  *     No webhook: a peer's deletion is not an act of a user here. **The bytes of an entry another record names stay**: the old spelling of a
@@ -95,7 +95,7 @@ import { peerFileKey, PathNamesTheSpaceError } from './sandbox.js';
 import { removeOneStoredFileHere } from './remove-file-here.js';
 import { liveRecordAtAnotherSpellingOfEntry, removeOnlyTheRecordNamed } from './another-spelling-of-the-entry.js';
 import { countFileArrival } from './bytes-arrived.js';
-import { notedDeletionEnded, recreatedSince, type NotedDeletion } from './tombstone-shadow.js';
+import { notedDeletionEnded, recreatedSince, STORED_ROW_PROJECTION, type NotedDeletion } from './tombstone-shadow.js';
 import { isInstanceLocalFile } from '../sync/file-conflict.js';
 import {
   dropRelayedNote, heldFileTombstoneIds, noteRelayedFileTombstones, readFileDeletionClock, relayedNotes, storeRelayedFileTombstones,
@@ -137,10 +137,10 @@ export interface FileTombstoneApplyOutcome {
 }
 
 /** The row of a file as the apply reads it: what authority reads, the version and the content hash it erases. */
-type HeldFile = Pick<FileMetaDoc, 'author' | 'seq' | 'sha256' | 'deletedAt'> & { deliveredBy?: string };
+type HeldFile = Pick<FileMetaDoc, 'author' | 'seq' | 'createdAt' | 'sha256' | 'deletedAt'> & { deliveredBy?: string };
 
 function readRows(spaceId: string, keys: readonly string[]): Promise<Map<string, HeldFile>> {
-  return readStoredById<HeldFile>(spaceCollection(spaceId, 'files'), keys, { author: 1, deliveredBy: 1, seq: 1, sha256: 1, deletedAt: 1 });
+  return readStoredById<HeldFile>(spaceCollection(spaceId, 'files'), keys, STORED_ROW_PROJECTION);
 }
 
 /** What one element comes to against the row its path has: declined, kept with nothing to remove, or kept once the file is removed. */
@@ -164,7 +164,7 @@ function judge(a: Admitted, row: HeldFile | undefined, delivery: Delivery, selfI
   // Nothing held, or a row that is a RE-CREATION of the path (a newer version by the tombstone's issuer, `recreatedSince`: the
   // one answer every arrival door gives, never a seq compared across authors): nothing to remove.
   // The deletion is still passed on — it is true of the older version, and a peer below may still hold it.
-  if (verdict.ground === 'absent' || target === null || recreatedSince({ issuer, rowSeq: a.rowSeq }, target)) return { act: 'keep', kept: { ...kept, nothingToErase: true } };
+  if (verdict.ground === 'absent' || target === null || recreatedSince({ issuer, rowSeq: a.rowSeq, deletedAt: a.deletedAt }, target)) return { act: 'keep', kept: { ...kept, nothingToErase: true } };
   return { act: 'remove', ground: verdict.ground, kept: { ...kept,
     ...(typeof target.sha256 === 'string' && target.sha256 !== '' ? { contentHash: target.sha256 } : {}),
     ...(verdict.ground === 'upstream' && delivery.peerInstanceId ? { storedVia: delivery.peerInstanceId } : {}) } };
@@ -194,7 +194,10 @@ async function admit(raw: unknown, localSpaceId: string, now: string): Promise<{
   // snapshot) is no peer's to delete: each instance derives its own, so a peer's tombstone for one says nothing about this one's.
   // Ignored — not stored, not relayed, not an error: an older sender still publishes the deletion of its own sidecars.
   if (isInstanceLocalFile(resolved.key)) return { ignored: true };
-  return { ok: { id: t._id, key: resolved.key, abs: resolved.abs, deletedAt: t.deletedAt > now ? now : t.deletedAt, issuer: t.issuer, rowSeq: t.rowSeq } };
+  // A time ahead of this clock is lowered to it, but not where the time is what the file is judged by (`createdAgainSince`): lowered, the deletion would
+  // look older than a file its issuer had already made, and a file deleted on purpose would stay here and behind this instance.
+  const deletedAt = t.rowSeq !== undefined && t.deletedAt > now ? now : t.deletedAt;
+  return { ok: { id: t._id, key: resolved.key, abs: resolved.abs, deletedAt, issuer: t.issuer, rowSeq: t.rowSeq } };
 }
 
 /**

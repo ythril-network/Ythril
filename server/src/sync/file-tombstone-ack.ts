@@ -88,9 +88,10 @@ export function fileTombstoneFloorForSpace(cfg: Config, spaceId: string): FileTo
 }
 
 /**
- * The position a successful push proves, from the array that was actually sent.
+ * The position a successful push proves, from the page that was actually read for it: what was sent, and the deletions left out of it because their
+ * file was created again (`publishedFileTombstonePage`), which no member is to have.
  *
- * Deliberately computed over the pushed set rather than a fresh query: a file deleted between building the
+ * Deliberately computed over that page rather than a fresh query: a file deleted between building the
  * body and reading the response was never in the payload, and treating it as delivered would drop a tombstone
  * no peer has seen. The position of a row is its `positionAt` — this instance's own clock, the publish time of an own
  * tombstone and the receive time of a relayed one — or, for a row that carries none, its `deletedAt`, which was the

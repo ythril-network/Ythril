@@ -155,9 +155,10 @@ describe('file tombstones are served, pulled and pushed in pages by a position',
       await door.seedPeerFileTombstones(S, docs);
       return docs;
     }
+    // Created before the deletions, which name no version: a file its author created after such a deletion is a new one and stays.
     async function holdFile(p) {
       door.writeLocalFile(S, p, `bytes of ${p}`);
-      await door.coll(S, 'files').insertOne(build.filemeta(S, p, 3, { author: PEER_AUTHOR, sizeBytes: 11 }));
+      await door.coll(S, 'files').insertOne(build.filemeta(S, p, 3, { author: PEER_AUTHOR, sizeBytes: 11, createdAt: '2026-07-01T00:00:00.000Z' }));
     }
 
     it('opens in cursor mode and reads PAST the first page to the end, applying every page', async () => {
