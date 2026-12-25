@@ -270,4 +270,14 @@ describe('no door keeps its own copy of the verdict', () => {
     assert.deepEqual(offenders('sync/trigger.ts', /ok:\s*true,\s*status:\s*'completed'/), [],
       'sync/trigger.ts still answers `ok: true, status: \'completed\'` whatever the members came to');
   });
+
+  it('what a turn\'s legs stopped short of is judged at one place, the file leg\'s like the record legs\' (Q-1125)', () => {
+    const file = 'sync/space-exchange.ts';
+    // Each transfer of a turn that answers for a whole leg, by the call that runs it; its result has to reach the one judge.
+    const legs = offenders(file, /const \w+ = await (pullFromPeer|pushToPeer|syncFiles)\(/).map(l => /const (\w+) = await (\w+)\(/.exec(l).slice(1, 3));
+    assert.deepEqual(legs.map(([, leg]) => leg), ['pullFromPeer', 'pushToPeer', 'syncFiles'], 'the legs of a turn moved: re-anchor this case');
+    const judged = offenders(file, /^\s*legOutcome\(/).map(l => /legOutcome\(out, spaceId, '([\w-]+)', \w+/.exec(l)?.[1]);
+    assert.deepEqual(judged, ['receive', 'push', 'files'], 'a leg of the turn reports its stops nowhere: a member that refuses it reads as success');
+    assert.equal(offenders(file, /\.stoppedEarly\.join\(/).length, 1, 'a second place words what a leg stopped short of');
+  });
 });

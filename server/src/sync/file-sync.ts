@@ -8,7 +8,7 @@
 import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import type { NetworkMember } from '../config/types.js';
-import { boundedJson } from '../util/bounded-read.js';
+import { answerIsUnreadable, boundedJson } from '../util/bounded-read.js';
 import { log, logSafe, peerText } from '../util/log.js';
 import { StreamVerificationError } from '../util/sha256-tap.js';
 import { ISO_START_CURSOR, ISO_READ_START, type IsoPosition } from '../util/seq-keyset.js';
@@ -116,6 +116,19 @@ async function seedManifestHash(spaceId: string, key: string, abs: string, sha25
   }
 }
 
+/** What one file leg moved, and what of it the member refused. */
+export interface FileSyncResult {
+  pulledFiles: number;
+  pushedFiles: number;
+  pulledPaths: string[];
+  /**
+   * The requests of the leg itself (the file list, the file deletions both ways) that the member refused without a hold or a decline, or answered with
+   * a body nobody can read. They fail the member as a refused record page does (Q-1125). Neither a timeout nor a broken connection is here, nor a single
+   * file: those are logged, and tried again next cycle.
+   */
+  stoppedEarly: string[];
+}
+
 export async function syncFiles(
   member: NetworkMember,
   spaceId: string,
@@ -130,9 +143,10 @@ export async function syncFiles(
    * file in flight is cut when an act on the space registers), and a refusal the peer answers is handed to it.
    */
   turn?: ExchangeTurn,
-): Promise<{ pulledFiles: number; pushedFiles: number; pulledPaths: string[] }> {
+): Promise<FileSyncResult> {
   let pulledFiles = 0, pushedFiles = 0;
   const pulledPaths: string[] = [];
+  const stoppedEarly: string[] = [];
   // Whether this leg is evidence for the absent-bytes sweep (Q-337, `sync/file-legs.ts`): every way the pull below leaves a file undone feeds it,
   // and it records the leg at the end only when nothing did.
   const leg = new FileLegAccumulator(spaceId, member.instanceId);
@@ -142,8 +156,9 @@ export async function syncFiles(
     // Fetch tombstones before the manifest so that files deleted on the peer
     // are removed locally before the manifest comparison runs.
     if (doPull) try {
-      await pullFileTombstones(member, spaceId, remoteSpaceId, networkId, opts, turn);
+      if (await pullFileTombstones(member, spaceId, remoteSpaceId, networkId, opts, turn) === 'refused') stoppedEarly.push('file deletions pull');
     } catch (err) {
+      if (answerIsUnreadable(err)) stoppedEarly.push('file deletions pull');
       // Tombstone fetch is best-effort; continue with manifest sync.
       log.warn(`File tombstone fetch from ${peerText(member.label)}: ${peerText(err)}`);
     }
@@ -209,7 +224,9 @@ export async function syncFiles(
           refused += refusedCountOf(body);
           declined += declinedCountOf(body);
         } else {
-          turn?.refusedBy(await transferRefusal(ackResp));
+          const verdict = await transferRefusal(ackResp);
+          turn?.refusedBy(verdict);
+          if (verdict === 'failed') stoppedEarly.push('file deletions push');
           log.debug(`${sentTo}: ${ackResp.status} — position not advanced`);
           break;
         }
@@ -225,20 +242,21 @@ export async function syncFiles(
     // ── 2. Fetch peer manifest and download new/changed files ─────────────
     // Only fetch the peer manifest if we need to pull or push (manifest comparison
     // drives both directions). When neither direction needs manifest, skip entirely.
-    if (!doPull && !doPush) return { pulledFiles, pushedFiles, pulledPaths };
-    if (turn && !turn.mayContinue()) { leg.refused('turn_stopped'); return { pulledFiles, pushedFiles, pulledPaths }; }
+    if (!doPull && !doPush) return { pulledFiles, pushedFiles, pulledPaths, stoppedEarly };
+    if (turn && !turn.mayContinue()) { leg.refused('turn_stopped'); return { pulledFiles, pushedFiles, pulledPaths, stoppedEarly }; }
     const manifestInit = opts();
     const resp = await peerSafeFetch(`${member.url}/api/sync/manifest?spaceId=${encodeURIComponent(remoteSpaceId)}&networkId=${encodeURIComponent(networkId)}`,
       { ...manifestInit, signal: turnSignal(manifestInit.signal, turn) });
     if (!resp.ok) {
       const verdict = await transferRefusal(resp);
       turn?.refusedBy(verdict);
-      if (verdict === 'failed') log.warn(`File manifest from ${peerText(member.label)}: ${resp.status}`);
+      if (verdict === 'failed') { stoppedEarly.push('file list'); log.warn(`File manifest from ${peerText(member.label)}: ${resp.status}`); }
       leg.refused('manifest_refused');
-      return { pulledFiles, pushedFiles, pulledPaths };
+      return { pulledFiles, pushedFiles, pulledPaths, stoppedEarly };
     }
     const manifestReadAt = Date.now();
-    const peerAnswer = await boundedJson<{ manifest: { path: string; sha256: string; size: number; modifiedAt: string }[]; unreadable?: unknown; unreadableTruncated?: unknown; spaceId?: string }>(resp, 'sync peer');
+    const peerAnswer = await boundedJson<{ manifest: { path: string; sha256: string; size: number; modifiedAt: string }[]; unreadable?: unknown; unreadableTruncated?: unknown; spaceId?: string }>(resp, 'sync peer')
+      .catch((err: unknown) => { if (answerIsUnreadable(err)) stoppedEarly.push('file list'); throw err; });
     const { manifest, spaceId: peerSpaceId } = peerAnswer;
     if (Array.isArray(manifest)) turn?.served?.();   // the status alone proves nothing: a gateway answers 200 with a page of its own
     const fileSpaceId = peerFileSpaceId(peerSpaceId, remoteSpaceId); // Q-68: the plain file routes know only the peer's local id
@@ -577,7 +595,7 @@ export async function syncFiles(
   } finally {
     leg.end();
   }
-  return { pulledFiles, pushedFiles, pulledPaths };
+  return { pulledFiles, pushedFiles, pulledPaths, stoppedEarly };
 }
 
 /**
@@ -590,10 +608,12 @@ export async function syncFiles(
  * once — and when that answer is as long as such a server ever answers, it may have been cut, which is said, because rows
  * past it are not reachable by an older server's own contract. The pull is still never filtered by `since` (see
  * `sync/file-tombstone-ack.ts`). A stop at the page bound of one cycle is said, and the rest is read next cycle.
+ *
+ * Answers `refused` when the member refused a page without a hold or a decline; an answer that cannot be read is thrown.
  */
 async function pullFileTombstones(
   member: NetworkMember, spaceId: string, remoteSpaceId: string, networkId: string, opts: () => RequestInit, turn?: ExchangeTurn,
-): Promise<void> {
+): Promise<'refused' | void> {
   const peer = peerText(member.label);
   const delivery = deliveryOfMember(spaceId, member);
   const where = `sync pull file-tombstones from ${member.label}`;
@@ -610,8 +630,9 @@ async function pullFileTombstones(
       const verdict = await transferRefusal(tsResp);
       turn?.refusedBy(verdict);
       await tsResp.body?.cancel().catch(() => {});
-      if (verdict === 'failed') log.warn(`File tombstones from ${peer}: ${tsResp.status}`);
-      return;
+      if (verdict !== 'failed') return;
+      log.warn(`File tombstones from ${peer}: ${tsResp.status}`);
+      return 'refused';
     }
     const data = await boundedJson<{ tombstones?: unknown; nextCursor?: unknown }>(tsResp, 'sync peer');
     const page = Array.isArray(data?.tombstones) ? data.tombstones : [];
