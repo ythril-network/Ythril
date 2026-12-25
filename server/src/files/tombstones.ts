@@ -133,6 +133,7 @@ import { whatBecameOfPath } from './move-marker-reads.js';
 import { ActNotRecorded } from './act-answers.js';
 import { parentOfSidecar } from './moved-paths.js';
 import { decideSlice, fileTombstonePosition, movesToAskAbout, type SliceDecision } from './tombstone-publish-rules.js';
+import { noteSteps, publishSteps, RELAYED_NOTE, type RelayedFileTombstone, type RowStep } from './relayed-tombstone-rows.js';
 import {
   ask, bumpWipeGeneration, legacyTombstonePage, FILE_TOMBSTONE_PART, FILE_TOMBSTONE_QUERIES, FILE_TOMBSTONE_SETTLE_BATCH, PUBLISHED, readTombstonesById, tombstonesAtPaths, tombstonesOf, wipeGenerationOf,
   type MoveMarker, type PrunableRow, type StoredFileTombstone,
@@ -339,6 +340,12 @@ export async function forgetFileTombstonesOf(spaceId: string, opts: { except?: s
     await tombstonesOf(spaceId).deleteMany({});
   }));
 }
+
+/**
+ * The space's file tombstones are dropped with everything it holds, by a restore (`db/restore-act.ts`): a deletion judged before it is refused after it, as
+ * after a wipe. No lock is taken: the restore has drained the space's writes, and every new one is refused until it ends.
+ */
+export const markFileTombstonesDropped = (spaceId: string): void => bumpWipeGeneration(spaceId);
 
 /** One publisher per space at a time, from its read of a path's rows to its last write ({@link publishOnePerPath}). */
 const publishLock = keyedLock();
@@ -736,10 +743,7 @@ async function settleRelayedNotes(spaceId: string, notes: readonly ToPublish[], 
   const stands = (t: ToPublish): boolean => !notedDeletionEnded(t, rows.get(t.path));
   let dropped = 0;
   try {
-    await admitSpaceWrite(spaceId, 'files', () => writeInOneCommands(
-      notes.filter(stands).map(t => ({ deleteOne: { filter: asFilter<StoredFileTombstone>({ _id: t._id, ...RELAYED_NOTE, settleAt: t.settleAt }) } })),
-      async (slice, { ordered }) => { dropped += (await tombstonesOf(spaceId).bulkWrite(asBulk<StoredFileTombstone>(slice), { ordered })).deletedCount; },
-      { ordered: false, commandKindOf: bulkCommandOf }));
+    dropped = await dropNotesAsRead(spaceId, notes.filter(stands));
     const gone = notes.filter(t => !stands(t));
     await storeRelayedFileTombstones(spaceId, gone, generation);
     return { dropped, published: gone.length };
@@ -1283,42 +1287,14 @@ export async function supersedeFileTombstones(spaceId: string, landed: ReadonlyA
   return removed + await removeUnlessOwed(spaceId, marked, PUBLISHED);
 }
 
-/** A tombstone a peer delivered that this instance KEEPS, to pass it on. */
-export interface RelayedFileTombstone {
-  _id: string; path: string; deletedAt: string;
-  /** Who deleted the file: the tombstone's own issuer, or its deliverer for an older peer's. Absent only for a trusted relay's issuer-less one. */
-  issuer?: string; rowSeq?: number;
-  /** The hash of the file row it erased here, when it erased one. */
-  contentHash?: string;
-  /** The upstream whose say-so it stood on, when it stood on the upstream ground. */
-  storedVia?: string;
-  /** The `settleAt` of its note as a settle read it: that note is published only while it is still the same one. */
-  settleAt?: string;
-  /** This instance held no file for it to erase. Only its note says so. */
-  nothingToErase?: true;
-}
-
-/** A peer's deletion that is noted and not yet published. */
-const RELAYED_NOTE = { pending: true, origin: 'relayed' } as const;
+/** The steps of a peer's deletion (`files/relayed-tombstone-rows.ts`) as the operations of one bulk write. */
+const asOps = (steps: readonly RowStep[]) => steps.map(({ filter, update, upsert }) => (
+  { updateOne: { filter: asFilter<StoredFileTombstone>(filter), update: asUpdate<StoredFileTombstone>(update), ...(upsert ? { upsert } : {}) } }));
 
 /** The notes a stopped page left for `ids`, by id: what the page, sent again, reads before it judges a file at their paths ({@link notedDeletionEnded}). */
 export function relayedNotes(spaceId: string, ids: readonly string[]): Promise<Map<string, NotedDeletion>> {
   return readTombstonesById<NotedDeletion>(spaceId, ids, { path: 1, issuer: 1, rowSeq: 1, contentHash: 1, nothingToErase: 1 }, RELAYED_NOTE);
 }
-
-/** What a removal here adds to a peer's tombstone. */
-const erasedHere = (d: RelayedFileTombstone) => ({
-  ...(d.contentHash !== undefined ? { contentHash: d.contentHash } : {}),
-  ...(d.storedVia !== undefined ? { storedVia: d.storedVia } : {}),
-});
-
-/** The row of a tombstone a peer delivered, but for what says whether it is noted or published. */
-const relayedRow = (spaceId: string, d: RelayedFileTombstone) => ({
-  _id: d._id, spaceId, path: d.path, deletedAt: d.deletedAt, origin: 'relayed' as const,
-  ...(d.issuer !== undefined ? { issuer: d.issuer } : {}),
-  ...(d.rowSeq !== undefined ? { rowSeq: d.rowSeq } : {}),
-  ...erasedHere(d),
-});
 
 /**
  * Note a peer's deletions BEFORE their files are removed: pending rows, served to nobody, that carry the hash of what is about to be erased. Only the
@@ -1336,16 +1312,21 @@ export async function noteRelayedFileTombstones(spaceId: string, docs: readonly 
   // A timer, so the wall clock's, as for an own pending row.
   const settleAt = new Date().toISOString();
   for (const slice of inChunks(docs, FILE_TOMBSTONE_PAGE)) {
-    const ops = slice.flatMap(d => [
-      { updateOne: { filter: asFilter<StoredFileTombstone>({ _id: d._id }), update: asUpdate<StoredFileTombstone>({ $setOnInsert: { ...relayedRow(spaceId, d), pending: true, settleAt, ...(d.nothingToErase ? { nothingToErase: true } : {}) } }), upsert: true } },
-      { updateOne: { filter: asFilter<StoredFileTombstone>({ _id: d._id, ...RELAYED_NOTE }), update: asUpdate<StoredFileTombstone>({
-        $set: { settleAt, ...erasedHere(d) }, ...(d.nothingToErase ? {} : { $unset: { nothingToErase: '' as const } }),
-      }) } },
-    ]);
+    const ops = slice.flatMap(d => asOps(noteSteps(spaceId, d, settleAt)));
     await admitSpaceWrite(spaceId, 'files', () => writeInOneCommands(ops,
       (part, { ordered }) => tombstonesOf(spaceId).bulkWrite(asBulk<StoredFileTombstone>(part), { ordered }), { ordered: false, commandKindOf: bulkCommandOf }));
   }
   return generation;
+}
+
+/** Delete `notes` where they are still as they were read (`settleAt`): one that its page has renewed since stays. Returns how many went. */
+async function dropNotesAsRead(spaceId: string, notes: readonly ToPublish[]): Promise<number> {
+  let dropped = 0;
+  await admitSpaceWrite(spaceId, 'files', () => writeInOneCommands(
+    notes.map(t => ({ deleteOne: { filter: asFilter<StoredFileTombstone>({ _id: t._id, ...RELAYED_NOTE, settleAt: t.settleAt }) } })),
+    async (slice, { ordered }) => { dropped += (await tombstonesOf(spaceId).bulkWrite(asBulk<StoredFileTombstone>(slice), { ordered })).deletedCount; },
+    { ordered: false, commandKindOf: bulkCommandOf }));
+  return dropped;
 }
 
 /** Take back the note of a peer's deletion that is not applied after all. */
@@ -1357,7 +1338,8 @@ export async function dropRelayedNote(spaceId: string, id: string): Promise<void
  * Keep tombstones a peer delivered, to pass them on: the wire fields — with the ISSUER that signed the deletion, so the next
  * hop judges it as that issuer's — and this instance's own: the position (the RECEIVE time, never the sender's clock), the
  * hash of what was erased here, and the upstream it stood on. A noted one ({@link noteRelayedFileTombstones}) becomes published as it was
- * noted, one with no row is written whole, and a published one is left as it is, so the same page twice gives a deletion one place.
+ * noted, one with no row is written whole (but not one a settle hands in), and a published one is left as it is, so the same page twice gives a
+ * deletion one place.
  * In the space the door ADMITTED, in slices of one page each: a slice shares ONE receive time, taken and held with its write
  * ({@link withPositionHeld}), so a page of any length is never acknowledged above a row that has not landed. A relayed row is
  * marked `origin: 'relayed'`: it says a PEER deleted the path, and never covers a delete this instance made itself.
@@ -1378,17 +1360,7 @@ export async function storeRelayedFileTombstones(
         throw new SpaceNotWritableError(spaceId, SPACE_ACT_KINDS.wipe.writeRefusalWhy(), SPACE_ACT_KINDS.wipe.writeRefusalCode);
       }
       return withPositionHeld(spaceId, (receivedAt) => {
-        const ops = slice.flatMap(d => [
-          { updateOne: {
-            filter: asFilter<StoredFileTombstone>({ _id: d._id, ...RELAYED_NOTE, ...(d.settleAt !== undefined ? { settleAt: d.settleAt } : {}) }),
-            update: asUpdate<StoredFileTombstone>({ $set: { positionAt: receivedAt }, $unset: { pending: '' as const, settleAt: '' as const, nothingToErase: '' as const } }),
-          } },
-          { updateOne: {
-            filter: asFilter<StoredFileTombstone>({ _id: d._id }),
-            update: asUpdate<StoredFileTombstone>({ $setOnInsert: { ...relayedRow(spaceId, d), positionAt: receivedAt } }),
-            upsert: true,
-          } },
-        ]);
+        const ops = slice.flatMap(d => asOps(publishSteps(spaceId, d, receivedAt)));
         return writeInOneCommands(ops, (part, { ordered }) => tombstonesOf(spaceId).bulkWrite(asBulk<StoredFileTombstone>(part), { ordered }),
           { ordered: false, commandKindOf: bulkCommandOf });
       }, 'file.tombstone.relayed');

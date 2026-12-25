@@ -20,6 +20,8 @@
  *     the hash of what was erased. A version of the deletion's issuer that the deletion names is no other file: it goes.
  *  5. An own deletion and a member's of one path are two statements: neither takes the other's note.
  *  6. An instance that passes nothing on keeps no name of the deleted file, at any step.
+ *  7. Pages of one space are applied one after another: the same page a second time finds what the first one left. And a deletion that found no
+ *     file looks again once it is noted, because from then on the version it names is refused.
  *
  * ## How the case is reached
  *
@@ -38,10 +40,11 @@ import { privateAddressSkipReason } from './_private-address.mjs';
 import { build, peerToken } from './_push-door.mjs';
 import { openPullDoor, PEER, PEER_AUTHOR } from './_pull-door.mjs';
 import { writesAPosition } from './_position-hold.mjs';
+import { eventually } from './_write-faults.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
-const SPACES = ['publish', 'partway', 'whole', 'wipe', 'changed', 'recreated', 'again', 'twice', 'race', 'back', 'upload', 'uploadswept', 'nothing', 'slices', 'folder', 'two', 'leaf'];
+const SPACES = ['publish', 'partway', 'whole', 'wipe', 'changed', 'recreated', 'again', 'twice', 'overlap', 'late', 'tookback', 'race', 'back', 'upload', 'uploadswept', 'nothing', 'slices', 'folder', 'two', 'leaf'];
 const LONG_AGO = '2026-09-01T00:00:00.000Z';
 const DELETED_AT = '2026-09-01T00:00:05.000Z';
 /** What the file rows of a second author, delivered by the peer, carry: the peer deletes them as this space's upstream. */
@@ -298,6 +301,54 @@ describe('a relayed deletion keeps its hash when a store fails', { skip }, () =>
     assert.deepEqual([more.length, row.contentHash, typeof row.positionAt, row.pending], [0, hash, 'string', undefined]);
     assert.equal((await deliver(S, 't.txt')).code, 200);
     assert.equal((await rowOf(S, 't.txt')).positionAt, row.positionAt, 'a deletion that is on record was given a second place');
+  });
+
+  it('the same page a second time beside itself, and a file uploaded once the first has removed the old one: it stays, and so does the hash of what was erased', async () => {
+    const S = 'overlap';
+    const erased = await seedFile(S, 'o.txt');
+    let second, open;
+    const gate = new Promise(resolve => { open = resolve; });
+    at('note', S, { before: async () => {
+      // The second one has read the file when it stands here. One that waits for its turn does not come here, and the wait ends.
+      const beside = at('note', S, { before: () => gate });
+      second = deliver(S, 'o.txt');
+      await eventually(() => beside.reached(), 1_000);
+    } });
+    try {
+      assert.equal((await deliver(S, 'o.txt')).code, 200);
+      await seedFile(S, 'o.txt', { text: 'uploaded meanwhile', ...LATER['bytes.txt'] });
+    } finally { open(); }
+    assert.equal((await second).code, 200);
+    assert.ok(door.localFileExists(S, 'o.txt') && await liveRow(S, 'o.txt'), 'the file uploaded after the removal was erased by the second one');
+    assert.deepEqual((await rowsOf(S)).map(r => [r.contentHash, r.pending]), [[erased, undefined]]);
+  });
+
+  it('a version that a deletion of the page names, landing before the deletion is noted, does not stay', async () => {
+    const S = 'late';
+    await seedFile(S, 'p.txt', { seq: 5 });
+    let nine;
+    const noting = at('note', S, { before: async () => {
+      nine = await seedFile(S, 'p.txt', { text: 'version nine', seq: 9 });
+      await seedFile(S, 'new.txt');
+    } });
+    // Two deletions of one path, of version 5 and of version 9, and one of a file that is not here yet.
+    const page = [{ ...wire(S, 'p.txt'), _id: 't-five', rowSeq: 5 }, { ...wire(S, 'p.txt'), _id: 't-nine', rowSeq: 9 }, wire(S, 'new.txt')];
+    assert.equal((await door.push('/file-tombstones', { spaceId: S, tombstones: page }, { spaceId: S, token: peerToken(PEER) })).code, 200);
+    assert.ok(noting.reached());
+    for (const p of ['p.txt', 'new.txt']) {
+      assert.deepEqual([door.localFileExists(S, p), await liveRow(S, p)], [false, null], `the deletion of ${p} is on record, and its file stays for ever`);
+    }
+    assert.equal((await door.coll(S, 'file_tombstones').findOne({ _id: 't-nine' })).contentHash, nine);
+    assert.deepEqual(await servedPaths(S), ['new.txt', 'p.txt', 'p.txt']);
+  });
+
+  it('a note that its page took back while the sweep was about to publish it is not written again', async () => {
+    const S = 'tookback';
+    await door.coll(S, 'file_tombstones').insertOne(note(S, 'n.txt', hashOf('n')));
+    const publishing = at('publish', S, { before: () => door.coll(S, 'file_tombstones').deleteOne({ _id: 't-n.txt' }) });
+    await sweep(S);
+    assert.ok(publishing.reached(), 'fixture: the sweep published nothing');
+    assert.deepEqual(await rowsOf(S), [], 'a deletion that was not applied here is on record');
   });
 
   it('the page comes again while the sweep is about to drop its note: the renewed note stays', async () => {

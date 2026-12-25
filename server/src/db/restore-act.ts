@@ -75,6 +75,7 @@ import { warnOnce } from '../util/warn-once.js';
 import { isTimeBoundEnded } from '../util/time-bound.js';
 import { readDiskAgainstRows, FILE_MISMATCH_CLASSES, type FileMismatchClass } from '../files/disk-against-rows.js';
 import { raiseFileFeedFloorToHead } from '../files/file-feed-floor.js';
+import { markFileTombstonesDropped } from '../files/tombstones.js';
 
 const KIND = 'restore' satisfies SpaceActKind;
 const COUNTERS = 'ythril_counters';
@@ -347,6 +348,8 @@ async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutco
   // A rename that failed part way has this space under two names. The door refused such a restore; one registered before that waits here, and stays owed.
   refuseRestoreWhileRenameStands(getConfig());
   assertSpaceKeptItsId(ctx.entry);
+  // The file deletions on record go with the rest, as in a wipe: a deletion judged before this and stored after it would stand beside a restored file.
+  markFileTombstonesDropped(spaceId);
   for (const name of new Set([...present, ...fromBackup.map(c => c.name)])) await db.collection(name).drop();
 
   // Every collection of the space again, empty, with every index - the unique ones included, so the load below meets them.

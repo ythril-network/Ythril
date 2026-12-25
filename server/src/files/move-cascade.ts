@@ -70,7 +70,7 @@ import { removeTree } from './remove-tree.js';
 import { resolveSafePathChecked } from './sandbox.js';
 import { bytesPresentAt, isOneNameUnderTwoSpellings } from './stored-bytes.js';
 import { bytesHeldAt } from './held-spelling.js';
-import { actUnderPendingTombstones, pendingAmong, settleBegunMove, writePendingFileTombstones } from './tombstones.js';
+import { actUnderPendingTombstones, pendingAmong, readFileDeletionClock, settleBegunMove, writePendingFileTombstones } from './tombstones.js';
 import { abandonMove, forgetFinishedMove, moveIsOwed, moveMarkerOf } from './move-markers.js';
 import { bytesIdentityAt, pairOnDisk } from './move-marker-reads.js';
 import { DestinationExists, DestinationHeldAfterMove, MoveStillOwed } from './act-answers.js';
@@ -349,7 +349,9 @@ async function finishOrRefuse(spaceId: string, src: string, dst: string): Promis
  */
 async function finishBegunMove(spaceId: string, src: string, dst: string): Promise<void> {
   // A crash between the link and the removal of the old name left two names for the bytes, and `moveIsOwed` reads that as bytes moved:
-  // the old name goes first, so what is carried below is carried from a file with one name.
+  // the old name goes first, so what is carried below is carried from a file with one name. The clock its deletion is published by is read before
+  // that: a move that cannot record the old name as gone leaves both names.
+  await readFileDeletionClock(spaceId);
   await finishHalfLinkedMove(spaceId, src, dst);
   await completeMove(spaceId, src, dst, await holdJobsForMove(spaceId, src, await kindAt(spaceId, dst)));
 }

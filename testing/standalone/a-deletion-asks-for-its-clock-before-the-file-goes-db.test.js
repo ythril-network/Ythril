@@ -27,6 +27,8 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { MongoNetworkError, MongoServerError } from 'mongodb';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
@@ -38,7 +40,7 @@ import { failTheSeedRead, holdTheSeedRead } from './_b81c-seed-fault.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
-const SPACES = ['held', 'behind', 'settlewipe', 'member', 'other', 'leaf', 'move', 'dir', 'upload', 'settleup', 'sweepslow', 'sweepfine', 'legacy', 'nolegacy'];
+const SPACES = ['held', 'behind', 'settlewipe', 'member', 'other', 'leaf', 'move', 'dir', 'resumed', 'upload', 'settleup', 'sweepslow', 'sweepfine', 'legacy', 'nolegacy'];
 const FIELD = { field: 'positionAt' };
 /** A caller's whole time in the cases that wait, and far above it: a caller still waiting then does not look at its own. */
 const BOUND = { writeTimeoutMs: 1_000, holdDeadlineMs: 2_000 };
@@ -219,6 +221,30 @@ describe('a deletion asks for its clock before the file goes', { skip }, () => {
     });
   }
 
+  it('a move that a crash left with both names is finished only once the clock is read: refused, both names stand, and later the old one goes', async () => {
+    const S = 'resumed';
+    const { finishOwedMove } = await import('../../server/dist/files/move-cascade.js');
+    const { finishOwedMoves } = await import('../../server/dist/files/finish-owed-moves.js');
+    const { eachSpace } = await import('../../server/dist/util/housekeeping-walk.js');
+    await seedFile(S, 'old.txt');
+    const [from, to] = ['old.txt', 'new.txt'].map(p => path.join(door.localFilesRoot(S), p));
+    fs.linkSync(from, to);
+    const { size, mtimeMs } = fs.statSync(from);
+    await coll(S, 'file_tombstones').insertOne({ _id: 'begun', spaceId: S, path: 'old.txt', deletedAt: LONG_AGO, writtenAt: LONG_AGO, settleAt: LONG_AGO,
+      pending: true, issuer: 'me', move: { from: 'old.txt', to: 'new.txt', size, mtimeMs } });
+    const restore = failTheSeedRead(door.mongo, S, { ...FIELD, error: down() });
+    try {
+      await assert.rejects(finishOwedMove(S, 'old.txt', 'new.txt'));
+      const walked = await eachSpace('Test step', [S], space => finishOwedMoves(space));
+      assert.equal(walked.failed.length, 1, 'fixture: the housekeeping did not try to finish the move');
+      assert.deepEqual([fs.existsSync(from), fs.existsSync(to)], [true, true], 'a name was removed although the move was refused');
+      assert.equal((await coll(S, 'file_tombstones').findOne({ _id: 'begun' })).move.attempts, undefined, 'an attempt of the move was spent on a clock that could not be read');
+    } finally { restore(); }
+    assert.equal(await finishOwedMove(S, 'old.txt', 'new.txt'), true);
+    assert.deepEqual([await leftOf(S, 'old.txt'), await leftOf(S, 'new.txt')], [GONE, WHOLE]);
+    assert.deepEqual(await servedPaths(S), ['old.txt']);
+  });
+
   it('a file uploaded while a member\'s page waits for the clock stays', async () => {
     const S = 'upload';
     await seedFile(S, 'u.txt', { author: PEER_AUTHOR });
@@ -273,8 +299,9 @@ describe('a deletion asks for its clock before the file goes', { skip }, () => {
       assert.equal(said.length, 1, `expected one line for the space passed over:\n${lines.join('\n')}`);
       assert.match(said[0], /position clock.*\d+ ms/, 'the line does not say that the clock was not read, and the limit');
     } finally { restore(); unsubscribe(); }
-    await sweepExpired();
-    assert.deepEqual(await leftOf('sweepslow', 'x.txt'), GONE, 'the next pass did not come back to the space');
+    // The next pass has the clock read and does not wait for it, so the file goes in that one or in the one after.
+    await eventually(async () => { await sweepExpired(); return !door.localFileExists('sweepslow', 'x.txt'); }, 30_000);
+    assert.deepEqual(await leftOf('sweepslow', 'x.txt'), GONE, 'later passes did not come back to the space');
   });
 
   it('the start of the server: old deletions without a place wait, the file rows get theirs, and a space without old ones is not asked', async () => {
