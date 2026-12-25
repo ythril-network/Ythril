@@ -220,6 +220,7 @@ Accept: application/json, text/event-stream
 ```
 
 Each request is self-contained; no persistent connection or `sessionId` is needed. Works through standard HTTP proxies.
+One request may carry several messages as a JSON array, at most 100; a longer one is refused with `400`.
 
 > **The SSE transport was REMOVED in 4.0** (`GET /mcp` for the stream, `POST /mcp/messages?sessionId=…` for
 > the calls). It is the MCP SDK's own legacy transport, and streamable HTTP was the recommended one
