@@ -121,6 +121,26 @@ describe('convertedRecord applies a stampUnit first', () => {
     assert.deepEqual(convertedRecord([relabel], 'entity', entity('Product', { label: 'chair', 'label@de': 'Stuhl' }), NEVER, { companionsBefore }),
       { set: { name: 'chair', 'name@de': 'Stuhl' }, unset: ['label', 'label@de'] });
   });
+  it('two renames each move the languages of their own property, and no key that only looks like one', () => {
+    const renames = [['label', 'name'], ['note', 'remark']].map(([from, to]) => ({ op: 'renameProperty', kind: 'entity', type: 'Product', from, to }));
+    const properties = { label: 'chair', 'note@fr': 'vieux', 'label@DE': 'Stuhl', 'label@english': 'x', 'label@de@fr': 'y', note: 'old', 'sku@de': 'z' };
+    assert.deepEqual(convertedRecord(renames, 'entity', entity('Product', properties), NEVER, { companionsBefore: { 'entity:Product': { label: 'languages', note: 'languages' } } }),
+      { set: { name: 'chair', 'name@DE': 'Stuhl', remark: 'old', 'remark@fr': 'vieux' }, unset: ['label', 'label@DE', 'note', 'note@fr'] });
+  });
+  it('lists the keys of a record as often for many renames as for one', () => {
+    /** How often the record's keys are listed when `count` renames each move a property and its German text. */
+    const listsWith = (count) => {
+      const names = Array.from({ length: count }, (_, i) => `a${i}`);
+      let lists = 0;
+      const properties = new Proxy(Object.fromEntries(names.flatMap(n => [[n, 'v'], [`${n}@de`, 'w']])), { ownKeys: held => { lists += 1; return Reflect.ownKeys(held); } });
+      const change = convertedRecord(names.map(n => ({ op: 'renameProperty', kind: 'entity', type: 'Product', from: n, to: `${n}x` })), 'entity',
+        entity('Product', properties), NEVER, { companionsBefore: { 'entity:Product': Object.fromEntries(names.map(n => [n, 'languages'])) } });
+      assert.equal(change.unset.length, 2 * count, 'a rename left a companion behind');
+      assert.ok(lists > 0, 'the keys were not listed through the record, so this case proves nothing');
+      return lists;
+    };
+    assert.equal(listsWith(20), listsWith(1));
+  });
   it('a target companion already set is both_set', () => {
     const rename = { op: 'renameProperty', kind: 'entity', type: 'Product', from: 'weight', to: 'mass' };
     const companionsBefore = { 'entity:Product': { weight: 'quantity' } };
