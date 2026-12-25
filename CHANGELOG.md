@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | An edit from the last sync before the upgrade can still be replaced once, in the first sync after it | Look for `FILE_REPLACED` in the log of that first sync, and upload a missing edit again |
 | A file deletion that a member never took can be forgotten here, and the file can come back from that member (since 2.2.5) | Delete the file again |
 | A member that still runs an older version can still lose an edit of its own this way | Update every member |
-| Equal conflict copies that earlier syncs stored beside a file stay | Keep one of each version and delete the rest |
+| Not repaired: while you and a member hold different versions of a file that both changed, every sync stores the member's version beside yours once more | Put the same version on both members, then delete the extra copies |
 | A token that may join no network gets `403` at once when it tries to join one; until now the inviting instance was called first | None |
 | Not repaired: an edit saved on a member in the seconds in which another member's upload of the same file arrives there can be lost; for a large file the time is longer | None now; the next release after the 6.5 versions repairs it |
 
@@ -25,7 +25,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Sync:** an uploaded file counts as delivered only when the member's own answer says so. Until then the file here stays, and it is offered again at the next sync.
 - **Sync:** a member on a newer version that keeps its own copy of a file is understood. Your file stays, and the member's version arrives beside it as a conflict copy.
-- **Sync:** while you and a member hold different versions of a file, the member's version is stored beside yours once as long as it stays the same. Until now every sync stored it again. A restart costs one more copy for each such file.
 - **Sync:** a file deletion is offered to a member again until the member has answered for it.
 - **Security:** the size limit for an answer from another server (`YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES`) holds while the answer arrives, and an answer that breaks off is an error, no longer an empty one.
 - **Networks:** a token that may join no network is refused before the inviting instance is called.
