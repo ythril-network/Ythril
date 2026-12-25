@@ -30,7 +30,7 @@ const LEAST_READINGS = 3;
 const SHORTEST_FIXED_MS = 80;
 
 /** The sizes of the three pieces, about equal shares of the whole: distances between points, reads over 8 MB, small objects in a map. */
-const POINTS = 300, ROUNDS = 140, CELLS = 1 << 21, STRIDE = 1_140_671, READS = 7_000_000, OBJECTS = 90_000, LOOKUP_STEP = 3;
+const POINTS = 300, ROUNDS = 140, CELLS = 1 << 21, STRIDE = 1_140_671, READS = 7_000_000, OBJECTS = 90_000, LOOKUP_STEP = 3, CELL_MASK = 1023;
 const points = Float64Array.from({ length: POINTS }, (_, i) => Math.sin(i + 1) * 500);
 let cells: Int32Array | undefined;
 /** Holds every piece's result, so none of the work can be dropped as unused. */
@@ -47,7 +47,7 @@ export function fixedWork(): void {
     const d = points[i]! - points[j]!;
     sum += 1 / (Math.sqrt(d * d + r) + 1);
   }
-  cells ??= Int32Array.from({ length: CELLS }, (_, i) => i & 1023);
+  cells ??= Int32Array.from({ length: CELLS }, (_, i) => i & CELL_MASK);
   for (let k = 0, at = 0; k < READS; k++) { at = (at + STRIDE) & (CELLS - 1); sum += cells[at]!; }
   const made = new Map<string, { at: number; next: number[] }>();
   for (let i = 0; i < OBJECTS; i++) made.set(`k-${i}`, { at: i, next: [i, i + 1] });
