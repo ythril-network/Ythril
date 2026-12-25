@@ -111,6 +111,11 @@ export function updateSession(sessionKey: string, s: HandshakeSession): void { s
 /** End a session. False when it had ended already, so of two requests that finish one handshake only one does. */
 export function dropSession(sessionKey: string): boolean { return sessions.delete(sessionKey); }
 
+/** The token `shown` was replaced by `next`: the open sessions whose instance showed it count as shown with that one. */
+export function carryProof(shown: string, next: string): void {
+  for (const s of sessions.values()) if (s.provenBy === shown) s.provenBy = next;
+}
+
 /** Live redeemed sessions for `networkId`: all of them, and those opened by caller address `by`. */
 export function redeemedOpen(networkId: string, by: string): { network: number; caller: number } {
   const now = Date.now();
