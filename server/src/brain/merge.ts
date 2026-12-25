@@ -549,6 +549,9 @@ export function applyResolutions(
     if (quantities.has(p.key) && !brought.has(`${p.key}@unit`)) delete result[`${p.key}@unit`];
   }
 
+  // Every spelling the result holds of each language, read once for all conflicts (Q-1215).
+  const held = new Map([...languagesOf(type, result)].map(([id, { spellings }]) => [id, spellings]));
+
   // Apply conflict resolutions
   for (const c of conflicts) {
     if (!isSafeKey(c.key)) {
@@ -566,8 +569,9 @@ export function applyResolutions(
         log.warn(`merge: resolution '${peerText(resolution)}' not applicable to the language '${peerText(c.key)}' — keeping survivor value`);
         continue;
       }
-      for (const k of Object.keys(result)) if (languageKeyOf(type, k)?.id === language.id) delete result[k];
+      for (const k of held.get(language.id) ?? []) delete result[k];
       result[c.key] = value as string | number | boolean;
+      held.set(language.id, [c.key]);
       continue;
     }
     if (usual !== undefined) {
