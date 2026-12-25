@@ -35,7 +35,6 @@ const SUBJECT_FIELDS = ['subjectInstanceId', 'pendingMember'];
 const EXEMPT = Object.freeze({
   'server/src/networks/member-acts.ts::admitByInviteKeyAct': 'answers the joiner polling its OWN round by the invite key it holds: the question is whose key this is, and the standing of a peer is not asked',
   'server/src/api/sync/votes.ts::GET /networks/:networkId/votes': 'serves the rounds a member may act on and strips the credential from the candidate it carries; it decides nothing about any peer',
-  'server/src/networks/handshakes-at-start.ts::withoutNote': 'finds at the start the joins opened here that do not say which token belongs to them: the question is what the round lacks, and the standing of a peer is not asked',
   // Was `util/seq.ts::resetStaleWatermarksIfNeeded` until bundle-157 put every walk over the member marks through the one loop.
   'server/src/sync/receive-marks.ts::eachMemberMarkOf': 'visits the candidate\'s own copy of the replication watermarks as it visits every member\'s; it reads no peer\'s standing',
 });

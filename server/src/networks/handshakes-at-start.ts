@@ -2,14 +2,18 @@
  * What the start of the server does with handshakes, after the sweeps of peer tokens that nobody needs. The rule is `admit-member.ts`; the half of
  * a handshake that lives in memory is gone at a start, so only its token and its join held for a vote are left to look at.
  *
- * - **The token of an invite that was answered and not finished gets its mark**, where a version without the mark made it. It expires until then.
- * - **A handshake whose instance is a member by now without it ends.** That member can have come with a config that was changed by hand.
- * - **A join held since a version that wrote no note gets one** (`VoteRound.joinerTokenId`), and the token of its instance gets its mark. A finished
- *   invite left two things here, the token this instance calls the other one with and its hash in the join. Where they match, the join is the one
- *   whose token is in use. Where they do not, the join is over, and its instance asks for a new invite. A join that no invite opened belongs to no
- *   handshake. A note is written once, so a later start finds nothing to do.
+ * - **The token of a handshake that is not finished gets its mark**, where a version without the mark left it (`auth/handshake-token.ts`).
+ * - **A handshake whose instance is a member by now without it ends**: one whose token still expires, and one whose join did not pass. That member can
+ *   have come with a config that was changed by hand.
+ * - **Any other mark on the token of a member was left by an older version**, which finishes a handshake and knows no mark. The mark goes, the token
+ *   stays, and the log names it once: nothing here proves who holds it.
+ * - **A join held since a version that wrote no note gets one** (`VoteRound.joinerTokenId`). A finished invite left two things here, the token this
+ *   instance calls the other one with and its hash in the join. Where they match, the join is the one whose token is in use. Where they do not, the
+ *   join is over, and its instance asks for a new invite. A join that no invite opened belongs to no handshake. A note is written once, so a later
+ *   start finds nothing to do.
  * - **An instance that is a member already keeps the token of a finished invite.** Nothing here tells which of its tokens it uses, so the log names
- *   the one of an invite beside another one, or beside a join that still waits, for the administrator to decide.
+ *   the one of an invite for the administrator to decide: beside another token, beside a join that still waits, or where the instance is on record at
+ *   two addresses.
  * - **A token bound to an instance that an administrator gave more than its instance reaches stays as it is, and the log names it** at every start:
  *   what it reaches is decided at each request (`auth/peer-reach.ts`).
  */
@@ -17,25 +21,23 @@ import bcrypt from 'bcrypt';
 import type { Config, TokenRecord, VoteRound } from '../config/types.js';
 import { SPACE_AREAS } from '../config/rights-shape.js';
 import { getConfig, getSecrets, saveConfig } from '../config/loader.js';
+import { isHandshakeToken, markUnfinished } from '../auth/handshake-token.js';
 import { isInstanceAdmin } from '../auth/instance-admin.js';
 import { effectiveRung, floorRung } from '../auth/mint-cap.js';
-import { isKnownPeer } from '../auth/peer-identity.js';
+import { isKnownPeer, isUnproven, sameAddress } from '../auth/peer-identity.js';
 import { peerReach } from '../auth/peer-reach.js';
 import { endOutlivedHandshakes } from './admit-member.js';
+import { roundIsOpen } from './round-state.js';
 import { log, peerList, peerText } from '../util/log.js';
 
-const OF_AN_INVITE = ' (handshake)';
-/** The name of a token that an invite makes. In a config older than the mark, the name alone says where the token comes from. */
-export const inviteTokenName = (label: string): string => `peer:${label}${OF_AN_INVITE}`;
-/** The tokens that invites made and that carry no mark: those of `instanceId`, or of every instance. */
-const unmarked = (cfg: Config, instanceId?: string): TokenRecord[] =>
-  cfg.tokens.filter(t => t.peerInstanceId && (!instanceId || t.peerInstanceId === instanceId) && !t.unfinished && t.name.endsWith(OF_AN_INVITE));
-
-/** The joins this instance opened whose note is missing. */
-const withoutNote = (cfg: Config): VoteRound[] =>
-  cfg.networks.flatMap(n => n.pendingRounds ?? []).filter(r => r.type === 'join' && r.proposedHere === true && r.pendingMember && r.joinerTokenId === undefined);
-/** Did an invite open this join? Its member carries read positions from the start; one that the administrator enters has none. */
-const openedByInvite = (r: VoteRound): boolean => !r.inviteKeyHash && r.pendingMember?.lastSeqReceived !== undefined;
+const joinRounds = (cfg: Config): VoteRound[] => cfg.networks.flatMap(n => n.pendingRounds ?? []).filter(r => r.type === 'join');
+/** The joins this instance opened that can still be voted on and whose note is missing. */
+function withoutNote(cfg: Config): VoteRound[] {
+  const now = Date.now();
+  return joinRounds(cfg).filter(r => r.proposedHere === true && r.pendingMember && r.joinerTokenId === undefined && roundIsOpen(r, now));
+}
+/** Did an invite open this join? Its member carries read positions from the start; one that the administrator or a key let in has none. */
+const openedByInvite = (r: VoteRound): boolean => r.pendingMember?.lastSeqReceived !== undefined;
 
 /** The rounds whose member handed over the very token this instance calls it with. */
 async function roundsInUse(cfg: Config): Promise<Set<string>> {
@@ -48,36 +50,48 @@ async function roundsInUse(cfg: Config): Promise<Set<string>> {
   return found;
 }
 
-/** Mark the tokens of invites that nobody finished. Returns whether there was one. */
-function markUnfinished(cfg: Config): boolean {
-  const open = unmarked(cfg).filter(t => t.expiresAt);
-  for (const token of open) token.unfinished = {};
-  return open.length > 0;
+/** End what is not finished although its instance is a member by now. Returns whether there was one. */
+function endOutlived(cfg: Config): boolean {
+  const notPassed = new Set(joinRounds(cfg).filter(r => !r.passed).map(r => r.joinerTokenId));
+  return endOutlivedHandshakes(cfg, t => !!t.expiresAt || notPassed.has(t.id));
 }
 
-/** Write the missing notes, and mark the tokens they are about. Returns whether there was one to write. */
+const described = (t: TokenRecord): string => `Peer PAT '${peerText(t.name)}' (${peerText(t.id)}, last used: ${t.lastUsed ?? 'never'})`;
+const FOR_THE_ADMINISTRATOR = 'Where that instance does not sync with it, delete it under Settings, Tokens.';
+
+/** Take off the marks that an older version left on the tokens of members. Returns whether there was one. */
+function takeOffOldMarks(cfg: Config): boolean {
+  const left = cfg.tokens.filter(t => t.unfinished && !t.expiresAt && t.peerInstanceId && isKnownPeer(cfg, t.peerInstanceId));
+  for (const t of left) {
+    if (isUnproven(cfg, t)) log.warn(`${described(t)} is of a handshake that an older version of the server finished, and ${peerText(t.peerInstanceId)} is a member. ${FOR_THE_ADMINISTRATOR}`);
+    delete t.unfinished;
+  }
+  return left.length > 0;
+}
+
+/** Write the missing notes. Returns whether there was one to write. */
 function noteHeldJoins(cfg: Config, inUse: ReadonlySet<string>): boolean {
   const rounds = withoutNote(cfg).filter(r => !openedByInvite(r) || !isKnownPeer(cfg, r.subjectInstanceId));
-  const made = new Map(rounds.filter(openedByInvite).map(r => [r.subjectInstanceId, unmarked(cfg, r.subjectInstanceId)]));
   for (const r of rounds) {
     if (!openedByInvite(r)) { r.joinerTokenId = null; continue; }
-    const [token, ...more] = made.get(r.subjectInstanceId)!;
+    const [token, ...more] = cfg.tokens.filter(t => t.peerInstanceId === r.subjectInstanceId && isHandshakeToken(t, 'invite') && !t.expiresAt);
     r.joinerTokenId = token && more.length === 0 && inUse.has(r.roundId) ? token.id : 'replaced';
   }
-  for (const token of [...made.values()].flat()) token.unfinished = {};
   return rounds.length > 0;
 }
 
 /** Name the tokens of members that only the administrator can judge. */
 function nameDoubtfulTokens(cfg: Config): void {
   const waiting = new Set(withoutNote(cfg).map(r => r.subjectInstanceId));
-  for (const id of new Set(cfg.networks.flatMap(n => n.members.map(m => m.instanceId)))) {
-    for (const t of unmarked(cfg, id)) {
-      const beside = cfg.tokens.some(o => o.peerInstanceId === id && o.id !== t.id && !o.unfinished && !o.expiresAt);
-      if (!beside && !waiting.has(id)) continue;
-      log.warn(`Peer PAT '${peerText(t.name)}' (${peerText(t.id)}, last used: ${t.lastUsed ?? 'never'}) was made by an invite for ${peerText(id)}, which is a member and `
-        + `${beside ? 'has another token too' : 'has a join that still waits for a vote'}. Where that instance does not sync with it, delete it under Settings, Tokens.`);
-    }
+  const members = cfg.networks.flatMap(n => n.members);
+  for (const t of cfg.tokens.filter(token => isHandshakeToken(token, 'invite') && !token.unfinished)) {
+    const id = t.peerInstanceId!;
+    const [first, ...more] = members.filter(m => m.instanceId === id).map(m => m.url);
+    if (first === undefined) continue;
+    const doubt = cfg.tokens.some(o => o.peerInstanceId === id && o.id !== t.id && !o.unfinished && !o.expiresAt) ? 'has another token too'
+      : waiting.has(id) ? 'has a join that still waits for a vote'
+        : more.some(url => !sameAddress(url, first)) ? 'is on record here at two addresses' : undefined;
+    if (doubt) log.warn(`${described(t)} was made by an invite for ${peerText(id)}, which is a member and ${doubt}. ${FOR_THE_ADMINISTRATOR}`);
   }
 }
 
@@ -115,7 +129,7 @@ function nameWideTokens(cfg: Config): void {
 export async function settleHandshakes(): Promise<void> {
   const inUse = await roundsInUse(getConfig());
   const cfg = getConfig();   // read again: comparing takes a moment, and requests are answered meanwhile
-  const steps = [markUnfinished(cfg), endOutlivedHandshakes(cfg), noteHeldJoins(cfg, inUse)];
+  const steps = [markUnfinished(cfg), endOutlived(cfg), takeOffOldMarks(cfg), noteHeldJoins(cfg, inUse)];
   if (steps.includes(true)) saveConfig(cfg);
   nameDoubtfulTokens(cfg);
   nameWideTokens(cfg);

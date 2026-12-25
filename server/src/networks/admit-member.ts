@@ -15,6 +15,8 @@
  * - A join held for a vote names its token (`VoteRound.joinerTokenId`) and is unfinished until the vote passes. An instance that shows that token at
  *   another join goes on with both: the round then names the newer token ({@link carryHeldJoins}). A join that the administrator opened names `null`:
  *   no handshake belongs to it, so none can end it.
+ * - An instance that left its last network here while a join of it waits starts again: its tokens are of unfinished handshakes until a network admits
+ *   it (`auth/handshake-token.ts`), so whoever becomes a member under its id first ends the others.
  * - What a membership that came with a new config leaves open, and a join held since a version without these notes, is settled at the start
  *   (`handshakes-at-start.ts`).
  *
