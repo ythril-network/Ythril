@@ -363,7 +363,7 @@ ends at the next event.
 | The instance is here | It reaches |
 |---|---|
 | a member of a `club`, `closed` or `democratic` network | the network's spaces, to read and write |
-| the parent in a `braintree`, the publisher in a `pubsub` | the network's spaces, to read and write |
+| the parent in a `braintree`, also one taken with `reparent-self`, or the publisher in a `pubsub` | the network's spaces, to read and write |
 | a child in a `braintree`, a subscriber in a `pubsub` | the network's spaces, to read |
 | waiting for a vote on its join, or still in its handshake | no space |
 | in no network that this instance knows | what the token's `rights` say, as for any token, until the next start of this instance revokes it |
