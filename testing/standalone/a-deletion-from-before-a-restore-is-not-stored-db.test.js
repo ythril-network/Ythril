@@ -49,7 +49,7 @@ describe('a deletion from before a restore is not stored', { skip }, () => {
     for (const r of await settleRestoreActs(mods.runner, mods.loader)) assert.equal(r.ok, true, `the restore act did not complete: ${JSON.stringify(r)}`);
     assert.ok(await door.coll(S, 'files').findOne({ _id: 'f.txt' }), 'precondition: the file row was restored');
 
-    await assert.rejects(tombs.storeRelayedFileTombstones(S, [deletion], judgedUnder), 'a page from before the restore was stored');
+    await assert.rejects(tombs.storeRelayedFileTombstones(S, [deletion], judgedUnder), { name: 'SpaceNotWritableError', spaceId: S }, 'a page from before the restore was stored');
     assert.equal(await door.coll(S, 'file_tombstones').countDocuments({}), 0);
 
     await tombs.storeRelayedFileTombstones(S, [deletion], await tombs.noteRelayedFileTombstones(S, [deletion]));

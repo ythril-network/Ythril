@@ -60,10 +60,10 @@ import { FileLegAccumulator } from './file-legs.js';
  */
 export const MAX_FILE_REPAIRS_PER_CYCLE = 25;
 
-/** The names a failure of the pull's record, quota, repair and body-verification steps is reported under: once per space and path per window. */
 /** The one answer that says a peer took a page of deletions. Not every success: a proxy can answer 202 or 204 for a page the peer never took. */
 const PAGE_TAKEN = 200;
 
+/** The names a failure of the pull's record, quota, repair and body-verification steps is reported under: once per space and path per window. */
 const RECORD_STEP = declareStep('File pull record');
 const QUOTA_STEP = declareStep('File pull quota');
 const REPAIR_STEP = declareStep('File pull repair');

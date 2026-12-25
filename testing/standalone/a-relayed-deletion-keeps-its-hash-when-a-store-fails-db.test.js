@@ -13,7 +13,8 @@
  *  1. Every deletion of a page that is kept is NOTED, pending and with the hash of the row it is about to erase, before a file goes. It is
  *     PUBLISHED, with its place in the order, after the removals. The old bytes are refused from the moment the file is gone.
  *  2. A page is answered `200` only when its deletions are on record. The page sent again publishes the note and never takes its hash away.
- *  3. A row is looked at again right before its removal: a file re-created meanwhile stays, and another version's hash goes into the note.
+ *  3. A row is looked at again right before its removal: a file re-created meanwhile stays, and another version's hash goes into the note. A file
+ *     the member may no longer delete stays too: the deletion is declined, and its note goes.
  *  4. A note that nobody finishes is settled by the LIVE ROW at its path, never by the disk, because the row is what a removal takes last:
  *     a row there, and the note is dropped (the page comes again); none, and it is published as what it is, the member's deletion.
  *     A row of ANOTHER file came after the removal. The file stays, for the sweep and for the page sent again, and the deletion goes on record with
@@ -46,7 +47,7 @@ import { eventually } from './_write-faults.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
-const SPACES = ['publish', 'partway', 'whole', 'wipe', 'changed', 'recreated', 'again', 'twice', 'overlap', 'late', 'between', 'tookback', 'race', 'back', 'upload', 'uploadswept', 'nothing', 'slices', 'folder', 'two', 'leaf'];
+const SPACES = ['publish', 'partway', 'whole', 'wipe', 'changed', 'declined', 'recreated', 'again', 'twice', 'overlap', 'late', 'between', 'tookback', 'race', 'back', 'upload', 'uploadswept', 'nothing', 'slices', 'folder', 'two', 'leaf'];
 const LONG_AGO = '2026-09-01T00:00:00.000Z';
 const DELETED_AT = '2026-09-01T00:00:05.000Z';
 /** What the file rows of a second author, delivered by the peer, carry: the peer deletes them as this space's upstream. */
@@ -209,6 +210,22 @@ describe('a relayed deletion keeps its hash when a store fails', { skip }, () =>
     assert.equal((await rowOf(S, 'edit.txt')).contentHash, edited, 'the hash is not that of the bytes that were erased');
     assert.equal(door.localFileExists(S, 'newer.txt') && (await liveRow(S, 'newer.txt'))?.seq, 9, 'a newer version than the deletion names was removed');
     assert.deepEqual(await servedPaths(S), ['edit.txt', 'newer.txt']);
+  });
+
+  it('a file that becomes another author\'s between the note and its removal: the deletion is declined, and its note goes with it', async () => {
+    const S = 'declined';
+    await seedFile(S, 'x.txt');
+    // Not delivered by the peer: it is neither the author's own deletion nor this space's upstream any more.
+    const noted = at('note', S, { after: () => seedFile(S, 'x.txt', { text: 'somebody else wrote this', author: SOMEONE }) });
+    const answer = await deliver(S, 'x.txt');
+    assert.ok(noted.reached(), 'nothing was noted before the removal');
+    assert.equal(answer.code, 200);
+    assert.equal(answer.body.declined, 1, JSON.stringify(answer.body));
+    assert.deepEqual(await rowsOf(S), [], 'the note of a declined deletion stayed');
+    await sweep(S);
+    assert.deepEqual(await rowsOf(S), [], 'the sweep made a deletion of a declined one');
+    assert.ok(door.localFileExists(S, 'x.txt') && await liveRow(S, 'x.txt'), 'a declined deletion removed the file');
+    assert.deepEqual(await sentToAMember(S), { pulled: [], pushed: [] });
   });
 
   it('a file re-created between two tries stays, and the note keeps the hash of what was erased', async () => {

@@ -12,7 +12,7 @@
  *
  *  1. a row whose seq is above `rowSeq` is kept — bytes and row — and stays kept on every later cycle
  *  2. a row at the tombstone's `rowSeq`, or below it, is the version the deletion saw and goes
- *  3. a tombstone with no `rowSeq` (an older peer's) is today's behaviour: the file at the path goes
+ *  3. a tombstone with no `rowSeq` (an older peer's) takes the file at the path, unless its issuer created that file after the deletion
  *
  * Held on the push door and the pull door.
  *

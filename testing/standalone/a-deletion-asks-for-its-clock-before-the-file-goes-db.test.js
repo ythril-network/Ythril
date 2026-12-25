@@ -35,7 +35,7 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { build, peerToken } from './_push-door.mjs';
 import { openPullDoor, PEER, PEER_AUTHOR } from './_pull-door.mjs';
-import { toolDoor } from './_file-act-doors.mjs';
+import { fileDoor, toolDoor } from './_file-act-doors.mjs';
 import { eventually, settleWithin, withWriteBound } from './_write-faults.mjs';
 import { failTheSeedRead, holdTheSeedRead } from './_b81c-seed-fault.mjs';
 
@@ -129,10 +129,16 @@ describe('a deletion asks for its clock before the file goes', { skip }, () => {
     const restore = failTheSeedRead(door.mongo, S, { ...FIELD, error: new MongoServerError({ errmsg: 'internal: shard-7', code: 999_999 }) });
     try {
       for (let i = 0; i < 2; i++) refusedForNow(await call(S, 'delete_file', { path: 'e.txt' }), 'the deletion');
+      const { rest } = await fileDoor(S);
+      for (const [method, body] of [['DELETE', {}], ['PATCH', { destination: 'moved.txt' }]]) {
+        const { code, body: said } = await rest(method, { path: 'e.txt' }, body);
+        assert.deepEqual([code, said?.code, said?.retryable], [503, 'positions_seed_unavailable', true], `${method}: ${JSON.stringify(said)}`);
+      }
+      assert.equal(door.localFileExists(S, 'moved.txt'), false, 'a refused move made its destination');
       assert.deepEqual(await leftOf(S, 'e.txt'), WHOLE);
       assert.deepEqual((await deletionsOf(S)).map(t => t.path), ['earlier.txt'], 'a refused deletion is on record');
       const said = lines.filter(l => l.includes('File tombstone clock seed'));
-      assert.equal(said.length, 1, `two refusals in one window are one line:\n${lines.join('\n')}`);
+      assert.equal(said.length, 1, `the refusals of one window are one line:\n${lines.join('\n')}`);
       assert.match(said[0], /'behind'.*shard-7.*refused/, 'the line, which is the only one with the cause, does not say it, or not what it stops');
     } finally { restore(); unsubscribe(); }
 
@@ -174,14 +180,23 @@ describe('a deletion asks for its clock before the file goes', { skip }, () => {
     const S = 'member';
     await seedFile(S, 'm.txt', { author: PEER_AUTHOR });
     await seedFile('other', 'o.txt', { author: PEER_AUTHOR });
+    const { subscribeLogLines } = await import('../../server/dist/util/log.js');
+    const lines = [];
+    const unsubscribe = subscribeLogLines(l => { lines.push(l); });
+    // A store that does not answer is said once per window for all spaces, and the cases before this one had it said.
+    (await import('../../server/dist/util/space-failure.js')).defaultSpaceFailureReporter.recovered('File tombstone clock seed', S);
     const restore = failTheSeedRead(door.mongo, S, { ...FIELD, error: down() });
     try {
       assert.equal((await deliver(S, 'm.txt')).code, 503);
+      const said = lines.filter(l => l.includes('File tombstone clock seed'));
+      assert.equal(said.length, 1, `the refused page is not said once:\n${lines.join('\n')}`);
+      assert.match(said[0], /a store-side failure/);
+      assert.doesNotMatch(said[0], /connection reset/, 'the driver\'s text is the answering door\'s to log, not this line\'s too');
       assert.deepEqual(await leftOf(S, 'm.txt'), WHOLE, 'a refused page removed a file');
       assert.deepEqual(await deletionsOf(S), []);
       assert.equal((await deliver('other', 'o.txt')).code, 200, 'the refused page of one space stopped another space');
       assert.deepEqual(await leftOf('other', 'o.txt'), GONE);
-    } finally { restore(); }
+    } finally { restore(); unsubscribe(); }
     assert.equal((await deliver(S, 'm.txt')).code, 200);
     assert.deepEqual(await leftOf(S, 'm.txt'), GONE);
     assert.deepEqual(await servedPaths(S), ['m.txt'], 'the deletion is not passed on');

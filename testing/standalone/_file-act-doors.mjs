@@ -103,6 +103,31 @@ export async function toolDoor(space) {
 }
 
 /**
+ * The file router's own `DELETE` and `PATCH` on `space`, past rate limit and auth: `rest(method, query, body)` answers `{ code, body, headers }`.
+ * Standalone as {@link toolDoor} is, for a suite that opens its own store; {@link openFileActDoors} drives the same one.
+ */
+export async function fileDoor(space) {
+  const { SPACE_AREAS } = await import('../../server/dist/config/rights-shape.js');
+  const { fileStoreRouter } = await import('../../server/dist/api/files.js');
+  const ADMIN = { instanceAdmin: true, createSpaces: true, perSpace: {}, floor: Object.fromEntries(SPACE_AREAS.map(a => [a, 'admin'])) };
+  const handlerOf = (m, route = '/:spaceId') => {
+    const layer = fileStoreRouter.stack.find(l => l.route?.path === route && l.route.methods[m]);
+    assert.ok(layer, `no ${m.toUpperCase()} ${route} on the file router — re-anchor _file-act-doors.mjs`);
+    return layer.route.stack.at(-1).handle;
+  };
+  const handlers = { DELETE: handlerOf('delete'), PATCH: handlerOf('patch') };
+  async function rest(method, query, body = {}) {
+    const req = { method, params: { spaceId: space }, query, body, authToken: { name: 'test', rights: ADMIN }, get: () => undefined, headers: {} };
+    const res = { code: 200, body: undefined, headers: {}, headersSent: false,
+      status(c) { this.code = c; return this; }, setHeader(k, v) { this.headers[k.toLowerCase()] = v; return this; },
+      json(b) { this.body = b; this.headersSent = true; return this; }, end() { this.headersSent = true; return this; } };
+    await handlers[method](req, res);
+    return res;
+  }
+  return { rest, handlerOf };
+}
+
+/**
  * Open a door on one space, `S`, under the harness database named `suite`. Close it with `close()`.
  * `monitorCommands` opens the door with command monitoring, for `door.commandsDuring` (`openPushDoor`).
  * Skip a suite with `mongoSkipReason()` and `privateAddressSkipReason()` before calling this.
@@ -115,13 +140,7 @@ export async function openFileActDoors({ suite, space: S, monitorCommands = fals
   const { callTool } = await import('../../server/dist/mcp/call-tool.js');
   const { SPACE_AREAS } = await import('../../server/dist/config/rights-shape.js');
   const ADMIN = { instanceAdmin: true, createSpaces: true, perSpace: {}, floor: Object.fromEntries(SPACE_AREAS.map(a => [a, 'admin'])) };
-  const { fileStoreRouter } = await import('../../server/dist/api/files.js');
-  const handlerOf = (m, route = '/:spaceId') => {
-    const layer = fileStoreRouter.stack.find(l => l.route?.path === route && l.route.methods[m]);
-    assert.ok(layer, `no ${m.toUpperCase()} ${route} on the file router — re-anchor _file-act-doors.mjs`);
-    return layer.route.stack.at(-1).handle;
-  };
-  const handlers = { DELETE: handlerOf('delete'), PATCH: handlerOf('patch') };
+  const { rest, handlerOf } = await fileDoor(S);
   const postHandlers = { upload: handlerOf('post'), mkdir: handlerOf('post', '/:spaceId/mkdir') };
   const { tool, answerOf } = await toolDoor(S);
 
@@ -153,14 +172,6 @@ export async function openFileActDoors({ suite, space: S, monitorCommands = fals
     const member = { instanceId: `${suite}-peer`, label: 'File act peer', url: peerUrl };
     await syncFiles(member, S, S, `${suite}-net`, {}, () => ({ headers: { 'content-type': 'application/json' } }), false, true);
     return [...received];
-  }
-  async function rest(method, query, body = {}) {
-    const req = { method, params: { spaceId: S }, query, body, authToken: { name: 'test', rights: ADMIN }, get: () => undefined, headers: {} };
-    const res = { code: 200, body: undefined, headers: {}, headersSent: false,
-      status(c) { this.code = c; return this; }, setHeader(k, v) { this.headers[k.toLowerCase()] = v; return this; },
-      json(b) { this.body = b; this.headersSent = true; return this; }, end() { this.headersSent = true; return this; } };
-    await handlers[method](req, res);
-    return res;
   }
   /**
    * One `POST` through the file router's own handler, past rate limit and auth, as an admin token: `upload` (`POST /:spaceId`, a
