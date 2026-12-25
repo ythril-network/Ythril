@@ -30,7 +30,7 @@ import { col, asFilter, asUpdate, isVectorSearchAvailable } from '../db/mongo.js
 import { getConfig } from '../config/loader.js';
 import { configuredSpaces } from '../spaces/space-lookup.js';
 import { needsReindex } from '../spaces/_shared.js';
-import { ssrfSafeFetch } from '../util/ssrf.js';
+import { ssrfSafeFetch, STATUS_ONLY_MAX_BYTES } from '../util/ssrf.js';
 import { log, outsideRequest } from '../util/log.js';
 import { logInternalAudit } from '../audit/audit.js';
 import { DUPLICATE_AUTOMERGE_OPERATION } from '../audit/middleware.js';
@@ -272,7 +272,7 @@ async function fireNotify(spaceId: string, type: DupeScanType, a: RecallResult, 
         // take — it passes `init` straight through — so a sink that accepted the connection and never
         // answered hung this await forever, inside a scheduled sweep, with no error to show for it.
         signal: AbortSignal.timeout(NOTIFY_TIMEOUT_MS),
-      });
+      }, { maxBytes: STATUS_ONLY_MAX_BYTES });
       resp.body?.cancel?.();
     } catch (err) {
       log.warn(`Dupe notify (override URL) failed for '${spaceId}': ${err}`);

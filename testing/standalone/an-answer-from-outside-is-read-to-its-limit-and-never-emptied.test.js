@@ -1,0 +1,135 @@
+/**
+ * An answer from outside is read up to its size limit while it arrives, and a failure while it is read reaches the reader (Q-1225).
+ *
+ * ## Why
+ *
+ * The guarded fetch reads an answer before it hands it over, so that the pinned connection ends with it. So the size limit has to hold there, and a failure
+ * there has to reach the reader behind it: an answer that was cut off is a failed call, not a member that sent no valid JSON or is too old to sync with.
+ *
+ * ## The rule
+ *
+ *  - Not more than the limit is read, whether the answer declares its size or not, and the connection is closed. The limit is the caller's, or the one every
+ *    reader of an outside answer has (`maxUpstreamResponseBytes`).
+ *  - What stopped the read is what the reader of the body is told: too large, cut off or timed out. It never gets an empty body for one of them.
+ *  - A caller that reads the status alone gets it, whatever became of the body.
+ *  - The body of a redirect is not read.
+ *
+ * It drives the real pinned connection to a server on this host's private address, as `ssrf-nullbody` does: an injected `fetchImpl` never reaches this code.
+ *
+ * Run: node --test testing/standalone/an-answer-from-outside-is-read-to-its-limit-and-never-emptied.test.js
+ * (requires a prior `npm run build` in server/)
+ */
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { privateHostAddress, privateAddressSkipReason } from './_private-address.mjs';
+import { waitFor } from '../_shared/wait-for.mjs';
+
+const skip = privateAddressSkipReason();
+const LIMIT = 256 * 1024;
+const CHUNK = Buffer.alloc(16 * 1024, 0x20);
+/** Between two chunks of an answer that goes on: slow enough that a reader without a limit takes little before its timeout. */
+const CHUNK_EVERY_MS = 5;
+/** The request's own timeout where the answer never ends by itself. A read that ends at its limit is done long before it. */
+const TIMEOUT_MS = 3_000;
+
+let ssrfSafeFetch, bounded, readPushReply, PeerPagesBySeq, server, port;
+/** What the server saw of the answer in hand: bytes written, and whether its connection was closed. */
+let seen;
+const timers = new Set();
+
+/** Write chunks until the connection closes. */
+function goOn(res) {
+  const timer = setInterval(() => { res.write(CHUNK); seen.sent += CHUNK.length; }, CHUNK_EVERY_MS);
+  timers.add(timer);
+  res.on('close', () => { clearInterval(timer); timers.delete(timer); seen.closed = true; });
+}
+
+const ROUTES = {
+  '/declared': (res) => { res.writeHead(200, { 'content-type': 'application/json', 'content-length': String(1024 ** 3) }); goOn(res); },
+  '/undeclared': (res) => { res.writeHead(200, { 'content-type': 'application/json' }); goOn(res); },
+  '/at-the-limit': (res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('x'.repeat(LIMIT)); },
+  '/cut-off': (res) => { res.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' }); res.write('{"positions":'); setImmediate(() => res.destroy()); },
+  '/stalls': (res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.write('{'); res.on('close', () => { seen.closed = true; }); },
+  '/redirects': (res) => { res.writeHead(302, { location: '/whole' }); goOn(res); },
+  '/whole': (res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"whole":true}'); },
+};
+
+const get = (route, { timeoutMs = TIMEOUT_MS, ...opts } = {}) => ssrfSafeFetch(`http://peer.test:${port}${route}`, { signal: AbortSignal.timeout(timeoutMs) },
+  { allowPrivate: true, lookup: async () => [{ address: privateHostAddress(), family: 4 }], ...opts });
+const connectionCloses = () => waitFor(() => seen.closed, 5_000, 20, undefined, { what: 'the connection of the refused answer to close' });
+const tooLarge = (err) => err instanceof bounded.ResponseTooLargeError;
+
+describe('an answer from outside is read to its limit and never emptied', { skip }, () => {
+  let limitBefore;
+  before(async () => {
+    // Before the first import: the readers load the config module, which reads this path once.
+    process.env.CONFIG_PATH = join(mkdtempSync(join(tmpdir(), 'q1225-')), 'config.json');
+    limitBefore = process.env.YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES;
+    process.env.YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES = String(LIMIT);
+    ({ ssrfSafeFetch } = await import('../../server/dist/util/ssrf.js'));
+    bounded = await import('../../server/dist/util/bounded-read.js');
+    ({ readPushReply } = await import('../../server/dist/sync/push-refusals.js'));
+    ({ PeerPagesBySeq } = await import('../../server/dist/util/errors.js'));
+    server = http.createServer((req, res) => { res.on('error', () => {}); ROUTES[req.url](res); });
+    // own-listener: binds every interface so the LAN address answers, because the fetch is pinned to it
+    await new Promise(r => server.listen(0, '0.0.0.0', r));
+    port = server.address().port;
+  });
+  after(async () => {
+    for (const t of timers) clearInterval(t);
+    if (limitBefore === undefined) delete process.env.YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES; else process.env.YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES = limitBefore;
+    server?.closeAllConnections();
+    if (server) await new Promise(r => server.close(r));
+  });
+  beforeEach(() => { seen = { sent: 0, closed: false }; });
+
+  it('control: an answer of exactly the limit arrives whole', async () => {
+    const resp = await get('/at-the-limit');
+    assert.equal((await resp.text()).length, LIMIT);
+  });
+
+  for (const [route, what] of [['/declared', 'declares more than the limit'], ['/undeclared', 'passes the limit without declaring its size']]) {
+    it(`an answer that ${what} is refused as too large, and its connection is closed`, async () => {
+      const resp = await get(route);
+      await assert.rejects(resp.text(), tooLarge, 'the reader is not told that the answer is too large');
+      await connectionCloses();
+    });
+  }
+
+  it('the limit a caller gives holds in place of the default, and what was read stays near it', async () => {
+    const resp = await get('/undeclared', { maxBytes: 2 * CHUNK.length });
+    await assert.rejects(resp.text(), tooLarge);
+    await connectionCloses();
+    assert.ok(seen.sent < LIMIT, `${seen.sent} bytes were sent before a limit of ${2 * CHUNK.length} ended the read`);
+  });
+
+  it('an answer that is cut off is an error of the connection for its reader, not an empty or a broken answer', async () => {
+    await assert.rejects((await get('/cut-off')).text(), (err) => !tooLarge(err));
+    await assert.rejects(bounded.boundedJson(await get('/cut-off'), 'sync peer'), (err) => !(err instanceof SyntaxError) && !tooLarge(err));
+  });
+
+  it('a push whose answer is cut off is a member that failed, not one that is too old', async () => {
+    await assert.rejects(readPushReply(await get('/cut-off'), 'a member'), (err) => !(err instanceof PeerPagesBySeq));
+  });
+
+  it('an answer that stalls ends at the request\'s timeout, and its reader is told so', async () => {
+    const resp = await get('/stalls', { timeoutMs: 300 });
+    await assert.rejects(resp.text(), { name: 'TimeoutError' });
+    await connectionCloses();
+  });
+
+  it('who reads the status alone gets it for an answer that is too large or cut off', async () => {
+    assert.equal((await get('/undeclared')).status, 200);
+    assert.equal((await get('/cut-off')).status, 200);
+  });
+
+  it('the body of a redirect is not read: the next address is asked at once', async () => {
+    const resp = await get('/redirects');
+    assert.deepEqual(await resp.json(), { whole: true });
+    await connectionCloses();
+  });
+});
