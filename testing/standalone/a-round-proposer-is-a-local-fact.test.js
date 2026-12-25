@@ -170,7 +170,7 @@ describe('this instance\'s round state never crosses the wire', () => {
     // held without being named here. The floor is what a list that lost a field would fail; `actLocalId` and `peersConcluded` are this instance's own act
     // state and must never travel. `actAttempts`/`actRetryAt` (the retry clock is on the act's entry) and `skippedHere` (nothing skips a wipe) are void.
     const fields = [...localState.LOCAL_ROUND_FIELDS];
-    for (const f of ['appliedHere', 'concludedAt', 'outcome', 'proposedHere', 'refusedHere', 'actLocalId', 'peersConcluded']) assert.ok(fields.includes(f), `LOCAL_ROUND_FIELDS lacks ${f}`);
+    for (const f of ['appliedHere', 'concludedAt', 'outcome', 'proposedHere', 'refusedHere', 'actLocalId', 'peersConcluded', 'joinerTokenId']) assert.ok(fields.includes(f), `LOCAL_ROUND_FIELDS lacks ${f}`);
     for (const f of ['actAttempts', 'actRetryAt', 'skippedHere']) assert.ok(!fields.includes(f), `${f} is a retired spelling`);
   });
 });
