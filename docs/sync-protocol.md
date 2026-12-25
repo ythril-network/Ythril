@@ -790,7 +790,7 @@ On the **receiving** end of a `member_removed` event:
 2. The network entry is removed from `cfg.networks`.
 3. Config is saved.
 
-The id leaves `cfg.ejectedFromNetworks` when this instance's own operator puts the network on the list again, by joining it or by creating it under its id (`addNetwork`). Nothing a member sends takes it off.
+The id leaves `cfg.ejectedFromNetworks` when this instance's own operator puts the network on the list again, by joining it or by creating it under its id (`addNetwork`), or joins it while it is on the list (`endRemovalFrom`). Nothing a member sends takes it off.
 
 Subsequently, any sync request scoped to an ejected network ID returns `401 { "error": "ejected" }` via early-exit middleware — both the gossip endpoints (`/api/sync/networks/:networkId/*`, network ID in the path) and the data endpoints (`/api/sync/facts`, `/entities`, `/edges`, `/chrono`, `/batch-upsert`, `/manifest`, `/files`, tombstones, merkle — network ID in the query string or body). Without the data-endpoint guard, ex-peers could keep syncing after an ejection because the network config is deleted locally and the space-scope check falls back to "space exists".
 
