@@ -251,18 +251,19 @@ describe('reached-test-files: the client specs that read the client\'s own sourc
     S('client/src/app/testing/one-rule.spec.ts', "import { all } from './tree';"),
     S('client/src/app/pages/files/one-file.spec.ts', "const SRC = readFileSync(resolve(__dirname, './pane.component.ts'), 'utf8');"),
     S('client/src/app/pages/files/pane.component.ts', 'export class Pane {}'),
+    S('client/src/app/core/api.spec.ts', "const ALL = JSON.parse(readFileSync(resolve(__dirname, '../testing/fixtures/answers.json'), 'utf8'));"),
     S('client/src/app/core/words.spec.ts', "const EN = JSON.parse(readFileSync('public/assets/i18n/en.json', 'utf8'));"),
     S('client/src/app/core/plain.spec.ts', "// readFileSync('src/app/core/plain.ts')\nimport { a } from './plain';"),
     S('client/src/app/testing/server-codes.spec.ts', "const F = readFileSync('../server/src/api/other.ts', 'utf8');"),
   ];
-  const OWN = ['client/src/app/pages/files/one-file.spec.ts', 'client/src/app/testing/one-rule.spec.ts'];
+  const OWN = ['client/src/app/core/api.spec.ts', 'client/src/app/pages/files/one-file.spec.ts', 'client/src/app/testing/one-rule.spec.ts'];
   const readersOf = (...changed) => {
     const r = selectReached({ changed, sources: CLIENT_TREE });
     assert.equal(r.everything, false, r.why);
     return r.clientReaders;
   };
 
-  it('a change of one client source selects each spec that lists the tree or reads a source, itself or through a helper, and no other', () => {
+  it('a change of one client source selects each spec that lists the tree or reads a source or a fixture, itself or through a helper, and no other', () => {
     assert.deepEqual(readersOf('client/src/app/pages/files/pane.component.ts'), OWN);
   });
 
