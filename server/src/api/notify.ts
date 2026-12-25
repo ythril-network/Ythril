@@ -141,14 +141,14 @@ notifyRouter.post('/', notifyRateLimit, requireAuth, (req, res) => {
   // Verify the caller's token is authorised to claim this instanceId.
   // Peer tokens created during the invite handshake carry a peerInstanceId field
   // linking the PAT to the specific peer.  Admin tokens are exempt (admins
-  // already have full instance control).  Non-admin / non-peer tokens may only
-  // send events as the local instance (self-test pings).
-  if (instanceId !== cfg.instanceId) {
-    const authToken = req.authToken as { peerInstanceId?: string; admin?: boolean };
-    if (!isInstanceAdmin(authToken) && peerBoundTo(authToken) !== instanceId) {
-      res.status(403).json({ error: 'Token is not authorised for the claimed instanceId' });
-      return;
-    }
+  // already have full instance control).  This instance's own id is nobody's
+  // peer: without an instance administrator's token it may only ping.
+  const authToken = req.authToken as { peerInstanceId?: string; admin?: boolean };
+  const mayClaim = isInstanceAdmin(authToken)
+    || (instanceId === cfg.instanceId ? event === 'ping' : peerBoundTo(authToken) === instanceId);
+  if (!mayClaim) {
+    res.status(403).json({ error: 'Token is not authorised for the claimed instanceId' });
+    return;
   }
 
   const entry: NotifyEvent = {

@@ -22,6 +22,10 @@ POST /api/notify
 
 Events: `vote_pending`, `member_departed`, `member_removed`, `space_deletion_pending`, `space_wipe_pending`, `meta_change_pending`, `sync_available`, `ping`.
 
+A member's token sends only with that member's `instanceId`; an instance administrator's token may send with any member's. A notice with the
+receiving instance's own `instanceId` needs an instance administrator's token, except `ping`, which every valid token may send. Any other
+sender is answered `403`.
+
 | Event | What a receiver does |
 |---|---|
 | `sync_available`, `space_deletion_pending`, `space_wipe_pending` | Triggers a sync with the sender at once, rather than at its next scheduled cycle. A pending deletion or wipe is picked up on that pull. |
