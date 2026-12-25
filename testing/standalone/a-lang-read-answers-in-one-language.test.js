@@ -87,6 +87,27 @@ describe('inLanguage chooses one language per marked property', () => {
   it('a record of no marked property carries languages: {}', () => {
     assert.deepEqual(lr.inLanguage({ _id: 'y', type: 'Other', properties: { a: 1 } }, 'entity', META, ask('de')).languages, {});
   });
+  it('two marked properties each answer for themselves, and no spelling of a language of either is left', () => {
+    const marked = { type: 'string', carries: { kind: 'languages' } };
+    const meta = { typeSchemas: { entity: { Thing: { propertySchemas: { label: marked, note: marked } } } } };
+    const r = lr.inLanguage(thing({ label: 'Chair', 'label@DE': 'Stuhl', 'label@de--ltr': 'Sessel', note: 'old', 'note@fr': 'vieux' }), 'entity', meta, ask('de'));
+    assert.deepEqual(r.properties, { label: 'Stuhl', note: 'old' });
+    assert.deepEqual(r.languages, { label: 'de', note: null });
+  });
+  it('reads no stored key again for a further marked property', () => {
+    /** How often the type's declarations are read to answer one record of 60 languages when its type marks `count` properties. */
+    const readsWith = (count) => {
+      const marked = Object.fromEntries(Array.from({ length: count }, (_, i) => [`p${i}`, { type: 'string', carries: { kind: 'languages' } }]));
+      const type = { reads: 0, get propertySchemas() { this.reads += 1; return marked; } };
+      const stored = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`p0@de-x-l${i}`, 'v']));
+      const r = lr.inLanguage(thing(stored), 'entity', { typeSchemas: { entity: { Thing: type } } }, ask('de-x-l7'));
+      assert.deepEqual(r.properties, { p0: 'v' });
+      assert.ok(type.reads >= 60, 'the type was not asked about each key, so this case proves nothing');
+      return type.reads;
+    };
+    const [one, twenty] = [readsWith(1), readsWith(20)];
+    assert.ok(twenty < 2 * one, `${twenty} reads with 20 marked properties, ${one} with one`);
+  });
   it('without an ask the record is returned itself', () => {
     const rec = thing({ label: 'Chair', 'label@de': 'Stuhl' });
     assert.equal(lr.inLanguage(rec, 'entity', META, undefined), rec);
