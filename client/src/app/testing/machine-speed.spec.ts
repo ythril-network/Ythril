@@ -61,8 +61,14 @@ describe('leastGithubMs, the least time of several passes in GitHub\'s milliseco
 
   it.each(WORKS)('reads twice the work as about twice the time: %s', (what, work) => {
     // one scale for both readings: within this spec's run on GitHub the fixed work itself read 70 to 110 ms, and scales so far apart say nothing about the work
-    const once = leastGithubMs(work, undefined, undefined, undefined, spin(100)).ms;
-    expectNear(leastGithubMs(() => { work(); work(); }, undefined, undefined, undefined, spin(100)).ms, 2 * once, `${what}, twice`);
+    // a busy host only adds time, and to one reading alone: both are read in turn, the least of each counts, and the last of four rounds is judged as it is
+    let once = Infinity, twice = Infinity;
+    const near = (): boolean => twice / (2 * once) > LEAST_SHARE && twice / (2 * once) < MOST_SHARE;
+    for (let round = 0; round < 4 && !near(); round++) {
+      once = Math.min(once, leastGithubMs(work, undefined, undefined, undefined, spin(100)).ms);
+      twice = Math.min(twice, leastGithubMs(() => { work(); work(); }, undefined, undefined, undefined, spin(100)).ms);
+    }
+    expectNear(twice, 2 * once, `${what}, twice`);
     expect(kept, 'premise: the works did run').toBeGreaterThan(0);
   }, 60_000);
 
