@@ -215,6 +215,8 @@ Each edge has a **from** record, a **to** record, a **label** (the relationship 
 
 The edge dialog has no expiry field: an edge's own expiry is set through the API on the write (`ttlDays`, a number of days, where `0` means never expire), and it wins over the type's and the space's retention windows. An edge is a record that search can rank like any other, so the API also takes `suppressEmbeddings` to keep this one edge out of meaning-based search and `superseded` to mark it as no longer true; neither has a field in the dialog (both are described under **Query** below).
 
+An edge can also say from when until when the relationship holds (`validFrom` and `validUntil`). The dialog has no field for them either: they are set through the API, and **Raw JSON** in the editor that the Graph page opens for an edge shows, changes and removes them.
+
 **An endpoint does not have to be an entity.** Either end can be an entity, a fact, a chrono entry
 or a file, and the edge records which kind it is. Think of a photo taken at a party: the photo can point at
 the people in it (entities), at the party itself (a chrono event), and at what happened there (a fact) —
