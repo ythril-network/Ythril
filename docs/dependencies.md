@@ -467,8 +467,9 @@ docker push registry.example.com/ythril-unstructured:0.1.0
 ```
 
 The build asks whether the packages fit together (`uv pip check`) and stops on any answer that
-`sidecars/unstructured/known-conflicts.txt` does not list. Listed is `opencv-python`: the maker installs its own build of it
-under the name `opencv-contrib-python-headless`, so the name is missing and the library is there.
+`sidecars/unstructured/known-conflicts.txt` does not list. Both listed conflicts are in the maker's own image already. `opencv-python`:
+the maker installs its own build of OpenCV 4.12 under the name `opencv-contrib-python-headless`, so the name that is asked for is missing.
+`numpy`: that build asks for a version below 2.3, and the maker installs 2.4.4; OpenCV loads and works with it.
 
 A weekly job (`.github/workflows/image-pin-check.yml`) searches every pinned image, the packages each sidecar's
 `requirements.txt` names, and the npm packages Ythril ships (`package-lock.json`), for critical holes that have a fix. It is red until the package is raised or
@@ -505,8 +506,8 @@ mode transparently fall back to OCR (unchanged from before). Everything happens 
 LGPL-3.0 (not AGPL) and runs as a separate process (not linked), so it carries no copyleft into Ythril.
 
 **`doc-nlp` (candidate mentions for the conversation extractor) is bundled like the other models, and heavy.**
-It runs spaCy's transformer pipeline on CPU PyTorch, so the image is ≈ 3 GB and the model ≈ 0.5 GB in
-memory. Ythril reaches it via `NLP_SIDECAR_URL` (default `http://doc-nlp:8102`). A machine that never
+It runs spaCy's transformer pipeline on CPU PyTorch, so the image is ≈ 3 GB. It holds ≈ 0.8 GB
+of memory when idle and ≈ 2.7 GB for a moment while the model loads, so keep `DOC_NLP_MEM_LIMIT` at its 3 GB. Ythril reaches it via `NLP_SIDECAR_URL` (default `http://doc-nlp:8102`). A machine that never
 extracts conversations can switch it off with `DOC_NLP_REPLICAS=0`, or [save the build too](#leave-a-sidecar-out); extraction is then refused with that
 setting named rather than run with nothing to judge. It proposes spans only — every judgement about them is the decision model's — and
 it was chosen by measurement: on the ten committed LoCoMo extractions it proposes 96% of the entities whose
