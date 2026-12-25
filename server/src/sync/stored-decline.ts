@@ -99,5 +99,15 @@ function forgetReasonAndMarks(net: NetworkConfig, member: NetworkMember, network
     const { [networkSpaceId]: _gone, ...kept } = member.declineReasons!;
     if (Object.keys(kept).length > 0) member.declineReasons = kept; else delete member.declineReasons;
   }
-  for (const localId of net.spaces ?? []) if (localToRemote(net, localId) === networkSpaceId) forgetMemberMarks(net, member.instanceId, localId);
+  forgetMarksWithoutDecline(net, member, networkSpaceId);
+}
+
+/**
+ * Forget the member's marks for `networkSpaceId` and leave what is stored of a decline as it is: the member does not carry the space, but the cycle
+ * judged that a failure, so there is no decline to store. A space made anew there is then exchanged from the start, as after a stored one. Returns
+ * whether there was a mark: this state can last, and a cycle that changes nothing writes nothing. Mutates `net`; the caller saves.
+ */
+export function forgetMarksWithoutDecline(net: NetworkConfig, member: NetworkMember, networkSpaceId: string): boolean {
+  const localIds = (net.spaces ?? []).filter(localId => localToRemote(net, localId) === networkSpaceId);
+  return localIds.map(localId => forgetMemberMarks(net, member.instanceId, localId)).includes(true);
 }
