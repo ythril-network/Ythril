@@ -49,10 +49,16 @@ export function forgetEveryMark(net: NetworkConfig, localSpaceId: string): void 
 /**
  * Forget every mark ONE member holds for `localSpaceId`: that member began to carry the space (it had declined it), so it is sent and read from the
  * start, while the other members' marks stay. The frozen 5.6 marks go too, or the next carry would bring the forgotten position back. Mutates
- * `net` in place; the caller saves.
+ * `net` in place; the caller saves. Returns whether there was one, so a caller with nothing else to store writes nothing.
  */
-export function forgetMemberMarks(net: NetworkConfig, memberId: string, localSpaceId: string): void {
-  eachMemberMarkOf(net, localSpaceId, (marks, _mark, who) => { if (who === memberId) delete marks[localSpaceId]; });
+export function forgetMemberMarks(net: NetworkConfig, memberId: string, localSpaceId: string): boolean {
+  let had = false;
+  eachMemberMarkOf(net, localSpaceId, (marks, _mark, who) => {
+    if (who !== memberId) return;
+    delete marks[localSpaceId];
+    had = true;
+  });
+  return had;
 }
 
 /**

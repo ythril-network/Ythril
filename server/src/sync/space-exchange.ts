@@ -56,7 +56,7 @@ import { reverseSpaceMap, localToRemote } from './space-map.js';
 import { exchangeVerdicts, mayExchangeNow, enterSpaceTransfer, spaceHold } from './space-exchange-set.js';
 import type { ExchangeTurn, TransferRefusal } from './held-answer.js';
 import type { DeclineReason } from '../config/types-networks.js';
-import { liftDecline, storeDecline, storedDecline, type DeclinedSpace } from './stored-decline.js';
+import { forgetMarksWithoutDecline, liftDecline, storeDecline, storedDecline, type DeclinedSpace } from './stored-decline.js';
 import { unknownAnnounced, type GossipResult } from './announced-unknown.js';
 import type { SpaceTransfer } from './space-transfer-fence.js';
 
@@ -155,6 +155,14 @@ function forgetDecline(net: NetworkConfig, member: NetworkMember, spaceId: strin
   });
 }
 
+/** The member does not carry the space, and that was judged a failure: no decline is stored, but its marks for the space go (`forgetMarksWithoutDecline`). */
+function forgetMarksOf(net: NetworkConfig, member: NetworkMember, spaceId: string): void {
+  const cfg = getConfig();
+  const live = cfg.networks.find(n => n.id === net.id);
+  const row = live?.members.find(m => m.instanceId === member.instanceId);
+  if (live && row && forgetMarksWithoutDecline(live, row, localToRemote(live, spaceId))) saveConfigSoon(cfg);
+}
+
 /** How many of the member's unknown spaces one message names. */
 const UNKNOWN_NAMED = 5;
 
@@ -235,6 +243,7 @@ export async function exchangeSpacesWithMember(
     if (turn.heldFamilies.length > 0) out.held.push({ spaceId, reason: `${turn.heldFamilies.join(', ')} held: ${FAMILY_HELD_REASON}`, families: turn.heldFamilies });
     if (turn.declined) {
       if (listDecline(out, turn.declined, unknown)) recordDecline(liveNet, member, turn.declined);
+      else forgetMarksOf(liveNet, member, spaceId);
     } else if (stored && answered) forgetDecline(liveNet, member, spaceId);
     // Held here, nothing owed, or no answer: nobody said that the member carries the space now.
     else if (stands && ((turn.held && stored.reason) || ranClean(turn))) listDecline(out, { spaceId, ...(stored.reason ? { reason: stored.reason } : {}) }, unknown);
