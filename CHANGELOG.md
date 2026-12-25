@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 | Changes on upgrade | Action |
 |---|---|
-| A range in `TRUST_PROXY` or `trustProxy` that is an IPv4 address in IPv6 form with a prefix below 96, such as `::ffff:10.0.0.0/8`, matches no IPv4 address any more; until now it trusted every client | Write it in IPv4 form (`10.0.0.0/8`) before the upgrade. Until then your proxy is not trusted: all clients count as one address, and with `requireEncryptedTransport` requests get `403` |
+| A `TRUST_PROXY` or `trustProxy` range such as `::ffff:10.0.0.0/8` (IPv4 in IPv6 form, prefix below 96) matches no IPv4 address any more; it trusted every client | Write `10.0.0.0/8` before the upgrade, or your proxy is not trusted: with `requireEncryptedTransport` requests then get `403` |
 | A request body with `Content-Encoding: zstd` is read where the server's Node.js can; until now it got `415` | None |
 
 ### Fixed
