@@ -29,48 +29,27 @@ export function isKnownPeer(cfg: Pick<Config, 'networks'>, instanceId: string): 
   return cfg.networks.some(n => n.members.some(m => m.instanceId === instanceId));
 }
 
-/** The address this instance has on record for a known peer, from any network, or null: the first one that is a URL. Pure. */
-export function recordedAddressOf(cfg: Pick<Config, 'networks'>, instanceId: string): string | null {
-  for (const n of cfg.networks) {
-    const m = n.members.find(x => x.instanceId === instanceId && x.url && URL.canParse(x.url));
-    if (m) return m.url;
-  }
-  return null;
-}
-
 /** The origin this instance records for a known peer, or null. */
 export function recordedOriginOf(cfg: Pick<Config, 'networks'>, instanceId: string): string | null {
-  const address = recordedAddressOf(cfg, instanceId);
-  return address === null ? null : new URL(address).origin;
-}
-
-/** An address as a path is appended to it: without slashes at the end. */
-export function addressBase(url: string): string {
-  return url.replace(/\/+$/, '');
+  for (const n of cfg.networks) {
+    const m = n.members.find(x => x.instanceId === instanceId && x.url);
+    if (m) { try { return new URL(m.url).origin; } catch { /* unparseable: keep looking */ } }
+  }
+  return null;
 }
 
 /** Two spellings of one address: with or without slashes at the end. */
 function sameAddress(a: string, b: string): boolean {
-  const plain = (u: string): string => addressBase(URL.canParse(u) ? new URL(u).href : u);
+  const plain = (u: string): string => (URL.canParse(u) ? new URL(u).href : u).replace(/\/+$/, '');
   return plain(a) === plain(b);
 }
 
-/** `url` as it is on record for a known peer in any network here, in the spelling on record, or null when it is not. Pure. */
-export function addressOnRecord(cfg: Pick<Config, 'networks'>, instanceId: string, url: string): string | null {
-  for (const n of cfg.networks) {
-    const m = n.members.find(x => x.instanceId === instanceId && x.url && sameAddress(x.url, url));
-    if (m) return m.url;
-  }
-  return null;
-}
-
 /**
- * The address a pairing with an introduced instance calls: one on record where this instance already knows it, and the introduced one only for
- * an instance nobody here knows. A member's address is its own word, its spelling included. A member of several networks can have several on
- * record, an older one in a network that has not synced since it moved: the introduced address is called when it is among them. Pure.
+ * May a pairing with `instanceId` go to `url`? Nobody here knows the instance, or `url` is on record for it in one of the networks here. A
+ * member of several networks can have several addresses on record, an older one in a network that has not synced since it moved. Pure.
  */
-export function pairingAddressOf(cfg: Pick<Config, 'networks'>, intro: { instanceId: string; url: string }): string {
-  return addressOnRecord(cfg, intro.instanceId, intro.url) ?? recordedAddressOf(cfg, intro.instanceId) ?? intro.url;
+export function mayPairAt(cfg: Pick<Config, 'networks'>, instanceId: string, url: string): boolean {
+  return !isKnownPeer(cfg, instanceId) || cfg.networks.some(n => n.members.some(m => m.instanceId === instanceId && sameAddress(m.url, url)));
 }
 
 /**
