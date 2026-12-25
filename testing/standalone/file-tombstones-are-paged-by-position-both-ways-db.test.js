@@ -225,6 +225,23 @@ describe('file tombstones are served, pulled and pushed in pages by a position',
         + 'an acknowledgement past a refused page prunes tombstones no peer has, and the files they name come back');
     });
 
+    for (const [what, answer] of Object.entries({
+      'a page of a gateway': (res) => { res.status(200).type('text/html').send('<html></html>'); },
+      'JSON without `applied`': (res) => { res.json({ status: 'ok' }); },
+      'the JSON value null': (res) => { res.json(null); },
+    })) {
+      it(`${what} with status 200 acknowledges nothing; the member's own shortest answer does`, async () => {
+        door.state.fileTombstonePost = (_req, res) => answer(res);
+        await door.sync();
+        assert.ok(door.state.fileTombstonePosts.length > 0, 'control: nothing was pushed');
+        assert.equal(acked(), undefined, 'the deletions count as taken by a member that never said so');
+        // 5.x sends no `refused` and no `declined`.
+        door.state.fileTombstonePost = (_req, res) => { res.json({ applied: 0 }); };
+        await door.sync();
+        assert.equal(acked(), at(OWN - 1));
+      });
+    }
+
     it('the next cycle sends what the refused page left, and the position then reaches the end', async () => {
       let fail = true;
       door.state.fileTombstonePost = (_req, res) => {
