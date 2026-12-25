@@ -600,11 +600,11 @@ stage('client unit tests', async () => {
   // A run of their own, because a file filter beside `--changed` narrows it instead of adding to it; it writes no report.
   const readers = reach.everything ? [] : reach.clientReaders;
   if (readers.length > 0) {
-    console.log(`preflight: client specs: ran the ${readers.length} that read server source as text`);
+    console.log(`preflight: client specs: ran the ${readers.length} that read source as text`);
     const specs = readers.map(f => f.slice('client/'.length));
     try { execFileSync('node', ['node_modules/vitest/vitest.mjs', 'run', ...specs], { cwd: 'client', stdio: output.stdio(), env: testChildEnv() }); } catch {
       clientOutcome = 'failure';
-      failures.push({ name: 'test:client (reads server source)', why: 'a client spec holds the client against server source that moved or changed' });
+      failures.push({ name: 'test:client (reads source as text)', why: 'a client spec holds source that this branch changed or moved, of the client or the server, to a rule' });
     }
   }
   stampRunnerOutcome(CLIENT_REPORT, clientOutcome);
