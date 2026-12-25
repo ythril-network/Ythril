@@ -23,7 +23,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { REPO_ROOT } from './_sources.mjs';
@@ -249,15 +249,19 @@ describe('the weekly workflow', () => {
 
   it('its search step ends red on an open hole and on a report that names no package, and green on a clean one', () => {
     const step = stepsOf(searchJob().job).find((s) => /\btrivy\b/.test(s.run ?? ''));
+    // Shell functions, not files on PATH: a system that starts only its own kind of program would pass over such a file and
+    // start the real docker. The retry script is a program of its own, so its call is taken apart here; its own test covers it.
+    const STAND_INS = [
+      'docker() { [ "$1" = run ] || return 0; cp "$RUNNER_TEMP/given.json" "$RUNNER_TEMP/holes/report.json"; }',
+      'node() { if [ "$1 $2" = "scripts/retry-on-registry-failure.mjs --" ]; then shift 2; "$@"; else command node "$@"; fi; }',
+    ].join('\n');
     /** Run the step as the runner does, with a `docker` that writes `report` where the scanner would. */
     const stepOn = (report) => {
       const dir = mkdtempSync(join(tmpdir(), 'image-holes-step-'));
       try {
-        mkdirSync(join(dir, 'bin'));
         writeFileSync(join(dir, 'given.json'), JSON.stringify(report));
-        writeFileSync(join(dir, 'bin', 'docker'), '#!/bin/sh\n[ "$1" = run ] || exit 0\ncp "$RUNNER_TEMP/given.json" "$RUNNER_TEMP/holes/report.json"\n', { mode: 0o755 });
-        const ran = spawnSync('bash', ['-e', '-c', step.run], { cwd: REPO_ROOT, encoding: 'utf8',
-          env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: join(dir, 'summary.md'), TARGET: IMAGE } });
+        const ran = spawnSync('bash', ['-e', '-c', `${STAND_INS}\n${step.run}`], { cwd: REPO_ROOT, encoding: 'utf8',
+          env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: join(dir, 'summary.md'), TARGET: IMAGE } });
         return { status: ran.status, said: ran.stdout + ran.stderr, summary: readFileSync(join(dir, 'summary.md'), 'utf8') };
       } finally {
         rmSync(dir, { recursive: true, force: true });
