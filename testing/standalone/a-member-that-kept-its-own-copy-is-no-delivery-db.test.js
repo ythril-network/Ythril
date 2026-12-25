@@ -1,0 +1,76 @@
+/**
+ * An answer by which the member kept its own copy (`200 { conflict }`, `200 { skipped: 'older' }`) is no delivery (Q-1228).
+ *
+ * Our file stands, the member's version arrives beside it as a conflict copy, and the same bytes are not sent again. The case runs several cycles on
+ * purpose.
+ *
+ * Run: a Mongo the harness accepts, then node --test testing/standalone/a-member-that-kept-its-own-copy-is-no-delivery-db.test.js
+ */
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { mongoSkipReason } from './_mongo-harness.mjs';
+import { privateAddressSkipReason } from './_private-address.mjs';
+import { openPullDoor } from './_pull-door.mjs';
+
+const skip = (await mongoSkipReason()) || privateAddressSkipReason();
+
+const S = 'keptcopy';
+const FILE = 'note.txt';
+const AGREED = 'the version both hold';
+const OURS = 'our edit of the file';
+const THEIRS = 'the edit the member made meanwhile';
+const THEIRS_LATER = 'a second edit of the member';
+
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+
+let door;
+
+const here = () => fs.readFileSync(path.join(door.localFilesRoot(S), FILE), 'utf8');
+const uploads = () => door.state.fileUploads.filter(u => u.path === FILE).length;
+/** What lies beside the file here: the text of every conflict copy. */
+const copies = () => fs.readdirSync(door.localFilesRoot(S)).filter(n => n !== FILE && n.startsWith('note_'))
+  .map(n => fs.readFileSync(path.join(door.localFilesRoot(S), n), 'utf8'));
+
+const ANSWERS = {
+  'ours lies beside its own as a conflict copy': (info) => ({ path: FILE, sha256: info.sha256, conflict: { path: 'note_copy.txt' } }),
+  'ours is the older version': (info) => ({ path: FILE, sha256: info.sha256, skipped: 'older' }),
+};
+
+describe('an upload the member answered by keeping its own copy is no delivery', { skip }, () => {
+  before(async () => { door = await openPullDoor({ suite: S, spaces: [S], files: true, direction: 'both', meta: { [S]: { suppressEmbeddings: true } } }); });
+  after(async () => { await door?.close(); });
+  beforeEach(async () => {
+    await door.reset({ direction: 'both' });
+    // The first copy arrives through a sync, so it has a row and an agreed version. Bytes put on the disk alone have neither, and every case would pass.
+    door.seedPeerFile(S, FILE, AGREED);
+    await door.sync();
+    const row = await door.coll(S, 'files').findOne({ _id: FILE });
+    assert.deepEqual(Object.values(row?.syncBase ?? {}), [sha256(AGREED)], 'control: both sides never agreed on a version');
+    door.writeLocalFile(S, FILE, OURS);
+  });
+
+  for (const [what, answer] of Object.entries(ANSWERS)) {
+    it(`"${what}": our file stands through the member's later versions, and is sent once`, async () => {
+      door.state.fileUpload = (info, res) => {
+        if (info.path !== FILE) return false;
+        door.seedPeerFile(S, FILE, THEIRS);
+        res.status(200).json(answer(info));
+        return true;
+      };
+      await door.sync();
+      assert.equal(uploads(), 1, 'control: our edit was never sent');
+      await door.sync();
+      assert.equal(here(), OURS, 'the member\'s version was laid over our edit');
+      assert.ok(copies().includes(THEIRS), 'the member\'s version did not arrive beside ours');
+
+      door.seedPeerFile(S, FILE, THEIRS_LATER);
+      await door.sync();
+      assert.equal(here(), OURS, 'the member\'s later version was laid over our edit');
+      assert.ok(copies().includes(THEIRS_LATER), 'the member\'s later version did not arrive beside ours');
+      assert.equal(uploads(), 1, 'the same bytes were sent again');
+    });
+  }
+});
