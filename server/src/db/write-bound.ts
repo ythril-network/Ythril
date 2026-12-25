@@ -115,6 +115,7 @@ import { envInt } from '../config/env-num.js';
 import { BATCH_FETCH_TIMEOUT_MS } from '../sync/peer-timeouts.js';
 import { log, peerText } from '../util/log.js';
 import { narrowedFigures } from '../util/figure-narrowing.js';
+import { settledWithin, type SettledWithin } from '../util/time-bound.js';
 import { StoreTimeout, isWriteTimeout } from './write-timeout.js';
 import { isMaxTimeExpired } from './max-time.js';
 import { parseSpaceCollection } from './space-collection.js';
@@ -220,8 +221,16 @@ export function setWriteBoundForTest(given: Partial<Bounds> | null): void {
 interface BoundScope {
   readonly deadline: number;
   readonly perOpMs: number;
+  /** What the scope may spend on waits for shared work ({@link waitForShared}); an inner scope spends its outer one's. None without a deadline. */
+  readonly waits: SharedWaits | undefined;
   active: boolean;
 }
+
+/** The most ms a scope waits for one shared work in all, and what is left of that for each it has waited for, by the work's name. */
+interface SharedWaits { readonly most: number; readonly left: Map<string, number> }
+
+/** The share of a scope's time {@link waitForShared} may spend on one shared work, over all its waits for it. */
+const SHARED_WAIT_SHARE = 1 / 4;
 /** `undefined` is a stored value: "outside every scope" ({@link outsideWriteBound}). */
 const scopes = new AsyncLocalStorage<BoundScope | undefined>();
 
@@ -238,9 +247,11 @@ function activeScope(): BoundScope | undefined {
  */
 async function withinScope<T>(deadline: number, perOpMs: number, fn: () => Promise<T>): Promise<T> {
   const outer = activeScope();
+  const until = Math.min(outer?.deadline ?? Infinity, deadline);
   const scope: BoundScope = {
-    deadline: Math.min(outer?.deadline ?? Infinity, deadline),
+    deadline: until,
     perOpMs: Math.min(outer?.perOpMs ?? Infinity, perOpMs),
+    waits: Number.isFinite(until) ? outer?.waits ?? { most: (until - Date.now()) * SHARED_WAIT_SHARE, left: new Map() } : undefined,
     active: true,
   };
   try {
@@ -331,6 +342,40 @@ export function detachedWrite<T>(fn: () => Promise<T>): Promise<T> {
 export function boundTimeLeft(): number | undefined {
   const s = activeScope();
   return s && Number.isFinite(s.deadline) ? Math.max(0, s.deadline - Date.now()) : undefined;
+}
+
+/**
+ * Wait for `work` that other callers wait for too, and SAY whether it finished: the update of a space's triple index, the first read of its
+ * records clock. The one way a caller in a scope waits for such work; `name` says which work it is, its space included.
+ *
+ * Shared work has a limit of its own and runs outside the scope of whoever started it ({@link outsideWriteBound}), so a caller's scope does
+ * not reach it. The wait ends with the first of these, and the work goes on:
+ *  - the scope's figure for one operation;
+ *  - half of the time the scope has left;
+ *  - a quarter of the scope's time, counted over ALL its waits for this work. After a wait that ended without it, only a work that is
+ *    finished already is taken.
+ *
+ * ## What it prevents
+ *
+ * A peer's page writes many records in one scope. A limit for each wait alone let the waits add up until the page had no time left for
+ * what comes after them (Q-1192).
+ *
+ * A caller without a deadline (in no scope, or in a unit of background work) has no time to keep: it waits as long as the work takes.
+ */
+export async function waitForShared<T>(name: string, work: Promise<T>): Promise<SettledWithin<T>> {
+  const scope = activeScope();
+  if (!scope?.waits) return { finished: true, value: await work };
+  const { waits } = scope;
+  // Not the wall clock: one that is set back during a wait would give the scope time it does not have.
+  const began = performance.now();
+  let gaveUp = false;
+  try {
+    const waited = await settledWithin(work, Math.min(scope.perOpMs, Math.max(0, scope.deadline - Date.now()) / 2, waits.left.get(name) ?? waits.most));
+    gaveUp = !waited.finished;
+    return waited;
+  } finally {
+    waits.left.set(name, gaveUp ? 0 : Math.max(0, (waits.left.get(name) ?? waits.most) - (performance.now() - began)));
+  }
 }
 
 /**

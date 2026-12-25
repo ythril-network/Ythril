@@ -39,8 +39,9 @@
  * A run that is cut off rejects, which frees its place in the queue. What it committed stays, since each batch moves `appliedPos` in its
  * own transaction, and the next run goes on from there; until then the queries read the records.
  *
- * A write that stands in a scope (a peer's page has one for all its records) waits for its run at most half of the time that scope has
- * left, so what comes after the write still has time; the run then goes on as the space's background work.
+ * A write that stands in a scope with a deadline (a peer's page has one for all its records) waits for its run only within the
+ * share of the scope's time that all its writes have together (`waitForShared`, `db/write-bound.ts`), so what comes after them still has
+ * time; the run then goes on as the space's background work.
  *
  * A batch that does not fit the deadline would be cut off by every run, so the run after a failed one takes half as many records, and batches
  * that land quickly grow back (`batch-size.ts`). A run ends before a batch it has no time left for; the next run goes on from there.
@@ -56,11 +57,10 @@ import { col, asFilter } from '../../db/mongo.js';
 import { spaceCollection } from '../../db/space-collection.js';
 import { readStoredById } from '../../db/read-by-id.js';
 import {
-  boundTimeLeft, CLAIM_OP_MS, outsideWriteBound, withinHousekeepingBound, withinWriteBound, writeTimeoutMs,
+  CLAIM_OP_MS, outsideWriteBound, waitForShared, withinHousekeepingBound, withinWriteBound, writeTimeoutMs,
 } from '../../db/write-bound.js';
 import { log, peerText } from '../../util/log.js';
 import { holdInBackground } from '../../util/background-work.js';
-import { settledWithin } from '../../util/time-bound.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../../util/warn-once.js';
 import { RDF_READ_FIELDS, recordTriples, type RdfRecordKind } from '../record-triples.js';
 import { rdfEraReader, type RecordEra } from '../record-era.js';
@@ -117,15 +117,10 @@ export function followTripleIndex(spaceId: string, settledCap: () => Promise<num
   return run;
 }
 
-/** The share of its scope's remaining time a write may wait for the follower. */
-const WAIT_SHARE = 0.5;
-
-/** A settled write's wait for the follower: for its run, or for its share of what the write's scope has left. The run goes on without it. */
+/** A settled write's wait for the follower: for its run, or as long as the write's scope allows. The run goes on without it. */
 async function followAfterSettle(spaceId: string, settledCap: () => Promise<number>): Promise<void> {
   const run = followTripleIndex(spaceId, settledCap);
-  const left = boundTimeLeft();
-  if (left === undefined) return run;
-  if (!(await settledWithin(run, left * WAIT_SHARE)).finished) goOnInBackground(spaceId, run);
+  if (!(await waitForShared(`triple index of ${spaceId}`, run)).finished) goOnInBackground(spaceId, run);
 }
 
 /** The hook the records stream runs after each settled write: one object, so registering it twice is a no-op. */
