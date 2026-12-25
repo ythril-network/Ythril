@@ -121,6 +121,16 @@ describe('a decline beside a failure keeps its consequences', { skip }, () => {
       assert.equal(door.state.tombstonePushes.length, 0, 'the member was asked for the space while this instance\'s store was down');
     });
 
+    it('an unknown space the member announces does not turn this instance\'s own fault into a failure of the member', async () => {
+      const since = new Date(Date.now() - 48 * HOUR).toISOString();
+      rig.persist((_n, m) => { m.declinedSpaces = [CREW]; m.declineReasons = { [CREW]: { reason: 'not-carried', since } }; });
+      door.state.membersAnswer = { spaces: [FREE, OWN_NAME] };
+      const { out, row } = await cycleWithTheStoreDownAtTheFirstSpace();
+      assert.ok(door.state.memberPosts.length > 0, 'control: the member never announced its spaces');
+      assert.equal(door.memberOf(out)?.outcome, 'local-fault', 'the member was not asked for the space, and reads as failed over it');
+      assert.deepEqual(declinedRow(row, CREW)?.reasons, { [PEER]: 'not-carried' }, `the row does not name the declined space: ${JSON.stringify(row.declined)}`);
+    });
+
     it('control: a space without a decline is skipped without an entry', async () => {
       const { row } = await cycleWithTheStoreDownAtTheFirstSpace();
       assert.equal(declinedRow(row, CREW), undefined);
