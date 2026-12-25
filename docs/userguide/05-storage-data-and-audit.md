@@ -660,7 +660,8 @@ back at its next turn, and says:
 
 It counts as a space that timed out: as `timeout` in the metric above, and for the stop below. No job waits for it a second time: the next
 one asks again and goes on, and until the answer is there, work that needs it passes the space over at once (`not_ready` in the metric) and does
-not count for the stop. So the spaces behind it get their turn, and this one is served a round after the database can answer.
+not count for the stop. So the spaces behind it get their turn, and this one is served a round after the database can answer. A job that runs
+only at the start (`<when>` is `next boot`) has no next turn, so it waits its full time for every such space, until the stop below.
 
 **Two things stop the whole job for that round, and each says so in one line:**
 

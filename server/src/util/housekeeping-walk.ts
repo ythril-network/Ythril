@@ -98,6 +98,9 @@ export const QUARANTINE_MAX_MS = 300_000;
 export type SpaceRef = string | { readonly id: string };
 const idOf = (space: SpaceRef): string => (typeof space === 'string' ? space : space.id);
 
+/** The `when` of a walk that runs at the start of the server and not again. */
+const NOT_REPEATED = 'next boot';
+
 /** What a callback is handed beside the space. `step` may be set to a sub-step, which is what a failure is then reported under. */
 export interface WalkContext {
   readonly spaceId: string;
@@ -134,7 +137,10 @@ export interface WalkResult<R> {
 export interface WalkOptions<R> {
   /** How many spaces run at once. Default 1. */
   limit?: number;
-  /** When a failed space is tried again, in the words of the line: `next cycle` (default), `next tick`. */
+  /**
+   * When a failed space is tried again, in the words of the line: `next cycle` (default), `next tick`. {@link NOT_REPEATED} says that nothing repeats
+   * the walk while the server runs, so its steps wait for a position clock in full (`util/one-clock-wait.ts`).
+   */
   when?: string;
   /** The per-operation bound of each callback. Default `housekeepingOpMs()`; a claim passes `CLAIM_OP_MS`. */
   opMs?: number;
@@ -373,7 +379,8 @@ export function createHousekeepingWalk(
       let value: R | undefined;
       let thrown: { err: unknown } | undefined;
       try {
-        value = await frames.run(frame, () => waitingOnceForAClock(() => withinHousekeepingBound(() => fn(space, ctx), opMs === undefined ? undefined : { opMs })));
+        const work = (): Promise<R> => withinHousekeepingBound(() => fn(space, ctx), opMs === undefined ? undefined : { opMs });
+        value = await frames.run(frame, () => (when === NOT_REPEATED ? work() : waitingOnceForAClock(work)));
       } catch (err) {
         thrown = { err };
       }
