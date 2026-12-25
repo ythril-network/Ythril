@@ -44,25 +44,33 @@ export function recordedOriginOf(cfg: Pick<Config, 'networks'>, instanceId: stri
   return address === null ? null : new URL(address).origin;
 }
 
-/** Two spellings of one address: with or without the slash at the end. */
+/** An address as a path is appended to it: without slashes at the end. */
+export function addressBase(url: string): string {
+  return url.replace(/\/+$/, '');
+}
+
+/** Two spellings of one address: with or without slashes at the end. */
 function sameAddress(a: string, b: string): boolean {
-  const plain = (u: string): string => (URL.canParse(u) ? new URL(u).href : u).replace(/\/+$/, '');
+  const plain = (u: string): string => addressBase(URL.canParse(u) ? new URL(u).href : u);
   return plain(a) === plain(b);
 }
 
-/** Is `url` the address on record for a known peer in any network here? Pure. */
-export function isAddressOnRecord(cfg: Pick<Config, 'networks'>, instanceId: string, url: string): boolean {
-  return cfg.networks.some(n => n.members.some(m => m.instanceId === instanceId && !!m.url && sameAddress(m.url, url)));
+/** `url` as it is on record for a known peer in any network here, in the spelling on record, or null when it is not. Pure. */
+export function addressOnRecord(cfg: Pick<Config, 'networks'>, instanceId: string, url: string): string | null {
+  for (const n of cfg.networks) {
+    const m = n.members.find(x => x.instanceId === instanceId && x.url && sameAddress(x.url, url));
+    if (m) return m.url;
+  }
+  return null;
 }
 
 /**
  * The address a pairing with an introduced instance calls: one on record where this instance already knows it, and the introduced one only for
- * an instance nobody here knows. A member's address is its own word. A member of several networks can have several on record, an older one in a
- * network that has not synced since it moved: the introduced address is called when it is among them. Pure.
+ * an instance nobody here knows. A member's address is its own word, its spelling included. A member of several networks can have several on
+ * record, an older one in a network that has not synced since it moved: the introduced address is called when it is among them. Pure.
  */
 export function pairingAddressOf(cfg: Pick<Config, 'networks'>, intro: { instanceId: string; url: string }): string {
-  if (isAddressOnRecord(cfg, intro.instanceId, intro.url)) return intro.url;
-  return recordedAddressOf(cfg, intro.instanceId) ?? intro.url;
+  return addressOnRecord(cfg, intro.instanceId, intro.url) ?? recordedAddressOf(cfg, intro.instanceId) ?? intro.url;
 }
 
 /**
