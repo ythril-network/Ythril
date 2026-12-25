@@ -128,7 +128,7 @@ describe('convertedRecord applies a stampUnit first', () => {
       { set: { name: 'chair', 'name@DE': 'Stuhl', remark: 'old', 'remark@fr': 'vieux' }, unset: ['label', 'label@DE', 'note', 'note@fr'] });
   });
   it('lists the keys of a record as often for many renames as for one', () => {
-    /** How often the record's keys are listed when `count` renames each move a property and its German text. */
+    /** How often the record's keys are listed when `count` renames each move a property and its German text. What is done with the list is not seen. */
     const listsWith = (count) => {
       const names = Array.from({ length: count }, (_, i) => `a${i}`);
       let lists = 0;

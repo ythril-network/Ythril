@@ -107,7 +107,7 @@ describe('a removal of languages', () => {
   });
 
   it('reads the list of paths as often for many written keys as for one', () => {
-    /** How often a path of the list is read when the same write states `count` keys. */
+    /** How often a path of the caller's list is read when the same write states `count` keys. A search in a copy of the list is not seen. */
     const readsWith = (count) => {
       let reads = 0;
       const paths = new Proxy(Array.from({ length: 40 }, (_, i) => `properties.gone${i}`), {
