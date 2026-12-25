@@ -37,6 +37,8 @@ const skip = await mongoSkipReason();
 const [HALF, ROOM, GROWS, TIED, JOURNAL, REBUILD] = ['half', 'room', 'grows', 'tied', 'journal', 'rebuild'].map(name => `b491-half-${name}`);
 /** Every run of a failing case ends here; what it could have landed does not matter. */
 const SHORT = { writeTimeoutMs: 1_000, holdDeadlineMs: 1_000 };
+/** The same for a row of failures: one of them that ends before its batch began costs a halving, and there are more than enough. */
+const SHORTEST = { writeTimeoutMs: 400, holdDeadlineMs: 400 };
 /** More failures than halvings from the full batch to the smallest. */
 const FAILURES = 10;
 /** Time enough for a part of the batch, and short enough for a run that is cut off. */
@@ -67,7 +69,7 @@ async function failedRun(space, bound) {
 /** Make the runs of `space` fail until its batches are as small as they get. */
 async function failOften(space) {
   const lock = await holdRecord(space, 0);
-  try { for (let i = 0; i < FAILURES; i++) await failedRun(space, SHORT); } finally { await lock.release(); }
+  try { for (let i = 0; i < FAILURES; i++) await failedRun(space, SHORTEST); } finally { await lock.release(); }
 }
 
 async function assertAllIndexed(space) {
@@ -95,11 +97,19 @@ describe('an index batch that never fits its deadline is halved', { skip }, () =
     try {
       await failedRun(HALF, SHORT);
       assert.equal(await standsAt(HALF), before, 'fixture: a batch landed although one of its records is held');
-      // Time enough for the half on a loaded machine; what follows it meets the held record and ends at the deadline.
-      await failedRun(HALF, { writeTimeoutMs: 10_000, holdDeadlineMs: 10_000 });
-      const at = await standsAt(HALF);
-      assert.ok(at >= await posOf(HALF, 0), `the index still stands at ${at}: the run after the failed one took the same batch again`);
-      assert.ok(at < await posOf(HALF, held), 'fixture: the held record was applied');
+      // Time enough for the half on a loaded machine; what follows it meets the held record, which is let go once the half has landed.
+      const HALF_MS = 10_000;
+      await withWriteBound({ writeTimeoutMs: HALF_MS, holdDeadlineMs: HALF_MS }, async () => {
+        const running = settleWithin(follow.followTripleIndexNow(HALF), WAIT_MS);
+        const first = await posOf(HALF, 0);
+        const moved = await eventually(async () => await standsAt(HALF) >= first, HALF_MS);
+        const at = await standsAt(HALF);
+        const heldAt = await posOf(HALF, held);
+        await lock.release();
+        assert.ok((await running).settled, 'fixture: the run was still waiting');
+        assert.ok(moved, `the index still stands at ${at}: the run after the failed one took the same batch again`);
+        assert.ok(at < heldAt, 'fixture: the held record was applied');
+      });
     } finally { await lock.release(); }
     await assertAllIndexed(HALF);
   });
