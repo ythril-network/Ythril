@@ -35,7 +35,7 @@ const IMAGE = 'example.org/maker/converter:1.0.0@sha256:' + 'a'.repeat(64);
 const hole = (over = {}) => ({ VulnerabilityID: 'CVE-2030-1', PkgName: 'pillow', InstalledVersion: '12.2.0', FixedVersion: '13.0.0', Severity: 'CRITICAL', Title: 'a hole', ...over });
 /** A scanner report in the shape trivy writes: one block per package list it found. */
 const reportWith = (vulnerabilities, over = {}) => ({ SchemaVersion: 2, ArtifactName: IMAGE, Results: [{ Target: 'Python', Class: 'lang-pkgs', Type: 'python-pkg', Vulnerabilities: vulnerabilities, ...over }] });
-const acceptance = (over = {}) => ({ target: 'example.org/maker/converter', id: 'CVE-2030-1', package: 'pillow', reason: 'the function with the hole is never called by the service', reviewBy: '2030-06-01', ...over });
+const acceptance = (over = {}) => ({ target: 'example.org/maker/converter', id: 'CVE-2030-1', package: 'pillow', reason: 'the function with the hole is never called by the service', reviewBy: '2030-03-02', ...over });
 const base = { target: IMAGE, accepted: [], raised: [], today: '2030-01-01' };
 
 describe('the decision over one search report', () => {
@@ -73,8 +73,8 @@ describe('the decision over one search report', () => {
     const report = reportWith([hole()]);
     const verdict = (over, today = '2030-01-01') => judge({ ...base, today, report, accepted: [acceptance(over)] });
     assert.deepEqual([verdict({}).open.length, verdict({}).accepted.length], [0, 1]);
-    assert.equal(verdict({}, '2030-06-01').open.length, 0, 'the day itself still counts');
-    assert.equal(verdict({}, '2030-06-02').open.length, 1, 'past its day the hole is open again');
+    assert.equal(verdict({}, '2030-03-02').open.length, 0, 'the day itself still counts');
+    assert.equal(verdict({}, '2030-03-03').open.length, 1, 'past its day the hole is open again');
     for (const other of [{ target: 'example.org/maker/other' }, { package: 'anyio' }, { id: 'CVE-2030-2' }]) {
       assert.equal(verdict(other).open.length, 1, `${JSON.stringify(other)} must accept nothing here`);
     }
@@ -88,11 +88,11 @@ describe('the decision over one search report', () => {
 });
 
 describe('the list of accepted holes', () => {
-  it('an entry without a reason, a day or a name is refused, and so is a day more than half a year ahead', async () => {
+  it('an entry without a reason, a day or a name is refused, and so is a day more than 60 days ahead', async () => {
     const { acceptanceFaults } = await holes();
     const today = '2030-01-01';
     assert.deepEqual(acceptanceFaults([acceptance()], today), []);
-    for (const bad of [{ reason: 'known' }, { reason: undefined }, { reviewBy: 'soon' }, { reviewBy: undefined }, { reviewBy: '2031-01-01' }, { id: '' }, { package: undefined }, { target: '' }]) {
+    for (const bad of [{ reason: 'known' }, { reason: undefined }, { reviewBy: 'soon' }, { reviewBy: undefined }, { reviewBy: '2030-03-03' }, { id: '' }, { package: undefined }, { target: '' }]) {
       assert.equal(acceptanceFaults([acceptance(bad)], today).length, 1, JSON.stringify(bad));
     }
   });

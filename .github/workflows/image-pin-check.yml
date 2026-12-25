@@ -10,6 +10,11 @@ name: Image Pin Check
 # Both surfaced only when a developer ran `docker compose up`. This job catches the
 # next one on a schedule (and at PR time when a pin changes) instead.
 #
+# The second half searches the same images, and the packages of our own sidecars, for critical
+# security holes that have a published fix (Q-1224): a pin that still pulls can be months behind
+# its fixes. scripts/image-holes.mjs decides; scripts/image-holes.allow.json holds what somebody
+# looked at and accepted, with a reason and a day to look again.
+#
 # It needs no secrets: every check uses anonymous registry auth, exactly like a fresh
 # `docker pull` on a clean machine would.
 
@@ -18,7 +23,12 @@ on:
     # Weekly, Monday 07:00 UTC. A failed scheduled run emails the repo's watchers and
     # shows red in the Actions tab — that is the notification.
     - cron: '0 7 * * 1'
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      image:
+        description: 'Search only this image for security holes (empty: everything we ship)'
+        required: false
+        type: string
   pull_request:
     # Also verify at PR time whenever a pinned reference could change, so a bad new
     # pin fails the PR instead of a teammate's first `docker compose up`.
@@ -28,6 +38,7 @@ on:
       - 'kubernetes/manifests/**'
       - 'Dockerfile'
       - 'sidecars/**/Dockerfile'
+      - 'scripts/pinned-images.mjs'
       - '.github/workflows/image-pin-check.yml'
 
 permissions:
@@ -66,31 +77,17 @@ jobs:
         run: |
           set -uo pipefail
 
-          # Collect every `image:` reference from the files that pin external images, and
-          # the base image of every tracked Dockerfile (a `FROM` naming an earlier build stage
-          # is not an image), strip any trailing `# comment`, and dedupe. Parsing the real
-          # files (rather than a hand-maintained list here) means this check cannot drift from
-          # what we actually ship. The FROM lines matter since bundle-396: the pinned
-          # faster-whisper-server digest lives in sidecars/whisper/Dockerfile, not in an
-          # `image:` line. testing/standalone/the-image-pin-check-resolves-every-pinned-upstream.test.js
-          # runs this block and holds both halves.
-          mapfile -t ALL_REFS < <(
-            {
-              grep -rhoE '^\s*image:[[:space:]]*[^[:space:]#]+' \
-                docker-compose.yml testing/docker-compose.test.yml kubernetes/manifests/ \
-                | sed -E 's/^\s*image:[[:space:]]*//'
-              git ls-files -z -- 'Dockerfile' '*/Dockerfile' \
-                | xargs -0 awk 'FNR == 1 { split("", stage) }
-                    toupper($1) == "FROM" { if (!(tolower($2) in stage)) print $2; if (toupper($3) == "AS") stage[tolower($4)] = 1 }'
-            } | sort -u
-          )
-
-          # First-party images are built in-repo or published by our own release pipeline —
-          # not an upstream that can disappear — so they are out of scope for this "is it
-          # pullable?" check: Ythril's published image, and every local tag, which this
-          # repository names `ythril-*` (ythril-doc-render, ythril-doc-office, ythril-doc-nlp,
-          # ythril-whisper, built from sidecars/<name>; ythril-local and ythril-test).
-          FIRST_PARTY='^(ghcr\.io/ythril-network/ythril|ythril-)'
+          # Every image the repository names, and the pattern of those built here (no upstream can
+          # take them away, so they are skipped), come from one script; the search for holes below
+          # reads the same list. It reads the real files, so this check cannot drift from what we
+          # ship. testing/standalone/the-image-pin-check-resolves-every-pinned-upstream.test.js
+          # runs this block.
+          mapfile -t ALL_REFS < <(node scripts/pinned-images.mjs)
+          FIRST_PARTY=$(node scripts/pinned-images.mjs --first-party-pattern)
+          if [ "${#ALL_REFS[@]}" -eq 0 ] || [ -z "$FIRST_PARTY" ]; then
+            echo "::error::scripts/pinned-images.mjs gave no images, so nothing was checked."
+            exit 1
+          fi
 
           fail=0
           echo "## Image pin check" >> "$GITHUB_STEP_SUMMARY"
@@ -139,3 +136,75 @@ jobs:
           fi
           echo ""
           echo "All pinned upstream references are pullable."
+
+  targets:
+    name: List what to search for holes
+    # Not on a pull request: a hole published today must not stop a change that has nothing to do with it.
+    if: github.event_name != 'pull_request'
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: List the targets
+        id: list
+        env:
+          ONLY: ${{ inputs.image }}
+        run: |
+          set -euo pipefail
+          list=$(node scripts/image-holes.mjs targets --only "$ONLY")
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+  holes:
+    name: Critical holes with a fix
+    needs: targets
+    if: github.event_name != 'pull_request'
+    # The conversion image is about 10.8 GB to read.
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    strategy:
+      # A hole in one image must not hide the next one's.
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.targets.outputs.list) }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Search for critical holes
+        env:
+          TARGET: ${{ matrix.target }}
+          # Pinned by digest like every other image. Refresh:
+          #   docker buildx imagetools inspect aquasec/trivy:0.77.0
+        run: |
+          set -euo pipefail
+          SCANNER=aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+          work="$RUNNER_TEMP/holes"
+          mkdir -p "$work/tmp"
+          node scripts/retry-on-registry-failure.mjs -- docker pull --quiet "$SCANNER"
+
+          # A requirements file is read from the checkout. An image is read from its registry layer
+          # by layer, so it never has to fit on this machine's Docker disk.
+          case "$TARGET" in
+            */requirements.txt) kind=fs; what=("/repo/$TARGET") ;;
+            *) kind=image; what=(--image-src remote --platform linux/amd64 "$TARGET") ;;
+          esac
+          node scripts/retry-on-registry-failure.mjs -- docker run --rm \
+            -v "$PWD:/repo:ro" -v "$work:/work" -e TMPDIR=/work/tmp -e TRIVY_CACHE_DIR=/work/cache \
+            "$SCANNER" "$kind" --scanners vuln --severity CRITICAL --ignore-unfixed --list-all-pkgs \
+            --timeout 50m --no-progress --format json --output /work/report.json "${what[@]}"
+
+          status=0
+          node scripts/image-holes.mjs judge --target "$TARGET" --report "$work/report.json" > "$work/verdict.txt" || status=$?
+          cat "$work/verdict.txt"
+          { echo '```'; cat "$work/verdict.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

@@ -2,10 +2,8 @@
 # This manifest deploys Ythril with the unstructured-api sidecar for
 # server-side PDF / DOCX / EPUB conversion.
 #
-# BEFORE DEPLOYING: Verify the unstructured-api image tag's LICENSE file:
-#   docker run --rm --entrypoint cat \
-#     downloads.unstructured.io/unstructured-io/unstructured-api:<TAG> \
-#     /app/LICENSE
+# BEFORE CHANGING THE VERSION of the unstructured-api image, read its license in the maker's repository (the image holds none):
+#   https://github.com/Unstructured-IO/unstructured-api/blob/main/LICENSE.md
 # Confirm it is Apache-2.0 with no commercial-use restrictions.
 # Repeat on every version bump.
 apiVersion: apps/v1
@@ -119,14 +117,14 @@ spec:
         # NOTE: the `-full` variant was made private on quay.io (401 on pull); the public
         # `unstructured-api` image is the same release minus extra Tesseract language packs
         # and still bundles OCR model weights (Tesseract). SIZE, measured rather than estimated:
-        # ≈10.8 GB to download (26 compressed layers, from the registry manifest) and 20–32 GB on disk
+        # ≈10.8 GB to download (27 compressed layers, from the registry manifest) and 20–32 GB on disk
         # depending on the storage driver — 20.7 GB observed on k3s/containerd, 31.9 GB on Docker
         # Desktop. Pre-pull on nodes before first deployment to avoid cold-start delays on restarts.
         - name: unstructured
           # Pinned to the manifest-list digest so a re-pull cannot silently substitute a different
-          # image — this is the highest-risk parser in the deployment. Verify the LICENSE before
-          # changing it: `docker run --rm --entrypoint cat <image> /app/LICENSE` (Apache-2.0).
-          image: downloads.unstructured.io/unstructured-io/unstructured-api:0.1.2@sha256:986bc7e5d6c24916c22d45d925db366f55bf4d2ebb0079a7b5d38b48fbc6fb1d
+          # image — this is the highest-risk parser in the deployment.
+          # SECURITY: critical holes stay open in this image; docs/dependencies.md names them and says how to run ours, without them.
+          image: downloads.unstructured.io/unstructured-io/unstructured-api:0.1.16@sha256:2cb743acbd3db1cc42f73cd76615500c413be11a7abc6a73e079382f7b58a5c4
           env:
             # WITHOUT THIS, EVERY hi_res EXTRACTION FAILS on a no-egress cluster with
             #   "Can't load image processor for 'microsoft/table-transformer-structure-recognition'"

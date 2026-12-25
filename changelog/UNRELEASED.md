@@ -43,6 +43,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | Compose: ollama and whisper start after one-shot `ollama-models`/`whisper-models` fetched their models; the first `up` waits for the download | List other models in `OLLAMA_PULL_MODELS`/`WHISPER_PULL_MODELS`, then `docker compose up ollama-models` |
 | Compose: whisper uses the `ythril-whisper-models` volume; its first start copies the models of `ythril-whisper-cache` | None; remove `ythril-whisper-cache` after the upgrade if you like |
 | Compose: the database asks for 64000 open files; a rootless Docker whose user limit is lower refuses to start it | Raise the user's limit on the host, or set `YTHRIL_MONGO_NOFILE_LIMIT` to what it allows |
+| Compose: `unstructured` runs `ythril-unstructured:0.1.0`, built on your machine from `unstructured-api` 0.1.16: about 10.8 GB to download, 20 to 32 GB on disk | Have the room free; `docker compose up` builds it. Remove the 0.1.2 image afterwards |
 | Webhooks with empty `events` get sync, member and vote events: `network`, no `spaceId`; a create or update naming an unknown space or network id, or one twice, is refused `400` (spaces were stored) | Read `group` first; send known ids |
 | Beside an unfinished rename of a space, 6.5.11 restored the other spaces; this version restores nothing and answers `409` `restore_rename_stands` | Finish the rename first: restart, or repeat it. If that cannot finish it, an admin removes its entry from `pendingSpaceOp` in `config.json` |
 | A file delete or move answers `503` and changes nothing while the database cannot say where the space's deletions stand; the metric on the file tombstone seed fallback is gone | Repeat the call; take the metric out of dashboards and alerts |
@@ -399,6 +400,8 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 
 - **Compose:** ollama and whisper run as a non-root user on a read-only root, read their models read-only, and sit on the internal `ythril-models` network with no internet; `docker compose up` builds the whisper image `ythril-whisper:0.1.0`. unstructured states its non-root user.
 - **Compose:** a model missing from the bundled ollama or whisper names `OLLAMA_PULL_MODELS`/`WHISPER_PULL_MODELS` and the `docker compose up` that fetches it, in the error and the pipeline status.
+- **Document conversion:** the conversion image closes the critical security holes of its old version. Compose builds it with raised packages; Kubernetes runs the maker's 0.1.16, where seven stay open: `docs/dependencies.md` names them and says how to run ours.
+- **Checks:** a weekly job searches every pinned image and sidecar package for critical security holes that have a fix.
 - **Checks:** the container check reads `00` and `0:0` as root and a compose `user:` over a Dockerfile `USER`; the image pin check resolves every Dockerfile base image.
 - **Sync:** a peer token reaches only the sync doors; every other route and MCP answer `403 peer_door`. The file door also needs a network carrying the space and, to upload, push rights here.
 - **Sync:** each sync read asks the area of its rows, `knowledge` or `files` (`merkle` both): `403 <area>_rung`.

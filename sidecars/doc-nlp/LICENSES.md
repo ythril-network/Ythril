@@ -9,7 +9,7 @@ runtime dependencies are **all permissive (no copyleft)** and are enumerated for
 | en_core_web_trf | 3.8.0 | MIT | spaCy's English transformer pipeline. |
 | RoBERTa-base | (inside en_core_web_trf) | MIT | The transformer the pipeline is built on. |
 | spacy-transformers | 1.4.0 | MIT | |
-| Hugging Face Transformers | 4.53.2 | Apache-2.0 | |
+| Transformers (Hugging Face) | 4.53.2 | Apache-2.0 | |
 | PyTorch (CPU) | 2.14.0 | BSD-3-Clause | |
 | FastAPI | 0.115.6 | MIT | HTTP layer. |
 | Starlette | (via FastAPI) | BSD-3-Clause | |
