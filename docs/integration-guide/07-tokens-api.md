@@ -375,8 +375,10 @@ the two share carries it. For work that is not sync, make a token without `peerI
 **Administrator rights on a peer-bound token hold in full.** A token with `peerInstanceId` and `instanceAdmin: true` is an
 administrator's token. It reaches everything here outside `/api/sync/*`. Removing its instance from a network takes nothing from it
 while the two still share another one; it is revoked with the last. To end it before that, delete the token itself. Never give such a
-token to another instance. A handshake never makes one. The log names each one at every start, and each peer-bound token that was
-given more than its instance reaches.
+token to another instance. A handshake never makes one.
+
+The log names each such administrator's token at every start. It also names a peer-bound token that has rights for every space or
+the right to create spaces, and one made by hand that names a space its instance does not reach.
 
 > **`readOnly` is not stored on a token, and sending it to `POST /api/tokens` is a `400`**, as the table above
 > says. Write `rights.floor` with read rungs instead.
