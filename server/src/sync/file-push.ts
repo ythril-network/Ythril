@@ -125,16 +125,21 @@ const aboutTheBytes = (status: number): boolean => status === 400 || status === 
 
 /**
  * Does the answer itself say that the peer dealt with the file? Every release names the stored file's hash, and one that derives the file itself says that
- * it ignored it. Only that is a delivery and sets the agreed hash; a success status alone is none.
+ * it ignored it. Only that is a delivery and sets the agreed hash; a success status alone is none, and neither is the hash of other bytes than the ones we
+ * hold (`sha256`): the file changed while it was read, or on the way. Returns what is wrong with the answer, or null.
  */
-const saysTaken = (answer: UploadAnswer): boolean => typeof answer.json['sha256'] === 'string' || answer.json['ignored'] !== undefined;
+function whyNotTaken(answer: UploadAnswer, sha256: string): string | null {
+  if (answer.json['ignored'] !== undefined || answer.json['sha256'] === sha256) return null;
+  return typeof answer.json['sha256'] === 'string' ? 'the peer stored other bytes than this file has' : 'the answer does not say that the file was stored';
+}
 
-/** The outcome of an answer to the request that completed an upload (or the only request of one). */
-function settled(answer: UploadAnswer): PushOutcome {
+/** The outcome of an answer to the request that completed an upload (or the only request of one) of the file with hash `sha256`. */
+function settled(answer: UploadAnswer, sha256: string): PushOutcome {
   if (answer.status >= 200 && answer.status < 300) {
     if (answer.json['tombstoned'] === true) return { kind: 'tombstoned' };
     if (answer.json['conflict'] !== undefined || answer.json['skipped'] !== undefined) return { kind: 'kept' };
-    return saysTaken(answer) ? { kind: 'delivered' } : { kind: 'failed', status: answer.status, error: 'the answer does not say that the file was stored' };
+    const wrong = whyNotTaken(answer, sha256);
+    return wrong === null ? { kind: 'delivered' } : { kind: 'failed', status: answer.status, error: wrong };
   }
   return aboutTheBytes(answer.status)
     ? { kind: 'refused', status: answer.status, error: errorOf(answer) }
@@ -151,7 +156,7 @@ export async function pushStoredFile(args: { peerId: string; abs: string; size: 
   const known = peerBodyLimits.get(peerId);
   if (size <= (known ?? PROBE_BYTES)) {
     const whole = await sendWhole(abs, size, send);
-    if (whole.status !== 413) return settled(whole);
+    if (whole.status !== 413) return settled(whole, sha256);
     // The peer's limit is lower than what it last announced (or than the probe): forget it and go through the chunked door,
     // which answers with the limit in force now.
     peerBodyLimits.delete(peerId);
@@ -199,10 +204,10 @@ async function sendRanges(peerId: string, abs: string, size: number, sha256: str
         continue;
       }
       first = false;
-      if (answer.status < 200 || answer.status >= 300 || answer.json['tombstoned'] === true) return settled(answer);
+      if (answer.status < 200 || answer.status >= 300 || answer.json['tombstoned'] === true) return settled(answer, sha256);
       start += bytes.length;
       // The completing request answers with the stored file's hash; a bare `received` after the last range is a peer that did not complete it.
-      if (start >= size) return settled(answer);
+      if (start >= size) return settled(answer, sha256);
       const announced = answer.json['maxBodyBytes'];
       window = isLimit(announced) ? Math.min(announced, MAX_RANGE_BYTES) : Math.min(window === PROBE_BYTES ? UNANNOUNCED_RANGE_BYTES : window, MAX_RANGE_BYTES);
       if (isLimit(announced)) peerBodyLimits.set(peerId, announced);
