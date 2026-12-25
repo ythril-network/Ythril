@@ -95,6 +95,32 @@ describe('a file created again outlives its old deletion', { skip }, () => {
     assert.equal(acked(), at(PAGE + 1), 'the confirmation stops at a deletion that no member is ever sent');
   });
 
+  it('a last page of which nothing is sent is confirmed too, also when it ends a run of deletions at one position', async () => {
+    door.configure({ direction: 'both' });
+    const gone = Array.from({ length: PAGE }, (_, i) => `a-gone${i}`);
+    await file('b-again');
+    await deletions().insertMany([...gone, 'b-again'].map(id => old(id, 0)));
+    await door.sync();
+    assert.equal(sentIn(door.state.fileTombstonesReceived).length, PAGE, 'fixture: the first page is not the full one');
+    assert.equal(acked(), at(0), 'the page before it stays unconfirmed, and goes out again in every cycle');
+  });
+
+  it('a deletion the member refuses is not passed over: the confirmation stops at the left-out ones before its page, and it is sent again', async () => {
+    door.configure({ direction: 'both' });
+    const again = Array.from({ length: PAGE + 1 }, (_, i) => `again${i}`);
+    for (const id of again) await file(id);
+    await deletions().insertMany([...again.map((id, i) => old(id, i)), old('gone', PAGE + 1)]);
+    door.state.fileTombstonePost = (_req, res) => { res.status(503).json({ error: 'not now' }); };
+    for (const turn of [1, 2]) {
+      await door.sync();
+      assert.deepEqual(door.state.fileTombstonesReceived.map(t => t._id), Array(turn).fill('gone'), `cycle ${turn}`);
+      assert.equal(acked(), at(PAGE - 1), `the confirmation went past a refused page in cycle ${turn}`);
+    }
+    door.state.fileTombstonePost = null;
+    await door.sync();
+    assert.equal(acked(), at(PAGE + 1), 'taken at last, and still not confirmed');
+  });
+
   it('deleted again: that deletion is sent, with a version', async () => {
     await file('twice');
     await deletions().insertOne(old('twice', 0));

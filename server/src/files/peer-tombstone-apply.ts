@@ -17,7 +17,8 @@
  *
  *  1. **Shape**: a `_id`, a bounded `path`, a comparable `deletedAt`, an `issuer` that is text and a `rowSeq` that is a
  *     seq. A malformed element is refused ALONE and counted; the page goes on. A `deletedAt` in the future is CLAMPED to now
- *     (an older receiver positions by it, and a far-future one would sit above every acknowledgement for ever).
+ *     (an older receiver positions by it, and a far-future one would sit above every acknowledgement for ever), unless the
+ *     deletion names no version: its time is then what tells a file created again from the deleted one (`createdAgainSince`).
  *  2. **The path** is resolved through the sandbox by the one resolver of a peer's path (`peerFileKey`, which every door that
  *     looks a peer's path up shares, Q-404): a path that leaves the space, or goes through a link that does, is refused and
  *     touches nothing — never normalised into the tree. The row it names is keyed by the RESOLVED path, never by the
