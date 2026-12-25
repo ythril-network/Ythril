@@ -49,7 +49,8 @@ async function startApp() {
   let ended = false;
   child.once('message', (m) => { port = m.port; });
   child.once('exit', () => { ended = true; });
-  await waitFor(() => port !== null || ended, 60_000, POLL_MS, () => printed, { what: 'the application to listen' });
+  await waitFor(() => port !== null || ended, 60_000, POLL_MS, () => printed, { what: 'the application to listen' })
+    .catch((err) => { child.kill('SIGKILL'); throw err; });
   assert.notEqual(port, null, `the application did not start:\n${printed}`);
   return {
     port,
