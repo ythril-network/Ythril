@@ -21,8 +21,11 @@
 import { expect } from 'vitest';
 import { leastThreadCpuMs, threadCpuMs } from './thread-cpu-time';
 
-/** What {@link fixedWork} costs on GitHub's machines, in milliseconds of the thread's CPU time. */
-export const FIXED_WORK_GITHUB_MS = 150;
+/**
+ * What {@link fixedWork} costs on GitHub's machines, in milliseconds of the thread's CPU time. Read from the lines of the Full run 51758742305, which printed
+ * this value beside most of the 19 readings of the app's own code and never less than four fifths of it. A reading there is then about the thread's own time.
+ */
+export const FIXED_WORK_GITHUB_MS = 100;
 
 /** The fixed work is timed at least this often, however few readings the passes take: the least of one or two is a guess on a loaded host. */
 const LEAST_READINGS = 3;
