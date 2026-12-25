@@ -217,8 +217,12 @@ export async function exchangeSpacesWithMember(
     // Shutdown began, or this instance's store stopped answering: no further space starts (bundle-39 D5, v6 S6). The space is not exchanged and
     // nothing moved past it; its marks stay where they are.
     if (isShuttingDown()) { out.interrupted.push(spaceId); continue; }
-    if (out.storeDown) continue;
     const stored = declineNow(liveNet, liveMember, spaceId);
+    // A decline that was due is named all the same: it is read from the config, and without it the cycle reads as if the member had accepted the space.
+    if (out.storeDown) {
+      if (stored?.reason) listDecline(out, { spaceId, reason: stored.reason }, unknown);
+      continue;
+    }
     // The member was not asked, so a decline that was due still stands and is what the cycle fell short by (`exchangeVerdicts`), whatever holds the
     // space here. One that a sync beside this cycle stored leaves no hold to name.
     if (!mayExchangeNow(net.id, member.instanceId, spaceId)) {
