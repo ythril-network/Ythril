@@ -14,9 +14,10 @@
  * - **Each refusal says the way out:** the version that wrote the backup reads it, and 6.5 converts it at its start.
  *
  * What is NOT refused, each a control here: an empty list or an empty `memories` array, which holds nothing to lose; a space the operator
- * leaves out and this instance does not serve; a backup that holds a space's facts under today's name as well; and old lists for a space
- * whose links this instance has not converted yet, because its next start converts them. An import stores no list of a file, so those are
- * refused there too. A start converts no space while a restore or an import of it stands.
+ * leaves out and this instance does not serve; a backup that holds a space's facts under today's name as well; the row of a deleted file,
+ * which no conversion reads; and old lists for a space whose links this instance has not converted yet, because its next start converts
+ * them. An import stores no list of a file, so those are refused there too. Neither a start nor the operator's script converts a space
+ * while a restore or an import of it stands.
  *
  * The backup is a dump this version writes, changed on disk to the old form; none here was written by a 4.x server.
  *
@@ -177,17 +178,26 @@ describe('a backup from before 5.0 is refused with nothing changed (real MongoDB
       assert.deepEqual(await held(), live);
     });
 
-    it('an act that an earlier version registered replaces no space whose facts the backup holds under the old name', T, async () => {
+    it('an act that an earlier version registered replaces no space when the backup holds the facts of one under the old name', T, async () => {
       const live = await held();
       const { startRestore } = await import('../../server/dist/db/restore-act.js');
       const backupId = backupAs('registered-before', b => b.rename('old-b_facts', 'old-b_memories'));
       assert.ok(startRestore({ ok: true, backupId, spaces: SPACES, emptied: [], leftOut: [] }), 'fixture check: no act was registered');
       await Promise.all(startRestoreActs(mods.runner, mods.loader));
-      const row = spaceRowsOfReport(await restoreReportBody(mods.dataRouter))['old-b'];
-      assert.equal(row?.needsAbandon, true, JSON.stringify(row));
-      saysTheWayOut(row.lastError, /old-b_memories/);
-      const now = await held();
-      for (const c of ['facts', 'chrono', 'files']) assert.deepEqual(now[`old-b ${c}`], live[`old-b ${c}`], `${c} of the space was replaced`);
+      const rows = spaceRowsOfReport(await restoreReportBody(mods.dataRouter));
+      for (const s of SPACES) {
+        assert.equal(rows[s]?.needsAbandon, true, `${s}: ${JSON.stringify(rows[s])}`);
+        saysTheWayOut(rows[s].lastError, /old-b_memories/);
+      }
+      assert.deepEqual(await held(), live, 'a space was replaced');
+    });
+
+    it('the row of a deleted file is restored with its old list, because no conversion makes links of it', T, async () => {
+      const id = backupAs('flagged', b => b.last('old-b_files', { deletedAt: '2026-06-02T00:00:00.000Z', entityIds: [ENTITY] }));
+      const answer = await requestRestore(mods.dataRouter, { backupId: id });
+      assert.equal(answer.status, 202, JSON.stringify(answer.body));
+      await settleRestoreActs(mods.runner, mods.loader);
+      assert.deepEqual(await idsOf(door, 'old-b'), ['old-b-facts-1', 'old-b-facts-2']);
     });
 
     it('empty lists, an empty old collection and one beside today\'s are restored', T, async () => {
@@ -273,8 +283,37 @@ describe('a backup from before 5.0 is refused with nothing changed (real MongoDB
 
     it('old lists land in a space whose links are not converted yet', T, async () => {
       setMark('old-a', false);
-      await landed(bodyOf({ facts: [fact('in-2', 7, { over: { entityIds: [ENTITY] } })] }));
+      await landed(bodyOf({
+        facts: [fact('in-2', 7, { over: { entityIds: [ENTITY] } })],
+        chrono: [record('elsewhere', 'chrono', 8, { entityIds: [ENTITY], memoryIds: ['in-2'] })],
+      }));
       assert.deepEqual((await door.coll('old-a', 'facts').findOne({ _id: 'in-2' }))?.entityIds, [ENTITY]);
+      const entry = await door.coll('old-a', 'chrono').findOne({ _id: 'elsewhere-chrono-8' });
+      assert.deepEqual([entry?.entityIds, entry?.memoryIds], [[ENTITY], ['in-2']]);
+    });
+
+    it('the row of a deleted file lands although it holds an old list, because no conversion makes links of it', T, async () => {
+      await landed(bodyOf({ files: [record('elsewhere', 'files', 8, { deletedAt: '2026-06-02T00:00:00.000Z', entityIds: [ENTITY] })] }));
+      assert.ok((await idsOf(door, 'old-a', 'files')).includes('files-8.txt'));
+    });
+
+    it('an act that an earlier version registered ends with the way out, writes nothing and does not ask for the same import again', T, async () => {
+      const live = await held();
+      const spoolId = '00000000-0000-4000-8000-00000000abcd';
+      fs.mkdirSync(door.spoolDir, { recursive: true });
+      fs.writeFileSync(path.join(door.spoolDir, `${spoolId}.json`), bodyOf({ memories: [fact('m-1', 1)] }));
+      await seedActEntry(mods.loader, { kind: 'import', localId: 'old-a', spoolId });
+      const { emitted } = await logLinesDuring(async () => {
+        await mods.runner.resumeSpaceActs(Date.now() + 86_400_000);
+        await untilRunnerIdle(mods.runner, mods.loader);
+      });
+      const said = emitted.filter(l => /The import into space 'old-a' cannot complete/.test(l));
+      assert.ok(said.length > 0, 'the end of the import is not said');
+      saysTheWayOut(said[0], /'memories'/);
+      assert.doesNotMatch(said[0], /import the export again|can no longer be read/);
+      assert.deepEqual(door.importActs(), []);
+      assert.deepEqual(door.spoolFiles(), []);
+      assert.deepEqual(await held(), live);
     });
 
     for (const [collection, list] of OLD_LISTS.filter(([c]) => c === 'files')) {
@@ -299,4 +338,18 @@ describe('a backup from before 5.0 is refused with nothing changed (real MongoDB
       assert.match(said[0], /a restore or an import still stands/);
     });
   });
+
+  for (const kind of ['restore', 'import']) {
+    it(`the conversion an operator starts leaves a space alone whose ${kind} still stands, converts the others, and names the space and the reason`, T, async () => {
+      setMark('old-a', false);
+      await leaveOldListInOldB();
+      await seedActEntry(mods.loader, { kind, localId: 'old-a' });
+      const { reports, failedSpaces } = await (await import('../../server/dist/brain/links-conversion.js')).convertAllLinks();
+      assert.equal(isMarked('old-a'), false, `the space was marked as converted under its ${kind}`);
+      assert.equal(isMarked('old-b'), true, 'a space without an act was held up');
+      assert.deepEqual(reports.map(r => r.spaceId), ['old-b']);
+      assert.deepEqual(failedSpaces.map(f => f.spaceId), ['old-a']);
+      assert.match(failedSpaces[0].reason, /a restore or an import still stands/);
+    });
+  }
 });
