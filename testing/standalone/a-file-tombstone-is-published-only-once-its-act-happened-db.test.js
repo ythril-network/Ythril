@@ -21,7 +21,7 @@
  *   whose bytes could not move, a delete whose unlink failed, the TTL sweep over a file it cannot unlink — and that
  *   holds with the act's own clean-up never run, which is what a restart between the two leaves.
  * - Such a leftover is settled by the TTL sweep once stale, by what the disk holds: dropped while the path still has
- *   its bytes, published once it has none.
+ *   its bytes, published once it has none. A delete that was only slow publishes its tombstone all the same, with every field.
  * - Every other reader leaves it alone too: the prune does not remove it as delivered, and the stray-metadata drain
  *   does not take it for a deletion.
  * - A delete or a move that happened publishes exactly one tombstone per path, carrying only fields a tombstone has on
@@ -166,6 +166,31 @@ describe('a file tombstone is published only once its act happened', { skip }, (
     assert.deepEqual(after, { served: ['gone.txt'], pushed: ['gone.txt'] },
       'the sweep did not settle the leftovers by the disk: kept.txt still has its bytes, gone.txt has none');
     assert.deepEqual((await raw()).filter(t => t.path === 'kept.txt'), [], 'the leftover for a file still here was kept');
+  });
+
+  it('a delete whose tombstone was dropped as stale while it ran publishes it whole, as a quick delete does, and an older backup brings neither file back', async () => {
+    const stepOf = {
+      note: (p) => tombstones.writePendingFileTombstones(S, [p]),
+      remove: async (p) => { fs.rmSync(path.join(root(), p)); await door.coll(S, 'files').deleteOne({ _id: p }); },
+    };
+    await seed('quick.txt', { seq: 7, sha256: 'ab'.repeat(32) });
+    await seed('slow.txt', { seq: 7, sha256: 'ab'.repeat(32) });
+    const quick = await stepOf.note('quick.txt');
+    await stepOf.remove('quick.txt');
+    await tombstones.confirmFileTombstones(quick);
+
+    const slow = await stepOf.note('slow.txt');
+    // The settle comes round while the delete is still at work: the bytes are there, so it reads the note as one of a delete that never happened.
+    const settled = await tombstones.settleStalePendingFileTombstones(S, new Date(Date.now() + 3_600_000));
+    assert.equal(settled.dropped, 1, `the settle did not drop the note of the running delete: ${JSON.stringify(settled)}`);
+    await stepOf.remove('slow.txt');
+    await tombstones.confirmFileTombstones(slow);
+
+    const fieldsOf = Object.fromEntries((await raw()).map(t => [t.path, Object.keys(t).sort()]));
+    assert.deepEqual(fieldsOf['slow.txt'], fieldsOf['quick.txt'], 'the deletion of the slow delete does not say all that one says');
+    // What an import of a backup asks of each file before it lands it.
+    const deletedHere = await tombstones.deletedHereSince(S, [{ path: 'quick.txt', seq: 7 }, { path: 'slow.txt', seq: 7 }]);
+    assert.deepEqual([...deletedHere].sort(), ['quick.txt', 'slow.txt'], 'an older backup would bring back a file that was deleted here');
   });
 
   it('no other reader takes a leftover for a deletion: the prune keeps it, the stray-metadata drain waits', async () => {
