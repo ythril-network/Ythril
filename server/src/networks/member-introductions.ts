@@ -48,7 +48,7 @@ import bcrypt from 'bcrypt';
 import { getConfig, saveConfig, getSecrets, saveSecrets } from '../config/loader.js';
 import { createToken, revokeToken, adoptPeerToken, revokePeerCredentialsIfOrphaned } from '../auth/tokens.js';
 import { peerTokenSpaces } from '../auth/peer-token-scope.js';
-import { isAddressOnRecord, pairingAddressOf } from '../auth/peer-identity.js';
+import { addressBase, addressOnRecord, pairingAddressOf, recordedAddressOf } from '../auth/peer-identity.js';
 import { peerSafeFetch, isPeerUrlAllowed } from '../sync/peer-fetch.js';
 import { widenPeerTokensOf } from './network-spaces.js';
 import { BCRYPT_ROUNDS } from '../api/networks/_shared.js';
@@ -256,23 +256,42 @@ function memberFrom(intro: MemberIntroduction, tokenHash: string): NetworkMember
   };
 }
 
+/** A pairing this instance has open: the network it is for, the address it calls, and whether that one was on record for the instance then. */
+interface OpenPairing { networkId: string; url: string; onRecord: boolean }
+
+/**
+ * The pairings open now, by instance: one at a time whatever the network, because a pairing replaces the tokens between two instances and two
+ * at once would end each other's. In memory, since a pairing lives no longer than the request that opened it.
+ */
+const openPairings = new Map<string, OpenPairing>();
+
+/** Where a pairing with an introduced instance calls, taken once: what it stores is this address, not what the introduction says later. */
+function calling(networkId: string, intro: MemberIntroduction): OpenPairing {
+  const cfg = getConfig();
+  const url = pairingAddressOf(cfg, intro);
+  return { networkId, url, onRecord: addressOnRecord(cfg, intro.instanceId, url) !== null };
+}
+
 /**
  * Turn an introduction into a member, on the config as it is NOW. Hashed before the read, because a reference
  * held across an await is orphaned by a config reload (the same window `api/invite.ts` finalize documents).
  *
- * `calledOnRecord` says that the address this pairing called was on record for the instance when it was called. The other side has confirmed
- * then and dropped the tokens it held before, so the pairing is finished even if the member announced a new address meanwhile.
+ * The member is stored at the address that was CALLED, whose owner the token belongs to, unless another one is on record by now. The
+ * introduction may have been replaced meanwhile and is not asked. An address that was on record when it was called is a finished pairing even
+ * if the member announced a new one since: the other side has confirmed and dropped the tokens it held before.
  */
-async function admitIntroduced(networkId: string, instanceId: string, outboundToken: string, tokenId: string, calledOnRecord = false): Promise<boolean> {
+async function admitIntroduced(called: OpenPairing, instanceId: string, outboundToken: string, tokenId: string): Promise<boolean> {
+  const { networkId } = called;
   const tokenHash = await bcrypt.hash(outboundToken, BCRYPT_ROUNDS);
   const cfg = getConfig();
   const net = cfg.networks.find(n => n.id === networkId);
   const intro = net?.introductions?.find(i => i.instanceId === instanceId);
   if (!net || !intro || net.members.some(m => m.instanceId === instanceId)) return false;
+  const same = addressOnRecord(cfg, instanceId, called.url);
+  const known = same ?? recordedAddressOf(cfg, instanceId);
   // Known by now at another address than the one this pairing called: it is not finished, and what is held for that member stays.
-  const url = pairingAddressOf(cfg, intro);
-  if (url !== intro.url && !calledOnRecord) return false;
-  net.members.push(memberFrom({ ...intro, url }, tokenHash));
+  if (known !== null && same === null && !called.onRecord) return false;
+  net.members.push(memberFrom({ ...intro, url: known ?? called.url }, tokenHash));
   net.introductions = net.introductions!.filter(i => i.instanceId !== instanceId);
   const secrets = getSecrets();
   secrets.peerTokens[instanceId] = outboundToken;
@@ -304,8 +323,6 @@ async function mintPairingToken(net: NetworkConfig, intro: MemberIntroduction) {
   });
 }
 
-const inFlight = new Set<string>();
-
 type Answer = { status: number; body: Record<string, unknown> };
 
 async function errorText(r: Response): Promise<string> {
@@ -331,21 +348,20 @@ export async function pairIntroduced(networkId: string): Promise<void> {
 }
 
 async function openPairing(networkId: string, instanceId: string): Promise<void> {
-  const key = `${networkId}:${instanceId}`;
-  if (inFlight.has(key)) return;
-  inFlight.add(key);
+  if (openPairings.has(instanceId)) return;   // the next cycle opens it
+  const cfg = getConfig();
+  const net = cfg.networks.find(n => n.id === networkId);
+  const intro = net?.introductions?.find(i => i.instanceId === instanceId);
+  if (!net || !intro) return;
+  const called = calling(networkId, intro);
+  openPairings.set(instanceId, called);
   let tokenId: string | undefined;
   try {
-    const cfg = getConfig();
-    const net = cfg.networks.find(n => n.id === networkId);
-    const intro = net?.introductions?.find(i => i.instanceId === instanceId);
-    if (!net || !intro) return;
     const { record, plaintext } = await mintPairingToken(net, intro);
     tokenId = record.id;
-    // Recorded BEFORE the call, the address called included: the newcomer confirms by calling back while this request is still open.
-    const url = pairingAddressOf(getConfig(), intro);
-    noteAttempt(networkId, instanceId, { url, pairingTokenId: record.id, lastAttemptAt: nowIso(), attempts: (intro.attempts ?? 0) + 1, lastError: undefined });
-    const r = await peerSafeFetch(`${url}/api/sync/networks/${encodeURIComponent(networkId)}/pair`, {
+    // Recorded BEFORE the call: the newcomer confirms by calling back while this request is still open.
+    noteAttempt(networkId, instanceId, { pairingTokenId: record.id, lastAttemptAt: nowIso(), attempts: (intro.attempts ?? 0) + 1, lastError: undefined });
+    const r = await peerSafeFetch(`${addressBase(called.url)}/api/sync/networks/${encodeURIComponent(networkId)}/pair`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ instanceId: cfg.instanceId, label: cfg.instanceLabel, token: plaintext }),
@@ -359,7 +375,7 @@ async function openPairing(networkId: string, instanceId: string): Promise<void>
     noteAttempt(networkId, instanceId, { lastError: String(err) });
     throw err;
   } finally {
-    inFlight.delete(key);
+    openPairings.delete(instanceId);
     const stillPending = getConfig().networks.find(n => n.id === networkId)?.members.every(m => m.instanceId !== instanceId);
     if (tokenId && stillPending) await revokeToken(tokenId).catch(() => {});
   }
@@ -379,17 +395,14 @@ export async function answerPairing(networkId: string, b: { instanceId: string; 
   const intro = net.introductions?.find(i => i.instanceId === instanceId);
   if (!intro) return { status: 403, body: { error: 'No member of this network has introduced that instance here yet' } };
   if (intro.needsApproval) return { status: 403, body: { error: 'That instance is waiting for this instance\'s operator to accept it' } };
-  const key = `${networkId}:${instanceId}`;
-  if (inFlight.has(key)) return { status: 409, body: { error: 'A pairing with that instance is already in progress' } };
-  inFlight.add(key);
+  if (openPairings.has(instanceId)) return { status: 409, body: { error: 'A pairing with that instance is already in progress' } };
+  const called = calling(networkId, intro);
+  openPairings.set(instanceId, called);
   let tokenId: string | undefined;
   try {
     const { record, plaintext } = await mintPairingToken(net, intro);
     tokenId = record.id;
-    const url = pairingAddressOf(getConfig(), intro);
-    const calledOnRecord = isAddressOnRecord(getConfig(), instanceId, url);
-    noteAttempt(networkId, instanceId, { url });
-    const r = await peerSafeFetch(`${url}/api/sync/networks/${encodeURIComponent(networkId)}/pair/confirm`, {
+    const r = await peerSafeFetch(`${addressBase(called.url)}/api/sync/networks/${encodeURIComponent(networkId)}/pair/confirm`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${b.token}` },
       body: JSON.stringify({ instanceId: cfg.instanceId, token: plaintext }),
@@ -399,7 +412,7 @@ export async function answerPairing(networkId: string, b: { instanceId: string; 
       noteAttempt(networkId, instanceId, { lastAttemptAt: nowIso(), lastError: `confirm refused: ${why}` });
       return { status: 502, body: { error: `The introduced address did not confirm the pairing: ${why}` } };
     }
-    if (!await admitIntroduced(networkId, instanceId, b.token, record.id, calledOnRecord)) return { status: 409, body: { error: 'The pairing is no longer pending here' } };
+    if (!await admitIntroduced(called, instanceId, b.token, record.id)) return { status: 409, body: { error: 'The pairing is no longer pending here' } };
     tokenId = undefined;
     return { status: 200, body: { status: 'paired', instanceId: cfg.instanceId } };
   } catch (err) {
@@ -407,7 +420,7 @@ export async function answerPairing(networkId: string, b: { instanceId: string; 
     log.warn(`member-introductions: could not reach the introduced address for ${peerText(instanceId)}: ${peerText(err)}`);
     return { status: 502, body: { error: 'Could not reach the introduced address; the reason is in the server log.' } };
   } finally {
-    inFlight.delete(key);
+    openPairings.delete(instanceId);
     if (tokenId) await revokeToken(tokenId).catch(() => {});
   }
 }
@@ -423,10 +436,11 @@ export async function confirmPairing(
 ): Promise<Answer> {
   const net = getConfig().networks.find(n => n.id === networkId);
   const intro = net && isMeshNetwork(net) ? net.introductions?.find(i => i.instanceId === b.instanceId) : undefined;
-  if (intro?.needsApproval || !intro?.pairingTokenId || caller?.id !== intro.pairingTokenId || caller.peerInstanceId !== b.instanceId) {
+  const called = openPairings.get(b.instanceId);
+  if (called?.networkId !== networkId || intro?.needsApproval || !intro?.pairingTokenId || caller?.id !== intro.pairingTokenId || caller.peerInstanceId !== b.instanceId) {
     return { status: 403, body: { error: 'This token opened no pairing with that instance' } };
   }
-  const admitted = await admitIntroduced(networkId, b.instanceId, b.token, intro.pairingTokenId);
+  const admitted = await admitIntroduced(called, b.instanceId, b.token, intro.pairingTokenId);
   return admitted
     ? { status: 200, body: { status: 'paired' } }
     : { status: 409, body: { error: 'The pairing is no longer pending here' } };

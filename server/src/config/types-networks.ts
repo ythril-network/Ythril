@@ -149,7 +149,7 @@ export interface NetworkMember {
 export interface MemberIntroduction {
   instanceId: string;
   label: string;
-  /** The address the introducing peer vouched for. Pairing calls THIS, never an address a request supplies. */
+  /** The address the introducing peer vouched for. Pairing calls this one, or one on record for the instance, never one a request supplies. */
   url: string;
   admittedAt?: string;
   introducedBy: string;
