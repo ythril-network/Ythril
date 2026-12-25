@@ -125,7 +125,7 @@ export async function dropLinkArrays(): Promise<LinkArrayDropOutcome> {
     log.warn(`drop-link-arrays: ${out.unconverted.length} space(s) still hold their links as arrays and were `
       + `left alone — ${peerList(out.unconverted)}. Their link reads are refused until the conversion has `
       + 'walked them cleanly; that refusal names the space. Every start retries it, and the Link conversion '
-      + 'ERROR line above says why it failed; from a source checkout, `npm run links:convert` walks it on demand.');
+      + 'line above says why it is not done; from a source checkout, `npm run links:convert` walks it on demand.');
   }
   return out;
 }
