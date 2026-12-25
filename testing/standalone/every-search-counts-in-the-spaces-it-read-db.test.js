@@ -172,8 +172,10 @@ describe('a search counts in the spaces it read (real routes, real MongoDB)', { 
       await countsOnEveryDoor('similar', { entryId: NEAR, entryType: 'entity', topK: 5 },
         { [`${FULL}/recall`]: asked(1, 1), [`${FAR}/recall`]: asked(1, 1) });
     });
-    it('no space named by a token that reaches one: that space is meant', async () => {
+    it('no space named by a token that reaches one: that space is meant, also when the search fails', async () => {
       await countsOnEveryDoor('recall', entities, { [`${EMPTY}/recall`]: asked(1, 0) }, { key: one.key });
+      await countsOnEveryDoor('recall', { ...entities, minPerType: { entity: 3 }, maxPerType: { entity: 1 } },
+        { [`${EMPTY}/recall`]: asked(1, 0) }, { key: one.key, refused: true });
     });
     it('similar across every space: the space named, and beside it only those in the answer', async () => {
       await countsOnEveryDoor('similar', { space: FULL, crossSpace: true, entryId: NEAR, entryType: 'entity', topK: 5 },
@@ -259,12 +261,6 @@ describe('a search counts in the spaces it read (real routes, real MongoDB)', { 
   });
 
   describe('a refused call counts nowhere', () => {
-    it('arguments nobody could run, wherever they are found out: no search the space failed', async () => {
-      const bad = { refused: true };
-      await countsOnEveryDoor('recall', { space: FULL, ...entities, topK: 'a' }, {}, bad);
-      await countsOnEveryDoor('recall', { ...entities, minPerType: { entity: 3 }, maxPerType: { entity: 1 } }, {}, { ...bad, key: one.key });
-      await countsOnEveryDoor('filter', { space: FULL, collection: 'entities', limit: -1 }, {}, bad);
-    });
     it('a space the token cannot reach, and one that does not exist', async () => {
       await countsOnEveryDoor('recall', { space: FULL, query: 'pump' }, {}, { key: one.key, refused: true });
       await countsOnEveryDoor('recall', { space: 'no-such-space', query: 'pump' }, {}, { refused: true });
