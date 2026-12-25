@@ -66,6 +66,17 @@ export async function startConfiguredInstanceServices(): Promise<void> {
     log.error(`Sweeping replaced peer tokens failed: ${err}`);
   }
 
+  // Joins held for a vote since a version that did not note which token belongs to them (`networks/admit-member.ts`). After the two sweeps, so only
+  // tokens that stay are looked at.
+  try {
+    const { getConfig, saveConfig } = await import('./config/loader.js');
+    const { nameHeldJoins } = await import('./networks/admit-member.js');
+    const cfg = getConfig();
+    if (nameHeldJoins(cfg)) saveConfig(cfg);
+  } catch (err) {
+    log.error(`Noting the tokens of joins held for a vote failed: ${err}`);
+  }
+
   // The read-spill TTL index in its OWN try, ahead of phase 1 (Q-92): a failure below would otherwise skip it,
   // and the read-time expiry check would hide the missing index until the instance ceiling refused every spill.
   try {

@@ -13,7 +13,9 @@
  * - A handshake whose token went to the address now on record stays: nobody else can hold that token. So two networks can pair with one instance at the
  *   same time.
  * - A join held for a vote names its token (`VoteRound.joinerTokenId`) and is unfinished until the vote passes. An instance that shows that token at
- *   another join goes on with both: the round then names the newer token ({@link carryHeldJoins}).
+ *   another join goes on with both: the round then names the newer token ({@link carryHeldJoins}). A join that the administrator opened names `null`:
+ *   no handshake belongs to it, so none can end it.
+ * - A join held since a version that wrote no such name gets it at the start ({@link nameHeldJoins}).
  *
  * Nothing here awaits: a member is stored and the other handshakes end in one step. The caller saves the config.
  */
@@ -58,9 +60,43 @@ export function finishHandshake(cfg: Pick<Config, 'tokens' | 'networks'>, tokenI
 }
 
 /**
- * May a passed join of this round still store its member? A round that names a token: while that token exists. One that names none, because the
- * administrator opened it or it is older than the note: while the instance is no peer here, or the round's address is on record for it.
+ * May a passed join of this round still store its member? A round that names a token: while that token exists. One the administrator opened: always.
+ * One that says nothing, because it is older than the note: while the instance is no peer here, or the round's address is on record for it.
  */
 export function heldJoinStands(cfg: Pick<Config, 'tokens' | 'networks'>, round: VoteRound & { pendingMember: NetworkMember }): boolean {
+  if (round.joinerTokenId === null) return true;
   return round.joinerTokenId ? handshakeIsOpen(cfg, round.joinerTokenId) : mayPairAt(cfg, round.pendingMember.instanceId, round.pendingMember.url);
+}
+
+const OF_AN_INVITE = ' (handshake)';
+/** The name of a token that an invite makes. In a config older than the mark, the name alone says where the token comes from. */
+export const inviteTokenName = (label: string): string => `peer:${label}${OF_AN_INVITE}`;
+
+/** Did an invite open this join here? Its member carries read positions from the start; one that the administrator enters has none. */
+const openedByInvite = (r: VoteRound): boolean =>
+  r.type === 'join' && r.proposedHere === true && !r.inviteKeyHash && r.pendingMember?.lastSeqReceived !== undefined;
+
+/**
+ * For the start: mark the tokens of invites, and name them in the joins held for a vote, where an older version did neither. Returns whether anything
+ * changed; the caller saves.
+ *
+ * Finishing an invite always replaced the lasting token of the one before, so an instance that is no member has one here. The join opened last holds
+ * it, where the token is the older of the two. The token of every other join is gone, and the join is over. What cannot be told apart stays as it
+ * is: a token with another name, and the tokens and joins of an instance that is a member already.
+ */
+export function nameHeldJoins(cfg: Config): boolean {
+  let changed = false;
+  for (const token of cfg.tokens) {
+    const id = token.peerInstanceId;
+    if (!id || token.unfinished || !token.name.endsWith(OF_AN_INVITE) || isKnownPeer(cfg, id)) continue;
+    token.unfinished = {};
+    changed = true;
+    if (token.expiresAt) continue;   // its invite was never finished, so no join holds it
+    const joins = cfg.networks.flatMap(n => n.pendingRounds ?? []).filter(r => r.subjectInstanceId === id && openedByInvite(r))
+      .sort((a, b) => a.openedAt.localeCompare(b.openedAt));
+    for (const r of joins) {
+      if (r.joinerTokenId === undefined) r.joinerTokenId = r === joins.at(-1) && token.createdAt <= r.openedAt ? token.id : 'replaced';
+    }
+  }
+  return changed;
 }

@@ -52,7 +52,7 @@ import { getConfig, saveConfig, getSecrets, saveSecrets } from '../config/loader
 import { createToken, adoptPeerToken, revokeToken } from '../auth/tokens.js';
 import { peerTokenSpaces } from '../auth/peer-token-scope.js';
 import { isKnownPeer, proofOfPeer } from '../auth/peer-identity.js';
-import { admitMember, carryHeldJoins, finishHandshake, handshakeIsOpen, HANDSHAKE_ENDED } from '../networks/admit-member.js';
+import { admitMember, carryHeldJoins, finishHandshake, handshakeIsOpen, inviteTokenName, HANDSHAKE_ENDED } from '../networks/admit-member.js';
 import { announcedSpaces, isDirectionalNetwork, widenPeerTokensOf } from '../networks/network-spaces.js';
 import { buildBraintreeAncestors } from '../util/braintree.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
@@ -285,6 +285,8 @@ inviteRouter.post('/redeem', authRateLimit, async (req, res) => {
 // ── POST /api/invite/apply ─────────────────────────────────────────────────────
 // Called by the joining instance. Not authenticated — handshakeId is the credential.
 
+const ALREADY_APPLIED = 'Handshake already applied — each invite link is single-use';
+
 inviteRouter.post('/apply', authRateLimit, async (req, res) => {
   const parsed = ApplyBody.safeParse(req.body);
   if (!parsed.success) { res.status(400).json(refusalOfParse(parsed.error)); return; }
@@ -296,10 +298,7 @@ inviteRouter.post('/apply', authRateLimit, async (req, res) => {
   const [sessionKey, session] = found;
 
   // Prevent replay: each handshake session can only be applied once
-  if (session.peerPublicKeyPem) {
-    res.status(409).json({ error: 'Handshake already applied — each invite link is single-use' });
-    return;
-  }
+  if (session.peerPublicKeyPem) { res.status(409).json({ error: ALREADY_APPLIED }); return; }
 
   if (session.networkId !== networkId) {
     res.status(400).json({ error: 'Network ID does not match invite' });
@@ -368,7 +367,7 @@ inviteRouter.post('/apply', authRateLimit, async (req, res) => {
 
   // Create a PAT that B will use to authenticate inbound requests to A
   const { record, plaintext: tokenForB } = await createToken({
-    name: `peer:${instanceLabel} (handshake)`,
+    name: inviteTokenName(instanceLabel),
     // Expires WITH the handshake: until finalize registers the member, this token belongs to nothing. It used to be
     // `null` — so a joiner that applied and never finalized left a token to the network's spaces that never expired,
     // was listed under no member, and outlived the in-memory session (and any restart) that knew it existed.
@@ -378,7 +377,12 @@ inviteRouter.post('/apply', authRateLimit, async (req, res) => {
     peerInstanceId: instanceId, // link this PAT to the peer that will present it
     unfinished: {},
   });
-  // Asked again: making the token takes a moment, and the id may have become a peer's in it.
+  // Both asked again: making the token takes a moment. Another request may have applied this handshake in it, or the id may have become a peer's.
+  if (session.peerPublicKeyPem) {
+    await revokeToken(record.id);
+    res.status(409).json({ error: ALREADY_APPLIED });
+    return;
+  }
   if (!peerWasKnown && isKnownPeer(getConfig(), instanceId)) {
     dropSession(sessionKey);
     await revokeToken(record.id);

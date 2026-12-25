@@ -262,6 +262,11 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
     peerInstanceId: applyData.instanceId, // link this PAT to the peer that will present it
     unfinished: { sentTo: new URL(inviteUrl).origin },
   });
+  // Asked again before the token goes out: making it takes a moment, and the inviter's id may have become a peer's in it, at another address.
+  if (!inviterIsWhoItClaims(getConfig(), applyData.instanceId, inviteUrl)) {
+    await revokeToken(tokenForARecord.id);
+    return { status: 409, error: HANDSHAKE_ENDED };
+  }
 
   // ── Step B: finalize — send Brain A an encrypted token for it to call us ──
   const encryptedTokenForA = publicEncrypt(
