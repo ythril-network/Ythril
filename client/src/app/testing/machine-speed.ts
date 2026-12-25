@@ -13,7 +13,7 @@
  *
  * As the milliseconds it means on GitHub's machines, and compared with `ms` as it is. A limit is never raised for a slow machine.
  * It holds the work's own cost, the least of the readings: what only the first pass costs (compiling, a table built once) is then in no limit. Work that a
- * page does once takes one reading (`runs` 1), which holds the first pass.
+ * page does once takes one reading (`runs` 1), which holds the first pass when nothing in the spec file has run that work before.
  *
  * Each call prints one line with the raw times and the answer, so any run shows what the fixed work costs where it ran. When Node or GitHub's machines
  * change, `machine-speed.spec.ts` goes red for all its works the same way, and {@link FIXED_WORK_GITHUB_MS} is read again from those lines.

@@ -314,7 +314,7 @@ describe('parseGraphCloud at 100k records', () => {
   it(`parses a synthetic cloud of ${SYNTH_RECORDS} records within ${PARSE_BUDGET_MS} ms`, () => {
     const answer = synthetic(SYNTH_RECORDS);
     // In GitHub's milliseconds of the thread's CPU time: the wall clock counts a wait for a CPU on a fully booked host as parse time.
-    // One pass: a page parses its cloud once, so what the first pass costs is held too.
+    // One pass, as a page parses its cloud once. It is not the file's first parse: a table built once for all parses is in no limit here.
     const { result: cloud, ms: took } = leastGithubMs(() => parseGraphCloud(answer), 1);
     expect(cloud.ids.length).toBe(SYNTH_RECORDS);
     expect(cloud.src.length + cloud.selfLoops).toBe(answer.edgeLabel.length);

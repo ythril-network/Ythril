@@ -26,13 +26,13 @@ import { CLIENT_ROOT, trackedAppSources, trackedAppSpecs } from './tracked-sourc
  * date some time ago (`Date.now() - DAY_MS`). It reads text, so a clock handed through a helper of another file is not seen.
  */
 export function timesABudgetByWallClock(text: string): boolean {
-  const code = stripComments(text);
+  const code = stripComments(text).replace(/\bnew Date\(\)\.getTime\(\)/g, 'Date.now()');
   if ((/\b[A-Z0-9_]*BUDGET_MS\b/.test(code) && /performance\.now\(\)/.test(code)) || /performance\.now\(\)\s*-/.test(code) || /\b(?:cpuUsage\s*\(|hrtime\b)/.test(code)) return true;
   if (/\bperformance\.now\.bind\b|=\s*(?:performance|Date)\.now\s*[;,]/.test(code)) return true;
   if (/\bexpect\(\s*(?:performance|Date)\.now\(\)\s*\)\s*\.toBeLess/.test(code)) return true;
-  const readings = new Set([...code.matchAll(/\b(\w+)\s*=\s*(?:performance|Date)\.now\(\)/g)].map((m) => m[1]!));
-  if ([...code.matchAll(/(?:=|\bexpect\()[\s(]*Date\.now\(\)\s*-\s*(\w+)\b/g)].some(([, earlier]) => readings.has(earlier!))) return true;
-  return [...code.matchAll(/\b(\w+)\s*-\s*(\w+)\b/g)].some(([, later, earlier]) => readings.has(later!) && readings.has(earlier!));
+  const readings = new Set([...code.matchAll(/\b(\w+)\s*(?::\s*number\s*)?[=:]\s*(?:performance|Date)\.now\(\)/g)].map((m) => m[1]!));
+  if ([...code.matchAll(/(?:=|\bexpect\()[\s(]*Date\.now\(\)\s*-\s*(?:\w+\.)*(\w+)\b/g)].some(([, earlier]) => readings.has(earlier!))) return true;
+  return [...code.matchAll(/\b(\w+)\s*-\s*(?:\w+\.)*(\w+)\b/g)].some(([, later, earlier]) => readings.has(later!) && readings.has(earlier!));
 }
 
 /** The specs that may hold something to the wall clock, each with its reason. */
@@ -87,6 +87,11 @@ describe('a time budget in a client spec is measured in GitHub\'s milliseconds o
     expect(timesABudgetByWallClock('const t0 = Date.now(); run(); expect(Date.now()).toBeLessThan(t0 + 9);')).toBe(true);
     expect(timesABudgetByWallClock('const t0 = Date.now(); run(); const s = (Date.now() - t0) / 1000; expect(s).toBeLessThan(9);')).toBe(true);
     expect(timesABudgetByWallClock('const t0 = process.hrtime.bigint(); run(); expect(process.hrtime.bigint() - t0).toBeLessThan(9n);')).toBe(true);
+    expect(timesABudgetByWallClock('const now = performance.now; const t0 = now(); run(); expect(now() - t0).toBeLessThan(9);')).toBe(true);
+    expect(timesABudgetByWallClock('const t0 = performance.now(); run(); expect(performance.now()).toBeLessThan(t0 + 9);')).toBe(true);
+    expect(timesABudgetByWallClock('const t0: number = Date.now(); run(); expect(Date.now() - t0).toBeLessThan(9);')).toBe(true);
+    expect(timesABudgetByWallClock('const start = { at: Date.now() }; run(); expect(Date.now() - start.at).toBeLessThan(9);')).toBe(true);
+    expect(timesABudgetByWallClock('const t0 = new Date().getTime(); run(); expect(new Date().getTime() - t0).toBeLessThan(9);')).toBe(true);
     expect(timesABudgetByWallClock('const yesterday = Date.now() - oneDayMs; expect(rowOf(yesterday)).toBe(1);')).toBe(false);
   });
 
