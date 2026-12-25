@@ -138,6 +138,8 @@ const AUTH_GUARDS = deriveAuthGuards();
 /** Guards that block a READ-ONLY token from writing. Admin guards imply a non-read-only admin. */
 const WRITE_GUARDS = [
   'denyReadOnly',
+  // The same question of the token as it was issued, for the sync doors (`auth/peer-reach.ts` says what its instance reaches now).
+  'denyReadOnlyAsIssued',
   'requireAdminMfaScoped',
   'requireAdminMfa',
   'requireAdmin',
