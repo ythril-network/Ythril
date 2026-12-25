@@ -14,10 +14,13 @@
  * ## The rule this file holds
  *
  * Driven through the REAL peer apply door (`POST /api/sync/file-tombstones`, the one a peer's push lands on), in a space served
- * onward so the tombstones are kept at all: the first page's store is PARKED after its stamp (asserted reached), a second page
- * is delivered and the push's first page read (`sentThenAcknowledged`), the park is released, and the prune runs at the
+ * onward so the tombstones are kept at all: the first page's store is PARKED after its stamp (asserted reached), a second deletion
+ * is stored and the push's first page read (`sentThenAcknowledged`), the park is released, and the prune runs at the
  * acknowledgement: **the first page's row is still there.** As in the sibling file, it asserts what the prune does with
  * whatever was acknowledged, never that the second page was sent.
+ *
+ * The second one is given to the store itself and not to the door: the pages of a space take turns there, so a second page would wait for
+ * the parked one. The hold has to be right without that, because the settle of a left-over note stores beside a page and takes no turn.
  *
  * Run: node --test testing/standalone/a-relayed-file-tombstone-position-is-held-below-an-uncommitted-stamp-db.test.js
  * (requires a prior `npm run build` in server/)
@@ -59,6 +62,36 @@ describe('a relayed file tombstone position is held below an uncommitted stamp',
 
   it('a later relayed page pushed and acknowledged while the first is uncommitted never lets the prune take the first', async () => {
     await seedFile('first.txt');
+    const { storeRelayedFileTombstones } = await import('../../server/dist/files/tombstones.js');
+    parks = parkWrites(Object.getPrototypeOf(door.mongo.col('probe')));
+    const park = parks.arm(COLL, { when: writesAPosition });
+    let first, second;
+    let upTo = null;
+    try {
+      first = deliver([tomb('first.txt')]);
+      const reached = await settleWithin(park.reached, REACH_MS);
+      assert.ok(reached.settled, `fixture: the first page's store never reached its position stamp write within ${REACH_MS} ms — nothing was parked`);
+      await elapse(5, 'timestamps differ: the second one\'s receive time must differ from the parked stamp');   // at millisecond resolution
+      second = await settleWithin(storeRelayedFileTombstones(S, [tomb('second.txt')]), LATER_MS);
+      assert.ok(second.settled && second.ok, `fixture: the second deletion was not stored within ${LATER_MS} ms while the first was parked: ${second.error}`);
+      ({ upTo } = await sentThenAcknowledged(S));
+    } finally {
+      park.release();
+    }
+    const answered = await first;
+    assert.equal(answered.code, 200, `the first page: ${JSON.stringify(answered.body)}`);
+    const stored = await rowOf('first.txt');
+    assert.ok(stored && typeof stored.positionAt === 'string', `fixture: the first page's tombstone was never stored: ${JSON.stringify(stored)}`);
+    assert.ok(await rowOf('second.txt'), 'fixture: the second deletion was never stored');
+    if (upTo !== null) await pruneAt(S, upTo);
+    assert.ok(await rowOf('first.txt'),
+      `the relayed tombstone (position ${stored.positionAt}) was pruned although no push was ever sent it: the acknowledgement at ${upTo} `
+      + 'was taken from a later page while its write was uncommitted');
+  });
+
+  // A member's push can arrive while a cycle pulls, and two members can push at once: both pages end in the same apply.
+  it('two pages of one space at once through the door: the second waits for the first, both are applied, and the prune takes neither unsent', async () => {
+    await seedFile('first.txt');
     await seedFile('second.txt');
     parks = parkWrites(Object.getPrototypeOf(door.mongo.col('probe')));
     const park = parks.arm(COLL, { when: writesAPosition });
@@ -68,21 +101,16 @@ describe('a relayed file tombstone position is held below an uncommitted stamp',
       first = deliver([tomb('first.txt')]);
       const reached = await settleWithin(park.reached, REACH_MS);
       assert.ok(reached.settled, `fixture: the first page's store never reached its position stamp write within ${REACH_MS} ms — nothing was parked`);
-      await elapse(5, 'timestamps differ: the second page\'s receive time must differ from the parked stamp');   // the second page's receive time must differ from the parked stamp at millisecond resolution
-      second = await settleWithin(deliver([tomb('second.txt')]), LATER_MS);
-      assert.ok(second.settled, `fixture: the second page was not applied within ${LATER_MS} ms while the first was parked`);
+      second = deliver([tomb('second.txt')]);
+      assert.equal((await settleWithin(second, 1_000)).settled, false, 'the second page was applied beside the first one');
       ({ upTo } = await sentThenAcknowledged(S));
     } finally {
       park.release();
     }
-    const answered = await first;
-    assert.equal(answered.code, 200, `the first page: ${JSON.stringify(answered.body)}`);
-    const stored = await rowOf('first.txt');
-    assert.ok(stored && typeof stored.positionAt === 'string', `fixture: the first page's tombstone was never stored: ${JSON.stringify(stored)}`);
-    assert.ok(await rowOf('second.txt'), 'fixture: the second page\'s tombstone was never stored');
+    const answers = await Promise.all([first, second]);
+    assert.deepEqual(answers.map(a => a.code), [200, 200], JSON.stringify(answers.map(a => a.body)));
     if (upTo !== null) await pruneAt(S, upTo);
-    assert.ok(await rowOf('first.txt'),
-      `the relayed tombstone (position ${stored.positionAt}) was pruned although no push was ever sent it: the acknowledgement at ${upTo} `
-      + 'was taken from a later page while its write was uncommitted');
+    assert.ok(await rowOf('first.txt') && await rowOf('second.txt'), `a deletion that no push was sent is gone after the prune at ${upTo}`);
+    assert.ok(!door.localFileExists(S, 'first.txt') && !door.localFileExists(S, 'second.txt'), 'a page was answered with 200 and its file is still there');
   });
 });

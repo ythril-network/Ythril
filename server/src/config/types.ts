@@ -1591,8 +1591,8 @@ export interface FileTombstoneDoc {
   /** ISO8601, when the delete was published (the sender's clock; a receiver keeps it as sent). It is NOT what pruning keys on:
    *  File tombstones carry no seq, so a file tombstone goes once every peer has acknowledged this instance's own POSITION for it
    *  (`positionAt`, local to the instance that stores it and never on the wire; `sync/file-tombstone-ack.ts`, applied by
-   *  `brain/tombstone-prune.ts`), rather than by the served-seq floor record tombstones use. Only a row stored before positions
-   *  existed is judged by this. */
+   *  `brain/tombstone-prune.ts`), rather than by the served-seq floor record tombstones use. A row stored before positions
+   *  existed is given one before a prune removes anything. */
   deletedAt: string;
   /** The instance whose act deleted the file — what the deletion authority (`sync/deletion-authority.ts`) matches
    *  against the delivering peer and the file's author. Absent from a tombstone an older peer issued: such a one is

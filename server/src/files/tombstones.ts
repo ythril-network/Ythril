@@ -136,7 +136,7 @@ import { parentOfSidecar } from './moved-paths.js';
 import { decideSlice, fileTombstonePosition, movesToAskAbout, type SliceDecision } from './tombstone-publish-rules.js';
 import { noteSteps, publishSteps, RELAYED_NOTE, type RelayedFileTombstone, type RowStep } from './relayed-tombstone-rows.js';
 import {
-  ask, bumpWipeGeneration, legacyTombstonePage, FILE_TOMBSTONE_PART, FILE_TOMBSTONE_QUERIES, FILE_TOMBSTONE_SETTLE_BATCH, PUBLISHED, readTombstonesById, tombstonesAtPaths, tombstonesOf, wipeGenerationOf,
+  ask, bumpWipeGeneration, FILE_TOMBSTONE_PART, FILE_TOMBSTONE_QUERIES, FILE_TOMBSTONE_SETTLE_BATCH, PUBLISHED, readTombstonesById, tombstonesAtPaths, tombstonesOf, wipeGenerationOf,
   type MoveMarker, type PrunableRow, type StoredFileTombstone,
 } from './tombstone-store.js';
 import { issuedHereStamp } from '../sync/issued-here.js';
@@ -202,11 +202,12 @@ export const FILE_TOMBSTONE_INDEXES = [
  * hashed and its position is this instance's own). The position is NOW and not the row's `deletedAt`: an own tombstone's
  * `deletedAt` was its position, but a relayed one carried the SENDER's clock, which is exactly what a local position must
  * never hold — and now sorts above every acknowledgement recorded so far, so the one thing it can cost is that a row is kept
- * until its next acknowledgement, never pruned unsent. Idempotent and cheap when there is nothing to do, so the boot pass
- * runs it for every space; a row with no comparable `deletedAt` to carry is left alone.
+ * until its next acknowledgement, never pruned unsent. Idempotent and cheap when there is nothing to do, so the start
+ * runs it for every space, and so does every prune: the start passes a space over when this clock is not read in time, and a restore can bring
+ * such rows back. A row with no `deletedAt` to carry is left alone.
  *
  * Until it has run, a page read does not see such a row (it reads `positionAt`); the push then sends fewer and
- * acknowledges only what it sent, so the gap is a delay and never a loss.
+ * acknowledges only what it sent. No prune removes a row without a place, so the gap is a delay and never a loss.
  */
 export async function positionLegacyFileTombstones(spaceId: string): Promise<number> {
   // Housekeeping: a space an act owns is passed over (the act clears its tombstones or the space), never a failure.
@@ -1028,8 +1029,9 @@ export async function heldFileTombstoneIds(spaceId: string, ids: readonly string
  * Remove the published tombstones at or below an acknowledged push position (`brain/tombstone-prune.ts` decides it), and
  * below the position cap ({@link settledPositionCap}): a position an open hold stamped has not landed, so no acknowledgement
  * covers it however it was read. A pending one is never removed here: no peer was sent it, so no acknowledgement covers it.
- * A tombstone stored before positions existed is judged by its `deletedAt`, which was its position; one with neither is never
- * removed — it cannot be proven delivered.
+ * A tombstone stored before positions existed is placed first ({@link positionLegacyFileTombstones}), above the cap of this pass, so it
+ * goes in a later one, once that place is acknowledged. Judged by its `deletedAt` it would go with a newer one that was acknowledged,
+ * although no member was sent it. One that cannot be placed is never removed.
  *
  * Read in pages and removed by id, because two kinds of row are KEPT whatever was acknowledged ({@link keepsAfterPrune}): a
  * published tombstone whose path holds a pending one (the pending one is published next, and with nothing at the path to
@@ -1038,65 +1040,28 @@ export async function heldFileTombstoneIds(spaceId: string, ids: readonly string
  */
 export async function pruneFileTombstonesUpTo(spaceId: string, upTo: string): Promise<number> {
   try { assertSpaceTakesWrites(spaceId, 'files'); } catch (err) { if (isActRefusal(err)) return 0; throw err; }
+  // Before the placing, which stamps at or above it.
   const cap = await settledPositionCap(spaceId);
+  await positionLegacyFileTombstones(spaceId);
   let removed = 0;
   let after: IsoPosition = pruneResume.get(spaceId) ?? ISO_READ_START;
-  let reachedEnd = false;
-  let pagesUsed = 0;
-  while (pagesUsed < PRUNE_PAGES_PER_PASS) {
-    pagesUsed++;
+  for (let pages = 0; pages < PRUNE_PAGES_PER_PASS; pages++) {
     const page = await ask<PrunableRow>(spaceId, FILE_TOMBSTONE_QUERIES.prunePage({ after, cap, upTo, limit: FILE_TOMBSTONE_PAGE }), PRUNABLE);
     removed += await removeUnlessKept(spaceId, page);
     const last = page[page.length - 1];
-    if (page.length < FILE_TOMBSTONE_PAGE || !last?.positionAt) { reachedEnd = true; break; }
+    // The end: the next pass starts over.
+    if (page.length < FILE_TOMBSTONE_PAGE || !last?.positionAt) { pruneResume.delete(spaceId); return removed; }
     after = { at: last.positionAt, id: last._id };
   }
-  // A pass that used its budget resumes after the last row it examined; one that reached the end starts over, and also takes the legacy rows.
-  if (!reachedEnd) { pruneResume.set(spaceId, after); return removed; }
-  pruneResume.delete(spaceId);
-  // Each legacy loop below is owed one page of every pass, whatever the main loop used: rows it KEPT (a pending path, a young marker) can fill the whole budget,
-  // and a pass that reached the end with none left skipped both loops, again every pass for as long as those rows stayed kept (bundle-88 review F10).
-  pagesUsed = Math.min(pagesUsed, PRUNE_PAGES_PER_PASS - LEGACY_PRUNE_LOOPS);
-  // Stored before positions existed (the boot pass, which runs before any prune, gives each its own): judged by `deletedAt`, as it
-  // always was. A row here is a leftover of the upgrade, and neither of the two reasons to keep a row applies to it (a pending tombstone
-  // beside it was written by an act that began after the upgrade, which published it with an `origin`), so they go by id in pages out of the
-  // SAME budget as the loop above (`pagesUsed`): a backlog of them is no longer one command that holds the space for as long as it is long, and the
-  // next pass takes what this one left (the rows removed are the cursor). A row with a move's marker is the exception — the marker may be the only
-  // record of a move still owed — so those are read, in order, and judged ({@link removeUnlessOwed}).
-  const legacy = { upTo, limit: FILE_TOMBSTONE_PAGE };
-  let afterUnmarked: string | undefined;
-  while (pagesUsed < PRUNE_PAGES_PER_PASS - 1) {   // the last page of the budget is the marked rows'
-    pagesUsed++;
-    const page = await legacyTombstonePage<{ _id: string }>(spaceId, { ...legacy, marked: false }, { _id: 1 }, afterUnmarked);
-    if (page.rows.length === 0) break;
-    removed += (await tombstonesOf(spaceId).deleteMany(asFilter<StoredFileTombstone>({ _id: { $in: page.rows.map(r => r._id) } }))).deletedCount ?? 0;
-    if (page.end) break;
-    afterUnmarked = page.last;
-  }
-  // The rows with a marker are KEPT while their move is owed, so they do not leave the head the way the rows above do: a cursor, kept between
-  // passes like the main loop's, takes the page behind the ones kept, or more than the first page of owed rows would starve every row after it.
-  let afterMarked: string | undefined = legacyMarkedResume.get(spaceId);
-  while (pagesUsed < PRUNE_PAGES_PER_PASS) {
-    pagesUsed++;
-    const page = await legacyTombstonePage<{ _id: string; move?: MoveMarker }>(spaceId, { ...legacy, marked: true }, { move: 1 }, afterMarked);
-    removed += await removeUnlessOwed(spaceId, page.rows, PUBLISHED);
-    if (page.end) { legacyMarkedResume.delete(spaceId); break; }
-    afterMarked = page.last;
-    legacyMarkedResume.set(spaceId, afterMarked!);
-  }
+  // The budget is used: the next pass resumes after the last row examined.
+  pruneResume.set(spaceId, after);
   return removed;
 }
-
-/** Where the last pass stopped among the legacy rows that carry a move's marker, so the next resumes after it: absent once a pass reaches their end. */
-const legacyMarkedResume = new Map<string, string>();
 
 const PRUNABLE = { _id: 1, path: 1, positionAt: 1, move: 1 } as const;
 
 /** How many pages of acknowledged tombstones one prune pass removes before it gives the space back (the next pass resumes where it stopped). */
 export const PRUNE_PAGES_PER_PASS = 20;
-
-/** The legacy loops of a prune pass (the unmarked rows, the marked rows), each of which is owed a page of the budget whatever the rows kept before them used. */
-const LEGACY_PRUNE_LOOPS = 2;
 
 /** Where the last pass over a space stopped, so the next resumes after it: absent once a pass reaches the end. */
 const pruneResume = new Map<string, IsoPosition>();

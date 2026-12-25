@@ -42,7 +42,7 @@ import { fileTombstoneFloorForSpace } from '../sync/file-tombstone-ack.js';
 import type { FileTombstoneFloor } from '../sync/file-tombstone-ack.js';
 import type { TombstoneDoc } from '../config/types.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { pruneFileTombstonesUpTo } from '../files/tombstones.js';
+import { positionLegacyFileTombstones, pruneFileTombstonesUpTo } from '../files/tombstones.js';
 
 /** Housekeeping, not correctness — a tombstone kept six hours too long costs nothing. */
 const PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000;   // 6h
@@ -120,6 +120,8 @@ export async function pruneAllTombstones(): Promise<TombstonePruneResult> {
             if (fileFloor.blockedBy) {
               log.debug(`File tombstone prune: space '${s.id}' held by '${fileFloor.blockedBy}' (${fileFloor.reason})`);
             }
+            // One without a place is sent to nobody, so the member that holds the floor might wait for exactly this one. A prune places them itself.
+            await positionLegacyFileTombstones(s.id);
           }
         },
       },
@@ -145,7 +147,8 @@ export async function pruneAllTombstones(): Promise<TombstonePruneResult> {
  * key is a `positionAt` string (an instant this instance stamped), not a `seq`: ISO8601 UTC timestamps compare lexically
  * in MongoDB, and a document whose position is missing or malformed does not match `$lte` at all — which is the behaviour
  * relied on here, since an unparseable timestamp cannot be proven delivered. The read is capped below any position whose write
- * has not landed, and keeps a tombstone whose path holds a pending one (`pruneFileTombstonesUpTo`).
+ * has not landed, and keeps a tombstone whose path holds a pending one. One from before positions existed gets its place first and is
+ * not removed by the same pass (`pruneFileTombstonesUpTo`).
  */
 export async function pruneFileTombstonesToFloor(spaceId: string, floor: FileTombstoneFloor): Promise<number> {
   if (!floor.prune) return -1;
