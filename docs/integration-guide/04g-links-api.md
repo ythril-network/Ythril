@@ -82,8 +82,8 @@ or filter the `links` collection directly.
 marks the ones whose walk finished cleanly — additive, so an interrupted run is fixed by the next boot and
 an already-marked space is skipped. **A personal view is never walked, marked or reported:** it is not a space and holds no
 records of its own, the spaces it lists convert in their own right, and a link read through it is answered by
-its members. A space whose restore or import still stands is left to the first start after that has ended or was abandoned; one
-line in the startup log names it.
+its members. A space whose restore or import still stands is left to the first start after that has ended or was abandoned; the
+startup log names it.
 
 **A space whose conversion FAILED is refused rather than answered.** Every link read on it returns an error
 naming the space, and the failure is in the startup log. Answering with an empty link set would be a lie
