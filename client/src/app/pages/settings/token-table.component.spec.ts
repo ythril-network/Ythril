@@ -34,7 +34,7 @@ function render(tokens: TokenRecord[], translation: Record<string, string> = {})
     imports: [TokensComponent, getTranslocoModule({ translation: { en: translation } })],
     providers: [
       { provide: AuthApi, useValue: {
-        getMe: () => of({ admin: true, id: 'self', name: 'self' }),
+        getMe: () => of({ id: 'self', name: 'self' }),
         verifyToken: () => of({ id: 'self', name: 'self' }),
         listTokens: () => of({ tokens }),
       } },
@@ -49,8 +49,14 @@ function render(tokens: TokenRecord[], translation: Record<string, string> = {})
 }
 
 const tok = (over: Partial<TokenRecord> = {}): TokenRecord => ({
-  id: 'id', name: 'token', createdAt: '2026-01-01T00:00:00.000Z', spaces: [], admin: false, ...over,
+  id: 'id', name: 'token', createdAt: '2026-01-01T00:00:00.000Z', ...over,
 } as TokenRecord);
+
+/** Rights with a floor (every space), or with a row in each of `spaces`. */
+const rights = (floor: boolean, spaces: string[] = []): TokenRecord['rights'] => ({
+  instanceAdmin: false, createSpaces: false, floor: floor ? { knowledge: 'read' } : null,
+  perSpace: Object.fromEntries(spaces.map(s => [s, { knowledge: 'write' as const }])), spaceAdmin: { floor: false, spaces: [] },
+});
 
 beforeEach(() => TestBed.resetTestingModule());
 
@@ -130,9 +136,9 @@ describe('the token table searches label and spaces', () => {
   });
 
   it('the spaces box matches the badge words, so "all" finds an unrestricted token', () => {
-    // The case that would be missed by matching `t.spaces` alone: an unrestricted token has no ids to match and
+    // The case that would be missed by matching the space ids alone: an unrestricted token has no ids to match and
     // renders "all spaces", so the column would answer every query but the one about the widest rows.
-    const { fixture, el } = render([tok({ id: 'a', name: 'wide', spaces: [] }), tok({ id: 'b', name: 'narrow', spaces: ['work'] })]);
+    const { fixture, el } = render([tok({ id: 'a', name: 'wide', rights: rights(true) }), tok({ id: 'b', name: 'narrow', rights: rights(false, ['work']) })]);
     const box = [...el.querySelectorAll('thead .col-filter-input')][1] as HTMLInputElement;
     box.value = 'all';
     box.dispatchEvent(new Event('input'));
@@ -140,6 +146,19 @@ describe('the token table searches label and spaces', () => {
     const names = [...el.querySelectorAll('tbody tr td:first-child')].map(td => td.textContent ?? '');
     expect(names.length).toBe(1);
     expect(names[0]).toContain('wide');
+  });
+});
+
+describe('the spaces cell says what the rights reach', () => {
+  it('every space, the named ones, or none, each in its own words', () => {
+    const { el } = render([
+      tok({ id: 'a', name: 'wide', rights: rights(true) }),
+      tok({ id: 'b', name: 'narrow', rights: rights(false, ['work', 'home']) }),
+      tok({ id: 'c', name: 'nowhere', rights: rights(false) }),
+      tok({ id: 'd', name: 'library', schemaLibrary: true, rights: rights(false) }),
+    ]);
+    const cells = [...el.querySelectorAll('tbody tr')].map(tr => tr.querySelectorAll('td')[5]!.textContent!.trim());
+    expect(cells).toEqual(['tokens.badge.allSpaces', 'work, home', 'tokens.badge.noSpaces', 'tokens.badge.schemaLibraryOnly']);
   });
 });
 

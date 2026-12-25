@@ -11,9 +11,8 @@
  * ## The rule
  *
  * - In the same config write that takes a space out (the direct delete, the resumed delete), its id leaves every token's
- *   `rights.perSpace` and `rights.spaceAdmin.spaces`, and so the `spaces` scope REST derives from them.
- * - A list that becomes empty stays an empty list. It is never removed and the space-admin floor never changes: an absent scope on
- *   the wire means unrestricted. A token scoped only to the deleted space reaches nothing afterwards.
+ *   `rights.perSpace` and `rights.spaceAdmin.spaces`.
+ * - A list that becomes empty stays an empty list. It is never removed and the space-admin floor never changes. A token scoped only to the deleted space reaches nothing afterwards.
  * - A boot cleanup strips ids already dangling (no space in config carries them), and a second boot changes nothing and writes nothing.
  *
  * Read back on both doors: REST `GET /api/tokens` and MCP `list_tokens`.
@@ -89,7 +88,7 @@ describe('a space that leaves config leaves no token naming it', { skip }, () =>
     return out.result.structuredContent.tokens;
   }
 
-  /** Assert, on both doors and on the stored record, that token `id` names exactly `left` (rows, space-admin list, the REST scope). */
+  /** Assert, on both doors and on the stored record, that token `id` names exactly `left` (rows, space-admin list). */
   async function namesExactly(id, left, removed) {
     for (const [door, list] of [['REST GET /api/tokens', await rest()], ['MCP list_tokens', await mcp()]]) {
       const t = list.find(x => x.id === id);
@@ -98,10 +97,6 @@ describe('a space that leaves config leaves no token naming it', { skip }, () =>
         `${door}: rights.perSpace still names the removed space '${removed}' (a space created again under the id would be reached)`);
       assert.deepEqual(t.rights.spaceAdmin.spaces, left,
         `${door}: rights.spaceAdmin.spaces still names the removed space '${removed}' (a space created again under the id would be administered)`);
-      if (door.startsWith('REST')) {
-        assert.ok(Array.isArray(t.spaces), `${door}: the token's scope became absent (unrestricted) instead of a list`);
-        assert.deepEqual([...t.spaces].sort(), [...left].sort(), `${door}: the scope still names '${removed}'`);
-      }
     }
     const s = stored(id);
     assert.ok(Array.isArray(s.rights.spaceAdmin.spaces), 'the stored space-admin list was removed rather than emptied');

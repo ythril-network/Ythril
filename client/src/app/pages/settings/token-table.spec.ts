@@ -33,9 +33,18 @@ const t = (over: Partial<TokenRecord> = {}): TokenRecord => ({
   id: 'id',
   name: 'token',
   createdAt: '2026-01-01T00:00:00.000Z',
-  spaces: [],
   ...over,
 } as TokenRecord);
+
+/** Rights that reach exactly `spaces`, or every space. */
+const reaching = (spaces: string[] | 'all'): Pick<TokenRecord, 'rights'> => ({
+  rights: {
+    instanceAdmin: false, createSpaces: false,
+    floor: spaces === 'all' ? { knowledge: 'read' } : null,
+    perSpace: spaces === 'all' ? {} : Object.fromEntries(spaces.map(s => [s, { knowledge: 'write' as const }])),
+    spaceAdmin: { floor: false, spaces: [] },
+  },
+});
 
 const names = (rows: TokenRecord[]) => rows.map(r => r.name);
 
@@ -151,37 +160,35 @@ describe('token table — permission', () => {
 });
 
 describe('token table — spaces', () => {
-  it('reach runs schema-library, then narrow, then broad, then all', () => {
-    expect(spacesReach(t({ schemaLibrary: true } as never))).toBeLessThan(spacesReach(t({ spaces: ['a'] })));
-    expect(spacesReach(t({ spaces: ['a'] }))).toBeLessThan(spacesReach(t({ spaces: ['a', 'b'] })));
-    expect(spacesReach(t({ spaces: ['a', 'b'] }))).toBeLessThan(spacesReach(t({ spaces: [] })));
+  it('reach runs schema-library, then none, then narrow, then broad, then all', () => {
+    const order = [t({ schemaLibrary: true }), t(reaching([])), t(reaching(['a'])), t(reaching(['a', 'b'])), t(reaching('all'))].map(spacesReach);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(new Set(order).size, 'two of them share a place').toBe(order.length);
   });
 
-  it('an empty list means ALL spaces, which is the widest and not the narrowest', () => {
+  it('a token that reaches no space is the narrowest, and one that reaches every space the widest', () => {
     /*
-     * The trap in this column. `spaces: []` is the API's way of saying "unrestricted" — the same shape that
-     * elsewhere in this codebase was read as "unrestricted" on three routes and as "nothing" on three others.
-     * Sorting it by `length` would file the broadest token as the narrowest, at the exact end of the list an
-     * operator is scanning for over-broad tokens.
+     * The trap in this column: "none" and "every one" both have no space to name. Reading one as the other files a
+     * token without any reach among the ones an operator scans for as over-broad, or hides an over-broad one.
      */
-    const rows = [t({ name: 'all', spaces: [] }), t({ name: 'one', spaces: ['work'] })];
-    expect(names(sortTokens(rows, 'spaces', 'asc'))).toEqual(['one', 'all']);
+    const rows = [t({ name: 'all', ...reaching('all') }), t({ name: 'one', ...reaching(['work']) }), t({ name: 'none', ...reaching([]) })];
+    expect(names(sortTokens(rows, 'spaces', 'asc'))).toEqual(['none', 'one', 'all']);
   });
 
   it('searches the space ids, matching any one of them', () => {
-    const rows = [t({ name: 'a', spaces: ['work', 'private'] }), t({ name: 'b', spaces: ['shared'] })];
+    const rows = [t({ name: 'a', ...reaching(['work', 'private']) }), t({ name: 'b', ...reaching(['shared']) })];
     expect(names(filterTokens(rows, { label: '', spaces: 'priv' }))).toEqual(['a']);
   });
 
-  it('and searches the words the badge shows, so "all" finds an unrestricted token', () => {
+  it('and searches the words the badge shows, for the badges that name no space', () => {
     /*
-     * A user searching this column types what they can see. An unrestricted token renders "all spaces" and has
-     * no ids to match, so matching only `t.spaces` would make the badge unsearchable — the column would answer
-     * every query except the one about the rows that matter most.
+     * A user searching this column types what they can see. These rows render words and have no ids to match, so
+     * matching only the ids would answer every query except the one about the rows that matter most.
      */
-    const rows = [t({ name: 'all', spaces: [] }), t({ name: 'one', spaces: ['work'] })];
+    const rows = [t({ name: 'all', ...reaching('all') }), t({ name: 'one', ...reaching(['work']) }), t({ name: 'none', ...reaching([]) })];
     expect(names(filterTokens(rows, { label: '', spaces: 'all' }))).toEqual(['all']);
-    expect(spacesText(t({ schemaLibrary: true } as never))).toContain('schema');
+    expect(names(filterTokens(rows, { label: '', spaces: 'no space' }))).toEqual(['none']);
+    expect(spacesText(t({ schemaLibrary: true }))).toContain('schema');
   });
 });
 
@@ -193,9 +200,9 @@ describe('token table — search', () => {
 
   it('the two boxes are ANDed, because each narrows the same list', () => {
     const rows = [
-      t({ name: 'ci-work', spaces: ['work'] }),
-      t({ name: 'ci-home', spaces: ['home'] }),
-      t({ name: 'laptop', spaces: ['work'] }),
+      t({ name: 'ci-work', ...reaching(['work']) }),
+      t({ name: 'ci-home', ...reaching(['home']) }),
+      t({ name: 'laptop', ...reaching(['work']) }),
     ];
     expect(names(filterTokens(rows, { label: 'ci', spaces: 'work' }))).toEqual(['ci-work']);
   });

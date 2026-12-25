@@ -267,16 +267,8 @@ describe('Space rename', () => {
     assert.equal(tokensR.status, 200);
     const tok = tokensR.body.tokens?.find(t => t.id === tokenId);
     assert.ok(tok, 'Token should still exist');
-    assert.ok(tok.spaces?.includes(newId), `Token spaces should include '${newId}'`);
-    assert.ok(!tok.spaces?.includes(oldId), `Token spaces should NOT include '${oldId}'`);
 
-    // The RIGHTS MATRIX, which is the half that actually governs access — and the half this test used to
-    // miss. It asserted only on `spaces`, the pre-3.0 allowlist, which the rename did maintain. So it
-    // stayed green while every matrix-scoped token silently lost the renamed space: the `perSpace` row
-    // stayed under an id that no longer named anything.
-    //
-    // Every token minted today carries a matrix, including this one — `createToken` derives it from the
-    // `spaces` sent above — so the case this test covered was the case nobody has.
+    // The RIGHTS MATRIX is what governs access: a row left under the old id names nothing, and the token loses the space.
     assert.ok(tok.rights?.perSpace, 'a token minted today carries a rights matrix');
     assert.ok(tok.rights.perSpace[newId],
       `Token rights should hold a row for '${newId}', got: ${JSON.stringify(Object.keys(tok.rights.perSpace))}`);

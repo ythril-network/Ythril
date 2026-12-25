@@ -949,15 +949,17 @@ describe('Library access tokens', () => {
     if (found) await del(INSTANCES.a, token(), `/api/tokens/${found.id}`).catch(() => {});
   });
 
-  it('schemaLibrary token is returned with schemaLibrary:true and readOnly:true', async () => {
+  it('schemaLibrary token is returned with schemaLibrary:true and rights that reach no space', async () => {
     const listR = await get(INSTANCES.a, token(), '/api/tokens');
     assert.equal(listR.status, 200);
     const found = listR.body?.tokens?.find(t => t.name === `lib-access-${RUN}`);
     assert.ok(found, 'schemaLibrary token should appear in token list');
     assert.equal(found.schemaLibrary, true);
-    assert.equal(found.readOnly, true);
-    assert.deepEqual(found.spaces, [], 'schemaLibrary token should have empty spaces array');
-    assert.equal(found.admin, false);
+    assert.equal(found.rights.instanceAdmin, false);
+    assert.equal(found.rights.floor, null, 'a schemaLibrary token has no floor');
+    assert.deepEqual(found.rights.perSpace, {}, 'a schemaLibrary token has no row for any space');
+    // A matrix may leave the grant out; that administers nothing too.
+    assert.deepEqual([found.rights.spaceAdmin?.floor ?? false, found.rights.spaceAdmin?.spaces ?? []], [false, []], 'a schemaLibrary token administers no space');
   });
 
   it('schemaLibrary token cannot be created with admin:true', async () => {

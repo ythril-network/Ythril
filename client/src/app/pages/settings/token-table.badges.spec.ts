@@ -17,7 +17,7 @@ import { TokenTableComponent } from './token-table.component';
 const APPROVER = '0f3a9c2e-7b14-4d58-9a6e-5c1d2e3f4a5b';
 
 const tok = (over: Partial<TokenRecord>): TokenRecord => ({
-  id: 'id', name: 'token', createdAt: '2026-01-01T00:00:00.000Z', spaces: [], admin: false, ...over,
+  id: 'id', name: 'token', createdAt: '2026-01-01T00:00:00.000Z', ...over,
 } as TokenRecord);
 
 function render(language: 'en' | 'de' | 'pl', rows: TokenRecord[]) {
