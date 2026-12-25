@@ -62,6 +62,15 @@ import { FETCH_TIMEOUT_MS, BATCH_FETCH_TIMEOUT_MS } from './peer-timeouts.js';
  */
 const refusedGovernancePull = warnOnce<string>({ max: 500, every: SKIP_WARNING_WINDOW_MS });
 
+/** Said once per member and address: another member lists it at an address that is not the one on record here. */
+const otherAddressNamed = warnOnce<string>({ max: 500 });
+function sayOtherAddress(networkId: string, from: NetworkMember, about: NetworkMember, url: unknown): void {
+  otherAddressNamed(`${networkId} ${about.instanceId} ${peerText(url)}`, () => log.warn(
+    `Network ${peerText(networkId)}: ${peerText(from.label)} (${peerText(from.instanceId)}) lists ${peerText(about.label)} (${peerText(about.instanceId)}) at ${peerText(url)}. `
+    + 'The address on record here stays: only that member itself changes it. If it moved and cannot reach this instance, an administrator enters the new address here (POST /api/sync/networks/:networkId/members).',
+  ));
+}
+
 // ── Space ID resolution ────────────────────────────────────────────────────
 // Moved to ./space-map.ts (pure). Re-exported so existing importers are unaffected.
 
@@ -460,15 +469,11 @@ async function gossipWithPeer(
       if (peerRecord.instanceId === fresh.instanceId) continue;
       const local = freshNet.members.find(m => m.instanceId === peerRecord.instanceId);
       if (!local) continue; // unknown member — do not auto-add
-      // Merge: only update mutable identity fields (url, label, children)
+      // Its address and label are its own word (its announcement, its answer to a call) or this instance's operator's, never another
+      // member's.
       let updated = false;
-      if (peerRecord.url && peerRecord.url !== local.url && isPeerUrlAllowed(peerRecord.url)) {
-        local.url = peerRecord.url;
-        updated = true;
-      }
-      if (peerRecord.label && peerRecord.label !== local.label) {
-        local.label = peerRecord.label;
-        updated = true;
+      if (peerRecord.url && peerRecord.url !== local.url && peerRecord.instanceId !== member.instanceId) {
+        sayOtherAddress(net.id, member, local, peerRecord.url);
       }
       if (peerRecord.children !== undefined &&
           JSON.stringify(peerRecord.children) !== JSON.stringify(local.children)) {
