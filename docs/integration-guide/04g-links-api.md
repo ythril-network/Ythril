@@ -106,7 +106,10 @@ A start renames `<space>_memories`, the name from before 5.0, to `<space>_facts`
 both as they are and says so in a `WARN` line. The instance serves `<space>_facts` and does not see the other. To bring the facts over
 **with their links**, do this for each such space, while no restore or import stands on the instance:
 
-1. Stop the server and leave the database running. Make a copy of the database (`mongodump`).
+1. In `mongosh` on Ythril's database, look at `db.getCollection("ythril_counters").findOne({ _id: "<space>" })`. While it says
+   `positionsOwed: "carry"`, leave the server running: it is still giving the served facts their place in the sync, and facts that are copied
+   before that has ended can stay unsent to an instance that lacks them. Then stop the server and leave the database running. Make a copy of
+   the database (`mongodump`).
 2. Copy the facts, in `mongosh` on Ythril's database. A fact that is in both collections stays as it is in `<space>_facts` and takes over
    the links of the older copy. With the second command, the server gives the copied facts their place in the sync with other instances,
    within a few minutes after its next start:
@@ -134,7 +137,7 @@ both as they are and says so in a `WARN` line. The instance serves `<space>_fact
 
 **When the server ran before step 4 was done, begin again at step 1.** Until then the old collection still holds every fact and its links.
 
-A fact or a link that was deleted from `<space>_facts` and is still in the older collection comes back.
+A fact or a link that was deleted from `<space>_facts` and is still in the older collection can come back.
 
 **A list on a fact that a start has cleared** comes back only from the older collection, while that exists, or from a copy of the database
 made before that start.
