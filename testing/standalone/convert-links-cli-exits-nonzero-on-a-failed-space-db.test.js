@@ -127,6 +127,26 @@ describe('the links:convert script reports a failed space (real MongoDB)', { ski
     });
   });
 
+  describe('a space that is converted and whose file rows cannot be given their versions', () => {
+    it('is marked and named with the reason, exits non-zero, and the space after it gets its versions', async () => {
+      const HALF = 'g19clihalf';
+      const NEXT = 'g19clinext';
+      await seedSpace(HALF);
+      await seedSpace(NEXT);
+      const db = mongo.getDb();
+      // Files that can be read and not written: the walk ends clean, and the version cannot be stored.
+      await db.collection(`${HALF}_files`).rename('g19clihalf_src');
+      await db.createCollection(`${HALF}_files`, { viewOn: 'g19clihalf_src' });
+      configure([HALF, NEXT]);
+      const r = run();
+      assert.equal(r.status, 1, r.out);
+      assert.match(r.out, new RegExp(`${HALF}: .*converted.*file seqs NOT stamped \\(.+\\)`), r.out);
+      assert.doesNotMatch(r.out, /\n\s+at \S+ \(/, `a stack trace reached the operator:\n${r.out}`);
+      assert.equal(isMarked(HALF), true);
+      assert.equal(typeof (await fileSeq(NEXT)), 'number', 'the space after it was not reached');
+    });
+  });
+
   describe('a clean run', () => {
     it('exits zero and stamps what it converted', async () => {
       const CLEAN = 'g19cliclean';

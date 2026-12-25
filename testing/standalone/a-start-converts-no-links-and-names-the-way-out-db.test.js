@@ -11,6 +11,8 @@
  *   version whose start converts it.
  * - **It holds none:** there is nothing to convert, so it is marked, and its connections can be read. An empty list and the list of a deleted
  *   file hold nothing a conversion would turn into a link.
+ * - **Its facts lie under the name from before 5.0 as well, with a link:** it stays unmarked, and a line of its own says that the two collections have
+ *   to be merged first. Marked, it would lose the links of the merged facts at the next start.
  * - **It cannot be read:** it stays unmarked and is named with the reason, and the space after it is still asked.
  *
  * A marked space with left-over lists is cleared as before (`the-retired-arrays-leave-the-disk-db.test.js`).
@@ -42,8 +44,11 @@ const NONE = 'holds-none';
 const EMPTY = 'holds-empty-lists';
 const GONE = 'holds-a-deleted-files-list';
 const UNREADABLE = 'cannot-be-read';
+/** Its facts lie under today's name and, with a link, under the name from before 5.0 as well: what the rename of the collection leaves for a person. */
+const TWICE = 'holds-two-facts-collections';
+const TWICE_NO_LINK = 'holds-two-without-a-link';
 const LAST = 'comes-last';
-const SPACES = [...HOLDING.map(h => h.id), NONE, EMPTY, GONE, UNREADABLE, LAST];
+const SPACES = [...HOLDING.map(h => h.id), NONE, EMPTY, GONE, UNREADABLE, TWICE, TWICE_NO_LINK, LAST];
 
 let mongo, loader, outcome;
 const lines = [];
@@ -72,6 +77,10 @@ describe('a start converts no links (real MongoDB)', { skip }, () => {
     // A view whose one source record its pipeline cannot convert: every read that reaches the record fails.
     await db.collection('startlinks_source').insertOne(row(UNREADABLE, 'facts', { entityIds: [ENTITY], a: 'not a number' }));
     await db.createCollection(`${UNREADABLE}_facts`, { viewOn: 'startlinks_source', pipeline: [{ $match: { $expr: { $gt: [{ $toInt: '$a' }, 0] } } }] });
+    for (const [id, over] of [[TWICE, { entityIds: [ENTITY] }], [TWICE_NO_LINK, {}]]) {
+      await db.collection(`${id}_facts`).insertOne(row(id, 'facts'));
+      await db.collection(`${id}_memories`).insertOne(row(id, 'facts', { _id: `${id}-older`, ...over }));
+    }
     await db.collection(`${LAST}_facts`).insertOne(row(LAST, 'facts'));
 
     fs.writeFileSync(process.env['CONFIG_PATH'], JSON.stringify({
@@ -107,7 +116,16 @@ describe('a start converts no links (real MongoDB)', { skip }, () => {
     for (const id of [NONE, EMPTY, GONE, LAST]) assert.ok(!naming[0].includes(id), `${id} holds nothing to convert and is named: ${naming[0]}`);
   });
 
-  for (const [id, holds] of [[NONE, 'no list'], [EMPTY, 'only empty lists'], [GONE, 'only the list of a deleted file'], [LAST, 'no list, after one that cannot be read']]) {
+  it('a space whose old facts collection still holds a link is held back and told to merge the two first', () => {
+    assert.equal(marked(TWICE), false, 'the space was marked: once the two are merged, the next start would clear the links');
+    const naming = errorLines().filter(l => l.includes(TWICE));
+    assert.equal(naming.length, 1, lines.join('\n'));
+    assert.match(naming[0], /_memories/, 'the line does not say where the links are');
+    assert.match(naming[0], /[Mm]erge/, 'the line does not say what to do');
+    assert.ok(!HOLDING.some(h => naming[0].includes(h.id)), 'a start on 6.5 is no way out for this space, so it needs a line of its own');
+  });
+
+  for (const [id, holds] of [[NONE, 'no list'], [TWICE_NO_LINK, 'an old facts collection without a link'], [EMPTY, 'only empty lists'], [GONE, 'only the list of a deleted file'], [LAST, 'no list, after one that cannot be read']]) {
     it(`a space with ${holds} is marked`, async () => {
       assert.equal(marked(id), true, JSON.stringify(outcome));
       const { linkConversionRefusal } = await import('../../server/dist/brain/link-adjacency.js');
@@ -127,6 +145,7 @@ describe('a start converts no links (real MongoDB)', { skip }, () => {
     const said = linkConversionRefusal(loader.getConfig().spaces.find(s => s.id === HOLDING[0].id));
     assert.match(String(said), new RegExp(HOLDING[0].id));
     assert.match(String(said), /6\.5/, 'the refusal does not say which version converts the space');
+    assert.match(String(said), /[Rr]estart/, 'a space that has nothing left to convert is marked by the next start, and the refusal does not say so');
     assert.doesNotMatch(String(said), /[Ee]very start/, 'the refusal promises a conversion no start makes');
   });
 });

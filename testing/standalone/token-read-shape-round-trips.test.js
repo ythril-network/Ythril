@@ -58,7 +58,9 @@ describe('every field the list route emits is answerable by the edit route', () 
     // set while minting would mean changing a client's budget required revoking its token and issuing a new
     // one — rotating a secret to change a number. It is a property of the token, so it is edited on the token.
     // `expiresAt` joined the editable set for the same reason (Q-122): ending or extending a token's life is an edit of the token.
-    const accountedFor = new Set(['hash', 'id', 'prefix', 'name', 'rights', 'mfa', 'rateLimitPerMinute', 'expiresAt',
+    // `lastUsed` and `lastUsedIp` are stripped like `id`: each use of the token writes them, so the value read is seldom the value stored.
+    assert.deepEqual(ECHOABLE_FIELDS.filter(f => ['lastUsed', 'lastUsedIp'].includes(f)), [], 'a token used since it was read would be refused');
+    const accountedFor = new Set(['hash', 'id', 'prefix', 'lastUsed', 'lastUsedIp', 'name', 'rights', 'mfa', 'rateLimitPerMinute', 'expiresAt',
       ...ECHOABLE_FIELDS]);
     const orphans = fields.filter(f => !accountedFor.has(f));
     assert.deepEqual(orphans, [],
@@ -91,6 +93,10 @@ describe('echo versus change', () => {
     assert.equal(isEcho(false, undefined), true);
     assert.equal(isEcho(true, undefined), false);
     assert.equal(isEcho(false, true), false);
+  });
+
+  it('a boolean sent for a field that holds text is a change', () => {
+    assert.equal(isEcho(true, 'peer-1'), false);
   });
 });
 

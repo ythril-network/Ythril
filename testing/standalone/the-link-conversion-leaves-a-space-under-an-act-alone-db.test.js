@@ -8,7 +8,9 @@
  * the config FILE as it is at that moment: the server registers an act there, and the script never sees the server's memory.
  *
  * - A space under an act gets no link and no mark, and the run names it with the act as the reason. The other spaces are converted.
- * - An act that is registered while the space is being walked keeps the mark away too.
+ * - An act that is registered while the space is being walked keeps the mark away too, and no page after it is written.
+ * - The versions the script gives to file rows that have none ask before each row.
+ * - A space whose facts still lie under the name from before 5.0 as well is not marked: the walk does not read them.
  * - A space that is converted already has nothing to convert, so an act on it is no failure of the run.
  * - The act itself stays in the config file.
  *
@@ -113,6 +115,71 @@ describe('the link conversion leaves a space under an act alone (real MongoDB)',
     assert.equal(markedOnDisk(FREE), true);
     assert.deepEqual(failedSpaces.map(f => f.spaceId), [HELD]);
     assert.deepEqual(onDisk().pendingSpaceActs?.map(e => e.id), [act.id], 'the act was lost from the config file');
+  });
+
+  it('no page after the one in which the act was registered is written', T, async () => {
+    // More facts than one page of the walk holds, so a gate asked once per space shows.
+    const PAGE = 200;
+    await mongo.getDb().collection(`${HELD}_facts`).insertMany(Array.from({ length: PAGE + 50 }, (_, i) => ({
+      _id: `${HELD}-more-${String(i).padStart(4, '0')}`, spaceId: HELD, fact: `fact ${i}`, type: '', tags: [], entityIds: [ENTITY],
+      author: { instanceId: 'convert-under-act', instanceLabel: 'test' }, seq: 10 + i,
+    })));
+    let act;
+    proto.bulkWrite = function registerThenWrite(...args) {
+      if (this.collectionName === `${HELD}_links`) act ??= registeredByTheServer('restore');
+      return bulkWrite.apply(this, args);
+    };
+    const { failedSpaces } = await conversion.convertAllLinks();
+    assert.ok(act, 'fixture check: no link was written, so no act was registered');
+    const written = await linkCount(HELD);
+    assert.ok(written <= PAGE, `${written} links were written, so the walk went on into the next page`);
+    assert.deepEqual(failedSpaces.map(f => f.spaceId), [HELD]);
+  });
+
+  describe('the versions the script gives to file rows that have none', () => {
+    const FILES = 3;
+    const withVersion = () => mongo.getDb().collection(`${HELD}_files`).countDocuments({ seq: { $exists: true } });
+    let updateOne;
+    beforeEach(async () => {
+      updateOne ??= proto.updateOne;
+      const files = mongo.getDb().collection(`${HELD}_files`);
+      await files.deleteMany({});
+      await files.insertMany(Array.from({ length: FILES }, (_, i) => ({ _id: `f${i}.md`, spaceId: HELD, path: `f${i}.md`, tags: [] })));
+    });
+    after(() => { if (updateOne) proto.updateOne = updateOne; });
+
+    it('control: without an act every row gets one', T, async () => {
+      assert.equal(await conversion.stampFileMetaSeqs(HELD), FILES);
+      assert.equal(await withVersion(), FILES);
+    });
+
+    it('none is given while an act stands', T, async () => {
+      registeredByTheServer('restore');
+      await assert.rejects(conversion.stampFileMetaSeqs(HELD), /takes no writes while/);
+      assert.equal(await withVersion(), 0);
+    });
+
+    it('none is given after the row in which the act was registered', T, async () => {
+      let act;
+      proto.updateOne = function registerThenUpdate(...args) {
+        if (this.collectionName === `${HELD}_files`) act ??= registeredByTheServer('import');
+        return updateOne.apply(this, args);
+      };
+      try { await assert.rejects(conversion.stampFileMetaSeqs(HELD), /takes no writes while/); } finally { proto.updateOne = updateOne; }
+      assert.ok(act, 'fixture check: no row was updated, so no act was registered');
+      assert.equal(await withVersion(), 1);
+    });
+  });
+
+  it('a space whose old facts collection still holds links beside today\'s is not marked, and is named', T, async () => {
+    const old = mongo.getDb().collection(`${HELD}_memories`);
+    await old.insertOne({ _id: 'left-over', spaceId: HELD, fact: 'an older fact', entityIds: [ENTITY], seq: 1 });
+    try {
+      const { failedSpaces } = await conversion.convertAllLinks();
+      assert.deepEqual([markedOnDisk(HELD), markedOnDisk(FREE)], [false, true]);
+      assert.deepEqual(failedSpaces.map(f => f.spaceId), [HELD]);
+      assert.match(failedSpaces[0].reason, new RegExp(`${HELD}_memories`));
+    } finally { await old.drop(); }
   });
 
   it('a space that is converted already is no failure while its act stands, and gets no link', T, async () => {
