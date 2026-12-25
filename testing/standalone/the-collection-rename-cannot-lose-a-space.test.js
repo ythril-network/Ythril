@@ -87,19 +87,26 @@ describe('a conflict is refused, never merged', { skip }, () => {
   it('the line that names the pair sends the reader to the guide\'s steps, not into a merge that loses links', async () => {
     // Merged and started again, a fact's 4.x link list is cleared in a converted space. The step that keeps it is in the guide, so the line
     // names the page and the heading, and the heading stands there with that step.
+    const db = getDb();
+    await db.collection('rn5_memories').insertOne({ _id: 'old', fact: 'from the old collection' });
+    await db.createCollection('rn5_facts');
     const { subscribeLogLines } = await import('../../server/dist/util/log.js');
     const lines = [];
     const unsubscribe = subscribeLogLines(l => lines.push(l));
     try { await renameMemoriesToFacts(); } finally { unsubscribe(); }
-    const said = lines.filter(l => l.includes('rn3_memories'));
+    const said = lines.filter(l => l.includes('rn5_memories'));
     assert.equal(said.length, 1, lines.join('\n'));
-    assert.match(said[0], /rn3_facts/, 'the line does not name both collections');
+    assert.match(said[0], /rn5_facts/,'the line does not name both collections');
     assert.doesNotMatch(said[0], /Merge them and remove/, 'the line tells the reader to merge and says nothing of the links');
     const [, page, heading] = said[0].match(/(docs\/\S+\.md), "([^"]+)"/) ?? [];
     assert.ok(page, `the line names no page of the guide: ${said[0]}`);
     const section = readFileSync(new URL(`../../${page}`, import.meta.url), 'utf8').split(/^### /m).find(s => s.startsWith(heading));
     assert.ok(section, `${page} has no section "${heading}"`);
-    assert.match(section, /completeLinkage/, 'the section leaves out the step that keeps the links');
+    // Each number is a place in the steps: whoever stops after any of them has lost nothing.
+    const order = [/^1\. Stop the server/m, /remove its entry `"completeLinkage": true`/, /\$merge/, /run `npm run links:convert`/, /\.drop\(\)/, /^6\. Start the server/m].map(step => section.search(step));
+    assert.ok(order.every((at, i) => at > (i === 0 ? -1 : order[i - 1])),
+      `a step is missing or out of order (stop, take the mark off, copy, convert, drop, start): ${order.join(', ')}`);
+    assert.match(section, /whenMatched: \[[^\]]*\$setUnion/, 'a fact that is in both collections does not take over the links of the older copy');
   });
 
   it('but an EMPTY leftover is skipped quietly — there is nothing to lose', async () => {
@@ -117,7 +124,7 @@ after(async () => {
   if (skip) return;
   const db = getDb();
   for (const n of ['rn1_memories', 'rn1_facts', 'rn2_entities', 'rn2_chrono', 'rn3_memories', 'rn3_facts',
-    'rn4_memories', 'rn4_facts', '_webhooks']) {
+    'rn4_memories', 'rn4_facts', 'rn5_memories', 'rn5_facts', '_webhooks']) {
     await db.collection(n).drop().catch(() => {});
   }
   await closeTestMongo();
