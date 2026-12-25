@@ -100,6 +100,23 @@ describe('recreatedSince, the pure answer', () => {
     assert.equal(r({ rowSeq: 5 }, { seq: 99, sha256: OTHER, author: ISSUER }), false, 'no issuer names nobody to compare with');
     assert.equal(r({ issuer: 'the-issuer' }, { seq: 99, sha256: OTHER, author: ISSUER }), false, 'no version names nothing to compare with');
   });
+
+  it('a tombstone with no version is answered by the times, and only for a file its issuer wrote, with a version, after the deletion', () => {
+    const r = recreated('no version');
+    const [EARLIER, AT, LATER] = ['2026-08-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.001Z'];
+    const old = { issuer: 'the-issuer', deletedAt: AT, contentHash: HASH };
+    const file = { seq: 1, sha256: HASH, author: ISSUER, createdAt: LATER };
+    assert.equal(r(old, file), true, 'created again after the deletion');
+    const no = {
+      'created before': [old, { ...file, createdAt: EARLIER, updatedAt: LATER }], 'created at the same time': [old, { ...file, createdAt: AT }],
+      'no time of creation': [old, { ...file, createdAt: undefined }], 'a time that cannot be compared': [old, { ...file, createdAt: 'zzz' }],
+      'another author': [old, { ...file, author: STRANGER }], 'no author': [old, { ...file, author: undefined }],
+      'only arrived': [old, { ...file, seq: 0 }], 'no version of the file': [old, { ...file, seq: undefined }], 'soft-deleted': [old, { ...file, deletedAt: LATER }],
+      'no issuer': [{ ...old, issuer: undefined }, file], 'no time of deletion': [{ ...old, deletedAt: undefined }, file],
+      'a deletion that names a version': [{ ...old, rowSeq: 1 }, file],
+    };
+    for (const [what, [t2, row]] of Object.entries(no)) assert.equal(r(t2, row), false, what);
+  });
 });
 
 describe('every caller asks the one function', () => {
