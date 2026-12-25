@@ -13,14 +13,19 @@
  *  1. Each operation of the read has the housekeeping figure, for a caller in no scope and for one that is nearly over: long enough for a
  *     large space whose position indexes are still being built, which has to scan.
  *  2. A caller waits for the read no longer than its own scope lasts, whoever began it. The read goes on, and the next caller uses it.
+ *  3. A caller in a scope without a deadline waits until the read has ended.
+ *  4. A stream that stamps from the wall clock when its read FAILS (the file tombstones') reads in its caller's scope, so the read fails
+ *     within the caller's time. A caller that only stopped waiting could stamp below what the read is about to find, and a deletion stamped
+ *     below a position a peer has passed is never sent to it.
  *
  * Run: node --test testing/standalone/a-position-seed-has-a-bound-of-its-own.test.js   (requires a prior build of server/)
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { boundOperationMs, boundTimeLeft, housekeepingOpMs, withinWriteBoundOf } from '../../server/dist/db/write-bound.js';
+import { boundOperationMs, boundTimeLeft, housekeepingOpMs, withinHousekeepingBound, withinWriteBoundOf } from '../../server/dist/db/write-bound.js';
 import { isWriteTimeout } from '../../server/dist/db/write-timeout.js';
-import { createPositionStream, settledPositionCap } from '../../server/dist/util/position-clock.js';
+import { createPositionStream, settledPositionCap, withPositionHeld } from '../../server/dist/util/position-clock.js';
+import { elapse } from '../_shared/sleep.mjs';
 import { settleWithin } from './_write-faults.mjs';
 
 const SPACE = 'b491';
@@ -30,12 +35,12 @@ const NEARLY_OVER_MS = 200;
 const WAIT_MS = 5_000;
 
 /** A stream whose first read ends when `answer` is called, and what each read saw of its bound. */
-function slowStream() {
+function slowStream(more = {}) {
   const seen = [];
   let answer;
   const answered = new Promise(resolve => { answer = resolve; });
   const seed = async () => { seen.push({ operation: boundOperationMs(), left: boundTimeLeft() }); return answered; };
-  return { stream: createPositionStream({ name: 'b491-seed', unit: 'microseconds', seed }), seen, answer };
+  return { stream: createPositionStream({ name: 'b491-seed', unit: 'microseconds', seed, ...more }), seen, answer };
 }
 
 describe('the first read of a position clock has a bound of its own', () => {
@@ -63,4 +68,41 @@ describe('the first read of a position clock has a bound of its own', () => {
       assert.equal(seen.length, 1, 'the read was thrown away and begun again');
     });
   }
+
+  it('a caller in a scope without a deadline waits until the read has ended', async () => {
+    const { stream, answer } = slowStream();
+    const waiting = settleWithin(withinHousekeepingBound(() => settledPositionCap(stream, SPACE), { opMs: NEARLY_OVER_MS }), WAIT_MS);
+    await elapse(3 * NEARLY_OVER_MS, 'simulated latency: the read takes longer than one operation of the caller may');
+    const top = Date.now() * 2_000;
+    answer(top);
+    const waited = await waiting;
+    assert.ok(waited.settled && waited.ok, `the caller gave up: ${waited.error?.stack ?? 'it was still waiting'}`);
+    assert.equal(waited.value, top + 1);
+  });
+
+  it('a stream that can stamp without its read reads in the scope of its caller, stamps when the read failed, and says it', async () => {
+    const said = [];
+    const { stream, seen, answer } = slowStream({ onSeedFailure: { policy: 'wall-clock', report: err => said.push(err) } });
+    const failure = new Error('the store does not answer');
+    answer(Promise.reject(failure));
+    const before = Date.now() * 1_000;
+    const stamped = await withinWriteBoundOf(WAIT_MS, () => withPositionHeld(stream, SPACE, async first => first, 'test'));
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].operation, WAIT_MS, 'an operation of the read may take longer than one of its caller');
+    assert.ok(seen[0].left <= WAIT_MS, `the read has ${seen[0].left} ms, its caller ${WAIT_MS}`);
+    assert.ok(stamped >= before, 'the stamp is not the wall clock\'s');
+    assert.deepEqual(said, [failure]);
+  });
+
+  it('a stream that can stamp without its read does not stamp while the read still runs', async () => {
+    const SCOPE_MS = 400;
+    const said = [];
+    const { stream, answer } = slowStream({ onSeedFailure: { policy: 'wall-clock', report: err => said.push(err) } });
+    const top = Date.now() * 2_000;
+    const stamping = withinWriteBoundOf(SCOPE_MS, () => withPositionHeld(stream, SPACE, async first => first, 'test'));
+    await elapse(2 * SCOPE_MS, 'simulated latency: the read ends after its caller would have stopped waiting for it');
+    answer(top);
+    assert.equal(await stamping, top + 1, 'the stamp stands below what the read found');
+    assert.equal(said.length, 0, 'a read that was only slow was said to have failed');
+  });
 });

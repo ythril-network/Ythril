@@ -9,7 +9,8 @@
  *
  *  1. A write answers while the database still holds the update up, and so does one that queued behind the hung run.
  *  2. A write that is counted as open around that wait is not counted any longer, so a wipe of the space gets past its drain.
- *  3. The deadline is the run's, never what is left of the scope it was started in; a write in a scope answers while the scope still has time.
+ *  3. The deadline is the run's, never what is left of the scope it was started in; all writes of one scope together (a peer's page) answer
+ *     while the scope still has time.
  *  4. The lease is given back after a run that was cut off, also when the take was never answered, and a release that fails does not hide why
  *     the run ended.
  *  5. Nothing is lost: what a run committed stays, the next run goes on from there, and a query reads the records meanwhile.
@@ -229,9 +230,12 @@ describe('an index update the database does not answer ends in its own bound', {
     });
   });
 
-  it('a write inside a scope answers while the scope still has time, and the update goes on without it', async () => {
+  it('the writes of one scope answer while the scope still has time, and the update goes on without them', async () => {
     const RUN_MS = 10_000;
     const SCOPE_MS = 3_000;
+    // So many that waits which each take a share of what is left would use the scope up: half each leaves a sixty-fourth.
+    const docs = Array.from({ length: 6 }, (_, n) => entityDoc(S, `o-next-${n}`, `Next ${n}`, 'thing'));
+    const last = docs.at(-1)._id;
     const { boundTimeLeft, withinWriteBoundOf } = await import('../../server/dist/db/write-bound.js');
     const lock = await lockRow(S, 'lease');
     try {
@@ -241,18 +245,18 @@ describe('an index update the database does not answer ends in its own bound', {
         // It queues behind the first one's run: unlimited, it would wait for that run and for one of its own.
         let left;
         const second = await settleWithin(withinWriteBoundOf(SCOPE_MS, async () => {
-          await land(S, entityDoc(S, 'o-second', 'Second', 'thing'));
+          for (const doc of docs) await land(S, doc);
           left = boundTimeLeft();
         }), WAIT_MS);
-        assertEnded(second, 'the write in the scope');
-        assert.ok(left > 0, `the write answered after ${second.elapsedMs} ms, its scope was over after ${SCOPE_MS}: the rest of a sync page has no time, or the page answers after its sender gave up`);
+        assertEnded(second, 'the writes in the scope');
+        assert.ok(left > SCOPE_MS / 4, `the writes answered after ${second.elapsedMs} ms and left ${left} ms of their scope's ${SCOPE_MS}: the rest of a sync page has no time, or the page answers after its sender gave up`);
         await lock.release();
         assertEnded(await first, 'the first write');
-        const row = await entities(S).findOne({ _id: 'o-second' });
+        const row = await entities(S).findOne({ _id: last });
         assert.ok(await eventually(async () => (await indexState(d, S)).appliedPos >= row.pos, WAIT_MS), 'the update nobody waits for did not go on');
       });
     } finally { await lock.release(); }
-    await assertIndexedAsStored(assert, d, S, 'entity', 'entities', 'o-second');
+    await assertIndexedAsStored(assert, d, S, 'entity', 'entities', last);
   });
 
   it('a lease that was taken without an answer is given back', async () => {
