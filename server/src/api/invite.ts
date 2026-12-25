@@ -49,19 +49,20 @@ import { networkInviteRefusal, visibleNetworks } from '../auth/network-rights.js
 import { isInstanceAdmin } from '../auth/instance-admin.js';
 import { authRateLimit, globalRateLimit } from '../rate-limit/middleware.js';
 import { getConfig, saveConfig, getSecrets, saveSecrets } from '../config/loader.js';
-import { createToken, adoptPeerToken } from '../auth/tokens.js';
+import { createToken, adoptPeerToken, revokeToken } from '../auth/tokens.js';
 import { peerTokenSpaces } from '../auth/peer-token-scope.js';
-import { claimedPeerIsProven } from '../auth/peer-identity.js';
+import { isKnownPeer, proofOfPeer } from '../auth/peer-identity.js';
+import { admitMember, carryHeldJoins, finishHandshake, handshakeIsOpen, HANDSHAKE_ENDED } from '../networks/admit-member.js';
 import { announcedSpaces, isDirectionalNetwork, widenPeerTokensOf } from '../networks/network-spaces.js';
 import { buildBraintreeAncestors } from '../util/braintree.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
 import { SSRF_SAFE_URL, safeMemberList } from './networks/_shared.js';
 import { stampAdmission, isMeshNetwork } from '../networks/member-introductions.js';
-import type { NetworkMember } from '../config/types.js';
+import type { Config, NetworkConfig, NetworkMember } from '../config/types.js';
 import { proposeRound } from '../networks/propose-round.js';
 import { networkRole } from '../networks/network-role.js';
 import { STALE_FAILURE_THRESHOLD } from '../sync/cycle-outcome.js';
-import { openSession, findSession, updateSession, dropSession, redeemedOpen } from './invite-sessions.js';
+import { openSession, findSession, updateSession, dropSession, redeemedOpen, type HandshakeSession } from './invite-sessions.js';
 
 export const inviteRouter = Router();
 
@@ -344,7 +345,9 @@ inviteRouter.post('/apply', authRateLimit, async (req, res) => {
   // reaches every network this instance shares with the claimed id, so an unproven claim would hand a bundle holder
   // the real peer's networks. A reparent is exempt: its session is already bound to one member, and the grandchild
   // holds no token of ours to present.
-  if (!session.reparentInstanceId && !(await claimedPeerIsProven(cfg, instanceId, req.get('authorization')))) {
+  const provenBy = session.reparentInstanceId ? null : await proofOfPeer(instanceId, req.get('authorization'));
+  const peerWasKnown = isKnownPeer(getConfig(), instanceId);
+  if (peerWasKnown && !session.reparentInstanceId && !provenBy) {
     log.warn(`Invite apply refused: '${peerText(instanceLabel)}' claimed the id of an existing peer (${peerText(instanceId)}) without proof, for network ${peerText(networkId)}`);
     res.status(403).json({ error: 'This instance id is already a peer here: apply with the token this instance issued to it, to prove it is that peer' });
     return;
@@ -373,7 +376,15 @@ inviteRouter.post('/apply', authRateLimit, async (req, res) => {
     // Every network the pair shares, not this one alone: the joiner keeps one token for us and this one replaces it.
     spaces: peerTokenSpaces(instanceId, net.spaces),
     peerInstanceId: instanceId, // link this PAT to the peer that will present it
+    unfinished: {},
   });
+  // Asked again: making the token takes a moment, and the id may have become a peer's in it.
+  if (!peerWasKnown && isKnownPeer(getConfig(), instanceId)) {
+    dropSession(sessionKey);
+    await revokeToken(record.id);
+    res.status(409).json({ error: HANDSHAKE_ENDED });
+    return;
+  }
 
   // Encrypt the token with B's public key — only B can decrypt it
   const encryptedTokenForB = rsaEncrypt(tokenForB, rsaPublicKeyPem);
@@ -382,6 +393,8 @@ inviteRouter.post('/apply', authRateLimit, async (req, res) => {
   session.peerPublicKeyPem = rsaPublicKeyPem;
   session.tokenForPeerId = record.id;
   session.pendingMember = { instanceId, instanceLabel, instanceUrl };
+  session.peerWasKnown = peerWasKnown;
+  session.provenBy = provenBy ?? undefined;
   updateSession(sessionKey, session);
 
   log.info(`Invite apply from ${peerText(instanceLabel)} (${peerText(instanceId)}) for network ${peerText(networkId)}`);
@@ -406,6 +419,28 @@ inviteRouter.post('/apply', authRateLimit, async (req, res) => {
 
 // ── POST /api/invite/finalize ─────────────────────────────────────────────────
 // Called by the joining instance after it has decrypted its token and generated one for A.
+
+/** The network a handshake finishes in, with the member it moves for a reparent, or why it cannot be finished. Read from the config as it is now. */
+function networkToFinishIn(
+  cfg: Config, session: HandshakeSession, instanceId: string,
+): { net: NetworkConfig; reparentTarget?: NetworkMember } | { refusal: { status: number; error: string } } {
+  const refuse = (status: number, error: string) => ({ refusal: { status, error } });
+  const net = cfg.networks.find(n => n.id === session.networkId);
+  // Not recreated from what was read before: a join must never resurrect a network an admin just removed.
+  if (!net) return refuse(409, 'Network was removed while the handshake was in flight');
+  const reparentTarget = net.members.find(m => m.instanceId === instanceId);
+  if (session.reparentInstanceId) {
+    // /apply already bound the applier to the session's target; asked again, so the record rewritten is always the one the applier authenticated as.
+    if (instanceId !== session.reparentInstanceId) return refuse(403, 'Reparent session does not match the applying instance');
+    if (!reparentTarget) return refuse(400, 'Reparent target member not found — was it removed?');
+  } else if (reparentTarget) {
+    return refuse(409, 'Instance is already a member of this network');
+  }
+  // The token goes when the instance joined in another way (`admit-member.ts`). A membership that came with a new config ended no token, so it is asked too.
+  const ended = !handshakeIsOpen(cfg, session.tokenForPeerId ?? '') || (!session.peerWasKnown && isKnownPeer(cfg, instanceId));
+  if (ended) return refuse(409, HANDSHAKE_ENDED);
+  return session.reparentInstanceId ? { net, reparentTarget } : { net };
+}
 
 inviteRouter.post('/finalize', authRateLimit, async (req, res) => {
   const parsed = FinalizeBody.safeParse(req.body);
@@ -441,17 +476,14 @@ inviteRouter.post('/finalize', authRateLimit, async (req, res) => {
   // Fail fast on a network that does not exist, before doing expensive work. This read is only a
   // guard — the object it returns must NOT be carried across the await below (see the re-read after).
   if (!getConfig().networks.some(n => n.id === session.networkId)) {
+    dropSession(sessionKey);
+    await revokeToken(session.tokenForPeerId);
     res.status(404).json({ error: 'Network not found' });
     return;
   }
 
   // Hash B's token for inbound validation (stored in member record)
   const tokenHash = await bcrypt.hash(peerToken, BCRYPT_ROUNDS);
-
-  // Store A's outbound token for B (the one B generated for A to use)
-  const secrets = getSecrets();
-  secrets.peerTokens[instanceId] = peerToken;
-  saveSecrets(secrets);
 
   // ── Re-read AFTER the last await, immediately before mutating ────────────────────────────────
   //
@@ -468,37 +500,34 @@ inviteRouter.post('/finalize', authRateLimit, async (req, res) => {
   // Mirrors what `api/networks/join.ts` already does (`freshCfg`); a second spelling of the same
   // idea would be its own kind of bug.
   const cfg = getConfig();
-  const net = cfg.networks.find(n => n.id === session.networkId);
-  if (!net) {
-    // The network was deleted while we hashed. Do NOT recreate it from the stale snapshot — a join
-    // must never resurrect a network an admin just removed.
-    res.status(409).json({ error: 'Network was removed while the handshake was in flight' });
+  // The session ends here, finished or refused. The private key is no longer needed, and a second request for the same handshake finds it gone.
+  if (!dropSession(sessionKey)) { res.status(401).json({ error: 'Invalid or expired handshake ID' }); return; }
+  const place = networkToFinishIn(cfg, session, instanceId);
+  if ('refusal' in place) {
+    // Refused before anything is stored, and the token of the handshake ends with it.
+    await revokeToken(session.tokenForPeerId);
+    res.status(place.refusal.status).json({ error: place.refusal.error });
     return;
   }
+  const { net, reparentTarget: target } = place;
+  if (session.provenBy) carryHeldJoins(cfg, session.provenBy, session.tokenForPeerId);
+
+  // Store A's outbound token for B (the one B generated for A to use)
+  const secrets = getSecrets();
+  secrets.peerTokens[instanceId] = peerToken;
+  saveSecrets(secrets);
 
   let responseStatus: 'joined' | 'reparented' | 'vote_pending';
   let pendingRoundId: string | undefined;
 
-  if (session.reparentInstanceId) {
+  if (target) {
     // ── Reparent path ───────────────────────────────────────────────────────
     // Update the existing member record instead of creating a new one.
-    // /apply already bound the applier to the session's target; re-assert it here
-    // so the record being rewritten is always the one the applier authenticated as.
-    if (instanceId !== session.reparentInstanceId) {
-      res.status(403).json({ error: 'Reparent session does not match the applying instance' });
-      return;
-    }
-    const target = net.members.find(m => m.instanceId === session.reparentInstanceId);
-    if (!target) {
-      res.status(400).json({ error: 'Reparent target member not found — was it removed?' });
-      return;
-    }
-
     // Remove from old parent's children array
     if (target.parentInstanceId) {
       const oldParent = net.members.find(m => m.instanceId === target.parentInstanceId);
       if (oldParent?.children) {
-        oldParent.children = oldParent.children.filter(c => c !== session.reparentInstanceId);
+        oldParent.children = oldParent.children.filter(c => c !== instanceId);
       }
     }
 
@@ -511,21 +540,14 @@ inviteRouter.post('/finalize', authRateLimit, async (req, res) => {
 
     // Add to this instance's children array
     const selfInNet = net.members.find(m => m.instanceId === cfg.instanceId);
-    if (selfInNet?.children && !selfInNet.children.includes(session.reparentInstanceId)) {
-      selfInNet.children.push(session.reparentInstanceId);
+    if (selfInNet?.children && !selfInNet.children.includes(instanceId)) {
+      selfInNet.children.push(instanceId);
     }
 
     log.info(`Reparent handshake complete: '${peerText(instanceLabel)}' (${peerText(instanceId)}) temporarily re-parented to this instance in network ${peerText(session.networkId)}`);
     responseStatus = 'reparented';
   } else {
     // ── Normal join path ────────────────────────────────────────────────────
-    // Re-check membership: /apply ran this check, but two handshakes for the
-    // same instance could interleave between apply and finalize and add the
-    // member twice.
-    if (net.members.some(m => m.instanceId === instanceId)) {
-      res.status(409).json({ error: 'Instance is already a member of this network' });
-      return;
-    }
     const newMember: NetworkMember = {
       instanceId,
       label: instanceLabel,
@@ -544,7 +566,7 @@ inviteRouter.post('/finalize', authRateLimit, async (req, res) => {
     if (net.type === 'club' || net.type === 'pubsub') {
       // Direct join — documented behavior for these types.
       stampAdmission(net, newMember);
-      net.members.push(newMember);
+      admitMember(cfg, net, newMember, session.tokenForPeerId);
       log.info(`Invite handshake complete: ${peerText(instanceLabel)} (${peerText(instanceId)}) joined network ${peerText(session.networkId)}`);
       responseStatus = 'joined';
     } else {
@@ -563,6 +585,7 @@ inviteRouter.post('/finalize', authRateLimit, async (req, res) => {
         subjectLabel: instanceLabel,
         subjectUrl: instanceUrl,
         pendingMember: newMember,
+        joinerTokenId: session.tokenForPeerId,
         ...(net.type === 'braintree'
           ? { requiredVoters: buildBraintreeAncestors(net, cfg.instanceId, cfg.instanceId) }
           : {}),
@@ -581,13 +604,11 @@ inviteRouter.post('/finalize', authRateLimit, async (req, res) => {
   // Q-53: every token this instance keeps for the joiner reaches this network too — including one minted by another
   // handshake with the same peer whose apply landed before this finalize, and which may be the one the joiner keeps.
   widenPeerTokensOf(cfg, [instanceId], net.spaces);
+  finishHandshake(cfg, session.tokenForPeerId);
   saveConfig(cfg);
   // The membership is real now, so the handshake's token lives with it rather than with the handshake — and it
   // replaces every token an earlier handshake gave the same peer, which it can no longer present (Q-163).
   await adoptPeerToken(session.tokenForPeerId);
-
-  // Discard the session — private key is no longer needed
-  dropSession(sessionKey);
 
   res.json({
     status: responseStatus,

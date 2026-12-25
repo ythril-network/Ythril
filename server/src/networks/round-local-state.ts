@@ -17,6 +17,7 @@
  *   instance label another's round.
  * - `refusedHere`: why THIS instance did not read the schema a `meta_change` round carries (R6-6). What one member could not parse
  *   says nothing of another, and taken from a peer it would let one instance tell another's operator its own round is unreadable.
+ * - `joinerTokenId`: which token of THIS instance the joiner of the round holds (`admit-member.ts`). It names a record of this instance's config.
  *
  * So every `pendingRounds.push` lives here, and a new site cannot forget the flag: opening a round records it, adopting
  * one strips whatever a peer sent, and serving one strips it on the way out. `a-round-proposer-is-a-local-fact.test.js`
@@ -31,7 +32,7 @@ import { hasRoundShape, canonicalRoundWipeTypes } from './round-shape.js';
 import { DEFAULT_STAMP_SKEW_WARN_MINUTES } from '../brain/stamp-skew.js';
 
 /** The fields that describe this instance, never the network. A peer never sends them and never receives them. */
-export const LOCAL_ROUND_FIELDS = ['appliedHere', 'proposedHere', 'outcome', 'concludedAt', 'refusedHere', 'actLocalId', 'peersConcluded'] as const;
+export const LOCAL_ROUND_FIELDS = ['appliedHere', 'proposedHere', 'outcome', 'concludedAt', 'refusedHere', 'actLocalId', 'peersConcluded', 'joinerTokenId'] as const;
 type LocalField = typeof LOCAL_ROUND_FIELDS[number];
 
 /** `round` with every local field removed. */

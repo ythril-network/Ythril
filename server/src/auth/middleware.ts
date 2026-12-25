@@ -124,7 +124,7 @@ async function resolveBearer(
     // PAT path — existing bcrypt verification
     const record = await findMatchingToken(bearer);
     if (!record) return null;
-    const { hash: _h, ...safeRecord } = record;
+    const { hash: _h, unfinished: _u, ...safeRecord } = record;
     return safeRecord;
   }
 

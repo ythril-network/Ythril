@@ -26,6 +26,7 @@ import { roundForOperator } from './vote-acts.js';
 import { joinOutcomesAbout, joinWasDenied } from './round-outcomes.js';
 import { stampAdmission, recordRemoval, acceptIntroduction, admitsFrom } from './member-introductions.js';
 import { memberView } from './member-view.js';
+import { admitMember, heldJoinStands, HANDSHAKE_ENDED } from './admit-member.js';
 
 export const AddMemberBody = z.object({
   instanceId: z.string().min(1),
@@ -83,7 +84,7 @@ export async function addMemberAct(networkId: string, input: unknown): Promise<N
     // subscriber can manually add the publisher.
     if (freshNet.type === 'pubsub' && member.direction === 'both') member.direction = 'push';
     stampAdmission(freshNet, member);
-    freshNet.members.push(member);
+    admitMember(freshCfg, freshNet, member);
     storePeerToken(instanceId, token);
     saveConfig(freshCfg);
     log.info(`Added member ${peerText(label)} (${peerText(instanceId)}) to network ${peerText(freshNet.id)}`);
@@ -201,7 +202,9 @@ export async function admitByInviteKeyAct(networkId: string, input: unknown): Pr
         if (!round.pendingMember) {
           return { status: 410, error: 'Join round passed but the member record was not retained — generate a new invite' };
         }
-        freshNet.members.push(round.pendingMember);
+        if (!heldJoinStands(freshCfg, round)) return { status: 410, error: HANDSHAKE_ENDED };
+        // A round with an invite key was opened by the administrator's call, so no token of a handshake belongs to it.
+        admitMember(freshCfg, freshNet, round.pendingMember);
         saveConfig(freshCfg);
       }
       return { status: 200, body: { status: 'joined', members: safeMemberList(freshNet, parsed.data.instanceId), networkId: freshNet.id } };
@@ -271,7 +274,7 @@ export async function admitByInviteKeyAct(networkId: string, input: unknown): Pr
   // Pubsub subscribers are always push-only (publisher pushes to them).
   if (freshNet.type === 'pubsub') member.direction = 'push';
   stampAdmission(freshNet, member);
-  freshNet.members.push(member);
+  admitMember(freshCfg, freshNet, member);
   // Pubsub keys are reusable (publishable in docs, QR codes, etc.)
   // All other types consume the key after use to prevent replay.
   if (freshNet.type !== 'pubsub') freshNet.inviteKeyHash = undefined;

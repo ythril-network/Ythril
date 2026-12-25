@@ -316,7 +316,8 @@ with nothing but that key, use [Join a Pub/Sub by Its Published Key](#join-a-pub
 
 The invite key is consumed when the round opens (pubsub keys stay reusable). **Re-presenting the same key
 with the same `instanceId` polls the outcome**: `202` while the vote is open, `200 joined` with the member
-list once admitted, `403` if the round was vetoed or expired. A round is expired from the moment after its deadline,
+list once admitted, `403` if the round was vetoed or expired, `410` if the vote passed after the same instance had become
+a member here in another way (generate a new invite). A round is expired from the moment after its deadline,
 whether or not anything has concluded it yet, and the poll keeps answering `403` (`denied or expired`) after the round is
 pruned, so a joiner is never told there is no invite key to present because the vote ended.
 

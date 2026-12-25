@@ -34,6 +34,7 @@ import type { NetworkActResult } from './network-acts.js';
 import { isDirectionalNetwork, widenPeerTokensOf } from './network-spaces.js';
 import { inviterIsWhoItClaims, knownPeerAt } from '../auth/peer-identity.js';
 import { resolveJoinSpaces } from './join-spaces.js';
+import { admitMember, finishHandshake, handshakeIsOpen, HANDSHAKE_ENDED } from './admit-member.js';
 import { recordSpaceAlias } from '../sync/space-map.js';
 import { joinedSyncSchedule, syncScheduleRefusal } from '../sync/schedule.js';
 import { scheduleSyncForNetwork } from '../sync/scheduler.js';
@@ -259,6 +260,7 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
     // Every network the pair shares, not this one alone: the inviter keeps one token for us and this one replaces it.
     spaces: peerTokenSpaces(applyData.instanceId, allNetworkSpaces),
     peerInstanceId: applyData.instanceId, // link this PAT to the peer that will present it
+    unfinished: { sentTo: new URL(inviteUrl).origin },
   });
 
   // ── Step B: finalize — send Brain A an encrypted token for it to call us ──
@@ -290,13 +292,6 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
   const finalizeData = await boundedJson<{ status: string; members?: Partial<NetworkMember>[] }>(finalizeRes, 'network peer');
 
   // ── Register network and peer locally ────────────────────────────────────
-  // Store tokenForB so this brain can call Brain A's sync endpoints.
-  const secrets = getSecrets();
-  secrets.peerTokens[applyData.instanceId] = tokenForB;
-  saveSecrets(secrets);
-  // The inviter holds this token now, and it replaces every one an earlier join gave the same instance (Q-163).
-  await adoptPeerToken(tokenForARecord.id);
-
   // Hashed BEFORE the network is looked up, and that order is the point.
   //
   // It used to happen inside the `if` below, between binding `net` out of `freshCfg.networks` and pushing
@@ -315,6 +310,15 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
 
   // Reload config to get fresh state (apply may have taken a few seconds)
   const freshCfg = getConfig();
+  // Asked again before anything is stored: the inviter's id may have become a peer's here, at another address, while the two talked.
+  if (!handshakeIsOpen(freshCfg, tokenForARecord.id) || !inviterIsWhoItClaims(freshCfg, applyData.instanceId, inviteUrl)) {
+    await revokeToken(tokenForARecord.id);
+    return { status: 409, error: `${HANDSHAKE_ENDED} The inviting instance may list this one as a member already; its operator removes it there first.` };
+  }
+  // Store tokenForB so this brain can call Brain A's sync endpoints.
+  const secrets = getSecrets();
+  secrets.peerTokens[applyData.instanceId] = tokenForB;
+  saveSecrets(secrets);
   let net = freshCfg.networks.find(n => n.id === networkId);
   // Only a network this join CREATES gets a schedule here; one this instance already carries keeps its own.
   let armSchedule: string | undefined;
@@ -354,7 +358,7 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
   if (joiner) net.joinedBy ??= joiner;
 
   if (!net.members.some(m => m.instanceId === applyData.instanceId)) {
-    net.members.push({
+    admitMember(freshCfg, net, {
       instanceId: applyData.instanceId,
       label: applyData.instanceLabel ?? 'remote',
       url: new URL(inviteUrl).origin,
@@ -362,7 +366,7 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
       // The inviter's network type decides it (the stored network may predate this join): a directional member is pulled from.
       direction: isDirectionalNetwork({ type: applyData.networkType as NetworkConfig['type'] }) ? 'pull' : 'both',
       lastSeqReceived: {},
-    });
+    }, tokenForARecord.id);
   }
   // Q-154: who admitted this instance, so a voted network trusts that member's roster and no other one's.
   net.admittedVia ??= applyData.instanceId;
@@ -374,7 +378,10 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
   // Q-53, the joiner's half: every token kept for the inviter reaches this network's spaces, so a second handshake
   // with the same inviter racing this one cannot leave the token the inviter keeps without them.
   widenPeerTokensOf(freshCfg, [applyData.instanceId], allNetworkSpaces);
+  finishHandshake(freshCfg, tokenForARecord.id);
   saveConfig(freshCfg);
+  // The inviter holds this token now, and it replaces every one an earlier join gave the same instance (Q-163).
+  await adoptPeerToken(tokenForARecord.id);
   if (armSchedule) scheduleSyncForNetwork(networkId, armSchedule);
   log.info(`join-remote: joined '${peerText(applyData.networkLabel)}' (${peerText(networkId)}) via RSA handshake`);
 
