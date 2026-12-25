@@ -25,6 +25,7 @@ import { privateAddressSkipReason } from './_private-address.mjs';
 import { build } from './_push-door.mjs';
 import { openPullDoor, PEER, PEER_AUTHOR } from './_pull-door.mjs';
 import { clearPositionMarks, positioned, readMark, setMark } from './_b81b-positions.mjs';
+import { logLinesDuring } from './_log-lines.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
@@ -105,6 +106,38 @@ describe('an unreadable answer ends one space\'s turn, not the member\'s', { ski
     assert.ok(!historyErrors.some(e => e.includes('gateway-page-word')), 'the history quotes the page the member sent');
   });
 
+  it('the log says which space, which part of its turn and what was wrong with the answer: the history leaves the last two out', async () => {
+    breakFactsOf([BROKEN], sendPage);
+    const { lines } = await logLinesDuring(cycle);
+    const said = lines.filter(l => l.includes(BROKEN) && /could not be read/.test(l) && /receive/.test(l));
+    assert.equal(said.length, 1, `not one line for the unreadable answer: ${JSON.stringify(lines.filter(l => l.includes(BROKEN)))}`);
+    assert.match(said[0], /sync peer/, 'the line does not carry the reader\'s own words');
+  });
+
+  it('an unreadable answer to a push is the space\'s too: the space behind it is sent, the broken one keeps its mark, and the member does not read as too old', async () => {
+    const mine = (space) => `${space}-here`;
+    persist((_n, m) => { m.direction = 'push'; });
+    for (const s of [FIRST, BROKEN, LAST]) {
+      setMark(door, 'pushed', s, SENTINEL);
+      await door.coll(s, 'facts').insertOne(positioned(build.fact(s, mine(s), 40, { author: { instanceId: door.instanceId, instanceLabel: 'Receiver' } }), { writtenHere: true }));
+      await door.raiseVersionTo(s, 40);
+    }
+    persist(() => {});
+    let broken = 0;
+    door.state.batchUpsert = (_key, items) => {
+      if (!items.some(i => i._id === mine(BROKEN))) return undefined;
+      broken++;
+      return { raw: PROXY_PAGE };
+    };
+    const { outcome, failures, historyErrors } = await cycle();
+    assert.ok(broken > 0, 'control: the broken space was never pushed');
+    assert.ok(door.state.pushedRecords.some(r => r._id === mine(LAST)), 'the space behind the broken one was not sent');
+    assert.ok(readMark(door, 'pushed', LAST) > SENTINEL, 'the mark of the space behind the broken one did not move');
+    assert.equal(readMark(door, 'pushed', BROKEN), SENTINEL, 'the mark of the broken space moved past a push nobody confirmed');
+    assert.deepEqual({ outcome, failures }, { outcome: 'failed', failures: SEEDED + 1 });
+    assert.ok(historyErrors.some(e => e.includes(BROKEN)), `the broken space is not named: ${JSON.stringify(historyErrors)}`);
+  });
+
   it('a body over the size limit is the space\'s too', async () => {
     const open = [];
     breakFactsOf([BROKEN], (res) => {
@@ -142,12 +175,16 @@ describe('an unreadable answer ends one space\'s turn, not the member\'s', { ski
     });
 
     it('an answer cut off half way is a broken connection, not an unreadable body', async () => {
+      let asked = 0;
       breakFactsOf([BROKEN], (res) => {
+        asked++;
         res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'identity' });
         res.write('{"items":[');
         setImmediate(() => res.req.socket.destroy());
       });
-      await cycle();
+      const { outcome } = await cycle();
+      assert.ok(asked > 0, 'control: the page that is cut off was never asked for');
+      assert.equal(outcome, 'failed');
       assert.equal(await arrived(LAST), false, 'an answer that was cut off was read as a fault of its space alone');
     });
 
@@ -179,8 +216,11 @@ describe('an unreadable answer ends one space\'s turn, not the member\'s', { ski
         m.declinedSpaces = [BROKEN];
         m.declineReasons = { [BROKEN]: { reason: 'not-carried', since: new Date(Date.now() - 48 * 3_600_000).toISOString() } };
       });
-      breakFactsOf([BROKEN], sendPage);
-      await cycle();
+      let asked = 0;
+      breakFactsOf([BROKEN], (res) => { asked++; sendPage(res); });
+      const { outcome } = await cycle();
+      assert.ok(asked > 0, 'control: the space whose decline is due was not asked again');
+      assert.equal(outcome, 'failed');
       assert.deepEqual(door.member().declinedSpaces, [BROKEN], 'an unreadable page lifted the decline');
     });
   });

@@ -384,6 +384,8 @@ async function exchangeSpaceWithMember(
       // broken connection or a timeout too, is the member's: the next space would meet it again.
       if (!answerIsUnreadable(err)) throw err;
       out.unreadable = true;
+      // What was wrong with it stands here alone: the history names the spaces and never quotes an answer.
+      log.warn(`Sync turn for space '${peerText(spaceId)}' with ${peerText(member.label ?? member.instanceId)}, ${leg}: the answer could not be read. ${peerText(err)}`);
     }
   } finally {
     transfer.release();

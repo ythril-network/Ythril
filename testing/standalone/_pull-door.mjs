@@ -165,10 +165,11 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
      */
     merkle: null,
     /**
-     * `(key, items, n) => { status?: number, body?: object } | undefined` — answers a `batch-upsert` POST INSTEAD of the
+     * `(key, items, n) => { status?: number, body?: object, raw?: string } | undefined` — answers a `batch-upsert` POST INSTEAD of the
      * default `{ status: 'ok' }` (`n` counts the requests since `reset`, from 1). A non-200 `status` is a refusal of the
      * whole request, and its items are NOT added to `pushedRecords`; a `body` of `{ [key]: { rejected } }` is the peer
-     * discarding records it answered 200 for. `undefined` falls through to the default.
+     * discarding records it answered 200 for. `raw` is sent as it is with status 200 and no record is taken: the page of a proxy in front
+     * of the peer. `undefined` falls through to the default.
      */
     batchUpsert: null,
     /**
@@ -291,6 +292,7 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
     const incomplete = req.body?.incomplete;
     for (const [key, items] of entries) state.batchRequests.push({ n, key, ids: items.map(d => d?._id), status, incomplete, body: req.body });
     if (status !== 200) { res.status(status).json(scripted?.body ?? { error: 'scripted refusal' }); return; }
+    if (scripted?.raw !== undefined) { res.status(200).type('text/html').send(scripted.raw); return; }
     for (const [key, items] of entries) state.pushedRecords.push(...items.map(d => ({ key, ...d })));
     // A scripted answer is a 6.0 receiver's too: it says `positions: 1` unless the case wrote its own (a 5.x-shaped answer is made by `_b81b-wire.mjs`, in front of this peer).
     res.json(scripted?.body ? { positions: 1, ...scripted.body } : { status: 'ok', positions: 1 });
