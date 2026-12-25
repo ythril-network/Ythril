@@ -640,6 +640,20 @@ describe('BrainComponent — Overview load cascade (characterization for G-2)', 
       expect(a.space).toBe('work');
     });
 
+    it('the mean score over several spaces is weighed by the calls that had a score, an older server\'s by the answered ones', () => {
+      // Weighed by every answered call, a space searched by `filter` alone (no score) would pull the others' mean towards 0.
+      const row = (over: object) => ({ space: 'm', calls: 10, recall: 10, writes: 0, meanMs: 1, maxMs: 1, over1s: 0, lastUsedAt: null, ...over });
+      const c = create().componentInstance as any;
+      c.ov.spacesApi = { getSpaceActivity: () => of({ spaceId: 'work', hours: 168, spaces: [
+        row({ answered: 10, scored: 3, meanTopScore: 0.9 }),
+        row({ answered: 8, scored: 0, meanTopScore: null }),
+        row({ answered: 1, meanTopScore: 0.5 }),
+      ] }) };
+      c.ov.loadSpaceActivity('work', () => c.activeSpaceId() === 'work');
+      const a = c.ov.spaceActivity();
+      expect({ answered: a.answered, scored: a.scored, meanTopScore: a.meanTopScore }).toEqual({ answered: 19, scored: 4, meanTopScore: 0.8 });
+    });
+
     it('every pending flag is false once the cascade has run', () => {
       // The skeletons come down. Asserted over the whole record rather than per key, so a loader added later
       // without a settle is caught here even if nobody adds it to LOADERS above.

@@ -160,6 +160,33 @@ describe('space activity store — against a real MongoDB', { skip }, () => {
       assert.equal(rows[0].space, 'busy', 'sorted by volume — the UI shows both columns and lets you see the gap');
     });
 
+    it('takes the mean score over the answered calls that had one, and says how many did', async () => {
+      recordSpaceCall('alpha', 'recall', { ms: 1, answered: true, topScore: 0.9 });
+      recordSpaceCall('alpha', 'recall', { ms: 1, answered: true, topScore: 0.7 });
+      await flushSpaceActivity(HOUR);
+      recordSpaceCall('alpha', 'recall', { ms: 1, answered: true });
+      await flushSpaceActivity(HOUR);
+      const [row] = await summariseActivity(24, HOUR + 60_000);
+      assert.deepEqual({ answered: row.answered, scored: row.scored, meanTopScore: row.meanTopScore }, { answered: 3, scored: 2, meanTopScore: 0.8 });
+    });
+
+    it('answered calls without any score have no mean, which is not a mean of 0', async () => {
+      recordSpaceCall('alpha', 'recall', { ms: 1, answered: true });
+      await flushSpaceActivity(HOUR);
+      const [row] = await summariseActivity(24, HOUR + 60_000);
+      assert.deepEqual({ answered: row.answered, scored: row.scored, meanTopScore: row.meanTopScore }, { answered: 1, scored: 0, meanTopScore: null });
+    });
+
+    it('reads an hour stored before `scored` existed as it was meant: every answered call had a score', async () => {
+      await activity.insertOne({ _id: 'alpha:2026-08-01T13', space: 'alpha', bucket: '2026-08-01T13', bucketAt: new Date(HOUR), lastUsedAt: new Date(HOUR),
+        calls: { recall: { n: 4, answered: 3, sumTopScore: 1.5, sumMs: 40, maxMs: 10, over1s: 0 } } });
+      recordSpaceCall('alpha', 'recall', { ms: 1, answered: true, topScore: 0.9 });
+      recordSpaceCall('alpha', 'recall', { ms: 1, answered: true });
+      await flushSpaceActivity(HOUR);
+      const [row] = await summariseActivity(24, HOUR + 60_000);
+      assert.deepEqual({ answered: row.answered, scored: row.scored, meanTopScore: row.meanTopScore }, { answered: 5, scored: 4, meanTopScore: 0.6 });
+    });
+
     it('reports a mean duration and never NaN', async () => {
       recordSpaceCall('alpha', 'recall', { ms: 100 });
       recordSpaceCall('alpha', 'write', { ms: 300 });
