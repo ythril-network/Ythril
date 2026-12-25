@@ -5,7 +5,8 @@
  *
  * A space the caller ASKED counts one search every time, answered or not: that a space was asked and had nothing is what the figure is for. A
  * space that was only reached (the caller named none, or added every other space with `crossSpace`) counts when a record of it is in the
- * answer. Otherwise one unnamed search would put an unanswered search on every space the caller can read.
+ * answer: among the best `topK`, or on the page of a `filter`, also where `skip` or the size limit keeps the row out of the reply.
+ * Otherwise one unnamed search would put an unanswered search on every space the caller can read.
  *
  * An asked space answered when the search found something THERE, read before the lists are merged and cut: a view of many members and an answer
  * of ten hits would show most members failing every time.

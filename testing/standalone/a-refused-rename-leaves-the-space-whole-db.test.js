@@ -538,7 +538,7 @@ describe('a refused rename leaves the space whole', { skip }, () => {
       const out = await realBulk.apply(this, args);
       if (this.collectionName === ACTIVITY && flushed === 0 && Array.isArray(args[0]) && args[0].some(op => op.deleteOne)) {
         flushed++;
-        await this.updateOne({ _id: bucketId }, { $inc: { 'calls.recall.n': 5, 'calls.recall.answered': 2, 'calls.recall.scored': 1 }, $setOnInsert: { space: id, bucket: '2026-01-01T00', bucketAt: new Date() } }, { upsert: true });
+        await this.updateOne({ _id: bucketId }, { $inc: { 'calls.recall.n': 5, 'calls.recall.answered': 2, 'calls.recall.unscored': 1 }, $setOnInsert: { space: id, bucket: '2026-01-01T00', bucketAt: new Date() } }, { upsert: true });
       }
       return out;
     };
@@ -552,8 +552,8 @@ describe('a refused rename leaves the space whole', { skip }, () => {
       assert.equal(r.a.status, 500, `answered ${r.a.status}: ${r.a.raw}`);
       const back = await db.collection(ACTIVITY).findOne({ _id: bucketId });
       assert.equal(back?.calls?.recall?.n, 6, `the usage counted while the rename ran is lost: ${JSON.stringify(back?.calls)}`);
-      // The bucket was stored before `scored` existed, so its one answered call had a score; the flush adds one scored call of its two answered.
-      assert.equal(back?.calls?.recall?.scored, 2, `the calls the mean score is taken over are miscounted: ${JSON.stringify(back?.calls)}`);
+      // The bucket was stored before `unscored` existed, so its one answered call had a score; the flush adds one without, of its two answered.
+      assert.deepEqual([back?.calls?.recall?.answered, back?.calls?.recall?.unscored], [3, 1], `the calls the mean score is taken over are miscounted: ${JSON.stringify(back?.calls)}`);
       assert.equal(back?.calls?.recall?.maxMs, 10, `the slowest call is not kept: ${JSON.stringify(back?.calls)}`);
       assert.equal(await db.collection(ACTIVITY).findOne({ _id: `${r.newId}:2026-01-01T00` }), null, 'a bucket stays under the new id');
       fs.rmSync(dirOf(r.newId), { recursive: true, force: true });

@@ -78,11 +78,14 @@ function emptyTotals(): CallTotals {
  *
  * Everything is optional except the class and the duration, because only a search can say whether it found something
  * (`metrics/search-use.ts`). A finished call goes through {@link countCall}, which decides whether it counts at all.
+ *
+ * `ms` is how long the call took, and `spaces` how many spaces it used. Only the sum takes this space's part of the time: a slow call was slow
+ * in each space that waited for it, so the maximum and the count of slow calls take the whole.
  */
 export function recordSpaceCall(
   space: string,
   cls: CallClass,
-  opts: { ms: number; answered?: boolean; topScore?: number },
+  opts: { ms: number; spaces?: number; answered?: boolean; topScore?: number },
 ): void {
   if (!space) return;                       // a global recall has no space to attribute
   let byClass = _pending.get(space);
@@ -101,7 +104,7 @@ export function recordSpaceCall(
   // A non-finite duration would poison the mean for the whole bucket, and NaN propagates through `$inc`
   // silently — the field simply stops being a number.
   const ms = Number.isFinite(opts.ms) ? Math.max(0, opts.ms) : 0;
-  t.sumMs += ms;
+  t.sumMs += ms / Math.max(1, opts.spaces ?? 1);
   if (ms > t.maxMs) t.maxMs = ms;
   if (ms > SLOW_MS) t.over1s++;
   if (opts.answered) t.answered++;
@@ -120,8 +123,11 @@ export interface SpaceUse {
   topScore?: number;
 }
 
-/** The statuses that tell a caller no: not signed in, not allowed, too many calls. Such a call is no use of a space (Q-606). */
-const REFUSED_STATUSES: readonly number[] = [401, 403, 429];
+/**
+ * The statuses of a call that was turned away: malformed, not signed in, not allowed, too many calls. Such a call is no use of a space (Q-606):
+ * nobody was let in, or nothing was asked that a space could answer, and a mistyped argument must not read as a search the space failed.
+ */
+const REFUSED_STATUSES: readonly number[] = [400, 401, 403, 429];
 
 /**
  * Count one finished call in every space it used: the ONE rule from a call to the counters (Q-1214).
@@ -131,7 +137,7 @@ const REFUSED_STATUSES: readonly number[] = [401, 403, 429];
  * call is counted once, and the same way through every door. Before, only the address rule counted, and a search or an act that names its space
  * anywhere else counted nowhere.
  *
- * The duration is shared out over the spaces, so their sum is the time the call took.
+ * The time is shared out over the spaces, so the sums add up to the time the call took ({@link recordSpaceCall}).
  */
 export function countCall(call: {
   operation: string;
@@ -145,9 +151,9 @@ export function countCall(call: {
   const byOperation = classifyOperation(call.operation);
   if (byOperation === null) return;
   const cls = call.cls ?? byOperation;
-  const ms = call.ms / Math.max(1, call.uses.length);
+  const time = { ms: call.ms, spaces: call.uses.length };
   // Whether it answered is asked of a search alone: a listing that has rows is not a question somebody got an answer to.
-  for (const { space, answered, topScore } of call.uses) recordSpaceCall(space, cls, cls === 'recall' ? { ms, answered, topScore } : { ms });
+  for (const { space, answered, topScore } of call.uses) recordSpaceCall(space, cls, cls === 'recall' ? { ...time, answered, topScore } : time);
 }
 
 /**

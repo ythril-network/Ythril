@@ -47,7 +47,8 @@ and is `null` when nothing was scored (rather than `0`, which would read as "ans
 were none").
 
 `meanMs` is over all classes of call, `over1s` counts those slower than a second, and `maxMs` is a true
-maximum. **There is no percentile**, deliberately: a mean stored per hour cannot be recombined into a p95, so
+maximum. A call that used several spaces gives each an equal part of its time in `meanMs`, and its whole time in
+`over1s` and `maxMs`. **There is no percentile**, deliberately: a mean stored per hour cannot be recombined into a p95, so
 a p95 here would either be a fabrication or require keeping every sample.
 
 | field | counts |
@@ -56,7 +57,8 @@ a p95 here would either be a fabrication or require keeping every sample.
 | `writes` | anything that changed a record or added a file, including curation (resolving a conflict, merging a duplicate) |
 | `calls` | all four classes: recall, reads, writes and file traffic |
 
-A call counts the same way through every door: its REST route, `POST /api/<tool>` and MCP.
+A call that is answered counts the same way through every door: its REST route, `POST /api/<tool>` and MCP. When the
+client leaves before the answer, a tool call still counts, and a call to any other route does not.
 
 **What counts as a search.** A `filter` that only lists counts as a read: one with no condition, or with
 conditions only on `_id`, `path`, `from`, `to`, `fromKind` and `toKind`, and with no name, period or schema version.
@@ -69,16 +71,19 @@ A SPARQL query counts as a read too, since it has no "found nothing" to report.
   there, answered or not.
 - **`similar` with `crossSpace`:** the space it names, and every other space with a record in the answer.
 
+"In the answer" means among the best `topK`, or on the page of a `filter`, even if `skip` or the size limit kept the
+record out of the reply.
+
 **Curation** counts one write in the space whose queue held the item, and a bulk act one in each space where it
-settled something. An act that was refused, or that found nothing to settle, counts nowhere. A duplicate or
+settled something. An act that was refused, or that found nothing left to settle, counts nowhere. A duplicate or
 contradiction scan is not counted: it changes no record.
 
 Operator work on the instance — creating a space, casting a network vote, rotating a token — is **not**
 counted, even though those requests carry a space id. Counting them would credit a brand-new empty space with
 activity it never had.
 
-A call that was **refused is not counted either**: a request with no valid credential, and one answered `401`,
-`403` or `429`, did not use the space, so it never shows as activity. Only a request that was let in counts. Nor
+A call that was **refused is not counted either**: a request with no valid credential, and one answered `400`,
+`401`, `403` or `429`, did not use the space, so it never shows as activity. Only a request that was let in counts. Nor
 does an id that is not a configured space: a request for `/api/brain/<made-up-id>/…` leaves no row, and the counts
 of a call that finishes after its space was deleted or renamed are dropped rather than written back under the old
 id. (The audit log still records what was attempted.)

@@ -48,9 +48,12 @@ export interface ActivityDoc {
   bucket: string;
   /** BSON date for the TTL index. Set on insert only, so a bucket's expiry is fixed at its first write. */
   bucketAt: Date;
-  /** Per class. `scored` is absent on a bucket stored before the field existed, whose every answered call had a score: read it as `scored ?? answered`. */
+  /**
+   * Per class. `unscored` counts the answered calls that gave no score. Stored as what is missing, so a bucket from before the field, whose
+   * every answered call had a score, reads right without it, also in the hour that both kinds were counted in.
+   */
   calls: Partial<Record<CallClass, {
-    n: number; answered: number; scored?: number; sumTopScore: number; sumMs: number; maxMs: number; over1s: number;
+    n: number; answered: number; unscored?: number; sumTopScore: number; sumMs: number; maxMs: number; over1s: number;
   }>>;
   /** Last time anything touched this space. The cheapest useful signal there is. */
   lastUsedAt: Date;
@@ -97,7 +100,7 @@ export async function flushSpaceActivity(now = Date.now()): Promise<number> {
     for (const { cls, totals } of spaceRows) {
       inc[`calls.${cls}.n`] = totals.n;
       inc[`calls.${cls}.answered`] = totals.answered;
-      inc[`calls.${cls}.scored`] = totals.scored;
+      inc[`calls.${cls}.unscored`] = totals.answered - totals.scored;
       inc[`calls.${cls}.sumTopScore`] = totals.sumTopScore;
       inc[`calls.${cls}.sumMs`] = totals.sumMs;
       inc[`calls.${cls}.over1s`] = totals.over1s;
@@ -191,7 +194,7 @@ function addedUsage(current: ActivityDoc, before: ActivityDoc): ActivityDoc {
     calls[cls] = {
       n: (a?.n ?? 0) + (b?.n ?? 0),
       answered: (a?.answered ?? 0) + (b?.answered ?? 0),
-      scored: (a?.scored ?? a?.answered ?? 0) + (b?.scored ?? b?.answered ?? 0),
+      unscored: (a?.unscored ?? 0) + (b?.unscored ?? 0),
       sumTopScore: (a?.sumTopScore ?? 0) + (b?.sumTopScore ?? 0),
       sumMs: (a?.sumMs ?? 0) + (b?.sumMs ?? 0),
       // A maximum is not additive (see `flushSpaceActivity`).
@@ -275,8 +278,7 @@ export async function summariseActivity(
         _id: '$space',
         recall: { $sum: { $ifNull: ['$calls.recall.n', 0] } },
         answered: { $sum: { $ifNull: ['$calls.recall.answered', 0] } },
-        // Per bucket, so a window over buckets with and without the field takes each one as it was meant.
-        scored: { $sum: { $ifNull: ['$calls.recall.scored', '$calls.recall.answered', 0] } },
+        unscored: { $sum: { $ifNull: ['$calls.recall.unscored', 0] } },
         sumTopScore: { $sum: { $ifNull: ['$calls.recall.sumTopScore', 0] } },
         writes: { $sum: { $ifNull: ['$calls.write.n', 0] } },
         reads: { $sum: { $ifNull: ['$calls.read.n', 0] } },
@@ -313,12 +315,13 @@ export async function summariseActivity(
   return rows.map(r => {
     const calls = Number(r['recall'] ?? 0) + Number(r['reads'] ?? 0) + Number(r['writes'] ?? 0)
       + Number(r['files'] ?? 0);
-    const scored = Number(r['scored'] ?? 0);
+    const answered = Number(r['answered'] ?? 0);
+    const scored = answered - Number(r['unscored'] ?? 0);
     return {
       space: r._id,
       calls,
       recall: Number(r['recall'] ?? 0),
-      answered: Number(r['answered'] ?? 0),
+      answered,
       scored,
       writes: Number(r['writes'] ?? 0),
       // Guarded: a window with buckets but no calls would otherwise divide by zero and report NaN, which
