@@ -14,6 +14,12 @@
  * of `$set` (the store rejects one path in both), a field that is present and `undefined` is never re-set (the driver stores `null`), a wildcard
  * path prunes every element. The fields each kind may name are one table, `DELETABLE_FIELDS`.
  *
+ * ## What a removal of languages costs (Q-1215)
+ *
+ * A removal of `label@de` takes every spelling of German, so the helper has to know the language of each stored key. It reads each one once for
+ * all paths. The case counts how often a language is read, never the time: once for each path and once for each stored key, whatever the two
+ * numbers are.
+ *
  * Run: node --test testing/standalone/a-removal-is-reflected-by-one-helper-in-the-writers-and-the-planners.test.js
  * (requires a prior `npm run build:server`)
  */
@@ -22,9 +28,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripComments } from './_strip-comments.mjs';
 
-let reflectDeleteFields, DELETABLE_FIELDS;
+let reflectDeleteFields, DELETABLE_FIELDS, languageKeyOf;
 before(async () => {
   ({ reflectDeleteFields, DELETABLE_FIELDS } = await import('../../server/dist/brain/delete-fields.js'));
+  ({ languageKeyOf } = await import('../../server/dist/brain/merge-fields.js'));
 });
 
 describe('reflectDeleteFields: what a PATCH writer gets for the paths a caller named', () => {
@@ -69,6 +76,33 @@ describe('reflectDeleteFields: what a PATCH writer gets for the paths a caller n
         assert.ok(DELETABLE_FIELDS[kind].includes(field), `${kind} cannot name ${field} in deleteFields`);
       }
     }
+  });
+});
+
+describe('a removal of languages', () => {
+  /** A type whose `label` carries languages, and how often its declarations were asked for. */
+  const countedType = () => {
+    const type = { reads: 0, get propertySchemas() { this.reads += 1; return { label: { type: 'string', carries: { kind: 'languages' } } }; } };
+    return type;
+  };
+  const key = (i) => `label@de-x-l${i}`;
+
+  it('takes every spelling of a named language, and leaves the other languages and the spelling the same write states', () => {
+    const merged = { properties: { label: 'chair', 'label@DE': 'a', 'label@de--ltr': 'b', 'label@fr': 'c', 'label@pl': 'd', 'label@PL': 'e' } };
+    const set = {};
+    reflectDeleteFields(merged, ['properties.label@de', 'properties.label@PL'], ['properties'], set, {}, countedType(), { 'label@pl': 'd' });
+    assert.deepEqual(set, { properties: { label: 'chair', 'label@fr': 'c', 'label@pl': 'd' } });
+  });
+
+  it('reads a language once for each path and once for each stored key', () => {
+    const one = countedType();
+    assert.ok(languageKeyOf(one, key(0)), 'the key names no language here, so this case proves nothing');
+    const [paths, stored] = [20, 50];
+    const type = countedType();
+    const merged = { properties: Object.fromEntries(Array.from({ length: stored }, (_, i) => [key(i), 'v'])) };
+    reflectDeleteFields(merged, Array.from({ length: paths }, (_, i) => `properties.${key(i)}`), ['properties'], {}, {}, type);
+    assert.deepEqual(Object.keys(merged.properties), Array.from({ length: stored - paths }, (_, i) => key(paths + i)));
+    assert.ok(type.reads <= (paths + stored) * one.reads, `${type.reads / one.reads} languages read for ${paths} paths and ${stored} stored keys`);
   });
 });
 
