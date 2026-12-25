@@ -26,7 +26,8 @@
  *    built on `util/endpoint-cooldown.ts` — by ANY walk, a full scan included: without it, every claim of every space waits one bound
  *    for the one hung space. A space whose position clock alone was not read in time (`clock-timeout`) is `skipped` and not put aside: its
  *    other work does not need the clock. It counts towards K all the same, or a store that answers no reads would cost one wait per space
- *    in every tick. Quarantine begins on the FIRST timeout, before the walk's next slot enters. A write to the space
+ *    in every tick. It is waited for once ({@link waitingOnceForAClock}): until its clock has been read, later work that needs the clock is
+ *    refused at once and counts for nothing, so K such spaces end one tick and not every one. Quarantine begins on the FIRST timeout, before the walk's next slot enters. A write to the space
  *    (`markSpaceMayHaveWork`) lifts it for ONE probe ({@link liftQuarantine}), and the probe is single-flight per space. A
  *    quarantined space is neither a success nor a timeout to the tick, and a claim walk neither notes it empty nor claimed.
  *  - **a space whose rename is not over is left out** (`spaceIsMovingAway`, Q-1152): a part of its collections stands under the new id, so a job
@@ -78,6 +79,7 @@ import { signalHousekeeping } from './housekeeping-signals.js';
 import { spaceIsMovingAway } from '../spaces/space-lookup.js';
 import { log, peerText } from './log.js';
 import { mapLimit } from './map-limit.js';
+import { waitingOnceForAClock } from './one-clock-wait.js';
 import { SKIP_WARNING_WINDOW_MS } from './single-flight.js';
 import { warnOnce } from './warn-once.js';
 import {
@@ -370,7 +372,7 @@ export function createHousekeepingWalk(
       let value: R | undefined;
       let thrown: { err: unknown } | undefined;
       try {
-        value = await frames.run(frame, () => withinHousekeepingBound(() => fn(space, ctx), opMs === undefined ? undefined : { opMs }));
+        value = await frames.run(frame, () => waitingOnceForAClock(() => withinHousekeepingBound(() => fn(space, ctx), opMs === undefined ? undefined : { opMs })));
       } catch (err) {
         thrown = { err };
       }
@@ -399,7 +401,7 @@ export function createHousekeepingWalk(
       };
       if (verdict === 'space-not-ready' || verdict === 'clock-timeout') {
         // Skipped this tick and said once per window: the space has no positions to work with. No quarantine is begun and a standing one is not
-        // ended; its probe is over all the same. One that OWES its positions (`PositionsBuilding`) was answered by the store, so it counts for
+        // ended; its probe is over all the same. One that OWES its positions (`PositionsBuilding`), or was refused without a wait, counts for
         // nothing; one whose clock was not read in time cost a wait, so it counts as a timeout does.
         endProbe(spaceId);
         slots[index] = { spaceId, status: 'skipped' };

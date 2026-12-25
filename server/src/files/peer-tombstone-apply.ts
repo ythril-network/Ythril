@@ -65,6 +65,12 @@
  * published beside it, as it would have been at the first try. An instance that serves nobody notes nothing, publishes nothing and needs no clock;
  * so it cannot tell, and a page of it that stopped part way judges such a file as a page that comes for the first time does.
  *
+ * ## One page after another
+ *
+ * The same deletion can be under way twice in one space: pushed by a member while a cycle pulls it, or sent again by a sender that gave up waiting. Side by
+ * side both read the old file, the first removed it, someone uploaded another one, and the second removed that. So the pages of a space take turns
+ * (`pageTurns`), and the second finds what the first left: the id on record, or its note. The sweep takes no turn: it acts on a note only as it read it.
+ *
  * What it does not do: the row's delete does not carry `deleteBound` as a record's does, because a file's bytes go first and cannot be bound by a
  * predicate. Each row is read again right before its removal and judged again when it changed, so what is left is a version that lands between
  * that read and the unlink.
@@ -73,6 +79,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { readStoredById } from '../db/read-by-id.js';
 import { spaceCollection } from '../db/space-collection.js';
+import { withinWriteBound } from '../db/write-bound.js';
+import { keyedLock } from '../util/keyed-lock.js';
 import { getConfig } from '../config/loader.js';
 import type { FileMetaDoc } from '../config/types.js';
 import { isComparableIso } from '../util/comparable-iso.js';
@@ -91,8 +99,8 @@ import { notedDeletionEnded, recreatedSince, type NotedDeletion } from './tombst
 import { isInstanceLocalFile } from '../sync/file-conflict.js';
 import {
   dropRelayedNote, heldFileTombstoneIds, noteRelayedFileTombstones, readFileDeletionClock, relayedNotes, storeRelayedFileTombstones,
-  type RelayedFileTombstone,
 } from './tombstones.js';
+import type { RelayedFileTombstone } from './relayed-tombstone-rows.js';
 import { RequestRefusal } from '../util/errors.js';
 import { MAX_PEER_PATH_LENGTH } from '../util/request-bounds.js';
 
@@ -213,7 +221,17 @@ export async function applyPeerFileTombstones(
   out.applied = page.size;
   warnArrivalsNotStored(where, localSpaceId, 'file tombstone', 'refused', out.refused);
   if (page.size === 0) return out;
+  // Inside the write bound, so a store that hangs under one page does not hold the turn of the pages behind it.
+  return pageTurns.run(localSpaceId, () => withinWriteBound(() => applyAdmitted(localSpaceId, page, delivery, where, out)));
+}
 
+/** One page of a space at a time, from its read of what is held to its publish (see "One page after another" in the module docblock). */
+const pageTurns = keyedLock();
+
+/** Apply the admitted elements of one page, in its turn. */
+async function applyAdmitted(
+  localSpaceId: string, page: ReadonlyMap<string, Admitted>, delivery: Delivery, where: string, out: FileTombstoneApplyOutcome,
+): Promise<FileTombstoneApplyOutcome> {
   // An id already held is applied: skipped here, neither counted nor stored again.
   const held = await heldFileTombstoneIds(localSpaceId, [...page.keys()]);
   const fresh = [...page.values()].filter(a => !held.has(a.id));
@@ -229,7 +247,7 @@ export async function applyPeerFileTombstones(
   const decline = (a: Admitted, v: Verdict & { act: 'decline' }): void =>
     recordDecline(ledger, { id: a.id, reason: v.reason, kind: 'file', what: 'file', issuer: a.issuer ?? delivery.peerInstanceId, delivery, target: v.target ?? undefined });
   const keep = new Map<string, RelayedFileTombstone>();
-  const removals: Array<{ a: Admitted; row: HeldFile | undefined; verdict: Verdict }> = [];
+  const judged: Array<{ a: Admitted; row: HeldFile | undefined; verdict: Verdict }> = [];
   const removed: Record<DeletionGround, number> = { issuer: 0, upstream: 0 };
   let failure: unknown;
   let failed = false;
@@ -239,13 +257,16 @@ export async function applyPeerFileTombstones(
       const verdict = judge(a, row, delivery, selfId, notes.get(a.id));
       if (verdict.act === 'decline') { decline(a, verdict); continue; }
       keep.set(a.id, verdict.kept);
-      if (verdict.act !== 'remove') continue;
-      removals.push({ a, row, verdict });
-      rows.delete(a.key); // a second tombstone for the path in this page finds it gone
+      judged.push({ a, row, verdict });
+      if (verdict.act === 'remove') rows.delete(a.key); // a second tombstone for the path in this page finds it gone
     }
     // Before the first removal (see the module docblock); and only where there is someone to pass them on to.
     const generation = relay ? await noteRelayedFileTombstones(localSpaceId, [...keep.values()]) : undefined;
-    for (const { a, row, verdict: decided } of removals) {
+    // Looked at once more after the notes: a noted deletion refuses an arrival of the version it names, so a file that is not here now does not come.
+    // One that came since the first read is judged below, although its deletion had found nothing.
+    const standing = await readRows(localSpaceId, judged.map(({ a }) => a.key));
+    for (const { a, row, verdict: decided } of judged) {
+      if (decided.act === 'keep' && !standing.has(a.key)) continue;
       // The row as it is now: the page's own read is behind a write and every removal before this one.
       const current = (await readRows(localSpaceId, [a.key])).get(a.key);
       const verdict = isDeepStrictEqual(current, row) ? decided : judge(a, current, delivery, selfId, notes.get(a.id));

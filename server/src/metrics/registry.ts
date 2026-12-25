@@ -416,7 +416,7 @@ export const HOUSEKEEPING_FAILURE_KINDS = Object.keys(FAILURE_KIND_SERIES) as Sp
  */
 export const housekeepingSpaceFailuresTotal = new Counter({
   name: 'ythril_housekeeping_space_failures_total',
-  help: 'Housekeeping steps that failed for a space or stopped, by step and kind (failure, timeout, store_down, stalled)',
+  help: 'Housekeeping steps that failed for a space or stopped, by step and kind (failure, timeout, store_down, stalled, not_ready)',
   labelNames: ['step', 'kind'] as const,
   registers: [register],
 });

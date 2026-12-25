@@ -63,6 +63,8 @@ const OWED_CHECK_HOME = 'server/src/files/move-markers.ts';
 const EXEMPT = new Map([
   ['server/src/files/tombstones.ts#forgetFileTombstonesOf',
     'the space wipe: it forgets every tombstone and every marker of the space by design — the space no longer holds the files a move would carry, so nothing is owed in it'],
+  ['server/src/files/tombstones.ts#dropNotesAsRead',
+    'the notes of a member\'s deletions: its filter takes only pending rows of `origin: \'relayed\'`, and such a row is written without a move\'s marker'],
 ]);
 
 /** The fewest sites that mean the derivation looked at the right place (far under what is held, so a removal is not a tripwire). */

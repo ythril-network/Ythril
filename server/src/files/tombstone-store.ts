@@ -219,7 +219,8 @@ export const wipeGenerationOf = (spaceId: string): number => wipeGenerations.of(
 /**
  * Mark a wipe of the space's file tombstones: the next generation. Called by the one wipe (`forgetFileTombstonesOf`, in
  * `tombstones.ts`, under the space's publish lock) in the same step as its delete — the delete alone is what a publish in flight
- * undoes, and the generation alone says nothing about the rows.
+ * undoes, and the generation alone says nothing about the rows. And for a restore (`markFileTombstonesDropped`), which drops the collection with
+ * the space's others, while every write of the space is refused.
  */
 export const bumpWipeGeneration = (spaceId: string): void => { wipeGenerations.bump(spaceId); };
 

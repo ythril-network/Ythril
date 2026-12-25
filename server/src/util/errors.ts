@@ -136,11 +136,18 @@ export class PositionsSeedUnavailable extends Error {
  * limit, or this caller's own share of time was over while the read goes on. `limit` is which of the two it was: `env` names the setting
  * that moves it, and is absent for a caller that stopped waiting. A store timeout like any other to a door; a housekeeping walk tells it
  * apart (`walkVerdict`: `clock-timeout`), because the space's other work does not need the clock.
+ *
+ * `waited: false` is a walk that was refused at once, because an earlier wait for this clock had run out; `limit` is then the earlier one's.
  */
 export class PositionClockTimeout extends StoreTimeout {
-  constructor(stream: string, spaceId: string, readonly limit: { readonly ms: number; readonly env?: string }, options?: { cause?: unknown }) {
+  readonly waited: boolean;
+  constructor(
+    stream: string, spaceId: string, readonly limit: { readonly ms: number; readonly env?: string },
+    { waited = true, ...options }: { cause?: unknown; waited?: boolean } = {},
+  ) {
     super(`the first read of the ${stream}s of space '${peerText(spaceId)}'`, options);
     this.name = 'PositionClockTimeout';
+    this.waited = waited;
   }
 }
 

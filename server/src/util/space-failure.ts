@@ -19,6 +19,7 @@
  * | only a LABEL says "the driver would try again" | `store-down` when the store does not answer a ping, else the space's own |
  * | a bound of ours ended it (`isWriteTimeout`: `StoreTimeout`, `MongoOperationTimeoutError`, code 50) | `store-down` when the store does not answer a ping, else `space-timeout` |
  * | the same, and what it ended is the first read of the space's position clock (`PositionClockTimeout`) | `store-down` when the store does not answer a ping, else `clock-timeout`: skipped this tick and not put aside, counted as a timeout |
+ * | the same, refused at once because an earlier wait for that clock had run out (`waited: false`) | `store-down` when the store does not answer a ping, else `space-not-ready`: it cost no wait, so it counts for nothing |
  * | code 112 `WriteConflict`: one hot document | `space-failure` while the store answers |
  * | a space that owes its positions (`PositionsBuilding`) | `space-not-ready`: skipped this tick, not a failure, said once per window |
  * | anything else | `space-failure` |
@@ -95,7 +96,9 @@ export async function walkVerdict(err: unknown, { storeAnswers }: VerdictDeps): 
     if (!(await storeDoesAnswer(storeAnswers))) return 'store-down';
     if (chain.some(e => writeErrorCode(e) === WRITE_CONFLICT)) return 'space-failure';
     if (!timedOut) return 'space-failure';
-    return clockTimeoutIn(err) ? 'clock-timeout' : 'space-timeout';
+    const clock = clockTimeoutIn(err);
+    if (clock) return clock.waited ? 'clock-timeout' : 'space-not-ready';
+    return 'space-timeout';
   } catch {
     return 'space-failure';
   }
@@ -113,9 +116,10 @@ export interface BoundNote { ms: number; env?: string }
  * that moves it, because the driver's text for a timeout says nothing an operator can act on.
  */
 export function failureReason(verdict: WalkVerdict, err: unknown, bound?: BoundNote): string {
-  if (verdict === 'space-not-ready') return 'positions building';
   // The limit is the clock's own, never the walk's: the read runs outside the walk's bound (`util/position-clock.ts`).
-  if (verdict === 'clock-timeout') return `its position clock was not read ${within(clockTimeoutIn(err)?.limit)}`;
+  const clock = verdict === 'space-not-ready' || verdict === 'clock-timeout' ? clockTimeoutIn(err) : undefined;
+  if (clock || verdict === 'clock-timeout') return `its position clock was not read ${within(clock?.limit)}`;
+  if (verdict === 'space-not-ready') return 'positions building';
   if (verdict !== 'space-timeout') return peerText(err);
   if (!bound) return 'a database operation ran past its time bound';
   return `a database operation ran past its time bound of ${figure(bound)}`;

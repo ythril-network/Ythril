@@ -383,7 +383,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Sync:** a file deletion is no longer placed by the server's own clock when the database cannot be read, which could keep a peer from ever getting it; the delete or move is refused `503` before anything is removed.
 - **Sync:** a slow database no longer holds a file delete, or a space wipe behind it, without limit after a start.
 - **Sync:** an instance that passes deletions on refuses the bytes of a deleted file also when the database failed during the deletion; another peer could bring the file back.
-- **Sync:** when a peer sends a deletion again because the database failed, a new file uploaded at that path in the meantime stays; an instance that passes deletions on erased it.
+- **Sync:** on an instance that passes deletions on, a new file uploaded at a deleted path stays when a peer sends that deletion again; before, it could be erased.
 - **Housekeeping:** a space whose position clock is not read in time is passed over for that round, not set aside for minutes; its log line says so.
 - **Import/export:** a client still sending an upload the server refused early reads the refusal, not a cut after five seconds.
 - **Schema:** a passed round keeps a later edge-label declaration; a local RDF switch is not logged as the networks', and `rdf_switched_off` is answered only when RDF stops; a conversion write conflict is retried, not listed `functional_taken`; a resumed conversion counts every record.

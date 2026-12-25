@@ -52,7 +52,7 @@ import { logInternalAudit } from '../audit/audit.js';
 import { FILE_MOVE_FINISH_OPERATION } from '../audit/middleware.js';
 import { fileMovesFinishedByHousekeepingTotal } from '../metrics/registry.js';
 import { finishOwedMove } from './move-cascade.js';
-import { fileTombstoneStaleBefore } from './tombstones.js';
+import { fileTombstoneStaleBefore, readFileDeletionClock } from './tombstones.js';
 import { MOVE_MARKER_KEEP_MS, createMoveMarkerPager, moveIsOwed, recordMoveAttempt, type MoveMarker } from './move-markers.js';
 import { publishOwedMoves } from './owed-moves-seen.js';
 
@@ -148,6 +148,8 @@ export async function finishOwedMoves(
     // The pass's time is spent: no new move is started (one already running is never interrupted), no attempt is counted for it, and
     // it is waiting for the next pass.
     if (Date.now() >= deadlineAt) { outcome.waiting++; return; }
+    // Nor for one whose space cannot say yet where its deletions stand: that wait is the space's, and a move has only so many attempts.
+    await readFileDeletionClock(spaceId);
     const attempts = (m.attempts ?? 0) + 1;
     // Counted before the try: a try a restart ended is a try spent.
     await recordMoveAttempt(spaceId, m.from, m.to, attempts, new Date(now.getTime() + backoffMs(attempts, lim)).toISOString());
