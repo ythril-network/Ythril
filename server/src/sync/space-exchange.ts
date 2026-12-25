@@ -365,6 +365,8 @@ async function exchangeSpaceWithMember(
     if ((shouldPull || shouldPush) && turn.mayContinue() && !isShuttingDown()) {
       const fc = await syncFiles(member, spaceId, remoteSpaceId, net.id, headers, fetchOpts, shouldPull, shouldPush, turn);
       out.pulled.files += fc.pulledFiles; out.pushed.files += fc.pushedFiles;
+      const stops = { stoppedEarly: fc.stoppedEarly, capped: [], held: [], local: [], closing: [] };
+      legOutcome(out, spaceId, 'files', stops, '');
     }
     // Merkle integrity check (opt-in: network.merkle === true); its verdict arms or clears the file-row re-read.
     if (net.merkle && turn.mayContinue() && !isShuttingDown()) {
@@ -395,11 +397,11 @@ async function exchangeSpaceWithMember(
   return out;
 }
 
-/** What one leg (pull or push) of a turn reports beside its counts: each stop kind into its own list of the turn (bundle-39 D1, D5). */
+/** What one leg (pull, push or files) of a turn reports beside its counts: each stop kind into its own list of the turn (bundle-39 D1, D5). */
 type LegStops = { stoppedEarly: string[]; capped: string[]; held: string[]; local: string[]; closing: string[]; storeDown?: boolean };
 
 /** File one leg's stops into the turn: errors into `incomplete`, caps into `capped`, pages this instance could not land into `localFaults`, shutdown into `interrupted`. */
-function legOutcome(out: Turn, spaceId: string, leg: 'receive' | 'push', pc: LegStops, cappedWhy: string): void {
+function legOutcome(out: Turn, spaceId: string, leg: 'receive' | 'push' | 'files', pc: LegStops, cappedWhy: string): void {
   if (pc.stoppedEarly.length > 0) out.incomplete.push(`space '${spaceId}' ${leg}: ${pc.stoppedEarly.join(', ')}`);
   if (pc.capped.length > 0) out.capped.push(`space '${spaceId}' ${leg}: ${pc.capped.join(', ')} ${cappedWhy}`);
   if (pc.local.length > 0) {

@@ -20,7 +20,6 @@ import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
-import { PEER } from './_pull-door.mjs';
 import { CREW, FREE, HOUR, declinedRow, openMemberLackingASpace } from './_a-member-lacking-a-space.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
@@ -50,13 +49,15 @@ describe('a stored decline is lifted only by an answer read whole', { skip }, ()
   const manifestAsked = () => door.state.manifestRequests.some(q => q.spaceId === CREW);
   const stored = () => [door.member().declinedSpaces ?? [], door.member().declineReasons?.[CREW]?.reason];
 
-  it('1. a page of a gateway in the place of the manifest leaves the decline standing and listed', async () => {
+  it('1. a page of a gateway in the place of the manifest leaves the decline standing, and the cycle fails and names the space', async () => {
     await onlyTheManifest();
     door.state.manifest = (_req, res) => { res.status(200).type('html').send('<html>the service is starting</html>'); };
     const { row } = await door.cycle();
     assert.ok(manifestAsked(), 'control: the manifest was not asked for');
     assert.deepEqual(stored(), [[CREW], 'not-carried'], 'a page nobody could read was taken for the member carrying the space');
-    assert.deepEqual(declinedRow(row, CREW)?.reasons, { [PEER]: 'not-carried' }, `the history row hides the space: ${JSON.stringify(row)}`);
+    // A file list nobody can read is a failure of the space's turn (Q-1125), so the row names the space as failed and not beside it as declined.
+    assert.deepEqual([row.status, declinedRow(row, CREW)], ['failed', undefined], JSON.stringify(row));
+    assert.ok((row.errors ?? []).some(e => e.includes(`'${CREW}'`)), `the history row hides the space: ${JSON.stringify(row)}`);
   });
 
   it('control: the member\'s own manifest lifts it', async () => {
