@@ -10,13 +10,19 @@
  *   handshake. A note is written once, so a later start finds nothing to do.
  * - **An instance that is a member already keeps the token of a finished invite.** Nothing here tells which of its tokens it uses, so the log names
  *   the one of an invite beside another one, or beside a join that still waits, for the administrator to decide.
+ * - **A token bound to an instance that an administrator gave more than its instance reaches stays as it is, and the log names it** at every start:
+ *   what it reaches is decided at each request (`auth/peer-reach.ts`).
  */
 import bcrypt from 'bcrypt';
 import type { Config, TokenRecord, VoteRound } from '../config/types.js';
+import { SPACE_AREAS } from '../config/rights-shape.js';
 import { getConfig, getSecrets, saveConfig } from '../config/loader.js';
+import { isInstanceAdmin } from '../auth/instance-admin.js';
+import { effectiveRung, floorRung } from '../auth/mint-cap.js';
 import { isKnownPeer } from '../auth/peer-identity.js';
+import { peerReach } from '../auth/peer-reach.js';
 import { endOutlivedHandshakes } from './admit-member.js';
-import { log, peerText } from '../util/log.js';
+import { log, peerList, peerText } from '../util/log.js';
 
 const OF_AN_INVITE = ' (handshake)';
 /** The name of a token that an invite makes. In a config older than the mark, the name alone says where the token comes from. */
@@ -75,6 +81,36 @@ function nameDoubtfulTokens(cfg: Config): void {
   }
 }
 
+/** What a token holds that its instance does not reach here, in words. Empty where the token says no more than the networks do. */
+function heldBeyondReach(cfg: Config, token: TokenRecord): string[] {
+  const { rights } = token;
+  const reach = peerReach(cfg, token);
+  if (!rights || !reach) return [];
+  const held: string[] = [];
+  const everySpace = SPACE_AREAS.some(area => floorRung(rights, area) !== 'none');
+  if (everySpace) held.push('rights for every space');
+  // A token that a handshake made keeps the spaces of a network its instance has left, so for those the names say nothing about an administrator.
+  const apart = everySpace || token.name.startsWith('peer:') ? []
+    : cfg.spaces.map(s => s.id).filter(id => reach(id) === 'none' && SPACE_AREAS.some(area => effectiveRung(rights, id, area) !== 'none'));
+  if (apart.length > 0) held.push(`rights in ${peerList(apart)}`);
+  if (rights.createSpaces) held.push('the right to create spaces, which it keeps');
+  return held;
+}
+
+/** Name the tokens bound to an instance that an administrator gave more than the networks give it. */
+function nameWideTokens(cfg: Config): void {
+  for (const t of cfg.tokens.filter(token => token.peerInstanceId)) {
+    const who = `PAT '${peerText(t.name)}' (${peerText(t.id)}) is bound to instance ${peerText(t.peerInstanceId)}`;
+    if (isInstanceAdmin(t)) {
+      log.warn(`${who} and is an administrator's token: it reaches everything here for as long as the two instances share any network. `
+        + 'Delete it under Settings, Tokens, if you do not need it, and never give it to another instance.');
+      continue;
+    }
+    const held = heldBeyondReach(cfg, t);
+    if (held.length > 0) log.warn(`${who} and has ${peerList(held, ' and ')}. It reaches only the spaces the two instances share now. For other work, make a token that is bound to no instance.`);
+  }
+}
+
 /** Settle what a stopped server, a changed config or an older version left open. */
 export async function settleHandshakes(): Promise<void> {
   const inUse = await roundsInUse(getConfig());
@@ -82,4 +118,5 @@ export async function settleHandshakes(): Promise<void> {
   const steps = [markUnfinished(cfg), endOutlivedHandshakes(cfg), noteHeldJoins(cfg, inUse)];
   if (steps.includes(true)) saveConfig(cfg);
   nameDoubtfulTokens(cfg);
+  nameWideTokens(cfg);
 }

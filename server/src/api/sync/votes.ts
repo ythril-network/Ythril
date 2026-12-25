@@ -6,7 +6,7 @@
 import { Router } from 'express';
 import { syncRateLimit } from '../../rate-limit/middleware.js';
 import { getConfig, saveConfig } from '../../config/loader.js';
-import { requireAuth, denyReadOnly } from '../../auth/middleware.js';
+import { requireAuth, denyReadOnlyAsIssued } from '../../auth/middleware.js';
 import { peerRelayCaller } from '../../auth/peer-relay.js';
 import { roundForPeer } from '../../networks/round-local-state.js';
 import { acceptVoteCast, castFromBody } from '../../util/signing.js';
@@ -59,7 +59,7 @@ syncVotesRouter.get('/networks/:networkId/votes', syncRateLimit, requireAuth, re
  * POST /api/sync/networks/:networkId/votes/:roundId
  * Peer submits or relays a vote: { vote: 'yes' | 'veto', instanceId }
  */
-syncVotesRouter.post('/networks/:networkId/votes/:roundId', syncRateLimit, requireAuth, requireNetworkStanding('votes-relay'), denyReadOnly, async (req, res) => {
+syncVotesRouter.post('/networks/:networkId/votes/:roundId', syncRateLimit, requireAuth, requireNetworkStanding('votes-relay'), denyReadOnlyAsIssued, async (req, res) => {
   try {
     /*
      * WHO before WHAT: `requireNetworkStanding('votes-relay')` has already refused every caller that is not an administrator or a

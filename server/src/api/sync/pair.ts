@@ -11,7 +11,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { authRateLimit, syncRateLimit } from '../../rate-limit/middleware.js';
-import { requireAuth, denyReadOnly } from '../../auth/middleware.js';
+import { requireAuth, denyReadOnlyAsIssued } from '../../auth/middleware.js';
 import { getConfig } from '../../config/loader.js';
 import { answerPairing, confirmPairing } from '../../networks/member-introductions.js';
 import { sendCaughtFailure } from '../send-failure.js';
@@ -41,7 +41,7 @@ syncPairRouter.post('/networks/:networkId/pair', authRateLimit, async (req, res)
   }
 });
 
-syncPairRouter.post('/networks/:networkId/pair/confirm', syncRateLimit, requireAuth, denyReadOnly, async (req, res) => {
+syncPairRouter.post('/networks/:networkId/pair/confirm', syncRateLimit, requireAuth, denyReadOnlyAsIssued, async (req, res) => {
   const parsed = ConfirmBody.safeParse(req.body);
   if (!parsed.success) { res.status(400).json(refusalOfParse(parsed.error)); return; }
   try {

@@ -9,7 +9,7 @@ import { syncRateLimit } from '../../rate-limit/middleware.js';
 import { peerBoundTo } from '../../auth/peer-bound.js';
 import { listTombstonesAfterPosition } from '../../brain/tombstones.js';
 import { pageAnswer, pushAnswer } from '../../sync/wire-answer.js';
-import { requireAuth, denyReadOnly } from '../../auth/middleware.js';
+import { requireAuth, denyReadOnlyAsIssued } from '../../auth/middleware.js';
 import { sendCaughtFailure } from '../send-failure.js';
 import { withinWriteBound } from '../../db/write-bound.js';
 import { applyPeerTombstones, MAX_TOMBSTONES_PER_REQUEST } from '../../sync/tombstone-apply.js';
@@ -68,7 +68,7 @@ syncTombstonesRouter.get('/tombstones', syncRateLimit, requireAuth, async (req, 
 export const TombstonePage = z.object({ tombstones: z.array(z.unknown()).max(MAX_TOMBSTONES_PER_REQUEST).default([]) });
 
 /** POST /api/sync/tombstones — apply tombstones received from a peer */
-syncTombstonesRouter.post('/tombstones', syncRateLimit, requireAuth, denyReadOnly, async (req, res) => {
+syncTombstonesRouter.post('/tombstones', syncRateLimit, requireAuth, denyReadOnlyAsIssued, async (req, res) => {
   try {
     const { spaceId, networkId } = req.query as Record<string, string>;
     if (pushAllowed(res, spaceId, networkId, req.authToken) === null) return;
@@ -170,7 +170,7 @@ syncTombstonesRouter.get('/file-tombstones', syncRateLimit, requireAuth, async (
  * delivered them — `recordArrivedFile`'s placeholder) is authorless to it (`fileTargetOf`), so the file's origin deleting
  * what a peer delivered first is applied, never declined; what is declined is a row somebody authored.
  */
-syncTombstonesRouter.post('/file-tombstones', syncRateLimit, requireAuth, denyReadOnly, async (req, res) => {
+syncTombstonesRouter.post('/file-tombstones', syncRateLimit, requireAuth, denyReadOnlyAsIssued, async (req, res) => {
   try {
     // `spaceId` is typed as present: pushAllowed refuses the request (400) before anything reads it, if it is not.
     const { spaceId, tombstones } = (req.body ?? {}) as { spaceId: string; tombstones?: unknown[] };
