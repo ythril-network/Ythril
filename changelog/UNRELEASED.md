@@ -9,6 +9,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | Changes on upgrade | Action |
 |---|---|
 | A network where a member lacks a space reads `partial`, not `failed`, and sends no `sync.cycle.completed`; `sync.cycle.partial` fires when the missing or held spaces change | Accept or dismiss the space on that member; also alert on `ythril_space_exchange_declined` |
+| A space's usage figures rise: searches, MCP and Review count now, and SPARQL queries move from `recall` to reads | None; do not compare them with the figures from before |
 | Records tied on a `sort` field of `POST /api/filter` or MCP `filter` come in landing order, no longer by id | None; page with `skip` as before |
 | An RDF import with `schema` set builds the space's schema from the file's classes and shapes and writes it only when the data passes; it needs `schema: write` | None; without `schema` an import is unchanged |
 | A space import sent slower than 16 KiB/s or silent over a minute is refused `408`, then `429` with `Retry-After` for a minute | Send backups faster, without pauses |
@@ -278,6 +279,8 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 
 ### Fixed
 
+- **Usage figures:** searches count again. Since 5.0 a space showed 0 recalls however often it was searched, and a call through MCP or `POST /api/<tool>` never counted. Figures from before the upgrade stay as they are.
+- **Usage figures:** resolving, merging, dismissing or reopening in Review counts as a write in the item's space. A SPARQL query counts as a read, no longer as a search.
 - **Entity search:** the A-Z mode lists an entity for any part of its name, in any case: the name typed whole first, then names that start with the words. It found only a whole, exactly typed name.
 - **Entity search:** switching between Semantic and A-Z searches again, the list opens for the next words typed after a pick, a search without a match says so, and the list never shows rows found for other words.
 - **Search:** in the web client a file that matches by its name or description says so under its name, and is not counted as a passage. It was drawn as a block of raw JSON, and so was every passage without its text; that one now shows its heading or number.

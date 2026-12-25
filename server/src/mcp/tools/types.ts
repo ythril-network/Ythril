@@ -1,6 +1,7 @@
 import type { Config, SpaceConfig } from '../../config/types.js';
 import type { WebhookActor } from '../../webhooks/webhook-actor.js';
 import type { TokenRights } from '../../config/rights-shape.js';
+import type { CallClass, SpaceUse } from '../../metrics/space-activity.js';
 
 /**
  * The space schemas injected into each tool's `inputSchema`. The `space` enum is
@@ -108,6 +109,12 @@ export interface ToolContext {
    * R12): the twin of a REST route's `req.auditChangesExplicit`. Wins over {@link recordChanges}.
    */
   recordAuditChanges?: (changes: Array<{ field: string; from?: string | number | boolean | null; to?: string | number | boolean | null }>) => void;
+  /**
+   * Say which spaces the call used, for the usage counters (Q-1214), where the ones it NAMED are not the answer: a search says what it found in
+   * each, a review act names a row and no space. The last word holds, so a search says its spaces before it searches and again with the outcome:
+   * one that fails is still a search. Unsaid, the named spaces count.
+   */
+  recordUse?: (uses: readonly SpaceUse[], cls?: CallClass) => void;
 }
 
 /**

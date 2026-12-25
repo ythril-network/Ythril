@@ -52,6 +52,7 @@ import { edgeIdentityTakenAnswer } from '../brain/edge-rekey.js';
 import { answerFileActFailure } from '../files/act-failure-answer.js';
 import { answerForCaught } from '../util/answer-for-caught.js';
 import { spaceActAnswer } from '../spaces/space-act-answer.js';
+import { readSpacesOfCallAcross } from '../spaces/read-scope.js';
 import { NotFoundError, ToolRefusal, readNotReadyAnswer } from '../util/errors.js';
 import { WriteConflict } from '../brain/write-plan/types.js';
 import { RecordVersionAtCeiling } from '../brain/write-precondition.js';
@@ -399,6 +400,8 @@ async function dispatchTool(req: ToolCallRequest, admitted: (() => void)[], fact
   const callSpace = rawSpace;
   // Every named space passed existence, reach and the rung: the row of what happens from here names the first one (a view's members replace it below).
   facts.auditSpace = callSpace;
+  // The spaces the call used, unless its tool says otherwise (`recordUse`): each one it named, a view as the members it reads, each once.
+  facts.uses = readSpacesOfCallAcross({ viewReads, accessibleSpaceIds }, rawSpaces).map(space => ({ space }));
   // Which door asked, in the judge's and the metric's vocabulary: `POST /api/<tool>` arrives as transport `rest` and is the `tool` door.
   const writeDoor = writeDoorOfTransport(caller.transport);
 
@@ -659,6 +662,7 @@ async function dispatchTool(req: ToolCallRequest, admitted: (() => void)[], fact
       auditIdentity: { authMethod: caller.authMethod, oidcSubject: caller.oidcSubject },
       recordChanges: (before, after) => { facts.snapshots = { before, after }; },
       recordAuditChanges: (changes) => { facts.snapshots = { explicit: changes }; },
+      recordUse: (uses, cls) => { facts.uses = uses; facts.useClass = cls; },
     });
     // A `Retry-After` a tool carries on its result (a returned store failure) leaves the result here and rides the outcome, as a thrown one's does.
     const { retryAfterSeconds: resultRetryAfter, ...unwrapped } = handled ?? ({} as ToolResult);

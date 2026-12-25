@@ -41,6 +41,7 @@ import { SCHEMA_VERSION_FILTER_SCHEMA, readSchemaVersionAsk } from '../../brain/
 import { schemaVersionResolver, schemaVersionEcho } from '../../brain/schema-version-filter.js';
 import { networkIdsSharedWithCaller } from '../../networks/network-spaces.js';
 import { andPredicates } from '../../db/and-predicates.js';
+import { askedSpaces, classOfFilter, usesOfSearch } from '../../metrics/search-use.js';
 import { readQuantityOperands, quantityPredicatesFor, quantitySortables, typesNamedByAll } from '../../brain/quantity-filter.js';
 import { LANG_SCHEMA, langOf, projectionForLanguageRead } from '../../brain/language-read.js';
 import { kindOfCollection } from '../../brain/converted-values.js';
@@ -186,6 +187,8 @@ export const queryTool: ToolHandler = {
     const members = ctx.callSpaces.length > 0
       ? readSpacesOfCallAcross(ctx, ctx.callSpaces)
       : reachable;
+    const asked = askedSpaces(ctx.callSpaces.length > 0 ? members : undefined, reachable);
+    ctx.recordUse?.(usesOfSearch(asked, new Map(), []));
     // PER MEMBER (Q-771): each member's meta decides what `type` reads as and its due-date policy. Resolved once for the call, a view's
     // members were read with the view's (absent) meta. A call reading no member still resolves once, so a bad argument is refused all the same.
     const predicateOf = new Map<string, Record<string, unknown>>();
@@ -299,6 +302,10 @@ export const queryTool: ToolHandler = {
       return andPredicates(quantityOf.get(mid) ?? predicateOf.get(mid) ?? {}, ...clauses) ?? {};
     };
 
+    // A page that only lists counts as a read of the space, not as a search of it (`metrics/search-use.ts`).
+    const useClass = classOfFilter(predicateOf.values(), !!(entityName || fromName || toName || versionOf) || period.at !== null);
+    ctx.recordUse?.(usesOfSearch(asked, new Map(), []), useClass);
+
     // Resolved before the read, so a bad `maxBytes` is an error rather than a query that ran first — and because the
     // READ is bounded by it: `limit` is not capped, so what bounds the heap is the budget (`Q-108`).
     const queryBudget = resolveBudget(a as BudgetRequest, defaultBudgetChars(ctx.transport), carriagesFor(ctx.transport));
@@ -317,16 +324,28 @@ export const queryTool: ToolHandler = {
     const merge = members.length > 1
       ? projectionForOrderedMerge(readProjection, Object.keys(order))
       : { read: readProjection, finish: undefined };
+    // Which members the answer's rows came from, for the usage counters: kept beside the rows, since a projection may leave `spaceId` out.
+    const memberOf = new WeakMap<object, string>();
+    const inAnswer = new Set<string>();
     const page = await pageAcrossMembers<Record<string, unknown>>({
       members,
       limit,
       skip,
       ceiling: PROXY_PAGE_CEILING,
       compare: compareBySort(order),
-      readMember: async (mid, lim, sk) => decorateMemberRows(coll, mid,
-        (await queryBrain(mid, coll, await filterFor(mid), merge.read, lim, maxTimeMS, sk, order, read, startedAt)) as Array<Record<string, unknown>>),
-      // The merge takes off what it added to order by (and every order-only field), itself: no caller strips by hand.
-      ...(merge.finish ? { finish: merge.finish } : {}),
+      readMember: async (mid, lim, sk) => {
+        const rows = await decorateMemberRows(coll, mid,
+          (await queryBrain(mid, coll, await filterFor(mid), merge.read, lim, maxTimeMS, sk, order, read, startedAt)) as Array<Record<string, unknown>>);
+        for (const row of rows) memberOf.set(row, mid);
+        return rows;
+      },
+      // The merge takes off what it added to order by (and every order-only field), itself: no caller strips by hand. It runs on the rows of the
+      // page alone, so the members it sees are the answer's.
+      finish: row => {
+        const mid = memberOf.get(row);
+        if (mid !== undefined) inAnswer.add(mid);
+        return merge.finish ? merge.finish(row) : row;
+      },
     });
     if (!page.ok) throw new Error(page.error);
     /*
@@ -348,7 +367,14 @@ export const queryTool: ToolHandler = {
     // Counted with the SAME per-member predicate the rows were read with (`Q-160`). It was the bare `filter`, so a
     // name join answered `count: 2, total: 86` on a space of 86 edges, and a pager comparing the two read on for ever.
     let total = 0;
-    for (const mid of members) total += await countBrain(mid, coll, await filterFor(mid), maxTimeMS, startedAt);
+    /** The members that hold a match, whichever page of it this answer is. A predicate has no similarity. */
+    const found = new Map<string, undefined>();
+    for (const mid of members) {
+      const matches = await countBrain(mid, coll, await filterFor(mid), maxTimeMS, startedAt);
+      if (matches > 0) found.set(mid, undefined);
+      total += matches;
+    }
+    ctx.recordUse?.(usesOfSearch(asked, found, inAnswer), useClass);
     // Per member: its current version, and how many of its matches (the whole match, not the page) carry a version it cannot classify.
     const versionEcho = versionOf ? await schemaVersionEcho(members, coll, versionOf, filterFor, maxTimeMS) : undefined;
 

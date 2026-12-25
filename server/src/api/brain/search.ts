@@ -12,7 +12,6 @@ import { globalRateLimit } from '../../rate-limit/middleware.js';
 import { getConfig } from '../../config/loader.js';
 import { planReindex, startReindex, reindexStateFor } from '../../brain/reindex.js';
 import { readSpacesOfRequest } from '../../spaces/read-scope.js';
-import { rankOf } from '../../brain/recall-shape.js';
 import { statesRetryability } from './_read-failure.js';
 import { sendToolAnswer } from '../send-failure.js';
 import { spaceStatsAnswer } from '../../spaces/space-meta-answer.js';
@@ -143,32 +142,7 @@ searchRouter.post('/recall', globalRateLimit, requireAuth, statesRetryability, a
     return;
   }
 
-  /*
-   * Typed as the RANKING envelope, not as `RecallResult`. A hit is `{score, spaceId, type, record}` — the
-   * record is nested, and only the ranking fields sit at the top level. Calling it a `RecallResult` would
-   * compile (the ranking fields overlap) and would tell the next reader the record's fields are here.
-   */
-  const answer = JSON.parse(text) as {
-    count?: number;
-    results?: { score?: number; fusedScore?: number; rerankScore?: number }[];
-  };
-  /*
-   * The space-activity signal, and it is NOT part of the response — which is why collapsing this route
-   * dropped it silently and no comparison of the two bodies would have found it.
-   *
-   * `audit/middleware.ts` reads `req.recallOutcome` to record whether a recall ANSWERED and how well, and
-   * that is what separates a space worth keeping from one that is merely asked a lot. The old handler
-   * stashed it because it was the only code that knew; the tool knows now, and has no `req` to put it on.
-   *
-   * `rankOf` rather than `.score`, for the reason it exists: precedence is rerank > fused > vector, so on
-   * an instance with a reranker `.score` is the one number that did NOT decide the result's position.
-   */
-  const top = answer.results?.[0];
-  req.recallOutcome = {
-    answered: (answer.count ?? 0) > 0,
-    ...(top ? { topScore: rankOf(top) } : {}),
-  };
-  res.status(outcome.status).json(answer);
+  res.status(outcome.status).json(JSON.parse(text));
 });
 
 /*

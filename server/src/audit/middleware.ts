@@ -13,13 +13,13 @@ import { getMongo } from '../db/mongo.js';
 import { onSpaceRowsDropped } from '../config/duplicate-space-rows.js';
 import { auditChanges, explicitChanges, recordsChangesAtStatus, type AuditChange } from './audit-changes.js';
 import { getConfig } from '../config/loader.js';
-import { classifyOperation, recordSpaceCall } from '../metrics/space-activity.js';
+import { countCall } from '../metrics/space-activity.js';
 import { currentRequestId } from '../util/log.js';
 import { isOidc } from '../auth/oidc-caller.js';
 import { requestAddress } from './request-address.js';
 import { governedMethod } from '../http/governed-method.js';
 import { caseBlind, routeSpelling, trimTrailingSlashes } from '../http/path-spelling.js';
-// `req.recallOutcome` below is declared by `auth/request-augmentation.ts` (a global `Express.Request` augmentation). This file reads it, so it
+// `req.actedSpaces` below is declared by `auth/request-augmentation.ts` (a global `Express.Request` augmentation). This file reads it, so it
 // names the file that declares it: a program that reaches this module without reaching the guards (the metric registry reads
 // `MCP_TOOL_OPERATIONS` through `audit-map`, which imports this) must still compile. Type-only, so nothing is imported at run time; and the
 // leaf, not `auth/middleware.ts`, so this edge holds no module in the server's import cycle (Q-754).
@@ -525,48 +525,27 @@ export function auditMiddleware(req: Request, res: Response, next: NextFunction)
     // A request the client abandoned is an entry only where the act handed data out.
     if (!finished && !matched.writtenWhenCutOff) return;
 
-    const durationMsForActivity = Number(process.hrtime.bigint() - start) / 1e6;
+    // A route that ran a tool whose door recorded the call (`restToolCaller`'s `onAudited`, Q-444): that row is the call's one row and its one
+    // count (Q-1214), and it names the space the body named and a view's members, which this rule cannot see.
+    if (req.auditedByTool) return;
 
     // ── Per-space usefulness counters ────────────────────────────────────────
     //
-    // Counted here, BEFORE the `logReads` gate, because the counters must see reads: recall is the demand
-    // signal that says whether a space is worth keeping, and it is a read. Doing it by turning `logReads` on
-    // instead would write one audit document per recall — the per-request cost this deliberately avoids.
+    // Counted here, BEFORE the `logReads` gate, because the counters must see reads. Doing it by turning `logReads` on instead would write one
+    // audit document per read — the per-request cost this deliberately avoids.
     //
-    // Riding on this middleware rather than adding another means one path-matcher decides which space a call
-    // touched, so a count and its audit trail can never describe different things. The whole hook is a Map
-    // lookup plus a few integer adds: ~19 ns, measured.
-    //
-    // `recallOutcome` is stashed on the request by the recall handler, which is the only code that knows
-    // whether the answer contained anything — and "did it answer" is what separates a useful space from one
-    // that is merely asked a lot.
-    //
-    // Only a call that was AUTHENTICATED and not refused by a guard is use of a space (Q-606, `04d-brain-ops-api.md`: an empty space must
-    // not gain activity): no token and no view read means nobody was let in, and a 403 or a 429 is a caller told no. Stated as what counts,
-    // not as what does not, so a maintenance 503 or a refusal added before authentication later fails closed. The skip is around the
-    // counters only: the audit row below is written either way.
-    const admitted = !!(req.authToken || req.viewRead) && res.statusCode !== 403 && res.statusCode !== 429;
-    if (matched.spaceId && admitted) {
-      const cls = classifyOperation(matched.operation);
-      if (cls && req.viewRead) {
-        // A read through a personal view counts one call in each member it READ and nothing under the view's id (which is its owner's
-        // text and no space). The duration is shared out, not attributed whole to each member, and the recall outcome belongs to the
-        // view's answer as a whole, so no member is credited with it.
-        const members = req.viewRead.spaces;
-        for (const member of members) recordSpaceCall(member, cls, { ms: durationMsForActivity / Math.max(1, members.length) });
-      } else if (cls) {
-        recordSpaceCall(matched.spaceId, cls, {
-          ms: durationMsForActivity,
-          answered: req.recallOutcome?.answered,
-          topScore: req.recallOutcome?.topScore,
-        });
-      }
+    // Only a call somebody was LET IN for is use of a space (Q-606, `04k-space-activity-api.md`: an empty space must not gain activity): no token
+    // and no view read means nobody was. Stated as what counts, so a maintenance 503 or a refusal added before authentication later fails
+    // closed; a caller let in and then told no is `countCall`'s own rule. The audit row below is written either way.
+    if (req.authToken || req.viewRead) {
+      const ms = Number(process.hrtime.bigint() - start) / 1e6;
+      countCall({
+        operation: matched.operation,
+        status: res.statusCode,
+        ms,
+        uses: spacesUsedBy(req, matched.spaceId).map(space => ({ space })),
+      });
     }
-
-    // A route that ran a tool whose door recorded the call (`restToolCaller`'s `onAudited`, Q-444): that row is the call's one
-    // row, and it names the space the body named and a view's members, which this rule cannot see. After the counters above,
-    // which are this middleware's alone.
-    if (req.auditedByTool) return;
 
     // Check logReads config
     let cfg;
@@ -628,6 +607,17 @@ export function auditMiddleware(req: Request, res: Response, next: NextFunction)
   };
 
   next();
+}
+
+/**
+ * The spaces a request used, for the usage counters: the members a personal view READ and never the view's id (its owner's own text, and no
+ * space), else the space in the address, else the ones the act settled something in (Review names a row, not a space), else the ones the guard
+ * authorised (a Linked Data address). A request that names none of them counts nowhere.
+ */
+function spacesUsedBy(req: Request, addressed: string | null | undefined): readonly string[] {
+  if (req.viewRead) return req.viewRead.spaces;
+  if (addressed) return [addressed];
+  return req.actedSpaces ?? req.authorisedSpaces ?? [];
 }
 
 /** What an entry says of a response the client went away from before its end (the operation's allowlist names `complete`). */

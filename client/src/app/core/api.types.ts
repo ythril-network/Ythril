@@ -534,13 +534,15 @@ export interface SpaceActivity {
   recall: number;
   /** Recalls that came back with at least one result. */
   answered: number;
+  /** Answered recalls whose best hit had a similarity: what `meanTopScore` is the mean of. A server older than the field sends none, and there it is `answered`. */
+  scored?: number;
   writes: number;
   /** Mean across all call classes, or null when the window had no calls (never NaN). */
   meanMs: number | null;
   maxMs: number;
   /** Calls slower than a second — offered instead of a percentile, which stored means cannot support. */
   over1s: number;
-  /** Mean best-hit score over ANSWERED recalls, or null when none were. Never 0-for-none. */
+  /** Mean best-hit similarity over the `scored` recalls, or null when none were. Never 0-for-none. */
   meanTopScore: number | null;
   lastUsedAt: string | null;
 }

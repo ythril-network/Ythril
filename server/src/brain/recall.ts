@@ -47,6 +47,7 @@ import { RECORD_TYPES } from '../config/types.js';
 import type { RecallKnowledgeType, RecallResult } from './recall-types.js';
 import { log, peerText, NAME_QUOTED } from '../util/log.js';
 import { recallDegradedTotal } from '../metrics/registry.js';
+import { foundPerSpace, type FoundPerSpace } from '../metrics/search-use.js';
 import { envInt } from '../config/env-num.js';
 import { notFlaggedIfFile } from '../files/live-file-row.js';
 import { KNOWLEDGE_COLLECTION, recallProjection, enrichFileChunksWithParent } from './recall-rows.js';
@@ -1125,6 +1126,8 @@ export async function recallGlobal(
     observePath?: RecallPathObservation & { path(): 'prefilter' | 'exhaustive' | undefined };
     /** `false` skips the cross-encoder on BOTH branches — the per-space calls and the merged pass (`Q-88`). */
     rerank?: boolean;
+    /** Handed what each space found, before the lists are merged, deduplicated and cut (`metrics/search-use.ts`). */
+    observeFound?: (found: FoundPerSpace) => void;
   },
 ): Promise<RecallResult[]> {
   // Embed ONCE for the whole fan-out. Every space below searches the same text, so without this the query is
@@ -1143,6 +1146,7 @@ export async function recallGlobal(
     (id, i) => recall(id, query, topK, tags, types, minPerType, minScore, filterForSpace(filter, id),
       { ...opts, embedded, deferRerank, observeLexical: l => lexicalOf[i]!.push(...l) }),
   ));
+  opts.observeFound?.(foundPerSpace(results.flat()));
   /*
    * ONE fusion over the merged pool (`Q-82`), before the rerank chooses its candidates and before the order.
    *
@@ -1220,6 +1224,8 @@ export interface FindSimilarResult {
    * is (`Q-326`). Additive: a caller that does not read it sees the answer it always did.
    */
   degraded?: DegradedReason[];
+  /** What each searched space found, before the list is cut, without the entry itself and what `minScore` leaves out. */
+  found: FoundPerSpace;
 }
 
 /**
@@ -1281,15 +1287,14 @@ export async function findSimilar(
     .flatMap(sid => activeTypes.map(t => recallByType(sid, t, entry.vector, fetchK, undefined, undefined, undefined, budget)));
   const allResults = (await settleSearches(searches, noteDegraded)).flat();
 
-  // Sort by score descending, exclude self-match, deduplicate
-  allResults.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || byIdAsc(a, b));
+  // Exclude the self-match and what is not similar enough, sort by score descending, deduplicate
+  const neighbours = allResults.filter(r => r._id !== entryId && !(minScore != null && minScore > 0 && (r.score ?? 0) < minScore));
+  neighbours.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || byIdAsc(a, b));
   const seen = new Set<string>();
   const filtered: RecallResult[] = [];
-  for (const r of allResults) {
-    if (r._id === entryId) continue; // exclude self
+  for (const r of neighbours) {
     if (seen.has(r._id)) continue;
     seen.add(r._id);
-    if (minScore != null && minScore > 0 && (r.score ?? 0) < minScore) continue;
     filtered.push(r);
     if (filtered.length >= topK) break;
   }
@@ -1298,5 +1303,5 @@ export async function findSimilar(
   const source = mapToRecallResult(entry.doc, entryType);
   source.score = 1.0;
 
-  return { source, results: filtered, ...(degraded.length > 0 ? { degraded } : {}) };
+  return { source, results: filtered, found: foundPerSpace(neighbours), ...(degraded.length > 0 ? { degraded } : {}) };
 }

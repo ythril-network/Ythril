@@ -17,6 +17,12 @@ export interface ReviewCaller {
   rights: TokenRights | undefined;
   tokenId?: string;
   tokenLabel?: string;
+  /**
+   * Told the space whose queue held the row an act settled, once the act has done it: a caller names a row and no space, so only the act knows
+   * where the use counts (Q-1214). A refused act and one that finds nothing tell nothing. A bulk act tells every row; the door keeps each space
+   * once. A copy saved to another space is told as the conflict's own space: the act is on the queue, one act is one use.
+   */
+  onActed?: (spaceId: string) => void;
 }
 
 /**

@@ -34,6 +34,7 @@ import { currentRequestId } from '../util/log.js';
 import { logAuditEntryInBackground } from '../audit/audit.js';
 import { auditChanges, explicitChanges, recordsChangesAtStatus, type AuditChange } from '../audit/audit-changes.js';
 import { mcpAuditOperation, mcpActOperation, isMcpReadOperation } from './audit-map.js';
+import { countCall, type CallClass, type SpaceUse } from '../metrics/space-activity.js';
 import type { ToolCaller } from './call-tool.js';
 
 /** What a tool hands the audit entry through `recordChanges` (Q-50) — the pair a REST route sets as `req.auditSnapshots`. */
@@ -49,6 +50,13 @@ export interface ToolAuditFacts {
   viewSpaces?: readonly string[];
   /** The space the REST path would name, and only a space that exists; empty until the call has named one. */
   auditSpace?: string;
+  /**
+   * The spaces the call used, for the usage counters (Q-1214): the ones it named, a view as its members, each once, or what the tool said
+   * itself (`ToolContext.recordUse`). Set only after every named space passed existence, reach and rung.
+   */
+  uses?: readonly SpaceUse[];
+  /** The class of use, where the tool knows it better than its operation does. */
+  useClass?: CallClass;
 }
 
 /**
@@ -111,6 +119,8 @@ function recordToolCall(caller: ToolCaller, toolName: string, status: number, du
   // Decided here, so the route rule of the request this call serves writes no second row; said BEFORE the logReads filter,
   // which both writers apply alike, so a read the log does not record is recorded by neither.
   caller.onAudited?.();
+  // The usage counters, on the same terms: once, here, whichever door the tool was called through, and before the filter, since they must see reads.
+  countCall({ operation, cls: facts.useClass, status, ms: durationMs, uses: facts.uses ?? [] });
   // The one filter, as REST's: a READ is a row only when the log records reads, at every status. An act is never a read.
   if (!act && isMcpReadOperation(operation) && !getConfig().audit?.logReads) return;
   const { snapshots, writtenId, viewSpaces, auditSpace } = facts;

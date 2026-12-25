@@ -31,9 +31,16 @@ import type { ToolContext, ToolResult, ToolSchemas } from './types.js';
 /** The lowest status an act answers a refusal with. */
 const FIRST_REFUSAL_STATUS = 400;
 
-/** The caller an act is given: this call's rights matrix, and the token's id and label as the dispatcher recorded them. */
+/**
+ * The caller an act is given: this call's rights matrix, the token's id and label as the dispatcher recorded them, and where the act says
+ * which spaces it settled something in, each once, for the usage counters.
+ */
 export function callerOfToolCall(ctx: ToolContext): ReviewCaller {
-  return { rights: ctx.rights, tokenId: ctx.actor?.tokenId, tokenLabel: ctx.actor?.tokenLabel };
+  const acted = new Set<string>();
+  return {
+    rights: ctx.rights, tokenId: ctx.actor?.tokenId, tokenLabel: ctx.actor?.tokenLabel,
+    onActed: (spaceId) => { acted.add(spaceId); ctx.recordUse?.([...acted].map(space => ({ space }))); },
+  };
 }
 
 const isRefusalStatus = (status: number): status is ToolRefusalStatus => (TOOL_REFUSAL_STATUSES as readonly number[]).includes(status);
