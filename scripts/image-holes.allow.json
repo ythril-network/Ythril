@@ -94,7 +94,7 @@
     "target": "fedirz/faster-whisper-server",
     "id": "CVE-2025-23042",
     "package": "gradio",
-    "reason": "It needs a file system that ignores upper and lower case, as on Windows and macOS. The container runs on a Linux file system, and Compose switches the demo page off.",
+    "reason": "It needs a file system that ignores upper and lower case, as on Windows and macOS. The container runs on a Linux file system, and Compose and Kubernetes both switch the demo page off.",
     "reviewBy": "2027-02-19"
   },
   {
