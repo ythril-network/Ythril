@@ -8,6 +8,7 @@ import { migrateToken } from './rights-migration.js';
 import { withInstanceAdminGrants } from './instance-admin-grants.js';
 import { resolveLimitFor } from '../rate-limit/per-token.js';
 import { joinRoundOf } from '../networks/round-state.js';
+import { markUnfinished } from './handshake-token.js';
 import { tokenIsLive } from './token-liveness.js';
 import { viewOwnerOf, deleteViewsOf, noteViewOwnerLeft, liveOwnerKeys } from '../config/views.js';
 
@@ -552,7 +553,11 @@ export function removeTokensFromConfig(config: Config, shouldRemove: (t: TokenRe
 export async function revokePeerCredentialsIfOrphaned(instanceId: string): Promise<boolean> {
   if (!instanceId) return false;
   const config = getConfig();
-  if (peerNeedsItsCredential(config, instanceId, Date.now())) return false;
+  if (peerNeedsItsCredential(config, instanceId, Date.now())) {
+    // Where only a join that waits needs it, the instance is in no network any more, and the handshakes that made its tokens are not finished again.
+    if (markUnfinished(config, instanceId)) saveConfig(config);
+    return false;
+  }
 
   let revoked = false;
   const inbound = config.tokens.filter(t => t.peerInstanceId === instanceId);

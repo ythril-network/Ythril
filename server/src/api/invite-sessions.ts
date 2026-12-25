@@ -51,7 +51,7 @@ export interface HandshakeSession {
   pendingMember?: { instanceId: string; instanceLabel: string; instanceUrl: string };
   /** Was B a peer here when it applied? Then it proved it, or this is a reparent of that member. A peer by finalize that was none here did not. */
   peerWasKnown?: boolean;
-  /** The token of this instance that B showed at apply, if any: a join of B held for a vote under that token goes on with this one. */
+  /** The token of this instance that B showed at apply, if any: a join of B held for a vote under it goes on with this one. Revoked by finalize, it proves nothing. */
   provenBy?: string;
   expiresAt: number; // epoch ms
   /** When set, this session is a braintree reparent, not a new join. The instanceId of the grandchild being re-parented. */

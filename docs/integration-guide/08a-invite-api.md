@@ -79,7 +79,8 @@ newer one with the same peer replaced, and that the peer has not presented since
 network before, every other unfinished handshake under its id ends and its token is revoked, also a join by invite that waits
 for a vote. An instance that joins two networks one after the other is not affected; of two first joins at the same time one
 is refused with `409` and needs a new invite. A pairing at the address on record for that instance goes on, and so does a vote
-on a member that an administrator added.
+on a member that an administrator added. An instance that left its last network here while a join of it waits counts as new
+again until a network admits it: the join it opened itself goes on, and any other way in ends that join and its token.
 
 **Why the whole bundle travels rather than a short URL to fetch it from.** `rsaPublicKeyPem` is what pins
 the handshake to the intended instance. If the joiner fetched it instead, whoever controls that fetch could
@@ -169,9 +170,9 @@ the vote passes. If the round is vetoed or expires, the provisioned credentials 
 **Errors:** `401` for an invalid or expired handshake, `400` if `/apply` has not run for the session, and `400`
 `{ "error", "issues": [{ "code", "path" }] }` for a body that fails validation on any route of this page (the failing
 fields named, never a received value; [Error Format](03-auth-and-limits.md#error-format)),
-`409` when the same instance became a member here in another way since `/apply` (ask for a new invite and join again),
-and `409` **`Network was removed while the handshake was in flight`** if the target network is deleted
-between `/apply` and `/finalize`. After either `409` the handshake has ended and its token is revoked. The finalize commit re-reads the live config immediately before
+`409` when the same instance became a member here in another way since `/apply`, or when the token it showed at `/apply` was
+revoked since (ask for a new invite and join again), and `409` **`Network was removed while the handshake was in flight`**
+if the target network is deleted between `/apply` and `/finalize`. After either `409` the handshake has ended and its token is revoked. The finalize commit re-reads the live config immediately before
 writing, so a network removed mid-handshake fails cleanly rather than being silently recreated from a
 stale snapshot.
 

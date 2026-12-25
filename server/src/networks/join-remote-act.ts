@@ -32,6 +32,7 @@ import { peerSafeFetch } from '../sync/peer-fetch.js';
 import { BCRYPT_ROUNDS, SSRF_SAFE_URL } from '../api/networks/_shared.js';
 import type { NetworkActResult } from './network-acts.js';
 import { isDirectionalNetwork, widenPeerTokensOf } from './network-spaces.js';
+import { handshakeTokenName } from '../auth/handshake-token.js';
 import { inviterIsWhoItClaims, knownPeerAt } from '../auth/peer-identity.js';
 import { resolveJoinSpaces } from './join-spaces.js';
 import { admitMember, finishHandshake, handshakeIsOpen, HANDSHAKE_ENDED } from './admit-member.js';
@@ -253,7 +254,7 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
   // All remote spaces now have local counterparts — scope token to local IDs.
   const allNetworkSpaces = [...existingSpaces, ...createdSpaces];
   const { record: tokenForARecord, plaintext: tokenForAPlaintext } = await createToken({
-    name: `peer:${applyData.instanceLabel ?? 'remote'}`,
+    name: handshakeTokenName(applyData.instanceLabel ?? 'remote', 'join'),
     // Expires until the handshake completes, when `adoptPeerToken` lifts it (Q-163): a token in flight must be told
     // apart from a live one, or adopting a second join's token would revoke this one before the inviter holds it.
     expiresAt: new Date(Date.now() + JOIN_TOKEN_TTL_MS).toISOString(),

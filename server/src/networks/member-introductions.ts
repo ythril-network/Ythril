@@ -50,6 +50,7 @@ import bcrypt from 'bcrypt';
 import { getConfig, saveConfig, getSecrets, saveSecrets } from '../config/loader.js';
 import { createToken, revokeToken, adoptPeerToken, revokePeerCredentialsIfOrphaned } from '../auth/tokens.js';
 import { peerTokenSpaces } from '../auth/peer-token-scope.js';
+import { handshakeTokenName } from '../auth/handshake-token.js';
 import { isKnownPeer, mayPairAt } from '../auth/peer-identity.js';
 import { peerSafeFetch, isPeerUrlAllowed } from '../sync/peer-fetch.js';
 import { widenPeerTokensOf } from './network-spaces.js';
@@ -322,7 +323,7 @@ function noteAttempt(networkId: string, instanceId: string, patch: Partial<Membe
 /** The token of a pairing that calls `url`. */
 async function mintPairingToken(net: NetworkConfig, intro: MemberIntroduction, url: string) {
   return createToken({
-    name: `peer:${intro.label} (club pairing)`,
+    name: handshakeTokenName(intro.label, 'pairing'),
     // Expires unless the pairing completes, which lifts it: a token minted for a pairing that never finished belongs
     // to nothing, the way a handshake's token belongs to nothing until finalize.
     expiresAt: new Date(Date.now() + PAIRING_TOKEN_TTL_MS).toISOString(),

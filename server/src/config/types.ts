@@ -43,8 +43,9 @@ export interface TokenRecord {
   // nothing can start deciding on it again.
   peerInstanceId?: string; // set on tokens created for network peers — links this PAT to the peer that uses it inbound
   /**
-   * Set while the handshake that made this token is not through, and gone once its instance is a member. `sentTo` is the address the token went
-   * to, where this instance called it. LOCAL, and answered at no door. The rule is `networks/admit-member.ts`.
+   * Set while the handshake that made this token is not through, and gone once its instance is a member. Set again when that instance left its last
+   * network here while a join of it waits. `sentTo` is the address the token went to, where this instance called it. LOCAL, and answered at no door.
+   * The rule is `networks/admit-member.ts`.
    */
   unfinished?: { sentTo?: string };
   schemaLibrary?: boolean; // true = only valid on GET /api/schema-library/public*; no space access

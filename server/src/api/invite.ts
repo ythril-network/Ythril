@@ -52,8 +52,8 @@ import { getConfig, saveConfig, getSecrets, saveSecrets } from '../config/loader
 import { createToken, adoptPeerToken, revokeToken } from '../auth/tokens.js';
 import { peerTokenSpaces } from '../auth/peer-token-scope.js';
 import { isKnownPeer, proofOfPeer } from '../auth/peer-identity.js';
+import { handshakeTokenName } from '../auth/handshake-token.js';
 import { admitMember, carryHeldJoins, finishHandshake, handshakeIsOpen, HANDSHAKE_ENDED } from '../networks/admit-member.js';
-import { inviteTokenName } from '../networks/handshakes-at-start.js';
 import { announcedSpaces, isDirectionalNetwork, widenPeerTokensOf } from '../networks/network-spaces.js';
 import { buildBraintreeAncestors } from '../util/braintree.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
@@ -368,7 +368,7 @@ inviteRouter.post('/apply', authRateLimit, async (req, res) => {
 
   // Create a PAT that B will use to authenticate inbound requests to A
   const { record, plaintext: tokenForB } = await createToken({
-    name: inviteTokenName(instanceLabel),
+    name: handshakeTokenName(instanceLabel, 'invite'),
     // Expires WITH the handshake: until finalize registers the member, this token belongs to nothing. It used to be
     // `null` — so a joiner that applied and never finalized left a token to the network's spaces that never expired,
     // was listed under no member, and outlived the in-memory session (and any restart) that knew it existed.
@@ -425,6 +425,8 @@ inviteRouter.post('/apply', authRateLimit, async (req, res) => {
 // ── POST /api/invite/finalize ─────────────────────────────────────────────────
 // Called by the joining instance after it has decrypted its token and generated one for A.
 
+const PROOF_REVOKED = 'This handshake has ended, because the token that this instance proved itself with was revoked meanwhile. Ask for a new invite and join again.';
+
 /** The network a handshake finishes in, with the member it moves for a reparent, or why it cannot be finished. Read from the config as it is now. */
 function networkToFinishIn(
   cfg: Config, session: HandshakeSession, instanceId: string,
@@ -444,6 +446,8 @@ function networkToFinishIn(
   // The token goes when the instance joined in another way (`admit-member.ts`). A membership that came with a new config ended no token, so it is asked too.
   const ended = !handshakeIsOpen(cfg, session.tokenForPeerId ?? '') || (!session.peerWasKnown && isKnownPeer(cfg, instanceId));
   if (ended) return refuse(409, HANDSHAKE_ENDED);
+  // Whoever shows a token proves an instance only for as long as that token is valid.
+  if (session.provenBy && !handshakeIsOpen(cfg, session.provenBy)) return refuse(409, PROOF_REVOKED);
   return session.reparentInstanceId ? { net, reparentTarget } : { net };
 }
 
