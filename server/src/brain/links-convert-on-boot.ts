@@ -31,8 +31,8 @@
  *
  * ## It does not refuse the boot, and that is a decision rather than an omission
  *
- * "Force" here means the operator does not have to run anything: every boot converts what is not yet
- * converted, and there is no command to remember, no `scripts/` to ship, no exec into a container.
+ * "Force" here means the operator does not have to run anything: a boot converts what is not yet converted
+ * (a space whose restore or import still stands is left to the first boot after it), and there is no command to remember, no `scripts/` to ship, no exec into a container.
  *
  * Exiting on a failed conversion would be the harsher reading and it buys nothing: a space whose walk
  * throws is left UNMARKED, which means it keeps reading its arrays and keeps accepting array writes —
@@ -41,7 +41,7 @@
  * in the space's own `completeLinkage`, and the next boot retries.
  *
  * **What this DOES guarantee, and what the array removal must still check:** after a successful boot,
- * every space this instance holds is either `completeLinkage` or named in an error. Dropping the arrays
+ * every space this instance holds is either `completeLinkage` or named in an ERROR or a WARN line. Dropping the arrays
  * is safe for the first set and would lose data for the second, so the removal has to read the marker
  * rather than assume this ran.
  *
@@ -52,8 +52,7 @@
  * function reads the space list and returns.
  */
 import { getConfig } from '../config/loader.js';
-import { spaceActsOfKind } from '../spaces/space-act-runner.js';
-import { convertAndMarkSpaces } from './links-conversion.js';
+import { convertAndMarkSpaces, spacesStillArriving } from './links-conversion.js';
 import { log, peerList, peerText } from '../util/log.js';
 
 /**
@@ -83,9 +82,8 @@ export async function convertLinksOnBoot(): Promise<void> {
 async function convertPendingSpaces(): Promise<void> {
   // A proxy is never a subject: it holds no records, and its members convert in their own right.
   const unmarked = getConfig().spaces.filter(s => s.completeLinkage !== true);
-  // A space whose restore or import still stands is left to the next start: what the act has yet to bring in may hold links in the arrays,
-  // and a space marked before the act ends would be refused them.
-  const arriving = new Set([...spaceActsOfKind(getConfig(), 'restore'), ...spaceActsOfKind(getConfig(), 'import')].map(e => e.localId));
+  // Asked here only to say it apart from a failure: `convertAndMarkSpaces` leaves these spaces alone whoever calls it.
+  const arriving = spacesStillArriving();
   const pending = unmarked.filter(s => !arriving.has(s.id));
   if (pending.length < unmarked.length) {
     log.warn(`Link conversion: not run for ${peerList(unmarked.filter(s => arriving.has(s.id)).map(s => s.id))}, because a restore or an import still stands there. `

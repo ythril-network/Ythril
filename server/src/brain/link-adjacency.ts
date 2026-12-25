@@ -235,7 +235,7 @@ export function linkClassesFrom(kind: RefKind | 'edge'): readonly LinkClass[] {
  * that has not been converted **still holds its pre-upgrade links in arrays that no longer exist**, so
  * reading its link records answers about what was written since the upgrade and silently drops the rest.
  *
- * The boot conversion runs for every unmarked space and deliberately **does not refuse the boot** when one
+ * The boot conversion runs for every unmarked space but one whose restore or import still stands, and deliberately **does not refuse the boot** when one
  * space's walk throws — correct, because one bad space must not stop an instance. What must not follow is
  * that space answering *"no links"* to every traversal, every backlink scan and every delete guard, which
  * is what an empty result means to each of them. So it is refused, by name, with the command that fixes it.
@@ -251,11 +251,11 @@ export function linkClassesFrom(kind: RefKind | 'edge'): readonly LinkClass[] {
 export function linkConversionRefusal(space: { id: string; completeLinkage?: boolean } | undefined): string | null {
   if (!space) return null;
   if (space.completeLinkage === true) return null;
-  return `space '${space.id}' has no converted link records, so its connections cannot be read. The boot `
-    + 'conversion runs for every space and does not stop the instance when one space fails, so this space '
-    + 'was left behind for a reason that IS in the startup log. Answering with no links would be a lie '
-    + 'every reader believes. Every start retries the conversion, and its log line names why this space '
-    + 'was not converted; from a source checkout, `npm run links:convert` walks every space on demand and marks the ones '
+  return `space '${space.id}' has no converted link records, so its connections cannot be read. A `
+    + 'start converts the spaces and does not stop the instance when one is left behind, as this one was, '
+    + 'for a reason that IS in the startup log. Answering with no links would be a lie '
+    + 'every reader believes. The next start tries again, once no restore or import of the space stands; '
+    + 'from a source checkout, `npm run links:convert` walks the spaces on demand and marks the ones '
     + 'that finish cleanly.';
 }
 

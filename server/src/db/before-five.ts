@@ -19,6 +19,7 @@
  *   converts them. An import stores no list of a file (`fileMetaForWire`), so it refuses those for every space.
  */
 import { getConfig } from '../config/loader.js';
+import { LIVE_FILE_ROW } from '../files/live-file-row.js';
 import { ExportBodyMalformed } from '../sync/export-stream.js';
 import { ARRAYS_BY_SUFFIX } from './drop-link-arrays.js';
 import { NEW_SUFFIX, OLD_SUFFIX } from './rename-memories-to-facts.js';
@@ -37,9 +38,13 @@ const sentence = (kind: 'backup' | 'export', holds: string): string =>
   `the ${kind} holds ${holds} in the form from before 5.0, which this version does not read. `
   + `Load it on the version that wrote it, upgrade that instance to 6.5, start it once and make a new ${kind} there`;
 
-/** The first old list of `record`, one of `family`, that holds a link; null when none does (an empty list holds nothing to lose). */
+/**
+ * The first old list of `record`, one of `family`, that holds a link; null when none does. An empty list holds nothing to lose, and neither
+ * does a row that is not a live file: the conversion reads no list of those.
+ */
 function oldLinkList(family: string, record: unknown): string | null {
   if (!Object.hasOwn(ARRAYS_BY_SUFFIX, family) || record === null || typeof record !== 'object') return null;
+  if (family === 'files' && Object.keys(LIVE_FILE_ROW).some(key => Object.hasOwn(record, key))) return null;
   return ARRAYS_BY_SUFFIX[family]?.find(list => {
     const ids = (record as Record<string, unknown>)[list];
     return Array.isArray(ids) && ids.length > 0;
