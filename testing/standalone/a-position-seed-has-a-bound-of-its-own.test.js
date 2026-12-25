@@ -12,11 +12,12 @@
  *
  *  1. Each operation of the read has the housekeeping figure, for a caller in no scope and for one that is nearly over: long enough for a
  *     large space whose position indexes are still being built, which has to scan.
- *  2. A caller waits for the read no longer than its own scope lasts, whoever began it. The read goes on, and the next caller uses it.
+ *  2. A caller waits for the read only within its scope's allowance for shared work (`waitForShared`), whoever began it, so the scope has
+ *     time left when the caller is refused. The read goes on, and the next caller uses it.
  *  3. A caller in a scope without a deadline waits until the read has ended.
- *  4. A stream that stamps from the wall clock when its read FAILS (the file tombstones') reads in its caller's scope, so the read fails
- *     within the caller's time. A caller that only stopped waiting could stamp below what the read is about to find, and a deletion stamped
- *     below a position a peer has passed is never sent to it.
+ *  4. A stream that stamps from the wall clock when its read FAILS (the file tombstones') reads in the scope of whoever began the read, so
+ *     the read fails within that caller's time. A caller that only stopped waiting could stamp below what the read is about to find, and a
+ *     deletion stamped below a position a peer has passed is never sent to it.
  *
  * Run: node --test testing/standalone/a-position-seed-has-a-bound-of-its-own.test.js   (requires a prior build of server/)
  */
@@ -31,7 +32,9 @@ import { settleWithin } from './_write-faults.mjs';
 const SPACE = 'b491';
 /** A caller's scope far below every figure of the read. */
 const NEARLY_OVER_MS = 200;
-/** Far above that scope: a caller still waiting then does not look at it. */
+/** A scope whose allowance for shared work, a quarter, is far from its half and from its end. */
+const PAGE_MS = 2_000;
+/** Far above both scopes: a caller still waiting then does not look at its own. */
 const WAIT_MS = 5_000;
 
 /** A stream whose first read ends when `answer` is called, and what each read saw of its bound. */
@@ -54,14 +57,15 @@ describe('the first read of a position clock has a bound of its own', () => {
   }
 
   for (const first of [true, false]) {
-    it(`a caller ${first ? 'that began the read' : 'that joined it'} waits no longer than its own scope lasts, and the read goes on`, async () => {
+    it(`a caller ${first ? 'that began the read' : 'that joined it'} is refused while its scope still has time, and the read goes on`, async () => {
       const { stream, seen, answer } = slowStream();
       const outside = first ? undefined : settledPositionCap(stream, SPACE);
-      const waited = await settleWithin(withinWriteBoundOf(NEARLY_OVER_MS, () => settledPositionCap(stream, SPACE)), WAIT_MS);
+      const waited = await settleWithin(withinWriteBoundOf(PAGE_MS, () => settledPositionCap(stream, SPACE)), WAIT_MS);
       // Far above the wall clock, so the answers below can only come from what the read found.
       const top = Date.now() * 2_000;
       answer(top);
-      assert.ok(waited.settled, `the caller was still waiting ${waited.elapsedMs} ms after it began, its scope was over after ${NEARLY_OVER_MS}`);
+      assert.ok(waited.settled, `the caller was still waiting ${waited.elapsedMs} ms after it began, its scope was over after ${PAGE_MS}`);
+      assert.ok(waited.elapsedMs < PAGE_MS / 2, `the wait for the read took ${waited.elapsedMs} ms of a scope of ${PAGE_MS}`);
       assert.ok(!waited.ok && isWriteTimeout(waited.error), `the caller's answer is not the store's time limit: ${waited.error?.stack ?? 'it got a position'}`);
       assert.equal(await settledPositionCap(stream, SPACE), top + 1, 'the next caller does not stand above what the read found');
       if (outside) assert.equal(await outside, top + 1, 'a caller in no scope lost the read when another gave up');

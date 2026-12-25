@@ -223,9 +223,9 @@ export function setPositionClockSourceForTest(stream: PositionStream, fn: (() =>
  * housekeeping figure: a space whose position indexes are still being built scans, and a shorter figure would end that scan at every try. A
  * caller waits for it only as long as its own scope allows (`waitForShared`); the read goes on, and the next caller finds what it read.
  *
- * A stream that stamps without its seed reads in its caller's scope. Its fallback needs the read to have FAILED within the caller's time: a
- * caller that only stopped waiting could stamp below a position the read is about to find, or would have to refuse a deletion whose file is
- * already gone.
+ * A stream that stamps without its seed reads in the scope of whoever began the read, or in none; a caller that joins it waits as long as it
+ * takes. Its fallback needs the read to have FAILED: a caller that only stopped waiting could stamp below a position the read is about to
+ * find, or would have to refuse a deletion whose file is already gone.
  */
 async function clockOf(stream: PositionStream, spaceId: string): Promise<Clock> {
   const shared = stream.onSeedFailure.policy === 'refuse';
