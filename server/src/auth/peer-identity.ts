@@ -20,7 +20,7 @@
  * Refused rather than narrowed: an unproven join under a known id would also register a member under that id and
  * overwrite the outbound token this instance keeps for the real peer, breaking its other networks.
  */
-import type { Config } from '../config/types.js';
+import type { Config, TokenRecord } from '../config/types.js';
 import { findMatchingToken } from './tokens.js';
 import { peerBoundTo } from './peer-bound.js';
 
@@ -50,6 +50,17 @@ export function sameAddress(a: string, b: string): boolean {
  */
 export function mayPairAt(cfg: Pick<Config, 'networks'>, instanceId: string, url: string): boolean {
   return !isKnownPeer(cfg, instanceId) || cfg.networks.some(n => n.members.some(m => m.instanceId === instanceId && sameAddress(m.url, url)));
+}
+
+/**
+ * Has the holder of this token still to become the instance the token names? Its handshake is not through. One that went to an address on record
+ * of a member is that member's already: nobody else can hold it. Such a token ends when its instance becomes a member without it
+ * (`networks/admit-member.ts`). Pure.
+ */
+export function isUnproven(cfg: Pick<Config, 'networks'>, token: Pick<TokenRecord, 'peerInstanceId' | 'unfinished'>): boolean {
+  const { peerInstanceId: id, unfinished } = token;
+  if (!unfinished) return false;
+  return !(id && unfinished.sentTo && isKnownPeer(cfg, id) && mayPairAt(cfg, id, unfinished.sentTo));
 }
 
 /**

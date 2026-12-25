@@ -66,15 +66,12 @@ export async function startConfiguredInstanceServices(): Promise<void> {
     log.error(`Sweeping replaced peer tokens failed: ${err}`);
   }
 
-  // Joins held for a vote since a version that did not note which token belongs to them (`networks/admit-member.ts`). After the two sweeps, so only
-  // tokens that stay are looked at.
+  // Handshakes that a stopped server, a changed config or an older version left open. After the two sweeps, so only tokens that stay are looked at.
   try {
-    const { getConfig, saveConfig } = await import('./config/loader.js');
-    const { nameHeldJoins } = await import('./networks/admit-member.js');
-    const cfg = getConfig();
-    if (nameHeldJoins(cfg)) saveConfig(cfg);
+    const { settleHandshakes } = await import('./networks/handshakes-at-start.js');
+    await settleHandshakes();
   } catch (err) {
-    log.error(`Noting the tokens of joins held for a vote failed: ${err}`);
+    log.error(`Settling the handshakes that were left open failed: ${err}`);
   }
 
   // The read-spill TTL index in its OWN try, ahead of phase 1 (Q-92): a failure below would otherwise skip it,

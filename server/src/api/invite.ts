@@ -52,7 +52,8 @@ import { getConfig, saveConfig, getSecrets, saveSecrets } from '../config/loader
 import { createToken, adoptPeerToken, revokeToken } from '../auth/tokens.js';
 import { peerTokenSpaces } from '../auth/peer-token-scope.js';
 import { isKnownPeer, proofOfPeer } from '../auth/peer-identity.js';
-import { admitMember, carryHeldJoins, finishHandshake, handshakeIsOpen, inviteTokenName, HANDSHAKE_ENDED } from '../networks/admit-member.js';
+import { admitMember, carryHeldJoins, finishHandshake, handshakeIsOpen, HANDSHAKE_ENDED } from '../networks/admit-member.js';
+import { inviteTokenName } from '../networks/handshakes-at-start.js';
 import { announcedSpaces, isDirectionalNetwork, widenPeerTokensOf } from '../networks/network-spaces.js';
 import { buildBraintreeAncestors } from '../util/braintree.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
@@ -62,7 +63,7 @@ import type { Config, NetworkConfig, NetworkMember } from '../config/types.js';
 import { proposeRound } from '../networks/propose-round.js';
 import { networkRole } from '../networks/network-role.js';
 import { STALE_FAILURE_THRESHOLD } from '../sync/cycle-outcome.js';
-import { openSession, findSession, updateSession, dropSession, redeemedOpen, type HandshakeSession } from './invite-sessions.js';
+import { openSession, findSession, updateSession, dropSession, carryProof, redeemedOpen, type HandshakeSession } from './invite-sessions.js';
 
 export const inviteRouter = Router();
 
@@ -514,7 +515,10 @@ inviteRouter.post('/finalize', authRateLimit, async (req, res) => {
     return;
   }
   const { net, reparentTarget: target } = place;
-  if (session.provenBy) carryHeldJoins(cfg, session.provenBy, session.tokenForPeerId);
+  if (session.provenBy) {
+    carryHeldJoins(cfg, session.provenBy, session.tokenForPeerId);
+    carryProof(session.provenBy, session.tokenForPeerId);
+  }
 
   // Store A's outbound token for B (the one B generated for A to use)
   const secrets = getSecrets();
