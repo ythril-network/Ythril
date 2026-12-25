@@ -44,6 +44,9 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | Compose: whisper uses the `ythril-whisper-models` volume; its first start copies the models of `ythril-whisper-cache` | None; remove `ythril-whisper-cache` after the upgrade if you like |
 | Compose: the database asks for 64000 open files; a rootless Docker whose user limit is lower refuses to start it | Raise the user's limit on the host, or set `YTHRIL_MONGO_NOFILE_LIMIT` to what it allows |
 | Compose: `unstructured` runs `ythril-unstructured:0.1.0`, built on your machine from `unstructured-api` 0.1.16: about 10.8 GB to download, 20 to 32 GB on disk | Have the room free; `docker compose up` builds it. Remove the 0.1.2 image afterwards |
+| A `TRUST_PROXY` or `trustProxy` range such as `::ffff:10.0.0.0/8` (IPv4 in IPv6 form, prefix below 96) matches no IPv4 address any more; it trusted every client | Write it in IPv4 form (`10.0.0.0/8`) before the upgrade, or your proxy is not trusted |
+| `/mcp` refuses more than 100 messages sent as one batch with `400`; there was no limit | Send larger batches in parts |
+| A request body with `Content-Encoding: zstd` is read where the server's Node.js can; it got `415` | None |
 | Webhooks with empty `events` get sync, member and vote events: `network`, no `spaceId`; a create or update naming an unknown space or network id, or one twice, is refused `400` (spaces were stored) | Read `group` first; send known ids |
 | Beside an unfinished rename of a space, 6.5.11 restored the other spaces; this version restores nothing and answers `409` `restore_rename_stands` | Finish the rename first: restart, or repeat it. If that cannot finish it, an admin removes its entry from `pendingSpaceOp` in `config.json` |
 | A file delete or move answers `503` and changes nothing while the database cannot say where the space's deletions stand; the metric on the file tombstone seed fallback is gone | Repeat the call; take the metric out of dashboards and alerts |
@@ -402,7 +405,10 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Compose:** a model missing from the bundled ollama or whisper names `OLLAMA_PULL_MODELS`/`WHISPER_PULL_MODELS` and the `docker compose up` that fetches it, in the error and the pipeline status.
 - **Document conversion:** the conversion image closes the critical security holes of its old version. Compose builds it with raised packages; Kubernetes runs the maker's 0.1.16, where seven stay open: `docs/dependencies.md` names them and says how to run ours.
 - **Document rendering:** `doc-render` and `doc-office` 0.2.1 carry Pillow and python-multipart without known critical holes; `docker compose up` builds the new tag.
-- **Trusted proxies:** a `TRUST_PROXY` range written as an IPv4 address in IPv6 form no longer trusts every client (proxy-addr 2.0.8, GHSA-jqcg-44mw-7w3h). Write such ranges in IPv4 form.
+- **Images:** the app, `doc-render`, `doc-office` and `doc-nlp` stand on newer base images without the critical holes of the old ones; `docker compose up` builds `ythril-doc-nlp:0.1.1`.
+- **Trusted proxies:** a `TRUST_PROXY` range written as an IPv4 address in IPv6 form no longer trusts every client (proxy-addr 2.0.8, GHSA-jqcg-44mw-7w3h).
+- **Requests:** two faults are closed: one let a request without a login stop the server (body-parser 2.4.0, GHSA-27r3-jxmh-p828), one left memory behind on it (compression 1.8.2, GHSA-vc2v-76pw-4v95).
+- **Packages:** those for MCP, outgoing requests, rate limits and Markdown are raised to versions without their known holes rated high.
 - **Checks:** a weekly job searches every pinned image, the packages each sidecar's `requirements.txt` names, and the npm packages of server and client for critical security holes that have a fix. Those rated high are a warning.
 - **Checks:** the container check reads `00` and `0:0` as root and a compose `user:` over a Dockerfile `USER`; the image pin check resolves every Dockerfile base image.
 - **Sync:** a peer token reaches only the sync doors; every other route and MCP answer `403 peer_door`. The file door also needs a network carrying the space and, to upload, push rights here.
