@@ -1,5 +1,6 @@
 import type { KnowledgeType } from './api.types';
 import { anySpellingOf } from './companion-keys';
+import { isPlainObject } from './plain-object';
 
 /**
  * What an update has to send when a field is taken out of a record (Q-1155, Q-1195): the one answer for every editor.
@@ -42,7 +43,6 @@ export interface Removal {
   impossible: string[];
 }
 
-const isBag = (value: unknown): value is Fields => typeof value === 'object' && value !== null && !Array.isArray(value);
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** Whether a path can name this property. A dot in it leads elsewhere, an empty part is refused, and `*` stands for every element of a list. */
@@ -57,8 +57,8 @@ export function removalOf(kind: KnowledgeType, was: Fields, now: Fields): Remova
     const gone = !Object.hasOwn(now, field);
     if (field === 'properties') {
       // One path for each stored key: a property that somebody else added since stays.
-      if (!isBag(stored) || !(gone || isBag(now[field]))) continue;
-      const kept = isBag(now[field]) ? now[field] : {};
+      if (!isPlainObject(stored) || !(gone || isPlainObject(now[field]))) continue;
+      const kept = isPlainObject(now[field]) ? now[field] : {};
       for (const key of Object.keys(stored).filter(k => !Object.hasOwn(kept, k))) {
         if (hasPath(key)) removal.deleteFields.push(pathOf(key)); else removal.impossible.push(key || '""');
       }
@@ -109,14 +109,14 @@ export function editOf(kind: KnowledgeType, was: Fields, now: Fields, unanswered
 
   /** Whether one of them wrote the field or took it out, or a part of it: only an object has parts that a path takes out, a list has none. */
   const touched = (field: string): boolean => unanswered.some(b => Object.hasOwn(b, field)
-    || pathsIn(b).some(path => path === field || (isBag(now[field]) && String(path).startsWith(`${field}.`))));
+    || pathsIn(b).some(path => path === field || (isPlainObject(now[field]) && String(path).startsWith(`${field}.`))));
   /** The paths an unanswered request wrote to or took out. */
-  const maybeTouched = unanswered.flatMap(b => [...(isBag(b['properties']) ? Object.keys(b['properties']).map(pathOf) : []), ...pathsIn(b).map(String)]);
+  const maybeTouched = unanswered.flatMap(b => [...(isPlainObject(b['properties']) ? Object.keys(b['properties']).map(pathOf) : []), ...pathsIn(b).map(String)]);
 
   for (const [field, value] of Object.entries(now)) {
     if (field === '_id' || deleteFields.includes(field) || (field === 'deleteFields' && (value === null || Array.isArray(value)))) continue;
     const stored = was[field];
-    if (field === 'properties' && isBag(value) && (stored === undefined || isBag(stored))) {
+    if (field === 'properties' && isPlainObject(value) && (stored === undefined || isPlainObject(stored))) {
       const paths = Object.keys(value).map(pathOf);
       const changed = new Set(Object.keys(value).filter(key => !stored || !Object.hasOwn(stored, key) || !same(value[key], stored[key])).map(pathOf));
       const units = new Set([...found, ...changed, ...maybeTouched, ...paths.filter(path => typed.includes(path))].map(anySpellingOf));

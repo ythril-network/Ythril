@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
+import { ActiveLanguage } from '../../core/active-language';
 import type { Edge, Entity } from '../../core/api.types';
 import { BrainApi } from '../../core/brain-api.service';
 import { LatestWins } from '../../core/latest-wins';
@@ -422,6 +423,7 @@ export class RecordDrawerComponent {
   readonly store = inject(BrainStore);
   readonly picker = inject(EntityRefPicker);
   private readonly transloco = inject(TranslocoService);
+  private readonly language = inject(ActiveLanguage).language;
   /** THE flag: the record was opened through a personal view, which never writes (`injectIsView`). */
   readonly isView = injectIsView(() => this.state.spaceId());
 
@@ -455,7 +457,7 @@ export class RecordDrawerComponent {
     const input = halfTyped ?? (noStart ? inputs.find(i => i.name === 'drwChronoStarts') : undefined);
     if (!input) {
       const tags = this.state.tagsThatStay();
-      this.held.set(tags.length ? [{ key: 'brain.drawer.tagsStay', field: formatList(tags, this.transloco.getActiveLang()) }] : []);
+      this.held.set(tags.length ? [{ key: 'brain.drawer.tagsStay', field: formatList(tags, this.language()) }] : []);
       if (tags.length) this.host.nativeElement.querySelector<HTMLInputElement>('.drawer app-tag-input input')?.focus();
       else this.state.save();
       return;
