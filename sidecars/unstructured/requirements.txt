@@ -1,0 +1,23 @@
+# What Ythril raises in the maker's image, each file by its hash: x86_64 and arm64 where a package has compiled parts.
+# Bump deliberately (check changelogs / CVEs / license), then LICENSES.md, NOTICE and the image tag in docker-compose.yml.
+
+# Closes critical holes.
+pillow==13.0.0 \
+    --hash=sha256:42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca \
+    --hash=sha256:8bf295fe459343bc6093c8e5e0df60bfa189e0fcb775a22e2c2488fdeccc6c0d
+anyio==4.14.2 \
+    --hash=sha256:9f505dda5ac9f0c8309b5e8bd445a8c2bf7246f3ce950121e45ea15bc41d1494
+unstructured==0.27.40 \
+    --hash=sha256:f24d844ee674b3b4229f172417b260929cbd5fd93392744595386e14c9dcaa22
+
+# Asked for by unstructured 0.27.40.
+unstructured-inference==1.6.19 \
+    --hash=sha256:9ff358b331f0e613509ab06703398fcf0b2a1150751d04ba44847d6e16fb0219
+# Below 7: the maker's service asks for it.
+pypdf==6.21.4 \
+    --hash=sha256:33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c
+filelock==4.7.0 \
+    --hash=sha256:4683ff145006a0a568ae9ebcacedab5b7c36974ff1852beb8d24eb543b68769b
+nh3==0.3.8 \
+    --hash=sha256:3e97326a8c7b537b5583aad483f249d7c8d0398fbf7b61a995fc508ffdc0d2ee \
+    --hash=sha256:92455caf010434168c26d5b2fd523bd588fce796b1a8067fef0a51f9e88f5cf7

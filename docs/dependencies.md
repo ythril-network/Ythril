@@ -426,7 +426,8 @@ network. They are documented here because runtime infrastructure must be listed 
 | `ollama/ollama` | Vision model host — captions uploaded images (default `moondream`) for the media pipeline. | MIT (the Ollama runtime). Models are fetched separately by the `ollama-models` service; the default `moondream` is Apache 2.0. |
 | `fedirz/faster-whisper-server` | Speech-to-text — transcribes uploaded/segmented audio via an OpenAI-compatible endpoint. Compose uses it as the pinned base of `ythril-whisper` (next row); Kubernetes runs it directly. | MIT (the server). Whisper models are fetched separately; they are the Systran `faster-whisper-*` conversions, published under MIT, of OpenAI's Apache 2.0 Whisper weights (see `NOTICE`). |
 | `ythril-whisper` (first-party, built from `sidecars/whisper`) | The image `whisper` and `whisper-models` run in Compose: the pinned `faster-whisper-server` image, changed only so it runs as a non-root user on a read-only root and offline. It bakes in no model. | MIT, as the upstream image it derives from; adds no package. See `sidecars/whisper/LICENSES.md`. |
-| `unstructured-io/unstructured-api` | Server-side PDF / DOCX / EPUB conversion (`hi_res` OCR + layout detection, table and embedded-image extraction). | Apache 2.0. |
+| `unstructured-io/unstructured-api:0.1.16` | Server-side PDF / DOCX / EPUB conversion (`hi_res` OCR + layout detection, table and embedded-image extraction). Compose uses it as the pinned base of `ythril-unstructured` (next row); Kubernetes runs it directly. | Apache 2.0. |
+| `ythril-unstructured` (first-party, built from `sidecars/unstructured`) | The image `unstructured` runs in Compose: the pinned `unstructured-api` image with seven Python packages raised, which closes its critical security holes. | Apache-2.0, as the upstream image it derives from; the raised packages are Apache-2.0, MIT, MIT-CMU and BSD-3-Clause. See `sidecars/unstructured/LICENSES.md`. |
 | `ythril-doc-render` (first-party, built from `sidecars/doc-render`) | Renders PDF pages to PNG images for the F11 VLM document-extraction path (`documentProcessing.mode` `vlm`/`auto`/`max`). | Apache-2.0. Wraps **PDFium** via `pypdfium2` (Apache-2.0 / BSD-3-Clause) + Pillow (HPND) — all permissive. Deliberately **not** PyMuPDF (AGPL-3.0). See `sidecars/doc-render/LICENSES.md`. |
 | `ythril-doc-office` (first-party, built from `sidecars/doc-office`) — **optional** | Renders **office** docs (DOCX/EPUB/…) to PNG images for the same VLM path: LibreOffice converts to PDF, then PDFium rasterizes. Opt-in via the compose `office` profile. | LibreOffice is **MPL-2.0 / LGPL-3.0** (not AGPL), invoked as a **separate process** (not linked); PDFium/Pillow permissive. See `sidecars/doc-office/LICENSES.md`. |
 | `ythril-doc-nlp` (first-party, built from `sidecars/doc-nlp`) | Finds the candidate mentions the conversation extractor (`F-31`) builds entities from: spaCy's `en_core_web_trf` named entities and noun phrases. Bundled; `DOC_NLP_REPLICAS=0` leaves it out. | MIT (spaCy, the model, RoBERTa-base, spacy-transformers), Apache-2.0 (Transformers), BSD-3-Clause (PyTorch CPU). See `sidecars/doc-nlp/LICENSES.md`. |
@@ -436,8 +437,36 @@ network. They are documented here because runtime infrastructure must be listed 
 (`kubernetes/manifests/{ollama,whisper}-deploy.yaml`); the `unstructured-api` sidecar is
 in `kubernetes/manifests/ythril-deployment.yaml`, pod-local. `ollama`/`whisper` form the
 media-embedding stack; `unstructured` is the bundled document-conversion sidecar, and `doc-render`
-is the first-party page-render sidecar built locally from `sidecars/doc-render` (not pulled). `whisper` is built locally
-too, from `sidecars/whisper` (only its pinned upstream base image is pulled).
+is the first-party page-render sidecar built locally from `sidecars/doc-render` (not pulled). `whisper` and `unstructured` are
+built locally too, from `sidecars/whisper` and `sidecars/unstructured` (only their pinned upstream base images are pulled).
+
+**Security holes in the document-conversion image.** `unstructured` reads files anybody uploads, so a hole in one of its
+libraries can be reached with a prepared file. The maker's `unstructured-api:0.1.16` still has seven critical holes that have
+a fix. In Compose, `ythril-unstructured` closes all of them. The Kubernetes manifest runs the maker's image, where they stay open:
+
+| Package in `unstructured-api:0.1.16` | Critical holes | Closed in `ythril-unstructured` by |
+|---|---|---|
+| `pillow` 12.2.0 | CVE-2026-112393, CVE-2026-112398, CVE-2026-112403, CVE-2026-112900, CVE-2026-96639 | 13.0.0 |
+| `anyio` 4.13.0 | CVE-2026-63374 | 4.14.2 |
+| `unstructured` 0.22.18 | CVE-2026-71428 | 0.27.40 |
+
+To run the raised image in Kubernetes, build it, push it to a registry your cluster reads, and name it with its digest as the
+`image:` of the `unstructured` container in `kubernetes/manifests/ythril-deployment.yaml`. The maker's image holds NVIDIA's
+libraries under NVIDIA's own license, so keep that registry private.
+
+```bash
+docker build -t registry.example.com/ythril-unstructured:0.1.0 sidecars/unstructured
+docker push registry.example.com/ythril-unstructured:0.1.0
+```
+
+The build asks whether the packages fit together (`uv pip check`) and stops on any answer that
+`sidecars/unstructured/known-conflicts.txt` does not list. Listed is `opencv-python`: the maker installs its own build of it
+under the name `opencv-contrib-python-headless`, so the name is missing and the library is there.
+
+A weekly job (`.github/workflows/image-pin-check.yml`) searches every pinned image, and the packages each sidecar's
+`requirements.txt` names, for critical holes that have a fix. It is red until the package is raised or
+`scripts/image-holes.allow.json` gives the reason why the hole cannot be used here, with a day to look again. It does not see
+what a sidecar's build adds beyond that file: packages the named ones pull in, and system packages such as LibreOffice.
 
 > **Why not `unstructured-api-full`?** The `-full` variant (extra Tesseract language packs +
 > LibreOffice) was made private on quay.io and now returns `401 UNAUTHORIZED` on an anonymous
@@ -446,7 +475,7 @@ too, from `sidecars/whisper` (only its pinned upstream base image is pulled).
 > points self-hosters at. Ythril's PDF/DOCX/EPUB + English-OCR path needs nothing the `-full`
 > extras add.
 >
-> **Image size — `unstructured-api` is very heavy: **≈10.8 GB to download** (26 compressed layers, measured from the registry manifest) and **20–32 GB on disk** depending on the storage driver — measured at 20.7 GB on k3s/containerd and 31.9 GB on Docker Desktop.** It bundles OCR model
+> **Image size — `unstructured-api` is very heavy: **≈10.8 GB to download** (27 compressed layers, measured from the registry manifest) and **20–32 GB on disk** depending on the storage driver — measured at 20.7 GB on k3s/containerd and 31.9 GB on Docker Desktop.** It bundles OCR model
 > weights (Tesseract), so the first `docker compose up` pulls a large image and the sidecar
 > is slow to become ready (a long `start_period`). It is intentionally **not** a startup
 > dependency of the `ythril` service — Ythril runs without it and PDF/DOCX/EPUB conversion
@@ -622,6 +651,6 @@ docker inspect ythril-ollama --format '{{.State.OOMKilled}}'   # true → raise 
 **Licensing impact — none on Ythril's Ythril License obligations.** All three are permissively
 licensed (MIT / Apache 2.0), carry no copyleft, and run as independent network services
 rather than linked code — the same TCP-socket relationship analysed for MongoDB above.
-`unstructured-api` in particular ships under Apache 2.0, but because its tag can change,
-verify the image's bundled `LICENSE` on every version bump (the procedure is documented in
-the header of `kubernetes/manifests/ythril-deployment.yaml`).
+`unstructured-api` in particular ships under Apache 2.0; read the license in the maker's
+repository on every version bump (the link is in the header of
+`kubernetes/manifests/ythril-deployment.yaml`; the image itself holds no license file).

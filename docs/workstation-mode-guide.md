@@ -14,7 +14,7 @@ For UI usage details see [userguide.md](userguide.md).
 1. Docker Engine or Docker Desktop installed and running.
 2. Docker Compose v2 available (`docker compose version`).
 3. Port `3200` free on your host (or choose an alternate host port like `3201`).
-4. Internet access for first image pull (`ghcr.io/ythril-network/ythril:latest`, `mongodb/mongodb-atlas-local:latest`, `ollama/ollama:latest`, `fedirz/faster-whisper-server:latest-cpu`, and `downloads.unstructured.io/unstructured-io/unstructured-api:0.1.2`). The `doc-render` sidecar is **built locally** from `./sidecars/doc-render` on first `up` rather than pulled, and so is `whisper`, from `./sidecars/whisper` (it starts from the `fedirz/faster-whisper-server` image above). The first `up` also downloads the vision and speech models (`moondream`, `base`) through the one-shot `ollama-models` and `whisper-models` services, so it takes as long as that download.
+4. Internet access for first image pull (`ghcr.io/ythril-network/ythril:latest`, `mongodb/mongodb-atlas-local:latest`, `ollama/ollama:latest`, `fedirz/faster-whisper-server:latest-cpu`, and `downloads.unstructured.io/unstructured-io/unstructured-api:0.1.16`). The `doc-render` sidecar is **built locally** from `./sidecars/doc-render` on first `up` rather than pulled, and so are `whisper`, from `./sidecars/whisper`, and `unstructured`, from `./sidecars/unstructured` (each starts from its image above; the builds fetch Python packages from `pypi.org`). The first `up` also downloads the vision and speech models (`moondream`, `base`) through the one-shot `ollama-models` and `whisper-models` services, so it takes as long as that download.
 
 Recommended host minimums:
 

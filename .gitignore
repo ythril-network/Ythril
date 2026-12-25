@@ -75,6 +75,8 @@ npm-debug.log*
 *.txt
 # ...but never ignore dependency manifests (e.g. Python sidecars' requirements.txt) — they're source.
 !**/requirements.txt
+# ...nor the list the conversion sidecar's build compares its packages with.
+!sidecars/unstructured/known-conflicts.txt
 # ...nor a test fixture written as text (the skip-check logs): a fixture a clone lacks fails CI on ENOENT.
 !testing/**/_fixtures/**/*.txt
 # ...nor the IANA registry text a generated list is built from and tested against (Q-989): a clone without it fails that test.

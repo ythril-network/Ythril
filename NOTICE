@@ -1635,10 +1635,11 @@ deployment without `mongot`.
 
 ### Runtime Dependency: unstructured-io/unstructured-api (Docker image)
 
-Ythril's `docker-compose.yml` and `kubernetes/manifests/ythril-deployment.yaml` reference the
-`downloads.unstructured.io/unstructured-io/unstructured-api` container image published by
+Ythril's `sidecars/unstructured/Dockerfile` and `kubernetes/manifests/ythril-deployment.yaml` reference the
+`downloads.unstructured.io/unstructured-io/unstructured-api:0.1.16` container image published by
 Unstructured Technologies, Inc. This image is **not bundled with or distributed by Ythril** - it is
-pulled independently by Docker / Kubernetes at deployment time.
+pulled independently by Docker / Kubernetes at deployment time. `docker compose` builds
+`ythril-unstructured` from it on the operator's machine; that image is not published either.
 
 Role: server-side PDF / DOCX / EPUB conversion (`hi_res` OCR + layout detection, table and
 embedded-image extraction).
@@ -1657,9 +1658,18 @@ License: Apache License 2.0.
     See the License for the specific language governing permissions and
     limitations under the License.
 
-The image tag is pinned deliberately: its bundled `LICENSE` is verified as Apache-2.0 (no
-commercial-use restriction) before every version bump - the procedure is documented in
-`docker-compose.yml` and the Kubernetes manifest. Ythril communicates with the sidecar only over an
+The build installs these packages from PyPI, each pinned by version and hash (`sidecars/unstructured/LICENSES.md`):
+
+- pillow - MIT-CMU. Copyright Jeffrey A. Clark and contributors; original PIL Copyright Secret Labs AB and Fredrik Lundh.
+- anyio - MIT License. Copyright (c) 2018 Alex Grönholm.
+- unstructured and unstructured-inference - Apache License 2.0. Copyright Unstructured Technologies, Inc.
+- pypdf - BSD 3-Clause License. Copyright (c) 2006-2008, Mathieu Fenniak; some contributions copyright (c) 2007, Ashish Kulkarni,
+  and copyright (c) 2014, Steve Witham.
+- filelock - MIT License. Copyright (c) 2025 Bernát Gábor and contributors.
+- nh3 - MIT License. Copyright (c) 2021-present Messense Lv.
+
+The image tag is pinned deliberately: its license is verified as Apache-2.0 (no commercial-use restriction)
+in the maker's repository before every version bump - `sidecars/unstructured/LICENSES.md` says where. Ythril communicates with the sidecar only over an
 HTTP socket on an isolated internal network with no database access and no internet egress; no
 unstructured-api code is linked into or incorporated into the Ythril application binary or source tree.
 

@@ -444,7 +444,7 @@
   # dependency of the ythril service (conversion degrades gracefully until it is up).
   #
   # HEAVY IMAGE: unstructured-api bundles OCR model weights (Tesseract). ≈10.8 GB download, 20–32 GB on disk (varies by storage driver):
-  # the download is measured from the registry manifest (26 layers); on-disk depends on the storage
+  # the download is measured from the registry manifest (27 layers); on-disk depends on the storage
   # driver, so it is a range, not one number — 20.7 GB was measured on k3s/containerd and 31.9 GB on
   # Docker Desktop. First boot is slow, hence the long start_period. See
   # docs/dependencies.md. To skip it entirely on a resource-constrained workstation, set
@@ -456,17 +456,15 @@
   # (its models are baked into the image). This mirrors the Kubernetes deployment,
   # where the sidecar runs pod-local behind NetworkPolicy egress rules.
   unstructured:
-    # Pin the tag and verify the bundled LICENSE (Apache-2.0) before upgrading:
-    #   docker run --rm --entrypoint cat <image> /app/LICENSE
-    # NOTE: the `-full` variant was made private on quay.io (401 UNAUTHORIZED on pull).
-    # The public `unstructured-api` image is the same release minus extra Tesseract
-    # language packs / LibreOffice, and fully supports the hi_res OCR + image-extraction
-    # path Ythril uses. Upstream's README points self-hosters at this image too.
-    # Pinned to the manifest-list digest, like every other external image here. This was missed when
-    # the others were pinned — and it is the highest-risk parser in the stack, so a silent substitution
-    # matters most here. Refresh:
-    #   docker buildx imagetools inspect downloads.unstructured.io/unstructured-io/unstructured-api:0.1.2
-    image: downloads.unstructured.io/unstructured-io/unstructured-api:0.1.2@sha256:986bc7e5d6c24916c22d45d925db366f55bf4d2ebb0079a7b5d38b48fbc6fb1d
+    # The maker's image, digest-pinned in sidecars/unstructured/Dockerfile, with the packages raised that still have critical
+    # security holes in it (Q-1224). `up` builds it once; the maker's image is the download named above. Kubernetes runs the
+    # maker's image itself. Before a new version, read the maker's license; sidecars/unstructured/LICENSES.md says where.
+    # NOTE: the `-full` variant was made private on quay.io (401 UNAUTHORIZED on pull). The public
+    # image supports the hi_res OCR + image-extraction path Ythril uses, and upstream's README points
+    # self-hosters at it too.
+    build: ./sidecars/unstructured
+    # The tag moves whenever the sidecar's source does: `up` does not rebuild a tag that exists.
+    image: ythril-unstructured:0.1.0
     container_name: ythril-unstructured
     restart: unless-stopped
     # Infra switch — this is the HEAVY one (≈10.8 GB download, 20–32 GB on disk), so a deployment that
