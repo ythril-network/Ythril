@@ -81,6 +81,11 @@ const senderPace = (setter, file) => SENDER_PACE_SETTERS.some(r => r.setter === 
  * Matched by file, figure and value; a row that matches nothing is itself a failure (it outlived its site).
  */
 const REASONED = [
+  ...['writeTimeoutMs', 'holdDeadlineMs'].map(figure => ({
+    file: 'testing/standalone/an-index-batch-that-never-fits-its-deadline-is-halved-db.test.js', figure, value: 400,
+    holds: 'a row of index runs, each of which meets a record the test keeps locked and has to fail',
+    why: 'every run under this figure is wanted to end unfinished, whichever of its operations ends it: a run that ends early costs one halving, and the row has more runs than halvings are needed. At 1000 ms the file passes its limit of 60 s on GitHub',
+  })),
   {
     file: 'testing/standalone/_space-act-runner-cases.mjs', figure: 'SPACE_ACT_FS_MS', value: 40,
     holds: 'the FIRST act\'s file-tree step, held by an atFileTree hook that never resolves',

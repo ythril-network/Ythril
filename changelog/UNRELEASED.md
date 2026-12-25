@@ -347,6 +347,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Networks:** files of a space that a subscriber left in one network arrive again through another network that carries it, once that subscriber runs this version.
 - **Data quality:** the link-violation list pages across spaces without dropping or repeating a row, and a contradiction dismissed in a space where its id is resolved reaches the space where it is open.
 - **Housekeeping:** a space set aside after a slow answer is checked again after its pause, even while it builds its positions; before, nothing did until a restart.
+- **Housekeeping:** a space whose position clock is not read in time is passed over for that round, not set aside for minutes; its log line says so.
 - **Media:** a file whose run met an unavailable embedder waits without spending an attempt, and no file starts until a probe finds it back; counted by `ythril_media_jobs_handed_back_total` and `ythril_media_embedder_probes_total`.
 - **Media:** a file whose analysis becomes due at the moment the queue is looking is picked up at once. Before, a replaced or retried file and an embedding job could wait up to 30 seconds for the queue's next full look.
 - **Media:** an image's caption written as a file's description is findable by meaning without a reindex.
@@ -385,8 +386,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Sync:** a file deletion stored by a release before 6.0.0 is no longer removed before every peer was sent it, which a slow database at the start could cause; the peer kept the file.
 - **Sync:** an instance that passes deletions on refuses the bytes of a deleted file also when the database failed during the deletion; another peer could bring the file back.
 - **Sync:** on an instance that passes deletions on, a new file uploaded at a deleted path stays when a peer sends that deletion again; before, it could be erased.
-- **Housekeeping:** a space whose position clock is not read in time is passed over for that round, not set aside for minutes; its log line says so.
-- **Sync:** after an upgrade from a release before 6.0.0, a file that was deleted there and created again no longer disappears at peers that receive the old deletion late. With `softDeleteFileMeta` on, or when an older file was moved to that path, it still can; saving the file with a change brings it back.
+- **Sync:** a file that was deleted on a release before 6.0.0 and created again no longer disappears at peers that receive the old deletion late. With `softDeleteFileMeta` on, or when an older file was moved to that path, it still can; saving the file with a change brings it back.
 - **Import/export:** a client still sending an upload the server refused early reads the refusal, not a cut after five seconds.
 - **Schema:** a passed round keeps a later edge-label declaration; a local RDF switch is not logged as the networks', and `rdf_switched_off` is answered only when RDF stops; a conversion write conflict is retried, not listed `functional_taken`; a resumed conversion counts every record.
 - **Install:** the stack starts on a 2-core host: `OLLAMA_CPUS`, `WHISPER_CPUS` and `UNSTRUCTURED_CPUS` default to 2.0, not 8.0 and 4.0, which Docker refused; raise one in `.env` to your core count at most.

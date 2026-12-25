@@ -44,7 +44,7 @@ const REASONS = new Map([
   ['server/src/files/delete-cascade.ts:deleteFileCascade', 'delete: a person deleted the file (REST, MCP); it keeps its tombstone'],
   ['server/src/files/delete-cascade.ts:retireRowsUnderDirectory', 'delete: a person deleted the folder'],
   ['server/src/files/delete-cascade.ts:removeWhatAMovedFileLeftAtItsSource', 'move: the record a finished move left at its source'],
-  ['server/src/files/peer-tombstone-apply.ts:applyPeerFileTombstones', 'peer delete: a peer\'s tombstone this instance accepted'],
+  ['server/src/files/peer-tombstone-apply.ts:applyAdmitted', 'peer delete: a peer\'s tombstone this instance accepted'],
   ['server/src/sync/peer-sidecar-retirement.ts:retireInSpace', 'sidecar: a peer\'s sidecar copy retired with the file it was made from'],
   ['server/src/files/converters/pipeline.ts:removeSidecarRows', 'sidecar: rows an arrived sidecar made, retired with its file'],
   ['server/src/files/another-spelling-of-the-entry.ts:removeOnlyTheRecordNamed', 'peer delete: a peer\'s delete of one spelling whose bytes another record stands on'],
