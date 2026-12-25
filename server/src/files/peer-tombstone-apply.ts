@@ -247,7 +247,7 @@ async function applyAdmitted(
   const decline = (a: Admitted, v: Verdict & { act: 'decline' }): void =>
     recordDecline(ledger, { id: a.id, reason: v.reason, kind: 'file', what: 'file', issuer: a.issuer ?? delivery.peerInstanceId, delivery, target: v.target ?? undefined });
   const keep = new Map<string, RelayedFileTombstone>();
-  const judged: Array<{ a: Admitted; row: HeldFile | undefined; verdict: Verdict }> = [];
+  const judged: Array<{ a: Admitted; row: HeldFile | undefined; verdict: Exclude<Verdict, { act: 'decline' }> }> = [];
   const removed: Record<DeletionGround, number> = { issuer: 0, upstream: 0 };
   let failure: unknown;
   let failed = false;
@@ -265,11 +265,14 @@ async function applyAdmitted(
     // Looked at once more after the notes: a noted deletion refuses an arrival of the version it names, so a file that is not here now does not come.
     // One that came since the first read is judged below, although its deletion had found nothing.
     const standing = await readRows(localSpaceId, judged.map(({ a }) => a.key));
+    const removedHere = new Set<string>();
     for (const { a, row, verdict: decided } of judged) {
       if (decided.act === 'keep' && !standing.has(a.key)) continue;
       // The row as it is now: the page's own read is behind a write and every removal before this one.
       const current = (await readRows(localSpaceId, [a.key])).get(a.key);
-      const verdict = isDeepStrictEqual(current, row) ? decided : judge(a, current, delivery, selfId, notes.get(a.id));
+      // After a removal by this page the deletion had nothing left to erase, as if an earlier try had noted that: what stands here now came later.
+      const note = removedHere.has(a.key) ? { path: a.key, issuer: decided.kept.issuer, rowSeq: a.rowSeq, nothingToErase: true } : notes.get(a.id);
+      const verdict = isDeepStrictEqual(current, row) ? decided : judge(a, current, delivery, selfId, note);
       if (verdict.act === 'decline') {
         decline(a, verdict);
         keep.delete(a.id);
@@ -284,6 +287,7 @@ async function applyAdmitted(
       // arrived): those bytes are that record's, so the tombstone removes the record it names and nothing of the entry.
       if (await liveRecordAtAnotherSpellingOfEntry(localSpaceId, a.key, a.abs) !== null) await removeOnlyTheRecordNamed(localSpaceId, a.key);
       else await removeOneStoredFileHere(localSpaceId, a.key, a.abs);
+      removedHere.add(a.key);
       removed[verdict.ground] += 1;
       syncTombstonesAppliedTotal.labels({ kind: 'file', ground: verdict.ground, outcome: 'deleted' }).inc();
     }

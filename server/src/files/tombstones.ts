@@ -123,6 +123,7 @@ import {
   createPositionStream, withPositionHeld as holdPositionOn, settledPositionCap as capOf, nextUnheldPosition, lowestOpenPosition,
   oldestPositionHoldSeconds, readPositionClock, type PositionStream,
 } from '../util/position-clock.js';
+import { lateSpaceClocks } from '../util/one-clock-wait.js';
 import { highestStored } from '../util/index-top.js';
 import { keyedLock } from '../util/keyed-lock.js';
 import { eachUnitOfSpace } from '../util/housekeeping-walk.js';
@@ -267,6 +268,7 @@ const fileTombstonePositions: PositionStream<string> = createPositionStream({
   unit: 'milliseconds',
   seed: async (spaceId) => Math.max(0, Date.parse(await highestStored<string>([tombstonesOf(spaceId)], 'positionAt', { $exists: true }) ?? '') || 0),
   wording: { noun: 'file tombstone position', floorKey: 'at', floorName: 'position', readers: 'every page and prune of the space\'s file tombstones' },
+  late: lateSpaceClocks,
 });
 
 /**

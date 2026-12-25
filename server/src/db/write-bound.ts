@@ -116,6 +116,7 @@ import { BATCH_FETCH_TIMEOUT_MS } from '../sync/peer-timeouts.js';
 import { log, peerText } from '../util/log.js';
 import { narrowedFigures } from '../util/figure-narrowing.js';
 import { settledWithin, type SettledWithin } from '../util/time-bound.js';
+import { outsideTheWalk } from '../util/one-clock-wait.js';
 import { StoreTimeout, isWriteTimeout } from './write-timeout.js';
 import { isMaxTimeExpired } from './max-time.js';
 import { parseSpaceCollection } from './space-collection.js';
@@ -326,11 +327,14 @@ export function outsideWriteBound<T>(fn: () => T): T {
  * (a dead scope binds nothing). Both halves are inside here, so a caller cannot keep one and drop the other: the inherited scope is left
  * (`outsideWriteBound`), and a scope of its own is opened with the per-operation figure and no deadline.
  *
+ * It is no housekeeping walk's either: started from one, it waits for a space's position clock where the walk is refused at once
+ * (`outsideTheWalk`, `util/one-clock-wait.ts`).
+ *
  * Not {@link withinWriteBoundOf} (`files/media/lease.ts`): that one asks for a deadline across a transaction's whole life, a figure the
  * server holds the transaction to. A detached write has no such life to bound; each of its operations is ended on its own.
  */
 export function detachedWrite<T>(fn: () => Promise<T>): Promise<T> {
-  return outsideWriteBound(() => withinScope(Infinity, writeTimeoutMs(), fn));
+  return outsideTheWalk(() => outsideWriteBound(() => withinScope(Infinity, writeTimeoutMs(), fn)));
 }
 
 /**

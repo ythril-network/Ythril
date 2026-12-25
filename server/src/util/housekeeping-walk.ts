@@ -26,8 +26,9 @@
  *    built on `util/endpoint-cooldown.ts` — by ANY walk, a full scan included: without it, every claim of every space waits one bound
  *    for the one hung space. A space whose position clock alone was not read in time (`clock-timeout`) is `skipped` and not put aside: its
  *    other work does not need the clock. It counts towards K all the same, or a store that answers no reads would cost one wait per space
- *    in every tick. It is waited for once ({@link waitingOnceForAClock}): until its clock has been read, later work that needs the clock is
- *    refused at once and counts for nothing, so K such spaces end one tick and not every one. Quarantine begins on the FIRST timeout, before the walk's next slot enters. A write to the space
+ *    in every tick. It is waited for once ({@link waitingOnceForAClock}): until its clock has been read, later work that needs a clock of it is
+ *    refused at once and counts for nothing, so K such spaces end one tick and not every one. That is for what the callback awaits: work it only
+ *    starts says so (`util/one-clock-wait.ts`, "Which of the two a caller inside a walk is") and waits for the clock. Quarantine begins on the FIRST timeout, before the walk's next slot enters. A write to the space
  *    (`markSpaceMayHaveWork`) lifts it for ONE probe ({@link liftQuarantine}), and the probe is single-flight per space. A
  *    quarantined space is neither a success nor a timeout to the tick, and a claim walk neither notes it empty nor claimed.
  *  - **a space whose rename is not over is left out** (`spaceIsMovingAway`, Q-1152): a part of its collections stands under the new id, so a job

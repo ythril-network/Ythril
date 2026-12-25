@@ -8,6 +8,9 @@
  * and continued until every record of its types is converted and the run reads `complete`. A run whose lease is fresh is another process's and
  * is left alone. Nothing but the document says what to do: no schema write is needed to wake it.
  *
+ * The run is work of its own, although a housekeeping walk starts it: where the walk passes a space over whose position clock has not been read,
+ * the run waits for the clock (bundle-507). Refused as the walk is, it spent its few passes within seconds and ended `failed`.
+ *
  * ## Why a database test
  *
  * The source half (`a-conversion-run-resumes-at-boot`) proves the call is wired; only a real store proves the call finds a run it did not
@@ -22,10 +25,13 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openConvertDoor } from './_schema-convert.mjs';
 import { conversionSettled } from './_conversion-settled.mjs';
+import { holdTheSeedRead } from './_b81c-seed-fault.mjs';
+import { eventually } from './_write-faults.mjs';
 
 const skip = await mongoSkipReason();
 const DEAD = 'resume-dead';
 const HELD = 'resume-held';
+const SLOW = 'resume-slow';
 
 /** A run document as a process that died mid-run left it: running, its lease older than any live sweeper's. */
 const runLeftBy = (toFp, leaseAt) => ({
@@ -38,7 +44,7 @@ const runLeftBy = (toFp, leaseAt) => ({
 describe('a conversion run resumes at boot (real MongoDB)', { skip }, () => {
   let door, run;
   before(async () => {
-    door = await openConvertDoor({ name: 'b284resume', spaces: [DEAD, HELD] });
+    door = await openConvertDoor({ name: 'b284resume', spaces: [DEAD, HELD, SLOW] });
     run = await door.runModule();
   });
   after(async () => { run?.stopSchemaConvertWatcher(); await door?.close(); });
@@ -70,5 +76,33 @@ describe('a conversion run resumes at boot (real MongoDB)', { skip }, () => {
     const row = await door.coll(HELD, 'entities').findOne({ _id: 'h-1' });
     assert.equal(row.schemaFingerprint, undefined, 'a run another process holds was swept here');
     assert.equal((await door.runDoc(HELD)).state, 'running');
+  });
+
+  it('a run that a walk starts waits for the position clock that the walk itself no longer waits for', async () => {
+    const { eachSpace } = await import('../../server/dist/util/housekeeping-walk.js');
+    const { withinWriteBoundOf } = await import('../../server/dist/db/write-bound.js');
+    const { readPositionClock } = await import('../../server/dist/util/position-clock.js');
+    const { recordPositions } = await import('../../server/dist/sync/record-position-stream.js');
+    await door.seed(SLOW, 'entities', [{ _id: 's-1', name: 'S', type: 'person', properties: { alias: 'es' } }]);
+    const runs = door.mongo.col(door.spaceCollection(SLOW, 'schemaConvertRun'));
+    await runs.insertOne({ ...runLeftBy(door.fp(SLOW), Date.now() - 10 * 60_000),
+      steps: [{ op: 'renameProperty', kind: 'entity', type: 'person', from: 'alias', to: 'nick' }] });
+    const held = holdTheSeedRead(door.mongo, SLOW);
+    try {
+      const ask = () => withinWriteBoundOf(400, () => readPositionClock(recordPositions, SLOW));
+      for (const waited of [true, false]) {
+        let refusal;
+        await eachSpace('Test step', [SLOW], () => ask().catch(err => { refusal = err; throw err; }));
+        assert.equal(refusal?.cause?.waited, waited, 'fixture: the walk was to wait for the clock once and not again');
+      }
+      await run.resumeSchemaConvertRuns();
+      // A pass that is refused at once has written its failure long before this ends. One that waits writes nothing.
+      const refused = await eventually(async () => (await door.runDoc(SLOW)).failures > 0, 3_000);
+      assert.ok(!refused, 'a pass of the run was refused as the walk is');
+    } finally { held.end(); }
+    await conversionSettled(SLOW, { what: 'the run that waited', timeout: 20_000 });
+    const done = await door.runDoc(SLOW);
+    assert.deepEqual([done.state, done.counts.rewritten], ['complete', 1], `fixture: a pass that rewrites nothing needs no clock: ${JSON.stringify(done)}`);
+    assert.deepEqual((await door.coll(SLOW, 'entities').findOne({ _id: 's-1' })).properties, { nick: 'es' });
   });
 });
