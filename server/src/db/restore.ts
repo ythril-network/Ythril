@@ -200,8 +200,12 @@ export async function backupManifestHolds(dir: string): Promise<DumpManifest> {
  * (`wholeBackupOfSet`, `restore-act.ts`), and each act asks it again for its own space before it replaces a collection, because the
  * backup can change on disk between the two. A migrate's `restoreDatabase` asks it too. It reads every selected record once, which is the
  * price of knowing before dropping rather than after - and why the restore DOOR does not ask it ({@link backupManifestHolds}).
+ *
+ * `check` is asked for every record read; a {@link BackupNotWhole} it throws is the verdict on the backup.
  */
-export async function backupIsWhole(dir: string, { only }: { only?: (name: string) => boolean } = {}): Promise<DumpManifest> {
+export async function backupIsWhole(
+  dir: string, { only, check }: { only?: (name: string) => boolean; check?: (name: string, record: Record<string, unknown>) => void } = {},
+): Promise<DumpManifest> {
   const manifest = readManifest(dir);
   const decryptLine = makeLineDecryptor();
   for (const { name, count } of manifest.collections) {
@@ -210,7 +214,7 @@ export async function backupIsWhole(dir: string, { only }: { only?: (name: strin
     if (!fs.existsSync(file)) throw new BackupNotWhole(`the backup names collection '${name}' and holds no file for it`);
     let n = 0;
     try {
-      for await (const _record of recordsOf(file, decryptLine)) n++;
+      for await (const record of recordsOf(file, decryptLine)) { n++; check?.(name, record); }
     } catch (err) {
       throw readFailureOf(err, `a record of collection '${name}' in the backup cannot be read`);
     }

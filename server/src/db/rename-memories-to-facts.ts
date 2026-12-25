@@ -42,8 +42,8 @@ import { log } from '../util/log.js';
  * `_facts` to `_facts` and silently do nothing — the exact failure it exists to prevent, wearing its own
  * clothes.
  */
-const OLD_SUFFIX = '_memories';
-const NEW_SUFFIX = '_facts';
+export const OLD_SUFFIX = '_memories';
+export const NEW_SUFFIX = '_facts';
 
 export interface RenameOutcome {
   renamed: string[];

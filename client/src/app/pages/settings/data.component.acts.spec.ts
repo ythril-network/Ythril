@@ -45,7 +45,7 @@ const WORDS: Record<string, string> = {
   // A code's sentence must resolve to text for refusalText to take it (an echoed key reads as "no words", and the server's English
   // would be shown instead); each carries its own key so a case can see which one was chosen.
   ...Object.fromEntries([
-    'backup_names_unserved_spaces', 'backup_not_whole', 'space_being_restored', 'space_being_migrated', 'restore_act_running',
+    'backup_names_unserved_spaces', 'backup_not_whole', 'backup_before_5_0', 'space_being_restored', 'space_being_migrated', 'restore_act_running',
     'no_restore_standing', 'migrate_act_running', 'no_migrate_standing',
   ].map(code => [`data.refusal.${code}`, `data.refusal.${code} (words)`])),
 };
@@ -309,7 +309,7 @@ describe('a backup naming spaces this instance does not serve offers the leaveOu
   });
 
   it('any other refusal offers no leaveOut retry, and says it in our words', async () => {
-    for (const a of [RESTORE_ANSWERS.notWhole, RESTORE_ANSWERS.restoring]) {
+    for (const a of [RESTORE_ANSWERS.notWhole, RESTORE_ANSWERS.beforeFive, RESTORE_ANSWERS.restoring]) {
       const p = open();
       await restoreAnswered(p, a);
       expect(buttonWith(p, 'data.restore.leaveOutRetry')).toBeUndefined();

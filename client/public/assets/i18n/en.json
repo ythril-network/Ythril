@@ -3052,6 +3052,7 @@
   "data.progress.abandonMigrateHint": "Stops the copy and keeps the old database in use; nothing is switched.",
   "data.refusal.FEATURE_DISABLED": "This is disabled on this instance: an administrator must set YTHRIL_DB_MIGRATION_ENABLED=true.",
   "data.refusal.backup_names_unserved_spaces": "The backup holds spaces this instance no longer serves (renamed or deleted after the backup), so their data has nowhere to go. Restore without them, or cancel.",
+  "data.refusal.backup_before_5_0": "This backup is from a version before 5.0, which this version cannot read. Nothing was changed. Restore it on the version that wrote it, upgrade that instance to 6.5, start it once and make a new backup there.",
   "data.refusal.backup_not_whole": "This backup cannot be restored: it is incomplete or cannot be read. Nothing was changed.",
   "data.refusal.no_restore_standing": "No restore is running.",
   "data.refusal.restore_rename_stands": "A space is being renamed, so a restore cannot start. Nothing was changed. Restore again once the rename has ended.",

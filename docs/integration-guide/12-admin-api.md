@@ -161,6 +161,11 @@ family that is not an array or appears twice, a document over 10 MB or nested de
 never closed (`400`); either ceiling (`413`); a disk without room for the body (`507`); another import standing on this
 instance, or another import still being received (`409`, `code: "space_being_imported"`: one import runs at a time).
 
+**An export from a version before 5.0 is refused** (`400`, `code: "export_before_5_0"`) when it holds facts under `memories`, or
+links in a list on a record (`entityIds`, `memoryIds`, `chronoIds`): this version reads neither. Import it on the version that wrote
+it, upgrade that instance to 6.5, start it once and make a new export there. A space whose links this instance has not converted yet
+takes such lists, and the next start converts them.
+
 **The import is a space act.** Once the body is valid it is registered as an act of kind `import` on the space, and
 while it stands the space takes no local write and no peer's push (`409`, `code: "space_being_imported"`), as during a
 wipe. The door waits for it within the act budget and answers `200` with the result below, or `202`

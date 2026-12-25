@@ -31,6 +31,7 @@ import { runBackupNow, BackupRefusedDuringRestore } from '../db/backup-scheduler
 import { loadBackupConfig, BACKUP_CONFIG_PATH, BackupConfigSchema } from '../db/backup-config.js';
 import { startBackupScheduler } from '../db/backup-scheduler.js';
 import { BackupNotWhole } from '../db/restore.js';
+import { BackupBeforeFive } from '../db/before-five.js';
 import { backupsRoot, backupDirOf, isBackupId } from '../db/backup-location.js';
 import { planRestore, refuseRestoreBesideRename, RestoreBesideRename, startRestore } from '../db/restore-act.js';
 import { actSetReport, type ReportedActSetKind } from '../spaces/act-set-report.js';
@@ -392,7 +393,10 @@ dataRouter.post('/restore', requireAdminMfa, async (req, res) => {
     res.status(202).json(started);
   } catch (err) {
     if (err instanceof BackupNotWhole) {
-      res.status(400).json({ error: `Backup '${backupId}' cannot be restored: ${err.message}.`, code: 'backup_not_whole' });
+      const error = `Backup '${backupId}' cannot be restored: ${err.message}.`;
+      res.status(400).json(err instanceof BackupBeforeFive
+        ? { error: `${error} Nothing was changed.`, code: 'backup_before_5_0' }
+        : { error, code: 'backup_not_whole' });
       return;
     }
     if (err instanceof RestoreBesideRename) {
