@@ -49,6 +49,11 @@ export type PushOutcome =
   | { kind: 'delivered' }
   /** The peer holds a tombstone that erased exactly these bytes and stored nothing (`200 { tombstoned: true }`). */
   | { kind: 'tombstoned' }
+  /**
+   * The peer kept its own copy: ours lies beside it as a conflict copy (`200 { conflict }`), or it moved past the version we sent
+   * (`200 { skipped: 'older' }`). Not a delivery: no agreed hash is recorded, and the same bytes are not sent again.
+   */
+  | { kind: 'kept' }
   /** The peer refused THESE BYTES (a hash that is not the one promised, a malformed range): the same bytes will be refused again. */
   | { kind: 'refused'; status: number; error: string | undefined }
   /** Not delivered, and not because of the bytes: a status about the moment (quota, rate, auth, a server error). Tried again next cycle. */
@@ -128,6 +133,7 @@ const saysTaken = (answer: UploadAnswer): boolean => typeof answer.json['sha256'
 function settled(answer: UploadAnswer): PushOutcome {
   if (answer.status >= 200 && answer.status < 300) {
     if (answer.json['tombstoned'] === true) return { kind: 'tombstoned' };
+    if (answer.json['conflict'] !== undefined || answer.json['skipped'] !== undefined) return { kind: 'kept' };
     return saysTaken(answer) ? { kind: 'delivered' } : { kind: 'failed', status: answer.status, error: 'the answer does not say that the file was stored' };
   }
   return aboutTheBytes(answer.status)
