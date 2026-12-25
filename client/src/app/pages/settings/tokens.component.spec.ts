@@ -30,7 +30,7 @@ function make(createSpy = vi.fn().mockReturnValue(of({ token: 'tok_x' }))) {
     imports: [TokenCreateDialogComponent, getTranslocoModule()],
     providers: [
       { provide: AuthApi, useValue: {
-        getMe: () => of({ admin: true }),
+        getMe: () => of({ id: 'self', name: 'self' }),
         // The page renders <app-own-token-rights/>, which reads the caller's own record. Stubbed with a
         // legacy-shaped response so the panel renders its no-grid sentence and stays out of these assertions.
         verifyToken: () => of({ id: 'self', name: 'self' }),
@@ -115,7 +115,7 @@ function makeList(tokens: unknown[] = []) {
     imports: [TokensComponent, getTranslocoModule()],
     providers: [
       { provide: AuthApi, useValue: {
-        getMe: () => of({ admin: true }),
+        getMe: () => of({ id: 'self', name: 'self' }),
         // The page renders <app-own-token-rights/>, which reads the caller's own record. Stubbed with a
         // legacy-shaped response so the panel renders its no-grid sentence and stays out of these assertions.
         verifyToken: () => of({ id: 'self', name: 'self' }),
@@ -154,7 +154,7 @@ describe('TokensComponent — permission pill colour semantics (UI-BUNDLE-1)', (
    */
   it('shows no permission pill, and the rights glyph instead', () => {
     const { fixture, c } = makeList();
-    c.tokens.set([{ spaces: [], id: 't1', rights: rights('write') } as never]);
+    c.tokens.set([{ id: 't1',rights: rights('write') } as never]);
     fixture.detectChanges();
     const cell = fixture.nativeElement.querySelector('tbody tr td:nth-child(2)');
     expect(cell.querySelector('.pill'), 'the permission pill is gone').toBeNull();
@@ -167,7 +167,7 @@ describe('TokensComponent — permission pill colour semantics (UI-BUNDLE-1)', (
     // way into the editor must be there regardless, because granting one is the whole point. Since Q-120 that
     // way is the row itself, not a pen in this cell.
     const { fixture, c } = makeList();
-    c.tokens.set([{ spaces: [], id: 't2' } as never]);
+    c.tokens.set([{ id: 't2' } as never]);
     fixture.detectChanges();
     const cell = fixture.nativeElement.querySelector('tbody tr td:nth-child(2)');
     expect(cell.querySelector('app-rights-glyph'), 'nothing to draw').toBeNull();
@@ -264,7 +264,7 @@ describe('TokensComponent — danger actions from the editor', () => {
   beforeEach(() => TestBed.resetTestingModule());
 
   it('closes the editor before running the action', () => {
-    const { c } = makeList([{ id: 't1', name: 'CI', admin: false }]);
+    const { c } = makeList([{ id: 't1', name: 'CI' }]);
     // Stubbed, because this test is about the ORDERING and letting the real handler run would fire a
     // confirm-dialog promise and an API call into a list harness that has neither — passing the assertion
     // while leaving an unhandled rejection behind it. That shape is how 11 of those accumulated once before.
@@ -279,7 +279,7 @@ describe('TokensComponent — danger actions from the editor', () => {
   });
 
   it('routes rotate and revoke to the page handlers rather than duplicating them', () => {
-    const { c } = makeList([{ id: 't1', name: 'CI', admin: false }]);
+    const { c } = makeList([{ id: 't1', name: 'CI' }]);
     const rotate = vi.spyOn(c, 'regenerate').mockResolvedValue(undefined as never);
     const revoke = vi.spyOn(c, 'revoke').mockResolvedValue(undefined as never);
 

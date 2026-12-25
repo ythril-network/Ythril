@@ -1866,6 +1866,7 @@
   "tokens.badge.mfaExempt": "Zwolniony z MFA",
   "tokens.badge.mfaRequired": "MFA zawsze",
   "tokens.badge.allSpaces": "Wszystkie przestrzenie",
+  "tokens.badge.noSpaces": "Brak przestrzeni",
   "tokens.badge.schemaLibrary": "Dostęp do biblioteki",
   "tokens.badge.schemaLibraryOnly": "Tylko biblioteka schematów",
   "tokens.badge.peer": "Peer",

@@ -53,8 +53,7 @@ Scan the `otpauth` URI as a QR code in any TOTP app. The issuer is always `Ythri
 
 The switch above is **instance-wide**, which makes it mutually exclusive with automation: once MFA is on,
 every admin-gated call needs a TOTP code, and a scheduler cannot type one. Since the deployments most likely
-to want MFA are exactly the ones that have automation, a token can override the instance setting — the same
-way `readOnly` and `spaces` already qualify a token.
+to want MFA are exactly the ones that have automation, a token can override the instance setting.
 
 Set `mfa` when creating the token (`POST /api/tokens`):
 
@@ -67,7 +66,11 @@ Set `mfa` when creating the token (`POST /api/tokens`):
 ```http
 POST /api/tokens
 X-TOTP-Code: 123456
-{ "name": "nightly-scan", "admin": true, "mfa": "exempt" }
+{
+  "name": "nightly-scan",
+  "mfa": "exempt",
+  "rights": { "instanceAdmin": true, "createSpaces": false, "floor": null, "perSpace": {} }
+}
 ```
 
 **An exemption is a deliberate hole in an instance-wide control, so it cannot widen itself.** `POST
@@ -78,8 +81,8 @@ asking**; the refusal is `403 { "error": "MFA_REQUIRED" }` with a message naming
 the automation token but not the authenticator cannot escalate.
 
 Exempt tokens are badged in **Settings → Tokens** and their creation is audited. Grant one to the narrowest
-token that needs it — an exempt token is one factor away from the instance's admin surface, and `spaces` and
-`readOnly` still apply to it.
+token that needs it — an exempt token is one factor away from the instance's admin surface, and its
+`rights` still apply to it.
 
 ---
 

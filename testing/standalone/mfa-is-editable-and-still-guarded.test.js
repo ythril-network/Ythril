@@ -53,8 +53,10 @@ describe('mfa is editable on PATCH', () => {
     // message saying it is set when the token is minted. Leaving it there while also accepting it would make
     // the route contradict itself: the echo check fires first, so every real edit would 400.
     const s = src();
-    const echoable = s.slice(s.indexOf('const ECHOABLE'), s.indexOf('const ECHOABLE_FIELDS'));
-    assert.ok(!/\bmfa:/.test(echoable),
+    const at = s.indexOf('const ECHOABLE_FIELDS');
+    const echoable = s.slice(at, s.indexOf('];', at));
+    assert.match(echoable, /'createdAt'/, 'this is not the list of the fields that may only be sent back');
+    assert.ok(!/'mfa'/.test(echoable),
       'mfa is both editable and listed as echo-only — the echo check runs first, so every edit would 400');
   });
 

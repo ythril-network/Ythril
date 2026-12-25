@@ -26,9 +26,15 @@ Returns the effective identity and permissions of the caller token.
   "id": "tok_abc123",
   "name": "MCP Agent",
   "prefix": "abc123",
-  "admin": false,
-  "readOnly": false,
-  "spaces": ["general", "research"],
+  "rights": {
+    "instanceAdmin": false,
+    "createSpaces": false,
+    "floor": null,
+    "perSpace": {
+      "research": { "knowledge": "write", "files": "read", "schema": "none", "dataQuality": "none", "networks": "none" }
+    },
+    "spaceAdmin": { "floor": false, "spaces": [] }
+  },
   "createdAt": "2026-01-15T10:00:00.000Z",
   "lastUsed": "2026-07-20T09:30:00.000Z",
   "lastUsedIp": "198.51.100.7",
@@ -287,8 +293,13 @@ GET /api/tokens
       "lastUsed": "2026-03-25T15:30:00.000Z",
       "lastUsedIp": "198.51.100.7",
       "expiresAt": null,
-      "spaces": null,
-      "admin": true
+      "rights": {
+        "instanceAdmin": true,
+        "createSpaces": true,
+        "floor": { "knowledge": "admin", "files": "admin", "schema": "admin", "dataQuality": "admin", "networks": "admin" },
+        "perSpace": {},
+        "spaceAdmin": { "floor": true, "spaces": [] }
+      }
     }
   ]
 }
@@ -299,7 +310,7 @@ Note: `hash` is never exposed.
 **A deleted space is named by no token.** Deleting a space (`DELETE /api/spaces/:id`, a delete resumed after a restart, or a
 config reload that lists it in `removeSpaces`) removes its id from every token's `rights.perSpace` and
 `rights.spaceAdmin.spaces` in the same step, and the first start after upgrade removes ids of spaces deleted earlier. A list
-that empties stays `[]`: such a token reaches no space and answers `"spaces": []` here, never `null` (every space). Renaming a
+that empties stays empty: such a token reaches no space, and it is never widened to every space. Renaming a
 space (`PATCH /api/spaces/:id/rename`) moves both to the new id. MCP `list_tokens` answers the same rights.
 
 **A token names only spaces this instance carries.** `POST /api/tokens` and `PATCH /api/tokens/:id` answer `400` with an `error`
@@ -341,16 +352,17 @@ POST /api/tokens
 | `peerInstanceId` | Bind this token to a network peer (UUID). Required for tokens a peer will present on the `/api/sync/*` **data-write** endpoints in manually-configured networks — the invite handshake sets it automatically. **Only an instance administrator may send it**; any other caller is answered `403`, and the `token.create` audit entry records the bound peer id. A token bound to a peer is that peer to every sync door, so the administrator of one space cannot hand one out, and cannot rotate, edit or revoke one either (`403`). |
 | `schemaLibrary` | `true` to issue a **library access token**. See below. |
 
-#### The three fields 4.0 removed
+#### The three removed scope fields
 
-**`POST /api/tokens` no longer accepts `spaces`, `admin` or `readOnly`.** Sending any of them is a `400`
-naming its replacement:
+**`spaces`, `admin` and `readOnly` are in no answer, and no door accepts them.** `POST /api/tokens` refuses them since 4.0;
+since 7.0 no token answer carries them and `PATCH /api/tokens/:id` refuses them too. Sending one is a `400` that names its
+replacement and lists it in `removed`:
 
-| Removed | Send instead |
-|---|---|
-| `spaces: ['a','b']` | `rights.perSpace`, keyed by space id |
-| `admin: true` | `rights.instanceAdmin: true` |
-| `readOnly: true` | `rights.floor` with read rungs |
+| Removed | Send instead | Read instead |
+|---|---|---|
+| `spaces: ['a','b']` | `rights.perSpace`, keyed by space id | Every space when `rights.floor` holds a rung above `none` or `rights.spaceAdmin.floor` is `true`; else the spaces with such a rung in `rights.perSpace` and those in `rights.spaceAdmin.spaces` |
+| `admin: true` | `rights.instanceAdmin: true` | `rights.instanceAdmin` |
+| `readOnly: true` | `rights.floor` with read rungs | No `write` or `admin` rung in `rights.floor` or `rights.perSpace`, and neither `rights.instanceAdmin` nor a `rights.spaceAdmin` grant |
 
 The matrix can express everything the three could: every pre-matrix token has its matrix derived from exactly
 those three fields, and a check holds that derivation to never granting more than the original.
@@ -391,21 +403,7 @@ reaches are `/api/sync/*`, `GET` and `POST /api/files/:spaceId` (file sync's lis
 peer carries is `403`, and an upload from a peer this instance only pushes to is `403`. Use your own token for
 everything else.
 
-> **`readOnly` is not stored on a token, and sending it to `POST /api/tokens` is a `400`**, as the table above
-> says. Write `rights.floor` with read rungs instead.
->
-> **The token responses still carry `readOnly`, derived from the matrix**: a token is read-only exactly when its
-> matrix grants no write rung anywhere — including a token that holds only `read` and never had the flag set.
-> Tokens created before 3.1 keep their scope: the load-time migration reads the stored flag to derive their
-> matrix.
-
-<!-- markdownlint-disable-next-line MD028 -->
-
-> **`admin` is not stored either, and sending it to `POST /api/tokens` is a `400`**; write
-> `rights.instanceAdmin: true` instead. Responses still carry `admin`, derived from `rights.instanceAdmin`.
->
-> **If you branch on it, read `rights.instanceAdmin`.** And note what it is *not*: holding the `admin` rung
-> in every space is a different thing. That grants those spaces, and says nothing about spaces created
+> **What `rights.instanceAdmin` is *not*:** holding the `admin` rung in every space is a different thing. That grants those spaces, and says nothing about spaces created
 > tomorrow or about instance-shaped routes like joining a network — only `instanceAdmin` or an all-spaces
 > floor does. **Creating a space is `createSpaces`** (or `instanceAdmin`), on every door — `POST /api/spaces`,
 > `save_space` and a network join — and the token that creates a space becomes its administrator: the space is
@@ -453,7 +451,7 @@ Use cases:
 - The remote instance's `/public` endpoint is behind an auth proxy (Cloudflare Access, nginx auth, etc.) that requires a Bearer token.
 - A consumer instance adds a foreign catalog and stores this token as the catalog's `accessToken`. It is forwarded as `Authorization: Bearer` on every catalog browse request.
 
-Constraints: its `rights`, if sent, may hold no `instanceAdmin`, no `floor` and no `perSpace` grant — any of them answers `400` (*"A schemaLibrary token cannot have admin or space access"*). The token is always `readOnly: true` — this cannot be overridden. Multiple library access tokens may coexist.
+Constraints: its `rights`, if sent, may hold no `instanceAdmin`, no `floor` and no `perSpace` grant — any of them answers `400` (*"A schemaLibrary token cannot have admin or space access"*). The token never holds a write rung — this cannot be overridden. Multiple library access tokens may coexist.
 
 ---
 
@@ -545,7 +543,7 @@ the second factor, the quota and the expiry recorded on both sides of the diff.
 **Response** `200`: the updated token record (hash excluded).
 
 ```json
-{ "token": { "id": "…", "name": "new label", "admin": false, "...": "…" } }
+{ "token": { "id": "…", "name": "new label", "rights": { "...": "…" }, "...": "…" } }
 ```
 
 #### Sending a token you read back
@@ -555,20 +553,18 @@ not edit are accepted **as long as they are unchanged**, so read-modify-write wo
 anything first:
 
 ```http
-GET  /api/tokens          →  { "tokens": [ { "id": "t_1", "name": "old", "spaces": ["qa"], … } ] }
-PATCH /api/tokens/t_1        { "id": "t_1", "name": "new", "spaces": ["qa"], … }   →  200
+GET  /api/tokens          →  { "tokens": [ { "id": "t_1", "name": "old", "createdAt": "2026-03-25T14:00:00.000Z", … } ] }
+PATCH /api/tokens/t_1        { "id": "t_1", "name": "new", "createdAt": "2026-03-25T14:00:00.000Z", … }   →  200
 ```
 
-Changing one of those fields is a `400` that names what to write instead, rather than being silently
-dropped:
+Changing one of those fields is a `400` that names it, rather than being silently dropped:
 
 ```json
-{ "error": "Cannot change `spaces` on this route. For `spaces`, set `rights.perSpace` (or `rights.floor` for every space). Sending these fields UNCHANGED is fine — a token you read back round-trips." }
+{ "error": "Cannot change `peerInstanceId` on this route. `peerInstanceId` is set when the token is minted. Sending these fields UNCHANGED is fine — a token you read back round-trips." }
 ```
 
-`spaces`, `admin` and `readOnly` are the pre-2.6.0 scope model; their replacement is `rights`. The rest
-(`createdAt`, `lastUsed`, `lastUsedIp`, `peerInstanceId`, `schemaLibrary`, `oauthClientId`, `approvedByTokenId`) are set
-by the server, at minting or on use, and are not editable on any route.
+They are `createdAt`, `lastUsed`, `lastUsedIp`, `peerInstanceId`, `schemaLibrary`, `oauthClientId` and `approvedByTokenId`: set
+by the server, at minting or on use, and not editable on any route.
 
 A field name this route has never heard of is still a `400` — a mis-spelled `spaceIds` must not be accepted
 and dropped.

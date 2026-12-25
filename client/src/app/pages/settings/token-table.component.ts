@@ -9,6 +9,7 @@ import { SortableHeaderComponent } from '../brain/sortable-header.component';
 import { RightsGlyphComponent } from './rights-glyph.component';
 import { TokenQuotaCellComponent } from './token-quota-cell.component';
 import { TimestampComponent } from '../../shared/timestamp.component';
+import { spacesReached } from '../../core/token-capability';
 import { isExpired, isExpiringSoon } from './token-table';
 import type { TokenSortField, SortDir } from './token-table';
 import type { TokenRecord } from '../../core/api.types';
@@ -180,10 +181,15 @@ import type { TokenRecord } from '../../core/api.types';
               <td>
                 @if (t.schemaLibrary) {
                   <span class="badge badge-gray" style="font-style:italic;">{{ 'tokens.badge.schemaLibraryOnly' | transloco }}</span>
-                } @else if (!t.spaces || t.spaces.length === 0) {
-                  <span class="badge badge-green">{{ 'tokens.badge.allSpaces' | transloco }}</span>
                 } @else {
-                  <span class="badge badge-gray">{{ t.spaces.join(', ') }}</span>
+                  @let spaces = spacesReached(t.rights);
+                  @if (!spaces) {
+                    <span class="badge badge-green">{{ 'tokens.badge.allSpaces' | transloco }}</span>
+                  } @else if (spaces.length === 0) {
+                    <span class="badge badge-gray" style="font-style:italic;">{{ 'tokens.badge.noSpaces' | transloco }}</span>
+                  } @else {
+                    <span class="badge badge-gray">{{ spaces.join(', ') }}</span>
+                  }
                 }
               </td>
               <td>
@@ -253,6 +259,7 @@ export class TokenTableComponent {
   create = output<void>();
 
   /** Shared with the page's rollup — see `token-table.ts`, where both read one definition. */
+  spacesReached = spacesReached;
   expired = isExpired;
   expiringSoon = isExpiringSoon;
 }

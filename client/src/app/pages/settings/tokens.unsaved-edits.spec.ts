@@ -20,11 +20,11 @@ import { TokenCreateDialogComponent } from './token-create-dialog.component';
 import { TokenRightsDialogComponent } from './token-rights-dialog.component';
 
 const RIGHTS = { instanceAdmin: false, createSpaces: false, floor: null, perSpace: {} };
-const TOKEN = { id: 't1', name: 'one', spaces: [], rights: RIGHTS };
+const TOKEN = { id: 't1', name: 'one', rights: RIGHTS };
 
 function boot<T>(component: Type<T>, inputs: Record<string, unknown> = {}) {
   const authApi = {
-    getMe: () => of({ admin: true }),
+    getMe: () => of({ id: 'self', name: 'self' }),
     verifyToken: () => of({ id: 'self', name: 'self' }),
     listTokens: () => of({ tokens: [TOKEN] }),
     createToken: vi.fn(() => of({ token: TOKEN, plaintext: 'tok_x' })),

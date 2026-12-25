@@ -28,46 +28,9 @@ import { withInstanceAdminGrants } from '../auth/instance-admin-grants.js';
  * `migrateToken` — and an empty legacy record is the WIDEST thing that function can be handed.
  */
 const NO_RIGHTS = { instanceAdmin: false, createSpaces: false, floor: null, perSpace: {} } as const;
-import { canWriteAnywhere } from '../auth/write-anywhere.js';
 import type { TokenRights } from '../config/rights-shape.js';
 
 export const tokensRouter = Router();
-
-/**
- * `readOnly`, DERIVED for the response — the field is no longer stored (D-8d).
- *
- * ## Why the response keeps a field the record has lost
- *
- * D-8d's goal is that nothing STORES the legacy flag and nothing DECIDES on it. Removing it from the API
- * response is a separate, breaking change to a published contract, and bundling the two would have broken
- * every client reading `token.readOnly` in a release whose point was internal cleanup. The integration suite
- * said so directly: a schema-library token is asserted to come back `readOnly: true`.
- *
- * So the split is deliberate — gone from the record, still answered on the wire — and the same shape the
- * `space.description` alias used while that field was on its way out.
- *
- * ## Derived is also MORE correct than the flag was
- *
- * A token is read-only exactly when its matrix grants no write rung anywhere. That is true for a token
- * nobody ever set the boolean on but which holds only `read` — a case the stored flag could not express, and
- * answered `false` for.
- */
-function withReadOnlyAlias<T extends { rights?: unknown }>(t: T): T & { readOnly: boolean; admin: boolean } {
-  const rights = t.rights as TokenRights | undefined;
-  return {
-    ...t,
-    readOnly: !canWriteAnywhere(rights),
-    // spaces joined the alias when it was deleted from the record, for the same reason as the other two:
-    // the response shape is a published contract, and editorScopeFor gives the same answer the stored
-    // array did — the spaces this token reaches, or undefined for unrestricted.
-    spaces: editorScopeFor(t as { rights?: TokenRights | null }) as string[] | undefined,
-    // `admin` joined the alias when it was deleted from the record, for the same reason and by the same
-    // measurement: `schema-library.test.js` asserts a library token comes back `admin: false`, and that
-    // assertion lives only in the Docker-only suite that `preflight` cannot run. Found by grepping those
-    // suites BEFORE pushing this time, rather than by a red CI run as with `readOnly`.
-    admin: rights?.instanceAdmin === true,
-  };
-}
 
 // GET /api/auth/me — returns the current token's metadata (used by the Angular SPA to verify a PAT)
 tokensRouter.get('/me', globalRateLimit, requireAuth, (req, res) => {
@@ -344,7 +307,7 @@ tokensRouter.get('/', requireAdminOrSpaceAdmin, (req, res) => {
   // matrix and nothing else. A space-admin floor keeps seeing instance-admin and peer-bound rows it may not manage: the canary
   // operator's daily token inventory reads them, and seeing a row is not managing it.
   const callerAuthority = tokenAuthorityFor(req.authToken);
-  const all = listTokens().map(withReadOnlyAlias).map(t => withLastUseAddressFor(req.authToken as Parameters<typeof withLastUseAddressFor>[0], t));
+  const all = listTokens().map(t => withLastUseAddressFor(req.authToken as Parameters<typeof withLastUseAddressFor>[0], t));
   const visible = callerAuthority
     ? all.filter(t => {
       if (t.schemaLibrary) return true;
@@ -358,17 +321,29 @@ tokensRouter.get('/', requireAdminOrSpaceAdmin, (req, res) => {
 // POST /api/tokens — create a new PAT — admin + MFA
 // admin:true may only be set when the calling token is itself admin (enforced by requireAdminMfa above)
 /**
- * The three inputs 4.0 removed, and what to send instead.
- *
- * `.strict()` alone would answer `Unrecognized key(s) in object: 'spaces'`, which tells a caller they
- * are wrong and not what to do — and this endpoint is the one an integrator meets first. Checked on the
- * RAW body before parsing, so the message names the field and its replacement.
+ * The scope fields from before the rights matrix, and what to send instead. No answer carries them and neither door takes them.
  */
-const REMOVED_MINT_OPTIONS: Record<string, string> = {
+const REMOVED_SCOPE_FIELDS: Record<string, string> = {
   spaces: 'use `rights.perSpace`, keyed by space id',
   admin: 'use `rights.instanceAdmin`',
   readOnly: 'use `rights.floor` with read rungs',
 };
+
+/**
+ * The refusal of a create or an edit body that carries one of {@link REMOVED_SCOPE_FIELDS}, or null when it carries none.
+ *
+ * `.strict()` alone would answer `Unrecognized key(s) in object: 'spaces'`, which tells a caller they are wrong and not what to do.
+ * Asked of the RAW body before parsing, so the message names the field and its replacement.
+ */
+function removedScopeRefusal(body: unknown): { error: string; removed: string[] } | null {
+  const removed = Object.keys(REMOVED_SCOPE_FIELDS).filter(k => (body as Record<string, unknown> | undefined)?.[k] !== undefined);
+  if (removed.length === 0) return null;
+  return {
+    error: 'What a token may do is said by its `rights`; the older scope fields were removed: '
+      + removed.map(k => `\`${k}\` — ${REMOVED_SCOPE_FIELDS[k]}`).join('; ') + '.',
+    removed,
+  };
+}
 
 tokensRouter.post('/', authRateLimit, requireAdminOrSpaceAdminMfa, async (req, res) => {
   // A token made for one purpose (a peer's sync, the schema library) never mints another: a peer token whose rights were raised would
@@ -378,14 +353,9 @@ tokensRouter.post('/', authRateLimit, requireAdminOrSpaceAdminMfa, async (req, r
     res.status(403).json({ error: specialPurpose });
     return;
   }
-  const removed = Object.keys(REMOVED_MINT_OPTIONS)
-    .filter(k => (req.body as Record<string, unknown> | undefined)?.[k] !== undefined);
-  if (removed.length > 0) {
-    res.status(400).json({
-      error: 'The legacy token options were removed in 4.0: '
-        + removed.map(k => `\`${k}\` — ${REMOVED_MINT_OPTIONS[k]}`).join('; ') + '.',
-      removed,
-    });
+  const removed = removedScopeRefusal(req.body);
+  if (removed) {
+    res.status(400).json(removed);
     return;
   }
   const parsed = CreateTokenBody.safeParse(stripServerOwnedToken(req.body));
@@ -406,7 +376,7 @@ tokensRouter.post('/', authRateLimit, requireAdminOrSpaceAdminMfa, async (req, r
   /*
    * The both-descriptions refusal that stood here is GONE, and its absence is the point: there is only
    * one description of access on this route now. It refused a body carrying `rights` AND a legacy field,
-   * because whichever lost would lose silently. `REMOVED_MINT_OPTIONS` above refuses the legacy fields
+   * because whichever lost would lose silently. `removedScopeRefusal` above refuses the legacy fields
    * outright and earlier, so the ambiguity it guarded cannot be expressed.
    */
 
@@ -530,63 +500,39 @@ tokensRouter.post('/', authRateLimit, requireAdminOrSpaceAdminMfa, async (req, r
   if (peerInstanceId !== undefined) req.auditChangesExplicit = [{ field: 'peerInstanceId', to: peerInstanceId }];
   // Return plaintext only on creation — never retrievable again
   const { hash: _h, ...safeRecord } = record;
-  res.status(201).json({ token: withReadOnlyAlias(safeRecord), plaintext });
+  res.status(201).json({ token: safeRecord, plaintext });
 });
 
 /**
- * Fields `GET /api/tokens` emits that `PATCH` does not edit — and the remedy for each, where one exists.
+ * Fields `GET /api/tokens` emits that `PATCH` does not edit: they are set when the token is minted, or by its use.
  *
  * ## Why this list exists at all
  *
- * A reporter round-tripped a token — GET it, change the name, PATCH it back — and got
- * `Unrecognized key(s) in object: 'spaces'`. Their words: *"the shape you read is not the shape you may
- * write, and nothing says which fields are which."* The response carries twelve fields; PATCH accepted two.
+ * A reporter round-tripped a token — GET it, change the name, PATCH it back — and got `Unrecognized key(s) in object`. Their words:
+ * *"the shape you read is not the shape you may write, and nothing says which fields are which."*
  *
  * ## Why neither obvious fix is right
  *
- * **Stripping them** (the `SERVER_OWNED_TOKEN_FIELDS` treatment) recreates a bug this route already fixed:
- * a body carrying `spaces` or `admin` beside the name was dropped and answered **200**, so an attempt to
- * widen a token through the legacy field looked exactly like one that had worked.
+ * **Stripping them** (the `SERVER_OWNED_TOKEN_FIELDS` treatment) drops a changed `peerInstanceId` beside the name and answers **200**, so an
+ * attempt to change the token looks exactly like one that worked. **Rejecting them** is what produced the report.
  *
- * **Rejecting them** is what produced the report.
- *
- * So the rule distinguishes an ECHO from a CHANGE, which is the distinction both of those answers lose:
- * the same value back is a round-trip and is ignored; a different value is a refusal that names the field
- * to use instead. `spaces`/`admin`/`readOnly` have a real remedy in the rights matrix and say so — the rest
- * are set at mint and cannot be edited on any route, which the message states rather than implying.
+ * So the rule distinguishes an ECHO from a CHANGE, which is the distinction both of those answers lose: the same value back is a
+ * round-trip and is ignored; a different value is a refusal that names the field.
  */
-export const ECHOABLE: Record<string, string | null> = {
-  spaces: 'set `rights.perSpace` (or `rights.floor` for every space)',
-
-  admin: 'set `rights.instanceAdmin`',
-  readOnly: 'set the area rungs in `rights` to `read`',
-  createdAt: null,
-  lastUsed: null,
-  lastUsedIp: null,
+export const ECHOABLE_FIELDS: readonly string[] = [
+  'createdAt',
+  'lastUsed',
+  'lastUsedIp',
   // `expiresAt` left this list in Q-122: it is edited on the token now (see `RenameTokenBody`), and its echo still round-trips there.
-  peerInstanceId: null,
-  schemaLibrary: null,
-  oauthClientId: null,
-  approvedByTokenId: null,
-};
+  'peerInstanceId',
+  'schemaLibrary',
+  'oauthClientId',
+  'approvedByTokenId',
+];
 
-const ECHOABLE_FIELDS = Object.keys(ECHOABLE);
-
-/**
- * Is this the value already stored, or an attempted change?
- *
- * `spaces` is compared as a SET, because a round-trip may reorder it and an allowlist has no order — but
- * `undefined` is only ever equal to `undefined`. Absent means "all spaces" and `[]` means "no spaces", the
- * conflation this repo has now fixed in four separate files, and it must not come back inside an equality
- * check where reading them as the same would let a token be widened to the whole instance in silence.
- */
-export function isEcho(field: string, sent: unknown, stored: unknown): boolean {
-  if (field === 'spaces') {
-    if (sent === undefined || stored === undefined) return sent === stored;
-    if (!Array.isArray(sent) || !Array.isArray(stored) || sent.length !== stored.length) return false;
-    return [...sent].sort().join(' ') === [...stored].sort().join(' ');
-  }
-  // `admin: false` and an absent `admin` are the same token. Only the booleans get this reading.
+/** Is this the value already stored, or an attempted change? An unset field may come back as `null`. */
+export function isEcho(sent: unknown, stored: unknown): boolean {
+  // `schemaLibrary: false` and an absent `schemaLibrary` are the same token. Only the booleans get this reading.
   if (typeof stored === 'boolean' || typeof sent === 'boolean') return !!sent === !!stored;
   return JSON.stringify(sent ?? null) === JSON.stringify(stored ?? null);
 }
@@ -661,14 +607,14 @@ export const RenameTokenBody = z.object({
   // These are declared so that echoing back a token you just read does not 400 on the first field the
   // schema had never heard of. They are NOT editable here; the handler compares each one it was sent
   // against what is stored, and a DIFFERENT value is a 400 that names what to write instead. See
-  // `ECHOABLE` below for why "ignore it" and "reject it" are both wrong answers on their own.
+  // `ECHOABLE_FIELDS` for why "ignore it" and "reject it" are both wrong answers on their own.
   // `.optional()`: an edit sends none of them, and a bare `z.unknown()` asks for the key to be there.
   ...Object.fromEntries(ECHOABLE_FIELDS.map(f => [f, z.unknown().optional()])),
 }).strict();
 
 /**
  * The body with `expiresAt` taken out when it is the stored expiry sent back: an echo, not an edit. It prevents the past-date refusal
- * (`EditedTokenExpiresAt`) from refusing an expired token read back and sent unchanged, which would break the round-trip `ECHOABLE`
+ * (`EditedTokenExpiresAt`) from refusing an expired token read back and sent unchanged, which would break the round-trip `ECHOABLE_FIELDS`
  * guarantees. A body that is not an object, a token that does not exist and any other value are passed through for the route to judge.
  */
 function withoutEchoedExpiry(body: unknown, id: string): unknown {
@@ -682,6 +628,11 @@ function withoutEchoedExpiry(body: unknown, id: string): unknown {
 
 // PATCH /api/tokens/:id — edit a token's name, rights, second-factor exemption, rate-limit quota or expiry — admin + MFA
 tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
+  const removed = removedScopeRefusal(req.body);
+  if (removed) {
+    res.status(400).json(removed);
+    return;
+  }
   const parsed = RenameTokenBody.safeParse(withoutEchoedExpiry(stripServerOwnedToken(req.body), req.params['id'] as string));
   if (!parsed.success) {
     res.status(400).json(refusalOfParse(parsed.error));
@@ -720,11 +671,11 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
   const stored = previous as unknown as Record<string, unknown>;
   const attempted = ECHOABLE_FIELDS
     .filter(f => Object.prototype.hasOwnProperty.call(sentBody, f))
-    .filter(f => !isEcho(f, sentBody[f], stored[f]));
+    .filter(f => !isEcho(sentBody[f], stored[f]));
   if (attempted.length > 0) {
     res.status(400).json({
       error: `Cannot change ${attempted.map(f => `\`${f}\``).join(', ')} on this route. `
-        + attempted.map(f => ECHOABLE[f] ? `For \`${f}\`, ${ECHOABLE[f]}.` : `\`${f}\` is set when the token is minted.`).join(' ')
+        + attempted.map(f => `\`${f}\` is set when the token is minted.`).join(' ')
         + ' Sending these fields UNCHANGED is fine — a token you read back round-trips.',
     });
     return;
@@ -858,7 +809,7 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
   }
 
   const updated = listTokens().find(t => t.id === id);
-  res.json({ token: updated ? withLastUseAddressFor(req.authToken as Parameters<typeof withLastUseAddressFor>[0], withReadOnlyAlias(updated)) : updated });
+  res.json({ token: updated ? withLastUseAddressFor(req.authToken as Parameters<typeof withLastUseAddressFor>[0], updated) : updated });
 });
 
 // POST /api/tokens/:id/regenerate — rotate a token's secret — admin + MFA

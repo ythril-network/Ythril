@@ -1866,6 +1866,7 @@
   "tokens.badge.mfaExempt": "MFA exempt",
   "tokens.badge.mfaRequired": "MFA always",
   "tokens.badge.allSpaces": "All spaces",
+  "tokens.badge.noSpaces": "No spaces",
   "tokens.badge.schemaLibrary": "Library Access",
   "tokens.badge.schemaLibraryOnly": "Schema library only",
   "tokens.badge.peer": "Peer",

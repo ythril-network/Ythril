@@ -1,4 +1,4 @@
-import { rightsRank } from '../../core/token-capability';
+import { rightsRank, spacesReached } from '../../core/token-capability';
 import type { TokenRecord } from '../../core/api.types';
 
 /**
@@ -42,8 +42,8 @@ export interface TokenFilter {
  * The badge text for a token's reach, lower-cased for searching.
  *
  * It matches the words the cell actually renders, because a person searching a column types what they can see.
- * Matching only `t.spaces` would leave the two badge states — unrestricted, and schema-library-only — with
- * nothing to match, so the column would answer every query except the ones about the rows that matter most.
+ * Matching only the space ids would leave the badges that name none — every space, no space, schema library only —
+ * with nothing to match, so the column would answer every query except the ones about the rows that matter most.
  *
  * The English words are used rather than the translated ones on purpose: this is a substring match against a
  * user's typing, and pulling the active locale in would make a pure function depend on the translation service
@@ -51,26 +51,21 @@ export interface TokenFilter {
  */
 export function spacesText(t: TokenRecord): string {
   if (t.schemaLibrary) return 'schema library only';
-  if (!t.spaces || t.spaces.length === 0) return 'all spaces';
-  return t.spaces.join(', ').toLowerCase();
+  const spaces = spacesReached(t.rights);
+  if (!spaces) return 'all spaces';
+  return spaces.length === 0 ? 'no spaces' : spaces.join(', ').toLowerCase();
 }
 
 /**
  * How far a token reaches, as a number, for ordering the Spaces column.
  *
  * Reach rather than alphabet: the question an operator brings to this table is *which of these is too broad*,
- * and sorting badge strings alphabetically answers nothing. So the order runs schema-library-only, then one
- * space, two, three… and unrestricted at the widest end.
- *
- * **`spaces: []` means ALL spaces, not none.** That empty-means-unrestricted shape is the one this codebase has
- * already misread on six routes — three treating it as unrestricted, three as nothing — so sorting it by
- * `length` would file the broadest token as the narrowest, at the exact end of the list somebody scanning for
- * over-broad tokens is looking at.
+ * and sorting badge strings alphabetically answers nothing. So the order runs schema-library-only, then no space,
+ * one, two, three… and unrestricted at the widest end.
  */
 export function spacesReach(t: TokenRecord): number {
   if (t.schemaLibrary) return -1;
-  if (!t.spaces || t.spaces.length === 0) return Number.MAX_SAFE_INTEGER;
-  return t.spaces.length;
+  return spacesReached(t.rights)?.length ?? Number.MAX_SAFE_INTEGER;
 }
 
 /** Milliseconds, or `null` for an absence — which is not a value and is never ordered against one. */

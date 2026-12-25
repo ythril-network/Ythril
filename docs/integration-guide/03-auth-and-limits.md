@@ -12,19 +12,15 @@ Authorization: Bearer ythril_<base62-encoded-token>
 
 Tokens are created during first-run setup or via `POST /api/tokens`. The plaintext token is shown **once** — store it securely.
 
-**A token may instead be minted with a `rights` matrix** — per-space, per-area levels (`none` / `read` /
+**What a token may do is its `rights` matrix** — per-space, per-area levels (`none` / `read` /
 `write` / `admin`) plus a `floor` that applies to every space including ones created later. Two rules:
 
-- **`rights` and `spaces`/`admin`/`readOnly` cannot be sent together** — `400`. A body carrying both
-  describes the same access twice, and whichever lost would be applied silently.
+- **The older fields `spaces`, `admin` and `readOnly` are refused** — `400`, naming the field of `rights` that replaces each
+  ([the three removed fields](07-tokens-api.md#the-three-removed-scope-fields)). No answer carries them.
 - **A token can never mint above itself** — `403`, naming every level that exceeded the minter. This is
   enforced on the endpoint, not only in the UI, so it holds for the API too.
 
-**The space allowlist field is `spaces`, and nothing else.** The body is strict: any key it does not declare
-is a `400` naming it. This used to be a silent drop — `spaceIds`, `allowedSpaces`, `scope` and `denySpaces`
-were all accepted with a `201` and thrown away, so a token minted with one of those names had **instance-wide
-access while appearing scoped**. If you have tokens minted with a field other than `spaces`, re-check them:
-they are not scoped.
+**The body is strict:** any key it does not declare, such as `spaceIds` or `scope`, is a `400` naming it.
 
 > **The token must travel in the header.** A `?token=…` query parameter is ignored on every route → `401`, with **no exception**. Query strings end up in access logs, reverse-proxy logs, browser history, and `Referer` headers, so a long-lived token must never ride in a URL. The last exception was `GET /mcp`, the MCP SSE transport, whose clients might not have been able to set a header — 4.0 removed that transport and the fallback with it. The **browser** SSE streams — `GET /api/brain/spaces/:id/events` and `GET /api/about/logs/stream` — use a **single-use ticket**: `POST` the paired `…/ticket` endpoint with the normal `Authorization` header to get a short-lived opaque ticket, then open the stream with `?ticket=<ticket>` (see the live-events section below).
 
@@ -37,8 +33,6 @@ they are not scoped.
 | Read-only | Read/search only — all mutations (create, update, delete) blocked |
 | Admin | Full-access + admin-only routes (networks, tokens, config) |
 
-> A token **cannot** be both `admin` and `readOnly`.
-
 **A space id is `^[a-z0-9-]+$`; an id with a leading `@` is a personal view, never a space.** A view is read through
 by a read door and answered as a missing space by every write and configuration door
 ([Personal views](06d-personal-views.md)). A view id in a URL is percent-encoded, `%40team` for `@team`
@@ -49,10 +43,10 @@ by a read door and answered as a missing space by every write and configuration 
 | Middleware | Required |
 |---|---|
 | `requireAuth` | Any valid token |
-| `requireAdmin` | Token with `admin: true` |
+| `requireAdmin` | Token with `rights.instanceAdmin` |
 | `requireAdminMfa` | Admin token + MFA verified (if MFA enabled); a token locked for wrong codes is a `429 MFA_LOCKED` — [the lockout](#wrong-second-factor-codes-lock-the-token) |
 | `requireSpaceAuth` | Token with access to the `:spaceId` in the URL |
-| `denyReadOnly` | Applied on mutating routes — blocks `readOnly` tokens |
+| `denyReadOnly` | Applied on mutating routes — blocks tokens whose rights hold no write rung anywhere |
 
 ---
 

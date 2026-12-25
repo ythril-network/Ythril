@@ -73,8 +73,8 @@ describe('minting with a rights matrix', () => {
      * refusal NAMES the replacement. `.strict()` alone would answer `Unrecognized key(s)`, which tells a
      * caller they are wrong and not what to do — on the endpoint an integrator meets first.
      */
-    assert.match(code, /REMOVED_MINT_OPTIONS/,
-      'nothing refuses the legacy mint options by name');
+    assert.match(code, /removedScopeRefusal\(req\.body\)/,
+      'nothing refuses the older scope fields by name');
     /*
      * A TOP-LEVEL declaration, anchored to the start of a line at exactly two spaces.
      *

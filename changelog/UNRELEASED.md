@@ -57,6 +57,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | `/mcp` refuses more than 100 messages sent as one batch with `400`; there was no limit | Send larger batches in parts |
 | A request body with `Content-Encoding: zstd` is read where the server's Node.js can; it got `415` | None |
 | Webhooks with empty `events` get sync, member and vote events: `network`, no `spaceId`; a create or update naming an unknown space or network id, or one twice, is refused `400` (spaces were stored) | Read `group` first; send known ids |
+| A token answer no longer carries `spaces`, `admin` or `readOnly`, and `PATCH /api/tokens/:id` refuses them `400` | Read and send `rights`: `perSpace`, `floor`, `instanceAdmin`, `spaceAdmin` |
 | Beside an unfinished rename of a space, 6.5.11 restored the other spaces; this version restores nothing and answers `409` `restore_rename_stands` | Finish the rename first: restart, or repeat it. If that cannot finish it, an admin removes its entry from `pendingSpaceOp` in `config.json` |
 | A file delete or move answers `503` and changes nothing while the database cannot say where the space's deletions stand; the metric on the file tombstone seed fallback is gone | Repeat the call; take the metric out of dashboards and alerts |
 | With an external face service, a picture with more than five channels (rare, mostly TIFF from print or measuring) is stored but not searched for faces any more | Save it with three or four channels and upload it again |
@@ -328,8 +329,11 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 
 ### Removed
 
+- **Tokens:** a token answer no longer carries `spaces`, `admin` and `readOnly`; `rights` says all of it, on every door. A body with one of them is refused `400` on the edit as on the create, naming the field of `rights` to use.
+
 ### Fixed
 
+- **Tokens page:** a token that reaches no space says "No spaces". It said "All spaces".
 - **Usage figures:** searches count again. Since 5.0 a space showed 0 recalls however often it was searched, and a call through MCP or `POST /api/<tool>` never counted. Figures from before the upgrade stay as they are.
 - **Usage figures:** resolving, merging, dismissing or reopening in Review counts as a write in the item's space. A SPARQL query counts as a read, no longer as a search.
 - **Entity search:** the A-Z mode lists an entity for any part of its name, in any case: the name typed whole first, then names that start with the words. It found only a whole, exactly typed name.

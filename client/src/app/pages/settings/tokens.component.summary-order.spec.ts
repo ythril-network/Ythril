@@ -21,12 +21,12 @@ import { dictionary } from '../../testing/i18n-dictionary';
 
 function page(language: 'en' | 'de' | 'pl' = 'en') {
   TestBed.resetTestingModule();
-  const tokens = [{ spaces: [], id: 't1', name: 'one' }];
+  const tokens = [{ id: 't1', name: 'one' }];
   TestBed.configureTestingModule({
     imports: [TokensComponent, getTranslocoModule({ translation: { en: dictionary(language) } })],
     providers: [
       { provide: AuthApi, useValue: {
-        getMe: () => of({ admin: true }), verifyToken: () => of({ id: 'self', name: 'self' }),
+        getMe: () => of({ id: 'self', name: 'self' }),verifyToken: () => of({ id: 'self', name: 'self' }),
         listTokens: () => of({ tokens }), createToken: vi.fn().mockReturnValue(of({ token: 'tok_x' })),
       } },
       { provide: SpacesApi, useValue: { listSpaces: () => of({ spaces: [] }) } },

@@ -307,9 +307,6 @@ export interface TokenRecord {
   /** The address of the last use (the server's `req.ip`): the last only, never a history; absent or null until first use. */
   lastUsedIp?: string | null;
   expiresAt?: string;
-  spaces?: string[];
-  admin: boolean;
-  readOnly?: boolean;
   schemaLibrary?: boolean;
   /** Set on a token a peer syncs with: it is that peer's credential, not the operator's own tooling (the table marks it). */
   peerInstanceId?: string;

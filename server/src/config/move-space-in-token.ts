@@ -4,8 +4,8 @@
  *
  * ## The guard a caller cannot drop
  *
- * A list that becomes empty stays an EMPTY list; it is never deleted, and the space-admin `floor` is never touched. Absent and empty
- * mean opposite things for a token's scope (api/tokens.ts `isEcho`: absent is every space, `[]` is none), so a token scoped only to a
+ * A list that becomes empty stays an EMPTY list; it is never deleted, and the space-admin `floor` is never touched. Every space
+ * and no space are opposite scopes (auth/editor-scope.ts `editorScopeFor`: undefined is every space, `[]` is none), so a token scoped only to a
  * removed space keeps its empty lists and reaches nothing; it is never widened.
  *
  * ## Why it imports nothing

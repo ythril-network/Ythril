@@ -48,9 +48,8 @@ import type { TokenRights, SpaceArea, Rung } from '../config/rights-shape.js';
  * **What is gone is their last use as a SCOPING INPUT**, which was the second implementation of this rule.
  *
  * This used to end *"the legacy fields are NOT removed — still on the record type, still written, still
- * returned by the tokens API"*, and two of those three had stopped being true. `spaces`, `admin` and
- * `readOnly` left `TokenRecord` in 3.1 (`D-8d`), so nothing stores them. They are still RETURNED, but
- * derived per response by `withReadOnlyAlias` from the matrix — a compatibility alias, not a stored value.
+ * returned by the tokens API"*. None of it is true any more: `spaces`, `admin` and `readOnly` left
+ * `TokenRecord` in 3.1 (`D-8d`), and since 7.0 no answer carries them either.
  *
  * The distinction is what a reader does with it: a sentence saying the field is written invites
  * `if (token.spaces)`, and three separate scoping holes in this codebase were exactly that line.

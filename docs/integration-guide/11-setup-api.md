@@ -445,7 +445,7 @@ The `label` names this brain instance.
 
 ```json
 {
-  "token": { "id": "...", "name": "Admin", "admin": true, ... },
+  "token": { "id": "...", "name": "Admin", "rights": { "instanceAdmin": true, ... }, ... },
   "plaintext": "ythril_initialAdminToken..."
 }
 ```

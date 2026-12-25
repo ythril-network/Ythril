@@ -15,11 +15,10 @@ export class AuthApi {
    * Verify the supplied PAT is valid and return its metadata.
    *
    * `rights` is declared because the route has always RETURNED it — `/api/tokens/me` responds with the whole
-   * record minus its hash. Typed as `{ id, name, spaces? }`, the matrix was discarded on arrival, so nothing
-   * could show a caller the rights they hold. That is the same shape as three other gaps closed this week: the
-   * capability exists on the API and the client's own type is what withholds it.
+   * record minus its hash. A type without it discards the matrix on arrival, and nothing can show a caller the
+   * rights they hold.
    */
-  verifyToken(): Observable<{ id: string; name: string; spaces?: string[] | null; admin?: boolean; rights?: TokenRights }> {
+  verifyToken(): Observable<{ id: string; name: string; rights?: TokenRights }> {
     return this.http.get<any>('/api/tokens/me');
   }
 
@@ -33,7 +32,7 @@ export class AuthApi {
     return this.http.get<{ tokens: TokenRecord[] }>('/api/tokens');
   }
 
-  createToken(body: { name: string; expiresAt?: string; spaces?: string[]; admin?: boolean; readOnly?: boolean; schemaLibrary?: boolean; mfa?: 'exempt' | 'required'; rateLimitPerMinute?: number }): Observable<{ token: TokenRecord; plaintext: string }> {
+  createToken(body: { name: string; expiresAt?: string; schemaLibrary?: boolean; mfa?: 'exempt' | 'required'; rateLimitPerMinute?: number }): Observable<{ token: TokenRecord; plaintext: string }> {
     return this.http.post<{ token: TokenRecord; plaintext: string }>('/api/tokens', body);
   }
 

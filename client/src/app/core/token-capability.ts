@@ -12,12 +12,10 @@ function satisfies(held: string | undefined, needs: (typeof RUNGS)[number]): boo
 /**
  * Can this token write at all — any area, any space?
  *
- * ## Why the UI needs this rather than a `readOnly` flag
+ * ## Why the UI asks the matrix
  *
- * The badge on the Tokens page and the graph editor's `canEdit` both asked `!token.readOnly`. That flag is
- * being removed: it cannot express a per-space, per-area grant, and every guard on the server now reads the
- * matrix instead. A UI still branching on the flag would show "read-only" for a token that can write in one
- * space, and "standard" for one whose matrix reaches nothing.
+ * It is all an answer says about a token: one flag for the whole token cannot express a per-space, per-area grant, and would
+ * show "read-only" for a token that can write in one space.
  *
  * ## It mirrors the server deliberately, and only this far
  *
@@ -36,6 +34,23 @@ export function canWriteAnywhere(rights: TokenRights | undefined | null): boolea
   const floor = rights.floor;
   if (floor && AREAS.some(a => satisfies(floor[a], 'write'))) return true;
   return Object.values(rights.perSpace ?? {}).some(areas => AREAS.some(a => satisfies(areas[a], 'write')));
+}
+
+/**
+ * Which spaces this token reaches: `undefined` for every space, later ones included, else exactly those named. For showing it, never for
+ * deciding: the server's `editorScopeFor` (`auth/editor-scope.ts`) is the rule, and
+ * `testing/standalone/the-client-reads-a-tokens-reach-as-the-server-does.test.js` holds this to it over every matrix.
+ *
+ * An empty list is a token that reaches nothing. It is never "every space": both have no space to name, and a page that takes one for
+ * the other shows an administrator the opposite of what the token can do.
+ */
+export function spacesReached(rights: TokenRights | undefined | null): string[] | undefined {
+  if (!rights) return [];
+  // Any area the server sends, not the four of `AREAS`: a network rung alone reaches the space too.
+  const holdsAny = (areas: Record<string, string> | null | undefined): boolean => Object.values(areas ?? {}).some(r => satisfies(r, 'read'));
+  if (rights.spaceAdmin?.floor || holdsAny(rights.floor)) return undefined;
+  const rows = Object.entries(rights.perSpace ?? {}).filter(([, areas]) => holdsAny(areas)).map(([id]) => id);
+  return [...new Set([...rows, ...(rights.spaceAdmin?.spaces ?? [])])];
 }
 
 /**
