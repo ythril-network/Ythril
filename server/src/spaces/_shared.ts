@@ -108,8 +108,8 @@ export async function repairStaleSpaceIds(spaceId: string): Promise<number> {
 export async function repairStaleSpaceIdsReporting(
   spaceId: string, inCollectionsOf: string = spaceId, only?: readonly string[],
   /**
-   * `quiet`: the count is returned and not warned of. The move back of a refused rename puts the old id on documents the rename itself had given the new
-   * one; nothing was left stale by anything else, so a "repaired a stale spaceId" line there would tell the operator of damage that is not there (Q-978).
+   * `quiet`: the count is returned and not warned of. A rename gives the documents it moved the new id, and the move back of a refused one gives them
+   * the old id again; nothing was left stale by anything else, so a "repaired a stale spaceId" line there would tell the operator of damage that is not there (Q-978).
    */
   opts: { quiet?: boolean } = {},
 ): Promise<{ repaired: number; failures: Array<{ what: string; err: unknown }> }> {
