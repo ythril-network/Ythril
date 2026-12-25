@@ -475,7 +475,8 @@ A weekly job (`.github/workflows/image-pin-check.yml`) searches every pinned ima
 `scripts/image-holes.allow.json` gives the reason to accept the hole, with a day to look again. Packages with holes
 rated high are listed as a warning and never turn it red; read their names, for a request without a login can reach some of them.
 It does not search the finished images built here, so it does not see what a build adds: Python packages the named ones pull in,
-and system packages such as `ffmpeg` in Ythril's own image and LibreOffice in `doc-office`.
+the language model `en_core_web_trf` that `doc-nlp` installs by its address, and system packages such as `ffmpeg` in Ythril's own image
+and LibreOffice in `doc-office`.
 
 > **Why not `unstructured-api-full`?** The `-full` variant (extra Tesseract language packs +
 > LibreOffice) was made private on quay.io and now returns `401 UNAUTHORIZED` on an anonymous

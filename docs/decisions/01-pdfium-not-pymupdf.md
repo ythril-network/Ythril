@@ -16,7 +16,7 @@ Office documents raise the same question one step further out: converting DOCX/E
 
 ## Decision
 
-**PDFium**, via `pypdfium2` (Apache-2.0 / BSD-3-Clause), with Pillow (HPND) for image handling. All permissive.
+**PDFium**, via `pypdfium2` (Apache-2.0 / BSD-3-Clause), with Pillow (MIT-CMU) for image handling. All permissive.
 
 For office formats, **LibreOffice converts to PDF and PDFium rasterises it** — and LibreOffice is invoked as a
 **separate process**, never linked. Separate-process use is what keeps its LGPL obligations off the rest of the image.

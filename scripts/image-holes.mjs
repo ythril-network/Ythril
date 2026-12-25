@@ -116,8 +116,12 @@ export function searchTargets(root) {
   return [...pinnedImages(root).upstream, ...requirementsFiles(root), ...trackedFiles(root, ['package-lock.json'])];
 }
 
-/** Print one line. A report's texts come from outside: a line break in one could start a line that the runner reads as a command. */
-const say = (text) => console.log(text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' '));
+/**
+ * One line that the workflow runner reads as plain text. A report's texts come from outside: a line break could start a line with
+ * a command (`::`), and the runner finds its older form (`##[`) anywhere in a line.
+ */
+const plain = (text) => text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ').replaceAll('##[', '## [');
+const say = (text) => console.log(plain(text));
 
 const line = (h) => `${h.id}  ${h.package} ${h.installed}, fixed in ${h.fixed}  ${h.title}`.trimEnd();
 
@@ -157,7 +161,7 @@ if (isEntryPoint(import.meta.url)) {
     else if (command === 'judge') runJudge(rest);
     else throw new Error('usage: node scripts/image-holes.mjs targets | judge');
   } catch (err) {
-    console.error(`image-holes: ${err.message}`);
+    console.error(plain(`image-holes: ${err.message}`));
     process.exitCode = 2;
   }
 }

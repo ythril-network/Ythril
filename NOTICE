@@ -1914,3 +1914,21 @@ not linked into Ythril. Their copyright notices and licenses:
 The MPL-2.0, LGPL-3.0, and OFL-1.1 license texts are the standard, unmodified texts published by their
 stewards and ship inside the image (Debian's `/usr/share/doc/*/copyright`). See
 `sidecars/doc-office/LICENSES.md`.
+
+### Runtime Dependency: doc-nlp sidecar (sidecars/doc-nlp, Docker image)
+
+The optional `doc-nlp` container finds names and noun phrases in English text. It is built in-repo; it bundles the following
+components, all under permissive licenses, and the packages they pull in. Their licenses:
+
+- spaCy — MIT (see License Texts). Copyright ExplosionAI GmbH and contributors.
+- en_core_web_trf, spaCy's English pipeline — MIT (see License Texts). Copyright ExplosionAI GmbH. It holds a fine-tuned RoBERTa-base, MIT.
+- spacy-transformers — MIT (see License Texts). Copyright ExplosionAI GmbH.
+- Transformers — Apache License 2.0 (see License Texts). Copyright The Hugging Face team.
+- PyTorch (`torch`, the build for processors) — BSD-3-Clause (see License Texts). Copyright Facebook, Inc. and the other holders its LICENSE file names.
+- FastAPI — MIT (see License Texts). Copyright Sebastián Ramírez.
+- Starlette — BSD-3-Clause (see License Texts). Copyright Encode OSS Ltd.
+- Pydantic — MIT (see License Texts). Copyright Pydantic Services Inc. and contributors.
+- Uvicorn — BSD-3-Clause (see License Texts). Copyright Encode OSS Ltd.
+- Python (base image `python:3.13-slim`) — PSF License Agreement, plus Debian base-image components under their respective licenses.
+
+The packages' own license files ship inside the image. Versions: `sidecars/doc-nlp/LICENSES.md`.

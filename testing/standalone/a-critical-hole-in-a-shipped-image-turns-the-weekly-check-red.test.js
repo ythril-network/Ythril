@@ -118,12 +118,26 @@ describe('what is searched', () => {
     assert.deepEqual([...targets].sort(), [...upstream, ...files, 'package-lock.json'].sort());
   });
 
-  it('no sidecar\'s Dockerfile pins a Python package itself: the search reads only the requirements files', () => {
+  it('no sidecar\'s Dockerfile installs a Python package by name: the search reads only the requirements files', () => {
+    // A language model with its loader, published on no package index, so no scanner knows it. docs/dependencies.md names it.
+    const MODEL = 'https://github.com/explosion/spacy-models/releases/download/en_core_web_trf-3.8.0/en_core_web_trf-3.8.0-py3-none-any.whl';
+    const TAKES_A_VALUE = new Set(['-r', '--python', '--index-url']);
     const files = execFileSync('git', ['ls-files', 'sidecars'], { cwd: REPO_ROOT, encoding: 'utf8' }).split('\n').filter((f) => /\/Dockerfile$/.test(f));
-    assert.ok(files.length >= 4, `only ${files.length} Dockerfile(s) of sidecars found`);
-    const pinnedThere = files.flatMap((f) => readFileSync(join(REPO_ROOT, f), 'utf8').split('\n')
-      .filter((l) => !/^\s*#/.test(l)).flatMap((l) => l.match(/[\w.-]+(?:\[[^\]]*\])?[=~]=\s*\d[\w.]*/g) ?? []).map((pin) => `${f}: ${pin}`));
-    assert.deepEqual(pinnedThere, [], 'move these into a requirements.txt of their own folder');
+    const installs = files.flatMap((f) => {
+      const text = readFileSync(join(REPO_ROOT, f), 'utf8').replace(/^\s*#.*\n/gm, '').replace(/\\\r?\n/g, ' ');
+      return [...text.matchAll(/\bpip3? install\b([^\n;&|]*)/g)].map((m) => ({ f, words: m[1].trim().split(/\s+/) }));
+    });
+    assert.ok(installs.length >= 5, `only ${installs.length} install step(s) found in the sidecars`);
+    const byName = installs.flatMap(({ f, words }) => words.filter((w, i) => !w.startsWith('-') && !TAKES_A_VALUE.has(words[i - 1])).map((w) => `${f}: ${w}`));
+    assert.deepEqual(byName, [`sidecars/doc-nlp/Dockerfile: ${MODEL}`], 'name packages in the requirements.txt of their folder');
+  });
+
+  it('every package in a sidecar\'s requirements file has one exact version: the search passes over a line without one', () => {
+    const files = execFileSync('git', ['ls-files', 'sidecars'], { cwd: REPO_ROOT, encoding: 'utf8' }).split('\n').filter((f) => /requirements[^/]*\.txt$/.test(f));
+    assert.ok(files.length >= 4, `only ${files.length} requirements file(s) found`);
+    const loose = files.flatMap((f) => readFileSync(join(REPO_ROOT, f), 'utf8').replace(/\\\r?\n/g, ' ').split('\n').map((l) => l.trim())
+      .filter((l) => l && !/^[#-]/.test(l) && !/^[\w.-]+(\[[\w,.-]+\])?==\d[\w.+!-]*(\s|;|$)/.test(l)).map((l) => `${f}: ${l}`));
+    assert.deepEqual(loose, []);
   });
 });
 
@@ -166,12 +180,13 @@ describe('the command the workflow calls', () => {
   it('a hole accepted in a maker\'s image is open in every other target, our sidecar on that image included', async () => {
     const { readAccepted, searchTargets } = await holes();
     const accepted = readAccepted();
+    const today = new Date().toISOString().slice(0, 10);
     const nameOf = (target) => target.split('@')[0].replace(/:[^:/]+$/, '');
     const names = new Set(accepted.map((a) => `${a.id} ${a.package}`));
     assert.ok(names.size > 0, 'the list is empty, so this test shows nothing');
     const report = JSON.stringify(reportWith(accepted.map((a) => hole({ VulnerabilityID: a.id, PkgName: a.package }))));
     for (const target of searchTargets(REPO_ROOT)) {
-      const here = accepted.filter((a) => a.target === nameOf(target)).length;
+      const here = accepted.filter((a) => a.target === nameOf(target) && a.reviewBy >= today).length; // past its day an entry accepts nothing
       const said = judgeFile(report, target);
       const open = said.stdout.split('\n').filter((l) => l.startsWith('OPEN'));
       assert.equal(open.length, names.size - here, `${target}: ${said.stdout}${said.stderr}`);
@@ -179,10 +194,16 @@ describe('the command the workflow calls', () => {
   });
 
   it('a line break in a hole\'s text starts no line of its own, so it cannot become a command to the runner', () => {
-    const text = 'x\n::notice::y\r::error::z';
+    const text = 'x\n::notice::y\r::error::z ##[error]w';
+    const isCommand = (l) => l.startsWith('::') || l.includes('##[');
     const said = judgeFile(JSON.stringify(reportWith([hole({ Title: text }), hole({ Severity: 'HIGH', PkgName: text })])));
     assert.equal(said.status, 1, said.stderr);
-    assert.deepEqual(said.stdout.split(/[\r\n]/).filter((l) => l.startsWith('::')), []);
+    assert.match(said.stdout, /notice::y/, 'the text itself is still printed');
+    assert.deepEqual(said.stdout.split(/[\r\n]/).filter(isCommand), []);
+    const broken = judgeFile('x\n::error::y');
+    assert.equal(broken.status, 2);
+    assert.match(broken.stderr, /error::y/, 'the error quotes the report');
+    assert.deepEqual(broken.stderr.split(/[\r\n]/).filter(isCommand), []);
   });
 
   it('names the packages rated high in one warning line, and stays green on them', () => {

@@ -1,5 +1,6 @@
 # ── Media Embedding NetworkPolicies ──────────────────────────────────────────
-# The ythril namespace has a default-deny-all policy.
+# Written for a ythril namespace with a default-deny-all policy. No file here creates that policy: without it, traffic that
+# no policy names stays allowed.
 # BOTH a standard K8s NetworkPolicy AND a CiliumNetworkPolicy are required —
 # Cilium evaluates both; a CiliumNetworkPolicy alone does NOT unblock traffic.
 #
