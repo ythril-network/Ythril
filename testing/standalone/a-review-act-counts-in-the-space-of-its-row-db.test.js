@@ -38,7 +38,7 @@ const counted = () => Object.fromEntries(activity.peekSpaceActivity().filter(r =
   .map(r => [`${r.space}/${r.cls}`, r.totals.n]));
 /** A route counts when its response has ended, which a client may see first: once a later call of another token is counted, so is every earlier one. */
 async function settled() {
-  const a = await d.rest(control.key, 'GET', `/api/brain/spaces/${CONTROL}/stats`);
+  const a = await d.rest(control.key, 'GET', `/api/brain/spaces/${CONTROL}/forks`);
   assert.equal(a.status, 200, `fixture check: the control read was answered ${a.status}`);
   await waitFor(() => activity.peekSpaceActivity().some(r => r.space === CONTROL), 5_000, 5, undefined, { what: 'the control read to be counted' });
 }

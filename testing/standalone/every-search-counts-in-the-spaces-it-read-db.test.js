@@ -52,7 +52,7 @@ const counted = () => Object.fromEntries(activity.peekSpaceActivity().filter(r =
   .map(r => [`${r.space}/${r.cls}`, { n: r.totals.n, answered: r.totals.answered }]));
 const totalsOf = (space, cls) => activity.peekSpaceActivity().find(r => r.space === space && r.cls === cls)?.totals;
 async function settled() {
-  const a = await d.rest(control.key, 'GET', `/api/brain/spaces/${CONTROL}/stats`);
+  const a = await d.rest(control.key, 'GET', `/api/brain/spaces/${CONTROL}/forks`);
   assert.equal(a.status, 200, `fixture check: the control read was answered ${a.status}`);
   await waitFor(() => totalsOf(CONTROL, 'read') !== undefined, 5_000, 5, undefined, { what: 'the control read to be counted' });
 }
