@@ -226,7 +226,7 @@ describe('reached-test-files: the client specs that read server source as text',
     assert.deepEqual(r.clientReaders, ['client/src/app/pages/files/answers.spec.ts', 'client/src/app/testing/contract.spec.ts']);
   });
 
-  it('every partial answer names the list, empty for a change outside the server and for no change at all: the client stage reads it unasked', () => {
+  it('every partial answer names the list, empty when no spec reads what changed and for no change at all: the client stage reads it unasked', () => {
     for (const changed of [[], ['client/src/app/core/plain.spec.ts'], ['docs/a.md'], ['testing/standalone/a-star-spec.test.js']]) {
       const r = selectReached({ changed, sources: CLIENT_TREE });
       assert.equal(r.everything, false, r.why);
@@ -240,6 +240,47 @@ describe('reached-test-files: the client specs that read server source as text',
       assert.ok(r.clientReaders?.includes(`client/src/app/testing/${f}.spec.ts`), `${f} reads server source and is not selected for a server/src change`);
     }
     assert.match(readFileSync(join(REPO_ROOT, 'scripts/preflight.mjs'), 'utf8'), /reach\.clientReaders/, 'the client stage does not run the specs that read server source');
+  });
+});
+
+// The Full run of bundle-476 was red in two rules over the client's source that its green preflight had not run: no import leads from the changed file to them.
+describe('reached-test-files: the client specs that read the client\'s own source as text', () => {
+  const CLIENT_TREE = [
+    ...TREE,
+    S('client/src/app/testing/tree.ts', "export const all = () => execFileSync('git', ['ls-files', 'src/app']);"),
+    S('client/src/app/testing/one-rule.spec.ts', "import { all } from './tree';"),
+    S('client/src/app/pages/files/one-file.spec.ts', "const SRC = readFileSync(resolve(__dirname, './pane.component.ts'), 'utf8');"),
+    S('client/src/app/pages/files/pane.component.ts', 'export class Pane {}'),
+    S('client/src/app/core/words.spec.ts', "const EN = JSON.parse(readFileSync('public/assets/i18n/en.json', 'utf8'));"),
+    S('client/src/app/core/plain.spec.ts', "// readFileSync('src/app/core/plain.ts')\nimport { a } from './plain';"),
+    S('client/src/app/testing/server-codes.spec.ts', "const F = readFileSync('../server/src/api/other.ts', 'utf8');"),
+  ];
+  const OWN = ['client/src/app/pages/files/one-file.spec.ts', 'client/src/app/testing/one-rule.spec.ts'];
+  const readersOf = (...changed) => {
+    const r = selectReached({ changed, sources: CLIENT_TREE });
+    assert.equal(r.everything, false, r.why);
+    return r.clientReaders;
+  };
+
+  it('a change of one client source selects each spec that lists the tree or reads a source, itself or through a helper, and no other', () => {
+    assert.deepEqual(readersOf('client/src/app/pages/files/pane.component.ts'), OWN);
+  });
+
+  it('a change of a server source alone selects none of them, and one of both sides selects both kinds', () => {
+    assert.deepEqual(readersOf('server/src/db/leaf.ts'), ['client/src/app/testing/server-codes.spec.ts']);
+    assert.deepEqual(readersOf('server/src/db/leaf.ts', 'client/src/app/pages/files/pane.component.ts'), [...OWN, 'client/src/app/testing/server-codes.spec.ts'].sort());
+  });
+
+  it('no change of a client source selects none', () => {
+    for (const changed of [[], ['docs/a.md'], ['testing/standalone/a-star-spec.test.js']]) assert.deepEqual(readersOf(...changed), [], `changed: ${changed.join(', ') || 'nothing'}`);
+  });
+
+  it('the real checkout: the two rules that were red on GitHub alone are selected by the files that broke them', () => {
+    const sources = graphSources();
+    for (const [changed, rule] of [['client/src/app/core/removed-fields.ts', 'one-plain-object-question'], ['client/src/app/pages/brain/record-drawer.component.ts', 'the-active-language-has-one-reader']]) {
+      const { clientReaders } = selectReached({ changed: [changed], sources });
+      assert.ok(clientReaders.includes(`client/src/app/testing/${rule}.spec.ts`), `a change of ${changed} does not select ${rule}`);
+    }
   });
 });
 
