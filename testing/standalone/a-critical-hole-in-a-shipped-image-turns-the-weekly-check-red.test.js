@@ -10,17 +10,20 @@
  *  - a search that read nothing counts as "no holes";
  *  - an image is pinned but not on the search's list;
  *  - an accepted hole is accepted for ever, or without a reason;
- *  - a hole our own sidecar closes keeps the check red, or a hole it does not close is taken as closed.
+ *  - a hole counts as closed because Compose raises the package, while Kubernetes runs the maker's image as it is;
+ *  - a sidecar's Dockerfile installs a package that no searched file names;
+ *  - the job finds an open hole and ends green all the same.
  *
  * `scripts/image-holes.mjs` reads the report of the scanner and decides; the workflow runs the scanner once per target. The
- * decision is tested on reports here, the workflow on its parsed YAML.
+ * decision is tested on reports here, the workflow on its parsed YAML, and its search step is run with a `docker` that writes
+ * a report instead of searching.
  *
  * Run: node --test testing/standalone/a-critical-hole-in-a-shipped-image-turns-the-weekly-check-red.test.js
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { REPO_ROOT } from './_sources.mjs';
@@ -34,9 +37,9 @@ const pinned = () => importOrFail('scripts/pinned-images.mjs', 'the one list of 
 const IMAGE = 'example.org/maker/converter:1.0.0@sha256:' + 'a'.repeat(64);
 const hole = (over = {}) => ({ VulnerabilityID: 'CVE-2030-1', PkgName: 'pillow', InstalledVersion: '12.2.0', FixedVersion: '13.0.0', Severity: 'CRITICAL', Title: 'a hole', ...over });
 /** A scanner report in the shape trivy writes: one block per package list it found. */
-const reportWith = (vulnerabilities, over = {}) => ({ SchemaVersion: 2, ArtifactName: IMAGE, Results: [{ Target: 'Python', Class: 'lang-pkgs', Type: 'python-pkg', Vulnerabilities: vulnerabilities, ...over }] });
+const reportWith = (vulnerabilities, over = {}) => ({ SchemaVersion: 2, ArtifactName: IMAGE, Results: [{ Target: 'Python', Class: 'lang-pkgs', Type: 'python-pkg', Packages: [{ Name: 'pillow', Version: '12.2.0' }], Vulnerabilities: vulnerabilities, ...over }] });
 const acceptance = (over = {}) => ({ target: 'example.org/maker/converter', id: 'CVE-2030-1', package: 'pillow', reason: 'the function with the hole is never called by the service', reviewBy: '2030-03-02', ...over });
-const base = { target: IMAGE, accepted: [], raised: [], today: '2030-01-01' };
+const base = { target: IMAGE, accepted: [], today: '2030-01-01' };
 
 describe('the decision over one search report', () => {
   it('a critical hole with a fix is open, and a report without one is not', async () => {
@@ -52,28 +55,20 @@ describe('the decision over one search report', () => {
     assert.deepEqual(judge({ ...base, report }).open, []);
   });
 
-  it('a report in which the scanner found no package list at all is refused, never read as clean', async () => {
+  it('a report in which the scanner found no package at all is refused, never read as clean', async () => {
     const { judge } = await holes();
-    for (const report of [null, {}, { SchemaVersion: 2, ArtifactName: IMAGE }, { SchemaVersion: 2, ArtifactName: IMAGE, Results: [] }]) {
-      assert.throws(() => judge({ ...base, report }), /no package list/, JSON.stringify(report));
+    const empty = [null, {}, { SchemaVersion: 2, ArtifactName: IMAGE }, { SchemaVersion: 2, ArtifactName: IMAGE, Results: [] },
+      reportWith([], { Packages: undefined }), reportWith([], { Packages: [] })];
+    for (const report of empty) {
+      assert.throws(() => judge({ ...base, report }), /names no package/, JSON.stringify(report));
     }
   });
 
-  it('a hole in a package our sidecar raises is closed by it; the same name among the system packages is not', async () => {
-    const { judge } = await holes();
-    const raised = ['Pillow'];
-    const python = judge({ ...base, raised, report: reportWith([hole()]) });
-    assert.deepEqual([python.open.length, python.closedByOurs.length], [0, 1]);
-    const system = judge({ ...base, raised, report: reportWith([hole()], { Class: 'os-pkgs', Type: 'wolfi' }) });
-    assert.deepEqual([system.open.length, system.closedByOurs.length], [1, 0]);
-  });
-
-  it('a hole rated high with a fix is listed beside the critical ones, unless our sidecar closes it', async () => {
+  it('a hole rated high with a fix is listed beside the critical ones', async () => {
     const { judge } = await holes();
     const report = reportWith([hole({ Severity: 'HIGH' }), hole({ Severity: 'HIGH', VulnerabilityID: 'CVE-2030-2', FixedVersion: '' })]);
     const verdict = judge({ ...base, report });
     assert.deepEqual([verdict.open, verdict.high.map((h) => h.id)], [[], ['CVE-2030-1']]);
-    assert.deepEqual(judge({ ...base, report, raised: ['pillow'] }).high, []);
   });
 
   it('an accepted hole passes until its day, for its own image, package and id only', async () => {
@@ -123,23 +118,23 @@ describe('what is searched', () => {
     assert.deepEqual([...targets].sort(), [...upstream, ...files, 'package-lock.json'].sort());
   });
 
-  it('a target\'s raised packages come from the sidecar that is built on it, and other images have none', async () => {
-    const { raisedOn } = await holes();
-    const { pinnedImages } = await pinned();
-    const converter = pinnedImages(REPO_ROOT).upstream.find((r) => r.includes('unstructured-api'));
-    assert.ok(raisedOn(converter, REPO_ROOT).map((n) => n.toLowerCase()).includes('pillow'), 'the conversion sidecar raises pillow');
-    assert.deepEqual(raisedOn('mongodb/mongodb-atlas-local:latest', REPO_ROOT), []);
+  it('no sidecar\'s Dockerfile pins a Python package itself: the search reads only the requirements files', () => {
+    const files = execFileSync('git', ['ls-files', 'sidecars'], { cwd: REPO_ROOT, encoding: 'utf8' }).split('\n').filter((f) => /\/Dockerfile$/.test(f));
+    assert.ok(files.length >= 4, `only ${files.length} Dockerfile(s) of sidecars found`);
+    const pinnedThere = files.flatMap((f) => readFileSync(join(REPO_ROOT, f), 'utf8').split('\n')
+      .filter((l) => !/^\s*#/.test(l)).flatMap((l) => l.match(/[\w.-]+(?:\[[^\]]*\])?[=~]=\s*\d[\w.]*/g) ?? []).map((pin) => `${f}: ${pin}`));
+    assert.deepEqual(pinnedThere, [], 'move these into a requirements.txt of their own folder');
   });
 });
 
 describe('the command the workflow calls', () => {
   /** Run `judge` on a report file; the exit code is what turns the job red. */
-  function judgeFile(text) {
+  function judgeFile(text, target = IMAGE) {
     const dir = mkdtempSync(join(tmpdir(), 'image-holes-'));
     try {
       const file = join(dir, 'report.json');
       writeFileSync(file, text);
-      return spawnSync(process.execPath, ['scripts/image-holes.mjs', 'judge', '--target', IMAGE, '--report', file], { cwd: REPO_ROOT, encoding: 'utf8' });
+      return spawnSync(process.execPath, ['scripts/image-holes.mjs', 'judge', '--target', target, '--report', file], { cwd: REPO_ROOT, encoding: 'utf8' });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -152,6 +147,27 @@ describe('the command the workflow calls', () => {
     assert.match(red.stdout, /CVE-2030-1.*pillow.*12\.2\.0.*13\.0\.0/);
     assert.equal(judgeFile('').status, 2);
     assert.equal(judgeFile(JSON.stringify({ SchemaVersion: 2, Results: [] })).status, 2);
+  });
+
+  it('a new hole in an image a manifest runs as it is stays open, also in a package our sidecar on that image raises', async () => {
+    const { pinnedImages } = await pinned();
+    const manifests = execFileSync('git', ['grep', '-hE', '^ *image:', '--', 'kubernetes/manifests'], { cwd: REPO_ROOT, encoding: 'utf8' });
+    const run = pinnedImages(REPO_ROOT).upstream.filter((ref) => manifests.includes(`image: ${ref}`));
+    assert.ok(run.length >= 2, `only ${run.length} upstream image(s) found in the manifests`);
+    const raised = [...readFileSync(join(REPO_ROOT, 'sidecars/unstructured/requirements.txt'), 'utf8').matchAll(/^([\w.-]+)==/gm)].map((m) => m[1]);
+    assert.ok(raised.length >= 5, `only ${raised.length} raised package(s) found`);
+    for (const ref of run) {
+      const said = judgeFile(JSON.stringify(reportWith(raised.map((name) => hole({ PkgName: name })))), ref);
+      assert.equal(said.status, 1, `${ref}: ${said.stdout}${said.stderr}`);
+      assert.deepEqual(said.stdout.split('\n').filter((l) => l.startsWith('OPEN')).length, raised.length, `${ref}: ${said.stdout}`);
+    }
+  });
+
+  it('a line break in a hole\'s text starts no line of its own, so it cannot become a command to the runner', () => {
+    const text = 'x\n::notice::y\r::error::z';
+    const said = judgeFile(JSON.stringify(reportWith([hole({ Title: text }), hole({ Severity: 'HIGH', PkgName: text })])));
+    assert.equal(said.status, 1, said.stderr);
+    assert.deepEqual(said.stdout.split(/[\r\n]/).filter((l) => l.startsWith('::')), []);
   });
 
   it('names the packages rated high in one warning line, and stays green on them', () => {
@@ -193,6 +209,31 @@ describe('the weekly workflow', () => {
     assert.match(script, /::warning::/, 'the line about the holes rated high does not reach the run\'s page as a warning');
     assert.match(script, /--ignore-unfixed\b/);
     assert.match(script, /scripts\/image-holes\.mjs judge/);
+  });
+
+  it('its search step ends red on an open hole and on a report that names no package, and green on a clean one', () => {
+    const step = stepsOf(searchJob().job).find((s) => /\btrivy\b/.test(s.run ?? ''));
+    /** Run the step as the runner does, with a `docker` that writes `report` where the scanner would. */
+    const stepOn = (report) => {
+      const dir = mkdtempSync(join(tmpdir(), 'image-holes-step-'));
+      try {
+        mkdirSync(join(dir, 'bin'));
+        writeFileSync(join(dir, 'given.json'), JSON.stringify(report));
+        writeFileSync(join(dir, 'bin', 'docker'), '#!/bin/sh\n[ "$1" = run ] || exit 0\ncp "$RUNNER_TEMP/given.json" "$RUNNER_TEMP/holes/report.json"\n', { mode: 0o755 });
+        const ran = spawnSync('bash', ['-e', '-c', step.run], { cwd: REPO_ROOT, encoding: 'utf8',
+          env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: join(dir, 'summary.md'), TARGET: IMAGE } });
+        return { status: ran.status, said: ran.stdout + ran.stderr, summary: readFileSync(join(dir, 'summary.md'), 'utf8') };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const clean = stepOn(reportWith([hole({ Severity: 'HIGH' })]));
+    assert.equal(clean.status, 0, clean.said);
+    assert.match(clean.said, /^::warning::1 hole\(s\) rated high/m);
+    const red = stepOn(reportWith([hole()]));
+    assert.equal(red.status, 1, red.said);
+    assert.match(red.summary, /OPEN +CVE-2030-1/);
+    assert.equal(stepOn(reportWith([], { Packages: [] })).status, 2);
   });
 
   it('the pullable check and the search read the same list', () => {
