@@ -436,7 +436,7 @@ describe('a relayed deletion keeps its hash when a store fails', { skip }, () =>
     const S = 'two';
     const { deleteFileCascade } = await import('../../server/dist/files/delete-cascade.js');
     await door.coll(S, 'file_tombstones').insertOne(note(S, 'p.txt', hashOf('what the member erased')));
-    await seedFile(S, 'p.txt', { author: undefined, seq: 12 });
+    await seedFile(S, 'p.txt', { seq: 12 });
     await deleteFileCascade(S, 'p.txt');
     const both = await rowsOf(S);
     assert.deepEqual(both.map(r => [r.origin, r.pending]).sort(), [['own', undefined], ['relayed', true]]);

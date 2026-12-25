@@ -63,6 +63,10 @@ const EXEMPT = new Map([
     ['tombstoneGoverns', 'the one spelling of "same instance, or either unknown" that `authorises` and `heldTombstoneRefuses` share'],
     ['isNewerVersionByTheIssuer', 'the ARRIVAL side again (bundle-71, Q-349): is a live row a later version of what a held tombstone deleted, by the tombstone\'s own issuer — what re-creates a deleted file, so that its sidecars stop being shadowed. It deletes nothing and judges no delivery; it lives beside `heldTombstoneRefuses` because `files/tombstones.ts` cannot import this module (a cycle through the space lifecycle)'],
   ])],
+  ['server/src/files/tombstone-shadow.ts', new Map([
+    ['createdAgainSince', 'the ARRIVAL side for a deletion that names no version (Q-1237): is the live row a file its own author made after the deletion that author issued. A yes keeps the file; it never lets a deletion through, and `authorises` judges the delivery before it is asked'],
+    ['notedDeletionEnded', 'reads a note this instance made after `authorises` had its say (Q-1226): is the row at the path a version of the note\'s issuer, which its number answers, or another file, which its bytes do. It judges no delivery'],
+  ])],
   ['server/src/files/file-meta.ts', new Map([
     ['isArrivedPlaceholder', 'the SHAPE `recordArrivedFile` writes (seq 0, authored only by its own deliverer), recognised beside the writer that makes it so the two cannot drift. It decides nothing about a deletion: the authority reads it through `fileTargetOf` (`sync/deletion-authority.ts`) and applies `authorises` to the result. Kept here, not in the module, because the writer\'s shape is the writer\'s — a copy in the module would stop recognising a placeholder the day the writer changed it'],
   ])],

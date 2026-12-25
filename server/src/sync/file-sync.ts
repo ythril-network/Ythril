@@ -61,6 +61,9 @@ import { FileLegAccumulator } from './file-legs.js';
 export const MAX_FILE_REPAIRS_PER_CYCLE = 25;
 
 /** The names a failure of the pull's record, quota, repair and body-verification steps is reported under: once per space and path per window. */
+/** The one answer that says a peer took a page of deletions. Not every success: a proxy can answer 202 or 204 for a page the peer never took. */
+const PAGE_TAKEN = 200;
+
 const RECORD_STEP = declareStep('File pull record');
 const QUOTA_STEP = declareStep('File pull quota');
 const REPAIR_STEP = declareStep('File pull repair');
@@ -195,7 +198,7 @@ export async function syncFiles(
         // acknowledge is counted. A 403 means a direction-blocked peer that will never accept our tombstones, and pruning
         // on a rejected push is precisely how a deleted file comes back.
         const ourTombstones = settledFileTombstones(through, peek);
-        if (ackResp.status === 200) {
+        if (ackResp.status === PAGE_TAKEN) {
           recordFileTombstoneAck(member.instanceId, spaceId, ackedPositionFrom(ourTombstones));
           // `refused` and `declined` are additive: an older peer sends neither. A re-send is refused or declined again, so the
           // position advances past them, as the record push's does, and the lines below are what tell an operator. (A

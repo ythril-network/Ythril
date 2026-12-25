@@ -180,7 +180,8 @@ describe('file sync is wired to ack only a 200', () => {
   const src = readFileSync(join(ROOT, 'server/src/sync/file-sync.ts'), 'utf8'); // file sync left the engine (Q-68)
 
   it('records the ack from the pushed array, for a 200 and no other success: a proxy can answer 202 or 204 for a page the peer never took', () => {
-    assert.match(src, /if \(ackResp\.status === 200\)\s*\{\s*\n\s*recordFileTombstoneAck\(member\.instanceId, spaceId, ackedPositionFrom\(ourTombstones\)\)/,
+    assert.match(src, /\nconst PAGE_TAKEN = 200;\n/);
+    assert.match(src, /if \(ackResp\.status === PAGE_TAKEN\)\s*\{\s*\n\s*recordFileTombstoneAck\(member\.instanceId, spaceId, ackedPositionFrom\(ourTombstones\)\)/,
       'the file-tombstone push no longer acks only on a 200 from the array it sent');
   });
 

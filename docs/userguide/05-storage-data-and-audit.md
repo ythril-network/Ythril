@@ -529,9 +529,8 @@ deletions in that space are not reaching peers.
 
 **`File tombstone clock seed failed for space …` says that file deletions of the space are refused for now.** Before the first deletion after a
 start, the server asks the database for the place of the last one, so that no peer misses a deletion. While that cannot be read in time, deleting
-or moving a file answers `503` and changes nothing; repeat it, and it goes through once the database answers. A file whose retention ended stays
-until a later pass. The line comes once per window. Seen for long, look at the database: a very large space whose indexes are still being built can
-cause it too.
+or moving a file answers `503` and changes nothing; repeat it once the database answers. A file whose retention ended stays until a later pass.
+The line comes once per window. Seen for long, look at the database: a very large space whose indexes are still being built can cause it too.
 
 **`Write bound: the server did not answer … by its own deadline` names a write the database had to be told to drop.**
 A write that is stopped (`ended=timeout`) is stopped by the database at its limit; if the database has not
@@ -646,23 +645,9 @@ past its time bound of 240000 ms (YTHRIL_HOUSEKEEPING_OP_TIMEOUT_MS)`, and ends 
 space that timed out is **left alone by every background job for a minute, then for longer each time it times out
 again, up to five minutes**, so the other spaces are not made to wait one bound after another for it. It is
 tried again at the job's first turn after the quarantine ends, and sooner for a queue whenever new work is written
-into it. The
-gauge `ythril_housekeeping_quarantined_spaces` is how many spaces are in quarantine now. A write that the bound
-ended did not happen, and cannot land afterwards (see `Write bound` above).
+into it. The gauge `ythril_housekeeping_quarantined_spaces` is how many spaces are in quarantine now. A write that the bound ended did not happen, and cannot land afterwards (see `Write bound` above).
 
-**A space whose position clock was not read in time is passed over for one round and not left alone.** The first job that writes to a space
-after a start asks the database where the space's order stands. When that answer takes too long, the job goes on with the next space, comes
-back at its next turn, and says:
-
-```text
-<job> skipped space '<id>': its position clock was not read within <n> ms (YTHRIL_HOUSEKEEPING_OP_TIMEOUT_MS) — retried <when>
-```
-
-It counts as a space that timed out: as `timeout` in the metric above, and for the stop below. No job waits for it a second time: the next
-one asks again and goes on, and until the answer is there, work that needs it passes the space over at once (`not_ready` in the metric) and does
-not count for the stop. So the spaces behind it get their turn, and this one is served a round after the database can answer. A job that runs
-only at the start (`<when>` is `next boot`) has no next turn, so it waits its full time for every such space, until the stop below. A read that goes on for more than 5 seconds is said once while it
-still runs, with the space: `The position clock of space '<id>' (<which>) is still being read from the database after 5 s`.
+**A space whose position clock was not read in time is passed over for one round and not left alone.** The first job that writes to a space after a start asks the database where the space's order stands. When that answer takes too long, the job goes on with the next space, comes back at its next turn, and says `<job> skipped space '<id>': its position clock was not read within <n> ms (YTHRIL_HOUSEKEEPING_OP_TIMEOUT_MS) — retried <when>`. A read that goes on for more than 5 seconds is said once while it still runs: `The position clock of space '<id>' (<which>) is still being read from the database after 5 s`. How it is counted, and when the space is served: [Background jobs and the spaces they walk](../integration-guide/11-setup-api.md#background-jobs-and-the-spaces-they-walk).
 
 **Two things stop the whole job for that round, and each says so in one line:**
 
