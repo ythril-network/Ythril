@@ -531,9 +531,9 @@
   # light (~python-slim + pypdfium2, no model weights), so leaving it running is cheap.
   doc-render:
     build: ./sidecars/doc-render
-    # The tag moves whenever the sidecar's source does (0.2.0: the per-page pixel clamp and the response cap, Q-611): an
-    # existing 0.1.0 image is not rebuilt by `up`, so the fix would never land on a host that already had the old one.
-    image: ythril-doc-render:0.2.0
+    # The tag moves whenever the sidecar's source does (0.2.1: Pillow and python-multipart without known critical holes): an
+    # existing image is not rebuilt by `up`, so the fix would never land on a host that already had the old one.
+    image: ythril-doc-render:0.2.1
     container_name: ythril-doc-render
     restart: unless-stopped
     # What bounds one rendered page and one answer (docs/integration-guide/05a-conversion-pipeline.md). Empty means the
@@ -572,8 +572,8 @@
   doc-office:
     profiles: ["office"]
     build: ./sidecars/doc-office
-    # Moves with the sidecar's source, as doc-render's does (0.2.0: the same pixel clamp and response cap).
-    image: ythril-doc-office:0.2.0
+    # Moves with the sidecar's source, as doc-render's does (0.2.1: the same two packages).
+    image: ythril-doc-office:0.2.1
     container_name: ythril-doc-office
     restart: unless-stopped
     # The same two caps as doc-render, read the same way (empty means the sidecar's own default).

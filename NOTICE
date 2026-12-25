@@ -1863,7 +1863,7 @@ following components, all under permissive licenses. Their copyright notices and
 
 - PDFium — BSD-3-Clause (see License Texts). Copyright The PDFium Authors.
 - pypdfium2 — Apache License 2.0 (see License Texts). Copyright pypdfium2-team.
-- Pillow — HPND. Copyright Jeffrey A. Clark and contributors; original PIL Copyright Secret Labs AB and Fredrik Lundh.
+- Pillow — MIT-CMU (named HPND before). Copyright Jeffrey A. Clark and contributors; original PIL Copyright Secret Labs AB and Fredrik Lundh.
 - FastAPI — MIT (see License Texts). Copyright Sebastián Ramírez.
 - Starlette — BSD-3-Clause (see License Texts). Copyright Encode OSS Ltd.
 - Pydantic — MIT (see License Texts). Copyright Pydantic Services Inc. and contributors.
@@ -1871,7 +1871,7 @@ following components, all under permissive licenses. Their copyright notices and
 - python-multipart — Apache License 2.0 (see License Texts). Copyright Andrew Dunham.
 - Python (base image `python:3.13-slim`) — PSF License Agreement, plus Debian base-image components under their respective (permissive) licenses.
 
-The HPND and PSF license texts are the standard, unmodified texts published by their stewards; their full
+The MIT-CMU and PSF license texts are the standard, unmodified texts published by their stewards; their full
 texts ship inside the image. See `sidecars/doc-render/LICENSES.md`.
 
 ### Runtime Dependency: doc-office sidecar (sidecars/doc-office, Docker image)
@@ -1886,7 +1886,7 @@ not linked into Ythril. Their copyright notices and licenses:
 - fonts-liberation (Liberation fonts) — SIL Open Font License 1.1 (see License Texts). Copyright Red Hat, Inc.
 - PDFium — BSD-3-Clause (see License Texts). Copyright The PDFium Authors.
 - pypdfium2 — Apache License 2.0 (see License Texts). Copyright pypdfium2-team.
-- Pillow — HPND. Copyright Jeffrey A. Clark and contributors; original PIL Copyright Secret Labs AB and Fredrik Lundh.
+- Pillow — MIT-CMU (named HPND before). Copyright Jeffrey A. Clark and contributors; original PIL Copyright Secret Labs AB and Fredrik Lundh.
 - FastAPI — MIT (see License Texts). Copyright Sebastián Ramírez.
 - Starlette — BSD-3-Clause (see License Texts). Copyright Encode OSS Ltd.
 - Pydantic — MIT (see License Texts). Copyright Pydantic Services Inc. and contributors.
