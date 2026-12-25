@@ -20,7 +20,8 @@
  *  - **the window**: 1 day for a row with a sha256; a row with NO sha256 (its bytes may still be arriving) waits WAIT_DAYS.
  *  - **mass loss**: a space whose every row is absent, or more than half, removes nothing; exactly half is removed; every recorded row under one
  *    top-level directory absent AND the directory gone (an unmounted volume) removes nothing there, while the same rows in a directory that exists go.
- *  - **holds**: a tombstone at the path (pending or published) and a move that still owes the record keep the row.
+ *  - **holds**: a tombstone at the path (published, or the pending one of a delete made here) and a move that still owes the record keep the row; the
+ *    note of a peer's deletion that did not end is taken back first, so it holds nothing.
  *  - **the race**: a re-upload, or a same-hash arrival, landing between the check and the retire survives it; the audit lists only rows really retired;
  *    a retire that fails for a reason that is not the store's counts nothing.
  *  - **the regression pin**: an explicit delete of an orphan (a person's own act) still writes its tombstone.
@@ -267,18 +268,42 @@ describe('the absent-bytes sweep removes only real orphans (real MongoDB)', { sk
   });
 
   describe('the holds', () => {
-    const tombstoneAt = (p, extra = {}) => ({ _id: `ts-${p}-${Object.keys(extra).join('')}`, spaceId: S, path: p, deletedAt: '2026-08-01T00:00:00.000Z', positionAt: '2026-08-01T00:00:00.000Z', writtenAt: '2026-08-01T00:00:00.000Z', origin: 'relayed', issuer: 'someone', storedVia: 'someone', ...extra });
+    const LONG_AGO = '2026-08-01T00:00:00.000Z';
+    /** A published tombstone. Each case says its `origin`, `own` or `relayed`: a pending one of each is settled by a rule of its own, so there is no default. */
+    const publishedAt = (p, origin, extra = {}) => {
+      assert.ok(origin === 'own' || origin === 'relayed', `fixture: the tombstone at ${p} does not say whose it is`);
+      return { _id: `ts-${p}`, spaceId: S, path: p, deletedAt: LONG_AGO, positionAt: LONG_AGO, writtenAt: LONG_AGO, origin, issuer: 'someone', ...(origin === 'relayed' ? { storedVia: 'someone' } : {}), ...extra };
+    };
 
-    it('a published tombstone at the path, and a pending one, keep the row (a delete in flight owns it)', async () => {
+    it('a published tombstone at the path, and a pending one of a delete made here, keep the row (a delete in flight owns it), and the pending one ends as a recorded deletion', async () => {
+      const { writePendingFileTombstones } = await import('../../server/dist/files/tombstones.js');
       await healthy(4);
       await lose('held.txt', 'pending.txt', 'free.txt');
-      await acts.door.coll(S, 'file_tombstones').insertMany([tombstoneAt('held.txt'), tombstoneAt('pending.txt', { pending: true })]);
+      const tombstones = acts.door.coll(S, 'file_tombstones');
+      await tombstones.insertOne(publishedAt('held.txt', 'relayed'));
+      // The delete stopped between the bytes and the row, long before the first pass: its note as the act itself writes it.
+      await writePendingFileTombstones(S, ['pending.txt']);
+      assert.equal((await tombstones.updateOne({ path: 'pending.txt', pending: true }, { $set: { settleAt: LONG_AGO } })).matchedCount, 1, 'fixture: the delete left no note');
 
       await passesAt(...THE_TWO_PASSES);
 
       assert.equal((await rowOf('free.txt'))?.feedMarker, true, 'fixture: the row with no tombstone was not removed');
       assert.ok(!retired(await rowOf('held.txt')), 'a row with a published tombstone at its path was removed');
       assert.ok(!retired(await rowOf('pending.txt')), 'a row with a pending tombstone at its path was removed');
+      const [ended, ...more] = await tombstones.find({ path: 'pending.txt' }).toArray();
+      assert.deepEqual([ended?.pending, ended?.origin, more.length], [undefined, 'own', 0], 'a delete made here that stopped after the bytes went was not recorded: no peer hears of it, and one brings the file back');
+    });
+
+    // A peer's page that stopped was never answered, so it comes again and records its deletion then: its note says nothing the row must wait for.
+    it('the note of a peer\'s deletion whose page stopped before the row went is taken back, and the row goes as an orphan with no deletion recorded', async () => {
+      await healthy(4);
+      await lose('noted.txt');
+      await acts.door.coll(S, 'file_tombstones').insertOne({ _id: 'ts-noted', spaceId: S, path: 'noted.txt', deletedAt: LONG_AGO, origin: 'relayed', issuer: 'someone', pending: true, settleAt: LONG_AGO });
+
+      await passesAt(...THE_TWO_PASSES);
+
+      assert.deepEqual((await acts.raw()).filter(t => t.path === 'noted.txt'), [], 'the note stayed, or was published though the removal had not ended');
+      assert.equal((await rowOf('noted.txt'))?.feedMarker, true, 'the row of a file whose bytes are gone stayed with nothing left to hold it');
     });
 
     it('a move that still owes the record keeps the row at its source', async () => {
@@ -286,7 +311,7 @@ describe('the absent-bytes sweep removes only real orphans (real MongoDB)', { sk
       await healthy(4);
       await acts.seed('dest.txt', { sha256: SHA_PRESENT, seq: 1 });         // the moved bytes are at the destination
       await lose('src.txt', 'free.txt');                                   // the record is still at the source
-      await acts.door.coll(S, 'file_tombstones').insertOne(tombstoneAt('src.txt', { move: { from: 'src.txt', to: 'dest.txt' } }));
+      await acts.door.coll(S, 'file_tombstones').insertOne(publishedAt('src.txt', 'own', { move: { from: 'src.txt', to: 'dest.txt' } }));
       assert.ok((await pathsCarriedByOwedMoves(S, ['src.txt'])).has('src.txt'), 'fixture: the move is not owed, so the case would hold nothing');
 
       await passesAt(...THE_TWO_PASSES);
