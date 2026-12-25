@@ -3,11 +3,11 @@
  *
  * ## Why a second DB gate rather than a case in the record one
  *
- * The key is a `deletedAt` STRING, not a numeric `seq`, and that changes what MongoDB does:
+ * The key is a `positionAt` STRING, not a numeric `seq`, and that changes what MongoDB does:
  *
  *   - string `$lte` is a lexical comparison, which is only the intended ordering for the fixed-width ISO8601 UTC
  *     form. A stored offset form (`+02:00`) sorts wrongly, and the driver will happily compare it.
- *   - a document with **no** `deletedAt` does not match `$lte` at all. That is the behaviour relied on — an
+ *   - a document with **no** position does not match `$lte` at all, and one with no `deletedAt` is never given a position. That is the behaviour relied on — an
  *     unparseable timestamp cannot be proven delivered — and it is exactly the case a hand-written JS matcher
  *     gets backwards (`undefined <= x` is false in JS, but `null` fields DO match some Mongo comparisons).
  *
@@ -36,6 +36,7 @@ const tombstone = (day, spaceId = SPACE) => ({
   spaceId,
   path: `patients/report-${day}.pdf`,   // a path is often personal in itself — the reason this prune exists
   deletedAt: iso(day),
+  positionAt: iso(day),
 });
 
 const daysIn = async (spaceId) => {

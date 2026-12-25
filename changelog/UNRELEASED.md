@@ -382,6 +382,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Sync:** a peer's upload over a file that changed here lands beside it as a conflict copy, not over it.
 - **Sync:** a file deletion is no longer placed by the server's own clock when the database cannot be read, which could keep a peer from ever getting it; the delete or move is refused `503` before anything is removed.
 - **Sync:** a slow database no longer holds a file delete, or a space wipe behind it, without limit after a start.
+- **Sync:** a file deletion stored by a release before 6.0.0 is no longer removed before every peer was sent it, which a slow database at the start could cause; the peer kept the file.
 - **Sync:** an instance that passes deletions on refuses the bytes of a deleted file also when the database failed during the deletion; another peer could bring the file back.
 - **Sync:** on an instance that passes deletions on, a new file uploaded at a deleted path stays when a peer sends that deletion again; before, it could be erased.
 - **Housekeeping:** a space whose position clock is not read in time is passed over for that round, not set aside for minutes; its log line says so.

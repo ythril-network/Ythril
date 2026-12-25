@@ -100,6 +100,18 @@ describe('the first read of a position clock has a bound of its own', () => {
     assert.deepEqual(lines, ["The position clock of space 'b507-slow' (b491-seed) is still being read from the database after 5 s; what needs it waits or is refused until then"]);
     answer(0);
     await Promise.all(waiting);
+
+    // A read that failed is not running any more, and a second slow one of the space within the window has been said already.
+    const failing = createPositionStream({ name: 'b507-failing', unit: 'microseconds', seed: async () => { throw new Error('the read failed'); } });
+    await assert.rejects(settledPositionCap(failing, 'b507-failing'));
+    t.mock.timers.tick(5_000);
+    assert.equal(lines.length, 1, `a read that has ended is said to be running: ${lines.join(' | ')}`);
+    const { stream: later, answer: end } = slowStream();
+    const waitingLater = settledPositionCap(later, 'b507-slow');
+    t.mock.timers.tick(5_000);
+    assert.equal(lines.length, 1, 'the same space was said twice within a window');
+    end(0);
+    await waitingLater;
   });
 
   for (const unit of ['microseconds', 'milliseconds']) {

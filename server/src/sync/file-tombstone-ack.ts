@@ -37,7 +37,7 @@ export interface AckedMember {
 }
 
 export type FileTombstoneFloor =
-  /** Safe to delete file tombstones whose position (`positionAt`; `deletedAt` for one stored before positions) is at or below `upTo` (ISO8601). */
+  /** Safe to delete file tombstones whose position (`positionAt`) is at or below `upTo` (ISO8601). */
   | { prune: true; upTo: string; peers: number }
   | { prune: false; reason: 'member-never-acked' | 'peer-token-scoped'; blockedBy?: string };
 
