@@ -87,6 +87,17 @@ describe('space activity — call classification', () => {
     }
   });
 
+  it('puts a SPARQL query with the reads: whether it found something has no answer', () => {
+    // A count that finds nothing answers one row and `ASK` always answers, so a query cannot say `answered`. Among the searches each one would
+    // count as a search the space failed (Q-1214).
+    assert.equal(classifyOperation('brain.sparql_query'), 'read');
+    assert.equal(classifyOperation('brain.sparql_update'), 'write');
+  });
+
+  it('counts no scan: it looks for work in a space and changes no record of it', () => {
+    for (const op of ['duplicate.scan', 'contradiction.scan']) assert.equal(classifyOperation(op), null, op);
+  });
+
   it('counts a file upload as a WRITE, not as file traffic', () => {
     // Verb before noun. Grouping all of `file.*` as file traffic hides "is anyone still adding to this space"
     // inside "is anyone reading its files" — and the first is the signal that says a space is alive.
@@ -112,7 +123,7 @@ describe('space activity — call classification', () => {
     // `space.create` and `network.vote` carry a spaceId. Counting them would credit a brand-new empty space
     // with activity it never had.
     for (const op of ['space.create', 'space.delete', 'space.rename', 'token.create', 'network.vote',
-      'data.backup', 'config.reload', 'auth.failed', 'about.logs.ticket', 'sync.trigger']) {
+      'data.backup', 'audit.export', 'config.reload', 'auth.failed', 'about.logs.ticket', 'sync.trigger']) {
       assert.equal(classifyOperation(op), null, op);
     }
   });
@@ -157,6 +168,18 @@ describe('space activity — accumulation', () => {
     assert.ok(row.totals.sumTopScore / row.totals.answered <= 1, 'a mean score must stay inside 0..1');
   });
 
+  it('says how many answered calls had a score, which is what the mean is divided by', () => {
+    // A record found by its words alone has no similarity, and a `filter` never has one. Divided by every ANSWERED call, each of them would
+    // count as a hit of score 0 and pull the mean of a good space down (Q-1214).
+    drainSpaceActivity();
+    recordSpaceCall('mixed', 'recall', { ms: 10, answered: true, topScore: 0.8 });
+    recordSpaceCall('mixed', 'recall', { ms: 10, answered: true });
+    recordSpaceCall('mixed', 'recall', { ms: 10, answered: true, topScore: NaN });
+    recordSpaceCall('mixed', 'recall', { ms: 10, answered: false, topScore: 0.3 });
+    const { totals } = peekSpaceActivity().find(r => r.space === 'mixed');
+    assert.deepEqual({ answered: totals.answered, scored: totals.scored, sumTopScore: totals.sumTopScore }, { answered: 3, scored: 1, sumTopScore: 0.8 });
+  });
+
   it('counts slow calls instead of pretending to store a percentile', () => {
     drainSpaceActivity();
     recordSpaceCall('slow', 'recall', { ms: 1_500 });
@@ -198,6 +221,40 @@ describe('space activity — accumulation', () => {
     const rows = drainSpaceActivity();
     assert.equal(rows.length, 3);
     assert.equal(rows.filter(r => r.space === 'a').length, 2);
+  });
+});
+
+/*
+ * Q-1214: `countCall` is the one rule from a finished call to the counters. Both exits that write an audit row (the tool door's and the
+ * address rule's) hand it what they know, so a call cannot count differently by the door it came through.
+ */
+describe('space activity — one finished call (Q-1214)', () => {
+  let countCall;
+  before(async () => {
+    ({ countCall, drainSpaceActivity, peekSpaceActivity } = await import('../../server/dist/metrics/space-activity.js'));
+  });
+  const after = (call) => {
+    drainSpaceActivity();
+    countCall({ operation: 'brain.recall', status: 200, ms: 100, uses: [{ space: 'a' }], ...call });
+    return peekSpaceActivity().map(({ space, cls, totals: { n, answered, sumMs } }) => ({ space, cls, n, answered, sumMs }));
+  };
+
+  it('counts one call in every space, the time shared out so that the sum is the time the call took', () => {
+    assert.deepEqual(after({ uses: [{ space: 'a', answered: true, topScore: 0.5 }, { space: 'b' }] }),
+      [{ space: 'a', cls: 'recall', n: 1, answered: 1, sumMs: 50 }, { space: 'b', cls: 'recall', n: 1, answered: 0, sumMs: 50 }]);
+  });
+  it('counts nothing for a caller told no, whichever way', () => {
+    for (const status of [401, 403, 429]) assert.deepEqual(after({ status }), [], `a call answered ${status} was counted`);
+  });
+  it('counts a let-in call that failed: the space was asked and did not answer', () => {
+    for (const status of [400, 503]) assert.equal(after({ status }).length, 1, `a call answered ${status} was not counted`);
+  });
+  it('counts nothing for operator work, and nothing for a call that used no space', () => {
+    assert.deepEqual(after({ operation: 'space.rename' }), []);
+    assert.deepEqual(after({ uses: [] }), []);
+  });
+  it('takes the class the caller knows better than the operation does', () => {
+    assert.equal(after({ operation: 'brain.filter', cls: 'read' })[0].cls, 'read');
   });
 });
 
