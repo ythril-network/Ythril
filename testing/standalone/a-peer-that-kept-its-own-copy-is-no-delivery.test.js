@@ -41,6 +41,8 @@ const RELEASED = [
   ['stored, its search entry still being made', { status: 202, json: { path: 'f.bin', sha256: HASH, embeddingStatus: 'pending' } }, 'delivered'],
   ['ignored, because the peer makes the file itself', { status: 200, json: { ignored: 'instance-local' } }, 'delivered'],
   ['erased there by a deletion', { status: 200, json: { tombstoned: true } }, 'tombstoned'],
+  ['the peer kept its own copy, ours lies beside it', { status: 200, json: { path: 'f.bin', sha256: HASH, conflict: { path: 'f_copy.bin' } } }, 'kept'],
+  ['the peer kept its own copy, ours is older', { status: 200, json: { path: 'f.bin', sha256: HASH, skipped: 'older' } }, 'kept'],
 ];
 /** A success status with a body no release sends for a stored file. */
 const SAYS_NOTHING = [

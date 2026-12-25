@@ -20,7 +20,9 @@ const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 const S = 'keptcopy';
 const FILE = 'note.txt';
 const AGREED = 'the version both hold';
-const OURS = 'our edit of the file';
+/** Another text in every case: a member that answered for these bytes once is not asked about them again. */
+let ours;
+let edits = 0;
 const THEIRS = 'the edit the member made meanwhile';
 const THEIRS_LATER = 'a second edit of the member';
 
@@ -49,7 +51,8 @@ describe('an upload the member answered by keeping its own copy is no delivery',
     await door.sync();
     const row = await door.coll(S, 'files').findOne({ _id: FILE });
     assert.deepEqual(Object.values(row?.syncBase ?? {}), [sha256(AGREED)], 'control: both sides never agreed on a version');
-    door.writeLocalFile(S, FILE, OURS);
+    ours = `our edit of the file, ${++edits}`;
+    door.writeLocalFile(S, FILE, ours);
   });
 
   for (const [what, answer] of Object.entries(ANSWERS)) {
@@ -63,12 +66,12 @@ describe('an upload the member answered by keeping its own copy is no delivery',
       await door.sync();
       assert.equal(uploads(), 1, 'control: our edit was never sent');
       await door.sync();
-      assert.equal(here(), OURS, 'the member\'s version was laid over our edit');
+      assert.equal(here(), ours, 'the member\'s version was laid over our edit');
       assert.ok(copies().includes(THEIRS), 'the member\'s version did not arrive beside ours');
 
       door.seedPeerFile(S, FILE, THEIRS_LATER);
       await door.sync();
-      assert.equal(here(), OURS, 'the member\'s later version was laid over our edit');
+      assert.equal(here(), ours, 'the member\'s later version was laid over our edit');
       assert.ok(copies().includes(THEIRS_LATER), 'the member\'s later version did not arrive beside ours');
       assert.equal(uploads(), 1, 'the same bytes were sent again');
     });
