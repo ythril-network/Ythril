@@ -117,11 +117,11 @@ function proposalOf(roundType, netType, peerUrl) {
 }
 
 /** A network whose only voter is this instance (a removal's subject is on its roster and does not vote), the round not yet opened. */
-function soloNetwork(roundType, netType) {
+function soloNetwork(roundType, netType, peerUrl) {
   return {
     id: NET_ID, label: 'Net', type: netType, origin: 'created', syncSchedule: '', spaces: ['general', 'notes'], votingDeadlineHours: 24,
     createdAt: '2026-01-01T00:00:00.000Z', pendingRounds: [],
-    members: roundType === 'remove' ? [member(P2, netType === 'braintree' ? { parentInstanceId: SELF } : netType === 'pubsub' ? { direction: 'push' } : {})] : [],
+    members: roundType === 'remove' ? [member(P2, { url: peerUrl, ...(netType === 'braintree' ? { parentInstanceId: SELF } : netType === 'pubsub' ? { direction: 'push' } : {}) })] : [],
   };
 }
 
@@ -199,7 +199,7 @@ export function driverFor(via) {
  */
 export async function bootCell(dir, via, roundType, netType, peer) {
   if (via === 'proposer') {
-    const net = soloNetwork(roundType, netType);
+    const net = soloNetwork(roundType, netType, peer.url);
     const loader = await bootInstance(dir, {
       instanceId: SELF, networks: [net], peerTokens: { [P2]: 'token-p2', [JOINER]: 'token-joiner' },
       spaces: [{ id: 'general', label: 'General', builtIn: true, folders: [] }, { id: 'notes', label: 'Notes', folders: [] }, { id: 'fresh', label: 'Fresh', folders: [] }],

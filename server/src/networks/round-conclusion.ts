@@ -16,7 +16,7 @@
  * - a passed space round: `applyConcludedSpaceRounds` registers its act once (an entry carrying the round is joined, never doubled) and
  *   `appliedHere` is written when the act completes; a `space_addition` is retried until it lands or a later deletion supersedes it,
  *   which is why the gossip pass hands the whole held set as `retrySpaceRounds`;
- * - a passed REMOVE: the ejected member is told. This one has no mark of its own, so it is done ONLY for the rounds that concluded now —
+ * - a passed REMOVE: the ejected member is told, at the address on record here. This one has no mark of its own, so it is done ONLY for the rounds that concluded now —
  *   never for `retrySpaceRounds`, or every held passed removal would be announced again on every pass.
  *
  * What a round that FAILED does is not here: `concludeRoundIfReady` revokes a failed join's provisioned credentials itself.
@@ -88,16 +88,20 @@ export function settleRounds(
   const generation = configWriteGeneration();
   const concluded: VoteRound[] = [];
   const failed: Settled['failed'] = [];
+  // The address on record of each member a round is about, read before the conclusion takes a removed one off the roster.
+  const onRecord = new Map<VoteRound, string>();
   for (const round of rounds) {
     if (round.concluded) continue;
     try {
+      const url = net.members.find(m => m.instanceId === round.subjectInstanceId)?.url;
+      if (url) onRecord.set(round, url);
       concludeRoundIfReady(net, round, now);
       if (round.concluded) concluded.push(round);
     } catch (cause) {
       recordFailure(failed, via, net, round, cause);
     }
   }
-  const applied = applyRoundConclusion(net, cfg, concluded, via, retrySpaceRounds, now);
+  const applied = applyRoundConclusion(net, cfg, concluded, via, retrySpaceRounds, now, onRecord);
   for (const f of applied.failed) recordFailure(failed, via, net, f.round, f.cause);
   const wrote = concluded.length > 0 || applied.wrote;
   // The caller saves on `wrote`, synchronously; a caller that saved nothing has it saved after this turn, before any other writer's
@@ -115,10 +119,11 @@ export function settleRounds(
  *
  * @param rounds the rounds that concluded now; each is admitted, applied and, for a passed removal, announced
  * @param retrySpaceRounds further rounds whose space-scoped effect is applied or retried too
+ * @param onRecord the address this instance had on record for the member each round is about; a removed member is told there or not at all
  */
 export function applyRoundConclusion(
   net: NetworkConfig, cfg: Config, rounds: readonly VoteRound[], via: SettleVia,
-  retrySpaceRounds: readonly VoteRound[] = [], now: number = Date.now(),
+  retrySpaceRounds: readonly VoteRound[] = [], now: number = Date.now(), onRecord: ReadonlyMap<VoteRound, string> = new Map(),
 ): { settled: Promise<SettledSpaceRound[]>; acts: string[]; wrote: boolean; failed: { round: VoteRound; cause: unknown }[] } {
   const failed: { round: VoteRound; cause: unknown }[] = [];
   let wrote = false;
@@ -141,9 +146,9 @@ export function applyRoundConclusion(
   failed.push(...space.failed);
   for (const round of rounds) {
     try {
-      if (round.concluded && round.passed && round.type === 'remove') {
-        sendMemberRemovedNotify(round.subjectUrl, round.subjectInstanceId, net.id);
-      }
+      // To the address on record: a member's address is its own word.
+      const url = onRecord.get(round);
+      if (round.concluded && round.passed && round.type === 'remove' && url) sendMemberRemovedNotify(url, round.subjectInstanceId, net.id);
     } catch (cause) {
       failed.push({ round, cause });
     }
