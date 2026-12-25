@@ -2,7 +2,7 @@
 # pipeline. Bundled like the other models (`DOC_NLP_REPLICAS=0` leaves it out); PyTorch + RoBERTa, ~3 GB.
 # Hardened like doc-render: non-root, internal network only, no egress. The model is installed at BUILD time
 # (a pinned wheel), so the running container never downloads anything. Licenses: LICENSES.md.
-FROM python:3.13-slim@sha256:6771159cd4fa5d9bba1258caf0b82e6b73458c694d178ad97c5e925c2d0e1a91
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin nlp
 

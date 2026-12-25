@@ -7,7 +7,7 @@
 # Licensing: LibreOffice is MPL-2.0 / LGPL-3.0 (NOT AGPL) and is invoked as a separate process (not linked),
 # so it does not affect Ythril's permissive posture. pypdfium2 + Pillow are permissive. See LICENSES.md.
 # Base image digest-pinned (matches the doc-render sidecar) for reproducibility.
-FROM python:3.13-slim@sha256:6771159cd4fa5d9bba1258caf0b82e6b73458c694d178ad97c5e925c2d0e1a91
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 
 # Headless LibreOffice: writer (docx/odt/rtf/epub), impress (pptx/odp), calc (xlsx/ods). --no-install-
 # recommends avoids Java and the desktop stack; liberation fonts give reasonable layout fidelity.
