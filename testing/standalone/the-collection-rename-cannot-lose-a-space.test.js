@@ -103,10 +103,13 @@ describe('a conflict is refused, never merged', { skip }, () => {
     const section = readFileSync(new URL(`../../${page}`, import.meta.url), 'utf8').split(/^### /m).find(s => s.startsWith(heading));
     assert.ok(section, `${page} has no section "${heading}"`);
     // Each number is a place in the steps. The old collection goes last, so whoever stops before that can begin again.
-    const order = [/^1\. Stop the server/m, /\$merge/, /positionsOwed/, /remove its entry `"completeLinkage": true`/, /run `npm run links:convert`/, /\.drop\(\)/, /^5\. Start the server/m].map(step => section.search(step));
+    const order = [/^1\. .*ythril_counters/m, /positionsOwed: "carry"`, leave the server running/, /stop the server/, /\$merge/,
+      /updateOne\(\{ _id: "<space>" \}, \[\s*\{ \$set: \{ positionsOwed: \{ \$cond: \[\{ \$eq: \["\$positionsOwed", "carry"\] \}, "carry", "repair"\] \} \} \},\s*\{ \$unset: "positionsReadyAt" \}\s*\], \{ upsert: true \}\)/,
+      /remove its entry `"completeLinkage": true`/, /run `npm run links:convert`/, /\.drop\(\)/, /^5\. Start the server/m].map(step => section.search(step));
     assert.ok(order.every((at, i) => at > (i === 0 ? -1 : order[i - 1])),
-      `a step is missing or out of order (stop, copy, owe the positions, take the mark off or convert, drop, start): ${order.join(', ')}`);
+      `a step is missing or out of order (let the first carry end, stop, copy, owe the positions, take the mark off or convert, drop, start): ${order.join(', ')}`);
     assert.match(section, /whenMatched: \[[^\]]*\$setUnion/, 'a fact that is in both collections does not take over the links of the older copy');
+    assert.match(section, /before step 4 was done, begin again at step 1/, 'the section does not say what to do after a start in the middle of the steps');
   });
 
   it('but an EMPTY leftover is skipped quietly — there is nothing to lose', async () => {
