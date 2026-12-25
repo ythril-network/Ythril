@@ -137,7 +137,8 @@ export function applyDeleteFields(
 function languagePathsWhole(merged: Record<string, unknown>, paths: readonly string[], rule: CompanionRule, written: Readonly<Record<string, unknown>>): string[] {
   // The stated keys, each as the merge stored it: in canonical case, or all as they are spelled when one language is written twice.
   const asSpelled = namesALanguageTwice(rule, Object.keys(written));
-  const kept = new Set(Object.keys(written).filter(key => !paths.includes(`properties.${key}`)).map(key => (asSpelled ? undefined : languageKeyOf(rule, key)?.key) ?? key));
+  const stated = new Set(paths);
+  const kept = new Set(Object.keys(written).filter(key => !stated.has(`properties.${key}`)).map(key => (asSpelled ? undefined : languageKeyOf(rule, key)?.key) ?? key));
   const out = paths.filter(path => !(path.startsWith('properties.') && kept.has(path.slice('properties.'.length))));
   const bag = merged['properties'];
   if (typeof bag !== 'object' || bag === null || Array.isArray(bag)) return out;
