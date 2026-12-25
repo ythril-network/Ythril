@@ -254,7 +254,7 @@ describe('every function that writes a space asks the write gate before its firs
   it('every exempted collection but the triple index is one the repeat of a failed rename lays together, since its writers can make it again meanwhile', () => {
     // A writer that asks nothing also writes while a failed rename closes the space: its collection comes into being again under the old id, and the store
     // moves nothing onto one that stands (Q-1152). The triple index comes back the same way and is
-    // dropped and rebuilt instead: case 22 of `an-interrupted-rename-always-ends-db`.
+    // dropped and rebuilt instead: case 22 of `nothing-done-while-a-rename-stands-loses-data-or-brings-it-back-db`.
     const written = [...EXEMPT_COLLECTIONS.keys()].filter(s => !s.startsWith('rdf_')).sort();
     assert.deepEqual([...(WORKING_COLLECTIONS ?? [])].sort(), written, 'WORKING_COLLECTIONS (`db/space-collection.ts`) and the exemptions differ: a rename that failed could never end');
   });

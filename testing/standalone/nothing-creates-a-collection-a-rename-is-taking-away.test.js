@@ -14,7 +14,7 @@
  * - the functions that build an index of a space are called from the builders of `spaces/space-indexes.ts` only, so nobody goes round the question;
  * - `initSpace`, `buildSpaceIndex` and `swapEdgeIdentity` ask `renameTakesAway(` before their first call that can create one.
  *
- * What the passes then do is driven in `an-interrupted-rename-always-ends-db.test.js`.
+ * What the passes then do is driven in `a-rename-that-failed-part-way-always-ends-db.test.js`.
  *
  * Run: node --test testing/standalone/nothing-creates-a-collection-a-rename-is-taking-away.test.js
  */
