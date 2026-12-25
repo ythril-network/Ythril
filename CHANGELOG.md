@@ -18,8 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Security:** a compressed request body without a login can no longer stop the server (body-parser 2.4.0, GHSA-27r3-jxmh-p828). This concerns every server that others can reach.
-- **Security:** compressed answers that a client breaks off no longer stay in the server's memory (compression 1.8.2, GHSA-vc2v-76pw-4v95). This concerns every server that others can reach.
+- **Security:** a fault that let a request without a login stop the server is closed (body-parser 2.4.0, GHSA-27r3-jxmh-p828). This concerns every server that others can reach.
+- **Security:** a fault that left memory behind on the server is closed (compression 1.8.2, GHSA-vc2v-76pw-4v95). This concerns every server that others can reach.
 - **Security:** a `TRUST_PROXY` range written as an IPv4 address in IPv6 form no longer trusts every client (proxy-addr 2.0.8, GHSA-jqcg-44mw-7w3h).
 
 ## [6.5.12] — 2026-12-25
