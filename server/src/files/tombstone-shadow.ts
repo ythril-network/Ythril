@@ -17,17 +17,18 @@
  */
 import { heldTombstoneRefuses, isNewerVersionByTheIssuer } from '../sync/held-tombstone-rules.js';
 import { StoreTimeout } from '../db/write-timeout.js';
+import { isComparableIso } from '../util/comparable-iso.js';
 import { parentOfSidecar } from './moved-paths.js';
 
 /** The tombstones this instance holds for a path: what an arriving file is compared with. */
-export interface HeldFileTombstone { _id: string; rowSeq?: number; contentHash?: string; issuer?: string; storedVia?: string; issuedHere?: boolean }
+export interface HeldFileTombstone { _id: string; deletedAt?: string; rowSeq?: number; contentHash?: string; issuer?: string; storedVia?: string; issuedHere?: boolean }
 
 /** The rows of a by-path read of tombstones, grouped by path, as the comparison reads them. */
 export function heldByPath(rows: ReadonlyArray<HeldFileTombstone & { path: string }>): Map<string, HeldFileTombstone[]> {
   const out = new Map<string, HeldFileTombstone[]>();
   for (const t of rows) {
     if (!out.has(t.path)) out.set(t.path, []);
-    out.get(t.path)!.push({ _id: t._id, ...(t.rowSeq !== undefined ? { rowSeq: t.rowSeq } : {}), ...(t.contentHash !== undefined ? { contentHash: t.contentHash } : {}),
+    out.get(t.path)!.push({ _id: t._id, ...(t.deletedAt !== undefined ? { deletedAt: t.deletedAt } : {}), ...(t.rowSeq !== undefined ? { rowSeq: t.rowSeq } : {}), ...(t.contentHash !== undefined ? { contentHash: t.contentHash } : {}),
       ...(t.issuer !== undefined ? { issuer: t.issuer } : {}), ...(t.storedVia !== undefined ? { storedVia: t.storedVia } : {}),
       // The local mark the file-link repair asks (`isIssuedHere`): dropped here, no tombstone would ever read as issued here and the repair would keep every link.
       ...(t.issuedHere !== undefined ? { issuedHere: t.issuedHere } : {}) });
@@ -143,13 +144,40 @@ export function pathsDecidingArrivals(paths: readonly string[]): string[] {
 }
 
 /**
- * What a verdict reads of the stored row at a path: its version, the hash of its bytes, whether a soft delete flagged it, who wrote
- * and delivered it. The projection to read it with is {@link STORED_ROW_PROJECTION}.
+ * What a verdict reads of the stored row at a path: its version, when it was created, the hash of its bytes, whether a soft delete flagged it, who
+ * wrote and delivered it. The projection to read it with is {@link STORED_ROW_PROJECTION}.
  */
-export interface StoredFileRow { seq?: number; sha256?: string; deletedAt?: string; author?: { instanceId?: string }; deliveredBy?: string }
+export interface StoredFileRow { seq?: number; createdAt?: string; sha256?: string; deletedAt?: string; author?: { instanceId?: string }; deliveredBy?: string }
 
 /** The fields of a stored file row that {@link recreatedSince} and {@link parentShadows} read — one projection, so a read cannot ask for less than the verdict needs. */
-export const STORED_ROW_PROJECTION = { seq: 1, sha256: 1, deletedAt: 1, author: 1, deliveredBy: 1 } as const;
+export const STORED_ROW_PROJECTION = { seq: 1, createdAt: 1, sha256: 1, deletedAt: 1, author: 1, deliveredBy: 1 } as const;
+
+/**
+ * Was the file CREATED AGAIN after a deletion that names no version? The one answer for the member that is sent such a deletion and for the instance
+ * that would send it (`publishedFileTombstonePage`).
+ *
+ * A deletion stored by a release before 6.0.0 names no version, so nothing in it says that the file at its path is a new one. Applied, it erased the
+ * new file at every member that had not had it before, and a member that passes deletions on then refused the same bytes for as long as it held it.
+ * A later deletion of a path whose record was missing or could not be read names none either.
+ *
+ * Yes only on proof, from the live row alone:
+ *  - **its author is the instance that issued the deletion**, so both times come from one machine. Its position clock, which dates a deletion, never
+ *    goes back: when the machine's clock was set back, a file created again looks older than its deletion for that long, and the deletion counts.
+ *    A deletion that names no issuer is read as its deliverer's; if another instance issued it, whose clock is behind the author's by more than the
+ *    age of the file, the file stays;
+ *  - **it has a version** (`seq` above 0). A row made for bytes that ARRIVED has none, and its `createdAt` is the time of the arrival
+ *    (`recordArrivedFile`): the old file, sent back by a member that never had the deletion, would look new;
+ *  - **it was created after the deletion**. `createdAt` and not `updatedAt`, which an edit of the description moves.
+ *
+ * Anything missing or equal is no proof. A deletion that DOES name a version is never asked this: its version answers ({@link isNewerVersionByTheIssuer}).
+ * With `softDeleteFileMeta` on, a file created again keeps the first `createdAt`, and an older file moved to the path keeps its own, so there is no
+ * proof and the deletion counts.
+ */
+export function createdAgainSince(t: Pick<HeldFileTombstone, 'issuer' | 'rowSeq' | 'deletedAt'>, row: StoredFileRow | undefined): boolean {
+  if (row === undefined || row.deletedAt !== undefined || t.rowSeq !== undefined) return false;
+  return !!t.issuer && row.author?.instanceId === t.issuer && (row.seq ?? 0) > 0
+    && isComparableIso(row.createdAt) && isComparableIso(t.deletedAt) && row.createdAt > t.deletedAt;
+}
 
 /**
  * Has the path a tombstone erased been RE-CREATED since? THE one answer, for the file's own bytes and for its sidecars alike.
@@ -165,14 +193,16 @@ export const STORED_ROW_PROJECTION = { seq: 1, sha256: 1, deletedAt: 1, author: 
  * bytes with, so the byte half does not speak and the answer is the version half alone: a newer version by the issuer. Without that,
  * every row with a hash would count as "re-created" for a tombstone that has none, and nothing would ever be deleted.
  *
+ * **A tombstone with no version** (from before 6.0.0) is answered by the times instead ({@link createdAgainSince}).
+ *
  * What it prevents: the file's byte decision compared seq across authors while the sidecar rule did not, so the same path under the
  * same tombstone was "re-created" for one and "not" for the other (Q-407); and the peer apply (`applyPeerFileTombstones`) kept a file
  * whose seq was above the tombstone's `rowSeq` whoever wrote it — the third copy of that comparison (Q-409).
  */
-export function recreatedSince(t: Pick<HeldFileTombstone, 'contentHash' | 'issuer' | 'rowSeq'>, row: StoredFileRow | undefined): boolean {
+export function recreatedSince(t: Pick<HeldFileTombstone, 'contentHash' | 'issuer' | 'rowSeq' | 'deletedAt'>, row: StoredFileRow | undefined): boolean {
   if (row === undefined || row.deletedAt !== undefined) return false;
   if (erasedContent(t) && typeof row.sha256 === 'string' && row.sha256 !== t.contentHash) return true;
-  return isNewerVersionByTheIssuer(t, row);
+  return isNewerVersionByTheIssuer(t, row) || createdAgainSince(t, row);
 }
 
 /**
