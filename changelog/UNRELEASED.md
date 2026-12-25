@@ -46,7 +46,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | Compose: `docker compose up` builds `ythril-unstructured:0.1.0` from `unstructured-api` 0.1.16: about 10.8 GB to download, 20 to 32 GB on disk | Have the room free, or [leave it out](docs/dependencies.md#leave-a-sidecar-out) (replicas `0` still builds it). Remove the 0.1.2 image afterwards |
 | An IPv6 range with a prefix below 96 in `TRUST_PROXY` or `trustProxy`, such as `::ffff:10.0.0.0/8` or `::/0`, matches no IPv4 address any more; it trusted every client | Write the range in IPv4 form (`10.0.0.0/8`) before the upgrade, or your proxy is not trusted |
 | Kubernetes: the document converter runs the maker's `unstructured-api` 0.1.16, where seven critical holes stay open; Compose closes them | [Run our image or limit who reaches the converter](docs/dependencies.md#media--document-runtime-images-docker--kubernetes-sidecars) |
-| Kubernetes: the speech server's demo page is off, as in Compose | None; to keep it, set `ENABLE_UI` to `true` in `whisper-deploy.yaml` |
+| Kubernetes: the speech server runs the same pinned build as in Compose, with its demo page off | None; to keep the page, set `ENABLE_UI` to `true` in `whisper-deploy.yaml` |
 | `/mcp` refuses more than 100 messages sent as one batch with `400`; there was no limit | Send larger batches in parts |
 | A request body with `Content-Encoding: zstd` is read where the server's Node.js can; it got `415` | None |
 | Webhooks with empty `events` get sync, member and vote events: `network`, no `spaceId`; a create or update naming an unknown space or network id, or one twice, is refused `400` (spaces were stored) | Read `group` first; send known ids |

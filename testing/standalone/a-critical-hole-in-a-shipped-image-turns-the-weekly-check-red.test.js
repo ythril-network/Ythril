@@ -35,10 +35,12 @@ const holes = () => importOrFail('scripts/image-holes.mjs', 'the decision over a
 const pinned = () => importOrFail('scripts/pinned-images.mjs', 'the one list of pinned images');
 
 const IMAGE = 'example.org/maker/converter:1.0.0@sha256:' + 'a'.repeat(64);
+/** Another build behind the same name and tag. */
+const OTHER_BUILD = 'example.org/maker/converter:1.0.0@sha256:' + 'b'.repeat(64);
 const hole = (over = {}) => ({ VulnerabilityID: 'CVE-2030-1', PkgName: 'pillow', InstalledVersion: '12.2.0', FixedVersion: '13.0.0', Severity: 'CRITICAL', Title: 'a hole', ...over });
 /** A scanner report in the shape trivy writes: one block per package list it found. */
 const reportWith = (vulnerabilities, over = {}) => ({ SchemaVersion: 2, ArtifactName: IMAGE, Results: [{ Target: 'Python', Class: 'lang-pkgs', Type: 'python-pkg', Packages: [{ Name: 'pillow', Version: '12.2.0' }], Vulnerabilities: vulnerabilities, ...over }] });
-const acceptance = (over = {}) => ({ targets: [IMAGE], id: 'CVE-2030-1', package: 'pillow', reason: 'the function with the hole is never called by the service', reviewBy: '2030-03-02', ...over });
+const acceptance = (over = {}) => ({ target: IMAGE, id: 'CVE-2030-1', package: 'pillow', reason: 'the function with the hole is never called by the service', reviewBy: '2030-03-02', ...over });
 const base = { target: IMAGE, accepted: [], today: '2030-01-01' };
 
 describe('the decision over one search report', () => {
@@ -78,14 +80,14 @@ describe('the decision over one search report', () => {
     assert.deepEqual([verdict({}).open.length, verdict({}).accepted.length], [0, 1]);
     assert.equal(verdict({}, '2030-03-02').open.length, 0, 'the day itself still counts');
     assert.equal(verdict({}, '2030-03-03').open.length, 1, 'past its day the hole is open again');
-    for (const other of [{ targets: ['example.org/maker/other:1.0.0'] }, { targets: ['example.org/maker/converter:1.0.0'] }, { package: 'anyio' }, { id: 'CVE-2030-2' }]) {
+    for (const other of [{ target: OTHER_BUILD }, { target: IMAGE.split('@')[0] }, { package: 'anyio' }, { id: 'CVE-2030-2' }]) {
       assert.equal(verdict(other).open.length, 1, `${JSON.stringify(other)} must accept nothing here`);
     }
   });
 
   it('an acceptance that no longer matches a hole of its target is named, so the list does not keep dead rows', async () => {
     const { judge } = await holes();
-    const verdict = judge({ ...base, report: reportWith([]), accepted: [acceptance({ targets: ['example.org/maker/other:1.0.0', IMAGE] }), acceptance({ id: 'CVE-2030-2', targets: ['example.org/maker/other:1.0.0'] })] });
+    const verdict = judge({ ...base, report: reportWith([]), accepted: [acceptance(), acceptance({ id: 'CVE-2030-2', target: OTHER_BUILD })] });
     assert.deepEqual(verdict.unused.map((a) => a.id), ['CVE-2030-1']);
   });
 
@@ -96,13 +98,10 @@ describe('the decision over one search report', () => {
     assert.deepEqual(lines.map((l) => [/pillow/.test(l), /its acceptance ended after 2030-03-02/.test(l)]), [[true, true], [false, false]]);
   });
 
-  it('two versions of one image are judged apart, and the line about a hole that is gone names the version to take out', async () => {
+  it('a hole that is rated high now is not called gone: its acceptance says that it is no critical one any more', async () => {
     const { judge, verdictLines } = await holes();
-    const floating = 'example.org/maker/converter:1.0.0';
-    const accepted = [acceptance({ targets: [IMAGE, floating] })];
-    assert.equal(judge({ ...base, target: floating, report: reportWith([hole()]), accepted }).open.length, 0);
-    const lines = verdictLines(IMAGE, judge({ ...base, report: reportWith([]), accepted }));
-    assert.equal(lines.filter((l) => l.includes('CVE-2030-1') && l.includes(`take ${IMAGE} out`)).length, 1, lines.join('\n'));
+    const lines = verdictLines(IMAGE, judge({ ...base, report: reportWith([hole({ Severity: 'HIGH' })]), accepted: [acceptance()] }));
+    assert.equal(lines.filter((l) => /^no critical hole with a fix any more: CVE-2030-1 pillow/.test(l)).length, 1, lines.join('\n'));
   });
 });
 
@@ -111,9 +110,10 @@ describe('the list of accepted holes', () => {
     const { acceptanceFaults } = await holes();
     const today = '2030-01-01';
     assert.deepEqual(acceptanceFaults([acceptance()], today), []);
-    for (const bad of [{ reason: 'known' }, { reason: undefined }, { reviewBy: 'soon' }, { reviewBy: undefined }, { reviewBy: '2030-03-03' }, { id: '' }, { package: undefined }, { targets: [] }, { targets: undefined }, { targets: [''] }, { targets: IMAGE }]) {
+    for (const bad of [{ reason: 'known' }, { reason: undefined }, { reviewBy: 'soon' }, { reviewBy: undefined }, { reviewBy: '2030-03-03' }, { id: '' }, { package: undefined }, { target: '' }, { target: undefined }, { target: IMAGE.split('@')[0] }]) {
       assert.equal(acceptanceFaults([acceptance(bad)], today).length, 1, JSON.stringify(bad));
     }
+    for (const file of ['sidecars/any/requirements.txt', 'package-lock.json']) assert.deepEqual(acceptanceFaults([acceptance({ target: file })], today), []);
   });
 
   it('the repository\'s own list has no such entry', async () => {
@@ -124,8 +124,8 @@ describe('the list of accepted holes', () => {
   it('it accepts holes only in versions that are searched: whoever raises an image looks at its holes again', async () => {
     const { readAccepted, searchTargets } = await holes();
     const searched = new Set(searchTargets(REPO_ROOT));
-    const gone = readAccepted().flatMap((a) => a.targets.filter((t) => !searched.has(t)).map((t) => `${a.id} ${a.package}: ${t}`));
-    assert.deepEqual(gone, [], 'search the new version, then name it here or take the entry out');
+    const gone = readAccepted().filter((a) => !searched.has(a.target)).map((a) => `${a.id} ${a.package}: ${a.target}`);
+    assert.deepEqual(gone, [], `search the new version (run ${WORKFLOW} with it as its input "image"), then name it in scripts/image-holes.allow.json, or take the entry out there`);
   });
 });
 
@@ -208,7 +208,7 @@ describe('the command the workflow calls', () => {
     assert.ok(names.size > 0, 'the list is empty, so this test shows nothing');
     const report = JSON.stringify(reportWith(accepted.map((a) => hole({ VulnerabilityID: a.id, PkgName: a.package }))));
     for (const target of searchTargets(REPO_ROOT)) {
-      const here = accepted.filter((a) => a.targets.includes(target) && a.reviewBy >= today).length; // past its day an entry accepts nothing
+      const here = accepted.filter((a) => a.target === target && a.reviewBy >= today).length; // past its day an entry accepts nothing
       const said = judgeFile(report, target);
       const open = said.stdout.split('\n').filter((l) => l.startsWith('OPEN'));
       assert.equal(open.length, names.size - here, `${target}: ${said.stdout}${said.stderr}`);
