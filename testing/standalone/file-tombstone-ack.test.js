@@ -179,8 +179,8 @@ describe('file sync is wired to ack only a 200', () => {
   // between safe and lossy — a source read is the cheapest place to pin them.
   const src = readFileSync(join(ROOT, 'server/src/sync/file-sync.ts'), 'utf8'); // file sync left the engine (Q-68)
 
-  it('records the ack from the pushed array, guarded by response.ok', () => {
-    assert.match(src, /if \(ackResp\.ok\)\s*\{\s*\n\s*recordFileTombstoneAck\(member\.instanceId, spaceId, ackedPositionFrom\(ourTombstones\)\)/,
+  it('records the ack from the pushed array, for a 200 and no other success: a proxy can answer 202 or 204 for a page the peer never took', () => {
+    assert.match(src, /if \(ackResp\.status === 200\)\s*\{\s*\n\s*recordFileTombstoneAck\(member\.instanceId, spaceId, ackedPositionFrom\(ourTombstones\)\)/,
       'the file-tombstone push no longer acks only on a 200 from the array it sent');
   });
 
@@ -190,6 +190,17 @@ describe('file sync is wired to ack only a 200', () => {
     assert.match(unsent, /^ *recordFileTombstoneAck\(member\.instanceId, spaceId, ackedPositionFrom\(settledFileTombstones\(through, peek\)\)\);\n/,
       'the page of which nothing is sent does not record its own rows, and only those proven complete');
     assert.equal((src.match(/\brecordFileTombstoneAck\(/g) ?? []).length, 2, 'an ack is recorded in a third place');
+  });
+
+  it('counts requests against the bound of a cycle, never a page of which nothing is sent', () => {
+    // Every cycle starts at the first deletion: 200 left-out pages that counted would keep every deletion after them from being sent, for good.
+    const push = src.slice(src.indexOf('1b. Push our file tombstones'), src.indexOf('2. Fetch peer manifest'));
+    const unsent = push.match(/\n {8}if \(sent\.length === 0\) \{\n([\s\S]*?)\n {8}\}\n/)?.[1] ?? '';
+    assert.ok(unsent.length > 0, 'the branch of a page of which nothing is sent was not located');
+    assert.doesNotMatch(unsent, /requests|stopAtPageBound/, 'a page that makes no request counts against the bound');
+    assert.equal((push.match(/\brequests\+\+/g) ?? []).length, 1, 'requests are not counted in one place');
+    assert.match(push, /requests\+\+;\n\s*const ackInit = opts\(\);/, 'the count is not beside the request');
+    assert.match(push, /stopAtPageBound\(outcome, [\s\S]*?, requests, MAX_TRANSFER_PAGES\)\) break;/, 'the cycle has no bound on its requests');
   });
 
   it('does not re-query the collection to decide what was acknowledged', () => {

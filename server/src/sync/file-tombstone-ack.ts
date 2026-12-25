@@ -127,7 +127,8 @@ export function foldAckedAt(current: string | undefined, observed: string | null
 /**
  * Record that `peerInstanceId` answered 200 to a push containing tombstones up to `ackedAt`.
  *
- * **Only a 200 may reach this.** A 403 (a direction-blocked peer that will never accept our tombstones), a
+ * **Only a 200 may reach this**, or a page of which nothing was sent, because the file of every deletion in it was created again and no peer is to
+ * have it, as long as every page before it was answered 200. A 403 (a direction-blocked peer that will never accept our tombstones), a
  * timeout, or a 500 must leave the position unknown: pruning on a push the peer rejected is exactly how a
  * deleted file comes back.
  */
