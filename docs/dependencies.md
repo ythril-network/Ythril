@@ -11,7 +11,7 @@ Ythril is an npm-workspaces monorepo: the **root** `package.json` declares no ru
 dependencies of its own — they live in `server/package.json`,
 `client/package.json` and `schema/package.json`. The attribution-requiring packages
 across the three workspaces are reproduced in `NOTICE`. They are MIT, Apache 2.0,
-0BSD, BSD-3-Clause, or ISC licensed.
+0BSD, BSD-3-Clause, or ISC licensed, except where this page names another license.
 
 The third workspace, `schema/` (`@ythril-network/schema`, the schema vocabulary and validator the server and the web client import), is versioned with
 each release under the Apache License 2.0 and is published to npm from 6.5.0, by the release workflow's `publish-schema` job through npm trusted publishing with provenance (no npm token is stored). Its runtime dependencies (zod, `@bufbuild/cel` and what it pulls in) are the server's own,
@@ -37,7 +37,12 @@ is a choice the distributor makes, so each election is recorded in its NOTICE en
 | `dompurify` | `MPL-2.0 OR Apache-2.0` | Apache 2.0 | a direct client dependency |
 | `jszip` | `MIT OR GPL-3.0-or-later` | MIT | **transitively**, through `exceljs`, in the browser bundle |
 
-With those elections, no copyleft restrictions apply to any redistributed npm package.
+With those elections, one kind of redistributed npm package has a copyleft license: `@img/sharp-libvips-*`, the picture libraries that
+`sharp` loads, under `LGPL-3.0-or-later`. It is a shared library of its own, shipped unmodified and replaceable, so the license does not
+reach Ythril's code. NOTICE names its version, its source and the libraries in it.
+
+`sharp` decodes pictures for face recognition. An override in the root `package.json` keeps one copy of it, for
+`@huggingface/transformers` asks for an older range; `no-copy-of-the-picture-library-is-below-its-fixed-version.test.js` holds that.
 
 `jszip` is the reason the check below is not limited to direct dependencies. It was found by the Legal &
 Compliance audit lens, not by a gate: it is transitive, so the direct-attribution rule skipped it, and it ships in

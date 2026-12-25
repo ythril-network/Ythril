@@ -54,7 +54,8 @@
     "loop:check": "node ./scripts/loop-check.mjs"
   },
   "overrides": {
-    "protobufjs": "^7.5.5"
+    "protobufjs": "^7.5.5",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@rdfjs/dataset": "^2.0.3",
