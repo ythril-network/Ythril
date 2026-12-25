@@ -18,6 +18,7 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openViewDoors } from './_view-doors.mjs';
 import { build } from './_push-door.mjs';
@@ -25,6 +26,7 @@ import { member, network } from './_governance-cycle.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
 
 const skip = await mongoSkipReason();
+const bcrypt = createRequire(new URL('../../server/package.json', import.meta.url))('bcrypt');
 const PEER = 'ffffffff-0000-4000-8000-0000000000a2';
 const THIRD = 'ffffffff-0000-4000-8000-0000000000b3';
 const [FIRST, SECOND, NAMESAKE] = ['reach-first', 'reach-second', 'reach-namesake'];
@@ -204,6 +206,20 @@ describe('what another instance reaches here', { skip }, () => {
     assert.deepEqual([stored.instanceAdmin, stored.createSpaces, stored.spaceAdmin ?? null, stored.floor], [false, false, null, null]);
     assert.equal((await d.rest(anew.body.plaintext, 'GET', '/api/tokens')).status, 403);
   });
+
+  it('it renews the secret of no token, also when it administers the space or everything', async () => {
+    arrange(carrying('club', ONE, FIRST, 'both'));
+    const steward = { rights: { instanceAdmin: false, createSpaces: false, floor: null, perSpace: { [FIRST]: d.row({}, 'write') }, spaceAdmin: { floor: false, spaces: [FIRST] } } };
+    const person = await d.mint('person', { [FIRST]: d.row({}, 'read') });
+    const renews = (key) => d.rest(key, 'POST', `/api/tokens/${person.id}/regenerate`);
+    for (const opts of [steward, { admin: true }]) {
+      const r = await renews((await d.mint('by hand', {}, { peerInstanceId: PEER, ...opts })).key);
+      assert.equal(r.status, 403, r.text);
+      assert.match(r.body.error, /cannot renew a token.*Use your own access token/);
+      assert.equal(served(await READS['POST /api/filter'](person.key, FIRST)), true, 'the secret of that token was replaced');
+    }
+    assert.equal((await renews((await d.mint('of a person', {}, steward)).key)).status, 200, 'an administrator of the space, who is no instance');
+  });
 });
 
 describe('it follows the membership', { skip }, () => {
@@ -227,6 +243,17 @@ describe('it follows the membership', { skip }, () => {
     await assertReaches(key, SECOND, 'write', 'the network it is still in');
   });
 
+  it('an instance that this one took as its parent for a time reaches the space as a parent does', async () => {
+    arrange(network('braintree', [member(THIRD, { direction: 'pull' })], { id: ONE, spaces: [FIRST], myParentInstanceId: THIRD }));
+    const { key } = await handed([FIRST, SECOND]);
+    const moved = await d.rest(admin.key, 'POST', `/api/networks/${ONE}/reparent-self`, {
+      newParentInstanceId: PEER, newParentLabel: 'Above', newParentUrl: 'https://above.example', tokenForNewParent: 'ythril_for-the-one-above', originalParentInstanceId: THIRD,
+    });
+    assert.equal(moved.status, 200, moved.text);
+    await assertReaches(key, FIRST, 'write', 'the parent for a time');
+    await assertReaches(key, SECOND, 'none', 'the parent for a time');
+  });
+
   it('an open stream ends at the first event after the removal and does not carry it', async () => {
     arrange(carrying('club', ONE, FIRST, 'both'), carrying('club', TWO, SECOND, 'both'));
     const { key } = await handed([FIRST, SECOND]);
@@ -234,6 +261,24 @@ describe('it follows the membership', { skip }, () => {
     try {
       assert.equal(await stream.next(await created(FIRST)), 'carried');
       assert.equal((await d.rest(admin.key, 'DELETE', `/api/networks/${ONE}/members/${PEER}`)).status, 204);
+      assert.equal(await stream.next(await created(FIRST)), 'ended');
+    } finally { stream.close(); }
+  });
+
+  it('a stream that opens while its member is removed ends at its first event', async (t) => {
+    arrange(carrying('club', ONE, FIRST, 'both'));
+    const { key } = await handed([FIRST]);
+    assert.equal((await d.rest(admin.key, 'GET', '/api/tokens')).status, 200);   // the administrator is signed in, so its next call compares nothing
+    const { compare } = bcrypt;
+    let removal;
+    t.mock.method(bcrypt, 'compare', async (...args) => {
+      const same = await compare.apply(bcrypt, args);
+      removal ??= await d.rest(admin.key, 'DELETE', `/api/networks/${ONE}/members/${PEER}`);
+      return same;
+    });
+    const stream = await follow(key, FIRST);
+    try {
+      assert.equal(removal?.status, 204, 'nobody was removed, so this case asks nothing');
       assert.equal(await stream.next(await created(FIRST)), 'ended');
     } finally { stream.close(); }
   });
