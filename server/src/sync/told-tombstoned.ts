@@ -20,7 +20,9 @@
  * peer listed for the path at the offer, so a peer that no longer has the file is offered it again.
  *
  * The same question stands on the pull side: a CONFLICT COPY of exactly these bytes of the peer lies here already. While both
- * sides differ, every cycle would otherwise fetch the peer's version and store it beside ours once more.
+ * sides differ, every cycle would otherwise fetch the peer's version and store it beside ours once more. It holds for the conflict that
+ * lasts, never past it: once the two sides agree, or only one of them has changed the file, or a wipe took the copies away, it is
+ * forgotten, because the copy may be gone by then and a version nobody was shown must never be passed over.
  *
  * ## One module, one memory for each answer
  *
@@ -33,7 +35,7 @@
  * It is a saving, never a rule: a restart forgets it and costs one more upload per path, answered the same way, and one more
  * conflict copy per file that still differs, and nothing is lost. A persisted copy would be one more local field on a
  * replicated row (classified, restored, exported) for a saving that is only ever one request. Bounded (`LruMap`, least recently
- * used out), so a space of ten thousand deleted files costs a fixed amount of memory.
+ * used out), so a space of ten thousand deleted files costs a fixed amount of memory; what is past the bound costs what a restart costs, every cycle.
  */
 import { LruMap } from '../util/lru-map.js';
 
@@ -45,7 +47,9 @@ export interface UploadAnswerMemory {
   note(peerId: string, spaceId: string, path: string, sha256: string): void;
   /** Was this exact content of `path` given that answer by `peerId`? A changed hash is a new version: not remembered. */
   was(peerId: string, spaceId: string, path: string, sha256: string): boolean;
-  /** Forget everything remembered. For tests. */
+  /** Forget the answer about `path`, whatever its hash. */
+  forget(peerId: string, spaceId: string, path: string): void;
+  /** Forget everything remembered. */
   clear(): void;
 }
 
@@ -57,6 +61,7 @@ export function uploadAnswerMemory(): UploadAnswerMemory {
   return {
     note: (peerId, spaceId, path, sha256) => { answers.set(keyOf(peerId, spaceId, path), sha256); },
     was: (peerId, spaceId, path, sha256) => answers.get(keyOf(peerId, spaceId, path)) === sha256,
+    forget: (peerId, spaceId, path) => { answers.delete(keyOf(peerId, spaceId, path)); },
     clear: () => { answers.clear(); },
   };
 }
@@ -100,9 +105,14 @@ export function noteKeptItsOwn(peerId: string, spaceId: string, path: string, sh
   kept.note(peerId, spaceId, path, offerOf(sha256, listed));
 }
 
-/** Did `peerId` keep its own copy at exactly this offer? Other bytes of ours, another copy of the peer or none is a new offer. */
+/**
+ * Did `peerId` keep its own copy at exactly this offer? Other bytes of ours, another copy of the peer or none is a new offer, and ends what was
+ * remembered of the earlier one: a peer that goes back to the copy it listed then is offered ours again.
+ */
 export function hasKeptItsOwn(peerId: string, spaceId: string, path: string, sha256: string, listed: string | undefined): boolean {
-  return kept.was(peerId, spaceId, path, offerOf(sha256, listed));
+  if (kept.was(peerId, spaceId, path, offerOf(sha256, listed))) return true;
+  kept.forget(peerId, spaceId, path);
+  return false;
 }
 
 /** Remember that `peerId`'s version `sha256` of `path` lies here as a conflict copy, with its record. */
@@ -115,5 +125,8 @@ export function hasConflictCopy(peerId: string, spaceId: string, path: string, s
   return conflictCopies.was(peerId, spaceId, path, sha256);
 }
 
-/** Forget every conflict copy. For tests. */
+/** The conflict with `peerId` about `path` is over: in a new one, the same version is stored beside ours again. */
+export function forgetConflictCopy(peerId: string, spaceId: string, path: string): void { conflictCopies.forget(peerId, spaceId, path); }
+
+/** Forget every conflict copy of every space: a wipe took a space's copies away. It costs each open conflict elsewhere one more copy, as a restart does. */
 export function forgetConflictCopies(): void { conflictCopies.clear(); }

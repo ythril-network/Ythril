@@ -3,8 +3,9 @@
  *
  * ## The rule
  *
- * One copy and one conflict record for each version the member has, however many cycles pass. Another version of the member is another copy. What is known of
- * the copies lies in memory: a restart costs at most one more of each.
+ * While a conflict lasts, a version the member keeps is one copy and one conflict record, however many cycles pass. Another version of the member is another
+ * copy. A conflict that is over is forgotten: in a new one the same version is shown again. What is known of the copies lies in memory, so a restart costs at
+ * most one more of each.
  *
  * Run: a Mongo the harness accepts, then node --test testing/standalone/a-conflict-keeps-one-copy-of-each-version-db.test.js
  */
@@ -22,7 +23,7 @@ const S = 'onecopy';
 const FILE = 'note.txt';
 const OURS = 'our version';
 
-let door, memory;
+let door, memory, lifecycle;
 /** Other texts in every case: what was learned of a version is kept in memory from one case to the next. */
 let theirs, theirsLater;
 let cases = 0;
@@ -31,6 +32,7 @@ const here = () => fs.readFileSync(path.join(door.localFilesRoot(S), FILE), 'utf
 /** The text of every conflict copy beside the file here. */
 const copies = () => fs.readdirSync(door.localFilesRoot(S)).filter(n => n !== FILE && n.startsWith('note_'))
   .map(n => fs.readFileSync(path.join(door.localFilesRoot(S), n), 'utf8')).sort();
+const dropCopies = () => { for (const n of fs.readdirSync(door.localFilesRoot(S))) if (n.startsWith('note_')) fs.rmSync(path.join(door.localFilesRoot(S), n)); };
 const records = () => door.coll(S, 'conflicts').countDocuments({ originalPath: FILE });
 const cycles = async (n) => { for (let i = 0; i < n; i++) await door.sync(); };
 
@@ -38,6 +40,7 @@ describe('a conflict keeps one copy of each version of the member', { skip }, ()
   before(async () => {
     door = await openPullDoor({ suite: S, spaces: [S], files: true, direction: 'pull', meta: { [S]: { suppressEmbeddings: true } } });
     memory = await import('../../server/dist/sync/told-tombstoned.js');
+    lifecycle = await import('../../server/dist/spaces/lifecycle.js');
   });
   after(async () => { await door?.close(); });
   beforeEach(async () => {
@@ -72,6 +75,32 @@ describe('a conflict keeps one copy of each version of the member', { skip }, ()
     memory.forgetConflictCopies();
     await cycles(3);
     assert.ok(copies().length <= 2, `${copies().length} copies after a restart`);
+  });
+
+  it('a version of an earlier conflict that comes back in a new one lies beside ours again', async () => {
+    await cycles(1);
+    assert.deepEqual(copies(), [theirs], 'control: no conflict to begin with');
+    dropCopies();
+    door.writeLocalFile(S, FILE, theirs);                  // we took theirs: the conflict is over
+    await cycles(1);
+    door.seedPeerFile(S, FILE, theirsLater);
+    await cycles(1);
+    assert.equal(here(), theirsLater, 'control: the member\'s change alone did not arrive');
+    door.writeLocalFile(S, FILE, OURS);
+    door.seedPeerFile(S, FILE, theirs);                    // both changed, the member back to the version we once had beside ours
+    await cycles(1);
+    assert.deepEqual(copies(), [theirs], 'the member\'s version is shown nowhere');
+    assert.equal(here(), OURS);
+  });
+
+  it('after a wipe of the files the member\'s version lies beside a new file of ours again', async () => {
+    await cycles(1);
+    assert.deepEqual(copies(), [theirs], 'control: no conflict to begin with');
+    await lifecycle.wipeSpace(S, ['files']);
+    assert.deepEqual(copies(), [], 'control: the wipe left the copy');
+    door.writeLocalFile(S, FILE, OURS);
+    await cycles(1);
+    assert.deepEqual(copies(), [theirs], 'the member\'s version is shown nowhere');
   });
 
   it('control: a file we lost is fetched, whatever lay beside it', async () => {
