@@ -15,7 +15,8 @@
  *  2. A caller waits for the read only within its own time, whoever began it, and never while it holds the lock of the space's publishes.
  *  3. A page of deletions from a member asks before it reads the rows, and the settle of a left-over deletion before it looks at the disk:
  *     a file uploaded during the wait is seen, and stays. An instance that passes nothing on needs no clock and does not ask.
- *  4. Work in the background passes the space over for this time and goes on with the others.
+ *  4. Work in the background passes the space over for this time and goes on with the others. It waits for a space once, whichever of its two
+ *     clocks was not read, the one of the deletions or the one of the records.
  *
  * ## How the case is reached
  *
@@ -40,7 +41,7 @@ import { failTheSeedRead, holdTheSeedRead } from './_b81c-seed-fault.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
-const SPACES = ['held', 'behind', 'settlewipe', 'member', 'other', 'leaf', 'move', 'dir', 'resumed', 'upload', 'settleup', 'sweepslow', 'sweepfine', 'legacy', 'nolegacy'];
+const SPACES = ['held', 'behind', 'settlewipe', 'member', 'other', 'leaf', 'move', 'dir', 'resumed', 'upload', 'settleup', 'sweepslow', 'sweepfine', 'both', 'legacy', 'nolegacy'];
 const FIELD = { field: 'positionAt' };
 /** A caller's whole time in the cases that wait, and far above it: a caller still waiting then does not look at its own. */
 const BOUND = { writeTimeoutMs: 1_000, holdDeadlineMs: 2_000 };
@@ -240,6 +241,13 @@ describe('a deletion asks for its clock before the file goes', { skip }, () => {
       assert.deepEqual([fs.existsSync(from), fs.existsSync(to)], [true, true], 'a name was removed although the move was refused');
       assert.equal((await coll(S, 'file_tombstones').findOne({ _id: 'begun' })).move.attempts, undefined, 'an attempt of the move was spent on a clock that could not be read');
     } finally { restore(); }
+    // The records of the move take positions of their own, from the other clock of the space.
+    const restoreRecords = failTheSeedRead(door.mongo, S, { error: down() });
+    try {
+      assert.equal((await eachSpace('Test step', [S], space => finishOwedMoves(space))).failed.length, 1, 'fixture: the housekeeping did not try to finish the move');
+      assert.deepEqual([fs.existsSync(from), fs.existsSync(to)], [true, true], 'a name was removed although the records could not follow');
+      assert.equal((await coll(S, 'file_tombstones').findOne({ _id: 'begun' })).move.attempts, undefined, 'an attempt of the move was spent on the clock of the records');
+    } finally { restoreRecords(); }
     assert.equal(await finishOwedMove(S, 'old.txt', 'new.txt'), true);
     assert.deepEqual([await leftOf(S, 'old.txt'), await leftOf(S, 'new.txt')], [GONE, WHOLE]);
     assert.deepEqual(await servedPaths(S), ['old.txt']);
@@ -302,6 +310,29 @@ describe('a deletion asks for its clock before the file goes', { skip }, () => {
     // The next pass has the clock read and does not wait for it, so the file goes in that one or in the one after.
     await eventually(async () => { await sweepExpired(); return !door.localFileExists('sweepslow', 'x.txt'); }, 30_000);
     assert.deepEqual(await leftOf('sweepslow', 'x.txt'), GONE, 'later passes did not come back to the space');
+  });
+
+  it('a space with neither clock read costs the background one wait, not one for each clock, and a request still asks for both', async () => {
+    const S = 'both';
+    const { eachSpace } = await import('../../server/dist/util/housekeeping-walk.js');
+    const { readPositionClock } = await import('../../server/dist/util/position-clock.js');
+    const { recordPositions } = await import('../../server/dist/sync/record-position-stream.js');
+    const { StoreTimeout } = await import('../../server/dist/db/write-timeout.js');
+    const asks = [() => readPositionClock(recordPositions, S), () => tombs.readFileDeletionClock(S)];
+    const walk = async (ask) => {
+      let waited;
+      const walked = await eachSpace('Test step', [S], () => ask().catch(err => { waited = err.cause?.waited; throw err; }));
+      return [walked.outcomes[0].status, waited];
+    };
+    const restoreRecords = failTheSeedRead(door.mongo, S, { error: new StoreTimeout('the read') });
+    const restoreDeletions = failTheSeedRead(door.mongo, S, { ...FIELD, error: new StoreTimeout('the read') });
+    try {
+      assert.deepEqual(await walk(asks[0]), ['skipped', true], 'fixture: the first walk did not wait for the clock of the records');
+      assert.deepEqual(await walk(asks[1]), ['skipped', false], 'the space was waited for a second time, for its other clock');
+      for (const ask of asks) await assert.rejects(ask(), err => err.cause?.waited === true, 'a request was refused without a wait');
+    } finally { restoreDeletions(); restoreRecords(); }
+    for (const ask of asks) await ask();
+    for (const ask of asks) assert.deepEqual(await walk(ask), ['ok', undefined]);
   });
 
   it('the start of the server: old deletions without a place wait, the file rows get theirs, and a space without old ones is not asked', async () => {

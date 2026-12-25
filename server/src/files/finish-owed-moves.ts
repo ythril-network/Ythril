@@ -47,6 +47,8 @@
  */
 import { eachUnit } from '../util/housekeeping-walk.js';
 import { backoffDelayMs } from '../util/backoff.js';
+import { readPositionClock } from '../util/position-clock.js';
+import { recordPositions } from '../sync/record-position-stream.js';
 import { log, peerText } from '../util/log.js';
 import { logInternalAudit } from '../audit/audit.js';
 import { FILE_MOVE_FINISH_OPERATION } from '../audit/middleware.js';
@@ -148,8 +150,10 @@ export async function finishOwedMoves(
     // The pass's time is spent: no new move is started (one already running is never interrupted), no attempt is counted for it, and
     // it is waiting for the next pass.
     if (Date.now() >= deadlineAt) { outcome.waiting++; return; }
-    // Nor for one whose space cannot say yet where its deletions stand: that wait is the space's, and a move has only so many attempts.
+    // Nor for one whose space cannot say yet where its deletions or its records stand, and a move gives a position to both: that wait is the
+    // space's, and a move has only so many attempts.
     await readFileDeletionClock(spaceId);
+    await readPositionClock(recordPositions, spaceId);
     const attempts = (m.attempts ?? 0) + 1;
     // Counted before the try: a try a restart ended is a try spent.
     await recordMoveAttempt(spaceId, m.from, m.to, attempts, new Date(now.getTime() + backoffMs(attempts, lim)).toISOString());

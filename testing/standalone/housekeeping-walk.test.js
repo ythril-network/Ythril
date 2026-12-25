@@ -398,6 +398,34 @@ describe('a space whose position clock was not read in time, while the store ans
     assert.deepEqual(await walked(), ['ok']);
   });
 
+  it('work that a walk starts and leaves running waits for the clock as it would without the walk', async () => {
+    const { walk } = make({ storeUp: true });
+    let end;
+    const slow = createPositionStream({ name: 'record position', unit: 'microseconds', seed: () => new Promise(resolve => { end = () => resolve(0); }) });
+    const write = () => withPositionHeld(slow, 'a', async () => 'written', 'test');
+    await walk.eachSpace(STEP, ['a'], () => wb.withinWriteBoundOf(400, write));
+    let own;
+    const out = await walk.eachSpace(STEP, ['a'], async () => { own = wb.detachedWrite(write).catch(err => err); await write(); });
+    assert.deepEqual(out.outcomes.map(o => o.status), ['skipped'], 'fixture: the walk itself was to be refused at once');
+    end();
+    assert.equal(await own, 'written', 'the work was refused as the walk is');
+  });
+
+  it('work left running by a walk that did not say so is no longer the walk\'s once the walk has ended', async () => {
+    const { walk } = make({ storeUp: true });
+    let end, walkEnded;
+    const over = new Promise(resolve => { walkEnded = resolve; });
+    const slow = createPositionStream({ name: 'record position', unit: 'microseconds', seed: () => new Promise(resolve => { end = () => resolve(0); }) });
+    const write = () => withPositionHeld(slow, 'a', async () => 'written', 'test');
+    await walk.eachSpace(STEP, ['a'], () => wb.withinWriteBoundOf(400, write));
+    let left;
+    await walk.eachSpace(STEP, ['a'], async () => { left = over.then(write).catch(err => err); });
+    walkEnded();
+    await elapse(50, 'absence window: the work asks for the clock and is not refused before the read has ended');
+    end();
+    assert.equal(await left, 'written');
+  });
+
   it('a store that does not answer its ping is down', async () => {
     const { walk } = make({ storeUp: false });
     assert.equal((await walk.eachSpace(STEP, ['a', 'b'], writes)).storeDown, true);

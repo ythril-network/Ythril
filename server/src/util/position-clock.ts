@@ -49,9 +49,10 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { HorizonHolds, heldWhile, type Hold, type HoldWording } from './horizon-holds.js';
 import { log, peerText } from './log.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from './warn-once.js';
+import { settledWithin } from './time-bound.js';
 import { MAX_SYNC_SEQ } from './seq.js';
 import { PositionClockTimeout, PositionClockUnusable, PositionsSeedUnavailable } from './errors.js';
-import { waitsOnceForAClock } from './one-clock-wait.js';
+import { LateClocks, waitsOnceForAClock } from './one-clock-wait.js';
 import { timePhase } from '../http/phase-timer.js';
 import { housekeepingLimit, outsideWriteBound, waitForShared, withinHousekeepingBound } from '../db/write-bound.js';
 import { isWriteTimeout } from '../db/write-timeout.js';
@@ -72,6 +73,8 @@ export interface PositionStreamConfig<U extends PositionUnit> {
   readonly now?: () => number;
   /** How the hold's release lines and watchdog say it; defaults to words built from `name`. */
   readonly wording?: HoldWording;
+  /** Where its late clocks are kept: one for all streams of the same spaces, so a walk waits for a space once and not once for each stream. */
+  readonly late?: LateClocks;
 }
 
 /**
@@ -109,8 +112,6 @@ export class PositionStream<P extends number | string = number | string> {
   readonly holds: HorizonHolds<P>;
   /** @internal One clock per space, seeded once from the store. */
   readonly clocks = new Map<string, Promise<Clock>>();
-  /** @internal The spaces whose clock was not read in time, with the limit that ended the read or a walk's wait; until a read works. */
-  readonly late = new Map<string, { readonly ms: number; readonly env?: string }>();
   /** @internal The wall clock (epoch ms), replaceable for a test. */
   now: () => number;
   /** @internal What runs after a held write settles: set once, by {@link onSettled}. */
@@ -122,6 +123,8 @@ export class PositionStream<P extends number | string = number | string> {
     readonly seed: (spaceId: string) => Promise<number>,
     now: () => number,
     holds: HorizonHolds<P>,
+    /** @internal The clocks that were not read in time, with those of the streams that share it. */
+    readonly late: LateClocks,
   ) {
     this.holds = holds;
     this.now = now;
@@ -156,7 +159,7 @@ export function createPositionStream(cfg: PositionStreamConfig<PositionUnit>): P
   // The one construction of a hold registry in the server: every instance of the hold is built here
   // (`a-horizon-hold-has-one-primitive-and-every-instance-calls-it`).
   const holds: HorizonHolds<number | string> = new HorizonHolds<number | string>(cfg.wording ?? defaultWording(cfg.name));
-  return new PositionStream(cfg.name, cfg.unit, cfg.seed, cfg.now ?? Date.now, holds);
+  return new PositionStream(cfg.name, cfg.unit, cfg.seed, cfg.now ?? Date.now, holds, cfg.late ?? new LateClocks());
 }
 
 /**
@@ -219,39 +222,44 @@ export function setPositionClockSourceForTest(stream: PositionStream, fn: (() =>
  * its own scope allows (`waitForShared`); the read goes on, and the next caller finds what it read. Either limit is said by one class, with
  * the limit it was ({@link PositionClockTimeout}).
  *
- * A housekeeping walk (`util/one-clock-wait.ts`) does not wait again for a clock that was not read in time (`stream.late`): it has the read
- * begun, is refused at once while there is no answer, and a later walk finds what was read.
+ * A housekeeping walk (`util/one-clock-wait.ts`) does not wait again for a space of which a clock was not read in time (`stream.late`): it has the
+ * read begun, is refused at once while there is no answer (within a second when only another clock of the space is known to be late), and a later
+ * walk finds what was read.
  */
 async function clockOf(stream: PositionStream, spaceId: string): Promise<Clock> {
-  const late = stream.late.get(spaceId);
+  const late = stream.late.of(spaceId, stream.name);
   let clock = stream.clocks.get(spaceId);
   if (!clock) {
     clock = outsideWriteBound(() => withinHousekeepingBound(() => stream.seed(spaceId))).then(
-      (top) => { stream.late.delete(spaceId); return { last: Math.max(0, top) }; },
+      (top) => { stream.late.remove(spaceId, stream.name); return { last: Math.max(0, top) }; },
       (err: unknown) => {
         if (!isWriteTimeout(err)) throw err;
         const limit = housekeepingLimit();
-        stream.late.set(spaceId, limit);
+        stream.late.add(spaceId, stream.name, limit);
         throw new PositionClockTimeout(stream.name, spaceId, limit, { cause: err });
       });
     stream.clocks.set(spaceId, clock);
     clock.catch(() => { if (stream.clocks.get(spaceId) === clock) stream.clocks.delete(spaceId); });
   }
   const walking = waitsOnceForAClock();
-  if (walking && late !== undefined && !(await answeredAlready(clock))) throw new PositionClockTimeout(stream.name, spaceId, late, { waited: false });
+  if (walking && late !== undefined && !(await answeredWithin(clock, late.waitMs))) {
+    // Known from here on, so that the walk's next step for the space does not wait again.
+    stream.late.add(spaceId, stream.name, late.limit);
+    throw new PositionClockTimeout(stream.name, spaceId, late.limit, { waited: false });
+  }
   const began = performance.now();
   const waited = await waitForShared(`${stream.name} of ${spaceId}`, clock);
   if (waited.finished) return waited.value;
   const limit = { ms: Math.round(performance.now() - began) };
-  if (walking) stream.late.set(spaceId, limit);
+  if (walking) stream.late.add(spaceId, stream.name, limit);
   throw new PositionClockTimeout(stream.name, spaceId, limit);
 }
 
-/** Whether the read of a clock has an answer by now: the clock, or a failure that is not one more timeout. Waits for nothing. */
-const answeredAlready = (clock: Promise<Clock>): Promise<boolean> => Promise.race([
-  clock.then(() => true, (err: unknown) => !(err instanceof PositionClockTimeout)),
-  new Promise<boolean>(resolve => { setImmediate(resolve, false); }),
-]);
+/** Whether the read of a clock has an answer after at most `ms` (0: by now): the clock, or a failure that is not one more timeout. */
+async function answeredWithin(clock: Promise<Clock>, ms: number): Promise<boolean> {
+  const answer = await settledWithin(clock.then(() => true, (err: unknown) => !(err instanceof PositionClockTimeout)), ms);
+  return answer.finished && answer.value;
+}
 
 /**
  * The clock for a WRITE: one that could not be read refuses it (`positions_seed_unavailable`), and the cause is what the doors classify, so a

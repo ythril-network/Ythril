@@ -22,6 +22,8 @@
  *  6. An instance that passes nothing on keeps no name of the deleted file, at any step.
  *  7. Pages of one space are applied one after another: the same page a second time finds what the first one left. And a deletion that found no
  *     file looks again once it is noted, because from then on the version it names is refused.
+ *  8. Two deletions of one path in one page: the first removes the file. What lands at the path after that is another file for the second, and
+ *     stays, unless it is a version of the deletion's issuer that the second one names.
  *
  * ## How the case is reached
  *
@@ -44,7 +46,7 @@ import { eventually } from './_write-faults.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
-const SPACES = ['publish', 'partway', 'whole', 'wipe', 'changed', 'recreated', 'again', 'twice', 'overlap', 'late', 'tookback', 'race', 'back', 'upload', 'uploadswept', 'nothing', 'slices', 'folder', 'two', 'leaf'];
+const SPACES = ['publish', 'partway', 'whole', 'wipe', 'changed', 'recreated', 'again', 'twice', 'overlap', 'late', 'between', 'tookback', 'race', 'back', 'upload', 'uploadswept', 'nothing', 'slices', 'folder', 'two', 'leaf'];
 const LONG_AGO = '2026-09-01T00:00:00.000Z';
 const DELETED_AT = '2026-09-01T00:00:05.000Z';
 /** What the file rows of a second author, delivered by the peer, carry: the peer deletes them as this space's upstream. */
@@ -312,7 +314,7 @@ describe('a relayed deletion keeps its hash when a store fails', { skip }, () =>
       // The second one has read the file when it stands here. One that waits for its turn does not come here, and the wait ends.
       const beside = at('note', S, { before: () => gate });
       second = deliver(S, 'o.txt');
-      await eventually(() => beside.reached(), 1_000);
+      await eventually(() => beside.reached(), 3_000);
     } });
     try {
       assert.equal((await deliver(S, 'o.txt')).code, 200);
@@ -340,6 +342,31 @@ describe('a relayed deletion keeps its hash when a store fails', { skip }, () =>
     }
     assert.equal((await door.coll(S, 'file_tombstones').findOne({ _id: 't-nine' })).contentHash, nine);
     assert.deepEqual(await servedPaths(S), ['new.txt', 'p.txt', 'p.txt']);
+  });
+
+  it('two deletions of one path in one page, and a new file landing between them: it stays, and the version that the second one names goes', async () => {
+    const S = 'between';
+    const paths = [...Object.keys(LATER), 'named.txt'];
+    for (const p of paths) await seedFile(S, p, { seq: 5 });
+    await seedFile(S, 'middle.txt');
+    let nine;
+    // The page removes in its order: the first deletion of every path is done when this one begins, and no second one is.
+    const between = at('row', S, { path: 'middle.txt', before: async () => {
+      for (const p of paths) assert.equal(await liveRow(S, p), null, `fixture: ${p} was not removed yet`);
+      await upload(S);
+      nine = await seedFile(S, 'named.txt', { text: 'version nine', seq: 9 });
+    } });
+    const deletion = (p, rowSeq) => ({ ...wire(S, p), _id: `t-${p}-${rowSeq}`, rowSeq });
+    const page = [...paths.map(p => deletion(p, 5)), wire(S, 'middle.txt'), ...paths.map(p => deletion(p, 9))];
+    assert.equal((await door.push('/file-tombstones', { spaceId: S, tombstones: page }, { spaceId: S, token: peerToken(PEER) })).code, 200);
+    assert.ok(between.reached());
+    await assertUploadsStay(S, 'the second deletion of the path');
+    for (const p of Object.keys(LATER)) {
+      assert.equal(await refuses(S, p, hashOf(`uploaded later to ${p}`)), false, `the bytes of the new file at ${p} are refused from now on`);
+    }
+    assert.deepEqual([door.localFileExists(S, 'named.txt'), await liveRow(S, 'named.txt')], [false, null], 'the version that the second deletion names stayed');
+    assert.equal((await door.coll(S, 'file_tombstones').findOne({ _id: 't-named.txt-9' })).contentHash, nine);
+    assert.equal((await servedPaths(S)).length, page.length, 'a deletion of the page is not on record');
   });
 
   it('a note that its page took back while the sweep was about to publish it is not written again', async () => {

@@ -31,6 +31,7 @@
  * below the block.
  */
 import { createPositionStream, withPositionHeld, oldestPositionHoldSeconds, type PositionStream, type SettlesOwed } from '../util/position-clock.js';
+import { lateSpaceClocks } from '../util/one-clock-wait.js';
 import { highestStored } from '../util/index-top.js';
 import { SEQ_CARRYING } from '../util/seq.js';
 import { col } from '../db/mongo.js';
@@ -74,6 +75,7 @@ export const recordPositions: PositionStream<number> = createPositionStream({
   unit: 'microseconds',
   seed: positionFloor,
   wording: { noun: 'record position', floorKey: 'pos', floorName: 'position', readers: 'every position-paged reader of the space' },
+  late: lateSpaceClocks,
 });
 
 /** How long the oldest open hold on the records stream of `spaceId` has been held, in seconds — 0 when none. For the gauge. */

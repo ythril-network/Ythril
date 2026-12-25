@@ -56,6 +56,7 @@ import { createCoalescingRunner } from '../sync/coalescing-runner.js';
 import { outsideWriteBound, withinHousekeepingBound } from '../db/write-bound.js';
 import { eachSpace, type WalkResult } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
+import { outsideTheWalk } from '../util/one-clock-wait.js';
 import { intervalJob } from '../util/interval-job.js';
 import { reportSpaceFailure } from '../util/space-failure.js';
 import { backoffDelayMs } from '../util/backoff.js';
@@ -630,8 +631,9 @@ const background = createCoalescingRunner<void>({ kind: 'schema-convert' });
 /** Run the run of `spaceId` in the background, pass after pass while a pass leaves it running and not waiting for a retry. Never rejects. */
 function runInBackground(spaceId: string, deps: SchemaConvertDeps = {}): void {
   // Out of the caller's scope (a request's hold, or the watcher's walk unit, which only kicks the run): the passes are the run's own work, each
-  // database operation of them ended at the housekeeping figure, and no deadline across a pass that converts as many records as it holds.
-  outsideWriteBound(() => {
+  // database operation of them ended at the housekeeping figure, and no deadline across a pass that converts as many records as it holds. Out of the
+  // walk too: a pass waits for the space's position clock, where a step of the walk is refused at once (`util/one-clock-wait.ts`).
+  outsideTheWalk(() => outsideWriteBound(() => {
     // Taken (or joined) here, in the caller's turn, so the key is held before the caller goes on. The runner holds each flight once (and its queued
     // rerun): a join holds nothing more, and the job never rejects, so there is nothing to catch (F15).
     void background.run(spaceId, () => withinHousekeepingBound(async () => {
@@ -644,7 +646,7 @@ function runInBackground(spaceId: string, deps: SchemaConvertDeps = {}): void {
         reportSpaceFailure(PASS_STEP, spaceId, err, { when: WHEN });
       }
     }));
-  });
+  }));
 }
 
 // ── Status ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
