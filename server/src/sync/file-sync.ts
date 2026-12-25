@@ -40,7 +40,9 @@ import { deliveryOfMember } from './deletion-authority.js';
 import { declinedCountOf, refusedCountOf, sayPeerDeclined, sayPeerRefused } from './decline-report.js';
 import { serverCursorOf } from './position-run-pager.js';
 import { MAX_TRANSFER_PAGES, stopAtPageBound, type TransferOutcome } from './watermark.js';
-import { noteToldTombstoned, wasToldTombstoned, noteRefusedUpload, wasRefusedUpload } from './told-tombstoned.js';
+import {
+  noteToldTombstoned, wasToldTombstoned, noteRefusedUpload, wasRefusedUpload, noteKeptItsOwn, hasKeptItsOwn,
+} from './told-tombstoned.js';
 import { pushStoredFile, type SendUpload } from './file-push.js';
 import { assertSpaceTakesWrites, isActRefusal } from '../spaces/space-write-gate.js';
 import { transferRefusal, turnSignal, type ExchangeTurn } from './held-answer.js';
@@ -476,11 +478,13 @@ export async function syncFiles(
       if (pulledPaths.includes(localPath) || isInstanceLocalFile(localPath)) continue;
       // Push only over a copy the peer has not changed since we last agreed; see decideFilePush.
       // A path the peer has told us it holds a tombstone for is not sent again while our hash for it is unchanged.
-      // Two answers a peer has already given to exactly these bytes, and does not need asking again for: that it holds a tombstone
-      // that erased them, and that it refused them (`sync/told-tombstoned.ts`).
+      // Answers a peer has already given to exactly these bytes, and does not need asking again for: that it holds a tombstone
+      // that erased them, that it refused them, and that it kept the copy it still lists (`sync/told-tombstoned.ts`).
+      const listed = peerManifestMap.get(localPath);
       const answered = wasToldTombstoned(member.instanceId, spaceId, localPath, localEntry.sha256)
-        || wasRefusedUpload(member.instanceId, spaceId, localPath, localEntry.sha256);
-      if (decideFilePush(localEntry, peerManifestMap.get(localPath), bases.get(localPath), answered) === 'skip') continue;
+        || wasRefusedUpload(member.instanceId, spaceId, localPath, localEntry.sha256)
+        || hasKeptItsOwn(member.instanceId, spaceId, localPath, localEntry.sha256, listed?.sha256);
+      if (decideFilePush(localEntry, listed, bases.get(localPath), answered) === 'skip') continue;
       try {
         // The bytes are read where the manifest found them (the on-disk spelling), never at the NFC key the loop is keyed by.
         const absPath = (await heldFileAt(spaceId, localEntry.diskPath)).abs;
@@ -511,9 +515,9 @@ export async function syncFiles(
           // next cycle does not send the same bytes to be refused the same way (`sync/told-tombstoned.ts`).
           noteToldTombstoned(member.instanceId, spaceId, localPath, localEntry.sha256);
         } else if (outcome.kind === 'kept') {
-          // The peer kept its own copy: no agreed hash, and the same bytes are not offered again while they are unchanged, or every
-          // cycle would add one more conflict copy on the peer.
-          noteRefusedUpload(member.instanceId, spaceId, localPath, localEntry.sha256);
+          // The peer kept its own copy: no agreed hash, and the same bytes are not offered again over the same copy, or every
+          // cycle would add one more conflict copy on the peer. A peer that no longer has the file is offered them again.
+          noteKeptItsOwn(member.instanceId, spaceId, localPath, localEntry.sha256, listed?.sha256);
           log.info(`Push file '${peerText(localPath)}' to ${peerText(member.label)}: the peer kept its own copy`);
         } else if (outcome.kind === 'delivered') {
           pushedFiles++;

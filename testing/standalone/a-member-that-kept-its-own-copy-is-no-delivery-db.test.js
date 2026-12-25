@@ -75,5 +75,23 @@ describe('an upload the member answered by keeping its own copy is no delivery',
       assert.ok(copies().includes(THEIRS_LATER), 'the member\'s later version did not arrive beside ours');
       assert.equal(uploads(), 1, 'the same bytes were sent again');
     });
+
+    it(`"${what}": sent once, also while the member's file list goes on showing the version both held`, async () => {
+      door.state.fileUpload = (info, res) => { if (info.path !== FILE) return false; res.status(200).json(answer(info)); return true; };
+      for (let cycle = 0; cycle < 3; cycle++) await door.sync();
+      assert.equal(uploads(), 1, 'the same bytes were sent again over the same copy');
+      assert.equal(here(), ours);
+    });
+
+    it(`"${what}": a member that no longer has the file is offered ours again`, async () => {
+      door.state.fileUpload = (info, res) => { if (info.path !== FILE) return false; res.status(200).json(answer(info)); return true; };
+      await door.sync();
+      assert.equal(uploads(), 1, 'control: our edit was never sent');
+      door.state.fileUpload = null;
+      fs.rmSync(path.join(door.peerFilesRoot(S), FILE));
+      await door.sync();
+      assert.equal(uploads(), 2, 'the member stays without the file');
+      assert.equal(here(), ours);
+    });
   }
 });
