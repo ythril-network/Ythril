@@ -34,7 +34,9 @@ const peerAnswering = (last) => async (req) => {
   return Number(end) + 1 >= Number(total) ? last : { status: 202, json: { received: Number(end) + 1 } };
 };
 
+/** Stands in the answers below for the hash of the file being sent, which `naming` puts in. */
 const HASH = 'a'.repeat(64);
+const naming = (answer, sha256) => (answer.json.sha256 === undefined ? answer : { ...answer, json: { ...answer.json, sha256 } });
 /** One read as a failure is sent again at every cycle, for good. */
 const RELEASED = [
   ['stored', { status: 201, json: { path: 'f.bin', sha256: HASH } }, 'delivered'],
@@ -55,10 +57,16 @@ describe('only the member\'s own answer that it stored the bytes is a delivery',
   for (const [door, bytes] of [['single body', Buffer.from('small')], ['last range', Buffer.alloc(64 * 1024 * 3, 9)]]) {
     for (const [what, answer, kind] of RELEASED) {
       it(`${door}: "${what}" is ${kind}`, async () => {
-        const out = await push.pushStoredFile({ peerId: 'p4', ...fileOf('released.bin', bytes), send: peerAnswering(answer) });
+        const file = fileOf('released.bin', bytes);
+        const out = await push.pushStoredFile({ peerId: 'p4', ...file, send: peerAnswering(naming(answer, file.sha256)) });
         assert.equal(out.kind, kind, `read as ${out.kind}: a real answer of a member is misread`);
       });
     }
+    it(`${door}: the hash of other bytes than the ones sent is no delivery`, async () => {
+      const out = await push.pushStoredFile({ peerId: 'p6', ...fileOf('other.bin', bytes), send: peerAnswering({ status: 201, json: { path: 'f.bin', sha256: HASH } }) });
+      assert.equal(out.kind, 'failed', `read as ${out.kind}: the member holds other bytes than the agreement would say`);
+      assert.match(out.error, /other bytes/);
+    });
     for (const [what, answer] of SAYS_NOTHING) {
       it(`${door}: ${what} is no delivery, whatever the status says`, async () => {
         const out = await push.pushStoredFile({ peerId: 'p5', ...fileOf('silent.bin', bytes), send: peerAnswering(answer) });
