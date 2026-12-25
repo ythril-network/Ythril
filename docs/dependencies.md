@@ -463,9 +463,10 @@ The build asks whether the packages fit together (`uv pip check`) and stops on a
 `sidecars/unstructured/known-conflicts.txt` does not list. Listed is `opencv-python`: the maker installs its own build of it
 under the name `opencv-contrib-python-headless`, so the name is missing and the library is there.
 
-A weekly job (`.github/workflows/image-pin-check.yml`) searches every pinned image, and the packages each sidecar's
-`requirements.txt` names, for critical holes that have a fix. It is red until the package is raised or
-`scripts/image-holes.allow.json` gives the reason why the hole cannot be used here, with a day to look again. It does not see
+A weekly job (`.github/workflows/image-pin-check.yml`) searches every pinned image, the packages each sidecar's
+`requirements.txt` names, and the npm packages Ythril ships (`package-lock.json`), for critical holes that have a fix. It is red until the package is raised or
+`scripts/image-holes.allow.json` gives the reason why the hole cannot be used here, with a day to look again. Packages with holes
+rated high are listed as a warning and never turn it red; read their names, for a request without a login can reach some of them. It does not see
 what a sidecar's build adds beyond that file: packages the named ones pull in, and system packages such as LibreOffice.
 
 > **Why not `unstructured-api-full`?** The `-full` variant (extra Tesseract language packs +

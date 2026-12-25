@@ -12,6 +12,8 @@
  *
  * - A report without a package list is refused, never read as clean: a scan that failed halfway writes one.
  * - Only critical holes with a fix count. Without a fix there is nothing to raise.
+ * - Holes rated high are a warning with the names of their packages, never red. Some of them anybody can use without a login,
+ *   and a rating does not say which: somebody has to read the names.
  * - A hole in a Python package that our sidecar on the same image raises is closed there. The sidecar's own requirements file is
  *   searched as a target of its own, so a raised version with a hole is found too. Kubernetes runs the maker's image itself;
  *   docs/dependencies.md names what stays open there.
@@ -20,7 +22,8 @@
  *
  * ## The command line
  *
- * - `targets [--only <target>]` prints what to search as JSON: every upstream image, and every sidecar's requirements file.
+ * - `targets [--only <target>]` prints what to search as JSON: every upstream image, every sidecar's requirements file, and
+ *   `package-lock.json` (the scanner leaves its development packages out: they are not shipped).
  * - `judge --target <target> --report <trivy json>` exits 0 when nothing is open, 1 with one line per open hole, and 2 when it
  *   cannot tell.
  */
@@ -48,14 +51,14 @@ function isDay(text) {
   return !Number.isNaN(at) && new Date(at).toISOString().startsWith(text);
 }
 
-/** The critical holes with a fix that a report names, each package and id once. */
-function criticalHoles(report) {
+/** The holes of one severity with a fix that a report names, each package and id once. */
+function holesOf(severity, report) {
   const lists = report?.Results;
   if (!Array.isArray(lists) || lists.length === 0) throw new Error('the report has no package list: the search read nothing, which is not the same as no holes');
   const found = new Map();
   for (const list of lists) {
     for (const v of list.Vulnerabilities ?? []) {
-      if (v.Severity !== 'CRITICAL' || !v.FixedVersion) continue;
+      if (v.Severity !== severity || !v.FixedVersion) continue;
       const row = { id: v.VulnerabilityID, package: v.PkgName, installed: v.InstalledVersion, fixed: v.FixedVersion, title: v.Title ?? '', list: list.Type };
       found.set(JSON.stringify([row.list, row.id, row.package, row.installed]), row);
     }
@@ -64,7 +67,7 @@ function criticalHoles(report) {
 }
 
 /**
- * Sort the critical holes of one report.
+ * Sort the critical holes of one report, and list the ones rated high.
  *
  * @param {object} o
  * @param {string} o.target      the image or requirements file that was searched
@@ -72,18 +75,19 @@ function criticalHoles(report) {
  * @param {object[]} o.accepted  the accepted holes of every target
  * @param {string[]} o.raised    the Python packages our sidecar on this image raises
  * @param {string} o.today       `YYYY-MM-DD`
- * @returns {{ open: object[], closedByOurs: object[], accepted: object[], unused: object[] }} `unused`: acceptances of this
- *   target that match no hole any more
+ * @returns {{ open: object[], closedByOurs: object[], accepted: object[], unused: object[], high: object[] }} `unused`: acceptances
+ *   of this target that match no hole any more; `high`: holes rated high that our sidecar does not close
  */
 export function judge({ target, report, accepted, raised, today }) {
   const ours = new Set(raised.map((n) => n.toLowerCase()));
   const here = accepted.filter((a) => withoutVersion(a.target) === withoutVersion(target));
   const used = new Set();
-  const verdict = { open: [], closedByOurs: [], accepted: [], unused: [] };
-  for (const hole of criticalHoles(report)) {
+  const closedByOurs = (hole) => hole.list === 'python-pkg' && ours.has(hole.package.toLowerCase());
+  const verdict = { open: [], closedByOurs: [], accepted: [], unused: [], high: holesOf('HIGH', report).filter((h) => !closedByOurs(h)) };
+  for (const hole of holesOf('CRITICAL', report)) {
     const acceptance = here.find((a) => a.id === hole.id && a.package === hole.package);
     if (acceptance) used.add(acceptance);
-    if (hole.list === 'python-pkg' && ours.has(hole.package.toLowerCase())) verdict.closedByOurs.push(hole);
+    if (closedByOurs(hole)) verdict.closedByOurs.push(hole);
     else if (acceptance && today <= acceptance.reviewBy) verdict.accepted.push(hole);
     else verdict.open.push(hole);
   }
@@ -110,9 +114,9 @@ export function readAccepted(root = ROOT) {
 
 const requirementsFiles = (root) => trackedFiles(root, ['sidecars']).filter((f) => f.endsWith('/requirements.txt'));
 
-/** Everything to search: every upstream image, and the requirements file of every sidecar built here. */
+/** Everything to search: every upstream image, the requirements file of every sidecar built here, and the server's and client's own packages. */
 export function searchTargets(root) {
-  return [...pinnedImages(root).upstream, ...requirementsFiles(root)];
+  return [...pinnedImages(root).upstream, ...requirementsFiles(root), ...trackedFiles(root, ['package-lock.json'])];
 }
 
 /**
@@ -143,6 +147,10 @@ function runJudge(argv) {
   for (const h of verdict.open) console.log(`OPEN      ${line(h)}`);
   for (const h of verdict.closedByOurs) console.log(`closed    ${line(h)}`);
   for (const h of verdict.accepted) console.log(`accepted  ${line(h)}`);
+  if (verdict.high.length) {
+    const names = [...new Set(verdict.high.map((h) => h.package))].sort();
+    console.log(`warning   ${verdict.high.length} hole(s) rated high with a fix, in ${names.length} package(s) of ${target}: ${names.join(', ')}`);
+  }
   for (const a of verdict.unused) console.log(`no longer there, take it out of ${ACCEPTED_FILE}: ${a.id} ${a.package}`);
   if (verdict.open.length) {
     console.log(`Raise the package or the image, or record in ${ACCEPTED_FILE} why the hole cannot be used here.`);

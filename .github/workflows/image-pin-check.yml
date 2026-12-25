@@ -10,7 +10,7 @@ name: Image Pin Check
 # Both surfaced only when a developer ran `docker compose up`. This job catches the
 # next one on a schedule (and at PR time when a pin changes) instead.
 #
-# The second half searches the same images, and the packages of our own sidecars, for critical
+# The second half searches the same images, and the packages of our own sidecars and server, for critical
 # security holes that have a published fix (Q-1224): a pin that still pulls can be months behind
 # its fixes. scripts/image-holes.mjs decides; scripts/image-holes.allow.json holds what somebody
 # looked at and accepted, with a reason and a day to look again.
@@ -192,19 +192,21 @@ jobs:
           mkdir -p "$work/tmp"
           node scripts/retry-on-registry-failure.mjs -- docker pull --quiet "$SCANNER"
 
-          # A requirements file is read from the checkout. An image is read from its registry layer
-          # by layer, so it never has to fit on this machine's Docker disk.
+          # A requirements file or the lock file is read from the checkout. An image is read from its
+          # registry layer by layer, so it never has to fit on this machine's Docker disk.
           case "$TARGET" in
-            */requirements.txt) kind=fs; what=("/repo/$TARGET") ;;
+            */requirements.txt|package-lock.json) kind=fs; what=("/repo/$TARGET") ;;
             *) kind=image; what=(--image-src remote --platform linux/amd64 "$TARGET") ;;
           esac
           node scripts/retry-on-registry-failure.mjs -- docker run --rm \
             -v "$PWD:/repo:ro" -v "$work:/work" -e TMPDIR=/work/tmp -e TRIVY_CACHE_DIR=/work/cache \
-            "$SCANNER" "$kind" --scanners vuln --severity CRITICAL --ignore-unfixed --list-all-pkgs \
+            "$SCANNER" "$kind" --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --list-all-pkgs \
             --timeout 50m --no-progress --format json --output /work/report.json "${what[@]}"
 
           status=0
           node scripts/image-holes.mjs judge --target "$TARGET" --report "$work/report.json" > "$work/verdict.txt" || status=$?
           cat "$work/verdict.txt"
+          # The holes rated high never turn the job red, so they stand on the run's page as a warning.
+          sed -n 's/^warning  */::warning::/p' "$work/verdict.txt"
           { echo '```'; cat "$work/verdict.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
