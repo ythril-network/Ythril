@@ -243,6 +243,7 @@ export async function dismissDuplicateAct(caller: ReviewCaller, params: z.input<
     asFilter<DupeCandidateDoc>({ _id: id }),
     asUpdate<DupeCandidateDoc>({ $set: { status: 'dismissed', dismissedContentHash, updatedAt: new Date().toISOString() } }),
   );
+  caller.onActed?.(spaceId);
   return { status: HTTP.OK, body: { status: 'dismissed' } };
 }
 
@@ -258,7 +259,10 @@ export async function reopenDuplicateAct(caller: ReviewCaller, params: z.input<t
       asFilter<DupeCandidateDoc>({ _id: parsed.data.id, status: 'dismissed' }),
       asUpdate<DupeCandidateDoc>({ $set: { status: 'open', updatedAt: new Date().toISOString() } }),
     );
-    if (r.matchedCount > 0) return { status: HTTP.OK, body: { status: 'open' } };
+    if (r.matchedCount > 0) {
+      caller.onActed?.(spaceId);
+      return { status: HTTP.OK, body: { status: 'open' } };
+    }
   }
   return { status: HTTP.NOT_FOUND, body: { error: NOT_DISMISSED } };
 }
@@ -293,6 +297,7 @@ export async function mergeDuplicateAct(caller: ReviewCaller, params: z.input<ty
     if (outcome.kind !== 'merged') {
       return { status: HTTP.CONFLICT, body: { error: 'Property value conflict — resolve manually', ...(outcome.kind === 'unresolved' ? { plan: outcome.plan } : {}) } };
     }
+    caller.onActed?.(spaceId);
     await col<DupeCandidateDoc>(spaceCollection(spaceId, 'dupeCandidates')).updateOne(
       asFilter<DupeCandidateDoc>({ _id: doc._id }),
       asUpdate<DupeCandidateDoc>({ $set: { status: 'resolved', resolution: 'merged', updatedAt: new Date().toISOString() } }),

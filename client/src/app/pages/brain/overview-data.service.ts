@@ -110,7 +110,7 @@ export class OverviewDataService {
         if (rows.length === 0) {
           // An empty window is still an answer — "nothing was asked" — so the panel must render, not vanish.
           this.spaceActivity.set({
-            space: spaceId, calls: 0, recall: 0, answered: 0, writes: 0,
+            space: spaceId, calls: 0, recall: 0, answered: 0, scored: 0, writes: 0,
             meanMs: null, maxMs: 0, over1s: 0, meanTopScore: null, lastUsedAt: null,
           });
           // The skeleton comes down here too. It did not, so a space with NO recorded usage showed its usage
@@ -121,22 +121,24 @@ export class OverviewDataService {
         }
         const sum = (pick: (row: SpaceActivity) => number) => rows.reduce((t, row) => t + pick(row), 0);
         const calls = sum(r2 => r2.calls);
-        const answered = sum(r2 => r2.answered);
+        const scoredOf = (row: SpaceActivity) => row.scored ?? row.answered;
+        const scored = sum(scoredOf);
         // Means are recombined from their weights, never averaged: averaging per-space means would give a
         // one-call member the same say as a thousand-call one.
         const weightedMs = rows.reduce((t, row) => t + (row.meanMs ?? 0) * row.calls, 0);
-        const weightedScore = rows.reduce((t, row) => t + (row.meanTopScore ?? 0) * row.answered, 0);
+        const weightedScore = rows.reduce((t, row) => t + (row.meanTopScore ?? 0) * scoredOf(row), 0);
         const lastUsed = rows.map(r2 => r2.lastUsedAt).filter((v): v is string => !!v).sort().at(-1) ?? null;
         this.spaceActivity.set({
           space: spaceId,
           calls,
           recall: sum(r2 => r2.recall),
-          answered,
+          answered: sum(r2 => r2.answered),
+          scored,
           writes: sum(r2 => r2.writes),
           meanMs: calls > 0 ? Math.round(weightedMs / calls) : null,
           maxMs: rows.reduce((m, row) => Math.max(m, row.maxMs), 0),
           over1s: sum(r2 => r2.over1s),
-          meanTopScore: answered > 0 ? Number((weightedScore / answered).toFixed(3)) : null,
+          meanTopScore: scored > 0 ? Number((weightedScore / scored).toFixed(3)) : null,
           lastUsedAt: lastUsed,
         });
         this.settled('activity');

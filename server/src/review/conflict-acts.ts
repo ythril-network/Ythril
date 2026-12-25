@@ -565,7 +565,9 @@ export async function resolveConflictAct(caller: ReviewCaller, params: z.input<t
   }
   if (!found) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
   try {
-    return { status: HTTP.OK, body: resolvedBody(id, await executeResolve(found.doc, found.spaceId, action, rename, targetSpaceId)) };
+    const outcome = await executeResolve(found.doc, found.spaceId, action, rename, targetSpaceId);
+    caller.onActed?.(found.spaceId);
+    return { status: HTTP.OK, body: resolvedBody(id, outcome) };
   } catch (err) {
     // A path outside the space (or through a link out of it) is the request's: 400, as the file doors answer it. Anything else is thrown.
     if (err instanceof RequestRefusal) return refusalAnswer(err);
@@ -609,6 +611,7 @@ export async function bulkResolveConflictsAct(caller: ReviewCaller, params: z.in
     if (!at) { failed.push({ id, error: NOT_FOUND, status: HTTP.NOT_FOUND }); continue; }
     try {
       const { olderFailed } = await executeResolve(at.doc, at.spaceId, action, rename, targetSpaceId);
+      caller.onActed?.(at.spaceId);
       // A copy left open is this id's failure, by its path: the id is not resolved while its row still holds a copy (T3).
       if (olderFailed.length > 0) { for (const f of olderFailed) failed.push({ ...failedResolution(id, f.err, BULK_WHERE), path: f.path }); continue; }
       resolved++;
@@ -662,7 +665,10 @@ export async function deleteLinkViolationAct(caller: ReviewCaller, params: z.inp
   for (const spaceId of spacesWhereTokenMay(caller.rights, 'dataQuality', 'write')) {
     const result = await col<LinkViolationDoc>(spaceCollection(spaceId, 'linkViolations'))
       .deleteOne(asFilter<LinkViolationDoc>({ _id: parsed.data.id }));
-    if (result.deletedCount > 0) return { status: HTTP.NO_CONTENT };
+    if (result.deletedCount > 0) {
+      caller.onActed?.(spaceId);
+      return { status: HTTP.NO_CONTENT };
+    }
   }
   return { status: HTTP.NOT_FOUND, body: { error: 'Link violation not found' } };
 }
@@ -671,7 +677,9 @@ export async function deleteLinkViolationAct(caller: ReviewCaller, params: z.inp
 export async function clearLinkViolationsAct(caller: ReviewCaller): Promise<ReviewAnswer> {
   let dismissed = 0;
   for (const spaceId of spacesWhereTokenMay(caller.rights, 'dataQuality', 'write')) {
-    dismissed += (await col<LinkViolationDoc>(spaceCollection(spaceId, 'linkViolations')).deleteMany({})).deletedCount;
+    const { deletedCount } = await col<LinkViolationDoc>(spaceCollection(spaceId, 'linkViolations')).deleteMany({});
+    if (deletedCount > 0) caller.onActed?.(spaceId);
+    dismissed += deletedCount;
   }
   return { status: HTTP.OK, body: { dismissed } };
 }

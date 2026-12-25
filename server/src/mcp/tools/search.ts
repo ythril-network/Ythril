@@ -41,6 +41,7 @@ import { peerText, NAME_QUOTED } from '../../util/log.js';
 // and its own idea of what 'contains' means. Two spellings of one join is how the doors start
 // disagreeing about which records a name matches.
 import { rankingFields } from '../../brain/recall-shape.js';
+import { askedSpaces, usesOfSearch, type FoundPerSpace } from '../../metrics/search-use.js';
 import { pageBudgetSchema } from './_page-budget-schema.js';
 import { MAX_TAGS } from '../../util/request-bounds.js';
 import { DEGRADED_REASONS } from '../../brain/degraded-reasons.js';
@@ -55,6 +56,13 @@ const DEGRADED_BULLET = '• `degraded` — present ONLY when the answer may be 
   + '`index_unavailable` that an index refused for another reason and its collection\'s records are missing until an '
   + 'operator repairs it — what the other collections found is still returned. Treat a reason you do not know as degraded: '
   + 'the set grows between releases.\n';
+
+/** What a search has found before it ran. */
+const NOTHING_FOUND: FoundPerSpace = new Map();
+
+/** The spaces this call asks, for the usage counters (`metrics/search-use.ts`). */
+const askedOf = (ctx: ToolContext): readonly string[] =>
+  askedSpaces(ctx.callSpaces.length > 0 ? readSpacesOfCallAcross(ctx, ctx.callSpaces) : undefined, ctx.accessibleSpaceIds);
 
 /**
  * Space scope for find_similar — mirrors recall's omit-space idiom (F1 consistency).
@@ -301,6 +309,8 @@ export const recallTool: ToolHandler = {
     // The ONE deadline this call runs under starts here: the search spends it first, the graph walk what is left.
     const startedAt = Date.now();
     const { args: a, accessibleSpaceIds } = ctx;
+    const asked = askedOf(ctx);
+    ctx.recordUse?.(usesOfSearch(asked, NOTHING_FOUND, []));
     const query = String(a['query'] ?? '');
     if (!query.trim()) throw new Error('query must not be empty');
     const topK = typeof a['topK'] === 'number' ? a['topK'] : 10;
@@ -390,6 +400,8 @@ export const recallTool: ToolHandler = {
     // Resolve the seed set and the authorized space set (same guard for both).
     let seeds: RecallResult[];
     let traverseSpaces: string[];
+    let found: FoundPerSpace = NOTHING_FOUND;
+    const observeFound = (f: FoundPerSpace): void => { found = f; };
     if (ctx.callSpaces.length > 0) {
       // Narrowed to what this connection may see, not every member of the view. `accessibleSpaceIds` is built
       // once per connection from the rights matrix (#786), so intersecting with it is the same answer the HTTP side
@@ -407,7 +419,7 @@ export const recallTool: ToolHandler = {
        */
       // Each space reads a quantity filter under its own marks (Q-996), resolved before the query is embedded.
       seeds = await recallGlobal(memberIds, query, topK, tags, types, minPerType, minScore, await quantityRecallFilters(filter, memberIds),
-        { caller: ctx.actor?.tokenId ?? null, maxPerType, maxTimeMS: recallMaxTimeMS, degraded, observePath, rerank });
+        { caller: ctx.actor?.tokenId ?? null, maxPerType, maxTimeMS: recallMaxTimeMS, degraded, observePath, rerank, observeFound });
       traverseSpaces = memberIds;
     } else {
       /*
@@ -419,9 +431,10 @@ export const recallTool: ToolHandler = {
        * where the space was in the path and this branch could not be reached.
        */
       seeds = await recallGlobal(accessibleSpaceIds, query, topK, tags, types, minPerType, minScore, await quantityRecallFilters(filter, accessibleSpaceIds),
-        { caller: ctx.actor?.tokenId ?? null, maxPerType, maxTimeMS: recallMaxTimeMS, degraded, observePath, rerank });
+        { caller: ctx.actor?.tokenId ?? null, maxPerType, maxTimeMS: recallMaxTimeMS, degraded, observePath, rerank, observeFound });
       traverseSpaces = accessibleSpaceIds;
     }
+    ctx.recordUse?.(usesOfSearch(asked, found, seeds.map(r => r.spaceId)));
 
     if (traverse === 0) {
       // A large answer spills with NO traversal too: `topK: 100` is a hundred records, and for a tool result
@@ -566,6 +579,8 @@ export const find_similarTool: ToolHandler = {
   async handle(ctx: ToolContext): Promise<ToolResult> {
     const startedAt = Date.now();
     const { args: a, accessibleSpaceIds } = ctx;
+    const asked = askedOf(ctx);
+    ctx.recordUse?.(usesOfSearch(asked, NOTHING_FOUND, []));
     const entryId = String(a['entryId'] ?? '').trim();
     if (!entryId) throw new Error('entryId must not be empty');
     if (!UUID_V4_RE.test(entryId)) throw new Error('entryId must be a valid UUID v4');
@@ -611,6 +626,7 @@ export const find_similarTool: ToolHandler = {
       }
     }
     if (!result || !usedBase) throw located ?? new NotFoundError(`${notFoundSentence('Entry', entryId, { after: ' in any accessible space' })} (type: ${peerText(entryType)}).`);
+    ctx.recordUse?.(usesOfSearch(asked, result.found, result.results.map(r => r.spaceId)));
 
     const includeFileContent = a['includeFileContent'] !== false;
     const includeDiagnostics = a['includeDiagnostics'] === true;

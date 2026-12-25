@@ -5,7 +5,7 @@
  * ## What it prevents
  *
  * The augmentation lived in `auth/middleware.ts`, so every module that reads one of these fields without reaching the guards (the audit
- * middleware reads `req.recallOutcome`, `req.auditSnapshots` and others on `res.finish`) had to name that whole module to compile, and the
+ * middleware reads `req.actedSpaces`, `req.auditSnapshots` and others on `res.finish`) had to name that whole module to compile, and the
  * type-only edge `audit/middleware.ts -> auth/middleware.ts` held 179 modules in the server's largest import cycle. A reader names this file
  * instead; it reaches nothing back.
  */
@@ -63,18 +63,12 @@ declare global {
        */
       auditEntryId?: string;
       /**
-       * Whether a recall actually came back with something, and how good the best hit was.
-       *
-       * Set by the recall handler, read by the audit middleware on `res.finish` for the per-space usefulness
-       * counters. It has to travel this way: only the handler knows what the answer contained, and only the
-       * middleware knows how long the whole request took and which space it was attributed to.
-       *
-       * This is the field that separates a useful space from one that is merely asked a lot — a space queried
-       * five hundred times that answers nothing looks identical to a popular one in a call count.
+       * The spaces in which an act that names a row and no space settled something (Review, Q-1214): set through `reviewCallerOf`, read by the
+       * audit middleware on `res.finish` for the usage counters. Absent when the act was refused or found nothing.
        */
-      recallOutcome?: { answered: boolean; topScore?: number };
+      actedSpaces?: string[];
       /**
-       * The tool door recorded this request's audit row (`restToolCaller`'s `onAudited`, Q-444), so the route rule writes none.
+       * The tool door recorded this request's audit row and counted its use (`restToolCaller`'s `onAudited`, Q-444), so the route rule does neither.
        * Set by the tool recorder, read by the audit middleware on `res.finish`.
        */
       auditedByTool?: boolean;

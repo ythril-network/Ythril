@@ -6,7 +6,7 @@
  * The per-space counters key on the path segment of the request, and the audit middleware that feeds them runs before every guard, so until
  * now `GET /api/brain/spaces/<anything>/stats` made a pending counter for `<anything>` whatever the answer was: 401 to a caller with no
  * credential, 403 to one with no rights, a 404, a 429. The flush then stored a document per distinct string for 90 days and the admin
- * overview listed it. A refused caller is not use of a space (`04d-brain-ops-api.md`: an empty space must not gain activity).
+ * overview listed it. A refused caller is not use of a space (`04k-space-activity-api.md`: an empty space must not gain activity).
  *
  * A call is counted when it was AUTHENTICATED (the request carries a token or a view read) and the answer is neither 403 nor 429, AND the
  * space it named is configured. Anything else leaves the counters alone; the audit row is written either way.

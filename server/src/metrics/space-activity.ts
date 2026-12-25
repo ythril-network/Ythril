@@ -47,7 +47,9 @@ export interface CallTotals {
   n: number;
   /** Calls that came back with something — only meaningful for `recall`, absent elsewhere. */
   answered: number;
-  /** Sum of the top result's score, for a mean answer quality. Only `recall` reports it. */
+  /** Answered calls whose best hit had a similarity: what `sumTopScore` is divided by. A `filter` ranks nothing and has none. */
+  scored: number;
+  /** Sum of the best hit's similarity (0 to 1) over the `scored` calls, for a mean answer quality. */
   sumTopScore: number;
   /** Sum of durations, for a mean. Kept as a sum because sums survive being added across buckets. */
   sumMs: number;
@@ -68,14 +70,14 @@ const SLOW_MS = 1_000;
 const _pending = new Map<string, Map<CallClass, CallTotals>>();
 
 function emptyTotals(): CallTotals {
-  return { n: 0, answered: 0, sumTopScore: 0, sumMs: 0, maxMs: 0, over1s: 0 };
+  return { n: 0, answered: 0, scored: 0, sumTopScore: 0, sumMs: 0, maxMs: 0, over1s: 0 };
 }
 
 /**
  * Record one call against one space.
  *
- * Everything is optional except the class and the duration, because most callers know nothing about answers:
- * only recall can say whether it found something, and only it passes `answered`/`topScore`.
+ * Everything is optional except the class and the duration, because only a search can say whether it found something
+ * (`metrics/search-use.ts`). A finished call goes through {@link countCall}, which decides whether it counts at all.
  */
 export function recordSpaceCall(
   space: string,
@@ -103,13 +105,49 @@ export function recordSpaceCall(
   if (ms > t.maxMs) t.maxMs = ms;
   if (ms > SLOW_MS) t.over1s++;
   if (opts.answered) t.answered++;
-  // Only an ANSWERED call contributes a score, because `sumTopScore` is divided by `answered` to get a mean.
-  // Accumulating it unconditionally made the mean meaningless — 100 calls each reporting 0.3 with 5 answered
-  // came out as 6.0, which is not even inside the range a similarity score can take. Found by a test whose
-  // fixture passed a score on every call, which is exactly what a real caller does when it has one.
+  // Only an ANSWERED call contributes a score, and it is counted beside the sum: the mean is taken over the calls that had one. Summed over
+  // every call the mean leaves the range a similarity can take; divided by every answered call, a `filter` would count as a hit of score 0.
   if (opts.answered && typeof opts.topScore === 'number' && Number.isFinite(opts.topScore)) {
+    t.scored++;
     t.sumTopScore += opts.topScore;
   }
+}
+
+/** One space a call used, and what a search found there. */
+export interface SpaceUse {
+  space: string;
+  answered?: boolean;
+  topScore?: number;
+}
+
+/** The statuses that tell a caller no: not signed in, not allowed, too many calls. Such a call is no use of a space (Q-606). */
+const REFUSED_STATUSES: readonly number[] = [401, 403, 429];
+
+/**
+ * Count one finished call in every space it used: the ONE rule from a call to the counters (Q-1214).
+ *
+ * The two places that write a call's audit row hand it what they know: the tool dispatch (`mcp/tool-call-audit.ts`), whichever door the tool
+ * was called through, and the address rule (`audit/middleware.ts`), which skips a request a tool was counted for (`req.auditedByTool`). So one
+ * call is counted once, and the same way through every door. Before, only the address rule counted, and a search or an act that names its space
+ * anywhere else counted nowhere.
+ *
+ * The duration is shared out over the spaces, so their sum is the time the call took.
+ */
+export function countCall(call: {
+  operation: string;
+  /** The class, where the handler knows it better than the operation does (a `filter` that only lists is a read). */
+  cls?: CallClass;
+  status: number;
+  ms: number;
+  uses: readonly SpaceUse[];
+}): void {
+  if (REFUSED_STATUSES.includes(call.status)) return;
+  const byOperation = classifyOperation(call.operation);
+  if (byOperation === null) return;
+  const cls = call.cls ?? byOperation;
+  const ms = call.ms / Math.max(1, call.uses.length);
+  // Whether it answered is asked of a search alone: a listing that has rows is not a question somebody got an answer to.
+  for (const { space, answered, topScore } of call.uses) recordSpaceCall(space, cls, cls === 'recall' ? { ms, answered, topScore } : { ms });
 }
 
 /**
@@ -181,9 +219,12 @@ export function classifyOperation(operation: string): CallClass | null {
 
   // Demand on the brain — the reason a space exists. All three are the same class: `filter` is a
   // predicate read and `similar` is a vector query with a record as its query text, but a caller reaching
-  // for any of them is asking the space a question, which is what this class counts. A SPARQL query (Q-757) is the same question in
-  // another language.
-  if (/^brain\.(recall|filter|similar|sparql_query)/.test(operation)) return 'recall';
+  // for any of them is asking the space a question, which is what this class counts.
+  if (/^brain\.(recall|filter|similar)$/.test(operation)) return 'recall';
+
+  // A SPARQL query is a read and not among the searches: whether it found something has no answer (a count that finds nothing answers one row,
+  // `ASK` always answers), and there each one would read as a search the space failed.
+  if (operation === 'brain.sparql_query') return 'read';
 
   // Verb before noun: knowledge going IN is a write whether it arrived as a record or as a file. Grouping all
   // of `file.*` as file traffic instead would hide the "is anyone still adding to this space" signal inside
@@ -235,7 +276,8 @@ const ADMIN_DOMAINS = [
   // the instance's replication, not anybody using a space. It arrived as its own domain in 4.5, when
   // syncing ONE peer got a door of its own — a peer belongs to several networks, so `network.` could not
   // honestly cover it.
-  'about.', 'sync.', 'local_agent.', 'peer.',
+  // `audit.`: the instance's own log, which is no space's.
+  'about.', 'sync.', 'local_agent.', 'peer.', 'audit.',
 ] as const;
 
 /**
@@ -246,7 +288,8 @@ const ADMIN_DOMAINS = [
  */
 // `.spill.read` (Q-92): reading a spill is the rest of an answer whose `recall`/`similar` was already counted —
 // counting it again would score a space twice for one question, once per page of a large one.
-const NON_USAGE_SUFFIXES = ['.ticket', '.ingest.status', '.import.status', '.spill.read'] as const;
+// `.scan`: a duplicate or contradiction scan looks for work in a space and changes no record of it. The act on what it finds counts.
+const NON_USAGE_SUFFIXES = ['.ticket', '.ingest.status', '.import.status', '.spill.read', '.scan'] as const;
 
 /**
  * Verbs that mean something changed. `retry_embed_file` and `mkdir` are here because they are mutations whose
@@ -258,4 +301,4 @@ const NON_USAGE_SUFFIXES = ['.ticket', '.ingest.status', '.import.status', '.spi
  * request, so it never reaches this classifier, as `ttl.expire` does not.
  */
 const MUTATION_VERB =
-  /\.(create|update|delete|merge|import|restore|reindex|rebuild|wipe|write|mkdir|retry_embedding(_all)?|resolve|bulk_resolve|dismiss(_shown)?|reopen|seed|scan|publish|apply|fork|adopt|ingest|start)$/;
+  /\.(create|update|delete|merge|import|restore|reindex|rebuild|wipe|write|mkdir|retry_embedding(_all)?|resolve|bulk_resolve|dismiss(_shown)?|reopen|seed|publish|apply|fork|adopt|ingest|start)$/;

@@ -10,10 +10,16 @@ import { sendRetryAfter } from './send-failure.js';
 /** A query parameter as the text a caller sent, or `undefined` for one that was absent or sent twice (an array) or as an object: the one spelling for the three routers. */
 export const queryString = (raw: unknown): string | undefined => (typeof raw === 'string' ? raw : undefined);
 
-/** The caller of a review act: the token's rights, id and label, as authentication set them on the request. */
+/**
+ * The caller of a review act: the token's rights, id and label, as authentication set them on the request, and where the act says which spaces
+ * it settled something in (`req.actedSpaces`, each once), for the usage counters.
+ */
 export function reviewCallerOf(req: express.Request): ReviewCaller {
   const t = req.authToken;
-  return { rights: t?.rights, tokenId: t && 'id' in t ? (t as { id?: string }).id : undefined, tokenLabel: t?.name };
+  return {
+    rights: t?.rights, tokenId: t && 'id' in t ? (t as { id?: string }).id : undefined, tokenLabel: t?.name,
+    onActed: (spaceId) => { req.actedSpaces = [...new Set([...req.actedSpaces ?? [], spaceId])]; },
+  };
 }
 
 /** An act's answer: its `Retry-After` through the one writer of that header, its status, and its body (none for `204`). */

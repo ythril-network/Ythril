@@ -185,6 +185,7 @@ export async function dismissContradictionAct(caller: ReviewCaller, params: z.in
       { returnDocument: 'before' },
     ) as ContradictionCandidateDoc | null;
     if (released) {
+      caller.onActed?.(spaceId);
       const notes = await releaseClaim(caller, spaceId, released);
       return { status: HTTP.OK, body: { status: 'dismissed', ...(notes.length > 0 ? { notes } : {}) } };
     }
@@ -216,6 +217,7 @@ export async function reopenContradictionAct(caller: ReviewCaller, params: z.inp
       { returnDocument: 'before' },
     ) as ContradictionCandidateDoc | null;
     if (released) {
+      caller.onActed?.(spaceId);
       const notes = await releaseClaim(caller, spaceId, released);
       return { status: HTTP.OK, body: { status: 'open', ...(notes.length > 0 ? { notes } : {}) } };
     }
@@ -261,7 +263,9 @@ export async function resolveContradictionAct(caller: ReviewCaller, params: z.in
   const choice: ContradictionChoice = resolution === 'superseded' ? { resolution, winner: winner! } : { resolution };
   const found = await findWhereTokenMayActOn<ContradictionCandidateDoc>(caller.rights, 'dataQuality', 'write', 'knowledge', 'write', 'contradictionCandidates', id);
   if (!found) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
-  return resolveCandidate(caller, found.doc, found.spaceId, choice);
+  const answer = await resolveCandidate(caller, found.doc, found.spaceId, choice);
+  if (answer.status === HTTP.OK) caller.onActed?.(found.spaceId);
+  return answer;
 }
 
 const RESOLVE_WHERE = 'POST /api/contradictions/:id/resolve';
