@@ -60,8 +60,8 @@ export interface StoredFileTombstone extends FileTombstoneDoc {
   /** The upstream that delivered a RELAYED tombstone, so a later version from that same upstream is not refused by it. */
   storedVia?: string;
   /**
-   * `true` on a tombstone THIS instance's own act wrote (stamped by `writePendingFileTombstones`, which is the one writer of a pending row), absent on one stored
-   * from a peer or before 6.0. The local mark `sync/issued-here.ts` asks, never the `issuer` text, which a peer writes: a tombstone that named this instance
+   * `true` on a tombstone THIS instance's own act wrote (stamped when it is noted, `writePendingFileTombstones`, and when it is published), absent on one stored
+   * from a peer or published before 6.0. The local mark `sync/issued-here.ts` asks, never the `issuer` text, which a peer writes: a tombstone that named this instance
    * as issuer is no proof of a deletion this instance made. Never on the wire (`WIRE`).
    */
   issuedHere?: true;
