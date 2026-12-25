@@ -7,10 +7,8 @@ import { reachesSpace } from '../../auth/space-reach.js';
 import { isInstanceAdmin } from '../../auth/instance-admin.js';
 import { peerRelayCaller } from '../../auth/peer-relay.js';
 import { peerBoundTo } from '../../auth/peer-bound.js';
-import { joinRoundOf } from '../../networks/round-state.js';
+import { peerReach } from '../../auth/peer-reach.js';
 import { deliveryOf, type Delivery, type DeliveryAuth } from '../../sync/deletion-authority.js';
-import { networksHolding } from '../../spaces/wipe-vote.js';
-import { isDirectionalNetwork } from '../../networks/network-spaces.js';
 import type { TokenRights } from '../../config/rights-shape.js';
 import { decodePositionCursor, parsePositionText, type PositionStart } from '../../util/position-keyset.js';
 import type { FileMetaDoc, AuthorRef } from '../../config/types.js';
@@ -131,21 +129,8 @@ export function deliveryOfRequest(spaceId: string, req: { authToken?: unknown })
 export function callerPeerAuthor(authToken: Record<string, unknown> | undefined): AuthorRef | undefined {
   const instanceId = peerBoundTo(authToken);
   if (!instanceId) return undefined;
-  const member = peerMemberNetworks(instanceId).flatMap(n => n.members).find(m => m.instanceId === instanceId);
+  const member = getConfig().networks.flatMap(n => n.members).find(m => m.instanceId === instanceId);
   return { instanceId, instanceLabel: member?.label ?? instanceId };
-}
-
-/**
- * Networks (local view) in which `peerInstanceId` is a member.
- *
- * An EMPTY result means the token is bound to a peer we do not list as a member
- * anywhere. That happens for manually-provisioned peer tokens and for
- * single-side-configured (asymmetric) networks, where the sender holds the
- * network config and we do not. Those callers fall back to plain token-space
- * scoping — see spaceAllowed.
- */
-export function peerMemberNetworks(peerInstanceId: string) {
-  return getConfig().networks.filter(n => n.members.some(m => m.instanceId === peerInstanceId));
 }
 
 /**
@@ -169,10 +154,10 @@ export function tokenReachesSpace(authToken: Record<string, unknown> | undefined
  *
  * Checks, in order:
  *  1. Token space scope (a space-scoped token may only touch its own spaces).
- *  2. **Network membership** — a peer-bound token may only reach spaces shared
- *     through a network that peer is actually a member of. Space scope alone is
- *     not enough: two networks with overlapping spaces but disjoint membership
- *     would otherwise leak into each other.
+ *  2. **What its instance reaches** (`auth/peer-reach.ts`), through the network that
+ *     the request names where it names one: two networks with overlapping spaces and
+ *     disjoint membership stay apart. Asked here for a token whose rights are not
+ *     narrowed too: an administrator's token that is bound to a peer syncs as that peer.
  *  3. The space is actually shared by that network.
  *
  * Local/admin tokens (no `peerInstanceId`) skip step 2 — they are this
@@ -187,27 +172,10 @@ export function spaceAllowed(
   // Enforce token-level space scope before any network check.
   if (!tokenReachesSpace(authToken, spaceId)) return false;
 
-  const peerId = peerBoundTo(authToken);
-  if (peerId) {
-    const memberNets = peerMemberNetworks(peerId);
-    if (memberNets.length > 0) {
-      // A known peer: it may only reach spaces via networks it belongs to.
-      const usable = networkId
-        ? memberNets.filter(n => n.id === networkId)
-        : memberNets;
-      return networksHolding(spaceId, { networks: usable }).length > 0;
-    }
-    // A peer whose join is still being voted on (or was denied) holds a
-    // provisioned PAT but no membership — it must NOT fall through to plain
-    // space scoping, or the vote hold would be meaningless.
-    // `joinRoundOf` reads the round ONE way for every caller: this one refuses on either answer (open, or voted down / past
-    // its deadline and not yet pruned), where the standing question below admits only an open one.
-    const now = Date.now();
-    const heldByJoinRound = cfg.networks.some(n => joinRoundOf(n, peerId, now) !== null);
-    if (heldByJoinRound) return false;
-    // Unknown peer (manual token / asymmetric network): fall through to the
-    // legacy space-existence check below — the token's own scope still applies.
-  }
+  const reach = peerReach(cfg, authToken);
+  if (reach) return reach(spaceId, networkId) !== 'none';
+  // A peer that nothing here names (manual token / asymmetric network) falls through to the
+  // space-existence check below — the token's own scope still applies.
 
   // If no networkId given, allow any known space
   if (!networkId) return cfg.spaces.some(s => s.id === spaceId);
@@ -339,31 +307,19 @@ export function refusePeerWrite(res: import('express').Response, err: unknown, a
  *   direction='both'  → bidirectional → accept
  *
  * Enforcement is against an IDENTIFIED member and derived from THIS instance's
- * own membership records covering the TARGET SPACE — never from the caller-
- * supplied `networkId`, which a push-only peer could omit or point elsewhere
- * to slip past the guard. The write is space-level, so it is allowed only when
- * at least one of the caller's network relationships carrying that space
+ * own membership records covering the TARGET SPACE (`auth/peer-reach.ts`) — never
+ * from the caller-supplied `networkId`: the write is space-level, so it is allowed
+ * only when at least one of the caller's network relationships carrying that space
  * permits inbound flow (direction pull/both, or a non-directional type).
  *
  * A token with NO `peerInstanceId` never reaches this check on the write
- * endpoints (isNonPeerSyncWrite gates first); a peer that is a member of no
- * local network carrying the space is governed by token space scope and the
- * pending-join hold in spaceAllowed (braintree receivers legitimately do not
- * list their parent as a member).
+ * endpoints (isNonPeerSyncWrite gates first); a peer that no network here names
+ * is governed by its token's space scope.
  *
  * Returns true if the write should be REJECTED (403).
  */
 export function isDirectionalWriteBlocked(spaceId: string, authToken: Record<string, unknown> | undefined): boolean {
-  const peerInstanceId = peerBoundTo(authToken);
-  if (!peerInstanceId) return false;
-  const nets = networksHolding(spaceId, { networks: peerMemberNetworks(peerInstanceId) });
-  if (nets.length === 0) return false;
-  return !nets.some(n => {
-    if (!isDirectionalNetwork(n)) return true;
-    const member = n.members.find(m => m.instanceId === peerInstanceId);
-    // direction='push' means WE push to THEM — they should not be writing to us
-    return member ? member.direction !== 'push' : false;
-  });
+  return peerReach(getConfig(), authToken)?.(spaceId) === 'read';
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

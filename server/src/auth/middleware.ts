@@ -32,6 +32,7 @@ import { createSpacesRefusal } from './create-spaces.js';
 import { withoutHeldFor } from '../sync/space-exchange-set.js';
 import { admitPeerOnResponse } from '../sync/peer-space-admission.js';
 import { peerBoundTo } from './peer-bound.js';
+import { rightsInForce } from './peer-reach.js';
 import { decorateJsonAnswer } from '../api/decorate-json-answer.js';
 
 // Augment Express Request type
@@ -125,7 +126,8 @@ async function resolveBearer(
     const record = await findMatchingToken(bearer);
     if (!record) return null;
     const { hash: _h, unfinished: _u, ...safeRecord } = record;
-    return safeRecord;
+    // Every door reads the rights off this record, so another instance reaches at each of them what it shares with this one now.
+    return { ...safeRecord, rights: rightsInForce(getConfig(), record) };
   }
 
   // Non-PAT bearer — attempt OIDC JWT validation when OIDC is enabled
@@ -150,12 +152,25 @@ async function resolveBearer(
  * `canWriteAnywhere` would let a token scoped to space A mutate through a route touching space B.
  */
 export function denyReadOnly(req: Request, res: Response, next: NextFunction): void {
-  const rights = (req.authToken as { rights?: TokenRights } | undefined)?.rights;
+  refuseReadOnly((req.authToken as { rights?: TokenRights } | undefined)?.rights, res, next);
+}
+
+function refuseReadOnly(rights: TokenRights | undefined, res: Response, next: NextFunction): void {
   if (!canWriteAnywhere(rights)) {
     res.status(403).json({ error: 'This token has read-only access' });
     return;
   }
   next();
+}
+
+/**
+ * {@link denyReadOnly} for the sync doors: it asks the token as it was issued, not what its instance reaches now (`peer-reach.ts`). An instance
+ * that only receives still votes and announces itself, and one that asks for a space this instance left is told so. What it may do in a space, each
+ * of these doors asks for that space.
+ */
+export function denyReadOnlyAsIssued(req: Request, res: Response, next: NextFunction): void {
+  const token = req.authToken as { id?: string; rights?: TokenRights } | undefined;
+  refuseReadOnly(getConfig().tokens.find(t => t.id === token?.id)?.rights ?? token?.rights, res, next);
 }
 
 /**

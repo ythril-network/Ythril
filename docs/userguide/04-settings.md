@@ -310,7 +310,7 @@ All access to Ythril — from the web UI, REST API, or AI assistants — require
 
 Tokens can also be **space-scoped** — restricted to a specific list of spaces. Spaces outside that list are invisible to the token. Library Access tokens are always space-less.
 
-**Tokens named `peer:…` belong to other instances in your networks**, and each has exactly one. Joining another network with the same instance hands it a new token, and the one it replaces is revoked at once — an instance keeps only the newest token you gave it, so the older one could never be used again. Instances that had collected several from earlier joins drop the unused ones the next time they start.
+**Tokens named `peer:…` belong to other instances in your networks**, and each has exactly one. Joining another network with the same instance hands it a new token, and the one it replaces is revoked at once — an instance keeps only the newest token you gave it, so the older one could never be used again. Instances that had collected several from earlier joins drop the unused ones the next time they start. **Such a token reaches only the spaces the two instances share**, whatever its row in the matrix says: when the other instance leaves a network, the spaces of that network are closed to it from the next request on. There is one exception. If you tick **administrator** on it, it is an administrator's token: it reaches everything here for as long as the two instances share any network. To end it earlier, delete it. Never give such a token to another instance, and make your own scripts a token of their own. The server's log names every token of this kind each time it starts.
 
 ### Finding a token in the list
 

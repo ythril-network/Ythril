@@ -131,7 +131,7 @@ export function widenPeerTokens(cfg: Config, net: NetworkConfig, localIds: reado
  * at apply as the networks the pair shared then. Two handshakes between the same pair whose applies both land before
  * either finalize each mint a token without the other network, and whichever is kept leaves that network at 403.
  * Widening EVERY token of the peer once its join is registered makes the one kept reach both, in either order.
- * Wider tokens are not wider access: `spaceAllowed` admits a peer only to the spaces of networks it is a member of.
+ * Wider tokens are not wider access: at every door a peer reaches only the spaces of networks it is a member of (`auth/peer-reach.ts`).
  */
 export function widenPeerTokensOf(cfg: Config, peerIds: readonly string[], localIds: readonly string[]): void {
   const peers = new Set(peerIds);

@@ -65,8 +65,8 @@ instance also revokes, at start, any peer token whose instance shares no network
 
 **One token per peer, reaching every network the two share.** An instance stores one token per peer, so the token a
 handshake hands over replaces the previous one for every network the pair shares. It is therefore scoped to the
-spaces of all of those networks, not only the one being joined. That is not wider access: each sync request is
-admitted only to the spaces of networks the peer is currently a member of.
+spaces of all of those networks, not only the one being joined. That is not wider access: at every door a request is
+admitted only to the spaces of networks the peer is currently a member of (see [Tokens](07-tokens-api.md)).
 
 **And the token it replaces is revoked** (`Q-163`). Once a handshake completes — on the inviter at `finalize`, on the
 joiner when `finalize` answers, and on both sides of a club pairing — every other live token this instance gave that
@@ -163,7 +163,7 @@ instead of taking effect immediately — the response is then
 `{ "status": "vote_pending", "roundId": "..." }`: the handshake answers the joiner with the round's id only. The inviting instance's own yes vote is cast
 implicitly (its admin generated the invite), so the common cases — first member of a closed network,
 leaf under a braintree **root** — still conclude immediately and return `"joined"`. While the round is
-open the joiner's provisioned peer token is refused on the data endpoints of `/api/sync/*` (it may read only this network's votes and members, which it gossips while it waits); sync starts automatically once
+open the joiner's provisioned peer token reaches no space at any door (it may read only this network's votes and members, which it gossips while it waits); sync starts automatically once
 the vote passes. If the round is vetoed or expires, the provisioned credentials are revoked.
 
 **Errors:** `401` for an invalid or expired handshake, `400` if `/apply` has not run for the session, and `400`

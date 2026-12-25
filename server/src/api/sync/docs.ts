@@ -11,7 +11,7 @@ import { syncRateLimit } from '../../rate-limit/middleware.js';
 import { peerBoundTo } from '../../auth/peer-bound.js';
 import { getAllowedChronoTypes } from '../../spaces/schema-validation.js';
 import { getConfig } from '../../config/loader.js';
-import { requireAuth, denyReadOnly } from '../../auth/middleware.js';
+import { requireAuth, denyReadOnlyAsIssued } from '../../auth/middleware.js';
 import { log, logSafe, peerText } from '../../util/log.js';
 import { sendCaughtFailure } from '../send-failure.js';
 import type { FactDoc, EntityDoc, EdgeDoc, ChronoEntry, LinkDoc } from '../../config/types.js';
@@ -230,7 +230,7 @@ async function acceptOne(req: Request, res: Response, key: PushKey, kind: string
  * Upsert a fact received from a peer: a page of one through the page accept.
  * Conflict rule: higher seq wins; equal seq with different text forks; the fork caps answer 400.
  */
-syncDocsRouter.post('/facts', syncRateLimit, requireAuth, denyReadOnly, async (req, res) => {
+syncDocsRouter.post('/facts', syncRateLimit, requireAuth, denyReadOnlyAsIssued, async (req, res) => {
   try {
     const { spaceId, networkId } = req.query as Record<string, string>;
     if (pushAllowed(res, spaceId, networkId, req.authToken) === null) return;
@@ -258,7 +258,7 @@ syncDocsRouter.post('/facts', syncRateLimit, requireAuth, denyReadOnly, async (r
  * when a deletion at or above it is held. A NEW entity is written and queued for embedding like any other
  * arrival: it used to be inserted by a raw `$setOnInsert` that never reached the embedder.
  */
-syncDocsRouter.post('/entities', syncRateLimit, requireAuth, denyReadOnly, async (req, res) => {
+syncDocsRouter.post('/entities', syncRateLimit, requireAuth, denyReadOnlyAsIssued, async (req, res) => {
   try {
     const { spaceId, networkId } = req.query as Record<string, string>;
     if (pushAllowed(res, spaceId, networkId, req.authToken) === null) return;
@@ -284,7 +284,7 @@ syncDocsRouter.post('/entities', syncRateLimit, requireAuth, denyReadOnly, async
  * believing it delivered something it did not. A duplicate is a 200, never a 500, or the sender would re-send
  * the identical push for ever. What a landed edge points at that is not here is recorded by the accept itself.
  */
-syncDocsRouter.post('/edges', syncRateLimit, requireAuth, denyReadOnly, async (req, res) => {
+syncDocsRouter.post('/edges', syncRateLimit, requireAuth, denyReadOnlyAsIssued, async (req, res) => {
   try {
     const { spaceId, networkId } = req.query as Record<string, string>;
     if (pushAllowed(res, spaceId, networkId, req.authToken) === null) return;
@@ -314,7 +314,7 @@ syncDocsRouter.post('/edges', syncRateLimit, requireAuth, denyReadOnly, async (r
  * batch door counts, so the two cannot drift; the counter is still bumped over its seq, because it was received.
  * On PULL the same record is stored: the planner's one stated door difference (`planArrivals`).
  */
-syncDocsRouter.post('/chrono', syncRateLimit, requireAuth, denyReadOnly, async (req, res) => {
+syncDocsRouter.post('/chrono', syncRateLimit, requireAuth, denyReadOnlyAsIssued, async (req, res) => {
   try {
     const { spaceId, networkId } = req.query as Record<string, string>;
     if (pushAllowed(res, spaceId, networkId, req.authToken) === null) return;
@@ -352,7 +352,7 @@ const BATCH_FAMILY_CAP = 500;
  * Arrays of up to 500 documents per family, all six families, one page accept. Same conflict rules as the single
  * routes — they ARE the same code — and every family answers its counters.
  */
-syncDocsRouter.post('/batch-upsert', syncRateLimit, requireAuth, denyReadOnly, async (req, res) => {
+syncDocsRouter.post('/batch-upsert', syncRateLimit, requireAuth, denyReadOnlyAsIssued, async (req, res) => {
   try {
     const { spaceId, networkId } = req.query as Record<string, string>;
     if (pushAllowed(res, spaceId, networkId, req.authToken) === null) return;

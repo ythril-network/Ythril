@@ -11,8 +11,8 @@
  * Authorization header, so the token is passed as `?token=` — this path is added to the auth layer's
  * query-token allowlist. Modeled on the admin log-stream SSE in api/about.ts.
  *
- * The caller's own personal view is a space this stream accepts (Q-531): ONE listener holds the member set, and the stream ENDS at the next
- * change once its owner or its view is not what it was when it opened - the client reconnects and recomputes.
+ * The caller's own personal view is a space this stream accepts (Q-531): ONE listener holds the member set. A stream ENDS at the next change once
+ * its caller no longer reads the space, or its owner or its view is not what it was when it opened - the client reconnects and recomputes.
  */
 import { Router } from 'express';
 import { globalRateLimit } from '../../rate-limit/middleware.js';
@@ -20,7 +20,7 @@ import { requireSpaceAuth } from '../../auth/middleware.js';
 import { mintSseTicket } from '../../auth/sse-ticket.js';
 import { answeredUnknownSpace } from '../write-target-answer.js';
 import { subscribeBrainChanges, subscribeBrainChangesAcross, type BrainChangeEvent } from '../../brain/brain-events.js';
-import { viewStreamGuard, type ViewStreamSnapshot } from '../../spaces/view-stream.js';
+import { spaceStreamGuard, viewStreamGuard, type StreamGuard, type StreamToken } from '../../spaces/view-stream.js';
 import { openEventStream } from '../../util/sse-stream.js';
 
 export const brainEventsRouter = Router();
@@ -56,13 +56,15 @@ brainEventsRouter.get('/spaces/:spaceId/events', globalRateLimit, requireSpaceAu
     stream.send(`data: ${JSON.stringify({ event: ev.event, id: typeof id === 'string' ? id : undefined })}\n\n`);
   };
 
+  const token = req.authToken as StreamToken;
+  const following = (guard: StreamGuard) => (ev: BrainChangeEvent): void => {
+    if (!guard.holds()) { stream.end(); return; }
+    deliver(ev);
+  };
   if (req.viewRead && req.viewRead.id === spaceId) {
-    const guard = viewStreamGuard({ token: req.authToken as ViewStreamSnapshot['token'], viewId: spaceId, spaces: req.viewRead.spaces });
-    stream.onClose(subscribeBrainChangesAcross(req.viewRead.spaces, (ev) => {
-      if (!guard.holds()) { stream.end(); return; }
-      deliver(ev);
-    }));
+    const { spaces } = req.viewRead;
+    stream.onClose(subscribeBrainChangesAcross(spaces, following(viewStreamGuard({ token, viewId: spaceId, spaces }))));
     return;
   }
-  stream.onClose(subscribeBrainChanges(spaceId, deliver));
+  stream.onClose(subscribeBrainChanges(spaceId, following(spaceStreamGuard(token, spaceId))));
 });

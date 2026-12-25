@@ -310,7 +310,7 @@ POST /api/tokens
 | `name` | Required. Human-readable label. |
 | `rights` | The per-space permission matrix. **This is how scope, admin and read-only are all expressed** — see *The three fields 4.0 removed* below. |
 | `expiresAt` | ISO 8601 expiry timestamp. Omit for non-expiring. |
-| `peerInstanceId` | Bind this token to a network peer (UUID). Required for tokens a peer will present on the `/api/sync/*` **data-write** endpoints in manually-configured networks — the invite handshake sets it automatically. Peer identity is server-issued and cannot be self-declared by the caller. |
+| `peerInstanceId` | Bind this token to a network peer (UUID). Required for tokens a peer will present on the `/api/sync/*` **data-write** endpoints in manually-configured networks — the invite handshake sets it automatically. Peer identity is server-issued and cannot be self-declared by the caller. It also limits what the token reaches: see *A peer-bound token reaches the spaces its instance shares* below. |
 | `schemaLibrary` | `true` to issue a **library access token**. See below. |
 
 #### The three fields 4.0 removed
@@ -354,8 +354,29 @@ either (see [MCP](16-mcp.md)); a connector's own token can.
 **A peer-bound token stores no file as this instance's own upload.** A peer delivers files through the sync door
 (`POST /api/files/:spaceId`, as an arrival), and that door refuses `description`, `tags`, `properties` and `ttlDays` with a
 `400`: a peer's file metadata arrives by metadata sync. The `write_file` tool, on MCP and on `POST /api/write_file`, is a
-user door and answers a peer-bound token `403` (it is not offered in that token's `tools/list`). The other user doors a peer token can still
-reach are not closed by this.
+user door and answers a peer-bound token `403` (it is not offered in that token's `tools/list`).
+
+**A peer-bound token reaches the spaces its instance shares with this one.** The rule is the same at every door, REST and MCP
+alike, and it is asked for each request, so a change of the membership counts from the next one on; an event stream that is open
+ends at the next event.
+
+| The instance is here | It reaches |
+|---|---|
+| a member of a `club`, `closed` or `democratic` network | the network's spaces, to read and write |
+| the parent in a `braintree`, the publisher in a `pubsub` | the network's spaces, to read and write |
+| a child in a `braintree`, a subscriber in a `pubsub` | the network's spaces, to read |
+| waiting for a vote on its join, or still in its handshake | no space |
+| in no network that this instance knows | what the token's `rights` say, as for any token, until the next start of this instance revokes it |
+
+In the first three rows a space that the token's `rights` do not name stays closed.
+A right to create spaces (`createSpaces`) that somebody gave such a token stays. Its instance reaches a new space once a network
+the two share carries it. For work that is not sync, make a token without `peerInstanceId`.
+
+**Administrator rights on a peer-bound token hold in full.** A token with `peerInstanceId` and `instanceAdmin: true` is an
+administrator's token. It reaches everything here outside `/api/sync/*`. Removing its instance from a network takes nothing from it
+while the two still share another one; it is revoked with the last. To end it before that, delete the token itself. Never give such a
+token to another instance. A handshake never makes one. The log names each one at every start, and each peer-bound token that was
+given more than its instance reaches.
 
 > **`readOnly` is not stored on a token, and sending it to `POST /api/tokens` is a `400`**, as the table above
 > says. Write `rights.floor` with read rungs instead.

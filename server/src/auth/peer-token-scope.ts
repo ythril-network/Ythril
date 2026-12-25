@@ -13,9 +13,9 @@ import { getConfig } from '../config/loader.js';
  *
  * ## Why the wider token is not wider access
  *
- * `spaceAllowed` admits a peer only to the spaces of networks it is currently a member of, per request. So leaving
- * one network withdraws that network's spaces even though the token still names them, and a token scoped here can
- * never reach a space the peer does not share through some network.
+ * Every door admits a peer only to the spaces of networks it is currently a member of, per request (`peer-reach.ts`).
+ * So leaving one network withdraws that network's spaces even though the token still names them, and a token scoped
+ * here can never reach a space the peer does not share through some network.
  *
  * @param peerInstanceId the instance the token is for
  * @param joiningSpaces  this instance's LOCAL ids of the joining network's spaces

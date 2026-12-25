@@ -6,7 +6,7 @@
 import { Router } from 'express';
 import { syncRateLimit } from '../../rate-limit/middleware.js';
 import { getConfig, saveConfig } from '../../config/loader.js';
-import { requireAuth, denyReadOnly } from '../../auth/middleware.js';
+import { requireAuth, denyReadOnlyAsIssued } from '../../auth/middleware.js';
 import { peerRelayCaller, PEER_RELAY_REFUSAL } from '../../auth/peer-relay.js';
 import { log, peerText } from '../../util/log.js';
 import { isPeerUrlAllowed } from '../../sync/peer-fetch.js';
@@ -67,7 +67,7 @@ syncMembersRouter.get('/networks/:networkId/members', syncRateLimit, requireAuth
  * Peer announces its own member record or relays records it knows about.
  * Only a member may update its own record (gossip poisoning protection).
  */
-syncMembersRouter.post('/networks/:networkId/members', syncRateLimit, requireAuth, denyReadOnly, async (req, res) => {
+syncMembersRouter.post('/networks/:networkId/members', syncRateLimit, requireAuth, denyReadOnlyAsIssued, async (req, res) => {
   try {
     /*
      * Gossip poisoning protection: only accept a record for the member the caller represents.

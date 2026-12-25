@@ -8,7 +8,7 @@
  */
 import { Router } from 'express';
 import { syncRateLimit } from '../../rate-limit/middleware.js';
-import { requireAuth, denyReadOnly } from '../../auth/middleware.js';
+import { requireAuth, denyReadOnlyAsIssued } from '../../auth/middleware.js';
 import { peerBoundTo } from '../../auth/peer-bound.js';
 import { requireNetworkStanding } from '../../auth/network-standing.js';
 import { receiveChangeNotes } from '../../sync/change-notes.js';
@@ -16,7 +16,7 @@ import { sendCaughtFailure } from '../send-failure.js';
 
 export const syncChangeNotesRouter = Router();
 
-syncChangeNotesRouter.post('/networks/:networkId/change-notes', syncRateLimit, requireAuth, requireNetworkStanding('change-notes-relay'), denyReadOnly, async (req, res) => {
+syncChangeNotesRouter.post('/networks/:networkId/change-notes', syncRateLimit, requireAuth, requireNetworkStanding('change-notes-relay'), denyReadOnlyAsIssued, async (req, res) => {
   try {
     const r = await receiveChangeNotes(
       req.params['networkId'] as string,
