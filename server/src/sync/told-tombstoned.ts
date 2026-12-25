@@ -19,11 +19,6 @@
  * A peer that KEPT ITS OWN COPY is asked again only over another copy: what is remembered is our hash together with the one the
  * peer listed for the path at the offer, so a peer that no longer has the file is offered it again.
  *
- * The same question stands on the pull side: a CONFLICT COPY of exactly these bytes of the peer lies here already. While both
- * sides differ, every cycle would otherwise fetch the peer's version and store it beside ours once more. It holds for the conflict that
- * lasts, never past it: once the two sides agree, or only one of them has changed the file, or a wipe took the copies away, it is
- * forgotten, because the copy may be gone by then and a version nobody was shown must never be passed over.
- *
  * ## One module, one memory for each answer
  *
  * Each is one question (`uploadAnswerMemory`: peer, space, path, hash), kept as an INSTANCE of its own so that a
@@ -32,10 +27,10 @@
  *
  * ## Why in memory
  *
- * It is a saving, never a rule: a restart forgets it and costs one more upload per path, answered the same way, and one more
- * conflict copy per file that still differs, and nothing is lost. A persisted copy would be one more local field on a
+ * It is a saving, never a rule: a restart forgets it and costs one more upload per path, answered the same way, and nothing
+ * is lost. A persisted copy would be one more local field on a
  * replicated row (classified, restored, exported) for a saving that is only ever one request. Bounded (`LruMap`, least recently
- * used out), so a space of ten thousand deleted files costs a fixed amount of memory; what is past the bound costs what a restart costs, every cycle.
+ * used out), so a space of ten thousand deleted files costs a fixed amount of memory.
  */
 import { LruMap } from '../util/lru-map.js';
 
@@ -49,7 +44,7 @@ export interface UploadAnswerMemory {
   was(peerId: string, spaceId: string, path: string, sha256: string): boolean;
   /** Forget the answer about `path`, whatever its hash. */
   forget(peerId: string, spaceId: string, path: string): void;
-  /** Forget everything remembered. */
+  /** Forget everything remembered. For tests. */
   clear(): void;
 }
 
@@ -69,7 +64,6 @@ export function uploadAnswerMemory(): UploadAnswerMemory {
 const told = uploadAnswerMemory();
 const refused = uploadAnswerMemory();
 const kept = uploadAnswerMemory();
-const conflictCopies = uploadAnswerMemory();
 
 /** Remember that `peerId` answered an upload of `path` with `sha256` as a deleted file's bytes. */
 export function noteToldTombstoned(peerId: string, spaceId: string, path: string, sha256: string): void {
@@ -114,19 +108,3 @@ export function hasKeptItsOwn(peerId: string, spaceId: string, path: string, sha
   kept.forget(peerId, spaceId, path);
   return false;
 }
-
-/** Remember that `peerId`'s version `sha256` of `path` lies here as a conflict copy, with its record. */
-export function noteConflictCopy(peerId: string, spaceId: string, path: string, sha256: string): void {
-  conflictCopies.note(peerId, spaceId, path, sha256);
-}
-
-/** Was exactly this version of `peerId` stored beside ours already? Another version is another copy. */
-export function hasConflictCopy(peerId: string, spaceId: string, path: string, sha256: string): boolean {
-  return conflictCopies.was(peerId, spaceId, path, sha256);
-}
-
-/** The conflict with `peerId` about `path` is over: in a new one, the same version is stored beside ours again. */
-export function forgetConflictCopy(peerId: string, spaceId: string, path: string): void { conflictCopies.forget(peerId, spaceId, path); }
-
-/** Forget every conflict copy of every space: a wipe took a space's copies away. It costs each open conflict elsewhere one more copy, as a restart does. */
-export function forgetConflictCopies(): void { conflictCopies.clear(); }
