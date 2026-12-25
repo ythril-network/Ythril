@@ -345,8 +345,10 @@ describe('a deletion asks for its clock before the file goes', { skip }, () => {
     const held = holdTheSeedRead(door.mongo, 'nolegacy', FIELD);
     const restore = failTheSeedRead(door.mongo, 'legacy', { ...FIELD, error: new StoreTimeout('the read') });
     try {
-      const pass = await settleWithin(ensureQueryIndexes(), 60_000);
+      const { result: pass, lines } = await door.logsDuring(() => settleWithin(ensureQueryIndexes(), 60_000));
       assert.ok(pass.settled && pass.ok, `the pass of the start did not end: ${pass.error}`);
+      assert.equal(lines.filter(l => l.startsWith("query indexes skipped space 'legacy': its position clock was not read")).length, 1,
+        `the walk does not know of the late clock, so any number of such spaces never end it: ${lines.join(' | ')}`);
       assert.equal(held.asked(), 0, 'a space with nothing to place was asked for its clock');
       assert.equal((await coll('legacy', 'file_tombstones').findOne({ _id: 'old' })).positionAt, undefined, 'an old deletion was placed by the wall clock');
       assert.equal(typeof (await coll('legacy', 'files').findOne({ _id: 'row.txt' })).pos, 'number', 'the file rows of the space got no position');

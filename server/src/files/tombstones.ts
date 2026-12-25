@@ -212,10 +212,8 @@ export async function positionLegacyFileTombstones(spaceId: string): Promise<num
   // Housekeeping: a space an act owns is passed over (the act clears its tombstones or the space), never a failure.
   try { assertSpaceTakesWrites(spaceId, 'files'); } catch (err) { if (isActRefusal(err)) return 0; throw err; }
   const unplaced = asFilter<StoredFileTombstone>({ ...PUBLISHED, positionAt: { $exists: false }, deletedAt: { $type: 'string' } });
-  // Looked for first, so a space without such a row does not wait for the clock; and a clock that cannot be read is no reason to end the pass
-  // of the space (`spaces/ensure-query-indexes.ts`), which has other steps after this one: it is said, and the next start tries again.
+  // Looked for first, so a space without such a row does not wait for the clock. One that cannot be read is the walk's to judge.
   if (await tombstonesOf(spaceId).findOne(unplaced, { projection: { _id: 1 } }) === null) return 0;
-  try { await readFileDeletionClock(spaceId); } catch (err) { if (err instanceof PositionsSeedUnavailable) return 0; throw err; }
   // Its stamp is a position like any other, so it is held like any other: a page read between the stamp and the write's
   // commit would hand a peer a position above a row that has not landed.
   return withPositionHeld(spaceId, async (stamp) => {

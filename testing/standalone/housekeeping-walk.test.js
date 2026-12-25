@@ -33,6 +33,7 @@ import * as wb from '../../server/dist/db/write-bound.js';
 import { StoreTimeout } from '../../server/dist/db/write-timeout.js';
 import { PositionsBuilding } from '../../server/dist/util/errors.js';
 import { createPositionStream, settledPositionCap, withPositionHeld } from '../../server/dist/util/position-clock.js';
+import { LateClocks } from '../../server/dist/util/one-clock-wait.js';
 import { elapse, raceDeadline } from '../_shared/sleep.mjs';
 
 const STEP = 'Test step';
@@ -344,11 +345,11 @@ describe('a space whose position clock was not read in time, while the store ans
     assert.ok(ms > 0 && ms < OWN_MS, `not a part of the ${OWN_MS} ms the caller had: ${lines[0]}`);
   });
 
-  it('counts for the stalled store as a timeout does: the third such space ends the walk, said once, and the next tick asks them again', async () => {
+  for (const when of [undefined, 'next boot']) it(`counts for the stalled store as a timeout does${when ? ', in a walk at the start too' : ''}: the third such space ends the walk, said once, and the next tick asks them again`, async () => {
     const { walk, lines } = make({ storeUp: true });
     const ran = [];
     const tick = () => withWalkBudget(async () => {
-      const first = await walk.eachSpace(STEP, ['a', 'b', 'c', 'd'], async (space) => { ran.push(space); await writes(space); });
+      const first = await walk.eachSpace(STEP, ['a', 'b', 'c', 'd'], async (space) => { ran.push(space); await writes(space); }, { when });
       const second = await walk.eachSpace('Second step', ['a', 'd'], async (space) => { ran.push(space); });
       return [first.stalled, second.stalled];
     });
@@ -396,6 +397,22 @@ describe('a space whose position clock was not read in time, while the store ans
     await request;
     assert.equal(reads, 1, 'the read was begun a second time');
     assert.deepEqual(await walked(), ['ok']);
+  });
+
+  it('once the late clock of a space is read, the walk waits for the other clock of the space, of which nothing bad is known', async () => {
+    const { walk } = make({ storeUp: true });
+    const late = new LateClocks();
+    let failing = true, end;
+    const first = createPositionStream({ name: 'record position', unit: 'microseconds', late, seed: async () => { if (failing) throw timeout(); return 0; } });
+    const second = createPositionStream({ name: 'file tombstone position', unit: 'milliseconds', late, seed: () => new Promise(resolve => { end = () => resolve(0); }) });
+    const status = async (stream) => (await walk.eachSpace(STEP, ['a'], () => withPositionHeld(stream, 'a', async () => {}, 'test'))).outcomes[0].status;
+    assert.equal(await status(first), 'skipped');
+    failing = false;
+    await settledPositionCap(first, 'a');
+    const waiting = status(second);
+    await elapse(50, 'absence window: the walk is not refused before the read has ended');
+    end();
+    assert.equal(await waiting, 'ok');
   });
 
   it('a walk that runs only at the start of the server waits for a late clock, because no later walk would find it read', async () => {

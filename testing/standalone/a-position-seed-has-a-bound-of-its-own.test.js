@@ -26,6 +26,7 @@ import { boundOperationMs, boundTimeLeft, housekeepingOpMs, withinHousekeepingBo
 import { isWriteTimeout } from '../../server/dist/db/write-timeout.js';
 import { createPositionStream, settledPositionCap, withPositionHeld } from '../../server/dist/util/position-clock.js';
 import { POSITIONS_SEED_UNAVAILABLE } from '../../server/dist/util/errors.js';
+import { log } from '../../server/dist/util/log.js';
 import { elapse } from '../_shared/sleep.mjs';
 import { settleWithin } from './_write-faults.mjs';
 
@@ -82,6 +83,23 @@ describe('the first read of a position clock has a bound of its own', () => {
     const waited = await waiting;
     assert.ok(waited.settled && waited.ok, `the caller gave up: ${waited.error?.stack ?? 'it was still waiting'}`);
     assert.equal(waited.value, top + 1);
+  });
+
+  it('a read that goes on for seconds is said once, with the space, while it still runs; one that ends at once is not', async (t) => {
+    const lines = [];
+    t.mock.method(log, 'warn', line => { lines.push(line); });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const quick = slowStream();
+    quick.answer(0);
+    await settledPositionCap(quick.stream, 'b507-quick');
+    const { stream, answer } = slowStream();
+    const waiting = [settledPositionCap(stream, 'b507-slow'), settledPositionCap(stream, 'b507-slow')];
+    t.mock.timers.tick(4_999);
+    assert.deepEqual(lines, []);
+    t.mock.timers.tick(1);
+    assert.deepEqual(lines, ["The position clock of space 'b507-slow' (b491-seed) is still being read from the database after 5 s; what needs it waits or is refused until then"]);
+    answer(0);
+    await Promise.all(waiting);
   });
 
   for (const unit of ['microseconds', 'milliseconds']) {
