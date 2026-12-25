@@ -103,10 +103,11 @@ export async function openPlaintextFile(abs: string, suffix = ''): Promise<Plain
     }
   }
 
-  // Encrypted: one streamed pass into one file, created 0600 and never readable by another user.
-  const out = fs.createWriteStream(file, { mode: 0o600 });
+  // Encrypted: one streamed pass into one file, created 0600 and never readable by another user. The copy is opened inside
+  // the call that joins the two: opened before the stored file, it would fail or stay open with nobody listening to it.
   try {
-    await pipeline(await openStoredRead(abs), out);
+    const source = await openStoredRead(abs);
+    await pipeline(source, fs.createWriteStream(file, { mode: 0o600 }));
   } catch (err) {
     await remove();
     throw err;
