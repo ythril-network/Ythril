@@ -638,6 +638,53 @@ describe('a join held for a vote', { skip }, () => {
   });
 });
 
+describe('an instance reaches no space through a network that it is no member of yet', { skip }, () => {
+  /** What three kinds of door answer for a space: the ordinary ones, the file store and the sync routes. */
+  const asked = async (token, space) => [
+    (await call('POST', '/api/filter', { space, collection: 'entities' }, token)).status,
+    (await call('GET', `/api/files/${space}?path=/`, undefined, token)).status,
+    (await call('GET', `/api/sync/entities?spaceId=${space}`, undefined, token)).status,
+  ];
+  const assertReads = async (token, space) => assert.deepEqual(await asked(token, space), [200, 200, 200]);
+  const assertRefused = async (token, space) => {
+    const answers = await asked(token, space);
+    assert.ok(answers.every(s => s === 403 || s === 404), `a door served '${space}': ${answers}`);
+  };
+  const governance = async (token, networkId) => [
+    (await call('GET', `/api/sync/networks/${networkId}/members`, undefined, token)).status,
+    (await call('GET', `/api/sync/networks/${networkId}/votes`, undefined, token)).status,
+  ];
+
+  it('while its invite is answered and not finished', async () => {
+    const handshake = await applied(CLUB);
+    await assertRefused(handshake.token, 'general');
+    assert.equal((await finalize(handshake, 'ythril_of-the-joiner')).status, 200);
+    await assertReads(handshake.token, 'general');
+  });
+
+  it('while its join waits for a vote: it reads the members and the votes of that network, and the space at the next call after the vote', async () => {
+    const held = await joined(VOTED, 'ythril_of-the-joiner');
+    await assertRefused(held.token, 'general');
+    assert.deepEqual(await governance(held.token, VOTED), [200, 200]);
+    assert.deepEqual(await governance(held.token, THIRD), [403, 403]);
+    await voteYes(VOTED, held.answer.roundId);
+    await assertReads(held.token, 'general');
+  });
+
+  it('and a member of another network goes on there meanwhile', async () => {
+    // A space that never held a file has no folder to list yet.
+    const folder = await asAdmin('POST', '/api/files/notes?path=seeded.txt', { content: 'seeded' });
+    assert.ok(folder.status < 300, JSON.stringify(folder.body));
+    const first = await joined(OTHER, 'ythril_of-the-joiner');
+    const held = await joined(VOTED, 'ythril_of-the-joiner', { proof: first.token });
+    await assertReads(held.token, 'notes');
+    await assertRefused(held.token, 'general');
+    await voteYes(VOTED, held.answer.roundId);
+    await assertReads(held.token, 'general');
+    await assertReads(held.token, 'notes');
+  });
+});
+
 describe('with another instance on the line', { skip: skip || privateAddressSkipReason() }, () => {
   let peer, pairing;
   /** What the peer answers, and what happens here before it does. */
@@ -731,7 +778,56 @@ describe('with another instance on the line', { skip: skip || privateAddressSkip
     assert.equal(networkOf(JOINED), undefined);
   });
 
+  const makers = {
+    'an invite': { url: () => HOME, make: (shown) => joined(OTHER, 'ythril_of-the-joiner', { proof: shown }) },
+    'a pairing': { url: () => peer.url, make: async () => { introduce(); assert.equal((await askToPair()).status, 200); } },
+    'a join of this instance': {
+      url: () => `http://inviter.example:${new URL(peer.url).port}`,
+      make: async () => { const r = await joinOut(); assert.equal(r.status, 200, JSON.stringify(r.body)); },
+    },
+  };
+  for (const [name, { url, make }] of Object.entries(makers)) {
+    it(`a token that ${name} makes has no administrator rights, also when an administrator gave them to the one it replaces`, async () => {
+      change(() => { networkOf(THIRD).members.push(member(JOINER, { url: url() })); });
+      const old = await tokens.createToken({ name: 'peer', peerInstanceId: JOINER, admin: true });
+      await make(old.plaintext);
+      const [made, ...more] = tokensOfJoiner();
+      assert.deepEqual(more, []);
+      assert.notEqual(made.id, old.record.id);
+      const { instanceAdmin, createSpaces, floor, spaceAdmin } = made.rights;
+      assert.deepEqual([instanceAdmin, createSpaces, floor, spaceAdmin ?? null], [false, false, null, null]);
+    });
+  }
+
   describe('a pairing', () => {
+    it('that is opened here is confirmed with its own token and with no other', async () => {
+      introduce();
+      introduce(OTHER);
+      const areas = Object.fromEntries(['knowledge', 'files', 'schema', 'dataQuality', 'networks'].map(a => [a, 'read']));
+      const reader = await tokens.createToken({ name: 'reader', rights: { instanceAdmin: false, createSpaces: false, floor: areas, perSpace: {} } });
+      const confirm = async (key) => (await call('POST', `/api/sync/networks/${CLUB}/pair/confirm`, { instanceId: JOINER, token: 'ythril_of-the-joiner' }, key)).status;
+      const seen = {};
+      answer = async (_method, url, raw) => {
+        const { token } = JSON.parse(raw);
+        if (url.includes(OTHER)) { seen['of another pairing'] = await confirm(token); return { status: 503 }; }
+        await pairing.pairIntroduced(OTHER);
+        seen['a person that only reads'] = await confirm(reader.plaintext);
+        seen['of a member'] = await confirm(voter.plaintext);
+        const own = networkOf(CLUB).introductions[0].pairingTokenId;
+        const expires = (at) => change(cfg => { cfg.tokens.find(t => t.id === own).expiresAt = at; });
+        const until = loader.getConfig().tokens.find(t => t.id === own).expiresAt;
+        expires(new Date(Date.now() - 1000).toISOString());
+        seen['its own, run out'] = await confirm(token);
+        expires(until);
+        seen.members = memberOf(CLUB) ?? null;
+        seen['its own'] = await confirm(token);
+        return { status: 200, body: { status: 'paired' } };
+      };
+      await pairing.pairIntroduced(CLUB);
+      assert.deepEqual(seen, { 'of another pairing': 403, 'a person that only reads': 403, 'of a member': 403, 'its own, run out': 401, members: null, 'its own': 200 });
+      assert.ok(memberOf(CLUB));
+    });
+
     it('that is answered here asks for the address on record again before it calls', async (t) => {
       introduce();
       whileATokenIsHashed(t, becomesAPeerElsewhere);
