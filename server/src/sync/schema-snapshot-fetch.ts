@@ -198,7 +198,7 @@ async function askMemberFor(a: SnapshotFetch, fp: string, memberKey: string, tur
     resp = await peerSafeFetch(`${member.url}/api/sync/schema-snapshot?${q}`,
       { ...transferInit(a.requestInit()), signal: turnSignal(AbortSignal.timeout(SCHEMA_SNAPSHOT_TIMEOUT_MS), turn) },
       // The explicit signal wins over `peerSafeFetch`'s own budget, so it carries the same bound.
-      { timeoutMs: SCHEMA_SNAPSHOT_TIMEOUT_MS });
+      { timeoutMs: SCHEMA_SNAPSHOT_TIMEOUT_MS, maxBytes: BODY_MAX_BYTES });
   } catch (err) {
     // The turn was cut (an act on the space, shutdown): the member did not fail. Otherwise it is unreachable, and the next fingerprint would wait too.
     if (!turn.mayContinue() || isShuttingDown()) return 'stop';

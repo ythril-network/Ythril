@@ -188,6 +188,22 @@ describe('a record stamped with a snapshot this server lacks fetches it from the
       await sync();
       assert.ok(await heldRow(snap.fp), 'a snapshot answered after eleven seconds was not kept: the control-plane signal aborted the transfer');
     });
+
+    it('a snapshot is held to its own size limit, also where the instance\'s limit for other answers is lower', async () => {
+      const limitBefore = process.env.YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES;
+      const lower = 64 * 1024;
+      const snap = await snapshotOf({ typeSchemas: { entity: Object.fromEntries(
+        Array.from({ length: 1_500 }, (_, i) => [`limit${i}`, { propertySchemas: { note: { type: 'string' } } }])) } });
+      assert.ok(Buffer.byteLength(snap.text) > lower, 'fixture check: the snapshot is not over the lower limit');
+      peer.snapshot = () => ok(snap);
+      arrives(snap.fp);
+      process.env.YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES = String(lower);
+      try { await sync(); } finally {
+        if (limitBefore === undefined) delete process.env.YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES; else process.env.YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES = limitBefore;
+      }
+      assert.deepEqual(askedFor(), [snap.fp]);
+      assert.ok(await heldRow(snap.fp), 'the snapshot was refused by the limit for other answers');
+    });
   });
 
   describe('a member below the snapshot floor is never asked', () => {

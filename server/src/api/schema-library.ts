@@ -35,7 +35,7 @@ import { carriesChangeRefusalOfEntry } from '../spaces/carries-change.js';
 import { commitOwnMetaEdit } from '../spaces/effective-meta.js';
 import { Router } from 'express';
 import { isDeepStrictEqual } from 'node:util';
-import { boundedJson } from '../util/bounded-read.js';
+import { catalogAnswer } from './catalog-answer.js';
 import { requireAuth, requireAdminMfa, acceptSchemaLibraryToken } from '../auth/middleware.js';
 import { globalRateLimit, timedRateLimit } from '../rate-limit/middleware.js';
 import { getSchemaLibrary, saveSchemaLibrary, getConfig, getSchemaCatalogs, saveSchemaCatalogs } from '../config/loader.js';
@@ -936,8 +936,7 @@ async function proxyCatalogFetch(url: string, accessToken?: string): Promise<{ o
     // External catalogs must never reach private space, so allowPrivate stays false (the default).
     const resp = await ssrfSafeFetch(url, { headers, signal: controller.signal });
     clearTimeout(timer);
-    const body = await boundedJson<unknown>(resp, 'schema library peer').catch(() => null);
-    return { ok: resp.ok, status: resp.status, body };
+    return await catalogAnswer(resp);
   } catch (err: unknown) {
     clearTimeout(timer);
     // The cause (a socket's host and port, a resolver's text) is the operator's, in the log; the caller reads our sentence.

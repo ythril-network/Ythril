@@ -36,7 +36,7 @@ const CHUNK_EVERY_MS = 5;
 /** The request's own timeout where the answer never ends by itself. A read that ends at its limit is done long before it. */
 const TIMEOUT_MS = 3_000;
 
-let ssrfSafeFetch, bounded, readPushReply, PeerPagesBySeq, server, port;
+let ssrfSafeFetch, peerSafeFetch, bounded, catalogAnswer, readPushReply, PeerPagesBySeq, server, port;
 /** What the server saw of the answer in hand: bytes written, and whether its connection was closed. */
 let seen;
 const timers = new Set();
@@ -56,6 +56,9 @@ const ROUTES = {
   '/stalls': (res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.write('{'); res.on('close', () => { seen.closed = true; }); },
   '/redirects': (res) => { res.writeHead(302, { location: '/whole' }); goOn(res); },
   '/whole': (res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"whole":true}'); },
+  '/over-the-default': (res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('x'.repeat(2 * LIMIT)); },
+  '/page': (res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<html></html>'); },
+  '/refused-page': (res) => { res.writeHead(503, { 'content-type': 'text/html' }); res.end('<html></html>'); },
 };
 
 const get = (route, { timeoutMs = TIMEOUT_MS, ...opts } = {}) => ssrfSafeFetch(`http://peer.test:${port}${route}`, { signal: AbortSignal.timeout(timeoutMs) },
@@ -72,6 +75,8 @@ describe('an answer from outside is read to its limit and never emptied', { skip
     process.env.YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES = String(LIMIT);
     ({ ssrfSafeFetch } = await import('../../server/dist/util/ssrf.js'));
     bounded = await import('../../server/dist/util/bounded-read.js');
+    ({ peerSafeFetch } = await import('../../server/dist/sync/peer-fetch.js'));
+    ({ catalogAnswer } = await import('../../server/dist/api/catalog-answer.js'));
     ({ readPushReply } = await import('../../server/dist/sync/push-refusals.js'));
     ({ PeerPagesBySeq } = await import('../../server/dist/util/errors.js'));
     server = http.createServer((req, res) => { res.on('error', () => {}); ROUTES[req.url](res); });
@@ -107,6 +112,20 @@ describe('an answer from outside is read to its limit and never emptied', { skip
     assert.ok(seen.sent < LIMIT, `${seen.sent} bytes were sent before a limit of ${2 * CHUNK.length} ended the read`);
   });
 
+  it('the fetch to a member holds the limit its caller gives, a lower one and a higher one than the default', async () => {
+    const privateBefore = process.env.SYNC_ALLOW_PRIVATE_PEERS;
+    process.env.SYNC_ALLOW_PRIVATE_PEERS = 'true';
+    const ask = (route, maxBytes) => peerSafeFetch(`http://${privateHostAddress()}:${port}${route}`, { signal: AbortSignal.timeout(TIMEOUT_MS) }, { maxBytes });
+    try {
+      assert.equal((await (await ask('/over-the-default', 3 * LIMIT)).text()).length, 2 * LIMIT, 'an answer its caller has room for was refused by the default');
+      await assert.rejects((await ask('/undeclared', 2 * CHUNK.length)).text(), tooLarge);
+      await connectionCloses();
+      assert.ok(seen.sent < LIMIT, `${seen.sent} bytes were sent before a limit of ${2 * CHUNK.length} ended the read`);
+    } finally {
+      if (privateBefore === undefined) delete process.env.SYNC_ALLOW_PRIVATE_PEERS; else process.env.SYNC_ALLOW_PRIVATE_PEERS = privateBefore;
+    }
+  });
+
   it('an answer that is cut off is an error of the connection for its reader, not an empty or a broken answer', async () => {
     await assert.rejects((await get('/cut-off')).text(), (err) => !tooLarge(err));
     await assert.rejects(bounded.boundedJson(await get('/cut-off'), 'sync peer'), (err) => !(err instanceof SyntaxError) && !tooLarge(err));
@@ -114,6 +133,18 @@ describe('an answer from outside is read to its limit and never emptied', { skip
 
   it('a push whose answer is cut off is a member that failed, not one that is too old', async () => {
     await assert.rejects(readPushReply(await get('/cut-off'), 'a member'), (err) => !(err instanceof PeerPagesBySeq));
+  });
+
+  it('a push answered with a page nobody can read is not a member that is too old; an answer that is JSON without the 6.0 stamp is', async () => {
+    await assert.rejects(readPushReply(await get('/page'), 'a member'), (err) => bounded.answerIsUnreadable(err) && !(err instanceof PeerPagesBySeq));
+    await assert.rejects(readPushReply(await get('/whole'), 'a member'), (err) => err instanceof PeerPagesBySeq);
+  });
+
+  it('a schema catalogue that answers 200 and breaks off, or sends no JSON, is a failed call and not an empty catalogue; one that refuses keeps its status', async () => {
+    assert.deepEqual(await catalogAnswer(await get('/whole')), { ok: true, status: 200, body: { whole: true } });
+    await assert.rejects(async () => catalogAnswer(await get('/cut-off')), (err) => !(err instanceof SyntaxError));
+    await assert.rejects(async () => catalogAnswer(await get('/page')), (err) => bounded.answerIsUnreadable(err));
+    assert.deepEqual(await catalogAnswer(await get('/refused-page')), { ok: false, status: 503, body: null });
   });
 
   it('an answer that stalls ends at the request\'s timeout, and its reader is told so', async () => {
