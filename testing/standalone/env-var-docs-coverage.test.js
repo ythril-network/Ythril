@@ -107,6 +107,7 @@ const NOT_A_SETTING = new Map([
   ['YOUR_PASSWORD', 'placeholder in a login example'],
   ['YOUR_TOKEN', 'placeholder in a curl example'],
   // Other processes' environment, documented because an operator has to set them somewhere else.
+  ['COMPOSE_FILE', "Docker Compose's own variable: which files it reads, named where the docs say how to leave a sidecar out"],
   ['DOCKERHUB_USERNAME', 'a GitHub Actions secret, not read by the app'],
   ['DOCKERHUB_TOKEN', 'a GitHub Actions secret, not read by the app'],
   ['NODE_AUTH_TOKEN', "npm's own credential variable: scripts/publish-schema.mjs REFUSES to run when it is set (npm would use it instead of the trusted-publishing exchange); no code of ours reads its value"],
