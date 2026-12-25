@@ -114,6 +114,24 @@ export function companionOf(key: string, type: CompanionTypeLike | undefined): C
 }
 
 /**
+ * `keys` by the property each one stands beside: the part before its last `@`, where {@link companionOf} cuts it. A key without an `@` stands
+ * beside none. For a caller that asks for the companions of many properties of one record: it lists the keys once, and asks `companionOf`,
+ * which alone says what a key means, about the keys of one property only. Each group keeps the order of `keys`.
+ */
+export function keysBesideProperties(keys: Iterable<string>): Map<string, string[]> {
+  const beside = new Map<string, string[]>();
+  for (const key of keys) {
+    const at = key.lastIndexOf('@');
+    if (at < 0) continue;
+    const property = key.slice(0, at);
+    const group = beside.get(property);
+    if (group) group.push(key);
+    else beside.set(property, [key]);
+  }
+  return beside;
+}
+
+/**
  * The one writer of a companion key: `property@unit`, or `property@<tag>` with the tag in canonical spelling. Throws
  * `LanguageTagRefused` for a bad tag and an Error for an empty property, never answering a key that would cut wrong.
  */
