@@ -4,7 +4,7 @@
  *
  * - **The token of a handshake that is not finished gets its mark**, where a version without the mark left it (`auth/handshake-token.ts`).
  * - **A handshake whose instance is a member by now without it ends**: one whose token still expires, and one whose join did not pass. That member can
- *   have come with a config that was changed by hand.
+ *   have come with a config that was changed by hand. Where two joins name one token and one of them passed, the token is the member's own and stays.
  * - **Any other mark on the token of a member was left by an older version**, which finishes a handshake and knows no mark. The mark goes, the token
  *   stays, and the log names it once: nothing here proves who holds it.
  * - **A join held since a version that wrote no note gets one** (`VoteRound.joinerTokenId`). A finished invite left two things here, the token this
@@ -52,8 +52,9 @@ async function roundsInUse(cfg: Config): Promise<Set<string>> {
 
 /** End what is not finished although its instance is a member by now. Returns whether there was one. */
 function endOutlived(cfg: Config): boolean {
-  const notPassed = new Set(joinRounds(cfg).filter(r => !r.passed).map(r => r.joinerTokenId));
-  return endOutlivedHandshakes(cfg, t => !!t.expiresAt || notPassed.has(t.id));
+  const joins = joinRounds(cfg);
+  const named = new Set(joins.map(r => r.joinerTokenId)), passed = new Set(joins.filter(r => r.passed).map(r => r.joinerTokenId));
+  return endOutlivedHandshakes(cfg, t => !!t.expiresAt || (named.has(t.id) && !passed.has(t.id)));
 }
 
 const described = (t: TokenRecord): string => `Peer PAT '${peerText(t.name)}' (${peerText(t.id)}, last used: ${t.lastUsed ?? 'never'})`;
