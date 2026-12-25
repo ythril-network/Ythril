@@ -2,7 +2,7 @@
  * A pairing with an instance this one already knows, from any network, is opened and answered only when the introduced address is on record for
  * it. An unknown instance is called at the address its introduction names.
  *
- * - Where the two addresses differ, nothing is sent and the introduction says why. The operator settles which one is right.
+ * - Where another address is on record, or none, nothing is sent and the introduction says why. It pairs once the administrator has entered it.
  * - A pairing that fails or is refused leaves the token held for that member, and the one it holds here, as they were.
  * - Any address on record counts, from any network. A slash at the end makes no other address.
  * - An instance that became known at another address while its pairing was open is not paired.
@@ -15,7 +15,7 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { tempInstanceDir, removeInstanceDir, bootInstance, startFakePeer, allowEngineToDialPrivatePeers } from './_vote-round-instance.mjs';
+import { tempInstanceDir, removeInstanceDir, bootInstance, callRoute, startFakePeer, allowEngineToDialPrivatePeers } from './_vote-round-instance.mjs';
 import { SELF, P1 } from './_vote-round-sites.mjs';
 import { NET, member, network } from './_governance-cycle.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
@@ -77,7 +77,7 @@ describe('a pairing with an introduced instance', { skip: privateAddressSkipReas
       const loader = await boot(type, true);
       await pairing.pairIntroduced(NET);
       assert.deepEqual(calls(), { onRecord: 0, named: 0 });
-      assert.match(reasonOf(loader), /address on record/);
+      assert.match(reasonOf(loader), /not on record .* enter it there\. .* join it again/);
       assert.deepEqual(held(loader), UNTOUCHED);
       assert.equal(listed(loader), undefined);
     });
@@ -86,9 +86,10 @@ describe('a pairing with an introduced instance', { skip: privateAddressSkipReas
       const loader = await boot(type, true);
       const answer = await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED });
       assert.equal(answer.status, 403);
-      assert.doesNotMatch(JSON.stringify(answer.body), /http|on record/, 'the caller has no credential, so the answer does not say what is on record');
+      networkOf(loader).introductions[0].needsApproval = true;
+      assert.deepEqual(answer, await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED }), 'the caller has no credential, so the answer is the one of any introduction that waits');
       assert.deepEqual(calls(), { onRecord: 0, named: 0 });
-      assert.match(reasonOf(loader), /address on record/);
+      assert.match(reasonOf(loader), /not on record .* enter it there\. .* join it again/);
       assert.deepEqual(held(loader), UNTOUCHED);
       assert.equal(listed(loader), undefined);
     });
@@ -136,15 +137,23 @@ describe('a pairing with an introduced instance', { skip: privateAddressSkipReas
     assert.deepEqual(calls(), { onRecord: 0, named: 1 });
   });
 
-  it('pairs as soon as the operator has entered the introduced address', async () => {
-    const loader = await boot('club', true);
-    assert.equal((await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED })).status, 403);
-    networkOf(loader, 'net-2').members[0].url = named.url;
-    status = 200;
-    assert.equal((await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED })).status, 200);
-    assert.deepEqual(calls(), { onRecord: 0, named: 1 });
-    assert.equal(listed(loader)?.url, named.url);
-  });
+  for (const [name, recorded] of [['another address', () => onRecord.url], ['no address', () => '']]) {
+    it(`a member with ${name} on record pairs as soon as the administrator has entered the introduced one`, async () => {
+      const loader = await boot('club', true);
+      networkOf(loader, 'net-2').members[0].url = recorded();
+      assert.equal((await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED })).status, 403);
+      const { syncMembersRouter } = await import('../../server/dist/api/sync/members.js');
+      const entered = await callRoute(syncMembersRouter, 'post', '/networks/:networkId/members', {
+        params: { networkId: 'net-2' }, body: { instanceId: SUBJECT, label: 'Subject', url: named.url }, authToken: { rights: { instanceAdmin: true } },
+      });
+      assert.equal(entered.code, 200);
+      status = 200;
+      assert.equal((await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED })).status, 200);
+      assert.deepEqual(calls(), { onRecord: 0, named: 1 });
+      assert.equal(listed(loader)?.url, named.url);
+      assert.equal(held(loader).outbound, HANDED);
+    });
+  }
 
   it('a slash at the end makes no other address', async () => {
     const loader = await boot('club', true, { url: onRecord.url });
@@ -220,11 +229,14 @@ describe('a pairing with an introduced instance', { skip: privateAddressSkipReas
       return pairing.confirmPairing(id, { id: pairingTokenId, peerInstanceId: SUBJECT }, { instanceId: SUBJECT, token: HANDED });
     };
 
-    it('stores a known member at the address that was called', async () => {
+    it('stores a known member at the address that was called, also when it announces a new one meanwhile', async () => {
       const loader = await boot('club', true, { url: onRecord.url });
       status = 200;
       let confirmed;
-      meanwhile = async () => { confirmed = await confirm(loader); };
+      meanwhile = async () => {
+        networkOf(loader, 'net-2').members[0].url = 'https://moved.example';
+        confirmed = await confirm(loader);
+      };
       await pairing.pairIntroduced(NET);
       assert.equal(confirmed.status, 200);
       assert.equal(listed(loader)?.url, onRecord.url);
