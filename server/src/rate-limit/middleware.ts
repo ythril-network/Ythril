@@ -1,4 +1,4 @@
-import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import { createHash } from 'node:crypto';
 import type { Request, Response, RequestHandler } from 'express';
 import { log, peerText } from '../util/log.js';

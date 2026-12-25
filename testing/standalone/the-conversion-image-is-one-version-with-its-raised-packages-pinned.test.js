@@ -77,6 +77,9 @@ describe('the conversion image is one version, and what is raised in it is pinne
     const steps = withoutComments(textOf(`${SIDECAR}/Dockerfile`)).replace(/\\\r?\n/g, ' ').split('\n').filter((l) => /\buv pip check\b/.test(l));
     assert.equal(steps.length, 1, 'the build asks exactly once whether the packages fit together');
     assert.match(steps[0], /\bdiff\b[^\n]*known-conflicts\.txt/, 'the answer of `uv pip check` is not compared with the tracked list');
+    // On Windows git may write CRLF endings, and then no line of the list equals a line of the answer: the build would stop.
+    const eol = execFileSync('git', ['check-attr', 'eol', '--', `${SIDECAR}/known-conflicts.txt`], { cwd: REPO_ROOT, encoding: 'utf8' });
+    assert.match(eol, /: eol: lf\s*$/, 'the list needs LF endings on every machine (.gitattributes)');
     const doc = textOf('docs/dependencies.md');
     const required = conflicts.map((l) => l.match(/requires `([A-Za-z0-9._-]+)/)?.[1] ?? `(unreadable) ${l}`);
     assert.deepEqual(required.filter((name) => !doc.includes(`\`${name}\``)), [], 'docs/dependencies.md does not name the package of a known conflict');

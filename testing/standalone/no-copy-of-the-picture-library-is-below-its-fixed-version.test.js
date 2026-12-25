@@ -14,9 +14,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { REPO_ROOT } from './_sources.mjs';
+import { isBelow, lockCopies } from './_lock-copies.mjs';
 
 /** The first version of each package without the three holes: sharp, its platform builds, and the format libraries they load. */
 const FIXED = [
@@ -24,23 +22,14 @@ const FIXED = [
   { which: 'the format libraries (libvips builds)', name: /^@img\/sharp-libvips-.+$/, from: '1.3.4' },
 ];
 
-const below = (version, floor) => {
-  const [a, b] = [version, floor].map((v) => v.split('-')[0].split('.').map(Number));
-  const at = a.findIndex((n, i) => n !== b[i]);
-  return at === -1 ? version.includes('-') : a[at] < b[at];
-};
-
 describe('every copy of the picture library in the lock file is one without the published holes', () => {
-  const lock = JSON.parse(readFileSync(join(REPO_ROOT, 'package-lock.json'), 'utf8'));
-  const copies = Object.entries(lock.packages)
-    .filter(([path]) => path.includes('node_modules/'))
-    .map(([path, entry]) => ({ path, name: entry.name ?? path.split('node_modules/').at(-1), version: entry.version }));
+  const copies = lockCopies();
 
   for (const { which, name, from } of FIXED) {
     it(`${which}: ${from} or later`, () => {
       const found = copies.filter((c) => name.test(c.name));
       assert.ok(found.length > 0, 'no copy found: the lock file has another shape, or the library is gone and this test with it');
-      assert.deepEqual(found.filter((c) => below(c.version, from)).map((c) => `${c.path} ${c.version}`), []);
+      assert.deepEqual(found.filter((c) => isBelow(c.version, from)).map((c) => `${c.path} ${c.version}`), []);
     });
   }
 
