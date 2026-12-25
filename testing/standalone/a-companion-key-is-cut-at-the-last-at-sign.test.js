@@ -16,7 +16,8 @@
  *   unmarked `note@de`, `user@example.com`, `label@@de`, `@de`, and the refused `weight@g`, `label@unit`, `label@english`.
  * - `unit` is never a tag: `label@unit` is a kind mismatch, never German or anything else.
  * - `companionKey` canonicalises (`label@zh-Hant`) and throws on a bad tag, so no caller can store `label@zh-hant`.
- * - `companionsOf` reports two keys of one language, by case or by direction, as `language_repeated`, keeping the sorted-first key.
+ * - `companionsOf` reports two keys of one language, by case or by direction, as `language_repeated`, keeping the sorted-first key, and takes no
+ *   longer for a record that repeats every language than its size asks for.
  * - `declaredCompanionClashes` names a declared property whose last-`@` base is a marked property.
  *
  * Run: node --test testing/standalone/a-companion-key-is-cut-at-the-last-at-sign.test.js
@@ -145,6 +146,23 @@ describe('companionsOf reads a record', () => {
     const { issues } = companionsOf({ 'label@ar--rtl': 'b', 'label@ar': 'a' }, TYPE);
     assert.deepEqual(issues.map(i => [i.code, i.keys]), [['language_repeated', ['label@ar', 'label@ar--rtl']]]);
     assert.match(issues[0].sentence, /label@ar/);
+  });
+
+  it('reads languages that are each spelled twice about as fast as the same number of different ones', () => {
+    // A ratio of two readings in one process, never a figure in milliseconds. The best of three attempts, so one noisy sample is no verdict.
+    const pairs = 10_000;
+    const record = second => Object.fromEntries(Array.from({ length: pairs }, (_, i) => [[`label@de-x-l${i}`, 'v'], [`label@${second}-x-l${i}`, 'v']]).flat());
+    const [different, twice] = [record('fr'), record('DE')];
+    const timed = properties => { const start = performance.now(); const { issues } = companionsOf(properties, TYPE); return { ms: performance.now() - start, issues: issues.length }; };
+    assert.equal(timed(different).issues, 0);
+    const ratios = [];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const [base, read] = [timed(different), timed(twice)];
+      assert.equal(read.issues, pairs, 'the record names no language twice, so this case proves nothing');
+      ratios.push(read.ms / base.ms);
+      if (read.ms < 10 * base.ms) break;
+    }
+    assert.ok(Math.min(...ratios) < 10, `a record of ${pairs} languages spelled twice took ${ratios.map(r => r.toFixed(1)).join(', ')} times as long as one of ${2 * pairs} different ones`);
   });
 
   it('reports a refused companion with its key and code', () => {
