@@ -53,6 +53,19 @@ const SAYS_NOTHING = [
   ['a range received and nothing completed', { status: 202, json: { path: 'f.bin', received: 1 } }],
 ];
 
+/** A member that still holds the ranges of an earlier try has the whole file with the first range of this one, and answers for the file then. */
+describe('an answer for the whole file ends the upload, whichever range it comes to', () => {
+  for (const [what, answer, kind] of RELEASED) {
+    it(`first range: "${what}" is ${kind}, and no further range is sent`, async () => {
+      const file = fileOf('early.bin', Buffer.alloc(64 * 1024 * 3, 7));
+      let requests = 0;
+      const out = await push.pushStoredFile({ peerId: 'p7', ...file, send: async () => { requests++; return naming(answer, file.sha256); } });
+      assert.equal(out.kind, kind, `read as ${out.kind}`);
+      assert.equal(requests, 1, 'the rest of the file was sent after the member had answered for all of it');
+    });
+  }
+});
+
 describe('only the member\'s own answer that it stored the bytes is a delivery', () => {
   for (const [door, bytes] of [['single body', Buffer.from('small')], ['last range', Buffer.alloc(64 * 1024 * 3, 9)]]) {
     for (const [what, answer, kind] of RELEASED) {

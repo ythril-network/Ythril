@@ -16,18 +16,21 @@
  * sender's next cycle finds the peer still without the file and sends the whole file again. Refused once, the same bytes of
  * the same path are not offered to the same peer again until they change.
  *
- * ## One module, two memories
+ * A peer that KEPT ITS OWN COPY is asked again only over another copy: what is remembered is our hash together with the one the
+ * peer listed for the path at the offer, so a peer that no longer has the file is offered it again.
  *
- * The two are one question asked of two answers (`uploadAnswerMemory`: peer, space, path, hash), kept as two INSTANCES so that a
+ * ## One module, one memory for each answer
+ *
+ * Each is one question (`uploadAnswerMemory`: peer, space, path, hash), kept as an INSTANCE of its own so that a
  * refusal is never read as a tombstone (a tombstone's own `wasToldTombstoned` is what `decideFilePush` reads first) and
- * neither can evict the other's entries. A per-answer flag would be one memory answering two questions.
+ * none can evict another's entries. A per-answer flag would be one memory answering several questions.
  *
  * ## Why in memory
  *
  * It is a saving, never a rule: a restart forgets it and costs one more upload per path, answered the same way, and nothing
- * is lost. A persisted copy would be one more local field on a replicated row (classified, restored, exported) for a
- * saving that is only ever one request. Bounded (`LruMap`, least recently used out), so a space of ten thousand deleted
- * files costs a fixed amount of memory.
+ * is lost. A persisted copy would be one more local field on a
+ * replicated row (classified, restored, exported) for a saving that is only ever one request. Bounded (`LruMap`, least recently
+ * used out), so a space of ten thousand deleted files costs a fixed amount of memory.
  */
 import { LruMap } from '../util/lru-map.js';
 
@@ -57,6 +60,7 @@ export function uploadAnswerMemory(): UploadAnswerMemory {
 
 const told = uploadAnswerMemory();
 const refused = uploadAnswerMemory();
+const kept = uploadAnswerMemory();
 
 /** Remember that `peerId` answered an upload of `path` with `sha256` as a deleted file's bytes. */
 export function noteToldTombstoned(peerId: string, spaceId: string, path: string, sha256: string): void {
@@ -83,3 +87,16 @@ export function wasRefusedUpload(peerId: string, spaceId: string, path: string, 
 
 /** Forget every refusal. For tests. */
 export function forgetRefusedUploads(): void { refused.clear(); }
+
+/** One offer: our bytes over the copy the peer listed for the path, or over none. */
+const offerOf = (sha256: string, listed: string | undefined): string => `${sha256} over ${listed ?? 'none'}`;
+
+/** Remember that `peerId` kept its own copy when `sha256` was offered while it listed `listed` for `path`. */
+export function noteKeptItsOwn(peerId: string, spaceId: string, path: string, sha256: string, listed: string | undefined): void {
+  kept.note(peerId, spaceId, path, offerOf(sha256, listed));
+}
+
+/** Did `peerId` keep its own copy at exactly this offer? Other bytes of ours, another copy of the peer or none is a new offer. */
+export function hasKeptItsOwn(peerId: string, spaceId: string, path: string, sha256: string, listed: string | undefined): boolean {
+  return kept.was(peerId, spaceId, path, offerOf(sha256, listed));
+}

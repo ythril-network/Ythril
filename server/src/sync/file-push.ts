@@ -51,7 +51,7 @@ export type PushOutcome =
   | { kind: 'tombstoned' }
   /**
    * The peer kept its own copy: ours lies beside it as a conflict copy (`200 { conflict }`), or it moved past the version we sent
-   * (`200 { skipped: 'older' }`). Not a delivery: no agreed hash is recorded, and the same bytes are not sent again.
+   * (`200 { skipped: 'older' }`). Not a delivery: no agreed hash is recorded, and the same bytes are not sent again over the same copy.
    */
   | { kind: 'kept' }
   /** The peer refused THESE BYTES (a hash that is not the one promised, a malformed range): the same bytes will be refused again. */
@@ -133,6 +133,13 @@ function whyNotTaken(answer: UploadAnswer, sha256: string): string | null {
   return typeof answer.json['sha256'] === 'string' ? 'the peer stored other bytes than this file has' : 'the answer does not say that the file was stored';
 }
 
+/**
+ * Is this an answer for the whole file, whichever range it came to? A peer that still holds the ranges of an earlier try has the file complete with the
+ * first one of this try and answers for the file then. The answer to a range alone (`202 { received }`) carries none of these in any release.
+ */
+const answersForTheFile = (answer: UploadAnswer): boolean =>
+  ['sha256', 'ignored', 'tombstoned', 'conflict', 'skipped'].some(field => answer.json[field] !== undefined);
+
 /** The outcome of an answer to the request that completed an upload (or the only request of one) of the file with hash `sha256`. */
 function settled(answer: UploadAnswer, sha256: string): PushOutcome {
   if (answer.status >= 200 && answer.status < 300) {
@@ -204,7 +211,7 @@ async function sendRanges(peerId: string, abs: string, size: number, sha256: str
         continue;
       }
       first = false;
-      if (answer.status < 200 || answer.status >= 300 || answer.json['tombstoned'] === true) return settled(answer, sha256);
+      if (answer.status < 200 || answer.status >= 300 || answersForTheFile(answer)) return settled(answer, sha256);
       start += bytes.length;
       // The completing request answers with the stored file's hash; a bare `received` after the last range is a peer that did not complete it.
       if (start >= size) return settled(answer, sha256);
