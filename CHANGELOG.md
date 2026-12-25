@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.5.12] — 2026-12-25
+
+**A patch against data loss in every network that syncs files: a sync no longer replaces a newer file with a member's older version.**
+
+| Changes on upgrade | Action |
+|---|---|
+| A file that a sync replaced with a member's version stays replaced (since 5.5.0) | Search the server log for `FILE_REPLACED`: each line names the path and the member. Such a line is also written when only the member had changed the file, which is right. Where an edit is missing, upload it again |
+| A file deletion that a member never took can be forgotten here, and the file can come back from that member (since 2.2.5) | Delete the file again |
+| A member that still runs an older version can still lose an edit of its own this way | Update every member |
+| A token that may join no network gets `403` at once when it tries to join one; it was refused after the inviting instance had been called | None |
+| Not repaired: while you and a member hold different versions of a file that both changed, every sync stores the member's version beside yours once more | Put the same version on both members, then delete the extra copies |
+
+### Fixed
+
+- **Sync:** an uploaded file counts as delivered only when the member's own answer says so. Until then the file here stays, and it is offered again at the next sync.
+- **Sync:** a member on a newer version that keeps its own copy of a file is understood. Your file stays, and the member's version arrives beside it as a conflict copy.
+- **Sync:** a file deletion is offered to a member again until the member's own answer confirms it.
+- **Security:** the size limit for an answer from another server (`YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES`) holds while the answer arrives, and an answer that breaks off is an error, no longer an empty one.
+- **Networks:** a token that may join no network is refused before the inviting instance is called.
+
 ## [6.5.11] — 2026-12-24
 
 **A patch against data loss: two changes of one record at the same moment both stay, a save in the web client sends only the properties somebody changed, and a restore beside a rename no longer empties the space.**
