@@ -150,7 +150,7 @@ describe('companionsOf reads a record', () => {
 
   it('reads languages that are each spelled twice about as fast as the same number of different ones', () => {
     // A ratio of two readings in one process, never a figure in milliseconds. The best of three attempts, so one noisy sample is no verdict.
-    const pairs = 10_000;
+    const pairs = 20_000;
     const record = second => Object.fromEntries(Array.from({ length: pairs }, (_, i) => [[`label@de-x-l${i}`, 'v'], [`label@${second}-x-l${i}`, 'v']]).flat());
     const [different, twice] = [record('fr'), record('DE')];
     const timed = properties => { const start = performance.now(); const { issues } = companionsOf(properties, TYPE); return { ms: performance.now() - start, issues: issues.length }; };
