@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.5.13] — 2026-12-25
+
+**A security patch for every instance: a request without a login can no longer stop a server that others can reach; update every instance, those the internet reaches first.**
+
+### Fixed
+
+- **Security:** a request without a login can no longer stop the server (body-parser 2.4.0, GHSA-27r3-jxmh-p828). This concerns every server that others can reach.
+- **Security:** requests without a login can no longer use up the server's memory (compression 1.8.2, GHSA-vc2v-76pw-4v95). This concerns every server that others can reach.
+- **Security:** a `TRUST_PROXY` range written as an IPv4 address in IPv6 form no longer trusts every client (proxy-addr 2.0.8, GHSA-jqcg-44mw-7w3h). Write such ranges in IPv4 form.
+
 ## [6.5.12] — 2026-12-25
 
 **A patch against data loss in every network that syncs files: a file you edited is no longer replaced with a member's older version because an upload that never arrived was taken as delivered.**
