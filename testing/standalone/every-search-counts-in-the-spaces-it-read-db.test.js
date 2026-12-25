@@ -177,6 +177,17 @@ describe('a search counts in the spaces it read (real routes, real MongoDB)', { 
       await countsOnEveryDoor('recall', { ...entities, minPerType: { entity: 3 }, maxPerType: { entity: 1 } },
         { [`${EMPTY}/recall`]: asked(1, 0) }, { key: one.key, refused: true });
     });
+    for (const [tool, args] of [
+      ['recall', { query: 'pump', topK: 'a' }],
+      ['similar', { entryId: NEAR, entryType: 'entity', topK: 'a' }],
+      ['filter', { collection: 'entities', filter: { name: 'pump 1' }, limit: 'a' }],
+    ]) {
+      it(`${tool} with an argument of the wrong type: a search without an answer, in the space named or the only one reached`, async () => {
+        await countsOnEveryDoor(tool, { space: EMPTY, ...args }, { [`${EMPTY}/recall`]: asked(1, 0) }, { refused: true });
+        await countsOnEveryDoor(tool, args, { [`${EMPTY}/recall`]: asked(1, 0) }, { key: one.key, refused: true });
+        await countsOnEveryDoor(tool, args, {}, { refused: true });
+      });
+    }
     it('similar across every space: the space named, and beside it only those in the answer', async () => {
       await countsOnEveryDoor('similar', { space: FULL, crossSpace: true, entryId: NEAR, entryType: 'entity', topK: 5 },
         { [`${FULL}/recall`]: asked(1, 1), [`${FAR}/recall`]: asked(1, 1) });
@@ -224,6 +235,21 @@ describe('a search counts in the spaces it read (real routes, real MongoDB)', { 
         await countsOnEveryDoor('filter', args, { [`${FULL}/read`]: asked(1, 0) });
       });
     }
+    it('a listing stays a read when it cannot be answered yet', async () => {
+      const weight = { type: 'number', carries: { kind: 'quantity', unit: 'kg' } };
+      const space = d.loader.getConfig().spaces.find(s => s.id === EMPTY);
+      const was = { meta: space.meta, convertedKey: space.convertedKey };
+      // The space owes a conversion of its values and none is running: a sort by one of them is answered 503.
+      Object.assign(space, { meta: { ...(space.meta ?? {}), typeSchemas: { entity: { thing: { propertySchemas: { weight } } } } }, convertedKey: 'stale' });
+      try {
+        await countsOnEveryDoor('filter', { space: EMPTY, collection: 'entities', sort: 'properties.weight' },
+          { [`${EMPTY}/read`]: asked(1, 0) }, { refused: true });
+        const a = await d.rest(all.key, 'POST', '/api/filter', { space: EMPTY, collection: 'entities', sort: 'properties.weight' });
+        assert.equal(a.status, 503, `fixture check: the listing was answered ${a.status} ${a.text.slice(0, 300)}`);
+      } finally {
+        Object.assign(space, was);
+      }
+    });
   });
 
   describe('the calls that are no search', () => {
