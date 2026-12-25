@@ -250,9 +250,9 @@ const WAIT_MS = 400;
 const INTERVAL_MS = 40;
 const SHORT_WAIT = { [WAIT_ENV]: String(WAIT_MS), [INTERVAL_ENV]: String(INTERVAL_MS) };
 /**
- * For a case whose run DOES arrive: a bound far above the reads it needs, so a loaded machine cannot end the wait first (with
- * SHORT_WAIT, three reads had to fit in 400 ms, and four preflights at once did not, 2026-11-17). The pass ends at the read that
- * holds the run, so the long bound costs nothing when it passes.
+ * For every case whose pass ends at a read that HOLDS the run, the first one included: a bound far above the reads it needs, so a loaded
+ * machine cannot end the wait first (with SHORT_WAIT the reads had to fit in 400 ms, and under load not even one did). The pass ends at
+ * that read, so the long bound costs nothing when it passes. SHORT_WAIT is for a case that lets the bound run out, or never waits.
  */
 const ARRIVING_WAIT = { [WAIT_ENV]: '30000', [INTERVAL_ENV]: String(INTERVAL_MS) };
 
@@ -405,7 +405,7 @@ describe('--record-ci <runId> against a listing that lags', () => {
 
   it('a run that is listed but not trusted is not waited for: it is refused on the first read, with no mention of a wait', async () => {
     await withRecordingWorld(laggingWorld(Infinity), async ({ github, ythril, dir, env }) => {
-      const r = await runTimes(['--record-ci', '1002'], { cwd: dir, env: { ...env, ...SHORT_WAIT } });
+      const r = await runTimes(['--record-ci', '1002'], { cwd: dir, env: { ...env, ...ARRIVING_WAIT } });
       assert.equal(r.code, 1, everything(r));
       assert.match(everything(r), /not a trusted run/);
       assert.equal(github.listingReads(), 1, 'a page that holds the run and will not trust it was read again');
@@ -416,7 +416,7 @@ describe('--record-ci <runId> against a listing that lags', () => {
 
   it('a run already listed and trusted is taken on the first read', async () => {
     await withRecordingWorld(laggingWorld(Infinity), async ({ github, dir, env }) => {
-      const r = await runTimes(['--record-ci', '1001'], { cwd: dir, env: { ...env, ...SHORT_WAIT } });
+      const r = await runTimes(['--record-ci', '1001'], { cwd: dir, env: { ...env, ...ARRIVING_WAIT } });
       assert.equal(r.code, 0, everything(r));
       assert.equal(github.listingReads(), 1);
     });
@@ -427,7 +427,7 @@ describe('--record-ci <runId> against a listing that lags', () => {
     w.lagsUnderStatusFilter = [LATE_RUN];
     w.listings[0].push(run(LATE_RUN + 1, { status: 'in_progress', conclusion: null }));
     await withRecordingWorld(w, async ({ github, ythril, dir, env }) => {
-      const r = await runTimes(['--record-ci', String(LATE_RUN)], { cwd: dir, env: { ...env, ...SHORT_WAIT } });
+      const r = await runTimes(['--record-ci', String(LATE_RUN)], { cwd: dir, env: { ...env, ...ARRIVING_WAIT } });
       assert.equal(r.code, 0, everything(r));
       assert.equal(github.listingReads(), 1, 'the run was in the first read');
       assert.ok(Object.keys(records(ythril)).includes(`ci:${LATE_RUN}:1:standalone-pure:standalone`), `the run was recorded:\n${everything(r)}`);
@@ -531,7 +531,7 @@ describe('--record-ci <runId> walks the run it names', () => {
     const [late] = trustedRuns(w, 1, 6001, 8101);
     w.pages = [newest, [late]];
     await withRecordingWorld(w, async ({ ythril, dir, env }) => {
-      const r = await runTimes(['--record-ci', '6001'], { cwd: dir, env: { ...env, ...SHORT_WAIT } });
+      const r = await runTimes(['--record-ci', '6001'], { cwd: dir, env: { ...env, ...ARRIVING_WAIT } });
       assert.equal(r.code, 0, everything(r));
       assert.ok(!/not in the listing/.test(everything(r)), `a run on the second page was refused as not listed:\n${everything(r)}`);
       assert.ok(Object.keys(records(ythril)).includes('ci:6001:1:standalone-pure:standalone'), `the named run was not recorded:\n${everything(r)}`);
