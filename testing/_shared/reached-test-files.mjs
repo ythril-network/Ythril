@@ -131,7 +131,7 @@ const inClient = (f) => f.startsWith('client/src/');
  *   reads files and names a changed one, or builds the name of the file it reads.
  *
  * Narrow on purpose: with every spec that reads any client source the client stage took several times as long. Limits: a spec that reads
- * translations (`client/public`) is not selected by their change, and a name built with `+` is not seen. One that reads `schema/src` needs no
+ * translations (`client/public`) is not selected by their change, and a built name is not seen when it is joined with `+` or ends in `.json`. One that reads `schema/src` needs no
  * rule here: a schema change runs everything.
  */
 function clientSourceReaders(changed, sources, edges) {
@@ -225,15 +225,17 @@ const lines = (s) => s.split('\n').map(l => l.trim()).filter(Boolean);
 
 /**
  * The files this branch changes against the merge base with `origin/main`, committed or not (untracked included), and the ones it deletes.
- * `base` null when there is no merge base (then the caller must run everything).
+ * A renamed file is both: its old name deleted, its new one changed. Git names only the new one unless told so, and a test that reads the file by
+ * its old name was then not selected. `base` null when there is no merge base (then the caller must run everything).
  */
 export function changedFiles({ root = REPO_ROOT, upstream = 'origin/main' } = {}) {
+  const diff = (...args) => lines(git(root, ['diff', '--name-only', '--no-renames', ...args]));
   let base;
   try { base = git(root, ['merge-base', upstream, 'HEAD']).trim(); } catch { return { base: null, changed: [], deleted: [] }; }
-  const committed = lines(git(root, ['diff', '--name-only', `${base}...HEAD`]));
-  const working = lines(git(root, ['diff', '--name-only', 'HEAD']));
+  const committed = diff(`${base}...HEAD`);
+  const working = diff('HEAD');
   const untracked = lines(git(root, ['ls-files', '--others', '--exclude-standard']));
-  const deleted = lines(git(root, ['diff', '--name-only', '--diff-filter=D', base]));
+  const deleted = diff('--diff-filter=D', base);
   return { base, changed: [...new Set([...committed, ...working, ...untracked])].sort(), deleted };
 }
 
