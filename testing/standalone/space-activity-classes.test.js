@@ -248,11 +248,11 @@ describe('space activity — one finished call (Q-1214)', () => {
     assert.deepEqual(peekSpaceActivity().map(({ totals: { sumMs, maxMs, over1s } }) => ({ sumMs, maxMs, over1s })),
       [{ sumMs: 750, maxMs: 1_500, over1s: 1 }, { sumMs: 750, maxMs: 1_500, over1s: 1 }]);
   });
-  it('counts nothing for a call turned away, whichever way', () => {
-    for (const status of [400, 401, 403, 429]) assert.deepEqual(after({ status }), [], `a call answered ${status} was counted`);
+  it('counts nothing for a caller told no, whichever way', () => {
+    for (const status of [401, 403, 429]) assert.deepEqual(after({ status }), [], `a call answered ${status} was counted`);
   });
   it('counts a let-in call that failed: the space was asked and did not answer', () => {
-    for (const status of [404, 503]) assert.equal(after({ status }).length, 1, `a call answered ${status} was not counted`);
+    for (const status of [400, 404, 503]) assert.equal(after({ status }).length, 1, `a call answered ${status} was not counted`);
   });
   it('counts nothing for operator work, and nothing for a call that used no space', () => {
     assert.deepEqual(after({ operation: 'space.rename' }), []);

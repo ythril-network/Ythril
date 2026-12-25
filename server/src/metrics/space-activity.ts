@@ -124,10 +124,10 @@ export interface SpaceUse {
 }
 
 /**
- * The statuses of a call that was turned away: malformed, not signed in, not allowed, too many calls. Such a call is no use of a space (Q-606):
- * nobody was let in, or nothing was asked that a space could answer, and a mistyped argument must not read as a search the space failed.
+ * The statuses that tell a caller no: not signed in, not allowed, too many calls. Such a call is no use of a space (Q-606). A `400` is not
+ * among them: it answers bad arguments, and also a search the space could not run (its vectors are from another model), which is one it failed.
  */
-const REFUSED_STATUSES: readonly number[] = [400, 401, 403, 429];
+const REFUSED_STATUSES: readonly number[] = [401, 403, 429];
 
 /**
  * Count one finished call in every space it used: the ONE rule from a call to the counters (Q-1214).

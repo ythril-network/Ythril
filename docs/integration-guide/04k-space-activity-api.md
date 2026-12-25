@@ -67,8 +67,8 @@ A SPARQL query counts as a read too, since it has no "found nothing" to report.
 **Which spaces a search counts in:**
 
 - **Each space it names**, answered when something was found there, even if the answer had no room for it.
-- **No space named:** each space with a record in the answer. A token that reaches exactly one space always counts
-  there, answered or not.
+- **No space named:** each space with a record in the answer. A search by a token that reaches exactly
+  one space counts there, answered or not.
 - **`similar` with `crossSpace`:** the space it names, and every other space with a record in the answer.
 
 "In the answer" means among the best `topK`, or on the page of a `filter`, even if `skip` or the size limit kept the
@@ -82,8 +82,9 @@ Operator work on the instance — creating a space, casting a network vote, rota
 counted, even though those requests carry a space id. Counting them would credit a brand-new empty space with
 activity it never had.
 
-A call that was **refused is not counted either**: a request with no valid credential, and one answered `400`,
-`401`, `403` or `429`, did not use the space, so it never shows as activity. Only a request that was let in counts. Nor
+A call that was **refused is not counted either**: a request with no valid credential, and one answered `401`,
+`403` or `429`, did not use the space, so it never shows as activity. Only a request that was let in counts, and it counts
+when it fails too: a search that ends in an error, also for a wrong argument, is one that was not answered. Nor
 does an id that is not a configured space: a request for `/api/brain/<made-up-id>/…` leaves no row, and the counts
 of a call that finishes after its space was deleted or renamed are dropped rather than written back under the old
 id. (The audit log still records what was attempted.)
