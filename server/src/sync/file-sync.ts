@@ -153,12 +153,13 @@ export async function syncFiles(
       const sentTo = `Push file tombstones to ${peerText(member.label)}`;
       const endpoint = `${member.url}/api/sync/file-tombstones?networkId=${encodeURIComponent(networkId)}`;
       const outcome: TransferOutcome = { deliveredThrough: 0, truncated: false };
-      const atPageBound = (pages: number): boolean =>
-        stopAtPageBound(outcome, (why) => log.warn(`${sentTo} stopped: ${logSafe(why)}; the rest is sent next cycle.`), pages, MAX_TRANSFER_PAGES);
       let after: IsoPosition = ISO_READ_START;
+      // The requests made, which is what the bound counts. A page of which nothing is sent makes none: every cycle starts at the first deletion again, so
+      // counted, more left-out pages than the bound would keep a deletion after them from ever being sent. The loop ends without them: each page goes on.
+      let requests = 0;
       let refused = 0;
       let declined = 0;
-      for (let pages = 1; ; pages++) {
+      for (;;) {
         if (turn && !turn.mayContinue()) break;
         // Published ones only: a tombstone whose act has not happened is pushed to no peer (bundle-30 I15). The page names the
         // row past it (`peek`), to know whether it ends inside a run of rows at one position, and whether there is a next one.
@@ -171,9 +172,10 @@ export async function syncFiles(
         // stayed unconfirmed, and its pages went out again in every cycle.
         if (sent.length === 0) {
           recordFileTombstoneAck(member.instanceId, spaceId, ackedPositionFrom(settledFileTombstones(through, peek)));
-          if (next === null || atPageBound(pages)) break;
+          if (next === null) break;
           continue;
         }
+        requests++;
         const ackInit = opts();
         const ackResp = await peerSafeFetch(endpoint, {
           ...ackInit,
@@ -193,7 +195,7 @@ export async function syncFiles(
         // acknowledge is counted. A 403 means a direction-blocked peer that will never accept our tombstones, and pruning
         // on a rejected push is precisely how a deleted file comes back.
         const ourTombstones = settledFileTombstones(through, peek);
-        if (ackResp.ok) {
+        if (ackResp.status === 200) {
           recordFileTombstoneAck(member.instanceId, spaceId, ackedPositionFrom(ourTombstones));
           // `refused` and `declined` are additive: an older peer sends neither. A re-send is refused or declined again, so the
           // position advances past them, as the record push's does, and the lines below are what tell an operator. (A
@@ -208,7 +210,8 @@ export async function syncFiles(
           log.debug(`${sentTo}: ${ackResp.status} — position not advanced`);
           break;
         }
-        if (next === null || atPageBound(pages)) break;
+        if (next === null) break;
+        if (stopAtPageBound(outcome, (why) => log.warn(`${sentTo} stopped: ${logSafe(why)}; the rest is sent next cycle.`), requests, MAX_TRANSFER_PAGES)) break;
       }
       sayPeerRefused('file tombstones', member.label, spaceId, refused);
       sayPeerDeclined('file tombstones', member.label, spaceId, declined);
