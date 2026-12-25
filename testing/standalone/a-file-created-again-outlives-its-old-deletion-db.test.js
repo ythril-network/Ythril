@@ -20,6 +20,7 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import fsp from 'node:fs/promises';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { build, peerToken, PEER_TOKEN } from './_push-door.mjs';
@@ -82,6 +83,21 @@ describe('a file created again outlives its old deletion', { skip }, () => {
     assert.deepEqual(await served(), rest, 'the served page');
     await door.sync();
     assert.deepEqual(sentIn(door.state.fileTombstonesReceived), rest, 'the push');
+  });
+
+  it('a file the disk gives no answer about proves nothing: its deletion is sent, and left out once the file can be seen', async () => {
+    await file('unseen');
+    await deletions().insertOne(old('unseen', 0));
+    const real = fsp.lstat;
+    let asked = 0;
+    fsp.lstat = async (p, ...rest) => {
+      if (!String(p).endsWith('unseen.txt')) return real.call(fsp, p, ...rest);
+      asked++;
+      throw Object.assign(new Error('EIO: i/o error, lstat'), { code: 'EIO' });
+    };
+    try { assert.deepEqual(await served(), ['unseen'], 'a failed look is taken for a file that is there'); } finally { fsp.lstat = real; }
+    assert.ok(asked > 0, 'fixture: nothing looked at the file');
+    assert.deepEqual(await served(), []);
   });
 
   it('a page of which nothing is sent does not stop the later ones, and the confirmation covers what was left out', async () => {

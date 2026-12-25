@@ -660,7 +660,9 @@ answer is lost is read back while the hold is still held. On the serving instanc
   `rowSeq` the seq of the file record that act deleted, the version it erased (neither carries content, and an older
   server sends neither). **With `cursor` it pages**: one page in order of this server's own position for each
   tombstone, and `{ tombstones, nextCursor }` where `nextCursor` is opaque, echoed back as `cursor`, and `null` on
-  the last page; a `cursor` it cannot read answers `400` (`cursor must be a cursor a previous page of this route
+  the last page. A tombstone without `rowSeq` whose file was created again here is left out, in both modes
+  ([Version](../sync-protocol.md#file-tombstones-who-may-delete-which-version-and-what-is-removed)), so a page can hold
+  few tombstones or none while more follow: only `nextCursor: null` is the end. A `cursor` it cannot read answers `400` (`cursor must be a cursor a previous page of this route
   returned`), and an empty one reads as none. A client does not build a cursor beyond the opening one its first
   request carries: the sync engine opens with the start of time, `1970-01-01T00:00:00.000Z`, in the encoded form
   `MTk3MC0wMS0wMVQwMDowMDowMC4wMDBa`, which a server with the paged mode reads as "from the beginning" (an empty
@@ -678,7 +680,8 @@ answer is lost is read back while the hold is still held. On the serving instanc
   (part of `applied`). `refused` and `declined` are omitted when zero, so an older receiver's `{ applied }` reads
   alike. **A tombstone is applied only when its authority holds** (the same two grounds as a record's, with the
   file's record as the target) **and only to the version it names**: a file row whose seq is above `rowSeq` is a
-  re-creation made after the deletion and is kept. **A row that arriving bytes created has no author for this purpose**:
+  re-creation made after the deletion and is kept. A tombstone without `rowSeq` spares a file its issuer created after `deletedAt`,
+  and takes any other file at the path. **A row that arriving bytes created has no author for this purpose**:
   when a peer delivers a file's bytes before its metadata, the receiver's row is a placeholder (seq 0, authored only by
   the peer that delivered the bytes), and the file's origin deleting it is applied, not declined. A row anybody authored
   (metadata at a seq above 0) is protected from another peer's tombstone as before. An element without `issuer` (an older
@@ -706,7 +709,7 @@ answer is lost is read back while the hold is still held. On the serving instanc
   sender remembers per hash and does not resend until the file changes; a look that fails only after that first one is a
   retryable `503` the sender does not remember) and the manifest download leaves the path for the next cycle. A chunked upload is decided before its target is written, and a peer that promises the whole file's hash (`x-expected-sha256`, below) is asked at its FIRST range, by path and promised hash, so a shadowed file is turned away (`200 { "tombstoned": true }`) before any range is staged; the last range's check of the staged bytes stays the authoritative one. A path a
   peer supplies is resolved before it is looked up (`x/../file` is `file`). A user's own upload is never refused, and a
-  tombstone held from before the upgrade carries no `rowSeq` and shadows nothing. See
+  tombstone held from before the upgrade carries no `rowSeq` and shadows no metadata. See
   [Files API](05-files-api.md#delete-a-file).
 - **A peer's bytes are recorded by one function, whichever door they came through.** The upload door (`POST /api/files/:spaceId`
   with a peer token, single or chunked) and the manifest pull both record an arrival the same way: the row (size and hash,
