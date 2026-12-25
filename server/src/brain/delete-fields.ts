@@ -13,7 +13,7 @@ import { isObjectInternalKey } from '../util/object-internal-keys.js';
 import { RequestRefusal } from '../util/errors.js';
 import { SCHEMA_FINGERPRINT_FIELD } from '../spaces/schema-stamp.js';
 import type { KnowledgeType } from '../config/types-knowledge.js';
-import { languageKeyOf, namesALanguageTwice, type CompanionRule } from './merge-fields.js';
+import { languageKeyOf, languagesOf, namesALanguageTwice, type CompanionRule } from './merge-fields.js';
 
 const SYSTEM_FIELDS = new Set([
   'id', '_id', 'name', 'type', 'spaceId', 'createdAt', 'updatedAt',
@@ -131,6 +131,8 @@ export function applyDeleteFields(
  *
  * A key that the same write states (`written`, its own properties) stays, unless a path names it as it is spelled there: an editor that
  * corrects `label@DE` to `label@de`, or back, sends the new key and the removal of the old one, and the text it wrote went with it (Q-1195).
+ *
+ * The bag's languages are read once for all paths (`languagesOf`), and not at all when no path names one (Q-1215).
  */
 function languagePathsWhole(merged: Record<string, unknown>, paths: readonly string[], rule: CompanionRule, written: Readonly<Record<string, unknown>>): string[] {
   // The stated keys, each as the merge stored it: in canonical case, or all as they are spelled when one language is written twice.
@@ -139,15 +141,13 @@ function languagePathsWhole(merged: Record<string, unknown>, paths: readonly str
   const out = paths.filter(path => !(path.startsWith('properties.') && kept.has(path.slice('properties.'.length))));
   const bag = merged['properties'];
   if (typeof bag !== 'object' || bag === null || Array.isArray(bag)) return out;
-  for (const path of paths) {
-    if (!path.startsWith('properties.')) continue;
-    const named = languageKeyOf(rule, path.slice('properties.'.length));
-    if (named === undefined) continue;
-    for (const stored of Object.keys(bag)) {
-      if (languageKeyOf(rule, stored)?.id === named.id && !kept.has(stored) && !out.includes(`properties.${stored}`)) out.push(`properties.${stored}`);
-    }
+  const named = new Set(paths.flatMap(path => (path.startsWith('properties.') ? languageKeyOf(rule, path.slice('properties.'.length))?.id ?? [] : [])));
+  if (named.size === 0) return out;
+  const whole = new Set(out);
+  for (const [id, { spellings }] of languagesOf(rule, bag as Readonly<Record<string, unknown>>)) {
+    if (named.has(id)) for (const stored of spellings) if (!kept.has(stored)) whole.add(`properties.${stored}`);
   }
-  return out;
+  return [...whole];
 }
 
 /**
