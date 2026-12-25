@@ -25,5 +25,5 @@ ENV HF_HOME=/tmp/hf HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 USER nlp
 EXPOSE 8102
 
-# One worker: inference is CPU-bound and the model is ~0.5 GB in memory; scale with replicas.
+# One worker: inference is CPU-bound and the process holds ~0.8 GB (~2.7 GB while it loads); scale with replicas.
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8102", "--workers", "1"]

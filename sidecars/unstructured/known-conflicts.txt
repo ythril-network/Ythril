@@ -1,3 +1,4 @@
 # What `uv pip check` says about the finished image. The build compares it line for line and stops on any difference.
 # docs/dependencies.md gives the reason for each.
+The package `opencv-contrib-python-headless` requires `numpy>=2,<2.3.0 ; python_full_version >= '3.9'`, but `2.4.4` is installed
 The package `unstructured-inference` requires `opencv-python>=4.13.0.90`, but it's not installed
