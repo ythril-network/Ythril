@@ -52,9 +52,9 @@ describe('the layout worker on the y-flows export', () => {
 
   // The thread's own CPU time, not the wall clock: the suite runs its files on parallel worker threads, and on a host whose CPUs are
   // all booked the wall clock counted the wait for a CPU as layout time (6069 ms in a full preflight, 2026-12-04). In GitHub's milliseconds,
-  // the least of two runs.
+  // of one run: a page lays its cloud out once.
   beforeAll(() => {
-    ({ result: first, ms } = leastGithubMs(() => run(request(cloud)), 2));
+    ({ result: first, ms } = leastGithubMs(() => run(request(cloud)), 1));
   }, 60_000);
 
   it(`lays out the ${cloud.ids.length} records within the budget`, () => {

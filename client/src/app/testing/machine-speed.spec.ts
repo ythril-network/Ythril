@@ -8,7 +8,7 @@
  * the helper. Each is of one kind only, where the fixed work is a mix, so a machine that slows the mix and the works apart is seen.
  */
 import { describe, expect, it } from 'vitest';
-import { leastGithubMs } from './machine-speed';
+import { leastGithubMs, timesSlowerThanGithub } from './machine-speed';
 import { threadCpuMs } from './thread-cpu-time';
 
 /** A reading may be off by a third of the truth, either way. */
@@ -82,8 +82,29 @@ describe('leastGithubMs, the least time of several passes in GitHub\'s milliseco
     expect(result).toBe(60);
   });
 
+  it('times the fixed work three times also beside a single pass, so one busy moment of the host is not the scale', () => {
+    const costs = [300, 150, 150];
+    let passes = 0, calls = 0;
+    const { ms } = leastGithubMs(() => { passes++; spin(200)(); }, 1, undefined, undefined, () => spin(costs[calls++]!)());
+    expect(passes, 'the work itself runs once').toBe(1);
+    expect(calls).toBe(costs.length);
+    expect(ms / 200, 'scaled by the least of the three').toBeGreaterThan(LEAST_SHARE);
+  });
+
   it('refuses a fixed work so short that a step of the clock (10 ms) is more than an eighth of it, which would make the scale a guess', () => {
     expect(() => leastGithubMs(() => 0, 1, undefined, 1, spin(60))).toThrow(/fixed work/);
     expect(() => leastGithubMs(() => 0, 1, undefined, 1, () => undefined)).toThrow(/fixed work/);
   });
+});
+
+describe('timesSlowerThanGithub, for a spec whose code reads a clock itself', () => {
+  it('answers the least of three readings of the fixed work over what it costs on GitHub, and refuses one too short', () => {
+    const costs = [900, 300, 300];
+    let calls = 0;
+    const slower = timesSlowerThanGithub(() => spin(costs[calls++]!)());
+    expect(calls).toBe(costs.length);
+    expect(slower / 2, 'a fixed work of 300 ms, 150 ms on GitHub: twice as slow').toBeGreaterThan(LEAST_SHARE);
+    expect(slower / 2).toBeLessThan(MOST_SHARE);
+    expect(() => timesSlowerThanGithub(spin(60))).toThrow(/fixed work/);
+  }, 60_000);
 });
