@@ -435,7 +435,7 @@ network. They are documented here because runtime infrastructure must be listed 
 | `ythril-unstructured` (first-party, built from `sidecars/unstructured`) | The image `unstructured` runs in Compose: the pinned `unstructured-api` image with seven Python packages raised, which closes its critical security holes. | Apache-2.0, as the upstream image it derives from; the raised packages are Apache-2.0, MIT, MIT-CMU and BSD-3-Clause. See `sidecars/unstructured/LICENSES.md`. |
 | `ythril-doc-render` (first-party, built from `sidecars/doc-render`) | Renders PDF pages to PNG images for the F11 VLM document-extraction path (`documentProcessing.mode` `vlm`/`auto`/`max`). | Apache-2.0. Wraps **PDFium** via `pypdfium2` (Apache-2.0 / BSD-3-Clause) + Pillow (MIT-CMU) — all permissive. Deliberately **not** PyMuPDF (AGPL-3.0). See `sidecars/doc-render/LICENSES.md`. |
 | `ythril-doc-office` (first-party, built from `sidecars/doc-office`) — **optional** | Renders **office** docs (DOCX/EPUB/…) to PNG images for the same VLM path: LibreOffice converts to PDF, then PDFium rasterizes. Opt-in via the compose `office` profile. | LibreOffice is **MPL-2.0 / LGPL-3.0** (not AGPL), invoked as a **separate process** (not linked); PDFium/Pillow permissive. See `sidecars/doc-office/LICENSES.md`. |
-| `ythril-doc-nlp` (first-party, built from `sidecars/doc-nlp`) | Finds the candidate mentions the conversation extractor (`F-31`) builds entities from: spaCy's `en_core_web_trf` named entities and noun phrases. Bundled; `DOC_NLP_REPLICAS=0` leaves it out. | MIT (spaCy, the model, RoBERTa-base, spacy-transformers), Apache-2.0 (Transformers), BSD-3-Clause (PyTorch CPU). See `sidecars/doc-nlp/LICENSES.md`. |
+| `ythril-doc-nlp` (first-party, built from `sidecars/doc-nlp`) | Finds the candidate mentions the conversation extractor (`F-31`) builds entities from: spaCy's `en_core_web_trf` named entities and noun phrases. Bundled; `DOC_NLP_REPLICAS=0` switches it off. | MIT (spaCy, the model, RoBERTa-base, spacy-transformers), Apache-2.0 (Transformers), BSD-3-Clause (PyTorch CPU). See `sidecars/doc-nlp/LICENSES.md`. |
 
 **Where they are referenced.** `ollama`, `whisper`, `unstructured`, and `doc-render` are all services in
 `docker-compose.yml`, as are the one-shot model fetchers `ollama-models` and `whisper-models`. `ollama`/`whisper` also have matching Kubernetes manifests
@@ -668,8 +668,11 @@ repository on every version bump (the link is in the header of
 
 ### Leave a sidecar out
 
-A switch set to `0` in `.env` still costs the download. To save that as well, give the service a profile that nobody switches on, in a
-`docker-compose.override.yml` beside `docker-compose.yml`. Compose reads that file by itself, and git ignores it:
+A switch set to `0` in `.env` still costs the download. To save that as well, give the service a profile that nobody switches on:
+
+1. If its container already runs, remove it: `docker rm -f ythril-unstructured`. The next step leaves a running container as it is.
+2. Write this into `docker-compose.override.yml` beside `docker-compose.yml`. If you have that file already, add only the lines from
+   `unstructured:` on, under the `services:` that stands there; a second `services:` stops Compose from starting anything.
 
 ```yaml
 services:
@@ -677,5 +680,6 @@ services:
     profiles: ["off"]
 ```
 
-`docker compose up -d` then neither fetches, builds nor starts it. Write `ollama-models` beside `ollama`, and `whisper-models` beside
-`whisper`, in the same way. A container that already runs stays: remove it with `docker rm -f ythril-unstructured`.
+`docker compose up -d` then neither fetches, builds nor starts it. For `ollama` write `ollama-models` in the same way as well, for
+`whisper` also `whisper-models`; `doc-nlp` stands alone. Compose reads the file by itself, and git ignores it. If you name your Compose
+files yourself, with `-f` or `COMPOSE_FILE`, name this one there too.

@@ -603,7 +603,7 @@
       - ythril-convert   # isolated: no DB, no internet
 
   # Candidate mentions for the conversation extractor (F-31): spaCy's transformer pipeline on CPU PyTorch,
-  # ~3 GB. Bundled like the other models; `DOC_NLP_REPLICAS=0` in .env leaves it out, and conversation
+  # ~3 GB. Bundled like the other models; `DOC_NLP_REPLICAS=0` in .env switches it off, and conversation
   # extraction is then refused with that setting named. It reads conversation text, so it gets the
   # doc-render hardening: non-root, read-only rootfs (a tmpfs for the model cache), internal network, no egress.
   doc-nlp:

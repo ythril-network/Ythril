@@ -12,8 +12,8 @@
  *
  * - A report that names no package is refused, never read as clean: the search read nothing.
  * - Only critical holes with a fix count. Without a fix there is nothing to raise.
- * - Holes rated high are a warning with the names of their packages, never red. Some of them anybody can use without a login,
- *   and a rating does not say which: somebody has to read the names.
+ * - Holes rated high are a warning with the names of their packages, never red. The rating does not say how much one matters here:
+ *   somebody has to read the names.
  * - A hole in a maker's image counts also where our sidecar on that image raises the package: the Kubernetes manifests run the
  *   maker's image as it is. docs/dependencies.md names what stays open there.
  * - What is in the finished images beyond that is not read: the system packages our Dockerfiles install (ffmpeg in the app,
