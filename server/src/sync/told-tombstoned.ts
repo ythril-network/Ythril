@@ -19,6 +19,9 @@
  * A peer that KEPT ITS OWN COPY is asked again only over another copy: what is remembered is our hash together with the one the
  * peer listed for the path at the offer, so a peer that no longer has the file is offered it again.
  *
+ * The same question stands on the pull side: a CONFLICT COPY of exactly these bytes of the peer lies here already. While both
+ * sides differ, every cycle would otherwise fetch the peer's version and store it beside ours once more.
+ *
  * ## One module, one memory for each answer
  *
  * Each is one question (`uploadAnswerMemory`: peer, space, path, hash), kept as an INSTANCE of its own so that a
@@ -27,8 +30,8 @@
  *
  * ## Why in memory
  *
- * It is a saving, never a rule: a restart forgets it and costs one more upload per path, answered the same way, and nothing
- * is lost. A persisted copy would be one more local field on a
+ * It is a saving, never a rule: a restart forgets it and costs one more upload per path, answered the same way, and one more
+ * conflict copy per file that still differs, and nothing is lost. A persisted copy would be one more local field on a
  * replicated row (classified, restored, exported) for a saving that is only ever one request. Bounded (`LruMap`, least recently
  * used out), so a space of ten thousand deleted files costs a fixed amount of memory.
  */
@@ -61,6 +64,7 @@ export function uploadAnswerMemory(): UploadAnswerMemory {
 const told = uploadAnswerMemory();
 const refused = uploadAnswerMemory();
 const kept = uploadAnswerMemory();
+const conflictCopies = uploadAnswerMemory();
 
 /** Remember that `peerId` answered an upload of `path` with `sha256` as a deleted file's bytes. */
 export function noteToldTombstoned(peerId: string, spaceId: string, path: string, sha256: string): void {
@@ -100,3 +104,16 @@ export function noteKeptItsOwn(peerId: string, spaceId: string, path: string, sh
 export function hasKeptItsOwn(peerId: string, spaceId: string, path: string, sha256: string, listed: string | undefined): boolean {
   return kept.was(peerId, spaceId, path, offerOf(sha256, listed));
 }
+
+/** Remember that `peerId`'s version `sha256` of `path` lies here as a conflict copy, with its record. */
+export function noteConflictCopy(peerId: string, spaceId: string, path: string, sha256: string): void {
+  conflictCopies.note(peerId, spaceId, path, sha256);
+}
+
+/** Was exactly this version of `peerId` stored beside ours already? Another version is another copy. */
+export function hasConflictCopy(peerId: string, spaceId: string, path: string, sha256: string): boolean {
+  return conflictCopies.was(peerId, spaceId, path, sha256);
+}
+
+/** Forget every conflict copy. For tests. */
+export function forgetConflictCopies(): void { conflictCopies.clear(); }

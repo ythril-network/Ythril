@@ -41,7 +41,7 @@ import { declinedCountOf, refusedCountOf, sayPeerDeclined, sayPeerRefused } from
 import { serverCursorOf } from './position-run-pager.js';
 import { MAX_TRANSFER_PAGES, stopAtPageBound, type TransferOutcome } from './watermark.js';
 import {
-  noteToldTombstoned, wasToldTombstoned, noteRefusedUpload, wasRefusedUpload, noteKeptItsOwn, hasKeptItsOwn,
+  noteToldTombstoned, wasToldTombstoned, noteRefusedUpload, wasRefusedUpload, noteKeptItsOwn, hasKeptItsOwn, noteConflictCopy, hasConflictCopy,
 } from './told-tombstoned.js';
 import { pushStoredFile, type SendUpload } from './file-push.js';
 import { assertSpaceTakesWrites, isActRefusal } from '../spaces/space-write-gate.js';
@@ -321,6 +321,9 @@ export async function syncFiles(
         continue;
       }
       if (notNow.has(key)) continue;
+      // This version of the peer lies beside ours already: neither fetched nor stored once more. Only a conflict asks it, so a file
+      // we lack and one the peer alone changed are always fetched. A restart forgets it and costs one more copy per file.
+      if (action === 'conflict-copy' && hasConflictCopy(member.instanceId, spaceId, key, remote.sha256)) continue;
 
       try {
         // The one place this entry's path meets the disk: resolved WITH the symlink check, before a byte is fetched for a path
@@ -452,6 +455,8 @@ export async function syncFiles(
               detectedAt: new Date().toISOString(),
             };
             await col<ConflictDoc>(spaceCollection(spaceId, 'conflicts')).insertOne(asDoc<ConflictDoc>(conflictDoc));
+            // The hash of the bytes that were stored, not the one the peer listed: only what lies here is not fetched again.
+            noteConflictCopy(member.instanceId, spaceId, key, staged.sha256);
 
             log.warn(
               `FILE_CONFLICT: '${peerText(key)}' from peer '${peerText(member.label)}' differs from local copy. ` +
