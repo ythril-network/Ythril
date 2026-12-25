@@ -15,7 +15,8 @@
  *    after the choice. `languages` names only the properties the projected record still holds.
  *  - **Two accounts of the parameter.** `LANG_SCHEMA` is the one declaration every read tool spreads, so name, meaning and wording live here.
  *
- * Keys of other properties, and a quantity's `<q>@unit`, are never touched. Cost: one `companionsOf` per record answered with an ask.
+ * Keys of other properties, and a quantity's `<q>@unit`, are never touched. Cost: one `companionsOf` and one more
+ * pass over the keys per record answered with an ask, however many properties the type marks.
  */
 import { readLanguageTag, companionOf, companionsOf, LANGUAGE_TAG_MAX, type LanguageTag } from '@ythril-network/schema';
 import type { KnowledgeType, SpaceMeta } from '../config/types.js';
@@ -91,14 +92,11 @@ export function inLanguage<T extends object>(record: T, kind: string, meta: Spac
   const marked = Object.entries(type?.propertySchemas ?? {}).filter(([, p]) => p?.carries?.kind === 'languages').map(([name]) => name);
   if (!type || !isPlain(props) || marked.length === 0) return { ...rec, languages } as unknown as T;
   const read = companionsOf(props, type);
-  const out: Doc = { ...props };
+  // Every language key goes, in one pass for all marked properties, so each stored key's language is read once here however many are marked.
+  const out: Doc = Object.fromEntries(Object.entries(props).filter(([key]) => companionOf(key, type).kind !== 'language'));
   for (const property of marked) {
     const found = read.byProperty.get(property);
     const langs = found?.languages ?? new Map();
-    for (const key of Object.keys(props)) {
-      const c = companionOf(key, type);
-      if (c.kind === 'language' && c.property === property) delete out[key];
-    }
     const hit = lookupLanguage(ask, langs.keys());
     if (hit !== undefined) {
       const chosen = langs.get(hit)!;
