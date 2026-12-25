@@ -147,7 +147,8 @@ describe('a pairing with an introduced instance', { skip: privateAddressSkipReas
   });
 
   it('a slash at the end makes no other address', async () => {
-    const loader = await boot('club', true, { url: `${onRecord.url}/` });
+    const loader = await boot('club', true, { url: onRecord.url });
+    networkOf(loader, 'net-2').members[0].url = `${onRecord.url}/`;
     status = 200;
     assert.equal((await pairing.answerPairing(NET, { instanceId: SUBJECT, token: HANDED })).status, 200);
     assert.deepEqual(onRecord.seen.map(s => s.url), [`/api/sync/networks/${NET}/pair/confirm`]);
@@ -248,7 +249,7 @@ describe('a pairing with an introduced instance', { skip: privateAddressSkipReas
     it('is refused after a restart in the middle, stores nothing, and a later cycle starts the pairing anew', async () => {
       // The config a restart finds: the introduction with the token of a pairing whose request died with the process.
       const loader = await boot('club', true, { url: onRecord.url, pairingTokenId: 'token-of-the-pairing', attempts: 1, lastAttemptAt: '2026-01-01T00:00:00.000Z' });
-      assert.equal((await confirm(loader)).status, 403);
+      assert.equal((await confirm(loader)).status, 409);
       assert.deepEqual(held(loader), UNTOUCHED);
       assert.equal(listed(loader), undefined);
 
@@ -304,7 +305,7 @@ describe('a pairing with an introduced instance', { skip: privateAddressSkipReas
       deadline.abort(new Error('the deadline'));
       await hanging;
       release.open();
-      assert.equal((await confirm(loader)).status, 403, 'the pairing that ended can still be confirmed');
+      assert.equal((await confirm(loader)).status, 409, 'the pairing that ended can still be confirmed');
       assert.equal(listed(loader), undefined);
       const live = await findMatchingToken(JSON.parse(onRecord.seen.at(-1).body).token);
       assert.deepEqual(held(loader), { outbound: HANDED, inbound: [live?.id] });
