@@ -61,8 +61,9 @@ export interface StoredFileTombstone extends FileTombstoneDoc {
   storedVia?: string;
   /**
    * `true` on a tombstone THIS instance's own act wrote (stamped when it is noted, `writePendingFileTombstones`, and when it is published), absent on one stored
-   * from a peer or published before 6.0. The local mark `sync/issued-here.ts` asks, never the `issuer` text, which a peer writes: a tombstone that named this instance
-   * as issuer is no proof of a deletion this instance made. Never on the wire (`WIRE`).
+   * from a peer, on one published before 6.0, and on one a release up to 6.5 published after the stale settle had dropped its note. The local mark
+   * `sync/issued-here.ts` asks, never the `issuer` text, which a peer writes: a tombstone that named this instance as issuer is no proof of a deletion this
+   * instance made. Never on the wire (`WIRE`).
    */
   issuedHere?: true;
   /** This instance's own position for the tombstone, for paging, acknowledgement and pruning: the publish time of an
