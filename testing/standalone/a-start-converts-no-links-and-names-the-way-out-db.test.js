@@ -15,7 +15,9 @@
  *   to be merged first. Marked, it would lose the links of the merged facts at the next start.
  * - **It cannot be read:** it stays unmarked and is named with the reason, and the space after it is still asked.
  *
- * A marked space with left-over lists is cleared as before (`the-retired-arrays-leave-the-disk-db.test.js`).
+ * A marked space is asked as well, because facts can have been copied into it since. A listed link that is a record, was removed (its tombstone
+ * stands) or names a record that is gone is a left-over, and the lists are cleared (`the-retired-arrays-leave-the-disk-db.test.js`). Any other
+ * one is the only copy of a link: nothing of the space is cleared, the mark goes, and the ERROR line names the space.
  *
  * Run: `node --test testing/standalone/a-start-converts-no-links-and-names-the-way-out-db.test.js` (a Mongo the harness accepts, a prior
  * `npm run build` in server/).
@@ -47,8 +49,15 @@ const UNREADABLE = 'cannot-be-read';
 /** Its facts lie under today's name and, with a link, under the name from before 5.0 as well: what the rename of the collection leaves for a person. */
 const TWICE = 'holds-two-facts-collections';
 const TWICE_NO_LINK = 'holds-two-without-a-link';
+/** Marked as converted, with a fact that lists a link: whether the list is a left-over depends on what else is known of that link. */
+const MARKED_NOWHERE = 'marked-link-nowhere-else';
+const MARKED_CHRONO = 'marked-entry-link-nowhere-else';
+const MARKED_RECORD = 'marked-link-is-a-record';
+const MARKED_REMOVED = 'marked-link-was-removed';
+const MARKED_TARGET_GONE = 'marked-target-is-gone';
+const MARKED = [MARKED_NOWHERE, MARKED_CHRONO, MARKED_RECORD, MARKED_REMOVED, MARKED_TARGET_GONE];
 const LAST = 'comes-last';
-const SPACES = [...HOLDING.map(h => h.id), NONE, EMPTY, GONE, UNREADABLE, TWICE, TWICE_NO_LINK, LAST];
+const SPACES = [...MARKED,...HOLDING.map(h => h.id), NONE, EMPTY, GONE, UNREADABLE, TWICE, TWICE_NO_LINK, LAST];
 
 let mongo, loader, outcome;
 const lines = [];
@@ -82,9 +91,22 @@ describe('a start converts no links (real MongoDB)', { skip }, () => {
       await db.collection(`${id}_memories`).insertOne(row(id, 'facts', { _id: `${id}-older`, ...over }));
     }
     await db.collection(`${LAST}_facts`).insertOne(row(LAST, 'facts'));
+    const { linkIdFor } = await import('../../server/dist/brain/link-id.js');
+    for (const id of MARKED) {
+      const [collection, kind] = id === MARKED_CHRONO ? ['chrono', 'chrono'] : ['facts', 'fact'];
+      if (id !== MARKED_TARGET_GONE) await db.collection(`${id}_entities`).insertOne({ _id: ENTITY, spaceId: id, name: 'E', type: 'thing', seq: 1 });
+      // The row before it lists a link that is settled, so a read that stops at the first list shows.
+      const settled = row(id, collection, { entityIds: ['bbbbbbbb-0000-4000-8000-000000000061'] });
+      const listing = row(id, collection, { _id: `${id}-with-a-link`, entityIds: [ENTITY], seq: 2 });
+      await db.collection(`${id}_${collection}`).insertMany([settled, listing]);
+      const linkId = linkIdFor(listing._id, kind, ENTITY, 'entity');
+      if (id === MARKED_RECORD) await db.collection(`${id}_links`).insertOne({ _id: linkId, spaceId: id, from: listing._id, fromKind: kind, to: ENTITY, toKind: 'entity', seq: 3 });
+      if (id === MARKED_REMOVED) await db.collection(`${id}_tombstones`).insertOne({ _id: linkId, spaceId: id, type: 'link', seq: 3, deletedAt: '2026-01-01T00:00:00.000Z' });
+    }
 
     fs.writeFileSync(process.env['CONFIG_PATH'], JSON.stringify({
-      instanceId: 'start-links-test', instanceLabel: 'test', tokens: [], networks: [], spaces: SPACES.map(id => ({ id, label: id, folders: [] })),
+      instanceId: 'start-links-test', instanceLabel: 'test', tokens: [], networks: [],
+      spaces: SPACES.map(id => ({ id, label: id, folders: [], ...(MARKED.includes(id) ? { completeLinkage: true } : {}) })),
     }), { mode: 0o600 });
     loader = await import('../../server/dist/config/loader.js');
     loader.loadConfig();
@@ -130,6 +152,25 @@ describe('a start converts no links (real MongoDB)', { skip }, () => {
       assert.equal(marked(id), true, JSON.stringify(outcome));
       const { linkConversionRefusal } = await import('../../server/dist/brain/link-adjacency.js');
       assert.equal(linkConversionRefusal(loader.getConfig().spaces.find(s => s.id === id)), null, 'its connections cannot be read');
+    });
+  }
+
+  for (const [id, collection] of [[MARKED_NOWHERE, 'facts'], [MARKED_CHRONO, 'chrono']]) {
+    it(`a marked space whose listed link is nowhere else (${collection}) keeps the list, loses the mark and is named with the way out`, async () => {
+      assert.deepEqual((await mongo.getDb().collection(`${id}_${collection}`).findOne({ _id: `${id}-with-a-link` })).entityIds, [ENTITY],
+        'the start cleared the only copy of a link');
+      assert.equal(marked(id), false, 'the space still says that every link of it is a record');
+      const naming = errorLines().filter(l => l.includes(id));
+      assert.equal(naming.length, 1, lines.join('\n'));
+      assert.match(naming[0], /6\.5/, 'the line does not say which version converts the space');
+      assert.ok(outcome.unconverted.includes(id), JSON.stringify(outcome));
+    });
+  }
+
+  for (const [id, why] of [[MARKED_RECORD, 'is a record'], [MARKED_REMOVED, 'was removed'], [MARKED_TARGET_GONE, 'names a record that is gone']]) {
+    it(`a marked space whose listed link ${why} is cleared and stays marked`, async () => {
+      assert.equal(await mongo.getDb().collection(`${id}_facts`).countDocuments({ entityIds: { $exists: true } }), 0, 'a left-over list was not cleared');
+      assert.equal(marked(id), true, 'a space with nothing to convert lost its mark, so its connections cannot be read');
     });
   }
 
