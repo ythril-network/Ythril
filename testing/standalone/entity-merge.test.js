@@ -48,6 +48,7 @@ const VALID_BOOLEAN_FNS = new Set(['and', 'or', 'xor']);
 // used to build fixtures. It is therefore NOT evidence about `computeMergePlan`, which currently has
 // no test that imports it at all — tracked in QA-TODO.
 const { validateResolution, applyResolutions } = await import('../../server/dist/brain/merge.js');
+const { languageKeyOf } = await import('../../server/dist/brain/merge-fields.js');
 
 function resolvePropertyType(key, value, schemas) {
   const schema = schemas?.[key];
@@ -303,6 +304,32 @@ describe('Entity merge — resolution application', () => {
     assert.equal(result.score, 90);
     assert.equal(result.name, 'Bob');
     assert.equal(result.extra, true);
+  });
+});
+
+describe('Entity merge — conflicts of languages', () => {
+  /** A type whose `label` carries languages, and how often its declarations were asked for. */
+  const countedType = () => ({ reads: 0, get propertySchemas() { this.reads += 1; return { label: { type: 'string', carries: { kind: 'languages' } } }; } });
+  const absorb = (key) => ({ key, type: 'string', survivorValue: 'old', absorbedValue: 'new', resolved: true, resolution: 'absorbed' });
+
+  it('a resolution replaces every spelling the survivor holds of its language, and no other language', () => {
+    const survivor = { label: 'chair', 'label@DE': 'old', 'label@de--ltr': 'old', 'label@fr': 'kept', 'label@pl': 'kept' };
+    const conflicts = [absorb('label@de'), { ...absorb('label@pl'), resolution: 'survivor' }];
+    assert.deepEqual(applyResolutions(survivor, {}, conflicts, [], countedType()), { label: 'chair', 'label@de': 'new', 'label@fr': 'kept', 'label@pl': 'kept' });
+  });
+
+  // The language of each stored key is read once, however many conflicts the merge has (Q-1215). Counted, never timed.
+  it('the language of a stored key is read once, however many conflicts there are', () => {
+    const key = (i) => `label@de-x-l${i}`;
+    const [conflicts, stored] = [20, 50];
+    const one = countedType();
+    assert.ok(languageKeyOf(one, key(0)), 'the key names no language here, so this case proves nothing');
+    const survivor = Object.fromEntries(Array.from({ length: stored }, (_, i) => [key(i), 'old']));
+    const type = countedType();
+    const result = applyResolutions(survivor, {}, Array.from({ length: conflicts }, (_, i) => absorb(key(i))), [], type);
+    assert.deepEqual(Object.values(result).filter(v => v === 'new').length, conflicts);
+    // Once for each conflict and each stored key; the one more is the function's own look at the declarations.
+    assert.ok(type.reads <= (conflicts + stored + 1) * one.reads, `${type.reads / one.reads} languages read for ${conflicts} conflicts and ${stored} stored keys`);
   });
 });
 
