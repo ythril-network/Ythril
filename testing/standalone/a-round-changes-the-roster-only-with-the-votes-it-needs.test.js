@@ -146,6 +146,8 @@ describe('an honest round on a tree ends as it always did', () => {
     root: [A, network('braintree', [child(B, A)])],
     middle: [B, network('braintree', [member(A, { direction: 'pull' }), child(C, B)], { myParentInstanceId: A })],
     low: [C, network('braintree', [member(B, { direction: 'pull' }), child(X, C)], { myParentInstanceId: B })],
+    /** B was entered without a parent: it is a child of the instance that lists it. UNKNOWN is a second child, not on the path. */
+    unstated: [A, network('braintree', [member(B, { direction: 'push' }), child(UNKNOWN, A), child(C, B)])],
   };
   const OPEN = null;
   /** [case, whose view, opened here, kind, subject, the path the opener names, casts so far, how it stands] */
@@ -166,6 +168,11 @@ describe('an honest round on a tree ends as it always did', () => {
     ['the parent of the leaf removes it, its parent agrees', 'low', true, 'remove', X, [C, B], [C, B], 'passed'],
     ['the middle is served that removal, the root has not voted', 'middle', false, 'remove', X, [C, B], [C, B], OPEN],
     ['the middle is served that removal, the whole path agrees', 'middle', false, 'remove', X, [C, B], [C, B, A], 'passed'],
+    ['below a child entered without a parent, the root has not voted', 'unstated', false, 'remove', C, [B, A], [B], OPEN],
+    ['below a child entered without a parent, the path agrees', 'unstated', false, 'remove', C, [B, A], [B, A], 'passed'],
+    ['the root removes a member below such a child, only its own yes', 'unstated', true, 'remove', C, [B, A], [A], OPEN],
+    ['such a child\'s own removal, opened elsewhere, without the root\'s yes', 'unstated', false, 'remove', B, [B, A], [UNKNOWN, C], OPEN],
+    ['such a child\'s own removal, opened elsewhere, with the root\'s yes', 'unstated', false, 'remove', B, [B, A], [A], 'passed'],
   ];
   for (const [name, view, openedHere, kind, subject, requiredVoters, voted, expected] of ROWS) {
     it(name, async () => {
