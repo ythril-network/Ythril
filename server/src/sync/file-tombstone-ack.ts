@@ -20,7 +20,8 @@
  *
  * Same asymmetry as the record half: a tombstone kept too long is a few hundred bytes, one dropped too early
  * lets a deleted file come back on the next manifest sync. So a peer whose position is unknown blocks its
- * space, and "unknown" includes every peer we have never had a 200 from.
+ * space, and "unknown" includes every peer we have never had a 200 from. One exception: the leading pages of which
+ * nothing is sent, because the file of every deletion in them was created again, are passed without an answer.
  */
 import type { Config } from '../config/types.js';
 import { getConfig, saveConfigSoon } from '../config/loader.js';

@@ -161,8 +161,10 @@ export const STORED_ROW_PROJECTION = { seq: 1, createdAt: 1, sha256: 1, deletedA
  * A later deletion of a path whose record was missing or could not be read names none either.
  *
  * Yes only on proof, from the live row alone:
- *  - **its author is the instance that issued the deletion**, so both times were read from one clock. A deletion that names no issuer is read as its
- *    deliverer's; if another instance issued it, whose clock is behind the author's by more than the age of the file, the file stays;
+ *  - **its author is the instance that issued the deletion**, so both times come from one machine. Its position clock, which dates a deletion, never
+ *    goes back: when the machine's clock was set back, a file created again looks older than its deletion for that long, and the deletion counts.
+ *    A deletion that names no issuer is read as its deliverer's; if another instance issued it, whose clock is behind the author's by more than the
+ *    age of the file, the file stays;
  *  - **it has a version** (`seq` above 0). A row made for bytes that ARRIVED has none, and its `createdAt` is the time of the arrival
  *    (`recordArrivedFile`): the old file, sent back by a member that never had the deletion, would look new;
  *  - **it was created after the deletion**. `createdAt` and not `updatedAt`, which an edit of the description moves.
