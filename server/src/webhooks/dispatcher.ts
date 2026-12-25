@@ -20,7 +20,7 @@ import {
 } from './store.js';
 import { asDoc, col } from '../db/mongo.js';
 import { getConfig } from '../config/loader.js';
-import { ssrfSafeFetch } from '../util/ssrf.js';
+import { ssrfSafeFetch, STATUS_ONLY_MAX_BYTES } from '../util/ssrf.js';
 import { log, peerText } from '../util/log.js';
 import { publishBrainChange } from '../brain/brain-events.js';
 import type { WebhookEventType, WebhookEventPayload, WebhookDelivery, WebhookSubscription } from './types.js';
@@ -850,7 +850,7 @@ async function attemptDelivery(
       },
       body,
       signal: controller.signal,
-    }, { maxRedirects: webhookMaxRedirects() });
+    }, { maxRedirects: webhookMaxRedirects(), maxBytes: STATUS_ONLY_MAX_BYTES });
 
     clearTimeout(timeout);
 
