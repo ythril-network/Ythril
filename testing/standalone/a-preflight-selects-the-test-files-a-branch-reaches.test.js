@@ -248,7 +248,7 @@ describe('reached-test-files: the client specs that read server source as text',
 describe('reached-test-files: the client specs that read the client\'s own source as text', () => {
   const CLIENT_TREE = [
     ...TREE,
-    S('client/src/app/testing/tree.ts', "export const all = () => execFileSync('git', ['ls-files', 'src/app']);"),
+    S('client/src/app/testing/tree.ts', "export const all = () => readdirSync('src/app');"),
     S('client/src/app/testing/one-rule.spec.ts', "import { all } from './tree';"),
     S('client/src/app/pages/files/one-file.spec.ts', "const SRC = readFileSync(resolve(__dirname, './pane.component.ts'), 'utf8');"),
     S('client/src/app/pages/files/pane.component.ts', 'export class Pane {}'),
