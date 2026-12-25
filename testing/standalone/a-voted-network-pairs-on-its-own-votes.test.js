@@ -41,6 +41,14 @@ describe('a voted network pairs on its own votes', () => {
       assert.equal(intro.url, 'https://cccc.example');
     });
 
+    it(`${type}: a passed join round gives a waiting introduction the name and address the members voted on`, () => {
+      const net = voted(type, { introductions: [{ ...listed('cccc'), label: 'other', url: 'https://other.example', introducedBy: OTHER, introducedAt: T2, needsApproval: true }] });
+      assert.equal(introduceFromPassedJoin(net, SELF, passedJoin('cccc')), true);
+      assert.equal(net.introductions.length, 1);
+      const { label, url, needsApproval } = net.introductions[0];
+      assert.deepEqual({ label, url, needsApproval }, { label: 'cccc', url: 'https://cccc.example', needsApproval: undefined });
+    });
+
     it(`${type}: a round that did not pass, or names this instance or a member, introduces nothing`, () => {
       const net = voted(type);
       assert.equal(introduceFromPassedJoin(net, SELF, { ...passedJoin('cccc'), passed: false }), false);
