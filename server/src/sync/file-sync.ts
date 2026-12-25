@@ -153,6 +153,8 @@ export async function syncFiles(
       const sentTo = `Push file tombstones to ${peerText(member.label)}`;
       const endpoint = `${member.url}/api/sync/file-tombstones?networkId=${encodeURIComponent(networkId)}`;
       const outcome: TransferOutcome = { deliveredThrough: 0, truncated: false };
+      const atPageBound = (pages: number): boolean =>
+        stopAtPageBound(outcome, (why) => log.warn(`${sentTo} stopped: ${logSafe(why)}; the rest is sent next cycle.`), pages, MAX_TRANSFER_PAGES);
       let after: IsoPosition = ISO_READ_START;
       let refused = 0;
       let declined = 0;
@@ -164,8 +166,14 @@ export async function syncFiles(
         const last = through[through.length - 1];
         if (last === undefined) break;
         after = { at: last.positionAt, id: last._id };
-        // Every deletion of the page has its file created again since: there is nothing to send, and nothing a peer could confirm.
-        if (sent.length === 0) { if (next === null) break; continue; }
+        // Every deletion of the page has its file created again since: there is nothing to send. The position still goes past it, because the peer
+        // confirmed every page before it (any other answer ends the pages); without that, a run of deletions at one position that ends here
+        // stayed unconfirmed, and its pages went out again in every cycle.
+        if (sent.length === 0) {
+          recordFileTombstoneAck(member.instanceId, spaceId, ackedPositionFrom(settledFileTombstones(through, peek)));
+          if (next === null || atPageBound(pages)) break;
+          continue;
+        }
         const ackInit = opts();
         const ackResp = await peerSafeFetch(endpoint, {
           ...ackInit,
@@ -200,8 +208,7 @@ export async function syncFiles(
           log.debug(`${sentTo}: ${ackResp.status} — position not advanced`);
           break;
         }
-        if (next === null) break;
-        if (stopAtPageBound(outcome, (why) => log.warn(`${sentTo} stopped: ${logSafe(why)}; the rest is sent next cycle.`), pages, MAX_TRANSFER_PAGES)) break;
+        if (next === null || atPageBound(pages)) break;
       }
       sayPeerRefused('file tombstones', member.label, spaceId, refused);
       sayPeerDeclined('file tombstones', member.label, spaceId, declined);

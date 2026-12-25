@@ -184,6 +184,14 @@ describe('file sync is wired to ack only a 200', () => {
       'the file-tombstone push no longer acks only on a 200 from the array it sent');
   });
 
+  it('records it without an answer only for a page of which nothing is sent, and nowhere else', () => {
+    // Every deletion of such a page is left out on purpose, and every page before it was acknowledged: any other answer ends the loop.
+    const unsent = src.match(/\n {8}if \(sent\.length === 0\) \{\n([\s\S]*?)\n {8}\}\n/)?.[1] ?? '';
+    assert.match(unsent, /^ *recordFileTombstoneAck\(member\.instanceId, spaceId, ackedPositionFrom\(settledFileTombstones\(through, peek\)\)\);\n/,
+      'the page of which nothing is sent does not record its own rows, and only those proven complete');
+    assert.equal((src.match(/\brecordFileTombstoneAck\(/g) ?? []).length, 2, 'an ack is recorded in a third place');
+  });
+
   it('does not re-query the collection to decide what was acknowledged', () => {
     // The trap: `find()` again after the push, catching a tombstone created in between and marking it delivered.
     const block = src.slice(src.indexOf('1b. Push our file tombstones'), src.indexOf('2. Fetch peer manifest'));
