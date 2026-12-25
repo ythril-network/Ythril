@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | Changes on upgrade | Action |
 |---|---|
 | An address that another member changed here before the upgrade stays as it is (since 0.1.0) | Compare the address of each member under Settings → Networks with the one that member uses. The log line `Gossip: updated member` names members whose entry changed, also by harmless changes |
-| Where an address was wrong, the tokens between the two instances may be known to somebody else | Remove that member from every network the two share, then let it join them again: the address is then right, and both tokens are new |
+| Where an address was wrong, somebody else may know the tokens between the two instances | Remove that member from every shared network, then let it join again: the address is then right, both tokens are new. On a tree, never remove your own parent: leave the network, then join again under it |
 | A member of two networks waits in the second while introduced there at an address not on record in the first | Ask it for its address. Wrong in the first: enter it as in the next row. Wrong in the second: once its members list the right one, leave it and join again (with a vote where it has one) |
 | A member that moved is no longer found through the other members | Set `INSTANCE_URL` on it, and it tells its new address itself. If it cannot reach you, enter the address with an instance-admin token: `POST /api/sync/networks/:networkId/members` with `instanceId`, `label` and `url` |
 | On a tree, an instance below a removed parent keeps that parent until its own operator acts | Leave the network there. To go on under another parent, join again after that |
@@ -39,7 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 | Changes on upgrade | Action |
 |---|---|
 | A `TRUST_PROXY` or `trustProxy` range such as `::ffff:10.0.0.0/8` (IPv4 in IPv6 form, prefix below 96) matches no IPv4 address any more; it trusted every client | Write `10.0.0.0/8` before the upgrade, or your proxy is not trusted: with `requireEncryptedTransport` requests then get `403` |
-| A request body with `Content-Encoding: zstd` is read where the server's Node.js can; until now it got `415` | None |
+| A plain IPv6 range in `TRUST_PROXY` or `trustProxy` that was meant to cover IPv4 proxies too, such as `::/1`, matches no IPv4 address any more; no `::ffff:` range matches a plain IPv6 address such as `::1` | Write the IPv4 range too. List a proxy with an IPv6 address by that address |
+| A request body with `Content-Encoding: zstd` is read where the server's Node.js can; until now it got `415`; the space import still answers `415` | None |
+| Rare `Content-Type` headers are read differently: with `charset` given twice the first one counts, and `application/json;` with nothing after the semicolon is read as JSON | None for usual clients |
 
 ### Fixed
 
