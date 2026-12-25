@@ -260,8 +260,11 @@ export interface VoteRound {
   concluded?: boolean;
   passed?: boolean;          // true if concluded and the motion carried; false if vetoed/expired
   pendingMember?: NetworkMember;  // stored on join rounds; added to members when vote passes
-  /** LOCAL: the id of the token this instance gave the joiner whose invite opened this round. Its member is stored only while that token exists. */
-  joinerTokenId?: string;
+  /**
+   * LOCAL: the id of the token this instance gave the joiner whose invite opened this round. Its member is stored only while that token exists.
+   * `null` where the administrator opened the round, so no such token belongs to it. Absent on a round of a version without this field.
+   */
+  joinerTokenId?: string | null;
   spaceId?: string;              // populated for space_deletion, space_wipe, meta_change and space_addition rounds (space_addition: the NETWORK's id for it)
   /**
    * The network's id for the space of a space_deletion or space_wipe round (`Q-133`). `spaceId` stays the proposer's

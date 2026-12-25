@@ -226,8 +226,12 @@ export function applyPassedJoin(net: NetworkConfig, cfg: Config, round: VoteRoun
     log.warn(`Join round ${peerText(round.roundId)} passed, and ${peerText(round.subjectLabel)} (${peerText(round.subjectInstanceId)}) was not added to network ${peerText(net.id)}: ${HANDSHAKE_ENDED}`);
     return null;
   }
-  admitMember(cfg, net, round.pendingMember, round.joinerTokenId);
-  if (round.joinerTokenId) finishHandshake(cfg, round.joinerTokenId);
+  admitMember(cfg, net, round.pendingMember, round.joinerTokenId ?? undefined);
+  if (round.joinerTokenId) {
+    // The token can come from a later join than this one, and then it does not reach this network's spaces yet.
+    widenPeerTokensOf(cfg, [round.subjectInstanceId], net.spaces);
+    finishHandshake(cfg, round.joinerTokenId);
+  }
   return 'admitted';
 }
 

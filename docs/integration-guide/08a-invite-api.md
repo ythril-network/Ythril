@@ -76,9 +76,10 @@ way, since two joins with one peer can overlap. At start an instance also revoke
 newer one with the same peer replaced, and that the peer has not presented since.
 
 **The first handshake an instance finishes ends its others.** When an instance becomes a member here and was a peer in no
-network before, every other unfinished handshake under its id ends and its token is revoked, also a join that waits for a
-vote. An instance that joins two networks one after the other is not affected; of two first joins at the same time one is
-refused with `409` and needs a new invite. A pairing at the address on record for that instance goes on.
+network before, every other unfinished handshake under its id ends and its token is revoked, also a join by invite that waits
+for a vote. An instance that joins two networks one after the other is not affected; of two first joins at the same time one
+is refused with `409` and needs a new invite. A pairing at the address on record for that instance goes on, and so does a vote
+on a member that an administrator added.
 
 **Why the whole bundle travels rather than a short URL to fetch it from.** `rsaPublicKeyPem` is what pins
 the handshake to the intended instance. If the joiner fetched it instead, whoever controls that fetch could

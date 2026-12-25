@@ -75,6 +75,7 @@ export async function addMemberAct(networkId: string, input: unknown): Promise<N
     subjectLabel: label,
     subjectUrl: url,
     pendingMember: member,
+    joinerTokenId: null,
     ...(requiredVoters ? { requiredVoters } : {}),
   });
 
@@ -259,7 +260,7 @@ export async function admitByInviteKeyAct(networkId: string, input: unknown): Pr
     saveSecrets(secrets);
     const { round, decided } = proposeRound(freshNet, freshCfg, {
       type: 'join', subjectInstanceId: instanceId, subjectLabel: label, subjectUrl: url,
-      pendingMember: member, inviteKeyHash, ...(requiredVoters ? { requiredVoters } : {}),
+      pendingMember: member, inviteKeyHash, joinerTokenId: null, ...(requiredVoters ? { requiredVoters } : {}),
     });
     saveConfig(freshCfg);
     if (decided === 'passed') {
