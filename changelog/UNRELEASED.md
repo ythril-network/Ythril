@@ -45,6 +45,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | Compose: the database asks for 64000 open files; a rootless Docker whose user limit is lower refuses to start it | Raise the user's limit on the host, or set `YTHRIL_MONGO_NOFILE_LIMIT` to what it allows |
 | Webhooks with empty `events` get sync, member and vote events: `network`, no `spaceId`; a create or update naming an unknown space or network id, or one twice, is refused `400` (spaces were stored) | Read `group` first; send known ids |
 | Beside an unfinished rename of a space, 6.5.11 restored the other spaces; this version restores nothing and answers `409` `restore_rename_stands` | Finish the rename first: restart, or repeat it. If that cannot finish it, an admin removes its entry from `pendingSpaceOp` in `config.json` |
+| A file delete or move answers `503` and changes nothing while the database cannot say where the space's deletions stand; `ythril_file_tombstone_seed_fallback_total` is gone | Repeat the call; take the metric out of dashboards and alerts |
 
 ### Added
 
@@ -379,6 +380,11 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Sync:** an unreadable file or folder is named in the sync manifest (`unreadable`), not looking absent to peers, the hash cache and the restore check; a push over it answers `409 path_unreadable`, and the sender offers it again an hour later.
 - **Sync:** a sync run queued behind a running one for a network that is deleted before it starts ends with one info line.
 - **Sync:** a peer's upload over a file that changed here lands beside it as a conflict copy, not over it.
+- **Sync:** a file deletion is no longer placed by the server's own clock when the database cannot be read, which could keep a peer from ever getting it; the delete or move is refused `503` before anything is removed.
+- **Sync:** a slow database no longer holds a file delete, or a space wipe behind it, without limit after a start.
+- **Sync:** an instance that passes deletions on refuses the bytes of a deleted file also when the database failed during the deletion; another peer could bring the file back.
+- **Sync:** when a peer sends a deletion again because the database failed, a new file uploaded at that path in the meantime stays; an instance that passes deletions on erased it.
+- **Housekeeping:** a space whose position clock is not read in time is passed over for that round, not set aside for minutes; its log line says so.
 - **Import/export:** a client still sending an upload the server refused early reads the refusal, not a cut after five seconds.
 - **Schema:** a passed round keeps a later edge-label declaration; a local RDF switch is not logged as the networks', and `rdf_switched_off` is answered only when RDF stops; a conversion write conflict is retried, not listed `functional_taken`; a resumed conversion counts every record.
 - **Install:** the stack starts on a 2-core host: `OLLAMA_CPUS`, `WHISPER_CPUS` and `UNSTRUCTURED_CPUS` default to 2.0, not 8.0 and 4.0, which Docker refused; raise one in `.env` to your core count at most.

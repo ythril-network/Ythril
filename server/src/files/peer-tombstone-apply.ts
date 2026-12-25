@@ -48,17 +48,28 @@
  *     row it erased here — only when this instance serves the space to someone else. A leaf applies and does not keep the
  *     file's name.
  *
- * ## Why the tombstone is stored AFTER the removal, which is not the order a local delete takes
+ * ## Noted before the removals, published after them
  *
- * A local delete writes its tombstone first, because a crash between the unlink and the write leaves bytes gone with no
- * tombstone and nothing to repair it (bundle-30 I13). Here the sender repairs it: a page that did not land is sent again, and
- * an id this instance does not hold is applied again — and finding the row and the bytes already gone, it stores the
- * tombstone then. The other order has no such repair: a tombstone stored before a removal that then failed is HELD, and a
- * held id is never applied again, so the file would stay for ever with its deletion on record.
+ * On an instance that passes the deletions on, the page goes: decide every element, NOTE what is kept (`noteRelayedFileTombstones`: pending, with
+ * the hash of the row about to go), remove the files, publish. Each order prevents one loss:
  *
- * What it does not do: the row's delete does not carry `deleteBound` as a record's does — a file's bytes go first and cannot
- * be bound by a predicate, so a row replaced between the read and the delete is judged by the page's own read.
+ *  - **Published before the removal**, a deletion whose removal then failed would be HELD, and a held id is never applied again: the file would
+ *    stay for ever with its deletion on record. A note is not held (`heldFileTombstoneIds` reads the published ones), so the page, sent again, is applied.
+ *  - **Written only after the removal**, a store that failed in between would leave nothing. The page is sent again and finds row and bytes gone,
+ *    and the deletion would be stored without the hash only that row knew: any peer still holding the bytes would bring the file back. The note has
+ *    the hash, and refuses those bytes from the moment the file is gone.
+ *  - **The clock of the space's deletions is read before the first removal** (`readFileDeletionClock`), so the publish is not refused for want of it.
+ *
+ * A page that stops leaves its notes; sent again it finishes them, and else the TTL sweep settles each by the file's row. Both ask one question of the row that
+ * stands (`notedDeletionEnded`): a file that someone uploaded after the removal is another file than the noted one. It stays, and the deletion is
+ * published beside it, as it would have been at the first try. An instance that serves nobody notes nothing, publishes nothing and needs no clock;
+ * so it cannot tell, and a page of it that stopped part way judges such a file as a page that comes for the first time does.
+ *
+ * What it does not do: the row's delete does not carry `deleteBound` as a record's does, because a file's bytes go first and cannot be bound by a
+ * predicate. Each row is read again right before its removal and judged again when it changed, so what is left is a version that lands between
+ * that read and the unlink.
  */
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { readStoredById } from '../db/read-by-id.js';
 import { spaceCollection } from '../db/space-collection.js';
@@ -69,16 +80,19 @@ import { MAX_CURSOR_ID_LENGTH } from '../util/seq-keyset.js';
 import { seqRefusal, arrivalId, warnArrivalsNotStored, type ArrivalRefusal } from '../sync/arrivals.js';
 import { refusalOfParse } from '../util/log.js';
 import { authorises, fileTargetOf, MAX_ISSUER, type Delivery, type DeletionGround } from '../sync/deletion-authority.js';
-import { recordDecline, sayDeclines, saidDeletions } from '../sync/decline-report.js';
+import { recordDecline, sayDeclines, saidDeletions, type DeclineReason } from '../sync/decline-report.js';
 import { servesOnward } from '../sync/served-watermark.js';
 import { syncTombstonesAppliedTotal } from '../metrics/registry.js';
 import { peerFileKey, PathNamesTheSpaceError } from './sandbox.js';
 import { removeOneStoredFileHere } from './remove-file-here.js';
 import { liveRecordAtAnotherSpellingOfEntry, removeOnlyTheRecordNamed } from './another-spelling-of-the-entry.js';
 import { countFileArrival } from './bytes-arrived.js';
-import { recreatedSince } from './tombstone-shadow.js';
+import { notedDeletionEnded, recreatedSince, type NotedDeletion } from './tombstone-shadow.js';
 import { isInstanceLocalFile } from '../sync/file-conflict.js';
-import { heldFileTombstoneIds, storeRelayedFileTombstones, type RelayedFileTombstone } from './tombstones.js';
+import {
+  dropRelayedNote, heldFileTombstoneIds, noteRelayedFileTombstones, readFileDeletionClock, relayedNotes, storeRelayedFileTombstones,
+  type RelayedFileTombstone,
+} from './tombstones.js';
 import { RequestRefusal } from '../util/errors.js';
 import { MAX_PEER_PATH_LENGTH } from '../util/request-bounds.js';
 
@@ -116,6 +130,36 @@ export interface FileTombstoneApplyOutcome {
 
 /** The row of a file as the apply reads it: what authority reads, the version and the content hash it erases. */
 type HeldFile = Pick<FileMetaDoc, 'author' | 'seq' | 'sha256' | 'deletedAt'> & { deliveredBy?: string };
+
+const readRows = (spaceId: string, keys: readonly string[]): Promise<Map<string, HeldFile>> =>
+  readStoredById<HeldFile>(spaceCollection(spaceId, 'files'), keys, { author: 1, deliveredBy: 1, seq: 1, sha256: 1, deletedAt: 1 });
+
+/** What one element comes to against the row its path has: declined, kept with nothing to remove, or kept once the file is removed. */
+type Verdict =
+  | { act: 'decline'; reason: DeclineReason; target: HeldFile | null }
+  | { act: 'keep'; kept: RelayedFileTombstone }
+  | { act: 'remove'; kept: RelayedFileTombstone; ground: DeletionGround };
+
+/** `note` is what an earlier try of the page left for this deletion, when it left one. */
+function judge(a: Admitted, row: HeldFile | undefined, delivery: Delivery, selfId: string, note: NotedDeletion | undefined): Verdict {
+  // An older peer's tombstone names no issuer: it is read as issued by its deliverer.
+  const issuer = a.issuer ?? delivery.peerInstanceId;
+  const kept: RelayedFileTombstone = { _id: a.id, path: a.key, deletedAt: a.deletedAt, ...(issuer !== undefined ? { issuer } : {}), ...(a.rowSeq !== undefined ? { rowSeq: a.rowSeq } : {}) };
+  // The earlier try removed its file: whatever stands at the path came later. Asked before the authority, which had its say when the note was written.
+  if (note !== undefined && note.path === a.key && notedDeletionEnded(note, row)) return { act: 'keep', kept: { ...kept, nothingToErase: true } };
+  // A row a soft delete already flagged is a deletion already recorded: nothing here is left to judge or to remove.
+  // A placeholder that arriving bytes created has no author to speak for it (`fileTargetOf`, Q-405).
+  const target = row !== undefined && row.deletedAt === undefined ? fileTargetOf(row) : null;
+  const verdict = authorises(delivery, issuer, target, selfId);
+  if (!verdict.ok) return { act: 'decline', reason: verdict.reason, target };
+  // Nothing held, or a row that is a RE-CREATION of the path (a newer version by the tombstone's issuer, `recreatedSince`: the
+  // one answer every arrival door gives, never a seq compared across authors): nothing to remove.
+  // The deletion is still passed on — it is true of the older version, and a peer below may still hold it.
+  if (verdict.ground === 'absent' || target === null || recreatedSince({ issuer, rowSeq: a.rowSeq }, target)) return { act: 'keep', kept: { ...kept, nothingToErase: true } };
+  return { act: 'remove', ground: verdict.ground, kept: { ...kept,
+    ...(typeof target.sha256 === 'string' && target.sha256 !== '' ? { contentHash: target.sha256 } : {}),
+    ...(verdict.ground === 'upstream' && delivery.peerInstanceId ? { storedVia: delivery.peerInstanceId } : {}) } };
+}
 
 /**
  * One element's admission: shape, seq, then the path through the sandbox. A refusal names the element by its id, never by
@@ -173,52 +217,57 @@ export async function applyPeerFileTombstones(
   // An id already held is applied: skipped here, neither counted nor stored again.
   const held = await heldFileTombstoneIds(localSpaceId, [...page.keys()]);
   const fresh = [...page.values()].filter(a => !held.has(a.id));
-  const rows = await readStoredById<HeldFile & { deliveredBy?: string }>(
-    spaceCollection(localSpaceId, 'files'), fresh.map(a => a.key),
-    { author: 1, deliveredBy: 1, seq: 1, sha256: 1, deletedAt: 1 });
-
   const cfg = getConfig();
   const selfId = cfg.instanceId;
   const relay = servesOnward(cfg, localSpaceId, delivery.peerInstanceId);
+  // Before the rows are read, so that no wait for it lies between what is read of a file and its removal.
+  if (relay && fresh.length > 0) await readFileDeletionClock(localSpaceId);
+  const notes = relay ? await relayedNotes(localSpaceId, fresh.map(a => a.id)) : new Map<string, NotedDeletion>();
+  const rows = await readRows(localSpaceId, fresh.map(a => a.key));
+
   const ledger = { declined: out.declined, declinedBy: new Map<string, ArrivalRefusal[]>() };
-  const keep: RelayedFileTombstone[] = [];
+  const decline = (a: Admitted, v: Verdict & { act: 'decline' }): void =>
+    recordDecline(ledger, { id: a.id, reason: v.reason, kind: 'file', what: 'file', issuer: a.issuer ?? delivery.peerInstanceId, delivery, target: v.target ?? undefined });
+  const keep = new Map<string, RelayedFileTombstone>();
+  const removals: Array<{ a: Admitted; row: HeldFile | undefined; verdict: Verdict }> = [];
   const removed: Record<DeletionGround, number> = { issuer: 0, upstream: 0 };
   let failure: unknown;
   let failed = false;
   try {
     for (const a of fresh) {
-      // An older peer's tombstone names no issuer: it is read as issued by its deliverer.
-      const issuer = a.issuer ?? delivery.peerInstanceId;
       const row = rows.get(a.key);
-      // A row a soft delete already flagged is a deletion already recorded: nothing here is left to judge or to remove.
-      // A placeholder that arriving bytes created has no author to speak for it (`fileTargetOf`, Q-405).
-      const target = row !== undefined && row.deletedAt === undefined ? fileTargetOf(row) : null;
-      const verdict = authorises(delivery, issuer, target, selfId);
-      if (!verdict.ok) {
-        recordDecline(ledger, { id: a.id, reason: verdict.reason, kind: 'file', what: 'file', issuer, delivery, target: target ?? undefined });
+      const verdict = judge(a, row, delivery, selfId, notes.get(a.id));
+      if (verdict.act === 'decline') { decline(a, verdict); continue; }
+      keep.set(a.id, verdict.kept);
+      if (verdict.act !== 'remove') continue;
+      removals.push({ a, row, verdict });
+      rows.delete(a.key); // a second tombstone for the path in this page finds it gone
+    }
+    // Before the first removal (see the module docblock); and only where there is someone to pass them on to.
+    const generation = relay ? await noteRelayedFileTombstones(localSpaceId, [...keep.values()]) : undefined;
+    for (const { a, row, verdict: decided } of removals) {
+      // The row as it is now: the page's own read is behind a write and every removal before this one.
+      const current = (await readRows(localSpaceId, [a.key])).get(a.key);
+      const verdict = isDeepStrictEqual(current, row) ? decided : judge(a, current, delivery, selfId, notes.get(a.id));
+      if (verdict.act === 'decline') {
+        decline(a, verdict);
+        keep.delete(a.id);
+        if (relay) await dropRelayedNote(localSpaceId, a.id);
         continue;
       }
-      const kept: RelayedFileTombstone = { _id: a.id, path: a.key, deletedAt: a.deletedAt, ...(issuer !== undefined ? { issuer } : {}), ...(a.rowSeq !== undefined ? { rowSeq: a.rowSeq } : {}) };
-      // Nothing held, or a row that is a RE-CREATION of the path (a newer version by the tombstone's issuer, `recreatedSince`: the
-      // one answer every arrival door gives, never a seq compared across authors): nothing to remove.
-      // The deletion is still passed on — it is true of the older version, and a peer below may still hold it.
-      if (verdict.ground === 'absent' || target === null || recreatedSince({ issuer, rowSeq: a.rowSeq }, target)) {
-        keep.push(kept);
-        continue;
-      }
+      keep.set(a.id, verdict.kept);
+      if (verdict.act !== 'remove') continue;
+      if (relay && verdict !== decided) await noteRelayedFileTombstones(localSpaceId, [verdict.kept]);
       // The bytes when there are some and they are a FILE: a peer's tombstone is for ONE path and never takes a tree with it. Not when a live
       // record at ANOTHER id names the same entry on this file system (the old spelling of a case-only rename, applied after the new one
       // arrived): those bytes are that record's, so the tombstone removes the record it names and nothing of the entry.
       if (await liveRecordAtAnotherSpellingOfEntry(localSpaceId, a.key, a.abs) !== null) await removeOnlyTheRecordNamed(localSpaceId, a.key);
       else await removeOneStoredFileHere(localSpaceId, a.key, a.abs);
-      rows.delete(a.key); // a second tombstone for the path in this page finds it gone
       removed[verdict.ground] += 1;
       syncTombstonesAppliedTotal.labels({ kind: 'file', ground: verdict.ground, outcome: 'deleted' }).inc();
-      keep.push({ ...kept, ...(typeof target.sha256 === 'string' && target.sha256 !== '' ? { contentHash: target.sha256 } : {}),
-        ...(verdict.ground === 'upstream' && delivery.peerInstanceId ? { storedVia: delivery.peerInstanceId } : {}) });
     }
-    // After the removals, never before (see the module docblock); and only where there is someone to pass them on to.
-    if (relay) await storeRelayedFileTombstones(localSpaceId, keep);
+    // After the removals, never before (see the module docblock).
+    if (relay) await storeRelayedFileTombstones(localSpaceId, [...keep.values()], generation);
     saidDeletions(where, 'file', localSpaceId, removed);
   } catch (err) {
     failed = true;

@@ -18,6 +18,7 @@
  * | a CLASS or a server CODE of the store's condition (`db/store-condition.ts`) | `store-down`, at once, no ping |
  * | only a LABEL says "the driver would try again" | `store-down` when the store does not answer a ping, else the space's own |
  * | a bound of ours ended it (`isWriteTimeout`: `StoreTimeout`, `MongoOperationTimeoutError`, code 50) | `store-down` when the store does not answer a ping, else `space-timeout` |
+ * | the same, and what it ended is the first read of the space's position clock (`PositionClockTimeout`) | `store-down` when the store does not answer a ping, else `clock-timeout`: skipped this tick and not put aside, counted as a timeout |
  * | code 112 `WriteConflict`: one hot document | `space-failure` while the store answers |
  * | a space that owes its positions (`PositionsBuilding`) | `space-not-ready`: skipped this tick, not a failure, said once per window |
  * | anything else | `space-failure` |
@@ -32,9 +33,10 @@
  *
  * ## The report: one line per condition per window
  *
- * The three lines are the docs' (`docs/userguide/05-storage-data-and-audit.md`), and a test holds them word for word:
+ * The lines are the docs' (`docs/userguide/05-storage-data-and-audit.md`), and a test holds them word for word:
  *
  *  - `<step> failed for space '<id>'[ (<unit>)]: <reason> — retried <when>`
+ *  - `<step> skipped space '<id>'[ (<unit>)]: its position clock was not read within <n> ms[ (<setting>)] — retried <when>`
  *  - `<step> stopped: the store is not answering (<reason>) — retried next cycle`
  *  - `<step> stopped: <K> spaces timed out in a row; the store looks stalled — retried next cycle`
  *
@@ -49,7 +51,7 @@
  * to catch one.
  */
 import { errorChain } from '../db/error-chain.js';
-import { PositionsBuilding } from './errors.js';
+import { PositionClockTimeout, PositionsBuilding } from './errors.js';
 import { storeConditionKind, storeIsNotAnswering } from '../db/store-condition.js';
 import { writeErrorCode } from '../db/write-errors.js';
 import { isWriteTimeout } from '../db/write-timeout.js';
@@ -66,7 +68,7 @@ export const SPACE_FAILURE_MAX_KEYS = 20_000;
 /** The server's `WriteConflict`: two writers on one document — a hot record, not a sick space. */
 const WRITE_CONFLICT = 112;
 
-export type WalkVerdict = 'store-down' | 'space-timeout' | 'space-failure' | 'space-not-ready';
+export type WalkVerdict = 'store-down' | 'space-timeout' | 'clock-timeout' | 'space-failure' | 'space-not-ready';
 
 /** `storeAnswers`, injected: the real one is `db/store-answers.ts`; a test says what it likes. */
 export interface VerdictDeps { storeAnswers: () => Promise<boolean> }
@@ -92,11 +94,16 @@ export async function walkVerdict(err: unknown, { storeAnswers }: VerdictDeps): 
     if (!labelOnly && !timedOut) return 'space-failure';
     if (!(await storeDoesAnswer(storeAnswers))) return 'store-down';
     if (chain.some(e => writeErrorCode(e) === WRITE_CONFLICT)) return 'space-failure';
-    return timedOut ? 'space-timeout' : 'space-failure';
+    if (!timedOut) return 'space-failure';
+    return clockTimeoutIn(err) ? 'clock-timeout' : 'space-timeout';
   } catch {
     return 'space-failure';
   }
 }
+
+/** The clock read that did not end in time, when that is what this failure is or wraps. */
+const clockTimeoutIn = (err: unknown): PositionClockTimeout | undefined =>
+  errorChain(err).find((e): e is PositionClockTimeout => e instanceof PositionClockTimeout);
 
 /** The bound a timeout ran into: its figure, and the setting that moves it when there is one (a claim's is fixed). */
 export interface BoundNote { ms: number; env?: string }
@@ -107,10 +114,16 @@ export interface BoundNote { ms: number; env?: string }
  */
 export function failureReason(verdict: WalkVerdict, err: unknown, bound?: BoundNote): string {
   if (verdict === 'space-not-ready') return 'positions building';
+  // The limit is the clock's own, never the walk's: the read runs outside the walk's bound (`util/position-clock.ts`).
+  if (verdict === 'clock-timeout') return `its position clock was not read ${within(clockTimeoutIn(err)?.limit)}`;
   if (verdict !== 'space-timeout') return peerText(err);
   if (!bound) return 'a database operation ran past its time bound';
-  return `a database operation ran past its time bound of ${bound.ms} ms${bound.env ? ` (${bound.env})` : ''}`;
+  return `a database operation ran past its time bound of ${figure(bound)}`;
 }
+
+/** A limit as a line gives it: the figure, and the setting that moves it when there is one. */
+const figure = (bound: BoundNote): string => `${bound.ms} ms${bound.env ? ` (${bound.env})` : ''}`;
+const within = (limit: BoundNote | undefined): string => (limit ? `within ${figure(limit)}` : 'in time');
 
 export interface ReportOptions {
   /** A sub-unit of the step (a collection, an index, a half-step): its own condition, named in the line. */
@@ -154,7 +167,7 @@ export interface ReporterOptions {
 }
 
 const kindOf = (verdict: WalkVerdict | undefined): SpaceFailureKind =>
-  verdict === 'space-timeout' ? 'timeout' : verdict === 'store-down' ? 'store_down' : verdict === 'space-not-ready' ? 'not_ready' : 'failure';
+  verdict === 'space-timeout' || verdict === 'clock-timeout' ? 'timeout' : verdict === 'store-down' ? 'store_down' : verdict === 'space-not-ready' ? 'not_ready' : 'failure';
 
 /**
  * A reporter with its own memory and clock: the module's default is one instance, so every caller shares one throttle, and a test
@@ -193,9 +206,9 @@ export function spaceFailureReporter(
         const reason = failureReason(verdict, err, o.bound);
         const unit = o.unit === undefined ? '' : ` (${peerText(o.unit)})`;
         const failed = o.count === undefined ? '' : ` (count: ${o.count})`;
-        // A space that owes its positions is skipped, not failed: its own line, in the same one-per-window throttle.
-        if (verdict === 'space-not-ready') {
-          say(unitKey(step, spaceId, o.unit), 0, `${step} skipped space '${peerText(spaceId)}'${unit}: positions building — retried ${o.when ?? 'next cycle'}`, indexOf(step, peerText(spaceId)));
+        // A space with no positions to work with, owed or not read in time, is skipped, not failed: its own line, in the same one-per-window throttle.
+        if (verdict === 'space-not-ready' || verdict === 'clock-timeout') {
+          say(unitKey(step, spaceId, o.unit), 0, `${step} skipped space '${peerText(spaceId)}'${unit}: ${reason} — retried ${o.when ?? 'next cycle'}`, indexOf(step, peerText(spaceId)));
           return;
         }
         const when = o.quarantineSec === undefined ? (o.when ?? 'next cycle') : `after quarantine (${o.quarantineSec}s)`;

@@ -352,6 +352,9 @@ describe('a store failure answers alike on every door', { skip }, () => {
     const { toolSchemasFor, materialisedSchema } = await import('../../server/dist/mcp/tool-schema.js');
     const schemas = toolSchemasFor([S]);
     schemaOf = name => materialisedSchema(tools.TOOLS_BY_NAME.get(name), schemas, [S, 'other']);
+    // A process asks for the clock of a space's file deletions once, before its first deletion. Unread, that READ is what a file delete would meet
+    // here, and no door would reach the bulk write of its tombstone (`BULK_REACHED_FLOOR`).
+    await (await import('../../server/dist/files/tombstones.js')).readFileDeletionClock(S);
     server = await listenApp();
     base = server.url;
 

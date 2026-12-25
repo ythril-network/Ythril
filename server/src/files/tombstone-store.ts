@@ -85,6 +85,11 @@ export interface StoredFileTombstone extends FileTombstoneDoc {
    * dropped when the row is published. `covers` never lets another publication cover a tombstone carrying it.
    */
   versionUnknown?: true;
+  /**
+   * `true` on a peer's deletion that is noted and not yet published ({@link pending}, `origin: 'relayed'`), when this instance held no file for it to
+   * erase: a file at the path came later (`notedDeletionEnded`). Never on the wire, and dropped when the row is published.
+   */
+  nothingToErase?: true;
 }
 
 /** A tombstone whose act has happened: the only kind any reader outside the act's own bookkeeping may see. */

@@ -175,6 +175,28 @@ export function recreatedSince(t: Pick<HeldFileTombstone, 'contentHash' | 'issue
   return isNewerVersionByTheIssuer(t, row);
 }
 
+/** A peer's deletion that was noted before its file was removed, and is not published yet, as {@link notedDeletionEnded} reads it. */
+export type NotedDeletion = Pick<HeldFileTombstone, 'contentHash' | 'issuer' | 'rowSeq'> & { path: string; nothingToErase?: boolean };
+
+/**
+ * Did the removal a note announced END, seen from the row that stands at its path now? Yes when no live row stands there (the row is what a removal
+ * takes last), and yes when the live one is another file than the one that was to go: it came after the removal. Such a file stays, as it would
+ * have stayed had the deletion been published at the first try.
+ *
+ *  - **A version of the issuer at or below the one the deletion names** is what the deletion is about, whatever its bytes: it goes. A row at version
+ *    0 names no version (bytes that arrived before their metadata), so its bytes decide.
+ *  - **Other bytes than the note's** are another file ({@link recreatedSince}). A note that had nothing to erase has none to compare: every file came later.
+ *  - **A note without a hash whose file had none either** cannot tell, and says no: the page is applied again.
+ *
+ * What it prevents: a page whose publish failed comes again, finds the file that someone else uploaded at the path meanwhile, and erases it.
+ */
+export function notedDeletionEnded(note: NotedDeletion, row: StoredFileRow | undefined): boolean {
+  if (row === undefined || row.deletedAt !== undefined) return true;
+  const aVersionOfTheIssuer = !!note.issuer && row.author?.instanceId === note.issuer && typeof note.rowSeq === 'number' && (row.seq ?? 0) > 0;
+  if (aVersionOfTheIssuer) return isNewerVersionByTheIssuer(note, row);
+  return note.nothingToErase === true || recreatedSince(note, row);
+}
+
 /**
  * Do the tombstones `here` held for a sidecar's parent shadow the sidecar? Pure, over the parent's stored row (`stored`, `undefined`
  * when there is none). A row a soft delete flagged is the deletion itself, not a re-creation, and speaks for nobody.
