@@ -141,13 +141,17 @@ half-plaintext directory that looks like a valid backup.
 
 ### A backup from before 5.0
 
-A restore and an import refuse a backup or an export that holds facts or links the way a version before 5.0 stored them, and replace no
-data. Load it on the version that wrote it, upgrade that instance to 6.5, start it once, and make a new backup or export there.
+A version before 5.0 stored facts and links in a form that this version does not read. A restore and an import refuse a backup or an
+export from which facts or links would be lost for that reason, and replace no data. Load it on the version that wrote it, upgrade that
+instance to 6.5, start it once, and make a new backup or export there.
 A restore finds links of that form only after it has started: every space then stays closed to writes until you abandon the restore.
-A restore that was still running when you upgraded to this version can have replaced some spaces before it is refused.
+A restore or an import that was still running when you upgraded to this version can have changed data that was not checked. Once it has
+ended, or you have abandoned it, do it again: only then is the whole backup or export checked.
 If a 6.5 instance made the backup, start that instance once and make a new one: a start clears what is left of the old form.
 If that instance is gone and it showed the connections of every space, restore the backup on 6.5.14, start that server once more, and
 make a new backup there. Do not do this with a backup whose connections could not be read: they would be lost.
+One case is not refused: a space with facts under the old and the new name (a start logs `Rename skipped`). A restore leaves the old
+ones out and does not say so. [Bring them over](../integration-guide/04g-links-api.md#facts-in-two-collections), then make the backup.
 The refusal was tested with backups that 6.5 wrote and that were changed to the old form, not with one that a 4.x server wrote.
 
 ### Exporting and importing one space
