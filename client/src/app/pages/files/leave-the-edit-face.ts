@@ -1,3 +1,5 @@
+import type { FileDetailPaneComponent } from './file-detail-pane.component';
+
 /**
  * The way off the edit face of the Files page's detail pane: every act that takes the face off the screen goes through `leave` (Q-1156).
  *
@@ -8,7 +10,7 @@ export class LeaveTheEditFace {
   private next: (() => void) | null = null;
 
   /** `pane`: the pane while its edit face is showing, else nothing. */
-  constructor(private readonly pane: () => { leaveEditing(then: () => void): void } | undefined, private readonly saving: () => boolean) {}
+  constructor(private readonly pane: () => Pick<FileDetailPaneComponent, 'leaveEditing'> | undefined, private readonly saving: () => boolean) {}
 
   leave(then: () => void): void {
     const pane = this.pane();
