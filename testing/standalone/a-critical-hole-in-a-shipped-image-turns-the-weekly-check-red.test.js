@@ -68,6 +68,14 @@ describe('the decision over one search report', () => {
     assert.deepEqual([system.open.length, system.closedByOurs.length], [1, 0]);
   });
 
+  it('a hole rated high with a fix is listed beside the critical ones, unless our sidecar closes it', async () => {
+    const { judge } = await holes();
+    const report = reportWith([hole({ Severity: 'HIGH' }), hole({ Severity: 'HIGH', VulnerabilityID: 'CVE-2030-2', FixedVersion: '' })]);
+    const verdict = judge({ ...base, report });
+    assert.deepEqual([verdict.open, verdict.high.map((h) => h.id)], [[], ['CVE-2030-1']]);
+    assert.deepEqual(judge({ ...base, report, raised: ['pillow'] }).high, []);
+  });
+
   it('an accepted hole passes until its day, for its own image, package and id only', async () => {
     const { judge } = await holes();
     const report = reportWith([hole()]);
@@ -104,7 +112,7 @@ describe('the list of accepted holes', () => {
 });
 
 describe('what is searched', () => {
-  it('every pinned upstream image, and the requirements file of every sidecar', async () => {
+  it('every pinned upstream image, the requirements file of every sidecar, and the lock file of our own packages', async () => {
     const { searchTargets } = await holes();
     const { pinnedImages } = await pinned();
     const targets = searchTargets(REPO_ROOT);
@@ -112,7 +120,7 @@ describe('what is searched', () => {
     assert.ok(upstream.length >= 5, `only ${upstream.length} pinned upstream image(s) found: the reading is wrong, not the repository`);
     const files = execFileSync('git', ['ls-files', 'sidecars'], { cwd: REPO_ROOT, encoding: 'utf8' }).split('\n').filter((f) => /\/requirements\.txt$/.test(f));
     assert.ok(files.length >= 4, `only ${files.length} requirements file(s) of sidecars found`);
-    assert.deepEqual([...targets].sort(), [...upstream, ...files].sort());
+    assert.deepEqual([...targets].sort(), [...upstream, ...files, 'package-lock.json'].sort());
   });
 
   it('a target\'s raised packages come from the sidecar that is built on it, and other images have none', async () => {
@@ -145,6 +153,14 @@ describe('the command the workflow calls', () => {
     assert.equal(judgeFile('').status, 2);
     assert.equal(judgeFile(JSON.stringify({ SchemaVersion: 2, Results: [] })).status, 2);
   });
+
+  it('names the packages rated high in one warning line, and stays green on them', () => {
+    const high = (over) => hole({ Severity: 'HIGH', ...over });
+    const said = judgeFile(JSON.stringify(reportWith([high({ PkgName: 'zlib' }), high(), high({ VulnerabilityID: 'CVE-2030-2' })])));
+    assert.equal(said.status, 0, said.stdout + said.stderr);
+    assert.deepEqual(said.stdout.split('\n').filter((l) => l.startsWith('warning')),
+      [`warning   3 hole(s) rated high with a fix, in 2 package(s) of ${IMAGE}: pillow, zlib`]);
+  });
 });
 
 describe('the weekly workflow', () => {
@@ -170,10 +186,11 @@ describe('the weekly workflow', () => {
     assert.match(String(searchJob().job.if ?? ''), /github\.event_name\s*!=\s*'pull_request'/);
   });
 
-  it('runs a scanner pinned by digest, for critical holes with a fix, and hands its report to the decision', () => {
+  it('runs a scanner pinned by digest, for critical and high holes with a fix, and hands its report to the decision', () => {
     const { script } = searchJob();
     assert.match(script, /aquasec\/trivy:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}/);
-    assert.match(script, /--severity CRITICAL\b/);
+    assert.match(script, /--severity HIGH,CRITICAL\b/);
+    assert.match(script, /::warning::/, 'the line about the holes rated high does not reach the run\'s page as a warning');
     assert.match(script, /--ignore-unfixed\b/);
     assert.match(script, /scripts\/image-holes\.mjs judge/);
   });

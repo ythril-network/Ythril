@@ -402,7 +402,8 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Compose:** a model missing from the bundled ollama or whisper names `OLLAMA_PULL_MODELS`/`WHISPER_PULL_MODELS` and the `docker compose up` that fetches it, in the error and the pipeline status.
 - **Document conversion:** the conversion image closes the critical security holes of its old version. Compose builds it with raised packages; Kubernetes runs the maker's 0.1.16, where seven stay open: `docs/dependencies.md` names them and says how to run ours.
 - **Document rendering:** `doc-render` and `doc-office` 0.2.1 carry Pillow and python-multipart without known critical holes; `docker compose up` builds the new tag.
-- **Checks:** a weekly job searches every pinned image, and the packages each sidecar's `requirements.txt` names, for critical security holes that have a fix.
+- **Trusted proxies:** a `TRUST_PROXY` range written as an IPv4 address in IPv6 form no longer trusts every client (proxy-addr 2.0.8, GHSA-jqcg-44mw-7w3h). Write such ranges in IPv4 form.
+- **Checks:** a weekly job searches every pinned image, the packages each sidecar's `requirements.txt` names, and the npm packages of server and client for critical security holes that have a fix. Those rated high are a warning.
 - **Checks:** the container check reads `00` and `0:0` as root and a compose `user:` over a Dockerfile `USER`; the image pin check resolves every Dockerfile base image.
 - **Sync:** a peer token reaches only the sync doors; every other route and MCP answer `403 peer_door`. The file door also needs a network carrying the space and, to upload, push rights here.
 - **Sync:** each sync read asks the area of its rows, `knowledge` or `files` (`merkle` both): `403 <area>_rung`.
