@@ -5,8 +5,9 @@
  *
  *  - In this instance's name, every kind but `ping` needs an instance administrator's token. A refusal is a 403 that keeps no event, starts no
  *    sync and leaves the networks, their members and the tokens as they were.
- *  - A ping in this instance's name passes with every valid token.
+ *  - A ping in this instance's name passes with every token the route admits.
  *  - An administrator passes with every kind, and a member's own token passes with the member's own id.
+ *  - A token bound to one instance never passes with the id of another, not even for a ping.
  *
  * The kinds are read from the route's own schema, so a new one is covered without a change here.
  *
@@ -40,6 +41,7 @@ const NOT_ADMINISTRATORS = {
   'a person who may write every space and its networks': { rights: rights({ createSpaces: true, floor: { ...DATA('write'), networks: 'write' } }) },
   'the administrator of the shared space': { rights: rights({ spaceAdmin: { floor: false, spaces: [SPACE] } }) },
   "a member's own token": { rights: rights({ perSpace: { [SPACE]: { ...DATA('write'), networks: 'none' } } }), peerInstanceId: MEMBER },
+  "a token bound to this instance's own id": { rights: rights({ perSpace: { [SPACE]: { ...DATA('write'), networks: 'none' } } }), peerInstanceId: SELF },
 };
 
 const member = (instanceId) => ({
@@ -101,21 +103,31 @@ describe("a notice in this instance's own name", { skip }, () => {
   const cyclesEnded = () => waitFor(async () => (await settled(() => runner.syncCyclesInFlight())) === 0, 30_000, 50, 'a sync cycle did not end');
   const cycles = async () => (await history.getSyncHistory(NET, 100)).length;
 
+  /** Every kind of `events` that is not refused, or that changes the instance, when a token of `held` sends it with the id `instanceId`. */
+  async function notRefused(who, held, events, instanceId) {
+    const wrong = [];
+    for (const event of events) {
+      startAgain();
+      const key = await keyOf(`${who} ${event}`, held);
+      const was = state();
+      const { status, body } = await send(key, event, instanceId);
+      const is = await settled(state);
+      if (status !== 403 || !/not authorised for the claimed instanceId/.test(String(body?.error))) wrong.push(`${event}: answered ${status}`);
+      if (JSON.stringify(is) !== JSON.stringify(was)) wrong.push(`${event}: changed the instance`);
+    }
+    return wrong;
+  }
+
   for (const [who, held] of Object.entries(NOT_ADMINISTRATORS)) {
     it(`is refused for every kind but ping, and changes nothing: ${who}`, async () => {
-      const wrong = [];
-      for (const event of kinds.filter(k => k !== 'ping')) {
-        startAgain();
-        const key = await keyOf(`${who} ${event}`, held);
-        const was = state();
-        const { status, body } = await send(key, event);
-        const is = await settled(state);
-        if (status !== 403 || !/not authorised for the claimed instanceId/.test(String(body?.error))) wrong.push(`${event}: answered ${status}`);
-        if (JSON.stringify(is) !== JSON.stringify(was)) wrong.push(`${event}: changed the instance`);
-      }
-      assert.deepEqual(wrong, []);
+      assert.deepEqual(await notRefused(who, held, kinds.filter(k => k !== 'ping'), SELF), []);
     });
   }
+
+  it("is refused in a member's name too, a ping included, with a token bound to another instance", async () => {
+    const stranger = { ...NOT_ADMINISTRATORS["a member's own token"], peerInstanceId: 'own-notice-stranger' };
+    assert.deepEqual(await notRefused('stranger', stranger, kinds, MEMBER), []);
+  });
 
   it('starts no sync when it is refused, and one when an administrator sends it', async () => {
     const key = await keyOf('sync', NOT_ADMINISTRATORS["a member's own token"]);

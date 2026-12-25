@@ -22,9 +22,9 @@ POST /api/notify
 
 Events: `vote_pending`, `member_departed`, `member_removed`, `space_deletion_pending`, `space_wipe_pending`, `meta_change_pending`, `sync_available`, `ping`.
 
-A member's token sends only with that member's `instanceId`; an instance administrator's token may send with any member's. A notice with the
-receiving instance's own `instanceId` needs an instance administrator's token, except `ping`, which every valid token may send. Any other
-sender is answered `403`.
+A member's token sends with that member's `instanceId`; an instance administrator's token may send with any member's. With the receiving
+instance's own `instanceId`, an instance administrator's token may send every event and any other token only `ping`. Every other notice is
+answered `403`, and so is every notice with a schema-library token.
 
 | Event | What a receiver does |
 |---|---|
