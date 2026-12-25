@@ -27,10 +27,11 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as selector from '../_shared/reached-test-files.mjs';
-import { selectReached, boundDatabaseFiles, graphSources } from '../_shared/reached-test-files.mjs';
+import { selectReached, boundDatabaseFiles, graphSources, changedFiles } from '../_shared/reached-test-files.mjs';
+import { makeScratchRepo } from '../_shared/scratch-git-repo.mjs';
 import { escapeRegExp } from '../../scripts/_shared/escape-regexp.mjs';
 import { REPO_ROOT } from './_sources.mjs';
 
@@ -296,6 +297,28 @@ describe('reached-test-files: the client specs that read the client\'s own sourc
     for (const [changed, rule] of [['client/src/app/core/removed-fields.ts', 'one-plain-object-question'], ['client/src/app/pages/brain/record-drawer.component.ts', 'the-active-language-has-one-reader']]) {
       const { clientReaders } = selectReached({ changed: [changed], sources });
       assert.ok(clientReaders.includes(`client/src/app/testing/${rule}.spec.ts`), `a change of ${changed} does not select ${rule}`);
+    }
+  });
+});
+
+describe('reached-test-files: the files a branch changes', () => {
+  it('a renamed file counts as its old name gone and its new name added, committed or not: who names the old one is not in the graph', () => {
+    const { dir, git, cleanup } = makeScratchRepo({ prefix: 'reached-rename-' });
+    try {
+      const body = Array.from({ length: 20 }, (_, i) => `export const v${i} = ${i};\n`).join('');
+      writeFileSync(join(dir, 'committed.ts'), body);
+      writeFileSync(join(dir, 'staged.ts'), body.replaceAll('v', 'w'));
+      git('add', '.');
+      git('commit', '-q', '-m', 'base');
+      git('checkout', '-q', '-b', 'work');
+      git('mv', 'committed.ts', 'committed-new.ts');
+      git('commit', '-q', '-m', 'rename');
+      git('mv', 'staged.ts', 'staged-new.ts');
+      const r = changedFiles({ root: dir, upstream: 'main' });
+      assert.deepEqual(r.changed, ['committed-new.ts', 'committed.ts', 'staged-new.ts', 'staged.ts']);
+      assert.deepEqual(r.deleted, ['committed.ts', 'staged.ts']);
+    } finally {
+      cleanup();
     }
   });
 });
