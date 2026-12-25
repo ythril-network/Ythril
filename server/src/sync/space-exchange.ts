@@ -19,6 +19,8 @@
  *   not asked for every cycle. Neither adds to `incomplete`, so neither moves the member's failure counter, and neither
  *   writes a watermark past where it stopped. One decline IS a failure: `not-carried` from a member that announces a space
  *   this network does not know, since it carries the space under a name of its own (Q-1123, F2).
+ * - **An answer nobody can read fails one space.** A body that is no JSON or over the size limit ends that space's turn; the member's
+ *   later spaces go on, and the cycle counts one failure (Q-1124). Any other fault of the member ends the member's turn.
  * - **No mark for a space nobody asked about.** Each watermark write sits under `mayExchangeNow`: a space removed (the
  *   act cleared its marks) or newly held between the start of its exchange and the write is not written back.
  */
@@ -37,6 +39,7 @@ import { assertPositionsReady } from './positions-ready.js';
 import { ownPositionMark } from './served-watermark.js';
 import { syncItemsPulledTotal, syncPositionBehindTotal } from '../metrics/registry.js';
 import { PositionsBuilding } from '../util/errors.js';
+import { answerIsUnreadable } from '../util/bounded-read.js';
 import { configuredSpaces } from '../spaces/space-lookup.js';
 import { isDirectionalNetwork } from '../networks/network-spaces.js';
 import { pullNetworkSchema } from './space-meta-pull.js';
@@ -163,8 +166,8 @@ function forgetMarksOf(net: NetworkConfig, member: NetworkMember, spaceId: strin
   if (live && row && forgetMarksWithoutDecline(live, row, localToRemote(live, spaceId))) saveConfigSoon(cfg);
 }
 
-/** How many of the member's unknown spaces one message names. */
-const UNKNOWN_NAMED = 5;
+/** How many spaces one message names. */
+const SPACES_NAMED = 5;
 
 /**
  * List a decline of this cycle, or, when it says `not-carried` while the member announces spaces this network does not know (`unknown`), fail the
@@ -172,10 +175,14 @@ const UNKNOWN_NAMED = 5;
  */
 function listDecline(out: MemberExchange, declined: DeclinedSpace, unknown: readonly string[]): boolean {
   if (declined.reason !== 'not-carried' || unknown.length === 0) { out.declined.push(declined); return true; }
-  const named = unknown.slice(0, UNKNOWN_NAMED).map(id => `'${id}'`).join(', ');
-  out.incomplete.push(`space '${declined.spaceId}': the member does not carry it, but announced unknown space ${named}`
-    + `${unknown.length > UNKNOWN_NAMED ? ` and ${unknown.length - UNKNOWN_NAMED} more` : ''}`);
+  out.incomplete.push(`space '${declined.spaceId}': the member does not carry it, but announced unknown space ${namedSpaces(unknown)}`);
   return false;
+}
+
+/** The first spaces by name, and how many there are beyond them. */
+function namedSpaces(ids: readonly string[]): string {
+  const named = ids.slice(0, SPACES_NAMED).map(id => `'${id}'`).join(', ');
+  return ids.length > SPACES_NAMED ? `${named} and ${ids.length - SPACES_NAMED} more` : named;
 }
 
 /**
@@ -213,6 +220,7 @@ export async function exchangeSpacesWithMember(
   const toNetworkId = reverseSpaceMap(liveNet);
   // One space of this member may BEGIN a full re-read per cycle (`sync/full-reread.ts`); the rest go on as usual, their marks intact.
   const slot = new RereadSlot(net.id, liveMember);
+  const unreadable: string[] = [];
   for (const spaceId of exchange) {
     // Shutdown began, or this instance's store stopped answering: no further space starts (bundle-39 D5, v6 S6). The space is not exchanged and
     // nothing moved past it; its marks stay where they are.
@@ -237,6 +245,7 @@ export async function exchangeSpacesWithMember(
     out.incomplete.push(...turn.incomplete); out.capped.push(...turn.capped); out.refused.push(...turn.refused); out.recorded.push(...turn.recorded);
     out.localFaults.push(...turn.localFaults); out.interrupted.push(...turn.interrupted);
     out.peerAnswered ||= turn.peerAnswered; out.storeDown ||= turn.storeDown;
+    if (turn.unreadable) unreadable.push(spaceId);
     heardFromIt ||= turn.doorAnswered || turn.peerAnswered || turn.refused.length > 0 || turn.declined !== undefined || turn.held === HELD_BY_THE_MEMBER;
     // A stored decline ends its turn in ONE of three ways: stored anew, lifted, or listed; a turn that failed unanswered says so by itself. It is lifted
     // when a door of the space answered. A hold of the member's is such an answer: its door asks the decline first, so one that holds carries the space.
@@ -252,6 +261,8 @@ export async function exchangeSpacesWithMember(
     // Held here, nothing owed, or no answer: nobody said that the member carries the space now.
     else if (stands && ((turn.held && stored.reason) || ranClean(turn))) listDecline(out, { spaceId, ...(stored.reason ? { reason: stored.reason } : {}) }, unknown);
   }
+  // One entry for all of them, since a member behind a proxy answers every space so. It never quotes the answer.
+  if (unreadable.length > 0) out.incomplete.push(`the member's answer could not be read (no valid JSON, or over the size limit) for space ${namedSpaces(unreadable)}`);
   // A member that declined its spaces is asked for little or nothing, so no transfer would notice that it went offline (S-R3).
   const fellShort = out.incomplete.length > 0 || out.storeDown || isShuttingDown();
   if (!heardFromIt && !fellShort && out.declined.some(d => d.reason)) out.incomplete.push('the member did not answer');
@@ -259,11 +270,11 @@ export async function exchangeSpacesWithMember(
 }
 
 /** `doorAnswered`: an answer of a door of the space was read whole, the evidence that the member carries it. A turn that ran clean may have asked nothing. */
-type Turn = Omit<MemberExchange, 'held' | 'declined'> & { held?: string; declined?: DeclinedSpace; heldFamilies: string[]; doorAnswered: boolean };
+type Turn = Omit<MemberExchange, 'held' | 'declined'> & { held?: string; declined?: DeclinedSpace; heldFamilies: string[]; doorAnswered: boolean; /** An answer ended the turn that nobody could read (`answerIsUnreadable`). */ unreadable: boolean };
 
 /** Did the space's turn end with nothing refused, stopped or held, so that no other entry of the cycle speaks of it? */
 function ranClean(turn: Turn): boolean {
-  return !turn.held && [turn.incomplete, turn.refused, turn.localFaults, turn.interrupted, turn.heldFamilies].every(l => l.length === 0);
+  return !turn.held && !turn.unreadable && [turn.incomplete, turn.refused, turn.localFaults, turn.interrupted, turn.heldFamilies].every(l => l.length === 0);
 }
 
 /** The decline `member` stands with for `spaceId` NOW: a sync beside this cycle can have stored one since the cycle read the network. */
@@ -293,7 +304,7 @@ async function exchangeSpaceWithMember(
   headers: Record<string, string>, fetchOpts: () => RequestInit, batchFetchOpts: () => RequestInit, slot: RereadSlot,
 ): Promise<Turn> {
   const { held: _held, declined: _declined, ...empty } = emptyExchange();
-  const out: Turn = { ...empty, heldFamilies: [], doorAnswered: false };
+  const out: Turn = { ...empty, heldFamilies: [], doorAnswered: false, unreadable: false };
   // Skip spaces that don't exist in local config — prevents orphan data and collection access for space ids that were
   // registered on the network but never created locally.
   if (!configuredSpaces().some(s => s.id === spaceId)) {
@@ -365,13 +376,18 @@ async function exchangeSpaceWithMember(
     if (err instanceof PositionsBuilding) building = true;
     // A unit cut by the act's signal, or a refusal the peer answered, ends the turn: that is a hold, not this member's failure. Shutdown and this
     // instance's own store are not the member's failure either (bundle-39 D1 v2, D5).
-    else if (turn.mayContinue() && !turnThrowIsOurs(err, out, spaceId, leg)) throw err;
+    else if (turn.mayContinue() && !turnThrowIsOurs(err, out, spaceId, leg)) {
+      // The member answered, and only this answer is of no use: the space's fault, and the spaces after it are still exchanged. Everything else, a
+      // broken connection or a timeout too, is the member's: the next space would meet it again.
+      if (!answerIsUnreadable(err)) throw err;
+      out.unreadable = true;
+    }
   } finally {
     transfer.release();
   }
   out.doorAnswered = turn.doorAnswered;
   if (out.pulled.files + out.pushed.files > 0 || Object.values(out.pulled).some(n => n > 0) || Object.values(out.pushed).some(n => n > 0)) out.peerAnswered = true;
-  if (reread !== undefined && !building && turn.refusal === null && !turn.cut && pullEnded && pushEnded && out.localFaults.length === 0) endFullReread(net.id, member.instanceId, spaceId);
+  if (reread !== undefined && !building && turn.refusal === null && !turn.cut && pullEnded && pushEnded && !out.unreadable && out.localFaults.length === 0) endFullReread(net.id, member.instanceId, spaceId);
   if (building) return { ...out, incomplete: [], capped: [], heldFamilies: [], held: POSITIONS_BUILDING_REASON };
   if (turn.refusal === 'declined') return { ...out, incomplete: [], capped: [], heldFamilies: [], declined: { spaceId, ...(turn.declineReason ? { reason: turn.declineReason } : {}) } };
   if (turn.refusal === 'held') return { ...out, incomplete: [], capped: [], heldFamilies: [], held: HELD_BY_THE_MEMBER };

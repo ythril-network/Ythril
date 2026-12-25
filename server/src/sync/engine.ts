@@ -357,7 +357,7 @@ async function runSyncForMember(
  *
  * Failures are non-fatal — gossip is best-effort and logged at warn level.
  *
- * Returns whether the peer answered either request with a 2xx, and the spaces it announced: only from a self-record that names the
+ * Returns whether the peer answered either request with a 2xx that could be read (a proxy's page is not the peer), and the spaces it announced: only from a self-record that names the
  * peer itself, so an announcement that did not arrive is absent and never an empty one (Q-1123, F4).
  */
 async function gossipWithPeer(
@@ -380,10 +380,10 @@ async function gossipWithPeer(
       body: JSON.stringify(selfRecord),
     });
     if (resp.ok) {
-      heard.answered = true;
       // Peer may piggyback its own self-record in the response so we can update our entry for it
       try {
         const body = await boundedJson<{ status: string; self?: Partial<NetworkMember> & { signingKeyRotation?: import('../util/signing.js').SigningKeyRotation } }>(resp, 'sync peer');
+        heard.answered = true;
         const peerSelf = body.self;
         if (peerSelf?.instanceId === member.instanceId) {
           // Q-133: heal a missing alias BEFORE adoption, or the network id would be adopted as a second space. It
@@ -450,8 +450,8 @@ async function gossipWithPeer(
       refusedGovernancePull(`members ${net.id} ${member.instanceId} ${resp.status}`, () => log.warn(`Gossip pull from ${peerText(member.label)} for network ${peerText(net.id)}: HTTP ${resp.status}`));
       return heard;
     }
-    heard.answered = true;
     const { members: peerView, removed: peerRemoved } = await boundedJson<{ members: Partial<NetworkMember>[]; removed?: unknown }>(resp, 'sync peer');
+    heard.answered = true;
     if (!Array.isArray(peerView)) return heard;
 
     const fresh = getConfig();

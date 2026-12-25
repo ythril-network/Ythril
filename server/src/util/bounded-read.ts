@@ -31,7 +31,7 @@
 import { textOf } from '@ythril-network/schema/internal';
 import { withoutModelKeys } from '../config/model-keys.js';
 import { peerText, redactSecrets } from './log.js';
-import { maxUpstreamResponseBytes, readBounded } from './bounded-bytes.js';
+import { maxUpstreamResponseBytes, readBounded, ResponseTooLargeError } from './bounded-bytes.js';
 
 // The limit and its refusal, for the readers' callers: one door for everything about reading an answer.
 export { DEFAULT_MAX_UPSTREAM_RESPONSE_BYTES, maxUpstreamResponseBytes, ResponseTooLargeError } from './bounded-bytes.js';
@@ -64,8 +64,21 @@ function parsedAnswer<T>(text: string, label: string): T {
   try {
     return JSON.parse(text) as T;
   } catch {
-    throw new SyntaxError(brokenAnswer(label, text));
+    throw new UnreadableAnswerError(brokenAnswer(label, text));
   }
+}
+
+/** An answer that is no JSON. A class of its own, because a file of this instance that does not parse throws a plain `SyntaxError` too. */
+export class UnreadableAnswerError extends SyntaxError {
+  constructor(message: string) { super(message); this.name = 'UnreadableAnswerError'; }
+}
+
+/**
+ * Did the other side answer, with a body nobody can use: no JSON, or over the size limit? Two faults and no more. One that breaks off or times out is a
+ * failed call, whatever part of it arrived.
+ */
+export function answerIsUnreadable(err: unknown): boolean {
+  return err instanceof UnreadableAnswerError || err instanceof ResponseTooLargeError;
 }
 
 /**
