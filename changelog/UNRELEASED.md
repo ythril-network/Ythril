@@ -43,8 +43,9 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | Compose: ollama and whisper start after one-shot `ollama-models`/`whisper-models` fetched their models; the first `up` waits for the download | List other models in `OLLAMA_PULL_MODELS`/`WHISPER_PULL_MODELS`, then `docker compose up ollama-models` |
 | Compose: whisper uses the `ythril-whisper-models` volume; its first start copies the models of `ythril-whisper-cache` | None; remove `ythril-whisper-cache` after the upgrade if you like |
 | Compose: the database asks for 64000 open files; a rootless Docker whose user limit is lower refuses to start it | Raise the user's limit on the host, or set `YTHRIL_MONGO_NOFILE_LIMIT` to what it allows |
-| Compose: `unstructured` runs `ythril-unstructured:0.1.0`, built on your machine from `unstructured-api` 0.1.16: about 10.8 GB to download, 20 to 32 GB on disk | Have the room free; `docker compose up` builds it. Remove the 0.1.2 image afterwards |
-| A `TRUST_PROXY` or `trustProxy` range such as `::ffff:10.0.0.0/8` (IPv4 in IPv6 form, prefix below 96) matches no IPv4 address any more; it trusted every client | Write it in IPv4 form (`10.0.0.0/8`) before the upgrade, or your proxy is not trusted |
+| Compose: `docker compose up` builds `ythril-unstructured:0.1.0` from `unstructured-api` 0.1.16: about 10.8 GB to download, 20 to 32 GB on disk | Have the room free, or [leave it out](docs/dependencies.md#leave-a-sidecar-out) (replicas `0` still builds it). Remove the 0.1.2 image afterwards |
+| An IPv6 range with a prefix below 96 in `TRUST_PROXY` or `trustProxy`, such as `::ffff:10.0.0.0/8` or `::/0`, matches no IPv4 address any more; it trusted every client | Write the range in IPv4 form (`10.0.0.0/8`) before the upgrade, or your proxy is not trusted |
+| Kubernetes: the speech server's demo page is off, as in Compose | None; to keep it, set `ENABLE_UI` to `true` in `whisper-deploy.yaml` |
 | `/mcp` refuses more than 100 messages sent as one batch with `400`; there was no limit | Send larger batches in parts |
 | A request body with `Content-Encoding: zstd` is read where the server's Node.js can; it got `415` | None |
 | Webhooks with empty `events` get sync, member and vote events: `network`, no `spaceId`; a create or update naming an unknown space or network id, or one twice, is refused `400` (spaces were stored) | Read `group` first; send known ids |
@@ -275,6 +276,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Docs:** added: the integration guide's Converting Records page and the upgrading note for members below 6.6.0; fixed: its examples of the storage-limit and incomplete space-delete errors quote the messages the server sends.
 - **Docs:** fixed: the guides name the space dialog's Danger Zone tab and its Do not embed records in this space switch as the app does, and the upgrading guide gains the 5.6.2 note.
 - **Docs:** fixed: the sync guide says the backfill after upgrading may take several calls, which seq the tombstone door refuses, what a refused document counts in, and which record kinds carry the suppression mark.
+- **Docs:** fixed: a sidecar switched to `0`, such as `UNSTRUCTURED_REPLICAS=0`, does not run, but Compose still downloads or builds its image; [Leave a sidecar out](docs/dependencies.md#leave-a-sidecar-out) says how to save that.
 - **Docs:** changed: the changes of the next release are listed in `changelog/UNRELEASED.md`; `CHANGELOG.md` holds the releases.
 - **Build:** the build stops with one line naming the package and `run npm ci` when the install differs from package-lock.json or lacks a package the build needs, instead of failing with misleading type errors.
 - **Repository:** the contributor licence agreement, its signing workflow and the pull-request template are removed, and a standalone test fails if a guide, agreement or template for outside code returns.

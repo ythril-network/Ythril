@@ -220,7 +220,8 @@
   #   1. Setting `mediaEmbedding.enabled: false` in config/config.json
   #      (containers still run but no jobs are enqueued), or
   #   2. Setting `OLLAMA_REPLICAS=0` / `WHISPER_REPLICAS=0` in .env — the deployment-level
-  #      switch below, which keeps the container AND its model pull out of the stack entirely.
+  #      switch below: neither the container nor its model pull runs. The image is still fetched or built;
+  #      docs/dependencies.md, "Leave a sidecar out", says how to save that too.
   #
   # Each media sidecar runs offline. It parses untrusted media, so at run time it is a non-root user on a
   # read-only root, reads its models from a volume mounted read-only, and sits only on the internal
@@ -291,9 +292,9 @@
     image: ollama/ollama:latest@sha256:6345fbc18bd73a1e16404be681dbc6fd291a027cab43ed541abe78c4c81051b0
     container_name: ythril-ollama
     restart: unless-stopped
-    # Infra switch: `OLLAMA_REPLICAS=0` in .env keeps this service out of the deployment entirely
-    # (a running container is stopped and removed on the next `up`). Vision captioning then reports
-    # the provider as unreachable and the rest of the stack is unaffected.
+    # Infra switch: with `OLLAMA_REPLICAS=0` in .env this service does not run (a running container is
+    # stopped and removed on the next `up`); its image is still fetched, see above. Vision captioning
+    # then reports the provider as unreachable and the rest of the stack is unaffected.
     deploy:
       replicas: ${OLLAMA_REPLICAS:-1}
     # Parses untrusted user media: non-root, read-only root, drop ALL, resource limits, and its models
@@ -394,7 +395,7 @@
     image: ythril-whisper:0.1.0
     container_name: ythril-whisper
     restart: unless-stopped
-    # Infra switch — see the ollama note above. `WHISPER_REPLICAS=0` in .env drops it entirely.
+    # Infra switch — see the ollama note above. With `WHISPER_REPLICAS=0` in .env it does not run.
     deploy:
       replicas: ${WHISPER_REPLICAS:-1}
     # Parses untrusted user media: the same treatment as ollama. Measured 2026-12-02: uid 65532 serves
@@ -447,8 +448,8 @@
   # the download is measured from the registry manifest (27 layers); on-disk depends on the storage
   # driver, so it is a range, not one number — 20.7 GB was measured on k3s/containerd and 31.9 GB on
   # Docker Desktop. First boot is slow, hence the long start_period. See
-  # docs/dependencies.md. To skip it entirely on a resource-constrained workstation, set
-  # `UNSTRUCTURED_REPLICAS=0` in .env (below); in-process text/HTML conversion and all other
+  # docs/dependencies.md. To save the download on a resource-constrained workstation, leave the
+  # service out as "Leave a sidecar out" there says; in-process text/HTML conversion and all other
   # features keep working — only PDF/DOCX/EPUB conversion is unavailable.
   #
   # Isolation: it parses UNTRUSTED user-supplied documents, so it sits on its own
@@ -467,9 +468,9 @@
     image: ythril-unstructured:0.1.0
     container_name: ythril-unstructured
     restart: unless-stopped
-    # Infra switch — this is the HEAVY one (≈10.8 GB download, 20–32 GB on disk), so a deployment that
-    # does not need server-side PDF/DOCX/EPUB conversion should not pay for it: `UNSTRUCTURED_REPLICAS=0`
-    # in .env keeps it out of the stack (and out of the first `docker compose up` pull). Conversion then
+    # Infra switch: with `UNSTRUCTURED_REPLICAS=0` in .env it does not run, but `up` still downloads and
+    # builds the image. This is the HEAVY one (≈10.8 GB download, 20–32 GB on disk), so a deployment that
+    # does not need server-side PDF/DOCX/EPUB conversion leaves it out instead (see above). Conversion then
     # reports `sidecar_down` — the same graceful degradation as an external converter being unreachable —
     # and in-process text/HTML conversion plus every other feature keeps working. Set
     # CONVERSION_SIDECAR_URL as well when you point Ythril at an external converter instead.

@@ -473,8 +473,8 @@ under the name `opencv-contrib-python-headless`, so the name is missing and the 
 A weekly job (`.github/workflows/image-pin-check.yml`) searches every pinned image, the packages each sidecar's
 `requirements.txt` names, and the npm packages Ythril ships (`package-lock.json`), for critical holes that have a fix. It is red until the package is raised or
 `scripts/image-holes.allow.json` gives the reason to accept the hole, with a day to look again. Packages with holes
-rated high are listed as a warning and never turn it red; read their names, for a request without a login can reach some of them.
-It does not search the finished images built here, so it does not see what a build adds: Python packages the named ones pull in,
+rated high are listed as a warning and never turn it red; read their names all the same.
+Of an image for several processors it searches the build for x86-64 (`linux/amd64`), not the one for ARM. It does not search the finished images built here, so it does not see what a build adds: Python packages the named ones pull in,
 the language model `en_core_web_trf` that `doc-nlp` installs by its address, and system packages such as `ffmpeg` in Ythril's own image
 and LibreOffice in `doc-office`.
 
@@ -491,9 +491,9 @@ and LibreOffice in `doc-office`.
 > dependency of the `ythril` service — Ythril runs without it and PDF/DOCX/EPUB conversion
 > simply reports `sidecar_down` until the sidecar is up. To keep it out of a deployment
 > altogether — a resource-constrained workstation, or an instance that uses an external
-> converter via `CONVERSION_SIDECAR_URL` — set **`UNSTRUCTURED_REPLICAS=0`** in `.env`; a machine
-> that never starts it never pays for its image pull either. In-process text/HTML conversion and
-> every other feature keep working. It runs on an isolated, internal `ythril-convert` network with
+> converter via `CONVERSION_SIDECAR_URL` — [leave the service out](#leave-a-sidecar-out) with a
+> `docker-compose.override.yml`. `UNSTRUCTURED_REPLICAS=0` in `.env` only keeps the container from running; the
+> image is still downloaded and built. In-process text/HTML conversion and every other feature keep working. It runs on an isolated, internal `ythril-convert` network with
 > no database access and no internet egress.
 
 **`doc-office` (office → page images for the VLM path) is opt-in and heavy.** Rasterizing office
@@ -507,7 +507,7 @@ LGPL-3.0 (not AGPL) and runs as a separate process (not linked), so it carries n
 **`doc-nlp` (candidate mentions for the conversation extractor) is bundled like the other models, and heavy.**
 It runs spaCy's transformer pipeline on CPU PyTorch, so the image is ≈ 3 GB and the model ≈ 0.5 GB in
 memory. Ythril reaches it via `NLP_SIDECAR_URL` (default `http://doc-nlp:8102`). A machine that never
-extracts conversations can leave it out with `DOC_NLP_REPLICAS=0`; extraction is then refused with that
+extracts conversations can switch it off with `DOC_NLP_REPLICAS=0`, or [save the build too](#leave-a-sidecar-out); extraction is then refused with that
 setting named rather than run with nothing to judge. It proposes spans only — every judgement about them is the decision model's — and
 it was chosen by measurement: on the ten committed LoCoMo extractions it proposes 96% of the entities whose
 name the conversation says (on conversations nothing was tuned against), against 92% for spaCy's large
@@ -577,7 +577,8 @@ far above the observed peak: it is there to stop a fork bomb, not to size infere
 
 **Each of the three is also individually switchable**, so an infra-managed deployment can decide which
 sidecars it runs without forking the compose file. Setting a switch to `0` stops and removes the
-container on the next `docker compose up`, and a machine that never starts it never pulls its image:
+container on the next `docker compose up`. It does not save the download: Compose still fetches or builds the image
+(seen with Docker Compose 5.8.1); [Leave a sidecar out](#leave-a-sidecar-out) says how to save that.
 
 ```bash
 UNSTRUCTURED_REPLICAS=0   # no server-side PDF/DOCX/EPUB conversion (or an external one via CONVERSION_SIDECAR_URL)
@@ -664,3 +665,17 @@ rather than linked code — the same TCP-socket relationship analysed for MongoD
 `unstructured-api` in particular ships under Apache 2.0; read the license in the maker's
 repository on every version bump (the link is in the header of
 `kubernetes/manifests/ythril-deployment.yaml`; the image itself holds no license file).
+
+### Leave a sidecar out
+
+A switch set to `0` in `.env` still costs the download. To save that as well, give the service a profile that nobody switches on, in a
+`docker-compose.override.yml` beside `docker-compose.yml`. Compose reads that file by itself, and git ignores it:
+
+```yaml
+services:
+  unstructured:
+    profiles: ["off"]
+```
+
+`docker compose up -d` then neither fetches, builds nor starts it. Write `ollama-models` beside `ollama`, and `whisper-models` beside
+`whisper`, in the same way. A container that already runs stays: remove it with `docker rm -f ythril-unstructured`.
