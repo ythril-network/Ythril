@@ -148,7 +148,7 @@ describe('the link conversion isolates a failing space and names it (real MongoD
     it('each failure is said by the walk\'s reporter, the unreadable space once and each document of the other by name', () => {
       const bad = said(new RegExp(`Link conversion failed for space '${BAD}'`), walkLines);
       assert.equal(bad.length, 1, `expected one line for the unreadable space, got:\n${bad.join('\n')}`);
-      assert.match(bad[0], /retried next boot/);
+      assert.match(bad[0], /retried when the script runs again/);
       for (let i = 0; i < 3; i++) {
         assert.equal(said(new RegExp(`Link conversion failed for space '${SOFT}' \\(facts/${SOFT}-fact-${i}\\)`), walkLines).length, 1,
           `the document ${i} that did not reconcile is not named once:\n${walkLines.join('\n')}`);

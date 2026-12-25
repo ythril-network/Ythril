@@ -3,8 +3,8 @@
  *
  * ## What it pins
  *
- * The script is the operator's way to convert a space whose boot conversion FAILED, which makes a failed space the case that matters
- * most to it. Three things were wrong when one existed.
+ * The script is the only thing in this version that converts a space, so a space it could not convert is the case that matters most to it.
+ * Three things were wrong when one existed.
  *
  * - **One space stopped the run.** `convertAllLinks` had no catch: a space that threw ended the loop with a stack trace, and every
  *   space after it was neither converted nor marked.

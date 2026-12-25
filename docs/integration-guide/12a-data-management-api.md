@@ -330,6 +330,7 @@ therefore keeps that edit instead of dropping it for the copy it already holds. 
 | `400` | | Missing or invalid `backupId` or `leaveOut` |
 | `400` | `backup_names_unserved_spaces` | The backup holds spaces this instance does not serve (`spaces`); name them in `leaveOut` |
 | `400` | `backup_not_whole` | The backup fails at its manifest (no readable manifest, a file it names is missing or holds no record where the manifest counts some, a secret that cannot open it); the sentence says what. A file-system error while reading is a server failure, not this code. A broken record is not found here: it fails the acts (see above) |
+| `400` | `backup_before_5_0` | The backup holds the facts of a space as a version before 5.0 stored them (`<space>_memories`). Nothing is registered. This version does not read that form: load the backup on an instance of the version that wrote it, upgrade that instance to 6.5, start it once and make a new backup there. Links in the lists of that time (`entityIds`, `memoryIds`, `chronoIds` on a record) are not found here: they fail the acts, like a broken record, with the same sentence |
 | `404` | | Backup not found |
 | `409` | `space_being_restored`, `space_being_migrated` | A restore or a migrate already stands |
 | `409` | `restore_rename_stands` | A rename of a space is waiting, running, interrupted or held, so one space can stand under two ids; the sentence names both. Nothing is registered. Send the restore again once the rename has ended ([rename a space](06-spaces-api.md#rename-a-space)) |

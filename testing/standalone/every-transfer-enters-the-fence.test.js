@@ -61,6 +61,9 @@ const EXEMPT_FUNCTIONS = new Map([
   // The gate's own early answer for a door (bundle-270: the RDF import's door): it asks, answers the standing act's 409 or null, and writes nothing.
   // The import's writes are admitted and counted later by the planners' commit, under the import's own act.
   ['server/src/spaces/space-write-gate.ts:spaceWriteClosedNow', { why: ONLY_REMOVES_OR_REFUSES }],
+  // The operator's link script asks before each page and before its mark. It is a process of its own, so a unit counted there is none the server's
+  // drain could wait for. The links it makes go through `reconcileLinksForDocument`, which admits each write itself.
+  ['server/src/brain/links-conversion.ts:askTheGateFromDisk', { why: ONLY_REMOVES_OR_REFUSES }],
   ['server/src/files/files.ts:ensureSpaceFilesDir', { why: ONLY_REMOVES_OR_REFUSES }],
   ['server/src/files/chunks.ts:removeUploadsOlderThan', { why: ONLY_REMOVES_OR_REFUSES }],
   ['server/src/files/converters/pipeline.ts:removeSidecarRows', { why: ONLY_REMOVES_OR_REFUSES }],

@@ -302,9 +302,9 @@ export function reExports(src, file, has) {
 /**
  * `localName -> { file, exported }` for every relative import in one source, static and dynamic alike.
  *
- * The dynamic form is not an exotic case to be thorough about — it is the one the boot walk needed. The
- * 5.0 link migration is reached as `const { convertLinksOnBoot } = await import('./brain/…js')`, so a
- * resolver that read only static imports would have resolved nothing at the very first hop and reported
+ * The dynamic form is not an exotic case to be thorough about — it is the one the boot walk needs. A boot
+ * step is reached as `const { dropLinkArrays } = await import('./db/…js')`, so a
+ * resolver that read only static imports would resolve nothing at the very first hop and report
  * a clean boot.
  */
 export function relativeImports(src, file, has) {

@@ -1,13 +1,11 @@
 /**
- * Turn a space's existing array entries into link records — at every start, and from the operator's script.
+ * Turn a space's existing array entries into link records, from the operator's script.
  *
  * ## Where it runs
  *
- * It was written as a script the operator ran, because link records SYNC and the rule for synced data is
- * that it migrates lazily or on demand (`_REFERENCE.md → migration-strategy`). 5.0 removed the arrays, so
- * the owner had it run at every start instead (`links-convert-on-boot.ts`, which carries that reasoning);
- * the script (`npm run links:convert`, from a source checkout) is still the way to walk one space by name or
- * preview what a walk would do.
+ * Only from the script (`npm run links:convert`, from a source checkout), because link records SYNC and the rule for synced data is
+ * that it migrates lazily or on demand (`_REFERENCE.md → migration-strategy`). The starts of 5.x and 6.x ran it for every space; from
+ * 7.0 on no start does, and a start names a space that still needs it (`db/drop-link-arrays.ts`).
  *
  * ## Running it twice is a no-op, and that is load-bearing
  *
@@ -32,8 +30,9 @@ import { col, asFilter } from '../db/mongo.js';
 import { versionsFor, type VersionAllocation } from '../util/version-stamp.js';
 import { withLandingStamp, localRow } from '../sync/record-position-stream.js';
 import { atReadSeq } from '../db/at-read-seq.js';
-import { getConfig } from '../config/loader.js';
+import { getConfig, reloadConfig } from '../config/loader.js';
 import { updateSpace } from '../spaces/spaces.js';
+import { assertSpaceTakesWrites, spaceWriteRefusal } from '../spaces/space-write-gate.js';
 import { reconcileLinksForDocument, documentLinkProjection, LINK_BEARING_COLLECTIONS } from './links.js';
 import { idKeysetPage } from '../db/id-keyset-page.js';
 import { LINK_CLASSES, legacyField } from './link-adjacency.js';
@@ -41,6 +40,7 @@ import { eachSpace, eachUnit } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { LIVE_FILE_ROW } from '../files/live-file-row.js';
+import { log, peerText } from '../util/log.js';
 
 /** What one space's conversion did, per collection and in total. */
 export interface ConversionReport {
@@ -48,7 +48,7 @@ export interface ConversionReport {
    * Parent file records stamped with a `seq` they did not have — see `stampFileMetaSeqs`.
    *
    * OPTIONAL because the conversion itself no longer stamps: only the operator-run script does, and only
-   * it fills this in. A boot conversion leaves it absent, which is the honest report of what it did.
+   * it fills this in.
    */
   fileSeqsStamped?: number;
   spaceId: string;
@@ -85,22 +85,9 @@ const PAGE = 200;
  * So it rides in the script an operator already runs once after upgrading, and it is idempotent the same
  * way: a record that has a seq is left alone.
  *
- * ## And it stopped being true the moment conversion learned to run at boot
- *
- * This was called from `convertSpaceLinks`, which was only ever the script's function — until
- * `convertLinksOnBoot` started calling the same function at every startup on 2026-09-17. The paragraph
- * above then described a rule the code no longer kept, and nothing said so: the gate that refuses boot
- * migrations over synced data reads a function's own body and cannot follow three calls.
- *
- * **The version floor does not rescue it, which is why this is not simply sanctioned.** A 5.0 instance
- * refuses every 4.x peer, so no older peer can revert a link record — that is the argument that makes the
- * link conversion safe at boot. It says nothing here: every 5.0 peer in the network stamps the same records
- * with ITS OWN `seq` counter at whatever moment it happened to restart, so the same file record arrives at
- * each peer with a different number and the whole document is replaced each time one wins.
- *
- * So the call moved OUT of `convertSpaceLinks` and into `scripts/convert-links.mjs`, where the operator
- * path already was. A caller now has to reach for this by name, which is the only place the boot walk in
- * `no-boot-migration-on-synced-data` can see it.
+ * The version floor does not make a start the right place: every peer in the network would stamp the same records with ITS OWN `seq`
+ * counter, so the same file record would arrive at each peer with a different number and the whole document be replaced each time one wins.
+ * `scripts/convert-links.mjs` calls it by name, and `convertSpaceLinks` does not, so whoever converts links does not stamp files unasked.
  *
  * **Chunks are skipped**, because a chunk never replicates — it is derived from the blob and the receiver
  * makes its own.
@@ -201,6 +188,8 @@ export async function previewSpaceLinks(spaceId: string): Promise<ConversionPrev
 
 /** The step the conversion's failures are counted and said under (`util/housekeeping-signals.ts`). */
 export const LINK_CONVERSION_STEP = declareStep('Link conversion');
+/** When a failure of it is tried again, as its log line says: nothing but the script runs it. */
+const NEXT_RUN = 'when the script runs again';
 
 /**
  * Convert ONE space and report it, as a walk of its own: the entry for a caller that has a single space in hand (the script's
@@ -212,9 +201,18 @@ export const LINK_CONVERSION_STEP = declareStep('Link conversion');
  */
 export async function convertSpaceLinks(spaceId: string): Promise<ConversionReport> {
   let report: ConversionReport | undefined;
-  const walk = await eachSpace(LINK_CONVERSION_STEP, [spaceId], async () => { report = await convertSpaceInWalk(spaceId); }, { when: 'next boot' });
+  const walk = await eachSpace(LINK_CONVERSION_STEP, [spaceId], async () => { report = await convertSpaceInWalk(spaceId); }, { when: NEXT_RUN });
   if (report) return report;
   throw new Error(walk.failed[0]?.reason ?? 'the conversion did not run');
+}
+
+/**
+ * THROW when an act stands for the space (a restore, an import, a wipe, …): its data is the act's until that ends. The script is a process
+ * of its own beside the server, and the server registers an act in the config file, so the file is read again first.
+ */
+function askTheGateFromDisk(spaceId: string): void {
+  reloadConfig();
+  assertSpaceTakesWrites(spaceId);
 }
 
 /**
@@ -237,9 +235,8 @@ async function convertSpaceInWalk(spaceId: string): Promise<ConversionReport> {
       projection: documentLinkProjection(),
       size: PAGE,
     };
-    // A plain loop and not a closure handed to `eachIdPage`: `no-boot-migration-on-synced-data` follows a call, not a
-    // block-body closure, so what a page's conversion reaches would be invisible to it.
     for (let after: string | undefined, end = false; !end;) {
+      askTheGateFromDisk(spaceId);
       const page = await idKeysetPage<Record<string, unknown> & { _id: string }>(spec, after);
       // One bad document must not stop the walk. It is reported by name and counted, and the count is what withholds the
       // marker — a conversion that skipped a record and then claimed completeness is the failure this whole design exists
@@ -253,10 +250,7 @@ async function convertSpaceInWalk(spaceId: string): Promise<ConversionReport> {
   return report;
 }
 
-/**
- * One document's links, added to `report`. A concise call from `eachUnit` on purpose: `no-boot-migration-on-synced-data` walks the
- * boot graph through a call and not into a closure's braces, so what a document's conversion reaches would be invisible to it.
- */
+/** One document's links, added to `report`. */
 async function convertDocument(
   report: ConversionReport, suffix: string, fromKind: NonNullable<(typeof LINK_BEARING_COLLECTIONS)[string]>,
   doc: Record<string, unknown> & { _id: string },
@@ -279,7 +273,7 @@ async function convertDocument(
   report.added += added;
 }
 
-/** A space that was not converted, and why: what the boot ERROR line and the script's output name. */
+/** A space that was not converted, and why: what the script's output names. */
 export interface FailedLinkConversion { spaceId: string; reason: string }
 
 /** What a conversion run did: a report per space it walked to the end, and every space that is NOT converted. */
@@ -287,8 +281,8 @@ export interface ConversionOutcome {
   reports: ConversionReport[];
   /**
    * Every space this run left unconverted and unmarked, in the order given, each with its reason: one that threw, one with
-   * documents that did not reconcile, and one the run never reached (the store stopped answering, or the space is in
-   * quarantine). A space absent from this list, and present in `reports`, is converted.
+   * documents that did not reconcile, one an act stands for, and one the run never reached (the store stopped answering, or the
+   * space is in quarantine). A space absent from this list is converted: by this run when `reports` has it, before it otherwise.
    */
   failedSpaces: FailedLinkConversion[];
 }
@@ -299,11 +293,16 @@ export function unreconciledReason(report: ConversionReport): string {
 }
 
 /**
- * One space, inside `convertAndMarkSpaces`'s walk: converted, and marked only when no document failed. A concise call from the
- * walk on purpose (see {@link convertDocument}: the boot gate follows calls, not closure bodies).
+ * One space, inside `convertAndMarkSpaces`'s walk: converted, and marked only when no document failed and no act stands for it. A space that
+ * is converted already owes nothing, so under an act it is passed over and not called failed.
  */
 async function convertAndMarkSpace(spaceId: string, reports: ConversionReport[], unreconciled: Map<string, string>): Promise<void> {
+  if (reloadConfig().spaces.find(s => s.id === spaceId)?.completeLinkage === true) {
+    const why = spaceWriteRefusal(spaceId);
+    if (why !== null) { log.info(`Link conversion: space '${peerText(spaceId)}' is converted already and was passed over, because ${why}`); return; }
+  }
   const report = await convertSpaceInWalk(spaceId);
+  askTheGateFromDisk(spaceId);   // in one synchronous step with the mark: no act can be registered between the two and be missed
   reports.push(report);
   if (report.failed > 0) { unreconciled.set(spaceId, unreconciledReason(report)); return; }
   updateSpace(spaceId, { completeLinkage: true });
@@ -311,8 +310,7 @@ async function convertAndMarkSpace(spaceId: string, reports: ConversionReport[],
 
 /**
  * Convert each of `spaces` on its own and mark the ones that finished clean — the ONE place the rule "marked only on a clean
- * walk" is written, for the boot conversion and the operator's script alike (they had a copy each, and the weaker one is the
- * one that threw away the other spaces).
+ * walk" is written.
  *
  * The marker is written per space and only when that space's walk had no failures: `completeLinkage` makes a space refuse
  * array writes, so marking one whose walk was partial would start refusing writes for links that were never created. A space
@@ -323,7 +321,7 @@ async function convertAndMarkSpace(spaceId: string, reports: ConversionReport[],
 export async function convertAndMarkSpaces(spaces: readonly { id: string }[]): Promise<ConversionOutcome> {
   const reports: ConversionReport[] = [];
   const unreconciled = new Map<string, string>();
-  const walk = await eachSpace(LINK_CONVERSION_STEP, spaces, space => convertAndMarkSpace(space.id, reports, unreconciled), { when: 'next boot' });
+  const walk = await eachSpace(LINK_CONVERSION_STEP, spaces, space => convertAndMarkSpace(space.id, reports, unreconciled), { when: NEXT_RUN });
 
   const threw = new Map(walk.failed.filter(f => f.unit === undefined).map(f => [f.spaceId, f.reason]));
   const reached = new Set(walk.outcomes.filter(o => o.status !== 'skipped').map(o => o.spaceId));

@@ -1,6 +1,5 @@
 /**
- * Convert a space's 4.x array entries into link records — the manual entry point, for a space whose boot
- * conversion failed.
+ * Convert a space's 4.x array entries into link records — for a space that was never converted by a start of 5.x or 6.x.
  *
  * Usage, from the repo root, with the server built:
  *
@@ -13,9 +12,8 @@
  * has before running a migration against live data: how much is there. Run it again afterwards — the link
  * count rises and nothing else moves.
  *
- * **It runs itself at boot from 5.0, and this is the manual entry point.** Every start converts each space
- * that is not yet marked. Reach for this when a space's boot conversion FAILED — its link reads are refused
- * until it has been walked cleanly, and the refusal names the space.
+ * **No start converts links from 7.0 on.** Reach for this when a start names a space that still holds links in the form from before 5.0:
+ * its link reads are refused until it has been walked cleanly, and the refusal names the space.
  *
  * **Converting one space does not mark it.** `completeLinkage` is set only by a full run, per space, and
  * only where that space's walk had no failures. The marker cannot be turned off again: with the 4.x arrays
@@ -24,6 +22,9 @@
  * **A space that cannot be converted does not stop the others, and the exit code says so.** Each space is converted on its
  * own; one that fails is NAMED with its reason, is not marked, and has its file seqs left unstamped, and the script exits
  * non-zero so a deploy step does not read a partial run as a clean one.
+ *
+ * **It may run beside the server.** A space that a restore, an import or another space act still holds is left alone and named; run the
+ * script again when that has ended.
  *
  * Safe to run twice. A link's id is derived from the connection, so a second run recomputes the same ids,
  * finds them already stored, and writes nothing — which also means an interrupted run is fixed by running it
@@ -108,9 +109,7 @@ try {
    * Giving a pre-4.0 file record the `seq` it never had is a one-time migration over a collection that
    * REPLICATES, and the rule for those is that they migrate lazily — every instance would otherwise stamp
    * the same records with its own counter at whatever moment it restarted, and each would win the
-   * last-writer-wins comparison against the others in turn. That was fine while `convertSpaceLinks` was
-   * only ever reached from this script; `convertLinksOnBoot` then started calling it at every startup and
-   * quietly turned it into exactly the boot migration its own docblock forbids.
+   * last-writer-wins comparison against the others in turn.
    *
    * So it lives on the operator path, which is this file, and it covers BOTH branches from one place —
    * a second call inside the `if` above is the shape that lets one branch drift away from the other.
@@ -139,7 +138,7 @@ for (const f of failedSpaces) {
 }
 if (failedSpaces.length > 0) {
   console.error(`\n${failedSpaces.length} space(s) were NOT converted: ${failedSpaces.map(f => f.spaceId).join(', ')}. `
-    + 'Every other space was converted. A boot retries them, and so does running this again once the cause is fixed.');
+    + 'Every other space was converted. No start retries them: run this again once the cause is fixed.');
 }
 if (only) console.log('single space: completeLinkage was NOT set — run without an argument to mark the instance.');
 

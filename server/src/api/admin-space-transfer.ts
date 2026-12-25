@@ -43,6 +43,7 @@ import { requireAdminMfaScoped } from '../auth/middleware.js';
 import { answeredUnknownSpace, sendLostSpace } from './write-target-answer.js';
 import { sendCaughtFailure } from './send-failure.js';
 import { col } from '../db/mongo.js';
+import { ExportBeforeFive } from '../db/before-five.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { NOT_CARRIED_BY_BACKUP, backupRow } from '../sync/local-only-fields.js';
 import { REPLICATED_FAMILIES } from '../sync/replicated-families.js';
@@ -211,7 +212,7 @@ function ceilingOf(max: number): Transform {
   });
 }
 
-/** What a refused import answers, by what refused it; the spool is already gone. Only an upload's pace is answered with a code. */
+/** What a refused import answers, by what refused it; the spool is already gone. An upload's pace and a body from before 5.0 are answered with a code. */
 function refusalOf(err: unknown, encoding: string): { status: number; error: string; code?: string } | null {
   if (err instanceof UploadStalled) {
     const r = uploadPaceRefusal({ kind: 'stalled', idleMs: err.idleMs }, { ...PACE_VOICE, what: NOTHING_WRITTEN });
@@ -222,6 +223,7 @@ function refusalOf(err: unknown, encoding: string): { status: number; error: str
     return { status: r.status, error: r.error, code: SPACE_IMPORT_UPLOAD_TOO_SLOW };
   }
   if (err instanceof OverCeiling || err instanceof ExportBodyTooLarge) return { status: 413, error: err.message };
+  if (err instanceof ExportBeforeFive) return { status: 400, error: `The import is refused: ${err.message}. Nothing was changed.`, code: 'export_before_5_0' };
   if (err instanceof ExportBodyMalformed) return { status: 400, error: err.message };
   if ((err as NodeJS.ErrnoException)?.code === 'ENOSPC') return { status: 507, error: 'The disk holding the import spool is full; nothing was written.' };
   const code = String((err as { code?: unknown })?.code ?? '');

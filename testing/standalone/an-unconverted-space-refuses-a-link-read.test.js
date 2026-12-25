@@ -14,8 +14,8 @@
  *
  * ## The reason it cannot just be left to sort itself out
  *
- * The boot conversion runs for every unmarked space and **deliberately does not refuse the boot** when one
- * space's walk throws: one bad space must not stop an instance. That is right, and it is exactly why this
+ * No start converts a space from 7.0 on: a start names the one that still holds links in the arrays and **deliberately goes on**,
+ * because one such space must not stop an instance. That is exactly why this
  * is needed — the space survives the boot, and without a refusal it goes on to answer *"no links"* to
  * every traversal, every backlink scan and every delete guard. Each of them reads an empty result as a
  * fact about the data. Nothing logs, nothing disagrees, and the delete guard is the dangerous one: it

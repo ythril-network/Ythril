@@ -208,18 +208,7 @@ async function main(): Promise<void> {
      * same reason and the setup route calls it once the config is written.
      *
      * AFTER the two renames, because it walks `<space>_facts` and the collections have to be under their
-     * new names first. BEFORE the services, so nothing reads a space mid-conversion.
-     */
-    const { convertLinksOnBoot } = await import('./brain/links-convert-on-boot.js');
-    await convertLinksOnBoot();
-
-    /*
-     * AFTER the conversion, and the ordering is load-bearing rather than tidy.
-     *
-     * The conversion READS the six retired link arrays to create the records that replace them. Clear them
-     * first and an unconverted space loses the only copy of its pre-upgrade links — silently, because an
-     * emptied array and a converted one look identical to everything downstream. This only touches spaces
-     * the conversion has marked, and says which it left alone.
+     * new names first. BEFORE the services, so nothing reads links of a space that is about to be marked.
      */
     const { dropLinkArrays } = await import('./db/drop-link-arrays.js');
     await dropLinkArrays();

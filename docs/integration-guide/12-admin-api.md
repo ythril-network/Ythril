@@ -193,6 +193,7 @@ sending):
 |---|---|---|
 | 415 | (none) | A body that is not JSON: the content type must be `application/json`, and the encoding one of the three above |
 | 400 | (none) | A malformed body, anywhere in it: not one object, a family (or `schemaSnapshots`) that is not an array or appears twice, a document or element over 10 MB or nested deeper than 64 levels, a body cut off or never closed; or a compressed body that does not inflate |
+| 400 | `export_before_5_0` | The export holds facts under `memories`, or links in a list on a record (`entityIds`, `memoryIds`, `chronoIds`), as a version before 5.0 wrote them. This version reads neither: import it on an instance of the version that wrote it, upgrade that instance to 6.5, start it once and make a new export there |
 | 408 | `space_import_upload_stalled` | The upload sent nothing for a minute |
 | 408 | `space_import_upload_too_slow` | The upload sent less than 16 KiB/s over a minute of the server waiting on it |
 | 409 | `space_being_imported` | Another import standing on this instance, or another import still being received: one import runs at a time |

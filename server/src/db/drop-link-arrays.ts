@@ -1,5 +1,6 @@
 /**
- * Clear the six link arrays off every stored record, once, on the boot that first runs 5.0.
+ * What a start does with the six link arrays of 4.x: cleared in a space whose links are converted, left alone and named in one that still
+ * holds links in them.
  *
  * ## Why undeclaring them is not enough, and the reason is the HASH
  *
@@ -28,13 +29,17 @@
  * fields, so they converge without exchanging anything — the same argument `rekey-memory-kind-to-fact.ts`
  * makes, and it is the argument the peer floor exists to support.
  *
- * ## AFTER the link conversion, and that ordering is load-bearing
+ * ## A space that is not converted
  *
- * `convertLinksOnBoot` reads these arrays to create the link records that replace them. Run this first and
- * it deletes the only copy of an unconverted space's pre-upgrade links — silently, because an empty array
- * and a converted array look identical to everything downstream. So this runs last, and only over spaces
- * the conversion has MARKED: a space whose walk failed keeps its arrays, and `assertLinkRecords` refuses to
- * read it until somebody fixes that.
+ * The starts of 5.x and 6.x converted every space. No start does from 7.0 on, so a space without the mark (`completeLinkage`) is asked one
+ * question: does a record of it still hold a link in an array?
+ *
+ * - **Yes:** the array is the only copy of that link. Nothing of the space is touched, `assertLinkRecords` refuses its link reads, and one
+ *   ERROR line names it with the version whose start converts it.
+ * - **No:** there is nothing to convert, so it is marked, and needs no start on an older version.
+ *
+ * Clearing an unmarked space without asking would lose its links silently, because an empty array and a converted array look identical to
+ * everything downstream.
  *
  * ## No tombstone, and no seq bump
  *
@@ -45,7 +50,9 @@
  * corpus behind a change that moved no data.
  */
 import { getDb } from './mongo.js';
-import { getConfig } from '../config/loader.js';
+import { getConfig, mutateConfig } from '../config/loader.js';
+import { CONVERT_LINKS_FIRST } from '../brain/link-labels.js';
+import { LIVE_FILE_ROW } from '../files/live-file-row.js';
 import { log, peerList } from '../util/log.js';
 import { eachSpace, eachUnit } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
@@ -55,7 +62,7 @@ import { outsideWriteBound } from './write-bound.js';
 const LINK_ARRAY_DROP_STEP = declareStep('Link array drop');
 
 /** The six, written out: they no longer exist anywhere to derive them from. That is the point of this file. */
-const ARRAYS_BY_SUFFIX: Record<string, readonly string[]> = {
+export const ARRAYS_BY_SUFFIX: Record<string, readonly string[]> = {
   facts: ['entityIds'],
   chrono: ['entityIds', 'memoryIds'],
   files: ['entityIds', 'memoryIds', 'chronoIds'],
@@ -64,7 +71,7 @@ const ARRAYS_BY_SUFFIX: Record<string, readonly string[]> = {
 export interface LinkArrayDropOutcome {
   /** Records cleared, per collection. Absent means the collection had none left. */
   cleared: Record<string, number>;
-  /** Spaces skipped because their links were never converted — their arrays are the only copy. */
+  /** Spaces left alone because a record still holds a link in an array — the only copy of it. */
   unconverted: string[];
   /**
    * What could not be cleared, with the reason: a collection (`collection` set) or, when the space itself failed, the space.
@@ -74,32 +81,41 @@ export interface LinkArrayDropOutcome {
 }
 
 /**
+ * Does a record of the space hold a link in one of its arrays? A deleted file's array does not count: no conversion makes links of it.
+ *
+ * Outside the housekeeping bound for the reason the clear is (below): the read ends at the first link it finds, and a space that holds none
+ * is read whole once and then marked.
+ */
+async function holdsArrayLinks(spaceId: string): Promise<boolean> {
+  for (const [suffix, fields] of Object.entries(ARRAYS_BY_SUFFIX)) {
+    const found = await outsideWriteBound(() => getDb().collection(`${spaceId}_${suffix}`).findOne(
+      { $or: fields.map(f => ({ [`${f}.0`]: { $exists: true } })), ...(suffix === 'files' ? LIVE_FILE_ROW : {}) }, { projection: { _id: 1 } },
+    ));
+    if (found) return true;
+  }
+  return false;
+}
+
+/**
  * Best-effort and idempotent: a second boot finds nothing to clear.
  *
- * It never throws. One space's failure must not stop an instance, for the same reason the conversion does
- * not refuse the boot — and unlike the conversion, nothing downstream depends on this having run: a
- * leftover array is a wrong hash, not wrong data.
+ * It never throws. One space's failure must not stop an instance: a space that could not be asked stays unmarked and refuses its link reads,
+ * and a leftover array is a wrong hash, not wrong data.
  */
 export async function dropLinkArrays(): Promise<LinkArrayDropOutcome> {
   const out: LinkArrayDropOutcome = { cleared: {}, unconverted: [], failed: [] };
   const db = getDb();
-  const converted: { id: string }[] = [];
-
-  for (const space of getConfig().spaces) {
-    if (space.completeLinkage !== true) {
-      // The arrays ARE this space's links until the conversion has walked it. See the note above.
-      out.unconverted.push(space.id);
-      continue;
-    }
-    converted.push(space);
-  }
 
   /*
-   * Each converted space is a walk step and each of its collections a unit (`eachUnit`): a collection that cannot be cleared is
+   * Each space is a walk step and each of its collections a unit (`eachUnit`): a collection that cannot be cleared is
    * reported by name, once per window, and the space's other collections and the next space still run; a timeout or a store
    * that stopped answering ends the space (or the walk) instead of paying a bound per collection.
    */
-  const walk = await eachSpace(LINK_ARRAY_DROP_STEP, converted, async (space) => {
+  const walk = await eachSpace(LINK_ARRAY_DROP_STEP, getConfig().spaces, async (space) => {
+    if (space.completeLinkage !== true) {
+      if (await holdsArrayLinks(space.id)) { out.unconverted.push(space.id); return; }
+      mutateConfig(cfg => { const mine = cfg.spaces.find(s => s.id === space.id); if (mine) mine.completeLinkage = true; });
+    }
     await eachUnit(Object.entries(ARRAYS_BY_SUFFIX), async ([suffix, fields]) => {
       const name = `${space.id}_${suffix}`;
       /*
@@ -122,10 +138,8 @@ export async function dropLinkArrays(): Promise<LinkArrayDropOutcome> {
   const total = Object.values(out.cleared).reduce((a, b) => a + b, 0);
   if (total > 0) log.info(`drop-link-arrays: cleared the retired link arrays off ${total} record(s)`);
   if (out.unconverted.length > 0) {
-    log.warn(`drop-link-arrays: ${out.unconverted.length} space(s) still hold their links as arrays and were `
-      + `left alone — ${peerList(out.unconverted)}. Their link reads are refused until the conversion has `
-      + 'walked them cleanly; that refusal names the space. Every start retries it, and the Link conversion '
-      + 'ERROR line above says why it failed; from a source checkout, `npm run links:convert` walks it on demand.');
+    log.error(`${out.unconverted.length} space(s) still hold links in the form from before 5.0, which this version does not convert: `
+      + `${peerList(out.unconverted)}. Nothing of them was changed, and their connections cannot be read here. ${CONVERT_LINKS_FIRST}`);
   }
   return out;
 }

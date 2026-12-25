@@ -44,6 +44,10 @@ const STORED_FIELD: Partial<Record<RefKind, string>> = { fact: 'memoryIds' };
  */
 export const legacyField = (toKind: RefKind): string => STORED_FIELD[toKind] ?? `${toKind}Ids`;
 
+/** What an operator does with a space whose links are still in those arrays; the start's ERROR line and the refusal of a link read say it alike. */
+export const CONVERT_LINKS_FIRST = 'Start this data once on the latest 6.5 release, which converts it, and upgrade again; '
+  + 'or run `npm run links:convert` from a source checkout of this version.';
+
 /**
  * What each record kind can name — the product fact the link module is keyed on.
  *

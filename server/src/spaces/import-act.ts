@@ -38,6 +38,7 @@ import { log, peerText } from '../util/log.js';
 import { storedWithoutAsking } from '../quota/space-room.js';
 import { ChunkedEnvelopeError } from '../config/secretbox.js';
 import { ExportBodyMalformed, indexExportBody, type ExportBodyIndex } from '../sync/export-stream.js';
+import { ExportBeforeFive, refuseOldExport } from '../db/before-five.js';
 import { arrivalRefusal } from '../sync/arrivals.js';
 import { REPLICATED_FAMILIES } from '../sync/replicated-families.js';
 import { SNAPSHOTS_EXPORT_KEY } from '../sync/schema-snapshot-export.js';
@@ -111,9 +112,12 @@ const competes = (family: string, doc: Record<string, unknown>): boolean => arri
  */
 const IMPORT_KEYS: readonly string[] = [...REPLICATED_FAMILIES.map(f => f.collection), SNAPSHOTS_EXPORT_KEY];
 
-/** Index a spooled body for an import: the door's validation and the body's resume read it the same way. */
+/**
+ * Index a spooled body for an import: the door's validation and the body's resume read it the same way. A body in the form from before 5.0 is
+ * refused here (`db/before-five.ts`), so nothing of it is registered or written.
+ */
 export function indexSpool(file: string, maxDocuments: number): Promise<ExportBodyIndex> {
-  return indexExportBody(file, { maxDocuments, competes, families: IMPORT_KEYS });
+  return indexExportBody(file, { maxDocuments, competes, families: IMPORT_KEYS, check: refuseOldExport });
 }
 
 /** The index the door read, kept for the body's first run so the body is not read whole a third time. A resume reads it again. */
@@ -170,8 +174,10 @@ async function importBody({ entry }: { entry: Readonly<SpaceActEntry> }): Promis
     return {
       failedFinally: {
         status: 422,
-        message: `The import into space '${entry.localId}' cannot complete: the body it was given can no longer be read (${why}). `
-          + 'What it landed before stays; import the export again.',
+        // A body from before 5.0 is met here only when an earlier version registered the act, and the same body is refused at the door.
+        message: `The import into space '${entry.localId}' cannot complete: `
+          + (err instanceof ExportBeforeFive ? `${why}. What it landed before stays.`
+            : `the body it was given can no longer be read (${why}). What it landed before stays; import the export again.`),
       },
       afterCompletion: forget,
     };

@@ -117,8 +117,8 @@ const EXEMPT = new Map([
   ['server/src/files/leaked-rows-repair.ts', 'removes derived rows and links a deleted file left behind: deletes only'],
   ['server/src/files/retired-local-path-sweep.ts', 'removes what a retired writer left at a local-only path (legacy read spills, retired per-type schema files): deletes only'],
   ['server/src/files/move-markers.ts', 'updates and removes the move markers on file tombstones that exist: creates no row'],
-  // Boot conversions, run before listen: an act standing then is resumed only AFTER listen and acts on what they wrote.
-  ['server/src/brain/links-conversion.ts', 'the boot conversion of link arrays, run before listen; a standing act resumes after it'],
+  ['server/src/brain/links-conversion.ts', 'its one write of its own gives file rows that exist a version: updates existing rows only; the links it makes ask the gate'],
+  // Run before listen: an act standing then is resumed only AFTER listen and acts on what it wrote.
   ['server/src/db/drop-link-arrays.ts', 'the boot step that clears retired link arrays, run before listen: updates existing rows only'],
 ]);
 

@@ -29,7 +29,7 @@
  * per class.
  *
  * What is left of the selector is a REFUSAL. `linkConversionRefusal` answers why a space cannot be read
- * for links: its walk failed, so the records that replace its arrays were never written. Reading it
+ * for links: it was never converted, so the records that replace its arrays were never written. Reading it
  * anyway would answer "no links" for records that have plenty, and every reader would believe it.
  *
  * **All six classes are answered.** The three that never had a reader — `chrono.memoryIds`,
@@ -53,7 +53,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { LIVE_FILE_ROW } from '../files/live-file-row.js';
 import { fileIdsOfPath } from '../files/ids-of-path.js';
 import { escapeRegex } from '../util/redos.js';
-import { legacyField, LINK_TARGETS, linkLabelOf } from './link-labels.js';
+import { CONVERT_LINKS_FIRST, legacyField, LINK_TARGETS, linkLabelOf } from './link-labels.js';
 
 /** One class of link: a record kind that names another record kind through one array field. */
 export interface LinkClass {
@@ -191,10 +191,9 @@ export function linkClassesFrom(kind: RefKind | 'edge'): readonly LinkClass[] {
  * that has not been converted **still holds its pre-upgrade links in arrays that no longer exist**, so
  * reading its link records answers about what was written since the upgrade and silently drops the rest.
  *
- * The boot conversion runs for every unmarked space and deliberately **does not refuse the boot** when one
- * space's walk throws — correct, because one bad space must not stop an instance. What must not follow is
- * that space answering *"no links"* to every traversal, every backlink scan and every delete guard, which
- * is what an empty result means to each of them. So it is refused, by name, with the command that fixes it.
+ * No start converts it (`db/drop-link-arrays.ts` marks a space that has nothing to convert and names the others), and one such space
+ * does not stop the instance. What must not follow is that space answering *"no links"* to every traversal, every backlink scan and every
+ * delete guard, which is what an empty result means to each of them. So it is refused, by name, with the way out.
  *
  * ## Why it takes the space record rather than reading the config
  *
@@ -207,12 +206,8 @@ export function linkClassesFrom(kind: RefKind | 'edge'): readonly LinkClass[] {
 export function linkConversionRefusal(space: { id: string; completeLinkage?: boolean } | undefined): string | null {
   if (!space) return null;
   if (space.completeLinkage === true) return null;
-  return `space '${space.id}' has no converted link records, so its connections cannot be read. The boot `
-    + 'conversion runs for every space and does not stop the instance when one space fails, so this space '
-    + 'was left behind by a failure that IS in the startup log. Answering with no links would be a lie '
-    + 'every reader believes. Every start retries the conversion, and its ERROR line names why this space '
-    + 'failed; from a source checkout, `npm run links:convert` walks every space on demand and marks the ones '
-    + 'that finish cleanly.';
+  return `space '${space.id}' has no converted link records, so its connections cannot be read, and an answer without them would be wrong. `
+    + `The startup log says why. ${CONVERT_LINKS_FIRST}`;
 }
 
 /**

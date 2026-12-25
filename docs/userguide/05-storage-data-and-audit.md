@@ -139,6 +139,16 @@ Three things to know before enabling it:
 Enabling it without a master secret configured fails the backup **before writing anything**, rather than leaving a
 half-plaintext directory that looks like a valid backup.
 
+### A backup from before 5.0
+
+A restore and an import refuse a backup or an export that holds facts or links the way a version before 5.0 stored them, and replace no
+data. Load it on an instance of the version that wrote it, upgrade that instance to 6.5, start it once, and make a new backup or export there.
+A restore finds links of that form only after it has started: every space then stays closed to writes until you abandon the restore.
+If a 5.x or 6.x instance made the backup, start that instance once and make a new one: a start clears what is left of the old form.
+If that instance is gone and it showed the connections of every space, restore the backup on 6.5.14, start that server once more, and
+make a new backup there. Do not do this with a backup whose connections could not be read: they would be lost.
+The refusal was tested with backups in today's form that were changed to the old one, not with one that a 4.x server wrote.
+
 ### Exporting and importing one space
 
 A whole-database backup restores everything. To move or restore **one space**, an administrator uses the space
@@ -866,22 +876,20 @@ it, by asking the Files collection for records that carry a deletion time. A res
 tag or property the exported record did not have, as the export is a full copy, and the import summary
 counts those removals (`keysRemoved`).
 
-> **Connections convert themselves on the first 5.0 start, and there is nothing to run.** A connection —
+> **Coming from 4.x, start your data once on the latest 6.5 release before you upgrade to 7.0.** A connection —
 > a fact about an entity, a file about a timeline entry — used to be a list of ids kept on the record
-> itself. It is now a small record of its own, and 5.0 is where the old lists stop existing. Every restart
-> checks each space and converts anything still holding them; a space already converted is skipped, and a
-> space that could NOT be converted is named in an `ERROR` line in the server log rather than passed over
-> quietly. One space failing, or hanging, does not stop the others: each is converted on its own, and the
-> `ERROR` line gives every space that was not converted with the reason (an error, no answer from the
-> database, or left out because the database stopped answering). A failed space is tried again at the next
-> start, or at once with `npm run links:convert` (below), which converts the others, names each failed space
-> on the error output with its reason and **exits with a failure status**, so a deploy step that runs it does
-> not report success over a partial run.
+> itself. Since 5.0 it is a small record of its own, and the starts of 5.x and 6.x turned the old lists into
+> such records. 7.0 no longer does. If a space still holds connections in the old lists, 7.0 changes nothing of
+> it and names it in an `ERROR` line in the server log at every start. The way out is that one start on 6.5, or
+> `npm run links:convert`, from source: it converts each space on its own, names each one that failed on the error
+> output with its reason and **exits with a failure status**, so a deploy step that runs it does not report
+> success over a partial run. A space that a restore or an import still holds is left alone and named; run it
+> again when that has ended.
 >
-> **A space that failed to convert refuses to answer about connections**, by name, until it has been
+> **A space that is not converted refuses to answer about connections**, by name, until it has been
 > converted cleanly. That is deliberate and it is the whole reason the failure is loud: the alternative is
 > a space that answers "no connections" for records that have plenty, which every reader believes. The
-> refusal names the space and tells you what to run.
+> refusal names the space and tells you what to do.
 >
 > **The old way of writing connections is refused, and the refusal says what to send instead.** A script
 > still sending `entityIds`, `memoryIds` or `chronoIds` gets an error naming `linkEntities`, `linkFacts` or

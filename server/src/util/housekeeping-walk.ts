@@ -9,7 +9,7 @@
  * with it the next tick, for as long as the driver waited. This is that answer, once:
  *
  *  - **isolation.** A space's failure is reported and the walk goes on. Returned, not swallowed: the caller whose correctness
- *    depends on WHICH spaces failed has them (`failed`, with the reason, which `links-convert-on-boot` summarises).
+ *    depends on WHICH spaces failed has them (`failed`, with the reason, which `convertAndMarkSpaces` answers).
  *  - **the bound.** Each callback runs inside `withinHousekeepingBound` (`db/write-bound.ts`), so every database operation it
  *    issues — the deleters' internal ones included, by `AsyncLocalStorage` inheritance — ends at a figure of its own. A caller
  *    cannot forget it: it is inside the runner. `opMs` is a claim's shorter figure.

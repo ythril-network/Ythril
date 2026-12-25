@@ -190,7 +190,7 @@ export async function reconcileLinks(
 
   /*
    * Skipped for the CONVERSION, and both halves of that are deliberate. It is additive and reads its
-   * desired set off records that already exist, so re-validating a space's whole link graph on every boot
+   * desired set off records that already exist, so re-validating a space's whole link graph on every run
    * would be a query per class per record — and the classes it names come from the collection it is
    * walking rather than from a caller, so there is no seventh class for it to invent.
    */

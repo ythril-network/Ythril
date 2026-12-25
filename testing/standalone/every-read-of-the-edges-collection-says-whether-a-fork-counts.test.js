@@ -155,7 +155,7 @@ const EXEMPT = {
   // ── it names a computed collection that is never edges, or reads rows that no fork can be
   ...reasoned('its collection name is computed from a record kind that is not `edge` (an edge cannot be the endpoint of an edge or a link), or it reads rows no fork can be', [
     'brain/edge-endpoint-names.ts:resolveEndpointName', 'brain/edge-endpoint-names.ts:resolveEndpointNames', 'brain/edge-endpoint-names.ts:withEndpointNames', 'brain/link-adjacency.ts:docsFromCollection',
-    'brain/links-conversion.ts:previewSpaceLinks', 'brain/links-conversion.ts:convertSpaceInWalk', 'auth/find-where-token-may.ts:findInSpaces',
+    'brain/links-conversion.ts:previewSpaceLinks', 'brain/links-conversion.ts:convertSpaceInWalk', 'db/drop-link-arrays.ts:holdsArrayLinks', 'auth/find-where-token-may.ts:findInSpaces',
     'brain/dupe-scanner.ts:recordMatchedText', 'brain/dupe-scanner.ts:owesItsJob', 'brain/dupe-scanner.ts:unchosenVersionsAmong',
   ]),
   ...reasoned('it reads a working list to lay it together with another, and throws for any name outside WORKING_COLLECTIONS, which does not hold the edges', [

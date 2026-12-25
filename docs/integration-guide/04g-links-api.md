@@ -80,17 +80,18 @@ names, on either door and at any setting of `includeRecordMeta`. Ask the graph i
 `recall`'s `traverse` object, both of which return the records rather than ids to look up one at a time —
 or filter the `links` collection directly.
 
-### The conversion runs itself at boot
+### Data from before 5.0
 
-**You do not have to run anything.** Every start converts each space that still holds the 4.x lists and
-marks the ones whose walk finished cleanly — additive, so an interrupted run is fixed by the next boot and
-an already-marked space is skipped. **A personal view is never walked, marked or reported:** it is not a space and holds no
-records of its own, the spaces it lists convert in their own right, and a link read through it is answered by
-its members.
+**Since 7.0 no start converts the 4.x lists.** The starts of 5.x and 6.x did, so an instance that ran on one of them has nothing to do.
+A start asks each space that is not marked as converted whether a record still holds a link in a list. One that holds none is marked.
+One that holds a link is left as it is, and one `ERROR` line in the startup log names it. **The way out:** start the data once on the latest
+6.5 release, which converts it, and upgrade again; or run `npm run links:convert` from a source checkout of this version. **A personal view is
+never asked, marked or reported:** it is not a space and holds no records of its own, and a link read through it is answered by its members.
 
-**A space whose conversion FAILED is refused rather than answered.** Every link read on it returns an error
-naming the space, and the failure is in the startup log. Answering with an empty link set would be a lie
-every reader believes, which is the one outcome worse than an error.
+**A space that is not converted is refused rather than answered.** A walk along its links, a search that expands along them and the
+check for what still points at an entity return an error naming the space and the way out. Answering with an empty link set would be a lie
+every reader believes, which is the one outcome worse than an error. A `filter` over `links` lists the link records that are stored, and
+there are none yet for what the old lists hold.
 
 **There is no way to turn a converted space back.** It was an ordinary reversible setting while the arrays
 existed and both shapes could be read; with one shape left, turning it off would mean "read my links from a

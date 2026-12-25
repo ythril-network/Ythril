@@ -156,8 +156,7 @@ for that one path's bytes only. See [File Sync Artifacts](09-sync-api.md#file-sy
 > peer until the record is next written. `npm run links:convert` stamps the ones already stored —
 > idempotent, and safe to run twice.
 >
-> **The 5.0 boot conversion does NOT stamp them, and that is deliberate.** Startup converts link arrays
-> to link records on every instance, but a `seq` is drawn from the instance's own counter: were every
+> **No start stamps them, and that is deliberate.** A `seq` is drawn from the instance's own counter: were every
 > peer to stamp the same record at its own restart, each would write a different number and each would
 > win the last-writer-wins comparison in turn. So the stamp stays on the operator-run script, and a
 > container deployment that cannot run it keeps pre-4.0 metadata local until the record is next written.
