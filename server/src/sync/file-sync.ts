@@ -498,6 +498,7 @@ export async function syncFiles(
             } as RequestInit,
           );
           if (!pushResp.ok) turn?.refusedBy(await transferRefusal(pushResp));
+          // An answer nobody can read is handed on as an empty one, which `pushStoredFile` never takes for a delivery.
           const json = await boundedJson<Record<string, unknown>>(pushResp, 'sync peer').catch(() => ({}) as Record<string, unknown>);
           return { status: pushResp.status, json: json !== null && typeof json === 'object' ? json : {} };
         };
