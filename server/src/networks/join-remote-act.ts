@@ -17,7 +17,7 @@
 import { boundedJson } from '../util/bounded-read.js';
 import bcrypt from 'bcrypt';
 import { z } from 'zod';
-import { networkJoinRefusal } from '../auth/network-rights.js';
+import { everyJoinRefusal, networkJoinRefusal } from '../auth/network-rights.js';
 import { recordOrigin } from '../auth/network-membership.js';
 import { getConfig, saveConfig, getSecrets, saveSecrets } from '../config/loader.js';
 import { createToken, revokeToken, adoptPeerToken } from '../auth/tokens.js';
@@ -134,6 +134,8 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
   const scheduleRefusal = syncScheduleRefusal(statedSchedule);
   if (scheduleRefusal) return { status: 400, error: scheduleRefusal };
   const cfg = getConfig();
+  const noJoin = everyJoinRefusal(caller, cfg.spaces.map(s => s.id));
+  if (noJoin) return { status: 403, error: noJoin };
 
   // ── Step A: apply — call Brain A's /api/invite/apply ──────────────────────
   const { generateKeyPairSync, privateDecrypt, publicEncrypt, constants: C } =
@@ -449,6 +451,9 @@ export async function joinByInviteKeyAct(caller: Caller, input: unknown): Promis
   // Refused before the key is redeemed, so a bad schedule does not spend a handshake (Q-137).
   const scheduleRefusal = syncScheduleRefusal(syncSchedule);
   if (scheduleRefusal) return { status: 400, error: scheduleRefusal };
+  // Here too, and not only in the handshake behind it: the publisher is called first.
+  const noJoin = everyJoinRefusal(caller, getConfig().spaces.map(s => s.id));
+  if (noJoin) return { status: 403, error: noJoin };
   const redeemUrl = `${new URL(publisherUrl).origin}/api/invite/redeem`;
   let r: Response;
   try {

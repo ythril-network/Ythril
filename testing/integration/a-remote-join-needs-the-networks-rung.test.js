@@ -20,6 +20,8 @@ const CONFIGS = path.join(__dirname, '..', 'sync', 'configs');
 const RUN = Date.now();
 const SPACE = `rjoin-${RUN}`;
 const NEW_SPACE = `rjoin-new-${RUN}`;
+/** On B alone, for a token that may join some network and not this one: a token that may join none is refused before A is called. */
+const OWN_SPACE = `rjoin-own-${RUN}`;
 const FOUR = (r) => ({ knowledge: r, files: r, schema: r, dataQuality: r });
 
 let adminA, adminB;
@@ -32,6 +34,8 @@ before(async () => {
     const r = await post(inst, tok, '/api/spaces', { id: SPACE, label: SPACE });
     assert.equal(r.status, 201, JSON.stringify(r.body));
   }
+  const own = await post(INSTANCES.b, adminB, '/api/spaces', { id: OWN_SPACE, label: OWN_SPACE });
+  assert.equal(own.status, 201, JSON.stringify(own.body));
   const s2 = await post(INSTANCES.a, adminA, '/api/spaces', { id: NEW_SPACE, label: NEW_SPACE });
   assert.equal(s2.status, 201, JSON.stringify(s2.body));
 });
@@ -39,7 +43,7 @@ before(async () => {
 after(async () => {
   for (const id of cleanup.a) await del(INSTANCES.a, adminA, `/api/networks/${id}`).catch(() => {});
   for (const id of cleanup.b) await del(INSTANCES.b, adminB, `/api/networks/${id}`).catch(() => {});
-  for (const id of [SPACE, NEW_SPACE]) {
+  for (const id of [SPACE, NEW_SPACE, OWN_SPACE]) {
     await delWithBody(INSTANCES.a, adminA, `/api/spaces/${id}`, { confirm: true }).catch(() => {});
     await delWithBody(INSTANCES.b, adminB, `/api/spaces/${id}`, { confirm: true }).catch(() => {});
   }
@@ -68,7 +72,9 @@ const joinOnB = (token, bundle) => post(INSTANCES.b, token, '/api/networks/join-
 describe('joining a remote network', () => {
   it('without write on the space it maps to, is refused — and nothing is written on B', async () => {
     // Data write, so it is not a read-only token — `denyReadOnly` would refuse that first, and this is about the network rung.
-    const reader = await mintOnB('rjoin-reader', { perSpace: { [SPACE]: { ...FOUR('write'), networks: 'read' } } });
+    const reader = await mintOnB('rjoin-reader', { perSpace: {
+      [SPACE]: { ...FOUR('write'), networks: 'read' }, [OWN_SPACE]: { ...FOUR('none'), networks: 'write' },
+    } });
     const bundle = await invite([SPACE]);
     const r = await joinOnB(reader.token, bundle);
     assert.equal(r.status, 403, JSON.stringify(r.body));
