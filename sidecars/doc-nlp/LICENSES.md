@@ -10,7 +10,7 @@ runtime dependencies are **all permissive (no copyleft)** and are enumerated for
 | RoBERTa-base | (inside en_core_web_trf) | MIT | The transformer the pipeline is built on. |
 | spacy-transformers | 1.4.0 | MIT | |
 | Transformers (Hugging Face) | 4.53.2 | Apache-2.0 | |
-| PyTorch (CPU) | 2.14.0 | BSD-3-Clause | |
+| torch (PyTorch, CPU build) | 2.14.0 | BSD-3-Clause | |
 | FastAPI | 0.115.6 | MIT | HTTP layer. |
 | Starlette | (via FastAPI) | BSD-3-Clause | |
 | Pydantic | (via FastAPI) | MIT | |

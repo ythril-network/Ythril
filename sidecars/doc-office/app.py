@@ -13,7 +13,7 @@ falls back to OCR — a LibreOffice hiccup must never take the media worker down
 
 Licensing: LibreOffice is MPL-2.0 / LGPL-3.0 (**not** AGPL) and is invoked as a separate process (not
 linked), so it does not affect Ythril's permissive posture. PDFium (via pypdfium2) is Apache-2.0 /
-BSD-3-Clause and Pillow is HPND — all permissive. (We deliberately do NOT use PyMuPDF, which is AGPL-3.0.)
+BSD-3-Clause and Pillow is MIT-CMU — all permissive. (We deliberately do NOT use PyMuPDF, which is AGPL-3.0.)
 See LICENSES.md.
 
 Endpoints:

@@ -7,7 +7,7 @@ designed to run isolated — non-root, on an internal-only network with no datab
 (see docker-compose.yml `ythril-convert`), resource-limited, with defensive input caps here as a second
 layer.
 
-Licensing: PDFium (via pypdfium2) is Apache-2.0 / BSD-3-Clause and Pillow is HPND — all permissive, no
+Licensing: PDFium (via pypdfium2) is Apache-2.0 / BSD-3-Clause and Pillow is MIT-CMU — all permissive, no
 copyleft. (We deliberately do NOT use PyMuPDF, which is AGPL-3.0.) See LICENSES.md.
 
 Endpoints:

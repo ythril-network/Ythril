@@ -163,6 +163,21 @@ describe('the command the workflow calls', () => {
     }
   });
 
+  it('a hole accepted in a maker\'s image is open in every other target, our sidecar on that image included', async () => {
+    const { readAccepted, searchTargets } = await holes();
+    const accepted = readAccepted();
+    const nameOf = (target) => target.split('@')[0].replace(/:[^:/]+$/, '');
+    const names = new Set(accepted.map((a) => `${a.id} ${a.package}`));
+    assert.ok(names.size > 0, 'the list is empty, so this test shows nothing');
+    const report = JSON.stringify(reportWith(accepted.map((a) => hole({ VulnerabilityID: a.id, PkgName: a.package }))));
+    for (const target of searchTargets(REPO_ROOT)) {
+      const here = accepted.filter((a) => a.target === nameOf(target)).length;
+      const said = judgeFile(report, target);
+      const open = said.stdout.split('\n').filter((l) => l.startsWith('OPEN'));
+      assert.equal(open.length, names.size - here, `${target}: ${said.stdout}${said.stderr}`);
+    }
+  });
+
   it('a line break in a hole\'s text starts no line of its own, so it cannot become a command to the runner', () => {
     const text = 'x\n::notice::y\r::error::z';
     const said = judgeFile(JSON.stringify(reportWith([hole({ Title: text }), hole({ Severity: 'HIGH', PkgName: text })])));
