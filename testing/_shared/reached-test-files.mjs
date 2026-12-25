@@ -114,26 +114,39 @@ export function treeReaders(sources, edges = testGraph(sources)) {
 /** A string that names a server source by its path, as a client spec that reads one spells it. */
 const NAMES_SERVER_SOURCE = /['"`][./]*server\/src\//;
 
-/** A client file that reads files or lists the tree. */
-const READS_FILES = /\b(?:readFileSync|readFile|readdirSync|readdir|globSync)\s*\(|['"]ls-files['"]/;
+/** A call that reads one file. */
+const READS_A_FILE = /\breadFile(?:Sync)?\s*\(/;
 
-/** A string that names a source of the client: its folder, a file of a kind it is written in, or a fixture, and not one of the server's. */
-const NAMES_CLIENT_SOURCE = /['"`](?![^'"`\n]*server\/src\/)[^'"`\n]*(?:\bsrc\/|\.(?:ts|html|s?css)\b|\bfixtures\/)/;
+/** The name of a client source put together at run time (`${tab}-tab.component.ts`): the text does not say which file is read. */
+const BUILDS_A_SOURCE_NAME = /\$\{[^`\s/]*\}[^`\s/]*\.(?:ts|html|s?css)\b/;
+
+const inClient = (f) => f.startsWith('client/src/');
 
 /**
- * The client specs that read source as text, themselves or through a helper: the server's when `changed` holds a server source, the client's own
- * when it holds a client source, else none. The client holds its hand-written types against the server's text so, and its rules over the whole
- * tree ("this question is asked in one module") against its own. No import shows either to vitest's `--changed`, so a branch was green here and
- * red in the Full run, twice. A spec that reads only translations is no reader, and one that reads `schema/src` needs no rule here:
- * a schema change runs everything.
+ * The client specs that read changed source as text, which no import shows to vitest's `--changed`: a branch was green here and red in the Full
+ * run, twice. Each counts by what it, or a helper it imports, does:
+ *
+ * - `changed` holds a server source: it names a server source (the client holds its hand-written types against the server's text so).
+ * - `changed` holds a file of `client/src`: it lists the tree (a rule over the whole client, "this question is asked in one module"), or it
+ *   reads files and names a changed one, or builds the name of the file it reads.
+ *
+ * Narrow on purpose: with every spec that reads any client source the client stage took several times as long. Limits: a spec that reads
+ * translations (`client/public`) is not selected by their change, and a name built with `+` is not seen. One that reads `schema/src` needs no
+ * rule here: a schema change runs everything.
  */
 function clientSourceReaders(changed, sources, edges) {
   const ofServer = changed.some(f => f.startsWith('server/src/'));
-  const ofClient = changed.some(f => f.startsWith('client/src/'));
-  if (!ofServer && !ofClient) return [];
-  const reads = (code) => ofServer && NAMES_SERVER_SOURCE.test(code) || ofClient && READS_FILES.test(code) && NAMES_CLIENT_SOURCE.test(code);
-  const readers = sources.filter(s => s.file.startsWith('client/src/') && reads(stripComments(s.code))).map(s => s.file);
-  return [...reachingTo(edges, readers)].filter(f => f.startsWith('client/src/') && isTestFile(f)).sort();
+  const names = changed.filter(inClient).map(f => posix.basename(f));
+  if (!ofServer && names.length === 0) return [];
+  const client = sources.filter(s => inClient(s.file)).map(s => ({ file: s.file, code: stripComments(s.code) }));
+  const filesWhere = (holds) => client.filter(holds).map(s => s.file);
+  const seeds = ofServer ? filesWhere(s => NAMES_SERVER_SOURCE.test(s.code)) : [];
+  if (names.length > 0) {
+    const reading = reachingTo(edges, filesWhere(s => READS_A_FILE.test(s.code)));
+    seeds.push(...filesWhere(s => TREE_LISTING().test(s.code)
+      || reading.has(s.file) && (BUILDS_A_SOURCE_NAME.test(s.code) || names.some(n => s.code.includes(n)))));
+  }
+  return [...reachingTo(edges, seeds)].filter(f => inClient(f) && isTestFile(f)).sort();
 }
 
 /**
