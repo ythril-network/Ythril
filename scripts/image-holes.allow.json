@@ -1,5 +1,54 @@
 [
   {
+    "target": "downloads.unstructured.io/unstructured-io/unstructured-api",
+    "id": "CVE-2026-112393",
+    "package": "pillow",
+    "reason": "Closed in Compose by our raised package. Open in Kubernetes, which runs the maker's newest image; docs/dependencies.md says so, and how to run ours there.",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "downloads.unstructured.io/unstructured-io/unstructured-api",
+    "id": "CVE-2026-112398",
+    "package": "pillow",
+    "reason": "Closed in Compose by our raised package. Open in Kubernetes, which runs the maker's newest image; docs/dependencies.md says so, and how to run ours there.",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "downloads.unstructured.io/unstructured-io/unstructured-api",
+    "id": "CVE-2026-112403",
+    "package": "pillow",
+    "reason": "Closed in Compose by our raised package. Open in Kubernetes, which runs the maker's newest image; docs/dependencies.md says so, and how to run ours there.",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "downloads.unstructured.io/unstructured-io/unstructured-api",
+    "id": "CVE-2026-112900",
+    "package": "pillow",
+    "reason": "Closed in Compose by our raised package. Open in Kubernetes, which runs the maker's newest image; docs/dependencies.md says so, and how to run ours there.",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "downloads.unstructured.io/unstructured-io/unstructured-api",
+    "id": "CVE-2026-96639",
+    "package": "pillow",
+    "reason": "Closed in Compose by our raised package. Open in Kubernetes, which runs the maker's newest image; docs/dependencies.md says so, and how to run ours there.",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "downloads.unstructured.io/unstructured-io/unstructured-api",
+    "id": "CVE-2026-63374",
+    "package": "anyio",
+    "reason": "Closed in Compose by our raised package. Open in Kubernetes, which runs the maker's newest image; docs/dependencies.md says so, and how to run ours there.",
+    "reviewBy": "2027-02-19"
+  },
+  {
+    "target": "downloads.unstructured.io/unstructured-io/unstructured-api",
+    "id": "CVE-2026-71428",
+    "package": "unstructured",
+    "reason": "Closed in Compose by our raised package. Open in Kubernetes, which runs the maker's newest image; docs/dependencies.md says so, and how to run ours there.",
+    "reviewBy": "2027-02-19"
+  },
+  {
     "target": "node",
     "id": "CVE-2026-137199",
     "package": "cross-spawn",
@@ -31,14 +80,14 @@
     "target": "fedirz/faster-whisper-server",
     "id": "CVE-2026-63374",
     "package": "anyio",
-    "reason": "It needs a connection to a host name with non-ASCII letters. The only host the server connects to is huggingface.co, to fetch a model.",
+    "reason": "It needs a connection to a host name with non-ASCII letters. Every host this server is set up to call, such as huggingface.co for a model, has an ASCII name.",
     "reviewBy": "2027-02-19"
   },
   {
     "target": "fedirz/faster-whisper-server",
     "id": "CVE-2026-144304",
     "package": "certifi",
-    "reason": "It needs somebody who intercepts the one download of a model from huggingface.co and holds a stolen certificate authority key. In Compose the running server has no internet; only the pull job does.",
+    "reason": "It needs somebody who intercepts the download of a model from huggingface.co and holds a stolen certificate authority key. In Compose only the pull job downloads; in Kubernetes the server does, once in each new pod.",
     "reviewBy": "2027-02-19"
   },
   {

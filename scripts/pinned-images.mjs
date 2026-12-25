@@ -21,8 +21,9 @@ import { join, resolve } from 'node:path';
 import { isEntryPoint } from './_shared/script-cli.mjs';
 
 /**
- * Images built in this repository or published by its release pipeline: no upstream can take them away, and their packages are
- * searched by the requirements file they are built from. Every local tag here is named `ythril-*`.
+ * Images built in this repository or published by its release pipeline: no upstream can take them away. The search for holes reads
+ * what they are built from (base images, requirements files, `package-lock.json`), not the finished image. Every local tag here
+ * is named `ythril-*`.
  */
 export const FIRST_PARTY = String.raw`^(ghcr\.io/ythril-network/ythril|ythril-)`;
 

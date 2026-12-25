@@ -8,9 +8,11 @@ RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin nlp
 
 WORKDIR /app
 
-# CPU-only PyTorch first, from its own index, so the CUDA build (several GB) is never pulled in.
-RUN pip install --no-cache-dir torch==2.14.0 --index-url https://download.pytorch.org/whl/cpu
+# CPU-only PyTorch first, from its own index, so the CUDA build (several GB) is never pulled in. Its version stands in
+# requirements.txt like the others: the weekly search for security holes reads that file.
 COPY requirements.txt .
+RUN grep '^torch==' requirements.txt > /tmp/torch.txt \
+ && pip install --no-cache-dir -r /tmp/torch.txt --index-url https://download.pytorch.org/whl/cpu
 RUN pip install --no-cache-dir -r requirements.txt \
  && pip install --no-cache-dir \
     https://github.com/explosion/spacy-models/releases/download/en_core_web_trf-3.8.0/en_core_web_trf-3.8.0-py3-none-any.whl

@@ -428,7 +428,7 @@ network. They are documented here because runtime infrastructure must be listed 
 | `ythril-whisper` (first-party, built from `sidecars/whisper`) | The image `whisper` and `whisper-models` run in Compose: the pinned `faster-whisper-server` image, changed only so it runs as a non-root user on a read-only root and offline. It bakes in no model. | MIT, as the upstream image it derives from; adds no package. See `sidecars/whisper/LICENSES.md`. |
 | `unstructured-io/unstructured-api:0.1.16` | Server-side PDF / DOCX / EPUB conversion (`hi_res` OCR + layout detection, table and embedded-image extraction). Compose uses it as the pinned base of `ythril-unstructured` (next row); Kubernetes runs it directly. | Apache 2.0. |
 | `ythril-unstructured` (first-party, built from `sidecars/unstructured`) | The image `unstructured` runs in Compose: the pinned `unstructured-api` image with seven Python packages raised, which closes its critical security holes. | Apache-2.0, as the upstream image it derives from; the raised packages are Apache-2.0, MIT, MIT-CMU and BSD-3-Clause. See `sidecars/unstructured/LICENSES.md`. |
-| `ythril-doc-render` (first-party, built from `sidecars/doc-render`) | Renders PDF pages to PNG images for the F11 VLM document-extraction path (`documentProcessing.mode` `vlm`/`auto`/`max`). | Apache-2.0. Wraps **PDFium** via `pypdfium2` (Apache-2.0 / BSD-3-Clause) + Pillow (HPND) — all permissive. Deliberately **not** PyMuPDF (AGPL-3.0). See `sidecars/doc-render/LICENSES.md`. |
+| `ythril-doc-render` (first-party, built from `sidecars/doc-render`) | Renders PDF pages to PNG images for the F11 VLM document-extraction path (`documentProcessing.mode` `vlm`/`auto`/`max`). | Apache-2.0. Wraps **PDFium** via `pypdfium2` (Apache-2.0 / BSD-3-Clause) + Pillow (MIT-CMU) — all permissive. Deliberately **not** PyMuPDF (AGPL-3.0). See `sidecars/doc-render/LICENSES.md`. |
 | `ythril-doc-office` (first-party, built from `sidecars/doc-office`) — **optional** | Renders **office** docs (DOCX/EPUB/…) to PNG images for the same VLM path: LibreOffice converts to PDF, then PDFium rasterizes. Opt-in via the compose `office` profile. | LibreOffice is **MPL-2.0 / LGPL-3.0** (not AGPL), invoked as a **separate process** (not linked); PDFium/Pillow permissive. See `sidecars/doc-office/LICENSES.md`. |
 | `ythril-doc-nlp` (first-party, built from `sidecars/doc-nlp`) | Finds the candidate mentions the conversation extractor (`F-31`) builds entities from: spaCy's `en_core_web_trf` named entities and noun phrases. Bundled; `DOC_NLP_REPLICAS=0` leaves it out. | MIT (spaCy, the model, RoBERTa-base, spacy-transformers), Apache-2.0 (Transformers), BSD-3-Clause (PyTorch CPU). See `sidecars/doc-nlp/LICENSES.md`. |
 
@@ -452,7 +452,9 @@ a fix. In Compose, `ythril-unstructured` closes all of them. The Kubernetes mani
 
 To run the raised image in Kubernetes, build it, push it to a registry your cluster reads, and name it with its digest as the
 `image:` of the `unstructured` container in `kubernetes/manifests/ythril-deployment.yaml`. The maker's image holds NVIDIA's
-libraries under NVIDIA's own license, so keep that registry private.
+libraries under NVIDIA's own license, so keep that registry private. Until you run it, let only people you trust upload files,
+and add a network policy that lets other pods reach only port 3200 of the Ythril pod: the converter's port 8000 is needed by
+Ythril alone, inside the pod, and the manifests here do not close it to the rest of the cluster.
 
 ```bash
 docker build -t registry.example.com/ythril-unstructured:0.1.0 sidecars/unstructured
@@ -465,9 +467,10 @@ under the name `opencv-contrib-python-headless`, so the name is missing and the 
 
 A weekly job (`.github/workflows/image-pin-check.yml`) searches every pinned image, the packages each sidecar's
 `requirements.txt` names, and the npm packages Ythril ships (`package-lock.json`), for critical holes that have a fix. It is red until the package is raised or
-`scripts/image-holes.allow.json` gives the reason why the hole cannot be used here, with a day to look again. Packages with holes
-rated high are listed as a warning and never turn it red; read their names, for a request without a login can reach some of them. It does not see
-what a sidecar's build adds beyond that file: packages the named ones pull in, and system packages such as LibreOffice.
+`scripts/image-holes.allow.json` gives the reason to accept the hole, with a day to look again. Packages with holes
+rated high are listed as a warning and never turn it red; read their names, for a request without a login can reach some of them.
+It does not search the finished images built here, so it does not see what a build adds: Python packages the named ones pull in,
+and system packages such as `ffmpeg` in Ythril's own image and LibreOffice in `doc-office`.
 
 > **Why not `unstructured-api-full`?** The `-full` variant (extra Tesseract language packs +
 > LibreOffice) was made private on quay.io and now returns `401 UNAUTHORIZED` on an anonymous
