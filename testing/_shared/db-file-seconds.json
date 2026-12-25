@@ -339,7 +339,6 @@
     "a-refused-merge-answers-the-standard-body-on-every-door-db.test.js": 5.8,
     "a-refused-quota-spends-no-code-and-renames-nothing-db.test.js": 7.8,
     "a-refused-record-is-an-item-and-the-run-goes-on-db.test.js": 3.7,
-    "a-refused-rename-leaves-the-space-whole-db.test.js": 43.6,
     "a-refused-sparql-query-is-audited-by-its-counts-db.test.js": 11.2,
     "a-refused-transfer-is-held-or-declined-never-failed-db.test.js": 6.8,
     "a-refusing-gallery-defers-a-face-job-and-a-spent-deferral-stores-the-face-db.test.js": 6.1,
