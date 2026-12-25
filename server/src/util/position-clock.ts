@@ -52,9 +52,8 @@ import { warnOnce, SAY_ONCE_WINDOW_MS } from './warn-once.js';
 import { MAX_SYNC_SEQ } from './seq.js';
 import { PositionClockUnusable, PositionsSeedUnavailable } from './errors.js';
 import { timePhase } from '../http/phase-timer.js';
-import { boundTimeLeft, outsideWriteBound, withinHousekeepingBound } from '../db/write-bound.js';
+import { outsideWriteBound, waitForShared, withinHousekeepingBound } from '../db/write-bound.js';
 import { StoreTimeout } from '../db/write-timeout.js';
-import { settledWithin } from './time-bound.js';
 
 /** The unit a stream counts in: microseconds are a number (the records), milliseconds an ISO instant (the file tombstones). */
 export type PositionUnit = 'microseconds' | 'milliseconds';
@@ -219,21 +218,26 @@ export function setPositionClockSourceForTest(stream: PositionStream, fn: (() =>
  * The space's clock, seeded ONCE from `stream.seed` — so a restart with the wall clock behind what an earlier run handed out cannot
  * stamp below a position a peer holds a mark for. A seed that fails is not remembered: the next caller reads again.
  *
- * Every caller that comes meanwhile waits for the one read, so the read and the wait are bounded apart (Q-1192). The read leaves the scope
- * of whoever came first, which would cut it off for the others, and each of its operations ends at the housekeeping figure: a space whose
- * position indexes are still being built scans, and a shorter figure would end that scan at every try. A caller waits for it no longer than
- * its own scope lasts; the read goes on, and the next caller finds what it read.
+ * Every caller that comes meanwhile waits for the one read. In a stream that refuses without it, the read and the wait are bounded apart
+ * (Q-1192). The read leaves the scope of whoever came first, which would cut it off for the others, and each of its operations ends at the
+ * housekeeping figure: a space whose position indexes are still being built scans, and a shorter figure would end that scan at every try. A
+ * caller waits for it only as long as its own scope allows (`waitForShared`); the read goes on, and the next caller finds what it read.
+ *
+ * A stream that stamps without its seed reads in its caller's scope. Its fallback needs the read to have FAILED within the caller's time: a
+ * caller that only stopped waiting could stamp below a position the read is about to find, or would have to refuse a deletion whose file is
+ * already gone.
  */
 async function clockOf(stream: PositionStream, spaceId: string): Promise<Clock> {
+  const shared = stream.onSeedFailure.policy === 'refuse';
   let clock = stream.clocks.get(spaceId);
   if (!clock) {
-    clock = outsideWriteBound(() => withinHousekeepingBound(() => stream.seed(spaceId))).then((top) => ({ last: Math.max(0, top) }));
+    const read = () => stream.seed(spaceId);
+    clock = (shared ? outsideWriteBound(() => withinHousekeepingBound(read)) : read()).then((top) => ({ last: Math.max(0, top) }));
     stream.clocks.set(spaceId, clock);
     clock.catch(() => { if (stream.clocks.get(spaceId) === clock) stream.clocks.delete(spaceId); });
   }
-  const left = boundTimeLeft();
-  if (left === undefined) return clock;
-  const waited = await settledWithin(clock, left);
+  if (!shared) return clock;
+  const waited = await waitForShared(`${stream.name} of ${spaceId}`, clock);
   if (!waited.finished) throw new StoreTimeout(`the first read of the ${stream.name}s of space '${peerText(spaceId)}'`);
   return waited.value;
 }
