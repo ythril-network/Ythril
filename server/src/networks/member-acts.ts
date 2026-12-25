@@ -24,7 +24,7 @@ import { proposeRound, type RoundProposal } from './propose-round.js';
 import { roundIsOpen } from './round-state.js';
 import { roundForOperator } from './vote-acts.js';
 import { joinOutcomesAbout, joinWasDenied } from './round-outcomes.js';
-import { stampAdmission, recordRemoval, acceptIntroduction } from './member-introductions.js';
+import { stampAdmission, recordRemoval, acceptIntroduction, admitsFrom } from './member-introductions.js';
 import { memberView } from './member-view.js';
 
 export const AddMemberBody = z.object({
@@ -179,7 +179,7 @@ export async function admitByInviteKeyAct(networkId: string, input: unknown): Pr
     const now = Date.now();
     for (let i = net.pendingRounds.length - 1; i >= 0; i--) {
       const round = net.pendingRounds[i]!;
-      if (round.type !== 'join' || !round.inviteKeyHash) continue;
+      if (round.type !== 'join' || !round.inviteKeyHash || !admitsFrom(round)) continue;   // the key is this instance's only where it opened the round
       if (round.subjectInstanceId !== parsed.data.instanceId) continue;
       if (!await bcrypt.compare(parsed.data.inviteKey, round.inviteKeyHash)) continue;
 

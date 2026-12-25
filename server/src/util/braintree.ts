@@ -27,19 +27,24 @@ export function buildBraintreeAncestors(
   selfId: string,
   startId: string,
 ): string[] {
+  return braintreePath(net, selfId, startId).path;
+}
+
+/**
+ * The same path, with whether this instance knows it to its end. `complete` is false where the walk meets an instance that is not on the
+ * roster, a member whose parent is not on record, or one it has passed already. This instance's own parent counts as an end: a node holds it
+ * without a parent, or not on its roster at all, so no node knows the path above it.
+ */
+export function braintreePath(net: NetworkConfig, selfId: string, startId: string): { path: string[]; complete: boolean } {
   const path: string[] = [];
   const visited = new Set<string>();
-  let cur: string | undefined = startId;
-  while (cur && !visited.has(cur)) {
+  let cur = startId;
+  while (!visited.has(cur)) {
     path.push(cur);
     visited.add(cur);
-    if (cur === selfId) {
-      cur = net.myParentInstanceId; // continue upward via this instance's declared parent
-    } else {
-      const m = net.members.find(m => m.instanceId === cur);
-      if (!m) break; // chain incomplete; stop here
-      cur = m.parentInstanceId;
-    }
+    const next = cur === selfId ? net.myParentInstanceId : net.members.find(m => m.instanceId === cur)?.parentInstanceId;
+    if (!next) return { path, complete: cur === selfId || cur === net.myParentInstanceId };
+    cur = next;
   }
-  return path;
+  return { path, complete: false };
 }

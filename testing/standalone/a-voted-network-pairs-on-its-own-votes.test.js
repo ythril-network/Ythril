@@ -94,9 +94,16 @@ describe('a passed join lands through one rule, wherever it concludes', () => {
       assert.ok(net.introductions.some(i => i.instanceId === 'cccc'));
     });
 
-    it(`${type}: the member holding them admits`, () => {
+    it(`${type}: a member that did not open the round introduces, whatever the round carries`, () => {
       const net = voted(type);
       const round = { ...passedJoin('cccc'), pendingMember: { ...member('cccc'), tokenHash: '$2b$hash' } };
+      assert.equal(applyPassedJoin(net, SELF, round), 'introduced');
+      assert.ok(!net.members.some(m => m.instanceId === 'cccc'));
+    });
+
+    it(`${type}: the member that opened the round and holds them admits`, () => {
+      const net = voted(type);
+      const round = { ...passedJoin('cccc'), proposedHere: true, pendingMember: { ...member('cccc'), tokenHash: '$2b$hash' } };
       assert.equal(applyPassedJoin(net, SELF, round), 'admitted');
       assert.ok(net.members.some(m => m.instanceId === 'cccc'));
     });

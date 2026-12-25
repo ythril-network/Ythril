@@ -13,7 +13,7 @@ import { revokePeerCredentialsIfOrphaned } from '../auth/tokens.js';
 import { log, peerList, peerText } from '../util/log.js';
 import { commitOwnMetaEdit, storeNetworkLayer } from '../spaces/effective-meta.js';
 import { carriedLocalId } from './space-map.js';
-import { buildBraintreeAncestors } from '../util/braintree.js';
+import { braintreePath } from '../util/braintree.js';
 import { sendNotice } from '../networks/notify-members.js';
 import { actsLocallyOn } from '../networks/network-role.js';
 import { pubsubDecider, roundKindNeverOpenedOn } from '../networks/round-decider.js';
@@ -40,16 +40,17 @@ export { roundElectorate };
  * our local topology. This exactly reproduces the proposer's set for legitimate
  * rounds, but a peer cannot SHRINK the required set: anchoring on `[attacker]`
  * still recomputes the real ancestor chain from the attacker up to the root, so
- * every genuine ancestor must still vote yes.
+ * every genuine ancestor must still vote yes. `complete` says whether this instance knows the chain to its end; `roundVerdict` lets a chain it
+ * does not know decide nothing alone.
  */
 export function localBraintreeRequiredVoters(
   net: import('../config/types.js').NetworkConfig,
   round: import('../config/types.js').VoteRound,
-): string[] | null {
+): { path: string[]; complete: boolean } | null {
   if (round.type !== 'join' && round.type !== 'remove') return null;
   const anchor = round.requiredVoters?.[0];
   if (!anchor) return null;
-  return buildBraintreeAncestors(net, getConfig().instanceId, anchor);
+  return braintreePath(net, getConfig().instanceId, anchor);
 }
 
 /**
@@ -191,18 +192,17 @@ export function roundVerdict(
       // `[attacker]` and, with its own (authentic) yes vote, force a join/remove/
       // space_deletion to conclude on the victim. The local recomputation yields
       // the same set for legitimate rounds and cannot be shrunk by a peer.
-      const localRequired = localBraintreeRequiredVoters(net, round);
-      if (localRequired && localRequired.length > 0) {
-        const relevant = localRequired.filter(id => id !== round.subjectInstanceId);
-        passed = relevant.every(id =>
-          round.votes.some(c => c.instanceId === id && c.vote === 'yes'),
-        );
-      } else {
-        // No locally-derivable ancestor set (e.g. space_deletion / meta_change, a
-        // pre-requiredVoters round, or an incomplete local tree view): fall back to
-        // requiring EVERY current member to have voted yes — never fewer, this one included.
-        passed = everyMemberVotedYes;
-      }
+      // The path decides alone only when somebody is left on it besides the member voted on, and either this instance opened the round or
+      // it knows every link. Otherwise (a space_deletion / meta_change has no path at all) EVERY current member has to have voted yes,
+      // this one included, and whoever is on the known part too: never fewer.
+      const ancestors = localBraintreeRequiredVoters(net, round);
+      const asked = (ancestors?.path ?? []).filter(id => id !== round.subjectInstanceId);
+      const openedHere = round.proposedHere === true;
+      const pathDecides = asked.length > 0 && (openedHere || ancestors?.complete === true);
+      // A removal another instance opened changes this instance's roster only with its own yes.
+      const changesRoster = !openedHere && round.type === 'remove' && net.members.some(m => m.instanceId === round.subjectInstanceId);
+      passed = asked.every(id => round.votes.some(c => c.instanceId === id && c.vote === 'yes'))
+        && (pathDecides || everyMemberVotedYes) && (!changesRoster || localVotedYes);
       break;
     }
     case 'democratic': {
