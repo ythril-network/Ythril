@@ -144,6 +144,7 @@ half-plaintext directory that looks like a valid backup.
 A restore and an import refuse a backup or an export that holds facts or links the way a version before 5.0 stored them, and replace no
 data. Load it on the version that wrote it, upgrade that instance to 6.5, start it once, and make a new backup or export there.
 A restore finds links of that form only after it has started: every space then stays closed to writes until you abandon the restore.
+A restore that was still running when you upgraded to this version can have replaced some spaces before it is refused.
 If a 6.5 instance made the backup, start that instance once and make a new one: a start clears what is left of the old form.
 If that instance is gone and it showed the connections of every space, restore the backup on 6.5.14, start that server once more, and
 make a new backup there. Do not do this with a backup whose connections could not be read: they would be lost.
@@ -871,7 +872,7 @@ counts those removals (`keysRemoved`).
 > database, or left out because the database stopped answering). A failed space is tried again at the next
 > start, or at once with `npm run links:convert` (below), which converts the others, names each failed space
 > on the error output with its reason and **exits with a failure status**, so a deploy step that runs it does
-> not report success over a partial run.
+> not report success over a partial run. Do not run that command while a restore or an import stands.
 >
 > **A space that failed to convert refuses to answer about connections**, by name, until it has been
 > converted cleanly. That is deliberate and it is the whole reason the failure is loud: the alternative is

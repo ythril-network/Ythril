@@ -34,7 +34,6 @@ import { withLandingStamp, localRow } from '../sync/record-position-stream.js';
 import { atReadSeq } from '../db/at-read-seq.js';
 import { getConfig } from '../config/loader.js';
 import { updateSpace } from '../spaces/spaces.js';
-import { spaceActsOfKind } from '../spaces/space-act-runner.js';
 import { reconcileLinksForDocument, documentLinkProjection, LINK_BEARING_COLLECTIONS } from './links.js';
 import { idKeysetPage } from '../db/id-keyset-page.js';
 import { LINK_CLASSES, legacyField } from './link-adjacency.js';
@@ -288,8 +287,8 @@ export interface ConversionOutcome {
   reports: ConversionReport[];
   /**
    * Every space this run left unconverted and unmarked, in the order given, each with its reason: one that threw, one with
-   * documents that did not reconcile, one whose restore or import still stands ({@link spacesStillArriving}), and one the run
-   * never reached (the store stopped answering, or the space is in quarantine). A space absent from this list, and present in `reports`, is converted.
+   * documents that did not reconcile, and one the run never reached (the store stopped answering, or the space is in
+   * quarantine). A space absent from this list, and present in `reports`, is converted.
    */
   failedSpaces: FailedLinkConversion[];
 }
@@ -297,14 +296,6 @@ export interface ConversionOutcome {
 /** Why a space whose walk finished is still not converted: the documents that did not reconcile. */
 export function unreconciledReason(report: ConversionReport): string {
   return `${report.failed} document(s) failed to reconcile`;
-}
-
-/**
- * The spaces whose restore or import still stands. None of them is converted or marked: what the act has yet to bring in may hold links in
- * the arrays, and a space marked before the act ends would be refused them.
- */
-export function spacesStillArriving(): ReadonlySet<string> {
-  return new Set([...spaceActsOfKind(getConfig(), 'restore'), ...spaceActsOfKind(getConfig(), 'import')].map(e => e.localId));
 }
 
 /**
@@ -327,13 +318,12 @@ async function convertAndMarkSpace(spaceId: string, reports: ConversionReport[],
  * array writes, so marking one whose walk was partial would start refusing writes for links that were never created. A space
  * that failed does not stop the others (`eachSpace`: isolated, bounded, one bound for a hung space, the walk ended for a store
  * that does not answer), is not marked, and is NAMED in `failedSpaces` with its reason, because a caller that was handed only
- * the reports could not tell "converted" from "never reached". So is a space that {@link spacesStillArriving} names, which is not walked.
+ * the reports could not tell "converted" from "never reached".
  */
 export async function convertAndMarkSpaces(spaces: readonly { id: string }[]): Promise<ConversionOutcome> {
   const reports: ConversionReport[] = [];
   const unreconciled = new Map<string, string>();
-  const arriving = spacesStillArriving();
-  const walk = await eachSpace(LINK_CONVERSION_STEP, spaces.filter(s => !arriving.has(s.id)), space => convertAndMarkSpace(space.id, reports, unreconciled), { when: 'next boot' });
+  const walk = await eachSpace(LINK_CONVERSION_STEP, spaces, space => convertAndMarkSpace(space.id, reports, unreconciled), { when: 'next boot' });
 
   const threw = new Map(walk.failed.filter(f => f.unit === undefined).map(f => [f.spaceId, f.reason]));
   const reached = new Set(walk.outcomes.filter(o => o.status !== 'skipped').map(o => o.spaceId));
@@ -342,7 +332,7 @@ export async function convertAndMarkSpaces(spaces: readonly { id: string }[]): P
       : 'skipped: it ran past its time bound recently and is waiting out its quarantine';
   const failedSpaces: FailedLinkConversion[] = [];
   for (const { id } of spaces) {
-    const reason = arriving.has(id) ? 'a restore or an import still stands there' : threw.get(id) ?? unreconciled.get(id) ?? (reached.has(id) ? undefined : notReached);
+    const reason = threw.get(id) ?? unreconciled.get(id) ?? (reached.has(id) ? undefined : notReached);
     if (reason !== undefined) failedSpaces.push({ spaceId: id, reason });
   }
   return { reports, failedSpaces };

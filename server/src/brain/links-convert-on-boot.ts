@@ -52,7 +52,8 @@
  * function reads the space list and returns.
  */
 import { getConfig } from '../config/loader.js';
-import { convertAndMarkSpaces, spacesStillArriving } from './links-conversion.js';
+import { spaceActsOfKind } from '../spaces/space-act-runner.js';
+import { convertAndMarkSpaces } from './links-conversion.js';
 import { log, peerList, peerText } from '../util/log.js';
 
 /**
@@ -82,8 +83,9 @@ export async function convertLinksOnBoot(): Promise<void> {
 async function convertPendingSpaces(): Promise<void> {
   // A proxy is never a subject: it holds no records, and its members convert in their own right.
   const unmarked = getConfig().spaces.filter(s => s.completeLinkage !== true);
-  // Asked here only to say it apart from a failure: `convertAndMarkSpaces` leaves these spaces alone whoever calls it.
-  const arriving = spacesStillArriving();
+  // A space whose restore or import still stands is left to the next start: what the act has yet to bring in may hold links in the arrays,
+  // and a space marked before the act ends would be refused them.
+  const arriving = new Set([...spaceActsOfKind(getConfig(), 'restore'), ...spaceActsOfKind(getConfig(), 'import')].map(e => e.localId));
   const pending = unmarked.filter(s => !arriving.has(s.id));
   if (pending.length < unmarked.length) {
     log.warn(`Link conversion: not run for ${peerList(unmarked.filter(s => arriving.has(s.id)).map(s => s.id))}, because a restore or an import still stands there. `
