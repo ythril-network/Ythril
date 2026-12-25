@@ -43,8 +43,8 @@
  * never one the request names — presenting the token it was handed. The opener's confirm route accepts exactly the
  * token it recorded minting for that pairing, so a forged `/pair` costs a mint and a revoke and gains nothing.
  *
- * Neither side sends a token to an instance it knows already unless the introduced address is on record for it (`mayPairAt`). Where the
- * two differ, the pairing waits, with the reason on the introduction, until this instance's operator has settled which one is right.
+ * Neither side sends a token to an instance it knows already unless the introduced address is on record for it (`mayPairAt`). Where another
+ * one is, or none, the pairing waits, with the reason on the introduction, until this instance's operator has put the wrong one right.
  */
 import bcrypt from 'bcrypt';
 import { getConfig, saveConfig, getSecrets, saveSecrets } from '../config/loader.js';
@@ -266,7 +266,7 @@ const openPairings = new Map<string, OpenPairing>();
 const pairingKey = (networkId: string, instanceId: string): string => `${networkId}:${instanceId}`;
 
 /** Why a pairing with a known member waits, as the introduction shows it. */
-const OTHER_ADDRESS = 'introduced at an address other than the address on record for it in another network here, so nothing was sent. Ask that member which one is right.';
+const OTHER_ADDRESS = 'introduced at an address that is not on record for it in another network here, so nothing was sent. Ask that member for its address. Where the one on record is wrong or missing, enter it there. Where the introduction is wrong, leave this network, and join it again once its other members list the right one.';
 
 /**
  * Turn an introduction into a member, on the config as it is NOW. Hashed before the read, because a reference
@@ -320,6 +320,9 @@ async function mintPairingToken(net: NetworkConfig, intro: MemberIntroduction) {
 }
 
 type Answer = { status: number; body: Record<string, unknown> };
+
+/** One answer for everything that waits for the operator here: the caller has no credential, so it does not learn what. */
+const WAITS_FOR_OPERATOR: Answer = { status: 403, body: { error: 'That instance is waiting for this instance\'s operator to accept it' } };
 
 async function errorText(r: Response): Promise<string> {
   const text = await boundedErrorText(r);
@@ -397,12 +400,12 @@ export async function answerPairing(networkId: string, b: { instanceId: string; 
   if (net.members.some(m => m.instanceId === instanceId)) return { status: 409, body: { error: 'Already a member here' } };
   const intro = net.introductions?.find(i => i.instanceId === instanceId);
   if (!intro) return { status: 403, body: { error: 'No member of this network has introduced that instance here yet' } };
-  if (intro.needsApproval) return { status: 403, body: { error: 'That instance is waiting for this instance\'s operator to accept it' } };
+  if (intro.needsApproval) return WAITS_FOR_OPERATOR;
   const key = pairingKey(networkId, instanceId);
   if (openPairings.has(key)) return { status: 409, body: { error: 'A pairing with that instance is already in progress' } };
   if (!mayPairAt(cfg, instanceId, intro.url)) {
     if (intro.lastError !== OTHER_ADDRESS) noteAttempt(networkId, instanceId, { lastAttemptAt: nowIso(), lastError: OTHER_ADDRESS });
-    return { status: 403, body: { error: 'That instance is waiting for this instance\'s operator' } };
+    return WAITS_FOR_OPERATOR;
   }
   const { url } = intro;
   openPairings.set(key, { url, known: isKnownPeer(cfg, instanceId) });
