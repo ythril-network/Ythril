@@ -150,15 +150,17 @@ describe('an act publishes one tombstone per path', { skip }, () => {
   for (const act of ['move', 'delete']) {
     it(`a ${act}'s failed write that lands only after its retry published is dropped by the settle, not published`, async () => {
       await acts.seed('late.txt');
-      // A paused store applies the buffered write once it comes back — here, after the retry is done.
-      faults.fail('insertMany', TOMBSTONES, F.storeGone.bulk, { lateMs: 1_500 });
+      // A paused store applies the buffered write once it comes back — here, after the retry is done, however long that took.
+      const { promise: late, resolve: storeIsBack } = Promise.withResolvers();
+      faults.fail('insertMany', TOMBSTONES, F.storeGone.bulk, { late });
       const run = () => (act === 'move' ? acts.move('REST', 'late.txt', 'late-new.txt') : acts.del('REST', 'late.txt'));
       assert.equal(acts.statusOf(await run()), 503, 'the first attempt did not fail');
       await dropsSettled();
       faults.clear();
       const retry = await run();
       assert.ok(!acts.failed(retry), `the retry: ${JSON.stringify(retry.body)}`);
-      assert.deepEqual(await pendingFor('late.txt'), [], 'the late write landed before the retry published — the case is not reached');
+      assert.deepEqual(await pendingFor('late.txt'), [], 'the retry left its own tombstone pending — the case is not reached');
+      storeIsBack();
       assert.ok(await eventually(async () => (await pendingFor('late.txt')).length === 1, 10_000, 50),
         'the first attempt\'s write never landed — the case is not reached');
       await settle();

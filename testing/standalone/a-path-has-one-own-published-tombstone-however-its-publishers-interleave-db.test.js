@@ -168,13 +168,15 @@ describe('a path ends with one own published tombstone, however its publishers i
   it('(c) a leftover the settle could not look at stays below the tombstone that covers its path: one is published, never two', async () => {
     await acts.seed('locked/a.txt');
     // The first attempt's pending write lands only after the retry has published: a leftover OLDER than the publication.
-    faults.fail('insertMany', TOMBSTONES, F.storeGone.bulk, { lateMs: 1_500 });
+    const { promise: late, resolve: storeIsBack } = Promise.withResolvers();
+    faults.fail('insertMany', TOMBSTONES, F.storeGone.bulk, { late });
     assert.equal(acts.statusOf(await acts.del('REST', 'locked/a.txt')), 503, 'the first attempt did not fail');
     await tombstones.whenPendingFileTombstoneDropsSettle();
     faults.clear();
     const retry = await acts.del('REST', 'locked/a.txt');
     assert.ok(!acts.failed(retry), `the retry: ${JSON.stringify(retry.body ?? retry.text)}`);
     assert.equal((await publishedFor('locked/a.txt')).length, 1, 'the retry did not publish');
+    storeIsBack();
     assert.ok(await eventually(async () => (await pendingFor('locked/a.txt')).length === 1, 10_000, 50),
       'the first attempt\'s write never landed — the case is not reached');
 
