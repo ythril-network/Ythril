@@ -496,6 +496,7 @@ export function convertedRecord(
     if (mark === 'quantity') return hasOwn(properties, unitKeyOf(from)) ? [unitKeyOf(from)] : [];
     if (mark !== 'languages') return [];
     // The one reader of a companion key (`companionOf`), against the before type's mark of `from` alone.
+    // A pass over the keys for each rename is no repeated reading: a tag is read only on a key of `from`, so each language is read once.
     const type = { propertySchemas: { [from]: { type: 'string', carries: { kind: 'languages' as const } } } };
     return Object.keys(properties).filter(k => { const c = companionOf(k, type); return c.kind === 'language' && c.property === from; });
   };

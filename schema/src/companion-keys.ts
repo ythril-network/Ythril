@@ -136,8 +136,9 @@ export function companionsOf(properties: Readonly<Record<string, unknown>>, type
     if (!found) { found = { languages: new Map() }; byProperty.set(property, found); }
     return found;
   };
-  /** Every key of one language, kept apart until all are seen, so the key kept is the least whatever order the record lists them in. */
-  const repeated: Array<{ property: string; language: string; keys: string[] }> = [];
+  /** Every key of one language, kept apart until all are seen, so the key kept is the least whatever order the record lists them in. Found
+   *  by name, never by a search through them all, so the time grows with the record's size only. */
+  const repeated = new Map<string, { property: string; language: string; keys: string[] }>();
   for (const key of Object.keys(properties)) {
     const value = properties[key];
     const companion = companionOf(key, type);
@@ -153,14 +154,16 @@ export function companionsOf(properties: Readonly<Record<string, unknown>>, type
       if (!first) {
         languages.set(companion.tag.language, { key, tag: companion.tag, value });
       } else {
-        let group = repeated.find(r => r.property === companion.property && r.language === companion.tag.language);
-        if (!group) { group = { property: companion.property, language: companion.tag.language, keys: [first.key] }; repeated.push(group); }
+        // The language first: a tag holds no control character, so the two names cannot run into each other.
+        const id = `${companion.tag.language}\u0000${companion.property}`;
+        let group = repeated.get(id);
+        if (!group) { group = { property: companion.property, language: companion.tag.language, keys: [first.key] }; repeated.set(id, group); }
         group.keys.push(key);
         if (key < first.key) languages.set(companion.tag.language, { key, tag: companion.tag, value });
       }
     }
   }
-  for (const { property, language, keys } of repeated) {
+  for (const { property, language, keys } of repeated.values()) {
     const [kept = '', ...others] = keys.sort();
     for (const other of others) {
       issues.push({
