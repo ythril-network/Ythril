@@ -348,8 +348,8 @@ and must name its own spaces in `rights`.
 **A token made for one purpose does not mint.** A peer-bound token (`peerInstanceId`) and a library access token
 (`schemaLibrary`) each exist for a single door, so `POST /api/tokens` answers `403` to either one before it reads the
 body: a peer token whose rights were raised would otherwise hand out tokens with its own matrix and no peer binding,
-which a peer's revocation would not reach. Mint with your own token. The same two kinds cannot approve an AI connector
-either (see [MCP](16-mcp.md)); a connector's own token can.
+which a peer's revocation would not reach. Mint with your own token. The same two kinds renew no token
+(`POST /api/tokens/:id/regenerate`) and cannot approve an AI connector either (see [MCP](16-mcp.md)); a connector's own token can.
 
 **A peer-bound token stores no file as this instance's own upload.** A peer delivers files through the sync door
 (`POST /api/files/:spaceId`, as an arrival), and that door refuses `description`, `tags`, `properties` and `ttlDays` with a

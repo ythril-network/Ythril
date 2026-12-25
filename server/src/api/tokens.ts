@@ -745,6 +745,12 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
  * it may not touch exists.
  */
 tokensRouter.post('/:id/regenerate', authRateLimit, requireAdminOrSpaceAdminMfa, async (req, res) => {
+  // A token made for one purpose renews none, as it mints none.
+  const specialPurpose = specialPurposeApproverRefusal(req.authToken, 'renew a token');
+  if (specialPurpose) {
+    res.status(403).json({ error: specialPurpose });
+    return;
+  }
   const id = req.params['id'] as string;
   const target = listTokens().find(t => t.id === id);
   if (!target) {
