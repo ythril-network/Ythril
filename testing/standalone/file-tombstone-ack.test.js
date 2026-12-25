@@ -179,9 +179,12 @@ describe('file sync is wired to ack only a 200', () => {
   // between safe and lossy — a source read is the cheapest place to pin them.
   const src = readFileSync(join(ROOT, 'server/src/sync/file-sync.ts'), 'utf8'); // file sync left the engine (Q-68)
 
-  it('records the ack from the pushed array, guarded by response.ok', () => {
-    assert.match(src, /if \(ackResp\.ok\)\s*\{\s*\n\s*recordFileTombstoneAck\(member\.instanceId, spaceId, ackedPositionFrom\(ourTombstones\)\)/,
-      'the file-tombstone push no longer acks only on a 200 from the array it sent');
+  it('records the ack from the pushed array, guarded by response.ok, and only once the answer was read', () => {
+    const answered = src.slice(src.indexOf('if (ackResp.ok) {'), src.indexOf('transferRefusal(ackResp)'));
+    assert.ok(answered.length > 100, 'the branch of a 200 was not located');
+    assert.match(answered, /boundedJson<[^\n]*\(ackResp,[\s\S]*recordFileTombstoneAck\(member\.instanceId, spaceId, ackedPositionFrom\(ourTombstones\)\)/,
+      'the file-tombstone push no longer acks only on a 200 it could read, from the array it sent');
+    assert.equal((src.match(/\brecordFileTombstoneAck\(/g) ?? []).length, 1, 'an ack is recorded in a second place');
   });
 
   it('does not re-query the collection to decide what was acknowledged', () => {

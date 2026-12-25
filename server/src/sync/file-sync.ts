@@ -176,15 +176,16 @@ export async function syncFiles(
         // on a rejected push is precisely how a deleted file comes back.
         const ourTombstones = settledFileTombstones(sent, peek);
         if (ackResp.ok) {
-          recordFileTombstoneAck(member.instanceId, spaceId, ackedPositionFrom(ourTombstones));
+          // Read BEFORE it counts, and only the peer's own answer counts: every release sends `applied`. A throw ends the pages.
           // `refused` and `declined` are additive: an older peer sends neither. A re-send is refused or declined again, so the
           // position advances past them, as the record push's does, and the lines below are what tell an operator. (A
           // declined file tombstone met a row somebody authored: a row only arriving bytes created is authorless to the
           // receiver's authority, `fileTargetOf`, Q-405, so the origin's deletion of it is applied.)
-          const body = await boundedJson<{ refused?: unknown; declined?: unknown }>(ackResp, 'sync peer')
-            .catch(() => ({}) as { refused?: unknown; declined?: unknown });
+          const body = await boundedJson<{ applied?: unknown; refused?: unknown; declined?: unknown } | null>(ackResp, 'sync peer');
+          if (typeof body?.applied !== 'number') throw new Error('the answer does not say that the deletions were taken');
           refused += refusedCountOf(body);
           declined += declinedCountOf(body);
+          recordFileTombstoneAck(member.instanceId, spaceId, ackedPositionFrom(ourTombstones));
         } else {
           turn?.refusedBy(await transferRefusal(ackResp));
           log.debug(`${sentTo}: ${ackResp.status} — position not advanced`);
