@@ -146,7 +146,7 @@ import {
   abandonMove, createMoveMarkerPager, markerDocOf, moveMarker, MOVE_MARKER_KEEP_MS, movesStillOwed, removeUnlessOwed,
 } from './move-markers.js';
 import {
-  heldByPath, erasedContent, erasedBy, shadowDecision, cannotTellIfDeleted, metaDecidedByRow, pathsDecidingArrivals, parentShadows, recreatedSince, notedDeletionEnded, STORED_ROW_PROJECTION,
+  heldByPath, erasedContent, erasedBy, shadowDecision, cannotTellIfDeleted, createdAgainSince, metaDecidedByRow, pathsDecidingArrivals, parentShadows, recreatedSince, notedDeletionEnded, STORED_ROW_PROJECTION,
   type NotedDeletion, type HeldFileTombstone, type FileArrival, type ArrivalVerdicts, type StoredFileRow,
 } from './tombstone-shadow.js';
 
@@ -899,10 +899,48 @@ export const FILE_TOMBSTONE_PAGE = 500;
  * - `since` is the older, instant-only question (`positionAt > since`), kept for a client that still sends it.
  * - `limit` bounds the answer; the rows of the answer carry their position, which a page's own cursor is built from.
  *
- * Reads `positionAt`, which {@link positionLegacyFileTombstones} gives every row stored before positions existed.
+ * Reads `positionAt`, which {@link positionLegacyFileTombstones} gives every row stored before positions existed. A deletion whose file was created
+ * again here is left out ({@link withoutReplaced}).
  */
 export async function publishedFileTombstones(
-  spaceId: string, { after, since, limit }: { after?: IsoPosition; since?: string; limit?: number } = {},
+  spaceId: string, read: { after?: IsoPosition; since?: string; limit?: number } = {},
+): Promise<PositionedFileTombstone[]> {
+  const { limit } = read;
+  const out: PositionedFileTombstone[] = [];
+  // Read on past the ones left out: an answer below its limit tells a client without a cursor that it has everything.
+  for (let next = read; ;) {
+    const rows = await publishedRows(spaceId, next);
+    out.push(...await withoutReplaced(spaceId, rows));
+    const last = rows[rows.length - 1];
+    if (limit === undefined || last === undefined || rows.length < limit || out.length >= limit) return limit === undefined ? out : out.slice(0, limit);
+    next = { after: { at: last.positionAt, id: last._id }, limit };
+  }
+}
+
+/**
+ * `rows` without the deletions that no member may be sent: those that name no version and whose file was CREATED AGAIN here since
+ * ({@link createdAgainSince}), with its bytes. A member on an older release erases the new file for such a deletion, and the new file reaches
+ * every member by itself. Asked at every read and for a passed-on deletion too, so it holds for a member that comes back late, and for the members
+ * behind an instance in the middle. Once the file is deleted again, that act's own deletion is sent, and the old one too if it is still stored.
+ *
+ * A deletion that names no issuer is read as this instance's own, because that is how a member reads it (`applyPeerFileTombstones`).
+ */
+async function withoutReplaced(spaceId: string, rows: PositionedFileTombstone[]): Promise<PositionedFileTombstone[]> {
+  const unversioned = rows.filter(t => t.rowSeq === undefined);
+  if (unversioned.length === 0) return rows;
+  const files = await readStoredById<StoredFileRow>(spaceCollection(spaceId, 'files'), unversioned.map(t => t.path), STORED_ROW_PROJECTION);
+  const self = authorRef().instanceId;
+  const replaced = new Set<string>();
+  for (const t of unversioned) {
+    // A path that cannot be looked at proves nothing.
+    if (createdAgainSince({ ...t, issuer: t.issuer ?? self }, files.get(t.path)) && await bytesHeldAt(spaceId, t.path).catch(() => false)) replaced.add(t._id);
+  }
+  return replaced.size === 0 ? rows : rows.filter(t => !replaced.has(t._id));
+}
+
+/** The published rows themselves, whatever became of their files: what a page is cut from. */
+async function publishedRows(
+  spaceId: string, { after, since, limit }: { after?: IsoPosition; since?: string; limit?: number },
 ): Promise<PositionedFileTombstone[]> {
   // Below the cap, whichever way the read starts (a cursor, or the older `since`): an open position hold stops the page
   // short of its stamp, so nothing it hands out can be acknowledged above a row that has not landed.
@@ -916,14 +954,21 @@ export async function publishedFileTombstones(
  * page reached the end, and `peek` is the first row past the page (`undefined` at the end) — what {@link settledFileTombstones}
  * needs to know whether the page ends inside a run of rows at one position. One more row than the page is read, which decides
  * both without a second query.
+ *
+ * `rows` is what is sent, `through` every row the page covers. They differ by the deletions {@link withoutReplaced} leaves out, and the end of the page
+ * and what a `200` proves are read from `through`: a page of which nothing is sent does not stop the pages behind it, and a deletion that no
+ * member may be sent does not wait for ever for a member to confirm it.
  */
 export async function publishedFileTombstonePage(
   spaceId: string, after: IsoPosition, limit: number = FILE_TOMBSTONE_PAGE,
-): Promise<{ rows: PositionedFileTombstone[]; next: string | null; peek: PositionedFileTombstone | undefined }> {
-  const read = await publishedFileTombstones(spaceId, { after, limit: limit + 1 });
-  const rows = read.slice(0, limit);
-  const last = rows[rows.length - 1];
-  return { rows, next: read.length > limit && last ? encodeIsoCursor({ at: last.positionAt, id: last._id }) : null, peek: read[limit] };
+): Promise<{ rows: PositionedFileTombstone[]; through: PositionedFileTombstone[]; next: string | null; peek: PositionedFileTombstone | undefined }> {
+  const read = await publishedRows(spaceId, { after, limit: limit + 1 });
+  const through = read.slice(0, limit);
+  const last = through[through.length - 1];
+  return {
+    rows: await withoutReplaced(spaceId, through), through,
+    next: read.length > limit && last ? encodeIsoCursor({ at: last.positionAt, id: last._id }) : null, peek: read[limit],
+  };
 }
 
 /**
@@ -940,7 +985,7 @@ export function settledFileTombstones<T extends { positionAt: string }>(sent: re
 }
 
 /** What a comparison reads of a tombstone: published or pending, the same fields (`HeldFileTombstone`, grouped by `heldByPath`). */
-const HELD_PROJECTION = { _id: 1, path: 1, rowSeq: 1, contentHash: 1, issuer: 1, storedVia: 1, issuedHere: 1 } as const;
+const HELD_PROJECTION = { _id: 1, path: 1, deletedAt: 1, rowSeq: 1, contentHash: 1, issuer: 1, storedVia: 1, issuedHere: 1 } as const;
 
 /**
  * THE one reader of the PUBLISHED tombstones held for a set of paths — one `$in` per chunk, by the `path` index — with what
