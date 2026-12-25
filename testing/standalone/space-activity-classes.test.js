@@ -243,11 +243,16 @@ describe('space activity — one finished call (Q-1214)', () => {
     assert.deepEqual(after({ uses: [{ space: 'a', answered: true, topScore: 0.5 }, { space: 'b' }] }),
       [{ space: 'a', cls: 'recall', n: 1, answered: 1, sumMs: 50 }, { space: 'b', cls: 'recall', n: 1, answered: 0, sumMs: 50 }]);
   });
-  it('counts nothing for a caller told no, whichever way', () => {
-    for (const status of [401, 403, 429]) assert.deepEqual(after({ status }), [], `a call answered ${status} was counted`);
+  it('gives every space the whole time as its slowest call, so a slow call over two spaces is slow in both', () => {
+    after({ ms: 1_500, uses: [{ space: 'a' }, { space: 'b' }] });
+    assert.deepEqual(peekSpaceActivity().map(({ totals: { sumMs, maxMs, over1s } }) => ({ sumMs, maxMs, over1s })),
+      [{ sumMs: 750, maxMs: 1_500, over1s: 1 }, { sumMs: 750, maxMs: 1_500, over1s: 1 }]);
+  });
+  it('counts nothing for a call turned away, whichever way', () => {
+    for (const status of [400, 401, 403, 429]) assert.deepEqual(after({ status }), [], `a call answered ${status} was counted`);
   });
   it('counts a let-in call that failed: the space was asked and did not answer', () => {
-    for (const status of [400, 503]) assert.equal(after({ status }).length, 1, `a call answered ${status} was not counted`);
+    for (const status of [404, 503]) assert.equal(after({ status }).length, 1, `a call answered ${status} was not counted`);
   });
   it('counts nothing for operator work, and nothing for a call that used no space', () => {
     assert.deepEqual(after({ operation: 'space.rename' }), []);

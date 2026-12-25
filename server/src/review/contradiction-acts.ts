@@ -185,7 +185,7 @@ export async function dismissContradictionAct(caller: ReviewCaller, params: z.in
       { returnDocument: 'before' },
     ) as ContradictionCandidateDoc | null;
     if (released) {
-      caller.onActed?.(spaceId);
+      if (released.status !== 'dismissed') caller.onActed?.(spaceId);
       const notes = await releaseClaim(caller, spaceId, released);
       return { status: HTTP.OK, body: { status: 'dismissed', ...(notes.length > 0 ? { notes } : {}) } };
     }
@@ -263,9 +263,7 @@ export async function resolveContradictionAct(caller: ReviewCaller, params: z.in
   const choice: ContradictionChoice = resolution === 'superseded' ? { resolution, winner: winner! } : { resolution };
   const found = await findWhereTokenMayActOn<ContradictionCandidateDoc>(caller.rights, 'dataQuality', 'write', 'knowledge', 'write', 'contradictionCandidates', id);
   if (!found) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
-  const answer = await resolveCandidate(caller, found.doc, found.spaceId, choice);
-  if (answer.status === HTTP.OK) caller.onActed?.(found.spaceId);
-  return answer;
+  return resolveCandidate(caller, found.doc, found.spaceId, choice);
 }
 
 const RESOLVE_WHERE = 'POST /api/contradictions/:id/resolve';
@@ -591,6 +589,8 @@ async function resolveCandidate(
     );
     if (closed.matchedCount === 0) throw new ClaimLost();
     written.closed = true;
+    // Here and not at the answer: the same choice sent again is answered `200` too, and settles nothing.
+    caller.onActed?.(spaceId);
 
     return { status: HTTP.OK, body: {
       status: 'resolved', resolution: choice.resolution,

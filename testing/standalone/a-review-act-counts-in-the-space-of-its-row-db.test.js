@@ -19,6 +19,8 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openViewDoors } from './_view-doors.mjs';
 import { waitFor } from '../_shared/wait-for.mjs';
@@ -78,8 +80,8 @@ const ACTS = {
 };
 
 /** Send `tool` through its route, the tool door and MCP, each on fresh rows and empty counters, and hold what was counted to `want`. */
-async function countsOnEveryDoor(tool, { key, want, refused }) {
-  const { seed, args, route: [method, url] } = ACTS[tool];
+async function countsOnEveryDoor(tool, { key, want, refused, seed = ACTS[tool].seed, args = ACTS[tool].args }) {
+  const { route: [method, url] } = ACTS[tool];
   for (const [door, send] of [
     ['its route', () => d.rest(key, method, url, method === 'POST' ? args : undefined)],
     ['the tool door', () => d.rest(key, 'POST', `/api/${tool}`, args)],
@@ -120,6 +122,44 @@ describe('an act of Review counts in the space of its row (real routes, real Mon
       await countsOnEveryDoor(tool, { key: reader.key, want: {}, refused: true });
     });
   }
+  // Sent again, each of these is answered `200` as the first time was, and there is nothing left to settle.
+  for (const [tool, seed] of [
+    ['dismiss_duplicate', duplicate('dismissed')],
+    ['dismiss_contradiction', contradiction('dismissed')],
+    ['resolve_contradiction', async () => {
+      await contradiction('resolved')();
+      await at(B, 'contradictionCandidates').updateOne({ _id: 'row' }, { $set: { resolution: 'superseded', supersededId: RIGHT } });
+    }],
+  ]) {
+    it(`${tool}: a row that is settled that way already counts nowhere`, async () => {
+      await countsOnEveryDoor(tool, { key: tender.key, want: {}, refused: false, seed });
+    });
+  }
+
+  describe('a conflict over a file', () => {
+    const copy = 'notes/a.conflict-2.md';
+    const seedCopy = (olderCopies) => async () => {
+      const file = path.join(process.env['DATA_ROOT'], 'files', B, copy);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'incoming');
+      await at(B, 'conflicts').insertOne({
+        _id: 'row', spaceId: B, originalPath: 'notes/a.md', conflictPath: copy, seq: 3,
+        peerInstanceId: 'peer-1', peerInstanceLabel: 'A peer', detectedAt: T0, ...(olderCopies ? { olderCopies } : {}),
+      });
+    };
+    it('saved to another space counts in the space of the conflict alone', async () => {
+      await countsOnEveryDoor('resolve_conflict', { key: tender.key, want: write(B), refused: false,
+        seed: async () => { fs.rmSync(path.join(process.env['DATA_ROOT'], 'files', A), { recursive: true, force: true }); await seedCopy()(); },
+        args: { id: 'row', action: 'save-to-space', targetSpaceId: A } });
+    });
+    it('settled only in part counts: a person worked on it, and part of it is done', async () => {
+      // The older copy's path leaves the space, so it cannot be deleted and stays open.
+      await countsOnEveryDoor('resolve_conflict', { key: tender.key, want: write(B), refused: false,
+        seed: seedCopy([{ path: '../outside.md', detectedAt: T0 }]), args: { id: 'row', action: 'keep-local' } });
+      assert.equal(await at(B, 'conflicts').countDocuments({ _id: 'row' }), 1, 'fixture check: the conflict was settled whole, so nothing was tested');
+    });
+  });
+
   it('the bulk acts count only where they settled something', async () => {
     await countsOnEveryDoor('bulk_resolve_conflicts', { key: reader.key, want: write(A), refused: false });
     await countsOnEveryDoor('clear_link_violations', { key: reader.key, want: {}, refused: false });

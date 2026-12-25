@@ -177,15 +177,17 @@ describe('space activity store — against a real MongoDB', { skip }, () => {
       assert.deepEqual({ answered: row.answered, scored: row.scored, meanTopScore: row.meanTopScore }, { answered: 1, scored: 0, meanTopScore: null });
     });
 
-    it('reads an hour stored before `scored` existed as it was meant: every answered call had a score', async () => {
-      await activity.insertOne({ _id: 'alpha:2026-08-01T13', space: 'alpha', bucket: '2026-08-01T13', bucketAt: new Date(HOUR), lastUsedAt: new Date(HOUR),
-        calls: { recall: { n: 4, answered: 3, sumTopScore: 1.5, sumMs: 40, maxMs: 10, over1s: 0 } } });
-      recordSpaceCall('alpha', 'recall', { ms: 1, answered: true, topScore: 0.9 });
-      recordSpaceCall('alpha', 'recall', { ms: 1, answered: true });
-      await flushSpaceActivity(HOUR);
-      const [row] = await summariseActivity(24, HOUR + 60_000);
-      assert.deepEqual({ answered: row.answered, scored: row.scored, meanTopScore: row.meanTopScore }, { answered: 5, scored: 4, meanTopScore: 0.6 });
-    });
+    for (const [when, bucket] of [['an earlier hour', '2026-08-01T13'], ['the hour of the upgrade itself', '2026-08-01T14']]) {
+      it(`takes every answered call of ${when}, stored before calls without a score were counted, as one that had a score`, async () => {
+        await activity.insertOne({ _id: `alpha:${bucket}`, space: 'alpha', bucket, bucketAt: new Date(HOUR), lastUsedAt: new Date(HOUR),
+          calls: { recall: { n: 4, answered: 3, sumTopScore: 1.5, sumMs: 40, maxMs: 10, over1s: 0 } } });
+        recordSpaceCall('alpha', 'recall', { ms: 1, answered: true, topScore: 0.9 });
+        recordSpaceCall('alpha', 'recall', { ms: 1, answered: true });
+        await flushSpaceActivity(HOUR);
+        const [row] = await summariseActivity(24, HOUR + 60_000);
+        assert.deepEqual({ answered: row.answered, scored: row.scored, meanTopScore: row.meanTopScore }, { answered: 5, scored: 4, meanTopScore: 0.6 });
+      });
+    }
 
     it('reports a mean duration and never NaN', async () => {
       recordSpaceCall('alpha', 'recall', { ms: 100 });

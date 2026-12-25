@@ -243,7 +243,7 @@ export async function dismissDuplicateAct(caller: ReviewCaller, params: z.input<
     asFilter<DupeCandidateDoc>({ _id: id }),
     asUpdate<DupeCandidateDoc>({ $set: { status: 'dismissed', dismissedContentHash, updatedAt: new Date().toISOString() } }),
   );
-  caller.onActed?.(spaceId);
+  if (doc.status !== 'dismissed') caller.onActed?.(spaceId);
   return { status: HTTP.OK, body: { status: 'dismissed' } };
 }
 
