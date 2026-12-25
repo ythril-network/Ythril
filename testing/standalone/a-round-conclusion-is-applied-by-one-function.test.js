@@ -135,8 +135,8 @@ describe('what settleRounds does for the rounds it is handed', { skip: privateAd
   });
 
   it('a passed removal tells the ejected member once, and settling the same round again tells nobody', async () => {
-    const r = open({ type: 'remove', subjectInstanceId: P1, subjectUrl: peer.url, votes: [yes(SELF)] });
-    const loader = await boot([r]);
+    const r = open({ type: 'remove', subjectInstanceId: P1, subjectUrl: 'https://named.example', votes: [yes(SELF)] });
+    const loader = await boot([r], { members: [member(P1, { url: peer.url })] });
     loader.getSecrets().peerTokens[P1] = 'tok';
     peer.seen.length = 0;
     const first = await settle(loader, ['r']);

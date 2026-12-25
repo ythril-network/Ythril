@@ -67,7 +67,7 @@ export function scenario(roundType, netType, site, peerUrl) {
     id: NET_ID, label: 'Net', type: netType, origin: 'created', syncSchedule: '', spaces: ['general', 'notes'], votingDeadlineHours: 24,
     createdAt: '2026-01-01T00:00:00.000Z',
     // P1 is stored below the version floor, so a gossip cycle ends after governance has been exchanged.
-    members: [member(P1, { url: peerUrl, version: '1.0.0', versionCheckedAt: '2026-10-09T09:00:00.000Z' }), member(P2, netType === 'braintree' ? { parentInstanceId: P1 } : {})],
+    members: [member(P1, { url: peerUrl, version: '1.0.0', versionCheckedAt: '2026-10-09T09:00:00.000Z' }), member(P2, { url: peerUrl, ...(netType === 'braintree' ? { parentInstanceId: P1 } : {}) })],
     ...(netType === 'braintree' ? { myParentInstanceId: P1 } : {}),
     pendingRounds: [round],
   };
