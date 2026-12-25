@@ -58,11 +58,13 @@ a p95 here would either be a fabrication or require keeping every sample.
 | `calls` | all four classes: recall, reads, writes and file traffic |
 
 A call that is answered counts the same way through every door: its REST route, `POST /api/<tool>` and MCP. When the
-client leaves before the answer, a tool call still counts, and a call to any other route does not.
+client leaves before the answer, a tool call still counts. Of the other routes only an RDF export, a SPARQL query and a
+SPARQL update then count.
 
 **What counts as a search.** A `filter` that only lists counts as a read: one with no condition, or with
 conditions only on `_id`, `path`, `from`, `to`, `fromKind` and `toKind`, and with no name, period or schema version.
-A SPARQL query counts as a read too, since it has no "found nothing" to report.
+A `filter` refused for a wrong argument counts as a search that was not answered. A SPARQL query counts as a read too,
+since it has no "found nothing" to report.
 
 **Which spaces a search counts in:**
 
@@ -74,9 +76,10 @@ A SPARQL query counts as a read too, since it has no "found nothing" to report.
 "In the answer" means among the best `topK`, or on the page of a `filter`, even if `skip` or the size limit kept the
 record out of the reply.
 
-**Curation** counts one write in the space whose queue held the item, and a bulk act one in each space where it
-settled something. An act that was refused, or that found nothing left to settle, counts nowhere. A duplicate or
-contradiction scan is not counted: it changes no record.
+**Curation** of conflicts, duplicates and contradictions names an item and no space. An act counts one write in the
+space whose queue held the item, and a bulk act one in each space where it settled something. An act that was refused,
+or that found nothing left to settle, counts nowhere. A duplicate or contradiction scan is not counted: it changes no
+record. An act on a fork or on an unconverted value names its space, so it counts there as every other write does.
 
 Operator work on the instance — creating a space, casting a network vote, rotating a token — is **not**
 counted, even though those requests carry a space id. Counting them would credit a brand-new empty space with
@@ -84,10 +87,11 @@ activity it never had.
 
 A call that was **refused is not counted either**: a request with no valid credential, and one answered `401`,
 `403` or `429`, did not use the space, so it never shows as activity. Only a request that was let in counts, and it counts
-when it fails too: a search that ends in an error, also for a wrong argument, is one that was not answered. Nor
-does an id that is not a configured space: a request for `/api/brain/<made-up-id>/…` leaves no row, and the counts
-of a call that finishes after its space was deleted or renamed are dropped rather than written back under the old
-id. (The audit log still records what was attempted.)
+when it fails too: a search that ends in an error, also for a wrong argument, is one that was not answered.
+
+An id that is not a configured space does not count either: a request for `/api/brain/<made-up-id>/…` leaves no row,
+and the counts of a call that finishes after its space was deleted or renamed are dropped rather than written back
+under the old id. (The audit log still records what was attempted.)
 
 Buckets are hourly and in UTC, kept for 90 days. A window with no calls returns an empty `spaces` array.
 

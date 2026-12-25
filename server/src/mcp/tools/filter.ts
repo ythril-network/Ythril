@@ -219,9 +219,6 @@ export const queryTool: ToolHandler = {
     if ('error' in sortParse) throw new Error(sortParse.error);
     const order = sortParse.sort ? toMongoSort(sortParse.sort) : DEFAULT_QUERY_SORT;
     const sortQuantity = sortParse.sort?.quantity;
-    // Each member's predicate with its quantities rewritten under ITS marks (Q-996), resolved before any read so a refusal or the
-    // `converted_values_building` 503 comes first; a member a quantity sort reads by its converted values passes the same staleness gate.
-    const quantityOf = await quantityPredicatesFor(members, coll, predicateOf, sortQuantity);
 
     /*
      * THE NAME CONVENIENCES, and they are a JOIN rather than part of the predicate.
@@ -272,6 +269,16 @@ export const queryTool: ToolHandler = {
     // without `older`; resolved per member, once per call, by the module (`brain/schema-version-filter.ts`).
     const versionAsk = readSchemaVersionAsk(coll, a);
     if ('error' in versionAsk) throw new Error(versionAsk.error);
+
+    // A page that only lists counts as a read of the space, not as a search of it (`metrics/search-use.ts`). Said once the arguments are
+    // read and before anything that can fail for another reason than them, so a listing that meets such a failure stays a read.
+    const useClass = classOfFilter(predicateOf.values(), !!(entityName || fromName || toName || versionAsk.ask) || period.at !== null);
+    ctx.recordUse?.(usesOfSearch(asked, new Map(), []), useClass);
+
+    // Each member's predicate with its quantities rewritten under ITS marks (Q-996), resolved before any read so a refusal or the
+    // `converted_values_building` 503 comes first; a member a quantity sort reads by its converted values passes the same staleness gate.
+    // Before the call's clock starts below: a wait for values being converted takes nothing from `maxTimeMS`.
+    const quantityOf = await quantityPredicatesFor(members, coll, predicateOf, sortQuantity);
     const maxTimeMS = typeof a['maxTimeMS'] === 'number' ? a['maxTimeMS'] : 5000;
     // One start for the call: every member read and count takes what is left of `maxTimeMS` (`queryBrain`, `countBrain`), not a clock of its own.
     const startedAt = Date.now();
@@ -301,10 +308,6 @@ export const queryTool: ToolHandler = {
       if (period.at !== null) clauses.push(validityPredicate(period.at));
       return andPredicates(quantityOf.get(mid) ?? predicateOf.get(mid) ?? {}, ...clauses) ?? {};
     };
-
-    // A page that only lists counts as a read of the space, not as a search of it (`metrics/search-use.ts`).
-    const useClass = classOfFilter(predicateOf.values(), !!(entityName || fromName || toName || versionOf) || period.at !== null);
-    ctx.recordUse?.(usesOfSearch(asked, new Map(), []), useClass);
 
     // Resolved before the read, so a bad `maxBytes` is an error rather than a query that ran first — and because the
     // READ is bounded by it: `limit` is not capped, so what bounds the heap is the budget (`Q-108`).
