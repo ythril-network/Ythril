@@ -113,6 +113,8 @@ describe('when a turn begins', () => {
     await tasks();
     expect(begun, 'the page is still in sight').not.toHaveBeenCalled();
     outOfSight(true);
+    await tasks();
+    expect(begun, 'the turn still waits for a frame, and a page out of sight draws none').toHaveBeenCalledTimes(1);
     outOfSight(true);
     drawFrame();
     await tasks();
