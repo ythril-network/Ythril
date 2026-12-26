@@ -15,6 +15,7 @@
  *
  * The questions about a plain object someone else named, and about one key of it, asked here and nowhere else.
  */
+import { isObjectInternalKey } from './object-internal-keys.js';
 
 /** Is `v` a plain object — not `null`, not an array — whose keys can be read as a map? */
 export function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -37,9 +38,9 @@ export function setOwn(into: object, key: string, value: unknown): void {
 }
 
 /**
- * {@link setOwn} for a plain object made here that takes many keys: `__proto__` is the one name an assignment does not make a key of, and for every other
- * name the engine assigns many times faster than it defines.
+ * {@link setOwn} for a plain object made here that takes many keys: a name that reaches an object's internals ({@link isObjectInternalKey}) is defined, and
+ * every other one is assigned, which the engine does many times faster.
  */
 export function addOwn(into: Record<string, unknown>, key: string, value: unknown): void {
-  if (key === '__proto__') setOwn(into, key, value); else into[key] = value;
+  if (isObjectInternalKey(key)) setOwn(into, key, value); else into[key] = value;
 }
