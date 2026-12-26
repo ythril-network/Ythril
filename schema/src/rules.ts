@@ -417,8 +417,11 @@ function boolProblem(expr: unknown, a: Analysis, scope: RuleScope): string | und
 /** The properties each rule text names, kept by the text. */
 const namedProperties = new LruMap<string, readonly string[]>(4096);
 
-/** The properties a rule's text names, by value or by presence: all that a verdict on it can read of what a type declares. None for a text that does not parse. */
-function propertiesNamedIn(text: string): readonly string[] {
+/**
+ * The properties a rule's text names, by value or by presence: all that a verdict on it, or its compiled form ({@link compileRule}), can read of what a type
+ * declares. None for a text that does not parse.
+ */
+export function propertiesNamedIn(text: string): readonly string[] {
   const held = namedProperties.get(text);
   if (held) return held;
   const p = parsed(text);

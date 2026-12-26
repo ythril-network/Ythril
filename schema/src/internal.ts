@@ -20,6 +20,6 @@ export { isObjectInternalKey, isObjectPrototypeName } from './object-internal-ke
 export { canonicalJson } from './canonical-json.js';
 export { errorHeader, textOf, render, escapeLineBreaks, redact, redactSecrets, logSafe } from './text.js';
 export {
-  ruleEngine, ENGINE_INPUT_CAPS, compileRule, rulesIn, namesKinds, spaceRuleKinds,
+  ruleEngine, ENGINE_INPUT_CAPS, compileRule, propertiesNamedIn, rulesIn, namesKinds, spaceRuleKinds,
   type CompiledRule, type Refs, type StoredRule,
 } from './rules.js';
