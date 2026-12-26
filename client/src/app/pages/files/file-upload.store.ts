@@ -1,6 +1,6 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { Subject, Subscription } from 'rxjs';
-import { FilesApi } from '../../core/files-api.service';
+import { FilesApi, UploadNotStored } from '../../core/files-api.service';
 import { httpErrorReason } from '../../core/http-error';
 // The row's shape lives with the panel that RENDERS it, as `FileMetaModel` lives with the editor that binds
 // to it. This adds the two fields the queue needs and the panel does not.
@@ -82,7 +82,7 @@ export class FileUploadStore {
   /** Re-queue a failed row. Its destination is the one it was dropped on, not wherever you are now. */
   retry(item: UploadItem): void {
     if (item.status !== 'failed') return;
-    this.patch(item.id, { status: 'queued', percent: 0, error: undefined });
+    this.patch(item.id, { status: 'queued', percent: 0, error: undefined, notStored: undefined });
     this.processNext();
   }
 
@@ -149,7 +149,7 @@ export class FileUploadStore {
       next: (progress) => this.patch(row.id, { percent: progress.percent }),
       error: (err) => {
         this.subs.delete(row.id);
-        this.patch(row.id, { status: 'failed', error: httpErrorReason(err) || undefined });
+        this.patch(row.id, { status: 'failed', error: httpErrorReason(err) || undefined, notStored: err instanceof UploadNotStored });
         // The queue advances past a failure. The row keeps its reason and offers Retry, which is the only
         // place the failure needs to be visible — nothing else on the page is waiting on it.
         this.processing = false;
