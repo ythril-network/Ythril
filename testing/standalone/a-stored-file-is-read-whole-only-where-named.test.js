@@ -60,8 +60,6 @@ const COLLECTORS = ['Buffer.concat', 'consumers.buffer', 'buffer'];
 const NAMED = [
   { key: 'server/src/files/chunks.ts :: verifiedChunks :: readStored',
     why: 'one staged chunk at a time, each at most the upload body limit (maxUploadBodyBytes); the file is never held whole' },
-  { key: 'server/src/util/ssrf.ts :: ssrfSafeFetch :: arrayBuffer',
-    why: 'a control-plane response (a status, a small JSON answer) or a redirect hop is read whole so the pinned connection can close with it; the peer FILE download passes streamBody and is never buffered here' },
   { key: 'server/src/util/ssrf.ts :: serialiseMultipart :: arrayBuffer',
     why: 'an OUTBOUND multipart body is assembled in memory by contract: the blob was built from bytes its caller already holds' },
 ];
