@@ -7,14 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.5.16] — 2026-12-27
+
+**A maintenance patch: the overview of a space stays small and quick, a deleted file stays deleted at every member, and request bodies are checked by a library without its known hole.**
+
 | Changes on upgrade | Action |
 |---|---|
+| A schema with a text that fits its length limit only in the new count (most emoji are one character, no longer two) is refused whole by members on an older version; they keep the schema they have | Update every member. Until then keep such a text shorter |
 | A stored schema over a new limit for its rules goes on working, but a save that carries all its types, as the settings page sends it, is refused. A member that gets such a schema keeps the one it has | Shorten the counts in the patterns that the refusal names, or hold fewer rules |
 
 ### Fixed
 
+- **Security:** request bodies are checked by zod 4.6.7, without its known hole (GHSA-mrhx-c7xc-m3w5). `@ythril-network/schema` needs zod 4.6.6 or later.
 - **Spaces:** what a space holds (`actualSchema` of its meta, the data model in the app) is listed up to 5,000 types and 5,000 relationships, those with the most records, beside every declared type. `notListed` numbers the rest. A name over 200 characters reads `(name over 200 characters)`.
+- **Sync:** a file deletion made while the server's clock is behind a time it had shown before stays until every member was sent it.
+- **Files:** an upload over 10 MB in the web client shows as done only when the server has stored the file. Where it could not, the file is sent once more, and then the row says that it was not stored and offers Retry.
+- **Backups:** a backup that cannot be written to its end is reported as failed with the disk's error, and leaves nothing behind.
+- **Import:** with encryption at rest, an import gives the disk space it used back when it ends.
 - **Schemas:** rules have two more limits: at most 10,000 in one schema, and at most 10,000 parts in the patterns of one rule when their counts are written out.
+- **API:** on REST, the length limits for spaces, schemas, the schema library, tokens and networks count characters (code points), as MCP does: most emoji are one, where they were two. A webhook secret needs 8 characters in the same count; stored secrets stay valid.
 
 ## [6.5.15] — 2026-12-26
 
