@@ -1290,6 +1290,18 @@ describe('the Data model tab\'s details panel and side panels (Q-1058)', () => {
     const sent = TestBed.inject(HttpTestingController).match(() => true);
     expect(sent.map((r) => r.request.urlWithParams), 'the tab read the meta again').toEqual([]);
   });
+
+  const { spaceId, spaceName, stats } = META;
+  it.each([
+    ['the shell could not read the meta: it says that the schema could not be read', null, true, 1],
+    ['the shell has not read the meta yet: it says nothing of the kind', null, false, 0],
+    ['the space stores no schema: it says nothing of the kind', { spaceId, spaceName, stats } as SpaceMetaResponse, false, 0],
+  ])('the details panel when %s', (_, meta, failed, notices) => {
+    const fixture = mount(yflowsErModel(), {}, () => TestBed.inject(BrainStore).spaceMeta.set(meta)), el = fixture.nativeElement as HTMLElement;
+    if (failed) fixture.componentRef.setInput('metaFailed', true);
+    pick(fixture, el, 'Phase');
+    expect(openDetails(el).querySelectorAll('.dp-schema-unavailable').length).toBe(notices);
+  });
 });
 
 /**
