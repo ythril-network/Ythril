@@ -26,7 +26,7 @@ import { overCodePoints } from '../util/code-points.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
 import { schemaViolation, refusedInEveryMode, neverRefuses, type SchemaViolation } from './schema-violation-codes.js';
 import { companionOf, companionsOf, companionViolations, withRdfFixedDefinitions, isFixedDefinition, rdfIsOn, type CompanionViolation } from '@ythril-network/schema';
-import { effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf, typeClosure, declaredRelationFields, relationDeclarationsOf, endTypesAsDeclared, declaredLabelOf, withoutEntityPrefix, type TypeClosure } from '@ythril-network/schema/internal';
+import { effectiveTypeSchemas, noteStoredForm, inheritedFromOf, alsoPatternsOf, typeClosure, declaredRelationFields, relationDeclarationsOf, endTypesAsDeclared, declaredLabelOf, withoutEntityPrefix, type TypeClosure } from '@ythril-network/schema/internal';
 import { quantitiesInUsualUnit } from './quantities-in-usual-unit.js';
 import { judgesKeys, validationRefuses } from './validation-mode.js';
 import { SERVER_WRITTEN_EDGE_LABELS } from './reserved-edge-names.js';
@@ -144,6 +144,8 @@ function effectiveOf(meta: SpaceMeta): SpaceMeta {
   // effective meta throws, instead of corrupting the one every later read of this schema version is handed.
   const kinds = typeSchemas === undefined ? undefined
     : Object.freeze(Object.fromEntries(Object.entries(typeSchemas).map(([k, m]) => [k, m && Object.freeze({ ...m })]))) as SpaceMeta['typeSchemas'];
+  // The copy stands for the same stored types as the fold it is made from: every closure is read from those, never from what a type was handed down (Q-1256).
+  if (kinds !== undefined && resolved.typeSchemas !== undefined && typeSchemas !== resolved.typeSchemas) noteStoredForm(kinds, resolved.typeSchemas);
   const effective = Object.freeze({ ...resolved, ...(kinds === undefined ? {} : { typeSchemas: kinds }) });
   EFFECTIVE.add(effective);
   return effective;
@@ -213,6 +215,15 @@ export function typeClosureOf(meta: SpaceMeta): TypeClosure {
   const made = typeClosure(meta.typeSchemas, rdfIsOn(meta));
   CLOSURES.set(meta, made);
   return made;
+}
+
+/**
+ * The kinds of `meta` (an effective meta) whose types or labels inherit more than `HIERARCHY_SIZE_MAX` in all (Q-1256): a schema a member sent can, and is
+ * kept as it was sent. What they say of one another is not read, so each stands for itself alone. The meta answer and the log both name them from here.
+ */
+export function kindsNotRead(meta: SpaceMeta): readonly string[] {
+  const { tooLarge } = typeClosureOf(meta);
+  return labelReadingsOfEdgeTypes(meta.typeSchemas?.edge, meta).tooLarge ? [...tooLarge, 'edge'] : tooLarge;
 }
 
 /** `meta` with each `$ref` type resolved from the library (see {@link resolveMetaRefs}). */

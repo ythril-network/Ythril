@@ -16,8 +16,8 @@ import { typeSchemaFromState, type TypeSchemaState } from './space-settings-stat
 
 /** The tables the editor judges a draft by: the lazy module's declaration half. */
 export type DeclarationTables = Pick<CompanionRules,
-  'labelDeclarationIssues' | 'labelReadings' | 'typeRelationIssues' | 'typeClosure' | 'effectiveTypeSchemas' | 'inheritedFromOf' | 'withRdfFixedDefinitions'
-  | 'RESERVED_EDGE_LABELS'>;
+  'labelDeclarationIssues' | 'labelReadings' | 'typeRelationIssues' | 'typeClosure' | 'entityAncestorsIn' | 'effectiveTypeSchemas' | 'inheritedFromOf'
+  | 'withRdfFixedDefinitions' | 'RESERVED_EDGE_LABELS'>;
 
 /** The edge types the space's network layers declare, by label (Q-778): what a draft's sub-labels may join besides the draft's own labels. */
 export type LayerEdges = Readonly<Record<string, unknown>>;
@@ -91,13 +91,13 @@ export function labelAlsoReadAs(t: DeclarationTables, map: DraftMap, rdfOn: bool
  * The draft's edge labels as a save judges them: the network layers' labels under the draft's own (a sub-label of a label only a layer declares
  * is no missing label, Q-778 A7), RDF on adds the fixed labels, and a sub-label's end types are judged with the entity types' own hierarchy, read
  * as RDF on reads it whatever the switch says (`endpoints-outside-parent` accepts a subtype of a parent's end type), so the editor marks no end the
- * save keeps. The reserved labels are the package's own list, which the save hands the same table.
+ * save keeps, also where the entity types inherit too much to be read (Q-1256). The reserved labels are the package's own list, which the save hands the
+ * same table.
  */
 function labelsAsSaved(t: DeclarationTables, wire: WireMap, rdfOn: boolean, layerEdges: LayerEdges) {
   const laid = { ...wire, edge: { ...layerEdges, ...wire['edge'] } } as WireMap;
   const meta = t.withRdfFixedDefinitions({ rdf: { enabled: rdfOn }, typeSchemas: laid as FixedDefinitionsIn['typeSchemas'] });
-  const closure = t.typeClosure(meta.typeSchemas as Readonly<Record<string, unknown>> | undefined, true);
-  return { edges: meta.typeSchemas?.edge, entityAncestorsOf: (type: string) => closure.ancestorsOf('entity', type) };
+  return { edges: meta.typeSchemas?.edge, entityAncestorsOf: t.entityAncestorsIn(meta.typeSchemas as Readonly<Record<string, unknown>> | undefined, true) };
 }
 
 /**

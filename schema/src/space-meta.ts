@@ -26,13 +26,11 @@ import { takeBackLibraryDefinition, currentSchemaLibrary, type SchemaLibraryEntr
 import { SPACE_PURPOSE_MAX, SCHEMA_DESCRIPTION_MAX, PROPERTY_DESCRIPTION_MAX } from './limits.js';
 import { hasReDoSRisk, REDOS_REFUSAL } from './redos.js';
 import { isObjectInternalKey } from './object-internal-keys.js';
-import {
-  labelDeclarationIssues, declarationPlace, placesToDrop, introducedHierarchyFields, HIERARCHY_SETTLED_REASONS, NOT_A_LAYERS_LABEL_REASONS, LABEL_HIERARCHY_FIELDS,
-  type LabelDeclarationIssue,
-} from './schema-closure.js';
-import { typeRelationIssues, withoutContradictoryRelations, entityAncestorsIn, RELATION_KINDS } from './type-closure.js';
+import { layerContradictions, placesToDrop, introducedAgainstHeld, LABEL_HIERARCHY_FIELDS, type LabelContradiction } from './schema-closure.js';
+import { selfRelationIssues, withoutContradictoryRelations, entityAncestorsIn, RELATION_KINDS } from './type-closure.js';
 import { RDF_TYPE_RELATION_FIELDS } from './rdf-fixed-definitions.js';
 import { NAME_QUOTED, peerText, refusalOfParse, type ParseIssueLike, type ParseRefusal } from './text.js';
+import { firstOf, REFUSAL_NAMES_MAX } from './names-in-a-refusal.js';
 import { META_FIELD_KINDS, MAX_UNKNOWN_NAMES, PER_TYPE_META_FIELD, boundedNames } from './meta-fields.js';
 import { isPlainObject, setOwn } from './plain-object.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
@@ -502,7 +500,7 @@ export const TypeSchemasZ = z.object(
       // The label declarations a type contradicts (alone or across labels) are NOT judged here: zod issues carry no code a client words them by, and a
       // stored meta parses by this body. Every save door asks `typeSchemasRefusal` (`label_declaration_refused`, each cause by id; Q-775 review F1).
       // Q-770: a type naming itself in a relation is the one relation contradiction a type decides alone; the rest are the save doors'.
-      for (const issue of typeRelationIssues({ [collection]: { [typeName]: schema } }, true).filter(i => i.reason === 'self')) {
+      for (const issue of selfRelationIssues(collection, typeName, schema)) {
         ctx.addIssue({ code: 'custom', path: [collection, typeName, issue.field], message: issue.message });
       }
     }
@@ -565,7 +563,7 @@ export function withoutBrokenLibraryRefs(
 
 /** The 422 body for a broken `$ref`, naming what is missing — "invalid schema" sends the caller to the wrong file. */
 export function brokenRefsError(brokenRefs: string[]): string {
-  return `Schema library ${brokenRefs.length === 1 ? 'entry' : 'entries'} not found: ${brokenRefs.join(', ')}. `
+  return `Schema library ${brokenRefs.length === 1 ? 'entry' : 'entries'} not found: ${firstOf(brokenRefs)}. `
     + `Create ${brokenRefs.length === 1 ? 'it' : 'them'} via POST /api/schema-library before referencing.`;
 }
 
@@ -600,8 +598,8 @@ export function findWrongKindLibraryRefs(
 
 /** The 422 body for a `$ref` of the wrong kind, naming the entry, the type and what each is. */
 export function wrongKindRefsError(wrong: WrongKindLibraryRef[]): string {
-  return wrong.map(w => `Schema library entry '${w.entry}' is filed under ${w.entryKind}, so it cannot define the ${w.kind} type '${w.type}': `
-    + `its fields only mean something on ${w.entryKind === 'edge' ? 'an edge' : `a ${w.entryKind}`}.`).join(' ')
+  return firstOf(wrong.slice(0, REFUSAL_NAMES_MAX).map(w => `Schema library entry '${w.entry}' is filed under ${w.entryKind}, so it cannot define the ${w.kind} type '${w.type}': `
+    + `its fields only mean something on ${w.entryKind === 'edge' ? 'an edge' : `a ${w.entryKind}`}.`), ' ', wrong.length)
     + ' Reference an entry of the right kind, or define the type inline.';
 }
 
@@ -849,7 +847,7 @@ function failedParts(refusal: ParseRefusal): string[] {
 }
 
 /** How many failing parts a refused meta names. */
-const FAILED_PARTS_MAX = 20;
+export const FAILED_PARTS_MAX = 20;
 
 /** Rule refusals found outside a zod parse, as the error a parse would have given: one shape for every refusal of a meta. */
 function ruleIssuesError(issues: readonly RuleIssue[]): z.ZodError {
@@ -987,8 +985,8 @@ function withoutContradictoryLabelDeclarations(incoming: unknown, reserved: Read
   if (!isPlainObject(edges)) return { meta: incoming, dropped: [] };
   // Q-778 (A7): a sub-label's endpoints are judged against the layer's own entity closure, read with RDF on as the relations are, made on the
   // first ask (only a sub-label under a parent with endpoints asks).
-  const judged = (map: Obj): LabelDeclarationIssue[] => labelDeclarationIssues(map, reserved, entityAncestorsIn(types as Obj, true))
-    .filter(i => !NOT_A_LAYERS_LABEL_REASONS.has(i.reason));
+  const ancestors = entityAncestorsIn(types as Obj, true);
+  const judged = (map: Obj): LabelContradiction[] => layerContradictions(map, reserved, ancestors);
   const first = judged(edges);
   if (first.length === 0) return { meta: incoming, dropped: [] };
   // Q-775 (fix round 3, Ha): across labels the held side stays, and what the incoming map introduced is what goes.
@@ -1018,35 +1016,26 @@ function withoutLabelFields(edges: Obj, places: ReadonlySet<string>, labelsOut: 
 
 /**
  * `edges` with the part a contradiction ACROSS labels owes to what `held` already holds taken out, and the places taken out. A label that `held`
- * holds unchanged and that `issues` flag is the receiver's own: when the label it names, or the claimant of its inverse name, is not held, THAT is
- * what the incoming map introduced, and it goes (the label for a name that is already a label, the claimant's `inverseOf` for a claimed name, and
- * for a label hierarchy's contradiction the introduced label's field, `introducedHierarchyFields`, Q-778 A7). With
- * both sides held, or nothing held, nothing is taken out here and the caller drops the flagged fields as it always did. `edges` itself when untouched.
+ * holds unchanged and that `issues` flag is the receiver's own: what the incoming map introduced against it goes (`introducedAgainstHeld` says what
+ * that is for each reason). With both sides held, or nothing held, nothing is taken out here and the caller drops the flagged fields as it always did.
+ * `edges` itself when untouched.
  */
-function settledAgainstHeld(edges: Obj, issues: readonly LabelDeclarationIssue[], held: unknown): { edges: Obj; dropped: string[] } {
+function settledAgainstHeld(edges: Obj, issues: readonly LabelContradiction[], held: unknown): { edges: Obj; dropped: string[] } {
   const heldTypes = isPlainObject(held) ? held[PER_TYPE_META_FIELD] : undefined;
   const heldEdges = isPlainObject(heldTypes) ? heldTypes['edge'] : undefined;
   if (!isPlainObject(heldEdges)) return { edges, dropped: [] };
-  const stays = (label: string): boolean => Object.hasOwn(heldEdges, label) && Object.hasOwn(edges, label) && isDeepStrictEqual(heldEdges[label], edges[label]);
-  const leftOutLabels = new Set<string>();
-  const leftOutClaims = new Set<string>();
-  const leftOutFields = new Set<string>();
-  for (const issue of issues) {
-    if (issue.name === undefined || !stays(issue.label)) continue;
-    if (HIERARCHY_SETTLED_REASONS.has(issue.reason)) {
-      // A ring names one other member, but any member the incoming map introduced makes it: `introducedHierarchyFields` reads them all (Q-778 R2).
-      const introduces = issue.reason === 'sub-label-cycle' || (!stays(issue.name) && Object.hasOwn(edges, issue.name));
-      if (introduces) for (const place of introducedHierarchyFields(issue, issues, edges, stays)) leftOutFields.add(place);
-    } else if (issue.reason === 'names-a-label' || issue.reason === 'functional-on-inverse-name') {
-      if (!stays(issue.name) && Object.hasOwn(edges, issue.name)) leftOutLabels.add(issue.name);
-    } else if (issue.reason === 'claimed-twice') {
-      for (const other of issues) {
-        if (other.reason === 'claimed-twice' && other.name === issue.name && other.label !== issue.label && !stays(other.label)) leftOutClaims.add(other.label);
-      }
+  // One label is asked for by every contradiction it is part of, so its two definitions are compared once.
+  const compared = new Map<string, boolean>();
+  const stays = (label: string): boolean => {
+    let same = compared.get(label);
+    if (same === undefined) {
+      same = Object.hasOwn(heldEdges, label) && Object.hasOwn(edges, label) && isDeepStrictEqual(heldEdges[label], edges[label]);
+      compared.set(label, same);
     }
-  }
-  for (const label of leftOutClaims) leftOutFields.add(declarationPlace({ label, field: 'inverseOf' }));
-  return leftOutLabels.size === 0 && leftOutFields.size === 0 ? { edges, dropped: [] } : withoutLabelFields(edges, leftOutFields, leftOutLabels);
+    return same;
+  };
+  const { labels, fields } = introducedAgainstHeld(issues, edges, stays);
+  return labels.size === 0 && fields.size === 0 ? { edges, dropped: [] } : withoutLabelFields(edges, fields, labels);
 }
 
 /**

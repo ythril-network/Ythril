@@ -32,7 +32,7 @@
  *
  * Pure: it reads only the meta it is handed, and keeps its answers per meta object, bounded by the schema.
  */
-import { byCodePoint, declaredRelationFields, inheritanceOrder, typeClosure, type TypeClosure } from '@ythril-network/schema/internal';
+import { byCodePoint, declaredRelationFields, typeClosure, type TypeClosure } from '@ythril-network/schema/internal';
 import { typeSchemasOf } from './literals.js';
 
 type Meta = { typeSchemas?: unknown };
@@ -85,7 +85,7 @@ function namersByProperty(meta: Meta, closure: TypeClosure, kind: string, type: 
   const held = memo.get(key);
   if (held !== undefined) return held;
   const out = new Map<string, string[]>();
-  for (const declarer of [type, ...inheritanceOrder(meta.typeSchemas as Record<string, unknown> | undefined, closure, kind, type)]) {
+  for (const declarer of [type, ...closure.inheritanceOrder(kind, type)]) {
     for (const prop of Object.keys(declaredBy(meta, kind, declarer))) {
       if (namesItsOwnAddress(meta, closure, kind, declarer, prop)) (out.get(prop) ?? out.set(prop, []).get(prop)!).push(declarer);
     }
@@ -125,7 +125,7 @@ export function propertiesHeldBy(meta: Meta, kind: string, type: string): string
   const closure = closureOf(meta);
   const names = new Set(Object.keys(declaredBy(meta, kind, type)));
   if (closure !== null) {
-    for (const from of inheritanceOrder(meta.typeSchemas as Record<string, unknown> | undefined, closure, kind, type)) {
+    for (const from of closure.inheritanceOrder(kind, type)) {
       for (const name of Object.keys(declaredBy(meta, kind, from))) names.add(name);
     }
   }

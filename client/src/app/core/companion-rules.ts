@@ -34,7 +34,7 @@ export type { UcumTable };
  * while the entry stays out of the settings popup's chunk; `CompanionRulesService.loadClosure` loads it when an editor needs them.
  */
 export {
-  labelDeclarationIssues, labelReadings, typeRelationIssues, typeClosure, effectiveTypeSchemas, inheritedFromOf, withRdfFixedDefinitions,
+  labelDeclarationIssues, labelReadings, typeRelationIssues, typeClosure, entityAncestorsIn, effectiveTypeSchemas, inheritedFromOf, withRdfFixedDefinitions,
   RDF_FIXED_LABELS, RESERVED_EDGE_LABELS,
 } from '@ythril-network/schema/closure';
 export type { LabelDeclarationReason, TypeRelationReason } from '@ythril-network/schema/closure';

@@ -279,7 +279,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: text/turtle" --
 | 413 | `rdf_bound_exceeded` | Over a bound, named in `bound` (`schemaRdfBodyMaxBytes`, `schemaRdfMaxQuads`, a reader bound) |
 | 415 | `rdf_unsupported_format`, `rdf_unsupported_encoding` | A format or encoding the reader does not take |
 | 422 | `schema_rdf_refused` | The file contradicts itself, two names collide, a type is invalid, or the space's checks refuse it (a reason `storage_exceeded` or `schema_too_large`: the schema's storage, as on `PUT .../schema`); every reason in `reasons` |
-| 422 | `rdf_term_clash` | Two terms of the space would have one RDF address |
+| 422 | `rdf_term_clash` | Two terms of the space would have one RDF address; `error` names the first ten clashes and says how many more there are |
 
 ## RDF names: `meta.rdf` and `iri`
 

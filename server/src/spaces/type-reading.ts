@@ -17,7 +17,7 @@ import type { SpaceMeta } from '../config/types.js';
 import { RELATION_KINDS } from '@ythril-network/schema/internal';
 import { EXACT_TYPE, type TypeReading } from '../brain/list-conveniences.js';
 import { kindOfCollection } from '../brain/converted-values.js';
-import { getSpaceMeta, typeClosureOf, buildSchemaSummary } from './schema-validation.js';
+import { getSpaceMeta, typeClosureOf, kindsNotRead, buildSchemaSummary } from './schema-validation.js';
 
 /** The readings made per closure and kind, so one call hands every member the same function for the same schema version. */
 const READINGS = new WeakMap<object, Map<string, TypeReading>>();
@@ -48,8 +48,13 @@ export function typeReadingOf(meta: SpaceMeta | undefined, collection: string, e
  * (Q-775, O-4 a): the types it is declared disjoint with on either side; a disjointness its ancestors declare is derived the same way.
  */
 export interface TypePlace { parents: readonly string[]; children: readonly string[]; equivalents: readonly string[]; disjointWith: readonly string[] }
-/** A space's hierarchy, keyed per kind (a type name is unique per kind only), and the relations its closure ignores. */
-export type TypeHierarchy = { [kind: string]: { [type: string]: TypePlace } } & { ignored?: readonly string[] };
+/**
+ * A space's hierarchy, keyed per kind (a type name is unique per kind only), with the relations its closure ignores (the first {@link IGNORED_NAMED_MAX} by
+ * name, and how many there are) and the kinds of which it reads none, because they inherit too much (`kindsNotRead`; `edge` for the labels).
+ */
+export type TypeHierarchy = { [kind: string]: { [type: string]: TypePlace } } & { ignored?: readonly string[]; ignoredTotal?: number; tooLarge?: readonly string[] };
+/** How many ignored relations a meta answer names: past the limit of a hierarchy each of its types has one, and a schema can hold tens of thousands. */
+const IGNORED_NAMED_MAX = 1_000;
 
 /** The hierarchy of one effective meta: every type with a parent, a child or an equivalent; `undefined` when it relates nothing. */
 export function hierarchyOf(meta: SpaceMeta | undefined): TypeHierarchy | undefined {
@@ -66,7 +71,9 @@ export function hierarchyOf(meta: SpaceMeta | undefined): TypeHierarchy | undefi
     }
     if (Object.keys(places).length > 0) out[kind] = places;
   }
-  if (closure.ignored.length > 0) out.ignored = closure.ignored;
+  if (closure.ignored.length > 0) { out.ignored = closure.ignored.slice(0, IGNORED_NAMED_MAX); out.ignoredTotal = closure.ignored.length; }
+  const tooLarge = kindsNotRead(meta);
+  if (tooLarge.length > 0) out.tooLarge = tooLarge;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 

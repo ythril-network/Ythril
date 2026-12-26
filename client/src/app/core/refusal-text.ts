@@ -224,7 +224,8 @@ export const rowsOf = (v: unknown): WireRow[] =>
 /** A row that says a property KEY is not declared on its type (`Q-93`): the one predicate, for the outcome and for the retype. */
 const isUndeclaredRow = (r: WireRow): boolean => r.field.startsWith(PROPERTIES_PREFIX) && Array.isArray(r.declared);
 
-const languageOf = (transloco: Translate, language?: string): string => language || transloco.getActiveLang?.() || 'en';
+/** The language a sentence is formatted for: the one named, else the one the words are shown in. */
+export const languageOf = (transloco: Translate, language?: string): string => language || transloco.getActiveLang?.() || 'en';
 
 type Outcome = RefusalRow['outcome'];
 

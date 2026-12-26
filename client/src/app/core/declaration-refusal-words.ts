@@ -1,6 +1,7 @@
 import { isPlainObject } from './plain-object';
 import type { LabelDeclarationReason, TypeRelationReason } from './companion-rules';
-import { answerCode, refusalCauses, type RefusalTranslator } from './refusal-text';
+import { pluralText } from './plural-text';
+import { answerCode, languageOf, refusalCauses, type RefusalTranslator } from './refusal-text';
 import { LABEL_HIERARCHY_FIELDS } from './type-relations';
 
 type Translate = (key: string, params?: Record<string, unknown>) => string;
@@ -30,6 +31,7 @@ export const REASON_KEYS: Readonly<Record<TypeRelationReason, string>> = {
   'enum-widens': 'rdf.refusal.typeRelation.enum-widens',
   'enum-empty': 'rdf.refusal.typeRelation.enum-empty',
   'parents-disagree': 'rdf.refusal.typeRelation.parents-disagree',
+  'hierarchy-too-large': 'rdf.refusal.typeRelation.hierarchy-too-large',
 };
 
 /**
@@ -56,6 +58,7 @@ export const LABEL_REASON_KEYS: Readonly<Record<LabelDeclarationReason, string>>
   'fixed-in-hierarchy': 'spaces.schema.refusal.label.fixed-in-hierarchy',
   'equivalent-reads-differently': 'spaces.schema.refusal.label.equivalent-reads-differently',
   'endpoints-outside-parent': 'spaces.schema.refusal.label.endpoints-outside-parent',
+  'hierarchy-too-large': 'spaces.schema.refusal.label.hierarchy-too-large',
 };
 
 /**
@@ -142,22 +145,51 @@ export function marksDescribedBy(prefix: string, marksAt: (field: string) => rea
   return all.length > 0 ? all.join(' ') : null;
 }
 
-/** Each distinct sentence, in order. */
-const distinct = (xs: string[]): string[] => [...new Set(xs.filter(Boolean))];
+/** How many causes a refusal is worded for at most; how many more there are is one number (Q-1256). */
+const SENTENCES_MAX = 20;
+/** The reason every type of a kind is named for when they inherit too much from each other in all: one fault of the whole kind, so it is said once. */
+const OF_THE_WHOLE_KIND = 'hierarchy-too-large';
+
+/** How many causes a refusal has: the server's own count, or the `named` ones where it sends none or one that cannot be. */
+function causesCounted(causes: unknown, named: number): number {
+  const total = isPlainObject(causes) ? causes['total'] : undefined;
+  return typeof total === 'number' && Number.isInteger(total) && total >= named ? total : named;
+}
+
+/** The sentence of one cause in a whole refusal: a relation's names its types itself, a label's stands at the control, so here the label goes in front. */
+function causeText(translate: Translate, m: DeclarationMark): string {
+  const text = fieldIssueText(translate, m);
+  return text && isLabelMark(m) ? translate('spaces.schema.refusal.label.at', { label: m.type, text }) : text;
+}
 
 /**
- * The sentences of a refusal of type relations (`type_relation_refused`, drive DR3, the owner's rule that these refusals are always capable
- * and expected), one per cause the body names: the type, the other type it names and, for a property the hierarchy gives two meanings, the
- * property, in plain words. A cause the body does not carry in the shape the server sends is left out, and one with a reason this client has
- * no words for is said in one generic sentence, so a body the server changes never prints a raw id or throws.
+ * The sentences of a refusal of declarations (`type_relation_refused`, `label_declaration_refused`; drive DR3, the owner's rule that these refusals are
+ * always capable and expected), one per cause the body names, labels first: the type or label, the other one it names and, for a property the hierarchy
+ * gives two meanings, the property, in plain words. Each sentence once, at most {@link SENTENCES_MAX}, then how many more places are affected. A cause the
+ * body does not carry in the shape the server sends is left out, and one with a reason this client has no words for is said in one generic sentence, so a
+ * body the server changes never prints a raw id or throws.
  *
  * ## What it prevents
  *
- * The server's English with ids in German and Polish, which is what a refused cycle, disjointness, dangling target or target of another
- * kind showed before it was worded. The field's own name (`subTypeOf`) is never printed: each reason says what it means.
+ * - The server's English with ids in German and Polish, which is what a refused cycle, disjointness, dangling target or target of another
+ *   kind showed before it was worded. The field's own name (`subTypeOf`) is never printed: each reason says what it means.
+ * - A wall of a thousand sentences, since one mistake contradicts at every type below it, and a short list that is taken for all of them (Q-1256).
  */
-export function typeRelationParts(translate: Translate, causes: unknown): string[] {
-  return distinct(declarationMarksOf(causes).filter(m => !isLabelMark(m)).map(m => fieldIssueText(translate, m)));
+export function declarationSentences(t: RefusalTranslator, causes: unknown): string[] {
+  const translate: Translate = (k, p) => t.translate(k, p);
+  const marks = declarationMarksOf(causes), said = new Set<string>(), wholeKinds = new Set<string>();
+  let worded = 0;
+  for (const m of marks) {
+    if (said.size === SENTENCES_MAX) break;
+    if (m.reason === OF_THE_WHOLE_KIND) {
+      if (wholeKinds.has(m.kind)) continue;
+      wholeKinds.add(m.kind);
+    }
+    said.add(causeText(translate, m));
+    worded += 1;
+  }
+  const more = causesCounted(causes, marks.length) - worded;
+  return [...said, more > 0 ? pluralText(t, languageOf(t), 'spaces.schema.refusal.more', more) : ''].filter(Boolean);
 }
 
 /** Whether the answer is a refusal of edge-label declarations, which {@link labelRefusalText} words. */
@@ -167,15 +199,9 @@ export function isLabelRefusal(err: unknown): boolean {
 
 /**
  * The words of a refusal of edge-label declarations (`label_declaration_refused`, Q-775): the headline, then each label cause as
- * "<label>: <what is wrong and how to clear it>", then any relation the same save left contradicting. Never the server's English.
+ * "<label>: <what is wrong and how to clear it>", then any relation the same save left contradicting ({@link declarationSentences}). Never the server's
+ * English.
  */
 export function labelRefusalText(t: RefusalTranslator, err: unknown): string {
-  const translate: Translate = (k, p) => t.translate(k, p);
-  const headline = t.translate('spaces.schema.refusal.label.headline');
-  const marks = declarationMarksOf(refusalCauses(err));
-  const labels = distinct(marks.filter(isLabelMark).map(m => {
-    const text = fieldIssueText(translate, m);
-    return text ? translate('spaces.schema.refusal.label.at', { label: m.type, text }) : '';
-  }));
-  return [headline, ...labels, ...typeRelationParts(translate, refusalCauses(err))].join(' ');
+  return [t.translate('spaces.schema.refusal.label.headline'), ...declarationSentences(t, refusalCauses(err))].join(' ');
 }
