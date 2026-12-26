@@ -36,7 +36,7 @@ const CHUNK_EVERY_MS = 5;
 /** The request's own timeout where the answer never ends by itself. A read that ends at its limit is done long before it. */
 const TIMEOUT_MS = 3_000;
 
-let ssrfSafeFetch, peerSafeFetch, bounded, catalogAnswer, readPushReply, PeerPagesBySeq, server, port;
+let ssrfSafeFetch, peerSafeFetch, bounded, catalogAnswer, catalogRequest, readPushReply, PeerPagesBySeq, server, port;
 /** What the server saw of the answer in hand: bytes written, and whether its connection was closed. */
 let seen;
 const timers = new Set();
@@ -65,6 +65,8 @@ const ROUTES = {
   '/entries': (res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"entries":[{"name":"a"}],"catalog":"another name"}'); },
   '/entry': (res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"entry":{"name":"a"},"catalog":"another name"}'); },
   '/refused-without-a-reason': (res) => { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{}'); },
+  '/refused-with-a-message': (res) => { res.writeHead(429, { 'content-type': 'application/json' }); res.end('{"message":"later\\nplease"}'); },
+  '/refused-with-a-code': (res) => { res.writeHead(429, { 'content-type': 'application/json' }); res.end('{"error":"too_many","message":"Too many requests."}'); },
   '/refused-at-length': (res) => { res.writeHead(500, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: `first\nsecond ${'x'.repeat(LIMIT / 2)}`, more: 'z' })); },
 };
 
@@ -83,7 +85,7 @@ describe('an answer from outside is read to its limit and never emptied', { skip
     ({ ssrfSafeFetch } = await import('../../server/dist/util/ssrf.js'));
     bounded = await import('../../server/dist/util/bounded-read.js');
     ({ peerSafeFetch } = await import('../../server/dist/sync/peer-fetch.js'));
-    ({ catalogAnswer } = await import('../../server/dist/api/catalog-answer.js'));
+    ({ catalogAnswer, catalogRequest } = await import('../../server/dist/api/catalog-answer.js'));
     ({ readPushReply } = await import('../../server/dist/sync/push-refusals.js'));
     ({ PeerPagesBySeq } = await import('../../server/dist/util/errors.js'));
     server = http.createServer((req, res) => { res.on('error', () => {}); ROUTES[req.url](res); });
@@ -173,6 +175,18 @@ describe('an answer from outside is read to its limit and never emptied', { skip
     assert.ok(body.error.length < 5_000, `${body.error.length} characters of the catalogue's text are passed on`);
     const none = await catalogAnswer(await get('/refused-without-a-reason'), 'entries');
     assert.ok(typeof none.body.error === 'string' && none.body.error !== '', 'the caller of a refused request reads no reason');
+  });
+
+  it('a reason that a schema catalogue gives as a message is passed on too, alone or beside a code', async () => {
+    assert.deepEqual((await catalogAnswer(await get('/refused-with-a-message'), 'entries')).body, { error: 'later\\nplease', message: 'later\\nplease' });
+    assert.deepEqual((await catalogAnswer(await get('/refused-with-a-code'), 'entry')).body, { error: 'too_many', message: 'Too many requests.' });
+  });
+
+  it('a catalogue is asked for its list at its public address and for an entry below it, however its address was written', () => {
+    for (const address of ['https://a.test/lib', 'https://a.test/lib/', 'https://a.test/lib/public', 'https://a.test/lib/public/']) {
+      assert.deepEqual(catalogRequest(address), { url: 'https://a.test/lib/public', field: 'entries' }, address);
+      assert.deepEqual(catalogRequest(address, 'a b/c'), { url: 'https://a.test/lib/public/a%20b%2Fc', field: 'entry' }, address);
+    }
   });
 
   it('an answer that stalls ends at the request\'s timeout, and its reader is told so', async () => {
