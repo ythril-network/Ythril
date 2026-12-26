@@ -20,8 +20,10 @@
  *  4. **The answer says what happened**: `applied` keeps its meaning (admitted by shape), `refused` counts the refusals.
  *  5. **A POST over the per-request cap is refused WHOLE (400), before anything is read** — an honest sender pages well under
  *     it; the cap is the same constant the record tombstone route holds, not a second one.
+ *  6. **An `_id` is taken exactly when the cursor of a page can name it.** A page that ends on an id the cursor cannot name
+ *     continues after its whole instant, so every other deletion of that instant would be left out of the next page.
  *
- * Rules 1-3 are held on the push door and the pull door (the pull seeds the malformed element on the peer's storage and the
+ * Rules 1-3 and 6 are held on the push door and the pull door (the pull seeds the malformed element on the peer's storage and the
  * real `GET` handler serves it); 4 and 5 are the push door's answer.
  *
  * Run: node --test testing/standalone/a-peer-file-tombstone-is-refused-by-shape-and-cap-db.test.js
@@ -39,7 +41,8 @@ import { openPullDoor, PEER, PEER_AUTHOR } from './_pull-door.mjs';
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
 const S = 'ftshp';
-let door, MAX;
+const GRIN = '\u{1F600}';
+let door, MAX, keyset;
 
 const row = (id) => door.coll(S, 'files').findOne({ _id: id });
 const tombs = () => door.coll(S, 'file_tombstones').find({}).toArray();
@@ -67,6 +70,7 @@ describe('a peer file tombstone is refused by shape, element by element', { skip
   before(async () => {
     door = await openPullDoor({ suite: 'ftshape', spaces: [S], files: true, lateral: true });
     ({ MAX_TOMBSTONES_PER_REQUEST: MAX } = await import('../../server/dist/sync/tombstone-apply.js'));
+    keyset = await import('../../server/dist/util/seq-keyset.js');
   });
   after(async () => { await door?.close(); });
   beforeEach(async () => {
@@ -129,6 +133,19 @@ describe('a peer file tombstone is refused by shape, element by element', { skip
         assert.deepEqual(applied, [], 'malformed elements that were applied anyway');
         assert.deepEqual((await tombs()).map(t => t.path), ['sound.txt'], 'a malformed element was stored');
         if (name === 'push') assert.equal(answer.body.refused, malformed.length, JSON.stringify(answer.body));
+      });
+
+      it('an id is taken exactly when the cursor of a page can name it: letters and emoji, at the bound and over it', async () => {
+        const { encodeIsoCursor, isoReadStart, MAX_CURSOR_ID_LENGTH: most } = keyset;
+        // The cursor counts an emoji as two.
+        const ids = { 'letters-at': 'x'.repeat(most), 'letters-over': 'x'.repeat(most + 1), 'emoji-at': GRIN.repeat(most / 2), 'emoji-over': GRIN.repeat(most / 2 + 1) };
+        const named = Object.keys(ids).filter(key => isoReadStart(encodeIsoCursor({ at: tomb('any').deletedAt, id: ids[key] })).id === ids[key]);
+        assert.deepEqual(named, ['letters-at', 'emoji-at'], 'the fixture holds two ids that a cursor names and two that it does not');
+        for (const key of Object.keys(ids)) await seedFile(`${key}.txt`);
+        await d.deliver(Object.entries(ids).map(([key, id]) => tomb(`${key}.txt`, { _id: id })));
+        assert.deepEqual(Object.keys(ids).filter(key => !door.localFileExists(S, `${key}.txt`)), named,
+          'a deletion whose id no cursor can name was applied, or one that a cursor names was refused');
+        assert.deepEqual((await tombs()).map(t => t.path).sort(), named.map(key => `${key}.txt`).sort(), 'the stored deletions are not the ones that a cursor names');
       });
     });
   }
