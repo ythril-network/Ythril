@@ -885,16 +885,16 @@ backwards, because the third is the one nobody knows about.
 
 Notes:
 
-- **`relationships` are type-level.** An edge joins two entity *instances*; a relationship is the edge set
-  grouped by `(from type, label, to type)`, with `count` being how many real edges back it.
+- **`relationships` are type-level.** An edge joins two entity *instances*; a relationship is the edge set grouped by `(from type, label, to type)`, with `count` being how many real edges back it.
 - **`danglingEdges`** counts edges with an end no record of its own kind (`fromKind`/`toKind`, absent = entity) holds; a deleted file counts as gone, and an edge to a fact, chrono entry or file that exists is not dangling. Normally `0`; non-zero with `strictLinkage` on is worth investigating.
 - **`danglingByKind`** splits it by the kind of the end that is gone (`entity`, `fact`, `chrono`, `file`, or an unknown stored kind under its own name), counting an edge with both ends gone once, under its `from` end; only kinds with a count appear.
 - **`truncated`** is `null` or `{ scan, limit }`. Both reads are capped, and a capped read says so rather
   than presenting a partial diagram as complete. `totals` is measured **before** the cap, so you can see
   what share of the space the model covers. `totals` and the per-type `count`s leave out fork rows (unchosen versions of a record), so each record counts once; `stats` in `space_meta` counts every stored row, fork rows included.
-- **An entity with no `type` is bucketed as `(untyped)`** rather than dropped, so the per-type counts add up.
-- **`properties` lists what the schema declares**, not what records happen to carry. An undeclared type
-  reports `[]` — the model does not infer a schema from data it has not been asked to validate.
+- **`notListed`** says what the model leaves out, and is absent when it leaves nothing out: `{ "entityTypes": 1200, "entities": 1350, "relationships": 0, "edges": 0, "limit": 5000 }`. Every declared type is listed, and so are the two rows in brackets below. Of the other types, the 5,000 with the most records are listed, and of the relationships the 5,000 with the most edges. A relationship is listed only beside both its types. `notListed` numbers the rest, in types and entities, in relationships and edges; `limit` is the 5,000. Links to a type that is not listed are in no number. Nor is an edge whose ends both exist and of which one is a fact, chrono entry or file: it joins no two types, and only `totals` counts it.
+- **An entity with no `type` is bucketed as `(untyped)`** rather than dropped, so the per-type counts add up. An edge with no label has the label `""`.
+- **A type, a label or an unknown stored kind of more than 200 characters reads `(name over 200 characters)`**, and such types count together in one row. A schema cannot declare a longer name. A record whose id has more than 200 characters counts in its type, but an edge from or to it is dangling, and a link from or to it is not counted. The path of a file may be longer.
+- **`properties` lists what the schema declares**, not what records happen to carry. An undeclared type reports `[]` — the model does not infer a schema from data it has not been asked to validate.
 - **The model is of one space.** A personal view id is refused here as a missing space, and the model is never merged
   across spaces: two spaces can use one type name for different things, and an edge cannot cross a
   space, so a merged model would show relationships that can never be joined.

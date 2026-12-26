@@ -3279,6 +3279,7 @@
   "brain.dataModel.stats.danglingHint": "Relationships whose other end no record holds, by the kind of the end that is gone",
   "brain.dataModel.stats.danglingAll": "In all",
   "brain.dataModel.stats.modelTruncated": "Cut short: the model stopped reading at {{limit}} {{scan}}, so these counts cover only part of the space.",
+  "brain.dataModel.stats.notListed": "Types not in the model: {{types}}. Relationships not in the model: {{relations}}. The model has every type the schema declares, the types in brackets, up to {{limit}} other types, those with the most records, and up to {{limit}} relationships between them.",
   "brain.dataModel.stats.records": "Records",
   "brain.dataModel.stats.noSchema": "No schema declared for this type",
   "brain.dataModel.stats.loading": "Reading this type's statistics…",

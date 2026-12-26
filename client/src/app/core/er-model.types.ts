@@ -63,6 +63,11 @@ export interface ErModel {
   totals: { entities: number; edges: number };
   /** Per declared edge label, what it reads as; absent for a space that declares no edge type. */
   labelReadings?: Record<string, ErLabelReading>;
+  /**
+   * The types and relationships that are not listed, with their records; absent when all are. At most `limit` relationships are listed, and at
+   * most `limit` types beside the declared ones and the two rows in brackets.
+   */
+  notListed?: { entityTypes: number; entities: number; relationships: number; edges: number; limit: number };
 }
 
 /*
