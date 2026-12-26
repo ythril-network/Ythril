@@ -32,15 +32,19 @@ export function postWhole(door, { space, path, content, token }) {
 /**
  * The same body as a chunked upload: two halves, in order, to the same path. Returns both answers; `last` is the verdict.
  *
+ * With `promised` (the hash of the whole file) each half carries it, as a member of this release sends it. The door can then answer for the whole file at
+ * the first half, and the sender stops there: `last` is that answer.
+ *
  * @param {{ post: (o: object) => Promise<{ code: number, body: any }> }} door
- * @param {{ space: string, path: string, content: string | Buffer, token: object }} o
+ * @param {{ space: string, path: string, content: string | Buffer, token: object, promised?: string }} o
  */
-export async function postInHalves(door, { space, path, content, token }) {
+export async function postInHalves(door, { space, path, content, token, promised }) {
   const bytes = Buffer.from(content);
   if (bytes.length < 2) throw new Error('postInHalves: a body of fewer than two bytes has no two halves');
   const mid = Math.floor(bytes.length / 2);
-  const first = await door.post({ space, path, bytes: bytes.subarray(0, mid), token, range: `bytes 0-${mid - 1}/${bytes.length}` });
-  const last = await door.post({ space, path, bytes: bytes.subarray(mid), token, range: `bytes ${mid}-${bytes.length - 1}/${bytes.length}` });
+  const first = await door.post({ space, path, bytes: bytes.subarray(0, mid), token, promised, range: `bytes 0-${mid - 1}/${bytes.length}` });
+  if (promised !== undefined && first.code !== 202) return { first, last: first };
+  const last = await door.post({ space, path, bytes: bytes.subarray(mid), token, promised, range: `bytes ${mid}-${bytes.length - 1}/${bytes.length}` });
   return { first, last };
 }
 

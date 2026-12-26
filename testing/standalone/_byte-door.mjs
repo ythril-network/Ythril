@@ -41,11 +41,12 @@ export async function openByteDoor() {
    * @param {object} o.token  the caller: `peerToken(id)` for a peer, a token with no `peerInstanceId` for a person
    * @param {string} [o.range]  a `Content-Range` header: the request is one chunk of a chunked upload
    * @param {string} [o.type]  the `Content-Type` header, when the caller states what the bytes are
+   * @param {string} [o.promised]  the hash of the whole file, as a member of this release sends it with every chunk
    */
-  async function post({ space, path, bytes, token, range, type = 'application/octet-stream' }) {
+  async function post({ space, path, bytes, token, range, type = 'application/octet-stream', promised }) {
     const req = {
       method: 'POST', params: { spaceId: space }, query: { path }, body: bytes, authToken: token,
-      headers: { 'content-type': type, ...(range ? { 'content-range': range } : {}) },
+      headers: { 'content-type': type, ...(range ? { 'content-range': range } : {}), ...(promised ? { 'x-expected-sha256': promised } : {}) },
       get: () => undefined, is: () => false,
     };
     const res = {
