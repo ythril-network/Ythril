@@ -12,8 +12,8 @@
  * ## The rule, over the whole set
  *
  * The JOB SET is derived from the repository, never listed by hand: every tracked `server/src` module importing
- * `util/interval-job.js` or `util/housekeeping-walk.js`, plus `server/src/files/absent-bytes-sweep.ts` (floored, so a broken
- * derivation fails instead of passing over nothing).
+ * `util/interval-job.js` or `util/housekeeping-walk.js`, plus the modules of {@link ALWAYS_JOB}, which a job reaches without
+ * either import (floored, so a broken derivation fails instead of passing over nothing).
  *
  * In a job module a LOOK is a call of one of {@link VERBS} (async or `Sync` form) on `fs` or `fs/promises` under any import alias
  * (default, namespace, named, `fs.promises`), or a call of an imported helper function (a function exported by a
@@ -56,7 +56,8 @@ export const VERBS = Object.freeze(['lstat', 'stat', 'readdir', 'opendir', 'acce
 const VERB_SET = new Set(VERBS);
 const FS_SPEC = /^(node:)?fs(\/promises)?$/;
 const JOB_MODULES = ['server/src/util/interval-job.ts', 'server/src/util/housekeeping-walk.ts'];
-const ALWAYS_JOB = ['server/src/files/absent-bytes-sweep.ts'];
+/** Job code that imports neither module: a step of the TTL sweep, and what a sync cycle asks of every arriving file (`files/tombstones.ts` hands it on). */
+const ALWAYS_JOB = ['server/src/files/absent-bytes-sweep.ts', 'server/src/files/tombstone-arrivals.ts'];
 const BOUND_MODULE = 'server/src/util/time-bound.ts';
 /** Measured 2026-11-15 at 44; a derivation that finds fewer has stopped reaching the code. */
 const JOB_SET_FLOOR = 40;
