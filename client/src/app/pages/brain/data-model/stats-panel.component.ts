@@ -13,7 +13,8 @@
  * ## What it prevents
  *
  * A panel that follows hover (its inputs are the selection and the shown scene only), and a hidden category still listed (every list reads
- * `shown`, never the whole model).
+ * `shown`, never the whole model). And a page that stands still while a list with a row for each of thousands of types is made: such a list is
+ * filled a part at a time (`rowsInTurns`, Q-1121).
  */
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
@@ -25,6 +26,7 @@ import { pageTranslator } from '../../../core/page-translator';
 import { isRecordKind, kindWordKey, type RecordKind } from '../../../core/graph-cloud/record-kinds';
 import { recordKindOf, recordKindOfBox } from './categories';
 import { KIND_KEYS, kindId, pairKeyOf, sceneModelOf, type KindKey, type SceneModel } from './er-scene-model';
+import { rowsInTurns } from './one-a-turn';
 import { kindRowsOf, pairLinesOf } from './pair-rows';
 import { byCountThenName } from './scene-geometry';
 import { selectionName, type Selection } from './selection';
@@ -294,8 +296,8 @@ export class StatsPanelComponent {
 
   protected readonly busiest = computed<TypeRow[]>(() => this.shownTypes().filter((t) => t.count > 0)
     .sort(byCountThenName((t) => t.name)).slice(0, BUSIEST));
-  protected readonly empty = computed(() => this.shownTypes().filter((t) => t.count === 0).map((t) => t.name));
-  protected readonly undeclared = computed<TypeRow[]>(() => this.shownTypes().filter((t) => !t.declared));
+  protected readonly empty = rowsInTurns(this.selection, () => this.shownTypes().filter((t) => t.count === 0).map((t) => t.name));
+  protected readonly undeclared = rowsInTurns<TypeRow>(this.selection, () => this.shownTypes().filter((t) => !t.declared));
   /**
    * The dangling edges by the kind of their missing end, a switched-off kind left out. A known kind carries the key of its word; any other
    * kind carries none and is shown as stored, never through the translator, which would read `toString` or a key-shaped kind as a key.
@@ -364,8 +366,8 @@ export class StatsPanelComponent {
       .map((k) => ({ key: k, count: t.linkedFrom[k], word: kindWordKey(recordKindOfBox(k)) }));
   });
 
-  protected readonly edgesOut = computed<EdgeRow[]>(() => this.edgesOf('out'));
-  protected readonly edgesIn = computed<EdgeRow[]>(() => this.edgesOf('in'));
+  protected readonly edgesOut = rowsInTurns(this.selection, () => this.edgesOf('out'));
+  protected readonly edgesIn = rowsInTurns(this.selection, () => this.edgesOf('in'));
 
   // ---- a line, a kind
 
@@ -375,7 +377,7 @@ export class StatsPanelComponent {
     return s?.kind === 'pair' ? pairLinesOf(this.model(), s) : [];
   });
 
-  protected readonly kindRows = computed(() => {
+  protected readonly kindRows = rowsInTurns(this.selection, () => {
     const s = this.selection();
     if (s?.kind !== 'record-kind') return [];
     const ids = this.shownIds();

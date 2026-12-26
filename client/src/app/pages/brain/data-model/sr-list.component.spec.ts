@@ -305,6 +305,31 @@ describe('the Data model list: an item never outgrows the overlay (Q-1118 drive 
     expect(words, 'the cut is not at a whole line').toMatch(/max-height:\s*round\(down,\s*calc\(100cqh\s*-\s*var\(--sr-chrome\)\),\s*1lh\)/);
   });
 
+  /*
+   * Opening the list changes nothing its items take from it (Q-1121). A style they inherit has the browser work out the style of every item again,
+   * and a width lay every item out again: a tenth of a second each for 2,000 items, in which the page does not answer. And at the one pixel the
+   * page's own sr-only rule gives a hidden box, the words of an item break at every letter: thousands of items took seconds to lay out.
+   */
+  it('opening as an overlay changes nothing the items take from the list: no style they inherit, and no width', () => {
+    const { fixture, el } = hubMount();
+    buttonOf(el, 'Hub').focus();
+    fixture.detectChanges();
+    const INHERITED = ['white-space', 'pointer-events', 'color', 'font', 'font-size', 'line-height', 'cursor', 'visibility', 'text-align', 'letter-spacing', 'overflow-wrap', 'list-style'];
+    const WIDTH = ['width', 'min-width', 'max-width', 'margin', 'padding', 'border', 'border-width', 'box-sizing', 'display', 'scrollbar-gutter', 'scrollbar-width'];
+    const names = declared('.sr-only.sr-overlay').split(';').map((d) => d.split(':')[0]!.trim());
+    expect(names, 'premise: the overlay\'s rule was not read').toContain('max-height');
+    expect(names.filter((n) => INHERITED.includes(n)), 'opening the list has every item\'s style worked out again').toEqual([]);
+    expect(names.filter((n) => WIDTH.includes(n)), 'opening the list has every item laid out again').toEqual([]);
+    // what the overlay needs of both stands on the list in either state. The selector names the class, so it wins over the page's own sr-only rule
+    // by itself; and the room of the scrollbar is kept, or the one that comes as the list opens makes every item narrower
+    const list = declared('ul.sr-only');
+    for (const [needs, why] of [
+      [/white-space:\s*normal/, 'the words stay on one line'], [/pointer-events:\s*auto/, 'the open list takes no pointer'],
+      [/(?:^|[\s;])width:\s*auto/, 'the hidden list is one pixel wide'], [/max-width:\s*min\(420px,\s*100%\)/, 'the list may be wider than the overlay'],
+      [/scrollbar-gutter:\s*stable/, 'the list keeps no room for its scrollbar'],
+    ] as const) expect(list, why).toMatch(needs);
+  });
+
   it('a focused item is scrolled to with its whole ring inside the overlay: the overlay\'s scrollport and the item keep room for the ring (2 px at 1 px out)', () => {
     const { fixture, el } = hubMount();
     buttonOf(el, 'Hub').focus();

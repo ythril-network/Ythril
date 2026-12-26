@@ -13,7 +13,8 @@
  * ## What it prevents
  *
  * A schema read off an inherited object property (a type named `constructor` or `__proto__`): every read of a name-keyed map is `Object.hasOwn`
- * first. A meta that is missing, or carries no `typeSchemas`, draws what the ER model alone gives and says the schema is unavailable once.
+ * first. A meta that is missing, or carries no `typeSchemas`, draws what the ER model alone gives and says the schema is unavailable once. A page that
+ * stands still while a list with a row for each of thousands of types is made: such a list is filled a part at a time (`rowsInTurns`, Q-1121).
  */
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
@@ -28,6 +29,7 @@ import { PluralText } from '../../../core/plural-text.service';
 import { schemaRuleWords } from '../../../core/schema-rule-words';
 import { PhIconComponent } from '../../../shared/ph-icon.component';
 import type { KindKey, SceneModel } from './er-scene-model';
+import { rowsInTurns } from './one-a-turn';
 import { kindRowsOf, pairLinesOf, type PairLine } from './pair-rows';
 import { selectionName, type Selection } from './selection';
 
@@ -145,7 +147,7 @@ interface PairRow extends PairLine { description: string | undefined }
           <section>
             <h4>{{ 'brain.dataModel.details.relationships' | transloco }}</h4>
             <ul class="dp-relationships">
-              @for (r of t.relationships; track $index) {
+              @for (r of relationships(); track $index) {
                 <li>
                   @if (r.pickFrom) { <button type="button" class="dp-name" (click)="pickType(r.from)">{{ r.from }}</button> } @else { <span>{{ r.from }}</span> }
                   <span class="dp-arrow" aria-hidden="true">&ngsp;→&ngsp;</span><span>{{ r.label }}</span><span class="dp-arrow" aria-hidden="true">&ngsp;→&ngsp;</span>
@@ -180,7 +182,7 @@ interface PairRow extends PairLine { description: string | undefined }
           <p class="dp-total">{{ k.totalText }}</p>
           <h4>{{ 'brain.dataModel.stats.kind' | transloco }}</h4>
           <ul class="dp-kind">
-            @for (r of k.rows; track r.name) {
+            @for (r of kindRows(); track r.name) {
               <li><button type="button" class="dp-name" (click)="pickType(r.name)">{{ r.name }}</button><span class="dp-nums">{{ num(r.count) }}</span></li>
             }
           </ul>
@@ -260,6 +262,10 @@ export class DetailsPanelComponent {
     const total = rows.reduce((sum, r) => sum + r.count, 0);
     return { rows, totalText: this.plural.text('brain.dataModel.details.kindTotal', total) };
   });
+
+  /** The rows made so far of the two lists that hold a row for each type of a large space: a type's relationships and a kind's types. */
+  protected readonly relationships = rowsInTurns(this.selection, () => this.typeView()?.relationships ?? []);
+  protected readonly kindRows = rowsInTurns(this.selection, () => this.kindView()?.rows ?? []);
 
   /**
    * The rules of `type` and of the space that the server skips, in `schemaRuleWords`' spelling: the type's own as `rules.<name>` (the server's
