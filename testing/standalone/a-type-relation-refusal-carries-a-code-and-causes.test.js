@@ -97,13 +97,15 @@ describe('the refusal of a relation carries the code and the causes', () => {
 });
 
 describe('every reason of the relation table is worded in en, de and pl', () => {
-  const source = readFileSync(join(ROOT, 'schema/src/type-closure.ts'), 'utf8');
-  const union = /export type TypeRelationReason =([^;]+);/.exec(source)?.[1] ?? '';
-  const reasons = [...union.matchAll(/'([a-z-]+)'/g)].map(m => m[1]);
+  /** The members a file's union names itself; the reasons of a property stand beside the judgement of properties, and the relations' union takes them in. */
+  const unionOf = (file, type) => new RegExp(`export type ${type} =([^;]+);`).exec(readFileSync(join(ROOT, 'schema/src', file), 'utf8'))?.[1] ?? '';
+  const relations = unionOf('type-closure.ts', 'TypeRelationReason');
+  const reasons = [...`${relations}${unionOf('property-conflicts.ts', 'PropertyReason')}`.matchAll(/'([a-z-]+)'/g)].map(m => m[1]);
 
   it('the reasons are read from the source (a floor, so a reader that finds none cannot pass)', () => {
     assert.ok(reasons.length >= 15, `only ${reasons.length} reasons found`);
-    assert.ok(reasons.includes('cycle') && reasons.includes('missing') && reasons.includes('other-kind'));
+    assert.ok(reasons.includes('cycle') && reasons.includes('missing') && reasons.includes('other-kind') && reasons.includes('redefined-type'));
+    assert.match(relations, /\bPropertyReason\b/, 'the reasons of a property are no part of the union any more');
   });
 
   for (const lang of ['en', 'de', 'pl']) {

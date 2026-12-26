@@ -26,7 +26,7 @@ import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { tempInstanceDir, callRoute } from './_vote-round-instance.mjs';
 import { bootSchemaInstance, INLINE_DOORS, CREATE_DOOR, VALIDATE_DOORS } from './_schema-doors.mjs';
-import { labelDeclarationReasons } from './_label-declaration-reasons.mjs';
+import { labelDeclarationReasons, OF_ALL_LABELS_TOGETHER } from './_label-declaration-reasons.mjs';
 
 const RESERVED = new Set(['supersedes']);
 /** The switch these label rows are judged by: off, so no fixed definition takes part (Q-769's rows are `an-rdf-space-has-the-fixed-definitions`). */
@@ -189,14 +189,15 @@ describe('the contradiction table', () => {
   });
 
   /*
-   * Q-778 (A6): the reason table is derived. Every member of `LabelDeclarationReason` has a row of the table that gives it, and every reason a
-   * row gives is a member: a reason added to the union with no row, or a row for a reason the package does not have, fails here.
+   * Q-778 (A6): the reason table is derived. Every member of `LabelDeclarationReason` has a row of the table that gives it, or is a reason of all
+   * labels together (`OF_ALL_LABELS_TOGETHER`), and every reason a row gives is a member: a reason added to the union with neither, or a row for a
+   * reason the package does not have, fails here.
    */
   it('every LabelDeclarationReason has a row of the contradiction table, and every row\'s reason is one', () => {
     const declared = labelDeclarationReasons();
-    const given = new Set(CASES.flatMap(([, , want]) => want));
-    assert.deepEqual(declared.filter(r => !given.has(r)), [], 'a reason the package declares has no row that gives it');
-    assert.deepEqual([...given].filter(r => !declared.includes(r)).sort(), [], 'a row gives a reason LabelDeclarationReason does not declare');
+    const given = new Set(CASES.flatMap(([, , want]) => want)), named = new Set([...given, ...Object.keys(OF_ALL_LABELS_TOGETHER)]);
+    assert.deepEqual(declared.filter(r => !named.has(r)), [], 'a reason the package declares has no row that gives it');
+    assert.deepEqual([...named].filter(r => !declared.includes(r)).sort(), [], 'a row gives a reason LabelDeclarationReason does not declare');
   });
 
   it('a hierarchy contradiction names the hierarchy field it refuses, and the label it names', () => {

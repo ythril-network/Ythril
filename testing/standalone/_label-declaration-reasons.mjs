@@ -13,6 +13,14 @@ import { fileURLToPath } from 'node:url';
 
 const SOURCE = fileURLToPath(new URL('../../schema/src/schema-closure.ts', import.meta.url));
 
+/**
+ * The reasons no row of a few labels can give, each with where it is held: a size of all labels together, not a contradiction of one with another. A table
+ * by reason names them by this list, so a new reason still fails it until it has a row or stands here.
+ */
+export const OF_ALL_LABELS_TOGETHER = Object.freeze({
+  'hierarchy-too-large': 'a-hierarchy-past-the-limit-is-refused-and-read-as-none; an RDF file: a-schema-rdf-dry-run-answers-what-the-write-answers-db',
+});
+
 /** The members of `LabelDeclarationReason`, sorted. Throws when the declaration is not found or names nothing. */
 export function labelDeclarationReasons() {
   const text = readFileSync(SOURCE, 'utf8');

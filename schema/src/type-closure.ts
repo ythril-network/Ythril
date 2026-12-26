@@ -23,7 +23,7 @@
  * before handing a map in; what a `$ref` left unresolved would define is not judged.
  */
 import { ascending, Hierarchy, keptByContent, numbered, numbersOf, tooLargeSentence, type Links } from './hierarchy.js';
-import { byCodePoint, q, quoteAll, quoteOthers } from './names-in-a-refusal.js';
+import { q, quoteAll, quoteOthers } from './names-in-a-refusal.js';
 import { addOwn, objectOf } from './plain-object.js';
 import { PropertyConflicts, type PropertyReason } from './property-conflicts.js';
 import { RDF_TYPE_RELATION_FIELDS } from './rdf-fixed-definitions.js';

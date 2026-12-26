@@ -86,7 +86,9 @@ describe('the type editor calculates a hierarchy once for each state of the draf
     expectOnce(await calculated(() => m.pick('[data-testid="add-subTypeOf"]', 'Kitten')), 'entity', 'a parent more');
     expect(m.q('[data-field="subTypeOf"] .sch-msg[data-reason="cycle"]'), 'the edit is judged by the types as they were before it').not.toBeNull();
 
-    expectOnce(await calculated(() => m.press('[data-field="subTypeOf"] .chip[data-name="Kitten"] .chip-rm')), 'entity', 'a parent less');
+    // The draft is again what the first view showed, and what was calculated for that is still held.
+    const back = await calculated(() => m.press('[data-field="subTypeOf"] .chip[data-name="Kitten"] .chip-rm'));
+    expect(back.entity, 'the parent taken back: the entity kind').toBeLessThanOrEqual(1);
     expect(m.q('.sch-msg[data-reason="cycle"]'), 'a contradiction that is gone still shows').toBeNull();
     expect(m.q('[data-testid="inherited"]')?.textContent).toContain('legs');
   });

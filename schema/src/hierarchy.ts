@@ -289,7 +289,7 @@ export class Hierarchy {
   private finish(members: readonly number[], onRing: boolean): void {
     const parents = onRing ? NONE : this.groupsAbove(members);
     // One parent: what its line holds is known, so the size is asked before the line is made. Several: joining their lines is the fifth thing it counts.
-    let above = NOTHING_ABOVE, line = 0;
+    let above: Int32Array = NOTHING_ABOVE, line = 0;
     if (parents.length > 1) {
       let steps = 0;
       for (const p of parents) steps += 1 + this.groups[p]!.above.length;

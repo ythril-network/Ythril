@@ -29,7 +29,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { VOCAB, read, Q } from './_schema-from-rdf-doors.mjs';
-import { labelDeclarationReasons } from './_label-declaration-reasons.mjs';
+import { labelDeclarationReasons, OF_ALL_LABELS_TOGETHER } from './_label-declaration-reasons.mjs';
 
 const internal = await import('../../schema/dist/internal.js');
 
@@ -143,11 +143,11 @@ const NOT_STATABLE = {
 const reasonsOf = (edge) => internal.labelDeclarationIssues(edge, RESERVED).map(i => i.reason).sort();
 
 describe('every pairing the label table refuses that an OWL file can state is imported', () => {
-  it('every LabelDeclarationReason has a row here or is named as one no OWL file can state, and every row\'s reason is one', () => {
+  it('every LabelDeclarationReason has a row here or is named as one no OWL file can state or no pairing, and every row\'s reason is one', () => {
     const declared = labelDeclarationReasons();
-    const given = new Set(ROWS.flatMap(r => r.reasons));
-    assert.deepEqual(declared.filter(r => !given.has(r) && !Object.hasOwn(NOT_STATABLE, r)), [], 'a reason has neither a pairing row nor a why');
-    assert.deepEqual([...given, ...Object.keys(NOT_STATABLE)].filter(r => !declared.includes(r)).sort(), [], 'a row or a why names a reason LabelDeclarationReason does not declare');
+    const given = new Set(ROWS.flatMap(r => r.reasons)), named = { ...NOT_STATABLE, ...OF_ALL_LABELS_TOGETHER };
+    assert.deepEqual(declared.filter(r => !given.has(r) && !Object.hasOwn(named, r)), [], 'a reason has neither a pairing row nor a why');
+    assert.deepEqual([...given, ...Object.keys(named)].filter(r => !declared.includes(r)).sort(), [], 'a row or a why names a reason LabelDeclarationReason does not declare');
   });
 
   it('the rows are refusing shapes: the table finds exactly each row\'s reasons in the unmapped schema', () => {

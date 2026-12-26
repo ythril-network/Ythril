@@ -121,7 +121,9 @@ describe('one calculation for one schema', { skip, timeout: 300_000 }, () => {
     await readAll('refused');
     const { entity } = await counted(async () => {
       const saved = await inst.doors['space-patch']('refused', { typeSchemas: { entity: { refusedAnimal: { subTypeOf: ['refusedCat'] } } } });
-      assert.equal(saved.body?.code, 'type_relation_refused', saved.text.slice(0, 300));
+      // The ring of the two types, and with it the label whose end lies on that ring: a refusal that holds both has the label's code.
+      assert.equal(saved.body?.code, 'label_declaration_refused', saved.text.slice(0, 300));
+      assert.deepEqual(saved.body.causes.relations.map(c => c.reason), ['cycle', 'cycle']);
     });
     assert.ok(entity <= 2, `calculated ${entity} times`);
     assert.equal((await counted(() => readAll('refused'))).entity, 0);

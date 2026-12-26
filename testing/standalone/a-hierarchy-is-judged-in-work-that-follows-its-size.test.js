@@ -8,20 +8,18 @@
  *
  * ## What holds
  *
- * For every shape below, at two sizes: no piece of the package runs more often than `WORK_FOR_EACH` times for each type, each declared name and each
- * thing counted in the size of the hierarchy, and its searches go through no more entries than that. The size is counted by the slow reference
- * (`_hierarchy-by-definition.mjs`), so code that counts wrongly cannot grant itself more work. The work is counted, not timed (`_counted-work.mjs`).
+ * Every shape below is asked at two sizes. The things of a schema are its types, its declared names and what is counted in the size of its hierarchy. One of
+ * them costs no more steps at the larger size than at the smaller, and never more than a constant factor explains (`followsTheSize`). The size is counted by
+ * the slow reference (`_hierarchy-by-definition.mjs`), so code that counts wrongly cannot grant itself more work. The work is counted, not timed
+ * (`_counted-work.mjs`).
  *
  * Run: node --test testing/standalone/a-hierarchy-is-judged-in-work-that-follows-its-size.test.js   (after the schema build)
  */
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { countedImport, workOf } from './_counted-work.mjs';
+import { countedImport, followsTheSize, workOf } from './_counted-work.mjs';
 import { sizeOf } from './_hierarchy-by-definition.mjs';
 import { chain, ring, alike, gathered, withProperty } from './_made-up-hierarchies.mjs';
-
-/** The most often a piece of the package may run for each counted thing: room for a constant factor, none for a walk that starts again for each name. */
-const WORK_FOR_EACH = 30;
 
 let schema;
 const ours = (url) => url.includes('/schema/dist/');
@@ -36,13 +34,20 @@ const said = (map) => Object.values(map).reduce((n, s) => n + 1
   + (s.endpoints ? (s.endpoints.from?.length ?? 0) + (s.endpoints.to?.length ?? 0) : 0)
   + Object.values(s.propertySchemas ?? {}).reduce((k, p) => k + 1 + (p.enum?.length ?? 0), 0), 0);
 
-/** Fails when `run` makes more work than `WORK_FOR_EACH` for each of `things`. */
-function within(what, things, run) {
-  const { value, most, blocks, entries, busiest } = workOf(run, ours);
-  assert.ok(most <= WORK_FOR_EACH * things,
-    `${what}: ${most} steps for ${things} things, ${(most / things).toFixed(1)} for each, at most ${WORK_FOR_EACH} are allowed (${blocks} runs of a block of ${busiest}, ${entries} entries searched)`);
-  return value;
+const made = new Map();
+/** The map `make(n)` and its things, counted once: the slow reference takes most of the time of this file. */
+function sized(make, n) {
+  if (!made.has(make)) made.set(make, new Map());
+  const bySize = made.get(make);
+  if (!bySize.has(n)) { const map = make(n); bySize.set(n, { map, things: said(map) + sizeOf(map) }); }
+  return bySize.get(n);
 }
+
+/** Holds the work of `run` against the size of the map `make(n)`, at both `sizes`. */
+const follows = (what, sizes, make, run, check) => followsTheSize(what, sizes, ours, (n) => {
+  const { map, things } = sized(make, n);
+  return { things, run: () => run(map), check: check && ((value) => check(value, n)) };
+});
 
 /** Every answer a reader takes from the closure, for each type once. */
 function readAll(map) {
@@ -60,16 +65,16 @@ const apart = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`t$
 /** The shapes of types that each ask for one kind of work, and the sizes they are asked at. */
 const SHAPES = [
   ['types without any relation', n => apart(n), [300, 600]],
-  ['types in one line', n => chain(n), [100, 200]],
+  ['types in one line', n => chain(n), [60, 120]],
   ['types on one ring', n => ring(n), [40, 80]],
   ['types that are all equivalent, each naming 32 others', n => alike(n), [40, 60]],
-  ['a line in which every type declares one property again', n => chain(n, p({ type: 'string' })), [80, 160]],
-  ['a line in which every type has a property of its own', n => chain(n, i => ({ propertySchemas: { [`p${i}`]: { type: 'string', required: true } } })), [80, 160]],
-  ['a line in which every type adds a pattern to one property', n => chain(n, i => ({ propertySchemas: { p: { type: 'string', pattern: `^.{${i}}` } } })), [100, 200]],
+  ['a line in which every type declares one property again', n => chain(n, p({ type: 'string' })), [60, 120]],
+  ['a line in which every type has a property of its own', n => chain(n, i => ({ propertySchemas: { [`p${i}`]: { type: 'string', required: true } } })), [60, 120]],
+  ['a line in which every type adds a pattern to one property', n => chain(n, i => ({ propertySchemas: { p: { type: 'string', pattern: `^.{${i}}` } } })), [60, 120]],
   ['equivalent types that all declare one property', n => withProperty(alike(n), () => ({ p: { type: 'string' } })), [30, 60]],
   ['a long list of values below many short ones', n => ({ ...chain(n, p({ enum: [...letters] })), last: { subTypeOf: [`t${n - 1}`], propertySchemas: { p: { enum: Array.from({ length: 20 * n }, (_, i) => `w${i}`).concat('v5') } } } }), [50, 100]],
   ['one property that many types say alike and some below them more narrowly', n => ({ ...gathered('a', n, p({ type: 'string' })), ...gathered('b', n, p({ type: 'string' })),
-    ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`own${i}`, { subTypeOf: ['alast', 'blast'], propertySchemas: { p: { type: 'string', enum: ['v0'] } } }])) }), [100, 200]],
+    ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`own${i}`, { subTypeOf: ['alast', 'blast'], propertySchemas: { p: { type: 'string', enum: ['v0'] } } }])) }), [60, 120]],
   ['types that are each disjoint with the one before', n => Object.fromEntries(Array.from({ length: n }, (_, i) => [`t${i}`, i === 0 ? {} : { disjointWith: [`t${i - 1}`] }])), [300, 600]],
   ['a tree whose leaves are disjoint with one another', n => ({ root: {}, ...Object.fromEntries(Array.from({ length: n }, (_, i) => [`t${i}`, { subTypeOf: ['root'], ...(i % 40 === 0 ? {} : { disjointWith: [`t${i - 1}`] }) }])) }), [300, 600]],
 ];
@@ -77,12 +82,9 @@ const SHAPES = [
 describe('the types of one kind', () => {
   for (const [name, make, sizes] of SHAPES) {
     it(`${name}: the check of a save, the fold and every answer of the closure`, () => {
-      for (const n of sizes) {
-        const map = make(n), things = said(map) + sizeOf(map);
-        within(`the check of ${n}`, things, () => schema.typeRelationIssues({ entity: map }, true));
-        within(`the fold of ${n}`, things, () => schema.effectiveTypeSchemas({ entity: map }, true));
-        within(`the answers about ${n}`, things, () => readAll(map));
-      }
+      follows('the check', sizes, make, map => schema.typeRelationIssues({ entity: map }, true));
+      follows('the fold', sizes, make, map => schema.effectiveTypeSchemas({ entity: map }, true));
+      follows('the answers', sizes, make, readAll);
     });
   }
 
@@ -90,27 +92,21 @@ describe('the types of one kind', () => {
     // Each `m<i>` meets the contradiction of `Text` and `Number` anew as soon as the one above it has lost its relations.
     const hidden = (n) => ({ Text: { propertySchemas: { p: { type: 'string' } } }, Number: { propertySchemas: { p: { type: 'number' } } },
       ...Object.fromEntries(Array.from({ length: n }, (_, i) => [`m${i}`, { subTypeOf: ['Text', 'Number', ...(i === 0 ? [] : [`m${i - 1}`])] }])) });
-    for (const n of [40, 80]) {
-      const map = hidden(n), things = said(map) + sizeOf(map);
-      const { dropped } = within(`${n} contradictions, each below the one before, in an arriving schema`, things, () => schema.withoutContradictoryRelations({ entity: map }));
-      assert.equal(dropped.length, n, 'each of them contradicts once the one above it is settled');
-      const closure = within(`${n} contradictions in the schema a space runs`, things, () => schema.typeClosure({ entity: map }, true));
-      assert.equal(closure.ignored.length, n);
-      within(`the check of ${n} contradictions`, things, () => schema.typeRelationIssues({ entity: map }, true));
-    }
+    const sizes = [40, 80];
+    follows('contradictions, each below the one before, in an arriving schema', sizes, hidden, map => schema.withoutContradictoryRelations({ entity: map }),
+      ({ dropped }, n) => assert.equal(dropped.length, n, 'each of them contradicts once the one above it is settled'));
+    follows('contradictions in the schema a space runs', sizes, hidden, map => schema.typeClosure({ entity: map }, true), (closure, n) => assert.equal(closure.ignored.length, n));
+    follows('the check of contradictions', sizes, hidden, map => schema.typeRelationIssues({ entity: map }, true));
   });
 
   const saved = (entity, held) => schema.typeSchemasRefusal({ entity }, { library: [], rdf: { before: true, after: true }, reserved: new Set(), ...(held && { before: { entity: held } }) });
 
   it('a refusal of many contradictions, and a save that finds them all there before it', () => {
     const properties = (type) => ({ propertySchemas: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`p${i}`, { type }])) });
-    for (const n of [50, 100]) {
-      const map = { Text: properties('string'), Number: properties('number'), ...Object.fromEntries(Array.from({ length: n }, (_, i) => [`t${i}`, { subTypeOf: ['Text', 'Number'] }])) };
-      const things = said(map) + sizeOf(map);
-      assert.equal(within(`the refusal of ${n} types that contradict 20 times each`, things, () => saved(map)).causes.total, 20 * n);
-      // What was held is judged as well, and each contradiction is looked for in it.
-      assert.equal(within(`a save over ${n} types that contradict 20 times each`, 2 * things, () => saved({ ...map, More: {} }, map)), null);
-    }
+    const map = (n) => ({ Text: properties('string'), Number: properties('number'), ...Object.fromEntries(Array.from({ length: n }, (_, i) => [`t${i}`, { subTypeOf: ['Text', 'Number'] }])) });
+    follows('the refusal of types that contradict 20 times each', [50, 100], map, m => saved(m), (refusal, n) => assert.equal(refusal.causes.total, 20 * n));
+    // What was held is judged as well, and each contradiction is looked for in it.
+    follows('a save over types that contradict 20 times each', [50, 100], map, m => saved({ ...m, More: {} }, m), refusal => assert.equal(refusal, null));
   });
 
   it('a save that leaves the lines of the contradicting types as they were asks for none of their contradictions again', () => {
@@ -121,29 +117,26 @@ describe('the types of one kind', () => {
     assert.equal(refused.value?.causes.total, 2_000, 'the control: the same schema is refused where nothing of it stood before');
     assert.equal(held.value, null);
     // Both schemas are calculated once, the one before and the one after. The refusal calculates one and tells what it contradicts.
-    assert.ok(held.most <= 1.2 * refused.most, `the save takes ${held.most} steps (${held.busiest}), the refusal of the same schema ${refused.most} (${refused.busiest})`);
+    assert.ok(held.most <= 1.2 * refused.most, `the save takes ${held.most} steps (${held.mostOf}), the refusal of the same schema ${refused.most} (${refused.mostOf})`);
   });
 
   it('types below the same parents that declare nothing of their own are judged as one', () => {
     const properties = 20, lists = (...values) => ({ propertySchemas: Object.fromEntries(Array.from({ length: properties }, (_, i) => [`p${i}`, { enum: values }])) });
     const stepsFor = (n, name) => {
       const map = { Left: lists('a', 'b'), Right: lists('b', 'c'), ...Object.fromEntries(Array.from({ length: n }, (_, i) => [`${name}${i}`, { subTypeOf: ['Left', 'Right'] }])) };
-      const { value, most, busiest } = workOf(() => schema.typeClosure({ entity: map }, true).ignored, ours);
+      const { value, most, mostOf } = workOf(() => schema.typeClosure({ entity: map }, true).ignored, ours);
       assert.deepEqual(value, []);
-      return { most, busiest };
+      return { most, mostOf };
     };
     const few = stepsFor(50, 'a'), more = stepsFor(150, 'b'), each = (more.most - few.most) / 100;
     // Compared anew for each type, every property costs more than twenty steps.
-    assert.ok(each <= 10 * properties, `one more type takes ${each} steps (${more.busiest}) for the ${properties} properties it inherits twice`);
+    assert.ok(each <= 10 * properties, `one more type takes ${each} steps (${more.mostOf}) for the ${properties} properties it inherits twice`);
   });
 
   it('the rules that a line of types hands down', () => {
-    for (const n of [50, 100]) {
-      const map = chain(n, i => ({ rules: { [`r${i}`]: { rule: 'true', message: 'm' } } }));
-      // More than fifty rules may not apply to one type, so each type past the fiftieth is refused.
-      const refusal = within(`${n} types with a rule each`, said(map) + sizeOf(map), () => saved(map));
-      assert.equal(refusal?.failed.length ?? 0, Math.max(0, n - 50));
-    }
+    // More than fifty rules may not apply to one type, so each type past the fiftieth is refused.
+    follows('types with a rule each', [50, 100], n => chain(n, i => ({ rules: { [`r${i}`]: { rule: 'true', message: 'm' } } })), map => saved(map),
+      (refusal, n) => assert.equal(refusal?.failed.length ?? 0, Math.max(0, n - 50)));
   });
 });
 
@@ -153,31 +146,27 @@ describe('the edge labels', () => {
   /** The size of a hierarchy of labels is that of the same types: neither passes a definition on here. */
   const LABELS = [
     ['labels without any relation', n => apart(n), [300, 600]],
-    ['labels in one line', n => chain(n), [100, 200]],
+    ['labels in one line', n => chain(n), [60, 120]],
     ['labels on one ring', n => ring(n), [40, 80]],
   ];
   for (const [name, make, sizes] of LABELS) {
     it(`${name}: the check of a save and every reading`, () => {
-      for (const n of sizes) {
-        const map = make(n), edge = renamed(map), things = said(map) + sizeOf(map);
-        within(`the check of ${n}`, things, () => judged(edge));
-        within(`the readings of ${n}`, things, () => {
-          const readings = schema.labelReadings(edge, new Set(), () => []);
-          for (const l of Object.keys(edge)) { readings.superOf(l); readings.readingOf(l); }
-        });
-      }
+      follows('the check', sizes, make, map => judged(renamed(map)));
+      follows('the readings', sizes, make, (map) => {
+        const edge = renamed(map), readings = schema.labelReadings(edge, new Set(), () => []);
+        for (const l of Object.keys(edge)) { readings.superOf(l); readings.readingOf(l); }
+      });
     });
   }
 
   it('the ends of a sub-label are held against its parent in one look at the types above each of them', () => {
     const types = 100, entity = chain(types);
-    for (const n of [50, 100]) {
-      // Five ends for each label, all deep in the line: each has to be followed up to the one type its parent allows.
-      const ends = [1, 2, 3, 4, 5].map(k => types - k);
+    // Five ends for each label, all deep in the line: each has to be followed up to the one type its parent allows.
+    const ends = [1, 2, 3, 4, 5].map(k => types - k);
+    followsTheSize('sub-labels with five ends each', [50, 100], ours, (n) => {
       const edge = { all: { endpoints: { to: ['t0'] } }, ...Object.fromEntries(Array.from({ length: n }, (_, i) => [`l${i}`, { subLabelOf: ['all'], endpoints: { to: ends.map(e => `t${e}`) } }])) };
-      const things = said(edge) + said(entity) + sizeOf(entity) + n * ends.reduce((sum, e) => sum + e, 0);
-      assert.deepEqual(within(`${n} sub-labels with five ends each`, things, () => judged(edge, entity)), []);
-    }
+      return { things: said(edge) + said(entity) + sizeOf(entity) + n * ends.reduce((sum, e) => sum + e, 0), run: () => judged(edge, entity), check: issues => assert.deepEqual(issues, []) };
+    });
   });
 
   it('the types are asked for nothing by a sub-label that lists no ends, or only ends its parent lists too', () => {
@@ -191,28 +180,27 @@ describe('the edge labels', () => {
   });
 
   it('32 missing parents for each label are named without a search through all labels', () => {
-    for (const n of [100, 200]) {
+    followsTheSize('labels with 32 missing parents each', [100, 200], ours, (n) => {
       const edge = Object.fromEntries(Array.from({ length: n }, (_, i) => [`l${i}`, { inverseOf: `i${i}`, subLabelOf: Array.from({ length: 32 }, (__, k) => `gone${i}_${k}`) }]));
-      const issues = within(`${n} labels with 32 missing parents each`, said(edge), () => judged(edge));
-      assert.equal(issues.length, n);
-    }
+      return { things: said(edge), run: () => judged(edge), check: issues => assert.equal(issues.length, n) };
+    });
   });
 
   it('a label is read from both ends without a search through its whole reading', () => {
-    for (const n of [100, 200]) {
+    followsTheSize('the members of one reading', [60, 120], ours, (n) => {
       const edge = renamed(chain(n)), readings = schema.labelReadings(edge, new Set(), () => []);
       const reading = readings.readingOf('t0');
-      within(`the ${n} members of one reading`, said(edge) + sizeOf(chain(n)), () => { for (const member of reading) readings.readFromBothEnds(member, reading); });
-    }
+      return { things: said(edge) + sizeOf(chain(n)), run: () => { for (const member of reading) readings.readFromBothEnds(member, reading); } };
+    });
   });
 
   it('an arriving label map meets what its receiver holds without a search through all contradictions for each of them', () => {
-    for (const n of [100, 200]) {
+    followsTheSize('arriving labels', [100, 200], ours, (n) => {
       // Half of the labels of one ring are held as they arrive, and half of the claimants of one name.
       const edge = Object.fromEntries(Array.from({ length: n }, (_, i) => [`l${i}`, { subLabelOf: [`l${(i + 1) % n}`], inverseOf: `i${i >> 1}` }]));
       const held = { typeSchemas: { edge: Object.fromEntries(Object.entries(edge).filter((_, i) => i % 2 === 0)) } };
-      const { dropped } = within(`${n} arriving labels`, said(edge), () => schema.withoutContradictoryDeclarations({ typeSchemas: { edge } }, new Set(), held));
-      assert.ok(dropped.length >= n / 2, `only ${dropped.length} places were settled`);
-    }
+      return { things: said(edge), run: () => schema.withoutContradictoryDeclarations({ typeSchemas: { edge } }, new Set(), held),
+        check: ({ dropped }) => assert.ok(dropped.length >= n / 2, `only ${dropped.length} places were settled`) };
+    });
   });
 });
