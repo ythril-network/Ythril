@@ -32,7 +32,7 @@ import { isPlainObject, setOwn } from './plain-object.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
 import {
   TypeRuleZ, SpaceRuleZ, MAX_RULES_PER_TYPE, MAX_RULES_PER_SPACE, ruleMapIssues, typeRuleIssues, spaceRuleIssues, applicableRuleIssues,
-  readingStoredRules, type RuleIssue,
+  patternsLeft, readingStoredRules, rulesIn, rulesNumberIssue, rulesOfTypes, type RuleIssue,
 } from './rules.js';
 
 // ── Zod schema for PropertySchema ──────────────────────────────────────────
@@ -340,6 +340,10 @@ export function collectionScopeIssues(collection: string, schema: unknown): { pa
 export const TypeSchemasZ = z.object(
   Object.fromEntries(KNOWLEDGE_TYPES.map(k => [k, perTypeMap()])) as Record<KnowledgeType, ReturnType<typeof perTypeMap>>,
 ).strict().superRefine((maps, ctx) => {
+  // The number of rules is asked before the first is judged, and what their patterns come to is summed over all types.
+  const tooMany = rulesNumberIssue(rulesOfTypes(maps));
+  if (tooMany) ctx.addIssue({ code: 'custom', path: [], message: tooMany });
+  const left = patternsLeft();
   for (const [collection, types] of Object.entries(maps)) {
     if (!types) continue;
     for (const [typeName, schema] of Object.entries(types as Record<string, unknown>)) {
@@ -348,7 +352,7 @@ export const TypeSchemasZ = z.object(
       }
       // F-46: each of the type's rules is one this instance can apply to a record of THIS collection, reading only what the type
       // declares, and the set is within the cost budget. Here and not in the type body, because only here is the collection known.
-      for (const issue of typeRuleIssues(collection, schema)) {
+      for (const issue of tooMany ? [] : typeRuleIssues(collection, schema, left)) {
         ctx.addIssue({ code: 'custom', path: [collection, typeName, ...issue.path], message: issue.message });
       }
     }
@@ -752,7 +756,13 @@ export function parseSpaceMeta(input: unknown, options: MetaParseOptions = {}): 
   for (const [kind, defs] of Object.entries(isPlainObject(toParse[PER_TYPE_META_FIELD]) ? toParse[PER_TYPE_META_FIELD] as Obj : {})) {
     for (const name of Object.keys(isPlainObject(defs) ? defs : {})) changedTypes.add(`${kind}:${name}`);
   }
-  const applicable = applicableRuleIssues(candidate, { spaceRules: Object.hasOwn(toParse, 'rules'), types: changedTypes });
+  const spaceRules = Object.hasOwn(toParse, 'rules');
+  // The number of rules likewise: a write that adds to it is answerable for it, and so is one that has them all judged beside new space rules.
+  const rules = rulesOfTypes(candidate[PER_TYPE_META_FIELD]);
+  const tooMany = rules > rulesOfTypes(stored[PER_TYPE_META_FIELD]) || (spaceRules && rulesIn(candidate['rules']).length > 0) ? rulesNumberIssue(rules) : undefined;
+  const applicable = tooMany
+    ? [{ path: [PER_TYPE_META_FIELD], message: tooMany }]
+    : applicableRuleIssues(candidate, { spaceRules, types: changedTypes });
   if (applicable.length > 0) {
     const refusal = refusalOfParse(ruleIssuesError(applicable), { maxIssues: FAILED_PARTS_MAX });
     return { ok: false, message: refusal.error, failed: failedParts(refusal) };

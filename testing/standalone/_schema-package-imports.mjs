@@ -23,8 +23,8 @@ import { stripComments } from './_strip-comments.mjs';
 /** The one file allowed to name the compiler, and the one specifier it may name. */
 export const TYPESCRIPT_CARVE_OUT = Object.freeze({ file: 'schema/src/from-typescript.ts', specifier: 'typescript' });
 
-/** The specifiers a file of the package may import besides the carve-out: zod, the CEL engine, Node built-ins and its own modules. */
-export const ADMITTED_SPECIFIER = /^(zod|@bufbuild\/cel|node:[a-z_/]+|\.\/[a-z-]+\.js)$/;
+/** The specifiers a file of the package may import besides the carve-out: zod, the CEL engine with its regex engine, Node built-ins and its own modules. */
+export const ADMITTED_SPECIFIER = /^(zod|@bufbuild\/(?:cel|re2)|node:[a-z_/]+|\.\/[a-z-]+\.js)$/;
 
 /**
  * What a sentence that states the package's closure must name, by the specifier the gate admits: the words a reader finds it by.
