@@ -604,7 +604,8 @@ export interface ChangedRuleParts { spaceRules: boolean; types: ReadonlySet<stri
 /**
  * The refusals for what APPLIES to one record (R6-1): a type's own rules plus the space rules that name its kind, at most
  * {@link MAX_APPLICABLE_RULES} and within the cost budget — per kind and type, judged on `meta` as it will be stored. With `only`, the
- * types and kinds a write did not touch are left alone: a stored meta is not re-judged by an unrelated edit.
+ * types and kinds a write did not touch are left alone: a stored meta is not re-judged by an unrelated edit. A limit over all types together is
+ * said once, on the path of the types.
  */
 export function applicableRuleIssues(meta: unknown, only?: ChangedRuleParts): RuleIssue[] {
   if (storedReads > 0 || !isPlainObject(meta)) return [];
@@ -612,9 +613,10 @@ export function applicableRuleIssues(meta: unknown, only?: ChangedRuleParts): Ru
   const held = meta[PER_TYPE_META_FIELD];
   const typeSchemas: Record<string, unknown> = isPlainObject(held) ? held : {};
   const issues: RuleIssue[] = [];
-  // Refused by the body already: more rules than the space, or its types together, may hold.
-  if (spaceRules.length > MAX_RULES_PER_SPACE) return [];
-  if (spaceRules.length > 0 && (!only || only.spaceRules) && rulesNumberIssue(rulesOfTypes(typeSchemas))) return [];
+  if (spaceRules.length > MAX_RULES_PER_SPACE) return []; // refused by the body already
+  const ofAllTypes = (message: string): RuleIssue => ({ path: [PER_TYPE_META_FIELD], message });
+  const tooMany = spaceRules.length > 0 && (!only || only.spaceRules) ? rulesNumberIssue(rulesOfTypes(typeSchemas)) : undefined;
+  if (tooMany) return [ofAllTypes(tooMany)];
   const left = patternsLeft();
   for (const kind of ALL_KINDS) {
     const applying = spaceRules.filter(([, r]) => spaceRuleKinds(r).includes(kind));
@@ -639,8 +641,7 @@ export function applicableRuleIssues(meta: unknown, only?: ChangedRuleParts): Ru
       }
       const scope: RuleScope = { level: 'type', kinds: [kind], declared: declaredOf(schema) };
       const ownVerdicts = own.map(([, r]) => judge(r.rule, scope, left));
-      // Without `only` the body has just judged the same types together, and said it.
-      if (left.parts < 0) return only ? [...issues, { path: ['rules'], message: PATTERNS_TOGETHER }] : issues;
+      if (left.parts < 0) return [...issues, ofAllTypes(PATTERNS_TOGETHER)];
       if (ownVerdicts.some(v => !v.ok)) continue;
       if (ownVerdicts.reduce((c, v) => c + v.cost, spaceCost) > COST_BUDGET) {
         issues.push({ path: ['rules'], message: `the rules that apply to ${where} (its own and the space's) are over the cost budget a record's rules may have together: remove or simplify some` });

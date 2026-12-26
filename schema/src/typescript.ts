@@ -36,6 +36,7 @@ import { KNOWLEDGE_TYPES, type KnowledgeType, type PropertySchema, type TypeSche
 import { withSchemaLibrary, type SchemaLibraryEntryLike } from './library.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
 import { InlineTypeSchemaZ, SpaceMetaBody, parseInlineDefinition, readKnownTypeDefinition } from './space-meta.js';
+import { patternsLeft, type PatternsLeft } from './rules.js';
 import { PER_TYPE_META_FIELD } from './meta-fields.js';
 import { isPlainObject, ownValue } from './plain-object.js';
 import { NAME_QUOTED, peerText } from './text.js';
@@ -191,12 +192,15 @@ function entriesByName(library: readonly unknown[]): Map<string, SchemaLibraryEn
   return byName;
 }
 
-/** One inline definition, the fields this release does not know stripped and reported, parsed for `kind`; `null` when it is skipped. */
-function parseDefinition(kind: KnowledgeType, def: unknown, report: Report): Read | null {
+/**
+ * One inline definition, the fields this release does not know stripped and reported, parsed for `kind`; `null` when it is skipped. `left`: shared by the
+ * types of the meta.
+ */
+function parseDefinition(kind: KnowledgeType, def: unknown, left: PatternsLeft, report: Report): Read | null {
   if (!isPlainObject(def)) { report({ reason: 'type-skipped', detail: 'not an object' }); return null; }
   const known = readKnownTypeDefinition(def);
   for (const field of known.unknown) report({ reason: 'unknown-field', field });
-  const parse = parseInlineDefinition(InlineTypeSchemaZ, kind, known.def);
+  const parse = parseInlineDefinition(InlineTypeSchemaZ, kind, known.def, left);
   if (!parse.ok) { report({ reason: 'type-skipped', detail: parse.message }); return null; }
   return { open: false, schema: parse.schema };
 }
@@ -207,9 +211,9 @@ function parseDefinition(kind: KnowledgeType, def: unknown, report: Report): Rea
  * one. An entry of another kind, or none for a bare reference, gives an open type. The definition is never handed to the body's
  * library take-back, so no reference shape can throw.
  */
-function readType(kind: KnowledgeType, def: unknown, library: Map<string, SchemaLibraryEntryLike>, report: Report): Read | null {
+function readType(kind: KnowledgeType, def: unknown, library: Map<string, SchemaLibraryEntryLike>, left: PatternsLeft, report: Report): Read | null {
   const ref = ownValue(def, '$ref');
-  if (typeof ref !== 'string') return parseDefinition(kind, def, report);
+  if (typeof ref !== 'string') return parseDefinition(kind, def, left, report);
   const rest: Record<string, unknown> = {};
   for (const key of Object.keys(def as object)) if (key !== '$ref' && key !== '_unresolvedRef') rest[key] = ownValue(def, key);
   const name = libraryEntryNameOf(ref);
@@ -218,10 +222,10 @@ function readType(kind: KnowledgeType, def: unknown, library: Map<string, Schema
   if (entry && entry.knowledgeType !== kind) { report({ reason: 'wrong-kind-ref', detail: entry.knowledgeType }); return { open: true }; }
   if (Object.keys(rest).length === 0) {
     if (!entry) { report({ reason: 'unresolved-ref', detail: quoted }); return { open: true }; }
-    return parseDefinition(kind, entry.schema, report);
+    return parseDefinition(kind, entry.schema, left, report);
   }
   if (!entry) report({ reason: 'kind-not-verified', detail: quoted });
-  return parseDefinition(kind, rest, report);
+  return parseDefinition(kind, rest, left, report);
 }
 
 /** The member type of one declared property; an untyped one is `value`, the kind's. An enum is filtered by the declared type. */
@@ -320,6 +324,7 @@ function convert(meta: unknown, library: Map<string, SchemaLibraryEntryLike>): T
     }
   }
   const identifiers = new Identifiers();
+  const left = patternsLeft();
   const declared: string[] = [];
   const map: string[] = [];
   for (const kind of KNOWLEDGE_TYPES) {
@@ -328,7 +333,7 @@ function convert(meta: unknown, library: Map<string, SchemaLibraryEntryLike>): T
     const entries: string[] = [];
     for (const name of isPlainObject(defs) ? Object.keys(defs) : []) {
       const report: Report = entry => untranslated.push({ kind, type: name, ...entry });
-      const read = readType(kind, ownValue(defs, name), library, report);
+      const read = readType(kind, ownValue(defs, name), library, left, report);
       if (read === null) continue;
       const wanted = `${capitalised(kind)}${pascal(name)}`;
       const base = identifiers.allocate(wanted);

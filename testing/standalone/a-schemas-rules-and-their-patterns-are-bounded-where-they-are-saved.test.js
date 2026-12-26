@@ -6,7 +6,8 @@
  * - The patterns one rule passes to `matches()` have at most 10,000 parts together, every count in them written out; those of all types of a schema at most
  *   2,000,000; and the types of a schema hold at most 10,000 rules together. A schema over one of the three is refused when it is saved, and the refusal says
  *   which: the rule for the first, and for the other two that one sentence, whatever else is wrong with a rule that was not judged any more.
- * - A schema that is stored already is read as it was, its rules go on answering, and an edit that does not add to it is taken.
+ * - A schema that is stored already is read as it was and its rules go on answering. A change of one type or of the space's rules is taken when it adds no
+ *   rule; a save that carries all types is judged whole.
  *
  * How a pattern is counted is held by `a-pattern-is-counted-with-its-counts-written-out.test.js`.
  *
@@ -16,7 +17,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  applicableRuleIssues, compileRule, parseInlineDefinition, parseSpaceMeta, patternParts, readStoredMeta, spaceRuleIssues, typeRuleIssues, InlineTypeSchemaZ,
+  applicableRuleIssues, compileRule, parseInlineDefinition, parseSpaceMeta, patternParts, readStoredMeta, spaceRuleIssues, typeRuleIssues,
+  typesOfSpaceMeta, InlineTypeSchemaZ,
 } from '../../schema/dist/internal.js';
 
 /** A pattern of 9,903 parts and as many letters `b` as it takes to come to `parts`. */
@@ -111,9 +113,40 @@ describe('a schema that is stored already and is over a limit', () => {
     assert.equal(saved(large.typeSchemas.entity, { rules: large.rules, usageNotes: 'edited' }, { against: large }).ok, true);
   });
 
-  it('is told of its patterns together when a space rule is added that applies to all its types', () => {
-    const issues = applicableRuleIssues({ typeSchemas: { entity: typesOf(201, () => typeOf(FULL)) }, rules: { all: PLAIN } }, { spaceRules: true, types: new Set() });
-    assert.equal(issues.length, 1);
-    assert.match(issues[0].message, ALL_TYPES);
+  it('gives up a space rule or takes another message for one, and refuses a rule that is new, reads otherwise or governs other kinds', () => {
+    const stored = { ...many, rules: { all: PLAIN, more: PLAIN } };
+    const with_ = (rules) => saved(many.typeSchemas.entity, { rules }, { against: stored });
+    for (const rules of [{ all: PLAIN }, {}, { all: { ...PLAIN, message: 'edited' }, more: PLAIN }]) assert.equal(with_(rules).ok, true, JSON.stringify(rules));
+    for (const rules of [{ ...stored.rules, third: PLAIN }, { all: rule(`self.title != 'a'`), more: PLAIN }, { all: { ...PLAIN, kinds: ['entity'] }, more: PLAIN }]) {
+      const refused = with_(rules);
+      assert.equal(refused.ok, false, JSON.stringify(rules));
+      assert.match(refused.message, NUMBER);
+    }
+  });
+
+  it('is told of the limit over all types once, whoever asks what applies to its records', () => {
+    const OVER_BOTH = [
+      [ALL_TYPES, { typeSchemas: { entity: typesOf(201, () => typeOf(FULL)) }, rules: { all: PLAIN } }],
+      [NUMBER, { ...many, rules: { all: PLAIN } }],
+    ];
+    for (const [sentence, meta] of OVER_BOTH) {
+      for (const only of [undefined, { spaceRules: true, types: new Set() }]) {
+        const issues = applicableRuleIssues(meta, only);
+        assert.equal(issues.length, 1);
+        assert.match(issues[0].message, sentence);
+      }
+      const whole = saved(meta.typeSchemas.entity, { rules: meta.rules });
+      assert.equal(whole.ok, false);
+      assert.equal(whole.message.match(new RegExp(sentence, 'g')).length, 1, whole.message);
+    }
+  });
+});
+
+describe('the TypeScript of a schema over the limit for all types', () => {
+  it('leaves out the type that passes the limit and says so', () => {
+    const { untranslated } = typesOfSpaceMeta({ typeSchemas: { entity: typesOf(201, () => typeOf(FULL)) } });
+    const skipped = untranslated.filter(entry => entry.reason === 'type-skipped');
+    assert.deepEqual(skipped.map(entry => entry.type), ['t200']);
+    assert.match(skipped[0].detail, ALL_TYPES);
   });
 });
