@@ -64,12 +64,23 @@ export const IDS = Object.freeze({
 
 /**
  * Open the doors: the undeclared-key fixture's harness (REST over HTTP, the MCP dispatch, the push door), with the companion spaces.
- * @returns the harness of `openUndeclaredKeyDoors` plus `fresh(mode, seededProperties?)`, `stored(mode, kind, id?)`, `byMarker(...)`.
+ * @returns the harness of `openUndeclaredKeyDoors` plus `fresh(mode, seededProperties?)`, `reset(mode, kind, seededProperties?)`,
+ *   `stored(mode, kind, id?)`, `byMarker(...)`.
  */
 export async function openCompanionKeyDoors({ suite }) {
   const doors = await openUndeclaredKeyDoors({ suite, extraSpaces: companionKeySpaces() });
   const { door } = doors;
-  /** Empty the mode's space and seed the two ends and one record per kind holding `seeded` (stored as given: a planted key stays). */
+  /** The seeded record of a kind, holding `seeded` (stored as given: a planted key stays). */
+  const seededRecord = (space, kind, seeded) => {
+    const id = IDS[kind], properties = { ...seeded };
+    switch (kind) {
+      case 'entity': return build.entity(space, id, 3, { name: 'Seeded product', type: MARKED.entity, properties });
+      case 'fact': return build.fact(space, id, 3, { fact: 'Seeded spec', type: MARKED.fact, properties });
+      case 'chrono': return build.chrono(space, id, 3, { title: 'Seeded delivery', type: MARKED.chrono, properties });
+      case 'edge': return build.edge(space, id, 3, { from: IDS.B, to: IDS.C, label: MARKED.edge, properties });
+    }
+  };
+  /** Empty the mode's space and seed the edge ends and one record per kind holding `seeded`. */
   async function fresh(mode, seeded = { note: 'n' }) {
     const space = spaceOf(mode);
     await door.wipe(space);
@@ -78,15 +89,22 @@ export async function openCompanionKeyDoors({ suite }) {
       build.entity(space, IDS.A, 3, { name: 'End A', type: OPEN_ENTITY }),
       build.entity(space, IDS.B, 3, { name: 'End B', type: OPEN_ENTITY }),
       build.entity(space, IDS.C, 3, { name: 'End C', type: OPEN_ENTITY }),
-      build.entity(space, IDS.entity, 3, { name: 'Seeded product', type: MARKED.entity, properties: { ...seeded } }),
     ]);
-    await door.coll(space, 'facts').insertOne(build.fact(space, IDS.fact, 3, { fact: 'Seeded spec', type: MARKED.fact, properties: { ...seeded } }));
-    await door.coll(space, 'chrono').insertOne(build.chrono(space, IDS.chrono, 3, { title: 'Seeded delivery', type: MARKED.chrono, properties: { ...seeded } }));
-    await door.coll(space, 'edges').insertOne(build.edge(space, IDS.edge, 3, { from: IDS.B, to: IDS.C, label: MARKED.edge, properties: { ...seeded } }));
+    for (const kind of KINDS) await door.coll(space, COLLECTION[kind]).insertOne(seededRecord(space, kind, seeded));
+  }
+  /**
+   * Put the records of ONE kind back to what `fresh` leaves of it: the seeded record holding `seeded`, and the edge ends. For a case that writes
+   * records of that kind only, through doors that answer after their write: two round trips, where `fresh` waits for every write of the
+   * server and empties nine collections. The space's counter goes on from where it is.
+   */
+  async function reset(mode, kind, seeded = { note: 'n' }) {
+    const records = door.coll(spaceOf(mode), COLLECTION[kind]);
+    await records.deleteMany({ _id: { $nin: [IDS.A, IDS.B, IDS.C] } });
+    await records.insertOne(seededRecord(spaceOf(mode), kind, seeded));
   }
   const stored = (mode, kind, id = IDS[kind]) => door.coll(spaceOf(mode), COLLECTION[kind]).findOne({ _id: id });
   const byMarker = (mode, kind, marker) => door.coll(spaceOf(mode), COLLECTION[kind]).find({ description: marker }).toArray();
-  return { ...doors, fresh, stored, byMarker };
+  return { ...doors, fresh, reset, stored, byMarker };
 }
 
 /** The body a kind's create door (and a bulk item) takes; `marker` is the description a case finds the record by. */
