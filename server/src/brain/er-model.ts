@@ -49,6 +49,9 @@
  * beside both its types. `notListed` numbers the other types and relationships, with their records. In no number is
  * what links to a type that is not listed, and an edge whose ends both exist and of which one is a fact, chrono entry
  * or file: it joins no two types.
+ *
+ * `danglingByKind` has no such limit. Every door that writes or receives an edge takes one of four kinds for its ends;
+ * only a restored backup or a record from before 6.0 can hold another, and that is listed as it is stored.
  */
 import { col, asFilter } from '../db/mongo.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
