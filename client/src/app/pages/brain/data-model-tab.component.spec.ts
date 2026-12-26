@@ -472,6 +472,8 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
     fixture.detectChanges();
     fixture.detectChanges();
     expect(typesDrawn(el)).toEqual([]);
+    el.querySelector<HTMLButtonElement>('.shelf-toggle')!.click();
+    fixture.detectChanges();
     expect(el.querySelector('.shelf-chip'), 'the type is not on the shelf').not.toBeNull();
     expect(el.querySelector('.dm-tools'), 'Reset view and Zoom to fit are offered with nothing drawn').toBeNull();
     expect(camText(el), 'the camera has no number').not.toMatch(/NaN|null/);
