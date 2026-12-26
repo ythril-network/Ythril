@@ -20,7 +20,7 @@
  * - names `'move.from'` or `'move.to'` as a property key — except as the operand of an `$exists`-only object (`{ 'move.from':
  *   { $exists: true } }` asks whether a row CARRIES a marker, not which move it is: the prune and the pending-row drop ask it
  *   and are not marker readers), and except inside an index specification (`keys: { 'move.from': 1 }`, which reads nothing); or
- * - calls `moveMarker(...)`, the by-key equality shape; or
+ * - calls `moveMarker(...)`, the shape that names one move by its two paths; or
  * - names a marker query builder (`.moveMarkers`, `.movesFrom`, `.movesInto`) as a property.
  *
  * ## The rules

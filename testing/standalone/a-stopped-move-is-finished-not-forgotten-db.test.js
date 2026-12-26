@@ -29,7 +29,7 @@
  *   on REST and on MCP, and the directory delete) BEFORE a byte moves or goes: bytes and records in place, no tombstone.
  * - A delete of the destination of an owed move leaves nothing of the file at the source.
  * - A move onto itself publishes no tombstone, and the file is still there, listed and recorded.
- * - A stopped move of a folder is one move whether its paths end with a slash or not: the worker, a delete and a retry all know it.
+ * - A stopped move is one move whether its paths end with a slash or not: the worker, a delete and a retry all know it.
  *
  * Every case drives the real doors and the real cascades over the real store; the injected error of a store failure is the
  * one the driver produced (`driverWriteFailures`), and the one that is NOT a store failure is a plain `Error`.
@@ -170,11 +170,26 @@ describe('a stopped move is finished, not forgotten, and an act that cannot be r
     await isKnownAndFinished();
   });
 
+  /** The marker of the move from `from` to `to`, as an earlier release stored it for a caller who wrote a slash at the end of both. */
+  async function asAnEarlierReleaseStoredIt(from, to) {
+    const { modifiedCount } = await acts.door.coll(S, 'file_tombstones').updateMany({ 'move.from': from }, { $set: { 'move.from': `${from}/`, 'move.to': `${to}/` } });
+    assert.ok(modifiedCount > 0, 'premise: the marker stands on a row');
+  }
+
   it('a marker that an earlier release stored with a slash at the end is found as well', async () => {
     await folderMoveStoppedAfterItsBytes('');
-    const { modifiedCount } = await acts.door.coll(S, 'file_tombstones').updateMany({ 'move.from': 'dir' }, { $set: { 'move.from': 'dir/', 'move.to': 'put/' } });
-    assert.ok(modifiedCount > 0, 'premise: the marker stands on a row');
+    await asAnEarlierReleaseStoredIt('dir', 'put');
     await isKnownAndFinished();
+  });
+
+  it('a file with such a marker that is deleted at the destination leaves no record at the source', async () => {
+    await moveStoppedAfterItsBytes('from.txt', 'to.txt');
+    await asAnEarlierReleaseStoredIt('from.txt', 'to.txt');
+    const del = await acts.del('REST', 'to.txt');
+    assert.ok(!acts.failed(del), `the delete of the file where the move put it was refused: ${body(del)}`);
+    assert.equal(await liveRow('from.txt'), null,
+      'the record is still live at the source: it lists a file that has no bytes, and no delete reaches it');
+    assert.equal((await acts.raw()).some(t => t.move), false, 'the marker of the move outlived the delete');
   });
 
   // ── The media worker ────────────────────────────────────────────────────────────────────────────────────────────────

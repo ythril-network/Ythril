@@ -252,6 +252,17 @@ export async function cameBackAtSource(
 const aliasOf = async (spaceId: string, plan: MovePlan): Promise<boolean> => await pairOnDisk(spaceId, plan.src, plan.dst) !== 'apart';
 
 /**
+ * What the caller of a move is told when `err` stopped its completion, or the listing of the sidecars that a later try begins with: the bytes have moved,
+ * so the move is owed, however that step words its own failure ("a retry does not help" is not true of it). The log says what it was; a
+ * {@link FileSystemFault} names no path, so its cause is what is written.
+ */
+function stillOwed(spaceId: string, src: string, dst: string, err: unknown): MoveStillOwed {
+  log.warn(`The move ${peerText(spaceId)}, ${peerText(src)} → ${peerText(dst)} stopped after its bytes moved and is owed: `
+    + peerText(why(err instanceof FileSystemFault ? err.cause : err)));
+  return new MoveStillOwed(src, dst, err);
+}
+
+/**
  * Everything that follows the bytes, in the order a retry can finish: the sidecars' bytes, the settle of the tombstones the move
  * left pending, then the records in batches. A failure of any of it is {@link MoveStillOwed} — the marker stays, the jobs stay held —
  * and nothing in here swallows one. The marker is forgotten only when the move is no longer owed.
@@ -322,9 +333,8 @@ async function completeMove(spaceId: string, src: string, dst: string, held: rea
     unplacedAtSource = plan.unplacedSidecars ?? [];
     kindMoved = kind;
   } catch (err) {
-    log.warn(`The move ${peerText(spaceId)}, ${peerText(src)} → ${peerText(dst)} stopped after its bytes moved and is owed: ${peerText(why(err))}`);
-    if (err instanceof DestinationHeldAfterMove) throw err;
-    throw new MoveStillOwed(src, dst, err);
+    const owed = stillOwed(spaceId, src, dst, err);
+    throw err instanceof DestinationHeldAfterMove ? err : owed;
   }
   // Every batch has committed: the moved rows are queued at their new ids — read from the rows at the destination, so the batches an earlier
   // attempt of an owed move committed are queued too — and their old ids' jobs retired. Best-effort, never thrown (`file-embed-work.ts`):
@@ -351,7 +361,7 @@ async function finishOrRefuse(spaceId: string, src: string, dst: string): Promis
  *
  * The tombstones of the bytes were written before they moved; `completeMove` settles any its first attempt left pending, once the sidecars
  * have had their turn. Those of a sidecar that could not move were dropped then, because it was still here, so the ones that are left at the
- * source are noted again before this attempt moves them, under the marker as it is stored. The bytes are at `dst`, so what the path IS is read there.
+ * source are noted again before this attempt moves them, under the marker of the move with all it holds. The bytes are at `dst`, so what the path IS is read there.
  */
 async function finishBegunMove(spaceId: string, src: string, dst: string): Promise<void> {
   // A crash between the link and the removal of the old name left two names for the bytes, and `moveIsOwed` reads that as bytes moved:
@@ -361,14 +371,13 @@ async function finishBegunMove(spaceId: string, src: string, dst: string): Promi
   await finishHalfLinkedMove(spaceId, src, dst);
   const kind = await kindAt(spaceId, dst);
   const move = await moveMarkerOf(spaceId, src, dst) ?? { from: src, to: dst };
+  // A sidecar that cannot be looked at or read cannot be noted, so nothing of this try begins.
+  const sidecars = await sidecarsLeaving(spaceId, src, dst, kind).catch((err: unknown) => { throw stillOwed(spaceId, src, dst, err); });
   try {
-    await withPendingTombstones(spaceId, await sidecarsLeaving(spaceId, src, dst, kind), { move },
-      async () => completeMove(spaceId, src, dst, await holdJobsForMove(spaceId, src, kind)));
+    await withPendingTombstones(spaceId, sidecars, { move }, async () => completeMove(spaceId, src, dst, await holdJobsForMove(spaceId, src, kind)));
   } catch (err) {
-    // Neither sentence is true here ("nothing was moved", "a retry does not help"): the bytes are at the destination, and the move stays owed. The second
-    // is thrown for a sidecar that cannot be read, so it cannot be noted.
-    if (err instanceof ActNotRecorded || err instanceof FileSystemFault) throw new MoveStillOwed(src, dst, err);
-    throw err;
+    // Its sentence says that nothing was moved, which is not true here. What stopped the note is in the log already.
+    throw err instanceof ActNotRecorded ? new MoveStillOwed(src, dst, err) : err;
   }
 }
 
