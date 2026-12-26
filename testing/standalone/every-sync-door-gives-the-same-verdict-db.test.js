@@ -95,7 +95,7 @@ function holdSecond() {
   return hold;
 }
 
-/** The second member's server: every replicated family answered empty (`ok`) or 500 (`fail`), nothing else served. */
+/** The second member's server: every replicated family and both file lists answered empty (`ok`) or 500 (`fail`), nothing else served. */
 async function startSecond(families) {
   const head = Date.now() * 1000;
   const srv = http.createServer((req, res) => {
@@ -103,11 +103,18 @@ async function startSecond(families) {
     const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
     const answer = () => {
       if (secondMode === 'fail') { send(500, { error: 'kaboom-7731 at 10.9.9.9' }); return; }
-      const m = new URL(req.url, 'http://x').pathname.match(/^\/api\/sync\/([a-z]+)$/);
+      const { pathname, searchParams } = new URL(req.url, 'http://x');
+      const m = pathname.match(/^\/api\/sync\/([a-z]+)$/);
       if (req.method === 'GET' && m && (m[1] === 'tombstones' || families.includes(m[1]))) {
         send(200, { items: [], nextCursor: null, through: head, head, positions: 1 });
         return;
       }
+      // A member without files answers its file routes with empty lists. A 404 there would be a refusal, which no real member gives.
+      if (req.method === 'GET' && pathname === '/api/sync/manifest') {
+        send(200, { manifest: [], unreadable: [], unreadableTruncated: false, spaceId: searchParams.get('spaceId') });
+        return;
+      }
+      if (req.method === 'GET' && pathname === '/api/sync/file-tombstones') { send(200, { tombstones: [], nextCursor: null }); return; }
       send(404, { error: 'not served by the second fake peer' });
     };
     if (secondHold) { const h = secondHold; h.arrived(); h.promise.then(answer); return; }
