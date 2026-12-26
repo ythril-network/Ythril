@@ -54,7 +54,7 @@ function installPeer() {
   door.state.fileTombstoneGet = async (req, res) => {
     asked.push(req.query.spaceId);
     if (req.query.spaceId === REFUSED && refusal) { refuse(res); return; }
-    res.json({ items: [], nextCursor: null });
+    res.json({ tombstones: [], nextCursor: null });
   };
 }
 
