@@ -35,6 +35,7 @@ import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness
 import { privateAddressSkipReason, privateHostAddress } from './_private-address.mjs';
 import { listenOnLoopback } from '../_shared/local-server.mjs';
 import { seedClaim } from './_media-claim.mjs';
+import { logLinesDuring } from './_log-lines.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
@@ -68,7 +69,7 @@ process.env['DATA_ROOT'] = scratch;
 process.env['EMBEDDING_DIMENSIONS'] = String(DIMS);
 process.env['YTHRIL_ALLOW_PRIVATE_FACE_EXTERNAL'] = 'true';
 
-let faceServer, embedServer, embedLocal, mongo, faceMod, imageMod, meta, loader, sharp, png;
+let faceServer, embedServer, embedLocal, mongo, faceMod, pictureMod, imageMod, meta, loader, sharp, png;
 /** What the stub face provider is asked, and what it answers (mutable per case). */
 let faceRequests = [];
 let faceAnswer;
@@ -139,6 +140,7 @@ describe('the face path stores exactly what it stores today (real MongoDB, real 
     loader.loadConfig();
     configure();
     faceMod = await import('../../server/dist/files/media/face-embedder.js');
+    pictureMod = await import('../../server/dist/files/media/face-picture.js');
     imageMod = await import('../../server/dist/files/media/image-embedder.js');
     meta = await import('../../server/dist/files/file-meta.js');
     sharp = (await import('sharp')).default;
@@ -253,6 +255,53 @@ describe('the face path stores exactly what it stores today (real MongoDB, real 
 
       const rows = await faceRows('photos/group.png');
       assert.deepEqual(rows.map(r => [r._id, r.faceEmbedding[0]]), [['photos/group.png#face-chunk0', descriptor(9)[0]], ['photos/group.png#face-chunk1', descriptor(2)[0]]]);
+    });
+  });
+
+  // Q-1031. How the pixels are read, and which picture is too large, is asked in a-large-picture-is-made-smaller-before-faces-are-searched.
+  describe('what embedFaces reads of a picture', () => {
+    const PHOTO = 'photos/group.png';
+    const run = async (bytes) => logLinesDuring(async () => faceMod.embedFaces(FACES, PHOTO, handleOf(bytes), { claim: await seedClaim(FACES, PHOTO, { sha256: SOURCE }) }));
+    /** The bundled recogniser is the only one. Its model files are missing here, so it says so whenever it is asked. */
+    const withoutProvider = () => { delete loader.getConfig().mediaEmbedding.faceRecognition.externalModel; };
+    const asked = (lines) => lines.filter(l => l.includes('failed to initialise')).length;
+
+    it('a face provider of your own needs only the size: a file whose pixels cannot be read is still sent, and its faces are stored', async () => {
+      await seedParent(PHOTO);
+      const noise = await sharp(Buffer.from(Array.from({ length: 120_000 }, (_, i) => (i * i * 31 + i * 7) % 251)), { raw: { width: 200, height: 200, channels: 3 } }).png().toBuffer();
+      const cut = noise.subarray(0, 2000);
+      await assert.rejects(sharp(cut).raw().toBuffer(), 'the fixture can still be read whole, so the case shows nothing');
+      faceAnswer = () => ({ faces: [{ embedding: descriptor(1), boxRaw: BIG }, { embedding: descriptor(2), boxRaw: TINY }] });
+      await run(cut);
+      assert.equal(faceRequests.length, 1, 'the provider was not asked');
+      assert.deepEqual((await faceRows(PHOTO)).map(r => r._id), [`${PHOTO}#face-chunk0`], 'the size of the picture still decides which face is too small');
+    });
+
+    it('a picture over the limit is not searched by the bundled recogniser: one line says why, nothing is stored and nothing is thrown', async () => {
+      await seedParent(PHOTO);
+      withoutProvider();
+      try {
+        pictureMod.setFacePictureLimitsForTest({ bytes: 200 * 200 * 3 });
+        assert.equal(asked((await run(png)).lines), 1, 'a picture at the limit never reached the recogniser, so the case shows nothing');
+        pictureMod.setFacePictureLimitsForTest({ bytes: 200 * 200 * 3 - 1 });
+        const { lines } = await run(png);
+        const said = lines.filter(l => l.includes(PHOTO));
+        assert.equal(said.length, 1, `the log says about the picture: ${JSON.stringify(said)}`);
+        assert.match(said[0], /not searched for faces.*200 x 200/);
+        assert.equal(asked(lines), 0, 'the recogniser was started for a picture it does not get');
+      } finally { pictureMod.setFacePictureLimitsForTest(null); }
+      assert.equal((await faceRows(PHOTO)).length, 0);
+    });
+
+    it('the limit is the bundled recogniser\'s: a provider of your own gets the same picture, whole', async () => {
+      await seedParent(PHOTO);
+      faceAnswer = () => ({ faces: [{ embedding: descriptor(1), boxRaw: BIG }] });
+      try {
+        pictureMod.setFacePictureLimitsForTest({ bytes: 1, side: 10 });
+        await run(png);
+      } finally { pictureMod.setFacePictureLimitsForTest(null); }
+      assert.equal(faceRequests[0]?.body.image, png.toString('base64'));
+      assert.equal((await faceRows(PHOTO)).length, 1);
     });
   });
 
