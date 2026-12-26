@@ -211,6 +211,27 @@ const CITED = [
     doc: 'docs/integration-guide.md',
     text: (v) => new RegExp(`at most ${v} \\(\`TYPE_RELATION_TARGETS_MAX\``),
   },
+  {
+    what: 'how much the types of one kind may inherit from each other',
+    source: 'schema/src/hierarchy.ts',
+    code: /export const HIERARCHY_SIZE_MAX = ([0-9_]+);/,
+    doc: 'docs/integration-guide/06i-type-relations.md',
+    text: (v) => new RegExp(`inherit from each other may count at most ${Number(v).toLocaleString('en-US')}, for each kind`),
+  },
+  {
+    what: 'the causes one schema refusal names',
+    source: 'schema/src/refusal-rows.ts',
+    code: /export const REFUSAL_ROWS_MAX = ([0-9_]+);/,
+    doc: 'docs/integration-guide/06i-type-relations.md',
+    text: (v) => new RegExp(`hold at most ${Number(v).toLocaleString('en-US')}\\s+rows together`),
+  },
+  {
+    what: 'the ignored relations one meta answer names',
+    source: 'server/src/spaces/type-reading.ts',
+    code: /const IGNORED_NAMED_MAX = ([0-9_]+);/,
+    doc: 'docs/integration-guide/06i-type-relations.md',
+    text: (v) => new RegExp(`the relations the space ignores, the first ${Number(v).toLocaleString('en-US')} of them`),
+  },
   ...owlRows(),
   {
     what: 'sync peer request timeout',
