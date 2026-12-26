@@ -3334,6 +3334,7 @@
   "brain.dataModel.details.values": "Dozwolone wartości",
   "brain.dataModel.details.pattern": "Wzorzec",
   "brain.dataModel.details.rules": "Reguły",
+  "brain.dataModel.details.rulesUnchecked": "Ta przestrzeń nie sprawdza zapisów pod kątem tych reguł, więc rekord może je łamać.",
   "brain.dataModel.details.relationships": "Relacje",
   "tokens.matrix.show": "Użyj macierzy per przestrzeń",
   "tokens.matrix.hide": "Użyj prostych uprawnień",
