@@ -3,10 +3,14 @@
  *
  *  - A member reaches the spaces of the networks it is a member of now, those that its token names. The member list says who is one.
  *  - It writes where a network that carries the space lets it send: everywhere in a club, a closed and a democratic network; in a tree only the
- *    parent, in pub/sub only the publisher.
+ *    parent, in pub/sub only the publisher. A parent taken for a time brings files and no record.
  *  - The answer follows the membership at the next call, and at the next event of a stream that is open.
- *  - An instance that no network and no join round names keeps the rights of its token. So does a token that an administrator gave administrator
- *    rights, when it was made or later. No step of the server gives them.
+ *  - An instance that no network and no join round names keeps the rights of its token. When this instance goes out of a network, the token of an
+ *    instance that only waited there for a vote ends.
+ *  - Administrator rights that an administrator gave the token, when it was made or later, hold while a member list names the instance. No step of
+ *    the server gives them.
+ *  - Whatever its rights, it brings about no new access: it renews no token, makes no invite and joins no network.
+ *  - The expiry of a sign-in session ends no stream on a space. The expiry of a stored token does.
  *  - An instance that only receives still votes, announces itself, and is told when a space was left.
  *  - The start names each token that an administrator made or changed so that it holds more than it reaches.
  *
@@ -40,10 +44,19 @@ before(async () => {
   admin = await d.mint('admin', {}, { admin: true });
 });
 after(async () => { await d?.close(); });
-beforeEach(() => { if (!skip) d.loader.mutateConfig(cfg => { cfg.networks = []; cfg.tokens = cfg.tokens.filter(t => t.id === admin.id); }); });
+beforeEach(() => {
+  if (!skip) d.loader.mutateConfig(cfg => { cfg.networks = []; cfg.ejectedFromNetworks = []; cfg.tokens = cfg.tokens.filter(t => t.id === admin.id); });
+});
 
 const arrange = (...networks) => d.loader.mutateConfig(cfg => { cfg.networks = networks; });
 const carrying = (type, id, space, direction, extra = {}) => network(type, [member(PEER, { direction })], { id, spaces: [space], ...extra });
+/** A vote on a join that is still open. */
+const round = (over = {}) => ({
+  roundId: 'round-of-the-tree', type: 'join', subjectInstanceId: THIRD, subjectLabel: 'Third', subjectUrl: 'https://third.example',
+  openedAt: new Date().toISOString(), deadline: new Date(Date.now() + 3_600_000).toISOString(), votes: [], ...over,
+});
+/** The join of `id`, held here for that vote. `joinerTokenId` is `null` where the administrator entered it. */
+const waits = (id, joinerTokenId = null) => round({ roundId: `join-${id}`, subjectInstanceId: id, proposedHere: true, pendingMember: member(id), joinerTokenId });
 /** A token as an invite makes it: every right to write in the spaces it names. */
 const handed = (spaces, opts = {}) => d.mint('peer', Object.fromEntries(spaces.map(s => [s, d.row({ networks: 'none' }, 'write')])), { peerInstanceId: PEER, ...opts });
 
@@ -190,6 +203,18 @@ describe('what another instance reaches here', { skip }, () => {
     assert.equal((await d.rest(key, 'GET', '/api/tokens')).status, 401);
   });
 
+  it('administrator rights hold while a member list names the instance: not for a join that waits, and not for an instance no network names', async () => {
+    arrange(carrying('club', ONE, FIRST, 'both'), network('closed', [member(THIRD)], { id: TWO, spaces: [SECOND], pendingRounds: [waits(PEER)] }));
+    const { key } = await d.mint('root by hand', {}, { peerInstanceId: PEER, admin: true });
+    const administers = async () => [(await d.rest(key, 'GET', '/api/tokens')).status, (await d.rest(key, 'POST', '/api/spaces', { id: 'reach-more', label: 'More' })).status];
+    assert.deepEqual(await administers(), [200, 201], 'a member');
+    assert.equal((await d.rest(admin.key, 'DELETE', `/api/networks/${ONE}/members/${PEER}`)).status, 204);
+    assert.deepEqual(await administers(), [403, 403], 'its token stays for the join');
+    for (const space of [FIRST, SECOND]) await assertReaches(key, space, 'none', 'its join waits');
+    arrange();
+    assert.deepEqual(await administers(), [403, 403], 'no network names it');
+  });
+
   // What makes such a token gives none either: `an-unfinished-handshake-ends-when-its-instance-joins-db.test.js`.
   it('no step of the server adds administrator rights to it: not one more space, not a new secret, not its own request', async () => {
     arrange(carrying('club', ONE, FIRST, 'both'), carrying('pubsub', TWO, NAMESAKE, 'push'));
@@ -207,18 +232,67 @@ describe('what another instance reaches here', { skip }, () => {
     assert.equal((await d.rest(anew.body.plaintext, 'GET', '/api/tokens')).status, 403);
   });
 
+  const steward = () => ({ rights: { instanceAdmin: false, createSpaces: false, floor: null, perSpace: { [FIRST]: d.row({}, 'write') }, spaceAdmin: { floor: false, spaces: [FIRST] } } });
+
+  it('the tools that invite and join are not offered to it', async () => {
+    arrange(carrying('club', ONE, FIRST, 'both'));
+    const tools = ['network_invite', 'network_join_by_key', 'network_join_remote'];
+    const offered = async (opts) => (await d.rpc((await d.mint('asks', {}, { ...opts })).key, 'tools/list')).result.result.tools.map(t => t.name).filter(n => tools.includes(n)).sort();
+    assert.deepEqual(await offered(steward()), tools, 'an administrator of the space, who is no instance');
+    for (const opts of [steward(), { admin: true }]) assert.deepEqual(await offered({ peerInstanceId: PEER, ...opts }), []);
+  });
+
+  it('it makes no invite and no invite key, also when it administers the network\'s spaces or everything', async () => {
+    arrange(carrying('club', ONE, FIRST, 'both'));
+    const doors = {
+      'POST /api/invite/generate': (key) => d.rest(key, 'POST', '/api/invite/generate', { networkId: ONE }),
+      'POST /api/networks/:id/invite': (key) => d.rest(key, 'POST', `/api/networks/${ONE}/invite`),
+      'MCP network_invite': (key) => d.mcp(key, 'network_invite', { id: ONE }),
+    };
+    const keyHash = () => d.loader.getConfig().networks[0].inviteKeyHash;
+    for (const opts of [steward(), { admin: true }]) {
+      const { key } = await d.mint('by hand', {}, { peerInstanceId: PEER, ...opts });
+      for (const [door, ask] of Object.entries(doors)) {
+        const r = await ask(key);
+        assert.equal(served(r), false, door);
+        assert.match(r.text, /cannot invite an instance.*Use your own access token/, door);
+      }
+    }
+    assert.equal(keyHash(), undefined, 'a key was stored');
+    const person = await d.mint('of a person', {}, steward());
+    for (const [door, ask] of Object.entries(doors)) assert.equal(served(await ask(person.key)), true, `${door}: an administrator of the space, who is no instance`);
+  });
+
+  it('it joins this instance to no network, also when it administers a space or everything', async () => {
+    arrange(carrying('club', ONE, FIRST, 'both'));
+    const [inviter, myUrl] = ['https://inviter.invalid', 'https://me.invalid'];
+    const invite = () => ({ handshakeId: crypto.randomUUID(), networkId: crypto.randomUUID(), inviteUrl: `${inviter}/api/invite/apply`, rsaPublicKeyPem: 'k'.repeat(120), myUrl });
+    const published = () => ({ publisherUrl: inviter, inviteKey: `ythril_invite_${'k'.repeat(32)}`, myUrl });
+    const doors = {
+      'POST /api/networks/join-remote': (key) => d.rest(key, 'POST', '/api/networks/join-remote', invite()),
+      'POST /api/networks/join-by-key': (key) => d.rest(key, 'POST', '/api/networks/join-by-key', published()),
+      'MCP network_join_remote': (key) => d.mcp(key, 'network_join_remote', invite()),
+      'MCP network_join_by_key': (key) => d.mcp(key, 'network_join_by_key', published()),
+    };
+    for (const opts of [steward(), { admin: true }]) {
+      const { key } = await d.mint('by hand', {}, { peerInstanceId: PEER, ...opts });
+      for (const [door, ask] of Object.entries(doors)) assert.match((await ask(key)).text, /cannot join a network.*Use your own access token/, door);
+    }
+    const person = await d.mint('of a person', {}, steward());
+    for (const [door, ask] of Object.entries(doors)) assert.match((await ask(person.key)).text, /Could not reach/, `${door}: an administrator of the space, who is no instance`);
+  });
+
   it('it renews the secret of no token, also when it administers the space or everything', async () => {
     arrange(carrying('club', ONE, FIRST, 'both'));
-    const steward = { rights: { instanceAdmin: false, createSpaces: false, floor: null, perSpace: { [FIRST]: d.row({}, 'write') }, spaceAdmin: { floor: false, spaces: [FIRST] } } };
     const person = await d.mint('person', { [FIRST]: d.row({}, 'read') });
     const renews = (key) => d.rest(key, 'POST', `/api/tokens/${person.id}/regenerate`);
-    for (const opts of [steward, { admin: true }]) {
+    for (const opts of [steward(), { admin: true }]) {
       const r = await renews((await d.mint('by hand', {}, { peerInstanceId: PEER, ...opts })).key);
       assert.equal(r.status, 403, r.text);
       assert.match(r.body.error, /cannot renew a token.*Use your own access token/);
       assert.equal(served(await READS['POST /api/filter'](person.key, FIRST)), true, 'the secret of that token was replaced');
     }
-    assert.equal((await renews((await d.mint('of a person', {}, steward)).key)).status, 200, 'an administrator of the space, who is no instance');
+    assert.equal((await renews((await d.mint('of a person', {}, steward())).key)).status, 200,'an administrator of the space, who is no instance');
   });
 });
 
@@ -243,16 +317,46 @@ describe('it follows the membership', { skip }, () => {
     await assertReaches(key, SECOND, 'write', 'the network it is still in');
   });
 
-  it('an instance that this one took as its parent for a time reaches the space as a parent does', async () => {
+  it('an instance that this one took as its parent for a time reads the space and brings files, and no record, then or after the way back', async () => {
     arrange(network('braintree', [member(THIRD, { direction: 'pull' })], { id: ONE, spaces: [FIRST], myParentInstanceId: THIRD }));
     const { key } = await handed([FIRST, SECOND]);
     const moved = await d.rest(admin.key, 'POST', `/api/networks/${ONE}/reparent-self`, {
       newParentInstanceId: PEER, newParentLabel: 'Above', newParentUrl: 'https://above.example', tokenForNewParent: 'ythril_for-the-one-above', originalParentInstanceId: THIRD,
     });
     assert.equal(moved.status, 200, moved.text);
-    await assertReaches(key, FIRST, 'write', 'the parent for a time');
+    assert.deepEqual(await answers(key, FIRST), { ...expected('read'), 'POST /api/files': true });
     await assertReaches(key, SECOND, 'none', 'the parent for a time');
+    const deletions = await d.rest(key, 'POST', `/api/sync/tombstones?spaceId=${FIRST}`, { tombstones: [] });
+    assert.equal(deletions.status, 403, deletions.text);
+    const notice = await d.rest(key, 'POST', '/api/notify', { networkId: ONE, instanceId: PEER, event: 'ping' });
+    assert.equal(notice.status, 204, notice.text);
+    // The way back is taken at the other instance. Here the administrator takes the note off, and the instance stays on the member list.
+    d.loader.mutateConfig(cfg => { delete cfg.networks[0].temporaryReparent; });
+    await assertReaches(key, FIRST, 'read', 'the former parent for a time');
   });
+
+  const goes = {
+    'leaves that network': () => d.rest(admin.key, 'DELETE', `/api/networks/${TWO}`),
+    'is put out of it': () => d.rest(admin.key, 'POST', '/api/notify', { networkId: TWO, instanceId: THIRD, event: 'member_removed' }),
+  };
+  for (const [how, go] of Object.entries(goes)) {
+    it(`the token of an instance whose join only waited for a vote ends when this one ${how}`, async () => {
+      const [INVITED, MEMBER, TWICE] = ['c4', 'd5', 'e6'].map(n => `ffffffff-0000-4000-8000-0000000000${n}`);
+      const [entered, invited, sharing, twice] = await Promise.all([PEER, INVITED, MEMBER, TWICE].map(id => handed([FIRST, SECOND], { peerInstanceId: id })));
+      d.loader.mutateConfig(cfg => { cfg.tokens.find(t => t.id === invited.id).unfinished = {}; });
+      arrange(
+        network('closed', [member(MEMBER)], { id: ONE, spaces: [FIRST], pendingRounds: [waits(TWICE)] }),
+        network('closed', [member(THIRD)], { id: TWO, spaces: [SECOND], pendingRounds: [waits(PEER), waits(INVITED, invited.id), waits(MEMBER), waits(TWICE)] }),
+      );
+      const status = async ({ key }) => (await READS['POST /api/filter'](key, SECOND)).status;
+      for (const token of [entered, invited]) assert.equal(await status(token), 403, 'the join waits');
+      const gone = await go();
+      assert.equal(gone.status, 204, gone.text);
+      assert.deepEqual([await status(entered), await status(invited)], [401, 401]);
+      await assertReaches(sharing.key, FIRST, 'write', 'a member of the other network');
+      await assertReaches(twice.key, SECOND, 'none', 'its join still waits in the other network');
+    });
+  }
 
   it('an open stream ends at the first event after the removal and does not carry it', async () => {
     arrange(carrying('club', ONE, FIRST, 'both'), carrying('club', TWO, SECOND, 'both'));
@@ -293,6 +397,29 @@ describe('it follows the membership', { skip }, () => {
     } finally { stream.close(); }
   });
 
+  it('the expiry of a sign-in session ends no stream on a space, that of a stored token does', async () => {
+    const { spaceStreamGuard, viewStreamGuard } = await import('../../server/dist/spaces/view-stream.js');
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const written = () => d.loader.saveConfig(d.loader.getConfig());
+    const session = { id: 'oidc:somebody', source: 'oidc', oidcIssuer: 'https://idp.example', oidcSubject: 'somebody', name: 'somebody', expiresAt: past, rights: admin.record.rights };
+    const stream = spaceStreamGuard(session, FIRST);
+    assert.equal(stream.holds(), true, 'its first event');
+    written();
+    assert.equal(stream.holds(), true, 'after a change of the config');
+    d.loader.mutateConfig(cfg => { cfg.views = [{ id: '@mine', name: 'mine', ownerId: 'oidc:https://idp.example#somebody', members: [FIRST], createdAt: new Date().toISOString() }]; });
+    const onView = (expiresAt) => viewStreamGuard({ token: { ...session, expiresAt }, viewId: '@mine', spaces: [FIRST] }).holds();
+    assert.deepEqual([onView(null), onView(past)], [true, false], 'a stream on a personal view ends with the session, as before');
+    d.loader.mutateConfig(cfg => { cfg.views = []; });
+
+    const person = await d.mint('person', { [FIRST]: d.row({}, 'read') });
+    const stored = d.loader.getConfig().tokens.find(t => t.id === person.id);
+    const ofToken = spaceStreamGuard(stored, FIRST);
+    assert.equal(ofToken.holds(), true, 'a stored token that is live');
+    stored.expiresAt = past;
+    written();
+    assert.equal(ofToken.holds(), false, 'a stored token past its expiry');
+  });
+
   it('a ticket for the stream is worth what the token is worth when it is shown', async () => {
     arrange(carrying('club', ONE, FIRST, 'both'), carrying('club', TWO, SECOND, 'both'));
     const { key } = await handed([FIRST, SECOND]);
@@ -307,11 +434,6 @@ describe('it follows the membership', { skip }, () => {
 });
 
 describe('an instance that only receives keeps its part in the network', { skip }, () => {
-  const round = (over = {}) => ({
-    roundId: 'round-of-the-tree', type: 'join', subjectInstanceId: THIRD, subjectLabel: 'Third', subjectUrl: 'https://third.example',
-    openedAt: new Date().toISOString(), deadline: new Date(Date.now() + 3_600_000).toISOString(), votes: [], ...over,
-  });
-
   for (const type of ['braintree', 'pubsub']) {
     it(`${type}: it announces itself and its vote is taken`, async () => {
       arrange(carrying(type, ONE, FIRST, 'push', { pendingRounds: [round()] }));
