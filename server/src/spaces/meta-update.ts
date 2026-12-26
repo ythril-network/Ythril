@@ -431,9 +431,7 @@ export function unitStampsOfOwnTypeEdit(space: SpaceConfig, typeSchemas: SpaceMe
  * The one check every schema write asks before it stores: the planner, and the routes that write named types through `commitOwnMetaEdit`
  * ({@link termClashRefusalOfOwnTypeEdit}), which stored a clash the planner refused until they asked it (Q-754).
  */
-export function termClashRefusalAfterEdit(space: SpaceConfig, edit: {
-  base: Partial<SpaceMeta>; incoming: Partial<SpaceMeta>; mode: 'merge' | 'replace'; merged: ParsedSpaceMeta; targetNetwork: string | undefined;
-}): MetaUpdateRefusal | undefined {
+export function termClashRefusalAfterEdit(space: SpaceConfig, edit: SchemaEdit & { merged: ParsedSpaceMeta }): MetaUpdateRefusal | undefined {
   const runs = edit.merged.rdf?.enabled === true || space.meta?.rdf?.enabled === true ? effectiveMetaAfterEdit(getConfig(), space, edit) : undefined;
   if (runs?.rdf?.enabled !== true || !runs.rdf.base) return undefined;
   const clashes = termClashes(inlineResolvableRefs(runs), Object.values(getConfig().schemaLibraryNamespaces ?? {}));

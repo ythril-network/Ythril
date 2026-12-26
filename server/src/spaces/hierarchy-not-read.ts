@@ -15,24 +15,25 @@
  */
 import { rdfIsOn } from '@ythril-network/schema/internal';
 import type { SpaceMeta } from '../config/types.js';
-import { typeSchemasRefusal, typeSchemasRefusalBody, type ParsedLibraryEntry } from './body-schemas.js';
+import { typeSchemasRefusal, typeSchemasRefusalBody } from './body-schemas.js';
 import { reservedEdgeNames } from './reserved-edge-names.js';
 import { kindsNotRead } from './schema-validation.js';
 
 /** The status of a schema that a save door refuses. */
 const NOT_READ_STATUS = 422 as const;
 
-/** The refusal of the save that leads from `before` to `after`, or `undefined`. `library`: the entries as the save leaves them, when it changes them. */
+/** The refusal of the save that leads from `before` to `after`, both with each `$ref` resolved as far as it can be, or `undefined`. */
 export function hierarchyNotReadRefusal(
-  before: SpaceMeta, after: SpaceMeta, library?: readonly ParsedLibraryEntry[],
+  before: SpaceMeta, after: SpaceMeta,
 ): { status: typeof NOT_READ_STATUS; body: ReturnType<typeof typeSchemasRefusalBody> } | undefined {
   const unread = kindsNotRead(after);
   if (unread.length === 0) return undefined;
   const already = kindsNotRead(before);
   if (unread.every(kind => already.includes(kind))) return undefined;
-  // Nothing is WRITTEN here: a reference nobody can resolve is no fault of this save.
+  // Nothing is WRITTEN here: a reference nobody can resolve is no fault of this save. No library either: a reference `before` still waits for would be
+  // resolved with the entry the save brings, and what the space then runs would count as what it ran.
   const refusal = typeSchemasRefusal(undefined, {
-    after: after.typeSchemas, before: before.typeSchemas, rdf: { before: rdfIsOn(before), after: rdfIsOn(after) }, reserved: reservedEdgeNames(), ...(library ? { library } : {}),
+    library: [], after: after.typeSchemas, before: before.typeSchemas, rdf: { before: rdfIsOn(before), after: rdfIsOn(after) }, reserved: reservedEdgeNames(),
   });
   return refusal === null ? undefined : { status: NOT_READ_STATUS, body: typeSchemasRefusalBody(refusal) };
 }
