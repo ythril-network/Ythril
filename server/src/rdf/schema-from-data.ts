@@ -239,7 +239,7 @@ export async function gatherClasses(source: DataSource, bounds: { predicates: nu
         const held = out.labelGroups.get(at.iri);
         // A label-only subject keeps its address (once), its group key and every label in full, however long: charged by its characters, before it is kept.
         bounds.memory?.charge((held === undefined ? textBytes(at.iri) : 0) + textBytes(group.key) + labels.reduce((n, l) => n + textBytes(l), 0));
-        if (held === undefined) out.labelGroups.set(at.iri, { keys: [group.key], labels }); else { held.keys.push(group.key); held.labels.push(...labels); }
+        if (held === undefined) out.labelGroups.set(at.iri, { keys: [group.key], labels }); else { held.keys.push(group.key); for (const l of labels) held.labels.push(l); }
       }
       continue;
     }
@@ -359,8 +359,8 @@ class NameBook {
 
 /** The name an inferred term asks for: the smallest valid plain label in code-unit order, else its valid local part, else none. */
 function wantedName(iri: string, labels: ReadonlyMap<string, { labels: string[] }>, valid: (name: string) => boolean): string | null {
-  const label = [...(labels.get(iri)?.labels ?? [])].filter(valid).sort(byCodeUnit)[0];
-  if (label !== undefined) return label;
+  const label = (labels.get(iri)?.labels ?? []).reduce<string | null>((least, l) => ((least === null || byCodeUnit(l, least) < 0) && valid(l) ? l : least), null);
+  if (label !== null) return label;
   const local = localPart(iri);
   return valid(local) ? local : null;
 }
@@ -690,6 +690,7 @@ function inferProperties(st: InferState, c: PredicateCase): void {
   const datatype = (quantity ? 'number' : typeof storedType === 'string' ? storedType : majority) as Datatype;
   const unit = marks === undefined ? null : usualUnitOf(marks);
   const carries = quantity && unit !== null ? { kind: 'quantity' as const, unit } : (marks?.tagged ?? 0) > 0 && datatype === 'string' ? { kind: 'languages' as const } : undefined;
+  const wanted = read.how === 'derived' ? null : wantedName(p, classes.labelGroups, validPropertyKey); // The same for every type: read once.
   for (const s of [...perType.values()].sort((a, b) => byCodeUnit(a.type, b.type))) {
     const confidence = share(s.subjects, typeSubjects.get(nameKey(s.kind, s.type)) ?? 0);
     const pairNot = (why: string): void => {
@@ -708,7 +709,6 @@ function inferProperties(st: InferState, c: PredicateCase): void {
       if (!keysOf(st, s.kind, s.type).hold(read.prop)) { pairNot('term-clash'); continue; }
       key = read.prop;
     } else {
-      const wanted = wantedName(p, classes.labelGroups, validPropertyKey);
       key = wanted === null ? null : keysOf(st, s.kind, s.type).claim(wanted, validPropertyKey);
       if (wanted === null || key === null) { pairNot('no-name'); continue; }
       if (key !== wanted) block.renamed.push({ iri: p, name: key, wanted, kind: s.kind, type: s.type });
