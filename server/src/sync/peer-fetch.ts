@@ -16,7 +16,7 @@
  * bridge network.
  */
 
-import { ssrfSafeFetch, isPeerUrlSafe } from '../util/ssrf.js';
+import { ssrfSafeFetch, isPeerUrlSafe, STATUS_ONLY_MAX_BYTES } from '../util/ssrf.js';
 import { getConfig } from '../config/loader.js';
 import { log, peerText } from '../util/log.js';
 import { warnOnce } from '../util/warn-once.js';
@@ -54,6 +54,9 @@ export function transferInit(init: RequestInit): RequestInit {
   return rest;
 }
 
+/** The options of a call to a member whose caller reads the status alone. */
+export const STATUS_ONLY = { maxBytes: STATUS_ONLY_MAX_BYTES } as const;
+
 /**
  * SSRF-safe drop-in for `fetch()` used by the sync engine. Resolves + pins + re-validates redirects
  * against the peer policy. Also enforces the transport policy: in `requireEncryptedTransport` mode a
@@ -65,7 +68,7 @@ export function transferInit(init: RequestInit): RequestInit {
  * instead of read whole first, with every guard above unchanged (`ssrfSafeFetch`). The caller then reads, cancels or aborts the body.
  *
  * `maxBytes` is for a caller whose answer has a limit of its own, higher or lower than the instance's: the body is read here, before the caller sees
- * it, so a limit asked behind this call alone comes too late. A caller that reads the status alone gives `STATUS_ONLY_MAX_BYTES`.
+ * it, so a limit asked behind this call alone comes too late. A caller that reads the status alone gives `STATUS_ONLY`.
  */
 export function peerSafeFetch(
   rawUrl: string,

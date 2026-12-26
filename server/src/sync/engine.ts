@@ -28,14 +28,13 @@ import { mergeSummaries, NOTHING_RECORDED, type RecordedSummary } from './arriva
 import type { SpacesNotExchanged } from './spaces-not-exchanged.js';
 import { hearAnnouncement, type GossipResult } from './announced-unknown.js';
 import { log, peerText } from '../util/log.js';
-import { STATUS_ONLY_MAX_BYTES } from '../util/ssrf.js';
 import { emptyExchange, exchangeSpacesWithMember, type MemberExchange } from './space-exchange.js';
 import { liftDeclinesFromAnnounce } from './space-exchange-set.js';
 import { takeServedRounds, sayRefusedRounds } from './served-rounds.js';
 import { adoptAnnouncedSpaces, announcedSpaces, healAnnouncedAliases } from '../networks/network-spaces.js';
 import { selfRecordFor } from '../networks/self-record.js';
 import { mergePeerRoster, revokeRemoved, pairIntroduced } from '../networks/member-introductions.js';
-import { peerSafeFetch, isPeerUrlAllowed } from './peer-fetch.js';
+import { peerSafeFetch, isPeerUrlAllowed, STATUS_ONLY } from './peer-fetch.js';
 import { settleRounds } from '../networks/round-conclusion.js';
 import { inCycle, joinNetworkCycle, NetworkNotFoundError, runNetworkCycle, type NetworkCycleProgress, type NetworkCycleResult } from './network-cycle-runner.js';
 import { warnOnce } from '../util/warn-once.js';
@@ -284,7 +283,7 @@ async function runSyncForMember(
       method: 'POST',
       // The network's ids (Q-133): the peer maps them to its own spaces; a local name would warm nothing there.
       body: JSON.stringify({ networkId: net.id, spaces: announcedSpaces(net) }),
-    }, { maxBytes: STATUS_ONLY_MAX_BYTES }).then(r => r.body?.cancel()).catch(() => {});
+    }, STATUS_ONLY).then(r => r.body?.cancel()).catch(() => {});
 
     const localWarm = Promise.all(
       net.spaces.flatMap(sid => [
@@ -581,7 +580,7 @@ async function propagateVotesWithPeer(
           // valid, relay this cast onward — signed casts are relay-safe.
           // Both signatures travel (Q-138): the one shape the relay route reads back.
           body: JSON.stringify(castForWire(cast)),
-        }, { maxBytes: STATUS_ONLY_MAX_BYTES }).catch(err => log.warn(`Vote push (${peerText(round.roundId)}) to ${peerText(member.label)}: ${peerText(err)}`));
+        }, STATUS_ONLY).catch(err => log.warn(`Vote push (${peerText(round.roundId)}) to ${peerText(member.label)}: ${peerText(err)}`));
       }
     }
   } catch (err) {

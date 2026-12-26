@@ -31,12 +31,11 @@ import { col, asFilter, asDoc } from '../db/mongo.js';
 import { getConfig } from '../config/loader.js';
 import type { NetworkConfig, NetworkMember } from '../config/types.js';
 import { localToRemote, remoteToLocal } from './space-map.js';
-import { peerSafeFetch } from './peer-fetch.js';
+import { peerSafeFetch, STATUS_ONLY } from './peer-fetch.js';
 import { isDirectionalNetwork, isUpstreamPeer } from '../networks/network-spaces.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
 import { eventText } from '../webhooks/event-text.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
-import { STATUS_ONLY_MAX_BYTES } from '../util/ssrf.js';
 import type { NetworkActResult } from '../networks/network-acts.js';
 
 const COLLECTION = '_change_notes';
@@ -226,7 +225,7 @@ export async function deliverChangeNotes(net: NetworkConfig, member: NetworkMemb
     const send = async (batch: ChangeNote[]): Promise<number> => {
       const resp = await peerSafeFetch(url, { ...opts(), method: 'POST', body: JSON.stringify({
         notes: batch.map(n => ({ id: n._id, note: n.note, spaces: n.spaces.map(s => localToRemote(net, s)), author: n.author, generated: n.generated, createdAt: n.createdAt })),
-      }) }, { maxBytes: STATUS_ONLY_MAX_BYTES });
+      }) }, STATUS_ONLY);
       await resp.body?.cancel().catch(() => {});
       return resp.status;
     };
