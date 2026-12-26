@@ -600,7 +600,8 @@ in MCP — it used to answer `204` or `200` when it came after the bytes, with t
   file is still there — so a directory delete that stops part way still tells peers about the files it did
   remove. One that outlives its act — a write the store reported failed that landed later, a settle that
   failed, a restart in between — is settled the same way by the record TTL sweep within minutes, oldest
-  first; one whose path cannot be looked at is tried again on a later sweep, behind the rest.
+  first; one whose path cannot be looked at is tried again on a later sweep, behind the rest. The sweep leaves the
+  pending tombstones of an act that is still running alone, however long it runs.
 - **One tombstone per path per act, retries included.** Publishing a path's tombstone removes every other
   pending tombstone for that path — the one a failed attempt left behind is the same intent, not an act of
   its own — and the TTL sweep drops a leftover whose path already has a tombstone published after it was
