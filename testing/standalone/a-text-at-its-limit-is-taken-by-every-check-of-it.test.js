@@ -9,7 +9,9 @@
  * - a pattern, a rule, a message or a property is stored and exported, and the import of that same file leaves it out;
  * - a condition is taken by the body of a conversion and refused by the check behind it;
  * - a source address arrives from a member, and the next import that meets its record ends in an error;
- * - a note is taken by the body of a sync and refused by the queue.
+ * - a note is taken by the body of a sync and refused by the queue;
+ * - a fact arrives from a member, and nobody here can save one of that length or change that one;
+ * - a type is inferred from a data file, and the edges to it lose the end that names it.
  *
  * So each text has one row here: how it is saved, and every other check of it. A type name has a file of its own
  * (`a-type-name-has-one-length-rule-for-every-check.test.js`).
@@ -21,8 +23,11 @@ import assert from 'node:assert/strict';
 import {
   conversionStepIssues, ConvertRecordsZ, MAX_MESSAGE_LENGTH, MAX_PATTERN_LENGTH, MAX_RULE_LENGTH, TYPE_NAME_MAX,
 } from '../../schema/dist/internal.js';
+import { factTextError } from '../../server/dist/brain/record-checks.js';
 import { recordViewOf } from '../../server/dist/brain/record-view.js';
 import { trustedPlan } from '../../server/dist/brain/write-plan/trust.js';
+import { shapeError } from '../../server/dist/brain/write-shape.js';
+import { gatherClasses, inferFromData } from '../../server/dist/rdf/schema-from-data.js';
 import { schemaFromRdf } from '../../server/dist/rdf/schema-from-rdf.js';
 import { schemaGraph } from '../../server/dist/rdf/schema-owl-shacl.js';
 import { sourceAddressRefusal } from '../../server/dist/rdf/source-address.js';
@@ -31,7 +36,8 @@ import { SpaceMetaBody } from '../../server/dist/spaces/body-schemas.js';
 import { validateEntity } from '../../server/dist/spaces/schema-validation.js';
 import { MAX_NOTE_CHARS, queueChangeNote, SyncNoteBody } from '../../server/dist/sync/change-notes.js';
 import { IncomingFactDoc } from '../../server/dist/sync/incoming-schemas.js';
-import { MAX_SOURCE_ADDRESS_LENGTH } from '../../server/dist/util/request-bounds.js';
+import { MAX_FACT_LENGTH, MAX_SOURCE_ADDRESS_LENGTH } from '../../server/dist/util/request-bounds.js';
+import { iri, lit, q } from './_rdf-import-spool-doors.mjs';
 
 const GRIN = '\u{1F600}';
 const BASE = 'https://ythril.example.org/ld/space-limits/';
@@ -69,6 +75,28 @@ const message = (text) => ({ rules: { limits: { rule: 'self.properties.title != 
 const keyed = (key) => ({ propertySchemas: { [key]: { type: 'string' } } });
 const split = (when) => ({ op: 'splitType', kind: 'entity', from: 'Person', cases: [{ when, to: 'Titled' }], otherwise: 'Person' });
 const AFTER_SPLIT = { typeSchemas: { entity: { Person: { propertySchemas: { title: { type: 'string' } } }, Titled: { propertySchemas: { title: { type: 'string' } } } } } };
+/** An end of an edge, as a schema names a type whose name holds a colon: `entity:` before the name. */
+const KIND = 'entity:';
+const end = (char, count) => {
+  const head = `${KIND}a:`;
+  return `${head}${char.repeat(count - head.length)}`;
+};
+/** The ends of the edge that a data file shows between two subjects of one class, whose label is the type's name. */
+async function inferredEnds(label) {
+  const person = iri('https://vocab.example/Person');
+  const knows = iri('https://vocab.example/knows');
+  const [ann, bob] = ['ann', 'bob'].map(name => iri(`https://people.example/${name}`));
+  const groups = [
+    [q(person, iri('http://www.w3.org/2000/01/rdf-schema#label'), lit(label))],
+    ...[[ann, bob], [bob, ann]].map(([one, other]) => [q(one, iri('http://www.w3.org/1999/02/22-rdf-syntax-ns#type'), person), q(one, knows, other)]),
+  ].map(quads => ({ key: quads[0].subject.value, subject: quads[0].subject, quads }));
+  const names = addressNames({ rdf: RDF });
+  const source = { groups: async function* () { yield* groups; }, skip: new Set(), namesOf: () => names, blankNodes: 'refuse' };
+  const classes = await gatherClasses(source, { predicates: 10, classes: 10 });
+  const { built } = await inferFromData(source, classes, { typeSchemas: {}, names }, { minSupport: 1, minConfidence: 0, functional: false, maxPredicates: 10, maxPairs: 10 });
+  assert.deepEqual(built.map(b => b.kind).sort(), ['edge', 'entity'], 'the file shows one type and one edge, whatever its ends are called');
+  return built.find(b => b.kind === 'edge').def.endpoints;
+}
 const PUBLISHER = { id: 'net-limits', label: 'limits', type: 'pubsub', spaces: ['general'], members: [{ instanceId: 'below', direction: 'push' }] };
 
 /** Each text: its limit, how one of a given length is written, and each check of it as "does it take this text". The first is how it is saved. */
@@ -124,6 +152,20 @@ const TEXTS = {
       'the body of a sync': (t) => SyncNoteBody.safeParse({ note: t }).success,
       // Past its checks the queue asks for a database, which this file has none of: that error says that the note was taken.
       'the queue of a network': (t) => queueChangeNote(PUBLISHER, { note: t, author: 'limits' }).then(a => !('refusal' in a), () => true),
+    },
+  },
+  'a fact': {
+    max: MAX_FACT_LENGTH, write: repeated, checks: {
+      'the doors that save one': (t) => factTextError(t) === null,
+      'the door that changes one': (t) => shapeError('fact', { fact: t }) === null,
+      'a record from a member': (t) => IncomingFactDoc.shape.fact.safeParse(t).success,
+    },
+  },
+  // As long as a type name, with the kind before it.
+  'an end of an edge': {
+    max: TYPE_NAME_MAX, write: end, checks: {
+      'the body a schema is saved with': (t) => SpaceMetaBody.safeParse({ typeSchemas: { edge: { knows: { endpoints: { from: [t] } } } } }).success,
+      'the schema inferred from a data file': async (t) => (await inferredEnds(t.slice(KIND.length)))?.from?.includes(t) === true,
     },
   },
 };

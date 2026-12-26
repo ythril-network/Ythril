@@ -97,7 +97,7 @@ describe('the record checks have one home', () => {
     const home = new Set(['server/src/brain/write-shape.ts', 'server/src/brain/record-checks.ts']);
     const offenders = trackedSources(SERVER_CODE_ROOTS, { untracked: true })
       .filter(f => !home.has(f))
-      .filter(f => /\.length\s*>=?\s*MAX_FACT_LENGTH\b/.test(stripComments(readFileSync(path.join(REPO_ROOT, f), 'utf8'))));
+      .filter(f => /(?:\.length\s*>=?\s*|\boverCodePoints\([^,()]*,\s*)MAX_FACT_LENGTH\b/.test(stripComments(readFileSync(path.join(REPO_ROOT, f), 'utf8'))));
     assert.deepEqual(offenders, [], 'a second copy of the fact cap is a check the import\'s dry plan does not run');
   });
 
