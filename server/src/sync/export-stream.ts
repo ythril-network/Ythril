@@ -31,6 +31,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { isNewerCopy } from './held-tombstone-rules.js';
 import { createChunkedDecryptor, isChunkedEnvelope, resolveMasterSecret } from '../config/secretbox.js';
 import { REPLICATED_FAMILIES } from './replicated-families.js';
@@ -298,7 +299,10 @@ async function plainFrom(file: string, start: number): Promise<Readable> {
   let size: number;
   try { ({ bytesRead: read } = await fd.read(head, 0, head.length, 0)); size = (await fd.stat()).size; } finally { await fd.close(); }
   if (!isChunkedEnvelope(head.subarray(0, read), size)) return fs.createReadStream(file, { start, highWaterMark: 256 * 1024 });
-  const plain = fs.createReadStream(file, { highWaterMark: 256 * 1024 }).pipe(createChunkedDecryptor(resolveMasterSecret()));
+  // The decryptor (the one step that throws, for no key) is made BEFORE the stream, so nothing is open when it does.
+  const plain = createChunkedDecryptor(resolveMasterSecret());
+  // Joined, so a failure of the file reaches whoever reads the plaintext, and the file is closed when that reader stops. The reader gets the failure from the stream it holds.
+  void pipeline(fs.createReadStream(file, { highWaterMark: 256 * 1024 }), plain).catch(() => { /* told to the reader */ });
   if (start === 0) return plain;
   let skip = start;
   return Readable.from((async function* () {

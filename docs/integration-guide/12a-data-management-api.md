@@ -181,7 +181,7 @@ Local retention never deletes a backup a standing restore names.
 
 ### GET /api/admin/data/backups
 
-List all available backups, sorted newest first.
+List all available backups, sorted newest first. A folder in `<data-root>/backups/` without a `manifest.json` is no backup and is not listed: a backup that failed on an earlier version can have left one, and it may be deleted by hand while no backup runs.
 
 ```http
 GET /api/admin/data/backups

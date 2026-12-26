@@ -18,6 +18,7 @@
  * directory.
  */
 import fs from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import { FILE_MODE, mkdirPrivateSync } from '../util/fs-modes.js';
 import { resolveMasterSecret, deriveKey, encryptWithKey, type DerivedKey } from '../config/secretbox.js';
 import path from 'node:path';
@@ -127,13 +128,12 @@ export async function dumpDatabase(uri: string, destDir: string, opts: DumpOptio
     for (const name of collectionNames) {
       const col = db.collection(name);
       const destFile = path.join(destDir, `${name}.ndjson`);
-      const stream = fs.createWriteStream(destFile, { encoding: 'utf8', mode: FILE_MODE });
 
       let count = 0;
       // Each batch is bounded by the client's socket timeout inside an act (`bounded-client-options.ts`), never the whole read.
       const cursor = col.find({}).batchSize(CURSOR_BATCH_SIZE);
 
-      try {
+      const lines = async function* (): AsyncGenerator<string> {
         for await (const doc of cursor) {
           // Extended JSON, not `JSON.stringify`.
           //
@@ -152,17 +152,16 @@ export async function dumpDatabase(uri: string, destDir: string, opts: DumpOptio
           // only bites once the database is large. `dk` is derived once above, so this is a cheap AES call plus
           // a fresh IV, not a key derivation.
           const line = EJSON.stringify(doc, { relaxed: true });
-          stream.write((dk ? encryptWithKey(line, dk) : line) + '\n');
+          yield (dk ? encryptWithKey(line, dk) : line) + '\n';
           count++;
         }
+      };
+      // Joined, so the disk's own error is what the dump fails with, the reading stops at it, and a slow disk holds the reading back.
+      try {
+        await pipeline(lines(), fs.createWriteStream(destFile, { encoding: 'utf8', mode: FILE_MODE }));
       } finally {
         await cursor.close().catch(() => {});
       }
-
-      // Flush the write stream
-      await new Promise<void>((resolve, reject) => {
-        stream.end((err?: Error | null) => (err ? reject(err) : resolve()));
-      });
 
       manifestCollections.push({ name, count });
       log.debug(`dump: ${name} → ${count} docs`);
