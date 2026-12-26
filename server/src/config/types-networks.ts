@@ -263,6 +263,7 @@ export interface VoteRound {
   /**
    * LOCAL: the id of the token this instance gave the joiner whose invite opened this round. Its member is stored only while that token exists.
    * `null` where the administrator opened the round, so no such token belongs to it. Absent on a round of a version without this field.
+   * `'replaced'` (`TOKEN_REPLACED`, `networks/admit-member.ts`) where the first start with this field found no token that is this join's own: it is over.
    */
   joinerTokenId?: string | null;
   spaceId?: string;              // populated for space_deletion, space_wipe, meta_change and space_addition rounds (space_addition: the NETWORK's id for it)
