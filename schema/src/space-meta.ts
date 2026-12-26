@@ -69,15 +69,17 @@ const SchemaPatternZ = z.string().max(500).refine(p => !hasReDoSRisk(p), { messa
 
 /** The longest type name a schema may declare: the per-type maps' key bound, read by every door that takes a type name (Q-744). */
 export const TYPE_NAME_MAX = 200;
+/** A type name by its length: 1 to {@link TYPE_NAME_MAX} characters (code points: most emoji are one). Every check of that length asks this, so no two count differently. */
+export const TypeNameZ = z.string().min(1).max(TYPE_NAME_MAX);
 
 /** The most earlier names one type or property keeps in `renamedFrom` (Q-1009): a further rename keeps the newest and drops the oldest. */
 export const RENAMED_FROM_MAX = 20;
 /**
  * Q-1009: the earlier names of a type or a property, newest first. The server writes it from a schema write's rename steps (`renamed-from.ts`),
  * so a version text says a name was renamed and a diff of two versions names the rename instead of a removal and an addition. Each name is
- * bounded as a type name is (`TYPE_NAME_MAX`, declared above so it is set when this runs).
+ * bounded as a type name is (`TypeNameZ`, declared above so it is set when this runs).
  */
-const RenamedFromZ = z.array(z.string().min(1).max(TYPE_NAME_MAX)).max(RENAMED_FROM_MAX);
+const RenamedFromZ = z.array(TypeNameZ).max(RENAMED_FROM_MAX);
 
 export const PropertySchemaZ = z.object({
   /*
@@ -150,7 +152,7 @@ export const TYPE_RELATION_TARGETS_MAX = 32;
  * internals (the closure walks them as map keys).
  */
 const TypeRelationListZ = z.array(
-  z.string().min(1).max(TYPE_NAME_MAX).refine(n => !isObjectInternalKey(n), { message: 'a type relation may not name an object\'s internals' }),
+  TypeNameZ.refine(n => !isObjectInternalKey(n), { message: 'a type relation may not name an object\'s internals' }),
 ).min(1).max(TYPE_RELATION_TARGETS_MAX).refine(list => new Set(list).size === list.length, { message: 'a type relation names each type once' })
   // A set of types, so its ORDER says nothing and is not kept: stored in code-unit order, the order the RDF export writes
   // and the import reads, so the schema a member exports reads back as the one it holds, and two members that declare one set hold one text.
@@ -298,7 +300,7 @@ export const TypeSchemaZ = z.preprocess(takeBackLibraryDefinition, z.union([
      * Q-765: an edge label's inverse name, symmetry and transitivity. Edge-only (COLLECTION_SCOPED_FIELDS); what contradicts within one type
      * is refused in TypeSchemasZ, across labels at the save doors (`typeSchemasRefusal`), never here: a stored meta is parsed by this body.
      */
-    inverseOf: z.string().min(1).max(TYPE_NAME_MAX).refine(n => !isObjectInternalKey(n), { message: 'inverseOf may not name an object\'s internals' }).optional(),
+    inverseOf: TypeNameZ.refine(n => !isObjectInternalKey(n), { message: 'inverseOf may not name an object\'s internals' }).optional(),
     symmetric: z.boolean().optional(),
     transitive: z.boolean().optional(),
     /*
@@ -451,7 +453,7 @@ function atPath(obj: unknown, path: string): unknown {
  * type to `string`. The SHAPE is still built from the tuple, so a fifth type joins this door on the commit
  * that declares it.
  */
-const perTypeMap = () => z.preprocess(refuseInternalKeys, z.record(z.string().min(1).max(TYPE_NAME_MAX), TypeSchemaZ)).optional();
+const perTypeMap = () => z.preprocess(refuseInternalKeys, z.record(TypeNameZ, TypeSchemaZ)).optional();
 
 /**
  * Could a schema declare a type of this name? A non-empty string of at most {@link TYPE_NAME_MAX} characters that names no object's
@@ -459,7 +461,8 @@ const perTypeMap = () => z.preprocess(refuseInternalKeys, z.record(z.string().mi
  * record-only name in a type's history), which a caller could then never ask for, or a map key that reaches a prototype.
  */
 export function isDeclarableTypeName(name: unknown): name is string {
-  return typeof name === 'string' && name.length >= 1 && name.length <= TYPE_NAME_MAX && !isObjectInternalKey(name);
+  const read = TypeNameZ.safeParse(name);
+  return read.success && !isObjectInternalKey(read.data);
 }
 
 /**

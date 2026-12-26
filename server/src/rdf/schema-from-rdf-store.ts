@@ -17,7 +17,7 @@
  * Pure: no store, no file, no network.
  */
 import type { KnowledgeType } from '@ythril-network/schema';
-import { RENAMED_FROM_MAX, TYPE_NAME_MAX } from '@ythril-network/schema/internal';
+import { RENAMED_FROM_MAX, TypeNameZ } from '@ythril-network/schema/internal';
 import { decimalLexical, temporalKind, type BlankTerm, type IriTerm, type Quad, type Term } from './literals.js';
 import { STANDARD_PREFIXES, YTHRIL_NS } from './ythril-vocabulary.js';
 
@@ -332,8 +332,7 @@ export function renamedFromOf(term: Term): string[] | null {
   if (text === null) return null;
   let list: unknown;
   try { list = JSON.parse(text); } catch { return null; }
-  return Array.isArray(list) && list.length <= RENAMED_FROM_MAX && list.every(n => typeof n === 'string' && n.length > 0 && n.length <= TYPE_NAME_MAX)
-    ? list as string[] : null;
+  return Array.isArray(list) && list.length <= RENAMED_FROM_MAX && list.every(n => TypeNameZ.safeParse(n).success) ? list as string[] : null;
 }
 
 /** A decimal's lexical form with no sign `+`, no leading or trailing zero: the form {@link decimalLexical} prints. */

@@ -225,6 +225,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Recall:** on a collection of 1 000 records or more, a query word held by 1 000 or more of them no longer ranks the text search; a recall there answers in milliseconds, not seconds; a query of only such words ranks by meaning alone, and only its first 16 distinct words count.
 - **Recall:** the collection, projection and parent-file steps of a recall result live in their own module; no answer changes.
 - **API:** a store failure on `POST /api/<tool>` and on MCP reads `Error: ` before its sentence, as every other tool error does; the structured body's `error` and other routes' sentences are unchanged.
+- **API:** on REST, the length limits for spaces, schemas, the schema library, tokens and networks count characters (code points), as MCP does: most emoji are one, where they were two. A webhook secret needs 8 characters in the same count; stored secrets stay valid.
 - **Ingest:** `ingest` (REST and MCP) limits each `extraction` list (sessions 1000, entities 5000, existing entities 5000, dated events 5000, claims 20000, edges 20000); past one is a 400 naming the list and limit, writing nothing.
 - **Metrics:** the sync tombstone metrics are declared in a module of their own; their names, labels and help texts are unchanged.
 - **Metrics:** the help text of `ythril_embedding_queue_depth` says it counts embedding calls in flight, not a backlog of jobs; its name and value are unchanged.
@@ -424,6 +425,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Trusted proxies:** a `TRUST_PROXY` range written as an IPv4 address in IPv6 form no longer trusts every client (proxy-addr 2.0.8, GHSA-jqcg-44mw-7w3h).
 - **Face recognition:** pictures, uploaded or from a peer, are read by sharp 0.35.6, without known holes (GHSA-f88m-g3jw-g9cj, GHSA-rgj7-g3m4-5g8c, GHSA-wq5f-xc86-pv6w). It concerns servers with an image level of `recognition` or `auto`.
 - **Requests:** two faults are closed: one let a request without a login stop the server (body-parser 2.4.0, GHSA-27r3-jxmh-p828), one left memory behind on it (compression 1.8.2, GHSA-vc2v-76pw-4v95).
+- **Requests:** bodies are checked by zod 4.6.7, without its known hole (GHSA-mrhx-c7xc-m3w5). `@ythril-network/schema` needs zod 4.6.6 or later.
 - **Packages:** those for MCP, outgoing requests, rate limits and Markdown are raised to versions without their known holes rated high.
 - **Checks:** a weekly job searches every pinned image, the packages each sidecar's `requirements.txt` names, and the npm packages of server and client for critical security holes that have a fix. Those rated high are a warning.
 - **Checks:** the container check reads `00` and `0:0` as root and a compose `user:` over a Dockerfile `USER`; the image pin check resolves every Dockerfile base image.

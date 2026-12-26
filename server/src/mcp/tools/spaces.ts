@@ -290,9 +290,8 @@ export const update_spaceTool: ToolHandler = {
       // Named from the tool's own schema, as `schema_update`'s is: a new argument is named here by being declared.
       throw new Error(`At least one of ${forwardedArgNames(update_spaceTool, NOT_A_SPACE_CHANGE).join(', ')} must be provided`);
     }
+    // Empty after the trim. The length limits are the input schema's, which counts characters as the REST body does: none is counted again here.
     if (newLabel !== undefined && newLabel.length === 0) throw new Error('label must not be empty');
-    if (newDesc !== undefined && newDesc.length > SPACE_PURPOSE_MAX) throw new Error(`purpose must not exceed ${SPACE_PURPOSE_MAX} characters`);
-    if (newLabel !== undefined && newLabel.length > 200) throw new Error('label must not exceed 200 characters');
     // `meta.purpose` directly. Until 3.0 this sent `description` and let the planner fold it in — that fold is
     // gone with the alias, so a tool still sending the old spelling would now be dropped by a `.strict()` body
     // rather than rewritten. The planner is the same one the REST route uses, so both doors keep one rule.
