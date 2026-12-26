@@ -47,7 +47,10 @@ import { spaceStamp, readAtStamp, type Stamped } from '../db/space-generation.js
 import { LruMap } from '../util/lru-map.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { COUNTED_FILE_ROW } from '../files/live-file-row.js';
-import { readErShape, joinDeclared, declaredEntityTypes, declaredLabelReadings, type ErModel, type ErObserved } from './er-model.js';
+import {
+  readErShape, joinDeclared, declaredEntityTypes, declaredLabelReadings, observedRows, ER_ENTITY_SCAN_LIMIT, ER_ROWS_MAX,
+  type ErModel, type ErObserved,
+} from './er-model.js';
 
 /** The record counts a space meta reports. */
 export interface SpaceStats { facts: number; entities: number; edges: number; chrono: number; files: number }
@@ -60,10 +63,14 @@ const READ_PARTS = ['entities', 'edges', 'links', 'facts', 'chrono', 'files'] as
 /**
  * Spaces whose shape is kept, least recently read dropped first — bounded (it was a Map that only grew, and a
  * deleted space's entry outlived it), and an entry is forgotten when its space is deleted (`forgetSpaceShape`).
- * A shape is counts plus the observed type model, small beside the scans it spares (bundle-30 I6, C7).
+ * A shape is counts plus the observed type model, small beside the scans it spares (bundle-30 I6, C7) — as long as
+ * the records have a few types. One row per type makes it any size, so the shapes are bounded by their rows together
+ * as well: that is room for two of the largest ones, of a scan in which every entity has a type of its own, and for no third space beside them.
  */
 const SPACE_SHAPE_CACHE_SPACES = 256;
-const cache = new LruMap<string, Stamped<SpaceShape>>(SPACE_SHAPE_CACHE_SPACES);
+const SPACE_SHAPE_CACHE_ROWS = 2 * (ER_ENTITY_SCAN_LIMIT + ER_ROWS_MAX);
+const cache = new LruMap<string, Stamped<SpaceShape>>(SPACE_SHAPE_CACHE_SPACES, undefined,
+  { weigh: kept => observedRows(kept.value.observed), maxWeight: SPACE_SHAPE_CACHE_ROWS });
 const building = new Map<string, { stamp: string; promise: Promise<SpaceShape> }>();
 let builds = 0;
 

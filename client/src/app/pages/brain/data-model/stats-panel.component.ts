@@ -2,6 +2,7 @@
  * The Data model tab's left panel (bundle-431, Q-1057; design 2, 8.6, 9.3, 9.8, 9.10, 10.4, 10.5): what the space holds, or what the selected
  * type, line or kind holds.
  *
+ * - Whatever is selected: the model's `notListed` in words, since any view can lack a type or a relationship that is not listed.
  * - Nothing selected: the five busiest shown types (count, and share "of the records read"), the model's `truncated` in words, the types with
  *   no records, the undeclared types, the dangling edges.
  * - A type: its count and share, each field's fill (filled of scanned, `truncated` in words), the newest and last changed record (name, date),
@@ -72,7 +73,7 @@ interface FieldRow { name: string; declared: boolean | undefined; filled: number
     .sp-retry { padding: 3px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-elevated, var(--bg-secondary)); color: var(--text-primary); font: inherit; cursor: pointer; }
     .sp-retry:hover { border-color: var(--accent); }
     .sp-retry:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-    .sp-truncated, .sp-fill-truncated { color: var(--warning, var(--text-secondary)); }
+    .sp-truncated, .sp-not-listed, .sp-fill-truncated { color: var(--warning, var(--text-secondary)); }
     .sp-edge { display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; min-width: 0; }
     .sp-arrow { color: var(--text-secondary); }
     .sp-date { margin-left: 6px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
@@ -88,6 +89,10 @@ interface FieldRow { name: string; declared: boolean | undefined; filled: number
           <p class="sp-status" [class.sr-only]="st.silent">{{ st.text }}@if (st.reason; as m) {&ngsp;<span class="sp-reason">{{ m }}</span> }</p>
         }
       </div>
+      @if (model().notListed; as left) {
+        <section><p class="sp-not-listed">{{ 'brain.dataModel.stats.notListed' | transloco:
+          { types: num(left.entityTypes), relations: num(left.relationships), limit: num(left.limit) } }}</p></section>
+      }
       @switch (view()) {
         @case ('space') {
           @if (model().truncated; as t) {
@@ -271,8 +276,11 @@ export class StatsPanelComponent {
     for (const n of sceneModelOf(this.model()).nodes) if (!ids.has(n.id)) hidden.add(recordKindOf(n));
     return hidden;
   });
-  /** The records read: the sum of the type counts, which a share is of (not `totals.entities`, which a cut-short read did not reach). */
-  private readonly recordsRead = computed(() => this.model().entityTypes.reduce((s, t) => s + t.count, 0));
+  /**
+   * The records read: the sum of the type counts, those of the types that are not listed too. A share is of them (not of `totals.entities`,
+   * which a cut-short read did not reach).
+   */
+  private readonly recordsRead = computed(() => this.model().entityTypes.reduce((s, t) => s + t.count, this.model().notListed?.entities ?? 0));
   /** The model's types the shown scene holds, each with its share. */
   private readonly shownTypes = computed(() => {
     const ids = this.shownIds(), read = this.recordsRead();

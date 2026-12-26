@@ -294,7 +294,8 @@ export class SpaceRdfCardComponent {
   private readonly fixedEdgesRead = signal<{ space: string; counts: Record<string, number>; truncated: boolean } | { space: string; failed: true } | null>(null);
   /**
    * The read of the space shown now, as the warning words it (final review F6, lenses L3.7 and L4.1): loading until it answers, failed when
-   * it did not, "about" when the ER model was cut short. A read for another space is no count of this one (Q-1069 review Lb).
+   * it did not, "or more" when the ER model was cut short or leaves relationships out. A read for another space is no count of this one
+   * (Q-1069 review Lb).
    */
   private readonly fixedEdges = computed((): { counts: Record<string, number>; count: EdgeCountState } => {
     const read = this.fixedEdgesRead();
@@ -396,7 +397,7 @@ export class SpaceRdfCardComponent {
         if (!model) { this.fixedEdgesRead.set({ space: id, failed: true }); return; }
         const counts: Record<string, number> = {};
         for (const r of model.relationships ?? []) if (fixed.includes(r.label)) counts[r.label] = (counts[r.label] ?? 0) + r.count;
-        this.fixedEdgesRead.set({ space: id, counts, truncated: !!model.truncated });
+        this.fixedEdgesRead.set({ space: id, counts, truncated: !!model.truncated || !!model.notListed?.relationships });
       }));
       onCleanup(() => sub.unsubscribe());
     });

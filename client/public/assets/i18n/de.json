@@ -3279,6 +3279,7 @@
   "brain.dataModel.stats.danglingHint": "Beziehungen, deren anderes Ende kein Eintrag mehr hält, nach der Art des fehlenden Endes",
   "brain.dataModel.stats.danglingAll": "Insgesamt",
   "brain.dataModel.stats.modelTruncated": "Gekürzt: das Modell hat nach {{limit}} gelesenen Einträgen aufgehört ({{scan}}); die Zahlen erfassen nur einen Teil des Space.",
+  "brain.dataModel.stats.notListed": "Typen, die nicht im Modell sind: {{types}}. Beziehungen, die nicht im Modell sind: {{relations}}. Das Modell enthält jeden Typ, den das Schema deklariert, die Typen in Klammern, bis zu {{limit}} weitere Typen, nämlich die mit den meisten Einträgen, und bis zu {{limit}} Beziehungen zwischen ihnen.",
   "brain.dataModel.stats.records": "Einträge",
   "brain.dataModel.stats.noSchema": "Für diesen Typ ist kein Schema deklariert",
   "brain.dataModel.stats.loading": "Die Statistik dieses Typs wird gelesen…",

@@ -344,6 +344,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Records:** the answer to an update, and its webhook, is the record as stored. An entity's and an edge's left out what the update set in fields such as `superseded`; a chrono entry's kept a field removed with `deleteFields`.
 - **Records:** an update that writes a text under one spelling of a language tag and removes another (`label@DE` to `label@de`) keeps the text; it removed both.
 - **Records:** an edge update that changes its label no longer deletes a write that landed after the edge was read: it answers `412`, as a moved version does elsewhere. Before, the newer write was lost with a `200`.
+- **Spaces:** what a space holds (`actualSchema` of its meta, the data model in the app) is listed up to 5,000 types and 5,000 relationships, those with the most records, beside every declared type. `notListed` numbers the rest. A name over 200 characters reads `(name over 200 characters)`.
 - **Spaces:** a search-index readiness check stops within a second when its database connection closes, not asking the closed connection for up to a minute.
 - **Spaces:** MCP `space_stats` answers `embedQueue` (`pending`, `processing`, `failed`: records not searchable yet) as REST stats does; the doors that count a space's records read one function and answer one number.
 - **Spaces:** `update_space` refused for a face width the space's stored descriptors rule out answers 409 and `Error: <sentence>` on MCP and `POST /api/update_space`, as `PATCH /api/spaces/:id` does.

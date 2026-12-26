@@ -42,6 +42,8 @@ import type { ClientSession } from 'mongodb';
 import { col, asFilter } from '../db/mongo.js';
 import { readRowsById } from '../db/read-by-id.js';
 import { distinctStringsOf } from '../db/distinct-strings.js';
+import { namedWithin, type NameRead } from '../db/named-within.js';
+import { MAX_PEER_PATH_LENGTH } from '../util/request-bounds.js';
 import { getConfig } from '../config/loader.js';
 import { andPredicates } from '../db/and-predicates.js';
 import { writtenHereFilter } from '../sync/written-here.js';
@@ -239,20 +241,26 @@ export function assertLinkRecords(spaceId: string): void {
  * the two classes that do not need it do not pay a query.
  *
  * `limit` bounds the ROWS read, not the groups, and the caller is told whether it bit: a diagram built from
- * a truncated scan has to say so.
+ * a truncated scan has to say so. A link with an end over `longestId` characters is left out, whether or not a record
+ * has that id; the path of a file may be as long as a path can be. The rows are read one by one, so the id or path of
+ * a record is held once and not once for each of its links.
  */
 export async function linkGroupsOfClass(
-  spaceId: string, cls: LinkClass, limit: number,
+  spaceId: string, cls: LinkClass, limit: number, longestId: number,
 ): Promise<{ groups: string[][]; truncated: boolean }> {
-  const rows = await col<LinkDoc>(spaceCollection(spaceId, 'links'))
-    .find(asFilter<LinkDoc>({ spaceId, fromKind: cls.kind, toKind: cls.toKind }),
-          { projection: { from: 1, to: 1 }, limit })
-    .toArray() as Array<{ from: string; to: string }>;
+  const cursor = col<LinkDoc>(spaceCollection(spaceId, 'links'))
+    .find<{ from?: NameRead; to?: NameRead }>(asFilter<LinkDoc>({ spaceId, fromKind: cls.kind, toKind: cls.toKind }), {
+      projection: { _id: 0, from: namedWithin('from', cls.kind === 'file' ? MAX_PEER_PATH_LENGTH : longestId), to: namedWithin('to', longestId) },
+      limit,
+    });
 
   const byFrom = new Map<string, string[]>();
-  for (const r of rows) {
-    const ids = byFrom.get(r.from);
-    if (ids) ids.push(r.to); else byFrom.set(r.from, [r.to]);
+  let rows = 0;
+  for await (const { from, to } of cursor) {
+    rows++;
+    if (typeof from !== 'string' || typeof to !== 'string') continue;
+    const ids = byFrom.get(from);
+    if (ids) ids.push(to); else byFrom.set(from, [to]);
   }
 
   if (Object.keys(cls.scope).length > 0) {
@@ -260,7 +268,7 @@ export async function linkGroupsOfClass(
       spaceId, cls.collection, [...byFrom.keys()], { _id: 1 })).map(d => d._id));
     for (const from of [...byFrom.keys()]) if (!admitted.has(from)) byFrom.delete(from);
   }
-  return { groups: [...byFrom.values()], truncated: rows.length >= limit };
+  return { groups: [...byFrom.values()], truncated: rows >= limit };
 }
 
 /** One link row, as both batched readers below project it. */

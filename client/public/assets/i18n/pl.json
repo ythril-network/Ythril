@@ -3279,6 +3279,7 @@
   "brain.dataModel.stats.danglingHint": "Relacje, których drugiego końca nie trzyma już żaden rekord, według rodzaju brakującego końca",
   "brain.dataModel.stats.danglingAll": "Razem",
   "brain.dataModel.stats.modelTruncated": "Skrócone: model przestał czytać po {{limit}} wpisach ({{scan}}), więc liczby obejmują tylko część przestrzeni.",
+  "brain.dataModel.stats.notListed": "Typy poza modelem: {{types}}. Relacje poza modelem: {{relations}}. Model zawiera każdy typ zadeklarowany w schemacie, typy w nawiasach, do {{limit}} innych typów, tych z największą liczbą rekordów, oraz do {{limit}} relacji między nimi.",
   "brain.dataModel.stats.records": "Rekordy",
   "brain.dataModel.stats.noSchema": "Dla tego typu nie zadeklarowano schematu",
   "brain.dataModel.stats.loading": "Odczytywanie statystyk tego typu…",
