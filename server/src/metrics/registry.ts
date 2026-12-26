@@ -1000,14 +1000,13 @@ export const fileActAnswersTotal = counterMirroringTally({
 });
 
 /**
- * Stamps a file tombstone took from the wall clock alone because the clock's seed (the highest stored `positionAt`) could not be read, by `space`.
- * The restart guarantee is the seed's, so each is a stamp that rests on the wall clock being ahead of what an earlier run handed out; the line
- * beside it (`File tombstone clock seed`) says why, and this says how often. Kept by `files/tombstones.ts` (which this module imports for its
+ * Stamps a file tombstone took from the wall clock and the members' acknowledgements because the clock's seed (the highest stored `positionAt`) could
+ * not be read, by `space`. Such a stamp lies above everything a member acknowledged, and can lie below a stored position; the line beside it (`File tombstone clock seed`) says why, and this says how often. Kept by `files/tombstones.ts` (which this module imports for its
  * gauge, so it cannot call back into it) and mirrored here at scrape time.
  */
 export const fileTombstoneSeedFallbackTotal = counterMirroringTally({
   name: 'ythril_file_tombstone_seed_fallback_total',
-  help: 'File tombstone stamps taken from the wall clock alone because the clock seed could not be read',
+  help: 'File tombstone stamps taken without the highest stored position because the clock seed could not be read',
   labelName: 'space',
   read: fileTombstoneSeedFallbackCounts,
 });

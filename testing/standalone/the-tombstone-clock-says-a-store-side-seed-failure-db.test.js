@@ -3,7 +3,7 @@
  *
  * ## The defect it would otherwise be
  *
- * The file stream's seed failure policy is `wall-clock`: a seed that cannot be read stamps from the wall clock alone, and the clock
+ * The file stream's seed failure policy is `wall-clock`: a seed that cannot be read stamps from the wall clock, and the clock
  * is bound to say so (`util/position-clock.ts`). The report used to say it only for a failure the store did not cause (a status
  * under 500), so the one case that matters most, a store that answers the write and not the read before it, was the one case
  * with no line and no count: a restart guarantee that is quietly off, with nothing to read.
@@ -66,7 +66,7 @@ describe('the file-tombstone clock says a store-side seed failure', { skip }, ()
   });
   after(async () => { restore(); unsubscribe(); await acts?.close(); });
 
-  it('the write still lands: the stamp comes from the wall clock alone', () => {
+  it('the write still lands: the stamp comes from the wall clock', () => {
     assert.ok(typeof seen.published?.positionAt === 'string', `the tombstone row holds no published position: ${JSON.stringify(seen.published)}`);
   });
 

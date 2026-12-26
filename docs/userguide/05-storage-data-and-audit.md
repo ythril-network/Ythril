@@ -533,9 +533,9 @@ The line has the same shape and the same limit as the one above — `at=` is the
 and the gauge `ythril_file_tombstone_oldest_hold_seconds` shows it as a number per space. Seen repeatedly, file
 deletions in that space are not reaching peers.
 
-**`File tombstone clock seed failed for space …` says a deletion was stamped from the server's clock alone.** The clock normally starts above the
-highest place already handed out; when the database cannot be read for it, the deletion still goes ahead, stamped from the wall clock, which is
-safe only while that clock is not behind an earlier run. The line comes once per window, and `ythril_file_tombstone_seed_fallback_total` counts
+**`File tombstone clock seed failed for space …` says a deletion was placed without the stored places.** The clock normally starts above the
+highest place already handed out; when the database cannot be read for it, the deletion still goes ahead, placed by the server's clock, above
+everything the members have confirmed. The line comes once per window, and `ythril_file_tombstone_seed_fallback_total` counts
 every such stamp per space.
 
 **`Write bound: the server did not answer … by its own deadline` names a write the database had to be told to drop.**

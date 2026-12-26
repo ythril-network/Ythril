@@ -20,7 +20,8 @@
  *  - **the unit and so the encoding**: microseconds are a safe integer, milliseconds an ISO instant of fixed width;
  *  - **what a failed seed does**: the records stream REFUSES the write (`positions_seed_unavailable`), because the stored maximum
  *    can be above the wall clock after a restore and a stamp below a position already handed out is the one thing the clock
- *    promises never to do; the file stream stamps from the wall clock alone and says so (its own docblock gives its reason);
+ *    promises never to do; the file stream stamps from the wall clock, above a floor that needs no read of the store, and says so (its own
+ *    docblock gives its reason);
  *  - **how many positions a stamp takes**: a block of `count` consecutive microseconds for the records (`withPositionHeld`'s
  *    `count`), one shared instant for a file slice.
  *
@@ -48,10 +49,10 @@ import { PositionClockUnusable, PositionsSeedUnavailable } from './errors.js';
 /** The unit a stream counts in: microseconds are a number (the records), milliseconds an ISO instant (the file tombstones). */
 export type PositionUnit = 'microseconds' | 'milliseconds';
 
-/** What a stream does with a seed it could not read: refuse the write, or stamp from the wall clock alone after saying so. */
+/** What a stream does with a seed it could not read: refuse the write, or stamp from the wall clock after saying so, above `floor`, which needs no read of the store. */
 export type SeedFailurePolicy =
   | { readonly policy: 'refuse' }
-  | { readonly policy: 'wall-clock'; readonly report: (err: unknown, spaceId: string) => void };
+  | { readonly policy: 'wall-clock'; readonly floor: (spaceId: string) => number; readonly report: (err: unknown, spaceId: string) => void };
 
 export interface PositionStreamConfig<U extends PositionUnit> {
   /** Names the stream in its errors (`record position`, `file tombstone position`). */
@@ -171,7 +172,7 @@ function clockOf(stream: PositionStream, spaceId: string): Promise<Clock> {
 /**
  * The clock for a WRITE, by the stream's policy on a seed it could not read. The records stream refuses the write
  * (`positions_seed_unavailable`, whose cause the doors classify: a store that is down is the store's 503); a stream that stamps
- * from the wall clock says so through its own reporter and starts from nothing, and does not remember the seed.
+ * from the wall clock says so through its own reporter and starts from its floor, and does not remember the seed.
  */
 async function clockForWrite(stream: PositionStream, spaceId: string): Promise<Clock> {
   try {
@@ -179,7 +180,7 @@ async function clockForWrite(stream: PositionStream, spaceId: string): Promise<C
   } catch (err) {
     if (stream.onSeedFailure.policy === 'refuse') throw new PositionsSeedUnavailable(stream.name, spaceId, err);
     stream.onSeedFailure.report(err, spaceId);
-    return { last: 0 };
+    return { last: Math.max(0, stream.onSeedFailure.floor(spaceId)) };
   }
 }
 
