@@ -9,6 +9,7 @@
  * The placement's host is held by the spec, which hands over its share, its answer or its failure when it chooses. The answer it hands over is the
  * page's own placement of the same model.
  */
+import type { Provider } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
@@ -27,9 +28,13 @@ import { PLACE_IN_STEPS } from './data-model/placement-token';
 import { PHONE_QUERY } from './data-model/phone';
 import { cloudOf, openingView, placeScene, type Viewport } from './data-model/scene-geometry';
 import { installSceneGl } from './data-model/scene-test-harness';
+import { heldTurns, turnsWithoutFrames } from './data-model/turn-row.fixture';
+import type { Vec3 } from './data-model/vec3';
 
 /** One more box than is placed at once, and exactly as many: the model draws a box a type and no kind box. */
 const LARGE = 151, AT_ONCE = 150;
+/** Enough boxes for a list of several parts, and the most rows a turn may add to one. */
+const ROWS = 450, A_TURN = 100;
 /** `count` boxes with a join each: the limit counts boxes, and the thousands of lines of `manyTypes` would only be drawn, for seconds a mount. */
 const boxes = (count: number): ErModel => { const many = manyTypes(count); return { ...many, relationships: many.relationships.slice(0, count) }; };
 const STAGE = { width: 1200, height: 700 };
@@ -40,7 +45,8 @@ interface HeldPlacement {
   readonly view: Viewport;
   readonly signal: AbortSignal;
   share(s: number): void;
-  answer(): void;
+  /** Answers the places, the page's own unless others are given. */
+  answer(points?: PlacedScene['points']): void;
   fail(reason: string): void;
 }
 let calls: HeldPlacement[] = [];
@@ -48,7 +54,7 @@ let calls: HeldPlacement[] = [];
 const held: PlaceInStepsHost = (scene, view, onProgress, signal) => new Promise<PlacedScene>((resolve, reject) => {
   calls.push({
     scene, view, signal, share: onProgress,
-    answer: () => { const points = placeScene(scene); resolve({ scene, points, open: openingView(scene, points, view) }); },
+    answer: (points = placeScene(scene)) => { resolve({ scene, points, open: openingView(scene, points, view) }); },
     fail: (reason) => reject(new Error(reason)),
   });
 });
@@ -72,12 +78,12 @@ function stubMedia(): void {
   undo.push(() => { if (before === undefined) delete w['matchMedia']; else w['matchMedia'] = before; });
 }
 
-function mount(model: ErModel): ComponentFixture<DataModelTabComponent> {
+function mount(model: ErModel, turns: Provider = turnsWithoutFrames): ComponentFixture<DataModelTabComponent> {
   TestBed.configureTestingModule({
     imports: [DataModelTabComponent, getTranslocoModule({ translation: { en: WORDS } })],
     providers: [
       { provide: BrainApi, useValue: { getErModel: () => of(model), getEntityTypeStats: () => NEVER } }, { provide: PLACE_IN_STEPS, useValue: held },
-      BrainStore, provideRouter([]), provideHttpClient(), provideHttpClientTesting(),
+      BrainStore, provideRouter([]), provideHttpClient(), provideHttpClientTesting(), turns,
     ],
   });
   const fixture = TestBed.createComponent(DataModelTabComponent);
@@ -93,6 +99,10 @@ const elOf = (f: ComponentFixture<DataModelTabComponent>): HTMLElement => f.nati
 /** Until `see` stops throwing: the parts of a large model arrive in turns of the page of their own. */
 const until = (f: ComponentFixture<DataModelTabComponent>, see: () => void): Promise<void> => vi.waitFor(() => { f.detectChanges(); see(); }, { timeout: 10_000, interval: 5 });
 const asked = (f: ComponentFixture<DataModelTabComponent>, n = 1): Promise<void> => until(f, () => expect(calls.length, 'the placement was not asked for').toBe(n));
+/** More turns than a list of `ROWS` rows takes to fill, for what must not have happened by then. */
+const turnsPass = async (f: ComponentFixture<DataModelTabComponent>): Promise<void> => { for (let i = 0; i < 2 * ROWS / A_TURN + 1; i++) { await new Promise((r) => setTimeout(r, 0)); f.detectChanges(); } };
+/** Places for a case that does not look at them: finding the page's own for this many boxes takes seconds. */
+const inAGrid = (scene: SceneModel): PlacedScene['points'] => new Map<string, Vec3>(cloudOf(scene).map((n, i) => [n.id, [(i % 24) * 260, Math.floor(i / 24) * 170, 0]]));
 const sceneIn = (el: HTMLElement): Element | null => el.querySelector('app-scene-3d');
 const boxOf = (el: HTMLElement, id: string): HTMLElement | undefined => [...el.querySelectorAll<HTMLElement>('.scene-hook [data-box]')].find((b) => b.dataset['node'] === id);
 const itemOf = (el: HTMLElement, id: string): HTMLButtonElement => [...el.querySelectorAll<HTMLElement>('app-data-model-sr-list li')].find((li) => new RegExp(`^\\s*${id}(?![\\w-])`).test(li.textContent ?? ''))!.querySelector('button')!;
@@ -108,6 +118,7 @@ describe('the Data model tab places a large space off the page\'s thread', () =>
     expect(sceneIn(el), 'a small model waits for its scene').not.toBeNull();
     expect(boxOf(el, 'Type-0')).toBeDefined();
     expect(calls).toHaveLength(0);
+    expect(el.querySelectorAll('app-data-model-sr-list li').length, 'the keyboard list of a small model waits for a turn').toBe(AT_ONCE);
   });
 
   it('above it: no scene until the places are there; the words are visible, the share stands outside the status, and the status region is there before it speaks', async () => {
@@ -202,11 +213,29 @@ describe('the Data model tab places a large space off the page\'s thread', () =>
     await asked(f, 2);
     expect(calls[0]!.signal.aborted, 'the run of the space that was left goes on').toBe(true);
     calls[0]!.answer();
-    await new Promise((r) => setTimeout(r, 0));
-    f.detectChanges();
+    await turnsPass(f);
     expect(sceneIn(el), 'the answer of the space that was left was drawn').toBeNull();
     calls[1]!.answer();
     await until(f, () => expect(sceneIn(el)).not.toBeNull());
+  });
+
+  it('the scene is mounted in a turn of its own: no list grows in the same one', async () => {
+    const turns = heldTurns(), f = mount(boxes(ROWS), turns.provider), el = elOf(f);
+    const look = (): { rows: number; scene: boolean } => ({ rows: el.querySelectorAll('app-data-model-sr-list li').length, scene: sceneIn(el) !== null });
+    await until(f, () => expect(turns.run(), 'the model did not arrive').toBe(true));
+    f.detectChanges();
+    let before = look(), grown: number | null = null, answered = false;
+    while (grown === null && turns.run()) {
+      f.detectChanges();
+      const now = look();
+      if (now.scene) grown = now.rows - before.rows;
+      before = now;
+      // as on a second visit: the places are there as soon as they are asked for, while the list still fills
+      if (!answered && calls.length) { answered = true; calls[0]!.answer(inAGrid(calls[0]!.scene)); }
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    expect(before.rows, 'premise: the list was still filling when the scene came').toBeLessThan(ROWS);
+    expect(grown, 'rows made in the turn that mounted the scene (null: it never came)').toBe(0);
   });
 
   /*
@@ -214,17 +243,15 @@ describe('the Data model tab places a large space off the page\'s thread', () =>
    * every row of them in one turn: half a second for 5,000 types.
    */
   it('a folded panel fills nothing unseen: each time it is opened its lists begin with one part, and end with every row', async () => {
-    const ROWS = 450, A_TURN = 250, many = boxes(ROWS);
+    const many = boxes(ROWS);
     const f = mount({ ...many, entityTypes: many.entityTypes.map((t) => ({ ...t, declared: false })) }), el = elOf(f);
     await asked(f);
     const rows = (): number => el.querySelectorAll('.dm-left .sp-undeclared li').length;
     const chevron = (): HTMLButtonElement => el.querySelector<HTMLButtonElement>('.dm-left .side-chevron')!;
-    /** As many turns as the lists take to fill: the keyboard list has as many parts, and this one begins behind it. */
-    const turns = async (): Promise<void> => { for (let i = 0; i < 10; i++) { await new Promise((r) => setTimeout(r, 0)); f.detectChanges(); } };
     expect(chevron().getAttribute('aria-expanded'), 'premise: in this window the panel starts folded').toBe('false');
     await until(f, () => expect(el.querySelectorAll('app-data-model-sr-list li').length).toBe(ROWS));
     for (const time of ['first', 'second']) {
-      await turns();
+      await turnsPass(f);
       chevron().click();
       f.detectChanges();
       expect(rows(), `opened the ${time} time, the panel shows no row`).toBeGreaterThan(0);
