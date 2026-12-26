@@ -314,12 +314,14 @@ export function refusePeerWrite(res: import('express').Response, err: unknown, a
  *
  * A token with NO `peerInstanceId` never reaches this check on the write
  * endpoints (isNonPeerSyncWrite gates first); a peer that no network here names
- * is governed by its token's space scope.
+ * is governed by its token's space scope. A parent taken for a time brings the
+ * bytes of files, which take another door, and none of what comes in here.
  *
  * Returns true if the write should be REJECTED (403).
  */
 export function isDirectionalWriteBlocked(spaceId: string, authToken: Record<string, unknown> | undefined): boolean {
-  return peerReach(getConfig(), authToken)?.(spaceId) === 'read';
+  const reach = peerReach(getConfig(), authToken)?.(spaceId);
+  return reach === 'read' || reach === 'files';
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
