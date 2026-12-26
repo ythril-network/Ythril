@@ -3,8 +3,8 @@
  *
  * ## Why a child
  *
- * - **A peak only rises.** `process.resourceUsage().maxRSS` is the high-water mark of the whole process, so a measurement taken
- *   in the test runner would read every file that ran in it before. A child that does nothing else reads the job.
+ * - **A peak only rises.** It is the high-water mark of the whole process, so a measurement taken in the test runner would read every
+ *   file that ran in it before. A child that does nothing else reads the job, and `_own-peak.mjs` leaves the runner's peak out.
  * - **A kill leaves what a crash leaves.** An out-of-memory kill, the ticket's own trigger, runs no `finally`, no disposer and no
  *   shutdown hook. A test that wants to know what a decrypted scratch copy does then has to END a process that way.
  * - **Its temp directory is its own.** The parent points `TEMP`/`TMP`/`TMPDIR` at a private directory, so "every file this job
@@ -20,10 +20,10 @@
  */
 import http from 'node:http';
 import { openMediaJobDoor, installFfmpeg, streamOfSize } from './_media-job-door.mjs';
+import { ownPeakKb as peakKb } from './_own-peak.mjs';
 import { listenOnLoopback } from '../_shared/local-server.mjs';
 
 const sc = JSON.parse(process.env['B89_CHILD'] ?? '{}');
-const peakKb = () => process.resourceUsage().maxRSS;
 const send = (m) => new Promise((resolve) => process.send(m, resolve));
 
 /** The file for a scenario: a stream of `size` bytes, or the file a parent wrote (`sourceFile`). */

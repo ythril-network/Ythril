@@ -19,21 +19,18 @@
  * The bound is a multiple of N, `WIRE_PEAK_MULTIPLE` below: about 7N separates the unchanged code from about 1N after the change
  * with room either side.
  *
- * ## What it does NOT claim, and the second case is that
+ * ## The face path
  *
- * With face recognition ON (the default) `embedFaces` decodes the WHOLE image to raw RGBA (`face-embedder.ts`,
- * `sharp(...).ensureAlpha().raw().toBuffer()`: width x height x 4, up to sharp's ~268 Mpx limit). So "memory grows sublinearly
- * with its file" is NOT true of the face path and this file does not pretend it is. The face case holds that path to its own
- * stated bound instead: the encoded bytes it still buffers plus two decoded copies of the pixels, `FACE_PIXEL_COPIES`. A change
- * that makes faces take the bounded path may only tighten it; a change that makes the face path hold more than that is a
- * regression this case sees.
+ * With face recognition ON `embedFaces` held the pixels of the WHOLE picture, four bytes each, so a small file could cost several hundred
+ * MB. Since Q-1031 its size comes from the header, and pixels are read only for the bundled recogniser, at most 3840 on the longer side.
+ * The face case holds a job to one bound for every picture, `FACE_PEAK`, over a file that is small and has many pixels.
+ *
+ * The bundled recogniser does not start in a test (its model files are not in the repository), so here no pixel is read at all. What the
+ * reading itself takes is measured in `a-large-picture-is-made-smaller-before-faces-are-searched.test.js`.
  *
  * ## Seen red
  *
- * All three are red on the unchanged code. Measured there (64 MiB image): encrypted 7.66 x, plaintext 6.65 x. The face case is red
- * too, and for the SAME reason, not because the face path is over its bound: with faces on the caption still goes through the
- * whole-file wire path first (842 MiB against a 446 MiB bound for a 103 MiB / 137 MiB-decoded image). It cannot show the face
- * path alone until the wire path is fixed; after that it holds the face path to the bound stated above.
+ * The wire cases on the code before bundle-89 (64 MiB image): encrypted 7.66 x, plaintext 6.65 x.
  *
  * Run: node --test testing/standalone/a-media-job-memory-is-pinned-against-its-file-size-db.test.js
  * (requires a prior `npm run build:server` and the test MongoDB; YTHRIL_TEST_MONGO_PORT names a non-default one)
@@ -59,8 +56,8 @@ const N = 64 * MIB;
  * streamed body costs about 1 or less. 2.5 sits between them with room for the allocator and the garbage collector's timing.
  */
 const WIRE_PEAK_MULTIPLE = 2.5;
-/** A chosen bound, not a derived one: decoded copies of the pixels the face path may hold at once (the buffer and sharp's own). */
-const FACE_PIXEL_COPIES = 2.5;
+/** A chosen bound, not a derived one: what a job with faces may add to the peak, whatever the picture. One whole picture of the case is 244 MiB. */
+const FACE_PEAK = 100 * MIB;
 
 let vision, scratch;
 
@@ -99,20 +96,17 @@ describe('a media job\'s memory against the size of its file (a child process pe
     });
   }
 
-  it(`face path (face recognition ON, the default): the peak stays within the encoded bytes plus ${FACE_PIXEL_COPIES} decoded copies of the pixels (the stated limit of the sublinear claim: the face path is NOT sublinear)`, async () => {
-    const width = 6000, height = 6000;
+  it(`face path (face recognition ON): a picture of 64 megapixels adds at most ${FACE_PEAK / MIB} MiB to the peak`, async () => {
+    const side = 8000;
     const big = path.join(scratch, 'big.png');
     const tiny = path.join(scratch, 'tiny.png');
-    // Uncompressed on purpose: the file is about as large as its pixels, so the encoded bytes AND the decode are both big.
-    await sharp({ create: { width, height, channels: 3, background: { r: 120, g: 130, b: 140 } } }).png({ compressionLevel: 0 }).toFile(big);
+    // One colour on purpose: the file is small, so what the peak grows by is pixels and not the file on its way to the provider.
+    await sharp({ create: { width: side, height: side, channels: 3, background: { r: 120, g: 130, b: 140 } } }).png().toFile(big);
     await sharp({ create: { width: 64, height: 64, channels: 3, background: { r: 1, g: 2, b: 3 } } }).png().toFile(tiny);
-    const encoded = fs.statSync(big).size;
-    const rgba = width * height * 4;
+    assert.ok(fs.statSync(big).size < 4 * MIB, 'the file itself is large, so the case measures its transport too');
     const peak = await measure({ suite: 'b89e5memface', secret: false, faces: true, mime: 'image/png', ext: 'png', sourceFile: big, smallFile: tiny });
     const grewBytes = (peak.afterLarge - peak.afterSmall) * 1024;
-    const bound = encoded + FACE_PIXEL_COPIES * rgba;
-    assert.ok(grewBytes <= bound,
-      `a ${width}x${height} image (${(encoded / MIB).toFixed(0)} MiB encoded, ${(rgba / MIB).toFixed(0)} MiB decoded) grew the peak by `
-      + `${(grewBytes / MIB).toFixed(0)} MiB; the face path's stated bound is ${(bound / MIB).toFixed(0)} MiB.`);
+    assert.ok(grewBytes <= FACE_PEAK,
+      `a ${side} x ${side} picture grew the peak by ${(grewBytes / MIB).toFixed(0)} MiB (bound ${FACE_PEAK / MIB} MiB): its pixels are held whole.`);
   });
 });
