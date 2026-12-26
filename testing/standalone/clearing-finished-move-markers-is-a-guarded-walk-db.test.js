@@ -11,7 +11,9 @@
  * ## What is asserted
  *
  * - The pager both passes share (`createMoveMarkerPager`) resumes after the last move it returned, wraps to the head once a call
- *   reached the end, and returns a move once per round.
+ *   reached the end, and returns a stored marker once per round.
+ * - A move whose marker stands in two spellings, with a slash at the end and without, is one move of the page: named without it, and as old as the
+ *   older of the two.
  * - A move the clearing cannot look at (its destination leaves the space) is reported through the walk's reporter, named by its
  *   paths, and the move after it is still cleared.
  *
@@ -55,6 +57,18 @@ describe('clearing the markers of finished moves is a guarded walk', { skip }, (
     assert.deepEqual([first, second, third, fourth].map(p => p.markers.map(m => m.from)),
       [['a.txt', 'b.txt'], ['c.txt', 'd.txt'], ['e.txt'], ['a.txt', 'b.txt']], 'the pages do not walk the moves in order, once each, and wrap');
     assert.deepEqual([first, second, third, fourth].map(p => p.reachedTheEnd), [false, false, true, false]);
+  });
+
+  it('a move whose marker stands in two spellings is returned once, and the pager goes on behind both', async () => {
+    // An earlier release stored the slash that a caller had written at the end of a folder's path; a later try writes the marker without it.
+    const LATER = '2026-01-02T00:00:00.000Z';
+    await markers().insertMany([{ ...marker('m-1', 'd', 'e'), deletedAt: LATER }, marker('m-2', 'd/', 'e/'), marker('m-3', 'f/', 'g/')]);
+    for (const limit of [10, 1]) {
+      const next = markerMod.createMoveMarkerPager();
+      const pages = [];
+      do pages.push(await next(S, '2026-06-01T00:00:00.000Z', limit)); while (!pages.at(-1).reachedTheEnd && pages.length < 4);
+      assert.deepEqual(pages.flatMap(p => p.markers.map(m => `${m.from} → ${m.to}, ${m.markedAt}`)), [`d → e, ${OLD}`, `f → g, ${OLD}`], `pages of ${limit}`);
+    }
   });
 
   it('a move the clearing cannot look at is reported with its paths, and the move after it is still cleared', async () => {

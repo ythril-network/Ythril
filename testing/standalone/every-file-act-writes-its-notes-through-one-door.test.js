@@ -11,7 +11,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readTrackedSources } from './_sources.mjs';
+import { readTrackedSources, SERVER_CODE_ROOTS } from './_sources.mjs';
 import { stripComments } from './_strip-comments.mjs';
 
 const HOME = 'server/src/files/tombstones.ts';
@@ -24,7 +24,7 @@ function callersOf(name, sources) {
 }
 
 describe('every file act writes its deletion notes through one door', () => {
-  const sources = readTrackedSources(['server/src'], { floor: 200 });
+  const sources = readTrackedSources(SERVER_CODE_ROOTS, { floor: 200 });
 
   it('nothing writes them by hand', () => {
     assert.deepEqual(callersOf(BY_HAND, sources), { [HOME]: 1 }, `write the notes with ${DOOR}, which keeps them until the act has ended`);

@@ -163,6 +163,21 @@ describe('a running act keeps its deletion notes', { skip }, () => {
     });
   }
 
+  /** What the move `act` answers while the file system refuses `call` for every path that `names` picks. */
+  async function whileRefused(call, names, act) {
+    const real = fs.promises[call];
+    let refused = 0;
+    fs.promises[call] = async (p, ...rest) => {
+      if (!names(path.resolve(String(p)))) return real(p, ...rest);
+      refused++;
+      throw Object.assign(new Error(`EIO: i/o error, ${call}`), { code: 'EIO', syscall: call });
+    };
+    let answer;
+    try { answer = await act(); } finally { fs.promises[call] = real; }
+    assert.ok(refused > 0 && acts.failed(answer), `premise: the file system refused ${call} (${refused} times): ${JSON.stringify(answer.body)}`);
+    return answer;
+  }
+
   it('a later try that cannot read the folder it is about to take says that the move is not finished, and a try after it finishes', async () => {
     await seedFolder();
     await seedTexts();
@@ -174,15 +189,7 @@ describe('a running act keeps its deletion notes', { skip }, () => {
     const first = await acts.move('REST', 'folder', 'other');
     assert.ok(acts.failed(first) && acts.onDisk('other/a.txt') && TEXTS.every(p => acts.onDisk(p)), 'premise: the files moved and their converted texts could not');
     stored.setMoveStepsForTest(null);
-    const { readdir } = fs.promises;
-    let refused = 0;
-    fs.promises.readdir = async (dir, ...rest) => {
-      if (`${path.resolve(String(dir))}${path.sep}`.includes(inTexts)) { refused++; throw Object.assign(new Error('EIO: i/o error, scandir'), { code: 'EIO' }); }
-      return readdir(dir, ...rest);
-    };
-    let second;
-    try { second = await acts.move('REST', 'folder', 'other'); } finally { fs.promises.readdir = readdir; }
-    assert.ok(refused > 0 && acts.failed(second), `premise: the texts could not be read (${refused} times): ${JSON.stringify(second.body)}`);
+    const second = await whileRefused('readdir', p => `${p}${path.sep}`.includes(inTexts), () => acts.move('REST', 'folder', 'other'));
     assert.equal(second.body.code, 'move_still_owed', JSON.stringify(second.body));
     assert.ok(TEXTS.every(p => acts.onDisk(p)), 'a text was moved without a note, so its old path is told to nobody');
     const third = await acts.move('REST', 'folder', 'other');
@@ -216,6 +223,16 @@ describe('a running act keeps its deletion notes', { skip }, () => {
     assert.ok(acts.failed(second), 'the converted text was moved without a note, so its old path is told to nobody');
     assert.equal(second.body.code, 'move_still_owed', JSON.stringify(second.body));
     assert.ok(acts.onDisk('_converted/one.txt.md') && acts.onDisk('two.txt'));
+  });
+
+  it('a later try that cannot look at the converted text it is about to take says the same, and a try after it finishes', async () => {
+    await oweAConvertedText();
+    const second = await whileRefused('lstat', p => path.basename(p) === 'one.txt.md', () => acts.move('REST', 'one.txt', 'two.txt'));
+    assert.equal(second.body.code, 'move_still_owed', JSON.stringify(second.body));
+    assert.ok(acts.onDisk('_converted/one.txt.md') && acts.onDisk('two.txt'));
+    const third = await acts.move('REST', 'one.txt', 'two.txt');
+    assert.ok(!acts.failed(third), JSON.stringify(third.body));
+    assert.deepEqual(await servedPaths(), ['_converted/one.txt.md', 'one.txt']);
   });
 
   it('a move finished on a later try tells the converted text it moved then', async () => {

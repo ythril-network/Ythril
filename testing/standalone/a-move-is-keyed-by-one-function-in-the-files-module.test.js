@@ -15,9 +15,9 @@
  * Every tracked, non-test `.ts` file under `server/src/files` (comments blanked) is read for a NUL used as a SEPARATOR
  * (`\u0000`, `\u{0}`, `\x00` or `\0` in a key). A separator is a MOVE KEY when its two neighbouring operands are the two ends of
  * a move: in a template (`${a}<NUL>${b}`), a concatenation (`a + '<NUL>' + b`) or a join (`[a, b].join('<NUL>')`), one operand
- * is named `from` / `src` / `oldPath` / `fromPath` (bare or after a `.`) and the other `to` / `dst` / `newPath` / `toPath`. One
- * outside `moved-paths.ts` fails naming `file:line`. The rule reads the OPERANDS beside the separator, not the statement that
- * holds it, so how a file lays its code out cannot widen or narrow it.
+ * is named `from` / `src` / `oldPath` / `fromPath` (bare, after a `.`, or as what a call is given: `movedRoot(m.from)`) and the other
+ * `to` / `dst` / `newPath` / `toPath`. One outside `moved-paths.ts` fails naming `file:line`. The rule reads the OPERANDS beside the
+ * separator, not the statement that holds it, so how a file lays its code out cannot widen or narrow it.
  *
  * What it deliberately does NOT call a move key, and says so: a NUL-joined key whose operands are not a move's two ends. Three exist
  * (an upload id hashed from space, path and total; a once-per-record log key; the unreadable-file map), and merging them into
@@ -46,10 +46,15 @@ const FILES_FLOOR = 60;
 const NUL = '(?:\\\\u0000|\\\\u\\{0\\}|\\\\x00|\\\\0(?![0-9]))';
 const nulSeparator = () => new RegExp(NUL, 'g');
 
-const isFromEnd = (operand) => /(?:^|\.)(?:from|src|oldPath|fromPath)$/.test(operand.trim());
-const isToEnd = (operand) => /(?:^|\.)(?:to|dst|newPath|toPath)$/.test(operand.trim());
+/** What an operand is about: the last thing its innermost call is given (`movedRoot(m.from)` and `key(space, m.from)` name `m.from`), or itself. */
+const named = (operand) => operand.trim().replace(/\)+$/, '').replace(/^[^]*[(,]\s*/, '');
+const isFromEnd = (operand) => /(?:^|\.)(?:from|src|oldPath|fromPath)$/.test(named(operand));
+const isToEnd = (operand) => /(?:^|\.)(?:to|dst|newPath|toPath)$/.test(named(operand));
 /** Are these two operands a move's two ends, in either order? */
 const aMovesEnds = (a, b) => (isFromEnd(a) && isToEnd(b)) || (isToEnd(a) && isFromEnd(b));
+/** The end of a concatenation's left operand, with the calls that close there, and the start of its right one, with the calls that open there. */
+const LEFT = '[\\w.$]+\\)*';
+const RIGHT = '(?:[\\w.$]*\\((?:[\\w.$]+,\\s*)*)*[\\w.$]+';
 
 /** Every NUL separator of a source, `{ line }`, and every move key among them, `{ line, text }`: operands read beside the separator. */
 function nulKeys(source) {
@@ -59,7 +64,7 @@ function nulKeys(source) {
   const moves = [];
   const note = (m, a, b) => { if (aMovesEnds(a, b)) moves.push({ line: lineOf(m.index), text: src.split('\n')[lineOf(m.index) - 1].trim().slice(0, 140) }); };
   for (const m of src.matchAll(new RegExp(`\\$\\{([^{}]*)\\}${NUL}(?=\\$\\{([^{}]*)\\})`, 'g'))) note(m, m[1], m[2]);
-  for (const m of src.matchAll(new RegExp(`([\\w.$]+)\\s*\\+\\s*['"\`]${NUL}['"\`]\\s*\\+\\s*(?=([\\w.$]+))`, 'g'))) note(m, m[1], m[2]);
+  for (const m of src.matchAll(new RegExp(`(${LEFT})\\s*\\+\\s*['"\`]${NUL}['"\`]\\s*\\+\\s*(?=(${RIGHT}))`, 'g'))) note(m, m[1], m[2]);
   for (const m of src.matchAll(new RegExp(`\\[([^\\[\\]]*)\\]\\s*\\.join\\(\\s*['"\`]${NUL}['"\`]\\s*\\)`, 'g'))) {
     const operands = m[1].split(',');
     operands.slice(1).forEach((b, i) => note(m, operands[i], b));
@@ -75,6 +80,13 @@ describe('a move is keyed by one function in the files module', () => {
     assert.equal(moves("const k = from + '\\0' + to;\n"), 1);
     assert.equal(moves("const k = [src, dst].join('\\x00');\n"), 1);
     assert.equal(moves('const k = `${spaceId}\\u0000${m.from}\\u0000${m.to}`;\n'), 1);
+    assert.equal(moves('const k = `${movedRoot(m.from)}\\u0000${movedRoot(m.to)}`;\n'), 1);
+    assert.equal(moves("const k = (toDocId(from) + '\\0' + toDocId(to));\n"), 1);
+    assert.equal(moves("const k = [toDocId(src), toDocId(dst)].join('\\0');\n"), 1);
+    assert.equal(moves("const k = createHash('sha256').update(from + '\\0' + to).digest('hex');\n"), 1);
+    assert.equal(moves('const k = `${keyIn(spaceId, m.from)}\\0${keyIn(spaceId, m.to)}`;\n'), 1);
+    assert.equal(moves("const k = keyIn(spaceId, m.from) + '\\0' + keyIn(spaceId, m.to);\n"), 1);
+    assert.equal(moves('const k = `${spaceId}\\0${toDocId(relPath)}`;\n'), 0);
     assert.equal(moves('const k = `${spaceId}\\0${relPath}`;\n'), 0);
     assert.equal(moves('const k = `${spaceId}\\u0000${_id}`;\n'), 0);
     assert.equal(moves('const k = `${spaceId}\\0${filePath}\\0${total}`;\n'), 0);

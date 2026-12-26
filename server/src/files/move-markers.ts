@@ -95,7 +95,10 @@ const storedSpellings = (p: string): string[] => [movedRoot(p), `${movedRoot(p)}
 /** The marker a move writes on its tombstones, as a filter. */
 export const moveMarker = (from: string, to: string) => ({ 'move.from': { $in: storedSpellings(from) }, 'move.to': { $in: storedSpellings(to) } });
 
-/** A marker as it is stored: its paths as {@link movedRoot} reads them, and no field the caller left undefined (a stored `null` is a value). */
+/**
+ * A marker as it is written, and as every reader here hands it on, whichever of the {@link storedSpellings} it stands in: its paths as {@link movedRoot}
+ * reads them, and no field the caller left undefined (a stored `null` is a value).
+ */
 export const markerDocOf = (m: MoveMarker): MoveMarker => ({
   // `fromEntries` types its result as a bare record, so the cast restores the marker's type; the fields are NOT listed here instead, because
   // a listed marker silently drops the next field it gains.
@@ -121,10 +124,10 @@ export async function abandonMove(spaceId: string, from: string, to: string): Pr
   await forgetFinishedMove(spaceId, from, to);
 }
 
-/** The marker of the move from `from` to `to` as stored — its extras included — or `undefined` when none was written or it was cleared. */
+/** The marker of the move from `from` to `to`, its extras included, or `undefined` when none was written or it was cleared. */
 export async function moveMarkerOf(spaceId: string, from: string, to: string): Promise<MoveMarker | undefined> {
   const row = await tombstonesOf(spaceId).findOne(asFilter<StoredFileTombstone>(moveMarker(from, to)), { projection: { move: 1 } });
-  return row?.move;
+  return row?.move && markerDocOf(row.move);
 }
 
 /**
@@ -223,24 +226,28 @@ async function removeUnlessOwedUnlocked(
 }
 
 /**
- * Every move with a marker written before `before`, one entry per move (never per row), in `(from, to)` order — the moves that are
+ * Every move with a marker written before `before`, one entry per stored pair of paths (never per row), in `(from, to)` order — the moves that are
  * past their act, as the settle reads them. Each step is one indexed read of the next move after the last, so a directory move
- * with thousands of rows costs one step, and the caller stops when it has had enough.
+ * with thousands of rows costs one step, and the caller stops when it has had enough. `at` is where the walk stands, in the stored
+ * spelling, because the store orders the rows by it: a walk that is resumed goes on from there.
  */
-async function* movesBegunBefore(spaceId: string, before: string, after?: { from: string; to: string }): AsyncGenerator<MoveMarker & { markedAt: string }> {
+async function* movesBegunBefore(
+  spaceId: string, before: string, after?: { from: string; to: string },
+): AsyncGenerator<{ marker: MoveMarker & { markedAt: string }; at: { from: string; to: string } }> {
   let at = after;
   for (;;) {
     const [row] = await ask<{ move?: MoveMarker; deletedAt: string }>(spaceId, MOVE_MARKER_QUERIES.moveMarkers({ before, afterMove: at, limit: 1 }), { move: 1, deletedAt: 1 });
     if (!row?.move) return;
     at = { from: row.move.from, to: row.move.to };
-    yield { ...row.move, markedAt: row.deletedAt };
+    yield { marker: { ...markerDocOf(row.move), markedAt: row.deletedAt }, at };
   }
 }
 
 /**
  * A cursor over each space's begun moves for a REPEATING pass: `next(spaceId, before, limit)` returns at most `limit` moves
  * ({@link movesBegunBefore}) beginning after the last move the previous call returned for that space, and `reachedTheEnd` says the
- * pass has seen them all — the cursor is then cleared and the next call starts at the head.
+ * pass has seen them all — the cursor is then cleared and the next call starts at the head. A page names a move once, with the older of
+ * its times, also when its marker stands in both of the {@link storedSpellings}: it is one move to count and to try.
  *
  * ## What it prevents
  *
@@ -253,11 +260,18 @@ export function createMoveMarkerPager(): (spaceId: string, before: string, limit
   const resume = new Map<string, { from: string; to: string }>();
   return async (spaceId, before, limit) => {
     const markers: Array<MoveMarker & { markedAt: string }> = [];
+    const named = new Map<string, MoveMarker & { markedAt: string }>();
     let reachedTheEnd = true;
-    for await (const marker of movesBegunBefore(spaceId, before, resume.get(spaceId))) {
-      if (markers.length >= limit) { reachedTheEnd = false; break; }
+    for await (const { marker, at } of movesBegunBefore(spaceId, before, resume.get(spaceId))) {
+      const first = named.get(moveKey(marker));
+      if (!first && markers.length >= limit) { reachedTheEnd = false; break; }
+      resume.set(spaceId, at);
+      if (first) {
+        if (marker.markedAt < first.markedAt) first.markedAt = marker.markedAt;
+        continue;
+      }
+      named.set(moveKey(marker), marker);
       markers.push(marker);
-      resume.set(spaceId, { from: marker.from, to: marker.to });
     }
     if (reachedTheEnd) resume.delete(spaceId);
     return { markers, reachedTheEnd };
@@ -279,7 +293,7 @@ export async function movesBegunInto(spaceId: string, to: string): Promise<MoveM
 /** One marker per move among rows that carry one. */
 function distinctMoves(rows: ReadonlyArray<{ move?: MoveMarker }>): MoveMarker[] {
   const byKey = new Map<string, MoveMarker>();
-  for (const { move } of rows) if (move && !byKey.has(moveKey(move))) byKey.set(moveKey(move), move);
+  for (const { move } of rows) if (move && !byKey.has(moveKey(move))) byKey.set(moveKey(move), markerDocOf(move));
   return [...byKey.values()];
 }
 
@@ -310,7 +324,7 @@ export async function pathsCarriedByOwedMoves(spaceId: string, paths: readonly s
   const sources = new Map(at.map(p => [p, sourcesThatCouldCarry(p)]));
   const begun = await movesBegunFrom(spaceId, [...new Set([...sources.values()].flat())]);
   const owed = await movesStillOwed(spaceId, begun.map(move => ({ move })));
-  const owedSources = new Set(begun.filter(m => owed.has(moveKey(m))).map(m => movedRoot(m.from)));
+  const owedSources = new Set(begun.filter(m => owed.has(moveKey(m))).map(m => m.from));
   return new Set(at.filter(p => sources.get(p)!.some(s => owedSources.has(s))));
 }
 
