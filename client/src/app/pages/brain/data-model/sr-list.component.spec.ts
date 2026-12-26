@@ -14,7 +14,7 @@
  * The model is the spec's own: Phase 17 records (relationships: Gate 4, Flow 2, Raw 1 = 7; Memories link to it 3 times), Flow 5 (Files link 8),
  * Gate 5, Raw 2 (undeclared), Lonely 0 with no join (on the shelf, not drawn), and Chrono linking nowhere (on the shelf).
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { getTranslocoModule } from '../../../testing/transloco-testing';
 import type { ErModel } from '../../../core/er-model.types';
@@ -296,13 +296,40 @@ describe('the Data model list: an item never outgrows the overlay (Q-1118 drive 
     fixture.detectChanges();
     const frame = list(el).closest('.sr-frame');
     expect(frame, 'the list is not inside a box that gives the overlay its room').not.toBeNull();
-    expect(declared('.sr-frame'), 'the box is not a size container: an item cannot be held to its height').toMatch(/container-type:\s*size/);
     expect(declared('.sr-frame'), 'the box takes the pointer from the scene').toMatch(/pointer-events:\s*none/);
     expect(declared('.sr-only.sr-overlay'), 'the overlay can be taller than its box').toMatch(/max-height:\s*100%/);
     const words = declared('.dl-words');
-    expect(words, 'the words of an item can be taller than the overlay: they are not held to its height').toMatch(/max-height:\s*calc\(100cqh\s*-\s*var\(--sr-chrome\)\)/);
+    expect(words, 'the words of an item can be taller than the overlay: they are not held to its height').toMatch(/max-height:\s*calc\(var\(--sr-room\)\s*-\s*var\(--sr-chrome\)\)/);
     expect(words, 'the words past the last line that fits are not cut').toMatch(/overflow:\s*hidden/);
-    expect(words, 'the cut is not at a whole line').toMatch(/max-height:\s*round\(down,\s*calc\(100cqh\s*-\s*var\(--sr-chrome\)\),\s*1lh\)/);
+    expect(words, 'the cut is not at a whole line').toMatch(/max-height:\s*round\(down,\s*calc\(var\(--sr-room\)\s*-\s*var\(--sr-chrome\)\),\s*1lh\)/);
+  });
+
+  it('the items are told the height of that box when it changes, and nothing when only its width does; the watch ends with the list (Q-1121)', () => {
+    let height = 0;
+    const watches: { tell: () => void; at: Element[]; live: boolean }[] = [];
+    class HeldObserver {
+      private readonly watch: (typeof watches)[number];
+      constructor(tell: () => void) { this.watch = { tell, at: [], live: true }; watches.push(this.watch); }
+      observe(e: Element): void { this.watch.at.push(e); }
+      unobserve(): void { /* nothing here stops watching one element */ }
+      disconnect(): void { this.watch.live = false; }
+    }
+    const size = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(() => height);
+    vi.stubGlobal('ResizeObserver', HeldObserver);
+    try {
+      const { fixture, el } = hubMount(), frame = list(el).closest<HTMLElement>('.sr-frame')!;
+      const watch = watches.find((w) => w.at.includes(frame));
+      expect(watch, 'nobody watches the box').toBeDefined();
+      const room = (): string => frame.style.getPropertyValue('--sr-room'), told = vi.spyOn(frame.style, 'setProperty');
+      height = 700; watch!.tell();
+      expect(room(), 'the items are not told the height').toBe('700px');
+      watch!.tell();
+      expect(told, 'the same height told again has every item worked out again').toHaveBeenCalledTimes(1);
+      height = 400; watch!.tell();
+      expect(room(), 'the items keep the height of before').toBe('400px');
+      fixture.destroy();
+      expect(watch!.live, 'the box is watched after the list went').toBe(false);
+    } finally { size.mockRestore(); vi.unstubAllGlobals(); }
   });
 
   /*

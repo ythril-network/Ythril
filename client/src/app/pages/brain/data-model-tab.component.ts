@@ -169,15 +169,20 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
         <ng-template #leftPanel>
           @if (placing.parts() >= PART_PANELS) {
             <app-side-panel class="dm-left" side="left" [heading]="'brain.dataModel.panel.statistics' | transloco" [collapsed]="leftCollapsed()" (collapsedChange)="setCollapsed('left', $event)">
-              <app-stats-panel [model]="m" [shown]="sh" [selection]="state().selection" [stats]="stats()" (pick)="panelPick('left', $event)" (retry)="retryStats()" />
+              <!-- made only while the panel is open: content handed to a folded shell would live on, and fill long lists that nobody sees (Q-1121) -->
+              @if (!leftCollapsed()) {
+                <app-stats-panel [model]="m" [shown]="sh" [selection]="state().selection" [stats]="stats()" (pick)="panelPick('left', $event)" (retry)="retryStats()" />
+              }
             </app-side-panel>
           }
         </ng-template>
         <ng-template #rightPanel>
           @if (state().selection; as sel) {
             <app-side-panel class="dm-right" side="right" [heading]="'brain.dataModel.panel.details' | transloco" [collapsed]="rightCollapsed()" (collapsedChange)="setCollapsed('right', $event)">
-              <app-details-panel [model]="m" [meta]="meta()" [selection]="sel" [spaceId]="spaceId()" [canEdit]="canEditSchema()" [shown]="sh"
-                (editType)="editSchemaType.emit($event)" (pick)="panelPick('right', $event)" />
+              @if (!rightCollapsed()) {
+                <app-details-panel [model]="m" [meta]="meta()" [selection]="sel" [spaceId]="spaceId()" [canEdit]="canEditSchema()" [shown]="sh"
+                  (editType)="editSchemaType.emit($event)" (pick)="panelPick('right', $event)" />
+              }
             </app-side-panel>
           }
         </ng-template>
