@@ -162,7 +162,8 @@ export class FilesApi {
                     pass++;
                     offset = 0;
                   }
-                  subscriber.next({ percent: Math.floor((offset / total) * 100), done: false });
+                  const percent = Math.floor((offset / total) * 100);
+                  subscriber.next({ percent, done: false });
                   sendNextChunk();
                 },
                 error: err => {

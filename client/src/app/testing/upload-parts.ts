@@ -9,12 +9,18 @@
  *  - `202` answers a part ("received so far") and also a stored document that is still being indexed; only a stored file's answer
  *    carries `sha256`.
  */
+import { HttpStatusCode } from '@angular/common/http';
 import type { HttpTestingController } from '@angular/common/http/testing';
 
 const MB = 1024 * 1024;
-/** The size of the file, and where its four parts start: 5, 5, 5 and 1 MB. */
+/** The size of the file and of a part of it, and where its four parts start. The last part is what is left over. */
 const TOTAL = 16 * MB;
-export const STARTS: readonly number[] = [0, 5 * MB, 10 * MB, 15 * MB];
+const PART = 5 * MB;
+export const STARTS: readonly number[] = [0, PART, 2 * PART, 3 * PART];
+
+/** What the answers of the door carry beside their status: the largest request it takes, and the hash of a stored file. */
+const MAX_BODY_BYTES = 50 * MB;
+const STORED_SHA256 = 'a'.repeat(64);
 
 /** The two versions of the file: the one that an earlier try sent, and the one that this upload sends. */
 export const EARLIER = 1;
@@ -48,7 +54,7 @@ export class UploadDoor {
   private readonly parts = new Map<number, { size: number; version: number }>();
 
   constructor(private readonly situation: Situation = {}) {
-    for (const start of situation.left ?? []) this.parts.set(start, { size: Math.min(5 * MB, TOTAL - start), version: EARLIER });
+    for (const start of situation.left ?? []) this.parts.set(start, { size: Math.min(PART, TOTAL - start), version: EARLIER });
   }
 
   /** The answer to one part. */
@@ -57,15 +63,19 @@ export class UploadDoor {
     const [start, end] = contentRange.replace('bytes ', '').split('/')[0].split('-').map(Number);
     this.parts.set(start, { size: end - start + 1, version });
     const received = [...this.parts.values()].reduce((sum, part) => sum + part.size, 0);
-    if (received < TOTAL) return { status: 202, body: { path: 'data.db', received, maxBodyBytes: 50 * MB } };
+    if (received < TOTAL) return { status: HttpStatusCode.Accepted, body: { path: 'data.db', received, maxBodyBytes: MAX_BODY_BYTES } };
 
     const versions = [...this.parts].sort(([a], [b]) => a - b).map(([, part]) => part.version);
     this.parts.clear();
     const { unrecorded = [], document } = this.situation;
-    if (unrecorded === 'all' || unrecorded.includes(++this.assemblies)) return { status: 500, body: { error: 'Chunked upload failed' } };
+    if (unrecorded === 'all' || unrecorded.includes(++this.assemblies)) {
+      return { status: HttpStatusCode.InternalServerError, body: { error: 'Chunked upload failed' } };
+    }
     this.stored = versions;
-    const answer = { path: 'data.db', sha256: 'a'.repeat(64) };
-    return document ? { status: 202, body: { ...answer, embeddingStatus: 'pending' } } : { status: 201, body: answer };
+    const answer = { path: 'data.db', sha256: STORED_SHA256 };
+    return document
+      ? { status: HttpStatusCode.Accepted, body: { ...answer, embeddingStatus: 'pending' } }
+      : { status: HttpStatusCode.Created, body: answer };
   }
 }
 
