@@ -849,9 +849,11 @@ export async function publishedFileTombstones(
 
 /**
  * `rows` without the deletions that no member may be sent: those that name no version and whose file was CREATED AGAIN here since
- * ({@link createdAgainSince}), with its bytes. A member on an older release erases the new file for such a deletion, and the new file reaches
- * every member by itself. Asked at every read and for a passed-on deletion too, so it holds for a member that comes back late, and for the members
- * behind an instance in the middle. Once the file is deleted again, that act's own deletion is sent, and the old one too if it is still stored.
+ * ({@link createdAgainSince}), with its bytes. A member on an older release erases the new file for such a deletion. The new file reaches every
+ * member as any other does: one that still has the old file, agreed on no version of it with the sender and only fetches keeps the old file at the
+ * path and gets the new one beside it, as one conflict copy (`keptConflictCopies`, `sync/file-sync.ts`). Asked at every read and for a passed-on
+ * deletion too, so it holds for a member that comes back late, and for the members behind an instance in the middle. Once the file is deleted
+ * again, that act's own deletion is sent, and the old one too if it is still stored.
  *
  * A deletion that names no issuer is read as this instance's own, because that is how a member reads it (`applyPeerFileTombstones`).
  */
