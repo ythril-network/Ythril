@@ -3334,6 +3334,7 @@
   "brain.dataModel.details.values": "Allowed values",
   "brain.dataModel.details.pattern": "Pattern",
   "brain.dataModel.details.rules": "Rules",
+  "brain.dataModel.details.rulesUnchecked": "This space does not check writes against these rules, so a record may break them.",
   "brain.dataModel.details.relationships": "Relationships",
   "tokens.matrix.show": "Use the per-space matrix",
   "tokens.matrix.hide": "Use the simple permission",
