@@ -13,7 +13,7 @@ import { focusPlane, type FocusPlan, type FocusSelection } from './focus-plane';
 import { placeTypes3d } from './placement-3d';
 import { routeFocusPlane, type RoutedPlane } from './focus-plane-routes';
 import { bench120Model } from './bench-120-model.fixture';
-import { startRouteRequest } from './route.worker';
+import { startRouteRequest } from './route-request';
 import { YFLOWS_MODEL, type DiagramModelFixture } from './yflows-model.fixture';
 import { timesSlowerThanGithub } from '../../testing/machine-speed';
 

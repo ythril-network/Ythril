@@ -64,7 +64,22 @@ export interface SceneModel {
 
 export const pairKeyOf = (a: string, b: string): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
+/** The scene of each model already read, for as long as the model is held. */
+const made = new WeakMap<ErModel, SceneModel>();
+
+/**
+ * The scene of `model`, made once per model object, so the tab, its panels and the scene share one.
+ *
+ * What it prevents (Q-1121): a large model's scene made anew by each of its readers, 150 ms and more on 2,000 types; and places found for one of them
+ * that cannot be told to be the other's.
+ */
 export function sceneModelOf(model: ErModel): SceneModel {
+  let scene = made.get(model);
+  if (!scene) made.set(model, (scene = makeSceneModel(model)));
+  return scene;
+}
+
+function makeSceneModel(model: ErModel): SceneModel {
   const nodes: SceneNode[] = model.entityTypes.map((t) => {
     const shown = t.declared ? t.properties.slice(0, MAX_ROWS) : [];
     const more = t.declared ? Math.max(0, t.properties.length - MAX_ROWS) : 0;
@@ -92,7 +107,7 @@ export function sceneModelOf(model: ErModel): SceneModel {
   }
   return {
     nodes,
-    pairs: [...pairs.entries()].map(([key, p]) => ({ key, a: p.a, b: p.b, count: p.count, self: p.a === p.b, ...(p.link ? { link: p.link } : {}) })),
+    pairs: [...pairs.entries()].map(([key, p]) => ({ key, a: p.a, b: p.b, count: p.count, self: p.a === p.b, link: p.link })),
     shelf,
   };
 }

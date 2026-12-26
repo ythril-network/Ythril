@@ -95,6 +95,11 @@ function readColours(forced: boolean): Colours {
 // ---- the painter
 
 export interface ScenePainter {
+  /**
+   * Hand one page of faces to the GPU that it does not have as it is now; false when it has them all. `draw` hands over every such page at once, which
+   * takes longer than a frame may for the full pages of a large space (Q-1121).
+   */
+  handOver(pages: readonly FacePage[]): boolean;
   /** Draw `frame`; true while the painter needs another frame (the pulse or the hover fade still moving). */
   draw(frame: SceneFrame): boolean;
   /** The scene's size in CSS px and the device pixel ratio (capped by `clampedPixelRatio`). */
@@ -205,7 +210,8 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
     gl.generateMipmap(gl.TEXTURE_2D);
     texParams();
   };
-  const uploadPages = (pages: readonly FacePage[]): void => {
+  /** Upload the first page that changed since its last upload; false when none did. */
+  const uploadPage = (pages: readonly FacePage[]): boolean => {
     const n = Math.min(pages.length, MAX_FACE_PAGES);
     for (let p = 0; p < n; p++) {
       const page = pages[p]!;
@@ -216,7 +222,9 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
       gl.bindTexture(gl.TEXTURE_2D, t);
       uploadImage(page.canvas);
       pageVersions[p] = page.version; pageCanvases[p] = page.canvas;
+      return true;
     }
+    return false;
   };
   /** The digits 0-9 in one strip, drawn once by a 2D context when the first count is drawn. */
   const digitStrip = (): { texture: WebGLTexture; cellW: number; width: number } => {
@@ -377,11 +385,12 @@ export function createScenePainter(canvas: HTMLCanvasElement, onContextLost: () 
   };
 
   return {
+    handOver: (pages) => !destroyed && !lost && uploadPage(pages),
     draw(f: SceneFrame): boolean {
       if (destroyed || lost) return false;
       if (!colours || coloursFor !== f.themeEpoch || coloursForced !== f.forcedColours) { colours = readColours(f.forcedColours); coloursFor = f.themeEpoch; coloursForced = f.forcedColours; }
       const c = colours;
-      uploadPages(f.pages);
+      while (uploadPage(f.pages)) { /* every page that changed */ }
       const pulse = pulseShare(f.now, f.pulseSince, f.pulseStoppedAt, f.reduced);
       const hovered = hoverIn(f);
       fade = hovered ? hoverFadeShare(f.now, f.hoverSince, f.reduced) : 0;

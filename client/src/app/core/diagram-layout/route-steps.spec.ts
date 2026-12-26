@@ -29,7 +29,7 @@ interface RouteStepsModule {
 function host(): RouteStepsModule {
   const m = engine as unknown as Partial<RouteStepsModule>;
   expect(typeof m.routeInSteps, 'the engine exports no routeInSteps').toBe('function');
-  expect(typeof m.runRouteRequest, 'the engine exports no runRouteRequest (route.worker.ts)').toBe('function');
+  expect(typeof m.runRouteRequest, 'the engine exports no runRouteRequest (route-request.ts)').toBe('function');
   return m as RouteStepsModule;
 }
 

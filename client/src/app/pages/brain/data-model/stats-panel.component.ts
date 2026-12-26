@@ -19,9 +19,8 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output } f
 import { TranslocoPipe } from '@jsverse/transloco';
 import type { ErModel, ErRelationship, TypeStatsMember } from '../../../core/er-model.types';
 import { ActiveLanguage } from '../../../core/active-language';
-import { cachedIntl } from '../../../core/intl-cache';
 import { DateFormatService } from '../../../core/date-format.service';
-import { formatCount } from '../../../core/plural-text';
+import { formatCount, formatShare } from '../../../core/plural-text';
 import { pageTranslator } from '../../../core/page-translator';
 import { isRecordKind, kindWordKey, type RecordKind } from '../../../core/graph-cloud/record-kinds';
 import { recordKindOf, recordKindOfBox } from './categories';
@@ -33,9 +32,6 @@ import type { StatsState } from './type-stats-queue';
 
 /** How many of the busiest types the panel lists with nothing selected. */
 const BUSIEST = 5;
-const PERCENT = 100;
-/** One percent as a fraction: what a share that rounds to none is said to be under. */
-const UNDER_ONE = 1 / PERCENT;
 
 /** A type in a list: its name, its records and their share of the records read. */
 interface TypeRow { name: string; count: number; share: number }
@@ -393,14 +389,8 @@ export class StatsPanelComponent {
 
   /** A count as the reader's language writes it. */
   protected num(n: number): string { return formatCount(this.language(), n); }
-  /** A share in whole percent as the reader's language writes it ("40%", "40 %"); a share too small to round to 1 % is said as under it, not as none. */
-  protected pct(share: number): string {
-    const language = this.language() || 'en';
-    const percent = cachedIntl<Intl.NumberFormat | null>(`PercentFormat|${language}`, () => new Intl.NumberFormat(language, { style: 'percent' }), () => null);
-    const p = Math.round(share * PERCENT);
-    const write = (fraction: number): string => (percent ? percent.format(fraction) : `${Math.round(fraction * PERCENT)}%`);
-    return share > 0 && p === 0 ? `<${write(UNDER_ONE)}` : write(p / PERCENT);
-  }
+  /** A share in whole percent as the reader's language writes it. */
+  protected pct(share: number): string { return formatShare(this.language(), share); }
   /** A record's date as a calendar date in the reader's format. */
   protected dateOf(at: string): string {
     const d = new Date(at);

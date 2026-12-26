@@ -319,6 +319,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Accessibility:** every icon-only button has a name a screen reader says, a list button names its item ("Remove tag urgent"), the chip removers work from the keyboard and pass the focus on, and the entity search and tag input results are options the arrow keys and Enter take.
 - **Embedding:** `?embedded=1` on a link that first lands on the sign-in page is kept through the sign-in, as the integration guide said; it was read only after the redirect had dropped it.
 - **Start-up:** the web app starts when the browser blocks site storage; reading the saved language threw before the first page.
+- **Brain:** the Data model tab of a space of many types no longer freezes the page while it opens: the tab shows how far the drawing is, and the list, the panels, the switches and the search work meanwhile.
 - **Data model:** type counts on the Data model and Overview no longer count fork rows. An edge to a fact, chrono entry or file that exists no longer counts as dangling; `danglingByKind` splits the count by the kind of record gone, and the panel names it.
 - **Tokens:** a peer token whose handshake expired unfinished is revoked at start and at the peer's next handshake, as 5.6.1 said.
 - **Recall:** finds a record you just saved at once, without `waitForEmbedding`; a failed or empty recall stops its text search, which ends at `maxTimeMS`.

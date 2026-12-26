@@ -4,7 +4,8 @@
  * and its state bits, then each line's pieces (a crossfade's old path under its new one), its count and its electron. The pick reads the same frame.
  *
  * What it prevents: a box drawn at one opacity and picked at another. `opOf` is the one place a box's opacity is decided, for the frame, the pick
- * and the hook; and a face asked of the atlas for a box off the screen, which would take a cell from one on it.
+ * and the hook; and a face asked of the atlas for a box off the screen, which would take a cell from one on it. And a first picture that holds the
+ * page while the faces of thousands of boxes are drawn: `readyFaces` draws them ahead of it, a slice a frame (Q-1121).
  */
 import { computed } from '@angular/core';
 import type { Vec3 } from './vec3';
@@ -17,7 +18,7 @@ import type { Focus } from './selection';
 import { LOOK, OUTSIDE_BOX_SHARE, TYPE_MIN_OPACITY } from './look-defaults';
 import { BOX_END, BOX_FOCUSED, BOX_HIT, BOX_HIT_CURRENT, BOX_HOVER, BOX_JOINED, BOX_KIND, BOX_SEL, BOX_UNDECLARED, LINE_HOVER, LINE_LIT, LINE_PULSE, LINE_SEL, pulseActive } from './scene-gl/scene-looks';
 import type { SceneFrame } from './scene-gl/scene-frame';
-import type { FaceContent, FaceEnv } from './scene-gl/face-texture';
+import type { FaceAtlas, FaceContent, FaceEnv, FaceSlot } from './scene-gl/face-texture';
 import type { PainterLifecycle } from './painter-lifecycle';
 import { INVISIBLE_OPACITY, type BoxRow, type LineDraw } from './scene-types';
 import type { PageTranslator } from '../../../core/page-translator';
@@ -32,6 +33,8 @@ const RASTER_STEP = 0.5;
 const KIND_TOKENS = KIND_TOKEN_NAME.filter((n): n is string => n !== null);
 /** A face is asked of the atlas for a box within this many box sizes of the view: its perspective plane may stand a little off its front rectangle. */
 const FACE_VIEW_MARGIN = 0.6;
+/** How long one frame draws faces ahead of the first picture, ms: the page answers between two frames. */
+const FACE_SLICE_MS = 50;
 
 /** What the frame is made from, which the scene owns. */
 export interface FrameHost {
@@ -72,6 +75,8 @@ export class FrameAssembler {
     for (const n of cloudOf(this.host.shown())) out.set(n, this.contentOf(n, canEdit, kinds));
     return out;
   });
+  /** The self-relationships of each type that has any: one map a scene, where a search of every pair for every box took 1.6 s on 2,000 types (Q-1121). */
+  private readonly selfJoins = computed(() => new Map(this.host.shown().pairs.filter((p) => p.self).map((p) => [p.a, p.count] as const)));
   /** The kinds' colours in the theme, read again when the theme changes. */
   private readonly kindColours = computed(() => {
     this.host.theme.themeEpoch();
@@ -79,7 +84,43 @@ export class FrameAssembler {
     return new Map(KIND_TOKENS.map((t, i) => [i + 1, read.get(t) ?? null] as const));
   });
 
+  /** The boxes whose faces are drawn ahead of the first picture, and the atlas they go into: a new painter brings a new atlas, which has none of them. */
+  private ahead: { readonly atlas: FaceAtlas; readonly rows: readonly BoxRow[]; next: number } | null = null;
+
   constructor(private readonly host: FrameHost, private readonly painting: PainterLifecycle) {}
+
+  /**
+   * Draw faces of the first picture ahead of it, for a slice of time a call; true once a call finds none left to draw. All calls are one frame to the
+   * atlas, so no face drawn here pushes out another, and they go in `build`'s order, so the same boxes get a face.
+   */
+  readyFaces(): boolean {
+    const atlas = this.painting.atlas;
+    if (!atlas) return true;
+    const until = performance.now() + FACE_SLICE_MS;
+    if (this.ahead?.atlas !== atlas) {
+      atlas.frame();
+      this.ahead = { atlas, rows: this.farToNear(), next: 0 };
+    }
+    const ahead = this.ahead;
+    if (ahead.next >= ahead.rows.length) return true;
+    const faceOf = this.facesFrom(atlas);
+    do faceOf(ahead.rows[ahead.next++]!); while (ahead.next < ahead.rows.length && performance.now() < until);
+    return false;
+  }
+
+  /** What answers a box's face from `atlas` in one frame: null for a box not drawn or out of the view, which takes no cell from one on the screen. */
+  private facesFrom(atlas: FaceAtlas): (r: BoxRow) => FaceSlot | null {
+    // one env for the frame, its raster step set per box: the atlas reads it inside the call and keeps nothing of it
+    const env = this.faceEnv(), contents = this.faceContents(), size = this.host.size();
+    return (r) => {
+      const content = contents.get(r.b.node);
+      if (!content || r.op < INVISIBLE_OPACITY || !this.inView(r.b, size)) return null;
+      env.rasterStep = this.rasterStep(r.b);
+      return atlas.face(content, env);
+    };
+  }
+
+  private farToNear(): BoxRow[] { return this.boxRows().sort((p, q) => p.b.z - q.b.z); }
 
   isCore(id: string): boolean { return this.host.focus()?.core.has(id) ?? false; }
 
@@ -152,16 +193,11 @@ export class FrameAssembler {
     f.themeEpoch = host.theme.themeEpoch();
     const atlas = faces ? this.painting.atlas : null;
     atlas?.frame();
-    const env = atlas ? this.faceEnv() : null, contents = atlas ? this.faceContents() : null;
+    const faceOf = atlas ? this.facesFrom(atlas) : null;
     this.boxIndex.clear();
-    const rows = this.boxRows().sort((p, q) => p.b.z - q.b.z);
-    for (const r of rows) {
-      const n = r.b.node, content = contents?.get(n);
-      // a face is asked of the atlas only for a box drawn and in the view: a box off the screen takes no cell from one on it
-      // one env for the frame, its raster step set per box: the atlas reads it inside the call and keeps nothing of it
-      if (env) env.rasterStep = this.rasterStep(r.b);
-      const slot = atlas && env && content && r.op >= INVISIBLE_OPACITY && this.inView(r.b, size) ? atlas.face(content, env) : null;
-      this.boxIndex.set(n.id, w.box(f, r.b, n.id, r.state, kindIndexOfKey(n.kindKey), r.op, slot));
+    for (const r of this.farToNear()) {
+      const n = r.b.node;
+      this.boxIndex.set(n.id, w.box(f, r.b, n.id, r.state, kindIndexOfKey(n.kindKey), r.op, faceOf?.(r) ?? null));
     }
     for (const v of host.linesFarToNear()) {
       if (v.hidden || !v.pts) continue;
@@ -199,7 +235,7 @@ export class FrameAssembler {
 
   /** A box's face content in the page's language: its name, count, self-join count, rows, more line, pencil and note. */
   private contentOf(n: SceneNode, canEdit: boolean, kinds: ReadonlyMap<number, Rgba | null>): FaceContent {
-    const host = this.host, selfJoin = host.shown().pairs.find((p) => p.self && p.a === n.id)?.count ?? 0;
+    const host = this.host, selfJoin = this.selfJoins().get(n.id) ?? 0;
     const note = n.kind === 'kind' ? { text: host.say('brain.dataModel.linkedRecords'), warn: false }
       : !n.props.length ? { text: host.say(n.declared ? 'brain.dataModel.noProps' : 'brain.dataModel.notDeclared'), warn: !n.declared } : null;
     return {

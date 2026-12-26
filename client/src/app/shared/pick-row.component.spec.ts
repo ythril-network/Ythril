@@ -85,6 +85,14 @@ describe('the shared pick row', () => {
     expect(none.button.querySelector('.pr-note')).toBeNull();
   });
 
+  it('a long name breaks inside its own column: a button keeps its text on one line by the browser\'s own sheet, and the name ran into the note', () => {
+    mount({ label: 'Assignment-100', note: 'no schema declared' });
+    // jsdom lays nothing out: the rule is read where it is declared
+    const name = [...document.querySelectorAll('style')].map((s) => s.textContent ?? '').join('\n').match(/\.pr-name(?:\[[^\]]*\])?\s*\{([^{}]*)\}/)?.[1] ?? '';
+    expect(name, 'the name does not wrap').toMatch(/white-space:\s*normal/);
+    expect(name, 'a name of one word does not break').toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
   it('a click emits press once', () => {
     const m = mount({});
     m.button.click();

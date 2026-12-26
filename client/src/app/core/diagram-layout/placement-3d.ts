@@ -93,6 +93,13 @@ export const rotateToView = (p: Vec3, turn: number, tilt: number): Vec3 => rx(ry
 /** View to scene: the inverse of {@link rotateToView}. */
 export const rotateToScene = (v: Vec3, turn: number, tilt: number): Vec3 => ry(rx(v, tilt), -turn);
 
+/** A step ends after about this many pairs of types were looked at: some 10 ms of work, whatever the number of types. */
+const PAIRS_PER_STEP = 500_000;
+/** The search for the distances looks at a join from both of its types. */
+const ENDS_PER_JOIN = 2;
+/** The share of the whole work done when each stage ends, from its measured time at 2,000 types: distances, axes, warm-up, settling, finishing. */
+const DONE_DISTANCES = 0.03, DONE_AXES = 0.15, DONE_WARMUP = 0.25, DONE_SETTLED = 0.65, DONE_FINISHED = 0.9;
+
 const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
@@ -103,6 +110,19 @@ const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
  * `cardWidth` is not a finite number above 0.
  */
 export function placeTypes3d(model: TypeModel, options: PlacementOptions = {}): Vec3[] {
+  return drained(placeTypes3dSteps(model, options));
+}
+
+/** Runs steps to their end at once. */
+export function drained<T>(steps: Generator<number, T>): T {
+  for (;;) { const r = steps.next(); if (r.done) return r.value; }
+}
+
+/**
+ * {@link placeTypes3d} in steps: the same work in the same order, stopped after about `PAIRS_PER_STEP` pairs and after each sweep, each time with the
+ * share of the work done (0 to 1, never falling). The share is an estimate: how many finishing rounds a model needs is known only at the end.
+ */
+export function* placeTypes3dSteps(model: TypeModel, options: PlacementOptions = {}): Generator<number, Vec3[]> {
   const names = model.names, n = names.length, heights = model.heights;
   if (heights.length !== n) throw new Error(`placeTypes3d: ${n} names but ${heights.length} heights`);
   const BOX_W = options.cardWidth ?? DEFAULT_CARD_WIDTH;
@@ -111,15 +131,19 @@ export function placeTypes3d(model: TypeModel, options: PlacementOptions = {}): 
   if (n === 0) return [];
   if (n === 1) return [[0, 0, 0]];
   const order = names.map((_, i) => i).sort((i, j) => byName(names[i], names[j]) || i - j);
-  const sorted = placeInNameOrder(order.map((i) => names[i]), model.pairs, order.map((i) => heights[i]), BOX_W);
+  const sorted = yield* placeInNameOrder(order.map((i) => names[i]), model.pairs, order.map((i) => heights[i]), BOX_W);
   const out = new Array<Vec3>(n);
   order.forEach((original, k) => { out[original] = sorted[k]; });
   return out;
 }
 
 /** The placement proper, for names already in sorted order: every loop below runs in the order of the data, so that order is the names'. */
-function placeInNameOrder(names: readonly string[], pairs: TypeModel['pairs'], heights: readonly number[], BOX_W: number): Vec3[] {
+function* placeInNameOrder(names: readonly string[], pairs: TypeModel['pairs'], heights: readonly number[], BOX_W: number): Generator<number, Vec3[]> {
   const n = names.length;
+  /** Pairs looked at since the last stop; `due` counts one more row of `cost` pairs and says whether to stop here. */
+  let looked = 0;
+  const due = (cost = n): boolean => { looked += cost; if (looked < PAIRS_PER_STEP) return false; looked = 0; return true; };
+  const between = (from: number, to: number, part: number): number => from + (to - from) * Math.min(1, part);
   const idx = new Map(names.map((x, i) => [x, i] as const));
   const adj: number[][] = names.map(() => []);
   const joined = new Set<number>();
@@ -144,19 +168,30 @@ function placeInNameOrder(names: readonly string[], pairs: TypeModel['pairs'], h
       const u = q[head++], du = D[s * n + u];
       for (const j of adj[u]) if (D[s * n + j] === Infinity) { D[s * n + j] = du + 1; q[tail++] = j; if (du + 1 > maxD) maxD = du + 1; }
     }
+    if (due(n + ENDS_PER_JOIN * joined.size)) yield between(0, DONE_DISTANCES, s / n);
   }
-  for (let i = 0; i < n * n; i++) if (D[i] === Infinity) D[i] = maxD + 1;
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) if (D[i * n + j] === Infinity) D[i * n + j] = maxD + 1;
+    if (due()) yield DONE_DISTANCES;
+  }
   const MIN3 = MIN_APART_CARDS * BOX_W * MIN_APART_SLACK, MIN3SQ = MIN3 * MIN3;
 
   // classical MDS: the double-centred squared distances, top three eigenvectors by power iteration with deflation
   const B = new Float64Array(n * n);
-  for (let i = 0; i < n * n; i++) B[i] = D[i] * D[i] * UNIT * UNIT;
   const rm = new Float64Array(n);
-  for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < n; j++) s += B[i * n + j]; rm[i] = s / n; }
+  for (let i = 0; i < n; i++) {
+    let s = 0;
+    for (let j = 0; j < n; j++) s += (B[i * n + j] = D[i * n + j] * D[i * n + j] * UNIT * UNIT);
+    rm[i] = s / n;
+    if (due()) yield DONE_DISTANCES;
+  }
   let gm = 0;
   for (let i = 0; i < n; i++) gm += rm[i];
   gm /= n;
-  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) B[i * n + j] = -HALF * (B[i * n + j] - rm[i] - rm[j] + gm);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) B[i * n + j] = -HALF * (B[i * n + j] - rm[i] - rm[j] + gm);
+    if (due()) yield DONE_DISTANCES;
+  }
   // the centres, flat: type i at X[DIM * i], X[DIM * i + 1], X[DIM * i + 2]
   const X = new Float64Array(DIM * n);
   const w = new Float64Array(n);
@@ -175,6 +210,7 @@ function placeInNameOrder(names: readonly string[], pairs: TypeModel['pairs'], h
         const s = rowDot(i, v);
         w[i] = s;
         nr += s * s;
+        if (due()) yield between(DONE_DISTANCES, DONE_AXES, (k + it / POWER_STEPS) / DIM);
       }
       nr = Math.sqrt(nr) || 1;
       const nv = new Float64Array(n);
@@ -188,42 +224,49 @@ function placeInNameOrder(names: readonly string[], pairs: TypeModel['pairs'], h
     for (let i = 0; i < n; i++) ev += v[i] * rowDot(i, v);
     const scale = Math.sqrt(Math.max(ev, 1));
     for (let i = 0; i < n; i++) X[DIM * i + k] = v[i] * scale;
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) B[i * n + j] -= ev * v[i] * v[j];
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) B[i * n + j] -= ev * v[i] * v[j];
+      if (due()) yield between(DONE_DISTANCES, DONE_AXES, (k + 1) / DIM);
+    }
   }
 
   // the target distances and their weights 1 / d^2, once
   const T = new Float64Array(n * n), W = new Float64Array(n * n), WSUM = new Float64Array(n);
-  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-    if (i === j) continue;
-    const d = D[i * n + j] * UNIT;
-    T[i * n + j] = d;
-    W[i * n + j] = 1 / (d * d);
-    WSUM[i] += 1 / (d * d);
-  }
-  // stress majorisation, one type at a time in the order of the data
-  const stress = (iters: number): void => {
-    for (let it = 0; it < iters; it++) for (let i = 0; i < n; i++) {
-      let a0 = 0, a1 = 0, a2 = 0;
-      const xi0 = X[DIM * i + AXIS_X], xi1 = X[DIM * i + AXIS_Y], xi2 = X[DIM * i + AXIS_Z], row = i * n;
-      for (let j = 0; j < n; j++) {
-        if (j === i) continue;
-        const xj0 = X[DIM * j + AXIS_X], xj1 = X[DIM * j + AXIS_Y], xj2 = X[DIM * j + AXIS_Z];
-        const d0 = xi0 - xj0, d1 = xi1 - xj1, d2 = xi2 - xj2, cur = Math.sqrt(d0 * d0 + d1 * d1 + d2 * d2) || NEARLY_ZERO;
-        const wt = W[row + j], f = T[row + j] / cur;
-        a0 += wt * (xj0 + f * d0);
-        a1 += wt * (xj1 + f * d1);
-        a2 += wt * (xj2 + f * d2);
-      }
-      const sw = WSUM[i];
-      X[DIM * i + AXIS_X] = a0 / sw;
-      X[DIM * i + AXIS_Y] = a1 / sw;
-      X[DIM * i + AXIS_Z] = a2 / sw;
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      if (i === j) continue;
+      const d = D[i * n + j] * UNIT;
+      T[i * n + j] = d;
+      W[i * n + j] = 1 / (d * d);
+      WSUM[i] += 1 / (d * d);
     }
+    if (due()) yield DONE_AXES;
+  }
+  // stress majorisation, one type at a time in the order of the data: type i moves to where its distances to all others ask for it
+  const stressRow = (i: number): void => {
+    let a0 = 0, a1 = 0, a2 = 0;
+    const xi0 = X[DIM * i + AXIS_X], xi1 = X[DIM * i + AXIS_Y], xi2 = X[DIM * i + AXIS_Z], row = i * n;
+    for (let j = 0; j < n; j++) {
+      if (j === i) continue;
+      const xj0 = X[DIM * j + AXIS_X], xj1 = X[DIM * j + AXIS_Y], xj2 = X[DIM * j + AXIS_Z];
+      const d0 = xi0 - xj0, d1 = xi1 - xj1, d2 = xi2 - xj2, cur = Math.sqrt(d0 * d0 + d1 * d1 + d2 * d2) || NEARLY_ZERO;
+      const wt = W[row + j], f = T[row + j] / cur;
+      a0 += wt * (xj0 + f * d0);
+      a1 += wt * (xj1 + f * d1);
+      a2 += wt * (xj2 + f * d2);
+    }
+    const sw = WSUM[i];
+    X[DIM * i + AXIS_X] = a0 / sw;
+    X[DIM * i + AXIS_Y] = a1 / sw;
+    X[DIM * i + AXIS_Z] = a2 / sw;
   };
-  // push every two centres nearer than MIN3 apart along the line between them; returns how many were too near
-  const sepStep = (strength: number): number => {
+  function* stress(iters: number, share: number): Generator<number, void> {
+    for (let it = 0; it < iters; it++) for (let i = 0; i < n; i++) { stressRow(i); if (due()) yield share; }
+  }
+  // push type i and every later one nearer than MIN3 apart along the line between them; answers how many were too near
+  const sepRow = (i: number, strength: number): number => {
     let any = 0;
-    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    for (let j = i + 1; j < n; j++) {
       const dx = X[DIM * i + AXIS_X] - X[DIM * j + AXIS_X], dy = X[DIM * i + AXIS_Y] - X[DIM * j + AXIS_Y], dz = X[DIM * i + AXIS_Z] - X[DIM * j + AXIS_Z];
       const d2 = dx * dx + dy * dy + dz * dz;
       if (d2 >= MIN3SQ) continue;
@@ -239,6 +282,11 @@ function placeInNameOrder(names: readonly string[], pairs: TypeModel['pairs'], h
     }
     return any;
   };
+  function* sepStep(strength: number, share: number): Generator<number, number> {
+    let any = 0;
+    for (let i = 0; i < n; i++) { any += sepRow(i, strength); if (due(n - i)) yield share; }
+    return any;
+  }
   // each card's rectangle in the preliminary view: centre, width and height, as drawn in perspective
   const RX = new Float64Array(n), RY = new Float64Array(n), RW = new Float64Array(n), RH = new Float64Array(n);
   const rects = (turn: number, tilt: number): void => {
@@ -250,11 +298,10 @@ function placeInNameOrder(names: readonly string[], pairs: TypeModel['pairs'], h
       RH[i] = heights[i] * s;
     }
   };
-  // push two cards apart, in the view, where one covers more than `target` of the other
-  const ovStep = (turn: number, tilt: number, target: number): number => {
-    rects(turn, tilt);
+  // push card i and every later one apart, in the view, where one covers more than `target` of the other
+  const ovRow = (i: number, turn: number, tilt: number, target: number): number => {
     let any = 0;
-    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    for (let j = i + 1; j < n; j++) {
       const ax = RX[i], bx = RX[j], ay = RY[i], by = RY[j], aw = RW[i], bw = RW[j], ah = RH[i], bh = RH[j];
       const ox = Math.min(ax + aw * HALF, bx + bw * HALF) - Math.max(ax - aw * HALF, bx - bw * HALF);
       if (ox <= 0) continue;
@@ -273,16 +320,30 @@ function placeInNameOrder(names: readonly string[], pairs: TypeModel['pairs'], h
     }
     return any;
   };
+  function* ovStep(turn: number, tilt: number, target: number, share: number): Generator<number, number> {
+    rects(turn, tilt);
+    let any = 0;
+    for (let i = 0; i < n; i++) { any += ovRow(i, turn, tilt, target); if (due(n - i)) yield share; }
+    return any;
+  }
 
-  stress(STRESS_WARMUP);
+  for (let sweep = 0; sweep < STRESS_WARMUP; sweep++) {
+    const share = between(DONE_AXES, DONE_WARMUP, sweep / STRESS_WARMUP);
+    yield* stress(1, share);
+    yield share;
+  }
   for (let round = 0; round < SETTLE_ROUNDS; round++) {
-    stress(STRESS_PER_ROUND);
-    sepStep(1);
-    ovStep(VIEW_TURN, VIEW_TILT, OVERLAP_SETTLE);
+    const share = between(DONE_WARMUP, DONE_SETTLED, round / SETTLE_ROUNDS);
+    yield* stress(STRESS_PER_ROUND, share);
+    yield* sepStep(1, share);
+    yield* ovStep(VIEW_TURN, VIEW_TILT, OVERLAP_SETTLE, share);
+    yield share;
   }
   // until nothing is too near or covered
   for (let round = 0, best = Infinity, since = 0; round < FINISH_ROUNDS; round++) {
-    const a = sepStep(FINISH_STRENGTH), b = ovStep(VIEW_TURN, VIEW_TILT, OVERLAP_FINISH);
+    const share = between(DONE_SETTLED, DONE_FINISHED, round / FINISH_ROUNDS);
+    const a = yield* sepStep(FINISH_STRENGTH, share), b = yield* ovStep(VIEW_TURN, VIEW_TILT, OVERLAP_FINISH, share);
+    yield share;
     if (!a && !b) break;
     if (a + b < STALL_PROGRESS * best) { best = a + b; since = 0; } else if (++since >= STALL) break;
   }
@@ -306,6 +367,6 @@ function placeInNameOrder(names: readonly string[], pairs: TypeModel['pairs'], h
       for (let i = 0; i < n; i++) X[DIM * i + k] = sd[k] < NEARLY_ZERO ? (i % PARITY ? 1 : -1) * SPREAD_FLOOR * mx : X[DIM * i + k] * ((SPREAD_FLOOR * mx) / sd[k]);
     }
   }
-  for (let round = 0; round < FINISH_ROUNDS; round++) if (!sepStep(FINISH_STRENGTH)) break;
+  for (let round = 0; round < FINISH_ROUNDS; round++) if (!(yield* sepStep(FINISH_STRENGTH, between(DONE_FINISHED, 1, round / FINISH_ROUNDS)))) break;
   return names.map((_, i) => [X[DIM * i + AXIS_X], X[DIM * i + AXIS_Y], X[DIM * i + AXIS_Z]] as Vec3);
 }

@@ -1,5 +1,5 @@
 /**
- * The shapes and the two constants the parts of the Data model scene share (Q-1118): the scene component (`scene-3d.component.ts`) composes the line
+ * The shapes, the constants and the measure the parts of the Data model scene share (Q-1118): the scene component (`scene-3d.component.ts`) composes the line
  * builder (`scene-lines.ts`), the frame assembly (`scene-frame-assembly.ts`), the painter's lifecycle (`painter-lifecycle.ts`), the pointer and key
  * input (`scene-input.ts`) and the test hook (`scene-hook.ts`), and each reads the others' results in these shapes.
  *
@@ -12,6 +12,13 @@ import type { LineFrame, MotionRoute } from './route-motion';
 
 /** The size the scene assumes while it has none of its own (not laid out yet, or a test without layout), px. */
 export const UNMEASURED: Viewport = { width: 960, height: 600 };
+/** Below this a measured side is no size to frame in, px. */
+export const MIN_SIDE = 40;
+/** The size of an element the scene fills, or `UNMEASURED` while the layout gives it none. */
+export const viewportOf = (el: HTMLElement): Viewport => {
+  const width = el.clientWidth, height = el.clientHeight;
+  return width >= MIN_SIDE && height >= MIN_SIDE ? { width, height } : UNMEASURED;
+};
 /** Below this opacity a box is not drawn, and not picked (main's INVISIBLE_OPACITY; the screen pick's BOX_PICK_OPACITY). */
 export const INVISIBLE_OPACITY = 0.005;
 

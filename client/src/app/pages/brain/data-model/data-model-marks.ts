@@ -17,7 +17,12 @@ export const DATA_MODEL_MARKS = {
   routeStep: 'data-model:route-step',
   /** The pick's routing went on (Q-1115, speed round): one per frame in which the router's step came, new state or not, so the bench reads that progress is seen each second. */
   routeProgress: 'data-model:route-progress',
+  /** The scene has drawn the model for the first time since it was mounted (Q-1121): the end of a large space's opening. */
+  modelShown: 'data-model:model-shown',
 } as const;
+
+/** The marks of one pick: a new selection clears these and leaves the opening's. */
+const PICK_MARKS = [DATA_MODEL_MARKS.selectionSettled, DATA_MODEL_MARKS.routeStep, DATA_MODEL_MARKS.routeProgress];
 
 /** The selection's boxes have arrived on the focus plane and its first routing step is drawn. */
 export const markSelectionSettled = (): void => markTiming(DATA_MODEL_MARKS.selectionSettled);
@@ -28,5 +33,8 @@ export const markRouteStep = (): void => markTiming(DATA_MODEL_MARKS.routeStep);
 /** The pick's routing went on: a step came, with a new state to draw or not. */
 export const markRouteProgress = (): void => markTiming(DATA_MODEL_MARKS.routeProgress);
 
+/** The mounted scene's first picture is drawn. */
+export const markModelShown = (): void => markTiming(DATA_MODEL_MARKS.modelShown);
+
 /** A selection starts (or is left): the last pick's mark goes, so the next one read is this selection's own. */
-export const clearDataModelMarks = (): void => clearTimings(Object.values(DATA_MODEL_MARKS));
+export const clearDataModelMarks = (): void => clearTimings(PICK_MARKS);
