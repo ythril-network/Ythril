@@ -89,6 +89,20 @@ describe('a push the peer answered by keeping its own copy is not a delivery', (
       assert.equal(requests, 1, 'the rest of the file was sent after the member had answered for all of it');
     });
   }
+  // The ranges of an earlier try make up another version of the file. The member finds that out with the first range of this one, and drops them all.
+  const WRONG_HASH = { status: 422, json: { error: 'the assembled upload is not the file promised' } };
+  it('a wrong hash that the member finds before the last range is about ranges of an earlier try: this file is offered again', async () => {
+    const out = await push.pushStoredFile({ peerId: 'p8', ...fileOf('after-another.bin', Buffer.alloc(push.PROBE_BYTES * 3, 3)), send: async () => WRONG_HASH });
+    assert.equal(out.kind, 'failed', `read as ${out.kind}: the file is not offered again, although the member never got to see it`);
+    assert.equal(out.status, 422);
+  });
+  it('control: a wrong hash after the last range is a refusal of these bytes, and so is a malformed request at any range', async () => {
+    const file = fileOf('refused.bin', Buffer.alloc(push.PROBE_BYTES * 3, 4));
+    const last = await push.pushStoredFile({ peerId: 'p9', ...file, send: peerAnswering(WRONG_HASH) });
+    const malformed = await push.pushStoredFile({ peerId: 'p9', ...file, send: async () => ({ status: 400, json: { error: 'malformed' } }) });
+    assert.deepEqual([last.kind, last.about, malformed.kind, malformed.about], ['refused', 'bytes', 'refused', 'bytes']);
+  });
+
   // A success status with a body no release sends for a stored file.
   const SAYS_NOTHING = [
     ['an empty body', { status: 200, json: {} }],

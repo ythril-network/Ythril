@@ -116,6 +116,15 @@ async function seedManifestHash(spaceId: string, key: string, abs: string, sha25
   }
 }
 
+/**
+ * An answer of the member that has to carry the list `field`, which every release sends, also when the list is empty. Without it the answer is not the
+ * member's own (a gateway's page can be JSON too) and throws like one that is no JSON: read as an empty list, it would say that the member has nothing.
+ */
+function carrying<T extends object>(answer: T | null, field: keyof T & string): T {
+  if (answer === null || !Array.isArray(answer[field])) throw new UnreadableAnswerError(`the answer carries no list of ${field}`);
+  return answer;
+}
+
 /** What one file leg moved, and what of it the member refused. */
 export interface FileSyncResult {
   pulledFiles: number;
@@ -165,6 +174,8 @@ export async function syncFiles(
 
     // ── 1b. Push our file tombstones to the peer ──────────────────────────
     // Files we deleted locally must be propagated to the peer so they disappear there too.
+    let refused = 0;
+    let declined = 0;
     if (doPush) try {
       // In pages of at most FILE_TOMBSTONE_PAGE, each acknowledged on its own: one body carrying the whole set outgrew the
       // request limit and then failed every cycle for ever, since the set only shrinks once a peer acknowledges it (Q-396).
@@ -175,8 +186,6 @@ export async function syncFiles(
       // The requests made, which is what the bound counts. A page of which nothing is sent makes none: every cycle starts at the first deletion again, so
       // counted, more left-out pages than the bound would keep a deletion after them from ever being sent. The loop ends without them: each page goes on.
       let requests = 0;
-      let refused = 0;
-      let declined = 0;
       for (;;) {
         if (turn && !turn.mayContinue()) break;
         // Published ones only: a tombstone whose act has not happened is pushed to no peer (bundle-30 I15). The page names the
@@ -234,11 +243,13 @@ export async function syncFiles(
         if (next === null) break;
         if (stopAtPageBound(outcome, (why) => log.warn(`${sentTo} stopped: ${logSafe(why)}; the rest is sent next cycle.`), requests, MAX_TRANSFER_PAGES)) break;
       }
-      sayPeerRefused('file tombstones', member.label, spaceId, refused);
-      sayPeerDeclined('file tombstones', member.label, spaceId, declined);
     } catch (err) {
       if (answerIsUnreadable(err)) stoppedEarly.push('file deletions push');
       log.warn(`Push file tombstones to ${peerText(member.label)}: ${peerText(err)}`);
+    } finally {
+      // Also when a later page failed: what the peer refused before it stays true, and a page that fails in every cycle would keep it unsaid.
+      sayPeerRefused('file tombstones', member.label, spaceId, refused);
+      sayPeerDeclined('file tombstones', member.label, spaceId, declined);
     }
 
     // ── 2. Fetch peer manifest and download new/changed files ─────────────
@@ -257,10 +268,11 @@ export async function syncFiles(
       return { pulledFiles, pushedFiles, pulledPaths, stoppedEarly };
     }
     const manifestReadAt = Date.now();
-    const peerAnswer = await boundedJson<{ manifest: { path: string; sha256: string; size: number; modifiedAt: string }[]; unreadable?: unknown; unreadableTruncated?: unknown; spaceId?: string }>(resp, 'sync peer')
+    const peerAnswer = await boundedJson<{ manifest: { path: string; sha256: string; size: number; modifiedAt: string }[]; unreadable?: unknown; unreadableTruncated?: unknown; spaceId?: string } | null>(resp, 'sync peer')
+      .then(answer => carrying(answer, 'manifest'))
       .catch((err: unknown) => { if (answerIsUnreadable(err)) stoppedEarly.push('file list'); throw err; });
     const { manifest, spaceId: peerSpaceId } = peerAnswer;
-    if (Array.isArray(manifest)) turn?.served?.();   // the status alone proves nothing: a gateway answers 200 with a page of its own
+    turn?.served?.();   // only here: the status alone proves nothing, a gateway answers 200 with a page of its own
     const fileSpaceId = peerFileSpaceId(peerSpaceId, remoteSpaceId); // Q-68: the plain file routes know only the peer's local id
     // What the peer could not look at (its manifest leaves such a path out, which is not "absent there"): typed, bounded and resolved to our keys
     // like an entry (`peerUnreadableOf`); only ever matched against our own keys. An older peer sends none: nothing is named.
@@ -637,10 +649,9 @@ async function pullFileTombstones(
       log.warn(`File tombstones from ${peer}: ${tsResp.status}`);
       return 'refused';
     }
-    const data = await boundedJson<{ tombstones?: unknown; nextCursor?: unknown }>(tsResp, 'sync peer');
-    const page = Array.isArray(data?.tombstones) ? data.tombstones : [];
+    const { tombstones: page, nextCursor } = carrying(await boundedJson<{ tombstones: unknown[]; nextCursor?: unknown } | null>(tsResp, 'sync peer'), 'tombstones');
     await applyPeerFileTombstones(spaceId, page, delivery, where);
-    const next = serverCursorOf(data?.nextCursor);
+    const next = serverCursorOf(nextCursor);
     if (next === undefined) {
       if (page.length >= LEGACY_FILE_TOMBSTONE_LIMIT) {
         log.warn(`File tombstones from ${peer}: a full answer of ${page.length} with no nextCursor — an older server's answer may be truncated, `

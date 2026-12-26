@@ -125,8 +125,11 @@ class RangeReader {
 
 const errorOf = (answer: UploadAnswer): string | undefined => typeof answer.json['error'] === 'string' ? answer.json['error'] : undefined;
 
+/** The peer put the file together and its hash is not the one that was promised. */
+const WRONG_HASH = 422;
+
 /** Whether a status says the BYTES are what was refused, so asking again with the same bytes asks for the same refusal. */
-const aboutTheBytes = (status: number): boolean => status === 400 || status === 422;
+const aboutTheBytes = (status: number): boolean => status === 400 || status === WRONG_HASH;
 
 /**
  * Whether an answer is a refusal about what was sent, and of what: its bytes ({@link aboutTheBytes}) or the path the peer cannot look at
@@ -226,6 +229,9 @@ async function sendRanges(peerId: string, abs: string, size: number, sha256: str
         continue;
       }
       first = false;
+      // A wrong hash before the last range is about ranges that an earlier try left there: the peer drops them with this answer and never got to see this
+      // file. Taken for a refusal of these bytes, the file would not be offered again.
+      if (answer.status === WRONG_HASH && start + bytes.length < size) return { kind: 'failed', status: answer.status, error: errorOf(answer) };
       if (answer.status < 200 || answer.status >= 300 || answersForTheFile(answer)) return settled(answer, sha256);
       start += bytes.length;
       // The completing request answers with the stored file's hash; a bare `received` after the last range is a peer that did not complete it.
