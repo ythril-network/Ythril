@@ -104,10 +104,10 @@ What the types of one kind inherit from each other may count at most 5,000,000, 
 6. for each `endpoints` type of a sub-label that its parent label does not list, the types above it;
 7. for each `disjointWith` entry, the one of the two types that has fewer types below it, together with those.
 
-The order of the keys does not matter, so every member of a network counts the same. Where a schema contradicts itself, a type that loses its relations for it
-is looked at again without them and counts again. Class trees of the size of published ontologies stay far below
-the limit: one of 38,000 classes in 17 levels counts less than a fifth of it. A single line in which each type is the parent of the next reaches it
-at about 2,240 types.
+The order of the keys does not matter, so every member of a network counts the same. Where a schema contradicts itself, what a type inherits also counts when
+the contradiction takes its relations away, and the types it was equivalent to count again without it. Types on a `subTypeOf` cycle inherit nothing, so they
+count only by their equivalents and by `disjointWith`. Class trees of the size of published ontologies stay far below the limit: one of 38,000 classes in 17
+levels counts less than a fifth of it. A single line in which each type is the parent of the next reaches it at about 2,240 types.
 
 A save after which a space goes past the limit is refused with the reason `hierarchy-too-large`, also the save of a library entry that the space links
 ([Schema library](06b-schema-library-api.md)), and a save of own definitions that pass it only together with a network's layer. To come under the limit, put
@@ -207,9 +207,9 @@ and then applies with no resend.
 A layer whose types inherit [more than the limit](#how-much-types-may-inherit), or that goes past it together with the space's other layers, is kept as
 it was sent. The space reads no hierarchy of that kind until a version under the limit arrives: a record is judged by its own type's definition, a
 `type` filter answers that type alone, and `disjointWith` holds between the two types themselves. `typeHierarchy.tooLarge` names the kind, and the log
-says it once for each change of the schema. Such a space can still be changed, and a save that brings it under the limit is refused only for a
-contradiction that names a type or label the save itself adds, changes or removes. Any other contradiction the save brings to light is left out as one
-that arrives from a peer is, and `typeHierarchy.ignored` names it.
+says it once for each change of the schema. Such a space can still be changed. The save that brings it under the limit is not refused for a contradiction that
+only the hierarchy shows, since nobody could see it before: the relation is left out as one that arrives from a peer is, `typeHierarchy.ignored` in the space's
+meta names it, and from the next save on a new contradiction is refused as ever. A cycle is seen whatever the size is, so a save that adds one is refused.
 
 ## Switching RDF off
 

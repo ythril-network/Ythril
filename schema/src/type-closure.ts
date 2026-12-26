@@ -56,8 +56,6 @@ export interface TypeRelationIssue {
 /** A {@link TypeRelationIssue} whose sentence is made when somebody asks for it; rows that say one sentence together follow one another with the same `say`. */
 export interface TypeRelationRow extends Omit<TypeRelationIssue, 'message'> {
   readonly say: () => string;
-  /** Every type it lies between, where that is more than `type` and `name`. */
-  readonly among?: () => readonly string[];
 }
 
 /**
@@ -346,6 +344,14 @@ export class TypeRelations {
     if (relations.stated.tooLarge) this.joining(kind, relations, i, visit);
   }
 
+  /** Whether `type` joins a hierarchy of which nothing is read, since it is past the limit as it is stated or once its contradictions are taken out. */
+  joinsUnread(kind: string, type: string): boolean {
+    const relations = this.of(kind), i = relations?.stated.ids.get(type);
+    if (!relations?.tooLarge || i === undefined) return false;
+    const { parents, equivalents } = relations.linksOf(i);
+    return parents || equivalents;
+  }
+
   private joining(kind: string, relations: KindRelations, i: number, visit: Visit): void {
     const { parents, equivalents } = relations.linksOf(i);
     if (parents || equivalents) visit({ kind, type: relations.stated.names[i]!, field: parents ? PARENT : EQUIVALENT, reason: 'hierarchy-too-large', say: TOO_MANY.get(kind)! });
@@ -378,9 +384,9 @@ export class TypeRelations {
     const type = relations.stated.names[i]!;
     // The contradictions of one property follow one another, and there can be far more of them than properties: its field is written once.
     let about: string | undefined, field = '';
-    relations.conflicts.eachOf(relations.stated, i, ({ property, reason, name, among, say }) => {
+    relations.conflicts.eachOf(relations.stated, i, ({ property, reason, name, say }) => {
       if (property !== about) { about = property; field = `${PROPERTY_PLACE}${property}`; }
-      visit({ kind, type, field, reason, name, among, say: () => say(`${kind} ${q(type)}`) });
+      visit({ kind, type, field, reason, name, say: () => say(`${kind} ${q(type)}`) });
     });
   }
 }

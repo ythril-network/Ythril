@@ -94,8 +94,6 @@ export interface PropertyConflict {
   readonly property: string;
   readonly reason: PropertyReason;
   readonly name: string;
-  /** Every type whose declaration it lies between, where that is more than the type itself and `name`. */
-  readonly among?: () => readonly string[];
   /** The sentence about the type `where` names (`entity "Cat"`). */
   say(where: string): string;
 }
@@ -313,13 +311,13 @@ export class PropertyConflicts implements Passing {
       }
       this.eachPair(look, one, (x, y, reason) => {
         if (x === mine || y === mine) return;
-        visit({ property, reason: 'parents-disagree', name: nameOf(x), among: () => [nameOf(x), nameOf(y)], say: where =>
+        visit({ property, reason: 'parents-disagree', name: nameOf(x), say: where =>
           `${where} inherits property ${q(property)} ${saidBy(reason, x.definition)} from ${q(nameOf(x))} and ${saidBy(reason, y.definition)} from ${q(nameOf(y))}: declare it one way in both` });
       });
       const lists = this.apart.get(look.group)?.has(one.property) ? undefined : this.withoutCommonValue(look, one);
       if (!lists) continue;
       const inTurn = mine?.values ? [mine, ...lists.filter(d => d !== mine)] : lists;
-      visit({ property, reason: 'enum-empty', name: nameOf(inTurn[emptyAt(inTurn)]!), among: () => inTurn.map(nameOf), say: where =>
+      visit({ property, reason: 'enum-empty', name: nameOf(inTurn[emptyAt(inTurn)]!), say: where =>
         `${where} gives property ${q(property)} enums with no value in common: ${firstOf(inTurn.map(d => `${q(nameOf(d))} ${saidBy('enum-empty', d.definition)}`))}: `
         + 'every value would be refused, so declare them so that one value is in all of them' });
     }

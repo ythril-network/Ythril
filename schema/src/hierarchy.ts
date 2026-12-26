@@ -14,8 +14,9 @@
  * - The LINE of a name is its group and every group above it. What the others of the line declare, the name inherits.
  * - The SIZE counts what all names together take from one another and each step a schema can ask for without taking more: the seven things
  *   `docs/integration-guide/06i-type-relations.md` names. It is a sum over the declarations, so it does not depend on the order of the keys, and every
- *   member of a network comes to the same number for the same schema. A group whose contradictions are taken out is made again and counted again. Past
- *   {@link HIERARCHY_SIZE_MAX} the calculation stops: the hierarchy is `tooLarge` and answers as if no name declared a link.
+ *   member of a network comes to the same number for the same schema. What is left of a group whose contradictions are taken out is made anew and counted
+ *   beside what the whole group counted. Past {@link HIERARCHY_SIZE_MAX} the calculation stops: the hierarchy is `tooLarge` and answers as if no name
+ *   declared a link.
  *
  * Names are numbers here, given in the order of the names, so a list of numbers in order is a list of names in order and an entry of a line is four bytes.
  *
@@ -349,6 +350,14 @@ export class Hierarchy {
     const { apart } = this.options;
     if (this.tooLarge || !apart?.some(targets => targets.length > 0)) return;
     for (let i = 0; i < apart.length; i++) for (const d of apart[i]!) if (!this.add(Math.min(this.countReading(i), this.countReading(d)))) return;
+  }
+
+  private ringOf: ReadonlyMap<string, readonly number[]> | undefined;
+  /** Whether both names are on one and the same ring. */
+  areOnOneRing(a: string, b: string): boolean {
+    this.ringOf ??= new Map(this.rings.flatMap(ring => ring.map(i => [this.names[i]!, ring] as const)));
+    const ring = this.ringOf.get(a);
+    return ring !== undefined && ring === this.ringOf.get(b);
   }
 
   /** Past the limit no link is read: each name stands alone. The first `rings` stay known, since finding them costs no more than reading the links. */

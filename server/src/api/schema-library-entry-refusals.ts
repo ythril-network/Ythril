@@ -54,7 +54,7 @@ function linkedSchemaRefusal(next: readonly ParsedLibraryEntry[]): { status: num
     const meta = space.meta;
     if (meta?.typeSchemas === undefined || !linksAnEntry(meta, [...before.library, ...next])) continue;
     const held = resolvedUnder(meta, before), left = resolvedUnder(meta, after);
-    const body = meta.rdf?.enabled === true ? hierarchyNotReadRefusal(held, left, next)?.body : relationsWhileOffRefusal(held, left, next);
+    const body = meta.rdf?.enabled === true ? hierarchyNotReadRefusal(held, left)?.body : relationsWhileOffRefusal(held, left, next);
     if (body) return { status: SCHEMA_REFUSED_STATUS, body: { ...body, error: `in space ${peerText(space.id)}: ${body.error}`, space: space.id } };
   }
   return null;

@@ -301,6 +301,11 @@ export class LabelContradictions {
     this.tooLarge = this.stated !== undefined && (this.stated.tooLarge || this.stated.size + this.typesAboveEnds() > HIERARCHY_SIZE_MAX);
   }
 
+  /** Whether both labels are on one ring of parents, which is known whatever the size is. */
+  areOnOneRing(a: string, b: string): boolean {
+    return this.stated?.areOnOneRing(a, b) === true;
+  }
+
   /** Every contradiction, one after another: each label's own and its inverse name, the names claimed twice, then the hierarchy's. */
   each(visit: Visit): void {
     const claimants = new Map<string, string[]>();
