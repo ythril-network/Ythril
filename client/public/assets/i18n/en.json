@@ -2645,6 +2645,7 @@
   "brain.overview.er.editSchema": "Edit the schema for",
   "brain.overview.er.declareSchema": "Declare a schema for",
   "brain.overview.er.truncated": "This space is larger than one read: the {{scan}} scan stopped at {{limit}} records, so the diagram is partial.",
+  "brain.overview.er.notListed": "Types not shown: {{types}}. Relationships not shown: {{relations}}. The diagram has every type the schema declares, up to {{limit}} other types, those with the most records, and up to {{limit}} relationships between them.",
   "brain.overview.er.dangling.one": "{{count}} edge points at an entity that no longer exists.",
   "brain.overview.er.dangling.few": "{{count}} edges point at an entity that no longer exists.",
   "brain.overview.er.dangling.many": "{{count}} edges point at an entity that no longer exists.",
