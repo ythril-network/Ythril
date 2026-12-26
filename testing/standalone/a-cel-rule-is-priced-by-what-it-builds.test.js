@@ -23,6 +23,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { conditionIssues } from '../../schema/dist/internal.js';
 import {
   rule, parseTypeRules, parseSpaceRules, refusedOnRules, accepted, issuesText,
 } from './_cel-rules.mjs';
@@ -132,6 +133,23 @@ describe('a loop over a map the rule reads is priced for the map, which holds mo
   it('indexing the map by name reads it whole alike', () => {
     const indexed = fits(overMap.replace('self.properties', `self['properties']`));
     refusedForPrice(copies(50, indexed), `fifty loops over self['properties']`);
+  });
+});
+
+describe('one rule that is over the budget by itself is refused for its cost', () => {
+  const alone = fits(`(${repeat(25, 'self.tags')}).all(t, (${repeat(45, 't')}).matches(${REGEX}))`);
+
+  it('as a rule of a type', () => refusedForPrice(copies(1, alone), 'one rule of a type'));
+
+  it('as a rule of a space', () => {
+    const rows = refusedOnRules(assert, parseSpaceRules(copies(1, alone)), 'one rule of a space');
+    assert.match(JSON.stringify(rows), COST_WORDS, `refused, but not for the cost: ${JSON.stringify(rows)}`);
+  });
+
+  it('as the condition of a split', () => {
+    const [refusal, ...more] = conditionIssues('entity', { propertySchemas: {} }, [alone]);
+    assert.match(refusal?.message ?? 'accepted', COST_WORDS);
+    assert.deepEqual([refusal.path, more], [[], []]);
   });
 });
 
