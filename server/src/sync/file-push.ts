@@ -128,8 +128,11 @@ const errorOf = (answer: UploadAnswer): string | undefined => typeof answer.json
 /** The peer put the file together and its hash is not the one that was promised. */
 const WRONG_HASH = 422;
 
-/** Whether a status says the BYTES are what was refused, so asking again with the same bytes asks for the same refusal. */
-const aboutTheBytes = (status: number): boolean => status === 400 || status === WRONG_HASH;
+/**
+ * Whether the peer says that the BYTES are what it refused, so asking again with the same bytes asks for the same refusal. Every release gives its reason
+ * with these statuses: one without a reason is the answer of something in between, such as a proxy, and says nothing about the file.
+ */
+const aboutTheBytes = (answer: UploadAnswer): boolean => (answer.status === 400 || answer.status === WRONG_HASH) && errorOf(answer) !== undefined;
 
 /**
  * Whether an answer is a refusal about what was sent, and of what: its bytes ({@link aboutTheBytes}) or the path the peer cannot look at
@@ -138,7 +141,7 @@ const aboutTheBytes = (status: number): boolean => status === 400 || status === 
  * code (a destination a file blocks, `path_blocked`) is about the moment and is tried again next cycle; `null` is no refusal.
  */
 const refusalOf = (answer: UploadAnswer): 'bytes' | 'path' | null =>
-  aboutTheBytes(answer.status) ? 'bytes' : answer.status === 409 && answer.json['code'] === PATH_UNREADABLE_CODE ? 'path' : null;
+  aboutTheBytes(answer) ? 'bytes' : answer.status === 409 && answer.json['code'] === PATH_UNREADABLE_CODE ? 'path' : null;
 
 /**
  * Does the answer itself say that the peer dealt with the file? Every release names the stored file's hash, and one that derives the file itself says that
