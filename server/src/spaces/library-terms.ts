@@ -25,7 +25,7 @@ import { NamespaceIriZ, PrefixZ, libraryEntryNameOf, type KnowledgeType } from '
 import { getConfig, getSchemaLibrary } from '../config/loader.js';
 import type { SpaceConfig, SpaceMeta, TypeSchema } from '../config/types.js';
 import type { ParsedLibraryEntry } from './body-schemas.js';
-import { libraryTermIri, resolveTermIri, termClashes, termOwnerName } from '../rdf/term-iri.js';
+import { libraryTermIri, resolveTermIri, termClashes, termClashesText, termOwnerName } from '../rdf/term-iri.js';
 import { RDF_BASE_STANDS_STATUS } from './rdf-settle.js';
 import { log, peerText } from '../util/log.js';
 import { warnOnce } from '../util/warn-once.js';
@@ -159,7 +159,7 @@ function termChange(spaceId: string, metaBefore: SpaceMeta, stateBefore: Library
   const clashes = termClashes(next, Object.values(libraryNamespaces()));
   if (clashes.length > 0) {
     return { status: RDF_BASE_STANDS_STATUS, body: {
-      code: 'rdf_term_clash', error: `in space ${peerText(spaceId)}, this change would give two terms one RDF address: ${clashes.map(c => c.message).join('; ')}`,
+      code: 'rdf_term_clash', error: `in space ${peerText(spaceId)}, this change would give two terms one RDF address: ${termClashesText(clashes)}`,
       // Structured for a client that words the refusal in its own language: the space, the first clash's terms and the address.
       space: spaceId, terms: clashes[0]!.owners.map(termOwnerName), iri: clashes[0]!.iri,
     } };

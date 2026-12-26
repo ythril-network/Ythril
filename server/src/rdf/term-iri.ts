@@ -23,11 +23,10 @@
  * Pure: it reads only what it is handed.
  */
 import { KNOWLEDGE_TYPES, RDF_FIXED_LABELS, RESERVED_PREFIXES, iriFragment, iriSegment, isFixedDefinition, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
-import { byCodePoint } from '@ythril-network/schema/internal';
-import { isDeepStrictEqual } from 'node:util';
+import { byCodePoint, canonicalJson, firstOf, storedFormOf } from '@ythril-network/schema/internal';
 import { RDF_RESERVED_PREDICATES, STANDARD_PREFIXES, YTHRIL_NS } from './ythril-vocabulary.js';
 import { CDT_NS, typeSchemaOf, typeSchemasOf } from './literals.js';
-import { addressesOfProperty, namesPropertyAddress, primaryAddressOfProperty } from './property-home.js';
+import { addressesOfProperty, namesPropertyAddress, ownIriOfProperty, primaryAddressOfProperty } from './property-home.js';
 
 /** Thrown when a space has RDF off: nothing of it may be named. `code` is the refusal every RDF door answers with (409). */
 export class RdfNotEnabled extends Error {
@@ -100,12 +99,8 @@ export function propertyTermIris(meta: SpaceMeta, kind: TermKind, type: string |
 /** The address a type (`null`: an untyped record, a file) gives `prop` as its own: its `iri` on the property, else its derived fragment. */
 function ownPropertyIriSpelling(meta: SpaceMeta, kind: TermKind, prop: string): (owner: string | null) => string {
   const { vocab } = namesOf(meta);
-  return (owner) => {
-    const def = kind !== 'file' && owner !== null ? typeDefOf(meta, kind, owner) : undefined;
-    const own = def?.propertySchemas && Object.hasOwn(def.propertySchemas, prop) ? def.propertySchemas[prop] : undefined;
-    if (typeof own?.iri === 'string') return own.iri;
-    return [documentOf(vocab, kind, owner), iriFragment(prop)].join('#');
-  };
+  return owner => (kind !== 'file' && owner !== null ? ownIriOfProperty(meta, kind, owner, prop) : undefined)
+    ?? [documentOf(vocab, kind, owner), iriFragment(prop)].join('#');
 }
 
 const OWL_NS = STANDARD_PREFIXES['owl']!;
@@ -340,45 +335,114 @@ const ownerText = (o: TermOwner): string => (o.prop === undefined ? `${o.kind} t
  * (types of agreeing definitions, and outside addresses with agreeing types, may share one); an explicit `iri` under the space's own vocab, where the derived names live, or under its
  * base, where its records' addresses live; an explicit `iri` equal to a predicate the mapper writes. Properties are compared by their namers only
  * (`property-home.ts`): a sub-type's redeclaration names no address, so it clashes with nothing. Empty when there is none. Throws {@link RdfNotEnabled} for a space with RDF off.
+ *
+ * At most {@link TERM_CLASHES_MAX}, in the order the schema declares the terms: a group of terms with one address has as many clashes as it has pairs. A
+ * term is compared with those that have its address and with no other, so a save costs one step for each term and each clash named (Q-1256).
  */
 export function termClashes(meta: SpaceMeta, namespaces: readonly { iri: string }[] = []): TermClash[] {
   const names = namesOf(meta);
   const out: TermClash[] = [];
-  const types: { iri: string; owner: TermOwner }[] = [];
-  const props: { iri: string; owner: TermOwner; declared: unknown; def: unknown }[] = [];
-  for (const [kind, map] of Object.entries((meta.typeSchemas ?? {}) as Record<string, Record<string, unknown> | undefined>)) {
+  const types: NamedTerm[] = [];
+  const props: NamedProperty[] = [];
+  const isFull = (): boolean => out.length >= TERM_CLASHES_MAX;
+  const checkExplicit = (iri: unknown, owner: TermOwner): void => { if (typeof iri === 'string' && !isFull()) explicitChecks(out, iri, owner, names); };
+  // What a type says itself: a folded type repeats what it inherits, and would be told a clash that another type makes.
+  const stored = storedFormOf((meta.typeSchemas ?? {}) as Readonly<Record<string, unknown>>) as Readonly<Record<string, Record<string, unknown> | undefined>>;
+  for (const [kind, map] of Object.entries(stored)) {
     for (const [type, raw] of Object.entries(map ?? {})) {
       const def = raw && typeof raw === 'object' ? raw as TypeDef : {};
       const k = kind as KnowledgeType;
-      if (typeof def.iri === 'string') explicitChecks(out, def.iri, { kind: k, type }, names);
+      checkExplicit(def.iri, { kind: k, type });
       types.push({ iri: resolveTermIri(meta, k, type), owner: { kind: k, type } });
       for (const [prop, p] of Object.entries(def.propertySchemas ?? {})) {
-        if (typeof p?.iri === 'string') explicitChecks(out, p.iri, { kind: k, type, prop }, names);
+        checkExplicit(p?.iri, { kind: k, type, prop });
         // Only a namer gives its property an address: a redeclaration along one hierarchy narrows the ancestor's property and is never a clash (D1).
         if (!namesPropertyAddress(meta, k, type, prop)) continue;
         props.push({ iri: resolveTermIri(meta, k, type, prop), owner: { kind: k, type, prop }, declared: p?.type, def: p });
       }
     }
   }
-  const pair = (iri: string, a: TermOwner, b: TermOwner, reason: TermClash['reason'], why: string) =>
-    out.push({ iri, owners: [a, b], reason, message: `${ownerText(a)} and ${ownerText(b)} ${why} ${iri}` });
-  for (let i = 0; i < types.length; i++) {
-    for (let j = i + 1; j < types.length; j++) if (types[i]!.iri === types[j]!.iri) pair(types[i]!.iri, types[i]!.owner, types[j]!.owner, 'same-iri', 'both resolve to');
-    for (const p of props) if (p.iri === types[i]!.iri) pair(p.iri, types[i]!.owner, p.owner, 'same-iri', 'both resolve to');
+  const pair =(a: NamedTerm, b: NamedTerm, reason: TermClash['reason'], why: string): void => {
+    out.push({ iri: a.iri, owners: [a.owner, b.owner], reason, message: `${ownerText(a.owner)} and ${ownerText(b.owner)} ${why} ${a.iri}` });
+  };
+  const propsAt = byAddress(props);
+  for (const { term, all, at } of amongTheirAddress(types, byAddress(types))) {
+    for (let j = at + 1; j < all.length && !isFull(); j++) pair(term, all[j]!, 'same-iri', 'both resolve to');
+    const there = propsAt.get(term.iri) ?? [];
+    for (let j = 0; j < there.length && !isFull(); j++) pair(term, there[j]!, 'same-iri', 'both resolve to');
   }
-  const own = (address: string): boolean => namespaces.some(ns => address.startsWith(ns.iri));
-  for (let i = 0; i < props.length; i++) {
-    for (let j = i + 1; j < props.length; j++) {
-      const a = props[i]!, b = props[j]!;
-      if (a.iri !== b.iri) continue;
-      if (a.declared !== b.declared) { pair(a.iri, a.owner, b.owner, 'property-types-differ', `declare different types (${String(a.declared ?? 'none')}, ${String(b.declared ?? 'none')}) and both resolve to`); continue; }
-      // Two keys of ONE type on one address: a record holding both holds two values on a path its shapes allow once (review finding 6).
-      if (a.owner.kind === b.owner.kind && a.owner.type === b.owner.type) { pair(a.iri, a.owner, b.owner, 'same-type-property', 'are two properties of one type and both resolve to'); continue; }
-      // An own property shared by two types is one property: its definitions must agree, or the exported axioms contradict each other.
-      if (own(a.iri) && !isDeepStrictEqual(definitionOf(a.def), definitionOf(b.def))) pair(a.iri, a.owner, b.owner, 'definitions-differ', 'define one own property differently and both resolve to');
+  const comparePair = (a: NamedProperty, b: NamedProperty): void => {
+    if (a.declared !== b.declared) pair(a, b, 'property-types-differ', `declare different types (${String(a.declared ?? 'none')}, ${String(b.declared ?? 'none')}) and both resolve to`);
+    // Two keys of ONE type on one address: a record holding both holds two values on a path its shapes allow once (review finding 6).
+    else if (isOfOneType(a, b)) pair(a, b, 'same-type-property', 'are two properties of one type and both resolve to');
+    // An own property shared by two types is one property: its definitions must agree, or the exported axioms contradict each other.
+    else pair(a, b, 'definitions-differ', 'define one own property differently and both resolve to');
+  };
+  const sayings = new Map<string, Sayings>();
+  for (const { term, all, at } of amongTheirAddress(props, propsAt)) {
+    if (all.length === 1) continue;
+    if (isFull()) break;
+    if (!sayings.has(term.iri)) sayings.set(term.iri, sayingsOf(all, namespaces.some(ns => term.iri.startsWith(ns.iri))));
+    const { says, nextUnlike } = sayings.get(term.iri)!;
+    let j = at + 1;
+    // Those of its own type clash with it whatever they say. They stand right behind it, since the properties of a type are read together.
+    for (; j < all.length && isOfOneType(term, all[j]!) && !isFull(); j++) comparePair(term, all[j]!);
+    // Of the others those that say something else; what says the same is passed over at once.
+    for (; j < all.length && !isFull(); j++) {
+      if (says[j] === says[at]) j = nextUnlike[j]!;
+      if (j < all.length) comparePair(term, all[j]!);
     }
   }
+  return out.slice(0, TERM_CLASHES_MAX);
+}
+
+/** How many clashes are answered at most. */
+const TERM_CLASHES_MAX = 1_000;
+const WRITTEN_BY_THE_MAPPER: ReadonlySet<string> = new Set(RDF_RESERVED_PREDICATES);
+
+/** The sentences of `clashes` as a refusal says them: the first ten and how many more there are, at least that many when the list was cut. The one text of every door. */
+export function termClashesText(clashes: readonly TermClash[]): string {
+  const text = firstOf(clashes.map(c => c.message), '; ');
+  return clashes.length >= TERM_CLASHES_MAX ? text.replace(/\)$/, ' at least)') : text;
+}
+
+interface NamedTerm { readonly iri: string; readonly owner: TermOwner }
+interface NamedProperty extends NamedTerm { readonly declared: unknown; readonly def: unknown }
+
+const isOfOneType = (a: NamedTerm, b: NamedTerm): boolean => a.owner.kind === b.owner.kind && a.owner.type === b.owner.type;
+
+/** The terms at each address, in the order they are declared. */
+function byAddress<T extends NamedTerm>(terms: readonly T[]): ReadonlyMap<string, readonly T[]> {
+  const out = new Map<string, T[]>();
+  for (const term of terms) { const held = out.get(term.iri); if (held) held.push(term); else out.set(term.iri, [term]); }
   return out;
+}
+
+/** Each of `terms` in turn, with all at its address and its place among them. */
+function* amongTheirAddress<T extends NamedTerm>(terms: readonly T[], groups: ReadonlyMap<string, readonly T[]>): Generator<{ term: T; all: readonly T[]; at: number }> {
+  const seen = new Map<string, number>();
+  for (const term of terms) {
+    const at = seen.get(term.iri) ?? 0;
+    seen.set(term.iri, at + 1);
+    yield { term, all: groups.get(term.iri)!, at };
+  }
+}
+
+/** What each of the properties at one address says, two with one number saying the same, and for each where the next one stands that says something else. */
+interface Sayings { readonly says: readonly number[]; readonly nextUnlike: readonly number[] }
+
+/** An own property (`isOwn`) says its whole definition; one at an outside address says its type alone. */
+function sayingsOf(all: readonly NamedProperty[], isOwn: boolean): Sayings {
+  const numbers = new Map<string, number>();
+  const says = all.map(({ declared, def }) => {
+    const text = canonicalJson(isOwn ? definitionOf(def) : declared) ?? '';
+    const known = numbers.get(text) ?? numbers.size;
+    numbers.set(text, known);
+    return known;
+  });
+  const nextUnlike = says.map((_, i) => i + 1);
+  for (let i = says.length - 1; i > 0; i--) if (says[i - 1] === says[i]) nextUnlike[i - 1] = nextUnlike[i]!;
+  return { says, nextUnlike };
 }
 
 /**
@@ -403,7 +467,7 @@ function explicitChecks(out: TermClash[], iri: string, owner: TermOwner, names: 
   } else if (iri.startsWith(base)) {
     out.push({ iri, owners: [owner], reason: 'under-base', message: `${ownerText(owner)} sets the iri ${iri}, which lies under the space's base ${base}, where its records' own addresses live: choose an address outside it, or remove the iri` });
   }
-  if (RDF_RESERVED_PREDICATES.includes(iri)) {
+  if (WRITTEN_BY_THE_MAPPER.has(iri)) {
     out.push({ iri, owners: [owner], reason: 'reserved-predicate', message: `${ownerText(owner)} sets the iri ${iri}, which the record mapper writes on its own account on every record: choose another address` });
   }
 }

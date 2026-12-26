@@ -36,7 +36,7 @@ import { RDF_BASE_NEEDED_STATUS, RDF_BASE_STANDS_STATUS, settleRdf, sharedRdfBas
 import { getConfig } from '../config/loader.js';
 import type { TokenRights } from '../config/rights-shape.js';
 import { getPublicBaseUrl, publicBaseUrlIsFallback } from '../config/public-url.js';
-import { termClashes } from '../rdf/term-iri.js';
+import { termClashes, termClashesText } from '../rdf/term-iri.js';
 import { inlineResolvableRefs } from './schema-validation.js';
 import { reservedEdgeNames } from './reserved-edge-names.js';
 import { retiredSpaceFieldError } from '../brain/retired-write-fields.js';
@@ -130,7 +130,7 @@ export async function planSpaceCreate(body: unknown, caller?: { rights?: TokenRi
     // later library write that touches it. Asked of the resolved schema, as on PATCH.
     const clashes = seededMeta.rdf?.enabled === true && seededMeta.rdf.base ? termClashes(inlineResolvableRefs(seededMeta)) : [];
     if (clashes.length > 0) {
-      return { ok: false, refusal: { status: TERM_CLASH_STATUS, body: { code: 'rdf_term_clash', error: `two terms of this space would have one RDF address: ${clashes.map(c => c.message).join('; ')}` } } };
+      return { ok: false, refusal: { status: TERM_CLASH_STATUS, body: { code: 'rdf_term_clash', error: `two terms of this space would have one RDF address: ${termClashesText(clashes)}` } } };
     }
   }
 

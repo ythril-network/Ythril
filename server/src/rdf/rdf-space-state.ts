@@ -25,7 +25,7 @@ import type { TokenRights } from '../config/rights-shape.js';
 import { rdfBaseConflictOf, otherHoldersOfRdfBase, nestedHoldersOfRdfBase, RDF_BASE_SHARED, RDF_BASE_NESTED } from '../spaces/rdf-settle.js';
 import { inlineResolvableRefs } from '../spaces/schema-validation.js';
 import { isWritableIri } from '@ythril-network/schema/internal';
-import { prefixesFor, termClashes, type TermClash } from './term-iri.js';
+import { prefixesFor, termClashes, termClashesText, type TermClash } from './term-iri.js';
 import { cachedSchemaVerdict } from './rdf-schema-verdict.js';
 import { visibleNetworks } from '../auth/network-rights.js';
 import { peerText, NAME_QUOTED } from '../util/log.js';
@@ -198,7 +198,7 @@ export function rdfSpaceState(cfg: Config, spaceId: string, caller: RdfCaller | 
     return {
       ok: false, status: EXPORT_CONFLICT, code: RDF_TERM_CLASH,
       error: `Space ${named} has a schema that gives two terms one RDF address, so its export would contradict its own shapes: `
-        + `${clashes.map(c => c.message).join('; ')}. An administrator of its schema gives one of them another address`,
+        + `${termClashesText(clashes)}. An administrator of its schema gives one of them another address`,
     };
   }
   if (unwritable) return { ok: false, ...unwritableRefusal(unwritable) };

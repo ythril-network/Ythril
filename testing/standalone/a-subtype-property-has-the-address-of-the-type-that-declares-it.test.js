@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 
 const { resolveTermIri } = await import('../../server/dist/rdf/term-iri.js');
 const { addressNames, termOfIri } = await import('../../server/dist/rdf/term-reverse.js');
-const { namersOfProperty, propertiesHeldBy } = await import('../../server/dist/rdf/property-home.js');
+const { namersOfProperty, holdersOfNamer } = await import('../../server/dist/rdf/property-home.js');
 /** The first namer of a property for a type: the type whose address is the primary one (the H2 design answer's rule). */
 const propertyHomeOf = (...args) => namersOfProperty(...args)[0];
 
@@ -92,11 +92,11 @@ describe('a property a sub-type inherits is at the address of the nearest ancest
     assert.equal(resolveTermIri(twins, 'entity', 'B', 'p'), at('B', 'p'));
   });
 
-  it('the home and the held names are the schema\'s, own and ancestors\'', () => {
+  it('the home of a property is the type that declares it, and its holders are that type and every type below it', () => {
     const m = meta({ Person: { propertySchemas: { name2: { type: 'string' } } }, Employee: { subTypeOf: ['Person'], propertySchemas: { badge: { type: 'string' } } } });
     assert.equal(propertyHomeOf(m, 'entity', 'Employee', 'name2'), 'Person');
     assert.equal(propertyHomeOf(m, 'entity', 'Employee', 'badge'), 'Employee');
-    assert.deepEqual(propertiesHeldBy(m, 'entity', 'Employee'), ['badge', 'name2']);
+    assert.deepEqual([holdersOfNamer(m, 'entity', 'Person'), holdersOfNamer(m, 'entity', 'Employee')], [['Employee', 'Person'], ['Employee']]);
   });
 });
 

@@ -29,15 +29,16 @@
  *
  * ## State
  *
- * None. `addressNames` builds an immutable value from a meta (the space's RESOLVED one, library `$ref`s inlined, so an entry's `iri` is
- * seen) and an optional source; the caller keeps it and passes it to every read. Nothing here reads a store, a file or the network.
+ * None. `addressNames` builds a value from a meta (the space's RESOLVED one, library `$ref`s inlined, so an entry's `iri` is seen) and an
+ * optional source; the caller keeps it and passes it to every read. No read changes an answer: the index of the declared terms keeps what it
+ * worked out for an address it was asked about (`declared-terms.ts`). Nothing here reads a store, a file or the network.
  */
 import { KNOWLEDGE_TYPES, withRdfFixedDefinitions, type KnowledgeType, type SpaceMeta } from '@ythril-network/schema';
 import {
-  agentIri, defaultVocabFor, namesOf, ontologyIri, propertyTermIris, recordAddressable, recordIri, resolveTermIri, shapeIri, versionIri,
+  agentIri, defaultVocabFor, namesOf, ontologyIri, recordAddressable, recordIri, resolveTermIri, shapeIri, versionIri,
   type RecordKind, type TermKind, type TermOwner,
 } from './term-iri.js';
-import { propertiesHeldBy } from './property-home.js';
+import { DeclaredTerms } from './declared-terms.js';
 import { RDF_RESERVED_PREDICATES, YTHRIL_NS, YTHRIL_TERMS } from './ythril-vocabulary.js';
 
 /** The base and vocab a side's addresses are written under. */
@@ -58,7 +59,7 @@ interface Side extends RdfNames { readonly of: ReadOf; readonly derive: SpaceMet
  */
 export interface AddressNames {
   readonly sides: readonly Side[];
-  readonly declared: ReadonlyMap<string, readonly TermOwner[]>;
+  readonly declared: DeclaredTerms;
 }
 
 /** Why an address is refused: it is under a base or a vocab and is not a spelling the export writes. */
@@ -122,36 +123,6 @@ const sideOf = (of: ReadOf, names: RdfNames): Side => ({
   of, base: names.base, vocab: names.vocab, derive: { rdf: { enabled: true, base: names.base, vocab: names.vocab, baseEpoch: 0 } },
 });
 
-type DeclaredType = { propertySchemas?: Record<string, unknown> } | undefined;
-
-/** The address of every type, property and edge label of `meta`, and the owners of each; an address several give lists them all, once each. */
-function declaredTerms(meta: SpaceMeta): Map<string, TermOwner[]> {
-  const index = new Map<string, TermOwner[]>();
-  const add = (address: string, owner: TermOwner): void => {
-    const owners = index.get(address) ?? [];
-    if (!owners.some(o => o.kind === owner.kind && o.type === owner.type && o.prop === owner.prop)) owners.push(owner);
-    index.set(address, owners);
-  };
-  const kinds = (meta.typeSchemas ?? {}) as Record<string, Record<string, DeclaredType> | undefined>;
-  for (const kind of KNOWLEDGE_TYPES) {
-    const types = Object.hasOwn(kinds, kind) ? kinds[kind] ?? {} : {};
-    for (const [type, def] of Object.entries(types)) {
-      if (type === '') continue;
-      add(resolveTermIri(meta, kind, type), { kind, type });
-      // The properties the type holds, its own and those it inherits, at every address its record writes them at (each namer's, `property-home.ts`):
-      // each such address answers the type among its owners, so a record of the type reads it as its own property.
-      for (const prop of propertiesHeldBy(meta, kind, type)) {
-        if (prop !== '') for (const address of propertyTermIris(meta, kind, type, prop)) add(address, { kind, type, prop });
-      }
-      // A declared inverse name (`owns` read backwards is `ownedBy`) is an edge label a statement may use (pre-ship R5): a statement under it is the
-      // declared edge turned round, and the write path stores it as that edge.
-      const inverse = kind === 'edge' ? (def as { inverseOf?: unknown } | undefined)?.inverseOf : undefined;
-      if (typeof inverse === 'string' && inverse !== '' && !Object.hasOwn(types, inverse)) add(resolveTermIri(meta, kind, inverse), { kind, type: inverse });
-    }
-  }
-  return index;
-}
-
 /**
  * The names to read addresses against: this space's (from `meta`, the RESOLVED one; throws `RdfNotEnabled` for a space with RDF off) and
  * optionally a source's. A source base is an absolute address ending in `/` (throws otherwise); its vocab is `<base>vocab/` unless named.
@@ -170,7 +141,7 @@ export function addressNames(meta: SpaceMeta, source?: SourceNames): AddressName
   }
   // The fixed labels are terms of every space with RDF on (Q-769), however the caller resolved its meta: `owl:sameAs` and `owl:differentFrom`
   // read back to them by the fixed-term row of the forward rule (Q-1098).
-  return Object.freeze({ sides: Object.freeze(sides), declared: declaredTerms(withRdfFixedDefinitions(meta)) });
+  return Object.freeze({ sides: Object.freeze(sides), declared: new DeclaredTerms(withRdfFixedDefinitions(meta)) });
 }
 
 /** The side whose `key` the address starts with: the longest, the space's on a tie; null when none. */
@@ -300,7 +271,7 @@ function termOfVocabulary(side: Side, address: string): TermRead {
  * (the space's, or the source's) is read by the Direct Mapping's inverse; anything else is `foreign`. Pure.
  */
 export function termOfIri(address: string, names: AddressNames): TermRead {
-  const declared = names.declared.get(address);
+  const declared = names.declared.ownersOf(address);
   if (declared !== undefined) return { answer: 'term', of: 'space', how: 'schema', owners: declared.map(o => ({ ...o })), shared: declared.length > 1 };
   if (address.startsWith(YTHRIL_NS)) {
     const name = address.slice(YTHRIL_NS.length);

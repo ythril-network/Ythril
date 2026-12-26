@@ -78,7 +78,7 @@ import { heldRebaseRounds, rdfBaseConflictOf, RDF_BASE_STANDS_STATUS, settleRdf,
 import type { TokenRights } from '../config/rights-shape.js';
 import { storeMovedRdf } from './rdf-store.js';
 import type { RdfSetting } from '@ythril-network/schema';
-import { termClashes } from '../rdf/term-iri.js';
+import { termClashes, termClashesText } from '../rdf/term-iri.js';
 import { getPublicBaseUrl, publicBaseUrlIsFallback } from '../config/public-url.js';
 import { rebaseRoundUnapplied, roundIsOpen } from '../networks/round-state.js';
 import { roundAnswer, roundDecided, type RoundAnswer } from '../networks/vote-acts.js';
@@ -421,7 +421,7 @@ export function termClashRefusalAfterEdit(space: SpaceConfig, edit: {
   if (runs?.rdf?.enabled !== true || !runs.rdf.base) return undefined;
   const clashes = termClashes(inlineResolvableRefs(runs), Object.values(getConfig().schemaLibraryNamespaces ?? {}));
   if (clashes.length === 0) return undefined;
-  return { status: TERM_CLASH_STATUS, body: { error: `two terms of this space would have one RDF address: ${clashes.map(c => c.message).join('; ')}`, code: 'rdf_term_clash' } };
+  return { status: TERM_CLASH_STATUS, body: { error: `two terms of this space would have one RDF address: ${termClashesText(clashes)}`, code: 'rdf_term_clash' } };
 }
 
 /**
@@ -650,7 +650,7 @@ export function planSpaceMetaUpdate(input: {
     const clashes = acceptRdf.enabled !== true ? []
       : termClashes(inlineResolvableRefs({ ...(space.meta ?? {}), rdf: acceptRdf } as SpaceMeta), Object.values(getConfig().schemaLibraryNamespaces ?? {}));
     if (clashes.length > 0) {
-      return { ok: false, refusal: { status: TERM_CLASH_STATUS, body: { error: `accepting this base would give two terms of this space one RDF address: ${clashes.map(c => c.message).join('; ')}`, code: 'rdf_term_clash' } } };
+      return { ok: false, refusal: { status: TERM_CLASH_STATUS, body: { error: `accepting this base would give two terms of this space one RDF address: ${termClashesText(clashes)}`, code: 'rdf_term_clash' } } };
     }
   }
   audit.before['unknownWriteFields'] = unknownWriteFieldsMode(space);
