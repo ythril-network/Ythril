@@ -122,6 +122,23 @@ describe('a schema that is stored already and is over a limit', () => {
       assert.equal(refused.ok, false, JSON.stringify(rules));
       assert.match(refused.message, NUMBER);
     }
+    const parts = { typeSchemas: { entity: typesOf(201, () => typeOf(FULL)) }, rules: stored.rules };
+    assert.equal(saved(parts.typeSchemas.entity, { rules: { all: PLAIN } }, { against: parts }).ok, true);
+    assert.match(saved(parts.typeSchemas.entity, { rules: { ...stored.rules, third: PLAIN } }, { against: parts }).message, ALL_TYPES);
+  });
+
+  it('has the type that changes in the same save judged with the space rules that stay', () => {
+    const fits = typeOf(...Array.from({ length: 49 }, () => PLAIN)), full = typeOf(...Array.from({ length: 50 }, () => PLAIN));
+    const stored = { typeSchemas: { entity: { ...typesOf(201, fifty), last: full } }, rules: { all: PLAIN, more: PLAIN } };
+    const with_ = (last) => saved({ ...stored.typeSchemas.entity, last }, { rules: { all: PLAIN } }, { against: stored });
+    assert.equal(with_(fits).ok, true);
+    assert.match(with_({ ...full, description: 'edited' }).message, /51 rules apply to the entity type 'last'/);
+  });
+
+  it('inside the limits has all its types judged again when a space rule goes', () => {
+    const twenty = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`s${i}`, PLAIN]));
+    const stored = { typeSchemas: { entity: { thing: typeOf(...Array.from({ length: 50 }, () => PLAIN)) } }, rules: { ...twenty, large: OVER } };
+    assert.match(saved(stored.typeSchemas.entity, { rules: twenty }, { against: stored }).message, /70 rules apply to the entity type 'thing'/);
   });
 
   it('is told of the limit over all types once, whoever asks what applies to its records', () => {
@@ -143,10 +160,8 @@ describe('a schema that is stored already and is over a limit', () => {
 });
 
 describe('the TypeScript of a schema over the limit for all types', () => {
-  it('leaves out the type that passes the limit and says so', () => {
+  it('has every type, for each is judged by itself', () => {
     const { untranslated } = typesOfSpaceMeta({ typeSchemas: { entity: typesOf(201, () => typeOf(FULL)) } });
-    const skipped = untranslated.filter(entry => entry.reason === 'type-skipped');
-    assert.deepEqual(skipped.map(entry => entry.type), ['t200']);
-    assert.match(skipped[0].detail, ALL_TYPES);
+    assert.deepEqual(untranslated.filter(entry => entry.reason === 'type-skipped'), []);
   });
 });

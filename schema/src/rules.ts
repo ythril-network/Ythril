@@ -604,8 +604,8 @@ export interface ChangedRuleParts { spaceRules: boolean; types: ReadonlySet<stri
 /**
  * The refusals for what APPLIES to one record (R6-1): a type's own rules plus the space rules that name its kind, at most
  * {@link MAX_APPLICABLE_RULES} and within the cost budget — per kind and type, judged on `meta` as it will be stored. With `only`, the
- * types and kinds a write did not touch are left alone: a stored meta is not re-judged by an unrelated edit. A limit over all types together is
- * said once, on the path of the types.
+ * types and kinds a write did not touch are left alone: a stored meta is not re-judged by an unrelated edit. Where space
+ * rules have the types judged with them, a limit over all types together is said here too, once and on the path of the types.
  */
 export function applicableRuleIssues(meta: unknown, only?: ChangedRuleParts): RuleIssue[] {
   if (storedReads > 0 || !isPlainObject(meta)) return [];
