@@ -357,13 +357,17 @@ jobs:
         # Twice the compose file's ceiling: that default is sized so four databases and four instances fit one machine,
         # and this job runs ONE database on a runner of its own. At the default the kernel killed mongod in the
         # container's memory group in shard 2 of Full run 43772201689 (2026-11-15; mongod held 1.96 GB beside the search
-        # process's heap), and every later file of the shard was refused. Held by
-        # `ci-gives-the-db-shard-database-the-runner-s-room`.
+        # process's heap), and every later file of the shard was refused.
+        #
+        # Three CPUs for the same reason, where the compose file gives one: four test files use this database at once. The
+        # runner has four (GitHub's standard Linux runner for a public repository); the fourth stays with the test processes.
+        # Both are held by `ci-gives-the-db-shard-database-the-runner-s-room`.
         run: |
           node testing/_init/start-test-stack.mjs docker compose -p ythril-test -f testing/docker-compose.test.yml up -d --wait --wait-timeout 300 \
             --no-build --pull never ythril-mongo-a
         env:
           YTHRIL_TEST_MONGO_A_MEM: 6144m
+          YTHRIL_TEST_MONGO_CPUS: "3"
 
       - name: Standalone tests that open the database
         # This job's shard of the plan, against the Mongo started above: the runner starts no container of its own, and
