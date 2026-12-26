@@ -104,6 +104,36 @@ async function diskStillHolds(abs: string, local: ManifestEntry | undefined): Pr
 }
 
 /**
+ * The most conflicts read per call, newest first. An earlier release added one per file and cycle, so there can be many for one file, and its
+ * newest is enough. A version whose conflict stands past the bound is stored once more, and its new conflict is then the newest.
+ */
+const MAX_CONFLICTS_READ = 100_000;
+
+/**
+ * The versions of member `peerId` that this instance keeps as the copy of an open conflict: by the path in conflict, the hashes kept. A
+ * conflict without an agreed version comes back in every cycle, and the pull asks this before it fetches the member's version again.
+ *
+ * A conflict counts only while its copy stands at the path it names, with the hash `ours` (this cycle's manifest) read there: a copy that
+ * somebody deleted, renamed or changed keeps nothing, so the only copy of a version is never taken for one that is here.
+ */
+async function keptConflictCopies(
+  spaceId: string, peerId: string, ours: ReadonlyMap<string, ManifestEntry>,
+): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
+  // `conflictPath`: a metadata conflict of the same member names no copy.
+  const open = await col<ConflictDoc>(spaceCollection(spaceId, 'conflicts'))
+    .find(asFilter<ConflictDoc>({ peerInstanceId: peerId, conflictPath: { $exists: true } }), { projection: { originalPath: 1, conflictPath: 1 } })
+    .sort({ detectedAt: -1 }).limit(MAX_CONFLICTS_READ).toArray() as Pick<ConflictDoc, 'originalPath' | 'conflictPath'>[];
+  const kept = new Map<string, Set<string>>();
+  for (const { originalPath, conflictPath } of open) {
+    const copy = ours.get(toDocId(conflictPath));
+    if (!copy) continue;
+    const hashes = kept.get(originalPath);
+    if (hashes) hashes.add(copy.sha256); else kept.set(originalPath, new Set([copy.sha256]));
+  }
+  return kept;
+}
+
+/**
  * Hand the manifest's hash cache the hash the pull's tap just took, so the next manifest build does not read the whole file again to
  * learn it (as the at-rest migration does for what it encrypts). A saving and never a rule: a failure leaves the cache as it was and
  * the next build hashes the file.
@@ -297,6 +327,9 @@ export async function syncFiles(
       : { shadowed: new Set<string>(), undecided: new Set<string>() };
     const notRepairedNow = new Set([...repairVerdicts.shadowed, ...repairVerdicts.undecided]);
 
+    // Read at the first entry that conflicts, once per call: most cycles have none.
+    let keptCopies: ReadonlyMap<string, ReadonlySet<string>> | undefined;
+
     for (const { remote, key } of arriving) {
       // Between files: an act registered on the space stops the turn here, and the file in flight was cut by its signal.
       if (turn && !turn.mayContinue()) break;
@@ -339,6 +372,11 @@ export async function syncFiles(
       if (notNow.has(key)) continue;
 
       try {
+        // An open conflict keeps this very version beside ours already: fetching it again would add one more copy and one more conflict per cycle.
+        if (action === 'conflict-copy') {
+          keptCopies ??= await keptConflictCopies(spaceId, member.instanceId, oursMap);
+          if (keptCopies.get(key)?.has(remote.sha256)) continue;
+        }
         // The one place this entry's path meets the disk: resolved WITH the symlink check, before a byte is fetched for a path
         // the write would refuse (the key above is lexical). A file this instance holds is written where its manifest found it
         // (`heldFileAt`: the on-disk spelling, which a decomposed name keeps): at the NFC key the disk check below would find nothing,
