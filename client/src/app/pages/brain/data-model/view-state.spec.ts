@@ -7,7 +7,7 @@
  * - Enter selects the current hit; a pick of an id the shown scene does not draw (shelf, switched off, unknown), or of a pair whose two ends are
  *   one box, is ignored;
  * - Escape leaves the selection; Reset view returns the opening state; a model loaded keeps the switches and search on a Retry of the same space,
- *   clears them on a new one, and leaves no selection either way;
+ *   clears them on a new one, and leaves no selection either way; the same model read again keeps the switches, the search and a selection it draws;
  * - a kind box's selection (`record-kind`) and a type named like the box's id (`kind:facts`) are told apart;
  * - the state given is never changed.
  */
@@ -187,5 +187,19 @@ describe('Escape, Reset view and a model loaded', () => {
     expect(after.query).toBe('');
     expect(after.selection).toBeNull();
     expect(after.hit).toBe(0);
+  });
+
+  it('a model read again keeps the switches, the search and a selection it draws, and goes back to the first hit', () => {
+    for (const selection of [PHASE, FACTS_BOX, PHASE_GATE, null]) {
+      const before = busy({ selection }), after = step(before, { type: 'reread' });
+      expect({ ...after, hidden: [...after.hidden] }).toEqual({ ...before, hidden: [...before.hidden], hit: 0 });
+    }
+  });
+
+  it('a model read again leaves a selection it does not draw: a type, a kind box, a line to either end', () => {
+    const gone = ctx({ drawable: new Set(['Flow']) }), noGate = ctx({ drawable: new Set(['Phase']) }), noPhase = ctx({ drawable: new Set(['Gate']) });
+    for (const [selection, c] of [[PHASE, gone], [FACTS_BOX, gone], [PHASE_GATE, noGate], [PHASE_GATE, noPhase]] as const) {
+      expect(step(busy({ selection }), { type: 'reread' }, c).selection, JSON.stringify(selection)).toBeNull();
+    }
   });
 });

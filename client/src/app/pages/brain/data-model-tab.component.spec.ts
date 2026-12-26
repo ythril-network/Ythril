@@ -469,6 +469,24 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
     expect(boxOf(el, 'OnlyA')!.dataset['sel'], 'the selection was lost').toBe('1');
   });
 
+  it('a save after which the selected type is gone, its records under another name, leaves the selection: its panel closes, and the focus stays in the tab', () => {
+    const { fixture, el, reads } = mountReading();
+    nowDescribed(fixture, described('a', 'OnlyA'));
+    reads[0]!.answer.next(modelOf('a', 'OnlyA', 2));
+    fixture.detectChanges();
+    press(boxOf(el, 'OnlyA')!);
+    fixture.detectChanges();
+    el.querySelector<HTMLElement>('.dm-right a.dp-count')!.focus();
+    expect(document.activeElement?.className, 'premise: the focus stands in the details').toContain('dp-count');
+    nowDescribed(fixture, described('a', 'Renamed'));
+    reads[1]!.answer.next(modelOf('a', 'Renamed', 2));
+    fixture.detectChanges();
+    fixture.detectChanges();
+    expect(typesDrawn(el)).toEqual(['Renamed']);
+    expect(el.querySelector('.dm-right'), 'the details of a type that is gone still stand').toBeNull();
+    expect(el.contains(document.activeElement), 'the focus went with the panel').toBe(true);
+  });
+
   it('a description that leaves the types as they are reads no model again, nor does the first one of a space', () => {
     const { fixture, reads, show } = mountReading();
     nowDescribed(fixture, described('a', 'OnlyA'));
@@ -1566,6 +1584,21 @@ describe('the Data model tab below 600 px: the phone view (Q-1060)', () => {
     chevron.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     fixture.detectChanges();
     expect(el.querySelector('.dm-right'), 'Escape in the panel kept the selection').toBeNull();
+    expect(document.activeElement, 'the focus is not on the type picker').toBe(el.querySelector('app-data-model-phone-view select.pv-select'));
+  });
+
+  it('a save after which the type picked is gone leaves the selection, though no scene is there to say so, and puts the focus on the picker', () => {
+    phone.matches = true;
+    const answers = ['OnlyA', 'Renamed'].map((type) => modelOf('any', type, 2));
+    const fixture = mount(answers[0], { getErModel: () => of(answers.shift()!) }), el = fixture.nativeElement as HTMLElement, spaceId = fixture.componentInstance.spaceId();
+    const saved = (type: string): void => { TestBed.inject(BrainStore).spaceMeta.set({ spaceId, typeSchemas: { entity: { [type]: {} } } } as SpaceMetaResponse); fixture.detectChanges(); };
+    saved('OnlyA');
+    pickInPicker(fixture, el, 'OnlyA');
+    el.querySelector<HTMLButtonElement>('.dm-right button.side-chevron')!.focus();
+    expect(centreOf(el), 'premise: the type is picked').not.toBeNull();
+    saved('Renamed');
+    expect(answers, 'premise: the model was read again').toEqual([]);
+    expect(el.querySelector('.dm-right'), 'the details of a type that is gone still stand').toBeNull();
     expect(document.activeElement, 'the focus is not on the type picker').toBe(el.querySelector('app-data-model-phone-view select.pv-select'));
   });
 
