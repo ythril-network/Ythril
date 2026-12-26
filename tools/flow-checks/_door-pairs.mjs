@@ -21,8 +21,9 @@
  *
  * Pairs: `MCP_TOOL_OPERATIONS` and the audit `ROUTE_RULES` (the shared operation name), the capability map (`testing/standalone/_capability-map.mjs`)
  * and `REST_ONLY_CAPABILITIES`. A tool's keys and bounds: its `inputSchema`. A route's keys: the handler (`_route-accept-keys.mjs`). A route's
- * bounds: the exported zod schemas its handler reaches through the call graph (`_call-graph.mjs`, `_validator-schemas.mjs`). The one pairing
- * the subtraction would wrongly drop is `KEEP_PAIRING`, with its reason; a row that no longer keeps a pairing is a problem (`staleKeepRows`).
+ * bounds: the exported zod schemas its handler reaches through the call graph (`_call-graph.mjs`, `_validator-schemas.mjs`), less what it reaches
+ * only through a closure handed to `outsideRequest` (`insideTheRequest`). The one pairing the subtraction would wrongly drop is `KEEP_PAIRING`,
+ * with its reason; a row that no longer keeps a pairing is a problem (`staleKeepRows`).
  *
  * The standalone gates `a-tool-and-its-route-take-the-same-parameters` and `a-tool-and-its-route-agree-on-bounds` read their pairs, the pairing
  * subtraction, the accepted keys and the bound normalisation from here, so the suite and the flow-check probes (what a loop run asks when it
@@ -31,6 +32,7 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { REPO_ROOT, SERVER_CODE_ROOTS, SERVER_SOURCE_ROOT, trackedSources } from '../../testing/standalone/_sources.mjs';
+import { blankWalkCallbacks, indexWithoutWalkCallbacks } from '../../testing/standalone/_housekeeping-walks.mjs';
 import { builtRegistry } from './_built-registry.mjs';
 import { CannotAnswer } from './_verdict.mjs';
 
@@ -57,6 +59,17 @@ export const KEEP_PAIRING = new Map([
     + 'the capability map gives it), and it declares the settings this route takes. Dropping it left only the PUT, whose body is the type map alone, and reported '
     + 'ten settings as gaps that are not: the route stays unreadable, so the tool stays outside the tool -> route case, as it was, until Q-646 classifies it.'],
 ]);
+
+/**
+ * A copy of a call-graph index without the closures handed to `outsideRequest` (`util/log.ts`): the ticks of a schedule, a rebuild. Such work parses
+ * what it reads by itself, a peer's answer or a stored setting, and no schema of it is the body of the request that started it. Counted as one, the
+ * route that arms a sync schedule was compared with the shape of a vote round, because both have a `type`. Work started in any other way is followed
+ * as before. The sources are cut as well as the bodies: a handler written in its registration is read from them (`routeHandlerRoots`).
+ */
+export function insideTheRequest(index) {
+  const names = ['outsideRequest'];
+  return { ...indexWithoutWalkCallbacks(index, names), sources: new Map([...index.sources].map(([file, src]) => [file, blankWalkCallbacks(src, names)])) };
+}
 
 /** `/api/spaces/:id/schema` as a concrete path an audit rule's regex can be tested against. */
 export const concrete = (route) => route.replace(/:[^/]+/g, 'x');
@@ -121,7 +134,7 @@ export async function loadDoorWorld() {
   }
   const tools = validators.toolValidators();
   const zods = new Map((await validators.zodValidators()).map((z) => [z.name, z]));
-  const index = graph.moduleIndex(SERVER_CODE_ROOTS);
+  const index = insideTheRequest(graph.moduleIndex(SERVER_CODE_ROOTS));
   return {
     rows: routeAcceptKeys({ exportedSets }), tools: new Map(tools.map((v) => [v.tool.name, v])), zods, index, graph,
     ROUTE_RULES, MCP_TOOL_OPERATIONS, REST_ONLY_CAPABILITIES, CAPABILITIES, BOUND_BY_FIELD, routes: mountedRoutesWithSource(), delegationOf,
