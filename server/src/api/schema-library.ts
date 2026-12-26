@@ -35,7 +35,7 @@ import { carriesChangeRefusalOfEntry } from '../spaces/carries-change.js';
 import { commitOwnMetaEdit } from '../spaces/effective-meta.js';
 import { Router } from 'express';
 import { isDeepStrictEqual } from 'node:util';
-import { catalogAnswer } from './catalog-answer.js';
+import { catalogAnswer, type CatalogField } from './catalog-answer.js';
 import { requireAuth, requireAdminMfa, acceptSchemaLibraryToken } from '../auth/middleware.js';
 import { globalRateLimit, timedRateLimit } from '../rate-limit/middleware.js';
 import { getSchemaLibrary, saveSchemaLibrary, getConfig, getSchemaCatalogs, saveSchemaCatalogs } from '../config/loader.js';
@@ -923,7 +923,7 @@ schemaLibraryRouter.delete('/catalogs/:name', globalRateLimit, requireAdminMfa, 
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** Fetch a foreign URL with timeout and basic safety checks. */
-async function proxyCatalogFetch(url: string, accessToken?: string): Promise<{ ok: boolean; status: number; body: unknown }> {
+async function proxyCatalogFetch(url: string, field: CatalogField, accessToken?: string): Promise<{ ok: boolean; status: number; body: object }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CATALOG_PROXY_TIMEOUT_MS);
   try {
@@ -936,7 +936,7 @@ async function proxyCatalogFetch(url: string, accessToken?: string): Promise<{ o
     // External catalogs must never reach private space, so allowPrivate stays false (the default).
     const resp = await ssrfSafeFetch(url, { headers, signal: controller.signal });
     clearTimeout(timer);
-    return await catalogAnswer(resp);
+    return await catalogAnswer(resp, field);
   } catch (err: unknown) {
     clearTimeout(timer);
     // The cause (a socket's host and port, a resolver's text) is the operator's, in the log; the caller reads our sentence.
@@ -958,14 +958,14 @@ schemaLibraryRouter.get('/catalogs/:name/entries', catalogProxyRateLimit, requir
   // Build the index URL (ensure no double slash)
   const indexUrl = catalog.url.replace(/\/$/, '') + (catalog.url.endsWith('/public') ? '' : '/public');
 
-  const result = await proxyCatalogFetch(indexUrl, catalog.accessToken);
+  const result = await proxyCatalogFetch(indexUrl, 'entries', catalog.accessToken);
   if (!result.ok) {
     // Normalize all upstream errors to 502 — never forward upstream status codes.
     const outStatus = result.status === 504 ? 504 : 502;
     res.status(outStatus).json(result.body);
     return;
   }
-  res.json({ catalog: catalogName, ...( result.body as object) });
+  res.json({ catalog: catalogName, ...result.body });
 });
 
 // ── GET /catalogs/:name/entries/:entryName — preview one foreign entry ────
@@ -983,12 +983,12 @@ schemaLibraryRouter.get('/catalogs/:name/entries/:entryName', catalogProxyRateLi
   const base = catalog.url.replace(/\/$/, '');
   const entryUrl = (base.endsWith('/public') ? base : base + '/public') + '/' + encodeURIComponent(entryName);
 
-  const result = await proxyCatalogFetch(entryUrl, catalog.accessToken);
+  const result = await proxyCatalogFetch(entryUrl, 'entry', catalog.accessToken);
   if (!result.ok) {
     // Normalize all upstream errors to 502 — never forward upstream status codes.
     const outStatus = result.status === 504 ? 504 : 502;
     res.status(outStatus).json(result.body);
     return;
   }
-  res.json({ catalog: catalogName, ...(result.body as object) });
+  res.json({ catalog: catalogName, ...result.body });
 });
