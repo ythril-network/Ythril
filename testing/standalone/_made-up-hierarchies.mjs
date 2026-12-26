@@ -66,6 +66,17 @@ export const chain = (n, more = () => ({})) => many(n, i => [`t${i}`, { ...(i ==
 export const ring = (n) => many(n, i => [`t${i}`, { subTypeOf: [`t${(i + 1) % n}`] }]);
 /** `n` types that are all equivalent; each names up to `each` of those before it. */
 export const alike = (n, each = 32) => many(n, i => [`t${i}`, i === 0 ? {} : { equivalentTo: Array.from({ length: Math.min(i, each) }, (_, k) => `t${i - 1 - k}`) }]);
+/** The most names a relation may list. */
+const LISTED_MAX = 32;
+/** `n` types named after `mark`, each with what `more(i)` declares, and below them types that each name as many of them as a list may hold, down to one, `<mark>last`. */
+export function gathered(mark, n, more) {
+  const map = many(n, i => [`${mark}${i}`, more(i)]);
+  for (let level = Object.keys(map), depth = 0; level.length > 1; depth += 1) {
+    const parts = Array.from({ length: Math.ceil(level.length / LISTED_MAX) }, (_, k) => level.slice(k * LISTED_MAX, (k + 1) * LISTED_MAX));
+    level = parts.map((names, k) => { const name = parts.length === 1 ? `${mark}last` : `${mark}_${depth}_${k}`; map[name] = { subTypeOf: names }; return name; });
+  }
+  return map;
+}
 /** `n` types of one property each, so a type `more` lists as a parent brings something to inherit. */
 export const withProperty = (map, propertyOf) => Object.fromEntries(Object.entries(map).map(([t, s], i) => [t, { ...s, propertySchemas: propertyOf(i) }]));
 

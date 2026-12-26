@@ -22,7 +22,7 @@
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { contradictionsOf, foldedOf, hierarchyOf, orderOf, settledOf, sizeOf } from './_hierarchy-by-definition.mjs';
-import { madeUp, random, turned } from './_made-up-hierarchies.mjs';
+import { gathered, madeUp, random, turned } from './_made-up-hierarchies.mjs';
 
 let schema;
 before(async () => { schema = await import('../../schema/dist/internal.js'); });
@@ -139,6 +139,23 @@ describe('over drawn schemas, in both orders of their keys', () => {
       const [one, other] = [map, turned(map)].map(m => schema.typeClosure(typesOf(m), true).sizeOf('entity'));
       assert.equal(one, other, `the order of the keys changes the size of ${JSON.stringify(map)}`);
     }
+  });
+
+  it('a schema that contradicts itself counts no less than what is left of it when its contradictions are taken out', () => {
+    // Two equivalents, of which one loses its links: what the other inherits is then compared for it alone, which it was not while both were one group.
+    const says = (first) => (i) => ({ propertySchemas: { p: i === 0 ? first : { type: 'string' } } }), lists = (...values) => ({ propertySchemas: { e: { enum: values } } });
+    const parted = { ...gathered('a', 20, says({ maximum: 1 })), ...gathered('b', 20, says({ type: 'string' })), Hub: { subTypeOf: ['alast', 'blast'] },
+      Long: { subTypeOf: ['Hub'], equivalentTo: ['Short'], ...lists('1', '2') }, Short: { subTypeOf: ['alast', 'blast'], ...lists('1') } };
+    assert.ok(settle(parted).dropped.includes('Long.equivalentTo'), 'fixture: the two are not told apart');
+    let compared = 0;
+    for (const map of [parted, turned(parted), ...drawn]) {
+      const { map: left, dropped } = settle(map);
+      if (dropped.length === 0) continue;
+      compared += 1;
+      const size = schema.typeClosure(typesOf(map), true).sizeOf('entity'), rest = sizeOf(left, ELSEWHERE);
+      assert.ok(size >= rest, `it counts ${size}, and what is left of it ${rest}: ${JSON.stringify(map)}`);
+    }
+    assert.ok(compared >= MANY / 4, `only ${compared} schemas lost a relation`);
   });
 
   it('edge labels lie above and below one another as types do', () => {

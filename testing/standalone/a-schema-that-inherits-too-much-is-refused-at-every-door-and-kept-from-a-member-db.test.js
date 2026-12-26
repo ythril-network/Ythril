@@ -10,6 +10,8 @@
  * ## What holds
  *
  * - Every door answers 422 with the same code, the same rows and the same sentence, and stores nothing.
+ * - What a space runs is judged, not only what the save writes: the save of a library entry is refused for a space that links it, and own definitions for what
+ *   they are together with a network's layer.
  * - A member's layer is stored as it was sent, its relations are not read, the meta answer names the kind and how many relations that are, and the log says
  *   it once for the change, whatever is written after it.
  * - The next version of it, under the limit, is read whole: the relations, and a sub-label whose ends only the types can place.
@@ -34,11 +36,19 @@ const skip = await mongoSkipReason();
 const AUTH = { rights: { instanceAdmin: true, perSpace: {} } };
 /** The space whose types stand at the limit, the one a member sends a schema for, and the network it comes by. */
 const FULL = 'full', FROM_MEMBER = 'sent', NET = 'bbbbbbbb-0000-4000-8000-00000000f1f1';
+/** Spaces whose line stands at the limit under a library entry: one the library holds, and one it does not hold yet. And the space with types of its own beside a layer's. */
+const LINKED = 'linked', WAITING = 'waiting', LAYERED = 'layered';
+/** Two types that declare one property, which has one address as long as the one lies below the other. */
+const TWO = { Up: { propertySchemas: { p: { type: 'string' } } }, Down: { subTypeOf: ['Up'], propertySchemas: { p: { type: 'string' } } } };
+/** `n` types named after `mark`, each the parent of the next. */
+const line = (mark, n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${mark}${i}`, i === 0 ? {} : { subTypeOf: [`${mark}${i - 1}`] }]));
 const rdfOf = (id) => ({ enabled: true, base: `https://ythril.example.org/ld/${id}/`, vocab: `https://ythril.example.org/ld/${id}/vocab/`, baseEpoch: 0 });
 const DOORS = [...INLINE_DOORS, CREATE_DOOR, 'mcp-save-space', ...VALIDATE_DOORS];
 
 describe('a schema that inherits more than the limit', { skip, timeout: 300_000 }, () => {
   let inst, schema, most, validation, pull, readings, answer, library;
+  /** The types of the layer's line, and how many types an own line beside it may have at most. */
+  const layerTypes = 1_600, ownTypes = () => Math.floor(Math.sqrt(schema.HIERARCHY_SIZE_MAX - (layerTypes - 1) ** 2)) + 1;
   before(async () => {
     schema = await import('../../schema/dist/internal.js');
     // Asked before anything is booted: the cases have a meaning only where the limit exists.
@@ -49,11 +59,15 @@ describe('a schema that inherits more than the limit', { skip, timeout: 300_000 
     inst = await bootSchemaInstance(dir, {
       spaces: [
         { id: 'general', label: 'General', builtIn: true, folders: [] },
-        { id: FULL, label: 'Full', folders: [], meta: { rdf: rdfOf(FULL), typeSchemas: { entity: chain(most) } } },
+        { id: FULL, label: 'Full', folders: [], meta: { rdf: rdfOf(FULL), typeSchemas: { entity: { ...chain(most), ...TWO } } } },
         { id: FROM_MEMBER, label: 'Sent', folders: [], meta: { rdf: rdfOf(FROM_MEMBER) } },
+        { id: LINKED, label: 'Linked', folders: [], meta: { rdf: rdfOf(LINKED), typeSchemas: { entity: { ...chain(most), t0: { $ref: 'library:head' } } } } },
+        { id: WAITING, label: 'Waiting', folders: [], meta: { rdf: rdfOf(WAITING), typeSchemas: { entity: { ...chain(most), t0: { $ref: 'library:absent' } } } } },
+        { id: LAYERED, label: 'Layered', folders: [], meta: { rdf: rdfOf(LAYERED), typeSchemas: { entity: line('own', ownTypes()) } } },
       ],
-      library: [{ name: 'one-more', knowledgeType: 'entity', typeName: `t${most}`, schemaGroup: 'more', schema: { subTypeOf: [`t${most - 1}`] } }],
-      networks: [{ id: NET, label: 'net', type: 'pubsub', origin: 'joined', syncSchedule: '', spaces: [FROM_MEMBER], votingDeadlineHours: 24, createdAt: '2026-01-01T00:00:00.000Z',
+      library: [{ name: 'one-more', knowledgeType: 'entity', typeName: `t${most}`, schemaGroup: 'more', schema: { subTypeOf: [`t${most - 1}`] } },
+        { name: 'head', knowledgeType: 'entity', typeName: 't0', schema: {} }],
+      networks: [{ id: NET, label: 'net', type: 'pubsub', origin: 'joined', syncSchedule: '', spaces: [FROM_MEMBER, LAYERED], votingDeadlineHours: 24, createdAt: '2026-01-01T00:00:00.000Z',
         members: [{ instanceId: P1, label: 'member', url: 'https://member.example', tokenHash: 'h', direction: 'pull' }], pendingRounds: [], roundOutcomes: [] }],
     });
     validation = await import('../../server/dist/spaces/schema-validation.js');
@@ -70,7 +84,7 @@ describe('a schema that inherits more than the limit', { skip, timeout: 300_000 
     function refused(door, { status, body }, held) {
       assert.equal(status, 422, `${door} answered ${status}: ${JSON.stringify(body)?.slice(0, 300)}`);
       assert.equal(body?.code, 'type_relation_refused', door);
-      assert.deepEqual([body.causes?.total, body.causes?.relations?.length], [most, 1_000], door);
+      assert.deepEqual([body.causes?.total, body.causes?.relations?.length], [most + 1, 1_000], door);
       assert.ok(body.causes.relations.every(c => c.reason === 'hierarchy-too-large' && c.other === undefined), door);
       assert.match(body.error, /entity types/);
       assert.equal(body.error, (first ??= body.error), `${door} says it in other words`);
@@ -78,7 +92,7 @@ describe('a schema that inherits more than the limit', { skip, timeout: 300_000 
     }
 
     // The one type more comes first: the door that writes a single type writes that one, the others the whole map.
-    const oneMore = () => ({ entity: { [`t${most}`]: { subTypeOf: [`t${most - 1}`] }, ...chain(most) } });
+    const oneMore = () => ({ entity: { [`t${most}`]: { subTypeOf: [`t${most - 1}`] }, ...chain(most), ...TWO } });
     for (const door of DOORS) {
       it(`${door}: 422 with the code, the first 1,000 rows and their number; nothing is stored`, async () => {
         const held = structuredClone(inst.loader.getConfig().spaces), isNew = door === CREATE_DOOR || door === 'mcp-save-space';
@@ -90,6 +104,41 @@ describe('a schema that inherits more than the limit', { skip, timeout: 300_000 
       const held = structuredClone(inst.loader.getConfig().spaces);
       const { code, body } = await callRoute(library, 'post', '/groups/:group/apply', { params: { group: 'more' }, body: { spaceId: FULL }, authToken: AUTH });
       refused('the group apply', { status: code, body }, held);
+    });
+
+    /** All that a save could have written: the spaces with their own definitions, the networks with their layers and rounds, the library. */
+    const everything = () => { const { spaces, networks } = inst.loader.getConfig(); return structuredClone({ spaces, networks, library: inst.loader.getSchemaLibrary() }); };
+    /** `body` refuses with `total` rows, all of them for the limit. */
+    const assertPastTheLimit = ({ status, body }, total, door) => {
+      assert.equal(status, 422, `${door} answered ${status}: ${JSON.stringify(body)?.slice(0, 300)}`);
+      assert.deepEqual([body.code, body.causes?.total, [...new Set(body.causes?.relations?.map(c => c.reason))]], ['type_relation_refused', total, ['hierarchy-too-large']], door);
+    };
+
+    it('the save of a library entry that a space links: refused, naming the space, and nothing is stored', async () => {
+      for (const space of [LINKED, WAITING]) assert.deepEqual(validation.kindsNotRead(validation.getSpaceMeta(space)), [], `fixture: ${space} is past the limit already`);
+      const more = { propertySchemas: { p: { type: 'string' } } }, entry = { knowledgeType: 'entity', typeName: 't0', schema: more };
+      const saves = [['PUT', LINKED, () => inst.library.put('head', entry)], ['PATCH', LINKED, () => inst.library.patch('head', { schema: more })],
+        ['POST', WAITING, () => inst.library.post({ name: 'absent', ...entry })]];
+      for (const [door, space, save] of saves) {
+        const held = everything(), answered = await save();
+        assertPastTheLimit(answered, most - 1, door);
+        assert.equal(answered.body.space, space, door);
+        assert.ok(answered.body.error.includes(space), `${door}: ${answered.body.error.slice(0, 200)}`);
+        assert.deepEqual(everything(), held, `${door} stored something`);
+      }
+      assert.equal((await inst.library.patch('head', { description: 'words' })).status, 200, 'an entry that adds nothing to the line is refused');
+    });
+
+    it('own definitions that pass it together with the layer of a network: refused at every door, nothing is stored or proposed', async () => {
+      const own = ownTypes(), layer = { rdf: rdfOf(LAYERED), typeSchemas: { entity: line('theirs', layerTypes) } };
+      assert.deepEqual(pull.takeNetworkLayer(NET, LAYERED, layer, 'member'), { changed: true, refused: false });
+      assert.deepEqual(validation.kindsNotRead(validation.getSpaceMeta(LAYERED)), [], 'fixture: the two together are past the limit already');
+      for (const door of INLINE_DOORS) {
+        const held = everything();
+        const answered = await inst.doors[door](LAYERED, { typeSchemas: { entity: { [`own${own}`]: { subTypeOf: [`own${own - 1}`] }, ...line('own', own) } } });
+        assertPastTheLimit(answered, layerTypes - 1 + own, door);
+        assert.deepEqual(everything(), held, `${door} stored something`);
+      }
     });
   });
 

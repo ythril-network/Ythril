@@ -18,7 +18,7 @@ import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { countedImport, workOf } from './_counted-work.mjs';
 import { sizeOf } from './_hierarchy-by-definition.mjs';
-import { chain, ring, alike, withProperty } from './_made-up-hierarchies.mjs';
+import { chain, ring, alike, gathered, withProperty } from './_made-up-hierarchies.mjs';
 
 /** The most often a piece of the package may run for each counted thing: room for a constant factor, none for a walk that starts again for each name. */
 const WORK_FOR_EACH = 30;
@@ -68,6 +68,8 @@ const SHAPES = [
   ['a line in which every type adds a pattern to one property', n => chain(n, i => ({ propertySchemas: { p: { type: 'string', pattern: `^.{${i}}` } } })), [100, 200]],
   ['equivalent types that all declare one property', n => withProperty(alike(n), () => ({ p: { type: 'string' } })), [30, 60]],
   ['a long list of values below many short ones', n => ({ ...chain(n, p({ enum: [...letters] })), last: { subTypeOf: [`t${n - 1}`], propertySchemas: { p: { enum: Array.from({ length: 20 * n }, (_, i) => `w${i}`).concat('v5') } } } }), [50, 100]],
+  ['one property that many types say alike and some below them more narrowly', n => ({ ...gathered('a', n, p({ type: 'string' })), ...gathered('b', n, p({ type: 'string' })),
+    ...Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`own${i}`, { subTypeOf: ['alast', 'blast'], propertySchemas: { p: { type: 'string', enum: ['v0'] } } }])) }), [100, 200]],
   ['types that are each disjoint with the one before', n => Object.fromEntries(Array.from({ length: n }, (_, i) => [`t${i}`, i === 0 ? {} : { disjointWith: [`t${i - 1}`] }])), [300, 600]],
   ['a tree whose leaves are disjoint with one another', n => ({ root: {}, ...Object.fromEntries(Array.from({ length: n }, (_, i) => [`t${i}`, { subTypeOf: ['root'], ...(i % 40 === 0 ? {} : { disjointWith: [`t${i - 1}`] }) }])) }), [300, 600]],
 ];
