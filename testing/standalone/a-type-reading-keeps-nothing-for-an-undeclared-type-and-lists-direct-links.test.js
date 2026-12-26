@@ -15,6 +15,7 @@
  * - `typeReadingOf(...)(undeclared)` is `[undeclared]` and adds no memo entry; a declared type reads as its closure.
  * - `hierarchyOf` of a four-type chain lists each type's neighbours only, keyed per kind, a type with no link not listed.
  * - Q-775: `disjointWith` lists the disjointness declared on either side of the type, never one the closure derives.
+ * - Q-1256: `ignored` names what the space leaves out, of its edge labels as of its types. A save that is taken although it contradicts says so there.
  *
  * Run: node --test testing/standalone/a-type-reading-keeps-nothing-for-an-undeclared-type-and-lists-direct-links.test.js   (after the schema and server builds)
  */
@@ -67,5 +68,14 @@ describe('a type reading keeps nothing for an undeclared type, and the hierarchy
     assert.deepEqual(hierarchy?.entity?.Animal, { parents: [], children: ['Cat'], equivalents: [], disjointWith: ['Plant'] }, 'declared on the other side');
     assert.deepEqual(hierarchy?.entity?.Cat?.disjointWith, [], 'Cat is disjoint with Plant through Animal: the closure, not a direct link');
     assert.deepEqual(hierarchy?.entity?.Rock, { parents: [], children: [], equivalents: [], disjointWith: ['Stone'] }, 'a type with a disjointness alone is listed');
+  });
+
+  it('Q-1256: what the space leaves out is named, a field of an edge label beside the relations of its types', () => {
+    const of = (typeSchemas) => reading.hierarchyOf(validation.resolveMetaRefs({ rdf: { enabled: true }, typeSchemas }));
+    const all = { endpoints: { to: ['A'] } }, some = (to) => ({ all, some: { subLabelOf: ['all'], endpoints: { to: [to] } } });
+    assert.deepEqual(of({ entity: { A: {}, B: {} }, edge: some('B') }), { ignored: ['edge:some.subLabelOf'], ignoredTotal: 1 }, 'the ends of a sub-label lie outside its parent\'s');
+    const both = of({ entity: { A: {}, B: {}, Bird: { subTypeOf: ['Nowhere'] } }, edge: some('B') });
+    assert.deepEqual([both?.ignored, both?.ignoredTotal], [['edge:some.subLabelOf', 'entity:Bird.subTypeOf'], 2]);
+    assert.equal(of({ entity: { A: {}, B: {} }, edge: some('A') }), undefined, 'labels that contradict nothing give a space no hierarchy of types');
   });
 });

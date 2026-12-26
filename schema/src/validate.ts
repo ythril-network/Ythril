@@ -315,7 +315,8 @@ type IsChanged = (kind: string, type: string) => boolean;
  * Where a hierarchy of `before` held more than can be read (Q-1256), nobody can say which of the contradictions that only its lines show were there: a type
  * moved, renamed or put in between leaves an old one at another place. So none of them refuses the save, whoever wrote it. The space leaves it out and names
  * it, as one that arrives from a network, and from the next save on the hierarchy is read. What is found whatever the size is refuses as ever: what a type or
- * label contradicts by itself, a ring the save adds, and a hierarchy it brings past the limit.
+ * label contradicts by itself, a sub-label that lists no types where its parent lists some, a ring the save adds, and what it adds to a hierarchy past the
+ * limit.
  */
 interface Save { readonly after: ResolvedMap; readonly before: ResolvedMap | undefined; readonly rdf: RdfSwitch; readonly isChanged: IsChanged }
 
@@ -355,7 +356,7 @@ function judgeLabels(
   // on reads them whatever the switch says: a label hierarchy is no RDF read, so a switch-off never refuses one (Q-1069) and arrival judges it alike.
   const labelsOf = (map: ResolvedMap | undefined, rdfOn: boolean, types: EntityAncestors): LabelContradictions =>
     new LabelContradictions(readEdges(map, rdfOn, layers), reserved, types);
-  const typesNow = entityAncestorsIn(after, true);
+  const typesNow = entityAncestorsIn(after, true), is = labelsOf(after, rdf.after, typesNow);
   let was: { readonly held: ReadonlySet<string>; readonly labels: LabelContradictions; readonly hadUnreadTypes: boolean } | undefined;
   const isHeld = (row: LabelDeclarationRow): boolean => {
     if (!was) {
@@ -367,10 +368,10 @@ function judgeLabels(
       was = { held, labels, hadUnreadTypes };
     }
     if (was.held.has(key(row))) return true;
-    if (row.reason === 'endpoints-outside-parent') return was.hadUnreadTypes || was.labels.tooLarge;
+    if (row.reason === 'endpoints-outside-parent') return (was.hadUnreadTypes || was.labels.tooLarge) && !is.leavesASideOpen(row.label, row.name!);
     return row.reason === 'sub-label-cycle' && was.labels.tooLarge && was.labels.areOnOneRing(row.label, row.name!);
   };
-  labelsOf(after, rdf.after, typesNow).each(row => { if (!isHeld(row)) found.label(row); });
+  is.each(row => { if (!isHeld(row)) found.label(row); });
   if (!rdf.after) return;
   for (const label of RDF_FIXED_LABELS) {
     const own = after['edge']?.[label];
@@ -486,7 +487,7 @@ function judgeRelations(
   // it past the limit would switch the hierarchy off, so it is refused as any other that does. Only where nothing else refuses the save, or that is said first.
   if (found.refusal === null) {
     for (const kind of RELATION_KINDS) {
-      if (!wasUnread(kind)) is.eachPastTheLimitWhenSettled(kind, row => { found.relation(row, () => `${relationMessage(row, named, library)}.`); });
+      is.eachPastTheLimitWhenSettled(kind, row => { if (!isHeld(row)) found.relation(row, () => `${relationMessage(row, named, library)}.`); });
     }
   }
   const breaches = inheritedRuleIssues(after).filter(({ kind }) => !wasUnread(kind));

@@ -190,6 +190,18 @@ describe('a space that holds a contradiction', () => {
     assert.deepEqual(saved(more, past)?.causes?.relations, [{ kind: 'entity', type: 'one', field: 'subTypeOf', reason: REASON }]);
   });
 
+  it('is refused each type the save adds while what is left without the contradiction stays too much', () => {
+    const past = { entity: joined(mostLeaves() + 1) }, added = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`new${i}`, { subTypeOf: ['at119'] }]));
+    const stated = { entity: { ...past.entity, ...Object.fromEntries(Object.entries(chain(most + 1)).map(([t, { subTypeOf }]) => [`z${t}`, subTypeOf ? { subTypeOf: subTypeOf.map(p => `z${p}`) } : {}])) } };
+    assert.deepEqual([past, stated].map(unread), [['entity'], ['entity']], 'fixture: one of the two can be read');
+    // The space read nothing before: for what is left without the contradiction, or for what is written.
+    for (const before of [past, stated]) {
+      const after = { entity: { ...past.entity, ...added(3) } };
+      assert.deepEqual(saved(after, before)?.causes?.relations.map(c => [c.type, c.reason]), [['new0', REASON], ['new1', REASON], ['new2', REASON]]);
+      assert.equal(saved(past, before), null, 'a type that stood answers for what is too much');
+    }
+  });
+
   it('is brought under the limit although that uncovers more rules than may apply to a type nobody touched', () => {
     const rules = (n) => ({ rules: Object.fromEntries(Array.from({ length: n }, (_, i) => [`r${i}`, { rule: 'true', message: 'm' }])) });
     const ruled = { Ruled: rules(schema.MAX_APPLICABLE_RULES), Under: { subTypeOf: ['Ruled'], ...rules(1) } }, fit = mostLeaves();
@@ -347,6 +359,18 @@ describe('a space that is past the limit', () => {
     // A space that reads its types refuses it.
     const few = chain(20), ends = (to) => ({ ...edge, some: { subLabelOf: ['all'], endpoints: { to: [to] } } });
     assert.deepEqual(saved({ entity: few, edge: ends('Else') }, { entity: few, edge: ends('t5') })?.causes?.labels?.map(c => [c.label, c.reason]), [['some', 'endpoints-outside-parent']]);
+  });
+
+  it('is refused a sub-label that lists no types where its parent lists some, since that is known whatever the size is', () => {
+    const all = { all: { endpoints: { to: ['t0'] } } }, open = { ...all, some: { subLabelOf: ['all'] } }, outside = [['some', 'endpoints-outside-parent']];
+    const reasons = (after, from) => saved(after, from)?.causes?.labels?.map(c => [c.label, c.reason]), whole = chain(most + 1), few = chain(20);
+    for (const [what, entity] of [['left past the limit', whole], ['brought under it', few]]) {
+      assert.deepEqual(reasons({ entity, edge: open }, { entity: whole, edge: all }), outside, `the types ${what}`);
+      assert.deepEqual(reasons({ entity, edge: open }, { entity: whole, edge: { ...all, some: { subLabelOf: ['all'], endpoints: { to: ['t0'] } } } }), outside, `the types ${what}, a sub-label that listed one`);
+      assert.equal(saved({ entity, edge: open }, { entity: whole, edge: open }), null, `the types ${what}, a sub-label that stood`);
+    }
+    const line = (n) => labelsOf(chain(n));
+    assert.deepEqual(reasons({ edge: { ...line(most - 10), ...open } }, { edge: { ...line(most + 1), ...all } }), outside, 'the labels brought under their limit');
   });
 
   it('can be brought under the limit by fewer properties', () => {

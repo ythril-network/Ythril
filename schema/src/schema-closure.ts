@@ -491,22 +491,26 @@ export class LabelContradictions {
     return above;
   }
 
+  /** Whether a sub-label lists no types on a side where its parent lists some, or lists what is no name: it leaves its parent, whatever lies above its types. */
+  leavesASideOpen(label: string, parent: string): boolean {
+    return SIDES.some((side) => {
+      if (!this.endsOf(parent, side)) return false;
+      const mine = this.endsOf(label, side);
+      return !mine || [...mine].some(t => typeof t !== 'string');
+    });
+  }
+
   /**
    * Whether a sub-label's endpoints leave its parent's: on each side the parent lists, the sub-label lists types too, each one of the parent's or a
    * subtype of one. A side the parent leaves open binds nothing; a sub-label that lists none under a parent that lists some leaves it. While the entity
    * types inherit too much to be read, or the labels do, nobody can say what a type lies below, so an end the parent does not list is not judged.
    */
   private endpointsOutside(label: string, parent: string): boolean {
+    if (this.leavesASideOpen(label, parent)) return true;
+    if (this.tooLarge || this.entityAncestorsOf.areTooLarge?.() === true) return false;
     return SIDES.some((side) => {
-      const within = this.endsOf(parent, side);
-      if (!within) return false;
-      const mine = this.endsOf(label, side);
-      if (!mine) return true;
-      for (const t of mine) {
-        if (typeof t !== 'string') return true;
-        if (within.has(t) || this.tooLarge || this.entityAncestorsOf.areTooLarge?.() === true) continue;
-        if (!this.entityAncestorsOf(t).some(a => within.has(a))) return true;
-      }
+      const within = this.endsOf(parent, side), mine = within && this.endsOf(label, side);
+      for (const t of mine ?? []) if (typeof t === 'string' && !within!.has(t) && !this.entityAncestorsOf(t).some(a => within!.has(a))) return true;
       return false;
     });
   }
