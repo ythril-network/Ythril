@@ -580,9 +580,10 @@ Executes the full 3-step RSA handshake server-side. No plaintext tokens cross th
 | `network_id_aliased` | joining a network this instance already carries would move one of its spaces: a network id already reaching a different local space, or a local space already syncing under another of the network's ids |
 | `invalid_answer` | the inviter named a space with an id no space can have |
 
-**`409` with "This handshake has ended"** means that the inviter's `instanceId` became a member here in another way, at another
-address, while the two instances talked. The join stores nothing and the token it made is revoked. Ask for a new invite and join
-again. Where the answer adds that the inviting instance may list this one as a member already, the inviter had finished its half: its
+**`409` with "This handshake has ended"** means that one of the two instances became a member of the other in another way while they
+talked. Either the inviter's `instanceId` became a member here, at another address, or the answer is the inviter's own, passed on, and
+this instance became a member there. The join stores nothing and a token it made is revoked. Ask for a new invite and join again. Where
+the answer adds that the inviting instance may list this one as a member already, the inviter had finished its half: its
 operator removes this instance from that network first (`DELETE /api/networks/:id/members/:instanceId`), because a member gets no
 new invite.
 
