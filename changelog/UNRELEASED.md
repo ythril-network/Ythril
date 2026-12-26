@@ -331,6 +331,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **RDF:** an RDF import no longer logs a query index rebuild each minute; the index rebuilds once it ends.
 - **RDF:** when the database stops answering, a save, merge or file move waits only a limited time (`YTHRIL_HOLD_DEADLINE_MS`) for the space's index, and a wipe or deletion of the space goes on; queries read the records until the index has caught up. A space of very large records gets its index too.
 - **Schema library:** a group named like a built-in object member (for example `constructor` or `__proto__`) behaves as any other, and a group's namespace goes with its last entry, not staying hidden and holding its prefix.
+- **Schema library:** the list of a foreign catalog whose address was entered with `/public/` at its end loads; it was asked for at a wrong address.
 - **Web:** the Brain Overview's pencil on a type opens the space's settings on that type for a token with the schema right; it was never drawn, and neither was the Usage panel's "Reset usage", which shows to the same tokens now.
 - **Web:** a property is "Eigenschaft" in German and "właściwość" in Polish in the schema tab, not "Eigentum" and "nieruchomość"; Polish words written without accents are corrected.
 - **Web:** the network page names the sync history in German and Polish as a history, not as a command to sync.
@@ -402,7 +403,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Sync:** an answer that nobody can read stops only the space it was for. The member's other spaces are still exchanged.
 - **Sync:** a member that refuses the file list or the file deletions is shown as failed, no longer as synced.
 - **Sync:** a file deletion is offered to a member again until the member's own answer confirms it.
-- **Sync:** an uploaded file counts as delivered, or as refused, only when the member's own answer says so. A newer file here could be replaced by the member's older one; the log line `FILE_REPLACED` names the path and the member.
+- **Sync:** an uploaded file counts as delivered only when the member's answer says so, and as refused only when that answer carries an `error`. A newer file here could be replaced by the member's older one; the log line `FILE_REPLACED` names the path and the member.
 - **Import/export:** importing an older backup no longer brings back a file whose deletion here took longer than ten minutes. It still does for such a deletion made before the upgrade.
 - **Import/export:** a client still sending an upload the server refused early reads the refusal, not a cut after five seconds.
 - **Schema:** a passed round keeps a later edge-label declaration; a local RDF switch is not logged as the networks', and `rdf_switched_off` is answered only when RDF stops; a conversion write conflict is retried, not listed `functional_taken`; a resumed conversion counts every record.

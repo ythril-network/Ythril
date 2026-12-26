@@ -706,8 +706,8 @@ answer is lost is read back while the hold is still held. On the serving instanc
   by version for metadata, by content hash for bytes, at the metadata writer, the manifest download (re-asked right
   before the bytes are written) and both byte doors. A delete whose file is still there shadows nothing; one whose path
   cannot be looked at is neither: a peer's push there is refused before its body is read (`409 path_unreadable`, which the
-  sender remembers per hash and does not resend until the file changes; a look that fails only after that first one is a
-  retryable `503` the sender does not remember) and the manifest download leaves the path for the next cycle. A chunked upload is decided before its target is written, and a peer that promises the whole file's hash (`x-expected-sha256`, below) is asked at its FIRST range, by path and promised hash, so a shadowed file is turned away (`200 { "tombstoned": true }`) before any range is staged; the last range's check of the staged bytes stays the authoritative one. A path a
+  sender remembers per hash and does not resend until the file changes or an hour has passed; a look that fails only after
+  that first one is a retryable `503` the sender does not remember) and the manifest download leaves the path for the next cycle. A chunked upload is decided before its target is written, and a peer that promises the whole file's hash (`x-expected-sha256`, below) is asked at its FIRST range, by path and promised hash, so a shadowed file is turned away (`200 { "tombstoned": true }`) before any range is staged; the last range's check of the staged bytes stays the authoritative one. A path a
   peer supplies is resolved before it is looked up (`x/../file` is `file`). A user's own upload is never refused, and a
   tombstone held from before the upgrade carries no `rowSeq` and shadows no metadata. See
   [Files API](05-files-api.md#delete-a-file).
