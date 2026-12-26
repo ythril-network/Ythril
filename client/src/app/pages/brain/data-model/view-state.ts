@@ -11,8 +11,9 @@
  * ## What it prevents
  *
  * - A selection of something not drawn: a pick or an Enter of an id the shown scene does not draw (on the shelf, switched off, unknown), or of a
- *   pair whose two ends are one box, is ignored, and a switch that hides the selection leaves it. The guard is here, so no caller can skip it.
- * - A hit index pointing past the hits: it goes back to the first on every query, mode or switch change, and wraps when stepped.
+ *   pair whose two ends are one box, is ignored, and a switch that hides the selection leaves it, as does a model read again that does not draw it.
+ *   The guard is here, so no caller can skip it.
+ * - A hit index pointing past the hits: it goes back to the first on every query, mode or switch change and with every model, and wraps when stepped.
  * - A selection or filter carried from one space into another: a model loaded for a new space clears the switches, the search and the selection.
  * - A kind box mistaken for a type named like its id (`kind:facts`): a kind box is selected as a `record-kind`, never as a `type`.
  */
@@ -41,7 +42,9 @@ export type ViewEvent =
   | { readonly type: 'pick'; readonly selection: Selection | null }
   | { readonly type: 'escape' }
   | { readonly type: 'reset' }
-  | { readonly type: 'loaded'; readonly sameSpace: boolean };
+  | { readonly type: 'loaded'; readonly sameSpace: boolean }
+  /** A model of the open space took the place of the one shown (`ctx` is of the new one): its types changed. */
+  | { readonly type: 'reread' };
 
 /** What the reducer reads from the shown scene. */
 export interface ViewCtx {
@@ -113,5 +116,7 @@ export function viewStep(state: ViewState, event: ViewEvent, ctx: ViewCtx): View
       return opening();
     case 'loaded':
       return event.sameSpace ? { ...state, hit: 0, selection: null } : opening();
+    case 'reread':
+      return { ...state, hit: 0, selection: state.selection && isDrawn(state.selection, ctx) ? state.selection : null };
   }
 }
