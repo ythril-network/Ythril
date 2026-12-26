@@ -23,16 +23,10 @@
  * edge set grouped by `(fromType, label, toType)`, which needs every edge's endpoints resolved to their
  * types.
  *
- * Done with two COVERED index scans and an in-memory join, rather than a `$lookup` per edge:
- *
- *   - entities are read through `{ name: 1, type: 1 }`, which carries `_id` as every index does, so the
- *     id→type map comes off the index without touching a document;
- *   - edges are read through the unique `{ from: 1, to: 1, label: 1 }`, which is exactly the three
- *     fields the grouping needs.
- *
- * Neither scan fetches a document body, and a `$lookup` per edge is avoided entirely. That matters
- * because this feeds a page an operator is WAITING on: the trade documented in `perf-vs-accuracy` says
- * performance wins when someone is watching, and the honesty below is how the accuracy half is paid.
+ * Done with two scans and an in-memory join, rather than a `$lookup` per edge. Each scan hands over the two or
+ * three fields the grouping needs and no document body. That matters because this feeds a page an operator is
+ * WAITING on: the trade documented in `perf-vs-accuracy` says performance wins when someone is watching, and the
+ * honesty below is how the accuracy half is paid.
  *
  * ## Bounded, and it says when it was bounded
  *
@@ -40,17 +34,29 @@
  * and `truncated: true` naming which scan hit its limit — never a quietly partial diagram presented as
  * complete. "Absent" and "not looked at" are different answers and this endpoint is required to say
  * which one it is giving.
+ *
+ * What the records are called is bounded as well, since a type and a label are any text. A name over
+ * `ER_NAME_MAX` characters does not leave the database: its records count together in the row `LONG_NAME`. And the
+ * model lists every declared type, the two rows for records without a name of their own (`UNTYPED`, `LONG_NAME`), and
+ * of the other types and of the relationships the `ER_ROWS_MAX` with the most records. A relationship is listed only
+ * beside both its types. `notListed` numbers the other types and relationships, with their records. What links to a
+ * type that is not listed is in no number.
  */
 import { col } from '../db/mongo.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
 import type { EntityDoc, EdgeDoc, PropertySchema } from '../config/types.js';
 import { LINK_CLASSES, linkGroupsOfClass } from './link-adjacency.js';
 import { spaceCollection } from '../db/space-collection.js';
+import { namedWithin, TOO_LONG, type NameRead } from '../db/named-within.js';
 import { CHOSEN_VERSION_ROWS } from './chosen-versions.js';
 
 /** Read caps. Generous enough that no real space hits them, low enough that a runaway one cannot hang a page. */
 export const ER_ENTITY_SCAN_LIMIT = 200_000;
 export const ER_EDGE_SCAN_LIMIT = 200_000;
+/** The most characters of a type, a label or an id that is read. No declared name is longer: a schema takes at most this many. */
+export const ER_NAME_MAX = 200;
+/** The most rows of one kind the model lists: relationships, and types nobody declared. The declared types, `UNTYPED` and `LONG_NAME` come on top. */
+export const ER_ROWS_MAX = 5_000;
 /** A property is only listed if the schema declares it; observed property keys are counted, not enumerated. */
 export interface ErProperty {
   name: string;
@@ -89,10 +95,19 @@ export interface ErModel {
   truncated: null | { scan: 'entities' | 'edges' | 'links'; limit: number };
   /** Totals BEFORE any cap, so the caller can see what share of the space the diagram represents. */
   totals: { entities: number; edges: number };
+  /**
+   * What was read and is not listed: how many types with how many entities, how many relationships with how many edges. `limit` is
+   * `ER_ROWS_MAX`. Absent when everything is listed.
+   */
+  notListed?: { entityTypes: number; entities: number; relationships: number; edges: number; limit: number };
 }
 
 /** The bucket an entity with no `type` falls into. Named rather than dropped: untyped records are real. */
 export const UNTYPED = '(untyped)';
+/** The bucket of the types over `ER_NAME_MAX` characters, and the label of the relationships with such a label. */
+export const LONG_NAME = `(name over ${ER_NAME_MAX} characters)`;
+/** The rows that stand for records without a name of their own: always listed, so that such records are never missed. */
+const BUCKETS: readonly string[] = [UNTYPED, LONG_NAME];
 
 /** The declared half of the model — `typeSchemas.entity`, narrowed to what a diagram uses. */
 export type DeclaredTypes = Record<string, {
@@ -103,8 +118,9 @@ export type DeclaredTypes = Record<string, {
 /** Everything the assembly needs, already read. Separated so the logic can be tested without a database. */
 export interface ErInputs {
   spaceId: string;
-  entities: Array<{ _id: string; type?: string }>;
-  edges: Array<{ from: string; to: string; label: string }>;
+  /** The rows as `namedWithin` reads them: a name that is too long is there as a mark, one that is no text is not there. */
+  entities: Array<{ _id?: NameRead; type?: NameRead }>;
+  edges: Array<{ from?: NameRead; to?: NameRead; label?: NameRead }>;
   /** Per source record, the entity ids it links to — one group list per linking collection. */
   links: { facts: string[][]; chrono: string[][]; files: string[][] };
   declared: DeclaredTypes;
@@ -118,19 +134,32 @@ export interface ErInputs {
  * Split from the declared half (`Q-95`) so it can be cached: a space's records change only through writes the
  * record-write observer reports, while its declared schema changes through a meta edit that writes no record.
  * `brain/space-shape.ts` keeps this per space and joins the declared half at read time, so a schema edit shows
- * at once and nothing has to remember to invalidate on one. Small by construction — one row per type and per
- * relationship, never per record — which is what makes it cheap to keep.
+ * at once and nothing has to remember to invalidate on one. One row per type and per relationship, never per
+ * record; `observedRows` says how many there are, for the cache to weigh.
  */
 export interface ErObserved {
   spaceId: string;
-  /** Records per entity type. */
-  counts: Record<string, number>;
+  /**
+   * Records per entity type. All types, since which are declared is known only at the read; when there are more than `ER_ROWS_MAX`, most
+   * records first and equal ones by name.
+   */
+  counts: ReadonlyMap<string, number>;
+  /** The entities behind `counts`. */
+  entitiesRead: number;
+  /** The relationships with the most edges, at most `ER_ROWS_MAX`. */
   relationships: ErRelationship[];
+  /** How many relationships there are, and the edges behind them. */
+  relationshipsRead: { relationships: number; edges: number };
   danglingEdges: number;
   /** Per entity type, the records of the other three kinds that link to it. */
-  linkedFrom: Record<string, { facts: number; chrono: number; files: number }>;
+  linkedFrom: ReadonlyMap<string, { facts: number; chrono: number; files: number }>;
   truncated: ErModel['truncated'];
   totals: { entities: number; edges: number };
+}
+
+/** What a kept half weighs: its rows. */
+export function observedRows(shape: ErObserved): number {
+  return shape.counts.size + shape.relationships.length;
 }
 
 /**
@@ -151,25 +180,35 @@ export function observeErShape(input: Omit<ErInputs, 'declared'>): ErObserved {
   const typeOf = new Map<string, string>();
   const observed = new Map<string, number>();
   for (const row of input.entities) {
-    const t = (row.type ?? '').trim() || UNTYPED;
-    typeOf.set(row._id, t);
+    const t = row.type === TOO_LONG ? LONG_NAME : (row.type ?? '').trim() || UNTYPED;
+    if (typeof row._id === 'string') typeOf.set(row._id, t);
     observed.set(t, (observed.get(t) ?? 0) + 1);
   }
 
+  const typeAt = (end: NameRead): string | undefined => (typeof end === 'string' ? typeOf.get(end) : undefined);
   const rel = new Map<string, ErRelationship>();
+  const numberOf = numbering();
   let danglingEdges = 0;
   for (const e of input.edges) {
-    const from = typeOf.get(e.from);
-    const to = typeOf.get(e.to);
+    const from = typeAt(e.from);
+    const to = typeAt(e.to);
     // An endpoint we cannot resolve is either genuinely dangling or beyond the entity cap. Counted
     // separately either way: it keeps a truncated read from inventing a relationship, and it surfaces real
     // dangling edges — which `strictLinkage` exists to prevent and which matter where it is off.
     if (from === undefined || to === undefined) { danglingEdges++; continue; }
-    const key = JSON.stringify([from, e.label, to]);
+    const label = e.label === TOO_LONG ? LONG_NAME : e.label ?? '';
+    const key = `${numberOf(from)} ${numberOf(label)} ${numberOf(to)}`;
     const hit = rel.get(key);
     if (hit) hit.count++;
-    else rel.set(key, { from, to, label: e.label, count: 1 });
+    else rel.set(key, { from, to, label, count: 1 });
   }
+  const relationships = [...rel.values()];
+  const relationshipsRead = { relationships: relationships.length, edges: relationships.reduce((sum, r) => sum + r.count, 0) };
+  // Which ones are listed must not depend on the order the edges were read in, so the cut is made over all three names.
+  if (relationships.length > ER_ROWS_MAX) {
+    relationships.sort((a, b) => b.count - a.count || byText(a.from, b.from) || byText(a.to, b.to) || byText(a.label, b.label)).splice(ER_ROWS_MAX);
+  }
+  relationships.sort((a, b) => b.count - a.count || a.from.localeCompare(b.from));
 
   const byType = new Map<string, { facts: number; chrono: number; files: number }>();
   for (const [kind, rows] of Object.entries(input.links) as Array<['facts' | 'chrono' | 'files', string[][]]>) {
@@ -191,24 +230,63 @@ export function observeErShape(input: Omit<ErInputs, 'declared'>): ErObserved {
 
   return {
     spaceId: input.spaceId,
-    counts: Object.fromEntries(observed),
-    relationships: [...rel.values()].sort((a, b) => b.count - a.count || a.from.localeCompare(b.from)),
+    counts: observed.size > ER_ROWS_MAX ? new Map([...observed].sort(([a, m], [b, n]) => n - m || byText(a, b))) : observed,
+    entitiesRead: input.entities.length,
+    relationships,
+    relationshipsRead,
     danglingEdges,
-    linkedFrom: Object.fromEntries(byType),
+    linkedFrom: byType,
     truncated: input.truncated,
     totals: input.totals,
   };
 }
 
-/** The model: the observed half joined with the declared schema. Pure, and cheap — one step per type. */
+/** An order of texts that decides between any two that differ, whatever the language. For a choice, not for showing. */
+function byText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Numbers texts in the order they come, so that a key made of several of them is short. */
+function numbering(): (text: string) => number {
+  const numbers = new Map<string, number>();
+  return text => {
+    const known = numbers.get(text);
+    if (known !== undefined) return known;
+    numbers.set(text, numbers.size);
+    return numbers.size - 1;
+  };
+}
+
+/**
+ * The model: the observed half joined with the declared schema. Pure, and it costs what it lists: every declared type, the two rows of
+ * `BUCKETS` and at most `ER_ROWS_MAX` others, however many types the space holds.
+ */
 export function joinDeclared(shape: ErObserved, declared: DeclaredTypes): ErModel {
-  const names = new Set<string>([...Object.keys(shape.counts), ...Object.keys(declared)]);
+  const schemaOf = (type: string): DeclaredTypes[string] | undefined => (Object.hasOwn(declared, type) ? declared[type] : undefined);
+  const names = new Set<string>();
+  // The kept types come most records first when they are too many, so the walk is over as soon as the list is full.
+  let others = 0;
+  for (const type of shape.counts.keys()) {
+    if (schemaOf(type) === undefined && !BUCKETS.includes(type)) {
+      if (others === ER_ROWS_MAX) break;
+      others++;
+    }
+    names.add(type);
+  }
+  for (const type of BUCKETS) if (shape.counts.has(type)) names.add(type);
+  for (const type of Object.keys(declared)) names.add(type);
+
+  let typesListed = 0;
+  let entitiesListed = 0;
   const entityTypes: ErEntityType[] = [...names].map(type => {
-    const schema = declared[type];
+    const schema = schemaOf(type);
     const props = schema?.propertySchemas ?? {};
+    const count = shape.counts.get(type) ?? 0;
+    if (count > 0) typesListed++;
+    entitiesListed += count;
     return {
       type,
-      count: shape.counts[type] ?? 0,
+      count,
       declared: schema !== undefined,
       ...(schema?.namingPattern ? { namingPattern: schema.namingPattern } : {}),
       properties: Object.entries(props).map(([name, p]) => ({
@@ -217,9 +295,18 @@ export function joinDeclared(shape: ErObserved, declared: DeclaredTypes): ErMode
         required: p.required === true,
         ...(p.enum ? { enumValues: p.enum } : {}),
       })),
-      linkedFrom: { ...(shape.linkedFrom[type] ?? { facts: 0, chrono: 0, files: 0 }) },
+      linkedFrom: { ...(shape.linkedFrom.get(type) ?? { facts: 0, chrono: 0, files: 0 }) },
     };
   });
+  // A relationship beside a type that is not listed would point at nothing a reader can find.
+  const relationships = shape.relationships.filter(r => names.has(r.from) && names.has(r.to)).map(r => ({ ...r }));
+  const notListed = {
+    entityTypes: shape.counts.size - typesListed,
+    entities: shape.entitiesRead - entitiesListed,
+    relationships: shape.relationshipsRead.relationships - relationships.length,
+    edges: shape.relationshipsRead.edges - relationships.reduce((sum, r) => sum + r.count, 0),
+    limit: ER_ROWS_MAX,
+  };
 
   // Biggest first: someone opening this wants the SHAPE of the space, and the shape is carried by the types
   // that hold records. An undeclared type with records outranks a declared empty one, deliberately — the
@@ -229,10 +316,11 @@ export function joinDeclared(shape: ErObserved, declared: DeclaredTypes): ErMode
   return {
     spaceId: shape.spaceId,
     entityTypes,
-    relationships: shape.relationships.map(r => ({ ...r })),
+    relationships,
     danglingEdges: shape.danglingEdges,
     truncated: shape.truncated,
     totals: { ...shape.totals },
+    ...(notListed.entityTypes > 0 || notListed.relationships > 0 ? { notListed } : {}),
   };
 }
 
@@ -246,7 +334,7 @@ export function declaredEntityTypes(spaceId: string): DeclaredTypes {
  *
  * Every count is a real count of stored records. The relationships it counts are the CHOSEN ones: a fork edge is an unchosen version of one, not a second
  * relationship under its label (Q-624, `CHOSEN_VERSION_ROWS`). Nothing here is estimated, and nothing is hidden — a
- * capped read reports itself in `truncated`.
+ * capped read reports itself in `truncated`, and a name that is too long is counted under `LONG_NAME`.
  *
  * **Called from `brain/space-shape.ts` and nowhere else** (`space-meta-is-one-answer-on-both-doors.test.js`):
  * this is the expensive read the cache there exists to avoid repeating, and a caller reaching it directly pays
@@ -261,14 +349,16 @@ export async function readErShape(spaceId: string): Promise<ErObserved> {
     edges.countDocuments({ ...CHOSEN_VERSION_ROWS }),
   ]);
 
-  // Read through the covering indexes: `{ name: 1, type: 1 }` carries `_id`, as every index does, and the
-  // unique `{ from: 1, to: 1, label: 1 }` is exactly the three fields the grouping needs. No document
-  // bodies are fetched, and there is no `$lookup` per edge.
+  // The names alone, each up to `ER_NAME_MAX` characters: no document bodies are handed over, no text is longer
+  // than that, and there is no `$lookup` per edge.
+  const name = (field: string): object => namedWithin(field, ER_NAME_MAX);
   const [entityRows, edgeRows] = await Promise.all([
-    entities.find({}, { projection: { type: 1 }, limit: ER_ENTITY_SCAN_LIMIT })
-      .toArray() as Promise<Array<{ _id: string; type?: string }>>,
-    edges.find({ ...CHOSEN_VERSION_ROWS }, { projection: { from: 1, to: 1, label: 1 }, limit: ER_EDGE_SCAN_LIMIT })
-      .toArray() as Promise<Array<{ from: string; to: string; label: string }>>,
+    entities.find<ErInputs['entities'][number]>({}, {
+      projection: { _id: name('_id'), type: name('type') }, limit: ER_ENTITY_SCAN_LIMIT,
+    }).toArray(),
+    edges.find<ErInputs['edges'][number]>({ ...CHOSEN_VERSION_ROWS }, {
+      projection: { _id: 0, from: name('from'), to: name('to'), label: name('label') }, limit: ER_EDGE_SCAN_LIMIT,
+    }).toArray(),
   ]);
 
   const links: ErInputs['links'] = { facts: [], chrono: [], files: [] };
@@ -287,7 +377,7 @@ export async function readErShape(spaceId: string): Promise<ErObserved> {
    */
   for (const cls of LINK_CLASSES) {
     if (cls.toKind !== 'entity') continue;
-    const { groups, truncated } = await linkGroupsOfClass(spaceId, cls, ER_ENTITY_SCAN_LIMIT);
+    const { groups, truncated } = await linkGroupsOfClass(spaceId, cls, ER_ENTITY_SCAN_LIMIT, ER_NAME_MAX);
     if (truncated) linksTruncated = true;
     links[cls.collection] = groups;
   }

@@ -2645,6 +2645,7 @@
   "brain.overview.er.editSchema": "Edytuj schemat dla",
   "brain.overview.er.declareSchema": "Zadeklaruj schemat dla",
   "brain.overview.er.truncated": "Ta przestrzeń jest większa niż jeden odczyt: skanowanie {{scan}} zatrzymało się na {{limit}} rekordach, więc diagram jest częściowy.",
+  "brain.overview.er.notListed": "Niepokazane typy: {{types}}. Niepokazane relacje: {{relations}}. Diagram zawiera każdy typ zadeklarowany w schemacie, do {{limit}} innych typów, tych z największą liczbą rekordów, oraz do {{limit}} relacji między nimi.",
   "brain.overview.er.dangling.one": "{{count}} krawędź wskazuje na podmiot, który już nie istnieje.",
   "brain.overview.er.dangling.few": "{{count}} krawędzie wskazują na podmiot, który już nie istnieje.",
   "brain.overview.er.dangling.many": "{{count}} krawędzi wskazuje na podmiot, który już nie istnieje.",

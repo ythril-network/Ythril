@@ -1272,4 +1272,9 @@ export interface ErModel {
   truncated: null | { scan: 'entities' | 'edges' | 'links'; limit: number };
   /** Measured BEFORE any cap, so a caller can see what share of the space the model covers. */
   totals: { entities: number; edges: number };
+  /**
+   * The types and relationships that are not listed, with their records; absent when all are. At most `limit` relationships are listed, and at
+   * most `limit` types beside the declared ones and the two rows in brackets.
+   */
+  notListed?: { entityTypes: number; entities: number; relationships: number; edges: number; limit: number };
 }

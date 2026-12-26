@@ -45,6 +45,8 @@ import { BrainApi } from '../../core/brain-api.service';
 import { httpErrorReason } from '../../core/http-error';
 import type { ErModel, ErEntityType } from '../../core/api.types';
 import { layoutErModel } from './er-layout';
+import { ActiveLanguage } from '../../core/active-language';
+import { formatCount } from '../../core/plural-text';
 import { PluralText } from '../../core/plural-text.service';
 
 @Component({
@@ -197,6 +199,10 @@ import { PluralText } from '../../core/plural-text.service';
         @if (m.truncated; as tr) {
           <div class="note warn">{{ 'brain.overview.er.truncated' | transloco: { scan: tr.scan, limit: tr.limit } }}</div>
         }
+        @if (m.notListed; as left) {
+          <div class="note warn">{{ 'brain.overview.er.notListed' | transloco: {
+            types: number(left.entityTypes), relations: number(left.relationships), limit: number(left.limit) } }}</div>
+        }
         @if (m.danglingEdges > 0) {
           <div class="note warn">{{ danglingText(m.danglingEdges) }}</div>
         }
@@ -207,6 +213,12 @@ import { PluralText } from '../../core/plural-text.service';
 export class ErModelPanelComponent {
   private readonly api = inject(BrainApi);
   private readonly plural = inject(PluralText);
+  private readonly language = inject(ActiveLanguage);
+
+  /** A number as the page's language writes it. */
+  protected number(n: number): string {
+    return formatCount(this.language.language() || 'en', n);
+  }
 
   /** "N edges point at an entity that no longer exists.", in the plural form the reader's language uses for N. */
   protected danglingText(count: number): string {

@@ -2645,6 +2645,7 @@
   "brain.overview.er.editSchema": "Schema bearbeiten für",
   "brain.overview.er.declareSchema": "Schema deklarieren für",
   "brain.overview.er.truncated": "Dieser Space ist größer als ein Lesevorgang: Der {{scan}}-Scan endete bei {{limit}} Datensätzen, das Diagramm ist daher unvollständig.",
+  "brain.overview.er.notListed": "Nicht gezeigte Typen: {{types}}. Nicht gezeigte Beziehungen: {{relations}}. Das Diagramm enthält jeden Typ, den das Schema deklariert, bis zu {{limit}} weitere Typen, nämlich die mit den meisten Datensätzen, und bis zu {{limit}} Beziehungen zwischen ihnen.",
   "brain.overview.er.dangling.one": "{{count}} Kante verweist auf eine Entität, die nicht mehr existiert.",
   "brain.overview.er.dangling.few": "{{count}} Kanten verweisen auf eine Entität, die nicht mehr existiert.",
   "brain.overview.er.dangling.many": "{{count}} Kanten verweisen auf eine Entität, die nicht mehr existiert.",

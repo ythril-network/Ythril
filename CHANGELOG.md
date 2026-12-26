@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Spaces:** what a space holds (`actualSchema` of its meta, the data model in the app) is listed up to 5,000 types and 5,000 relationships, those with the most records, beside every declared type. `notListed` numbers the rest. A name over 200 characters reads `(name over 200 characters)`.
+
 ## [6.5.15] — 2026-12-26
 
 **A security patch for every instance that shares a network with others: a token made for another instance ends with an unfinished handshake and reaches only the spaces the two share, files that were created again stay, and known holes in the picture library are closed.**
