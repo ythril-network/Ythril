@@ -86,6 +86,26 @@ describe('the silence limit', () => {
     expect(ScriptedWorker.last?.terminated).toBe(1);
     expect(await settled).toMatch(/gave no answer within/);
   });
+
+  // Q-1121: a computer that slept through the limit wakes with the page's timer due and the worker alive; a placement of a minute would be lost to it
+  it('runs once more where its timer comes much too late: a computer that slept does not cost a worker that is alive', async () => {
+    vi.useFakeTimers();
+    ScriptedWorker.script = [[SILENCE_MS + 1, { kind: 'done', n: 1 }]];
+    const settled = run();
+    vi.setSystemTime(Date.now() + 60 * 60 * 1000);
+    await vi.advanceTimersByTimeAsync(SILENCE_MS);
+    expect(ScriptedWorker.last?.terminated, 'the worker was ended by the hour the computer slept').toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await settled).toBe('done 1');
+  });
+
+  it('ends a worker that is silent after the sleep too', async () => {
+    vi.useFakeTimers();
+    const settled = run();
+    vi.setSystemTime(Date.now() + 60 * 60 * 1000);
+    await vi.advanceTimersByTimeAsync(2 * SILENCE_MS);
+    expect(await settled).toMatch(/gave no answer within/);
+  });
 });
 
 describe('every way a run ends terminates its worker, once', () => {

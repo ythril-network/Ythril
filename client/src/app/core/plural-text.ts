@@ -42,6 +42,18 @@ export function formatCount(language: string, n: number): string {
   return numbers ? numbers.format(n) : String(n);
 }
 
+const PERCENT = 100;
+/** One percent as a fraction: what a share that rounds to none is said to be under. */
+const UNDER_ONE = 1 / PERCENT;
+
+/** A share in whole percent as the language writes it ("40%", "40 %"); a share too small to round to 1 % is said as under it, not as none. */
+export function formatShare(language: string, share: number): string {
+  const percent = cachedIntl<Intl.NumberFormat | null>(`PercentFormat|${tag(language)}`, () => new Intl.NumberFormat(tag(language), { style: 'percent' }), () => null);
+  const p = Math.round(share * PERCENT);
+  const write = (fraction: number): string => (percent ? percent.format(fraction) : `${Math.round(fraction * PERCENT)}%`);
+  return share > 0 && p === 0 ? `<${write(UNDER_ONE)}` : write(p / PERCENT);
+}
+
 export function pluralText(
   transloco: PluralTranslator,
   language: string,

@@ -14,12 +14,15 @@
  * canvas stops drawing (`canvasRings` turns false) with focus still on an item: the overlay opens at that moment. The rule is not read from `:focus-visible`
  * itself: the arrow keys move focus by script, and jsdom answers false for a script's `focus()`, so the matcher would differ from the browser.
  *
- * What it prevents: a screen reader or keyboard reader who cannot reach the scene's boxes, and a second, different order of the boxes (the
- * scene's arrow keys move in `listOrderOf`'s order).
+ * A large space's list is made a part at a time, one a turn of the page (Q-1121), and an item out of sight is not laid out. An item asked for before
+ * its part is there (`focusItem`, the End key) is made at once, with every part before it.
+ *
+ * What it prevents: a screen reader or keyboard reader who cannot reach the scene's boxes, a second, different order of the boxes (the
+ * scene's arrow keys move in `listOrderOf`'s order), and a tab that stands still for seconds while the list of thousands of types is made.
  */
 import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
-import type { ErModel } from '../../../core/er-model.types';
+import type { ErEntityType, ErModel } from '../../../core/er-model.types';
 import { kindWordKey } from '../../../core/graph-cloud/record-kinds';
 import { PluralText } from '../../../core/plural-text.service';
 import { formatCount } from '../../../core/plural-text';
@@ -29,6 +32,7 @@ import { rovingIndex } from '../../../shared/roving-focus';
 import { PickRowComponent } from '../../../shared/pick-row.component';
 import { KIND_KEYS, kindId, type KindKey, type SceneModel, type SceneNode } from './er-scene-model';
 import { recordKindOfBox } from './categories';
+import { oneATurn } from './one-a-turn';
 import { cloudOf, listOrderOf } from './scene-geometry';
 import type { Selection } from './selection';
 
@@ -60,11 +64,17 @@ function relationshipEndsOf(model: ErModel): Map<string, Map<string, number>> {
  */
 const ENDS_SHOWN = 6;
 
+/** The items one turn of the page makes: few enough that the page answers between two parts. */
+const PART_ITEMS = 200;
+
 /**
  * One item: its box, the selection it picks, its name and what is said after it. `words` is what a sighted reader sees; `full` is every end, kept for
  * a screen reader when `words` leaves ends out (null when it leaves none out).
  */
 interface Item { readonly id: string; readonly pick: Selection; readonly name: string; readonly note: string | null; readonly words: string; readonly full: string | null }
+
+/** What the items' words are made from, looked up once for the whole list: the drawn boxes, each box's relationships by the other end, each type by its name. */
+interface About { readonly drawn: ReadonlySet<string>; readonly ends: ReadonlyMap<string, ReadonlyMap<string, number>>; readonly types: ReadonlyMap<string, ErEntityType> }
 
 @Component({
   selector: 'app-data-model-sr-list',
@@ -74,6 +84,12 @@ interface Item { readonly id: string; readonly pick: Selection; readonly name: s
   styles: [`
     :host { display: contents; }
     ul { list-style: none; }
+    /*
+     * an item out of sight is not laid out, only given the height of a one-line row: the hidden list is one pixel wide, and laying out thousands of
+     * items there, broken at every letter, held the page for seconds (Q-1121). The browser cuts such an item at its edge, so the focus ring of its
+     * button (2px at 1px out) has room beyond it.
+     */
+    li { content-visibility: auto; contain-intrinsic-size: auto 26px; overflow-clip-margin: 4px; }
     /*
      * the room the overlay may take: the scene's corner inset, a box of its own size that no content moves (a size container), so an item can be
      * held to the overlay's height in container units (cqh). It takes no pointer: only the list inside does.
@@ -162,10 +178,21 @@ export class DataModelSrListComponent {
   /** `focusItem` is moving focus: the overlay stays closed (the canvas's focus ring is the indicator). */
   private quiet = false;
 
-  protected readonly items = computed<Item[]>(() => {
-    const shown = this.shown(), drawn = new Set(cloudOf(shown).map((x) => x.id)), ends = relationshipEndsOf(this.model());
-    return listOrderOf(shown).map((n) => this.itemOf(n, drawn, ends));
+  /** The boxes in the scene's order, whether their items are made or not. */
+  private readonly order = computed(() => listOrderOf(this.shown()));
+  /** The list in parts of {@link PART_ITEMS}: a part's items are made when it is first read, and again when their words change. */
+  private readonly parts = computed(() => {
+    const nodes = this.order(), model = this.model();
+    const about: About = { drawn: new Set(cloudOf(this.shown()).map((x) => x.id)), ends: relationshipEndsOf(model), types: new Map(model.entityTypes.map((t) => [t.type, t])) };
+    return Array.from({ length: Math.ceil(nodes.length / PART_ITEMS) }, (_, i) => {
+      const some = nodes.slice(i * PART_ITEMS, (i + 1) * PART_ITEMS);
+      return computed(() => some.map((n) => this.itemOf(n, about)));
+    });
   });
+  /** How many parts are made. It only grows, so a list once whole stays whole when the model changes. */
+  private readonly made = signal(1);
+  /** The items made so far, from the first on. */
+  protected readonly items = computed<Item[]>(() => this.parts().slice(0, this.made()).flatMap((part) => part()));
   /** The one item that takes Tab: the one the arrows moved to, else the selected one, else the first. */
   protected readonly stopId = computed(() => {
     const ids = this.items().map((it) => it.id), r = this.rover(), s = this.selection();
@@ -176,6 +203,7 @@ export class DataModelSrListComponent {
 
   constructor() {
     effect(() => { this.selection(); untracked(() => this.rover.set(null)); });
+    oneATurn(this.made, () => this.parts().length);
     // the canvas stopped drawing its rings (context lost, out of memory) while an item held focus that `focusItem` gave quietly: the overlay opens then
     effect(() => { if (!this.canvasRings()) untracked(() => { if (this.host.nativeElement.contains(this.host.nativeElement.ownerDocument.activeElement)) this.inside.set(true); }); });
     // the one guard for every path that opens the overlay (D7-2): the item that holds focus was scrolled to inside the 1 px clipped box, so once the overlay box exists it is scrolled into view there
@@ -196,14 +224,22 @@ export class DataModelSrListComponent {
 
   /**
    * Move focus to the item of box `id` and make it the Tab stop; an id the list does not hold leaves focus where it is. An item not rendered yet
-   * (the list arrives with the wide layout) is focused after the next render.
+   * (the list arrives with the wide layout, or its part was not made) is focused after the next render.
    */
   focusItem(id: string): void {
-    if (!this.items().some((it) => it.id === id)) return;
+    const at = this.order().findIndex((n) => n.id === id);
+    if (at < 0) return;
+    this.makeUpTo(at);
     this.rover.set(id);
     const now = this.buttonOf(id);
     if (now) { this.focusQuietly(now); return; }
     afterNextRender(() => { const later = this.buttonOf(id); if (later) this.focusQuietly(later); }, { injector: this.injector });
+  }
+
+  /** Make every part up to the one that holds the item at `at`. */
+  private makeUpTo(at: number): void {
+    const parts = Math.floor(at / PART_ITEMS) + 1;
+    if (parts > this.made()) this.made.set(parts);
   }
 
   protected onFocusIn(e: FocusEvent): void {
@@ -249,13 +285,15 @@ export class DataModelSrListComponent {
       if (it) this.pick.emit(it.pick);
       return;
     }
-    const to = rovingIndex(e.key, at, buttons.length, { axis: 'vertical', wrap: false });
+    const order = this.order(), to = rovingIndex(e.key, at, order.length, { axis: 'vertical', wrap: false });
     if (to < 0) return;
     e.preventDefault();
-    const it = this.items()[to];
-    if (!it) return;
-    this.rover.set(it.id);
-    buttons[to]?.focus();
+    const id = order[to]?.id;
+    if (id === undefined) return;
+    this.makeUpTo(to);
+    this.rover.set(id);
+    if (buttons[to]) buttons[to].focus();
+    else afterNextRender(() => this.buttonOf(id)?.focus(), { injector: this.injector });
   }
 
   private num(n: number): string { return formatCount(this.active.language() || 'en', n); }
@@ -270,11 +308,10 @@ export class DataModelSrListComponent {
   private kindWord(k: KindKey): string { return this.say(kindWordKey(recordKindOfBox(k))); }
 
   /** A box's item: a type with its count, its relationships by the other end and the drawn kinds linking to it; a kind with the types it links to. */
-  private itemOf(n: SceneNode, drawn: ReadonlySet<string>, endsOf: ReadonlyMap<string, ReadonlyMap<string, number>>): Item {
-    const model = this.model();
+  private itemOf(n: SceneNode, { drawn, ends: endsOf, types: typeOf }: About): Item {
     if (n.kind === 'kind' && n.kindKey) {
       const key = n.kindKey;
-      const types = model.entityTypes.filter((t) => t.linkedFrom[key] > 0 && drawn.has(t.type)).map((t) => `${t.type} ${this.num(t.linkedFrom[key])}`);
+      const types = [...typeOf.values()].filter((t) => t.linkedFrom[key] > 0 && drawn.has(t.type)).map((t) => `${t.type} ${this.num(t.linkedFrom[key])}`);
       const phrase = this.plural.text('brain.dataModel.list.links', n.count);
       const { shown, full } = this.visibleEnds(types);
       return { id: n.id, pick: { kind: 'record-kind', key }, name: this.kindWord(key), note: null, words: withEnds(phrase, shown), full: full && withEnds(phrase, full) };
@@ -282,7 +319,7 @@ export class DataModelSrListComponent {
     const byEnd = endsOf.get(n.id) ?? new Map<string, number>();
     const total = [...byEnd.values()].reduce((s, c) => s + c, 0);
     const ends = [...byEnd].map(([other, c]) => `${other} ${this.num(c)}`);
-    const type = model.entityTypes.find((t) => t.type === n.id);
+    const type = typeOf.get(n.id);
     const kinds = KIND_KEYS.filter((k) => drawn.has(kindId(k)) && (type?.linkedFrom[k] ?? 0) > 0).map((k) => `${this.kindWord(k)} ${this.num(type!.linkedFrom[k])}`);
     const wordsOf = (listed: readonly string[]): string => [
       this.plural.text('brain.dataModel.list.records', n.count),

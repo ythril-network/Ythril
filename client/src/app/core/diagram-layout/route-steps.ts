@@ -23,7 +23,7 @@
  */
 import type { FocusPlan } from './focus-plane';
 import { pairsOfPlane, type RoutedPlane } from './focus-plane-routes';
-import { startRouteRequest, type RouteMessage, type RouteRequest } from './route.worker';
+import { startRouteRequest, type RouteMessage, type RouteRequest } from './route-request';
 import { runInWorker, runSliced, WorkerStartError } from './worker-stream';
 
 /** A step of the routing: the plane as routed so far, its index (growing), and whether it is the last, the plane `routeFocusPlane` gives. */

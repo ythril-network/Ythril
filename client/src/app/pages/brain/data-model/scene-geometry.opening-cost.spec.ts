@@ -27,6 +27,7 @@ vi.mock('../../../core/diagram-layout', async (original) => {
     ...real,
     rotateToView: (...args: Parameters<typeof real.rotateToView>) => { turned.calls++; return real.rotateToView(...args); },
     placeTypes3d: (...args: Parameters<typeof real.placeTypes3d>) => { turned.placements++; return real.placeTypes3d(...args); },
+    placeTypes3dSteps: (...args: Parameters<typeof real.placeTypes3dSteps>) => { turned.placements++; return real.placeTypes3dSteps(...args); },
   };
 });
 

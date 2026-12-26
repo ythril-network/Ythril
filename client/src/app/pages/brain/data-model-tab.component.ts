@@ -15,6 +15,10 @@
  *
  * A slow answer for the space the reader just left landing under the space they switched to: each read is cancelled when the space changes.
  *
+ * A large space is placed off the page's thread (Q-1121, `scene-placing.ts`): the scene is mounted once its places are there. Until then its stage
+ * says how far that is, or why it failed with a Retry, and the panels, the search, the switches and the list work; a pick made meanwhile is brought
+ * forward when the scene comes.
+ *
  * The bar's search and four category switches (bundle-431, Q-1056) step one view state through `viewStep` (view-state.ts): the switches hide a
  * kind's boxes from the scene, the search marks the drawn boxes whose name matches, and the selection crosses to the scene and back. The rules
  * (what a switch does to the selection, which pick is refused, what Reset view and a new space clear) live in the reducer, not here.
@@ -32,6 +36,8 @@ import { httpErrorReason } from '../../core/http-error';
 import type { ErModel } from '../../core/er-model.types';
 import { isSearching } from '../../core/graph-cloud/search';
 import { RECORD_KINDS } from '../../core/graph-cloud/record-kinds';
+import { ActiveLanguage } from '../../core/active-language';
+import { formatShare } from '../../core/plural-text';
 import { PluralText } from '../../core/plural-text.service';
 import { SearchWait } from '../../core/search-wait';
 import { isFindKey, isSearchKey, isTextField } from '../../core/text-field';
@@ -57,6 +63,7 @@ import { TypeStatsQueue } from './data-model/type-stats-queue';
 import { watchPlace } from './data-model/layout-watch';
 import { oncePerFrame } from './data-model/per-frame';
 import { cloudOf } from './data-model/scene-geometry';
+import { PART_LIST, PART_PANELS, ScenePlacing } from './data-model/scene-placing';
 
 /**
  * The tab is never shorter than its content's least, px: the view bar and the scene's own minimum height. On a window too small for that the page
@@ -94,6 +101,10 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
     /* the scene and its list: the list's overlay is placed over the scene's corner, so the stage is what it is positioned in (design 8.7) */
     .dm-stage { position: relative; display: flex; flex: 1 1 0; min-width: 0; min-height: 0; }
     .dm-stage > app-scene-3d { flex: 1 1 0; min-width: 0; }
+    /* a large space whose places are still being found, or could not be: the words stand where the scene will */
+    .dm-placing, .dm-stage > app-error-state { flex: 1 1 0; display: flex; align-items: center; justify-content: center; margin: 0; }
+    .dm-placing { gap: 0.4em; color: var(--text-secondary); }
+    .dm-stage:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     .dm-left:not(.collapsed) { flex: 0 0 264px; width: 264px; }
     .dm-right:not(.collapsed) { flex: 0 0 330px; width: 330px; }
     /* at 999 px and below the right panel is drawn over the scene, so the scene keeps its width */
@@ -134,7 +145,7 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
         @if (canReset()) {
           <span class="dm-tools">
             <app-view-bar-pill class="dm-reset" icon="reset" [label]="'viewBar.resetView' | transloco" [hint]="'brain.dataModel.resetViewHint' | transloco" (press)="resetView()" />
-            @if (canFit() && !narrow()) {
+            @if (canFit() && !narrow() && placing.ready()) {
               <app-view-bar-pill class="dm-fit" icon="fit" [label]="'viewBar.zoomToFit' | transloco" [hint]="'brain.dataModel.zoomToFitHint' | transloco" (press)="scene()?.zoomToFit()" />
             }
           </span>
@@ -156,9 +167,11 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
     } @else if (model(); as m) {
       @if (shown(); as sh) {
         <ng-template #leftPanel>
-          <app-side-panel class="dm-left" side="left" [heading]="'brain.dataModel.panel.statistics' | transloco" [collapsed]="leftCollapsed()" (collapsedChange)="setCollapsed('left', $event)">
-            <app-stats-panel [model]="m" [shown]="sh" [selection]="state().selection" [stats]="stats()" (pick)="panelPick('left', $event)" (retry)="retryStats()" />
-          </app-side-panel>
+          @if (placing.parts() >= PART_PANELS) {
+            <app-side-panel class="dm-left" side="left" [heading]="'brain.dataModel.panel.statistics' | transloco" [collapsed]="leftCollapsed()" (collapsedChange)="setCollapsed('left', $event)">
+              <app-stats-panel [model]="m" [shown]="sh" [selection]="state().selection" [stats]="stats()" (pick)="panelPick('left', $event)" (retry)="retryStats()" />
+            </app-side-panel>
+          }
         </ng-template>
         <ng-template #rightPanel>
           @if (state().selection; as sel) {
@@ -179,10 +192,19 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
             <ng-container [ngTemplateOutlet]="rightPanel" />
           } @else {
             <ng-container [ngTemplateOutlet]="leftPanel" />
-            <div class="dm-stage" [style.--dm-over]="overInset() + 'px'">
-              <app-scene-3d [model]="m" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
-                [hidden]="state().hidden" [marked]="marked()" [current]="currentHit()" [focused]="listFocus()" [selection]="state().selection" (selectionChange)="step({ type: 'pick', selection: $event })" />
-              <app-data-model-sr-list [shown]="sh" [model]="m" [selection]="state().selection" [canvasRings]="scene()?.drawing() ?? true" (pick)="step({ type: 'pick', selection: $event })" (focusedId)="listFocus.set($event)" />
+            <div class="dm-stage" #stage [style.--dm-over]="overInset() + 'px'" [attr.tabindex]="placing.ready() ? null : -1">
+              @if (placing.ready()) {
+                <app-scene-3d [model]="m" [placed]="placing.placed()" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
+                  [hidden]="state().hidden" [marked]="marked()" [current]="currentHit()" [focused]="listFocus()" [selection]="state().selection" (selectionChange)="step({ type: 'pick', selection: $event })" />
+              } @else if (placing.failed(); as why) {
+                <app-error-state [message]="'brain.dataModel.placingFailed' | transloco" [reason]="why.reason" (retry)="placing.retry()" />
+              } @else {
+                <p class="dm-placing"><span>{{ 'brain.dataModel.placing' | transloco }}</span> <span>{{ placingShare() }}</span></p>
+              }
+              @if (placing.parts() >= PART_LIST) {
+                <!-- with no scene there is no canvas to draw the focus ring: the list then shows its own -->
+                <app-data-model-sr-list [shown]="sh" [model]="m" [selection]="state().selection" [canvasRings]="scene()?.drawing() ?? placing.ready()" (pick)="step({ type: 'pick', selection: $event })" (focusedId)="listFocus.set($event)" />
+              }
             </div>
             <ng-container [ngTemplateOutlet]="rightPanel" />
           }
@@ -194,6 +216,8 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
       <p class="dm-state loading" role="status">{{ 'common.loading' | transloco }}</p>
     }
     <p class="dm-live sr-only" aria-live="polite">{{ live() }}</p>
+    <!-- it stands here for good and only its words change: a region that comes with its words is not read by every screen reader -->
+    <p class="dm-placing-status sr-only" role="status">{{ placing.status() ? (placing.status()! | transloco) : '' }}</p>
   `,
 })
 export class DataModelTabComponent implements AfterViewInit, OnDestroy {
@@ -220,6 +244,14 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   /** The template's own condition for mounting the scene: a model with types (whatever its relationships). */
   protected readonly hasScene = computed(() => (this.model()?.entityTypes.length ?? 0) > 0);
   private readonly whole = computed(() => { const m = this.model(); return m && m.entityTypes.length ? sceneModelOf(m) : null; });
+  /** Where the scene stands on a wide window; none on a phone. */
+  private readonly stage = viewChild<ElementRef<HTMLElement>>('stage');
+  /** Whether the scene can be mounted, and how far a large space's placement is (Q-1121). */
+  protected readonly placing = new ScenePlacing(this.whole, this.stage);
+  protected readonly PART_PANELS = PART_PANELS;
+  protected readonly PART_LIST = PART_LIST;
+  private readonly language = inject(ActiveLanguage).language;
+  protected readonly placingShare = computed(() => formatShare(this.language(), this.placing.share()));
 
   /** The switches, the search and the selection, stepped only by `viewStep` (design 8.1). */
   protected readonly state = signal<ViewState>(INITIAL_VIEW);
@@ -326,8 +358,12 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
       this.model.set(null);
       this.failed.set(null);
       // the read is cancelled when the space changes (or the tab goes): its answer can no longer land under another space
-      const read = this.api.getErModel(id).subscribe({ next: (m) => this.model.set(m), error: (err: unknown) => this.failed.set({ reason: httpErrorReason(err) }) });
-      onCleanup(() => read.unsubscribe());
+      let left = false;
+      const read = this.api.getErModel(id).subscribe({
+        next: (m) => untracked(() => this.placing.arrive(m, () => this.model.set(m), () => left)),
+        error: (err: unknown) => this.failed.set({ reason: httpErrorReason(err) }),
+      });
+      onCleanup(() => { left = true; read.unsubscribe(); });
     });
   }
 
@@ -383,7 +419,12 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     const sel = this.state().selection;
     if (sel) this.focusBoxOf(sel);
     else if (this.narrow()) this.phone()?.focusPicker();
-    else this.hostEl.querySelector<HTMLElement>('.scene')?.focus({ preventScroll: true });
+    else this.focusScene();
+  }
+
+  /** The scene takes the focus, or its stage while a large space has no scene yet (the stage hands the focus on when the scene comes). */
+  private focusScene(): void {
+    (this.hostEl.querySelector<HTMLElement>('.scene') ?? this.stage()?.nativeElement)?.focus({ preventScroll: true });
   }
 
   protected retry(): void { this.attempt.update((n) => n + 1); }
@@ -503,7 +544,7 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
       // an item the list holds now has the focus; one it renders later takes it then (focusItem), and until then the scene holds it
       if (this.hostEl.querySelector('app-data-model-sr-list')?.contains(document.activeElement)) return;
     }
-    this.hostEl.querySelector<HTMLElement>('.scene')?.focus({ preventScroll: true });
+    this.focusScene();
   }
 
   /**
@@ -556,8 +597,8 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   @HostListener('keydown', ['$event'])
   onKeydown(e: KeyboardEvent): void {
     const target = e.target as HTMLElement | null;
-    // on a phone no scene listens for Escape: in a panel it leaves the selection here, as the scene's own listener does on a wide window
-    if (e.key === 'Escape' && this.narrow() && !e.defaultPrevented && this.state().selection && !isTextField(target)) {
+    // on a phone, and while a large space waits for its places, no scene listens for Escape: it leaves the selection here, as the scene's listener does
+    if (e.key === 'Escape' && (this.narrow() || !this.placing.ready()) && !e.defaultPrevented && this.state().selection && !isTextField(target)) {
       e.preventDefault();
       this.step({ type: 'escape' });
       return;

@@ -22,13 +22,16 @@ import { BrainStore } from './brain-store.service';
 import { DataModelTabComponent } from './data-model-tab.component';
 import { manyTypes } from './data-model/er-model-many.fixture';
 import type { SceneModel } from './data-model/er-scene-model';
-import { PLACE_IN_STEPS, type PlacedScene, type PlaceInStepsHost } from './data-model/placement-token';
+import type { PlacedScene, PlaceInStepsHost } from './data-model/placement-request';
+import { PLACE_IN_STEPS } from './data-model/placement-token';
 import { PHONE_QUERY } from './data-model/phone';
 import { cloudOf, openingView, placeScene, type Viewport } from './data-model/scene-geometry';
 import { installSceneGl } from './data-model/scene-test-harness';
 
 /** One more box than is placed at once, and exactly as many: the model draws a box a type and no kind box. */
 const LARGE = 151, AT_ONCE = 150;
+/** `count` boxes with a join each: the limit counts boxes, and the thousands of lines of `manyTypes` would only be drawn, for seconds a mount. */
+const boxes = (count: number): ErModel => { const many = manyTypes(count); return { ...many, relationships: many.relationships.slice(0, count) }; };
 const STAGE = { width: 1200, height: 700 };
 const WORDS = { 'brain.dataModel.placing': 'Placing the types', 'brain.dataModel.placed': 'The model is shown', 'brain.dataModel.placingFailed': 'The types could not be placed' };
 
@@ -101,14 +104,14 @@ afterEach(() => { while (undo.length) undo.pop()!(); page?.remove(); page = null
 
 describe('the Data model tab places a large space off the page\'s thread', () => {
   it('up to the limit: the scene stands in the turn the model arrives in, and nothing is asked of the host', () => {
-    const el = elOf(mount(manyTypes(AT_ONCE)));
+    const el = elOf(mount(boxes(AT_ONCE)));
     expect(sceneIn(el), 'a small model waits for its scene').not.toBeNull();
     expect(boxOf(el, 'Type-0')).toBeDefined();
     expect(calls).toHaveLength(0);
   });
 
   it('above it: no scene until the places are there; the words are visible, the share stands outside the status, and the status region is there before it speaks', async () => {
-    const f = mount(manyTypes(LARGE)), el = elOf(f), status = statusOf(el);
+    const f = mount(boxes(LARGE)), el = elOf(f), status = statusOf(el);
     expect(status, 'no status region stands in the tab before the wait').not.toBeNull();
     await asked(f);
     expect(calls[0]!.view, 'the stage was not measured').toEqual(STAGE);
@@ -129,7 +132,7 @@ describe('the Data model tab places a large space off the page\'s thread', () =>
   });
 
   it('a type picked in the list meanwhile is brought forward when the model stands', async () => {
-    const f = mount(manyTypes(LARGE)), el = elOf(f);
+    const f = mount(boxes(LARGE)), el = elOf(f);
     await asked(f);
     await until(f, () => expect(itemOf(el, 'Type-7')).toBeDefined());
     itemOf(el, 'Type-7').click();
@@ -140,7 +143,7 @@ describe('the Data model tab places a large space off the page\'s thread', () =>
   });
 
   it('Escape meanwhile leaves the selection, though no scene listens for it', async () => {
-    const f = mount(manyTypes(LARGE)), el = elOf(f);
+    const f = mount(boxes(LARGE)), el = elOf(f);
     await asked(f);
     await until(f, () => expect(itemOf(el, 'Type-7')).toBeDefined());
     itemOf(el, 'Type-7').click();
@@ -152,7 +155,7 @@ describe('the Data model tab places a large space off the page\'s thread', () =>
   });
 
   it('a kind switched off meanwhile leaves out no box of the placement, and the model is not placed on the page', async () => {
-    const f = mount(manyTypes(LARGE)), el = elOf(f);
+    const f = mount(boxes(LARGE)), el = elOf(f);
     await asked(f);
     el.querySelector<HTMLElement>('.dm-switches app-view-bar-switch button, .dm-switches app-view-bar-switch input')!.click();
     f.detectChanges();
@@ -162,7 +165,7 @@ describe('the Data model tab places a large space off the page\'s thread', () =>
 
   it('on a phone nothing is placed; the first wide layout asks once, and the phone width and back does not ask again', async () => {
     phone.matches = true;
-    const f = mount(manyTypes(LARGE)), el = elOf(f);
+    const f = mount(boxes(LARGE)), el = elOf(f);
     await until(f, () => expect(el.querySelector('app-data-model-phone-view')).not.toBeNull());
     expect(calls, 'a phone view needs no places').toHaveLength(0);
     widthTo(f, false);
@@ -175,7 +178,7 @@ describe('the Data model tab places a large space off the page\'s thread', () =>
   });
 
   it('another space ends the run, and its late answer reaches no one', async () => {
-    const f = mount(manyTypes(LARGE)), el = elOf(f);
+    const f = mount(boxes(LARGE)), el = elOf(f);
     await asked(f);
     f.componentRef.setInput('spaceId', 'other');
     await asked(f, 2);
@@ -189,14 +192,14 @@ describe('the Data model tab places a large space off the page\'s thread', () =>
   });
 
   it('ends its run when the tab closes', async () => {
-    const f = mount(manyTypes(LARGE));
+    const f = mount(boxes(LARGE));
     await asked(f);
     f.destroy();
     expect(calls[0]!.signal.aborted).toBe(true);
   });
 
   it('a failure says why inside the stage, keeps the list and the selection, and Retry places again with the focus kept in the stage', async () => {
-    const f = mount(manyTypes(LARGE)), el = elOf(f);
+    const f = mount(boxes(LARGE)), el = elOf(f);
     await asked(f);
     await until(f, () => expect(itemOf(el, 'Type-7')).toBeDefined());
     itemOf(el, 'Type-7').click();

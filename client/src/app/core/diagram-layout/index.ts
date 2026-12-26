@@ -4,7 +4,7 @@
  * ## What it answers
  *
  * Given a space's type model (type names, the pairs of types that are joined, each card's height): a place for every type in a 3D volume
- * (`placeTypes3d`, joined types nearer, cards apart, the same on every load); for a selected type or pair, the focus plane its neighbours stand on,
+ * (`placeTypes3d`, joined types nearer, cards apart, the same on every load; `placeTypes3dSteps` the same in short steps, Q-1121); for a selected type or pair, the focus plane its neighbours stand on,
  * mirrored about the selection (`focusPlane`), or for a phone one-sided, the selection left and its neighbours in one column right of it
  * (`columnPlane`, Q-1060); and on either plane a right-angled route for every line, each end on a face of its own box, the ports of a side in the
  * order of their targets (`routeFocusPlane`, layout B's router in typed form). For the Graph tab's whole-space cloud (D-97), a
@@ -25,5 +25,5 @@ export * from './orthogonal-router';
 export * from './focus-plane-routes';
 export * from './force-layout-3d';
 export * from './worker-stream';
-export * from './route.worker';
+export * from './route-request';
 export * from './route-steps';

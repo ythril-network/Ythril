@@ -29,6 +29,11 @@
  * stopped answering is ended; its caller then falls back as for a worker that cannot start.
  */
 export const WORKER_SILENCE_MS = 60_000;
+/**
+ * A silence timer that comes this much too late, ms, tells of a page that stood still itself (the computer slept, the page was frozen), not of a
+ * silent worker: the limit then runs once more, and what the worker posted meanwhile is heard.
+ */
+const TIMER_LATE_MS = 5000;
 
 /** The worker could not start or died without a word of its own: its script did not load, it threw before it could answer, or it went silent. The caller's fallback runs on it. */
 export class WorkerStartError extends Error {
@@ -74,8 +79,13 @@ export function runInWorker<M extends WorkerMessage, T>(run: WorkerRun<M, T>): P
       return;
     }
     let settled = false;
-    const silent = (): void => settle(() => reject(new WorkerStartError(`${label} gave no answer within ${silenceMs} ms`)));
-    let deadline = setTimeout(silent, silenceMs);
+    let armedAt = 0, deadline: ReturnType<typeof setTimeout>;
+    const arm = (): void => { armedAt = Date.now(); deadline = setTimeout(silent, silenceMs); };
+    const silent = (): void => {
+      if (Date.now() - armedAt > silenceMs + TIMER_LATE_MS) { arm(); return; }
+      settle(() => reject(new WorkerStartError(`${label} gave no answer within ${silenceMs} ms`)));
+    };
+    arm();
     const onAbort = (): void => settle(() => reject(signal?.reason));
     /** Ends the run once: the worker is terminated and nothing it posts afterwards reaches the caller. */
     const settle = (answer: () => void): void => {
@@ -98,7 +108,7 @@ export function runInWorker<M extends WorkerMessage, T>(run: WorkerRun<M, T>): P
       try {
         if (m.kind === 'done') { const value = run.onDone(m); settle(() => resolve(value)); }
         else if (m.kind === 'failed') { const text = (m as unknown as { message?: string }).message; settle(() => reject(new Error(text))); }
-        else { deadline = setTimeout(silent, silenceMs); run.onStream(m); }
+        else { arm(); run.onStream(m); }
       } catch (e) {
         settle(() => reject(e));
       }

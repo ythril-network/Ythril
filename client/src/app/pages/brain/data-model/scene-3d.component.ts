@@ -36,7 +36,7 @@ import type { ErModel } from '../../../core/er-model.types';
 import { sceneModelOf, type SceneModel, type SceneNode } from './er-scene-model';
 import { boxLabelOf, shownScene } from './categories';
 import type { RecordKind } from '../../../core/graph-cloud/record-kinds';
-import { cloudOf, drawScene, openingViewCache, placeScene, screenCentre, screenOf, widthAfterPanel, type Camera, type DrawnBox, type DrawnLine, type Viewport } from './scene-geometry';
+import { cloudOf, drawScene, openingView, openingViewAt, openingViewCache, placeScene, screenCentre, screenOf, widthAfterPanel, type Camera, type DrawnBox, type DrawnLine, type Viewport } from './scene-geometry';
 import { between, eased, fitCamera, limited, towards } from './camera';
 import {
   coreIdsOf, focusOf, joinsOfPlane, linePairs, planeJoinsKey, routesOfPlane, sameRoutingPlan, sameSelection, type Focus, type Route, type Selection,
@@ -45,7 +45,7 @@ import { FIT_MS, FOCUS_MS, HOME_MS, OPEN_MS, ZOOM_MIN } from './look-defaults';
 import { SCENE_3D_STYLES } from './scene-3d.styles';
 import { oncePerFrame } from './per-frame';
 import { watchSceneMedia } from './scene-media';
-import { clearDataModelMarks, markRouteProgress, markRouteStep, markSelectionSettled } from './data-model-marks';
+import { clearDataModelMarks, markModelShown, markRouteProgress, markRouteStep, markSelectionSettled } from './data-model-marks';
 import { RoutePump, routeThroughPump } from './route-pump';
 import { HelpModeService } from '../../../core/help-mode.service';
 import { draftFocusPlane, type RoutedPlane } from '../../../core/diagram-layout';
@@ -57,6 +57,7 @@ import { Webgl2UnavailableComponent } from '../../../core/webgl2/unavailable-sta
 import { PhoneViewComponent } from './phone-view.component';
 import { BOX_END, BOX_FOCUSED, BOX_HIT, BOX_HIT_CURRENT, BOX_HOVER, BOX_SEL } from './scene-gl/scene-looks';
 import type { ScenePick } from './scene-gl/pick';
+import type { ScenePainter } from './scene-gl/painter';
 import type { SceneFrame } from './scene-gl/scene-frame';
 import { sceneGlNow } from './scene-gl/scene-gl-modules';
 import { SceneHook, fineText, perspectiveText, routeText, scaleText, type HookHost, type SceneProbe, type SceneSnapshot } from './scene-hook';
@@ -64,11 +65,10 @@ import { CROSSFADE_MS, LineBuilder } from './scene-lines';
 import { FrameAssembler, type FrameHost } from './scene-frame-assembly';
 import { PainterLifecycle, type PainterHost } from './painter-lifecycle';
 import { SceneInput, type InputHost } from './scene-input';
-import { INVISIBLE_OPACITY, UNMEASURED, type Fade, type LineDraw } from './scene-types';
+import { INVISIBLE_OPACITY, MIN_SIDE, UNMEASURED, viewportOf, type Fade, type LineDraw } from './scene-types';
+import type { PlacedScene } from './placement-request';
 
 export { CROSSFADE_MS };
-/** Below this a measured side is no size to frame in, px. */
-const MIN_SIDE = 40;
 /** Two angles (or zooms) this close are the same, degrees. */
 const TINY_AXIS = 1e-3;
 /** A full turn, degrees. */
@@ -168,6 +168,11 @@ type RouteRun = { readonly ctl: AbortController; readonly scene: SceneModel; pla
 })
 export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, FrameHost, HookHost, InputHost, SceneProbe {
   readonly model = input.required<ErModel>();
+  /**
+   * The places and the opening view of `model`, found off the page's thread for a large space (Q-1121, `scene-placing.ts`); null: the scene places
+   * its boxes itself, at once. A scene given them makes no opening move, and at another size frames the angle found instead of searching one.
+   */
+  readonly placed = input<PlacedScene | null>(null);
   /** Whether the token holds the schema right on the space: each type's box then carries the pencil that opens its schema. */
   readonly canEdit = input(false);
   readonly editType = output<string>();
@@ -210,9 +215,12 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, 
   protected readonly flag = (state: number, bit: number): string | null => (state & bit ? '1' : null);
 
   private readonly scene = computed(() => sceneModelOf(this.model()));
-  readonly home = computed(() => placeScene(this.scene()));
+  readonly home = computed((): ReadonlyMap<string, Vec3> => this.placed()?.points ?? placeScene(this.scene()));
   /** The opening view per scene size, kept for the few sizes a panel opening and closing moves between (design 10.3). */
-  private readonly openingOf = openingViewCache();
+  private readonly openingOf = openingViewCache((scene, home, view) => {
+    const placed = this.placed();
+    return placed ? openingViewAt(scene, home, placed.open, view) : openingView(scene, home, view);
+  });
   readonly open = computed(() => this.openingOf(this.scene(), this.home(), this.size()));
   /** The scene without the switched-off kinds: what is drawn, framed, focused and kept on the shelf. `home` and `open` stay on the whole model. */
   readonly shown = computed(() => shownScene(this.scene(), this.hidden()));
@@ -303,6 +311,13 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, 
   /** The reader's reduced-motion and forced-colours settings, live; each change asks for a frame, and the frame carries both to the painter. */
   readonly media = watchSceneMedia(() => this.kick());
   get noMotion(): boolean { return this.media.reduced; }
+  /**
+   * A large scene takes up the selection it is mounted with: its boxes and camera stand at the end of the move at once, since every frame of a move of
+   * thousands of boxes takes a good part of a second (Q-1121).
+   */
+  private takingUp = false;
+  /** Boxes and camera are put where they go, not moved there. */
+  private get atOnce(): boolean { return this.noMotion || this.takingUp; }
   camMove: CameraMove | null = null;
   boxMove: BoxMove | null = null;
   /** The frame loop: asked for with `kick`, run at the next animation frame, once however often it is asked. */
@@ -365,8 +380,15 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, 
   }
   /** What the last paint drew: a frame is asked for only for a change it has not drawn (a step drawn in a frame is painted by that frame). */
   private paintedRefs: readonly unknown[] = [];
-  /** Anything drawn changed since the last paint: the canvas is drawn again at the next frame. */
-  protected readonly repaint = effect(() => {
+  /** The first picture since the mount is drawn, and its mark written (`markModelShown`). */
+  private pictured = false;
+  /** The painter whose first picture has everything it needs (`madeReady`). */
+  private readyFor: ScenePainter | null = null;
+  /**
+   * Anything drawn changed since the last paint: the canvas is drawn again at the next frame. Read after the render, once the scene is measured: read
+   * before, a scene just mounted worked its whole picture out for a size it does not have (Q-1121).
+   */
+  protected readonly repaint = afterRenderEffect(() => {
     const refs = this.drawnRefs();
     untracked(() => { if (refs.length !== this.paintedRefs.length || refs.some((r, i) => r !== this.paintedRefs[i])) this.kick(); });
   });
@@ -382,13 +404,16 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, 
   });
 
   ngAfterViewInit(): void {
+    this.takingUp = this.placed() !== null;
     this.measure();
+    this.takingUp = false;
     if (typeof ResizeObserver === 'function') {
       // the observer runs after layout and before paint: the canvas sized here is drawn in this frame, one sized a frame later is drawn stretched (U4)
       this.watcher = new ResizeObserver(() => this.measure());
       this.watcher.observe(this.sceneEl().nativeElement);
     }
-    if (!this.noMotion) {
+    // a scene mounted with a selection goes to that, not to its opening view; a large one opens standing
+    if (!this.noMotion && !this.placed() && !this.selection()) {
       // the opening: the camera turns from straight on into the opening view
       this.userCam.set({ ...this.open(), turn: 0, tilt: 0 });
       this.animateTo(this.open(), OPEN_MS, true);
@@ -426,8 +451,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, 
 
   /** Read the scene's own size and frame the opening view in it; a selection's plane is built again for the new size. */
   measure(): void {
-    const el = this.sceneEl().nativeElement, width = el.clientWidth, height = el.clientHeight;
-    const next = width >= MIN_SIDE && height >= MIN_SIDE ? { width, height } : UNMEASURED;
+    const next = viewportOf(this.sceneEl().nativeElement);
     const now = this.size(), win = `${window.innerWidth}x${window.innerHeight}`, windowMoved = win !== this.windowAt;
     this.windowAt = win;
     if (next.width === now.width && next.height === now.height) {
@@ -490,14 +514,14 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, 
   animateTo(target: Camera, ms: number, thenOpen = false): void {
     const from = this.cam(), to = towards(from, limited(target, this.zoomFloor()));
     this.camMovedAt = performance.now();
-    if (this.noMotion) { this.camMove = null; this.userCam.set(thenOpen ? null : to); return; }
+    if (this.atOnce) { this.camMove = null; this.userCam.set(thenOpen ? null : to); return; }
     this.camMove = { from, to, t0: performance.now(), ms, thenOpen };
     this.kick();
   }
 
   private moveBoxes(to: ReadonlyMap<string, Vec3> | null, ms: number): void {
     const from = this.positions();
-    if (this.noMotion) { this.boxMove = null; this.moved.set(to); this.arrived(); return; }
+    if (this.atOnce) { this.boxMove = null; this.moved.set(to); this.arrived(); return; }
     this.boxMove = { from, to, t0: performance.now(), ms };
     this.kick();
   }
@@ -753,15 +777,18 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, 
   }
 
   private followSelection(sel: Selection | null, shown: SceneModel): void {
-    const shownChanged = shown !== this.appliedShown;
+    const shownChanged = shown !== this.appliedShown, first = this.appliedShown === null;
     this.appliedShown = shown;
     if (shownChanged) this.dropHeld();
     if (sel && !this.isDrawn(sel, shown)) {
       this.selection.set(null);
       sel = null;
     }
-    if (!sameSelection(this.applied, sel)) this.apply(sel);
-    else if (sel && shownChanged) this.refocus();
+    if (!sameSelection(this.applied, sel)) {
+      this.takingUp = first && this.placed() !== null;
+      this.apply(sel);
+      this.takingUp = false;
+    } else if (sel && shownChanged) this.refocus();
   }
 
   /** Move the boxes and camera for a selection: its neighbourhood forward, or every box back home. */
@@ -826,15 +853,31 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, 
   @HostListener('document:keydown', ['$event'])
   onKey(e: KeyboardEvent): void { this.input.onKey(e); }
 
-  /** Draw the frame now; true while the painter needs another frame (the pulse or the hover fade still moving). A throw shows the failed state. */
+  /**
+   * Whether `painter` can draw its first picture. A large scene's faces are drawn and handed over ahead of it, in each frame a slice of faces or one
+   * page: together they held the page for longer than a frame may (Q-1121). A scene that places its boxes itself is small and needs none of this.
+   */
+  private madeReady(painter: ScenePainter): boolean {
+    if (this.readyFor === painter || !this.placed()) return true;
+    if (!this.frames.readyFaces() || painter.handOver(this.painting.atlas?.pages() ?? [])) return false;
+    this.readyFor = painter;
+    return true;
+  }
+
+  /**
+   * Draw the frame now; true while another one is needed (the first picture is being made ready, the pulse or the hover fade still moves). A throw
+   * shows the failed state.
+   */
   private paint(now: number): boolean {
     const painter = this.painting.painter;
     if (!painter || this.painting.unavailable()) return false;
     try {
       this.painting.sizeForRatio();
+      if (!this.madeReady(painter)) return true;
       this.paintedRefs = this.drawnRefs();
       this.frames.build(now, true);
       const more = painter.draw(this.painting.frame);
+      if (!this.pictured) { this.pictured = true; markModelShown(); }
       if (!more && !this.camMove && !this.boxMove && !this.linesMoving) this.painting.checkMemory();
       return more;
     } catch (e) {

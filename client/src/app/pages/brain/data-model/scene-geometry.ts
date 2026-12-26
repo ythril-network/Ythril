@@ -11,13 +11,16 @@
  * perspective scale, text-floor scale, drawn size, opacity and face colours, and each line cut where it leaves its two drawn boxes, with its
  * count at its middle.
  *
+ * `placeSceneSteps` and `openingViewSteps` (Q-1121) are the same work in short steps, for a worker that says how far it is and for a page that takes
+ * turns between them; `placeScene` and `openingView` run those steps to their end.
+ *
  * ## What it prevents
  *
  * A picture the tests cannot see: the browser does the 3D drawing from the transforms the component writes, and this module computes the same
  * projection in numbers (a point at view depth z is drawn at scale `DIST / (DIST - z)`, times the zoom), so a box's size, its fade and a line's
  * ends are asserted without a browser.
  */
-import { DIM, MIN_APART_CARDS, MIN_APART_SLACK, placeTypes3d, rotateToScene, rotateToView } from '../../../core/diagram-layout';
+import { DIM, MIN_APART_CARDS, MIN_APART_SLACK, drained, placeTypes3dSteps, rotateToScene, rotateToView } from '../../../core/diagram-layout';
 import type { Colour4 } from '../../../core/graph-cloud/kind-palette';
 import { BLUE, DEPTH_AT, GREEN, RED } from '../../../core/webgl2/frame-sizes';
 import { HALF, clamp, cross, distance, dot, lerp3, midpoint, scaled, sub, unit, type Vec3 } from './vec3';
@@ -26,7 +29,7 @@ import {
   LOOK, MIN_FONT, OPEN_MIN_TURN, OPEN_TILT_FROM, OPEN_TILT_STEP, OPEN_TILT_TO, OPEN_TURN_FROM, OPEN_TURN_STEP, OPEN_TURN_TO, OPEN_ZOOM_MAX,
   OPEN_ZOOM_MIN, PERSPECTIVE_BASE, TEXT_FLOOR_AIM, TEXT_FLOOR_MAX, TINT_LIGHTNESS, TINT_SATURATION, ZOOM_MAX,
 } from './look-defaults';
-import { KIND_KEYS, type SceneModel, type SceneNode } from './er-scene-model';
+import { KIND_KEYS, type SceneModel, type SceneNode, type ScenePair } from './er-scene-model';
 import { NAME_FONT_PX } from './scene-gl/face-geometry';
 
 /**
@@ -70,8 +73,15 @@ export const perspectiveScale = (z: number): number => DIST / (DIST - Math.min(z
 /** How much a card is scaled up about its centre so its smallest text is not drawn under the text floor. */
 const textFloorScale = (zoom: number, s: number): number => clamp((LOOK.textFloor * TEXT_FLOOR_AIM / MIN_FONT) / (zoom * s), 1, TEXT_FLOOR_MAX);
 
+/** All that placing a scene and choosing its opening view read of it: a `SceneModel` is one, and so is what a worker makes of its request. */
+export interface PlacedInput {
+  readonly nodes: readonly Pick<SceneNode, 'id' | 'kind' | 'height'>[];
+  readonly pairs: readonly Pick<ScenePair, 'a' | 'b' | 'self' | 'link'>[];
+  readonly shelf: readonly string[];
+}
+
 /** The nodes drawn in the cloud: everything not on the shelf. */
-export const cloudOf = (scene: SceneModel): SceneNode[] => scene.nodes.filter((n) => !scene.shelf.includes(n.id));
+export const cloudOf = <N extends { readonly id: string }>(scene: { readonly nodes: readonly N[]; readonly shelf: readonly string[] }): N[] => scene.nodes.filter((n) => !scene.shelf.includes(n.id));
 
 /** The order of the hidden list and of the busiest types: by count, most first, then by name (`nameOf` reads it from an item). */
 export const byCountThenName = <T extends { count: number }>(nameOf: (item: T) => string) => (a: T, b: T): number => {
@@ -147,20 +157,40 @@ function placeKinds(types: ReadonlyMap<string, Vec3>, kinds: readonly { id: stri
  * A point for every node of the cloud, times the spread: the types (and placeholder endpoints) by the layout engine alone, then the kind boxes
  * around them, then every box that covers another in the opening's view moved clear of it across that view (`unstackInView`). Deterministic: the
  * same model gives the same points. `placeSceneCounted` also answers what the unstack did and left (`UnstackWork`), and takes the budget of pair visits
- * the whole unstack may make (its angle search, its passes and its counting sweeps).
+ * the whole unstack may make (its angle search, its passes and its counting sweeps), and the types' centres where they are known already, in the order
+ * the scene draws them: they are then not placed again.
  */
-export const placeScene = (scene: SceneModel): Map<string, Vec3> => placeSceneCounted(scene).points;
+export const placeScene = (scene: PlacedInput): Map<string, Vec3> => placeSceneCounted(scene).points;
 
-export function placeSceneCounted(scene: SceneModel, budget: number = UNSTACK_VISIT_BUDGET): { points: Map<string, Vec3>; work: UnstackWork } {
+export const placeSceneCounted = (scene: PlacedInput, budget: number = UNSTACK_VISIT_BUDGET, types?: readonly Vec3[]): PlacedPoints => drained(placeSceneSteps(scene, budget, types));
+
+/** Where every box of the cloud stands, and what the unstack did to it. */
+export interface PlacedPoints { readonly points: Map<string, Vec3>; readonly work: UnstackWork }
+
+/** The share of a whole placement done when the types stand, from its measured time at 2,000 types: the unstack takes the rest. */
+const DONE_TYPES = 0.83;
+
+/** {@link placeSceneCounted} in steps, each with the share of the work done (0 to 1, never falling). */
+export function* placeSceneSteps(scene: PlacedInput, budget: number = UNSTACK_VISIT_BUDGET, given?: readonly Vec3[]): Generator<number, PlacedPoints> {
   const cloud = cloudOf(scene), types = cloud.filter((n) => n.kind !== 'kind'), ids = new Set(types.map((n) => n.id));
   const pairs = scene.pairs.filter((p) => !p.self && ids.has(p.a) && ids.has(p.b)).map((p) => [p.a, p.b] as const);
-  const points = placeTypes3d({ names: types.map((n) => n.id), pairs, heights: types.map((n) => n.height) }, { cardWidth: BOX_W });
+  const points = given ?? (yield* sharesWithin(0, DONE_TYPES, placeTypes3dSteps({ names: types.map((n) => n.id), pairs, heights: types.map((n) => n.height) }, { cardWidth: BOX_W })));
   const placed = new Map(types.map((n, i) => [n.id, points[i]!] as const));
   const kinds = cloud.filter((n) => n.kind === 'kind').map((n) => ({
     id: n.id, linked: scene.pairs.filter((p) => p.link && (p.a === n.id || p.b === n.id)).map((p) => (p.a === n.id ? p.b : p.a)),
   }));
   for (const [id, p] of placeKinds(placed, kinds)) placed.set(id, p);
-  return unstackInView(scene, new Map(cloud.map((n) => [n.id, placed.get(n.id)!.map((v) => v * LOOK.spread) as Vec3])), budget);
+  yield DONE_TYPES;
+  return yield* sharesWithin(DONE_TYPES, 1, unstackInView(scene, new Map(cloud.map((n) => [n.id, placed.get(n.id)!.map((v) => v * LOOK.spread) as Vec3])), budget));
+}
+
+/** Steps that are one part of a longer work: their shares, 0 to 1, laid between `from` and `to` of the whole. */
+export function* sharesWithin<T>(from: number, to: number, steps: Generator<number, T>): Generator<number, T> {
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+    yield from + (to - from) * r.value;
+  }
 }
 
 /** The smallest name a reader zooms to, px: the design's 7 px rule, which the reading-view spec (`NAME_PX`) and the bench (`NAME_MIN_PX`) hold the page to. */
@@ -185,6 +215,8 @@ const APART_STRENGTH = 1.05, APART_ROUNDS = 80, APART_RAMP = 0.1;
  */
 export const UNSTACK_VISIT_BUDGET = 8_000_000;
 const UNSTACK_COUNT_SHARE = 1 / 16, UNSTACK_KINDS_SHARE = 3 / 8, UNSTACK_FINISH_SHARE = 1 / 4;
+/** A step of the unstack ends after about this many pair visits: some 10 ms of work. The angle search is about this share of its time at 2,000 types. */
+const VISITS_PER_STEP = 20_000, UNSTACK_ANGLE_DONE = 0.4;
 
 /** How far behind the front glass a box's name plane stands: a share of the depth, at most `PLANE_INSET_MAX` px. */
 export const PLANE_INSET_MAX = 10, PLANE_INSET_SHARE = 0.3;
@@ -254,7 +286,7 @@ export interface Tally { visits: number }
  * bounded by `budget` pair visits for the whole of it (never by time): each phase has its own share of them (`UNSTACK_VISIT_BUDGET`), so one that runs long
  * cannot leave another with none (a type pass that spends its share leaves the kind boxes theirs), and where a share is spent the state of the best round is kept.
  */
-function unstackInView(scene: SceneModel, placed: ReadonlyMap<string, Vec3>, budget: number): { points: Map<string, Vec3>; work: UnstackWork } {
+function* unstackInView(scene: PlacedInput, placed: ReadonlyMap<string, Vec3>, budget: number): Generator<number, PlacedPoints> {
   const nodes = cloudOf(scene), n = nodes.length, P = nodes.map((node) => [...placed.get(node.id)!] as Vec3);
   const points = (): Map<string, Vec3> => new Map(nodes.map((node, i) => [node.id, P[i]!]));
   if (n <= 1) return { points: points(), work: { visits: 0, angle: 0, overlapping: 0, near: 0, stop: 'clear', stops: { types: 'clear', kinds: null }, first: { overlapping: 0, near: 0 } } };
@@ -264,12 +296,17 @@ function unstackInView(scene: SceneModel, placed: ReadonlyMap<string, Vec3>, bud
   // the budget's shares: the kind pass where there are kind boxes, the counting sweeps, and the type pass what is left (their caps add up to the budget)
   const counting = Math.floor(budget * UNSTACK_COUNT_SHARE), ofKinds = kinds.length ? Math.floor(budget * UNSTACK_KINDS_SHARE) : 0;
   const searched: Tally = { visits: 0 }, tally: Tally = { visits: 0 };
-  const { turn, tilt } = openingView(kinds.length ? { ...scene, shelf: [...scene.shelf, ...kindIds] } : scene, placed, UNSTACK_VIEW, searched);
-  const c: Unstacking = { P, turn, tilt, tally, heights: nodes.map((node) => node.height), rects: new Float64Array(n * RECT) };
-  const first = pass(c, types, null, budget - counting - ofKinds);
-  const second = kinds.length ? pass(c, all, isKind, ofKinds) : null;
-  const counted = (sweep: (limit: number) => number): number | null => { const found = sweep(tally.visits + Math.floor(counting * HALF)); return found === NO_ROOM ? null : found; };
-  const overlapping = counted((limit) => coverSweep(c, all, null, false, limit)), near = counted((limit) => keepApart(c, all, null, false, limit));
+  const { turn, tilt } = yield* sharesWithin(0, UNSTACK_ANGLE_DONE, openingViewSteps(kinds.length ? { ...scene, shelf: [...scene.shelf, ...kindIds] } : scene, placed, UNSTACK_VIEW, searched));
+  let stopped = 0;
+  const c: Unstacking = {
+    P, turn, tilt, tally, heights: nodes.map((node) => node.height), rects: new Float64Array(n * RECT),
+    due: () => { if (tally.visits - stopped < VISITS_PER_STEP) return false; stopped = tally.visits; return true; },
+    share: () => UNSTACK_ANGLE_DONE + (1 - UNSTACK_ANGLE_DONE) * Math.min(1, tally.visits / budget),
+  };
+  const first = yield* pass(c, types, null, budget - counting - ofKinds);
+  const second = kinds.length ? yield* pass(c, all, isKind, ofKinds) : null;
+  const counted = (found: number): number | null => (found === NO_ROOM ? null : found), room = Math.floor(counting * HALF);
+  const overlapping = counted(yield* coverSweep(c, all, null, false, tally.visits + room)), near = counted(yield* keepApart(c, all, null, false, tally.visits + room));
   const stops = { types: first.stop, kinds: second?.stop ?? null };
   const stop = stops.types === 'budget' || stops.kinds === 'budget' ? 'budget' : stops.types !== 'clear' ? stops.types : stops.kinds ?? 'clear';
   return { points: points(), work: { visits: tally.visits, angle: searched.visits, overlapping, near, stop, stops, first: first.first } };
@@ -278,6 +315,8 @@ function unstackInView(scene: SceneModel, placed: ReadonlyMap<string, Vec3>, bud
 /** What `unstackInView` keeps between its sweeps: the centres it moves, the angle, the visits counted, and the boxes' screen rectangles of the sweep in hand. */
 interface Unstacking {
   readonly P: Vec3[]; readonly turn: number; readonly tilt: number; readonly tally: Tally; readonly heights: readonly number[]; readonly rects: Float64Array;
+  /** Whether a step ends here, by the visits since the last one; and the share of the unstack done, by the visits of its budget. */
+  readonly due: () => boolean; readonly share: () => number;
 }
 
 /** A sweep that ran out of visits answers this, not a count. */
@@ -288,9 +327,9 @@ const NO_ROOM = -1;
  * pass's visits (`UNSTACK_FINISH_SHARE` of them at least). Answers why the rounds stopped, the budget too where the finishing sweeps ran out, and what the first
  * round found.
  */
-function pass(c: Unstacking, act: readonly number[], movable: Uint8Array | null, cap: number): { stop: UnstackStop; first: UnstackWork['first'] } {
-  const end = c.tally.visits + cap, rounds = settle(c, act, movable, end - Math.floor(cap * UNSTACK_FINISH_SHARE));
-  return { stop: finish(c, act, movable, end) ? 'budget' : rounds.stop, first: rounds.first };
+function* pass(c: Unstacking, act: readonly number[], movable: Uint8Array | null, cap: number): Generator<number, { stop: UnstackStop; first: UnstackWork['first'] }> {
+  const end = c.tally.visits + cap, rounds = yield* settle(c, act, movable, end - Math.floor(cap * UNSTACK_FINISH_SHARE));
+  return { stop: (yield* finish(c, act, movable, end)) ? 'budget' : rounds.stop, first: rounds.first };
 }
 
 /**
@@ -298,14 +337,14 @@ function pass(c: Unstacking, act: readonly number[], movable: Uint8Array | null,
  * nothing is left to move, progress stalls, the rounds run out, or the tally of visits passes `limit`: then the state of the best round (fewest overlapping pairs,
  * counted on the state the round started from, which is the state kept) is put back. Answers why it stopped, and what the first round found.
  */
-function settle(c: Unstacking, act: readonly number[], movable: Uint8Array | null, limit: number): { stop: UnstackStop; first: UnstackWork['first'] } {
+function* settle(c: Unstacking, act: readonly number[], movable: Uint8Array | null, limit: number): Generator<number, { stop: UnstackStop; first: UnstackWork['first'] }> {
   const { P } = c, kept = new Float64Array(act.length * DIM), start = new Float64Array(act.length * DIM);
   const save = (into: Float64Array): void => act.forEach((i, a) => into.set(P[i]!, a * DIM));
   save(kept);
   let stop: UnstackStop = 'rounds', first: UnstackWork['first'] = { overlapping: 0, near: 0 };
   for (let round = 0, best = Infinity, fewest = Infinity, since = 0; round < UNSTACK_ROUNDS; round++) {
     save(start);
-    const over = coverSweep(c, act, movable, true, limit), near = over === NO_ROOM ? NO_ROOM : keepApart(c, act, movable, true, limit);
+    const over = yield* coverSweep(c, act, movable, true, limit), near = over === NO_ROOM ? NO_ROOM : yield* keepApart(c, act, movable, true, limit);
     if (near === NO_ROOM) {
       act.forEach((i, a) => { for (let d = 0; d < DIM; d++) P[i]![d] = kept[a * DIM + d]!; });
       return { stop: 'budget', first };
@@ -320,9 +359,9 @@ function settle(c: Unstacking, act: readonly number[], movable: Uint8Array | nul
 }
 
 /** The minimum-distance sweep alone, run on `act` until it finds no pair to push (at most `APART_ROUNDS` times) or the tally passes `limit`. Answers whether the visits ran out. */
-function finish(c: Unstacking, act: readonly number[], movable: Uint8Array | null, limit: number): boolean {
+function* finish(c: Unstacking, act: readonly number[], movable: Uint8Array | null, limit: number): Generator<number, boolean> {
   for (let round = 0; round < APART_ROUNDS; round++) {
-    const left = keepApart(c, act, movable, true, limit, APART_STRENGTH + round * APART_RAMP);
+    const left = yield* keepApart(c, act, movable, true, limit, APART_STRENGTH + round * APART_RAMP);
     if (left <= 0) return left === NO_ROOM;
   }
   return false;
@@ -336,7 +375,7 @@ function finish(c: Unstacking, act: readonly number[], movable: Uint8Array | nul
  * pair in hand, so a counting copy would read every pair twice for the push to find the pair again; `push` off is the same reading without the move, which
  * is what the final count needs. The rectangles are `rectsOf`'s (the front plane), and the overlap `reach` and `sidesOf`, as `coverage` reads them.
  */
-function coverSweep(c: Unstacking, act: readonly number[], movable: Uint8Array | null, push: boolean, limit: number): number {
+function* coverSweep(c: Unstacking, act: readonly number[], movable: Uint8Array | null, push: boolean, limit: number): Generator<number, number> {
   const { P, turn, tilt, tally, rects } = c, turned = turnBoxes(P.map((p, i) => ({ p, h: c.heights[i]! })), turn, tilt);
   let smallest = Infinity;
   for (const i of act) smallest = Math.min(smallest, nameHeightPx(turned.z[i]!, TEXT_FLOOR_MAX, 1));
@@ -346,6 +385,7 @@ function coverSweep(c: Unstacking, act: readonly number[], movable: Uint8Array |
   const { x0, x1, y0, y1 } = sidesOf(rects, turned.n), order = [...act].sort((a, b) => x0[a]! - x0[b]! || a - b);
   let over = 0;
   for (let a = 0; a < order.length; a++) {
+    if (c.due()) yield c.share();
     const i = order[a]!;
     for (let b = a + 1; b < order.length; b++) {
       const k = order[b]!;
@@ -382,11 +422,12 @@ function coverSweep(c: Unstacking, act: readonly number[], movable: Uint8Array |
  * Why counting and pushing are one function: a pair's push is added up from the distances the count has just read, so splitting them would read every pair
  * twice; `push` off is the same reading without the move, for the final count.
  */
-function keepApart(c: Unstacking, act: readonly number[], movable: Uint8Array | null, push: boolean, limit: number, strength = APART_STRENGTH): number {
+function* keepApart(c: Unstacking, act: readonly number[], movable: Uint8Array | null, push: boolean, limit: number, strength = APART_STRENGTH): Generator<number, number> {
   const { P, turn, tilt } = c, n = P.length, min = MIN_APART_CARDS * BOX_W * MIN_APART_SLACK * LOOK.spread, V = P.map((p) => rotateToView(p, turn, tilt)), pushX = new Float64Array(n), pushY = new Float64Array(n);
   const order = [...act].sort((a, b) => V[a]![X] - V[b]![X] || a - b);
   let near = 0;
   for (let a = 0; a < order.length; a++) {
+    if (c.due()) yield c.share();
     const i = order[a]!;
     for (let b = a + 1; b < order.length; b++) {
       const k = order[b]!, dx = V[k]![X] - V[i]![X], dy = V[k]![Y] - V[i]![Y], dz = V[k]![Z] - V[i]![Z];
@@ -591,12 +632,18 @@ const NO_KEY: CoverKey = [Infinity, Infinity];
  * With a `tally` the pairs the covers read are counted in it (each is a compare of two rectangles, far cheaper than a sweep's visit: the search reads at most
  * every pair of every candidate view, `views * boxes * (boxes - 1) / 2`, and stops reading a view's pairs as soon as it cannot rank below the best).
  */
-export function openingView(scene: SceneModel, home: ReadonlyMap<string, Vec3>, view: Viewport, tally?: Tally): Camera {
-  const boxes = cloudOf(scene).map((n) => ({ p: home.get(n.id)!, h: n.height }));
+export const openingView = (scene: PlacedInput, home: ReadonlyMap<string, Vec3>, view: Viewport, tally?: Tally): Camera => drained(openingViewSteps(scene, home, view, tally));
+
+const boxesAt = (scene: PlacedInput, home: ReadonlyMap<string, Vec3>): { p: Vec3; h: number }[] => cloudOf(scene).map((n) => ({ p: home.get(n.id)!, h: n.height }));
+
+/** {@link openingView} in steps, one for each candidate view, with the share of the turns tried (0 to 1, never falling). */
+export function* openingViewSteps(scene: PlacedInput, home: ReadonlyMap<string, Vec3>, view: Viewport, tally?: Tally): Generator<number, Camera> {
+  const boxes = boxesAt(scene, home);
   let best: { cam: Camera; key: CoverKey } | null = null;
   for (let turn = OPEN_TURN_FROM; turn <= OPEN_TURN_TO; turn += OPEN_TURN_STEP) {
     if (Math.abs(turn) < OPEN_MIN_TURN) continue;
     for (let tilt = OPEN_TILT_FROM; tilt <= OPEN_TILT_TO; tilt += OPEN_TILT_STEP) {
+      yield (turn - OPEN_TURN_FROM) / (OPEN_TURN_TO - OPEN_TURN_FROM);
       const f = framing(boxes, turn, tilt, view), cover = f.coverBelow(best?.key ?? NO_KEY, tally);
       // a framing whose cover cannot rank below the best so far is no candidate: the reading stopped before the end of its pairs
       if (!cover) continue;
@@ -606,6 +653,14 @@ export function openingView(scene: SceneModel, home: ReadonlyMap<string, Vec3>, 
   }
   return best?.cam ?? { turn: OPEN_TURN_FROM, tilt: OPEN_TILT_FROM, zoom: 1, px: 0, py: 0, ...NOT_FLOWN };
 }
+
+/**
+ * The opening view found for one size, framed for another: its turn and tilt stay and only the zoom and the pan are fitted. At the size it was found
+ * for it is the same camera.
+ *
+ * What it prevents: the search over every turn and tilt, seconds long for thousands of boxes, run on the page at every size a panel or a window leaves.
+ */
+export const openingViewAt = (scene: PlacedInput, home: ReadonlyMap<string, Vec3>, open: Camera, view: Viewport): Camera => framing(boxesAt(scene, home), open.turn, open.tilt, view).cam;
 
 /**
  * The opening view, kept per scene width (bundle-431, Q-1057, design 10.3): at most four widths per scene object, the oldest
@@ -792,7 +847,8 @@ export function drawScene(scene: SceneModel, home: ReadonlyMap<string, Vec3>, ca
     const zMid = (A.z + B.z) * HALF, o = 1 - LOOK.lineFade + LOOK.lineFade * depthShare(zMid);
     const e1 = lerp3(A.p, B.p, shareInDepth(ta, A.z, B.z)), e2 = lerp3(A.p, B.p, shareInDepth(1 - tb, A.z, B.z));
     lines.push({
-      key: pair.key, a: pair.a, b: pair.b, count: pair.count, ...(pair.link ? { link: pair.link } : {}),
+      // one shape for every line, with no copy of a smaller object: a space has thousands of them, made again at each step of the camera (Q-1121)
+      key: pair.key, a: pair.a, b: pair.b, count: pair.count, link: pair.link,
       x1, y1, x2, y2, mx: (x1 + x2) * HALF, my: (y1 + y2) * HALF, op: o, labelOp: Math.max(o, LABEL_MIN_SHARE),
       labelScale: labelScaleAt(cam.zoom, zMid), hidden, e1, e2, z1: viewOf(e1, cam)[Z], z2: viewOf(e2, cam)[Z],
     });

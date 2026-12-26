@@ -145,4 +145,23 @@ describe('the scene marks a settled pick (Q-1061)', () => {
     fixture.detectChanges();
     expect(settledMarks(log), 'the pick wrote no settled mark, or more than one').toBe(1);
   });
+
+  // Q-1121: the bench reads this mark as the end of a large space's opening
+  it('marks the model shown once, with the first picture, and a pick leaves that mark where it is', async () => {
+    undo.push(stubMotion(false));
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
+    const log = recordMarks();
+    const shown = (): string[] => log.filter((l) => l.endsWith(` ${DATA_MODEL_MARKS.modelShown}`));
+    const { fixture, el } = mountScene();
+    expect(shown(), 'marked before a picture was drawn').toEqual([]);
+    await vi.advanceTimersByTimeAsync(OPEN_MS * 2);
+    fixture.detectChanges();
+    expect(shown()).toEqual([`mark ${DATA_MODEL_MARKS.modelShown}`]);
+    clickBox(el, PICK);
+    fixture.detectChanges();
+    await vi.advanceTimersByTimeAsync(FOCUS_MS * 2);
+    fixture.detectChanges();
+    expect(settledMarks(log), 'premise: the pick settled').toBe(1);
+    expect(shown(), 'the pick wrote or cleared the opening\'s mark').toHaveLength(1);
+  });
 });
