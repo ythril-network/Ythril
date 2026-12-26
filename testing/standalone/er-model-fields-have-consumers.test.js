@@ -58,13 +58,18 @@ const COSTLY = [
 
 describe('every costly ER field is actually read by the client', () => {
   const files = tracked('"client/src/**/*.ts"')
-    .filter(f => !f.endsWith('.spec.ts'))
-    // The interface file DESCRIBES the shape; describing it is not consuming it, and this is the file whose
-    // presence made the unused field look used.
-    .filter(f => !f.endsWith('core/api.types.ts'));
+    .filter(f => !f.endsWith('.spec.ts') && !f.endsWith('.fixture.ts'))
+    // An interface file DESCRIBES the shape; describing it is not consuming it, and such a file is what made the
+    // unused field look used.
+    .filter(f => !f.endsWith('.types.ts'));
 
   it('finds a client to check', () => {
     assert.ok(files.length > 100, `expected the client source, found ${files.length} files`);
+  });
+
+  it('counts no file that only describes the model', () => {
+    const describing = files.filter(f => /\binterface ErModel\b/.test(readFileSync(f, 'utf8')));
+    assert.deepEqual(describing, [], 'the interface names every field, so each would pass as read');
   });
 
   for (const { field, why } of COSTLY) {

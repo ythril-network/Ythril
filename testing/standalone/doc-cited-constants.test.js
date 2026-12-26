@@ -788,6 +788,21 @@ const CITED = [
     doc: 'docs/integration-guide/04-brain-api.md',
     text: (v) => new RegExp(`a deadline of ${v} seconds`),
   },
+  // What the data model of a space (`actualSchema`) leaves out: a reader adds the rows up, so both limits are part of the answer's meaning.
+  {
+    what: 'data model: the characters a name may have to get a row of its own',
+    source: 'server/src/brain/er-model.ts',
+    code: /export const ER_NAME_MAX = ([0-9_]+);/,
+    doc: 'docs/integration-guide/04b-graph-api.md',
+    text: (v) => new RegExp(`more than ${v} characters[^.]*\`\\(name over ${v} characters\\)\``),
+  },
+  {
+    what: 'data model: the types and relationships that are listed at most',
+    source: 'server/src/brain/er-model.ts',
+    code: /export const ER_ROWS_MAX = ([0-9_]+);/,
+    doc: 'docs/integration-guide/04b-graph-api.md',
+    text: (v) => new RegExp(`the ${v.toLocaleString('en-US')} with the most records[^.]*the ${v.toLocaleString('en-US')} with the most edges`),
+  },
 ];
 
 /**

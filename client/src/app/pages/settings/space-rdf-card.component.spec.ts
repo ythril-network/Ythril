@@ -455,6 +455,14 @@ describe('RDF names card, the switch-off warning as the mockup draws it (final d
     expect(text).toContain('14 or more edges');
   });
 
+  it('a count from a list that leaves relationships out is said the same way', async () => {
+    const { q } = await switchOff({ er: () => ({
+      spaceId: 'platform', entityTypes: [], relationships: [{ from: 'Cat', to: 'Cat', label: 'sameAs', count: 14 }], truncated: null,
+      notListed: { entityTypes: 0, entities: 0, relationships: 300, edges: 300, limit: 5000 },
+    }) });
+    expect(q('rdf-switch-warning')?.textContent ?? '').toContain('14 or more sameAs and differentFrom edges');
+  });
+
   it('draws the mockup\'s structure: the headline and what saving keeps, then each section as heading, sentence, list, what happens to them (final drive 2, G1)', async () => {
     const { q } = await switchOff();
     const warning = q('rdf-switch-warning')!;

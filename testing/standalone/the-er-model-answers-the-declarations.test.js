@@ -36,8 +36,9 @@ before(async () => {
   er = await import('../../server/dist/brain/er-model.js');
 });
 
-const SHAPE = Object.freeze({
-  spaceId: 'zoo', counts: { Cat: 2 }, relationships: [], danglingEdges: 0, danglingByKind: {}, linkedFrom: {},
+/** What the records of a space with two cats say, counted by the server's own function. */
+const shapeOfTwoCats = () => er.observeErShape({
+  spaceId: 'zoo', entities: [{ _id: 'c1', type: 'Cat' }, { _id: 'c2', type: 'Cat' }], edges: [], links: { facts: [], chrono: [], files: [] },
   truncated: null, totals: { entities: 2, edges: 0 },
 });
 const TYPES = {
@@ -53,7 +54,7 @@ const TYPES = {
   },
 };
 const effective = (rdf) => validation.resolveMetaRefs({ ...(rdf ? { rdf: { enabled: true } } : {}), typeSchemas: structuredClone(TYPES) });
-const modelOf = (meta) => er.joinDeclared(structuredClone(SHAPE), meta.typeSchemas.entity, er.erLabelReadingsOf(meta));
+const modelOf = (meta) => er.joinDeclared(shapeOfTwoCats(), meta.typeSchemas.entity, er.erLabelReadingsOf(meta));
 
 describe('the ER model answers the declarations', () => {
   it('an inherited property names where it comes from; an own one does not', () => {
@@ -87,7 +88,7 @@ describe('the ER model answers the declarations', () => {
 
   it('the fields are additive: a space with no edge types and nothing inherited answers exactly the keys it had', () => {
     const meta = validation.resolveMetaRefs({ typeSchemas: { entity: { Rock: { propertySchemas: { mass: { type: 'number' } } } } } });
-    const model = er.joinDeclared(structuredClone(SHAPE), meta.typeSchemas.entity, er.erLabelReadingsOf(meta));
+    const model = er.joinDeclared(shapeOfTwoCats(), meta.typeSchemas.entity, er.erLabelReadingsOf(meta));
     assert.deepEqual(Object.keys(model).sort(), ['danglingByKind', 'danglingEdges', 'entityTypes', 'relationships', 'spaceId', 'totals', 'truncated']);
     assert.deepEqual(model.entityTypes.find(t => t.type === 'Rock').properties, [{ name: 'mass', type: 'number', required: false }]);
   });
