@@ -59,6 +59,9 @@ const ROUTES = {
   '/over-the-default': (res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('x'.repeat(2 * LIMIT)); },
   '/page': (res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<html></html>'); },
   '/refused-page': (res) => { res.writeHead(503, { 'content-type': 'text/html' }); res.end('<html></html>'); },
+  '/null': (res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('null'); },
+  '/list': (res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('[]'); },
+  '/word': (res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('"word"'); },
 };
 
 const get = (route, { timeoutMs = TIMEOUT_MS, ...opts } = {}) => ssrfSafeFetch(`http://peer.test:${port}${route}`, { signal: AbortSignal.timeout(timeoutMs) },
@@ -144,8 +147,16 @@ describe('an answer from outside is read to its limit and never emptied', { skip
     assert.deepEqual(await catalogAnswer(await get('/whole')), { ok: true, status: 200, body: { whole: true } });
     await assert.rejects(async () => catalogAnswer(await get('/cut-off')), (err) => !(err instanceof SyntaxError));
     await assert.rejects(async () => catalogAnswer(await get('/page')), (err) => bounded.answerIsUnreadable(err));
-    assert.deepEqual(await catalogAnswer(await get('/refused-page')), { ok: false, status: 503, body: null });
+    const refused = await catalogAnswer(await get('/refused-page'));
+    assert.deepEqual({ ok: refused.ok, status: refused.status }, { ok: false, status: 503 });
+    assert.equal(typeof refused.body?.error, 'string', 'the caller of a refused request reads no reason');
   });
+
+  for (const [route, what] of [['/null', 'null'], ['/list', 'a list'], ['/word', 'a string']]) {
+    it(`a schema catalogue that answers 200 with ${what} is a failed call: it has no entries to pass on`, async () => {
+      await assert.rejects(async () => catalogAnswer(await get(route)));
+    });
+  }
 
   it('an answer that stalls ends at the request\'s timeout, and its reader is told so', async () => {
     const resp = await get('/stalls', { timeoutMs: 300 });
