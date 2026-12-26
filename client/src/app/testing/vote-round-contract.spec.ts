@@ -23,6 +23,7 @@ import { interfaceKeys, readClientSource, readRepoSource } from './server-source
 const NOT_READ: Record<string, string> = {
   inviteKeyHash: 'a credential hash; the operator list projects it out and the client must never type it (Q-452)',
   pendingMember: 'the joiner\'s member record with its token hash; projected out of the operator list, never typed here',
+  joinerTokenId: 'LOCAL: which token of this server the joiner of a waiting join holds; projected out of the operator list, never typed here',
   pendingMeta: 'the full proposed meta snapshot, large and not what a voter is asked about; `summary` and the changed-key lists are',
   subjectUrl: 'where the subject instance lives; a voter approves a name, not an address',
   networkSpaceId: 'the network\'s id for the space; `localSpaceId` is the name this operator knows',
