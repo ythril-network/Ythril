@@ -4,11 +4,12 @@
  *
  * What it prevents: a page that stands still while thousands of rows are made and laid out in one turn: as the panel opens, as the reader leaves a
  * pick or goes from one to the next, and as a kind that was switched off comes back. And what filling in turns could break: a row that is never
- * made, rows in another order, and a list that is taken from under the reader and filled again because the model was read again.
+ * made, rows in another order, a list that is taken from under the reader and filled again because the model was read again, and turns spent on a
+ * list nobody sees.
  *
  * Every list whose length grows with the space is a row of `LISTS`. The time itself is the bench's to measure.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import type { ErModel } from '../../../core/er-model.types';
@@ -19,9 +20,10 @@ import { DetailsPanelComponent } from './details-panel.component';
 import { sceneModelOf } from './er-scene-model';
 import type { Selection } from './selection';
 import { StatsPanelComponent } from './stats-panel.component';
+import { heldTurns } from './turn-row.fixture';
 
 /** The most rows one turn may add to a list, and a space of a few such parts. */
-const A_TURN = 250, TYPES = 450;
+const A_TURN = 100, TYPES = 450;
 const NAMES = Array.from({ length: TYPES }, (_, i) => `Type-${i}`);
 
 /** A hub joined to every other type both ways; the others have no records, no schema, and a fact that links to each. Read again, it is equal and new. */
@@ -51,11 +53,20 @@ const LISTS: readonly Listed[] = [
   { panel: DetailsPanelComponent, list: '.dp-kind', at: FACTS, elsewhere: FILES, names: ['Hub', ...NAMES] },
 ];
 
-interface Panel { set(inputs: Record<string, unknown>): void; rows(): string[]; whole(): Promise<number[]>; item(at: number): HTMLElement }
+interface Panel {
+  set(inputs: Record<string, unknown>): void; rows(): string[]; item(at: number): HTMLElement;
+  /** How many rows stand in all the lists of the panel. */
+  all(): number;
+  /** The next turn begins; false when none was asked for. */
+  turn(): boolean;
+  /** The number of rows the list has, now and after each turn, until the panel asks for no further one. */
+  whole(): number[];
+}
 let shownPanel: HTMLElement | null = null;
 
-function mount({ panel, list, at, names }: Listed): Panel {
-  TestBed.configureTestingModule({ imports: [StatsPanelComponent, DetailsPanelComponent, getTranslocoModule()], providers: [provideRouter([])] });
+function mount({ panel, list, at }: Listed): Panel {
+  const turns = heldTurns();
+  TestBed.configureTestingModule({ imports: [StatsPanelComponent, DetailsPanelComponent, getTranslocoModule()], providers: [provideRouter([]), turns.provider] });
   const fixture: ComponentFixture<unknown> = panel === StatsPanelComponent ? TestBed.createComponent(StatsPanelComponent) : TestBed.createComponent(DetailsPanelComponent);
   const el = shownPanel = fixture.nativeElement as HTMLElement;
   document.body.appendChild(el);
@@ -65,45 +76,53 @@ function mount({ panel, list, at, names }: Listed): Panel {
   const namesIn = (li: HTMLElement): string[] => [...li.querySelectorAll('button')].map((b) => (b.textContent ?? '').trim());
   const rows = (): string[] => items().map((li) => namesIn(li).find((name) => /^Type-\d+$/.test(name)) ?? 'Hub');
   set({ model: MODEL, shown: SCENE, selection: at, ...(panel === DetailsPanelComponent ? { meta: null, spaceId: 'large' } : {}) });
-  /** Every number of rows the list has had, turn by turn, until it holds them all. */
-  const whole = async (): Promise<number[]> => {
-    const seen = [rows().length];
-    await vi.waitFor(() => {
-      fixture.detectChanges();
-      const n = items().length;
-      if (n !== seen.at(-1)) seen.push(n);
-      expect(n).toBe(names.length);
-    }, { timeout: 20_000, interval: 1 });
-    return seen;
-  };
-  return { set, rows, whole, item: (i) => items()[i]! };
+  const turn = (): boolean => { const began = turns.run(); fixture.detectChanges(); return began; };
+  const whole = (): number[] => { const seen = [items().length]; while (turn()) seen.push(items().length); return seen; };
+  return { set, rows, turn, whole, item: (i) => items()[i]!, all: () => el.querySelectorAll('li').length };
 }
 const mostInATurn = (seen: readonly number[]): number => Math.max(...seen.map((n, i) => n - (seen[i - 1] ?? 0)));
 
 afterEach(() => { shownPanel?.remove(); shownPanel = null; TestBed.resetTestingModule(); });
 
 describe('a list of a large space in the side panels', () => {
-  it.each(LISTS)('$list: no turn adds more than a part of it, and it ends with every row in order', async (listed) => {
-    const panel = mount(listed), seen = await panel.whole();
+  it.each(LISTS)('$list: no turn adds more than a part of it, and it ends with every row in order', (listed) => {
+    const panel = mount(listed), seen = panel.whole();
     expect(mostInATurn(seen), `a turn made too many rows at once: ${seen.join(', ')}`).toBeLessThanOrEqual(A_TURN);
     expect(panel.rows()).toEqual(listed.names);
   });
 
-  it.each(LISTS)('$list: it is filled in turns again when the reader comes back to it, and when its rows were switched off and on', async (listed) => {
+  it.each(LISTS)('$list: it is filled in turns again when the reader comes back to it, and when its rows were switched off and on', (listed) => {
     const panel = mount(listed);
-    await panel.whole();
+    panel.whole();
     panel.set({ selection: listed.elsewhere });
     panel.set({ selection: listed.at });
-    expect(mostInATurn(await panel.whole()), 'coming back made too many rows at once').toBeLessThanOrEqual(A_TURN);
+    expect(mostInATurn(panel.whole()), 'coming back made too many rows at once').toBeLessThanOrEqual(A_TURN);
     panel.set({ shown: WITHOUT_TYPES });
     expect(panel.rows(), 'premise: with the types switched off the list has no row').toEqual([]);
     panel.set({ shown: SCENE });
-    expect(mostInATurn(await panel.whole()), 'switching the types on again made too many rows at once').toBeLessThanOrEqual(A_TURN);
+    expect(mostInATurn(panel.whole()), 'switching the types on again made too many rows at once').toBeLessThanOrEqual(A_TURN);
+    expect(panel.rows()).toEqual(listed.names);
   });
 
-  it.each(LISTS)('$list: a model read again leaves a whole list whole, with the focus where it is', async (listed) => {
+  it('two lists of one panel take turns: no turn adds rows to both', () => {
+    const panel = mount(LISTS[0]!), seen = [panel.all()];
+    while (panel.turn()) seen.push(panel.all());
+    expect(seen.at(-1), 'premise: both lists end whole').toBeGreaterThanOrEqual(2 * TYPES);
+    // the first number is what the panel opens with, a part of each
+    expect(Math.max(...seen.slice(1).map((n, i) => n - seen[i]!)), `a turn made too many rows at once: ${seen.join(', ')}`).toBeLessThanOrEqual(A_TURN);
+  });
+
+  it('a list that is not drawn takes no turn from the ones that are', () => {
+    const panel = mount({ ...LISTS[0]!, at: HUB }), partsLeft = Math.ceil(TYPES / A_TURN) - 1;
+    // with the hub picked its relationships out and in are drawn, and neither the types with no records nor the undeclared ones
+    let turns = 0;
+    while (panel.turn()) turns++;
+    expect(turns).toBe(2 * partsLeft);
+  });
+
+  it.each(LISTS)('$list: a model read again leaves a whole list whole, with the focus where it is', (listed) => {
     const panel = mount(listed);
-    await panel.whole();
+    panel.whole();
     const held = panel.item(listed.names.length - 1).querySelector('button')!;
     held.focus();
     const again = read();

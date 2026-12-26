@@ -17,6 +17,7 @@ import { Scene3dComponent } from './scene-3d.component';
 import { drawScene, openingView, placeScene, type Viewport } from './scene-geometry';
 import { setSceneHook } from './scene-hook';
 import { VIEW, VIEW_H, VIEW_W, installSceneGl, stubFrames, stubMotion, stubSceneSize } from './scene-test-harness';
+import { heldTurns } from './turn-row.fixture';
 
 const undo: (() => void)[] = [];
 beforeEach(() => { installSceneGl(); });
@@ -25,11 +26,11 @@ afterEach(() => { TestBed.resetTestingModule(); while (undo.length) undo.pop()!(
 describe('the opening of a scene whose places are there', () => {
   it.each([['nothing', null], ['an item of the keyboard list', 'Type-3']])('works its picture out once, for the size it was given, while %s holds the focus', (_, focused) => {
     // without the test hook, as on a reader's page: the hook's list asks for the picture in the template, before anything is measured
-    const frames = stubFrames(), hook = setSceneHook(false);
+    const frames = stubFrames(), turns = heldTurns(), hook = setSceneHook(false);
     undo.push(stubSceneSize(VIEW_W, VIEW_H), stubMotion(true), frames.undo, () => setSceneHook(hook));
     const model = manyTypes(12), scene = sceneModelOf(model), points = placeScene(scene);
     const placed: PlacedScene = { scene, points, open: openingView(scene, points, VIEW) };
-    TestBed.configureTestingModule({ imports: [Scene3dComponent, getTranslocoModule()], providers: [routeStepsProvider(syncRouteSteps)] });
+    TestBed.configureTestingModule({ imports: [Scene3dComponent, getTranslocoModule()], providers: [routeStepsProvider(syncRouteSteps), turns.provider] });
     const fixture = TestBed.createComponent(Scene3dComponent);
     // the picture is worked out from where the boxes stand: each time it asks for that, with the size it is worked out for
     const worked: Viewport[] = [], c = fixture.componentInstance as unknown as { positions: () => unknown; size: () => Viewport }, positions = c.positions;
@@ -38,7 +39,7 @@ describe('the opening of a scene whose places are there', () => {
     fixture.componentRef.setInput('placed', placed);
     fixture.componentRef.setInput('focused', focused);
     fixture.detectChanges();
-    while (frames.flush()) fixture.detectChanges();
+    while (turns.run() || frames.flush()) fixture.detectChanges();
     expect(worked, 'the picture was worked out more than once, or for a size the scene does not have').toEqual([VIEW]);
   });
 
