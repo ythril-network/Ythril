@@ -124,6 +124,7 @@ async function joined(networkId, token, opts) {
   const handshake = await applied(networkId, opts);
   const r = await finalize(handshake, token);
   assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(memberOf(networkId) !== undefined, r.body.status === 'joined', `the answer says '${r.body.status}'`);
   return { ...handshake, answer: r.body };
 }
 /** The one vote a round here waits for. */
@@ -335,6 +336,42 @@ describe('finishing an invite', { skip }, () => {
     assert.equal(outbound(), 'ythril_second');
     assert.equal(tokensOfJoiner().length, 1);
     for (const id of [CLUB, OTHER]) assert.equal((await call('GET', `/api/sync/networks/${id}/members`, undefined, second.token)).status, 200);
+  });
+
+  /** A network of this instance alone, a tree with it as the root: it admits whom it invites at once, where a vote is asked its own passes it. */
+  const decidesAlone = (networkId, type) => change(() => { Object.assign(networkOf(networkId), { type, members: [], myParentInstanceId: undefined }); });
+  for (const type of ['braintree', 'closed', 'democratic', 'club', 'pubsub']) {
+    it(`of an instance that is a peer already stores it in a second network at once: ${type}`, async () => {
+      decidesAlone(TREE, type);
+      const first = await joined(OTHER, 'ythril_first');
+      const second = await joined(TREE, 'ythril_second', { proof: first.token });
+      assert.equal(second.answer.status, 'joined');
+      assert.ok(memberOf(TREE) && memberOf(OTHER));
+      assert.equal(outbound(), 'ythril_second');
+      assert.equal(tokensOfJoiner().length, 1);
+      for (const id of [TREE, OTHER]) assert.equal((await call('GET', `/api/sync/networks/${id}/members`, undefined, second.token)).status, 200);
+    });
+  }
+
+  it('of an instance whose join waits stores it in a network whose vote passes at once, and that join goes on', async () => {
+    decidesAlone(TREE, 'braintree');
+    const held = await joined(VOTED, 'ythril_first');
+    const second = await joined(TREE, 'ythril_second', { proof: held.token });
+    assert.ok(memberOf(TREE) && !memberOf(VOTED));
+    await voteYes(VOTED, held.answer.roundId);
+    assert.ok(memberOf(VOTED));
+    assert.ok(await isValid(second.token));
+  });
+
+  it('that moves a member of a tree under this instance is finished, and its token reaches the network', async () => {
+    change(() => { networkOf(TREE).members.push(member(JOINER, { url: HOME, parentInstanceId: PARENT, direction: 'push' })); });
+    const invite = await asAdmin('POST', '/api/invite/generate', { networkId: TREE, reparentInstanceId: JOINER });
+    const answer = await apply({ handshakeId: invite.body.handshakeId, networkId: TREE });
+    const token = crypto.privateDecrypt(oaep(pair.privateKey), Buffer.from(answer.body.encryptedTokenForB, 'base64')).toString();
+    const r = await finalize(invite.body, 'ythril_after-the-move');
+    assert.equal(r.body.status, 'reparented', JSON.stringify(r.body));
+    assert.equal(memberOf(TREE).parentInstanceId, SELF);
+    assert.equal((await call('GET', '/api/sync/entities?spaceId=general', undefined, token)).status, 200);
   });
 
   it('of two first handshakes at once needs one repeat, and the repeat works', async () => {
@@ -826,6 +863,13 @@ describe('an instance reaches no space through a network that it is no member of
     (await call('GET', `/api/sync/networks/${networkId}/members`, undefined, token)).status,
     (await call('GET', `/api/sync/networks/${networkId}/votes`, undefined, token)).status,
   ];
+  // A space that never held a file has no folder to list yet, and its listing answers 404.
+  before(async () => {
+    for (const { id } of SPACES) {
+      const stored = await asAdmin('POST', `/api/files/${id}?path=seeded.txt`, { content: 'seeded' });
+      assert.ok(stored.status < 300, JSON.stringify(stored.body));
+    }
+  });
 
   it('while its invite is answered and not finished', async () => {
     const handshake = await applied(CLUB);
@@ -844,9 +888,6 @@ describe('an instance reaches no space through a network that it is no member of
   });
 
   it('and a member of another network goes on there meanwhile', async () => {
-    // A space that never held a file has no folder to list yet.
-    const folder = await asAdmin('POST', '/api/files/notes?path=seeded.txt', { content: 'seeded' });
-    assert.ok(folder.status < 300, JSON.stringify(folder.body));
     const first = await joined(OTHER, 'ythril_of-the-joiner');
     const held = await joined(VOTED, 'ythril_of-the-joiner', { proof: first.token });
     await assertReads(held.token, 'notes');
@@ -939,6 +980,7 @@ describe('with another instance on the line', { skip: skip || privateAddressSkip
     const { port } = new URL(peer.url);
     const r = await joinOut(() => added(OTHER, `http://inviter.example:${port}/another-instance`));
     assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.match(r.body.error, /may list this one as a member already; its operator removes it there first/);
     assert.deepEqual(tokensOfJoiner(), []);
     assert.equal(networkOf(JOINED), undefined);
   });
