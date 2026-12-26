@@ -35,9 +35,9 @@ const UPDATES = Object.entries(BUILDERS).filter(([, b]) => b.verb === 'update');
 /** What the seeded record of each kind holds: a peer's spelling of German, a French label, and a quantity in grams. */
 const SEED = { note: 'n', 'label@DE': 'alt', 'label@fr': 'chaise', weight: 2, 'weight@unit': 'g' };
 
-// The fixture is built once per mode: a refused write stores nothing, a create door's record is found by its own marker, and a merge makes
-// its own pair. The cases that WRITE to the seeded record (an update door, a replace, a deleteFields) start from `fresh(mode, SEED)`, so none
-// reads what an earlier case left (Q-1037: a `fresh` before every case, three modes each, was most of the file's 90 s).
+// The fixture is built once per mode: a refused write stores nothing, and a merge makes its own pair. A case that WRITES a record of a kind
+// starts from `reset(mode, kind, SEED)`, so none reads what an earlier case left, also where a kind's create doors write the same edge.
+// Only that kind's records are put back: `fresh` empties the whole space, and before each of these cases it took more time than the writes.
 let d;
 before(async () => { if (!skip) { d = await openCompanionKeyDoors({ suite: 'cmpkeycanon' }); for (const mode of MODES) await d.fresh(mode, SEED); } });
 after(async () => { await d?.close(); });
@@ -47,7 +47,7 @@ describe('every write door stores a tag in canonical case and one key per langua
   for (const [name, door] of Object.entries(BUILDERS)) {
     for (const mode of MODES) {
       it(`${name} ${mode}: label@zh-hant is stored as label@zh-Hant`, async () => {
-        if (door.verb === 'update') await d.fresh(mode, SEED);
+        await d.reset(mode, door.kind, SEED);
         const marker = `${name}-${mode}-zh`;
         const a = await door.send(d, mode, { 'label@zh-hant': '椅子' }, marker);
         assert.equal(a.refused, false, a.text.slice(0, 300));
@@ -71,7 +71,7 @@ describe('every write door stores a tag in canonical case and one key per langua
   for (const [name, door] of UPDATES) {
     for (const mode of MODES) {
       it(`${name} ${mode}: a write of label@de replaces a stored label@DE`, async () => {
-        await d.fresh(mode, SEED);
+        await d.reset(mode, door.kind, SEED);
         const marker = `${name}-${mode}-replace`;
         const a = await door.send(d, mode, { 'label@de': 'Stuhl' }, marker);
         assert.equal(a.refused, false, a.text.slice(0, 300));
@@ -100,7 +100,7 @@ describe('an update that writes a language and removes another spelling of it ke
     };
     for (const [door, send] of Object.entries(DOORS)) {
       it(`${kind} over ${door}: ${was} becomes ${now}`, async () => {
-        await d.fresh(mode, { ...others, [was]: 'alt' });
+        await d.reset(mode, kind, { ...others, [was]: 'alt' });
         const a = await send();
         assert.equal(a.ok, true, a.text.slice(0, 300));
         const { properties } = await d.stored(mode, kind);
@@ -119,13 +119,13 @@ describe('an update that writes a language and removes another spelling of it ke
     const send = change => d.rest('PATCH', `/api/brain/spaces/${space}/${collection}/${IDS[kind]}`, change);
     it(`${kind}: of three stored spellings the removed one goes, and the two that are written stay`, async () => {
       const two = { 'label@zh-hant': 'b', 'label@zh-HANT': 'c' };
-      await d.fresh(mode, { ...plain, 'label@zh-Hant': 'a', ...two });
+      await d.reset(mode, kind, { ...plain, 'label@zh-Hant': 'a', ...two });
       const a = await send({ properties: two, deleteFields: ['properties.label@zh-Hant'] });
       assert.ok(a.status < 400, a.text.slice(0, 300));
       assert.deepEqual((await d.stored(mode, kind)).properties, { ...plain, ...two });
     });
     it(`${kind}: two new spellings in the place of a removed one are refused, and nothing changes`, async () => {
-      await d.fresh(mode, SEED);
+      await d.reset(mode, kind, SEED);
       const a = await send({ properties: { 'label@De': 'x', 'label@de--rtl': 'y' }, deleteFields: ['properties.label@DE'] });
       assert.ok(a.status >= 400, a.text.slice(0, 300));
       assert.match(a.text, /language_repeated/);
@@ -144,7 +144,7 @@ describe('deleteFields removes a language whole, and a unit alone', { skip }, ()
   };
   for (const [name, del] of Object.entries(DOORS)) {
     it(`${name}: properties.label@de removes label@DE and keeps label@fr`, async () => {
-      await d.fresh(mode, SEED);
+      await d.reset(mode, 'entity', SEED);
       const a = await del(['properties.label@de']);
       assert.equal(a.ok, true, a.text.slice(0, 300));
       const rec = await d.stored(mode, 'entity');
@@ -152,7 +152,7 @@ describe('deleteFields removes a language whole, and a unit alone', { skip }, ()
       assert.equal(rec.properties['label@fr'], 'chaise');
     });
     it(`${name}: properties.weight@unit removes the unit only`, async () => {
-      await d.fresh(mode, SEED);
+      await d.reset(mode, 'entity', SEED);
       const a = await del(['properties.weight@unit']);
       assert.equal(a.ok, true, a.text.slice(0, 300));
       const rec = await d.stored(mode, 'entity');
