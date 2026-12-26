@@ -3,7 +3,7 @@
  *
  * ## What is held
  *
- * - The dump rejects with the disk's error, by its code. The database is not read on to its end for a file that takes nothing more.
+ * - The dump rejects with the disk's error, by its code.
  * - What it leaves has no `manifest.json`, so no list of backups and no restore takes it for a backup.
  * - The same dump to a disk with room holds every record, and its manifest says so.
  *
