@@ -7,7 +7,7 @@
  *
  * Two rules answered it. The sidecar rule (`parentShadows`, `files/tombstone-shadow.ts`) said: a live row whose bytes hash
  * differently from what the tombstone erased, or a newer version BY THE TOMBSTONE'S ISSUER (two instances' seq counters are not
- * one clock). The file's own byte decision (`shadowedAgainst` in `files/tombstones.ts`) said: a live row whose `seq` is above the
+ * one clock). The file's own byte decision (`shadowedAgainst`, `files/tombstone-arrivals.ts`) said: a live row whose `seq` is above the
  * tombstone's `rowSeq`, by whoever wrote it. So the same path, the same tombstone and the same live row were "re-created" for the
  * sidecar and "not re-created" for the file: another instance's high-numbered row let the erased bytes back in, and a re-creation
  * with other bytes at a LOWER number was refused as if nothing had changed.
@@ -122,11 +122,11 @@ describe('recreatedSince, the pure answer', () => {
 describe('every caller asks the one function', () => {
   // The three places that decide whether a stored file is a version a tombstone did not erase: the file's own bytes, its
   // sidecars (the definition's own file), and the peer apply that deletes the stored file (Q-409).
-  const callers = ['server/src/files/tombstones.ts', 'server/src/files/tombstone-shadow.ts', 'server/src/files/peer-tombstone-apply.ts'];
+  const callers = ['server/src/files/tombstone-arrivals.ts', 'server/src/files/tombstone-shadow.ts', 'server/src/files/peer-tombstone-apply.ts'];
   const code = Object.fromEntries(callers.map(f => [f, stripComments(read(f))]));
 
   it('the bytes decision, the sidecar decision and the peer apply each call recreatedSince', () => {
-    assert.match(code[callers[0]], /\brecreatedSince\(/, 'tombstones.ts (the file\'s own bytes) does not ask recreatedSince');
+    assert.match(code[callers[0]], /\brecreatedSince\(/, 'tombstone-arrivals.ts (the file\'s own bytes) does not ask recreatedSince');
     const shadow = code[callers[1]];
     const mentions = [...shadow.matchAll(/\brecreatedSince\(/g)].length;
     assert.ok(mentions >= 2, `tombstone-shadow.ts holds the definition and the sidecar rule's call; found ${mentions} mention(s)`);

@@ -6,9 +6,10 @@
  * **Q-462 split the module, and the owner moved on purpose.** The collection used to be opened by `files/tombstones.ts`, which
  * also held the move's marker block. The collection primitives are now `tombstone-store.ts`'s (`OWNER` below, changed
  * deliberately and not by a find-and-replace); the lifecycle that serves, publishes and prunes through them stays in
- * `tombstones.ts` (`LIFECYCLE`, where `heldFileTombstones` and its PUBLISHED-only rule are read from), and the marker block is
- * `move-markers.ts`. The two modules that may import the store are therefore `tombstones.ts` and `move-markers.ts` — nothing else
- * names it, so a reader that reached for the store directly would be a reader of the collection outside the lifecycle's rule.
+ * `tombstones.ts` (`LIFECYCLE`), what an arriving file is compared with is read in `tombstone-arrivals.ts` (`ARRIVALS`, where
+ * `heldFileTombstones` and its PUBLISHED-only rule are read from), and the marker block is `move-markers.ts`. Only these and the version
+ * stamper import the store, so a reader that reached for the store directly would be a reader of the collection outside the lifecycle's rule.
+ * And only the lifecycle imports `tombstone-arrivals.ts`: it hands the names on, so every other source has one door to file tombstones.
  *
  * ## Why one module
  *
@@ -39,14 +40,16 @@ import { relativeImports } from './_module-shape.mjs';
 
 /** The one module that names the collection. */
 const OWNER = 'server/src/files/tombstone-store.ts';
-/** The module the lifecycle lives in: the readers' public door, and where `heldFileTombstones` (published rows only) is defined. */
+/** The module the lifecycle lives in: the readers' public door. */
 const LIFECYCLE = 'server/src/files/tombstones.ts';
+/** What an arriving file is compared with, and where `heldFileTombstones` (published rows only) is defined. The lifecycle hands its names on. */
+const ARRIVALS = 'server/src/files/tombstone-arrivals.ts';
 /**
- * The only modules allowed to import the store (Q-462, vet T-S8): the lifecycle and the move's marker block, and (bundle-112, Q-460) the version stamper, which
+ * The only modules allowed to import the store (Q-462, vet T-S8): the lifecycle, the reads of an arrival and the move's marker block, and (bundle-112, Q-460) the version stamper, which
  * reads the highest version any file tombstone of a path names (`highestFileTombstoneVersionAt`) to land a moved or re-uploaded file above it. It imports the store and
  * not the lifecycle because the lifecycle reaches the stamper (importing it there closes a runtime import cycle), and what it reads serves, pushes and prunes nothing.
  */
-const STORE_IMPORTERS = ['server/src/files/move-markers.ts', 'server/src/files/tombstones.ts', 'server/src/util/version-stamp.ts'];
+const STORE_IMPORTERS = ['server/src/files/move-markers.ts', ARRIVALS, LIFECYCLE, 'server/src/util/version-stamp.ts'];
 
 /**
  * Sources that name the collection and READ none of it, each with the code that shows it. Not readers, so not held
@@ -88,7 +91,7 @@ describe('the stray drain reads only published tombstones; every arrival site as
   it('only the module and the declared published-only readers call heldFileTombstones', () => {
     const callers = new Set();
     for (const f of trackedSources(SERVER_CODE_ROOTS)) {
-      if (f === LIFECYCLE) continue;
+      if (f === ARRIVALS) continue;
       if (/\bheldFileTombstones\s*\(/.test(blankComments(readFileSync(join(REPO_ROOT, f), 'utf8')))) callers.add(f);
     }
     assert.ok(callers.size >= 1, 'no source calls heldFileTombstones — the derivation looks in the wrong place');
@@ -103,7 +106,7 @@ describe('the stray drain reads only published tombstones; every arrival site as
       assert.doesNotMatch(code, /\b(decideArrivals|bytesShadowed)\b/,
         `${f} is a published-only reader and asks the predicate that counts a pending delete too`);
     }
-    const owner = blankComments(readFileSync(join(REPO_ROOT, LIFECYCLE), 'utf8'));
+    const owner = blankComments(readFileSync(join(REPO_ROOT, ARRIVALS), 'utf8'));
     const body = /export async function heldFileTombstones\b[\s\S]*?\n\}\r?\n/.exec(owner)?.[0];
     assert.ok(body, 'heldFileTombstones is not found in its module — the derivation looks in the wrong place');
     assert.match(body, /\.\.\.PUBLISHED/, 'heldFileTombstones no longer reads PUBLISHED rows only');
@@ -131,7 +134,7 @@ describe('the file-tombstone collection is opened only by its module', () => {
   });
 });
 
-describe('the store module is imported by the lifecycle, the marker block and the version stamper, and by nothing else (Q-462, Q-460)', () => {
+describe('the store module is imported by the lifecycle, the reads of an arrival, the marker block and the version stamper, and by nothing else (Q-462, Q-460)', () => {
   const known = () => new Set(trackedSources(SERVER_CODE_ROOTS));
 
   /** Every tracked source that imports (or re-exports from) the store module, by the relative specifier it resolves through. */
@@ -145,11 +148,16 @@ describe('the store module is imported by the lifecycle, the marker block and th
     return out.sort();
   }
 
-  it('the importers are exactly the lifecycle, the marker module and the version stamper', () => {
+  it('the importers are exactly the lifecycle, the reads of an arrival, the marker module and the version stamper', () => {
     assert.ok(known().has(OWNER), `${OWNER} does not exist — the derivation looks in the wrong place`);
     assert.deepEqual(importersOf(OWNER), STORE_IMPORTERS,
-      'a source other than tombstones.ts, move-markers.ts and version-stamp.ts imports the store module: it would read the collection around '
+      'a source other than tombstones.ts, tombstone-arrivals.ts, move-markers.ts and version-stamp.ts imports the store module: it would read the collection around '
       + "the lifecycle's rule that a pending tombstone is never served, and around the marker block's rule that an owed move's marker is never dropped");
+  });
+
+  it('only the lifecycle imports the reads of an arrival: every other source takes them from the lifecycle', () => {
+    assert.ok(known().has(ARRIVALS), `${ARRIVALS} does not exist — the derivation looks in the wrong place`);
+    assert.deepEqual(importersOf(ARRIVALS), [LIFECYCLE], `import these names from ${LIFECYCLE}, the one door to file tombstones`);
   });
 
   it('the matcher finds an importer, a type-only importer and a re-exporter of a module, and not a mention', () => {
