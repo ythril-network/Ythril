@@ -91,7 +91,7 @@ describe('delete_file describes the cascade it really performs', () => {
     // set-claim: the functions the delete cascade calls, pinned so the tool's PROSE cannot outlive them.
     // Both halves are literal on purpose: the case exists to compare a description against an implementation.
     // Pinned to the implementation: prose about a cascade is worthless if the cascade changed underneath it.
-    for (const fn of ['writePendingFileTombstones', 'actUnderPendingTombstones', 'cancelMediaJob', 'deleteConversionArtifacts',
+    for (const fn of ['withPendingTombstones', 'actUnderPendingTombstones', 'cancelMediaJob', 'deleteConversionArtifacts',
       'invalidateUsageCache', 'emitWebhookEvent', 'removeLinksOfDeletedFiles']) {
       assert.match(CASCADE, new RegExp(`${fn}\\(`), `${fn} left the cascade — the description now overclaims`);
     }
@@ -126,7 +126,7 @@ describe('delete_file describes the cascade it really performs', () => {
     assert.ok(at > -1, 'deleteFileCascade is no longer in delete-cascade.ts — re-anchor this gate');
     const cascade = CASCADE.slice(at, CASCADE.indexOf('\nexport ', at + 10));
     const notFound = cascade.indexOf('throw fileNotFound(');
-    const tombstone = cascade.indexOf('writePendingFileTombstones(');
+    const tombstone = cascade.indexOf('withPendingTombstones(');
     // The unlink is `deleteStoredIfPresent` (bundle-51 round 4): the one deleter that reads a missing path as done and nothing
     // else as done, where the cascade used to spell that tolerance by hand around `deleteStored`.
     const unlink = cascade.indexOf('deleteStoredIfPresent(');

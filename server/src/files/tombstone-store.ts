@@ -127,6 +127,8 @@ const prunable = (upTo: string, cap: string) => ({ ...PUBLISHED, positionAt: { $
 /** What a builder of {@link FILE_TOMBSTONE_QUERIES} is asked with; each reads the parts it needs. */
 export interface FileTombstoneQuerySample {
   spaceId: string; now: Date; before: string; paths: readonly string[]; after: IsoPosition; cap: string; upTo: string; limit?: number | undefined;
+  /** The stamps of the acts at work (`acts-at-work.ts`). */
+  running?: readonly string[] | undefined;
 }
 /**
  * A question as the store is asked it. A keyset page is two reads, and `tie` is the first of them (the rest of a run of equal
@@ -149,10 +151,16 @@ const positionPage = (
  * explains what is run.
  */
 export const FILE_TOMBSTONE_QUERIES = {
-  /** The settle's batch: pending rows written (or last looked at) before `before`, oldest first. */
-  settle: ({ before, limit }: Pick<FileTombstoneQuerySample, 'before' | 'limit'>): FileTombstoneQuery =>
-    ({ filter: { pending: true, settleAt: { $lte: before } }, sort: { settleAt: 1 }, limit }),
-  /** The same for a pending row written before `settleAt` existed, which the first never meets. Served by the null end of the same index. */
+  /**
+   * The settle's batch: pending rows written (or last looked at) before `before`, oldest first, without the rows of an act at work (`running`). They are
+   * left out HERE and not after the read: one large act would fill every batch, and the rows of the acts that are over would wait behind it.
+   */
+  settle: ({ before, limit, running = [] }: Pick<FileTombstoneQuerySample, 'before' | 'limit' | 'running'>): FileTombstoneQuery =>
+    ({ filter: { pending: true, settleAt: { $lte: before }, ...(running.length > 0 ? { writtenAt: { $nin: [...running] } } : {}) }, sort: { settleAt: 1 }, limit }),
+  /**
+   * The same for a pending row written before `settleAt` existed, which the first never meets. Served by the null end of the same index. An earlier
+   * release wrote it, so its act is over.
+   */
   settleLegacy: ({ before, limit }: Pick<FileTombstoneQuerySample, 'before' | 'limit'>): FileTombstoneQuery =>
     ({ filter: { pending: true, settleAt: { $exists: false }, deletedAt: { $lte: before } }, sort: { deletedAt: 1 }, limit }),
   /** The pending rows among some paths: what a prune must not leave a path without, and what an act's leftovers are. */

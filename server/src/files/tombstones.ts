@@ -42,7 +42,8 @@
  * - **Dropped** when its own write is reported failed ({@link dropPendingFileTombstones}) — one attempt, behind the
  *   caller, because nothing irreversible happened and nothing depends on it.
  * - **Settled** once it outlives its act ({@link settleStalePendingFileTombstones}, every TTL sweep cycle): its drop
- *   failed, its write was reported failed and landed later, or a restart came between. The same rule.
+ *   failed, its write was reported failed and landed later, or a restart came between. The same rule. The tombstones of an act that is
+ *   still at work are left alone however old they are: every act runs through {@link withPendingTombstones}, which says that it is.
  * - **One per path per act** ({@link publishOnePerPath}, every one of the ways above): publishing a path's tombstone
  *   removes every other pending tombstone for that path, and one written before a tombstone already published for its
  *   path is dropped rather than published. A retried act's first attempt left its pending tombstone behind, and it
@@ -136,6 +137,7 @@ import { PositionsSeedUnavailable } from '../util/errors.js';
 import { bytesHeldAt } from './held-spelling.js';
 import { whatBecameOfPath } from './move-marker-reads.js';
 import { ActNotRecorded } from './act-answers.js';
+import { enterAct, moveAtWork, stampsAtWork } from './acts-at-work.js';
 import { decideSlice, fileTombstonePosition, movesToAskAbout, type SliceDecision } from './tombstone-publish-rules.js';
 import { noteSteps, publishSteps, RELAYED_NOTE, type RelayedFileTombstone, type RowStep } from './relayed-tombstone-rows.js';
 import {
@@ -586,9 +588,12 @@ const generationOfHandle = (pending: PendingFileTombstones): number => pending.g
  * logged with the act going on — the bytes would go, no peer would be told, and a peer's manifest would bring the file back; a
  * persistent fault here blocks deletes, retention included, rather than let them go unrecorded. `named` is the path the refusal says
  * (a directory delete names the directory, not the first file under it); by default the move's source, else the first path.
+ *
+ * An act does not call it: {@link withPendingTombstones} does, and is handed the act's stamp (`stamped`) before the first row is stored. A test calls it
+ * for an act that is over.
  */
 export async function writePendingFileTombstones(
-  spaceId: string, paths: string[], move?: MoveMarker, named?: string,
+  spaceId: string, paths: string[], move?: MoveMarker, named?: string, stamped: (stamp: string) => void = () => {},
 ): Promise<PendingFileTombstones> {
   // Refused before anything is read; the insert below is admitted and counted again, at the instant it is made.
   assertSpaceTakesWrites(spaceId, 'files');
@@ -601,6 +606,7 @@ export async function writePendingFileTombstones(
   // one is seeded from the highest stored position and never goes back, and a pending row stamped from it while it was ahead of
   // the wall was not settled, and so not published to peers, until the wall caught up.
   const now = await nextUnheldPosition(fileTombstonePositions, spaceId);
+  stamped(now);
   const settleAt = new Date().toISOString();
   const marker = move ? { move: markerDocOf(move) } : {};
   // What the act knows of what it is about to erase, read ONCE for every path (one `$in` per chunk): who is acting, and the
@@ -637,6 +643,25 @@ export async function writePendingFileTombstones(
     // The cause is said here, where it is known; the answer to the caller is path-free and says only that nothing was done.
     log.warn(`writePendingFileTombstones error for space ${peerText(spaceId)} (${unique.length} paths): ${peerText(err)}`);
     throw new ActNotRecorded(move ? 'move' : 'delete', named ?? move?.from ?? unique[0] ?? '');
+  }
+}
+
+/**
+ * Run a file act under its pending tombstones: they are written before `act` begins ({@link writePendingFileTombstones}), and the settle pass leaves them
+ * alone until it has ended, in whatever way. THE door for every act that removes a path, held to by
+ * `every-file-act-writes-its-notes-through-one-door.test.js`.
+ *
+ * `act` is everything up to the last settle of the act's own tombstones, not only the removal of the bytes: the sidecars of a directory go in a later
+ * step, and theirs are needed until then.
+ */
+export async function withPendingTombstones<T>(
+  spaceId: string, paths: string[], { move, named }: { move?: MoveMarker; named?: string }, act: (pending: PendingFileTombstones) => Promise<T>,
+): Promise<T> {
+  let leave = (): void => {};
+  try {
+    return await act(await writePendingFileTombstones(spaceId, paths, move, named, (stamp) => { leave = enterAct(spaceId, stamp, move); }));
+  } finally {
+    leave();
   }
 }
 
@@ -816,6 +841,8 @@ export async function settlePendingFileTombstones(pending: PendingFileTombstones
  * came back first every cycle and starved the rest of the space for ever. A row written before `settleAt` existed is read by
  * its `deletedAt` until it settles.
  *
+ * **The tombstones of an act at work are not read** (`stampsAtWork`): the act is not over, and what it has yet to remove would be told to nobody.
+ *
  * **It goes on while the batches come back full and clean**: a backlog (a space whose settle was behind) is settled in one cycle
  * and not 500 rows per sweep. A batch that held a path it could not look at, or that settled nothing, ends it — the rest waits
  * one cycle, as above — so the loop ends, and every pass it makes removes what it read from the pending set.
@@ -833,7 +860,8 @@ export async function settleStalePendingFileTombstones(
   const before = fileTombstoneStaleBefore(now);
   const total = { dropped: 0, confirmed: 0, superseded: 0 };
   for (;;) {
-    const sample = { before, limit: FILE_TOMBSTONE_SETTLE_BATCH };
+    // Asked before every batch: an act can have begun since the last one.
+    const sample = { before, limit: FILE_TOMBSTONE_SETTLE_BATCH, running: stampsAtWork(spaceId) };
     const stale = await ask<ToPublish>(spaceId, FILE_TOMBSTONE_QUERIES.settle(sample), TO_PUBLISH);
     if (stale.length < FILE_TOMBSTONE_SETTLE_BATCH) {
       stale.push(...await ask<ToPublish>(spaceId, FILE_TOMBSTONE_QUERIES.settleLegacy({ before, limit: FILE_TOMBSTONE_SETTLE_BATCH - stale.length }), TO_PUBLISH));
@@ -869,12 +897,15 @@ const pageOfMoves = createMoveMarkerPager();
  * move it cannot clear does not hold the head of the window, and **each move is a unit of the space** (`eachUnitOfSpace`): a move
  * whose path cannot be looked at is reported through the shared reporter, once per window, with its paths, and the moves after it
  * still run; a store that is not answering ends the pass and is the walk's to say.
+ *
+ * A move at work is passed over: it finds its own tombstones by the marker, and nothing of it may be at `from` any more while its sidecars still are.
  */
 async function clearFinishedMoveMarkers(spaceId: string, before: string): Promise<void> {
   const { markers } = await pageOfMoves(spaceId, before, FILE_TOMBSTONE_SETTLE_BATCH);
+  const over = markers.filter(m => !moveAtWork(spaceId, m));
   // A finished or abandoned move: forgotten through the one place that also takes back the links a batch converged onto the
   // destination of a move that was abandoned (an owed move is refused there, and kept).
-  await eachUnitOfSpace(spaceId, 'file tombstone move markers', markers, m => abandonMove(spaceId, m.from, m.to), m => `${m.from} → ${m.to}`);
+  await eachUnitOfSpace(spaceId, 'file tombstone move markers', over, m => abandonMove(spaceId, m.from, m.to), m => `${m.from} → ${m.to}`);
 }
 
 /**
