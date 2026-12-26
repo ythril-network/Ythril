@@ -327,6 +327,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Recall:** finds a record you just saved at once, without `waitForEmbedding`; a failed or empty recall stops its text search, which ends at `maxTimeMS`.
 - **Audit:** a request to a brain route of a space called `files`, `facts`, `entities`, `edges` or `chrono` was recorded under another route's operation.
 - **Brain:** the Data model tab of a space of many types no longer freezes the page while it opens: the tab shows how far the drawing is, and the list, the panels, the switches and the search work meanwhile.
+- **Brain:** right after a change of space the forms no longer offer the types and fields of the space you left, and a schema you save in the space's settings reaches the forms at once.
 - **Brain:** a `$ref:` key in a bulk item's link field is refused saying a key is resolved only at an edge's `from` or `to`: save the record first and pass its id, or connect by an edge. The guides now agree.
 - **Brain:** a loaded tab opens at once, with no 200 ms spinner.
 - **RDF:** `PUT /api/spaces/:id/meta/typeSchemas/:knowledgeType/:typeName` and `PUT /api/spaces/:id/schema` refuse a type that would give two terms of the space one RDF address (`422 rdf_term_clash`), as `PATCH /api/spaces/:id` and `schema_update` do.

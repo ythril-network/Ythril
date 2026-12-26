@@ -13,8 +13,10 @@
  * ## What it prevents
  *
  * A schema read off an inherited object property (a type named `constructor` or `__proto__`): every read of a name-keyed map is `Object.hasOwn`
- * first. A meta that is missing, or carries no `typeSchemas`, draws what the ER model alone gives and says the schema is unavailable once. A page that
- * stands still while a list with a row for each of thousands of types is made: such a list is filled a part at a time (`rowsInTurns`, Q-1121).
+ * first. A panel that says the schema could not be read when nothing failed: without a meta it draws what the ER model alone gives, and it says so
+ * once, only when the read failed (`metaFailed`), not while it is still out and not of a space that stores no schema (a meta without `typeSchemas`).
+ * A page that stands still while a list with a row for each of thousands of types is made: such a list is filled a part at a time (`rowsInTurns`,
+ * Q-1121).
  */
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { RouterLink } from '@angular/router';
@@ -104,7 +106,7 @@ interface PairRow extends PairLine { description: string | undefined }
           }
         }
       </div>
-      @if (schemaUnavailable() && sel.kind !== 'record-kind') {
+      @if (metaFailed() && sel.kind !== 'record-kind') {
         <section><p class="dp-schema-unavailable">{{ 'brain.dataModel.details.schemaUnavailable' | transloco }}</p></section>
       }
       @if (typeView(); as t) {
@@ -195,6 +197,8 @@ export class DetailsPanelComponent {
   readonly model = input.required<ErModel>();
   /** The space's meta as the shell read it; null while it is not read or the read failed. */
   readonly meta = input.required<SpaceMetaResponse | null>();
+  /** The shell's read of the meta failed: the panel says that the schema could not be read. */
+  readonly metaFailed = input(false);
   readonly selection = input.required<Selection | null>();
   readonly spaceId = input.required<string>();
   /** Whether the token holds the schema right on the space: the panel's heading then carries the pencil, for a type of the model as the scene's box does. */
@@ -213,10 +217,9 @@ export class DetailsPanelComponent {
 
   protected readonly subject = computed(() => { const s = this.selection(); return s ? selectionName(s, this.say) : ''; });
 
-  /** The entity schemas of the meta, or null when it has none to give (no meta, or one without `typeSchemas`). */
-  private readonly entitySchemas = computed(() => { const ts = this.meta()?.typeSchemas; return ts ? ts.entity ?? {} : null; });
-  private readonly edgeSchemas = computed(() => { const ts = this.meta()?.typeSchemas; return ts ? ts.edge ?? {} : null; });
-  protected readonly schemaUnavailable = computed(() => this.entitySchemas() === null);
+  /** The entity schemas of the meta, none for a space that stores no schema (its meta leaves `typeSchemas` out), or null when there is no meta. */
+  private readonly entitySchemas = computed(() => { const m = this.meta(); return m ? m.typeSchemas?.entity ?? {} : null; });
+  private readonly edgeSchemas = computed(() => { const m = this.meta(); return m ? m.typeSchemas?.edge ?? {} : null; });
   /** The ids the shown scene draws; null when every id counts as shown. */
   private readonly shownIds = computed(() => { const s = this.shown(); return s ? new Set(s.nodes.map((n) => n.id)) : null; });
   private isShown(id: string): boolean { return this.shownIds()?.has(id) ?? true; }
