@@ -65,8 +65,8 @@ function countingSearches(run) {
 }
 
 /**
- * The work `run` makes in the modules `own` says yes to (by their URL): `most` is the larger of the two counts, `busiest` names the function of the block
- * that ran most often, and `value` is what `run` returned.
+ * The work `run` makes in the modules `own` says yes to (by their URL): `most` is the larger of the two counts, `mostOf` says in words which one that is,
+ * `busiest` names the function of the block that ran most often, and `value` is what `run` returned.
  */
 export function workOf(run, own) {
   if (!session) throw new Error('load the module with countedImport first: the engine counts only what it compiled after that');
@@ -78,5 +78,26 @@ export function workOf(run, own) {
     for (const f of script.functions) for (const range of f.ranges) if (range.count > blocks) { blocks = range.count; busiest = f.functionName || '(a function without a name)'; }
   }
   if (blocks === 0) throw new Error('not one block of the counted modules ran');
-  return { value, most: Math.max(blocks, entries), blocks, entries, busiest };
+  return { value, most: Math.max(blocks, entries), mostOf: entries > blocks ? 'entries searched' : `runs of a block of ${busiest}`, blocks, entries, busiest };
+}
+
+/** The most steps one thing may cost, whatever its shape: room for a constant factor. */
+const STEPS_FOR_EACH = 100;
+/** How many times the smaller size's steps one thing may cost at the larger size. A walk that starts again for each name costs twice as many where the size doubles. */
+const GROWTH = 1.25;
+
+/**
+ * Does the work of `of(n)` follow the size at the two `sizes`: `of` answers the `things` its work is held against, what to `run`, and what has to hold for
+ * the `value` it returns (`check`). Fails when one thing costs more at the larger size than at the smaller, or more than any constant factor explains.
+ */
+export function followsTheSize(what, sizes, own, of) {
+  const each = sizes.map(n => {
+    const { things, run, check } = of(n), { value, most, mostOf } = workOf(run, own), steps = most / things;
+    if (steps > STEPS_FOR_EACH) throw new Error(`${what}, at ${n}: ${most} steps for ${things} things, ${steps.toFixed(1)} for each, at most ${STEPS_FOR_EACH} are allowed (${mostOf})`);
+    check?.(value);
+    return { steps, mostOf };
+  });
+  if (each[1].steps > GROWTH * each[0].steps) {
+    throw new Error(`${what}: one thing costs ${each[0].steps.toFixed(1)} steps at ${sizes[0]} (${each[0].mostOf}) and ${each[1].steps.toFixed(1)} at ${sizes[1]} (${each[1].mostOf}), at most ${GROWTH} times as many are allowed`);
+  }
 }

@@ -540,7 +540,7 @@ describe('the label hierarchy is judged as the save judges it (Q-778 final revie
     const labels = { relatedTo: { endpoints: { from: [name(0)], to: ['Person'] } }, owns: { subLabelOf: ['relatedTo'], endpoints: { from: [name(last)], to: ['Person'] } } };
     const owns = await mount({ kt: 'edge', name: 'owns', map: edgeMap(labels, line) });
     expect(reasonsAt(owns, 'subLabelOf'), 'an end below the parent\'s, which nobody can see now').not.toContain('endpoints-outside-parent');
-    const type = await mount({ kt: 'entity', name: name(last), map: edgeMap(labels, line) });
+    const type = await mount({ kt: 'entity', name: name(last), map: edgeMap(labels, line), rdfOn: true });
     expect(reasonsAt(type, 'subTypeOf'), 'the control: the entity types are past the limit').toContain('hierarchy-too-large');
   });
 });
