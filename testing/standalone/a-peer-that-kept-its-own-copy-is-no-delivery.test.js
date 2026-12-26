@@ -102,6 +102,13 @@ describe('a push the peer answered by keeping its own copy is not a delivery', (
     const malformed = await push.pushStoredFile({ peerId: 'p9', ...file, send: async () => ({ status: 400, json: { error: 'malformed' } }) });
     assert.deepEqual([last.kind, last.about, malformed.kind, malformed.about], ['refused', 'bytes', 'refused', 'bytes']);
   });
+  // Every release gives its reason with these two statuses. One without a reason comes from something in between, such as a proxy's error page.
+  for (const status of [400, WRONG_HASH.status]) {
+    it(`a ${status} that gives no reason is not the member's refusal of these bytes: the file is offered again`, async () => {
+      const out = await push.pushStoredFile({ peerId: 'p10', ...fileOf('between.bin', Buffer.from('small')), send: async () => ({ status, json: {} }) });
+      assert.deepEqual([out.kind, out.status], ['failed', status], `read as ${out.kind}: the file is not offered again, although the member never refused it`);
+    });
+  }
 
   // A success status with a body no release sends for a stored file.
   const SAYS_NOTHING = [
