@@ -359,6 +359,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Spaces:** renaming a space no longer logs a warning about damaged records that it had just moved itself.
 - **Networks:** a space that one member does not carry, or has not accepted yet, no longer fails that member's whole sync: its other spaces sync, its failure count stays at 0, and the cycle is `partial`. The sync history, the sync answers, `network_peers` and the network page name the space and why.
 - **Networks:** files of a space that a subscriber left in one network arrive again through another network that carries it, once that subscriber runs this version.
+- **Networks:** a network that is created with a sync schedule runs on it at once. Before, the schedule began with the next start of the server, or when it was set again.
 - **Data quality:** the link-violation list pages across spaces without dropping or repeating a row, and a contradiction dismissed in a space where its id is resolved reaches the space where it is open.
 - **Housekeeping:** a space set aside after a slow answer is checked again after its pause, even while it builds its positions; before, nothing did until a restart.
 - **Housekeeping:** a space whose position clock is not read in time is passed over for that round, not set aside for minutes; its log line says so.
