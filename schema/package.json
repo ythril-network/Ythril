@@ -46,7 +46,7 @@
     "@bufbuild/cel": "0.6.1",
     "@bufbuild/protobuf": "2.16.0",
     "@bufbuild/re2": "0.6.1",
-    "zod": "^4.3.6"
+    "zod": "^4.6.6"
   },
   "peerDependencies": {
     "typescript": ">=5.4"

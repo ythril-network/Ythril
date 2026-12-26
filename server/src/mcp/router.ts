@@ -99,7 +99,7 @@ function createGlobalMcpServer(tokenId?: string, tokenLabel?: string,
   const ownViewIds = ownViews.map(v => v.id);
   const reach = validatorFor(accessibleSpaceIds, ownViewIds);
   const spacesLine = accessibleSpaces.length > 0
-    ? accessibleSpaces.map(s => s.id + (s.label ? ` ("${s.label.replace(/[\x00-\x1f]/g, '').slice(0, 200)}")` : '')).join(', ')
+    ? accessibleSpaces.map(s => s.id + (s.label ? ` ("${[...s.label.replace(/[\x00-\x1f]/g, '')].slice(0, 200).join('')}")` : '')).join(', ')
     : '(none accessible)';
   const instructions = `Ythril knowledge graph — global mode.\nAvailable spaces: ${spacesLine}.\n${spaceScopeSentence(ALL_TOOLS.filter(t => toolIsVisible(t, rights, peerId)), reach.schemas)} ${ownViewIds.length ? `Your personal views (read lenses over spaces you read; pass one as \`space\` to a read tool): ${ownViewIds.join(', ')}.
 ` : ''}Call list_spaces for details. Tool arguments are validated against each tool's inputSchema (from tools/list) — read it before calling.`;
