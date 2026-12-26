@@ -87,6 +87,16 @@ describe('PATCH /api/tokens/:id edits a token\'s expiry (real app)', { skip }, (
     assert.equal(list.body.tokens.find(t => t.id === record.id)?.expiresAt, LATER, 'the list does not read the later expiry back');
   });
 
+  it('a date without seconds is a date, on create and on the edit alike', async () => {
+    const minutes = '2099-06-30T00:00Z';
+    const minted = await call('POST', '/api/tokens', { name: `create-minutes-${++serial}`, expiresAt: minutes });
+    assert.equal(minted.status, 201, `create refuses a date without seconds: ${JSON.stringify(minted.body)}`);
+    const { record } = await target({ expiresAt: '2030-01-01T00:00:00.000Z' });
+    const res = await patch(record.id, { expiresAt: minutes });
+    assert.equal(res.status, 200, `the edit refuses a date without seconds: ${JSON.stringify(res.body)}`);
+    assert.equal(stored(record.id).expiresAt, minutes);
+  });
+
   it('null stores never', async () => {
     const { record } = await target({ expiresAt: '2030-01-01T00:00:00.000Z' });
     const res = await patch(record.id, { expiresAt: null });
