@@ -26,6 +26,8 @@ const LABEL_REASONS = [
   'transitive-and-inverse-functional', 'inverse-functional-and-symmetric', 'functional-on-inverse-name',
   // Q-778 A6: the label hierarchy's reasons, each its own name, none borrowing the type hierarchy's `self`, `missing` or `cycle`.
   'sub-label-self', 'sub-label-missing', 'sub-label-cycle', 'functional-hierarchy', 'fixed-in-hierarchy', 'equivalent-reads-differently', 'endpoints-outside-parent',
+  // Q-1256: the labels read more of each other than one space may hold.
+  'hierarchy-too-large',
 ];
 /** The reasons Q-778 adds, and the field each is shown at (A6: `subLabelOf` or `equivalentLabel`; `functional-hierarchy` is named at both labels). */
 const HIERARCHY_REASONS: readonly { reason: string; field: 'subLabelOf' | 'equivalentLabel' }[] = [

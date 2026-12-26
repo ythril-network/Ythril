@@ -12,6 +12,8 @@
  *   the version it read as `ifMatch`), and the change made meanwhile stands.
  * - A schema the space has no room for (the storage hard limit reached, or past the bound a peer takes a snapshot of) is refused by the dry run
  *   as by the build: 422 `schema_rdf_refused`, the reason `storage_exceeded` or `schema_too_large` in it, and nothing is stored.
+ * - A file whose types inherit more than the limit in all (Q-1256) is refused by both alike: 422 `schema_rdf_refused`, and its reason row is what a
+ *   save of these types answers: `type_relation_refused` with the first 1,000 causes and the number of all.
  *
  * Run: node --test testing/standalone/a-schema-rdf-dry-run-answers-what-the-write-answers-db.test.js (server build and the test MongoDB)
  */
@@ -34,6 +36,8 @@ const CLASH_SRC = 'srdfdryclsrc';
 /** Spaces the room check refuses: one at the storage limit, one whose stored schema sits at the bound (a build grows it past it). */
 const FULL = { rest: 'srdfdryfr', mcp: 'srdfdryfm' };
 const BIG = { rest: 'srdfdrybr', mcp: 'srdfdrybm' };
+/** Spaces a file with one long line of types is sent to. */
+const DEEP = { rest: 'srdfdrydpr', mcp: 'srdfdrydpm' };
 const SOURCE_TYPES = { entity: { Mine: { propertySchemas: { size: { type: 'number' } } } } };
 /** An outside address two spaces give two types: the file's `Mine` and the target's stored `Theirs`. */
 const TAKEN = 'https://e.example/terms/Thing';
@@ -48,7 +52,7 @@ describe('a dry run of the schema-from-RDF door answers what its write answers (
         spaceWith(SRC, SOURCE_TYPES),
         spaceWith(CLASH_SRC, { entity: { Mine: { iri: TAKEN } } }),
         ...Object.values(CLASH).map(id => spaceWith(id, theirsAt())),
-        ...[...Object.values(DANGLING), ...Object.values(SAME), HOLD, ...Object.values(CHANGED), ...Object.values(FULL), ...Object.values(BIG)].map(id => spaceWith(id, undefined)),
+        ...[...Object.values(DANGLING), ...Object.values(SAME), HOLD, ...Object.values(CHANGED), ...Object.values(FULL), ...Object.values(BIG), ...Object.values(DEEP)].map(id => spaceWith(id, undefined)),
       ],
     });
     admin = await d.mint('schema-rdf-dry-admin', {}, { admin: true });
@@ -154,5 +158,36 @@ describe('a dry run of the schema-from-RDF door answers what its write answers (
     const near = typesOfSize(schemaTextOf, SCHEMA_SNAPSHOT_MAX_BYTES - 3);
     for (const id of Object.values(BIG)) d.loader.mutateConfig(cfg => { const s = cfg.spaces.find(x => x.id === id); s.meta = { ...s.meta, typeSchemas: structuredClone(near) }; });
     await refusedWith(BIG, 'schema_too_large', 'past the bound');
+  });
+
+  it('a file whose types inherit more than the limit is refused by the dry run as by the build, with the causes a save answers', async () => {
+    const { HIERARCHY_SIZE_MAX } = await import('../../schema/dist/internal.js');
+    // Asked first: the case has a meaning only where the limit exists.
+    assert.ok(Number.isInteger(HIERARCHY_SIZE_MAX), 'the package names no limit for the size of a hierarchy');
+    // n types in one line count (n - 1) squared: one more than fit.
+    const types = Math.floor(Math.sqrt(HIERARCHY_SIZE_MAX)) + 2;
+    const lineOf = (n) => ['@prefix owl: <http://www.w3.org/2002/07/owl#> .', '@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .',
+      ...Array.from({ length: n }, (_, i) => `<https://e.example/line/t${i}> a owl:Class${i === 0 ? '' : ` ; rdfs:subClassOf <https://e.example/line/t${i - 1}>`} .`)].join('\n');
+    const short = await d.both(admin.key, [DEEP.rest, DEEP.mcp], lineOf(20), params({ dryRun: true }));
+    for (const door of ['rest', 'mcp']) assert.equal(Object.keys(short[door].body?.typeSchemas?.entity ?? {}).length, 20, `fixture, ${door}: a short line is not read as types: ${short[door].text.slice(0, 300)}`);
+
+    const before = Object.fromEntries(Object.values(DEEP).map(id => [id, structuredClone(d.heldMeta(id))]));
+    let first;
+    for (const dryRun of [true, false]) {
+      const { rest, mcp } = await d.both(admin.key, [DEEP.rest, DEEP.mcp], lineOf(types), params({ dryRun }));
+      assert.equal(rest.status, 422, `dryRun ${dryRun}, REST: ${rest.text.slice(0, 300)}`);
+      assert.equal(mcp.isError, true, `dryRun ${dryRun}, MCP: ${mcp.text.slice(0, 300)}`);
+      for (const [door, answer] of Object.entries({ rest, mcp })) {
+        const at = `dryRun ${dryRun}, ${door}`;
+        assert.equal(answer.code, 'schema_rdf_refused', at);
+        assert.equal(answer.body?.reasons?.length, 1, `${at}: ${answer.text.slice(0, 300)}`);
+        const [row] = answer.body.reasons;
+        assert.equal(row.code, 'type_relation_refused', at);
+        assert.deepEqual([row.causes?.total, row.causes?.relations?.length], [types - 1, 1_000], `${at}: every type but the first names a parent`);
+        assert.ok(row.causes.relations.every(c => c.kind === 'entity' && c.field === 'subTypeOf' && c.reason === 'hierarchy-too-large'), at);
+        assert.deepEqual(row, (first ??= row), `${at} answers another row`);
+      }
+    }
+    for (const id of Object.values(DEEP)) assert.deepEqual(d.heldMeta(id), before[id], `${id} was written`);
   });
 });

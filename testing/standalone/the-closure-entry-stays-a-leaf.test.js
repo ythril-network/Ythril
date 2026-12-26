@@ -1,6 +1,6 @@
 /**
  * The schema package's `./closure` entry (what an edge label reads as, and the type closure) stays a leaf: its import graph is exactly
- * schema-closure, type-closure, rdf-fixed-definitions and vocabulary, and names no package (Q-775, design 4.1 and 4.4 item 4).
+ * the files `LEAF` lists, and names no package (Q-775, design 4.1 and 4.4 item 4).
  *
  * ## What it prevents
  *
@@ -12,7 +12,7 @@
  * ## What holds
  *
  * - `schema/package.json` exports `./closure` with its types and its import.
- * - The built entry's graph is exactly the five files, and it names no bare specifier: no `node:`, no zod, no other package.
+ * - The built entry's graph is exactly those files, and it names no bare specifier: no `node:`, no zod, no other package.
  * - The walker is proven on `validate.js`, whose graph reaches zod, so a walker that reads nothing cannot pass.
  * - A dynamic `import()` the walker cannot read to a name (a template literal with a substitution) and any `require()` are named as bare
  *   specifiers, so the gate is red for them: a mutation plants both in a copy of the leaf (Q-775 review S1).
@@ -28,7 +28,10 @@ import { importGraph, isNodeBuiltin } from './_import-graph.mjs';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'schema/dist');
-const LEAF = ['closure.js', 'rdf-fixed-definitions.js', 'schema-closure.js', 'type-closure.js', 'vocabulary.js'];
+const LEAF = [
+  'closure.js', 'hierarchy.js', 'lru-map.js', 'names-in-a-refusal.js', 'plain-object.js', 'property-conflicts.js', 'rdf-fixed-definitions.js', 'schema-closure.js',
+  'type-closure.js', 'type-fold.js', 'vocabulary.js',
+];
 const names = (files) => files.map(f => f.slice(DIST.length + 1).replace(/\\/g, '/')).sort();
 
 describe('the closure entry stays a leaf', () => {
@@ -42,7 +45,7 @@ describe('the closure entry stays a leaf', () => {
     assert.ok(bare.some(b => b.spec === 'zod' || b.spec.startsWith('zod/')), `found ${bare.map(b => b.spec).join(', ')}`);
   });
 
-  it('its import graph is the five files and names no package', () => {
+  it('its import graph is the leaf set and names no package', () => {
     const entry = join(DIST, 'closure.js');
     assert.ok(existsSync(entry), 'schema/dist/closure.js is not built: the entry does not exist');
     const { files, bare } = importGraph(entry);

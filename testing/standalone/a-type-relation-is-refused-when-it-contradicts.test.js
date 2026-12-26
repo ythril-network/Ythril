@@ -104,6 +104,23 @@ describe('the relation table', () => {
     assert.ok(schema.typeSchemasRefusal({ entity: { D: worse.entity.D } }, { library: [], rdf: ON, after: worse, before }), 'a new contradiction beside an old one was accepted');
   });
 
+  it('a contradiction that only another type\'s change uncovers is this write\'s: a type that leaves a ring inherits again', () => {
+    // On the ring no parent is read, so nobody could see that `Cat` and `Animal` disagree about `legs`.
+    const legs = (type) => ({ propertySchemas: { legs: { type } } });
+    const held = { Animal: { subTypeOf: ['Being'], ...legs('number') }, Being: { subTypeOf: ['Cat'] }, Cat: { subTypeOf: ['Animal'], ...legs('string') } };
+    const refusal = schema.typeSchemasRefusal(E({ ...held, Being: { subTypeOf: ['Animal'] } }), { before: E(held), library: [], rdf: ON });
+    assert.deepEqual(refusal?.causes.relations.map(r => `${r.type} ${r.field} ${r.reason} ${r.other}`), ['Cat propertySchemas.legs redefined-type Animal']);
+  });
+
+  it('each of several types below the same parents is named for their contradiction, and a type below one of them is not named for it again', () => {
+    const colour = (...values) => ({ propertySchemas: { colour: { enum: values } } });
+    // `Low` meets a third list that shares a value with each of the two, so only what `Second` holds already keeps the three from having one in common.
+    const map = E({ Left: colour('red', 'blue'), Right: colour('green'), Third: colour('red', 'green'),
+      First: { subTypeOf: ['Left', 'Right'] }, Second: { subTypeOf: ['Left', 'Right'] }, Low: { subTypeOf: ['Second', 'Third'] } });
+    assert.deepEqual(schema.typeRelationIssues(map, true).map(i => `${i.type} ${i.field} ${i.reason} ${i.name}`),
+      ['First propertySchemas.colour parents-disagree Left', 'Second propertySchemas.colour parents-disagree Left']);
+  });
+
   it('a $ref type is judged by its library definition', () => {
     const library = [{ name: 'cat', knowledgeType: 'entity', schema: { subTypeOf: ['Animal'] } }];
     const refusal = schema.typeSchemasRefusal({ entity: { Cat: { $ref: 'library:cat' } } }, { library, rdf: ON });

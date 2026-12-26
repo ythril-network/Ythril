@@ -466,6 +466,7 @@ describe('the label hierarchy group of an edge label (Q-778)', () => {
  * - C3: the words at the partner of a functional label telling the user to untick a box that label does not have.
  * - C4: two marks at one field with the same reason (one per sub-label) keyed alike, so one is dropped or the list warns.
  * - T2: a sub-label whose end is a subtype of the parent's end marked outside it, because the editor read the entity hierarchy only with RDF on.
+ * - T3: the same mark at an end the save keeps, because the entity types inherit more than the limit and so no type is read as lying below another.
  */
 describe('the label hierarchy is judged as the save judges it (Q-778 final review)', () => {
   const edgeMap = (labels: Record<string, Partial<TypeSchemaState>>, entity: Record<string, Partial<TypeSchemaState>> = {}): DraftMap => ({
@@ -531,6 +532,16 @@ describe('the label hierarchy is judged as the save judges it (Q-778 final revie
     expect(reasonsAt(subtype, 'subLabelOf'), 'a subtype of the parent\'s end').not.toContain('endpoints-outside-parent');
     const outside = await mount({ kt: 'edge', name: 'owns', map: edgeMap(label('Rock'), entity), rdfOn: false });
     expect(reasonsAt(outside, 'subLabelOf'), 'the control: an end outside the parent\'s').toContain('endpoints-outside-parent');
+  });
+
+  it('T3: where the entity types inherit too much to be read, no end is marked, and each type of them that names a parent is', async () => {
+    const last = 2_240, name = (i: number): string => `T${i}`;
+    const line = Object.fromEntries(Array.from({ length: last + 1 }, (_, i) => [name(i), i === 0 ? {} : { subTypeOf: [name(i - 1)] }]));
+    const labels = { relatedTo: { endpoints: { from: [name(0)], to: ['Person'] } }, owns: { subLabelOf: ['relatedTo'], endpoints: { from: [name(last)], to: ['Person'] } } };
+    const owns = await mount({ kt: 'edge', name: 'owns', map: edgeMap(labels, line) });
+    expect(reasonsAt(owns, 'subLabelOf'), 'an end below the parent\'s, which nobody can see now').not.toContain('endpoints-outside-parent');
+    const type = await mount({ kt: 'entity', name: name(last), map: edgeMap(labels, line) });
+    expect(reasonsAt(type, 'subTypeOf'), 'the control: the entity types are past the limit').toContain('hierarchy-too-large');
   });
 });
 

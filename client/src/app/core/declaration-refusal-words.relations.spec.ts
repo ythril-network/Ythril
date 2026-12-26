@@ -41,6 +41,8 @@ const CAUSES: ReadonlyArray<{ reason: string; field: string; kind?: string; with
   { reason: 'enum-widens', field: 'propertySchemas.legs' },
   { reason: 'enum-empty', field: 'propertySchemas.legs' },
   { reason: 'parents-disagree', field: 'propertySchemas.legs' },
+  // Q-1256: about all types of a kind, so it names the one it stands at and no other.
+  { reason: 'hierarchy-too-large', field: 'subTypeOf', withOther: false },
 ];
 
 describe('the type-relation refusal (type_relation_refused) is worded from its causes, in en, de and pl (drive DR3)', () => {
