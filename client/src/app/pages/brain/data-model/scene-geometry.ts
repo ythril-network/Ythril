@@ -80,8 +80,17 @@ export interface PlacedInput {
   readonly shelf: readonly string[];
 }
 
-/** The nodes drawn in the cloud: everything not on the shelf. */
-export const cloudOf = <N extends { readonly id: string }>(scene: { readonly nodes: readonly N[]; readonly shelf: readonly string[] }): N[] => scene.nodes.filter((n) => !scene.shelf.includes(n.id));
+/** The nodes drawn in the cloud: everything not on the shelf, which a schema of thousands of types without records fills with thousands (Q-1121). */
+export const cloudOf = <N extends { readonly id: string }>(scene: { readonly nodes: readonly N[]; readonly shelf: readonly string[] }): N[] => {
+  const shelf = new Set(scene.shelf);
+  return scene.nodes.filter((n) => !shelf.has(n.id));
+};
+
+/** The nodes on the shelf, in its order. */
+export const shelfOf = <N extends { readonly id: string }>(scene: { readonly nodes: readonly N[]; readonly shelf: readonly string[] }): N[] => {
+  const byId = new Map(scene.nodes.map((n) => [n.id, n] as const));
+  return scene.shelf.flatMap((id) => byId.get(id) ?? []);
+};
 
 /** The order of the hidden list and of the busiest types: by count, most first, then by name (`nameOf` reads it from an item). */
 export const byCountThenName = <T extends { count: number }>(nameOf: (item: T) => string) => (a: T, b: T): number => {
