@@ -39,6 +39,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { testChildEnv } from '../_shared/test-child-env.mjs';
 import { REPO_ROOT, isTestFile } from './_sources.mjs';
+import * as callGraph from './_call-graph.mjs';
 import { readRoutes } from '../../tools/flow-checks/_axe.mjs';
 import { allowFileFor, readAllow } from '../../tools/flow-checks/_allow.mjs';
 import * as ux from '../../tools/flow-checks/check-i-ux-deep-route-set-derived.mjs';
@@ -715,6 +716,38 @@ describe('the door-parity probes (parameters and caps)', () => {
     const helper = 'if (!PlantedPrefixZ.safeParse(cfg.prefix).success) return undefined;';
     assert.deepEqual(doorPairs.bodySchemasIn([helper], zods), [], 'a helper validating a config value made the route read as validated by schema');
     assert.deepEqual(doorPairs.bodySchemasIn([handler, helper], zods).map(s => s.name), ['PlantedBodyZ']);
+  });
+
+  it('what a route hands to `outsideRequest` is not read for its body, in an act and in a handler written in its registration; the rest is', () => {
+    const file = 'server/src/planted.ts';
+    const source = [
+      'router.post("/x", (req, res) => { Own.safeParse(req.body); act(); outsideRequest(() => { LaterHere.parse(read()); }); });',
+      'function act() { Inner.parse(1); cron("* * * * *", () => outsideRequest(() => { void tick(); })); }',
+      'function tick() { LaterThere.parse(read()); }',
+    ].join('\n');
+    const index = callGraph.indexSources(new Map([[file, source]]), { functionFloor: 1 });
+    const parsed = (idx) => {
+      const { seen } = callGraph.walkFrom(idx, callGraph.routeHandlerRoots(idx, { method: 'POST', path: '/x', file, at: 0 }), { closures: true });
+      return [...seen].flatMap((k) => [...idx.bodies.get(k).body.matchAll(/(\w+)\.(?:safeParse|parse)\(/g)].map((m) => m[1])).sort();
+    };
+    assert.deepEqual(parsed(index), ['Inner', 'LaterHere', 'LaterThere', 'Own'], 'control: the walk follows all of it');
+    assert.deepEqual(parsed(doorPairs.insideTheRequest(index)), ['Inner', 'Own']);
+  });
+
+  it('the route that creates a network, and arms its schedule, has one body', () => {
+    const create = pInput.capPairs.find((p) => p.tool === 'network_create');
+    assert.deepEqual(create?.schemas.map((s) => s.name), ['CreateNetworkBody']);
+    // The controls: a network type that only one door knows is still named, on either door, and a body that an act of the request parses, however
+    // deep, still counts.
+    const { properties } = create.toolSchema;
+    const more = { ...properties, type: { ...properties.type, enum: [...properties.type.enum, 'known-to-one-door'] } };
+    const [body] = create.schemas;
+    const bodyMore = { ...body, schema: { ...body.schema, properties: { ...body.schema.properties, type: more.type } } };
+    assert.deepEqual(attr([create], ['enum']), []);
+    assert.deepEqual(attr([{ ...create, toolSchema: { ...create.toolSchema, properties: more } }], ['enum']), ['network_create:type.enum']);
+    assert.deepEqual(attr([{ ...create, schemas: [bodyMore] }], ['enum']), ['network_create:type.enum']);
+    const join = pInput.capPairs.find((p) => p.tool === 'network_join_by_key');
+    assert.ok(join?.schemas.some((s) => s.name === 'JoinRemoteBody'), 'a schema that the request itself reaches is lost');
   });
 
   it('caps: a hand-validated route whose tool states a cap raises the unreadable count, and past its ceiling is violated', () => {
