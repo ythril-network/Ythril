@@ -331,9 +331,22 @@ export class TypeRelations {
       `${kind} ${q(type)} is on a ${PARENT} cycle with ${about.others(type)}: types that are each other's subtypes are one type, so declare ${EQUIVALENT} instead` });
   }
 
+  /**
+   * The types of a kind of which nothing is read once its contradictions are taken out, although it can be read as it is stated. {@link each} does not tell
+   * it: it is no contradiction of what is written, and only a save that switches the reading off is answerable for it.
+   */
+  eachPastTheLimitWhenSettled(kind: string, visit: Visit): void {
+    const relations = this.of(kind);
+    if (!relations || relations.stated.tooLarge || !relations.tooLarge) return;
+    for (let i = 0; i < relations.stated.names.length; i++) this.joining(kind, relations, i, visit);
+  }
+
   /** A type that joins a hierarchy past the limit: each of them, since each is part of what is too much. */
   private pastTheLimit(kind: string, relations: KindRelations, i: number, visit: Visit): void {
-    if (!relations.stated.tooLarge) return;
+    if (relations.stated.tooLarge) this.joining(kind, relations, i, visit);
+  }
+
+  private joining(kind: string, relations: KindRelations, i: number, visit: Visit): void {
     const { parents, equivalents } = relations.linksOf(i);
     if (parents || equivalents) visit({ kind, type: relations.stated.names[i]!, field: parents ? PARENT : EQUIVALENT, reason: 'hierarchy-too-large', say: TOO_MANY.get(kind)! });
   }

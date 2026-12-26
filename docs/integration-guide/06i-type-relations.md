@@ -100,17 +100,19 @@ What the types of one kind inherit from each other may count at most 5,000,000, 
 3. for each type, each relation those declare;
 4. for each type where two or more lines of ancestors meet, each pair of declarations of one property and each value of the shorter `enum` of the two,
    unless all declarations say the same or one of the lines holds them all;
-5. for each parent beyond the first, everything above that parent, equivalent types as one;
+5. for each type with more than one parent, each parent and everything above it, equivalent types as one;
 6. for each `endpoints` type of a sub-label that its parent label does not list, the types above it;
-7. for each `disjointWith` entry, the types below the one of the two that has fewer below it.
+7. for each `disjointWith` entry, the one of the two types that has fewer types below it, together with those.
 
-The order of the keys does not matter, so every member of a network counts the same. Class trees of the size of published ontologies stay far below
+The order of the keys does not matter, so every member of a network counts the same. Where a schema contradicts itself, a type that loses its relations for it
+is looked at again without them and counts again. Class trees of the size of published ontologies stay far below
 the limit: one of 38,000 classes in 17 levels counts less than a fifth of it. A single line in which each type is the parent of the next reaches it
 at about 2,240 types.
 
-A save that goes past the limit is refused with the reason `hierarchy-too-large`. To come under it, put fewer properties on types that many others lie
-below, shorten long lines of subtypes, or split the types over two spaces. A schema that arrives from a peer is not refused
-([From a peer](#from-a-peer)).
+A save after which a space goes past the limit is refused with the reason `hierarchy-too-large`, also the save of a library entry that the space links
+([Schema library](06b-schema-library-api.md)), and a save of own definitions that pass it only together with a network's layer. To come under the limit, put
+fewer properties on types that many others lie below, shorten long lines of subtypes, or split the types over two spaces. A schema that arrives from a peer
+is not refused ([From a peer](#from-a-peer)).
 
 ## What a record of a subtype is held to
 
@@ -142,7 +144,7 @@ not apply to it. A SPARQL `?x a :Animal` matches the sub-types and equivalents t
 ([SPARQL API](04j-sparql-api.md#what-the-schema-adds-to-a-query)); the RDF export writes each record's own type only.
 
 [Get Space Meta](06-spaces-api.md#get-space-meta) and `space_meta` answer each type's place as `typeHierarchy`, keyed per kind, for a
-space that declares a relation (absent otherwise; per member on a view). It lists each type's **direct** parents, **direct** children,
+space that declares a relation or whose edge labels inherit more than the limit (absent otherwise; per member on a view). It lists each type's **direct** parents, **direct** children,
 equivalents and `disjointWith` (declared on either side) only, not the whole closure: walk `parents` or `children` to reach every ancestor
 or descendant, and the disjointness each of them declares.
 
@@ -206,7 +208,8 @@ A layer whose types inherit [more than the limit](#how-much-types-may-inherit), 
 it was sent. The space reads no hierarchy of that kind until a version under the limit arrives: a record is judged by its own type's definition, a
 `type` filter answers that type alone, and `disjointWith` holds between the two types themselves. `typeHierarchy.tooLarge` names the kind, and the log
 says it once for each change of the schema. Such a space can still be changed, and a save that brings it under the limit is refused only for a
-contradiction that touches a type or label the save itself adds, changes or removes.
+contradiction that names a type or label the save itself adds, changes or removes. Any other contradiction the save brings to light is left out as one
+that arrives from a peer is, and `typeHierarchy.ignored` names it.
 
 ## Switching RDF off
 

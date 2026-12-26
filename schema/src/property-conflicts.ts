@@ -395,11 +395,15 @@ export class PropertyConflicts implements Passing {
   private eachPair(look: Look, { by, ours, oneParent }: Shared, visit: (x: Declaration, y: Declaration, reason: PropertyReason) => void): void {
     const isInherited = ours.length === 0;
     if (isInherited && oneParent) return;
+    // What the types above declare is compared with one another only where a pair of it can contradict and no parent's line has compared it already:
+    // declarations that all say one thing are not counted, so they are not walked either.
+    const above = isInherited ? by : by.filter(d => !look.isOurs(d)), said = above[0];
+    const isSettledAbove = oneParent || (said !== undefined && !said.empty && above.every(d => d.meaning === said.meaning));
     // The only pair there is was asked about already, for `oneParent`.
     const isOnePair = by.length === 2;
     for (const x of by) {
       const mine = !isInherited && look.isOurs(x);
-      for (const y of mine || !oneParent ? by : ours) {
+      for (const y of mine || !isSettledAbove ? by : ours) {
         if (y.owner <= x.owner) continue;
         const theirs = !isInherited && look.isOurs(y);
         const reason = clash(x, y) ?? ((mine && !theirs && widens(x, y)) || (theirs && !mine && widens(y, x)) ? 'enum-widens' : undefined);

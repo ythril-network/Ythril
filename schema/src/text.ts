@@ -14,7 +14,7 @@
  */
 import { andMore, REFUSAL_NAMES_MAX } from './names-in-a-refusal.js';
 
-const REDACTED ='Bearer [redacted]';
+const REDACTED = 'Bearer [redacted]';
 const REDACTED_TOKEN = '[redacted]';
 
 /**
