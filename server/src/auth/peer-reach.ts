@@ -6,8 +6,8 @@
  *   pub/sub. A child and a subscriber read. A parent taken for a time (`reparentSelfAct`) reads and brings files.
  * - **An instance whose handshake or whose join is not through reaches no space.**
  * - **An instance that no network and no join round here names has the rights of its token.** That is one whose network is set up on its side only.
- * - **A token that an administrator gave administrator rights keeps them** ({@link rightsInForce}), whoever made it. The start names it. At the sync
- *   doors it is that instance's all the same.
+ * - **A token that an administrator gave administrator rights keeps them while a member list names its instance** ({@link rightsInForce}), whoever
+ *   made it. The start names it. At the sync doors it is that instance's all the same.
  *
  * It is asked for each request, against the config as it is then, so a removal or a passed vote counts from the next one. The stored token never
  * changes by it. A stream asks again at each event (`spaces/view-stream.ts`).
@@ -17,7 +17,7 @@
 import type { Config, NetworkConfig, TokenRecord } from '../config/types.js';
 import { SPACE_AREAS, type AreaRungs, type Rung, type SpaceArea, type TokenRights } from '../config/rights-shape.js';
 import { peerBoundTo } from './peer-bound.js';
-import { isUnproven } from './peer-identity.js';
+import { isKnownPeer, isUnproven } from './peer-identity.js';
 import { isInstanceAdmin } from './instance-admin.js';
 import { administers, effectiveRung } from './mint-cap.js';
 import { joinRoundOf } from '../networks/round-state.js';
@@ -55,9 +55,13 @@ export function peerReach(cfg: Pick<Config, 'networks'>, token: object | null | 
 
 /** The rights a token has at this moment: those it was issued with, for another instance no further than it reaches. */
 export function rightsInForce(cfg: Pick<Config, 'networks' | 'spaces'>, token: Pick<TokenRecord, 'peerInstanceId' | 'unfinished' | 'rights'>): TokenRights | undefined {
-  const { rights } = token;
-  // Whoever ticks administrator rights means to give them, so the binding does not take them away.
-  if (!rights || isInstanceAdmin(token)) return rights;
+  const instance = peerBoundTo(token);
+  if (!token.rights || !instance) return token.rights;
+  const administrator = isInstanceAdmin(token);
+  // Whoever ticks administrator rights means to give them, so the binding does not take them away from a member.
+  if (administrator && isKnownPeer(cfg, instance)) return token.rights;
+  // Creating spaces and administering each of them come with those rights (`withInstanceAdminGrants`), so they go with them.
+  const rights = administrator ? { ...token.rights, instanceAdmin: false, createSpaces: false, spaceAdmin: { floor: false, spaces: [] } } : token.rights;
   const reach = peerReach(cfg, token);
   if (!reach) return rights;
   const perSpace: Record<string, AreaRungs> = {};
