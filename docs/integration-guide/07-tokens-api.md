@@ -574,7 +574,7 @@ DELETE /api/tokens/:id
 | --- | --- |
 | `404` | no token with that id |
 | `403` | you are a **space-restricted administrator** and this token reaches spaces outside your scope. The body carries `refusals` naming which — the same shape `PATCH` answers with |
-| `409` | it is the instance's last administrator token. One bound to another instance does not count as another |
+| `409` | it is the instance's last administrator token. When it is bound to no other instance, a token that is bound to one does not count as another |
 | `500` | the token was listed but could not be removed, and **is still valid**. A server-side inconsistency between the token list and the stored config; retrying will not help |
 
 **The scope refusal is answered before the last-admin check**, deliberately: the other order would tell a
