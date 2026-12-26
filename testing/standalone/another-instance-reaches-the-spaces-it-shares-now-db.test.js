@@ -222,6 +222,7 @@ describe('what another instance reaches here', { skip }, () => {
     const last = d.loader.getConfig().tokens.find(t => t.id === admin.id);
     try {
       assert.equal(await revoke(admin.id), 409);
+      assert.ok(d.loader.getConfig().tokens.some(t => t.id === last.id), 'the refused token is gone');
     } finally {
       // The other cases ask with this token.
       d.loader.mutateConfig(cfg => { if (!cfg.tokens.some(t => t.id === last.id)) cfg.tokens.push(last); });
@@ -238,6 +239,7 @@ describe('what another instance reaches here', { skip }, () => {
     const revoke = async (id) => (await d.rest(asks.key, 'DELETE', `/api/tokens/${id}`)).status;
     try {
       assert.deepEqual([await revoke(other.id), await revoke(asks.id)], [204, 409]);
+      assert.deepEqual([other.id, asks.id].map(id => d.loader.getConfig().tokens.some(t => t.id === id)), [false, true], 'which of the two is left');
     } finally {
       // The other cases ask with this token.
       d.loader.mutateConfig(cfg => { cfg.tokens.push(own); });
