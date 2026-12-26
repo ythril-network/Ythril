@@ -522,6 +522,9 @@ inviteRouter.post('/finalize', authRateLimit, async (req, res) => {
   if (session.provenBy) {
     carryHeldJoins(cfg, session.provenBy, session.tokenForPeerId);
     carryProof(session.provenBy, session.tokenForPeerId);
+    // A member that showed who it is has nothing left to prove, and the round below can pass as it is opened. An instance that is no member yet
+    // stays unfinished.
+    finishHandshake(cfg, session.tokenForPeerId);
   }
 
   // Store A's outbound token for B (the one B generated for A to use)
