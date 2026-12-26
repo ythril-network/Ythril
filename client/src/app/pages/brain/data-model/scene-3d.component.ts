@@ -36,7 +36,11 @@ import type { ErModel } from '../../../core/er-model.types';
 import { sceneModelOf, type SceneModel, type SceneNode } from './er-scene-model';
 import { boxLabelOf, shownScene } from './categories';
 import type { RecordKind } from '../../../core/graph-cloud/record-kinds';
-import { cloudOf, drawScene, openingView, openingViewAt, openingViewCache, placeScene, screenCentre, screenOf, widthAfterPanel, type Camera, type DrawnBox, type DrawnLine, type Viewport } from './scene-geometry';
+import {
+  cloudOf, drawScene, openingView, openingViewAt, openingViewCache, placeScene, screenCentre, screenOf, shelfOf, widthAfterPanel, type Camera, type DrawnBox, type DrawnLine,
+  type Viewport,
+} from './scene-geometry';
+import { rowsInTurns } from './one-a-turn';
 import { between, eased, fitCamera, limited, towards } from './camera';
 import {
   coreIdsOf, focusOf, joinsOfPlane, linePairs, planeJoinsKey, routesOfPlane, sameRoutingPlan, sameSelection, type Focus, type Route, type Selection,
@@ -129,7 +133,7 @@ type RouteRun = { readonly ctl: AbortController; readonly scene: SceneModel; pla
           </button>
           <div class="shelf-box" id="dm-shelf" [hidden]="!shelfOpen()">
             <ul>
-              @for (id of shelf(); track id) { <li class="shelf-chip" [attr.data-node]="id">{{ shelfLabel(id) }}</li> }
+              @for (r of shelfRows(); track r.id) { <li class="shelf-chip" [attr.data-node]="r.id">{{ r.label }}</li> }
             </ul>
           </div>
         </div>
@@ -308,6 +312,12 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, 
   /** The lines far to near, the order the painter draws them in, so of two that cross the nearer is on top (V2); the pick reads the same order. */
   readonly linesFarToNear = computed(() => [...this.lineDraws()].sort((p, q) => p.z1 + p.z2 - (q.z1 + q.z2)));
   protected readonly shelf = computed(() => this.shown().shelf);
+  /**
+   * The rows of the open shelf made so far, one part a turn; none while it is closed or the scene cannot draw, which shows no shelf: a schema may declare
+   * thousands of types that no record has (Q-1121).
+   */
+  protected readonly shelfRows = rowsInTurns(() => null, () => (
+    this.shelfOpen() && !this.painting.unavailable() ? shelfOf(this.shown()).map((n) => ({ id: n.id, label: this.labelOf(n) })) : []));
 
   /** The reader's reduced-motion and forced-colours settings, live; each change asks for a frame, and the frame carries both to the painter. */
   readonly media = watchSceneMedia(() => this.kick());
@@ -923,7 +933,4 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, 
 
   /** A type's name as stored; a kind's name in the reader's language (the translator reads the language's signals, so the name redraws when it changes). */
   labelOf(node: Pick<SceneNode, 'id' | 'kindKey'>): string { return boxLabelOf(node, this.say); }
-  protected shelfLabel(id: string): string {
-    return this.labelOf(this.scene().nodes.find((n) => n.id === id) ?? { id });
-  }
 }
