@@ -226,11 +226,11 @@ const CITED = [
     text: (v) => new RegExp(`hold at most ${Number(v).toLocaleString('en-US')}\\s+rows together`),
   },
   {
-    what: 'the ignored relations one meta answer names',
+    what: 'the ignored relations and edge label fields one meta answer names',
     source: 'server/src/spaces/type-reading.ts',
     code: /const IGNORED_NAMED_MAX = ([0-9_]+);/,
     doc: 'docs/integration-guide/06i-type-relations.md',
-    text: (v) => new RegExp(`the relations the space ignores, the first ${Number(v).toLocaleString('en-US')} of them`),
+    text: (v) => new RegExp(`\`ignored\` holds the first ${Number(v).toLocaleString('en-US')} of them`),
   },
   ...owlRows(),
   {

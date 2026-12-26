@@ -144,8 +144,8 @@ not apply to it. A SPARQL `?x a :Animal` matches the sub-types and equivalents t
 ([SPARQL API](04j-sparql-api.md#what-the-schema-adds-to-a-query)); the RDF export writes each record's own type only.
 
 [Get Space Meta](06-spaces-api.md#get-space-meta) and `space_meta` answer each type's place as `typeHierarchy`, keyed per kind, for a
-space that declares a relation, or whose edge labels contradict each other or inherit more than the limit (absent otherwise; per member on a view). It lists each type's **direct** parents, **direct** children,
-equivalents and `disjointWith` (declared on either side) only, not the whole closure: walk `parents` or `children` to reach every ancestor
+space that declares a relation, or that ignores a field of an edge label (absent otherwise; per member on a view). It lists each type's **direct** parents,
+**direct** children, equivalents and `disjointWith` (declared on either side) only, not the whole closure: walk `parents` or `children` to reach every ancestor
 or descendant, and the disjointness each of them declares.
 
 ```json
@@ -154,11 +154,11 @@ or descendant, and the disjointness each of them declares.
                      "ignored": ["edge:feeds.subLabelOf", "entity:Bird.subTypeOf"], "ignoredTotal": 2 } }
 ```
 
-Each list is sorted; a type with no relation is not listed. `ignored` names what the space ignores as `<kind>:<name>.<field>`: relations of its types, and
-fields of its edge labels (kind `edge`) that contradict another label or name one the schema lacks. It holds the first 1,000 of them, and `ignoredTotal`
-says how many there are; both are absent when there is none. `tooLarge` lists the kinds that inherit [more than the limit](#how-much-types-may-inherit),
-`edge` standing for the edge labels: of those the space reads no hierarchy, and each type or label stands for itself alone. `typeHierarchy` is derived,
-so a meta sent back with it is not refused: it is stripped on the way in.
+Each list is sorted; a type with no relation is not listed. What the space ignores is named as `<kind>:<name>.<field>`: relations of its types and fields of
+its edge labels (kind `edge`) that contradict something, name what the schema lacks, or belong to a kind in `tooLarge`, those last.
+`ignored` holds the first 1,000 of them and `ignoredTotal` says how many there are; both are absent when there is none. `tooLarge` lists the kinds that inherit
+[more than the limit](#how-much-types-may-inherit), `edge` standing for the edge labels: of those the space reads no hierarchy, and each type or label stands
+for itself alone. `typeHierarchy` is derived, so a meta sent back with it is not refused: it is stripped on the way in.
 
 The same answers carry `schemaSummary`, a short text of the declarations for an agent: each type with its direct parents
 (`Cat (subTypeOf Animal)`), each edge label with its inverse name and flags (`owns (inverse: ownedBy, functional)`), `sameAs` and
@@ -210,8 +210,8 @@ it was sent. The space reads no hierarchy of that kind until a version under the
 `type` filter answers that type alone, and `disjointWith` holds between the two types themselves. `typeHierarchy.tooLarge` names the kind, and the log
 says it once for each change of the schema. Such a space can still be changed. The save that brings it under the limit is not refused for a contradiction that
 only the hierarchy shows, since nobody could see it before: the relation is left out as one that arrives from a peer is, `typeHierarchy.ignored` in the space's
-meta names it, and from the next save on a new contradiction is refused as ever. What shows whatever the size is, such as a cycle or a sub-label with no
-endpoints under a parent that declares them, is refused in that save too.
+meta names it, and from the next save on a new contradiction is refused as ever. What the save adds and shows whatever the size is, such as a cycle or a
+sub-label with no endpoints under a parent that declares them, is refused in that save too.
 
 ## Switching RDF off
 

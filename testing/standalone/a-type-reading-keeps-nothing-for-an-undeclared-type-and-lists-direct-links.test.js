@@ -16,11 +16,14 @@
  * - `hierarchyOf` of a four-type chain lists each type's neighbours only, keyed per kind, a type with no link not listed.
  * - Q-775: `disjointWith` lists the disjointness declared on either side of the type, never one the closure derives.
  * - Q-1256: `ignored` names what the space leaves out, of its edge labels as of its types. A save that is taken although it contradicts says so there.
+ *   The many fields of a kind past its limit come last, so they never push a single contradiction out of the list.
  *
  * Run: node --test testing/standalone/a-type-reading-keeps-nothing-for-an-undeclared-type-and-lists-direct-links.test.js   (after the schema and server builds)
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { HIERARCHY_SIZE_MAX } from '../../schema/dist/internal.js';
+import { chain } from './_made-up-hierarchies.mjs';
 import { tempInstanceDir, removeInstanceDir } from './_vote-round-instance.mjs';
 
 let reading, validation, dir;
@@ -77,5 +80,21 @@ describe('a type reading keeps nothing for an undeclared type, and the hierarchy
     const both = of({ entity: { A: {}, B: {}, Bird: { subTypeOf: ['Nowhere'] } }, edge: some('B') });
     assert.deepEqual([both?.ignored, both?.ignoredTotal], [['edge:some.subLabelOf', 'entity:Bird.subTypeOf'], 2]);
     assert.equal(of({ entity: { A: {}, B: {} }, edge: some('A') }), undefined, 'labels that contradict nothing give a space no hierarchy of types');
+  });
+
+  it('Q-1256: a single contradiction is named before the many fields of a kind past its limit, whichever kind that is', () => {
+    const of = (typeSchemas) => reading.hierarchyOf(validation.resolveMetaRefs({ rdf: { enabled: true }, typeSchemas }));
+    // One line of this many types, or labels, is past the limit, and each but the first has a field nobody reads.
+    const linked = Math.floor(Math.sqrt(HIERARCHY_SIZE_MAX)) + 1, line = chain(linked + 1);
+    const labels = Object.fromEntries(Object.entries(line).map(([t, { subTypeOf }]) => [t, subTypeOf ? { subLabelOf: subTypeOf } : {}]));
+    for (const [past, single, typeSchemas] of [
+      ['edge', 'entity:Bird.subTypeOf', { entity: { Bird: { subTypeOf: ['Nowhere'] } }, edge: labels }],
+      ['entity', 'edge:some.subLabelOf', { entity: line, edge: { all: { endpoints: { to: ['t0'] } }, some: { subLabelOf: ['all'] } } }],
+    ]) {
+      const { tooLarge, ignored, ignoredTotal } = of(typeSchemas);
+      assert.deepEqual([tooLarge, ignored[0], ignored.length, ignoredTotal], [[past], single, 1_000, linked + 1], `the kind ${past} is past its limit`);
+      assert.deepEqual(ignored.slice(1), ignored.slice(1).sort(), 'the rest is sorted');
+      assert.ok(ignored.slice(1).every(field => field.startsWith(`${past}:`)));
+    }
   });
 });

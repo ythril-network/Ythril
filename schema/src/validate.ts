@@ -367,8 +367,12 @@ function judgeLabels(
       labels.each(r => { held.add(key(r)); });
       was = { held, labels, hadUnreadTypes };
     }
-    if (was.held.has(key(row))) return true;
-    if (row.reason === 'endpoints-outside-parent') return (was.hadUnreadTypes || was.labels.tooLarge) && !is.leavesASideOpen(row.label, row.name!);
+    const isHeldAsItWas = was.held.has(key(row));
+    // Nobody could read what an end lies below, so what it leaves was no answer then: only a side the save opens itself refuses it.
+    if (row.reason === 'endpoints-outside-parent' && (was.hadUnreadTypes || was.labels.tooLarge)) {
+      return !is.leavesASideOpen(row.label, row.name!) || (isHeldAsItWas && was.labels.leavesASideOpen(row.label, row.name!));
+    }
+    if (isHeldAsItWas) return true;
     return row.reason === 'sub-label-cycle' && was.labels.tooLarge && was.labels.areOnOneRing(row.label, row.name!);
   };
   is.each(row => { if (!isHeld(row)) found.label(row); });

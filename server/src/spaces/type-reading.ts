@@ -51,8 +51,8 @@ export function typeReadingOf(meta: SpaceMeta | undefined, collection: string, e
 export interface TypePlace { parents: readonly string[]; children: readonly string[]; equivalents: readonly string[]; disjointWith: readonly string[] }
 /**
  * A space's hierarchy, keyed per kind (a type name is unique per kind only), with what the space ignores as `<kind>:<name>.<field>`, relations of its types
- * and fields of its edge labels alike (the first {@link IGNORED_NAMED_MAX} by name, and how many there are), and the kinds of which it reads no hierarchy,
- * because they inherit too much (`kindsNotRead`; `edge` for the labels).
+ * and fields of its edge labels alike (the first {@link IGNORED_NAMED_MAX} by name, those of a kind it does not read last, and how many there are), and the
+ * kinds of which it reads no hierarchy, because they inherit too much (`kindsNotRead`; `edge` for the labels).
  */
 export type TypeHierarchy = { [kind: string]: { [type: string]: TypePlace } } & { ignored?: readonly string[]; ignoredTotal?: number; tooLarge?: readonly string[] };
 /** How many ignored fields a meta answer names: past the limit of a hierarchy each of its types has one, and a schema can hold tens of thousands. */
@@ -73,10 +73,11 @@ export function hierarchyOf(meta: SpaceMeta | undefined): TypeHierarchy | undefi
     }
     if (Object.keys(places).length > 0) out[kind] = places;
   }
-  const labels = labelReadingsOfEdgeTypes(meta.typeSchemas?.edge, meta).ignored;
-  const ignored = labels.length > 0 ? [...labels, ...closure.ignored].sort() : closure.ignored;
-  if (ignored.length > 0) { out.ignored = ignored.slice(0, IGNORED_NAMED_MAX); out.ignoredTotal = ignored.length; }
-  const tooLarge = kindsNotRead(meta);
+  const tooLarge = kindsNotRead(meta), isOfThose = (field: string): boolean => tooLarge.some(kind => field.startsWith(`${kind}:`));
+  const ignored = [...labelReadingsOfEdgeTypes(meta.typeSchemas?.edge, meta).ignored, ...closure.ignored].sort();
+  // A kind past its limit has a field here for each of its types, which `tooLarge` says already: they come last, so none hides a single contradiction.
+  const named = tooLarge.length > 0 ? [...ignored.filter(field => !isOfThose(field)), ...ignored.filter(isOfThose)] : ignored;
+  if (named.length > 0) { out.ignored = named.slice(0, IGNORED_NAMED_MAX); out.ignoredTotal = named.length; }
   if (tooLarge.length > 0) out.tooLarge = tooLarge;
   return Object.keys(out).length > 0 ? out : undefined;
 }
