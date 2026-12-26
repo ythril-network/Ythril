@@ -36,6 +36,7 @@ import { isDirectionalNetwork, isUpstreamPeer } from '../networks/network-spaces
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
 import { eventText } from '../webhooks/event-text.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
+import { codePointCount, overCodePoints } from '../util/code-points.js';
 import type { NetworkActResult } from '../networks/network-acts.js';
 
 const COLLECTION = '_change_notes';
@@ -117,7 +118,7 @@ export async function queueChangeNote(
   if (refusal) return { refusal };
   const text = input.note.trim();
   if (!text) return { refusal: 'A change note needs text.' };
-  if (text.length > MAX_NOTE_CHARS) return { refusal: `A change note is at most ${MAX_NOTE_CHARS} characters; this one is ${text.length}.` };
+  if (overCodePoints(text, MAX_NOTE_CHARS)) return { refusal: `A change note is at most ${MAX_NOTE_CHARS} characters; this one is ${codePointCount(text)}.` };
   const spaces = [...new Set(input.spaces ?? [])];
   const foreign = spaces.filter(s => !net.spaces.includes(s));
   if (foreign.length) return { refusal: `The network '${net.label}' does not carry ${foreign.map(s => `'${s}'`).join(', ')} here.` };

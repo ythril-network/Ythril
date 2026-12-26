@@ -22,6 +22,7 @@ import { getConfig } from '../config/loader.js';
 import { CHOSEN_VERSION_ROWS } from '../brain/chosen-versions.js';
 import { col } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
+import { overCodePoints } from '../util/code-points.js';
 import { MAX_SOURCE_ADDRESS_LENGTH } from '../util/request-bounds.js';
 import { rdfKindCollection } from './rdf-members.js';
 import { SOURCE_ADDRESSES_FIELD, storedSourceAddresses, writableSourceAddress } from './source-address-values.js';
@@ -59,7 +60,7 @@ const instanceBases = (): string[] => getConfig().spaces.flatMap(s => (typeof s.
  * asks about many addresses at once.
  */
 export function sourceAddressRefusal(address: string, bases: readonly string[] = instanceBases()): 'not-an-address' | 'names-a-space-record' | null {
-  if (typeof address !== 'string' || address.length > MAX_SOURCE_ADDRESS_LENGTH || !ABSOLUTE.test(address) || !writableSourceAddress(address)) return 'not-an-address';
+  if (typeof address !== 'string' || overCodePoints(address, MAX_SOURCE_ADDRESS_LENGTH) || !ABSOLUTE.test(address) || !writableSourceAddress(address)) return 'not-an-address';
   return underAnInstanceBase(address, bases) ? 'names-a-space-record' : null;
 }
 

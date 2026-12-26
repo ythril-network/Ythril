@@ -18,6 +18,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { UCUM_CODE_MAX, readUcum, type KnowledgeType } from '@ythril-network/schema';
 import { isDeclarableTypeName, isObjectInternalKey } from '@ythril-network/schema/internal';
+import { overCodePoints } from '../util/code-points.js';
 import type { IriTerm, BlankTerm } from './literals.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
 import { FIXED_TERM_IRIS } from './term-iri.js';
@@ -300,7 +301,7 @@ export function readCarries(
 /** Can a schema hold a type of this name? */
 export const validTypeName = (name: string): boolean => isDeclarableTypeName(name);
 /** Can a schema hold a property of this key? */
-export const validPropertyKey = (name: string): boolean => name.length >= 1 && name.length <= PROPERTY_KEY_MAX && !isObjectInternalKey(name);
+export const validPropertyKey = (name: string): boolean => name !== '' && !overCodePoints(name, PROPERTY_KEY_MAX) && !isObjectInternalKey(name);
 /** The longest property key a schema holds (`PropertySchemas` keys are at most 200 characters). */
 const PROPERTY_KEY_MAX = 200;
 

@@ -7,6 +7,8 @@
  *   walk, one answer, so a name counted under one bound is counted the same under the other.
  * - **An unbounded walk over a string a caller chose.** A caller that only asks whether a string is over a bound passes the bound as `cap`
  *   and the walk stops one code point past it, so a very long string costs the cap and not its length.
+ * - **A text that is saved and then refused.** A body's length limit (zod's `max`) counts code points. A check behind it that knows the same
+ *   limit asks {@link overCodePoints}: `s.length` counts most emoji twice, and would refuse what the body took.
  *
  * A leaf module: it imports nothing.
  */
@@ -25,4 +27,9 @@ export function codePointCount(s: string, cap: number = Number.POSITIVE_INFINITY
     if (++n > cap) return n;
   }
   return n;
+}
+
+/** Whether `s` holds more than `cap` code points. A string of at most `cap` units is not walked. */
+export function overCodePoints(s: string, cap: number): boolean {
+  return s.length > cap && codePointCount(s, cap) > cap;
 }
