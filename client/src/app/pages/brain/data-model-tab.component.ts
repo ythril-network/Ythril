@@ -180,7 +180,7 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
           @if (state().selection; as sel) {
             <app-side-panel class="dm-right" side="right" [heading]="'brain.dataModel.panel.details' | transloco" [collapsed]="rightCollapsed()" (collapsedChange)="setCollapsed('right', $event)">
               @if (!rightCollapsed()) {
-                <app-details-panel [model]="m" [meta]="meta()" [selection]="sel" [spaceId]="spaceId()" [canEdit]="canEditSchema()" [shown]="sh"
+                <app-details-panel [model]="m" [meta]="meta()" [metaFailed]="metaFailed()" [selection]="sel" [spaceId]="spaceId()" [canEdit]="canEditSchema()" [shown]="sh"
                   (editType)="editSchemaType.emit($event)" (pick)="panelPick('right', $event)" />
               }
             </app-side-panel>
@@ -227,6 +227,8 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
 })
 export class DataModelTabComponent implements AfterViewInit, OnDestroy {
   readonly spaceId = input.required<string>();
+  /** The page's read of the space's meta failed: the details panel then says that the schema could not be read. */
+  readonly metaFailed = input(false);
   /** Whether the token holds the schema right on the space: each type's box then carries the pencil. */
   readonly canEditSchema = input(false);
   /** A type's pencil was pressed: the page opens the space's settings on that type's schema. */
@@ -312,8 +314,8 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
 
   /**
    * The space's meta as the Brain page read it (`BrainStore.spaceMeta`, design 10.8), only while it is this space's: the tab sends no meta
-   * request of its own. Mounted outside the Brain page (the shared bar's spec) there is no store, and the details panel says the schema is
-   * unavailable, as it does when the page's read failed.
+   * request of its own. Mounted outside the Brain page (the shared bar's spec) there is no store, and the details panel shows what the ER model alone
+   * gives.
    */
   private readonly store = inject(BrainStore, { optional: true });
   protected readonly meta = computed(() => { const m = this.store?.spaceMeta() ?? null; return m && m.spaceId === this.spaceId() ? m : null; });

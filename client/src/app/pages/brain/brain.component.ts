@@ -24,6 +24,7 @@ import { ReviewTabComponent } from './review-tab.component';
 import { FormsModule } from '@angular/forms';
 import { Space, SpaceStats, AboutInfo } from '../../core/api.types';
 import { BrainReindex } from './brain-reindex';
+import { BrainSpaceMeta } from './brain-space-meta';
 import { SpacesApi } from '../../core/spaces-api.service';
 import { OverviewDataService } from './overview-data.service';
 import { SpaceSettingsPopupComponent } from '../settings/space-settings-popup.component';
@@ -364,7 +365,7 @@ interface SpaceView {
         <!-- Chrono: deferred like Query and Review, not the landing tab (bundle-285: this chunk was 230 kB against its 215 kB budget). -->
         @if (activeTab() === 'chrono') { @defer (on immediate) { <app-chrono-tab [spaceId]="activeSpaceId()" /> } @loading (after 100ms; minimum 200ms) { <div class="loading-overlay loading-overlay--float" data-tab-defer="chrono"><span class="spinner"></span></div> } }
 
-        @if (activeTab() === 'data-model' && activeSpace(); as sp) { @defer (on immediate) { <app-data-model-tab [spaceId]="sp.id" [canEditSchema]="links.canEditSchema()" (editSchemaType)="links.editType(sp, $event)" /> } @loading (after 100ms; minimum 200ms) { <div class="loading-overlay loading-overlay--float" data-tab-defer="data-model"><span class="spinner"></span></div> } }
+        @if (activeTab() === 'data-model' && activeSpace(); as sp) { @defer (on immediate) { <app-data-model-tab [spaceId]="sp.id" [metaFailed]="spaceMeta.failed()" [canEditSchema]="links.canEditSchema()" (editSchemaType)="links.editType(sp, $event)" /> } @loading (after 100ms; minimum 200ms) { <div class="loading-overlay loading-overlay--float" data-tab-defer="data-model"><span class="spinner"></span></div> } }
         @if (activeTab() === 'overview') {
           @if (isView()) {
             <app-view-overview [stats]="activeStats()" [viewId]="activeSpaceId()" [spaces]="spaces()" (openRdfNames)="links.openRdfNames($event)" />
@@ -463,6 +464,9 @@ export class BrainComponent implements OnInit, OnDestroy {
   readonly reindexRun = this.rx.reindexRun;
   readonly reindexing = this.rx.reindexing;
 
+  /** The read of the open space's meta, which the forms and the Data model tab take from the store — `brain-space-meta.ts`. */
+  readonly spaceMeta = new BrainSpaceMeta(this.spacesApi, this.store);
+
   // Entity picker
 
   activeStats = computed(() =>
@@ -509,9 +513,12 @@ export class BrainComponent implements OnInit, OnDestroy {
    * row, which cost one request each. So the record is merged in place and the stats are left alone: a
    * label or quota edit does not change any count. The Review tab's count of unconverted records is read again when the pop-up
    * closes (`brain-schema-links.ts`), after the run a converting save started has had its chance to finish.
+   *
+   * The open space's meta is read again: the save may have changed its types or its validation, which the forms and the Data model tab show.
    */
   onSpaceSaved(space: Space): void {
     this.spaces.update(list => list.map(sv => sv.space.id === space.id ? { ...sv, space } : sv));
+    if (space.id === this.activeSpaceId()) this.spaceMeta.read(space.id);
   }
 
   /** The chip's record count and network tooltip are `space-chip.ts`'s. */
@@ -634,9 +641,9 @@ export class BrainComponent implements OnInit, OnDestroy {
     this.loadStats(id);
     // The config reads (meta, completeness, schema, layers, activity, token access) answer a view as a space that does not exist, so a view
     // loads none of them; its Overview says so instead (`app-view-overview`).
-    if (this.viewsStore.isView(id)) this.store.spaceMeta.set(null);
+    if (this.viewsStore.isView(id)) this.spaceMeta.read(null);
     else {
-      this.loadSpaceMeta(id);
+      this.spaceMeta.read(id);
       this.ov.loadAll(id, () => this.activeSpaceId() === id, this.spaces().find(sv => sv.space.id === id)?.space.networks ?? []);
     }
     /*
@@ -839,13 +846,6 @@ export class BrainComponent implements OnInit, OnDestroy {
       next: () => { if (this.activeSpaceId() === spaceId) this.ov.loadEmbeddingQueue(spaceId, () => this.activeSpaceId() === spaceId); },
       error: () => {},
     });
-  }
-
-  // ── Space meta (schema, loaded for property prefill) ────────────────────
-
-  loadSpaceMeta(spaceId: string): void {
-    if (!spaceId) return;
-    this.spacesApi.getSpaceMeta(spaceId).subscribe({ next: (meta) => this.store.spaceMeta.set(meta), error: () => this.store.spaceMeta.set(null) });
   }
 
   // ── Form openers with schema prefill ────────────────────────────────────
