@@ -32,7 +32,7 @@ import { isPlainObject, setOwn } from './plain-object.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
 import {
   TypeRuleZ, SpaceRuleZ, MAX_RULES_PER_TYPE, MAX_RULES_PER_SPACE, ruleMapIssues, typeRuleIssues, spaceRuleIssues, applicableRuleIssues,
-  patternsLeft, readingStoredRules, rulesIn, rulesNumberIssue, rulesOfTypes, type PatternsLeft, type RuleIssue,
+  patternsLeft, readingStoredRules, rulesIn, rulesNumberIssue, rulesOfTypes, type RuleIssue,
 } from './rules.js';
 
 // ── Zod schema for PropertySchema ──────────────────────────────────────────
@@ -482,7 +482,7 @@ export const SpaceMetaBody = z.object({
   // F-46: each space rule is one this instance can apply to every kind it names, and what APPLIES to one record (a type's own rules
   // and the space's for its kind) is at most MAX_APPLICABLE_RULES and within the cost budget — refused here, never truncated at write.
   // A limit over all types together has been said by the types' own body above.
-  for (const issue of [...spaceRuleIssues(meta.rules), ...applicableRuleIssues(meta).filter(i => i.path[0] !== PER_TYPE_META_FIELD)]) {
+  for (const issue of [...spaceRuleIssues(meta.rules), ...applicableRuleIssues(meta).filter(i => !overAllTypes(i))]) {
     ctx.addIssue({ code: 'custom', path: issue.path, message: issue.message });
   }
 });
@@ -685,6 +685,11 @@ function ruleIssuesError(issues: readonly RuleIssue[]): z.ZodError {
   return new z.ZodError(issues.map(i => ({ code: 'custom' as const, path: i.path, message: i.message, input: undefined })));
 }
 
+/** Is `issue`, of {@link applicableRuleIssues}, about a limit over all types together? */
+function overAllTypes(issue: RuleIssue): boolean {
+  return issue.path[0] === PER_TYPE_META_FIELD;
+}
+
 /** Do `rules` hold a space rule that `stored` has not under that name with that expression and those kinds? A rule taken away or given another message is none. */
 function addsSpaceRule(rules: unknown, stored: unknown): boolean {
   const before = new Map(rulesIn(stored));
@@ -766,13 +771,13 @@ export function parseSpaceMeta(input: unknown, options: MetaParseOptions = {}): 
   for (const [kind, defs] of Object.entries(isPlainObject(toParse[PER_TYPE_META_FIELD]) ? toParse[PER_TYPE_META_FIELD] as Obj : {})) {
     for (const name of Object.keys(isPlainObject(defs) ? defs : {})) changedTypes.add(`${kind}:${name}`);
   }
-  const spaceRules = addsSpaceRule(candidate['rules'], stored['rules']);
-  // The number of rules likewise: a write that adds to it is answerable for it, and one that brings a space rule is told by the check below.
+  const judged = (spaceRules: boolean): RuleIssue[] => applicableRuleIssues(candidate, { spaceRules, types: changedTypes });
+  // The number of rules likewise: a write that adds to it is answerable for it, and one that brings a space rule is told by the check beside it.
   const rules = rulesOfTypes(candidate[PER_TYPE_META_FIELD]);
   const tooMany = rules > rulesOfTypes(stored[PER_TYPE_META_FIELD]) ? rulesNumberIssue(rules) : undefined;
-  const applicable = tooMany
-    ? [{ path: [PER_TYPE_META_FIELD], message: tooMany }]
-    : applicableRuleIssues(candidate, { spaceRules, types: changedTypes });
+  let applicable = tooMany ? [{ path: [PER_TYPE_META_FIELD], message: tooMany }] : judged(Object.hasOwn(toParse, 'rules'));
+  // A stored schema over a limit over all types gives up a space rule, or words one anew, all the same: then only the types that changed are judged.
+  if (!tooMany && applicable.some(overAllTypes) && !addsSpaceRule(candidate['rules'], stored['rules'])) applicable = judged(false);
   if (applicable.length > 0) {
     const refusal = refusalOfParse(ruleIssuesError(applicable), { maxIssues: FAILED_PARTS_MAX });
     return { ok: false, message: refusal.error, failed: failedParts(refusal) };
@@ -876,16 +881,16 @@ export function parseTypeSchema(kind: KnowledgeType, typeName: string, input: un
  * checked against the collection it is filed under: the same collection-scope refusal the inline doors make. The library entry names
  * its collection in `knowledgeType`; without the second half `endpoints` on an entity entry was stored, and every space that
  * referenced the entry ran a constraint that could never apply (`Q-215`). The library passes its own body, so the two doors differ in
- * exactly the one field the library refuses (`retention`) and nowhere else. `left`: shared by the definitions of one schema that are read together.
+ * exactly the one field the library refuses (`retention`) and nowhere else.
  */
-export function parseInlineDefinition(body: z.ZodType, kind: KnowledgeType, schema: unknown, left: PatternsLeft = patternsLeft()):
+export function parseInlineDefinition(body: z.ZodType, kind: KnowledgeType, schema: unknown):
   { ok: true; schema: ParsedTypeSchema } | { ok: false; message: string } {
   const result = body.safeParse(schema);
   if (!result.success) return { ok: false, message: refusalOfParse(result.error, { unionBranch: branchAboutTheField }).error };
   const scope = collectionScopeIssues(kind, result.data);
   if (scope.length > 0) return { ok: false, message: scope.map(i => i.message).join(' ') };
   // F-46: the entry's rules are judged for the collection it is filed under, as an inline type's are.
-  const rules = typeRuleIssues(kind, result.data, left);
+  const rules = typeRuleIssues(kind, result.data);
   if (rules.length > 0) return { ok: false, message: refusalOfParse(ruleIssuesError(rules)).error };
   return { ok: true, schema: result.data as ParsedTypeSchema };
 }
