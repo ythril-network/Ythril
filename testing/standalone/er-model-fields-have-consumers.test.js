@@ -51,6 +51,10 @@ const COSTLY = [
     field: 'danglingEdges',
     why: 'it is the count of edges whose endpoint no longer resolves — surfaced rather than dropped on purpose',
   },
+  {
+    field: 'notListed',
+    why: 'it numbers the types and relationships the answer leaves out — without it a picture of some of them reads as the whole space',
+  },
 ];
 
 describe('every costly ER field is actually read by the client', () => {
