@@ -33,6 +33,12 @@ interface Placed { readonly owner: TermOwner; readonly type: number; readonly as
 
 const inPlace = (a: Placed, b: Placed): number => a.type - b.type || a.as - b.as || byCodePoint(a.owner.prop ?? '', b.owner.prop ?? '');
 const nameOf = ({ kind, type, prop }: TermOwner): string => JSON.stringify([kind, type, prop]);
+/** `placed` with each owner once, at the first place it is named. */
+function eachOnce(placed: readonly Placed[]): Placed[] {
+  const found = new Map<string, Placed>();
+  for (const one of placed) { const name = nameOf(one.owner); if (!found.has(name)) found.set(name, one); }
+  return [...found.values()];
+}
 
 type DeclaredType = { propertySchemas?: Record<string, unknown>; inverseOf?: unknown } | undefined;
 
@@ -73,10 +79,10 @@ export class DeclaredTerms {
     if (held) return held;
     const declared = this.byAddress.get(address);
     if (!declared) return undefined;
-    const found = new Map<string, Placed>();
-    for (const term of declared) for (const placed of this.holding(term)) if (!found.has(nameOf(placed.owner))) found.set(nameOf(placed.owner), placed);
-    if (found.size === 0) return undefined;
-    const owners = Object.freeze([...found.values()].sort(inPlace).map(({ owner }) => Object.freeze(owner)));
+    // Most addresses are named once, and one term gives each type one time: only several can say the same owner twice.
+    const found = declared.length === 1 ? [...this.holding(declared[0]!)] : eachOnce(declared.flatMap(term => this.holding(term)));
+    if (found.length === 0) return undefined;
+    const owners = Object.freeze(found.sort(inPlace).map(({ owner }) => Object.freeze(owner)));
     this.#answers.set(address, owners);
     return owners;
   }

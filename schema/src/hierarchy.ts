@@ -14,8 +14,8 @@
  * - The LINE of a name is its group and every group above it. What the others of the line declare, the name inherits.
  * - The SIZE counts what all names together take from one another and each step a schema can ask for without taking more: the seven things
  *   `docs/integration-guide/06i-type-relations.md` names. It is a sum over the declarations, so it does not depend on the order of the keys, and every
- *   member of a network comes to the same number for the same schema. Past {@link HIERARCHY_SIZE_MAX} the calculation stops: the hierarchy is `tooLarge`
- *   and answers as if no name declared a link.
+ *   member of a network comes to the same number for the same schema. A group whose contradictions are taken out is made again and counted again. Past
+ *   {@link HIERARCHY_SIZE_MAX} the calculation stops: the hierarchy is `tooLarge` and answers as if no name declared a link.
  *
  * Names are numbers here, given in the order of the names, so a list of numbers in order is a list of names in order and an entry of a line is four bytes.
  *
@@ -135,7 +135,7 @@ export class Hierarchy {
     const all: number[] = [];
     for (let i = 0; i < n; i++) all.push(i);
     const parts = this.partsOf(all), rings = this.rings.length;
-    this.finishAll(parts, true);
+    this.finishAll(parts);
     this.countApart();
     if (this.tooLarge) this.readNone(rings);
   }
@@ -239,14 +239,14 @@ export class Hierarchy {
   };
 
   /**
-   * Finishes the groups of `parts`, parents first. `counted` is false for the names of a group that is grouped anew because some of them lost their links:
-   * what they take now they took before, so it was counted.
+   * Finishes the groups of `parts`, parents first. The names of a group that is grouped anew, because some of them lost their links, are counted anew: they
+   * are looked at once more, and names told apart can be compared where the group was not.
    */
-  private finishAll(parts: ReadonlyArray<ReadonlyArray<readonly number[]>>, counted: boolean): void {
+  private finishAll(parts: ReadonlyArray<ReadonlyArray<readonly number[]>>): void {
     for (const part of parts) {
       const onRing = part.length > 1;
       if (onRing && this.options.settle) for (const members of part) for (const m of members) this.parents[m] = NONE;
-      for (const members of part) { if (this.tooLarge) return; this.finish(members, onRing, counted); }
+      for (const members of part) { if (this.tooLarge) return; this.finish(members, onRing); }
     }
   }
 
@@ -285,21 +285,20 @@ export class Hierarchy {
   }
 
   /** Finishes one group: its line, its size, and what it contradicts. Everything above it is finished. */
-  private finish(members: readonly number[], onRing: boolean, counted: boolean): void {
-    const add = counted ? this.add : (): boolean => true;
+  private finish(members: readonly number[], onRing: boolean): void {
     const parents = onRing ? NONE : this.groupsAbove(members);
     // One parent: what its line holds is known, so the size is asked before the line is made. Several: joining their lines is the fifth thing it counts.
     let above = NOTHING_ABOVE, line = 0;
     if (parents.length > 1) {
       let steps = 0;
       for (const p of parents) steps += 1 + this.groups[p]!.above.length;
-      if (!add(steps)) return;
+      if (!this.add(steps)) return;
       above = this.union(parents);
       for (const a of above) line += this.weightOf[a]!;
     } else if (parents.length === 1) line = this.lineOf[parents[0]!]! + this.weightOf[parents[0]!]!;
     let weight = 0;
     for (const m of members) weight += 1 + (this.options.passing?.gives[m] ?? 0) + this.parents[m]!.length + this.beside[m]!.length;
-    if (!add(members.length * line + (members.length - 1) * weight)) return;
+    if (!this.add(members.length * line + (members.length - 1) * weight)) return;
     if (parents.length === 1) {
       const theirs = this.groups[parents[0]!]!.above;
       above = new Int32Array(theirs.length + 1);
@@ -313,7 +312,7 @@ export class Hierarchy {
     this.lineOf.push(line);
     for (const m of members) this.groupOf[m] = number;
     if (!this.options.passing || (above.length === 0 && members.length === 1)) return;
-    const contradicting = this.options.passing.judge(this, number, add);
+    const contradicting = this.options.passing.judge(this, number, this.add);
     if (this.tooLarge || contradicting.length === 0) return;
     for (const m of contradicting) this.contradicting.add(m);
     if (!this.options.settle || !contradicting.some(m => this.parents[m]!.length > 0 || this.equivalents[m]!.length > 0)) return;
@@ -323,7 +322,7 @@ export class Hierarchy {
     this.weightOf.pop();
     this.lineOf.pop();
     for (const m of contradicting) { this.parents[m] = NONE; this.equivalents[m] = NONE; }
-    this.finishAll(this.partsOf(members), false);
+    this.finishAll(this.partsOf(members));
   }
 
   /** The finished groups the parents of `members` belong to, each once. A parent among the members is none. */
@@ -419,9 +418,12 @@ function stronglyConnected(up: ReadonlyArray<readonly number[]>): number[][] {
 
 // ── Kept by content ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** How many calculated contents are kept, the least recently used dropped first, and how much they may weigh together. */
+/**
+ * How many calculated contents are kept, the least recently used dropped first, and how much they may weigh together: a schema at the limit as it stood
+ * before a save and as it stands after it, and room for the text each is found by.
+ */
 const KEPT_CONTENTS = 256;
-const KEPT_WEIGHT = 2 * HIERARCHY_SIZE_MAX;
+const KEPT_WEIGHT = 3 * HIERARCHY_SIZE_MAX;
 const HASH_START = 5381;
 const HASH_STEP = 33;
 

@@ -89,8 +89,9 @@ function afterLibraryEdit(names: readonly string[]): void {
 }
 
 /**
- * Save `next` as the library unless the change would rename an RDF-enabled linking space's terms without `rebase`, or give two of its
- * terms one address (Q-748, `libraryRdfGuard`): then answer the 409 and store nothing. Every library write that changes entries saves here.
+ * Save `next` as the library unless the change would leave a linking space a schema its own doors would refuse (422), rename an RDF-enabled linking space's
+ * terms without `rebase`, or give two of its terms one address (409, Q-748): `libraryEditRefusal`. Then answer that and store nothing. Every library write
+ * that changes entries saves here.
  */
 function savedUnlessRdfRefuses(next: ParsedLibraryEntry[], rebase: boolean, res: import('express').Response): boolean {
   const refused = libraryEditRefusal(next, rebase);
@@ -503,15 +504,16 @@ schemaLibraryRouter.post('/groups/:group/apply', globalRateLimit, requireAdminMf
   // Room for the schema with the group's references in it (Q-981): one stored document and the storage quota, as every schema write asks.
   const room = await schemaRoomRefusal(existingMeta, { ...existingMeta, typeSchemas });
   if (room) { res.status(room.status).json(room.body); return; }
-  // Review finding 9: the term-clash rule and the rename guard, as every library write that renames a linked term runs them.
-  const rdfRefused = spaceEditRdfGuard(spaceId, existingMeta, { ...existingMeta, typeSchemas }, parsed.data.rebase === true);
-  if (rdfRefused) { res.status(rdfRefused.status).json(rdfRefused.body); return; }
   // Q-765 (P9): the refusal every save door asks, on the space's map with the group's references in it. The references resolve by
   // construction; an entry's `inverseOf` naming a label the space already has would not, and is refused before anything is priced.
   // Q-770: a relation of a group's entry names a type the way the space names it, so a missing parent is refused here, naming the group that supplies it.
   const declared = typeSchemasRefusal(typeSchemas,
     { reserved: reservedEdgeNames(), before: existingMeta.typeSchemas, rdf: { before: rdfIsOn(existingMeta), after: rdfIsOn(existingMeta) } });
   if (declared) { res.status(SCHEMA_REFUSED_STATUS).json(typeSchemasRefusalBody(declared)); return; }
+  // Review finding 9: the term-clash rule and the rename guard, as every library write that renames a linked term runs them. After the schema's own refusal
+  // (Q-1256): of a hierarchy past the limit nobody reads which type names a property, so its addresses change, and the rename is only what follows.
+  const rdfRefused = spaceEditRdfGuard(spaceId, existingMeta, { ...existingMeta, typeSchemas }, parsed.data.rebase === true);
+  if (rdfRefused) { res.status(rdfRefused.status).json(rdfRefused.body); return; }
   // Q-1002 (review of E1, F6): a usual unit that changes through the references is asked what `PUT /schema` asks: the refusal, the price, the count.
   const unitAnswer = await unitCheckOfOwnTypeEdit(res, space, applied, req); if (!unitAnswer) return;
 

@@ -316,6 +316,10 @@ type IsChanged = (kind: string, type: string) => boolean;
  */
 interface Save { readonly after: ResolvedMap; readonly before: ResolvedMap | undefined; readonly rdf: RdfSwitch; readonly isChanged: IsChanged }
 
+/** Where a row stands, for the question whether the stored schema held it: a type past the limit is one row, whichever of its fields that row stands at. */
+const PAST_THE_LIMIT = 'hierarchy-too-large';
+const heldAt = ({ field, reason }: { readonly field: string; readonly reason: string }): string => (reason === PAST_THE_LIMIT ? '' : field);
+
 /** One type is asked for by every contradiction it is part of, so its two definitions are compared once. */
 function changesOf(after: ResolvedMap, before: ResolvedMap | undefined): IsChanged {
   const compared = new Map<string, boolean>();
@@ -344,7 +348,7 @@ function changesOf(after: ResolvedMap, before: ResolvedMap | undefined): IsChang
 function judgeLabels(
   found: Contradictions, { after, before, rdf, isChanged }: Save, reserved: ReadonlySet<string>, layers?: Record<string, unknown>,
 ): void {
-  const key = (i: LabelContradiction): string => `${i.label}\u0000${i.field}\u0000${i.reason}\u0000${i.name ?? ''}`;
+  const key = (i: LabelContradiction): string => `${i.label}\u0000${heldAt(i)}\u0000${i.reason}\u0000${i.name ?? ''}`;
   // Q-778: a sub-label's endpoint is within its parent's when it is a subtype of one, as the space's closure reads its entity types. Read as RDF
   // on reads them whatever the switch says: a label hierarchy is no RDF read, so a switch-off never refuses one (Q-1069) and arrival judges it alike.
   const labelsOf = (map: ResolvedMap | undefined, rdfOn: boolean): { labels: LabelContradictions; types: EntityAncestors } => {
@@ -359,8 +363,10 @@ function judgeLabels(
       was = { ...read, held };
     }
     if (was.held.has(key(row))) return true;
-    return row.reason === 'endpoints-outside-parent' && (was.labels.tooLarge || was.types.areTooLarge?.() === true)
-      && !isChanged('edge', row.label) && !isChanged('edge', row.name!);
+    const hadUnreadTypes = was.types.areTooLarge?.() === true;
+    // What a label's ends lie below is counted for the labels: unseen while the types could not be read, as what the ends contradict is.
+    if (row.reason === PAST_THE_LIMIT) return hadUnreadTypes && !isChanged('edge', row.label);
+    return row.reason === 'endpoints-outside-parent' && (was.labels.tooLarge || hadUnreadTypes) && !isChanged('edge', row.label) && !isChanged('edge', row.name!);
   };
   labelsOf(after, rdf.after).labels.each(row => { if (!isHeld(row)) found.label(row); });
   if (!rdf.after) return;
@@ -431,7 +437,7 @@ function judgeRelations(
   const isHeld = (row: TypeRelationRow): boolean => {
     if (before === undefined) return false;
     const { kind, type, name = '' } = row, inProperties = row.field.startsWith(PROPERTY_PLACE), about = `${kind}\u0000${type}\u0000${inProperties}`;
-    const key = (r: TypeRelationRow): string => `${r.field}\u0000${r.reason}\u0000${r.name ?? ''}`;
+    const key = (r: TypeRelationRow): string => `${heldAt(r)}\u0000${r.reason}\u0000${r.name ?? ''}`;
     if (about !== asked) {
       asked = about;
       held = new Set();
@@ -473,6 +479,13 @@ function judgeRelations(
     if (!isHeld(row) && !kept(row)) found.relation(row, () => `${relationMessage(row, named, library)}.`);
   }, hasLineKept);
   if (!rdf.after) return;
+  // The space held a contradiction and may keep it. What it reads is the schema without it, and that can be larger than what is written: a save that brings
+  // it past the limit would switch the hierarchy off, so it is refused as any other that does. Only where nothing else refuses the save, or that is said first.
+  if (found.refusal === null) {
+    for (const kind of RELATION_KINDS) {
+      if (was.of(kind)?.tooLarge !== true) is.eachPastTheLimitWhenSettled(kind, row => { found.relation(row, () => `${relationMessage(row, named, library)}.`); });
+    }
+  }
   const breaches = inheritedRuleIssues(after);
   if (breaches.length === 0) return;
   const heldRules = new Set(before && rdf.before ? inheritedRuleIssues(before).map(r => r.message) : []);
