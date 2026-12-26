@@ -7,7 +7,7 @@ import { rateLimitRefusalResponse } from '../rate-limit/per-token.js';
 import { createToken, initialRightsOf, listTokens, revokeToken, regenerateToken, renameToken, setTokenRights, setTokenMfa, setTokenRateLimit } from '../auth/tokens.js';
 import { isMfaEnabled } from '../auth/totp.js';
 import { mfaCodeHolds } from './mfa-code-door.js';
-import { specialPurposeApproverRefusal } from '../auth/peer-bound.js';
+import { peerBoundTo, specialPurposeApproverRefusal } from '../auth/peer-bound.js';
 import { z } from 'zod';
 import { SPACE_AREAS, RUNGS, RUNG_IMPLICATIONS, DERIVED_RUNGS } from '../config/rights-shape.js';
 import { ROUTE_RIGHTS, NOT_AREA_SCOPED } from '../auth/space-rights.js';
@@ -829,8 +829,10 @@ tokensRouter.delete('/:id', requireAdminOrSpaceAdminMfa, async (req, res) => {
     return;
   }
 
-  // Prevent locking out all admin access
-  if (isInstanceAdmin(target) && all.filter(t => isInstanceAdmin(t)).length === 1) {
+  // Prevent locking out all admin access. A token bound to another instance does not stand in for one that is not: its administrator rights hold
+  // only while that instance is a member here (`rightsInForce`).
+  const remaining = all.filter(t => t.id !== id && isInstanceAdmin(t));
+  if (isInstanceAdmin(target) && !remaining.some(t => peerBoundTo(t) === undefined || peerBoundTo(target) !== undefined)) {
     res.status(409).json({ error: 'Cannot revoke the last admin token' });
     return;
   }
