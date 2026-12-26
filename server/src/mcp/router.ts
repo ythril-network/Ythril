@@ -101,7 +101,7 @@ function createGlobalMcpServer(tokenId?: string, tokenLabel?: string,
   const reach = validatorFor(accessibleSpaceIds, ownViewIds, ownViews.construct);
   const plainViewIds = ownViewIds.filter(id => !ownViews.construct.includes(id));
   const spacesLine = accessibleSpaces.length > 0
-    ? accessibleSpaces.map(s => s.id + (s.label ? ` ("${s.label.replace(/[\x00-\x1f]/g, '').slice(0, 200)}")` : '')).join(', ')
+    ? accessibleSpaces.map(s => s.id + (s.label ? ` ("${[...s.label.replace(/[\x00-\x1f]/g, '')].slice(0, 200).join('')}")` : '')).join(', ')
     : '(none accessible)';
   // A SPARQL view is read by the RDF tools alone (Q-762): named apart, so no read tool is told to take one it refuses.
   const viewsLine = (plainViewIds.length ? `Your personal views (read lenses over spaces you read; pass one as \`space\` to a read tool): ${plainViewIds.join(', ')}.\n` : '')

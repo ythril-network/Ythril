@@ -241,8 +241,10 @@ const PEER_BINDING_REFUSED_STATUS = 403;
  * A token's expiry as a body carries it, on create and on update alike: an ISO 8601 datetime, `null` for never, absent for unchanged
  * (update) or never (create). One schema for both routes, so a value one accepts the other cannot refuse, and a malformed one gets the
  * same refusal body from both (Q-122). Create takes a past instant; the edit adds its own past-date refusal (`EditedTokenExpiresAt`).
+ *
+ * The seconds may be left out (`2027-01-01T00:00Z`, precision -1): ISO 8601 allows it, while zod's own datetime follows RFC 3339, which does not.
  */
-export const TokenExpiresAt = z.string().datetime().nullish();
+export const TokenExpiresAt = z.union([z.string().datetime(), z.string().datetime({ precision: -1 })]).nullish();
 
 /** A changed expiry on a peer-bound token: the body is well formed and names a field this token does not let a caller set (Q-122). */
 const PEER_EXPIRY_REFUSED_STATUS = 400;
@@ -660,7 +662,8 @@ export const RenameTokenBody = z.object({
   // schema had never heard of. They are NOT editable here; the handler compares each one it was sent
   // against what is stored, and a DIFFERENT value is a 400 that names what to write instead. See
   // `ECHOABLE` below for why "ignore it" and "reject it" are both wrong answers on their own.
-  ...Object.fromEntries(ECHOABLE_FIELDS.map(f => [f, z.unknown()])),
+  // `.optional()`: an edit sends none of them, and a bare `z.unknown()` asks for the key to be there.
+  ...Object.fromEntries(ECHOABLE_FIELDS.map(f => [f, z.unknown().optional()])),
 }).strict();
 
 /**

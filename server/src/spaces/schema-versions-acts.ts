@@ -49,7 +49,7 @@ import { unknownSpaceSentence } from './unknown-space.js';
 import { mayHave as mayHaveIn } from './type-standing.js';
 import { typeListAct, typeHistoryAct, typeStandingsAct, FPS_MAX } from './schema-type-acts.js';
 import { KNOWLEDGE_TYPES, type KnowledgeType } from '../config/types-knowledge.js';
-import { TYPE_NAME_MAX } from '@ythril-network/schema/internal';
+import { TYPE_NAME_MAX, TypeNameZ } from '@ythril-network/schema/internal';
 import type { TokenRights } from '../config/rights-shape.js';
 import { SCHEMA_INDEX_BUILDING, SCHEMA_VERSIONS_BUSY, BAD_FINGERPRINT, UNKNOWN_FINGERPRINT, badFingerprintSentence } from '../util/errors.js';
 
@@ -264,7 +264,7 @@ async function typeFormAct(spaceId: string, args: SchemaVersionsArgs, budget: Bu
   if (fp !== undefined && (against === undefined || type === undefined)) {
     return { status: 400, error: '`kind` with `fp` narrows a comparison to one type: send `against` and `type` too', code: KIND_NEEDS_TYPE };
   }
-  if (type !== undefined && (typeof type !== 'string' || type.length < 1 || type.length > TYPE_NAME_MAX)) {
+  if (type !== undefined && !TypeNameZ.safeParse(type).success) {
     return { status: 400, error: `\`type\` must be a type name of 1 to ${TYPE_NAME_MAX} characters` };
   }
   const k = kind as KnowledgeType;
