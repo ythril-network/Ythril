@@ -203,13 +203,28 @@ An instance that leaves a tree and joins it again is a new member there. You nee
 parent, and where a child removed its own parent and let it join again: the two then name each other as parent, and nothing but
 leaving takes such an entry away.
 
-1. Leave the network on the child: `DELETE /api/networks/:id`. Where the two name each other, leave it on the parent too.
-2. Go to the instance above each one that left. Where it still lists that instance, remove it there:
-   `DELETE /api/networks/:id/members/:instanceId`. A member gets no new invite.
-3. Join again from the top down: the parent under its own parent first, then the child under its parent. A parent that is the root
-   creates the network again instead, with the same id and no parent: `POST /api/networks` or the tool `network_create`, with `id`
-   and the type `braintree`. The settings page has no field for the id.
-4. Each instance directly below one that left joins again with a new invite of that one. Until then the two do not sync. It does not
-   leave the network first: its parent stays the same, and the instances below it go on.
+**Joining again is a first join.** The spaces and their records stay, but what was set for the network on an instance is gone once
+it left. So read `GET /api/networks/:id` on each instance before it leaves or joins again, and give the same again:
 
-The instances from the inviter up to the root vote on each removal and each join, as always on a tree.
+- `spaceMap` for every space that has another name on it than in the invite. Once it left, the join takes in every space of the
+  invite, also one that waited or was dismissed before (`pendingSpaces`, `dismissedSpaces`). Where the instance has a space of that
+  name for something else, `spaceMap` gives the network's space another name; otherwise the two become one.
+- `syncSchedule` with the join. `label` and `requireSignedVotes`, where they were changed there, with `PATCH /api/networks/:id`
+  afterwards.
+
+1. Leave the network on the child: `DELETE /api/networks/:id`. Where the two name each other, leave it on the parent too.
+2. Go to the instance above each one that left. Where it still lists that instance, remove it there, because a member gets no new
+   invite: `DELETE /api/networks/:id/members/:instanceId`.
+3. Join again from the top down: the parent under its own parent first, then the child under its parent. A root has no parent to
+   join. It creates the network again with the same `id` and the settings it had, but without `myParentInstanceId`:
+   `POST /api/networks` or the tool `network_create`; the settings page has no field for the id. Where the root renamed a space of
+   the network, it renames it back first, because the new network takes the names of that moment. Then it sends its `syncSchedule`
+   once more with `PATCH /api/networks/:id`, because a network that was just created runs its schedule only after the next start or
+   reload of the configuration.
+4. Each instance directly below one that left joins again with a new invite of that one. Until then the two do not sync. It does not
+   leave the network first, because its parent stays the same.
+
+A `403` with "This instance id is already a peer here" means that the two share another network.
+[Join Remote](08-networks-api.md#join-remote-rsa-handshake) says who has to go out of it; that instance joins it again afterwards.
+
+Who votes on a removal and on a join is in [Network types](../network-types.md).
