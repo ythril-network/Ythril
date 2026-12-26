@@ -179,10 +179,12 @@ describe('file sync is wired to ack only a 200', () => {
   // between safe and lossy — a source read is the cheapest place to pin them.
   const src = readFileSync(join(ROOT, 'server/src/sync/file-sync.ts'), 'utf8'); // file sync left the engine (Q-68)
 
-  it('records the ack from the pushed array, for a 200 and no other success: a proxy can answer 202 or 204 for a page the peer never took', () => {
+  it('records the ack from the pushed array, for a 200 whose answer was read and no other success: a proxy can answer 202 or 204 for a page the peer never took', () => {
     assert.match(src, /\nconst PAGE_TAKEN = 200;\n/);
-    assert.match(src, /if \(ackResp\.status === PAGE_TAKEN\)\s*\{\s*\n\s*recordFileTombstoneAck\(member\.instanceId, spaceId, ackedPositionFrom\(ourTombstones\)\)/,
-      'the file-tombstone push no longer acks only on a 200 from the array it sent');
+    const answered = src.slice(src.indexOf('if (ackResp.status === PAGE_TAKEN) {'), src.indexOf('transferRefusal(ackResp)'));
+    assert.ok(answered.length > 100, 'the branch of a 200 was not located');
+    assert.match(answered, /boundedJson<[^\n]*\(ackResp,[\s\S]*recordFileTombstoneAck\(member\.instanceId, spaceId, ackedPositionFrom\(ourTombstones\)\)/,
+      'the file-tombstone push no longer acks only on a 200 it could read, from the array it sent');
   });
 
   it('records it without an answer only for a page of which nothing is sent, and nowhere else', () => {

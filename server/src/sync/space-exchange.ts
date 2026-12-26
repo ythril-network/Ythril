@@ -323,7 +323,7 @@ async function exchangeSpaceWithMember(
   let reread: 'begin' | 'continue' | undefined;
   let pullEnded = !shouldPull;
   let pushEnded = !shouldPush;
-  let leg = 'receive';
+  let leg: 'receive' | 'push' | 'schema-snapshot' | 'files' = 'receive';
   try {
     // A space that owes its positions is not exchanged (design rev 8 §3): the turn is HELD for the cycle and counts no failure. Asked here so no
     // transfer starts on rows that are not paged yet; the readers and the writers ask it again inside, for a space that began to owe meanwhile.

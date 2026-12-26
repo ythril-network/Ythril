@@ -401,6 +401,8 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Sync:** a space a member declined stays named in the cycle's history when this instance's own database fails during the cycle.
 - **Sync:** an answer that nobody can read stops only the space it was for. The member's other spaces are still exchanged.
 - **Sync:** a member that refuses the file list or the file deletions is shown as failed, no longer as synced.
+- **Sync:** a file deletion is offered to a member again until the member's own answer confirms it.
+- **Sync:** an uploaded file counts as delivered only when the member's own answer says so. A newer file here could be replaced by the member's older one; the log line `FILE_REPLACED` names the path and the member.
 - **Spaces:** renaming a space no longer logs a warning about damaged records that it had just moved itself.
 - **Import/export:** a client still sending an upload the server refused early reads the refusal, not a cut after five seconds.
 - **Schema:** a passed round keeps a later edge-label declaration; a local RDF switch is not logged as the networks', and `rdf_switched_off` is answered only when RDF stops; a conversion write conflict is retried, not listed `functional_taken`; a resumed conversion counts every record.
