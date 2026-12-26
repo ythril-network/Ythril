@@ -22,6 +22,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { elapse } from '../_shared/sleep.mjs';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { build } from './_push-door.mjs';
@@ -118,7 +119,7 @@ describe('a file deletion takes its place above what a member acknowledged', { s
     assert.equal(deletion.rowSeq, undefined, 'fixture: the deletion names a version');
     assert.ok(deletion.positionAt > place, `the place ${deletion.positionAt} is not above ${place}`);
     assert.ok(deletion.deletedAt >= from && deletion.deletedAt <= inHours(0), `the date is ${deletion.deletedAt}`);
-    await new Promise(resolve => setTimeout(resolve, 5)); // two instants
+    await elapse(5, 'timestamps differ: the file made again is created after the deletion');
     const now = inHours(0);
     await putAFile(S, 'a.txt', { author: { instanceId: door.instanceId, instanceLabel: 'Receiver' }, createdAt: now, updatedAt: now });
     await door.sync();
