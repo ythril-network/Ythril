@@ -9,8 +9,9 @@
  *
  * ## What is held
  *
- * - A stored file that cannot be read back is refused with its own error, every file that was opened for it is closed again, and the folder is gone.
- * - A copy that cannot be made is refused with the error of the copy, and the folder is gone.
+ * - A stored file that cannot be read back is refused with its own error, every file that was opened for it is closed again, and the folder is gone. This
+ *   is asked of a file under another key and of one that turns out damaged when a part of it is read.
+ * - A copy that cannot be made is refused with the error of the copy, the stored file is closed again, and the folder is gone.
  * - A file that can be read gives its own bytes, in a file only this user can open, until it is disposed.
  *
  * "Heard" is asked of every stream at the end of the turn that opened it, before the system has answered: whether an error really comes, and when, is a
@@ -27,6 +28,8 @@ import path from 'node:path';
 import { waitFor } from '../_shared/wait-for.mjs';
 
 const OPENERS = ['createReadStream', 'createWriteStream'];
+/** Many times what the streams between the stored file and its copy hold, so a copy that breaks off leaves the stored file read in part. */
+const LARGE = 2 * 1024 * 1024;
 
 describe('a plaintext copy hears every stream it opens', () => {
   let root; let stored; let openPlaintextFile; let opened; let unheard;
@@ -87,13 +90,27 @@ describe('a plaintext copy hears every stream it opens', () => {
     assert.deepEqual(scratch(), []);
   });
 
-  it('a copy that cannot be made is refused with the error of the copy, and its folder is gone', async () => {
-    const abs = await store(crypto.randomBytes(1_000));
+  it('a stored file that turns out damaged when a part of it is read is refused with its own error, and nothing of the copy is left', async () => {
+    const abs = await store(crypto.randomBytes(LARGE));
+    const raw = fs.readFileSync(abs);
+    raw[1_000] ^= 1;
+    fs.writeFileSync(abs, raw);
+    watchStreams();
+    await assert.rejects(openPlaintextFile(abs, '.mp4'), { name: 'StoredFileUnreadable' });
+    sawTheStoredFile();
+    assert.deepEqual(unheard, [], 'opened with nobody listening');
+    await allClosed();
+    assert.deepEqual(scratch(), []);
+  });
+
+  it('a copy that cannot be made is refused with the error of the copy, the stored file is closed again, and the folder is gone', async () => {
+    const abs = await store(crypto.randomBytes(LARGE));
     watchStreams();
     // A name longer than a file system takes: the system itself refuses to open the copy.
     await assert.rejects(openPlaintextFile(abs, `.${'x'.repeat(300)}`), { code: 'ENAMETOOLONG' });
     sawTheStoredFile();
     assert.deepEqual(unheard, [], 'opened with nobody listening');
+    await allClosed();
     assert.deepEqual(scratch(), []);
   });
 
