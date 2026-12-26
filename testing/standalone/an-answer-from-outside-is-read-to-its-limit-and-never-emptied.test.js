@@ -67,6 +67,9 @@ const ROUTES = {
   '/refused-without-a-reason': (res) => { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{}'); },
   '/refused-with-a-message': (res) => { res.writeHead(429, { 'content-type': 'application/json' }); res.end('{"message":"later\\nplease"}'); },
   '/refused-with-a-code': (res) => { res.writeHead(429, { 'content-type': 'application/json' }); res.end('{"error":"too_many","message":"Too many requests."}'); },
+  '/refused-with-a-blank-message': (res) => { res.writeHead(429, { 'content-type': 'application/json' }); res.end('{"message":" \\t"}'); },
+  '/refused-with-a-blank-error': (res) => { res.writeHead(429, { 'content-type': 'application/json' }); res.end('{"error":" ","message":"later"}'); },
+  '/refused-with-a-long-message': (res) => { res.writeHead(429, { 'content-type': 'application/json' }); res.end(JSON.stringify({ message: 'x'.repeat(LIMIT / 2) })); },
   '/refused-at-length': (res) => { res.writeHead(500, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: `first\nsecond ${'x'.repeat(LIMIT / 2)}`, more: 'z' })); },
 };
 
@@ -180,6 +183,14 @@ describe('an answer from outside is read to its limit and never emptied', { skip
   it('a reason that a schema catalogue gives as a message is passed on too, alone or beside a code', async () => {
     assert.deepEqual((await catalogAnswer(await get('/refused-with-a-message'), 'entries')).body, { error: 'later\\nplease', message: 'later\\nplease' });
     assert.deepEqual((await catalogAnswer(await get('/refused-with-a-code'), 'entry')).body, { error: 'too_many', message: 'Too many requests.' });
+    const { body } = await catalogAnswer(await get('/refused-with-a-long-message'), 'entries');
+    for (const name of ['error', 'message']) assert.ok(body[name].length < 5_000, `${body[name].length} characters of the catalogue's message are passed on as ${name}`);
+  });
+
+  it('a reason of blanks is no reason: the other field is passed on, or it is said that the catalogue gave none', async () => {
+    const none = await catalogAnswer(await get('/refused-without-a-reason'), 'entries');
+    assert.deepEqual((await catalogAnswer(await get('/refused-with-a-blank-message'), 'entries')).body, none.body);
+    assert.deepEqual((await catalogAnswer(await get('/refused-with-a-blank-error'), 'entries')).body, { error: 'later', message: 'later' });
   });
 
   it('a catalogue is asked for its list at its public address and for an entry below it, however its address was written', () => {

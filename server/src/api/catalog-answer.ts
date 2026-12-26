@@ -29,7 +29,7 @@ export async function catalogAnswer(resp: Response, field: CatalogRequest['field
     const answer = await reading.catch(() => null);
     const said = (name: string): string | undefined => {
       const text = ownValue(answer, name);
-      return typeof text === 'string' && text !== '' ? peerText(text) : undefined;
+      return typeof text === 'string' && text.trim() !== '' ? peerText(text) : undefined;
     };
     const message = said('message');
     return { ok: false, status: resp.status, body: { error: said('error') ?? message ?? CATALOG_REFUSED, ...(message !== undefined ? { message } : {}) } };
