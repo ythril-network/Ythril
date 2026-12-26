@@ -1525,6 +1525,8 @@
   "spaces.schema.refusal.label.headline": "The schema was not saved because of these edge label declarations.",
   "spaces.schema.refusal.label.at": "{{label}}: {{text}}",
   "spaces.schema.refusal.more.one": "{{count}} more place in the schema is affected and not listed here.",
+  "spaces.schema.refusal.more.few": "{{count}} more places in the schema are affected and not listed here.",
+  "spaces.schema.refusal.more.many": "{{count}} more places in the schema are affected and not listed here.",
   "spaces.schema.refusal.more.other": "{{count}} more places in the schema are affected and not listed here.",
   "spaces.schema.refusedUnknownReason": "The server refused this setting. Change it, or check the schema for the details.",
   "spaces.schema.refusal.label.self": "The name from the other end is this label itself. For a label that reads the same from both ends, choose “The same label from both ends”.",

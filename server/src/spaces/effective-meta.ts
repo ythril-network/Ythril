@@ -25,7 +25,7 @@ import { getConfig, saveConfig } from '../config/loader.js';
 import { effectiveMeta, replicatedMetaOf } from '../sync/replicated-meta.js';
 import { PER_TYPE_META_FIELD } from './meta-fields.js';
 import { HIERARCHY_SIZE_MAX, rdfIsOn, relationDeclarationsOf } from '@ythril-network/schema/internal';
-import { log, peerText } from '../util/log.js';
+import { log, peerList, peerText } from '../util/log.js';
 import { derivedFromStored, type ParsedSpaceMeta, type ParsedTypeSchema } from './body-schemas.js';
 import { updateSpace } from './spaces.js';
 import { applyingWhatTheNetworkDecided, assertSchemaWritable } from './schema-write-gate.js';
@@ -113,8 +113,8 @@ export function recomputeEffectiveMeta(spaceId: string, persist = false, says = 
 function sayNotRead(spaceId: string): void {
   const meta = getSpaceMeta(spaceId), kinds = meta ? kindsNotRead(meta) : [];
   if (kinds.length === 0) return;
-  const named = kinds.map(kind => (kind === 'edge' ? 'edge labels' : `${kind} types`)).join(' and the ');
-  log.warn(`Schema for '${peerText(spaceId)}': the ${named} inherit more from each other than the limit of ${HIERARCHY_SIZE_MAX.toLocaleString('en-US')} in all. `
+  const named = kinds.map(kind => (kind === 'edge' ? 'edge labels' : `${kind} types`));
+  log.warn(`Schema for '${peerText(spaceId)}': the ${peerList(named, ' and the ')} inherit more from each other than the limit of ${peerText(HIERARCHY_SIZE_MAX.toLocaleString('en-US'))} in all. `
     + 'What they declare of one another is kept and not read, so each stands for itself alone, until a version of the schema under the limit arrives');
 }
 
