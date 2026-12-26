@@ -38,6 +38,7 @@
  */
 import { shapeError } from './write-shape.js';
 import { JSON_BODY_MAX_BYTES } from '../config/body-limits.js';
+import { overCodePoints } from '../util/code-points.js';
 import { MAX_FACT_LENGTH, MAX_FACT_LENGTH_TEXT, MAX_LINKS_PER_KIND, countError } from '../util/request-bounds.js';
 import { LINK_INPUT_FIELDS, type KnowledgeType } from '../config/types-knowledge.js';
 import { parseRecurrence } from './recurrence.js';
@@ -45,9 +46,9 @@ import { parseRecurrence } from './recurrence.js';
 /** The most bytes one record may hold as UTF-8 JSON: the JSON body bound, so no record a door takes can exceed it. */
 export const MAX_RECORD_BYTES = JSON_BODY_MAX_BYTES;
 
-/** Whether a fact's text is over its cap: the one comparison, for a door that answers the cap in words of its own. */
+/** Whether a fact's text is over its cap, in the count a member's record is taken by: the one comparison, for a door that answers the cap in words of its own. */
 export function factTextOverCap(fact: string): boolean {
-  return fact.length > MAX_FACT_LENGTH;
+  return overCodePoints(fact, MAX_FACT_LENGTH);
 }
 
 /** The fact text's refusal, in the words the shape table and the doors have always answered, or `null`. */

@@ -225,7 +225,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Recall:** on a collection of 1 000 records or more, a query word held by 1 000 or more of them no longer ranks the text search; a recall there answers in milliseconds, not seconds; a query of only such words ranks by meaning alone, and only its first 16 distinct words count.
 - **Recall:** the collection, projection and parent-file steps of a recall result live in their own module; no answer changes.
 - **API:** a store failure on `POST /api/<tool>` and on MCP reads `Error: ` before its sentence, as every other tool error does; the structured body's `error` and other routes' sentences are unchanged.
-- **API:** on REST, the length limits for spaces, schemas, the schema library, tokens and networks count characters (code points), as MCP does: most emoji are one, where they were two. A webhook secret needs 8 characters in the same count; stored secrets stay valid.
+- **API:** the length limits of request bodies count characters (code points): most emoji are one, where they were two. This covers facts, schemas, spaces, tokens, networks, models, reviews, conflicts and invites. A webhook secret needs 8 characters in the same count; stored secrets stay valid.
 - **Ingest:** `ingest` (REST and MCP) limits each `extraction` list (sessions 1000, entities 5000, existing entities 5000, dated events 5000, claims 20000, edges 20000); past one is a 400 naming the list and limit, writing nothing.
 - **Metrics:** the sync tombstone metrics are declared in a module of their own; their names, labels and help texts are unchanged.
 - **Metrics:** the help text of `ythril_embedding_queue_depth` says it counts embedding calls in flight, not a backlog of jobs; its name and value are unchanged.
