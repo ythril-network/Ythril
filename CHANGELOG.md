@@ -24,8 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Files:** an upload over 10 MB in the web client shows as done only when the server has stored the file. Where it could not, the file is sent once more, and then the row says that it was not stored and offers Retry.
 - **Backups:** a backup that cannot be written to its end is reported as failed with the disk's error, and leaves nothing behind.
 - **Import:** with encryption at rest, an import gives the disk space it used back when it ends.
-- **Schemas:** rules have two more limits: at most 10,000 in one schema, and at most 10,000 parts in the patterns of one rule when their counts are written out.
-- **API:** on REST, the length limits for spaces, schemas, the schema library, tokens and networks count characters (code points), as MCP does: most emoji are one, where they were two. A webhook secret needs 8 characters in the same count; stored secrets stay valid.
+- **Schemas:** rules have three more limits: at most 10,000 in one schema, at most 10,000 parts in the patterns of one rule when their counts are written out, and at most 2,000,000 parts in those of all types together.
+- **API:** on REST, the length limits for spaces, schemas, the schema library, tokens and networks count characters (code points), as MCP does: most emoji are one, not two. A change note keeps the old count. A webhook secret needs 8 characters in the new one; stored secrets stay valid.
 
 ## [6.5.15] — 2026-12-26
 
