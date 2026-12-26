@@ -349,7 +349,9 @@ and must name its own spaces in `rights`.
 (`schemaLibrary`) each exist for a single door, so `POST /api/tokens` answers `403` to either one before it reads the
 body: a peer token whose rights were raised would otherwise hand out tokens with its own matrix and no peer binding,
 which a peer's revocation would not reach. Mint with your own token. The same two kinds renew no token
-(`POST /api/tokens/:id/regenerate`) and cannot approve an AI connector either (see [MCP](16-mcp.md)); a connector's own token can.
+(`POST /api/tokens/:id/regenerate`), make no invite and no invite key ([Invite API](08a-invite-api.md)), join no network of another
+instance ([Join Remote](08-networks-api.md#join-remote-rsa-handshake)), and cannot approve an AI connector either (see
+[MCP](16-mcp.md)); a connector's own token can.
 
 **A peer-bound token stores no file as this instance's own upload.** A peer delivers files through the sync door
 (`POST /api/files/:spaceId`, as an arrival), and that door refuses `description`, `tags`, `properties` and `ttlDays` with a
@@ -357,25 +359,27 @@ which a peer's revocation would not reach. Mint with your own token. The same tw
 user door and answers a peer-bound token `403` (it is not offered in that token's `tools/list`).
 
 **A peer-bound token reaches the spaces its instance shares with this one.** The rule is the same at every door, REST and MCP
-alike, and it is asked for each request, so a change of the membership counts from the next one on; an event stream that is open
-ends at the next event.
+alike, and it is asked for each request, so a change of the membership counts from the next one on; an open event stream of a
+space ends at its next event.
 
 | The instance is here | It reaches |
 |---|---|
 | a member of a `club`, `closed` or `democratic` network | the network's spaces, to read and write |
-| the parent in a `braintree`, also one taken with `reparent-self`, or the publisher in a `pubsub` | the network's spaces, to read and write |
+| the parent in a `braintree`, the publisher in a `pubsub` | the network's spaces, to read and write |
+| a parent taken with `reparent-self` | the network's spaces, to read, and to write files |
 | a child in a `braintree`, a subscriber in a `pubsub` | the network's spaces, to read |
 | waiting for a vote on its join, or still in its handshake | no space |
-| in no network that this instance knows | what the token's `rights` say, as for any token, until the next start of this instance revokes it |
+| in no network that this instance knows | what the token's `rights` say, as for any token, until the next start of this instance revokes it. `instanceAdmin`, and with it creating spaces and administering them all, does not count |
 
-In the first three rows a space that the token's `rights` do not name stays closed.
+In the first four rows a space that the token's `rights` do not name stays closed.
 A right to create spaces (`createSpaces`) that somebody gave such a token stays. Its instance reaches a new space once a network
 the two share carries it. For work that is not sync, make a token without `peerInstanceId`.
 
-**Administrator rights on a peer-bound token hold in full.** A token with `peerInstanceId` and `instanceAdmin: true` is an
-administrator's token. It reaches everything here outside `/api/sync/*`. Removing its instance from a network takes nothing from it
-while the two still share another one; it is revoked with the last. To end it before that, delete the token itself. Never give such a
-token to another instance. A handshake never makes one.
+**Administrator rights on a peer-bound token hold while its instance is a member of a network here.** A token with `peerInstanceId`
+and `instanceAdmin: true` is then an administrator's token. It reaches everything here outside `/api/sync/*`. Removing its instance
+from a network takes nothing from it while the two still share another one. With the last one it is revoked; where a join of that
+instance still waits for a vote, the token stays for the join and reaches nothing. To end it before that, delete the token itself.
+Never give such a token to another instance. A handshake never makes one.
 
 The log names each such administrator's token at every start. It also names a peer-bound token that has rights for every space or
 the right to create spaces, and one made by hand that names a space its instance does not reach.

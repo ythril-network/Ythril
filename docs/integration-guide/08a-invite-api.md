@@ -17,6 +17,9 @@ Authorization: Bearer <admin-token>
 { "networkId": "net-uuid" }
 ```
 
+Needs instance admin, or administering every space the network carries. A peer-bound token is refused with `403`, whatever its
+rights; the same holds for `POST /api/networks/:id/invite`.
+
 Optional fields:
 
 | Field | Purpose |
@@ -137,6 +140,10 @@ must carry `Authorization: Bearer <a token the inviter issued to that peer>` —
 it the apply is refused with `403` and nothing is minted. An id the inviter does not know needs no header.
 `POST /api/networks/join-remote` sends the header itself, and on the joiner's side it refuses an inviter that claims
 the id of a peer it already knows unless the invite URL has that peer's recorded origin.
+
+**`409` from this step** says that the invite was applied before, that the instance is a member of this network already, or
+that it became a member here in another way while this step ran. In the last case the handshake has ended and its token is
+revoked: ask for a new invite and join again.
 
 ---
 

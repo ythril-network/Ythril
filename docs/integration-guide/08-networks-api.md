@@ -14,7 +14,7 @@ Since F-34 a token below instance admin acts on a network through the **`network
 | `PATCH /api/networks/:id` | `admin` — the settings are shared by every space |
 | `DELETE /api/networks/:id` | `write` for a membership you established, `admin` for anyone's (or one with no recorded establisher) |
 | `POST /api/networks/:id/spaces` | `admin` on every space it already carries, and `write` on the space being added — or administering each of them. On club, closed and democratic networks it opens a vote |
-| `POST /api/networks/join-remote` | `write` on every existing local space the join maps to; a space it would create needs `createSpaces` and a floor of `write` too, and the joining token becomes the administrator of each space the join creates. A token that may join no network at all is refused (`403`) before the inviter is called; any other is checked after the handshake's apply and before finalize — refused, nothing is written and the handshake expires. A join that carries no space at all is refused (`403`) to every token below instance admin: a rung is held on spaces, and the network it would leave behind would have none |
+| `POST /api/networks/join-remote` | `write` on every existing local space the join maps to; a space it would create needs `createSpaces` and a floor of `write` too, and the joining token becomes the administrator of each space the join creates. A token that may join no network at all, as every peer-bound token, is refused (`403`) before the inviter is called; any other is checked after the handshake's apply and before finalize — refused, nothing is written and the handshake expires. A join that carries no space at all is refused (`403`) to every token below instance admin: a rung is held on spaces, and the network it would leave behind would have none |
 
 **A network that carries no space is the instance admin's alone.** "The rung on every space it carries" is true of an empty list for nobody below instance admin, so a network emptied of its last space (taking a space out of a network leaves the network in the configuration) is not in `GET /api/networks` or `network_peers` for any other token, and every route above answers `404` for it, never `403`. The instance administrator still sees it, changes it, adds a space to it and leaves it, which is how an operator tidies one up; leaving it is theirs too, because granting it to every token with a rights matrix would restore the "empty means everyone" reading. A re-apply of an earlier join whose spaces were all filtered out by an older peer is not refused for that reason.
 
@@ -501,7 +501,7 @@ MCP: `network_join_by_key` with the same fields.
 | status | when |
 |---|---|
 | `400` | a malformed body, answered `{ "error", "issues": [{ "code", "path" }] }` naming each failing field and never a received value ([Error Format](03-auth-and-limits.md#error-format)), or a URL that is not a safe peer URL |
-| `403` | the publisher does not recognise the key, or the token is short on a right the join needs |
+| `403` | the publisher does not recognise the key, or the token is short on a right the join needs or is bound to a peer |
 | `429` | too many joins by key are open for that network on the publisher |
 | `502` | the publisher could not be reached, or answered without a usable handshake |
 
@@ -579,6 +579,12 @@ Executes the full 3-step RSA handshake server-side. No plaintext tokens cross th
 | `join_mapping_collision` | two of the network's spaces would land on one local space, or a `spaceMap` key is one space's shown name and another space's network id, so it could mean either |
 | `network_id_aliased` | joining a network this instance already carries would move one of its spaces: a network id already reaching a different local space, or a local space already syncing under another of the network's ids |
 | `invalid_answer` | the inviter named a space with an id no space can have |
+
+**`409` with "This handshake has ended"** means that the inviter's `instanceId` became a member here in another way, at another
+address, while the two instances talked. The join stores nothing and the token it made is revoked. Ask for a new invite and join
+again. Where the answer adds that the inviting instance may list this one as a member already, the inviter had finished its half: its
+operator removes this instance from that network first (`DELETE /api/networks/:id/members/:instanceId`), because a member gets no
+new invite.
 
 The answer's `spaceMap` lists every alias the join recorded — the ones you asked for and the ones a renamed space needed. **Changed in 5.6.0**: it used to list only the ones you asked for.
 
