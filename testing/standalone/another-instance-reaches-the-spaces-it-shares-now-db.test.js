@@ -215,6 +215,21 @@ describe('what another instance reaches here', { skip }, () => {
     assert.deepEqual(await administers(), [403, 403], 'no network names it');
   });
 
+  it('it does not stand in for the last administrator of this instance, whose token stays', async () => {
+    arrange(carrying('club', ONE, FIRST, 'both'));
+    const theirs = await Promise.all([PEER, THIRD].map(id => d.mint('root by hand', {}, { peerInstanceId: id, admin: true })));
+    const revoke = async (id) => (await d.rest(admin.key, 'DELETE', `/api/tokens/${id}`)).status;
+    const last = d.loader.getConfig().tokens.find(t => t.id === admin.id);
+    try {
+      assert.equal(await revoke(admin.id), 409);
+    } finally {
+      // The other cases ask with this token.
+      d.loader.mutateConfig(cfg => { if (!cfg.tokens.some(t => t.id === last.id)) cfg.tokens.push(last); });
+    }
+    const second = await d.mint('of a second person', {}, { admin: true });
+    for (const { id } of [second, ...theirs]) assert.equal(await revoke(id), 204);
+  });
+
   // What makes such a token gives none either: `an-unfinished-handshake-ends-when-its-instance-joins-db.test.js`.
   it('no step of the server adds administrator rights to it: not one more space, not a new secret, not its own request', async () => {
     arrange(carrying('club', ONE, FIRST, 'both'), carrying('pubsub', TWO, NAMESAKE, 'push'));
@@ -341,18 +356,20 @@ describe('it follows the membership', { skip }, () => {
   };
   for (const [how, go] of Object.entries(goes)) {
     it(`the token of an instance whose join only waited for a vote ends when this one ${how}`, async () => {
-      const [INVITED, MEMBER, TWICE] = ['c4', 'd5', 'e6'].map(n => `ffffffff-0000-4000-8000-0000000000${n}`);
-      const [entered, invited, sharing, twice] = await Promise.all([PEER, INVITED, MEMBER, TWICE].map(id => handed([FIRST, SECOND], { peerInstanceId: id })));
+      const [INVITED, MEMBER, TWICE, LATE] = ['c4', 'd5', 'e6', 'f7'].map(n => `ffffffff-0000-4000-8000-0000000000${n}`);
+      const [entered, invited, sharing, twice, late] = await Promise.all([PEER, INVITED, MEMBER, TWICE, LATE].map(id => handed([FIRST, SECOND], { peerInstanceId: id })));
       d.loader.mutateConfig(cfg => { cfg.tokens.find(t => t.id === invited.id).unfinished = {}; });
+      // The deadline of this one is over, and nothing has concluded it yet.
+      const overdue = { ...waits(LATE), openedAt: new Date(Date.now() - 7_200_000).toISOString(), deadline: new Date(Date.now() - 3_600_000).toISOString() };
       arrange(
         network('closed', [member(MEMBER)], { id: ONE, spaces: [FIRST], pendingRounds: [waits(TWICE)] }),
-        network('closed', [member(THIRD)], { id: TWO, spaces: [SECOND], pendingRounds: [waits(PEER), waits(INVITED, invited.id), waits(MEMBER), waits(TWICE)] }),
+        network('closed', [member(THIRD)], { id: TWO, spaces: [SECOND], pendingRounds: [waits(PEER), waits(INVITED, invited.id), waits(MEMBER), waits(TWICE), overdue] }),
       );
       const status = async ({ key }) => (await READS['POST /api/filter'](key, SECOND)).status;
-      for (const token of [entered, invited]) assert.equal(await status(token), 403, 'the join waits');
+      for (const token of [entered, invited, late]) assert.equal(await status(token), 403, 'the join waits');
       const gone = await go();
       assert.equal(gone.status, 204, gone.text);
-      assert.deepEqual([await status(entered), await status(invited)], [401, 401]);
+      assert.deepEqual([await status(entered), await status(invited), await status(late)], [401, 401, 401]);
       await assertReaches(sharing.key, FIRST, 'write', 'a member of the other network');
       await assertReaches(twice.key, SECOND, 'none', 'its join still waits in the other network');
     });
