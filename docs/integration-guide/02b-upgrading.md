@@ -92,8 +92,8 @@ here and over it there.
 
 | Change | An older peer receiving it | An older peer sending it |
 |---|---|---|
-| A schema with a text that is over a limit only in the older count | Refuses that network's schema whole, names the field in its log, and keeps the schema it has | Sends no such text |
-| A fact that is over the limit only in the older count | Does not store it, and names its id in its log | Sends no such fact |
+| A schema with a text that is over a limit only in the older count | Refuses that network's schema whole, names the field in its log, and keeps the schema it has | Sends one only when it holds it since before a rollback; it is taken here |
+| A fact that is over the limit only in the older count | Does not store it, and names its id in its log | Sends one only when it holds it since before a rollback; it is taken here |
 | A rollback to a build with the older count | Starts, and keeps the facts and the space's own schema as they are. A save that sends such a text is refused until the text is shorter, and so is a save that changes anything else in a type that holds one. From a schema that a network gave, it leaves out the type or the field that holds one, without a line in its log. It does not run a pattern of that kind: a `strict` space refuses the records it applies to until the pattern is shorter | Not applicable |
 
 A 7.0.0 network admits no older peer, so these cells arise only on a single instance rolled back, or from a backup restored.
