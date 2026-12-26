@@ -14,7 +14,7 @@
  * - A file that can be read gives its own bytes, in a file only this user can open, until it is disposed.
  *
  * "Heard" is asked of every stream at the end of the turn that opened it, before the system has answered: whether an error really comes, and when, is a
- * race the test does not depend on.
+ * race the test does not depend on. A stream that was closed again in that turn is asked too.
  *
  * No database. Run: node --test testing/standalone/a-plaintext-copy-hears-every-stream-it-opens.test.js   (requires a prior `npm run build:server`)
  */
@@ -66,11 +66,13 @@ describe('a plaintext copy hears every stream it opens', () => {
       fs[name] = (...args) => {
         const stream = real[name].apply(fs, args);
         opened.push(stream);
-        process.nextTick(() => { if (!stream.destroyed && stream.listenerCount('error') === 0) unheard.push(`${name} ${path.basename(String(args[0]))}`); });
+        process.nextTick(() => { if (stream.listenerCount('error') === 0) unheard.push(`${name} ${path.basename(String(args[0]))}`); });
         return stream;
       };
     }
   };
+  /** The control of a case: the watch saw the server open the stored file, so the case watches something. */
+  const sawTheStoredFile = () => assert.ok(opened.some((stream) => path.basename(String(stream.path)) === 'clip.mp4'), 'the stored file was not seen opening, so this case watches nothing');
   const scratch = () => fs.readdirSync(stored.storedTmpDir());
   const stillOpen = () => opened.filter((stream) => !stream.closed).map((stream) => path.basename(String(stream.path)));
   const allClosed = () => waitFor(() => stillOpen().length === 0, 5_000, 10, () => `still open: ${stillOpen().join(', ')}`, { what: 'every opened file to be closed' });
@@ -80,7 +82,6 @@ describe('a plaintext copy hears every stream it opens', () => {
     useKey(2);
     watchStreams();
     await assert.rejects(openPlaintextFile(abs, '.mp4'), { name: 'StoredFileUnreadable' });
-    assert.ok(opened.length > 0, 'no stream was seen, so this case watches nothing');
     assert.deepEqual(unheard, [], 'opened with nobody listening');
     await allClosed();
     assert.deepEqual(scratch(), []);
@@ -91,6 +92,7 @@ describe('a plaintext copy hears every stream it opens', () => {
     watchStreams();
     // A name longer than a file system takes: the system itself refuses to open the copy.
     await assert.rejects(openPlaintextFile(abs, `.${'x'.repeat(300)}`), { code: 'ENAMETOOLONG' });
+    sawTheStoredFile();
     assert.deepEqual(unheard, [], 'opened with nobody listening');
     assert.deepEqual(scratch(), []);
   });
