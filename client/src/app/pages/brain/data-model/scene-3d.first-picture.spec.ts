@@ -3,7 +3,7 @@
  *
  * What it prevents: a page that stands still once more after the wait for the places is over. The scene drew the face of every box, handed every
  * page of faces to the graphics and drew the picture in one frame, which held the page for as long as all of that took. Each case is a rule:
- * - a frame draws faces for no longer than a slice, and hands over at most one page of them;
+ * - a frame draws faces for no longer than a slice, or hands over one page of them, and never does both;
  * - nothing is drawn on the canvas until every face is ready: the reader never sees boxes without their words, and the mark that says the model is
  *   shown is written in the frame that draws it;
  * - the same holds for a new painter after Retry;
@@ -119,9 +119,10 @@ describe('the first picture of a scene whose places are there', () => {
 
   it('no frame hands over more than one page of faces', () => {
     const model = typesAlone(TWO_PAGES), { next } = open(model, placedInAGrid(model));
-    const pages = untilDrawn(next).map((d) => d.pages);
+    const did = untilDrawn(next), pages = did.map((d) => d.pages);
     expect(sum(pages), 'premise: the faces take more than one page').toBeGreaterThan(1);
     expect(Math.max(...pages), 'a frame handed over several pages').toBe(1);
+    expect(did.filter((d) => d.faces > 0 && d.pages > 0), 'a frame drew faces and handed a page over as well').toEqual([]);
   });
 
   it('a new painter after Retry is made ready the same way', () => {

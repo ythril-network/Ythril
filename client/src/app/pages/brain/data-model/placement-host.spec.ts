@@ -14,7 +14,7 @@ import { manyTypes } from './er-model-many.fixture';
 import { sceneModelOf } from './er-scene-model';
 import { forgetPlacements, placeInSteps } from './placement-host';
 import { runPlacementRequest, type PlacementMessage } from './placement-request';
-import { openingView, placeScene } from './scene-geometry';
+import { openingView, openingViewAt, placeScene } from './scene-geometry';
 
 const VIEW = { width: 1280, height: 720 };
 const sceneOf = (count: number): ReturnType<typeof sceneModelOf> => sceneModelOf(manyTypes(count));
@@ -112,5 +112,14 @@ describe('the placement off the page\'s thread', () => {
     const other = await placeInSteps(sceneOf(41), VIEW, () => undefined, signal);
     expect(LoopbackWorker.made).toBe(2);
     expect(other.points.size).toBe(41);
+  });
+
+  it('the kept points come with the opening view of the window there is now', async () => {
+    vi.stubGlobal('Worker', LoopbackWorker);
+    const signal = new AbortController().signal, narrow = { width: 460, height: 720 }, scene = sceneOf(40);
+    const first = await placeInSteps(scene, VIEW, () => undefined, signal), now = await placeInSteps(sceneOf(40), narrow, () => undefined, signal);
+    expect(LoopbackWorker.made, 'premise: the points are the kept ones').toBe(1);
+    expect(now.open, 'premise: the two windows have views of their own').not.toEqual(first.open);
+    expect(now.open).toEqual(openingViewAt(scene, first.points, first.open, narrow));
   });
 });

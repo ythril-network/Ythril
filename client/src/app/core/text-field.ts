@@ -6,6 +6,7 @@
  * - `isTextField(target)`: whether a key sent to `target` is that element's own: a text-like input, a textarea, a select or an editable element.
  * - `isSearchKey(event)`: "/" alone, from anything but a text field: the key that moves the focus to a tab's search.
  * - `isFindKey(event)`: Ctrl+F or Cmd+F, the find key a tab's search may take over.
+ * - `keyIsFor(event, root)`: whether a key heard on the document is for one part of the page, which the focus stands in or which it left to nothing.
  *
  * ## What it prevents
  *
@@ -45,6 +46,16 @@ export function isTextField(target: KeyTarget | null): boolean {
   const tag = target.tagName.toUpperCase();
   if (tag === 'INPUT') return TEXT_INPUT_TYPES.has((target.type || 'text').toLowerCase());
   return TEXT_FIELD_TAGS.has(tag) || target.isContentEditable === true;
+}
+
+/**
+ * Whether `e`, heard on the document, is for the part of the page `root`: the focus stands in it, or on nothing, as after a click on plain text. A
+ * key that a field took (a search's Escape that emptied it) or that was sent to a field is the field's, wherever the focus stands.
+ */
+export function keyIsFor(e: KeyboardEvent, root: Element): boolean {
+  const focused = document.activeElement;
+  if (focused && focused !== document.body && !root.contains(focused)) return false;
+  return !isTextField(focused) && !e.defaultPrevented && !(e.target instanceof HTMLElement && isTextField(e.target));
 }
 
 /** Whether `e` asks for search: "/" with no Ctrl, Cmd or Alt, sent to anything but a text field. */
