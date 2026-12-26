@@ -36,8 +36,8 @@ import { highestStored } from '../util/index-top.js';
 import { SEQ_CARRYING } from '../util/seq.js';
 import { col } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { getConfig } from '../config/loader.js';
-import { eachMemberMarkOf } from './receive-marks.js';
+import { getConfig, isConfigLoaded } from '../config/loader.js';
+import { highestOwnMark } from './receive-marks.js';
 import { fileFeedFloorOf } from '../files/file-feed-floor.js';
 
 /**
@@ -45,7 +45,7 @@ import { fileFeedFloorOf } from '../files/file-feed-floor.js';
  *
  * **The stored maximum, and the marks.** The marks this instance answers for (`lastPosPushed`, `lastPosServed`, each cut at the instance's own settled cap when it
  * was recorded, `ownPositionMark`, `sync/served-watermark.ts`) enter the seed beside the stored maximum, read through the one walk over every member's marks
- * (`eachMemberMarkOf`, `sync/receive-marks.ts`) of every network. After a restore that lost the stored maximum (a database replaced, the data folder lost) a peer
+ * (`highestOwnMark`, `sync/receive-marks.ts`) of every network. After a restore that lost the stored maximum (a database replaced, the data folder lost) a peer
  * still holds a mark in OUR stream, and a stamp below it would never be offered again. `lastPosReceived` is the PEER's position space and never enters the seed.
  */
 async function positionFloor(spaceId: string): Promise<number> {
@@ -57,16 +57,8 @@ async function positionFloor(spaceId: string): Promise<number> {
 
 /** The highest `lastPosPushed` / `lastPosServed` any member of any network holds for the space: marks that were capped when they were recorded. */
 function ownMarksFloor(spaceId: string): number {
-  let top = 0;
-  let cfg;
-  try { cfg = getConfig(); } catch { return 0; } // before setup there is no member
-  for (const net of cfg.networks ?? []) {
-    eachMemberMarkOf(net, spaceId, (marks, _mark, _who) => {
-      const v = marks[spaceId];
-      if (typeof v === 'number' && Number.isSafeInteger(v) && v > top) top = v;
-    }, ['lastPosPushed', 'lastPosServed']);
-  }
-  return top;
+  if (!isConfigLoaded()) return 0; // before setup there is no member
+  return highestOwnMark(getConfig().networks ?? [], spaceId, ['lastPosPushed', 'lastPosServed'], v => (Number.isSafeInteger(v) ? v as number : undefined));
 }
 
 /** THE records stream. Its one export that is an object: the clock's functions take it, and nothing else builds a stream of records. */

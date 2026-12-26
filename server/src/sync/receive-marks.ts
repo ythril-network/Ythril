@@ -38,6 +38,26 @@ export function eachMemberMarkOf(
 }
 
 /**
+ * The highest of the marks `which` that any member of any of `networks` holds for the space, as a number. `unitsOf` reads one mark and answers
+ * undefined for a value that is no position, which is passed over. 0 when there is none.
+ *
+ * It is for the marks that are places in this instance's OWN stream: a clock that hands out positions starts above them, or the member they belong to
+ * counts as having what it was never sent.
+ */
+export function highestOwnMark(
+  networks: readonly NetworkConfig[],
+  localSpaceId: string,
+  which: readonly PerSpaceWatermark[],
+  unitsOf: (mark: unknown) => number | undefined,
+): number {
+  let top = 0;
+  for (const net of networks) {
+    eachMemberMarkOf(net, localSpaceId, (marks) => { top = Math.max(top, unitsOf(marks[localSpaceId]) ?? 0); }, which);
+  }
+  return top;
+}
+
+/**
  * Forget EVERY mark each member of `net` holds for `localSpaceId`: the space was wiped or left, so the next exchange reads it from the
  * start. Marks are per SPACE, never per family (one position covers every family), so a wipe of any types forgets all of them. Mutates
  * `net` in place; the caller saves, in the same write as whatever made the marks wrong.
