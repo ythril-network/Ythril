@@ -26,7 +26,7 @@
 import { performance } from 'node:perf_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  ruleEngine, ENGINE_INPUT_CAPS, compileRule, rulesIn, namesKinds, spaceRuleKinds, LONGEST_CHECKED_STRING,
+  ruleEngine, ENGINE_INPUT_CAPS, compileRule, propertiesNamedIn, rulesIn, namesKinds, spaceRuleKinds, LONGEST_CHECKED_STRING,
   type CompiledRule, type Refs, type StoredRule,
 } from '@ythril-network/schema/internal';
 import { KNOWLEDGE_TYPES } from '../config/types-knowledge.js';
@@ -72,24 +72,35 @@ function engineSelf(kind: ViewKind, view: RecordView): Record<string, unknown> {
 
 // ── Write time: what the rules say about one record ─────────────────────────────────────────────────────────────────────────────────
 
-/** A compiled rule for one kind and one declared-property set: the program and what it reads, or dead. */
+/** A compiled rule for one kind: the program and what it reads, or dead. */
 type Program = CompiledRule;
+const DEAD: Program = Object.freeze({ ok: false });
+
+/** A rule as it is kept: the properties its text names, and its program: of a type's rule where every one of them is declared, of a space's rule over the open map. */
+interface KeptRule { names: readonly string[]; program: Program }
 
 let compileHits = 0;
 let compileMisses = 0;
 let compileEvictions = 0;
 const onEvict = (): void => { compileEvictions++; };
-let programs = new LruMap<string, Program>(PROGRAM_CACHE_FLOOR, onEvict);
+let programs = new LruMap<string, KeptRule>(PROGRAM_CACHE_FLOOR, onEvict);
 
-/** The program for `text` in `kind` against `declared` (`null`: a space rule's open map). Dead when it no longer compiles or reads what is not declared. */
+/**
+ * The program for `text` in `kind` against `declared` (`null`: a space rule's open map). Dead when it no longer compiles or reads what is
+ * not declared. Of the declared properties a program depends on those its text names, and on nothing but whether each is declared: so it
+ * is kept once for a kind, a level and a text, and the names are asked for the type in hand.
+ */
 function programFor(kind: ViewKind, level: 'type' | 'space', declared: ReadonlySet<string> | null, text: string): Program {
-  const key = `${kind}\u0000${level}\u0000${declared === null ? '*' : [...declared].sort().join('\u0001')}\u0000${text}`;
-  const cached = programs.get(key);
-  if (cached) { compileHits++; return cached; }
-  compileMisses++;
-  const program = compileRule(kind, level, declared, text);
-  programs.set(key, program);
-  return program;
+  const key = `${kind}\u0000${level}\u0000${text}`;
+  let kept = programs.get(key);
+  if (kept) compileHits++;
+  else {
+    compileMisses++;
+    const names = propertiesNamedIn(text);
+    kept = { names, program: compileRule(kind, level, declared === null ? null : new Set(names), text) };
+    programs.set(key, kept);
+  }
+  return declared === null || kept.names.every(name => declared.has(name)) ? kept.program : DEAD;
 }
 
 let evaluations = 0;
@@ -325,7 +336,7 @@ export async function checkStoredRules(): Promise<{ invalid: number; engine: boo
   }
   invalidTotal = total;
   const wanted = Math.max(PROGRAM_CACHE_FLOOR, 2 * ruleCount);
-  if (wanted > programs.max) programs = new LruMap<string, Program>(wanted, onEvict);
+  if (wanted > programs.max) programs = new LruMap<string, KeptRule>(wanted, onEvict);
   return { invalid: total, engine: true };
 }
 
