@@ -83,6 +83,26 @@ describe('the data model bench routing rows can fail', () => {
   });
 });
 
+/** The opening row of the 2,000-type space (Q-1121): the page's longest task until the model is shown, held to 200 ms. */
+describe('the data model bench opening row can fail', () => {
+  const row = (shown, ...tasks) => bench.openingTaskHolds({ shown, tasks: tasks.map(([start, ms]) => ({ start, ms })) });
+
+  it('fails on a task over 200 ms that began before the model was shown, and names when', () => {
+    assert.deepEqual(row(9000, [100, 60], [4000, 250], [5000, 90]), { longest: 250, at: 4000, holds: false });
+    assert.equal(row(9000, [100, 60], [4000, 200]).holds, true);
+  });
+
+  it('fails when the model was never shown, whatever the tasks', () => {
+    assert.equal(row(undefined, [100, 60]).holds, false);
+    assert.equal(row(0).holds, false);
+  });
+
+  it('takes no long task for none that was long, and leaves out one that began after the model was shown', () => {
+    assert.equal(row(9000).holds, true);
+    assert.equal(row(9000, [100, 60], [9100, 900]).longest, 60);
+  });
+});
+
 /**
  * The bench's one way to click a box (Q-1115, perf round 4). The measured defect: on the 120-type space the bench found Phase-6 clickable, and
  * 626 ms later, when its click landed, the details panel (dp-schema-unavailable) had opened over it, so no press reached the scene and the bench

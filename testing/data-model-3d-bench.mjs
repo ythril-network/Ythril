@@ -19,6 +19,8 @@
  * Both are measured on two spaces: `bench-dm-yflows` (the y-flows types and joins, client/src/app/core/diagram-layout/yflows-model.fixture.json)
  * and `bench-dm-120` (120 types, 2,400 records, 1.6 edges a record, testing/_shared/synthetic-graph-seed.mjs); a row holds each space's
  * type boxes drawn to its number of types.
+ * - opening (Q-1121): on `bench-dm-2000` (2,000 types), no task of the page over 200 ms from the navigation to `data-model:model-shown`, the mark
+ *   the scene writes with its first picture. The time until then is reported.
  *
  * ## Why picks are timed under reduced motion
  *
@@ -74,7 +76,7 @@
  * 2. `npm run build:client` first, so the server serves the bundle under test.
  * 3. Put an admin token in a file outside the checkout and name it in BENCH_TOKEN_FILE.
  * 4. `BENCH_BASE=http://127.0.0.1:3270 BENCH_TOKEN_FILE=<file> BENCH_PROFILE_ROOT=<a scratch folder> node testing/data-model-3d-bench.mjs`
- *    It seeds both spaces once (suppressed embeddings, the bulk door), reuses them when their record and type counts match, seeds one again
+ *    It seeds its spaces once (suppressed embeddings, the bulk door), reuses them when their record and type counts match, seeds one again
  *    whose records match but types do not, and refuses one whose record count does not. BENCH_OUT=<file> also writes the table as JSON.
  *
  * Needs `playwright` available and Edge installed (`channel: 'msedge'`), as testing/graph-cloud-bench.mjs does.
@@ -102,6 +104,12 @@ const SETTLED_MARK = 'data-model:selection-settled';
 const STEP_MARK = 'data-model:route-step';
 /** The routing's progress: written in each frame in which the router went on, with a new state to draw or not. */
 const PROGRESS_MARK = 'data-model:route-progress';
+/** The mounted scene's first picture is drawn: the end of a large space's opening (Q-1121). */
+const SHOWN_MARK = 'data-model:model-shown';
+/** How long the 2,000-type space may take to be shown before the bench gives up on it: its places are found in minutes on a slow machine, ms. */
+const SHOWN_LIMIT_MS = 600_000;
+/** How long a page may take to mount the scene of a space that is placed as it opens, ms. */
+const MOUNT_LIMIT_MS = 30_000;
 /** How long a pick's routing may run before the bench stops watching its steps (the 120-type pick took up to 29 s before Q-1113 to Q-1115), ms. */
 const ROUTING_LIMIT_MS = 60_000;
 
@@ -112,6 +120,8 @@ const SPACES = { yflows: 'bench-dm-yflows', t120: 'bench-dm-120' };
 const PER_TYPE = 3, FACTS = 4;
 /** The 120-type space. */
 const T120 = { types: 120, records: 2400 };
+/** The 2,000-type space, which only the opening rows read (Q-1121): its places are found off the page's thread. */
+const T2000 = { space: 'bench-dm-2000', types: 2000, records: 8000 };
 
 const ORBIT_MS = 5_000;
 const PICK_SAMPLES = 5;
@@ -175,6 +185,17 @@ export function routingRowsHold({ press, progress, frames }) {
   const gap = progress.length ? Math.max(progress[0] - press, ...gaps) : Infinity;
   const frame = frames.length ? Math.max(...frames) : Infinity;
   return { gap, frame, progressHolds: gap <= BUDGET.progressGapMs, frameHolds: frame <= BUDGET.frameMs };
+}
+
+/**
+ * The opening row of a large space (Q-1121): the page's longest task from the navigation to the model shown, at most BUDGET.frameMs. `shown` is
+ * the mark's time and `tasks` the page's long tasks (`start`, `ms`); a task under 50 ms is in no such list, so an empty one means none was long.
+ * A model never shown fails the row, and a task that began after it was shown is not the opening's.
+ */
+export function openingTaskHolds({ shown, tasks }) {
+  if (!(shown > 0)) return { longest: Infinity, at: 0, holds: false };
+  const { ms: longest, start: at } = tasks.filter((t) => t.start <= shown).reduce((a, b) => (b.ms > a.ms ? b : a), { ms: 0, start: 0 });
+  return { longest, at, holds: longest <= BUDGET.frameMs };
 }
 
 const base = (process.env.BENCH_BASE ?? 'http://127.0.0.1:3270').replace(/\/$/, '');
@@ -576,13 +597,39 @@ async function group(label, fn) {
 }
 
 /** Opens the tab with the scene's hook off (the user's page), so the speed rows measure no hook upkeep; the canvas has drawn once the move ends. */
-async function openTabWithoutHook(page, space) {
+async function openTabWithoutHook(page, space, limitMs = MOUNT_LIMIT_MS) {
   await page.evaluate(() => sessionStorage.setItem('dmBenchHook', '0'));
   try {
     await page.goto(`${base}/brain?space=${encodeURIComponent(space)}&tab=data-model`);
-    await page.waitForSelector('app-scene-3d canvas.gl', { timeout: 30_000 });
+    await page.waitForSelector('app-scene-3d canvas.gl', { timeout: limitMs });
     await wait(OPEN_MS + SETTLE_MARGIN_MS);
   } finally { await page.evaluate(() => sessionStorage.removeItem('dmBenchHook')); }
+}
+
+/**
+ * The opening of the 2,000-type space (Q-1121): how long until the model is shown, and the page's longest task up to then. The page keeps its
+ * long tasks from the navigation on (`buffered`), so none before the observer is missed. A page whose places were found on its own thread, as when
+ * no worker starts, is not what the row is for: no worker started is a measurement not made.
+ */
+async function openingOfALargeSpace(page) {
+  let workers = 0;
+  const started = () => { workers++; };
+  page.on('worker', started);
+  try { await openTabWithoutHook(page, T2000.space, SHOWN_LIMIT_MS); } finally { page.off('worker', started); }
+  if (!workers) throw new Unmeasured(`${T2000.space}: the page started no worker, so its places were found on the page's own thread`);
+  try { await page.waitForFunction((mark) => performance.getEntriesByName(mark, 'mark').length > 0, SHOWN_MARK, { timeout: PICK_LIMIT_MS }); } catch {
+    throw new Unmeasured(`the scene of ${T2000.space} was mounted and wrote no ${SHOWN_MARK} mark`);
+  }
+  const read = await page.evaluate((mark) => new Promise((done) => {
+    if (!PerformanceObserver.supportedEntryTypes.includes('longtask')) { done(null); return; }
+    const tasks = [];
+    new PerformanceObserver((list) => tasks.push(...list.getEntries().map((e) => ({ start: e.startTime, ms: e.duration })))).observe({ type: 'longtask', buffered: true });
+    setTimeout(() => done({ tasks, shown: performance.getEntriesByName(mark, 'mark')[0].startTime }), 500);
+  }), SHOWN_MARK);
+  if (!read) throw new Unmeasured('this browser reports no long tasks');
+  const { longest, at, holds } = openingTaskHolds(read);
+  reportRow(`${T2000.space}: from the navigation to the model shown (${T2000.types} types)`, `${Math.round(read.shown)} ms`);
+  budgetRow(`${T2000.space}: the page's longest task until the model is shown (at ${Math.round(at)} ms; ${read.tasks.length} tasks over 50 ms)`, Math.round(longest), BUDGET.frameMs, 'ms', holds);
 }
 
 /** Case 2, 3 and the pick budget on one space of `types` types, in a page that prefers reduced motion (see MOTION_REFUSAL). */
@@ -1064,6 +1111,7 @@ async function main() {
   // the cloud counts the entities, and the facts too where it draws them; a space of the right count but other types is seeded again
   await ensureSpace(SPACES.yflows, [yflowsRecords, yflowsRecords + FACTS], seedYflows, { types: yflowsTypes });
   await ensureSpace(SPACES.t120, [T120.records], () => seedSyntheticGraph((entities) => bulk(SPACES.t120, { entities }), { records: T120.records, types: syntheticTypeNames(T120.types), inFlight: 2 }), { types: T120.types });
+  await ensureSpace(T2000.space, [T2000.records], () => seedSyntheticGraph((entities) => bulk(T2000.space, { entities }), { records: T2000.records, types: syntheticTypeNames(T2000.types), inFlight: 4 }), { types: T2000.types });
 
   const { context, page, errors } = await browser();
   try {
@@ -1074,6 +1122,7 @@ async function main() {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await budgets(page, SPACES.yflows, yflowsTypes);
     await budgets(page, SPACES.t120, T120.types);
+    await group(`${T2000.space}: opening`, () => openingOfALargeSpace(page));
 
     // the mockup's checks include the animated pick and Escape: motion back on, and the tab opened again so the scene reads it
     await page.emulateMedia({ reducedMotion: 'no-preference' });
