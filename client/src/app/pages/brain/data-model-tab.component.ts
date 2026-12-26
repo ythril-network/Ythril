@@ -15,6 +15,10 @@
  *
  * A slow answer for the space the reader just left landing under the space they switched to: each read is cancelled when the space changes.
  *
+ * Panels that say the old schema beside the new one after a save in the space's settings: when the open space's types change, the model and the
+ * selected type's statistics are read again, and the new model takes the old one's place with the switches and the search kept, and the selection
+ * where the new model draws it.
+ *
  * A large space is placed off the page's thread (Q-1121, `scene-placing.ts`): the scene is mounted once its places are there. Until then its stage
  * says how far that is, or why it failed with a Retry, and the panels, the search, the switches and the list work; a pick made meanwhile is brought
  * forward when the scene comes.
@@ -24,7 +28,7 @@
  * (what a switch does to the selection, which pick is refused, what Reset view and a new space clear) live in the reducer, not here.
  */
 import {
-  ChangeDetectionStrategy, ChangeDetectorRef, Component, DestroyRef, ElementRef, HostListener, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild,
+  ChangeDetectionStrategy, ChangeDetectorRef, Component, DestroyRef, ElementRef, HostListener, Injector, afterNextRender, computed, effect, inject, input, linkedSignal, output, signal, untracked, viewChild,
   type AfterViewInit, type OnDestroy,
 } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
@@ -33,6 +37,7 @@ import { BrainApi } from '../../core/brain-api.service';
 import { watchMedia } from '../../core/media-query';
 import { pageTranslator } from '../../core/page-translator';
 import { httpErrorReason } from '../../core/http-error';
+import type { SpaceMetaResponse } from '../../core/api.types';
 import type { ErModel } from '../../core/er-model.types';
 import { isSearching } from '../../core/graph-cloud/search';
 import { RECORD_KINDS } from '../../core/graph-cloud/record-kinds';
@@ -199,8 +204,11 @@ const BOTH_PANELS_FROM = 2 * (LEFT_W + RIGHT_W);
             <ng-container [ngTemplateOutlet]="leftPanel" />
             <div class="dm-stage" #stage [style.--dm-over]="overInset() + 'px'" [attr.tabindex]="placing.ready() ? null : -1">
               @if (placing.ready()) {
-                <app-scene-3d [model]="m" [placed]="placing.placed()" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
-                  [hidden]="state().hidden" [marked]="marked()" [current]="currentHit()" [focused]="listFocus()" [selection]="state().selection" (selectionChange)="step({ type: 'pick', selection: $event })" />
+                <!-- a scene is of one model: where the boxes stand and what it drew are that model's, so one read again gets a scene of its own -->
+                @for (one of [m]; track one) {
+                  <app-scene-3d [model]="one" [placed]="placing.placed()" [canEdit]="canEditSchema()" [keyRoot]="hostEl" (editType)="editSchemaType.emit($event)"
+                    [hidden]="state().hidden" [marked]="marked()" [current]="currentHit()" [focused]="listFocus()" [selection]="state().selection" (selectionChange)="step({ type: 'pick', selection: $event })" />
+                }
               } @else if (placing.failed(); as why) {
                 <app-error-state [message]="'brain.dataModel.placingFailed' | transloco" [reason]="why.reason" (retry)="placing.retry()" />
               } @else {
@@ -319,6 +327,14 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
    */
   private readonly store = inject(BrainStore, { optional: true });
   protected readonly meta = computed(() => { const m = this.store?.spaceMeta() ?? null; return m && m.spaceId === this.spaceId() ? m : null; });
+  /** Counts how often the types of a space changed while it is open: the first description of a space, and one with the same types, change nothing. */
+  private readonly typesChanged = linkedSignal<SpaceMetaResponse | null, number>({
+    source: this.meta,
+    computation: (now, before) => {
+      const was = before?.source, changed = !!was && !!now && was.spaceId === now.spaceId && JSON.stringify(was.typeSchemas) !== JSON.stringify(now.typeSchemas);
+      return (before?.value ?? 0) + (changed ? 1 : 0);
+    },
+  });
   /** The polite live region's sentence: the selection now (design 9.3), emptied when the selection ends so the same one chosen again is said again. */
   protected readonly live = signal('');
   /** The left panel starts as a rail on a window too narrow for it beside a roomy scene (design 9.5); the reader opens it with its chevron. */
@@ -354,21 +370,29 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     this.setNarrow(this.phoneWidth.matches);
     this.rightOver.set(this.rightOverWatch.matches);
     // the queue follows the selection only, never hover; a selection in a new space tears down the old space's request and retry
+    let asked = 0;
     effect(() => {
-      const space = this.spaceId(), type = this.selectedType();
-      untracked(() => this.statsQueue.select(space, type));
+      const space = this.spaceId(), type = this.selectedType(), changed = this.typesChanged();
+      // left and selected again, a type is asked for anew: its statistics say which of its fields are declared
+      untracked(() => { if (changed !== asked) this.statsQueue.select(space, null); this.statsQueue.select(space, type); });
+      asked = changed;
     });
+    let readFor = '';
     effect((onCleanup) => {
-      const id = this.spaceId();
-      this.attempt();
-      untracked(() => this.loaded(id));
-      this.model.set(null);
-      this.failed.set(null);
-      // the read is cancelled when the space changes (or the tab goes): its answer can no longer land under another space
+      const id = this.spaceId(), now = `${this.attempt()} ${id}`;
+      this.typesChanged();
+      // for a space that is opened, or a Retry, the tab begins again; for types that changed the model that is shown stands until the new one is there
+      if (now !== readFor) {
+        untracked(() => this.loaded(id));
+        this.model.set(null);
+        this.failed.set(null);
+      }
+      readFor = now;
+      // the read is cancelled by the next one and when the tab goes: its answer can no longer land under another space, or after a newer one
       let left = false;
       const read = this.api.getErModel(id).subscribe({
-        next: (m) => untracked(() => this.placing.arrive(m, () => this.model.set(m), () => left)),
-        error: (err: unknown) => this.failed.set({ reason: httpErrorReason(err) }),
+        next: (m) => untracked(() => this.placing.arrive(m, () => this.show(m), () => left)),
+        error: (err: unknown) => { if (!untracked(this.model)) this.failed.set({ reason: httpErrorReason(err) }); },
       });
       onCleanup(() => { left = true; read.unsubscribe(); });
     });
@@ -404,10 +428,8 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
    */
   private setNarrow(narrow: boolean): void {
     if (narrow === this.narrow()) return;
-    const active = document.activeElement;
-    const held = !!active && active !== document.body && this.hostEl.contains(active);
+    this.keepFocus();
     this.narrow.set(narrow);
-    if (held) afterNextRender(() => this.focusAfterFlip(), { injector: this.injector });
     if (narrow) {
       this.leftCollapsed.set(true);
       this.rightCollapsed.set(true);
@@ -419,10 +441,27 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     this.fitFrame.ask();
   }
 
-  /** After a flip across 600 px: a focus that went with the old view moves to the selection's box, else the picker (phone) or the scene. */
-  private focusAfterFlip(): void {
+  /** The model that was read is shown, also in the place of the one before it. */
+  private show(model: ErModel): void {
+    const again = this.model() !== null;
+    this.keepFocus();
+    this.failed.set(null);
+    this.model.set(model);
+    if (again) this.step({ type: 'reread' });
+  }
+
+  /** What the tab shows changes in this turn: a focus inside it is looked after once the new view is drawn. */
+  private keepFocus(): void {
+    const active = document.activeElement;
+    if (active && active !== document.body && this.hostEl.contains(active)) afterNextRender(() => this.refocus(), { injector: this.injector });
+  }
+
+  /** A focus that went with the old view moves to the selection's box, else the picker (phone) or the scene. */
+  private refocus(): void {
     const active = document.activeElement;
     if (active && active !== document.body && active.isConnected) return;
+    // an item of the list that went told nobody that it lost the focus: its ring goes here
+    this.listFocus.set(null);
     const sel = this.state().selection;
     if (sel) this.focusBoxOf(sel);
     else if (this.narrow()) this.phone()?.focusPicker();
