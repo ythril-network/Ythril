@@ -19,8 +19,9 @@
  *
  * A type declaration is not a consumer. Neither is a test fixture — the fixtures are what made this look used:
  * `git grep linkedFrom client/src` returned three hits, all of which were the field being *described* rather
- * than *read*. So the interface file and `.spec.ts` files are excluded, and what remains has to be code that
- * does something with the value.
+ * than *read*. So a file counts only when the app loads it from its entry, which no spec, fixture or test helper
+ * is, whatever its name; and of those the interface files are left out. What remains has to be code that does
+ * something with the value.
  *
  * Run: node --test testing/standalone/er-model-fields-have-consumers.test.js
  */
@@ -28,6 +29,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
+import { graphOf, reachableFrom } from '../../tools/flow-checks/_import-graph.mjs';
 
 /** git, not readdir: a scratch file is not a consumer, and a gitignored one is not shipped. */
 const tracked = (glob) => execSync(`git ls-files ${glob}`, { encoding: 'utf8' })
@@ -57,14 +59,20 @@ const COSTLY = [
 ];
 
 describe('every costly ER field is actually read by the client', () => {
-  const files = tracked('"client/src/**/*.ts"')
-    .filter(f => !f.endsWith('.spec.ts') && !f.endsWith('.fixture.ts'))
+  const sources = tracked('"client/src/*.ts"').map(file => ({ file, code: strip(readFileSync(file, 'utf8')) }));
+  const files = [...reachableFrom(graphOf(sources).edges, ['client/src/main.ts'])]
     // An interface file DESCRIBES the shape; describing it is not consuming it, and such a file is what made the
     // unused field look used.
     .filter(f => !f.endsWith('.types.ts'));
 
   it('finds a client to check', () => {
     assert.ok(files.length > 100, `expected the client source, found ${files.length} files`);
+  });
+
+  it('counts no file that only the tests load', () => {
+    const forTests = f => /\.(spec|fixture)\.ts$|harness/.test(f);
+    assert.ok(sources.some(({ file }) => forTests(file)), 'fixture: the client has no file for tests, so this says nothing');
+    assert.deepEqual(files.filter(forTests), [], 'a field that only a spec, a fixture or a harness names would pass as read');
   });
 
   it('counts no file that only describes the model', () => {

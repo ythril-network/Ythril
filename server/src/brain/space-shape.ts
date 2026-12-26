@@ -65,7 +65,8 @@ const READ_PARTS = ['entities', 'edges', 'links', 'facts', 'chrono', 'files'] as
  * deleted space's entry outlived it), and an entry is forgotten when its space is deleted (`forgetSpaceShape`).
  * A shape is counts plus the observed type model, small beside the scans it spares (bundle-30 I6, C7) — as long as
  * the records have a few types. One row per type makes it any size, so the shapes are bounded by their rows together
- * as well: that is room for two of the largest ones, of a scan in which every entity has a type of its own, and for no third space beside them.
+ * as well: that is room for two spaces of which every scanned entity has a type of its own and every relationship that can be listed is there, and for
+ * no third beside them.
  */
 const SPACE_SHAPE_CACHE_SPACES = 256;
 const SPACE_SHAPE_CACHE_ROWS = 2 * (ER_ENTITY_SCAN_LIMIT + ER_ROWS_MAX);

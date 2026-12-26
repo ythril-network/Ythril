@@ -7,6 +7,9 @@
  * most records are listed, at most a fixed number of each kind, and a relationship only beside both its types. What is not listed is numbered, in
  * rows and in records, so the sums still add up: a partial answer never reads as whole.
  *
+ * The kinds of the ends that are gone have no such limit. An edge that is written or that a member sends says one of four kinds; only a restored
+ * backup or a record from before 6.0 can hold another, and it is listed under its own name.
+ *
  * ## Counted, not timed
  *
  * How long a read takes depends on the machine. How many of the kept types it looks at does not, so that is what the case about the kept counts

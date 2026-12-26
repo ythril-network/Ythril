@@ -36,7 +36,7 @@ const NO_FILE = `${'deep-folder/'.repeat(80)}gone.md`;
 const SHORTER = { id: 'namesshort', length: 300 };
 const LONGER = { id: 'nameslong', length: 30_000 };
 const ODD = 'namesodd', ODD_ID = 'namesoddid';
-/** Three spaces of the largest size: as many types and relationships as are kept of one space. Two of them fit beside each other, a third does not. */
+/** Three large spaces: each has as many types and relationships as are kept of one space. Two of them fit beside each other, a third does not. */
 const BIG = ['keptone', 'kepttwo', 'keptthree'];
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ythril-overview-names-'));
@@ -153,7 +153,7 @@ describe('the overview of a space does not grow with its names', { skip }, () =>
       [[['service', 2, 1]], [{ from: 'service', to: 'service', label: 'uses', count: 1 }], { entity: 2 }]);
   });
 
-  it('the counts kept between reads are bounded together: room for two of the largest and for nothing beside them, and one that was dropped is counted again', async () => {
+  it('the counts kept between reads are bounded together: room for two spaces full of types and relationships and for nothing beside them, and one that was dropped is counted again', async () => {
     const { ER_ENTITY_SCAN_LIMIT: types, ER_ROWS_MAX: labels } = await import('../../server/dist/brain/er-model.js');
     /** `n` rows made of their number, by the database itself. */
     const fill = (name, n, row) => mongo.getDb().aggregate([
@@ -171,7 +171,7 @@ describe('the overview of a space does not grow with its names', { skip }, () =>
     assert.deepEqual(kept(), [false, true, true],
       'kept are not the two read last: a third of this size fits as well, or the two do not fit beside each other');
     await overview(SHORTER.id);
-    assert.deepEqual(kept(), [false, false, true], 'a small space fits beside two of the largest');
+    assert.deepEqual(kept(), [false, false, true], 'a small space fits beside two full ones');
     await filled(BIG[0]);
   });
 });
