@@ -230,7 +230,8 @@ export const RightsMatrix = z.object({
  */
 export const CreateTokenBody = z.object({
   name: z.string().min(1).max(200),
-  expiresAt: z.string().datetime().nullish(),
+  // The seconds may be left out (`2027-01-01T00:00Z`, precision -1): ISO 8601 allows it, while zod's own datetime follows RFC 3339, which does not.
+  expiresAt: z.union([z.string().datetime(), z.string().datetime({ precision: -1 })]).nullish(),
   /*
    * `spaces`, `admin` and `readOnly` ARE GONE FROM THIS SCHEMA (`D-5`). The per-space matrix has been
    * the permission model since 2.6 and `rights` expresses everything the three could — proven by the
@@ -573,7 +574,8 @@ export const RenameTokenBody = z.object({
   // schema had never heard of. They are NOT editable here; the handler compares each one it was sent
   // against what is stored, and a DIFFERENT value is a 400 that names what to write instead. See
   // `ECHOABLE` below for why "ignore it" and "reject it" are both wrong answers on their own.
-  ...Object.fromEntries(ECHOABLE_FIELDS.map(f => [f, z.unknown()])),
+  // `.optional()`: an edit sends none of them, and a bare `z.unknown()` asks for the key to be there.
+  ...Object.fromEntries(ECHOABLE_FIELDS.map(f => [f, z.unknown().optional()])),
 }).strict();
 
 // PATCH /api/tokens/:id — edit a token's name, rights, second-factor exemption or rate-limit quota — admin + MFA

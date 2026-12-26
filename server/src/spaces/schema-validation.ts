@@ -18,7 +18,7 @@ import { getSchemaLibrary, getConfig } from '../config/loader.js';
 import { hasReDoSRisk, MAX_PATTERN_LENGTH, REDOS_REFUSAL } from '../util/redos.js';
 import { isRecordView, recordViewOf, type RecordView, type ViewKind } from '../brain/record-view.js';
 import { NAME_QUOTED, peerText } from '../util/log.js';
-import { evaluateRules, LONGEST_CHECKED_STRING } from './schema-rules.js';
+import { evaluateRules, LONGEST_CHECKED_STRING, overCodePoints } from './schema-rules.js';
 import { boundedNames } from './meta-fields.js';
 import { ownValue } from '../util/plain-object.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
@@ -747,7 +747,8 @@ function validateValue(field: string, value: unknown, schema: PropertySchema): S
 type PatternOutcome = 'match' | 'no-match' | 'not-evaluated';
 
 function testPattern(pattern: string, value: string): PatternOutcome {
-  if (pattern.length > MAX_PATTERN_LENGTH || value.length > LONGEST_CHECKED_STRING) return 'not-evaluated';
+  // The pattern counted as the body that saved it counts (`SchemaPatternZ`): one the save took is never declined here for its length.
+  if (overCodePoints(pattern, MAX_PATTERN_LENGTH) || value.length > LONGEST_CHECKED_STRING) return 'not-evaluated';
   if (hasReDoSRisk(pattern)) return 'not-evaluated';
   try {
     return new RegExp(pattern).test(value) ? 'match' : 'no-match';

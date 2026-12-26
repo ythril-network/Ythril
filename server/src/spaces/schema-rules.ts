@@ -112,8 +112,8 @@ const durationObservers: DurationObserver[] = [];
 /** Called with each evaluation's duration (the metrics registry's histogram); this module does not import the registry. */
 export function onRuleEvaluated(observer: DurationObserver): void { durationObservers.push(observer); }
 
-/** Code points of `s`, counted only as far as `cap` + 1. */
-function overCodePoints(s: string, cap: number): boolean {
+/** Whether `s` holds more than `cap` code points, counted only as far as `cap` + 1. */
+export function overCodePoints(s: string, cap: number): boolean {
   if (s.length <= cap) return false;
   let n = 0;
   for (let i = 0; i < s.length; i++) {
