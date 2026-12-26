@@ -28,7 +28,7 @@ import { z } from 'zod';
 import { KNOWLEDGE_TYPES, type KnowledgeType } from './vocabulary.js';
 import { VIEW_FIELDS } from './view-fields.js';
 import { MAX_RULES_PER_SPACE, MAX_RULE_LENGTH, conditionIssues } from './rules.js';
-import { TYPE_NAME_MAX } from './space-meta.js';
+import { TYPE_NAME_MAX, TypeNameZ } from './space-meta.js';
 import { canonicalJson } from './canonical-json.js';
 import { isPlainObject, ownValue, setOwn } from './plain-object.js';
 import { NAME_QUOTED, peerText, refusalOfParse } from './text.js';
@@ -58,11 +58,12 @@ export type ConversionStep =
 export interface ConvertRecords { steps?: ConversionStep[] }
 
 const KindZ = z.enum(KNOWLEDGE_TYPES);
-const TypeNameZ = z.string().min(1).max(TYPE_NAME_MAX);
 /** The longest property name a step may name: the key bound of a type's `propertySchemas` (space-meta.ts), as long as any name a type can declare. */
 const PROPERTY_NAME_MAX = TYPE_NAME_MAX;
 const PropertyNameZ = z.string().min(1).max(PROPERTY_NAME_MAX);
-const SplitCaseZ = z.object({ when: z.string().min(1).max(MAX_RULE_LENGTH), to: TypeNameZ }).strict();
+/** A condition by its length: that of a rule. The body and {@link boundIssues} both ask this, so neither counts differently. */
+const ConditionZ = z.string().min(1).max(MAX_RULE_LENGTH);
+const SplitCaseZ = z.object({ when: ConditionZ, to: TypeNameZ }).strict();
 
 /** One step, strict: an unknown key or op is refused, never ignored. */
 export const ConversionStepZ = z.discriminatedUnion('op', [
@@ -142,7 +143,8 @@ function boundIssues(raw: Record<string, unknown>): { code: ConversionIssueCode;
   const names: unknown[] = [raw['type'], raw['otherwise'], ...(isTypeStep ? [raw['from'], raw['to']] : [])];
   const cases = Array.isArray(raw['cases']) ? raw['cases'] as unknown[] : [];
   for (const c of cases) if (isPlainObject(c)) names.push(c['to']);
-  if (names.some(n => typeof n === 'string' && n.length > TYPE_NAME_MAX)) {
+  // An empty name or condition is not too long: the parse of the step refuses it in its own words.
+  if (names.some(n => typeof n === 'string' && n !== '' && !TypeNameZ.safeParse(n).success)) {
     out.push({ code: 'type_name_too_long', message: `a type name is longer than the ${TYPE_NAME_MAX} characters a type name may have` });
   }
   if (isPlainObject(raw['values']) && Object.keys(raw['values']).length > CONVERSION_VALUES_MAX) {
@@ -154,7 +156,7 @@ function boundIssues(raw: Record<string, unknown>): { code: ConversionIssueCode;
   if (raw['op'] === 'splitType' && Array.isArray(raw['cases']) && cases.length === 0) {
     out.push({ code: 'no_cases', message: 'a split has no case: every record would be left to `otherwise` or be unconvertible' });
   }
-  if (cases.some(c => isPlainObject(c) && typeof c['when'] === 'string' && c['when'].length > MAX_RULE_LENGTH)) {
+  if (cases.some(c => isPlainObject(c) && typeof c['when'] === 'string' && c['when'] !== '' && !ConditionZ.safeParse(c['when']).success)) {
     out.push({ code: 'condition_too_long', message: `a condition is longer than the ${MAX_RULE_LENGTH} characters a rule may have` });
   }
   return out;

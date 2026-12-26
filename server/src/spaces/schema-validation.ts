@@ -22,6 +22,7 @@ import { NAME_QUOTED, peerText } from '../util/log.js';
 import { evaluateRules, LONGEST_CHECKED_STRING } from './schema-rules.js';
 import { boundedNames } from './meta-fields.js';
 import { ownValue } from '../util/plain-object.js';
+import { overCodePoints } from '../util/code-points.js';
 import { libraryEntryNameOf } from './library-ref-name.js';
 import { schemaViolation, refusedInEveryMode, neverRefuses, type SchemaViolation } from './schema-violation-codes.js';
 import { companionOf, companionsOf, companionViolations, withRdfFixedDefinitions, isFixedDefinition, rdfIsOn, type CompanionViolation } from '@ythril-network/schema';
@@ -991,7 +992,8 @@ function validateValue(field: string, value: unknown, schema: PropertySchema): S
 type PatternOutcome = 'match' | 'no-match' | 'not-evaluated';
 
 function testPattern(pattern: string, value: string): PatternOutcome {
-  if (pattern.length > MAX_PATTERN_LENGTH || value.length > LONGEST_CHECKED_STRING) return 'not-evaluated';
+  // The pattern counted as the body that saved it counts (`SchemaPatternZ`): one the save took is never declined here for its length.
+  if (overCodePoints(pattern, MAX_PATTERN_LENGTH) || value.length > LONGEST_CHECKED_STRING) return 'not-evaluated';
   if (hasReDoSRisk(pattern)) return 'not-evaluated';
   try {
     return new RegExp(pattern).test(value) ? 'match' : 'no-match';

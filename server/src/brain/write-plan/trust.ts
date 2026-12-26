@@ -28,6 +28,7 @@
  * probe holds the cycle's size to a ceiling). So the read set is named here by the two questions asked of it, and the plan schema by nothing.
  */
 import { v4 as uuidv4, validate as isUuid, version as uuidVersion } from 'uuid';
+import { overCodePoints } from '../../util/code-points.js';
 import { MAX_SOURCE_ADDRESSES, MAX_SOURCE_ADDRESS_LENGTH } from '../../util/request-bounds.js';
 import { unionOfAddresses } from '../../rdf/source-address-values.js';
 
@@ -74,7 +75,7 @@ export function trustedPlan(spaceId: string, args: { mintedId?: string; planMeta
   if (mintedId !== undefined && !isMintedId(mintedId)) {
     throw new Error(`trustedPlan: a minted id is a UUID v4 the instance generated, not '${mintedId}'`);
   }
-  if (sourceAddresses !== undefined && (sourceAddresses.length > MAX_SOURCE_ADDRESSES || sourceAddresses.some(a => typeof a !== 'string' || a === '' || a.length > MAX_SOURCE_ADDRESS_LENGTH))) {
+  if (sourceAddresses !== undefined && (sourceAddresses.length > MAX_SOURCE_ADDRESSES || sourceAddresses.some(a => typeof a !== 'string' || a === '' || overCodePoints(a, MAX_SOURCE_ADDRESS_LENGTH)))) {
     throw new Error(`trustedPlan: a record keeps at most ${MAX_SOURCE_ADDRESSES} source addresses of at most ${MAX_SOURCE_ADDRESS_LENGTH} characters`);
   }
   const trust = new PlanTrust(MINTED_HERE, spaceId, mintedId, planMeta, sourceAddresses);

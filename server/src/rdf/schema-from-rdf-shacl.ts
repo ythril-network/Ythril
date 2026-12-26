@@ -23,6 +23,7 @@ import {
   type KnowledgeType,
 } from '@ythril-network/schema';
 import { isObjectPrototypeName } from '@ythril-network/schema/internal';
+import { overCodePoints } from '../util/code-points.js';
 import { CDT_UCUM, QUANTITY_VALUES, RDF_DIR_LANG_STRING, RDF_LANG_STRING, type BlankTerm, type IriTerm, type Term } from './literals.js';
 import { patternReadsAlike } from './portable-pattern.js';
 import { shapeOfAddress } from './term-reverse.js';
@@ -68,7 +69,7 @@ function nodeShapes(ctx: ReadContext): Subject[] {
 
 /** A pattern the schema can hold and run: bounded, no risk of a quantified group holding a quantifier, and an expression ECMAScript reads. */
 function usablePattern(text: string): boolean {
-  if (text.length > MAX_PATTERN_LENGTH || hasReDoSRisk(text)) return false;
+  if (overCodePoints(text, MAX_PATTERN_LENGTH) || hasReDoSRisk(text)) return false;
   try { new RegExp(text); return true; } catch { return false; }
 }
 
@@ -521,7 +522,7 @@ function readRule(ctx: ReadContext, draft: TypeDraft, stmt: Stmt): void {
   const rule = text('ruleExpression');
   const message = text('ruleMessage');
   const usable = known && name !== null && rule !== null && message !== null && new RegExp(RULE_NAME_PATTERN).test(name) && !isObjectPrototypeName(name)
-    && rule !== '' && rule.length <= MAX_RULE_LENGTH && message !== '' && message.length <= MAX_MESSAGE_LENGTH;
+    && rule !== '' && !overCodePoints(rule, MAX_RULE_LENGTH) && message !== '' && !overCodePoints(message, MAX_MESSAGE_LENGTH);
   if (!usable) ctx.ledger.name(stmt, 'unreadable-value', 'a rule is a node with exactly a name the schema allows, an expression and a message (and no part of a space\'s rule, such as its kinds)');
   else draft.claim(`rules.${name}`, { rule, message }, stmt, 'shacl');
 }
