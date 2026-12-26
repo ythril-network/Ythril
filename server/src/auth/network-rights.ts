@@ -52,8 +52,9 @@ import { mayLeaveNetwork, type LeaveVerdict } from './network-membership.js';
 import { administers } from './mint-cap.js';
 import { administersAnySpace } from './editor-scope.js';
 import { mayCreateSpaces, CREATE_SPACES_PHRASE } from './create-spaces.js';
+import { specialPurposeApproverRefusal } from './peer-bound.js';
 
-type Caller = Parameters<typeof isInstanceAdmin>[0] & { id?: string; rights?: TokenRights };
+type Caller = Parameters<typeof isInstanceAdmin>[0] & { id?: string; rights?: TokenRights; peerInstanceId?: string };
 
 /**
  * May this token share `space` with a network it is creating or joining? `networks: write` on it, or administering
@@ -156,8 +157,12 @@ export function networkJoinRefusal(caller: Caller, spaces: { existing: string[];
  *
  * It asks {@link networkJoinRefusal} for each single space a join could land on, so the two cannot disagree: the spaces here, those the token has
  * a row for and that are not here yet, and one that nothing names, which only the floor covers.
+ *
+ * A join makes a token for the inviter, so a token that may not mint joins nothing, whatever it administers.
  */
 export function everyJoinRefusal(caller: Caller, here: string[]): string | null {
+  const specialPurpose = specialPurposeApproverRefusal(caller, 'join a network');
+  if (specialPurpose) return specialPurpose;
   const notHereYet = Object.keys(caller.rights?.perSpace ?? {}).filter(s => !here.includes(s));
   const mayJoinSome = here.some(s => networkJoinRefusal(caller, { existing: [s], toCreate: [] }) === null)
     || [...notHereYet, ''].some(s => networkJoinRefusal(caller, { existing: [], toCreate: [s] }) === null);
@@ -172,8 +177,12 @@ export function everyJoinRefusal(caller: Caller, here: string[]): string | null 
  * Invites stay instance-admin — except for a token that administers EVERY space the network carries. Without it a
  * space admin could create a network nobody could ever join. The Networks column alone is deliberately not enough:
  * the owner granted this to space administrators, not to the column.
+ *
+ * An invite makes a token for another instance, so a token that may not mint makes none, whatever it administers.
  */
 export function networkInviteRefusal(caller: Caller, net: { spaces: string[] }): string | null {
+  const specialPurpose = specialPurposeApproverRefusal(caller, 'invite an instance');
+  if (specialPurpose) return specialPurpose;
   if (isInstanceAdmin(caller)) return null;
   if (administersEvery(caller.rights, net.spaces)) return null;
   const short = net.spaces.filter(s => !caller.rights || !administers(caller.rights, s));
