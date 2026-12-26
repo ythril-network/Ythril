@@ -196,3 +196,20 @@ GET /api/invite/status/:handshakeId
 ```json
 { "status": "pending", "expiresAt": "2026-03-25T15:00:00.000Z" }
 ```
+
+## Joining a tree again
+
+An instance that leaves a tree and joins it again is a new member there. You need this to renew the tokens between a child and its
+parent, and where a child removed its own parent and let it join again: the two then name each other as parent, and nothing but
+leaving takes such an entry away.
+
+1. Leave the network on the child: `DELETE /api/networks/:id`. Where the two name each other, leave it on the parent too.
+2. Go to the instance above each one that left. Where it still lists that instance, remove it there:
+   `DELETE /api/networks/:id/members/:instanceId`. A member gets no new invite.
+3. Join again from the top down: the parent under its own parent first, then the child under its parent. A parent that is the root
+   creates the network again instead, with the same id and no parent: `POST /api/networks` or the tool `network_create`, with `id`
+   and the type `braintree`. The settings page has no field for the id.
+4. Each instance directly below one that left joins again with a new invite of that one. Until then the two do not sync. It does not
+   leave the network first: its parent stays the same, and the instances below it go on.
+
+The instances from the inviter up to the root vote on each removal and each join, as always on a tree.
