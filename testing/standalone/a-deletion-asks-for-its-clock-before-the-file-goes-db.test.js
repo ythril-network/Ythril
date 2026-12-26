@@ -15,8 +15,8 @@
  *  2. A caller waits for the read only within its own time, whoever began it, and never while it holds the lock of the space's publishes.
  *  3. A page of deletions from a member asks before it reads the rows, and the settle of a left-over deletion before it looks at the disk:
  *     a file uploaded during the wait is seen, and stays. An instance that passes nothing on needs no clock and does not ask.
- *  4. Work in the background passes the space over for this time and goes on with the others. It waits for a space once, whichever of its two
- *     clocks was not read, the one of the deletions or the one of the records.
+ *  4. Work in the background passes the space over for this time and goes on with the others:
+ *     `background-work-passes-a-space-over-whose-clock-was-not-read-db.test.js`.
  *
  * ## How the case is reached
  *
@@ -27,44 +27,27 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { MongoNetworkError, MongoServerError } from 'mongodb';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { build, peerToken } from './_push-door.mjs';
-import { openPullDoor, PEER, PEER_AUTHOR } from './_pull-door.mjs';
+import { PEER, PEER_AUTHOR } from './_pull-door.mjs';
 import { fileDoor, toolDoor } from './_file-act-doors.mjs';
 import { eventually, settleWithin, withWriteBound } from './_write-faults.mjs';
 import { failTheSeedRead, holdTheSeedRead } from './_b81c-seed-fault.mjs';
+import { openDeletionClockDoor, FIELD, GONE, HOUR_MS, LONG_AGO, WHOLE } from './_deletion-clock-door.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
-const SPACES = ['held', 'behind', 'settlewipe', 'member', 'other', 'leaf', 'move', 'dir', 'resumed', 'upload', 'settleup', 'sweepslow', 'sweepfine', 'both', 'legacy', 'nolegacy'];
-const FIELD = { field: 'positionAt' };
+const SPACES = ['held', 'behind', 'settlewipe', 'member', 'other', 'leaf', 'move', 'dir', 'resumed', 'upload', 'settleup'];
 /** A caller's whole time in the cases that wait, and far above it: a caller still waiting then does not look at its own. */
 const BOUND = { writeTimeoutMs: 1_000, holdDeadlineMs: 2_000 };
 const WAIT_MS = 5_000;
-const HOUR_MS = 3_600_000;
-const LONG_AGO = '2026-09-01T00:00:00.000Z';
 
-let door, tombs;
+let door, tombs, coll, deletionsOf, servedPaths, seedFile, leftOf;
 const down = () => new MongoNetworkError('connection reset');
-const hashOf = text => createHash('sha256').update(text).digest('hex');
-const coll = (space, name) => door.coll(space, name);
-const deletionsOf = space => coll(space, 'file_tombstones').find({}).toArray();
-const servedPaths = async (space, after) => (await tombs.publishedFileTombstones(space, after ? { after } : undefined)).map(t => t.path);
-
-/** A file with its bytes and its row, as one that was uploaded here (or, with `extra.author`, written by a member). */
-async function seedFile(space, p, extra = {}, text = `bytes of ${space}/${p}`) {
-  door.writeLocalFile(space, p, text);
-  await coll(space, 'files').replaceOne({ _id: p }, build.filemeta(space, p, 3, { sizeBytes: text.length, sha256: hashOf(text), ...extra }), { upsert: true });
-}
-/** What is left of the file at `p`: its bytes and its live row. */
-const leftOf = async (space, p) => ({ bytes: door.localFileExists(space, p), row: (await coll(space, 'files').findOne({ _id: p, deletedAt: { $exists: false } })) !== null });
-const WHOLE = { bytes: true, row: true };
-const GONE = { bytes: false, row: false };
 
 const wire = (space, p) => ({ _id: `t-${p}`, spaceId: space, path: p, deletedAt: '2026-09-01T00:00:05.000Z', issuer: PEER, rowSeq: 3 });
 const deliver = (space, ...paths) => door.push('/file-tombstones', { spaceId: space, tombstones: paths.map(p => wire(space, p)) }, { spaceId: space, token: peerToken(PEER) });
@@ -80,8 +63,7 @@ const refusedForNow = (answer, what) => {
 
 describe('a deletion asks for its clock before the file goes', { skip }, () => {
   before(async () => {
-    door = await openPullDoor({ suite: 'deletionclock', spaces: SPACES, files: true, lateral: true });
-    tombs = await import('../../server/dist/files/tombstones.js');
+    ({ door, tombs, coll, deletionsOf, servedPaths, seedFile, leftOf } = await openDeletionClockDoor({ suite: 'deletionclock', spaces: SPACES }));
   });
   after(async () => { await door?.close(); });
 
@@ -300,75 +282,5 @@ describe('a deletion asks for its clock before the file goes', { skip }, () => {
       assert.deepEqual(await settling, { dropped: 1, confirmed: 0, superseded: 0 });
     } finally { held.end(); await settling?.catch(() => {}); }
     assert.deepEqual(await deletionsOf(S), []);
-  });
-
-  it('the expiry passes a space over whose clock was not read in time, says why, and goes on with the others', async () => {
-    const { sweepExpired } = await import('../../server/dist/brain/ttl-sweep.js');
-    const { quarantinedSpaces } = await import('../../server/dist/util/housekeeping-walk.js');
-    const { subscribeLogLines } = await import('../../server/dist/util/log.js');
-    const { StoreTimeout } = await import('../../server/dist/db/write-timeout.js');
-    const expired = { _expireAt: new Date(Date.now() - HOUR_MS) };
-    await seedFile('sweepslow', 'x.txt', expired);
-    await seedFile('sweepfine', 'y.txt', expired);
-    const lines = [];
-    const unsubscribe = subscribeLogLines(l => { lines.push(l); });
-    const restore = failTheSeedRead(door.mongo, 'sweepslow', { ...FIELD, error: new StoreTimeout('the read') });
-    try {
-      await sweepExpired();
-      assert.deepEqual(await leftOf('sweepslow', 'x.txt'), WHOLE, 'the expiry removed a file it could not record');
-      assert.deepEqual(await leftOf('sweepfine', 'y.txt'), GONE, 'the space after it was not swept');
-      assert.deepEqual(quarantinedSpaces(), [], 'a space whose database answers was put aside');
-      const said = lines.filter(l => l.includes("'sweepslow'") && l.includes('skipped'));
-      assert.equal(said.length, 1, `expected one line for the space passed over:\n${lines.join('\n')}`);
-      assert.match(said[0], /position clock.*\d+ ms/, 'the line does not say that the clock was not read, and the limit');
-    } finally { restore(); unsubscribe(); }
-    // The next pass has the clock read and does not wait for it, so the file goes in that one or in the one after.
-    await eventually(async () => { await sweepExpired(); return !door.localFileExists('sweepslow', 'x.txt'); }, 30_000);
-    assert.deepEqual(await leftOf('sweepslow', 'x.txt'), GONE, 'later passes did not come back to the space');
-  });
-
-  it('a space with neither clock read costs the background one wait, not one for each clock, and a request still asks for both', async () => {
-    const S = 'both';
-    const { eachSpace } = await import('../../server/dist/util/housekeeping-walk.js');
-    const { readPositionClock } = await import('../../server/dist/util/position-clock.js');
-    const { recordPositions } = await import('../../server/dist/sync/record-position-stream.js');
-    const { StoreTimeout } = await import('../../server/dist/db/write-timeout.js');
-    const asks = [() => readPositionClock(recordPositions, S), () => tombs.readFileDeletionClock(S)];
-    const walk = async (ask) => {
-      let waited;
-      const walked = await eachSpace('Test step', [S], () => ask().catch(err => { waited = err.cause?.waited; throw err; }));
-      return [walked.outcomes[0].status, waited];
-    };
-    const restoreRecords = failTheSeedRead(door.mongo, S, { error: new StoreTimeout('the read') });
-    const restoreDeletions = failTheSeedRead(door.mongo, S, { ...FIELD, error: new StoreTimeout('the read') });
-    try {
-      assert.deepEqual(await walk(asks[0]), ['skipped', true], 'fixture: the first walk did not wait for the clock of the records');
-      assert.deepEqual(await walk(asks[1]), ['skipped', false], 'the space was waited for a second time, for its other clock');
-      for (const ask of asks) await assert.rejects(ask(), err => err.cause?.waited === true, 'a request was refused without a wait');
-    } finally { restoreDeletions(); restoreRecords(); }
-    for (const ask of asks) await ask();
-    for (const ask of asks) assert.deepEqual(await walk(ask), ['ok', undefined]);
-  });
-
-  it('the start of the server: old deletions without a place wait, the file rows get theirs, and a space without old ones is not asked', async () => {
-    const { positionLegacyFileTombstones } = tombs;
-    const { ensureQueryIndexes } = await import('../../server/dist/spaces/ensure-query-indexes.js');
-    const old = { _id: 'old', spaceId: 'legacy', path: 'old.txt', deletedAt: LONG_AGO, origin: 'own' };
-    await coll('legacy', 'file_tombstones').insertOne(old);
-    await seedFile('legacy', 'row.txt');
-    const { StoreTimeout } = await import('../../server/dist/db/write-timeout.js');
-    const held = holdTheSeedRead(door.mongo, 'nolegacy', FIELD);
-    const restore = failTheSeedRead(door.mongo, 'legacy', { ...FIELD, error: new StoreTimeout('the read') });
-    try {
-      const { result: pass, lines } = await door.logsDuring(() => settleWithin(ensureQueryIndexes(), 60_000));
-      assert.ok(pass.settled && pass.ok, `the pass of the start did not end: ${pass.error}`);
-      assert.equal(lines.filter(l => l.startsWith("query indexes skipped space 'legacy': its position clock was not read")).length, 1,
-        `the walk does not know of the late clock, so any number of such spaces never end it: ${lines.join(' | ')}`);
-      assert.equal(held.asked(), 0, 'a space with nothing to place was asked for its clock');
-      assert.equal((await coll('legacy', 'file_tombstones').findOne({ _id: 'old' })).positionAt, undefined, 'an old deletion was placed by the wall clock');
-      assert.equal(typeof (await coll('legacy', 'files').findOne({ _id: 'row.txt' })).pos, 'number', 'the file rows of the space got no position');
-    } finally { restore(); held.end(); }
-    assert.equal(await positionLegacyFileTombstones('legacy'), 1);
-    assert.deepEqual(await servedPaths('legacy'), ['old.txt']);
   });
 });
