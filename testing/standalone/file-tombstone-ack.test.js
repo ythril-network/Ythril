@@ -27,6 +27,8 @@ import assert from 'node:assert/strict';
 import { memberWatermarks } from '../_shared/member-watermarks.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readTrackedSources } from './_sources.mjs';
+import { parseSource, walkEveryNode, ts } from '../_shared/syntax-tree.mjs';
 
 const ROOT = process.cwd();
 const SPACE = 'kb';
@@ -174,6 +176,21 @@ describe('what a push actually proves', () => {
   });
 });
 
+/**
+ * The places in one source that can record an ack, by the name each uses: a use of one of the two functions that do it, and a call that is given
+ * the mark's name. An import under another name is such a place, since the calls after it no longer show the function's own name.
+ */
+function ackPlaces(file, text) {
+  const places = [];
+  walkEveryNode(parseSource(file, text), (n) => {
+    if (ts.isIdentifier(n) && ['recordFileTombstoneAck', 'applyFileTombstoneAck'].includes(n.text)) {
+      const plainImport = ts.isImportSpecifier(n.parent) && !n.parent.propertyName;
+      if (!plainImport && !ts.isFunctionDeclaration(n.parent)) places.push(n.text);
+    } else if (ts.isStringLiteralLike(n) && n.text === 'lastFileTombstoneAckedAt' && ts.isCallExpression(n.parent)) places.push(n.text);
+  });
+  return places;
+}
+
 describe('file sync is wired to ack only a 200', () => {
   // Named file, so a move throws rather than passing. Two claims are asserted, and both are the difference
   // between safe and lossy — a source read is the cheapest place to pin them.
@@ -192,7 +209,23 @@ describe('file sync is wired to ack only a 200', () => {
     const unsent = src.match(/\n {8}if \(sent\.length === 0\) \{\n([\s\S]*?)\n {8}\}\n/)?.[1] ?? '';
     assert.match(unsent, /^ *recordFileTombstoneAck\(member\.instanceId, spaceId, ackedPositionFrom\(settledFileTombstones\(through, peek\)\)\);\n/,
       'the page of which nothing is sent does not record its own rows, and only those proven complete');
-    assert.equal((src.match(/\brecordFileTombstoneAck\(/g) ?? []).length, 2, 'an ack is recorded in a third place');
+    // Counted over the whole server: another file that records an ack acknowledges for good as well.
+    const places = readTrackedSources('server/src').flatMap(({ file, text }) => ackPlaces(file, text).map(name => `${file} ${name}`));
+    assert.deepEqual(places.sort(), [
+      'server/src/sync/file-sync.ts recordFileTombstoneAck',
+      'server/src/sync/file-sync.ts recordFileTombstoneAck',
+      'server/src/sync/file-tombstone-ack.ts applyFileTombstoneAck',
+      'server/src/sync/file-tombstone-ack.ts lastFileTombstoneAckedAt',
+    ], 'an ack is recorded in another place');
+  });
+
+  it('that count sees an ack recorded past the function, and one under another name', () => {
+    const planted = (text) => ackPlaces('planted.ts', text);
+    assert.deepEqual(planted("import { applyFileTombstoneAck } from './file-tombstone-ack.js';\napplyFileTombstoneAck(cfg, 'p', 's', at);"), ['applyFileTombstoneAck']);
+    assert.deepEqual(planted("import { recordFileTombstoneAck as taken } from './file-tombstone-ack.js';\ntaken('p', 's', at);"), ['recordFileTombstoneAck']);
+    assert.deepEqual(planted("import * as acks from './file-tombstone-ack.js';\nacks.recordFileTombstoneAck('p', 's', at);"), ['recordFileTombstoneAck']);
+    assert.deepEqual(planted("import { setMemberSpaceMark as mark } from './member-space-mark.js';\nmark(cfg, 'p', 's', 'lastFileTombstoneAckedAt', 'every-network', () => at);"),
+      ['lastFileTombstoneAckedAt']);
   });
 
   it('counts requests against the bound of a cycle, never a page of which nothing is sent', () => {
