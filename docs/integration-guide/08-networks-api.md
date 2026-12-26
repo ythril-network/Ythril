@@ -580,13 +580,16 @@ Executes the full 3-step RSA handshake server-side. No plaintext tokens cross th
 | `network_id_aliased` | joining a network this instance already carries would move one of its spaces: a network id already reaching a different local space, or a local space already syncing under another of the network's ids |
 | `invalid_answer` | the inviter named a space with an id no space can have |
 
-**`409` with "This handshake has ended"** names its cause in the same sentence. Either one of the two instances became a member of the
-other in another way while they talked: the inviter's `instanceId` here, at another address, or this instance there, and then the answer
-is the inviter's own, passed on. Or the token with which this instance proved itself to the inviter was revoked there meanwhile. The
-join stores no network and no member, and a token it made is revoked; a space it created here stays. Ask for a new invite and join
-again. Where the answer adds that the inviting instance may list this one as a member already, the inviter had finished its half: its
-operator removes this instance from that network first (`DELETE /api/networks/:id/members/:instanceId`), because a member gets no
-new invite.
+**`409` with "This handshake has ended"** has one of three causes. One of the two instances became a member of the other in another
+way while they talked: the inviter's `instanceId` here, at another address, or this instance there, and then the answer is the
+inviter's own, passed on. Or the token with which this instance proved itself to the inviter was revoked there meanwhile. Or the
+token of this handshake was deleted on one of the two sides, for example by an administrator; the answer then names the first cause.
+The join stores no network and no member, and a token it made is revoked; a space it created here stays. Ask for a new invite and
+join again. Where the inviter is a member here at another address, an invite from any other address than the one on record answers
+`403`: an administrator corrects it first in every network the two share, with `POST /api/sync/networks/:networkId/members`
+(`instanceId`, `label`, `url`). Where the answer adds that the inviting instance may list this one as a member already, the inviter
+had finished its half: its operator removes this instance from that network first (`DELETE /api/networks/:id/members/:instanceId`),
+because a member gets no new invite.
 
 The answer's `spaceMap` lists every alias the join recorded — the ones you asked for and the ones a renamed space needed. **Changed in 5.6.0**: it used to list only the ones you asked for.
 
