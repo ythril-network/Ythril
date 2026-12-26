@@ -392,8 +392,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, 
     const refs = this.drawnRefs();
     untracked(() => { if (refs.length !== this.paintedRefs.length || refs.some((r, i) => r !== this.paintedRefs[i])) this.kick(); });
   });
-  /** A box focused in the keyboard list that is out of view brings the camera to it (V5). */
-  protected readonly focusInView = effect(() => {
+  /** A box focused in the keyboard list that is out of view brings the camera to it (V5). After the render, as `repaint`: where it stands is read of the picture. */
+  protected readonly focusInView = afterRenderEffect(() => {
     const id = this.focused();
     untracked(() => { if (id !== null) this.bringIntoView(id); });
   });
@@ -407,6 +407,8 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, 
     this.takingUp = this.placed() !== null;
     this.measure();
     this.takingUp = false;
+    // a selection the scene is mounted with was taken up before the measure: leaving it gives back the opening view's zoom at the size there is
+    if (this.preZoom !== null) this.preZoom = this.open().zoom;
     if (typeof ResizeObserver === 'function') {
       // the observer runs after layout and before paint: the canvas sized here is drawn in this frame, one sized a frame later is drawn stretched (U4)
       this.watcher = new ResizeObserver(() => this.measure());

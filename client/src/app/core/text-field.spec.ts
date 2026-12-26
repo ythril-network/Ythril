@@ -6,7 +6,7 @@
  * Cmd+F, which bundle-431's Data model search takes. "/" typed into a text field is that field's character, never a jump to search.
  */
 import { describe, expect, it } from 'vitest';
-import { isFindKey, isSearchKey, isTextField, type KeyTarget } from './text-field';
+import { isFindKey, isSearchKey, isTextField, keyIsFor, type KeyTarget } from './text-field';
 import { isTextField as selectionIsTextField } from './graph-cloud/selection';
 
 const CANVAS: KeyTarget = { tagName: 'CANVAS' };
@@ -73,6 +73,33 @@ describe('isSearchKey (G5)', () => {
 
   it('is false for every other key', () => {
     for (const key of ['?', 'f', 'Enter', 'Escape', '0', 'Slash']) expect(isSearchKey({ key, ...NO_MODS, target: CANVAS }), key).toBe(false);
+  });
+});
+
+describe('keyIsFor (Q-1121)', () => {
+  /** Whether Escape is for a part of the page that has a button and a field, with a button beside it, sent to what holds the focus, as a browser does. */
+  function asked(focus: string | null, taken = false): boolean | null {
+    const page = document.createElement('main');
+    page.innerHTML = '<section><button></button><input type="text"></section><button class="outside"></button>';
+    document.body.appendChild(page);
+    const root = page.querySelector('section')!;
+    let answer: boolean | null = null;
+    const listen = (e: KeyboardEvent): void => { answer = keyIsFor(e, root); };
+    document.addEventListener('keydown', listen);
+    if (taken) page.addEventListener('keydown', (e) => e.preventDefault());
+    if (focus) page.querySelector<HTMLElement>(focus)!.focus();
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    document.removeEventListener('keydown', listen);
+    page.remove();
+    return answer;
+  }
+
+  it('is true for a key pressed in that part of the page, and for one pressed while nothing holds the focus', () => {
+    expect([asked('section button'), asked(null)]).toEqual([true, true]);
+  });
+
+  it('is false for a key pressed elsewhere, one sent to a field of that part, and one an earlier listener took', () => {
+    expect([asked('.outside'), asked('input'), asked('section button', true)]).toEqual([false, false, false]);
   });
 });
 

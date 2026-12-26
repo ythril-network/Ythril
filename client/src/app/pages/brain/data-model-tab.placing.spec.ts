@@ -154,6 +154,24 @@ describe('the Data model tab places a large space off the page\'s thread', () =>
     expect(el.querySelector('.dm-right'), 'the selection stayed').toBeNull();
   });
 
+  it('Escape meanwhile leaves the selection too when nothing holds the focus, and not when something outside the tab does', async () => {
+    const f = mount(boxes(LARGE)), el = elOf(f), outside = document.createElement('button');
+    page!.appendChild(outside);
+    await asked(f);
+    await until(f, () => expect(itemOf(el, 'Type-7')).toBeDefined());
+    itemOf(el, 'Type-7').click();
+    f.detectChanges();
+    // a browser sends a key to the element that holds the focus, and to the body when none does, as after a click on plain text in the details
+    const escape = (): void => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); f.detectChanges(); };
+    outside.focus();
+    escape();
+    expect(el.querySelector('.dm-right'), 'a key meant for another part of the page took the selection').not.toBeNull();
+    outside.blur();
+    expect(document.activeElement, 'premise: nothing holds the focus').toBe(document.body);
+    escape();
+    expect(el.querySelector('.dm-right'), 'the selection stayed').toBeNull();
+  });
+
   it('a kind switched off meanwhile leaves out no box of the placement, and the model is not placed on the page', async () => {
     const f = mount(boxes(LARGE)), el = elOf(f);
     await asked(f);

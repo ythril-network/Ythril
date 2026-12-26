@@ -14,7 +14,7 @@ import { keyed, orbited, panned, wheeled } from './camera';
 import { selectionOfBox, type Selection } from './selection';
 import { BOX_W, DRAG_THRESHOLD, HEAD_H, HOME_MS } from './look-defaults';
 import { oncePerFrame } from './per-frame';
-import { isTextField } from '../../../core/text-field';
+import { keyIsFor } from '../../../core/text-field';
 import type { SceneNode } from './er-scene-model';
 import { penRectOf, rowAtY } from './scene-gl/face-geometry';
 import { frontRect } from './scene-gl/scene-looks';
@@ -267,13 +267,11 @@ export class SceneInput {
 
   /** The camera keys and Escape, unless the reader is typing in a field or working elsewhere on the page. */
   onKey(e: KeyboardEvent): void {
-    const host = this.host, a = document.activeElement as HTMLElement | null;
-    if (a && a !== document.body && !(host.keyRoot() ?? host.hostEl.nativeElement).contains(a)) return;
-    // a key a field took (the search's Escape that emptied it) or one sent to a field is the field's, wherever the focus stands
-    if (isTextField(a) || e.defaultPrevented || (e.target instanceof HTMLElement && isTextField(e.target))) return;
+    const host = this.host;
+    if (!keyIsFor(e, host.keyRoot() ?? host.hostEl.nativeElement)) return;
     if (e.key === 'Escape') { if (host.selection() || host.hoverPair()) { host.hoverPair.set(null); host.select(null); e.preventDefault(); } return; }
     // the camera keys stay with a part of the page that scrolls by them (a side panel, design 8.5 m8): PageUp, PageDown and Home scroll it
-    if (a?.closest(KEEPS_KEYS)) return;
+    if (document.activeElement?.closest(KEEPS_KEYS)) return;
     if (e.key === 'Home') { e.preventDefault(); host.animateTo(host.open(), HOME_MS, true); return; }
     // a key with Ctrl, Cmd or Alt is a browser shortcut (Ctrl and + zooms the page; Alt and an arrow goes back): never the camera's
     const next = e.ctrlKey || e.metaKey || e.altKey ? null : keyed(host.cam(), e.key, e.shiftKey, host.zoomFloor());

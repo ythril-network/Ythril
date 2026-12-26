@@ -40,7 +40,7 @@ import { ActiveLanguage } from '../../core/active-language';
 import { formatShare } from '../../core/plural-text';
 import { PluralText } from '../../core/plural-text.service';
 import { SearchWait } from '../../core/search-wait';
-import { isFindKey, isSearchKey, isTextField } from '../../core/text-field';
+import { isFindKey, isSearchKey, keyIsFor } from '../../core/text-field';
 import { ErrorStateComponent } from '../../shared/error-state.component';
 import { HelpToggleComponent } from '../../shared/help-toggle.component';
 import { VIEW_BAR, VIEW_BAR_MIN_HEIGHT, ViewBarSearchComponent, type PillIcon } from '../../shared/view-bar';
@@ -593,19 +593,23 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     this.scene()?.resetView();
   }
 
+  /**
+   * On a phone, and while a large space waits for its places, no scene listens for Escape: it leaves the selection here. Heard on the document, as
+   * the scene hears it, since after a click on plain text the focus stands on nothing and the key never passes the tab.
+   */
+  @HostListener('document:keydown', ['$event'])
+  onEscape(e: KeyboardEvent): void {
+    if (e.key !== 'Escape' || !(this.narrow() || !this.placing.ready()) || !this.state().selection || !keyIsFor(e, this.host.nativeElement)) return;
+    e.preventDefault();
+    this.step({ type: 'escape' });
+  }
+
   /** Ctrl+F (Cmd+F) and "/" put the focus in the search while there is one; the browser's own find is then not opened. */
   @HostListener('keydown', ['$event'])
   onKeydown(e: KeyboardEvent): void {
-    const target = e.target as HTMLElement | null;
-    // on a phone, and while a large space waits for its places, no scene listens for Escape: it leaves the selection here, as the scene's listener does
-    if (e.key === 'Escape' && (this.narrow() || !this.placing.ready()) && !e.defaultPrevented && this.state().selection && !isTextField(target)) {
-      e.preventDefault();
-      this.step({ type: 'escape' });
-      return;
-    }
     const box = this.searchBox();
     if (!box) return;
-    const keys = { key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, target };
+    const keys = { key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, target: e.target as HTMLElement | null };
     if (!isFindKey(keys) && !isSearchKey(keys)) return;
     e.preventDefault();
     box.focus();

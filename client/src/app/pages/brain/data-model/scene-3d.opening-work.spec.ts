@@ -23,7 +23,7 @@ beforeEach(() => { installSceneGl(); });
 afterEach(() => { TestBed.resetTestingModule(); while (undo.length) undo.pop()!(); });
 
 describe('the opening of a scene whose places are there', () => {
-  it('works its picture out once, for the size it was given', () => {
+  it.each([['nothing', null], ['an item of the keyboard list', 'Type-3']])('works its picture out once, for the size it was given, while %s holds the focus', (_, focused) => {
     // without the test hook, as on a reader's page: the hook's list asks for the picture in the template, before anything is measured
     const frames = stubFrames(), hook = setSceneHook(false);
     undo.push(stubSceneSize(VIEW_W, VIEW_H), stubMotion(true), frames.undo, () => setSceneHook(hook));
@@ -36,6 +36,7 @@ describe('the opening of a scene whose places are there', () => {
     c.positions = () => { worked.push(c.size()); return positions(); };
     fixture.componentRef.setInput('model', model);
     fixture.componentRef.setInput('placed', placed);
+    fixture.componentRef.setInput('focused', focused);
     fixture.detectChanges();
     while (frames.flush()) fixture.detectChanges();
     expect(worked, 'the picture was worked out more than once, or for a size the scene does not have').toEqual([VIEW]);
