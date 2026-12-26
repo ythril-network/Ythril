@@ -3334,7 +3334,7 @@
   "brain.dataModel.details.values": "Erlaubte Werte",
   "brain.dataModel.details.pattern": "Muster",
   "brain.dataModel.details.rules": "Regeln",
-  "brain.dataModel.details.rulesUnchecked": "Dieser Space prüft Schreibvorgänge nicht gegen diese Regeln, ein Datensatz kann also gegen sie verstoßen.",
+  "brain.dataModel.details.rulesUnchecked": "Die Validierung ist in diesem Space aus, Datensätze können also gegen diese Regeln verstoßen.",
   "brain.dataModel.details.relationships": "Beziehungen",
   "tokens.matrix.show": "Matrix pro Space verwenden",
   "tokens.matrix.hide": "Einfache Berechtigung verwenden",

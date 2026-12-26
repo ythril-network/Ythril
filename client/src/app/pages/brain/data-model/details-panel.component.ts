@@ -15,7 +15,7 @@
  * A schema read off an inherited object property (a type named `constructor` or `__proto__`): every read of a name-keyed map is `Object.hasOwn`
  * first. A panel that says the schema could not be read when nothing failed: without a meta it draws what the ER model alone gives, and it says so
  * once, only when the read failed (`metaFailed`), not while it is still out and not of a space that stores no schema (a meta without `typeSchemas`).
- * Rules that read as if every record met them, in a space that does not check writes: a sentence above them says so (`rulesUnchecked`).
+ * Rules that read as if every record met them, in a space whose validation is off: a sentence above them says so (`rulesUnchecked`).
  * A page that stands still while a list with a row for each of thousands of types is made: such a list is filled a part at a time (`rowsInTurns`,
  * Q-1121).
  */
@@ -225,7 +225,7 @@ export class DetailsPanelComponent {
   /** The ids the shown scene draws; null when every id counts as shown. */
   private readonly shownIds = computed(() => { const s = this.shown(); return s ? new Set(s.nodes.map((n) => n.id)) : null; });
   private isShown(id: string): boolean { return this.shownIds()?.has(id) ?? true; }
-  /** The space does not check a write against its rules: its mode is `off`, which is also what a space that never said has. */
+  /** Records can break the rules of their type here: the space's validation mode is `off`, which is also what a space that never said has. */
   protected readonly rulesUnchecked = computed(() => (this.meta()?.validationMode ?? 'off') === 'off');
 
   protected readonly typeView = computed(() => {
