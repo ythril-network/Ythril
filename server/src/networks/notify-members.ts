@@ -20,10 +20,9 @@
  */
 import { getConfig, getSecrets } from '../config/loader.js';
 import type { VoteRoundType } from '../config/types.js';
-import { peerSafeFetch } from '../sync/peer-fetch.js';
+import { peerSafeFetch, STATUS_ONLY } from '../sync/peer-fetch.js';
 import { NOTIFY_SEND_TIMEOUT_MS } from '../sync/peer-timeouts.js';
 import { log, peerText } from '../util/log.js';
-import { STATUS_ONLY_MAX_BYTES } from '../util/ssrf.js';
 
 /**
  * Every notice this instance sends a member, and whether the receiver runs a sync cycle on it. The receiver's trigger set
@@ -83,7 +82,7 @@ export async function sendNotice(
       headers: { 'Authorization': `Bearer ${peerToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ networkId, instanceId: getConfig().instanceId, event, ...(data ? { data } : {}) }),
       signal: AbortSignal.timeout(timeoutMs),
-    }, { maxBytes: STATUS_ONLY_MAX_BYTES });
+    }, STATUS_ONLY);
     // Only the status is read. A body nobody reads holds its connection until the signal fires, so it is cancelled here for every caller.
     await res.body?.cancel().catch(() => {});
     return res.status;

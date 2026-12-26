@@ -545,14 +545,15 @@ async function normaliseBody(init: RequestInit): Promise<RequestInit> {
 /** The limit for a caller that reads the status alone: the short answer such a receiver gives, so that its connection ends in order. */
 export const STATUS_ONLY_MAX_BYTES = 64 * 1024;
 
+/** The statuses that carry no body: the Response constructor throws if given ANY for one (even an empty buffer). A peer's `/api/notify` returns 204. */
+const NULL_BODY_STATUSES: readonly number[] = [204, 205, 304];
+
 /**
- * A response's body taken off its connection: its bytes, or a body that throws what stopped the read.
- *
- * 204/205/304 are null-body statuses — the Response constructor throws if given ANY body (even an empty buffer). A peer's `/api/notify`
- * returns 204, so those get none. The failing body throws when it is READ and not before: a caller that cancels it unread has nothing to catch.
+ * A response's body taken off its connection: its bytes, or a body that throws what stopped the read. The failing body throws when it is READ and not
+ * before: a caller that cancels it unread has nothing to catch.
  */
 async function detachedBody(resp: Response, maxBytes: number): Promise<BodyInit | null> {
-  if (resp.status === 204 || resp.status === 205 || resp.status === 304) return null;
+  if (NULL_BODY_STATUSES.includes(resp.status)) return null;
   if (!resp.body) return null;
   try {
     // A Buffer is a body at run time; this project's `BodyInit` predates that (see `normaliseBody`).

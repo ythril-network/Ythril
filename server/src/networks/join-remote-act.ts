@@ -44,6 +44,9 @@ import { takeLayersAtJoin } from '../sync/join-layers.js';
 /** How long the token minted for the inviter lives before the handshake completes and `adoptPeerToken` lifts it. */
 const JOIN_TOKEN_TTL_MS = 10 * 60_000;
 
+/** The caller's rights do not cover the join, or the inviter answers under the id of another peer. */
+const JOIN_REFUSED_STATUS = 403;
+
 type Caller = Parameters<typeof networkJoinRefusal>[0] & { id?: string };
 
 /**
@@ -135,7 +138,7 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
   if (scheduleRefusal) return { status: 400, error: scheduleRefusal };
   const cfg = getConfig();
   const noJoin = everyJoinRefusal(caller, cfg.spaces.map(s => s.id));
-  if (noJoin) return { status: 403, error: noJoin };
+  if (noJoin) return { status: JOIN_REFUSED_STATUS, error: noJoin };
 
   // ── Step A: apply — call Brain A's /api/invite/apply ──────────────────────
   const { generateKeyPairSync, privateDecrypt, publicEncrypt, constants: C } =
@@ -194,7 +197,7 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
   // is recorded at — otherwise another server is borrowing its id, and a token scoped by it would reach that peer's
   // networks here and overwrite the one this instance keeps for it. Refused before anything is written.
   if (!inviterIsWhoItClaims(cfg, applyData.instanceId, inviteUrl)) {
-    return { status: 403, error: `The inviter claims the instance id of a peer this instance reaches at another address (${peerText(applyData.instanceId, { max: NAME_QUOTED })}); refused` };
+    return { status: JOIN_REFUSED_STATUS, error: `The inviter claims the instance id of a peer this instance reaches at another address (${peerText(applyData.instanceId, { max: NAME_QUOTED })}); refused` };
   }
 
   // Decrypt tokenForB — the PAT Brain A created on its own server for Brain B to use
@@ -246,7 +249,7 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
     existing: entries.map(e => e.localId).filter(id => cfg.spaces.some(cs => cs.id === id)),
     toCreate: entries.map(e => e.localId).filter(id => !cfg.spaces.some(cs => cs.id === id)),
   });
-  if (joinRefusal) return { status: 403, error: joinRefusal };
+  if (joinRefusal) return { status: JOIN_REFUSED_STATUS, error: joinRefusal };
 
   for (const { networkId: remoteId, localId } of entries) {
     if (cfg.spaces.some(cs => cs.id === localId)) {
@@ -453,7 +456,7 @@ export async function joinByInviteKeyAct(caller: Caller, input: unknown): Promis
   if (scheduleRefusal) return { status: 400, error: scheduleRefusal };
   // Here too, and not only in the handshake behind it: the publisher is called first.
   const noJoin = everyJoinRefusal(caller, getConfig().spaces.map(s => s.id));
-  if (noJoin) return { status: 403, error: noJoin };
+  if (noJoin) return { status: JOIN_REFUSED_STATUS, error: noJoin };
   const redeemUrl = `${new URL(publisherUrl).origin}/api/invite/redeem`;
   let r: Response;
   try {
