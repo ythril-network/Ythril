@@ -474,7 +474,7 @@ describe('every door that places bytes or a directory checks its destination fir
       assert.deepEqual(verdict(src), [true]);
     });
     // The cascade as it is shaped: the steps are in a function it calls, and a branch that finishes a begun move reaches them unguarded.
-    const STEPS = 'holdJobsForMove(a);\n  await writePendingFileTombstones(a);\n  await actUnderPendingTombstones(a, async () => { await moveFile(a, b, c); });';
+    const STEPS = 'holdJobsForMove(a);\n  await withPendingTombstones(a);\n  await actUnderPendingTombstones(a, async () => { await moveFile(a, b, c); });';
     const cascade = (inside, helperBody = STEPS) => 'async function beginMove(a, b, c) {\n  await ' + helperBody + '\n}\n'
       + 'async function finishBegun(a) {\n  await holdJobsForMove(a);\n}\n'
       + 'export async function moveFileCascade(a, b, c) {\n  if (!present) {\n    await finishBegun(a);\n  } else {\n' + inside + '\n  }\n}\n';
@@ -499,7 +499,7 @@ describe('every door that places bytes or a directory checks its destination fir
     it('a step that nothing after the guard reaches is a failure, not a pass', () => {
       const r = cascadeGuardsItself(cascade(guard + begin, 'moveFile(a, b, c);'));
       assert.equal(r.guards, false, 'a cascade whose callee no longer holds the tombstone steps was read as ordered');
-      assert.match(r.why, /reaches .*writePendingFileTombstones/);
+      assert.match(r.why, /reaches .*withPendingTombstones/);
     });
     it('a cascade that never asks the guard fails', () => {
       assert.equal(cascadeGuardsItself(cascade(begin)).guards, false);

@@ -70,10 +70,10 @@ import { removeTree } from './remove-tree.js';
 import { resolveSafePathChecked } from './sandbox.js';
 import { bytesPresentAt, isOneNameUnderTwoSpellings } from './stored-bytes.js';
 import { bytesHeldAt } from './held-spelling.js';
-import { actUnderPendingTombstones, pendingAmong, readFileDeletionClock, settleBegunMove, writePendingFileTombstones } from './tombstones.js';
+import { actUnderPendingTombstones, pendingAmong, readFileDeletionClock, settleBegunMove, withPendingTombstones } from './tombstones.js';
 import { abandonMove, forgetFinishedMove, moveIsOwed, moveMarkerOf } from './move-markers.js';
 import { bytesIdentityAt, pairOnDisk } from './move-marker-reads.js';
-import { DestinationExists, DestinationHeldAfterMove, MoveStillOwed } from './act-answers.js';
+import { ActNotRecorded, DestinationExists, DestinationHeldAfterMove, MoveStillOwed } from './act-answers.js';
 import { assertDestinationFree, assertDestinationReachable, assertNotMovedIntoItself } from './destination.js';
 import { batchesOf, holdsAtDestination, planMove, rebuiltFileRow, type MoveBatch, type MovePlan } from './move-plan.js';
 import { convergeLinks, retireLinks, type LinkMove } from './move-links.js';
@@ -112,13 +112,18 @@ async function pathsLeaving(spaceId: string, src: string, dst: string): Promise<
   // has children: an empty directory has none and is still a directory, whose trees are not a file's converted Markdown.
   const kind = await kindAt(spaceId, src);
   const children = await listFilesRecursive(spaceId, src);
+  return { moved: children.length > 0 ? children : [src], sidecars: await sidecarsLeaving(spaceId, src, dst, kind) };
+}
+
+/** The stored files of the sidecars that are still at the source of a move of a `kind`: every one under a tree, or the one file it is. */
+async function sidecarsLeaving(spaceId: string, src: string, dst: string, kind: PathKind): Promise<string[]> {
   const sidecars: string[] = [];
   for (const { from } of await movedSidecars(spaceId, src, dst, kind)) {
     const under = await listFilesRecursive(spaceId, from);
     if (under.length > 0) sidecars.push(...under);
     else if (await bytesPresentAt(spaceId, from)) sidecars.push(from);
   }
-  return { moved: children.length > 0 ? children : [src], sidecars };
+  return sidecars;
 }
 
 /**
@@ -344,8 +349,9 @@ async function finishOrRefuse(spaceId: string, src: string, dst: string): Promis
 /**
  * Finish a move whose bytes are at `dst` and whose records are not all there — one that {@link moveIsOwed} says is owed.
  *
- * Its tombstones were written before those bytes moved; `completeMove` settles any its first attempt left pending, once the sidecars
- * have had their turn. The bytes are at `dst`, so what the path IS is read there.
+ * The tombstones of the bytes were written before they moved; `completeMove` settles any its first attempt left pending, once the sidecars
+ * have had their turn. Those of a sidecar that could not move were dropped then, because it was still here, so the ones that are left at the
+ * source are noted again before this attempt moves them, under the marker as it is stored. The bytes are at `dst`, so what the path IS is read there.
  */
 async function finishBegunMove(spaceId: string, src: string, dst: string): Promise<void> {
   // A crash between the link and the removal of the old name left two names for the bytes, and `moveIsOwed` reads that as bytes moved:
@@ -353,7 +359,16 @@ async function finishBegunMove(spaceId: string, src: string, dst: string): Promi
   // that: a move that cannot record the old name as gone leaves both names.
   await readFileDeletionClock(spaceId);
   await finishHalfLinkedMove(spaceId, src, dst);
-  await completeMove(spaceId, src, dst, await holdJobsForMove(spaceId, src, await kindAt(spaceId, dst)));
+  const kind = await kindAt(spaceId, dst);
+  const move = await moveMarkerOf(spaceId, src, dst) ?? { from: src, to: dst };
+  try {
+    await withPendingTombstones(spaceId, await sidecarsLeaving(spaceId, src, dst, kind), { move },
+      async () => completeMove(spaceId, src, dst, await holdJobsForMove(spaceId, src, kind)));
+  } catch (err) {
+    // Its sentence says that nothing was moved, which is not true here: the bytes are at the destination, and the move stays owed.
+    if (err instanceof ActNotRecorded) throw new MoveStillOwed(src, dst, err);
+    throw err;
+  }
 }
 
 /**
@@ -387,45 +402,49 @@ export async function finishOwedMove(spaceId: string, src: string, dst: string, 
 }
 
 /**
- * Begin a move that has a source: refuse a destination other files' rows hold, write the tombstones pending with the marker, hold the
+ * Make a move that has a source: refuse a destination other files' rows hold, write the tombstones pending with the marker, hold the
  * jobs, decide AGAIN what stands at the destination — the debris at the sidecar destinations is removed only on that second reading, under
  * the hold, since the hold can wait on a running conversion and a file may have appeared at the destination meanwhile — remove the debris and
- * move the bytes under them. Returns the jobs it holds. `begun` is whether a begun-move marker named this pair BEFORE this attempt wrote its
+ * move the bytes under them, then complete the move (`completeMove`), handed the jobs it holds.
+ * `begun` is whether a begun-move marker named this pair BEFORE this attempt wrote its
  * own, handed on to the step that places the bytes: it is what tells a half-made link of this move from an operator's hard link.
  *
  * The tombstones go BEFORE the bytes move, pending (`files/tombstones.ts`): a store failure here leaves the source where it was, so
  * the retry repeats the move — written after, the retry would find no source and the paths left behind would never be tombstoned.
  * Each is published once ITS bytes have moved — the file's with the rename, a sidecar's only after its own move — and dropped if they
- * did not, since nobody asked for those paths to go. Pending, no peer is told of them meanwhile.
+ * did not, since nobody asked for those paths to go. Pending, no peer is told of them meanwhile. The completion runs under them too: it is
+ * where the sidecars move, and it finds their tombstones by the marker.
  */
-async function beginMove(
+async function makeMove(
   spaceId: string, src: string, dst: string, actor: WebhookActor | undefined, { begun }: { begun: boolean },
-): Promise<string[]> {
+): Promise<void> {
   const kind = await kindAt(spaceId, src);
   // A live thing's rows at an id the move takes refuse it, before anything is written (`before-the-bytes`).
   if ((await planMove(spaceId, src, dst, kind, 'before-the-bytes')).refusedAtDestination.length > 0) throw new DestinationExists(toDocId(dst), 'rows');
   const { moved, sidecars } = await pathsLeaving(spaceId, src, dst);
   // A rename keeps a file's size and mtime: what tells the bytes at the destination are the moved ones. A directory records none.
   const identity = kind === 'file' ? await bytesIdentityAt(spaceId, src) : undefined;
-  const pending = await writePendingFileTombstones(spaceId, [...moved, ...sidecars], { from: src, to: dst, ...identity, ...(actor ? { actor } : {}) });
-  let held: string[] = [];
-  await actUnderPendingTombstones(pending, async () => {
-    try {
-      held = await holdJobsForMove(spaceId, src, kind);
-      // What stands at a sidecar destination is the debris of a file that is gone, and the sidecar about to take its place cannot be moved
-      // onto it: removed here, before the bytes, with the jobs held. Decided now, immediately before it is removed: a file that appeared at
-      // the destination since the first reading makes it a live file's sidecar, and the move is refused with nothing removed.
-      const { debris } = await assertDestinationFree(spaceId, src, dst, { begun });
-      for (const leftover of debris) await removeTree(await resolveSafePathChecked(spaceId, leftover));
-      await moveFile(spaceId, src, dst, { begun });
-    } catch (err) {
-      await releaseMoveHold(spaceId, held).catch(e => log.warn(`releaseMoveHold error for ${peerText(spaceId)}/${peerText(src)}: ${peerText(why(e))}`));
-      throw err;
-    }
-    // A case-only rename publishes nothing at this step: its old spelling answers on the disk whether or not the rename happened, so the
-    // tombstones of its old ids wait for the records to have been carried (`completeMove` settles them then: `whatBecameOfPath`).
-  }, pendingAmong(pending, isOneNameUnderTwoSpellings(src, dst) ? [] : moved));
-  return held;
+  const move = { from: src, to: dst, ...identity, ...(actor ? { actor } : {}) };
+  await withPendingTombstones(spaceId, [...moved, ...sidecars], { move }, async (pending) => {
+    let held: string[] = [];
+    await actUnderPendingTombstones(pending, async () => {
+      try {
+        held = await holdJobsForMove(spaceId, src, kind);
+        // What stands at a sidecar destination is the debris of a file that is gone, and the sidecar about to take its place cannot be moved
+        // onto it: removed here, before the bytes, with the jobs held. Decided now, immediately before it is removed: a file that appeared at
+        // the destination since the first reading makes it a live file's sidecar, and the move is refused with nothing removed.
+        const { debris } = await assertDestinationFree(spaceId, src, dst, { begun });
+        for (const leftover of debris) await removeTree(await resolveSafePathChecked(spaceId, leftover));
+        await moveFile(spaceId, src, dst, { begun });
+      } catch (err) {
+        await releaseMoveHold(spaceId, held).catch(e => log.warn(`releaseMoveHold error for ${peerText(spaceId)}/${peerText(src)}: ${peerText(why(e))}`));
+        throw err;
+      }
+      // A case-only rename publishes nothing at this step: its old spelling answers on the disk whether or not the rename happened, so the
+      // tombstones of its old ids wait for the records to have been carried (`completeMove` settles them then: `whatBecameOfPath`).
+    }, pendingAmong(pending, isOneNameUnderTwoSpellings(src, dst) ? [] : moved));
+    await completeMove(spaceId, src, dst, held);
+  });
 }
 
 /** Move `src` to `dst` in `spaceId`, and everything that belongs to it with it. See the module docblock for the order. */
@@ -443,10 +462,10 @@ export async function moveFileCascade(spaceId: string, src: string, dst: string,
     } else {
       assertNotMovedIntoItself(spaceId, src, dst);
       await assertDestinationReachable(spaceId, dst);
-      // Read BEFORE this attempt writes its own marker (`beginMove` does): a marker already naming this pair is evidence of a begun move.
+      // Read BEFORE this attempt writes its own marker (`makeMove` does): a marker already naming this pair is evidence of a begun move.
       const begun = await moveMarkerOf(spaceId, src, dst) !== undefined;
       await assertDestinationFree(spaceId, src, dst, { begun });
-      await completeMove(spaceId, src, dst, await beginMove(spaceId, src, dst, actor, { begun }));
+      await makeMove(spaceId, src, dst, actor, { begun });
     }
     announceMove(spaceId, src, dst, actor);
   });

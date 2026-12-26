@@ -95,14 +95,14 @@ describe('the claim matches the implementation', () => {
     assert.match(forget.slice(0, forget.indexOf('\n}\n')), /tombstonesOf\(spaceId\)\.deleteMany\(\{\}\)/, 'and the module deletes them, rather than writing');
     const at = LIFECYCLE.indexOf('export async function wipeSpace');
     const body = LIFECYCLE.slice(at, LIFECYCLE.indexOf('\nexport ', at + 10));
-    assert.doesNotMatch(body, /writePendingFileTombstones|writeFileTombstones|writeTombstone/,
+    assert.doesNotMatch(body, /withPendingTombstones|writePendingFileTombstones|writeFileTombstones|writeTombstone/,
       'wipeSpace started writing tombstones — it now propagates, so delete the warning');
   });
 
   it('and the per-record deletes really do write them, which is the contrast drawn', () => {
     const cascade = stripComments(readFileSync('server/src/files/delete-cascade.ts', 'utf8'));
     // Written pending, published once the bytes are gone (bundle-30 I15): both halves are the tombstone.
-    assert.match(cascade, /writePendingFileTombstones\([^]*actUnderPendingTombstones\(/,
+    assert.match(cascade, /withPendingTombstones\([^]*actUnderPendingTombstones\(/,
       'if the delete tools stop tombstoning too, the contrast in this description is wrong');
   });
 

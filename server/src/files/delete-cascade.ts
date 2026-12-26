@@ -65,7 +65,7 @@ import { removeFileHere, removeLinksOfDeletedFiles } from './remove-file-here.js
 import { sidecarsOf, type PathKind } from './moved-paths.js';
 import { listFilesRecursive } from './files.js';
 import { removeTree } from './remove-tree.js';
-import { actUnderPendingTombstones, pendingAmong, settlePendingFileTombstones, writePendingFileTombstones } from './tombstones.js';
+import { actUnderPendingTombstones, pendingAmong, settlePendingFileTombstones, withPendingTombstones } from './tombstones.js';
 import { forgetFinishedMove, moveIsOwed, movesBegunInto, type MoveMarker } from './move-markers.js';
 import { invalidateUsageCache } from '../quota/quota.js';
 import { unlessTheStoreFailed } from '../brain/store-failure.js';
@@ -97,21 +97,23 @@ export async function deleteFileCascade(spaceId: string, filePath: string, actor
   // BEFORE the bytes go, pending; published once they have: a peer's manifest re-pushes a file it has no tombstone
   // for, and a peer told of a file still here deletes it and tells us back. REQUIRED: a tombstone that cannot be written
   // refuses the delete (`ActNotRecorded`) before a byte goes.
-  const pending = await writePendingFileTombstones(spaceId, [filePath]);
   let movedHere: MoveMarker[] = [];
-  // A concurrent delete that got there first has done this half; anything else is the caller's failure.
-  await actUnderPendingTombstones(pending, async () => {
-    if (!present) return;
-    movedHere = await removeWhatAMovedFileLeftAtItsSource(spaceId, filePath, 'file');
-    await deleteStoredIfPresent(abs);
-  }, pendingAmong(pending, []));   // published below, once the links are gone: a failure of that step leaves the tombstone pending and the retry's its replacement, so peers are told once
-  // The links this instance wrote from the file and from its derived ids, with the tombstones that tell peers: after the bytes and
-  // before the row, so a failure leaves the delete owed (the row finds it), called directly so it IS thrown (`removeLinksOfDeletedFiles`).
-  await removeLinksOfDeletedFiles(spaceId, filePath, 'file');
-  await steps?.afterLinks?.({ spaceId, path: filePath });
-  // Settled from the DISK, never confirmed on the strength of the unlink above: a file uploaded at the path while the link step ran has
-  // bytes again, and a tombstone published over them would tell every peer to delete a live file. No bytes: published; bytes: dropped.
-  await settlePendingFileTombstones(pending);
+  await withPendingTombstones(spaceId, [filePath], {}, async (pending) => {
+    // A concurrent delete that got there first has done this half; anything else is the caller's failure.
+    await actUnderPendingTombstones(pending, async () => {
+      if (!present) return;
+      movedHere = await removeWhatAMovedFileLeftAtItsSource(spaceId, filePath, 'file');
+      await deleteStoredIfPresent(abs);
+      // Published below, once the links are gone: a failure of that step leaves the tombstone pending and the retry's its replacement, so peers are told once.
+    }, pendingAmong(pending, []));
+    // The links this instance wrote from the file and from its derived ids, with the tombstones that tell peers: after the bytes and
+    // before the row, so a failure leaves the delete owed (the row finds it), called directly so it IS thrown (`removeLinksOfDeletedFiles`).
+    await removeLinksOfDeletedFiles(spaceId, filePath, 'file');
+    await steps?.afterLinks?.({ spaceId, path: filePath });
+    // Settled from the DISK, never confirmed on the strength of the unlink above: a file uploaded at the path while the link step ran has
+    // bytes again, and a tombstone published over them would tell every peer to delete a live file. No bytes: published; bytes: dropped.
+    await settlePendingFileTombstones(pending);
+  });
   // The job, the artefacts, the cached hash and — last, so a retry finds the delete still owed — the row: the one list of
   // what a file leaves, shared with the media worker's reconcile and a peer's file tombstone (`remove-file-here.ts`).
   const rowGoneBy = new Date().toISOString();   // BEFORE the removal: a re-upload's link can only be written after the row went, so it is later than this
@@ -232,19 +234,20 @@ export async function deleteDirectoryCascade(spaceId: string, dirPath: string, a
   // place and the retry repeats the delete; written after, the retry answered 404 and no tombstone was ever written.
   // The tree's are published once the tree has gone, the sidecars' once THEY have — a later step, below (I16, P4-3) —
   // and a removal that stops part way publishes the files it did remove (P4-2): see `actUnderPendingTombstones`.
-  const pending = await writePendingFileTombstones(spaceId, [...tree, ...sidecars], undefined, dirPath);
   let movedHere: MoveMarker[] = [];
-  await actUnderPendingTombstones(pending, async () => {
-    if (!present) return;
-    movedHere = await removeWhatAMovedFileLeftAtItsSource(spaceId, dirPath, 'directory');
-    await removeTree(abs, { mustExist: true });   // a converter may still be writing under it
-    log.info(`Deleted directory ${peerText(dirPath)} (space: ${peerText(spaceId)})`);
-  }, pendingAmong(pending, tree));
-  invalidateUsageCache(); // freed disk — reflect it in the next quota check
-  await removeWhatADirectoryLeftBesideItsRows(spaceId, dirPath);
-  // That removal survives its own failure, so the sidecars' tombstones are settled from the disk: published where the
-  // bytes went, dropped where they are still here.
-  await settlePendingFileTombstones(pendingAmong(pending, sidecars));
+  await withPendingTombstones(spaceId, [...tree, ...sidecars], { named: dirPath }, async (pending) => {
+    await actUnderPendingTombstones(pending, async () => {
+      if (!present) return;
+      movedHere = await removeWhatAMovedFileLeftAtItsSource(spaceId, dirPath, 'directory');
+      await removeTree(abs, { mustExist: true });   // a converter may still be writing under it
+      log.info(`Deleted directory ${peerText(dirPath)} (space: ${peerText(spaceId)})`);
+    }, pendingAmong(pending, tree));
+    invalidateUsageCache(); // freed disk — reflect it in the next quota check
+    await removeWhatADirectoryLeftBesideItsRows(spaceId, dirPath);
+    // That removal survives its own failure, so the sidecars' tombstones are settled from the disk: published where the
+    // bytes went, dropped where they are still here.
+    await settlePendingFileTombstones(pendingAmong(pending, sidecars));
+  });
   // The links this instance wrote from the files that are gone from disk (those a failure left standing keep theirs), before the rows
   // and called directly, so a failure fails the delete with the rows still there to find it owed.
   const surviving = await filesStillUnder(spaceId, dirPath);

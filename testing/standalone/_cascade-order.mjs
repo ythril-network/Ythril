@@ -9,8 +9,8 @@
  *
  * ## What it prevents
  *
- * The copies looked for the irreversible steps (`holdJobsForMove`, `writePendingFileTombstones`, `moveFile`, ...) INSIDE the entry's
- * body. When the cascade was split, those calls moved into `beginMove`, the body held none of the names, and one gate passed
+ * The copies looked for the irreversible steps (`holdJobsForMove`, `withPendingTombstones`, `moveFile`, ...) INSIDE the entry's
+ * body. When the cascade was split, those calls moved into `makeMove`, the body held none of the names, and one gate passed
  * because nothing preceded the guard while the other passed because a missing step was read as "not before the guard". Both said
  * "ordered" about a function whose order they could no longer see.
  *
@@ -104,7 +104,7 @@ export function guardPrecedesIrreversibleSteps(source, { entry, guard, steps }) 
 }
 
 /** What the move cascade does that cannot be undone: a job held, a tombstone written, bytes moved. */
-export const MOVE_CASCADE_STEPS = Object.freeze(['holdJobsForMove', 'writePendingFileTombstones', 'actUnderPendingTombstones', 'moveFile']);
+export const MOVE_CASCADE_STEPS = Object.freeze(['holdJobsForMove', 'withPendingTombstones', 'actUnderPendingTombstones', 'moveFile']);
 
 /**
  * The one instance both destination gates ask: does `moveFileCascade` (`files/move-cascade.ts`, passed as `source`) ask
