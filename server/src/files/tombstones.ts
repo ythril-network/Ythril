@@ -126,6 +126,9 @@ import {
 } from '../util/position-clock.js';
 import { lateSpaceClocks } from '../util/one-clock-wait.js';
 import { highestStored } from '../util/index-top.js';
+import { isComparableIso } from '../util/comparable-iso.js';
+import { getConfig, isConfigLoaded } from '../config/loader.js';
+import { highestOwnMark } from '../sync/receive-marks.js';
 import { keyedLock } from '../util/keyed-lock.js';
 import { eachUnitOfSpace } from '../util/housekeeping-walk.js';
 import { boundOperationMs, withinWriteBound } from '../db/write-bound.js';
@@ -250,8 +253,9 @@ export async function positionLegacyFileTombstones(spaceId: string): Promise<num
  * from this file when the records needed it): the stamp and its hold are taken in ONE step ({@link withPositionHeld}), the write runs inside
  * the hold, and every reader that compares a position — a page, the prune — is capped below the lowest open one
  * ({@link settledPositionCap}). What is THIS module's is the stream: milliseconds as an ISO instant, one stamp per call shared by
- * a slice of rows, and a seed from the highest published `positionAt`. A stamp whose seed could not be read is refused, as the records' is; and
- * because a deletion's bytes cannot be brought back, every act asks for the clock before it removes anything ({@link readFileDeletionClock}).
+ * a slice of rows, and a seed from the highest published `positionAt` and the members' acknowledgements. A stamp whose seed could not be read is
+ * refused, as the records' is; and because a deletion's bytes cannot be brought back, every act asks for the clock before it removes anything
+ * ({@link readFileDeletionClock}).
  */
 
 /** The step a seed that could not be read is said under: every status of failure, through the shared reporter (one line per window and space). */
@@ -271,16 +275,34 @@ function reportReadBeforeAnAnswer(step: string, spaceId: string, err: unknown, o
     storeSide && storeIsNotAnswering(err) ? { ...opts, kind: 'store-down' } : opts);
 }
 
+/** The first instant of the last year that a position can be spelled in (`isComparableIso`): from there on, no room is left for the positions after it. */
+const LAST_YEAR_OF_POSITIONS = '9999-01-01T00:00:00.000Z';
+
+/**
+ * The highest position of a file deletion that any member of any network has acknowledged for the space, in epoch milliseconds; 0 when none. The prune
+ * removes what every member has acknowledged, so a new deletion below it would go before anybody was sent it. It can lie ahead of the wall clock. One that
+ * is not spelled as a position, or lies in the last year that can be spelled, is passed over.
+ */
+function acknowledgedFloor(spaceId: string): number {
+  if (!isConfigLoaded()) return 0; // before setup there is no member
+  return highestOwnMark(getConfig().networks ?? [], spaceId, ['lastFileTombstoneAckedAt'],
+    at => (isComparableIso(at) && at < LAST_YEAR_OF_POSITIONS ? Date.parse(at) || 0 : undefined));
+}
+
 /**
  * THE file-tombstone stream. Its lines and its gauge (`ythril_file_tombstone_oldest_hold_seconds`) say `file tombstone position`.
  *
- * The seed reads the highest `positionAt` stored (the `{ positionAt, _id }` index, read backwards) through the store's own accessor, so a restart with
- * the wall clock behind what an earlier run handed out cannot stamp below a position a peer has acknowledged.
+ * The seed is the higher of two places, so a restart with the wall clock behind what an earlier run handed out cannot stamp below a position a peer has
+ * acknowledged: the highest `positionAt` stored (the `{ positionAt, _id }` index, read backwards, through the store's own accessor), and the highest
+ * one a member has acknowledged ({@link acknowledgedFloor}), which stays when the prune has removed the rows below it.
  */
 const fileTombstonePositions: PositionStream<string> = createPositionStream({
   name: 'file tombstone position',
   unit: 'milliseconds',
-  seed: async (spaceId) => Math.max(0, Date.parse(await highestStored<string>([tombstonesOf(spaceId)], 'positionAt', { $exists: true }) ?? '') || 0),
+  seed: async (spaceId) => {
+    const stored = await highestStored<string>([tombstonesOf(spaceId)], 'positionAt', { $exists: true });
+    return Math.max(Date.parse(stored ?? '') || 0, acknowledgedFloor(spaceId));
+  },
   wording: { noun: 'file tombstone position', floorKey: 'at', floorName: 'position', readers: 'every page and prune of the space\'s file tombstones' },
   late: lateSpaceClocks,
 });
@@ -456,13 +478,16 @@ async function writeSlice(spaceId: string, decision: SliceDecision<ToPublish>): 
     // Publishing UPSERTS a published row (a tombstone the stale settle dropped while its act ran is written again), so it is ONE admitted and
     // counted unit from its own check (`admitSpaceWrite`); a space an act took meanwhile is passed over, never a failure.
     try { await admitSpaceWrite(spaceId, 'files', () => withPositionHeld(spaceId, (stamp) => {
+      // The date is the wall clock's, as a file's creation is, and never the place: a place can lie ahead of it, and a file created again would look older
+      // than its deletion (`createdAgainSince`).
+      const deletedAt = new Date().toISOString();
       const ops = winners.map(w => ({ updateOne: {
         filter: asFilter<StoredFileTombstone>({ _id: w._id }),
         // What the act knew of the version it erased, and that the act was this instance's, travels with it, so an upsert (a tombstone the
         // stale settle dropped while its act was still running) writes it again rather than publishing a bare one.
         update: asUpdate<StoredFileTombstone>({
           $set: {
-            deletedAt: stamp, positionAt: stamp, origin: 'own', ...issuedHereStamp(), spaceId, path: w.path,
+            deletedAt, positionAt: stamp, origin: 'own', ...issuedHereStamp(), spaceId, path: w.path,
             ...(w.issuer !== undefined ? { issuer: w.issuer } : {}),
             ...(w.rowSeq !== undefined ? { rowSeq: w.rowSeq } : {}),
             ...(w.contentHash !== undefined ? { contentHash: w.contentHash } : {}),
