@@ -69,10 +69,16 @@ describe('what a group is charged', { timeout: 120_000 }, () => {
       made.push(dir);
       // The groups come back from the spool as the act reads them: parsed from lines, each string its own.
       const spool = await sortedSpool(streamOf(Array.from({ length: 300 }, (_, i) => groupOf(i, quads, chars, wide)).flatMap(g => g.quads)), await openImportFolder(path.join(dir, 'f')), { names, bounds: { memoryBytes: Number.MAX_SAFE_INTEGER } });
-      const before = liveHeap();
-      const held = [];
-      for await (const g of spool.groups()) held.push(g);
-      const heap = liveHeap() - before;
+      // A reading counts whatever else the process allocates meanwhile: the first one, which compiles the code, is dropped, and the middle of three is judged.
+      const heaps = [];
+      let held;
+      for (let i = 0; i < 4; i += 1) {
+        held = []; // the groups of the reading before are let go first
+        const before = liveHeap();
+        for await (const g of spool.groups()) held.push(g);
+        if (i > 0) heaps.push(liveHeap() - before);
+      }
+      const heap = heaps.sort((a, b) => a - b)[1];
       const cost = held.reduce((n, g) => n + groupBytes(g), 0);
       console.log(`window of ${held.length} groups, ${label}: ${heap} B on the heap, cost ${cost}`);
       assert.equal(held.length, 300);
