@@ -135,6 +135,17 @@ describe('a loop over a map the rule reads is priced for the map, which holds mo
   });
 });
 
+describe('one rule that is over the budget by itself is refused for its cost', () => {
+  const alone = fits(`(${repeat(25, 'self.tags')}).all(t, (${repeat(45, 't')}).matches(${REGEX}))`);
+
+  it('as a rule of a type', () => refusedForPrice(copies(1, alone), 'one rule of a type'));
+
+  it('as a rule of a space', () => {
+    const rows = refusedOnRules(assert, parseSpaceRules(copies(1, alone)), 'one rule of a space');
+    assert.match(JSON.stringify(rows), COST_WORDS, `refused, but not for the cost: ${JSON.stringify(rows)}`);
+  });
+});
+
 describe('what an ordinary rule costs is not changed', () => {
   it('a loop with a regex on each tag, a scan of the title and a comparison of two properties are accepted together, fifty times', () => {
     const ordinary = `self.tags.all(t, t.matches(${REGEX})) && self.title.startsWith('a') && self.properties.a == self.properties.a`;
