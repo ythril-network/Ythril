@@ -182,6 +182,9 @@ describe('a type history groups versions into definitions (real MongoDB, both do
         // The bound lives in the schema package (schema/src/space-meta.ts, design r3 §2), exported beside the per-type maps it bounds.
         const { TYPE_NAME_MAX } = await import('../../schema/dist/internal.js');
         assert.equal(typeof TYPE_NAME_MAX, 'number', 'the schema package exports no TYPE_NAME_MAX');
+        // Counted in characters, as the body that declares a type counts them: an emoji is one.
+        const atBound = await doors[door](owner.key, H, { kind: 'entity', type: '\u{1F600}'.repeat(TYPE_NAME_MAX) });
+        assert.ok(!atBound.refused, `a type name at the bound was refused: ${atBound.text.slice(0, 200)}`);
         const long = await doors[door](owner.key, H, { kind: 'entity', type: 'T'.repeat(TYPE_NAME_MAX + 1) });
         assert.ok(long.refused, `a type name over the bound was answered: ${long.text.slice(0, 200)}`);
         if (door === 'REST') assert.equal(long.status, 400);
