@@ -94,11 +94,12 @@ describe('each record check refuses one over its bound, through the one module',
 
 describe('the record checks have one home', () => {
   it('no server source compares a length with MAX_FACT_LENGTH except the shape table and the record checks', () => {
-    const home = new Set(['server/src/brain/write-shape.ts', 'server/src/brain/record-checks.ts']);
-    const offenders = trackedSources(SERVER_CODE_ROOTS, { untracked: true })
-      .filter(f => !home.has(f))
-      .filter(f => /(?:\.length\s*>=?\s*|\boverCodePoints\([^,()]*,\s*)MAX_FACT_LENGTH\b/.test(stripComments(readFileSync(path.join(REPO_ROOT, f), 'utf8'))));
-    assert.deepEqual(offenders, [], 'a second copy of the fact cap is a check the import\'s dry plan does not run');
+    const home = ['server/src/brain/record-checks.ts', 'server/src/brain/write-shape.ts'];
+    // The cap beside `<` or `>`, or handed to a function after the text: how a source asks whether a text is over it.
+    const asks = /[<>]=?\s*MAX_FACT_LENGTH\b|\bMAX_FACT_LENGTH\s*[<>]|\w\([^()]*,\s*MAX_FACT_LENGTH\b/;
+    const asking = trackedSources(SERVER_CODE_ROOTS, { untracked: true })
+      .filter(f => asks.test(stripComments(readFileSync(path.join(REPO_ROOT, f), 'utf8'))));
+    assert.deepEqual(asking.sort(), home, 'a second copy of the fact cap is a check the import\'s dry plan does not run');
   });
 
   it('the bulk import and the dry plan call the record check for every item kind', () => {
