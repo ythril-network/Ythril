@@ -11,7 +11,8 @@
  *   (no exported checker, no cost estimate: the ADR in `docs/decisions` records it), so the checks are ours: the expression parses; it
  *   reads only `self` and only the fields the record's VIEW has (`view-fields.ts` — never an edge's `from`/`to`); a type rule reads
  *   only the properties its type declares; it calls only functions the engine has; `matches()` takes a string LITERAL pattern, compiled
- *   now; it has at most {@link AST_NODE_LIMIT} parts and no loop inside a loop; and it answers true or false on a synthetic set of
+ *   now, and a rule's patterns have at most {@link RULE_PATTERN_PARTS} parts with every count written out; it has at most
+ *   {@link AST_NODE_LIMIT} parts itself and no loop inside a loop; and it answers true or false on a synthetic set of
  *   records that is LINEAR in the paths it reads (all present, all absent, the boundary values, and each path on its own present and
  *   absent — never every combination). The verdict is cached by content, failures included.
  * - **No rule can stall the server.** Every set of rules that applies to one record is PRICED at save from its syntax tree — nodes,
@@ -33,6 +34,7 @@ import { NAME_QUOTED, peerText, refusalOfParse } from './text.js';
 import { isPlainObject } from './plain-object.js';
 import { isObjectPrototypeName } from './object-internal-keys.js';
 import { PER_TYPE_META_FIELD } from './meta-fields.js';
+import { builtOnce, patternParts, withPatternsHeld } from './rule-patterns.js';
 
 // ── The limits a caller can hit. The client shows these numbers (client-limits-match-the-server.spec.ts reads them literally). ────────
 
@@ -94,6 +96,15 @@ type SizeInCaps = number;
  */
 const readSize = (name: string): SizeInCaps => (name === 'properties' ? Math.ceil(MAP_CAP / LIST_CAP) : 1);
 
+/** Parts the patterns of one rule may have together, every count in them written out ({@link patternParts}). */
+const RULE_PATTERN_PARTS = 10_000;
+/** The same for the rules of all types of one schema. */
+const SCHEMA_PATTERN_PARTS = 2_000_000;
+/** Rules all types of one schema may have together. */
+const SCHEMA_RULES = 10_000;
+/** Characters of an allowed value that a sample record holds: as many as the text of a rule can hold. */
+const SAMPLE_LENGTH = MAX_RULE_LENGTH;
+
 const RULE_NAME_RE = new RegExp(RULE_NAME_PATTERN);
 
 // ── The engine, loaded so that its absence is a state and not a crash ───────────────────────────────────────────────────────────────
@@ -104,8 +115,13 @@ let engineLoadError: unknown;
  * Loaded once, here, and only here. A failure to load (a broken install, a missing file in an image) must not stop the server or the
  * modules that import this one: it is reported by the boot check and fails closed — every rule then says "could not be evaluated".
  */
-const cel: Cel | null = await import('@bufbuild/cel').then(m => m as Cel, (err: unknown) => { engineLoadError = err; return null; });
-const env = cel ? cel.celEnv() : null;
+const engine = await Promise.all([import('@bufbuild/cel'), import('@bufbuild/re2')]).then(
+  ([rules, patterns]) => ({ rules: rules as Cel, compile: builtOnce(pattern => patterns.RE2JS.compile(pattern)) }),
+  (err: unknown) => { engineLoadError = err; return null; },
+);
+const cel: Cel | null = engine?.rules ?? null;
+/** The engine's functions, with the patterns of `matches()` built through {@link builtOnce}. */
+const env = engine ? engine.rules.celEnv({ re2: { compile: engine.compile } }) : null;
 
 // ── The record view as the engine sees it ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -328,14 +344,15 @@ function parsed(text: string): { ok: true; expr: unknown } | { ok: false; proble
 
 /** Why a literal pattern does not compile on the engine's regex, or `undefined` when it does. */
 function patternProblem(pattern: string): string | undefined {
-  if (!cel) return 'cannot be checked: the rule engine is not available on this instance';
-  const r = cel.run('x.matches(p)', { x: '', p: pattern });
+  if (!cel || !env) return 'cannot be checked: the rule engine is not available on this instance';
+  const r = cel.plan(env, cel.parse('x.matches(p)').expr)({ x: '', p: pattern });
   return cel.isCelError(r) ? `passes matches() a pattern that does not compile as a regex: ${quoted(r.message)}` : undefined;
 }
 
 // ── Save time: is this rule one the instance can apply, and what does it cost ───────────────────────────────────────────────────────
 
-interface Verdict { ok: boolean; problems: string[]; cost: number }
+/** `parts`: what the rule's patterns come to, for the sum over the rules judged with it; 0 where they are over the size and none is built. */
+interface Verdict { ok: boolean; problems: string[]; cost: number; parts: number }
 
 /** Verdicts by content — rule text, level, kind view, the properties the text names ({@link verdictKey}) — failures included (R6-2). */
 const verdicts = new LruMap<string, Verdict>(4096);
@@ -355,9 +372,10 @@ export function readingStoredRules<T>(read: () => T): T {
   try { return read(); } finally { storedReads--; }
 }
 
-/** One sample value per declared property, typical and boundary: what the synthetic records hold. */
+/** One sample value per declared property, typical and boundary: what the synthetic records hold. Of a long allowed value, its first {@link SAMPLE_LENGTH} characters. */
 function samples(ps: PropertySchema | undefined): [unknown, unknown] {
-  if (ps?.enum && ps.enum.length > 0) return [ps.enum[0], ps.enum[ps.enum.length - 1]];
+  const sample = (value: unknown): unknown => (typeof value === 'string' ? value.slice(0, SAMPLE_LENGTH) : value);
+  if (ps?.enum && ps.enum.length > 0) return [sample(ps.enum[0]), sample(ps.enum[ps.enum.length - 1])];
   switch (ps?.type) {
     case 'number': return [1, 0];
     case 'boolean': return [true, false];
@@ -434,8 +452,7 @@ export function propertiesNamedIn(text: string): readonly string[] {
 
 /**
  * The content key of a verdict: everything the verdict depends on, and nothing else. Of the declared properties that is what the text names, and of each its
- * type and the two allowed values a sample record holds ({@link samples}). `undefined` where it would be over {@link VERDICT_KEY_MAX}: such a verdict is
- * found anew each time.
+ * type and the two allowed values a sample record holds ({@link samples}). `undefined` where it would be over {@link VERDICT_KEY_MAX}.
  */
 function verdictKey(text: string, scope: RuleScope): string | undefined {
   if (isOverLength(text)) return undefined;
@@ -450,27 +467,56 @@ function verdictKey(text: string, scope: RuleScope): string | undefined {
   return key.length > VERDICT_KEY_MAX ? undefined : key;
 }
 
-/** Is `text` a rule this instance can apply for `scope`, and what does it cost? Cached by content, failures included. */
-function judge(text: string, scope: RuleScope): Verdict {
+/** What the patterns of rules judged together may still come to, in parts. Under zero once they are over {@link SCHEMA_PATTERN_PARTS}. */
+export interface PatternsLeft { parts: number }
+export const patternsLeft = (): PatternsLeft => ({ parts: SCHEMA_PATTERN_PARTS });
+/** What {@link judge} answers once `left` is under zero: the rule was not judged, and the caller says why, once. */
+const NOT_JUDGED: Verdict = Object.freeze({ ok: false, problems: [], cost: 0, parts: 0 });
+const PATTERNS_TOGETHER = `the patterns of the rules of all types have more than ${SCHEMA_PATTERN_PARTS} parts together with every count written out: `
+  + 'shorten a count or what it repeats';
+
+/** What is wrong with a rule that parses and whose patterns are within their size. */
+function problemsOf(expr: unknown, a: Analysis, scope: RuleScope): string[] {
+  const problems = [...a.problems];
+  for (const pattern of a.patterns) {
+    const why = patternProblem(pattern);
+    if (why && !problems.includes(why)) problems.push(why);
+  }
+  // A rule over the budget is refused for its cost, and not tried on the sample records.
+  if (problems.length === 0 && a.cost <= COST_BUDGET) {
+    const why = boolProblem(expr, a, scope);
+    if (why) problems.push(why);
+  }
+  return problems;
+}
+
+/**
+ * Is `text` a rule this instance can apply for `scope`, and what does it cost? Cached by content, failures included. The size of its patterns is asked
+ * before the first is built, against what one rule may have and against what is `left` for the rules judged with it.
+ */
+function judge(text: string, scope: RuleScope, left: PatternsLeft = patternsLeft()): Verdict {
+  if (left.parts < 0) return NOT_JUDGED;
   const key = verdictKey(text, scope);
   const cached = key === undefined ? undefined : verdicts.get(key);
-  if (cached) return cached;
+  if (cached) {
+    left.parts -= cached.parts;
+    return left.parts < 0 ? NOT_JUDGED : cached;
+  }
   let verdict: Verdict;
   const p = parsed(text);
-  if (!p.ok) verdict = { ok: false, problems: [p.problem], cost: 0 };
+  if (!p.ok) verdict = { ok: false, problems: [p.problem], cost: 0, parts: 0 };
   else {
     const a = analyse(p.expr, scope);
-    const problems = [...a.problems];
-    for (const pattern of a.patterns) {
-      const why = patternProblem(pattern);
-      if (why && !problems.includes(why)) problems.push(why);
+    const parts = a.patterns.reduce((sum, pattern) => sum + patternParts(pattern), 0);
+    if (parts <= RULE_PATTERN_PARTS) {
+      left.parts -= parts;
+      if (left.parts < 0) return NOT_JUDGED;
+      const problems = withPatternsHeld(() => problemsOf(p.expr, a, scope));
+      verdict = { ok: problems.length === 0, problems, cost: a.cost, parts };
+    } else {
+      const large = `passes matches() patterns of more than ${RULE_PATTERN_PARTS} parts together with every count written out: shorten a count or what it repeats`;
+      verdict = { ok: false, problems: [...a.problems, large], cost: a.cost, parts: 0 };
     }
-    // Over the budget every caller refuses it for its cost.
-    if (problems.length === 0 && a.cost <= COST_BUDGET) {
-      const why = boolProblem(p.expr, a, scope);
-      if (why) problems.push(why);
-    }
-    verdict = { ok: problems.length === 0, problems, cost: a.cost };
   }
   if (key !== undefined) verdicts.set(key, verdict);
   return verdict;
@@ -493,19 +539,39 @@ export const spaceRuleKinds = (r: StoredRule): ViewKind[] => (namesKinds(r) ? AL
 /** How a space rule is judged at save: for the kinds it names, or — naming none — for every kind whose view has what it reads. */
 const spaceScope = (r: StoredRule): RuleScope => ({ level: 'space', kinds: spaceRuleKinds(r), implicit: !namesKinds(r), declared: null });
 
+/** How many rules the types of one schema hold together. */
+export function rulesOfTypes(typeSchemas: unknown): number {
+  let rules = 0;
+  for (const types of Object.values(isPlainObject(typeSchemas) ? typeSchemas : {})) {
+    for (const schema of Object.values(isPlainObject(types) ? types : {})) {
+      if (isPlainObject(schema) && typeof schema['$ref'] !== 'string') rules += rulesIn(schema['rules']).length;
+    }
+  }
+  return rules;
+}
+
+/** The refusal for more rules than the types of one schema may hold together, by their number. Nothing while a stored meta is being read. */
+export function rulesNumberIssue(rules: number): string | undefined {
+  return storedReads === 0 && rules > SCHEMA_RULES ? `${rules} rules in the types of one schema: at most ${SCHEMA_RULES} may be declared` : undefined;
+}
+
 /**
  * The refusals for one inline type's own rules, filed under `collection`: each rule the instance cannot apply, and the price of the set
- * over the budget. Paths are relative to the type (`['rules', name]`). Nothing while a stored meta is being read.
+ * over the budget. Paths are relative to the type (`['rules', name]`). Nothing while a stored meta is being read, and nothing for a map
+ * over its number of rules, which its shape refuses ({@link ruleMapIssues}). `left`: shared by the types that are judged together.
  */
-export function typeRuleIssues(collection: string, schema: unknown): RuleIssue[] {
+export function typeRuleIssues(collection: string, schema: unknown, left: PatternsLeft = patternsLeft()): RuleIssue[] {
   if (storedReads > 0 || !isPlainObject(schema) || typeof schema['$ref'] === 'string') return [];
   const kind = collection as ViewKind;
   if (!ALL_KINDS.includes(kind)) return [];
+  const rules = rulesIn(schema['rules']);
+  if (rules.length > MAX_RULES_PER_TYPE || left.parts < 0) return [];
   const scope: RuleScope = { level: 'type', kinds: [kind], declared: declaredOf(schema) };
   const issues: RuleIssue[] = [];
   let cost = 0;
-  for (const [name, r] of rulesIn(schema['rules'])) {
-    const v = judge(r.rule, scope);
+  for (const [name, r] of rules) {
+    const v = judge(r.rule, scope, left);
+    if (left.parts < 0) return [...issues, { path: ['rules'], message: PATTERNS_TOGETHER }];
     cost += v.cost;
     for (const why of v.problems) issues.push({ path: ['rules', name], message: `rule '${quoted(name)}' ${why}` });
   }
@@ -516,11 +582,15 @@ export function typeRuleIssues(collection: string, schema: unknown): RuleIssue[]
   return issues;
 }
 
-/** The refusals for a space's own rules: each rule the instance cannot apply for the kinds it names. Paths relative to the meta. */
+/**
+ * The refusals for a space's own rules: each rule the instance cannot apply for the kinds it names. Paths relative to the meta. What they cost is said by
+ * {@link applicableRuleIssues}, and a map over its number of rules is refused by its shape ({@link ruleMapIssues}).
+ */
 export function spaceRuleIssues(rules: unknown): RuleIssue[] {
-  if (storedReads > 0) return [];
+  const own = rulesIn(rules);
+  if (storedReads > 0 || own.length > MAX_RULES_PER_SPACE) return [];
   const issues: RuleIssue[] = [];
-  for (const [name, r] of rulesIn(rules)) {
+  for (const [name, r] of own) {
     for (const why of judge(r.rule, spaceScope(r)).problems) {
       issues.push({ path: ['rules', name], message: `rule '${quoted(name)}' ${why}` });
     }
@@ -542,6 +612,10 @@ export function applicableRuleIssues(meta: unknown, only?: ChangedRuleParts): Ru
   const held = meta[PER_TYPE_META_FIELD];
   const typeSchemas: Record<string, unknown> = isPlainObject(held) ? held : {};
   const issues: RuleIssue[] = [];
+  // Refused by the body already: more rules than the space, or its types together, may hold.
+  if (spaceRules.length > MAX_RULES_PER_SPACE) return [];
+  if (spaceRules.length > 0 && (!only || only.spaceRules) && rulesNumberIssue(rulesOfTypes(typeSchemas))) return [];
+  const left = patternsLeft();
   for (const kind of ALL_KINDS) {
     const applying = spaceRules.filter(([, r]) => spaceRuleKinds(r).includes(kind));
     const spaceVerdicts = applying.map(([, r]) => judge(r.rule, spaceScope(r)));
@@ -564,7 +638,9 @@ export function applicableRuleIssues(meta: unknown, only?: ChangedRuleParts): Ru
         continue;
       }
       const scope: RuleScope = { level: 'type', kinds: [kind], declared: declaredOf(schema) };
-      const ownVerdicts = own.map(([, r]) => judge(r.rule, scope));
+      const ownVerdicts = own.map(([, r]) => judge(r.rule, scope, left));
+      // Without `only` the body has just judged the same types together, and said it.
+      if (left.parts < 0) return only ? [...issues, { path: ['rules'], message: PATTERNS_TOGETHER }] : issues;
       if (ownVerdicts.some(v => !v.ok)) continue;
       if (ownVerdicts.reduce((c, v) => c + v.cost, spaceCost) > COST_BUDGET) {
         issues.push({ path: ['rules'], message: `the rules that apply to ${where} (its own and the space's) are over the cost budget a record's rules may have together: remove or simplify some` });
@@ -640,7 +716,7 @@ export function compileRule(kind: ViewKind, level: 'type' | 'space', declared: R
   if (!p.ok || !cel || !env) return { ok: false };
   const declaredMap = declared === null ? null : new Map([...declared].map(k => [k, {} as PropertySchema]));
   const a = analyse(p.expr, { level, kinds: [kind], declared: declaredMap });
-  if (a.problems.length > 0 || !a.patterns.every(pt => patternProblem(pt) === undefined)) return { ok: false };
+  if (a.problems.length > 0 || !withPatternsHeld(() => a.patterns.every(pt => patternProblem(pt) === undefined))) return { ok: false };
   const planned = cel.plan(env, p.expr as Parameters<Cel['plan']>[1]);
-  return { ok: true, run: (ctx) => planned(ctx as never), refs: a.refs };
+  return { ok: true, run: (ctx) => withPatternsHeld(() => planned(ctx as never)), refs: a.refs };
 }

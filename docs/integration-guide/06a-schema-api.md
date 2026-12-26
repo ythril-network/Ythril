@@ -730,8 +730,8 @@ message a record that breaks it is told. A rule lives in one of two places and e
 **Limits** (each is refused when saved, naming the rule): a rule name is a lower-case letter then letters, digits,
 `_` and `-`, at most 64 characters, and not a name every object answers to (`constructor`, `__proto__`, `toString`, …);
 a rule is at most 1000 characters and its message at most 300; at most 50 rules on a type, 50 on the space, and 50
-that **apply to one record** (its type's plus the space's for its kind); an expression has at most 200 parts and no
-loop inside a loop. The rules that apply to one record are also priced together when saved and refused above a fixed
+that **apply to one record** (its type's plus the space's for its kind); the types of one schema hold at most 10,000 rules together; an expression has at most 200 parts and no
+loop inside a loop; the patterns a rule passes to `matches()` have at most 10,000 parts together, every count written out (`[a-z]{3}` is three parts), and those of all types at most 2,000,000. The rules that apply to one record are also priced together when saved and refused above a fixed
 budget, the same way every time. At evaluation a rule reads strings up to 10,000 characters, lists of up to 100 and maps
 of up to 200 entries; a record over those on a path the rule reads is **too large to check** for that rule.
 

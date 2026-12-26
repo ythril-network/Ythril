@@ -7,10 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+| Changes on upgrade | Action |
+|---|---|
+| A schema over a new limit for its rules is refused when it is saved next; what is stored goes on working. A member that gets such a schema keeps the one it has | Shorten the counts in the patterns that the refusal names, or give the types fewer rules |
+
 ### Fixed
 
 - **Spaces:** what a space holds (`actualSchema` of its meta, the data model in the app) is listed up to 5,000 types and 5,000 relationships, those with the most records, beside every declared type. `notListed` numbers the rest. A name over 200 characters reads `(name over 200 characters)`.
-- **Schemas:** a rule over the length or the cost that a rule may have is refused for that alone, without a second reason beside it.
+- **Schemas:** rules have two more limits: at most 10,000 in one schema, and at most 10,000 parts in the patterns of one rule when their counts are written out.
 
 ## [6.5.15] — 2026-12-26
 

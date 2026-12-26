@@ -23,3 +23,4 @@ export {
   ruleEngine, ENGINE_INPUT_CAPS, compileRule, propertiesNamedIn, rulesIn, namesKinds, spaceRuleKinds,
   type CompiledRule, type Refs, type StoredRule,
 } from './rules.js';
+export { patternParts } from './rule-patterns.js';

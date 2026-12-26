@@ -65,7 +65,7 @@ holds NOTICE to naming each package by its full scoped name:
 | `@bufbuild/cel` | Apache-2.0 | the evaluator; ships no licence file of its own |
 | `@bufbuild/cel-spec` | Apache-2.0 | the language definitions and conformance data (about 6 MB, test data included, in the image); generated from Google's `cel-spec` and `cel-go` |
 | `@bufbuild/protobuf` | `Apache-2.0 AND BSD-3-Clause` — **conjunctive**: both apply | the protobuf runtime the syntax trees are read with; a direct server dependency, pinned exactly (`2.16.0`), its licence expression to be rechecked on every bump. The BSD part is Google's (2008) varint code, reproduced in NOTICE in its own wording |
-| `@bufbuild/re2` | MIT | the regex engine behind `matches()`: linear, so no rule can stall a write on a backtracking pattern; a port of RE2JS / RE2J (Go's `regexp`) |
+| `@bufbuild/re2` | MIT | the regex engine behind `matches()`: linear, so no rule can stall a write on a backtracking pattern; a direct dependency of the schema package, pinned exactly to the version the evaluator asks for (`0.6.1`); a port of RE2JS / RE2J (Go's `regexp`) |
 
 Because three of these are Apache-2.0 and ship no licence file, NOTICE carries the **full** text of the Apache License
 2.0 (it carried only the appendix's boilerplate before), which covers every Apache-2.0 component it lists.
