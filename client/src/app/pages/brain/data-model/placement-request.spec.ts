@@ -26,10 +26,10 @@ function answersOf(scene: SceneModel): PlacementMessage[] {
   runPlacementRequest(structuredClone(requestOf(scene, VIEW)), (m) => out.push(structuredClone(m)));
   return out;
 }
-/** The points by box id, as the host hands them on: three numbers a box, in the order of the request's boxes. */
+/** The points by box id, as the host hands them on: x, y and z of each box, in the order of the request's boxes. */
 function placedOf(scene: SceneModel, m: PlacementMessage): [string, number[]][] {
   if (m.kind !== 'done') throw new Error(`the last answer is ${JSON.stringify(m)}`);
-  return cloudOf(scene).map((n, i) => [n.id, [...m.points.slice(3 * i, 3 * i + 3)]]);
+  return cloudOf(scene).map((n, i) => [n.id, [0, 1, 2].map((axis) => m.points[3 * i + axis]!)]);
 }
 /** FNV-1a over the JSON: every digit counts. */
 function hashOf(value: unknown): string {
