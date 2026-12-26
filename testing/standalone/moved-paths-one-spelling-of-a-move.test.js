@@ -61,6 +61,21 @@ describe('moveKey', () => {
     assert.equal(mp.moveKey({ from: 'a', to: 'b' }, 's'), 's\u0000a\u0000b');
     assert.notEqual(mp.moveKey({ from: 'a', to: 'b' }), mp.moveKey({ from: 'b', to: 'a' }));
   });
+
+  // A caller may write a path with a slash at either end or with backslashes; a stored marker holds it as the stores key it.
+  const SPELLINGS = [['d/e', 'f/g'], ['/d/e', '/f/g'], ['d/e/', 'f/g/'], ['d\\e', 'f\\g']];
+
+  it('is one key for one move, however a caller writes its two paths', () => {
+    assert.deepEqual([...new Set(SPELLINGS.map(([from, to]) => mp.moveKey({ from, to })))], ['d/e\u0000f/g']);
+  });
+
+  it('so the runs of one move take turns, however their callers write it', async () => {
+    const { runMoveOnce } = await import('../../server/dist/files/move-flight.js');
+    let inside = 0, most = 0;
+    const run = async () => { most = Math.max(most, ++inside); await new Promise(r => setImmediate(r)); inside--; };
+    await Promise.all(SPELLINGS.map(([from, to]) => runMoveOnce('s', from, to, run)));
+    assert.equal(most, 1, 'two runs of the same move were at work at once');
+  });
 });
 
 describe('jobIdClausesOf', () => {

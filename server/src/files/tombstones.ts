@@ -415,8 +415,8 @@ type ToPublish = Pick<StoredFileTombstone, '_id' | 'path' | 'deletedAt' | 'move'
  *   instance's own clock (`writtenAt`, never `deletedAt`, which a settle's retry once moved), and when both name a version of
  *   the file the publication's must not be below the candidate's: a later delete of a newer version is a different delete
  *   (Q-352). A tombstone a peer relayed never covers one of ours.
- * - Otherwise the latest-written is published — upserted, so one the stale settle dropped while its act was still
- *   running is written again — and every other pending tombstone written no later than it is removed. One written after it
+ * - Otherwise the latest-written is published — upserted, so one that is no longer stored when its act publishes it
+ *   is written again — and every other pending tombstone written no later than it is removed. One written after it
  *   is another act's, and stays.
  *
  * It runs under a per-space lock from its read to its last write, in slices of whole paths, each slice's position-writing
@@ -477,7 +477,7 @@ async function publishSlice(
 async function writeSlice(spaceId: string, decision: SliceDecision<ToPublish>): Promise<{ published: number; dropped: number }> {
   const { winners, after, superseded, dropped } = decision;
   if (winners.length > 0) {
-    // Publishing UPSERTS a published row (a tombstone the stale settle dropped while its act ran is written again), so it is ONE admitted and
+    // Publishing UPSERTS a published row (a tombstone that is no longer stored is written again), so it is ONE admitted and
     // counted unit from its own check (`admitSpaceWrite`); a space an act took meanwhile is passed over, never a failure.
     try { await admitSpaceWrite(spaceId, 'files', () => withPositionHeld(spaceId, (stamp) => {
       // The date is the wall clock's, as a file's creation is, and never the place: a place can lie ahead of it, and a file created again would look older
@@ -485,8 +485,8 @@ async function writeSlice(spaceId: string, decision: SliceDecision<ToPublish>): 
       const deletedAt = new Date().toISOString();
       const ops = winners.map(w => ({ updateOne: {
         filter: asFilter<StoredFileTombstone>({ _id: w._id }),
-        // What the act knew of the version it erased, and that the act was this instance's, travels with it, so an upsert (a tombstone the
-        // stale settle dropped while its act was still running) writes it again rather than publishing a bare one.
+        // What the act knew of the version it erased, and that the act was this instance's, travels with it, so an upsert (of a tombstone
+        // that is no longer stored) writes it again rather than publishing a bare one.
         update: asUpdate<StoredFileTombstone>({
           $set: {
             deletedAt, positionAt: stamp, origin: 'own', ...issuedHereStamp(), spaceId, path: w.path,

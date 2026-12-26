@@ -40,7 +40,7 @@ import { keyedLock } from '../util/keyed-lock.js';
 import { removeConvergedLinks } from './move-links.js';
 import { isTheMovedBytes, movedBytesOf, somethingOfTheFileIsAt } from './move-marker-reads.js';
 import { fileLinkSourcesOf } from '../brain/link-adjacency.js';
-import { moveKey, movedPairs, parentOfSidecar } from './moved-paths.js';
+import { moveKey, movedPairs, movedRoot, parentOfSidecar } from './moved-paths.js';
 import { kindAt } from './sidecar-disk.js';
 import {
   ask, tombstonesAtPaths, tombstonesOf, type FileTombstoneQuery, type FileTombstoneQuerySample, type MoveMarker, type StoredFileTombstone,
@@ -85,15 +85,22 @@ export const MOVE_MARKER_QUERIES = {
     ({ filter: { 'move.to': { $in: [...paths] } } }),
 } as const;
 
-/** The marker a move writes on its tombstones, as a filter. */
-export const moveMarker = (from: string, to: string) => ({ 'move.from': toDocId(from), 'move.to': toDocId(to) });
+/**
+ * The spellings under which a stored marker can hold the path `p`: without a slash at the end, as {@link markerDocOf} writes it, and with one, as earlier
+ * releases wrote it for a caller who named a folder so. Every question about a marker asks for both. What it prevents: a move that nobody recognises, because
+ * the media worker, a delete and a retry name its folder in the other spelling.
+ */
+const storedSpellings = (p: string): string[] => [movedRoot(p), `${movedRoot(p)}/`];
 
-/** A marker as it is stored: its paths as the stores key them, and no field the caller left undefined (a stored `null` is a value). */
+/** The marker a move writes on its tombstones, as a filter. */
+export const moveMarker = (from: string, to: string) => ({ 'move.from': { $in: storedSpellings(from) }, 'move.to': { $in: storedSpellings(to) } });
+
+/** A marker as it is stored: its paths as {@link movedRoot} reads them, and no field the caller left undefined (a stored `null` is a value). */
 export const markerDocOf = (m: MoveMarker): MoveMarker => ({
   // `fromEntries` types its result as a bare record, so the cast restores the marker's type; the fields are NOT listed here instead, because
   // a listed marker silently drops the next field it gains.
   ...(Object.fromEntries(Object.entries(m).filter(([, v]) => v !== undefined)) as unknown as MoveMarker),
-  from: toDocId(m.from), to: toDocId(m.to),
+  from: movedRoot(m.from), to: movedRoot(m.to),
 });
 
 /**
@@ -259,13 +266,13 @@ export function createMoveMarkerPager(): (spaceId: string, before: string, limit
 
 /** The moves whose marker names any of `paths` as the SOURCE: the begun moves that were carrying a file from one of them. */
 async function movesBegunFrom(spaceId: string, paths: readonly string[]): Promise<MoveMarker[]> {
-  return distinctMoves(await tombstonesAtPaths<{ move?: MoveMarker }>(spaceId, paths.map(toDocId),
+  return distinctMoves(await tombstonesAtPaths<{ move?: MoveMarker }>(spaceId, paths.flatMap(storedSpellings),
     chunk => MOVE_MARKER_QUERIES.movesFrom({ paths: chunk }).filter, { move: 1 }));
 }
 
 /** The moves whose marker names `to` as the DESTINATION: the begun moves that carried a file to that path. */
 export async function movesBegunInto(spaceId: string, to: string): Promise<MoveMarker[]> {
-  return distinctMoves(await tombstonesAtPaths<{ move?: MoveMarker }>(spaceId, [toDocId(to)],
+  return distinctMoves(await tombstonesAtPaths<{ move?: MoveMarker }>(spaceId, storedSpellings(to),
     chunk => MOVE_MARKER_QUERIES.movesInto({ paths: chunk }).filter, { move: 1 }));
 }
 
@@ -303,7 +310,7 @@ export async function pathsCarriedByOwedMoves(spaceId: string, paths: readonly s
   const sources = new Map(at.map(p => [p, sourcesThatCouldCarry(p)]));
   const begun = await movesBegunFrom(spaceId, [...new Set([...sources.values()].flat())]);
   const owed = await movesStillOwed(spaceId, begun.map(move => ({ move })));
-  const owedSources = new Set(begun.filter(m => owed.has(moveKey(m))).map(m => m.from));
+  const owedSources = new Set(begun.filter(m => owed.has(moveKey(m))).map(m => movedRoot(m.from)));
   return new Set(at.filter(p => sources.get(p)!.some(s => owedSources.has(s))));
 }
 

@@ -73,7 +73,7 @@ import { bytesHeldAt } from './held-spelling.js';
 import { actUnderPendingTombstones, pendingAmong, readFileDeletionClock, settleBegunMove, withPendingTombstones } from './tombstones.js';
 import { abandonMove, forgetFinishedMove, moveIsOwed, moveMarkerOf } from './move-markers.js';
 import { bytesIdentityAt, pairOnDisk } from './move-marker-reads.js';
-import { ActNotRecorded, DestinationExists, DestinationHeldAfterMove, MoveStillOwed } from './act-answers.js';
+import { ActNotRecorded, DestinationExists, DestinationHeldAfterMove, FileSystemFault, MoveStillOwed } from './act-answers.js';
 import { assertDestinationFree, assertDestinationReachable, assertNotMovedIntoItself } from './destination.js';
 import { batchesOf, holdsAtDestination, planMove, rebuiltFileRow, type MoveBatch, type MovePlan } from './move-plan.js';
 import { convergeLinks, retireLinks, type LinkMove } from './move-links.js';
@@ -365,8 +365,9 @@ async function finishBegunMove(spaceId: string, src: string, dst: string): Promi
     await withPendingTombstones(spaceId, await sidecarsLeaving(spaceId, src, dst, kind), { move },
       async () => completeMove(spaceId, src, dst, await holdJobsForMove(spaceId, src, kind)));
   } catch (err) {
-    // Its sentence says that nothing was moved, which is not true here: the bytes are at the destination, and the move stays owed.
-    if (err instanceof ActNotRecorded) throw new MoveStillOwed(src, dst, err);
+    // Neither sentence is true here ("nothing was moved", "a retry does not help"): the bytes are at the destination, and the move stays owed. The second
+    // is thrown for a sidecar that cannot be read, so it cannot be noted.
+    if (err instanceof ActNotRecorded || err instanceof FileSystemFault) throw new MoveStillOwed(src, dst, err);
     throw err;
   }
 }

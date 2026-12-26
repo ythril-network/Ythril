@@ -65,7 +65,7 @@ const REPLACED = 'pending,deletedAt';
  * test is a copy of the question as its author imagined it, and a gate that explains the copy answers about the copy: the
  * settle's copy here scanned for the wrong reason the day the settle changed its clock, and the test said nothing about the
  * real query. `FILE_TOMBSTONE_QUERIES` (and, for the marker, `MOVE_MARKER_QUERIES`) is the export that holds them: each value is a function of one sample bag
- * (`{ spaceId, now, before, paths, after, cap, upTo, limit }`) answering `{ filter, sort?, limit? }`, and the module runs
+ * (`{ spaceId, now, before, paths, after, cap, upTo, limit, running }`) answering `{ filter, sort?, limit? }`, and the module runs
  * every one of its own reads through it.
  *
  * What the gate needs of it, by NAME (each is a question the plan names, and a rename is a re-anchor, said loudly): `settle`,
@@ -77,6 +77,7 @@ let builders;
 const sample = () => ({
   spaceId: S, now: new Date(), before: new Date(Date.now() - 600_000).toISOString(), paths: ['x.txt', 'a.txt'],
   after: { at: '' }, cap: new Date(Date.now() + 60_000).toISOString(), upTo: '9999-12-31T23:59:59.999Z', limit: 500,
+  running: [new Date(Date.now() - 7_200_000).toISOString()],   // an act at work: the settle leaves its rows out in the question itself
 });
 /** A builder's answer, run as the module would run it. */
 const run = (name) => {
@@ -87,9 +88,10 @@ const run = (name) => {
   return cursor;
 };
 
-// The two questions the module's builders do not (yet) cover: a move's marker, and the stored read of a publish. Kept as copies,
-// and said so: they are the only copies left here.
-const markerQuery = () => coll.find({ 'move.from': 'a.txt', 'move.to': 'b.txt' });
+// The two questions the module's builders do not cover: a move's marker, asked with the module's own filter, and the stored read of a publish,
+// the only copy left here.
+let moveMarker;
+const markerQuery = () => coll.find(moveMarker('a.txt', 'b.txt'));
 const pathQuery = () => coll.find({ path: { $in: ['x.txt', 'a.txt'] } });
 const questions = () => [...Object.keys(builders).map(n => [n, () => run(n)]), ['move marker', markerQuery], ['one per path', pathQuery]];
 
@@ -98,9 +100,11 @@ describe('file tombstones are indexed', { skip }, () => {
     door = await openPushDoor({ suite: 'tombidx', spaces: [{ id: S, label: S, folders: [], meta: { suppressEmbeddings: true } }] });
     coll = door.coll(S, 'file_tombstones');
     // The collection's questions are the store's, the marker's are the marker module's (Q-462): one registry each, explained together.
+    const markers = await import('../../server/dist/files/move-markers.js');
+    moveMarker = markers.moveMarker;
     builders = {
       ...(await import('../../server/dist/files/tombstone-store.js')).FILE_TOMBSTONE_QUERIES,
-      ...(await import('../../server/dist/files/move-markers.js')).MOVE_MARKER_QUERIES,
+      ...markers.MOVE_MARKER_QUERIES,
     };
     // Enough published rows that a scan and an index plan differ, and a few of each kind the queries look for.
     const now = Date.now();
