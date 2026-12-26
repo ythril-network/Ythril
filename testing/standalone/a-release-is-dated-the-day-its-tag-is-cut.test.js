@@ -16,14 +16,19 @@
  *   dated 2026-11-03.
  *
  * The rule is a pure function held on a truth table here; the gate is held to calling it with the heading's date and the tag's
- * instant.
+ * instant. The publish workflow is held to having the tag itself: `actions/checkout` writes a pushed annotated tag as a plain
+ * pointer to its commit, and git then answers with the commit's day. A release merged before midnight in Berlin and tagged after
+ * it failed on that.
  *
  * Run: node --test testing/standalone/a-release-is-dated-the-day-its-tag-is-cut.test.js
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { stripComments } from './_strip-comments.mjs';
+import { expressionOf, loadWorkflow, shellOf, stepsOf, usesOf } from '../_shared/ci-workflow.mjs';
+import { makeScratchRepo } from '../_shared/scratch-git-repo.mjs';
 
 const mod = await import('../../scripts/_shared/release-date.mjs').catch((err) => ({ missing: err }));
 const need = (name) => {
@@ -87,5 +92,53 @@ describe('the release gate asks the rule with the heading\'s date and the tag\'s
   it('calls it with the date the heading carries and the tag\'s own date from git', () => {
     assert.match(gate, /releaseDateProblem\(\s*\{[^}]*sectionDate\s*:/, 'the gate does not pass the section\'s date');
     assert.match(gate, /creatordate/, 'the gate does not read the tag\'s date from git');
+  });
+});
+
+describe('the publish workflow has the tag itself before the gate asks for its day', () => {
+  const steps = stepsOf(loadWorkflow('.github/workflows/publish.yml').jobs['build-and-push']);
+  const isFetch = (s) => /\bgit fetch\b[^\n]*refs\/tags\//.test(shellOf(s));
+  const fetchStep = () => {
+    const found = steps.filter(isFetch);
+    assert.equal(found.length, 1, 'publish.yml has no step that fetches the tag: the gate reads the day of the commit, not of the tag');
+    return found[0];
+  };
+
+  it('the step stands between the checkout and the gate, and runs for a tag only', () => {
+    const at = steps.indexOf(fetchStep());
+    const checkout = steps.findIndex((s) => usesOf(s)?.action === 'actions/checkout');
+    const gate = steps.findIndex((s) => /release:gate/.test(shellOf(s)));
+    assert.ok(checkout >= 0 && gate >= 0, 'publish.yml has no checkout or no gate step: this test measures nothing');
+    assert.ok(checkout < at && at < gate, `checkout is step ${checkout}, the tag's fetch ${at}, the gate ${gate}`);
+    assert.equal(expressionOf(steps[at].if), "github.ref_type == 'tag'", 'a manual run on a branch has no tag to fetch');
+  });
+
+  it('after it, a tag cut past midnight has its own day, though its commit is of the day before', () => {
+    const script = shellOf(fetchStep());
+    const origin = makeScratchRepo({ prefix: 'tag-day-origin-' });
+    const work = makeScratchRepo({ prefix: 'tag-day-work-' });
+    /** Runs git in the origin at a given moment: git dates a commit and an annotated tag by this variable. */
+    const at = (moment, ...args) => {
+      process.env.GIT_COMMITTER_DATE = moment;
+      try { return origin.git(...args); } finally { delete process.env.GIT_COMMITTER_DATE; }
+    };
+    const day = () => need('calendarDayIn')(new Date(work.git('for-each-ref', 'refs/tags/v9.9.9', '--format=%(creatordate:iso-strict)').trim()));
+    try {
+      at('2026-11-02T23:58:00+01:00', 'commit', '-q', '--allow-empty', '-m', 'release');
+      at('2026-11-03T00:00:18+01:00', 'tag', '-a', 'v9.9.9', '-m', 'v9.9.9');
+      work.git('remote', 'add', 'origin', origin.dir);
+
+      // What actions/checkout does for a pushed tag: the ref becomes a pointer to the commit.
+      work.git('fetch', '-q', '--no-tags', 'origin', `+${origin.git('rev-parse', 'HEAD').trim()}:refs/tags/v9.9.9`);
+      assert.equal(day(), '2026-11-02', 'the checkout no longer hides the tag: this test measures nothing');
+
+      execFileSync('bash', ['-e', '-c', script], {
+        cwd: work.dir, stdio: 'pipe', env: { ...process.env, GITHUB_REF_NAME: 'v9.9.9', GITHUB_REF_TYPE: 'tag' },
+      });
+      assert.equal(day(), '2026-11-03');
+    } finally {
+      origin.cleanup();
+      work.cleanup();
+    }
   });
 });
