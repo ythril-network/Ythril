@@ -705,8 +705,8 @@ sent on connect and every 30 s as a keep-alive.
 - **Scope:** events fire for writes made through the REST and MCP APIs on this instance. Changes applied
   by the **sync engine** — records pulled or pushed from a peer, and the bytes of a file a peer pushed or this
   instance pulled — are not emitted here: no webhook fires for them either. They appear on the next load.
-- **End:** the stream ends at the next change once its token is revoked or expired, or no longer reads the space. A stream
-  that a sign-in session opened goes on when that session expires.
+- **End:** the stream ends at the next change once its token is revoked or expired, or no longer reads the space. A
+  sign-in session's stream on a space goes on when the session expires; on a personal view it ends then.
 - **Bounds:** at most **200** streams of this kind are open at once, instance-wide; the next is a `503` with
   `Retry-After`. A reader more than **256 KiB** behind is disconnected rather than buffered for. Reconnect with a
   FRESH ticket (the old one is spent) and re-read — every message means "something changed, re-read", so the
