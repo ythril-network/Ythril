@@ -26,9 +26,11 @@ const STORED_SHA256 = 'a'.repeat(64);
 export const EARLIER = 1;
 export const THIS_ONE = 2;
 
+const FILE_NAME = 'backup.bin';
+
 /** The file of this upload. It says that it holds 16 MB; each of its parts carries one byte, the version. */
-export function largeFile(name = 'data.db'): File {
-  const file = new File(['x'], name, { type: 'application/octet-stream' });
+export function largeFile(): File {
+  const file = new File(['x'], FILE_NAME, { type: 'application/octet-stream' });
   Object.defineProperty(file, 'size', { value: TOTAL });
   Object.defineProperty(file, 'slice', { value: () => ({ arrayBuffer: () => Promise.resolve(new Uint8Array([THIS_ONE]).buffer) }) });
   return file;
@@ -63,7 +65,7 @@ export class UploadDoor {
     const [start, end] = contentRange.replace('bytes ', '').split('/')[0].split('-').map(Number);
     this.parts.set(start, { size: end - start + 1, version });
     const received = [...this.parts.values()].reduce((sum, part) => sum + part.size, 0);
-    if (received < TOTAL) return { status: HttpStatusCode.Accepted, body: { path: 'data.db', received, maxBodyBytes: MAX_BODY_BYTES } };
+    if (received < TOTAL) return { status: HttpStatusCode.Accepted, body: { path: FILE_NAME, received, maxBodyBytes: MAX_BODY_BYTES } };
 
     const versions = [...this.parts].sort(([a], [b]) => a - b).map(([, part]) => part.version);
     this.parts.clear();
@@ -72,7 +74,7 @@ export class UploadDoor {
       return { status: HttpStatusCode.InternalServerError, body: { error: 'Chunked upload failed' } };
     }
     this.stored = versions;
-    const answer = { path: 'data.db', sha256: STORED_SHA256 };
+    const answer = { path: FILE_NAME, sha256: STORED_SHA256 };
     return document
       ? { status: HttpStatusCode.Accepted, body: { ...answer, embeddingStatus: 'pending' } }
       : { status: HttpStatusCode.Created, body: answer };
