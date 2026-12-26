@@ -50,6 +50,8 @@ async function readsRecords(why, want) {
   assert.deepEqual(rowTexts(r.body), want, `${why}: the records answer what the index answered`);
   const read = names.records.flatMap(c => readsOn(commands, c));
   assert.ok(read.length > 0, `${why}: the member is read from its records, yet no record collection was read (${commands.join('; ')})`);
+  // A follower run beside the query reads the record collections as well, so they alone do not say where the query read. No run reads the quads.
+  assert.deepEqual(readsOn(commands, names.quads), [], `${why}: the member is read from its records, yet its index was read`);
 }
 
 describe('a SPARQL query reads a caught-up member from its triple index', { skip }, () => {
@@ -94,7 +96,9 @@ describe('a SPARQL query reads a caught-up member from its triple index', { skip
     await d.col(`${S}_rdf_dirty`).insertOne({ _id: 'tixr-open-write', key: 'entity:p1', done: false, at: Date.now() });
     try { await readsRecords('a member with a journal row outstanding', want); } finally { await d.col(`${S}_rdf_dirty`).deleteOne({ _id: 'tixr-open-write' }); }
 
-    // Put back, the member is read from its index again.
+    // Put back, the member is read from its index again. The query before started a follower run that nobody waits for: it ends first, or its
+    // own reads of the six record collections are counted as this query's.
+    await followUntilReady(d, S);
     const { commands } = await asked(admin.key, NAMES);
     assert.deepEqual(names.records.flatMap(c => readsOn(commands, c)), [], 'the member caught up is read from its index again');
   });
