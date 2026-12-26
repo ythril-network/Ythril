@@ -93,6 +93,8 @@ describe('when a turn begins', () => {
     await tasks();
     expect(begun, 'no frame was drawn').not.toHaveBeenCalled();
     drawFrame();
+    // what the frame's own callback left to do right behind it has run now, and no task has: a browser lays the page out in between
+    await Promise.resolve();
     expect(begun, 'the frame that is being drawn holds no part').not.toHaveBeenCalled();
     await tasks();
     expect(begun).toHaveBeenCalledTimes(1);

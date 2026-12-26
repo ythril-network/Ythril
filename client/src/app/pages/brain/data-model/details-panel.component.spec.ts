@@ -13,7 +13,7 @@
  * and `.dp-field-from` (only on an inherited field); `.dp-rules li` per sentence; `.dp-relationships li` per relationship of a type, the other end
  * a `button.dp-name` that emits `pick`; `.dp-pair li` per relationship of a line with `.dp-rel-desc`; a kind's `.dp-total` and `.dp-kind li`;
  * `button.dp-edit` the pencil; `.dp-schema-unavailable` the one notice, worded `brain.dataModel.details.schemaUnavailable`; right above `.dp-rules`, in
- * a space that does not check writes, the sentence `brain.dataModel.details.rulesUnchecked`.
+ * a space whose validation is off, the sentence `brain.dataModel.details.rulesUnchecked`.
  */
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
@@ -178,16 +178,16 @@ describe('the details panel (Q-1058)', () => {
     expect(rules.join(' | ')).not.toContain('SPACE-FACTS');
   });
 
-  // the space's rules bind a write only in the modes `warn` and `strict`; a space that never said is `off`
+  // with validation off a record may be stored that breaks its type's rules; a space that never said is `off`
   const NO_RULES: SpaceMetaResponse = { ...metaOf(), rules: undefined };
   for (const [name, mode, type, base, said] of [
-    ['checking off', 'off', 'Phase', metaOf(), true],
-    ['no mode set', undefined, 'Phase', metaOf(), true],
-    ['checking on, stored with a warning', 'warn', 'Phase', metaOf(), false],
-    ['checking on, refused', 'strict', 'Phase', metaOf(), false],
-    ['checking off and a type without rules', 'off', 'Gate', NO_RULES, false],
+    ['validation off', 'off', 'Phase', metaOf(), true],
+    ['no validation mode set', undefined, 'Phase', metaOf(), true],
+    ['validation that warns', 'warn', 'Phase', metaOf(), false],
+    ['validation that refuses', 'strict', 'Phase', metaOf(), false],
+    ['validation off and a type without rules', 'off', 'Gate', NO_RULES, false],
   ] as const) {
-    it(`a space with ${name}: the panel says ${said ? 'right above the rules' : 'nowhere'} that writes are not checked`, () => {
+    it(`a space with ${name}: the panel says ${said ? 'right above the rules' : 'nowhere'} that validation is off`, () => {
       mount({ kind: 'type', id: type }, { meta: { ...base, validationMode: mode } });
       expect(el.querySelectorAll('.dp-rules li').length > 0, 'premise: the type has rules, or has none').toBe(type === 'Phase');
       expect(text(el).split(UNCHECKED).length - 1, 'how often the panel says it').toBe(said ? 1 : 0);

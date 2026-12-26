@@ -246,6 +246,15 @@ describe('the Data model tab (C1)', () => {
     expect(page.store.spaceMeta()?.validationMode).toBe('strict');
   });
 
+  it('a description that cannot be read again after a save stays, and nothing is said of it; of a space it holds none of, the page says so', async () => {
+    const { page, read } = mountOnWork(of(described('work')));
+    read.answer = throwError(() => new Error('down'));
+    page.onSpaceSaved(page.spaces().find((s) => s.space.id === 'work')!.space);
+    expect([page.store.spaceMeta()?.spaceId, page.spaceMeta.failed()], 'the forms lost the types of the open space').toEqual(['work', false]);
+    await page.selectSpace('home');
+    expect([page.store.spaceMeta(), page.spaceMeta.failed()]).toEqual([null, true]);
+  });
+
   it('a personal view has no Data model tab, as it has no Review: the tab reads a space, and a view is none', async () => {
     const { el } = await mountOnView();
     expect(el.querySelector('.tabs button[role="tab"]'), 'the strip is not drawn').not.toBeNull();
