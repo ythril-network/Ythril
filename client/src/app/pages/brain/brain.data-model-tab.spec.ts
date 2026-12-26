@@ -5,7 +5,7 @@
  */
 import { TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { BehaviorSubject, of } from 'rxjs';
+import { BehaviorSubject, NEVER, Subject, of, throwError, type Observable } from 'rxjs';
 import { ActivatedRoute, Router } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -41,15 +41,17 @@ const api = {
   getSpaceActivity: () => of({ spaceId: 'work', hours: 168, spaces: [] }), listVotes: () => of({ rounds: [] }),
 } as unknown;
 
-function mount(query: Record<string, string> = {}, http = false) {
+/** `answers` take the place of the stub's own. */
+function mount(query: Record<string, string> = {}, http = false, answers: object = {}) {
+  const useValue = { ...(api as object), ...answers };
   const params = new BehaviorSubject(new Map<string, string>(Object.entries(query)));
   const snapshot = { queryParamMap: { get: (k: string) => params.value.get(k) ?? null } };
   TestBed.configureTestingModule({
     imports: [BrainComponent, getTranslocoModule()],
     providers: [
       ...(http ? [provideHttpClient(), provideHttpClientTesting()] : []),
-      { provide: SpacesApi, useValue: api }, { provide: BrainApi, useValue: api }, { provide: FilesApi, useValue: api },
-      { provide: AdminApi, useValue: api }, { provide: NetworksApi, useValue: api },
+      { provide: SpacesApi, useValue }, { provide: BrainApi, useValue }, { provide: FilesApi, useValue },
+      { provide: AdminApi, useValue }, { provide: NetworksApi, useValue },
       { provide: AuthService, useValue: { token: () => '' } },
       { provide: ActivatedRoute, useValue: { snapshot, queryParamMap: params.asObservable() } },
       { provide: Router, useValue: { navigate: () => Promise.resolve(true) } },
@@ -168,6 +170,80 @@ describe('the Data model tab (C1)', () => {
     fixture.detectChanges();
     expect(document.activeElement, 'the focus did not move to the search').toBe(search);
     expect(e.defaultPrevented).toBe(true);
+  });
+
+  // the page reads the space's description, and only a read that failed is a schema that could not be read
+  it.each([
+    ['could not be read', throwError(() => new Error('down')), 1],
+    ['is not read yet', NEVER, 0],
+  ])('the details of a type while the space\'s description %s', async (_, read, notices) => {
+    const m = mount({ tab: 'data-model' }, false, { getSpaceMeta: () => read });
+    await untilTabDrawn(m);
+    const item = [...m.el.querySelectorAll<HTMLElement>('app-data-model-sr-list li')].find((li) => /^Phase(?![\w-])/.test((li.textContent ?? '').trim()));
+    item!.querySelector('button')!.click();
+    m.fixture.detectChanges();
+    expect(m.el.querySelector('app-details-panel .dp-count'), 'premise: the details of the type are open').not.toBeNull();
+    expect(m.el.querySelectorAll('.dp-schema-unavailable')).toHaveLength(notices);
+  });
+
+  /** The page open on `work`, one of two spaces; `read.answer` is what the next read of a space's description gives. */
+  const mountOnWork = (first: Observable<unknown>, http = false) => {
+    const read = { answer: first }, spaces = ['work', 'home'].map((id) => ({ id, label: id }));
+    const page = mount({}, http, { listSpaces: () => of({ spaces }), getSpaceMeta: () => read.answer }).fixture.componentInstance;
+    expect(page.activeSpaceId(), 'premise: the page opened on the first space').toBe('work');
+    return { page, read };
+  };
+  const described = (spaceId: string, validationMode = 'off') => ({ spaceId, validationMode, typeSchemas: {} });
+
+  // of two reads only the last one counts, whichever space each was for
+  it.each([
+    ['answers', 'its space was left', 'home'],
+    ['fails', 'its space was left', 'home'],
+    ['answers', 'the same space was read again', 'work'],
+    ['fails', 'the same space was read again', 'work'],
+  ])('a description that %s after %s changes nothing', async (how, _, next) => {
+    const late = new Subject<unknown>(), { page, read } = mountOnWork(late), latest = described(next, 'strict');
+    read.answer = of(latest);
+    await page.selectSpace(next);
+    if (how === 'answers') late.next(described('work')); else late.error(new Error('down'));
+    expect(page.store.spaceMeta()).toEqual(latest);
+    expect(page.spaceMeta.failed()).toBe(false);
+  });
+
+  it('a description that answers after the page went to a personal view changes nothing', async () => {
+    const late = new Subject<unknown>(), { page } = mountOnWork(late, true);
+    TestBed.inject(ViewsStore).load();
+    flushViews(TestBed.inject(HttpTestingController), [VIEW_LENS]);
+    await page.selectSpace(VIEW_LENS.id);
+    late.next(described('work'));
+    expect([page.activeSpaceId(), page.store.spaceMeta()]).toEqual([VIEW_LENS.id, null]);
+  });
+
+  it('while the open space\'s description is on its way, the page holds none, not that of the space that was left; the same space read again keeps its own', async () => {
+    const { page, read } = mountOnWork(of(described('work')));
+    expect(page.store.spaceMeta()?.spaceId, 'premise: the first space\'s description is there').toBe('work');
+    read.answer = NEVER;
+    await page.selectSpace('work');
+    expect(page.store.spaceMeta()?.spaceId, 'the open space\'s own description was dropped').toBe('work');
+    await page.selectSpace('home');
+    expect(page.store.spaceMeta()).toBeNull();
+  });
+
+  it('a read that failed is said of its own space only, not of the next one while that is read', async () => {
+    const { page, read } = mountOnWork(throwError(() => new Error('down')));
+    expect(page.spaceMeta.failed(), 'premise: the first read failed').toBe(true);
+    read.answer = NEVER;
+    await page.selectSpace('home');
+    expect(page.spaceMeta.failed()).toBe(false);
+  });
+
+  it('the description is read again when the open space is saved in its settings, and not when another space is', () => {
+    const { page, read } = mountOnWork(of(described('work'))), spaceOf = (id: string) => page.spaces().find((s) => s.space.id === id)!.space;
+    read.answer = of(described('work', 'strict'));
+    page.onSpaceSaved(spaceOf('home'));
+    expect(page.store.spaceMeta()?.validationMode, 'it was read again for another space').toBe('off');
+    page.onSpaceSaved(spaceOf('work'));
+    expect(page.store.spaceMeta()?.validationMode).toBe('strict');
   });
 
   it('a personal view has no Data model tab, as it has no Review: the tab reads a space, and a view is none', async () => {

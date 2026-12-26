@@ -4,8 +4,9 @@
  * A type: its description, its count as the link `typeRecordsLink` gives, one row per field (name, type, description, required, allowed values,
  * pattern) with an inherited field naming its source type and taking its schema row from it, its rules as sentences, its relationships. The
  * pencil only with `canEdit`, emitting `editType`. A line: its relationships with their descriptions. A kind: its totals. Nothing selected:
- * nothing. A meta of null, or one without `typeSchemas`: what the ER model alone gives, and "schema unavailable" once. A type named
- * `constructor` or `__proto__` reads no inherited object property.
+ * nothing. A meta of null: what the ER model alone gives, and "schema unavailable" once when the read failed (`metaFailed`), not while it is still out.
+ * A meta without `typeSchemas` (the space stores no schema): the same, the rules of the space, and no such notice. A type named `constructor` or
+ * `__proto__` reads no inherited object property.
  *
  * The DOM the build follows: `.dp-description`; `a.dp-count` (the count, its href from `typeRecordsLink`); `.dp-fields li` per field with
  * `.dp-field-name`, `.dp-field-type`, `.dp-field-desc`, `.dp-field-required` (only on a required field), `.dp-field-values`, `.dp-field-pattern`
@@ -103,13 +104,14 @@ describe('the details panel (Q-1058)', () => {
   });
   afterEach(() => el?.remove());
 
-  function mount(selection: Selection | null, { meta = metaOf() as SpaceMetaResponse | null, canEdit = false, model = modelOf() } = {}): HTMLElement {
+  function mount(selection: Selection | null, { meta = metaOf() as SpaceMetaResponse | null, metaFailed = false, canEdit = false, model = modelOf() } = {}): HTMLElement {
     fixture = TestBed.createComponent(DetailsPanelComponent);
     edits = []; picks = [];
     fixture.componentInstance.editType.subscribe((t) => edits.push(t));
     fixture.componentInstance.pick.subscribe((s) => picks.push(s));
     fixture.componentRef.setInput('model', model);
     fixture.componentRef.setInput('meta', meta);
+    if (metaFailed) fixture.componentRef.setInput('metaFailed', true);
     fixture.componentRef.setInput('selection', selection);
     fixture.componentRef.setInput('spaceId', SPACE);
     fixture.componentRef.setInput('canEdit', canEdit);
@@ -235,19 +237,34 @@ describe('the details panel (Q-1058)', () => {
     expect(el.querySelector('.dp-fields'), 'selecting a type draws nothing').not.toBeNull();
   });
 
-  for (const [name, meta] of [['a meta of null', null], ['a meta without typeSchemas', { spaceId: SPACE, spaceName: 'Flows', stats: { spaceId: SPACE, facts: 0, entities: 15, edges: 7, chrono: 0, files: 0 } }]] as const) {
-    it(`${name}: draws what the ER model gives, and says the schema is unavailable once`, () => {
-      mount(PHASE, { meta: meta as SpaceMetaResponse | null });
+  const WITHOUT_SCHEMAS = metaOf();
+  delete WITHOUT_SCHEMAS.typeSchemas;
+  // how often the panel says that the schema could not be read, and the rules it lists, for each meta that holds no schema
+  for (const [name, meta, metaFailed, notices, rules] of [
+    ['a meta that could not be read', null, true, 1, []],
+    ['a meta that is not read yet', null, false, 0, []],
+    ['a meta without typeSchemas (the space stores no schema)', WITHOUT_SCHEMAS, false, 0, ['SPACE-ANY']],
+    ['a meta with empty typeSchemas', { ...WITHOUT_SCHEMAS, typeSchemas: {} }, false, 0, ['SPACE-ANY']],
+  ] as const) {
+    it(`${name}: draws what the ER model gives, and says ${notices ? 'once' : 'nowhere'} that the schema is unavailable`, () => {
+      mount(PHASE, { meta: meta as SpaceMetaResponse | null, metaFailed });
       expect([...el.querySelectorAll('.dp-fields li')].map((r) => text(r.querySelector('.dp-field-name')))).toEqual(['title', 'status', 'code']);
       expect(part(fieldRow('code'), 'dp-field-type')).toBe('string');
       expect(fieldRow('code').querySelector('.dp-field-required')).not.toBeNull();
       expect(part(fieldRow('status'), 'dp-field-values')).toContain('open');
       expect(part(fieldRow('title'), 'dp-field-from')).toContain('Base');
-      expect(el.querySelectorAll('.dp-schema-unavailable').length, 'the notice is not drawn once').toBe(1);
-      expect(text(el).split(UNAVAILABLE).length - 1, 'the panel says the schema is unavailable more than once').toBe(1);
+      expect(el.querySelectorAll('.dp-schema-unavailable').length, 'the notice').toBe(notices);
+      expect(text(el).split(UNAVAILABLE).length - 1, 'how often the panel says that the schema is unavailable').toBe(notices);
+      expect([...el.querySelectorAll('.dp-rules li')].map(text), 'the rules that hold for the type').toEqual(rules);
       expect(el.querySelector('a.dp-count'), 'the count link needs no schema').not.toBeNull();
     });
   }
+
+  it('a line of a space that stores no schema: its relationships, and no notice', () => {
+    mount({ kind: 'pair', key: pairKeyOf('Gate', 'Phase'), a: 'Gate', b: 'Phase' }, { meta: WITHOUT_SCHEMAS });
+    expect(el.querySelectorAll('.dp-pair li').length, 'not one row per relationship of the pair').toBe(2);
+    expect(el.querySelector('.dp-schema-unavailable')).toBeNull();
+  });
 
   it('a type named __proto__ or constructor reads no inherited object property of the schema maps', () => {
     /** What a read that does not check own properties would find for these two names. */
