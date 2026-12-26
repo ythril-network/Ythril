@@ -12,7 +12,8 @@
  * `.dp-field-name`, `.dp-field-type`, `.dp-field-desc`, `.dp-field-required` (only on a required field), `.dp-field-values`, `.dp-field-pattern`
  * and `.dp-field-from` (only on an inherited field); `.dp-rules li` per sentence; `.dp-relationships li` per relationship of a type, the other end
  * a `button.dp-name` that emits `pick`; `.dp-pair li` per relationship of a line with `.dp-rel-desc`; a kind's `.dp-total` and `.dp-kind li`;
- * `button.dp-edit` the pencil; `.dp-schema-unavailable` the one notice, worded `brain.dataModel.details.schemaUnavailable`.
+ * `button.dp-edit` the pencil; `.dp-schema-unavailable` the one notice, worded `brain.dataModel.details.schemaUnavailable`; right above `.dp-rules`, in
+ * a space that does not check writes, the sentence `brain.dataModel.details.rulesUnchecked`.
  */
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
@@ -31,6 +32,7 @@ vi.mock('../../../core/brain-links', () => ({
 
 const SPACE = 'flows';
 const UNAVAILABLE = 'brain.dataModel.details.schemaUnavailable';
+const UNCHECKED = 'brain.dataModel.details.rulesUnchecked';
 const WORDS = {
   'spaces.schema.history.facet.required': 'required',
   'spaces.schema.history.facet.enum': 'one of ({{value}})',
@@ -175,6 +177,23 @@ describe('the details panel (Q-1058)', () => {
     expect(rules.join(' | ')).not.toContain('SKIPPED-RULE');
     expect(rules.join(' | ')).not.toContain('SPACE-FACTS');
   });
+
+  // the space's rules bind a write only in the modes `warn` and `strict`; a space that never said is `off`
+  const NO_RULES: SpaceMetaResponse = { ...metaOf(), rules: undefined };
+  for (const [name, mode, type, base, said] of [
+    ['checking off', 'off', 'Phase', metaOf(), true],
+    ['no mode set', undefined, 'Phase', metaOf(), true],
+    ['checking on, stored with a warning', 'warn', 'Phase', metaOf(), false],
+    ['checking on, refused', 'strict', 'Phase', metaOf(), false],
+    ['checking off and a type without rules', 'off', 'Gate', NO_RULES, false],
+  ] as const) {
+    it(`a space with ${name}: the panel says ${said ? 'right above the rules' : 'nowhere'} that writes are not checked`, () => {
+      mount({ kind: 'type', id: type }, { meta: { ...base, validationMode: mode } });
+      expect(el.querySelectorAll('.dp-rules li').length > 0, 'premise: the type has rules, or has none').toBe(type === 'Phase');
+      expect(text(el).split(UNCHECKED).length - 1, 'how often the panel says it').toBe(said ? 1 : 0);
+      if (said) expect(text(el.querySelector('.dp-rules')!.previousElementSibling), 'the sentence is not right above the list').toBe(UNCHECKED);
+    });
+  }
 
   it('a type: its relationships, each other end a name that picks it', () => {
     mount(PHASE);
