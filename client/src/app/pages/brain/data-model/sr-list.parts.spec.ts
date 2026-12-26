@@ -1,19 +1,19 @@
 /**
- * The Data model tab's keyboard list on a large space (Q-1121): it is made a part at a time, one a turn of the page, and an item nobody sees is not
- * laid out.
+ * The Data model tab's keyboard list on a large space (Q-1121): it is made a part at a time, one a turn of the page.
  *
- * What it prevents: a tab that stands still for seconds as it opens. The list of 2,000 types was made in one turn, and laid out with its words
- * broken at every letter, since the hidden list is one pixel wide. And what growing could break: an item asked for before it is there (a pick in a
- * panel, the End key) that takes no focus, or an order that differs from the scene's.
+ * What it prevents: a tab that stands still for seconds as it opens, because the items of 2,000 types are made in one turn. And what growing could
+ * break: an item asked for before it is there (a pick in a panel, the End key) that takes no focus, or an order that differs from the scene's.
  *
- * jsdom lays nothing out, so the rule about the layout is read where it is declared; the time itself is the bench's to measure.
+ * What the browser lays out is held by sr-list.component.spec.ts (the width of the hidden list); the time itself is the bench's to measure.
  */
 import { afterEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import type { RecordKind } from '../../../core/graph-cloud/record-kinds';
 import { PluralText } from '../../../core/plural-text.service';
 import { getTranslocoModule } from '../../../testing/transloco-testing';
 import { manyTypes } from './er-model-many.fixture';
-import { sceneModelOf } from './er-scene-model';
+import { shownScene } from './categories';
+import { sceneModelOf, type SceneModel } from './er-scene-model';
 import { listOrderOf } from './scene-geometry';
 import { DataModelSrListComponent } from './sr-list.component';
 
@@ -82,12 +82,16 @@ describe('the Data model list of a large space', () => {
     expect(focusedName()).toBe(ORDER.at(-2));
   });
 
-  it('an item out of sight is not laid out, keeps a height for the scrollbar, and has room for the whole ring of its button when it is in sight', () => {
-    mount();
-    // the browser cuts what it leaves out at the item's own edge, so the ring (2 px at 1 px out) needs room beyond it
-    const ring = 2 + 1, item = [...document.querySelectorAll('style')].map((s) => s.textContent ?? '').join('\n').match(/(?:^|[}\s])li(?:\[[^\]]*\])?\s*\{([^{}]*)\}/)?.[1] ?? '';
-    expect(item, 'every item of the list is laid out, seen or not').toMatch(/content-visibility:\s*auto/);
-    expect(item, 'an item out of sight has no height: the scrollbar jumps').toMatch(/contain-intrinsic-size:\s*auto\s+\d+px/);
-    expect(Number(/overflow-clip-margin:\s*(\d+)px/.exec(item)?.[1] ?? 0), 'the ring of a focused item is cut').toBeGreaterThanOrEqual(ring);
+  it('a whole list stays whole when the model is read again, and is made in parts again when its types were switched off and on', async () => {
+    const { fixture, el } = mount();
+    await growth(fixture, el);
+    const show = (shown: SceneModel): void => { fixture.componentRef.setInput('shown', shown); fixture.detectChanges(); };
+    show(sceneModelOf({ ...large }));
+    expect(names(el).length, 'items were taken away').toBe(ORDER.length);
+    show(shownScene(sceneModelOf(large), new Set<RecordKind>(['entity'])));
+    expect(names(el), 'premise: with the types switched off the list has no item').toEqual([]);
+    show(sceneModelOf(large));
+    const seen = await growth(fixture, el);
+    expect(Math.max(...seen.map((n, i) => n - (seen[i - 1] ?? 0))), `a turn made too many items at once: ${seen.join(', ')}`).toBeLessThanOrEqual(A_TURN);
   });
 });
