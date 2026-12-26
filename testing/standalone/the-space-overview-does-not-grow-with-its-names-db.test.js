@@ -8,8 +8,8 @@
  *
  * ## Bytes, not seconds
  *
- * Two spaces hold the same records and differ only in the length of the long names. The database's own profiler says how much it sent for each
- * read; the two have to be alike. What a clock would say depends on the machine.
+ * Two spaces hold the same records and differ only in the length of the long names. The driver's own record of each answer says how much the
+ * database sent for a read; the two have to be alike. What a clock would say depends on the machine.
  *
  * The rows are written straight into the database, past every door, so that the answer is asked about values no door has checked: a type or an id
  * that is no text.
@@ -22,6 +22,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { BSON } from 'mongodb';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
 
 const skip = await mongoSkipReason();
@@ -80,7 +81,7 @@ describe('the overview of a space does not grow with its names', { skip }, () =>
         { id, label: id, folders: [], completeLinkage: true, ...(i === 0 ? { builtIn: true } : {}), meta: {} })),
     }, null, 2), { mode: 0o600 });
     (await import('../../server/dist/config/loader.js')).loadConfig();
-    mongo = await openTestMongo('overviewnames');
+    mongo = await openTestMongo('overviewnames', { query: '&monitorCommands=true' });
     answer = await import('../../server/dist/spaces/space-meta-answer.js');
     shape = await import('../../server/dist/brain/space-shape.js');
     await seed(SHORTER);
@@ -92,17 +93,19 @@ describe('the overview of a space does not grow with its names', { skip }, () =>
   });
 
   it('the database sends as much for names of 30,000 characters as for names of 300', async () => {
-    const db = mongo.getDb();
-    /** The bytes sent for one read of the overview, per collection. */
+    const client = mongo.getMongo();
+    /** The bytes answered to one read of the overview, per collection: a command names its collection, and its answer comes with the same number. */
     const sent = async (space) => {
-      await db.command({ profile: 2 });
-      try { await overview(space); } finally { await db.command({ profile: 0 }); }
-      const bytes = {};
-      for (const part of ['entities', 'edges', 'links']) {
-        const rows = await db.collection('system.profile').find({ ns: `${db.databaseName}.${space}_${part}` }).toArray();
-        assert.ok(rows.length > 0, `fixture: the profiler saw no read of the ${part}, so it says nothing about them`);
-        bytes[part] = rows.reduce((total, row) => total + (row.responseLength ?? 0), 0);
-      }
+      const asked = new Map(), bytes = { entities: 0, edges: 0, links: 0 };
+      const onStarted = (e) => { asked.set(e.requestId, e.commandName === 'getMore' ? e.command.collection : e.command[e.commandName]); };
+      const onSucceeded = (e) => {
+        const part = String(asked.get(e.requestId)).slice(`${space}_`.length);
+        if (asked.get(e.requestId) === `${space}_${part}` && Object.hasOwn(bytes, part)) bytes[part] += BSON.calculateObjectSize(e.reply);
+      };
+      client.on('commandStarted', onStarted);
+      client.on('commandSucceeded', onSucceeded);
+      try { await overview(space); } finally { client.off('commandStarted', onStarted); client.off('commandSucceeded', onSucceeded); }
+      for (const [part, n] of Object.entries(bytes)) assert.ok(n > 0, `fixture: no answer about the ${part} was seen, so this says nothing about them`);
       return bytes;
     };
     const short = await sent(SHORTER.id), long = await sent(LONGER.id);
