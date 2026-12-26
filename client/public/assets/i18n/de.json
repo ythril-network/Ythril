@@ -877,6 +877,7 @@
   "files.sidebar.showTree": "Baum anzeigen",
   "files.upload.queueTitle": "Uploads",
   "files.upload.clearFinished": "Fertige entfernen",
+  "files.upload.notStored": "Der Server hat die Datei nicht gespeichert. Versuchen Sie es erneut.",
   "files.upload.status.queued": "In Warteschlange",
   "files.upload.status.done": "Fertig",
   "files.upload.status.failed": "Fehlgeschlagen",

@@ -877,6 +877,7 @@
   "files.sidebar.showTree": "Pokaż drzewo",
   "files.upload.queueTitle": "Przesyłane pliki",
   "files.upload.clearFinished": "Wyczyść zakończone",
+  "files.upload.notStored": "Serwer nie zapisał pliku. Spróbuj ponownie.",
   "files.upload.status.queued": "W kolejce",
   "files.upload.status.done": "Gotowe",
   "files.upload.status.failed": "Niepowodzenie",

@@ -877,6 +877,7 @@
   "files.sidebar.showTree": "Show tree",
   "files.upload.queueTitle": "Uploads",
   "files.upload.clearFinished": "Clear finished",
+  "files.upload.notStored": "The server did not store the file. Try again.",
   "files.upload.status.queued": "Queued",
   "files.upload.status.done": "Done",
   "files.upload.status.failed": "Failed",
