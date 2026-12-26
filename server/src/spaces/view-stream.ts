@@ -60,8 +60,13 @@ function streamGuard(token: StreamToken, stillReads: (rights: TokenRights | unde
   };
 }
 
-/** The checker of a stream on ONE space: its caller still reads the knowledge there. */
+/**
+ * The checker of a stream on ONE space: its caller still reads the knowledge there. A sign-in session has no stored row, so its rights are those it
+ * opened the stream with, and only its expiry could end the stream. It does not: the client renews the session without a word to this stream, and
+ * the page would miss the change that ended it.
+ */
 export function spaceStreamGuard(token: StreamToken, spaceId: string): StreamGuard {
+  if (isOidc(token)) return { holds: () => true };
   return streamGuard(token, rights => rights !== undefined && holdsRung(rights, spaceId, 'knowledge', 'read'));
 }
 
