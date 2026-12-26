@@ -1525,6 +1525,8 @@
   "spaces.schema.refusal.label.headline": "Das Schema wurde wegen dieser Angaben zu Kanten nicht gespeichert.",
   "spaces.schema.refusal.label.at": "{{label}}: {{text}}",
   "spaces.schema.refusal.more.one": "{{count}} weitere Stelle im Schema ist betroffen und hier nicht aufgeführt.",
+  "spaces.schema.refusal.more.few": "{{count}} weitere Stellen im Schema sind betroffen und hier nicht aufgeführt.",
+  "spaces.schema.refusal.more.many": "{{count}} weitere Stellen im Schema sind betroffen und hier nicht aufgeführt.",
   "spaces.schema.refusal.more.other": "{{count}} weitere Stellen im Schema sind betroffen und hier nicht aufgeführt.",
   "spaces.schema.refusedUnknownReason": "Der Server hat diese Einstellung abgelehnt. Ändere sie, oder prüfe das Schema auf Einzelheiten.",
   "spaces.schema.refusal.label.self": "Der Name vom anderen Ende ist diese Kante selbst. Für eine Kante, die von beiden Enden gleich gelesen wird, wähle „Von beiden Enden dieselbe Kante“.",
