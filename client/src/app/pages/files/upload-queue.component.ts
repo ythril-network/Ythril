@@ -19,6 +19,8 @@ export interface UploadItem {
   status: UploadStatus;
   percent: number;
   error?: string;
+  /** A failed row whose file was sent whole and never stored. The server gave no reason, so the panel says it in its own words. */
+  notStored?: boolean;
 }
 
 /**
@@ -73,7 +75,7 @@ export interface UploadItem {
                 @case ('queued') { {{ 'files.upload.status.queued' | transloco }} }
                 @case ('uploading') { {{ u.percent }}% }
                 @case ('done') { {{ 'files.upload.status.done' | transloco }} }
-                @case ('failed') { {{ u.error || ('files.upload.status.failed' | transloco) }} }
+                @case ('failed') { {{ u.notStored ? ('files.upload.notStored' | transloco) : u.error || ('files.upload.status.failed' | transloco) }} }
               }
             </span>
           </div>

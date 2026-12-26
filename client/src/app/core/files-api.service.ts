@@ -6,6 +6,12 @@ import type { FileEntry, FileListing, FileMeta, FileExtract, UploadProgress, Con
 import { filterCall } from './filter-call';
 import { hydrateLinks } from './record-links';
 
+/** How often a file in parts is sent at most. Twice is enough: after the first time, every part that the server holds is this upload's own. */
+const MAX_PASSES = 2;
+
+/** Every part of a file was sent, and no answer said that the server stored it. It holds no sentence: the page has one in the reader's language. */
+export class UploadNotStored extends Error {}
+
 /** File store (listing, upload, download), brain file-metadata, and sync file conflicts. */
 @Injectable({ providedIn: 'root' })
 export class FilesApi {
@@ -63,6 +69,11 @@ export class FilesApi {
    * Emits progress events ({ percent, done }) for UI updates.
    * Retries each chunk up to 3 times on transient failure.
    *
+   * A chunked file is done when the server says that it stored it: the answer carries the `sha256` of the stored file. The
+   * status does not say it, since `202` also answers a chunk ("received so far"). The hash counts once every chunk has gone
+   * out: the server puts the file together as soon as it holds all chunks, and some may be left from an earlier try. With
+   * every chunk sent and no such answer, the file goes out once more; after that the upload ends with {@link UploadNotStored}.
+   *
    * The returned observable is **cold**: no work runs and no progress event is
    * emitted until the caller subscribes, so a late subscriber can never miss the
    * initial `{ percent: 0 }` (with the old hot Subject the upload started before
@@ -119,6 +130,7 @@ export class FilesApi {
         // Chunked upload.
         const total = file.size;
         let offset = 0;
+        let pass = 1;
 
         const sendNextChunk = (): void => {
           if (cancelled || offset >= total) return;
@@ -136,17 +148,22 @@ export class FilesApi {
                 'Content-Range': `bytes ${start}-${byteEnd}/${total}`,
               });
               const params = new HttpParams().set('path', filePath);
-              httpSub = this.http.post<any>(`/api/files/${spaceId}`, ab, { headers, params }).subscribe({
-                next: () => {
+              httpSub = this.http.post<{ sha256?: unknown } | null>(`/api/files/${spaceId}`, ab, { headers, params }).subscribe({
+                next: answer => {
                   offset = end;
-                  const percent = Math.round((offset / total) * 100);
-                  if (offset >= total) {
+                  const everyChunkSent = pass > 1 || offset >= total;
+                  if (everyChunkSent && typeof answer?.sha256 === 'string') {
                     subscriber.next({ percent: 100, done: true });
                     subscriber.complete();
-                  } else {
-                    subscriber.next({ percent, done: false });
-                    sendNextChunk();
+                    return;
                   }
+                  if (offset >= total) {
+                    if (pass === MAX_PASSES) { subscriber.error(new UploadNotStored()); return; }
+                    pass++;
+                    offset = 0;
+                  }
+                  subscriber.next({ percent: Math.floor((offset / total) * 100), done: false });
+                  sendNextChunk();
                 },
                 error: err => {
                   if (cancelled) return;

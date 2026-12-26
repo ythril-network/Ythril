@@ -281,7 +281,9 @@ export const UPLOAD_QUEUE_STYLES = `
     color: var(--text-muted);
     font-variant-numeric: tabular-nums;
   }
-  .upload-row.failed .upload-state { color: var(--error); }
+  /* A failed row holds a whole sentence: beside the name where it fits, else on lines of its own. */
+  .upload-row.failed .upload-row-top { flex-wrap: wrap; row-gap: 2px; }
+  .upload-row.failed .upload-state { color: var(--error); flex-shrink: 1; }
   .upload-bar {
     height: 4px;
     background: var(--border);
